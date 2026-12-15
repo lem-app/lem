@@ -14,10 +14,14 @@
 #
 # A run is bounded, so that several at once cannot take the machine: at most
 # LEM_GO_TEST_CPUS CPUs (16, or every core where there are fewer) and
-# LEM_GO_TEST_MEMORY of memory (32g; 0 is no limit). The go command, the
-# tests' own parallelism and a fuzz run's workers all follow the CPU bound.
-# Out of memory, the kernel kills a process in the container, not one
-# outside it: the run fails with "signal: killed".
+# LEM_GO_TEST_MEMORY of memory (32g, a whole number with b, k, m or g; 0 is
+# no limit). GOMAXPROCS is the CPU bound, and what follows GOMAXPROCS follows
+# it: how many packages the go command builds and tests at once, t.Parallel,
+# a fuzz run's workers, and the tests' own limits on harnesses at once, which
+# are sized from it. Out of memory, the kernel kills a process in the
+# container, not one outside it: the run fails with "signal: killed". A
+# limit that is not below the machine's memory bounds nothing and is not
+# passed on: it would only take the container's swap away.
 #
 # /tmp is a tmpfs: the installer and SQLite fsync every write, and on a disk
 # shared with other checkouts' runs each fsync waits on theirs. The build's
@@ -73,16 +77,32 @@ CONTAINER="lem-go-test-$$"
 SCRATCH=(--tmpfs /tmp:rw,exec,nosuid,nodev,size=4g)
 CPUS="${LEM_GO_TEST_CPUS:-16}"
 case "$CPUS" in '' | 0 | *[!0-9]*) echo "LEM_GO_TEST_CPUS is a number of CPUs, 1 or more, not $CPUS" >&2; exit 2 ;; esac
+# The sizes Docker takes, less the fractions: refused here, before the build,
+# not by the daemon after it.
 MEMORY="${LEM_GO_TEST_MEMORY:-32g}"
+MEMORY_BYTES=0
 case "$MEMORY" in
   0) ;;
-  '' | [!0-9]* | *[!0-9bkmg]* | *[bkmg]?*) echo "LEM_GO_TEST_MEMORY is a size such as 32g, or 0 for no limit, not $MEMORY" >&2; exit 2 ;;
+  '' | [!0-9]* | *[!0-9bkmgBKMG]* | *[bkmgBKMG]?*) echo "LEM_GO_TEST_MEMORY is a size such as 32g, or 0 for no limit, not $MEMORY" >&2; exit 2 ;;
+  *)
+    MEMORY_BYTES="${MEMORY%[bkmgBKMG]}"
+    case "$MEMORY" in
+      *[kK]) MEMORY_BYTES=$((10#$MEMORY_BYTES * 1024)) ;;
+      *[mM]) MEMORY_BYTES=$((10#$MEMORY_BYTES * 1024 * 1024)) ;;
+      *[gG]) MEMORY_BYTES=$((10#$MEMORY_BYTES * 1024 * 1024 * 1024)) ;;
+      *) MEMORY_BYTES=$((10#$MEMORY_BYTES)) ;;
+    esac
+    if [ "$MEMORY_BYTES" -lt 6291456 ]; then
+      echo "LEM_GO_TEST_MEMORY is $MEMORY, below the 6m Docker takes at least (0 is no limit)" >&2
+      exit 2
+    fi ;;
 esac
-# The owner of a network is the process named in its name, on this host: the
-# same number in another PID namespace (a devcontainer on the same daemon) is
-# another process.
+# The owner of a network is the process named in its name, on the host named
+# in this label: a run in a container of its own, on the same daemon, numbers
+# its processes apart and usually has another host name. Two such with one
+# host name are not told apart.
 HOST_LABEL=org.lem.go-test.host
-HOST_NAME="$(hostname)"
+HOST_NAME="$(hostname 2>/dev/null || uname -n)"
 
 # ./... names the whole module, which is no selection.
 SELECT=0
@@ -134,15 +154,33 @@ echo "==> image $IMAGE $IMAGE_ID"
 
 # The daemon's count, which is what it holds --cpus to; a daemon that does
 # not say gets this machine's.
-cores="$(docker info --format '{{.NCPU}}' 2>/dev/null || true)"
-case "$cores" in '' | 0 | *[!0-9]*) cores="$(nproc)" ;; esac
+read -r cores ram quota < <(docker info --format '{{.NCPU}} {{.MemTotal}} {{.CPUCfsQuota}}' 2>/dev/null || true) || true
+case "${cores:-}" in '' | 0 | *[!0-9]*) cores="$(nproc)" ;; esac
+case "${ram:-}" in '' | *[!0-9]*) ram=0 ;; esac
 [ "$CPUS" -le "$cores" ] || CPUS="$cores"
-# GOMAXPROCS too: the darwin links below read it, and it holds where the
-# daemon cannot enforce a CPU limit (rootless, without the cpu controller).
-# Swap is no way around the memory limit.
-LIMITS=(--cpus "$CPUS" --env GOMAXPROCS="$CPUS")
-[ "$MEMORY" = 0 ] || LIMITS+=(--memory "$MEMORY" --memory-swap "$MEMORY")
-echo "==> bounds: $CPUS of $cores CPUs (LEM_GO_TEST_CPUS), memory $MEMORY (LEM_GO_TEST_MEMORY)"
+# GOMAXPROCS is what the darwin links below, the tests' harness limits and a
+# fuzz run's workers read. A daemon that cannot hold a container to a share
+# of the CPUs (no cpu controller: some rootless ones) refuses --cpus, so
+# there GOMAXPROCS is the whole bound: Go keeps to it, other programs do not.
+LIMITS=(--env GOMAXPROCS="$CPUS")
+cpu_bound="$CPUS of $cores CPUs"
+if [ "${quota:-}" = false ]; then
+  cpu_bound="GOMAXPROCS $CPUS of $cores CPUs, no --cpus (the daemon cannot limit CPU time)"
+else
+  LIMITS=(--cpus "$CPUS" "${LIMITS[@]}")
+fi
+# Swap is no way around the limit, so the limit takes the container's swap:
+# worth it only where the limit is below the daemon's memory. A daemon that
+# does not say how much it has gets the limit.
+if [ "$MEMORY" = 0 ]; then
+  memory_bound="no limit"
+elif [ "$ram" != 0 ] && [ "$MEMORY_BYTES" -ge "$ram" ]; then
+  memory_bound="no limit ($MEMORY is not below the daemon's $((ram / 1024 / 1024)) MiB)"
+else
+  LIMITS+=(--memory "$MEMORY" --memory-swap "$MEMORY")
+  memory_bound="$MEMORY"
+fi
+echo "==> bounds: $cpu_bound (LEM_GO_TEST_CPUS), memory $memory_bound (LEM_GO_TEST_MEMORY)"
 
 # A run killed outright, or whose container was removed under it, leaves its
 # network, and enough of them use up the daemon's address pools. Only this
@@ -185,6 +223,7 @@ create_network() {
     SUBNET="172.30.$((240 + k / 16)).$((k % 16 * 16))/28"
     if err="$(docker network create --internal --subnet "$SUBNET" --label "$LEM_LABEL=go-test" \
       --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --label "$HOST_LABEL=$HOST_NAME" "$NETWORK" 2>&1 >/dev/null)"; then
+      NETWORK_MADE=1
       return 0
     fi
     case "$err" in *[Oo]verlap*) ;; *) echo "$err" >&2; return 1 ;; esac
@@ -193,9 +232,17 @@ create_network() {
   return 1
 }
 
+# Only what this run made. A create refused because the name is taken leaves
+# a network, and the container on it, that are another run's: one whose
+# process has this one's number where processes are numbered apart. The
+# container needs no mark of its own: it has the network's name and is started
+# only on a network this run made, which is there for as long as it is.
+NETWORK_MADE=0
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  if [ "$NETWORK_MADE" = 1 ]; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  fi
   lem_checkout_footprint
   [ -z "$CACHE_VOLUME" ] || echo "==> the inner loop's Go build cache: volume $CACHE_VOLUME; remove it with: docker volume rm $CACHE_VOLUME"
 }

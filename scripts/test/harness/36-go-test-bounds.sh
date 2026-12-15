@@ -5,8 +5,8 @@
 
 # go-test.sh's hold on the machine: the CPUs and memory of its container, the
 # networks its dead runs left, and the addresses its own network takes. The
-# docker below answers what the shared fake does not: the daemon's CPU count
-# ($FAKE/ncpu), go-test's networks ($FAKE/gonets, "name|host label"), how many
+# docker below answers what the shared fake does not: the daemon's CPUs, memory and whether
+# it can limit CPU time ($FAKE/ncpu), go-test's networks ($FAKE/gonets, "name|host label"), how many
 # containers each holds ($FAKE/gonet_containers, "name count"), and a network
 # create, refused as overlapping for the subnets in $FAKE/taken or with
 # $FAKE/create_error's words.
@@ -56,7 +56,7 @@ gb_all_subnets() {
 
 # The bounds.
 fake_reset
-echo 128 >"$FAKE/ncpu"
+echo "128 269232209920 true" >"$FAKE/ncpu"
 gb
 check "go-test bounds: on 128 cores, 16 CPUs and 32g, swap no way around it" \
   gb_run_has '--cpus 16 --env GOMAXPROCS=16 --memory 32g --memory-swap 32g'
@@ -66,9 +66,15 @@ check "go-test bounds: LEM_GO_TEST_CPUS and LEM_GO_TEST_MEMORY override them" \
 gb LEM_GO_TEST_MEMORY=0
 check "go-test bounds: LEM_GO_TEST_MEMORY=0 is no memory limit, the CPUs still bounded" \
   bash -c 'r="$(grep "^run " "$1")" && grep -qF -- "--cpus 16" <<<"$r" && ! grep -qF -- "--memory" <<<"$r"' _ "$FAKE/calls"
-echo 4 >"$FAKE/ncpu"
+echo "4 16772579328 true" >"$FAKE/ncpu"
 gb
 check "go-test bounds: on 4 cores, all 4 (a hosted runner loses none)" gb_run_has '--cpus 4 --env GOMAXPROCS=4 '
+gb_no_memory_limit() { ! gb_runs | grep -qF -- "--memory" && grep -q "memory no limit (32g is not below" /tmp/gb.out; }
+check "go-test bounds: 32g on a 16 GB machine bounds nothing: no limit passed, so the container keeps its swap" \
+  gb_no_memory_limit
+gb LEM_GO_TEST_MEMORY=8G
+check "go-test bounds: a limit below the machine's memory is passed on, an upper-case suffix as Docker takes it" \
+  gb_run_has '--memory 8G --memory-swap 8G'
 gb LEM_GO_TEST_CPUS=64
 check "go-test bounds: more CPUs asked for than there are: all there are" gb_run_has '--cpus 4 --env GOMAXPROCS=4 '
 rm -f "$FAKE/ncpu"
@@ -76,8 +82,20 @@ mkdir -p /tmp/ht/gb-nproc
 printf '#!/bin/sh\necho 2\n' >/tmp/ht/gb-nproc/nproc
 chmod +x /tmp/ht/gb-nproc/nproc
 gb PATH="/tmp/ht/gb-nproc:$GT:$PATH"
-check "go-test bounds: a daemon that names no CPU count: this machine's" gb_run_has '--cpus 2 --env GOMAXPROCS=2 '
-echo 128 >"$FAKE/ncpu"
+check "go-test bounds: a daemon that names no CPU count: this machine's, and the memory limit" \
+  gb_run_has '--cpus 2 --env GOMAXPROCS=2 --memory 32g --memory-swap 32g'
+echo "128 269232209920 false" >"$FAKE/ncpu"
+gb
+check "go-test bounds: a daemon that cannot limit CPU time: no --cpus it would refuse, GOMAXPROCS and memory still" \
+  bash -c 'r="$(grep "^run " "$1")" && ! grep -qF -- "--cpus" <<<"$r" && grep -qF -- "--env GOMAXPROCS=16 --memory 32g" <<<"$r" &&
+    grep -q "no --cpus" /tmp/gb.out' _ "$FAKE/calls"
+mkdir -p /tmp/ht/gb-nohost
+printf '#!/bin/sh\nexit 127\n' >/tmp/ht/gb-nohost/hostname
+chmod +x /tmp/ht/gb-nohost/hostname
+gb PATH="/tmp/ht/gb-nohost:$GT:$PATH"
+check "go-test bounds: no hostname command: the run goes on, its network under uname's name" \
+  bash -c 'grep "^network create " "$1" | grep -qF -- "--label org.lem.go-test.host=$(uname -n) "' _ "$FAKE/calls"
+echo "128 269232209920 true" >"$FAKE/ncpu"
 gb_modes_bounded() {
   gb LEM_GO_TEST_TMUX=3.8a && gb_run_has '--cpus 16 --env GOMAXPROCS=16 --memory 32g' &&
     gb LEM_GO_TEST_RACE=cp && gb_run_has '--cpus 16 --env GOMAXPROCS=16 --memory 32g' &&
@@ -98,7 +116,14 @@ gb_all_refused() { # the variable, then values
 check "go-test bounds: LEM_GO_TEST_CPUS=0, a fraction or a word is refused before any docker call" \
   gb_all_refused LEM_GO_TEST_CPUS 0 1.5 many
 check "go-test bounds: LEM_GO_TEST_MEMORY that is no size is refused before any docker call" \
-  gb_all_refused LEM_GO_TEST_MEMORY lots 32gb g -1
+  gb_all_refused LEM_GO_TEST_MEMORY lots 32gb g -1 1.5g 5m 6291455 1k
+gb_sizes_taken() {
+  local v
+  for v in 6m 6291456 16G 2048M 64g; do
+    gb "LEM_GO_TEST_MEMORY=$v" && gb_run_has "--memory $v --memory-swap $v" || return 1
+  done
+}
+check "go-test bounds: Docker's least (6m), bytes and upper-case suffixes are taken" gb_sizes_taken
 check "go-test bounds: the darwin links run as many at once as the run has CPUs, not the machine's" \
   bash -c 'grep -qF "xargs -P \"\$GOMAXPROCS\"" scripts/go-test.sh && ! grep -qF "\$(nproc)\" -n 1" scripts/go-test.sh'
 
@@ -113,7 +138,7 @@ sleep 300 &
 gb_live=$!
 gb_host="$(hostname)"
 fake_reset
-echo 128 >"$FAKE/ncpu"
+echo "128 269232209920 true" >"$FAKE/ncpu"
 cat >"$FAKE/gonets" <<NETS
 lem-go-test-${gb_dead[0]}|$gb_host
 lem-go-test-${gb_dead[1]}|
@@ -142,7 +167,7 @@ check "go-test networks: nothing not named for a process is removed, and only go
   bash -c '[ "$(grep -c "^REMOVAL: network rm" "$1")" = 3 ] && ! grep -q "^REMOVAL: network rm lem-\(rt\|go-test-box\)" "$1" &&
     grep -q "^network ls --filter label=org.lem.harness=go-test " "$1"' _ "$FAKE/calls"
 fake_reset
-echo 128 >"$FAKE/ncpu"
+echo "128 269232209920 true" >"$FAKE/ncpu"
 echo "$REPO" >"$FAKE/volume_checkout"
 # exec: the script runs as the process whose number the network carries.
 env PATH="$GT:$PATH" bash -c 'echo "lem-go-test-$$|$(hostname)" >"$1/gonets"; echo "lem-go-test-$$ 0" >"$1/gonet_containers"
@@ -156,7 +181,7 @@ wait "$gb_live" 2>/dev/null
 # The addresses: a /28 of go-test's own sixteenth of 172.30.0.0/16, never one
 # Docker chooses and never under the /24s lem_pick_subnet gives the harnesses.
 fake_reset
-echo 128 >"$FAKE/ncpu"
+echo "128 269232209920 true" >"$FAKE/ncpu"
 gb_subnets_ok() {
   local i s all
   all="$(gb_all_subnets)"
@@ -190,7 +215,7 @@ check "go-test subnet: go-test networks on every /28 of theirs leave the harness
   bash -c '[[ "$(LEM_SUBNET_DIR=/tmp/ht/gb-subnets bash -c ". scripts/lib/build.sh; lem_pick_subnet test" 2>/dev/null)" =~ ^172\.30\.[0-9]+$ ]]'
 rm -rf /tmp/ht/gb-subnets
 fake_reset
-echo 128 >"$FAKE/ncpu"
+echo "128 269232209920 true" >"$FAKE/ncpu"
 gb_all_subnets | grep -vxF 172.30.247.96/28 >"$FAKE/taken"
 gb -- -run TestFoo
 check "go-test subnet: every /28 but one held by other runs: that one is taken" \
@@ -208,4 +233,6 @@ rc=0
 gb -- -run TestFoo || rc=$?
 check "go-test subnet: a create refused for another reason fails at once with the daemon's words" \
   bash -c '[ "$1" != 0 ] && grep -q "already exists" /tmp/gb.out && [ "$(grep -c "^network create " "$2")" = 1 ] && ! grep -q "^run " "$2"' _ "$rc" "$FAKE/calls"
+check "go-test networks: a name another run holds: its network and container are not removed on the way out" \
+  test "$(removals)" = 0
 rm -f "$FAKE/create_error"

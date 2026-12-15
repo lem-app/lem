@@ -33,8 +33,11 @@ import (
 
 // Many tests prove something does not happen with a fixed wait; on a busy
 // machine a removed control could act just after it. One harness per eight CPUs
-// (at least two) leaves each test CPUs to spare, as on a 4-core runner.
-var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
+// (at least two) leaves each test CPUs to spare, as on a 4-core runner. The
+// CPUs are the ones this process may use, not the machine's: a run held to a
+// share of a large machine would otherwise start a harness for every eight
+// cores it cannot use.
+var harnesses = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/8))
 
 func parallel(t *testing.T) {
 	t.Helper()
