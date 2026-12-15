@@ -29,6 +29,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { FrameHostLike } from './frame-host';
+import type { StartQueue, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
 import type { ReconnectLimiter } from './reconnect';
 
@@ -74,6 +75,8 @@ export interface ConnSnapshot {
   // Forgeable by the app's script: display only.
   content?: 'loading' | 'loaded' | 'failed';
   reconnecting?: true;
+  // Seconds until this pane's turn to connect, while it waits for one.
+  wait?: number;
 }
 
 // A guest permit that does not say its mode is not used (null). The owner always controls; an app
@@ -110,6 +113,9 @@ export interface ConnectionDeps {
   copy?: ProgramCopy;
   guest?: { shareId: string };
   path?: string;
+  // First connections take their turn in it; without one they start at once.
+  queue?: StartQueue;
+  shown?: () => boolean;
 }
 
 // Fixed words, never the engine's.
@@ -246,6 +252,7 @@ export class ResourceConnection {
   private firstSign: number | null = null;
   private hintAt = 0;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
+  private turn: Turn | null = null;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -437,9 +444,37 @@ export class ResourceConnection {
     await this.connect(true);
   }
 
+  private leaveQueue(): void {
+    const t = this.turn;
+    this.turn = null;
+    t?.leave();
+    if (this.snap.wait !== undefined) this.set({ wait: undefined });
+  }
+
+  // False when this connect is not to go on: replaced or closed while it waited, or signed out.
+  private async takeTurn(gen: number): Promise<boolean> {
+    const q = this.d.queue;
+    if (q === undefined) return true;
+    const t = q.enter(this.d.resource.ref.id, this.d.shown ?? (() => true), (wait) => {
+      if (gen === this.generation && !this.closed) this.set({ wait });
+    });
+    this.turn = t;
+    const ok = await t.granted;
+    if (this.turn !== t || gen !== this.generation || this.closed) return false;
+    this.turn = null;
+    if (!ok) {
+      // The queue ends only with the sign-in.
+      this.set({ status: 'closed', path: null, detail: 'Signed out.', wait: undefined });
+      return false;
+    }
+    if (this.snap.wait !== undefined) this.set({ wait: undefined });
+    return true;
+  }
+
   private async connect(isReconnect: boolean, recovery = false, retry = false): Promise<void> {
     // Before init the frame drops a prepare: start() connects then.
     if (this.closed || !this.initPosted) return;
+    this.leaveQueue();
     const id = this.d.resource.ref.id;
     if (isReconnect && !retry && !this.d.limiter.take(id)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
@@ -465,6 +500,8 @@ export class ResourceConnection {
       reconnecting: undefined,
     });
     try {
+      // Before the certificate, so the permit request follows its turn at once.
+      if (!isReconnect && !(await this.takeTurn(gen))) return;
       const fp = await this.prepare();
       if (gen !== this.generation || this.closed) return;
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
@@ -527,6 +564,17 @@ export class ResourceConnection {
       if (e instanceof ProblemError && e.problem.code === 'user_mismatch') {
         // The API has already ended the page's sign-in: nothing is tried again.
         this.endForeign();
+        return;
+      }
+      if (
+        !isReconnect &&
+        this.d.queue !== undefined &&
+        e instanceof ProblemError &&
+        e.problem.code === 'rate_limited'
+      ) {
+        // No permit was issued: the start is handed back and the pane waits its turn again.
+        this.d.queue.refund(id);
+        await this.connect(false);
         return;
       }
       if (retry && this.lost === null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
@@ -1186,6 +1234,7 @@ export class ResourceConnection {
     // A prepare's fp belongs to the frame being replaced.
     if (this.closed || !this.initPosted || this.prepared !== null) return;
     if (!this.d.limiter.take(this.d.resource.ref.id)) return;
+    this.leaveQueue();
     const prev = this.attempt;
     if (prev !== null && !prev.established) this.abandoned = prev.cid;
     this.endAttempt('user');
@@ -1245,6 +1294,7 @@ export class ResourceConnection {
     if (this.hintTimer !== null) clearTimeout(this.hintTimer);
     this.hintTimer = null;
     this.generation++;
+    this.leaveQueue();
     this.offEvents();
     this.endAttempt(reason);
     this.d.host.unmount();

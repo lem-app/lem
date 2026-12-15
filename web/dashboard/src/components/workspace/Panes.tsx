@@ -43,12 +43,15 @@ import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   ELSEWHERE_TEXT,
   IDLE_DETAIL,
+  WAIT_TEXT,
   connecting,
+  inQueue,
   overText,
   statusLabel,
   tone,
   useConn,
   viewEndText,
+  waitTime,
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
@@ -240,6 +243,26 @@ function Waiting({
   );
 }
 
+// A status only: nothing in it can be pressed, and the time, which changes every second, is
+// kept out of what a screen reader announces.
+function Queued({ at, area, seconds }: { at: string; area?: CSSProperties; seconds: number }) {
+  return (
+    <div
+      className={cn(at, 'pointer-events-none flex items-center justify-center p-1.5 sm:p-4')}
+      style={area}
+      data-testid="pane-waiting"
+    >
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-1 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
+        <div className="flex flex-col gap-1" role="status">
+          <p className="font-medium">{WAIT_TEXT.title}</p>
+          <p className="text-sm text-muted-foreground">{WAIT_TEXT.why}</p>
+        </div>
+        <p className="text-sm text-muted-foreground">{waitTime(seconds)}</p>
+      </div>
+    </div>
+  );
+}
+
 export const USE_HERE = 'Use here';
 
 function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
@@ -291,6 +314,7 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
         {tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}
       </Waiting>
     );
+  if (inQueue(s) && s.wait !== undefined) return <Queued at={at} area={area} seconds={s.wait} />;
   if (tab.idle === 'ready' || connecting(s))
     return <Waiting at={at} area={area}>{`Connecting to ${where}…`}</Waiting>;
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)

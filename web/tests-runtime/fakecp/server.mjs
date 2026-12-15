@@ -140,6 +140,7 @@ const hosts = {};             // machine -> control socket
 const hostProto = {};         // machine -> the control versions its hello listed
 const sessions = new Map();   // cookie -> session
 const conns = new Map();      // cid -> connection
+const addedTerminals = new Set(); // made by /__rt/terminals
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
 const ownTab = () => globalHooks.has('own-tab');
@@ -717,9 +718,16 @@ async function testApi(req, res, url) {
             const label = `p${String(m.resources.filter((r) => r.label.startsWith('p')).length + 1).padStart(2, '0')}`;
             const id = `trm_${ulid()}`;
             m.resources.push(term(id, label));
+            addedTerminals.add(id);
             made.push({ machine: body.machine, id, label });
         }
         return send(res, 200, JSON.stringify(made), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/terminals/reset' && req.method === 'POST') {
+        // The specs share one fake: what a spec added must not show in the next one's lists.
+        for (const m of Object.values(MACHINES)) m.resources = m.resources.filter((r) => !addedTerminals.has(r.ref.id));
+        addedTerminals.clear();
+        return send(res, 204, '');
     }
     if (url.pathname === '/__rt/sessions') {
         return send(res, 200, JSON.stringify([...sessions.values()].map((s) => ({ user: s.user, sid: s.sid, revoked: s.revoked }))), { 'Content-Type': 'application/json' });
