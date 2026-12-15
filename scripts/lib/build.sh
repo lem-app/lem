@@ -183,6 +183,25 @@ lem_compose_build() {
   return "$rc"
 }
 
+# lem_build_once FILE COMMAND...: prints the image record: FILE's, if a run
+# sharing FILE has built, else what COMMAND builds and prints, kept in FILE.
+# A build names new image IDs even when nothing changed, so two runs of one
+# checkout that each build abort each other on the moved tags: runs started
+# together (a gate's checks) share one build. FILE is the caller's to make
+# fresh: a record from an earlier run names another tree's images.
+lem_build_once() {
+  local file="$1" rec
+  shift
+  command -v flock >/dev/null 2>&1 || { echo "lem: flock not found (util-linux)" >&2; return 1; }
+  (
+    flock 9 || exit 1
+    [ ! -s "$file" ] || exit 0
+    rec="$("$@")" || exit 1
+    printf '%s\n' "$rec" >"$file.tmp" && mv -- "$file.tmp" "$file"
+  ) 9>>"$file.lock" || return 1
+  cat -- "$file"
+}
+
 # On a runner (the daemon's builder, never a release build) each stage of
 # LEM_DEPS_SPECS may come prebuilt from publish-main.yml, used only by a digest
 # whose keyless signature names that workflow on main of this repository.
