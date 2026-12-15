@@ -42,6 +42,31 @@ its app shares would stay `active` (still refused: every guest gate checks
 the session's version). "Ends `lost_on_machine`" describes `lem-proto3`, not
 a real downgrade.
 
+## Terminal measurements
+
+[`scripts/term-bench.sh`](../scripts/term-bench.sh) measures a terminal end to end on this
+topology: keystroke to echo, a program's cursor position query answered, megabytes a second to
+the browser with the machine's CPU time and the bytes on the wire, attach and reattach, and
+memory a terminal. It is not part of the gate or of CI and asserts nothing; the figures are of
+the machine it runs on, so they compare only with a run on the same machine.
+
+```bash
+scripts/term-bench.sh --wait                      # every section, once the machine is quiet
+TERM_BENCH_ONLY="key query" scripts/term-bench.sh # some sections
+scripts/term-bench.sh --relay                     # keys, queries and throughput through the relay
+```
+
+It reaches a terminal only through the dashboard, the terminal frame
+([`tests/bench/`](tests/bench/term.bench.ts)) and a program run in the terminal
+([`termload/`](termload/main.go)), and it sorts the machine's processes by their names, so it
+measures whatever keeps the terminals on the machine without a change. The report
+(`e2e/out/term-bench/playwright-bench/term-bench/report.md`) says what starts and stops each
+clock, how many runs were thrown away and kept, and the load the machine was under.
+
+What it does not measure: the time from the frame's paint to light on a display (the browser is
+headless); packet loss; more than one browser on a terminal. The browser, the engine and the
+terminal server share one host, so no figure includes a network.
+
 ## What the browser suite does not prove
 
 - **Firefox certificates.** Playwright's Firefox cannot be made to trust the

@@ -483,6 +483,13 @@ for ph in $PHASES; do
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
+    # scripts/term-bench.sh's measurements, with its TERM_BENCH_* settings. No
+    # lane has this phase: it asserts nothing about Lem.
+    bench)
+      bench_env=()
+      for v in "${!TERM_BENCH_@}"; do bench_env+=("$v=${!v}"); done
+      phase bench playwright env "${bench_env[@]}" pnpm exec playwright test --config=bench/playwright.config.ts
+      ;;
     # Last: it checks what every earlier phase asked the resolvers.
     egress) phase egress probe -test.v -test.run '^TestZZEgress$' ;;
     *) echo "e2e: unknown phase $ph" >&2; rc=1 ;;
