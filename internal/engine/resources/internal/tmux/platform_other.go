@@ -7,13 +7,10 @@ package tmux
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 )
 
 func supervisorRunning() error { return SystemdUserRunning() }
@@ -35,30 +32,8 @@ func DefaultCopyDir(string) string {
 	return filepath.Join(filepath.Clean(rt), "lem", "copy")
 }
 
-func ReadBootID() (string, error) {
-	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(b)), nil
-}
+func ReadBootID() (string, error) { return hostuser.ReadBootID() }
 
-// getent, so NSS sources count as with getpwuid(3).
 func LookupAccount(ctx context.Context, uid uint32) (Account, error) {
-	id := strconv.FormatUint(uint64(uid), 10)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "getent", "passwd", id).Output(); err == nil {
-		if a, ok := parsePasswd(out, uid); ok {
-			return a, nil
-		}
-	}
-	b, err := os.ReadFile("/etc/passwd")
-	if err != nil {
-		return Account{}, err
-	}
-	if a, ok := parsePasswd(b, uid); ok {
-		return a, nil
-	}
-	return Account{}, fmt.Errorf("no passwd entry for uid %d", uid)
+	return hostuser.LookupAccount(ctx, uid)
 }
