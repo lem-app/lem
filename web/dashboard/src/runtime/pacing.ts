@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// A page that restores many panes would ask for all their permits at once and the control plane
+// would refuse the later ones. Every first connection of a pane takes its turn here instead, at a
+// pace the control plane's own limits leave room for.
+
+export const START_GAP_MS = 500;
+export const BUCKET = 16;
+export const REFILLS_PER_MIN = 7;
+// Rounded up, so the pace is never over the stated one.
+export const REFILL_MS = Math.ceil(60_000 / REFILLS_PER_MIN);
+export const RESOURCE_STARTS = 8;
+export const RESOURCE_WINDOW_MS = 5 * 60 * 1000;
+
+export interface Waiter {
+  readonly resource: string;
+  readonly shown: () => boolean;
+  readonly seq: number;
+}
+
+interface State {
+  tokens: number;
+  // The time the next token is counted from.
+  at: number;
+  last: number;
+  hold: number;
+  recent: Map<string, number[]>;
+}
+
+function refill(s: State, t: number): void {
+  if (s.tokens >= BUCKET) {
+    s.at = t;
+    return;
+  }
+  const n = Math.floor((t - s.at) / REFILL_MS);
+  if (n <= 0) return;
+  s.tokens = Math.min(BUCKET, s.tokens + n);
+  s.at = s.tokens >= BUCKET ? t : s.at + n * REFILL_MS;
+}
+
+function started(s: State, resource: string, t: number): number[] {
+  const list = (s.recent.get(resource) ?? []).filter((x) => t - x < RESOURCE_WINDOW_MS);
+  s.recent.set(resource, list);
+  return list;
+}
+
+// The waiter that starts next and when, as seen at t. A pane on screen goes before one that is
+// not, but a resource that has had its starts does not hold the others up.
+function next(s: State, waiting: readonly Waiter[], t: number): { w: Waiter; at: number } | null {
+  refill(s, t);
+  const all = Math.max(t, s.last + START_GAP_MS, s.hold, s.tokens >= 1 ? t : s.at + REFILL_MS);
+  let best: { w: Waiter; at: number; shown: boolean } | null = null;
+  for (const w of waiting) {
+    const list = started(s, w.resource, all);
+    const room =
+      list.length < RESOURCE_STARTS ? all : (list[list.length - RESOURCE_STARTS] ?? 0) + RESOURCE_WINDOW_MS;
+    const c = { w, at: Math.max(all, room), shown: w.shown() };
+    if (
+      best === null ||
+      c.at < best.at ||
+      (c.at === best.at && (c.shown !== best.shown ? c.shown : w.seq < best.w.seq))
+    )
+      best = c;
+  }
+  return best;
+}
+
+function start(s: State, w: Waiter, t: number): void {
+  refill(s, t);
+  s.tokens--;
+  s.last = t;
+  started(s, w.resource, t).push(t);
+}
+
+// The rules alone: every method is told the time, and nothing here sets a timer.
+export class Pacer {
+  private s: State = { tokens: BUCKET, at: 0, last: -Infinity, hold: -Infinity, recent: new Map() };
+  private waiting: Waiter[] = [];
+  private seq = 0;
+
+  add(resource: string, shown: () => boolean): Waiter {
+    const w = { resource, shown, seq: ++this.seq };
+    this.waiting.push(w);
+    return w;
+  }
+
+  remove(w: Waiter): void {
+    this.waiting = this.waiting.filter((x) => x !== w);
+  }
+
+  clear(): Waiter[] {
+    const all = this.waiting;
+    this.waiting = [];
+    return all;
+  }
+
+  get size(): number {
+    return this.waiting.length;
+  }
+
+  // The waiter whose turn it is at `now`, already charged for; null when none may start yet.
+  take(now: number): Waiter | null {
+    const n = next(this.s, this.waiting, now);
+    if (n === null || n.at > now) return null;
+    this.remove(n.w);
+    start(this.s, n.w, now);
+    return n.w;
+  }
+
+  wakeIn(now: number): number | null {
+    const n = next(this.s, this.waiting, now);
+    return n === null ? null : Math.max(0, n.at - now);
+  }
+
+  // How long each waiter has left, if nothing else joins or leaves.
+  etas(now: number): Map<Waiter, number> {
+    const s: State = { ...this.s, recent: new Map([...this.s.recent].map(([k, v]) => [k, [...v]])) };
+    let left = [...this.waiting];
+    const out = new Map<Waiter, number>();
+    let t = now;
+    for (;;) {
+      const n = next(s, left, t);
+      if (n === null) return out;
+      t = n.at;
+      start(s, n.w, t);
+      out.set(n.w, t - now);
+      left = left.filter((x) => x !== n.w);
+    }
+  }
+
+  // A start the control plane turned away issued nothing, so it costs nothing. The next start
+  // waits a refill's time all the same: the control plane's count is shared with this person's
+  // other pages, and asking again at once would only be refused again.
+  refund(resource: string, now: number): void {
+    refill(this.s, now);
+    this.s.tokens = Math.min(BUCKET, this.s.tokens + 1);
+    started(this.s, resource, now).pop();
+    this.s.hold = now + REFILL_MS;
+  }
+}
+
+export interface Turn {
+  // True when the start may go ahead; false when it left the queue or the queue ended.
+  readonly granted: Promise<boolean>;
+  leave(): void;
+}
+
+const TICK_MS = 1_000;
+
+// The page's one queue. It ends with the sign-in: nothing waits in it afterwards, and nothing
+// that joins afterwards is ever started.
+export class StartQueue {
+  private readonly pacer = new Pacer();
+  private readonly held = new Map<
+    Waiter,
+    { grant: (ok: boolean) => void; say: (s: number) => void; said: number }
+  >();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly signal: AbortSignal;
+  private readonly now: () => number;
+
+  constructor(signal: AbortSignal, now: () => number = Date.now) {
+    this.signal = signal;
+    this.now = now;
+    signal.addEventListener('abort', () => this.end(), { once: true });
+  }
+
+  // `say` is told the seconds left, whenever that number changes, for as long as the start waits.
+  enter(resource: string, shown: () => boolean, say: (seconds: number) => void): Turn {
+    if (this.signal.aborted) return { granted: Promise.resolve(false), leave: () => {} };
+    const w = this.pacer.add(resource, shown);
+    let grant: (ok: boolean) => void = () => {};
+    const granted = new Promise<boolean>((r) => (grant = r));
+    this.held.set(w, { grant, say, said: 0 });
+    this.pump();
+    return {
+      granted,
+      leave: () => {
+        if (!this.held.delete(w)) return;
+        this.pacer.remove(w);
+        grant(false);
+        this.pump();
+      },
+    };
+  }
+
+  refund(resource: string): void {
+    this.pacer.refund(resource, this.now());
+    this.pump();
+  }
+
+  private pump(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.signal.aborted) return;
+    const now = this.now();
+    for (let w = this.pacer.take(now); w !== null; w = this.pacer.take(now)) {
+      const h = this.held.get(w);
+      this.held.delete(w);
+      h?.grant(true);
+    }
+    for (const [w, ms] of this.pacer.etas(now)) {
+      const h = this.held.get(w);
+      const s = Math.max(1, Math.ceil(ms / 1000));
+      if (h === undefined || h.said === s) continue;
+      h.said = s;
+      h.say(s);
+    }
+    const wake = this.pacer.wakeIn(now);
+    if (wake !== null) this.timer = setTimeout(() => this.pump(), Math.min(wake, TICK_MS));
+  }
+
+  private end(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    this.pacer.clear();
+    const all = [...this.held.values()];
+    this.held.clear();
+    for (const h of all) h.grant(false);
+  }
+}

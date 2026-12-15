@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  BUCKET,
+  Pacer,
+  REFILL_MS,
+  REFILLS_PER_MIN,
+  RESOURCE_STARTS,
+  RESOURCE_WINDOW_MS,
+  START_GAP_MS,
+  StartQueue,
+} from './pacing';
+import { RECONNECT_LIMIT, RECONNECT_WINDOW_MS } from './reconnect';
+
+// The control plane's limits, as its code has them: permits per user per minute
+// (connectsPerUserPerMin), connections per resource per ReconnectWindow (ConnectsPerResource), and
+// relay credentials per user per MintWindow (MintsPerUser). A change there must be made here too.
+const CP_PERMITS_PER_MIN = 30;
+const CP_PER_RESOURCE = 12;
+const CP_RESOURCE_WINDOW_MS = 5 * 60 * 1000;
+const CP_MINTS = 90;
+const CP_MINT_WINDOW_MS = 10 * 60 * 1000;
+
+const on = () => true;
+const off = () => false;
+
+// Every start the pacer allows from `from` to `until`, taken the moment it is allowed.
+function run(p: Pacer, from: number, until: number): { at: number; resource: string }[] {
+  const out: { at: number; resource: string }[] = [];
+  let t = from;
+  for (;;) {
+    const w = p.take(t);
+    if (w !== null) {
+      out.push({ at: t, resource: w.resource });
+      continue;
+    }
+    const wake = p.wakeIn(t);
+    if (wake === null || t + wake > until) return out;
+    t += wake;
+  }
+}
+
+function most(times: number[], windowMs: number): number {
+  let max = 0;
+  for (let i = 0, j = 0; i < times.length; i++) {
+    while ((times[i] ?? 0) - (times[j] ?? 0) >= windowMs) j++;
+    max = Math.max(max, i - j + 1);
+  }
+  return max;
+}
+
+describe('Pacer', () => {
+  it('starts one every 500 ms until the bucket of 16 is empty, then 7 a minute', () => {
+    const p = new Pacer();
+    for (let i = 0; i < 20; i++) p.add(`r${i}`, on);
+    const at = run(p, 1_000, 120_000).map((s) => s.at - 1_000);
+    expect(at.slice(0, BUCKET)).toEqual(Array.from({ length: BUCKET }, (_, i) => i * START_GAP_MS));
+    expect(at.slice(BUCKET)).toEqual([1, 2, 3, 4].map((n) => n * REFILL_MS));
+    expect(p.size).toBe(0);
+  });
+
+  it('an unused bucket fills to 16 and no further', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add(`a${i}`, on);
+    expect(run(p, 0, 60_000)).toHaveLength(BUCKET);
+    for (let i = 0; i < 40; i++) p.add(`b${i}`, on);
+    const later = 24 * 60 * 60 * 1000;
+    expect(run(p, later, later + REFILL_MS - 1)).toHaveLength(BUCKET);
+  });
+
+  it('whatever is asked of it, it stays under the limits of the control plane', () => {
+    const p = new Pacer();
+    // Far more demand than supply, for an hour: 50 panes, each opened again as soon as it starts.
+    for (let i = 0; i < 50; i++) p.add(`r${i}`, on);
+    const starts: { at: number; resource: string }[] = [];
+    let t = 0;
+    while (t < 60 * 60 * 1000) {
+      const w = p.take(t);
+      if (w !== null) {
+        starts.push({ at: t, resource: w.resource });
+        p.add(w.resource, on);
+        continue;
+      }
+      t += p.wakeIn(t) ?? 1;
+    }
+    const times = starts.map((s) => s.at);
+    expect(starts.length).toBeGreaterThan(REFILLS_PER_MIN * 59);
+    expect(most(times, 60_000)).toBeLessThanOrEqual(BUCKET + REFILLS_PER_MIN);
+    expect(most(times, 60_000)).toBeLessThanOrEqual(CP_PERMITS_PER_MIN);
+    // Every permit may carry a relay credential.
+    expect(most(times, CP_MINT_WINDOW_MS)).toBeLessThanOrEqual(CP_MINTS);
+    // A resource's reconnects do not pass here; they have their own count, and both must fit.
+    expect(RESOURCE_WINDOW_MS).toBeGreaterThanOrEqual(CP_RESOURCE_WINDOW_MS);
+    expect(RECONNECT_WINDOW_MS).toBeGreaterThanOrEqual(CP_RESOURCE_WINDOW_MS);
+    expect(RESOURCE_STARTS + RECONNECT_LIMIT).toBeLessThanOrEqual(CP_PER_RESOURCE);
+  });
+
+  it('one resource starts 8 times in 5 minutes; the ninth waits, and holds no other up', () => {
+    const p = new Pacer();
+    const starts: number[] = [];
+    let t = 0;
+    for (let i = 0; i < RESOURCE_STARTS; i++) {
+      p.add('same', on);
+      t += p.wakeIn(t) ?? 0;
+      expect(p.take(t)?.resource).toBe('same');
+      starts.push(t);
+    }
+    const ninth = p.add('same', on);
+    p.add('other', off);
+    expect(p.etas(t).get(ninth)).toBe((starts[0] ?? 0) + RESOURCE_WINDOW_MS - t);
+    t += START_GAP_MS;
+    expect(p.take(t)?.resource).toBe('other');
+    expect(p.take((starts[0] ?? 0) + RESOURCE_WINDOW_MS - 1)).toBeNull();
+    expect(p.take((starts[0] ?? 0) + RESOURCE_WINDOW_MS)).toBe(ninth);
+  });
+
+  it('panes on screen go first, each kind in the order it came, as the screen is when the turn comes', () => {
+    const p = new Pacer();
+    const screen = new Set(['c', 'd']);
+    for (const r of ['a', 'b', 'c', 'd', 'e']) p.add(r, () => screen.has(r));
+    expect(p.take(0)?.resource).toBe('c');
+    // The person moves to another workspace before the next turn.
+    screen.clear();
+    screen.add('e');
+    expect(p.take(START_GAP_MS)?.resource).toBe('e');
+    expect(run(p, 2 * START_GAP_MS, 60_000).map((s) => s.resource)).toEqual(['a', 'b', 'd']);
+  });
+
+  it('tells each waiter how long it has left', () => {
+    const p = new Pacer();
+    const ws = Array.from({ length: BUCKET + 2 }, (_, i) => p.add(`r${i}`, i === BUCKET + 1 ? on : off));
+    const etas = p.etas(0);
+    const eta = (i: number) => {
+      const w = ws[i];
+      if (w === undefined) throw new Error(`no waiter ${i}`);
+      return etas.get(w);
+    };
+    // The one on screen is first; the rest follow in order.
+    expect(eta(BUCKET + 1)).toBe(0);
+    expect(eta(0)).toBe(START_GAP_MS);
+    expect(eta(BUCKET - 1)).toBe(REFILL_MS);
+    expect(eta(BUCKET)).toBe(2 * REFILL_MS);
+    // Asking changes nothing.
+    expect(p.size).toBe(BUCKET + 2);
+    expect(p.take(0)).toBe(ws[BUCKET + 1]);
+  });
+
+  it('a start handed back costs nothing, and the next waits a refill', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add(`r${i}`, on);
+    const t = run(p, 0, 60_000).at(-1)?.at ?? 0;
+    // The bucket is empty and r0 has one start on its count.
+    p.refund('r0', t);
+    for (let i = 0; i < RESOURCE_STARTS; i++) p.add('r0', on);
+    const again = run(p, t, t + 120_000);
+    expect(again[0]?.at).toBe(t + REFILL_MS);
+    // Eight more inside the five minutes: the refunded one is off r0's count. The token came back
+    // too: the second follows the first at the gap, not a refill later.
+    expect(again).toHaveLength(RESOURCE_STARTS);
+    expect(again[1]?.at).toBe(t + REFILL_MS + START_GAP_MS);
+  });
+});
+
+describe('StartQueue', () => {
+  afterEach(() => vi.useRealTimers());
+
+  const settle = async (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('grants in turn on its own timer and says the seconds left as they change', async () => {
+    vi.useFakeTimers();
+    const q = new StartQueue(new AbortController().signal);
+    const order: string[] = [];
+    const said: number[] = [];
+    for (let i = 0; i < BUCKET + 1; i++) {
+      const turn = q.enter(`r${i}`, on, (s) => {
+        if (i === BUCKET) said.push(s);
+      });
+      void turn.granted.then((ok) => ok && order.push(`r${i}`));
+    }
+    const first = Math.ceil(REFILL_MS / 1000);
+    await settle(0);
+    expect(order).toEqual(['r0']);
+    expect(said).toEqual([first]);
+    await settle(REFILL_MS - 1);
+    expect(order).toHaveLength(BUCKET);
+    await settle(1);
+    expect(order).toHaveLength(BUCKET + 1);
+    // Counted down a second at a time, to 1 and never 0.
+    expect(said).toEqual(Array.from({ length: first }, (_, i) => first - i));
+  });
+
+  it('one that leaves is told so, and its place costs nothing', async () => {
+    vi.useFakeTimers();
+    const q = new StartQueue(new AbortController().signal);
+    q.enter('a', on, () => {});
+    const b = q.enter('b', on, () => {});
+    const c = q.enter('c', on, () => {});
+    b.leave();
+    expect(await b.granted).toBe(false);
+    await settle(START_GAP_MS);
+    expect(await c.granted).toBe(true);
+  });
+
+  it('sign-out empties the queue and refuses new entries: nothing is granted afterwards', async () => {
+    vi.useFakeTimers();
+    const signedIn = new AbortController();
+    const q = new StartQueue(signedIn.signal);
+    const results: boolean[] = [];
+    void q.enter('a', on, () => {}).granted.then((ok) => results.push(ok));
+    for (const r of ['b', 'c']) void q.enter(r, on, () => {}).granted.then((ok) => results.push(ok));
+    await settle(0);
+    expect(results).toEqual([true]);
+    signedIn.abort();
+    void q.enter('d', on, () => {}).granted.then((ok) => results.push(ok));
+    await settle(10 * 60 * 1000);
+    expect(results).toEqual([true, false, false, false]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

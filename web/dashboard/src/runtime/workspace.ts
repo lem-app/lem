@@ -71,6 +71,7 @@ import {
   writeElsewhere,
   writeRail,
 } from './persist';
+import { StartQueue } from './pacing';
 import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { V2 } from './workspace-format';
@@ -282,6 +283,8 @@ export class Workspaces {
   private readonly store: Storage | null;
   private readonly ended = new AbortController();
   readonly signal: AbortSignal = this.ended.signal;
+  // Ends with the sign-in: a pane still waiting for its turn then never asks for a permit.
+  private readonly queue = new StartQueue(this.signal);
   readonly copy: ProgramCopy;
   private readonly v2: boolean;
   private model: Model = V2.empty;
@@ -767,9 +770,9 @@ export class Workspaces {
     guest?: GuestInfo,
     place?: PlaceAt,
   ): Promise<string> {
-    const framed = await this.frame(machineId, resource, transport, () => true, guest);
-    if (framed === null) throw new DOMException('the open was given up', 'AbortError');
     const id = newTabId();
+    const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
+    if (framed === null) throw new DOMException('the open was given up', 'AbortError');
     const tab: FramedTab = {
       id,
       seq: ++this.seq,
@@ -837,6 +840,7 @@ export class Workspaces {
     machineId: string,
     resource: InventoryItem,
     transport: Transport,
+    tabId: string,
     wanted: () => boolean = () => true,
     guest?: GuestInfo,
   ): Promise<{ conn: ResourceConnection; host: FrameHost } | null> {
@@ -887,6 +891,8 @@ export class Workspaces {
         host,
         limiter: this.limiter,
         transport,
+        queue: this.queue,
+        shown: () => this.shown && this.onScreen().includes(tabId),
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
       });
@@ -1154,17 +1160,17 @@ export class Workspaces {
     this.autoDone();
   }
 
+  private onScreen(): readonly (string | null)[] {
+    const v = this.view;
+    if (this.v2) return this.shownPanes();
+    if (v.full !== null) return [v.full];
+    return v.layout === 'single' || this.narrow ? [narrowTab(v)] : v.panes;
+  }
+
   private wake(): void {
     if (!this.shown || this.signal.aborted) return;
     const v = this.view;
-    const shownIds = this.v2
-      ? this.shownPanes()
-      : v.full !== null
-        ? [v.full]
-        : v.layout === 'single' || this.narrow
-          ? [narrowTab(v)]
-          : v.panes;
-    for (const id of shownIds) {
+    for (const id of this.onScreen()) {
       const t = v.tabs.find((x) => x.id === id);
       if (t !== undefined && t.idle === 'ready' && t.elsewhere !== true && !this.activating.has(t.id))
         void this.activate(t);
@@ -1180,6 +1186,7 @@ export class Workspaces {
         t.machineId,
         item,
         'auto',
+        t.id,
         () => this.view.tabs.some((x) => x.id === t.id && x.idle !== 'ended'),
         t.guest,
       );
