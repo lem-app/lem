@@ -23,6 +23,10 @@ const (
 	NoticeCopyPaused    byte = 6 // program copy is paused while a guest can type
 	NoticeMoreLeft      byte = 7 // count: others who left, not named
 	NoticeMoreViewing   byte = 8 // count: others viewing, not named
+	// The three below say something of the terminal itself, in the frame's fixed words.
+	NoticeHeld    byte = 9  // the screen is as it stood before a long string the program has not ended; nothing follows until it has
+	NoticeLost    byte = 10 // the terminal is lost: the stream ends after this
+	NoticeSizeOff byte = 11 // this frame's size is not the terminal's: refused, or another typist's is in force
 
 	NoticeHead     = 2
 	MaxNoticeItems = 8
@@ -41,6 +45,10 @@ var ErrNotice = errors.New("wire: not a terminal notice")
 func noticeNamed(kind byte) bool { return kind >= NoticeJoinedTyping && kind <= NoticeLeftTyped }
 
 func noticeCounted(kind byte) bool { return kind == NoticeMoreLeft || kind == NoticeMoreViewing }
+
+func noticeFixed(kind byte) bool {
+	return kind == NoticeCopyPaused || kind == NoticeHeld || kind == NoticeLost || kind == NoticeSizeOff
+}
 
 // A name is valid UTF-8 without C0 controls or DEL; the frame cleans it further before showing it.
 func noticeName(b []byte) bool {
@@ -67,7 +75,7 @@ func EncodeNotice(items []NoticeItem) ([]byte, error) {
 			b = append(b, it.Name...)
 		case noticeCounted(it.Kind) && it.Count > 0 && it.Name == "":
 			b = binary.LittleEndian.AppendUint16(append(b, it.Kind, 2), it.Count)
-		case it.Kind == NoticeCopyPaused && it.Count == 0 && it.Name == "":
+		case noticeFixed(it.Kind) && it.Count == 0 && it.Name == "":
 			b = append(b, it.Kind, 0)
 		default:
 			return nil, ErrNotice
@@ -95,7 +103,7 @@ func DecodeNotice(p []byte) ([]NoticeItem, error) {
 			items = append(items, NoticeItem{Kind: kind, Name: string(arg)})
 		case noticeCounted(kind) && len(arg) == 2 && binary.LittleEndian.Uint16(arg) > 0:
 			items = append(items, NoticeItem{Kind: kind, Count: binary.LittleEndian.Uint16(arg)})
-		case kind == NoticeCopyPaused && len(arg) == 0:
+		case noticeFixed(kind) && len(arg) == 0:
 			items = append(items, NoticeItem{Kind: kind})
 		default:
 			return nil, ErrNotice

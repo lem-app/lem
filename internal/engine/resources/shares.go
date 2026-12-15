@@ -4,15 +4,14 @@
 package resources
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -260,8 +259,6 @@ func (m *Manager) shareDisplay(id string) string {
 	return ""
 }
 
-const announceTimeout = 2 * time.Second
-
 // Lines are about people, not attachments, compared with what the owner was last told, so the
 // owner never believes someone who can type cannot, nor that someone present has left.
 
@@ -287,24 +284,29 @@ func (m *Manager) levelLocked(id, sub string) level {
 	return l
 }
 
-// Quoted, so a name like `Bob left, Carol joined (can type)` cannot pass for the line's own text;
-// one that would show empty is Someone.
+// What the frame is given as a name: no control characters, no more than the notice allows,
+// and Someone for one that would show as nothing. The frame draws it in a box of its own, so
+// a name like `Bob left, Carol joined (can type)` cannot pass for the line's own words.
 func shownName(display string) string {
-	d := strings.ReplaceAll(display, `"`, "")
+	d := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(display, ""))
 	if !strings.ContainsFunc(d, isLetterOrDigit) {
 		return "Someone"
 	}
 	if r := []rune(d); len(r) > maxAnnounceName {
-		d = string(r[:maxAnnounceName]) + "…"
+		d = string(r[:maxAnnounceName])
 	}
-	return `"` + d + `"`
+	return d
 }
 
 // Under attMu, so a line reading m.who sees every change it is told of. Best effort: a failed
 // line changes no access.
 func (m *Manager) announceLocked(id string, who presence, attached bool) {
-	n, ok := m.terminals.(provider.TerminalNotifier)
-	if !ok || !who.guest {
+	if !who.guest {
 		return
 	}
 	m.noteMu.Lock()
@@ -320,19 +322,18 @@ func (m *Manager) announceLocked(id string, who presence, attached bool) {
 	if attached && who.mode == string(provider.AttachControl) {
 		c.sawType = true
 	}
-	m.armLocked(id, n, q)
+	m.armLocked(id, q)
 }
 
-const copyPausedText = "program copy is paused while someone else can type here"
-
-func (m *Manager) notice(id string, n provider.TerminalNotifier, text string) {
+// notice queues a notice that says one fixed thing, beside the join lines.
+func (m *Manager) notice(id string, kind byte) {
 	m.noteMu.Lock()
 	defer m.noteMu.Unlock()
 	q := m.queueLocked(id)
-	if !slices.Contains(q.notices, text) {
-		q.notices = append(q.notices, text)
+	if !slices.Contains(q.notices, kind) {
+		q.notices = append(q.notices, kind)
 	}
-	m.armLocked(id, n, q)
+	m.armLocked(id, q)
 }
 
 func (m *Manager) queueLocked(id string) *noteQueue {
@@ -345,18 +346,18 @@ func (m *Manager) queueLocked(id string) *noteQueue {
 }
 
 // Coalesced, so a guest opening and closing streams in a loop cannot flood the owner's screen.
-func (m *Manager) armLocked(id string, n provider.TerminalNotifier, q *noteQueue) {
+func (m *Manager) armLocked(id string, q *noteQueue) {
 	if q.armed || m.hooks.holdNotes {
 		return
 	}
 	q.armed = true
 	wait := announceGap - time.Since(q.last)
-	time.AfterFunc(max(wait, 0), func() { m.flushNotes(id, n) })
+	time.AfterFunc(max(wait, 0), func() { m.flushNotes(id) })
 }
 
-// tmux cuts a line at the client's width; these keep an 80-column line showing what follows.
 var announceGap = 2 * time.Second
 
+// A notice names so many; who is beyond them is counted.
 const (
 	maxNamedDepartures = 2
 	maxAnnounceLines   = 3
@@ -367,7 +368,7 @@ type noteQueue struct {
 	shown   map[string]level
 	changed map[string]*change
 	order   []string
-	notices []string
+	notices []byte
 	armed   bool
 	last    time.Time
 }
@@ -377,75 +378,76 @@ type change struct {
 	sawType bool
 }
 
-type noteKind int
-
-const (
-	noteTyping noteKind = iota
-	noteLeft
-	noteNotice
-	noteOther
-)
-
-type noteItem struct {
-	kind noteKind
-	text string
-}
-
-func personItems(name string, prev, cur level, sawType bool) []noteItem {
+func personItems(name string, prev, cur level, sawType bool) []wire.NoticeItem {
 	if cur == gone {
 		if sawType && prev != typing {
-			return []noteItem{{noteLeft, name + " left (could type)"}}
+			return []wire.NoticeItem{{Kind: wire.NoticeLeftTyped, Name: name}}
 		}
-		return []noteItem{{noteLeft, name + " left"}}
+		return []wire.NoticeItem{{Kind: wire.NoticeLeft, Name: name}}
 	}
-	var out []noteItem
+	var out []wire.NoticeItem
 	gained := prev != typing && (cur == typing || sawType)
 	if gained {
-		out = append(out, noteItem{noteTyping, name + " joined (can type)"})
+		out = append(out, wire.NoticeItem{Kind: wire.NoticeJoinedTyping, Name: name})
 	}
 	switch {
 	case cur == typing:
 	case prev == typing || gained:
-		out = append(out, noteItem{noteOther, name + " now viewing"})
+		out = append(out, wire.NoticeItem{Kind: wire.NoticeNowViewing, Name: name})
 	case prev == gone:
-		out = append(out, noteItem{noteOther, name + " joined (viewing)"})
+		out = append(out, wire.NoticeItem{Kind: wire.NoticeJoinedViewing, Name: name})
 	}
 	return out
 }
 
-// tmux cuts a line at the client's width, so can-type joins come first, then departures. No entry
-// is dropped: each is named or counted.
-func noteLine(items []noteItem) string {
-	var by [noteOther + 1][]string
+// noteLine orders what one notice says: who can now type first, then who left, then what
+// the engine itself has to say, then the rest. No entry is dropped: each is named or
+// counted. A notice holds wire.MaxNoticeItems; what is past that goes in the next.
+func noteLine(items []wire.NoticeItem) [][]wire.NoticeItem {
+	var typed, left, fixed, other []wire.NoticeItem
 	for _, it := range items {
-		by[it.kind] = append(by[it.kind], it.text)
+		switch it.Kind {
+		case wire.NoticeJoinedTyping:
+			typed = append(typed, it)
+		case wire.NoticeLeft, wire.NoticeLeftTyped:
+			left = append(left, it)
+		case wire.NoticeJoinedViewing, wire.NoticeNowViewing:
+			other = append(other, it)
+		default:
+			fixed = append(fixed, it)
+		}
 	}
-	left, other := by[noteLeft], by[noteOther]
 	nl := min(len(left), maxNamedDepartures)
-	parts := append([]string{}, by[noteTyping]...)
+	parts := append([]wire.NoticeItem{}, typed...)
 	parts = append(parts, left[:nl]...)
-	parts = append(parts, by[noteNotice]...)
+	parts = append(parts, fixed...)
 	no := min(len(other), max(maxAnnounceLines-len(parts), 0))
 	parts = append(parts, other[:no]...)
 	if more := len(left) - nl; more > 0 {
-		parts = append(parts, strconv.Itoa(more)+" more left")
+		parts = append(parts, wire.NoticeItem{Kind: wire.NoticeMoreLeft, Count: uint16(min(more, 65535))})
 	}
 	if more := len(other) - no; more > 0 {
-		parts = append(parts, strconv.Itoa(more)+" more viewing")
+		parts = append(parts, wire.NoticeItem{Kind: wire.NoticeMoreViewing, Count: uint16(min(more, 65535))})
 	}
-	return strings.Join(parts, ", ")
+	var out [][]wire.NoticeItem
+	for len(parts) > 0 {
+		n := min(len(parts), wire.MaxNoticeItems)
+		out = append(out, parts[:n])
+		parts = parts[n:]
+	}
+	return out
 }
 
-func (m *Manager) takeNoteLine(id string) string {
+func (m *Manager) takeNoteLine(id string) [][]wire.NoticeItem {
 	m.attMu.Lock()
 	defer m.attMu.Unlock()
 	m.noteMu.Lock()
 	defer m.noteMu.Unlock()
 	q := m.notes[id]
 	if q == nil {
-		return ""
+		return nil
 	}
-	var items []noteItem
+	var items []wire.NoticeItem
 	for _, sub := range q.order {
 		c := q.changed[sub]
 		cur := m.levelLocked(id, sub)
@@ -456,24 +458,28 @@ func (m *Manager) takeNoteLine(id string) string {
 			q.shown[sub] = cur
 		}
 	}
-	for _, t := range q.notices {
-		items = append(items, noteItem{noteNotice, t})
+	for _, k := range q.notices {
+		items = append(items, wire.NoticeItem{Kind: k})
 	}
 	clear(q.changed)
 	q.order, q.notices, q.armed, q.last = nil, nil, false, time.Now()
 	return noteLine(items)
 }
 
-func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
-	text := m.takeNoteLine(id)
-	if text == "" || m.isClosed() {
+// flushNotes tells the owner's attachments who came and went. A guest's are told nothing of
+// the others there.
+func (m *Manager) flushNotes(id string) {
+	lines := m.takeNoteLine(id)
+	if len(lines) == 0 || m.isClosed() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), announceTimeout)
-	defer cancel()
-	err := n.Notify(ctx, id, strings.ToValidUTF8(text, ""))
-	if err != nil {
-		log.Printf("resources: %s: join line: %v", id, err)
+	for _, s := range m.streamsOf(id) {
+		if s.guest {
+			continue
+		}
+		for _, items := range lines {
+			s.Notice(items...)
+		}
 	}
 }
 

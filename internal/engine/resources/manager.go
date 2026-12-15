@@ -100,6 +100,12 @@ type Manager struct {
 	closed    bool
 	closeWait time.Duration
 
+	// The attachments of each terminal, and when one was last sized for an attachment that
+	// found it at another's size.
+	tsMu       sync.Mutex
+	tstreams   map[string]map[*TermStream]struct{}
+	reasserted map[string]time.Time
+
 	cpMu     sync.Mutex
 	typists  map[string]int
 	resuming map[string]*time.Timer
@@ -146,6 +152,12 @@ type hooks struct {
 	afterAdmitApp    func()
 	release          func()
 	holdNotes        bool
+	// Faults for the tests of the controls they take away: a view attachment given a
+	// subscription that can type, and a copy given to whoever's subscription it came on.
+	viewAsTypist bool
+	noCopyPolicy bool
+	// A shorter wait between two sizes forced on one terminal.
+	reassertGap time.Duration
 
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
 	onePool        bool
@@ -217,6 +229,8 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		gone:       map[string]bool{},
 		seenOpens:  map[string]bool{},
 		typists:    map[string]int{},
+		tstreams:   map[string]map[*TermStream]struct{}{},
+		reasserted: map[string]time.Time{},
 		resuming:   map[string]*time.Timer{},
 		changes:    make(chan struct{}, 1),
 		kick:       make(chan struct{}, 1),

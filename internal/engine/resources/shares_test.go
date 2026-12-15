@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 var guest = protocol.Principal{Issuer: owner.Issuer, Subject: "u_guest", Tenant: owner.Tenant}
@@ -316,48 +318,56 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 
 func TestNoteLine(t *testing.T) {
 	parallel(t)
-	l := func(s string) noteItem { return noteItem{noteLeft, s + " left"} }
-	ty := func(s string) noteItem { return noteItem{noteTyping, s + " joined (can type)"} }
-	v := func(s string) noteItem { return noteItem{noteOther, s + " joined (viewing)"} }
-	paused := noteItem{noteNotice, copyPausedText}
+	l := func(s string) wire.NoticeItem { return wire.NoticeItem{Kind: wire.NoticeLeft, Name: s} }
+	ty := func(s string) wire.NoticeItem { return wire.NoticeItem{Kind: wire.NoticeJoinedTyping, Name: s} }
+	v := func(s string) wire.NoticeItem { return wire.NoticeItem{Kind: wire.NoticeJoinedViewing, Name: s} }
+	paused := wire.NoticeItem{Kind: wire.NoticeCopyPaused}
+	moreLeft := func(n uint16) wire.NoticeItem { return wire.NoticeItem{Kind: wire.NoticeMoreLeft, Count: n} }
+	moreViewing := func(n uint16) wire.NoticeItem { return wire.NoticeItem{Kind: wire.NoticeMoreViewing, Count: n} }
+	type line = []wire.NoticeItem
 	for _, tc := range []struct {
-		items []noteItem
-		want  string
+		items line
+		want  []line
 	}{
-		{nil, ""},
-		{[]noteItem{v("A"), v("B")}, "A joined (viewing), B joined (viewing)"},
-		{[]noteItem{v("A"), v("B"), v("C"), v("D"), v("E")}, "A joined (viewing), B joined (viewing), C joined (viewing), 2 more viewing"},
-		{[]noteItem{v("B"), v("C"), v("D"), l("A")}, "A left, B joined (viewing), C joined (viewing), 1 more viewing"},
-		{[]noteItem{l("A"), ty("T")}, "T joined (can type), A left"},
-		{[]noteItem{v("V"), ty("T")}, "T joined (can type), V joined (viewing)"},
-		{[]noteItem{ty("T"), paused, v("V")}, "T joined (can type), " + copyPausedText + ", V joined (viewing)"},
-		{[]noteItem{v("V"), ty("T"), paused, v("W")}, "T joined (can type), " + copyPausedText + ", V joined (viewing), 1 more viewing"},
-		// Many departures: two named, the rest counted, and a can-type
-		// join still shown (the line is cut at the client's width).
-		{[]noteItem{v("V"), l("A"), l("B"), ty("T"), l("C"), l("D"), l("E"), v("W")},
-			"T joined (can type), A left, B left, 3 more left, 2 more viewing"},
-		{[]noteItem{ty("T1"), ty("T2"), ty("T3"), l("A"), ty("T4")},
-			"T1 joined (can type), T2 joined (can type), T3 joined (can type), T4 joined (can type), A left"},
+		{nil, nil},
+		{line{v("A"), v("B")}, []line{{v("A"), v("B")}}},
+		{line{v("A"), v("B"), v("C"), v("D"), v("E")}, []line{{v("A"), v("B"), v("C"), moreViewing(2)}}},
+		{line{v("B"), v("C"), v("D"), l("A")}, []line{{l("A"), v("B"), v("C"), moreViewing(1)}}},
+		{line{l("A"), ty("T")}, []line{{ty("T"), l("A")}}},
+		{line{v("V"), ty("T")}, []line{{ty("T"), v("V")}}},
+		{line{ty("T"), paused, v("V")}, []line{{ty("T"), paused, v("V")}}},
+		{line{v("V"), ty("T"), paused, v("W")}, []line{{ty("T"), paused, v("V"), moreViewing(1)}}},
+		// Many departures: two named, the rest counted, and a can-type join still first.
+		{line{v("V"), l("A"), l("B"), ty("T"), l("C"), l("D"), l("E"), v("W")},
+			[]line{{ty("T"), l("A"), l("B"), moreLeft(3), moreViewing(2)}}},
+		{line{ty("T1"), ty("T2"), ty("T3"), l("A"), ty("T4")}, []line{{ty("T1"), ty("T2"), ty("T3"), ty("T4"), l("A")}}},
+		// More than one notice holds: nobody who can type goes unnamed.
+		{line{ty("1"), ty("2"), ty("3"), ty("4"), ty("5"), ty("6"), ty("7"), ty("8"), ty("9"), l("A")},
+			[]line{{ty("1"), ty("2"), ty("3"), ty("4"), ty("5"), ty("6"), ty("7"), ty("8")}, {ty("9"), l("A")}}},
 	} {
-		if got := noteLine(tc.items); got != tc.want {
-			t.Errorf("noteLine(%v) =\n %q, want\n %q", tc.items, got, tc.want)
+		got := noteLine(tc.items)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("noteLine(%v) =\n %v, want\n %v", tc.items, got, tc.want)
+		}
+		for _, items := range got {
+			if _, err := wire.EncodeNotice(items); err != nil {
+				t.Errorf("noteLine(%v): %v is no notice: %v", tc.items, items, err)
+			}
 		}
 	}
 }
 
-// tmux cuts the line at the client's width: the can-type join must stay within
-// 80 columns even after two 40-character departures.
-func TestNoteLineCanTypeWithin80Columns(t *testing.T) {
+// Whatever a share's display name is, what goes in a notice is a name the wire takes.
+func TestShownNameIsANoticeName(t *testing.T) {
 	parallel(t)
-	long := func(c string) string { return shownName(strings.Repeat(c, maxAnnounceName)) }
-	var items []noteItem
-	items = append(items, personItems(long("A"), viewing, gone, false)...)
-	items = append(items, personItems(long("B"), viewing, gone, false)...)
-	items = append(items, personItems(`"Carol"`, gone, typing, true)...)
-	line := "Lem: " + noteLine(items)
-	shown := string([]rune(line)[:min(80, len([]rune(line)))])
-	if !strings.Contains(shown, `"Carol" joined (can type)`) {
-		t.Fatalf("the can-type join is past column 80 of %q", line)
+	for _, d := range []string{"", " ", "Ada", "a\x1b[31mb", "a\nb", "a\xffb", "\x7f", strings.Repeat("é", 500), `Bob" left, "Carol`, "<img src=x>"} {
+		name := shownName(d)
+		if _, err := wire.EncodeNotice([]wire.NoticeItem{{Kind: wire.NoticeLeft, Name: name}}); err != nil {
+			t.Errorf("shownName(%q) = %q: %v", d, name, err)
+		}
+	}
+	if shownName("\x1b\x07") != "Someone" || shownName("") != "Someone" {
+		t.Error("a name of nothing is not Someone")
 	}
 }
 

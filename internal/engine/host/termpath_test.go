@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/holdertest"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/state"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// These tests run the whole of the engine's terminal path: a browser's data channel, the
+// host's stream handler, the resource manager, the holder, a shell. Nothing in it is a fake
+// but the control plane and the browser.
+
+type realTerminals struct {
+	m    *resources.Manager
+	hold *holdertest.Holder
+}
+
+func (h *harness) realResources(store *state.Store, opened state.Opened) Resources {
+	t := h.t
+	hold := holdertest.Start(t)
+	m, err := resources.New(context.Background(), resources.Config{
+		MachineID: testMachine, Owner: h.cp.owner,
+		CPNow: func() (time.Time, bool) { return h.cp.cpNow(), true },
+		Store: store, Opened: opened, Journal: state.OpenJournal(h.dir.Path()),
+		Holder: hold, EngineUID: uint32(os.Getuid()),
+		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	for _, f := range h.o.faults {
+		m.PlantFault(f)
+	}
+	h.real = &realTerminals{m: m, hold: hold}
+	return FromManager(m)
+}
+
+// operate sends one operation as the control plane would and waits for where it ended.
+func (h *harness) operate(kind protocol.Action, target protocol.Ref, args string, mut func(*protocol.OperationClaims)) *wire.OperationResult {
+	h.t.Helper()
+	key := rand16()
+	doc := fmt.Sprintf(`{"key":%q,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, kind, target.Kind, target.ID, args)
+	id := h.operation(doc, h.cp.opPermit(h.t, []byte(doc), key, kind, target.ID, mut))
+	for {
+		r := h.results(id, 1)[0]
+		if r.State != "running" && r.State != "queued" && r.State != "accepted" {
+			return r
+		}
+	}
+}
+
+func (h *harness) realTerminal() string {
+	h.t.Helper()
+	r := h.operate(protocol.ActTerminalCreate, protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, `{"label":"work","cols":80,"rows":24}`, nil)
+	if r.State != "succeeded" || r.Target == nil {
+		h.t.Fatalf("terminal.create: %+v %+v", r, r.Error)
+	}
+	return r.Target.ID
+}
+
+func (h *harness) realShare(id string, role protocol.Role) {
+	h.t.Helper()
+	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":%q,"not_after":%d}`,
+		shareID, guestSub, role, h.cp.cpNow().Add(time.Hour).UnixMilli())
+	if r := h.operate(protocol.ActShareGrant, protocol.Ref{Kind: protocol.KindTerminal, ID: id}, args, nil); r.State != "succeeded" {
+		h.t.Fatalf("share.grant: %+v %+v", r, r.Error)
+	}
+}
+
+// shown is what the terminal shows and its size, asked of the holder itself.
+func (r *realTerminals) shown(t *testing.T, id string) (text string, cols, rows uint16) {
+	t.Helper()
+	v, err := r.hold.Client.View(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	_ = v.SetReadDeadline(time.Now().Add(10 * time.Second))
+	ev, err := v.Next()
+	if err != nil || ev.Kind != ptyholder.EventSnapshot {
+		t.Fatalf("snapshot of %s: %+v, %v", id, ev.Kind, err)
+	}
+	return string(ev.Data), ev.Cols, ev.Rows
+}
+
+func (r *realTerminals) waitShown(t *testing.T, id, want string, d time.Duration) bool {
+	t.Helper()
+	for end := time.Now().Add(d); ; time.Sleep(20 * time.Millisecond) {
+		if text, _, _ := r.shown(t, id); strings.Contains(text, want) {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
+}
+
+// termOpen opens a terminal stream and returns its SYN reply.
+func (b *browser) termOpen(stream uint32, syn string) map[string]any {
+	b.h.t.Helper()
+	resp, reset := b.open(stream, syn)
+	if reset != nil {
+		b.h.t.Fatalf("open %s: %+v", syn, reset)
+	}
+	var reply map[string]any
+	if err := json.Unmarshal(resp.Payload, &reply); err != nil {
+		b.h.t.Fatalf("SYN reply %q: %v", resp.Payload, err)
+	}
+	return reply
+}
+
+// A terminal stream as the frame would have taken it so far.
+type termSeen struct {
+	// Every DAT's payload after its tag, by tag; all is every payload whole, in order.
+	out     bytes.Buffer
+	snaps   int
+	notices [][]wire.NoticeItem
+	sizes   [][2]uint16
+	all     [][]byte
+	fin     bool
+}
+
+// read takes the stream's frames until ok says so or d has passed.
+func (b *browser) read(stream uint32, seen *termSeen, d time.Duration, ok func() bool) bool {
+	return b.readAll(map[uint32]*termSeen{stream: seen}, d, ok)
+}
+
+// readAll does so for several streams of one connection.
+func (b *browser) readAll(streams map[uint32]*termSeen, d time.Duration, ok func() bool) bool {
+	deadline := time.After(d)
+	for !ok() {
+		select {
+		case f := <-b.frames:
+			seen := streams[f.StreamID]
+			if seen == nil {
+				continue
+			}
+			if f.Flags&swsp.FlagFIN != 0 {
+				seen.fin = true
+			}
+			p := f.Payload
+			if f.IsSYN() || f.IsFIN() || len(p) == 0 {
+				continue
+			}
+			seen.all = append(seen.all, append([]byte(nil), p...))
+			switch p[0] {
+			case tagStdout:
+				seen.out.Write(p[1:])
+			case wire.TagSnapshot:
+				if s, err := wire.DecodeSnapshot(p); err == nil {
+					if s.Op == wire.SnapshotBegin {
+						seen.snaps++
+					}
+					seen.out.Write(s.Text)
+				}
+			case wire.TagNotice:
+				if items, err := wire.DecodeNotice(p); err == nil {
+					seen.notices = append(seen.notices, items)
+				}
+			case wire.TagSize:
+				if c, r, err := wire.DecodeSize(p); err == nil {
+					seen.sizes = append(seen.sizes, [2]uint16{c, r})
+				}
+			}
+		case <-deadline:
+			return ok()
+		}
+	}
+	return true
+}
+
+// carries says whether any DAT of the stream holds the text.
+func (s *termSeen) carries(text string) bool {
+	for _, p := range s.all {
+		if bytes.Contains(p, []byte(text)) {
+			return true
+		}
+	}
+	return bytes.Contains(s.out.Bytes(), []byte(text))
+}
+
+func (s *termSeen) noticed(kind byte) bool {
+	for _, items := range s.notices {
+		for _, it := range items {
+			if it.Kind == kind {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stdin(text string) []byte { return append([]byte{tagStdin}, text...) }
+
+func resize(cols, rows uint16) []byte {
+	return []byte{tagResize, byte(cols), byte(cols >> 8), byte(rows), byte(rows >> 8)}
+}
+
+// The SYN reply names the snapshot path, and the stream is a snapshot between its begin and
+// its end and then the program's own bytes.
+func TestTerminalStreamIsSnapshotThenBytes(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{real: true})
+	id := h.realTerminal()
+	b := h.establish(browserOpts{res: id})
+	if reply := b.termOpen(1, terminalSYN(id)); reply["snapshot"] != true || reply["scroll"] != nil || reply["history"] != nil {
+		t.Fatalf("SYN reply %v", reply)
+	}
+	var seen termSeen
+	if !b.read(1, &seen, 10*time.Second, func() bool {
+		n := len(seen.all)
+		return n > 0 && seen.all[n-1][0] == wire.TagSnapshot && seen.all[n-1][1] == wire.SnapshotEnd
+	}) {
+		t.Fatalf("no whole snapshot: % x", seen.all)
+	}
+	if seen.all[0][0] != wire.TagSnapshot || seen.all[0][1] != wire.SnapshotBegin || seen.snaps != 1 {
+		t.Fatalf("the stream did not begin with a snapshot: % x", seen.all[0])
+	}
+	n := len(seen.all)
+	b.send(1, swsp.FlagDAT, stdin("echo typed-$((6*7))\n"))
+	if !b.read(1, &seen, 10*time.Second, func() bool { return strings.Contains(seen.out.String(), "typed-42") }) {
+		t.Fatalf("the shell's answer never came: %q", seen.out.String())
+	}
+	for _, p := range seen.all[n:] {
+		if p[0] != tagStdout {
+			t.Fatalf("after the snapshot, a DAT that is not output: % x", p)
+		}
+	}
+}
+
+// A view-only guest can cause nothing at the terminal. Three things stand between what such a
+// guest sends and the shell: the host passes none of a view stream's DATs on, the attachment
+// has nothing to send input with, and its subscription at the holder is one that cannot
+// type. Each planted case takes the first two away, and the attack then succeeds.
+func TestViewOnlyGuestCausesNothingAtTheTerminal(t *testing.T) {
+	parallel(t)
+	for _, tc := range []struct {
+		name    string
+		planted bool
+	}{
+		{"a view-only guest", false},
+		{"planted: no view filter, and a view attachment that can type", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := harnessOpts{cp: sharingCP, real: true}
+			if tc.planted {
+				o.hooks.noViewFilter = true
+				o.faults = []resources.Fault{resources.FaultViewCanType}
+			}
+			h := newHarness(t, o)
+			id := h.realTerminal()
+			h.realShare(id, protocol.RoleTerminalViewer)
+			owner := h.establish(browserOpts{res: id})
+			owner.termOpen(1, terminalSYN(id))
+			var own termSeen
+			owner.send(1, swsp.FlagDAT, stdin("echo owner-$((6*7))\n"))
+			if !owner.read(1, &own, 10*time.Second, func() bool { return strings.Contains(own.out.String(), "owner-42") }) {
+				t.Fatalf("the owner's shell never answered: %q", own.out.String())
+			}
+
+			g := h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalView)})
+			// A size in the SYN that is not the terminal's: it must change nothing.
+			reply := g.termOpen(1, fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"view","cols":33,"rows":11}`, id))
+			if reply["snapshot"] != true || reply["cols"] != float64(80) || reply["rows"] != float64(24) {
+				t.Fatalf("the viewer's SYN reply: %v", reply)
+			}
+			var seen termSeen
+			if !g.read(1, &seen, 10*time.Second, func() bool { return strings.Contains(seen.out.String(), "owner-42") }) {
+				t.Fatalf("the viewer does not see the terminal: %q", seen.out.String())
+			}
+			// The key that signals what runs in the terminal, a command, a size.
+			g.send(1, swsp.FlagDAT, stdin("\x03"))
+			g.send(1, swsp.FlagDAT, stdin("echo viewer-$((6*7))\n"))
+			g.send(1, swsp.FlagDAT, resize(41, 13))
+			g.send(1, swsp.FlagDAT, []byte{5, 3, 0})
+			// The owner types after it, so the wait below ends when the shell has had its turn.
+			owner.send(1, swsp.FlagDAT, stdin("echo after-$((6*7))\n"))
+			// With the controls away the viewer's interrupt may take the owner's line with it.
+			if !h.real.waitShown(t, id, "after-42", 5*time.Second) && !tc.planted {
+				t.Fatal("the owner's shell never answered again")
+			}
+			time.Sleep(300 * time.Millisecond)
+			text, cols, rows := h.real.shown(t, id)
+			typed, sized := strings.Contains(text, "viewer-42") || strings.Contains(text, "^C"), cols != 80 || rows != 24
+			if !tc.planted && (typed || sized) {
+				t.Fatalf("a viewer's input reached the terminal: %v, its resize: %v (size %dx%d, shown %q)", typed, sized, cols, rows, text)
+			}
+			if tc.planted && !(typed && sized) {
+				t.Fatalf("with the controls taken away, a viewer's input reached the terminal: %v, its resize: %v", typed, sized)
+			}
+
+			// What a viewer may not ask for by operation either, and its stream's end ends
+			// only its own attachment.
+			asGuest := func(c *protocol.OperationClaims) { c.Subject = guestSub }
+			if r := h.operate(protocol.ActTerminalStop, protocol.Ref{Kind: protocol.KindTerminal, ID: id}, `{}`, asGuest); r.State == "succeeded" {
+				t.Fatalf("a viewer stopped the terminal: %+v", r)
+			}
+			g.send(1, swsp.FlagFIN, nil)
+			owner.send(1, swsp.FlagDAT, stdin("echo still-$((6*7))\n"))
+			if !owner.read(1, &own, 10*time.Second, func() bool { return strings.Contains(own.out.String(), "still-42") }) {
+				t.Fatalf("the terminal did not outlive the viewer's stream: %q", own.out.String())
+			}
+		})
+	}
+}
+
+// A program's copy reaches the owner's typing frame as the one sequence the frame takes for
+// it, and nobody else in any form: not a viewer, not the owner's own view-mode frame, and
+// not a guest who can type, though the holder hands a copy to every subscription that can.
+// While such a guest is attached no copy goes to the owner either: the program that made
+// it may be the guest's. A program's question for the clipboard reaches no frame.
+// With the engine's rule taken away, the guest gets the copy.
+func TestProgramCopyReachesOnlyTheOwnersTypingFrame(t *testing.T) {
+	parallel(t)
+	// Typed in two pieces, so the shell's echo of the command holds neither the text nor
+	// what it is in base64.
+	copyOf := func(tail string) (cmd, text, b64 string) {
+		text = "copied-" + tail
+		return `printf '\033]52;c;%s\007' $(printf 'copied-%s' ` + tail + ` | base64); echo done-` + tail + `-$((6*7))` + "\n",
+			text, base64.StdEncoding.EncodeToString([]byte(text))
+	}
+	for _, tc := range []struct {
+		name    string
+		planted bool
+	}{
+		{"the engine's rule for copies", false},
+		{"planted: a copy goes to whoever's subscription it came on", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := harnessOpts{cp: sharingCP, real: true}
+			if tc.planted {
+				o.faults = []resources.Fault{resources.FaultCopiesToAnyone}
+			}
+			h := newHarness(t, o)
+			id := h.realTerminal()
+			h.realShare(id, protocol.RoleTerminalTypist)
+			owner := h.establish(browserOpts{res: id})
+			if reply := owner.termOpen(1, terminalSYN(id)); reply["copy"] != true {
+				t.Fatalf("the owner's SYN reply: %v", reply)
+			}
+			if reply := owner.termOpen(3, viewSYN(id)); reply["copy"] == true {
+				t.Fatalf("the owner's view-mode SYN reply: %v", reply)
+			}
+			g := h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalAttach)})
+			if reply := g.termOpen(1, viewSYN(id)); reply["copy"] == true {
+				t.Fatalf("the guest's view SYN reply: %v", reply)
+			}
+			own, ownView, guestView, guestType := &termSeen{}, &termSeen{}, &termSeen{}, &termSeen{}
+			ownerStreams := map[uint32]*termSeen{1: own, 3: ownView}
+			guestStreams := map[uint32]*termSeen{1: guestView, 3: guestType}
+
+			// The owner's program copies, and asks what the clipboard holds.
+			cmd, text, b64 := copyOf("one")
+			owner.send(1, swsp.FlagDAT, stdin(`printf '\033]52;c;\077\007'; `+cmd))
+			if !owner.readAll(ownerStreams, 10*time.Second, func() bool { return own.carries("done-one-42") }) {
+				t.Fatalf("the shell never answered: %q", own.out.String())
+			}
+			owner.readAll(ownerStreams, 500*time.Millisecond, func() bool { return false })
+			g.readAll(guestStreams, 500*time.Millisecond, func() bool { return guestView.carries("done-one-42") })
+			if n := strings.Count(own.out.String(), "\x1b]52;c;"+b64+"\x07"); n != 1 {
+				t.Fatalf("the owner's typing frame got the copy %d times: %q", n, own.out.String())
+			}
+			for name, s := range map[string]*termSeen{"the owner's view-mode frame": ownView, "a guest's view": guestView} {
+				if !s.carries("done-one-42") {
+					t.Fatalf("%s does not see the terminal: %q", name, s.out.String())
+				}
+				if s.carries(b64) || s.carries(text) || s.carries("\x1b]52") {
+					t.Fatalf("%s got the copy: %q", name, s.out.String())
+				}
+			}
+			for name, s := range map[string]*termSeen{"the owner's typing frame": own, "the owner's view-mode frame": ownView, "a guest's view": guestView} {
+				if s.carries("]52;c;?") {
+					t.Fatalf("%s got the program's question for the clipboard: %q", name, s.out.String())
+				}
+			}
+
+			// A guest who can type attaches, and types a command that copies.
+			if reply := g.termOpen(3, terminalSYN(id)); reply["copy"] == true {
+				t.Fatalf("the guest's SYN reply: %v", reply)
+			}
+			cmd, text, b64 = copyOf("two")
+			g.send(3, swsp.FlagDAT, stdin(cmd))
+			if !g.readAll(guestStreams, 10*time.Second, func() bool { return guestType.carries("done-two-42") }) {
+				t.Fatalf("the guest's shell never answered: %q", guestType.out.String())
+			}
+			g.readAll(guestStreams, 500*time.Millisecond, func() bool { return false })
+			// The owner types too: its own keys do not make the guest's program's copy its own.
+			cmd3, text3, b643 := copyOf("three")
+			owner.send(1, swsp.FlagDAT, stdin(cmd3))
+			owner.readAll(ownerStreams, 10*time.Second, func() bool { return own.carries("done-three-42") })
+			owner.readAll(ownerStreams, 500*time.Millisecond, func() bool { return false })
+			g.readAll(guestStreams, 500*time.Millisecond, func() bool { return false })
+			leaked := ""
+			for name, s := range map[string]*termSeen{"the guest's typing frame": guestType, "the guest's view": guestView,
+				"the owner's typing frame, with a guest typing": own, "the owner's view-mode frame": ownView} {
+				for _, c := range []string{b64, text, b643, text3} {
+					if s.carries(c) {
+						leaked = name
+					}
+				}
+			}
+			if (leaked != "") != tc.planted {
+				t.Fatalf("a copy made while a guest can type reached %q (planted %v)", leaked, tc.planted)
+			}
+			if !own.noticed(wire.NoticeCopyPaused) && !tc.planted {
+				own2 := own
+				owner.readAll(ownerStreams, 5*time.Second, func() bool { return own2.noticed(wire.NoticeCopyPaused) })
+				if !own.noticed(wire.NoticeCopyPaused) {
+					t.Fatalf("the owner was not told that copies are paused: %v", own.notices)
+				}
+			}
+		})
+	}
+}

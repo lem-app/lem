@@ -430,3 +430,10 @@ func (t *Typist) Signal(name string) error {
 // SetReadDeadline bounds the wait of Next; a snapshot can be a while coming when the program
 // is in the middle of a very long string.
 func (v *View) SetReadDeadline(t time.Time) error { return v.conn.SetReadDeadline(t) }
+
+// Pending is how much of this typist's input the holder has not yet said the terminal took.
+func (t *Typist) Pending() int {
+	t.win.mu.Lock()
+	defer t.win.mu.Unlock()
+	return t.win.out
+}

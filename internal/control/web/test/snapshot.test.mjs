@@ -333,7 +333,7 @@ test('tag 9: the frame accepts exactly the vectors marked ok, with their items',
         assert.deepEqual(items, c.items, c.id);
         assert.equal(typeof noticeText(items), 'string');
     }
-    assert.ok(ok >= 8 && cases.length >= 16);
+    assert.ok(ok >= 11 && cases.length >= 16);
     assert.equal(NOTICE.maxItems, 8);
     assert.equal(NOTICE.maxName, 160);
 });
@@ -358,6 +358,30 @@ test('noticeText: the frame\'s own words around a name or a count', () => {
         { t: 'Eve joined viewing Ada', name: true }, { t: ' joined (viewing)', name: false }, { t: ', ', name: false },
         { t: 'program copy paused', name: false },
     ]);
+});
+
+// What lets an engine send a kind a frame does not know yet: such a frame shows nothing for it
+// and goes on. Kinds 9 to 11 reached frames that had only 1 to 8 this way.
+test('tag 9: a kind above the table is no notice and no error, alone or beside known kinds', () => {
+    for (const kind of [12, 13, 64, 255]) {
+        for (const arg of [[], [0x50, 0x00], [0x41]]) {
+            const item = [kind, arg.length, ...arg];
+            assert.equal(noticeMessage(Uint8Array.from([9, 1, ...item])), null, `kind ${kind}`);
+            assert.equal(noticeMessage(Uint8Array.from([9, 2, 4, 1, 0x41, ...item])), null, `kind ${kind} after a known one`);
+            assert.equal(noticeMessage(Uint8Array.from([9, 2, ...item, 6, 0])), null, `kind ${kind} before a known one`);
+        }
+    }
+});
+
+test('tag 9: the kinds about the terminal itself say fixed words', () => {
+    assert.equal(noticeText([{ kind: 9 }]), 'Output held until a program finishes a long sequence');
+    assert.equal(noticeText([{ kind: 10 }]), 'This terminal was lost');
+    assert.equal(noticeText([{ kind: 11 }]), 'This window\'s size is not the terminal\'s');
+    const short = (items) => noticeSummary(items).map((p) => p.t).join('');
+    assert.equal(short([{ kind: 9 }]), 'Output held');
+    assert.equal(short([{ kind: 10 }]), 'Terminal lost');
+    assert.equal(short([{ kind: 11 }, { kind: 11 }]), 'Size not applied');
+    assert.equal(short([{ kind: 1, name: 'A' }, { kind: 11 }, { kind: 6 }]), '1 joined, size not applied, copy paused');
 });
 
 test('noticeSummary: the notice without names, in the frame\'s words alone', () => {

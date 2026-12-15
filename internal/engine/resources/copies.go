@@ -5,8 +5,24 @@ package resources
 
 import "time"
 
+const (
+	// The frame writes at most one copy every 250 ms; a program that makes them faster
+	// only loses copies.
+	CopyRate  = 4
+	CopyBurst = 4
+	// A copy is the user's only just after the user typed.
+	CopyInputWindow = 4 * time.Second
+)
+
 // A typist who reconnects within it costs no pause and resume.
 var copyResumeDelay = 3 * time.Second
+
+// While a guest who can type is attached, and a moment after, no copy goes to anyone.
+func (m *Manager) copiesPaused(id string) bool {
+	m.cpMu.Lock()
+	defer m.cpMu.Unlock()
+	return m.typists[id] > 0 || m.resuming[id] != nil
+}
 
 // The frame counts only the user's own acts as input; a program that queries the terminal
 // would otherwise keep the watch reading for as long as it runs. What could be a key counts.

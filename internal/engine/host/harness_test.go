@@ -34,6 +34,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -889,6 +890,10 @@ type harnessOpts struct {
 	logToStderr bool
 	logTo       io.Writer // capture the engine's log (log.Logger serialises writes)
 	res         func(*fakeResources)
+	// The resource side is the real one, over a holder of its own, with these controls of
+	// it taken away.
+	real   bool
+	faults []resources.Fault
 }
 
 type harness struct {
@@ -896,6 +901,7 @@ type harness struct {
 	o      harnessOpts
 	cp     *fakeCP
 	res    *fakeResources
+	real   *realTerminals
 	clock  *fakeClock
 	dir    *devstate.Dir
 	key    *devstate.DeviceKey
@@ -967,9 +973,13 @@ func (h *harness) start() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, _, err := state.Open(h.dir.Path(), true, time.Now())
+	store, opened, err := state.Open(h.dir.Path(), true, time.Now())
 	if err != nil {
 		t.Fatal(err)
+	}
+	var res Resources = h.res
+	if h.o.real {
+		res = h.realResources(store, opened)
 	}
 	h.res.mu.Lock()
 	h.res.store = store
@@ -991,7 +1001,7 @@ func (h *harness) start() {
 		}
 	}
 	cfg := Config{
-		Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: h.res,
+		Dir: h.dir, Key: h.key, Enrollment: enr, Policy: pol, Resources: res,
 		EngineVersion: "lem-test", WallClock: h.o.wall,
 		BackoffMin: h.o.backoffMin, BackoffMax: h.o.backoffMax,
 		hooks: hk,

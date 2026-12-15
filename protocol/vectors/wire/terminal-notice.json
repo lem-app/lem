@@ -67,6 +67,36 @@
       ]
     },
     {
+      "id": "held",
+      "hex": "09010900",
+      "ok": true,
+      "items": [
+        {
+          "kind": 9
+        }
+      ]
+    },
+    {
+      "id": "lost",
+      "hex": "09010a00",
+      "ok": true,
+      "items": [
+        {
+          "kind": 10
+        }
+      ]
+    },
+    {
+      "id": "size-off",
+      "hex": "09010b00",
+      "ok": true,
+      "items": [
+        {
+          "kind": 11
+        }
+      ]
+    },
+    {
       "id": "more-left",
       "hex": "090107020300",
       "ok": true,
@@ -203,8 +233,33 @@
       "ok": false
     },
     {
-      "id": "kind-9",
+      "id": "kind-12",
+      "hex": "09010c00",
+      "ok": false
+    },
+    {
+      "id": "kind-255",
+      "hex": "0901ff00",
+      "ok": false
+    },
+    {
+      "id": "kind-12-beside-a-known-one",
+      "hex": "09020401610c00",
+      "ok": false
+    },
+    {
+      "id": "held-with-arg",
       "hex": "0901090161",
+      "ok": false
+    },
+    {
+      "id": "lost-with-arg",
+      "hex": "09010a0161",
+      "ok": false
+    },
+    {
+      "id": "size-off-with-arg",
+      "hex": "09010b025000",
       "ok": false
     },
     {

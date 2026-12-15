@@ -12,6 +12,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Only the verifier can make a live *protocol.ConnectionLease; this lets the package tests drive these paths.
@@ -89,13 +90,13 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", attachLimitMsg)
 	}
 	// The engine's permission is the kind of subscription: a view attachment is given one
-	// that has no way to type, size or signal.
-	s, err := m.openStream(ctx, ref.ID, mode == provider.AttachView, m.acquire(ref.ID, who))
+	// that has no way to type, size or signal. A program's copies go to the owner's typing
+	// attachments that asked for them, and to no one else's.
+	s, err := m.openStream(ctx, ref.ID, mode == provider.AttachView, cols, rows, guest,
+		copies && !guest && mode == provider.AttachControl, m.acquire(ref.ID, who))
 	if err != nil {
 		return nil, err
 	}
-	// The frame is drawn at the size it asked for, so that is asked of the terminal.
-	s.Resize(cols, rows)
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
 		_ = s.Close()
@@ -174,8 +175,8 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		typist := who.guest && who.mode == string(provider.AttachControl)
 		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
-		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
-			m.notice(id, n, copyPausedText)
+		if first {
+			m.notice(id, wire.NoticeCopyPaused)
 		}
 		return func() {
 			defer m.attWG.Done()
