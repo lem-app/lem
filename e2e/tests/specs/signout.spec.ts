@@ -21,7 +21,7 @@ test('sign-out: the live terminal is closed by its host within seconds, and the 
   await signOut(page);
   await expect(page.getByRole('link', { name: 'Sign in with Test IdP' })).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => log('b-engine.log').slice(before), { timeout: 10_000, message: 'the attachment outlived sign-out' }).toMatch(
-    /Shell exited/,
+    /attachment ended/,
   );
   expect(page.frames().filter((f) => onSuffix(f.url()))).toEqual([]);
   console.log(`host closed the connection within ${Date.now() - start} ms of sign-out`);
@@ -47,7 +47,7 @@ test('a signaling blip, then the session ends elsewhere: the kept terminal ends 
   expect(await page.evaluate(async () => (await fetch('/auth/logout', { method: 'POST' })).status)).toBe(204);
   await expect(tab(page, t), 'the terminal outlived the session').not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
   await expect.poll(() => log('a-engine.log').slice(before), { timeout: 20_000, message: 'the host kept the attachment' }).toMatch(
-    /Shell exited/,
+    /attachment ended/,
   );
   console.log(`the kept terminal ended ${Date.now() - start} ms after the session did`);
   sig.release();

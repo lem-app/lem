@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -480,6 +481,9 @@ func (s *TermStream) finish() {
 		_ = next.Close()
 	}
 	s.m.dropStream(s)
+	// One line for each attachment that ends, whoever ended it: what an operator, and a
+	// test, reads to know the machine let go.
+	log.Printf("resources: %s: attachment ended", s.id)
 	close(s.out)
 	s.once.Do(func() { close(s.done) })
 	s.mu.Lock()

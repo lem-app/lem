@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -98,4 +99,8 @@ func Find(ss []wire.ShareView, id string) (wire.ShareView, bool) {
 
 var ansi = regexp.MustCompile(`\x1b(\[[0-9;?<=>!]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()*+][0-9A-Za-z]|[@-Z\\-_])`)
 
-func Plain(s string) string { return ansi.ReplaceAllString(s, "") }
+// A shell that turns bracketed paste off before it runs a line leaves a lone carriage return
+// at the start of the next: that is taken out too, so a line's start is after "\n".
+func Plain(s string) string {
+	return strings.ReplaceAll(ansi.ReplaceAllString(s, ""), "\n\r", "\n")
+}

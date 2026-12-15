@@ -46,7 +46,9 @@ type Terminal struct {
 	out  bytes.Buffer
 	fin  []byte
 	hist []wire.HistoryAnswer
-	SYN  SynReply
+	// What the frame was told beside the terminal's grid (tag 9), in order.
+	Notices [][]wire.NoticeItem
+	SYN     SynReply
 }
 
 // SynReply mirrors internal/engine/host synReply.
@@ -102,6 +104,10 @@ func (t *Terminal) take(f swsp.Frame) {
 					t.out.Reset()
 				}
 				t.out.Write(s.Text)
+			}
+		case wire.TagNotice:
+			if items, err := wire.DecodeNotice(f.Payload); err == nil {
+				t.Notices = append(t.Notices, items)
 			}
 		case wire.TagHistory:
 			if a, err := wire.DecodeHistoryAnswer(f.Payload); err == nil {
@@ -188,6 +194,36 @@ func (t *Terminal) Until(what string, d time.Duration, cond func(string) bool) (
 		}
 	}
 	return t.out.String(), nil
+}
+
+// Told waits for a notice that says one of the kinds of name ("" for a kind that names no one).
+func (t *Terminal) Told(name string, d time.Duration, kinds ...byte) error {
+	told := func() bool {
+		for _, items := range t.Notices {
+			for _, it := range items {
+				if bytes.IndexByte(kinds, it.Kind) >= 0 && it.Name == name {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(d)
+	for !told() {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return fmt.Errorf("no such notice; told %+v", t.Notices)
+		}
+		f, err := t.Next(left)
+		if err != nil {
+			return fmt.Errorf("%w; told %+v", err, t.Notices)
+		}
+		t.take(f)
+		if f.IsFIN() && !told() {
+			return errors.New("the attachment ended")
+		}
+	}
+	return nil
 }
 
 func (t *Terminal) Ended(d time.Duration) error {
