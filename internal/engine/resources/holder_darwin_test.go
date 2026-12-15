@@ -23,22 +23,24 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // The holder on a live macOS kernel: its terminal, its exit status, and who the kernel says
 // is at the other end of its socket. Here because the macOS job runs this package's Darwin
 // tests by name; the holder's own tests run on Linux.
 
-// A screen that keeps nothing: every offset is between sequences and a snapshot is empty.
+// A screen that keeps nothing: every offset is between sequences and a snapshot is empty,
+// which is not the same as none.
 type darwinScreen struct{ n uint64 }
 
 func (s *darwinScreen) Write(p []byte) ([]byte, uint64) { s.n += uint64(len(p)); return p, s.n }
-func (s *darwinScreen) Snapshot() []byte                 { return nil }
-func (s *darwinScreen) Resize(uint16, uint16) error      { return nil }
-func (s *darwinScreen) Fault() error                     { return nil }
-func (s *darwinScreen) Effects() ptyholder.Effects { return ptyholder.Effects{} }
-func (s *darwinScreen) Memory() uint64             { return 0 }
-func (s *darwinScreen) Close()                     {}
+func (s *darwinScreen) Snapshot() []byte                { return []byte{} }
+func (s *darwinScreen) Resize(uint16, uint16) error     { return nil }
+func (s *darwinScreen) Fault() error                    { return nil }
+func (s *darwinScreen) Effects() screen.Effects         { return screen.Effects{} }
+func (s *darwinScreen) Memory() uint64                  { return 0 }
+func (s *darwinScreen) Close()                          {}
 
 func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	// Short: a socket's path is limited to 104 bytes, and TMPDIR's is long.

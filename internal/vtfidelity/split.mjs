@@ -10,10 +10,13 @@
 //
 //   node split.mjs CASES.json
 //
-// CASES.json: [{ hex, cuts, long }], cuts an optional list of lists of places to cut at instead of
-// every place. Output: [{ whole, cut }] in the cases' order: the clipboard strings found fed
+// CASES.json: [{ hex, cuts, long, snapshot }], cuts an optional list of lists of places to cut at
+// instead of every place. With snapshot, also hex, the case is what the frame feeds xterm.js at an
+// attach: its own reset, the snapshot and its own end of one, each in a write, and then hex, cut
+// at cuts. Output: [{ whole, cut }] in the cases' order: the clipboard strings found fed
 // whole, and the first cutting that found any, as { at, found }, or null.
 import { readFileSync } from 'node:fs';
+import { SNAPSHOT_END, SNAPSHOT_RESET } from '../control/web/term.js';
 import { frameTerminal, write } from './frame.mjs';
 
 const PARSE = 131072;
@@ -40,7 +43,15 @@ function pieces(data, cuts) {
 }
 
 async function run(c) {
-    const data = Buffer.from(c.hex, 'hex');
+    let data = Buffer.from(c.hex, 'hex');
+    if (c.snapshot !== undefined) {
+        const head = [Buffer.from(SNAPSHOT_RESET), Buffer.from(c.snapshot, 'hex'), Buffer.from(SNAPSHOT_END)];
+        const before = [];
+        for (const h of head) before.push((before.at(-1) ?? 0) + h.length);
+        const at = before.at(-1);
+        c = { ...c, cuts: (c.cuts ?? [[]]).map((cuts) => [...before, ...cuts.map((n) => at + n)]) };
+        data = Buffer.concat([...head, data]);
+    }
     const whole = await found([data]);
     const tries = [];
     if (c.cuts) {

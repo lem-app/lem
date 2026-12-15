@@ -28,6 +28,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 type Config struct {
@@ -91,6 +92,8 @@ type Server struct {
 	conns    int
 
 	used, usedPeak, peakOfTerm, resyncs, pauses, restarts, viewSnaps atomic.Int64
+	// The emulator cannot make a screen for any terminal, and said why once.
+	noEmulator atomic.Bool
 
 	snapMu                       sync.Mutex
 	snapView, snapType, snapPeak int64
@@ -234,7 +237,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: pty.Setsize,
-		id:    Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -501,7 +504,13 @@ func control(c io.ReadWriter, b backend) {
 	}
 }
 
-func (s *Server) info() Info { return s.id }
+func (s *Server) info() Info {
+	id := s.id
+	if s.noEmulator.Load() {
+		id.Emulator = false
+	}
+	return id
+}
 
 func (s *Server) term(id string) *term {
 	s.mu.Lock()
@@ -523,7 +532,7 @@ func (s *Server) list() listMsg {
 		terms = append(terms, t)
 	}
 	s.mu.Unlock()
-	out := listMsg{Info: s.id, Terminals: []TermInfo{}}
+	out := listMsg{Info: s.info(), Terminals: []TermInfo{}}
 	for _, t := range terms {
 		out.Terminals = append(out.Terminals, t.info())
 	}
@@ -568,8 +577,8 @@ func (s *Server) create(m createMsg) (TermInfo, *Error) {
 	if s.cfg.NewScreen == nil {
 		return TermInfo{}, errf(CodeUnsupported, "this build has no terminal emulator")
 	}
-	if _, held := s.screens(); held >= s.lim.ScreenBytes {
-		return TermInfo{}, errf(CodeExhausted, "the terminals' screens hold %d bytes", held)
+	if s.noEmulator.Load() {
+		return TermInfo{}, errf(CodeUnsupported, "the terminal emulator cannot run in this holder")
 	}
 	cwd, err := hostuser.ResolveCwd(m.Cwd, s.cfg.User.UID, s.cfg.User.Home, nil)
 	if err != nil {
@@ -647,8 +656,7 @@ func (s *Server) start(m createMsg, shell, cwd string) (t *term, e *Error) {
 		scr, err = s.cfg.NewScreen(m.Cols, m.Rows)
 	}()
 	if err != nil {
-		s.logf("holder: screen for %s: %v", m.ID, err)
-		return nil, errf(CodeInternal, "terminal could not be created")
+		return nil, s.noScreen(m.ID, err)
 	}
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = cwd
@@ -662,6 +670,29 @@ func (s *Server) start(m createMsg, shell, cwd string) (t *term, e *Error) {
 	return &term{srv: s, id: m.ID, pid: cmd.Process.Pid, pty: f, cmd: cmd, cols: m.Cols, rows: m.Rows, scr: scr,
 		subs: map[*sub]struct{}{}, running: true, exited: make(chan struct{}),
 		inWake: make(chan struct{}, 1), readDone: make(chan struct{}), done: make(chan struct{})}, nil
+}
+
+// noScreen is the refusal for a terminal the emulator made no screen for. The emulator bounds
+// its own memory, so a size it has no room for and a machine that is full are refusals like
+// the holder's own, not failures. A module that is not the pinned one, or whose memory is not
+// counted, can make no terminal at all: the holder says so once, and from then on answers as
+// one without an emulator. None of it holds what a terminal showed: there is no terminal yet.
+func (s *Server) noScreen(id string, err error) *Error {
+	switch {
+	case errors.Is(err, screen.ErrSize):
+		return errf(CodeInvalid, "a terminal of that size does not fit in a terminal's memory")
+	case errors.Is(err, screen.ErrFull):
+		return errf(CodeExhausted, "the terminals' screens have no memory left")
+	case errors.Is(err, screen.ErrClosed):
+		return errf(CodeRefused, "the holder is stopping")
+	case errors.Is(err, screen.ErrModule), errors.Is(err, screen.ErrUncounted):
+		if s.noEmulator.CompareAndSwap(false, true) {
+			s.logf("holder: the terminal emulator cannot run, so this holder makes no terminals: %v", err)
+		}
+		return errf(CodeUnsupported, "the terminal emulator cannot run in this holder")
+	}
+	s.logf("holder: screen for %s: %v", id, err)
+	return errf(CodeInternal, "terminal could not be created")
 }
 
 // Forgets the terminal at once; its shell is hung up and, if it stays, killed. One that is

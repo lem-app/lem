@@ -165,6 +165,9 @@ func FuzzViewNext(f *testing.F) {
 	f.Add(frames(jsonFrame(msgErr, errf(CodeVersion, "no")), snap(0)), 0)
 	f.Add(frames(frame(msgSnapData, []byte("x"))), 0)
 	f.Add(frames(frame(msgInput, []byte("x"))), 0)
+	f.Add(frames(snap(0), frame(msgCopy, []byte("copied")), frame(msgOutput, []byte("x"))), 10)
+	f.Add(frames(snap(0), frame(msgCopy, []byte("copied"))), 0)
+	f.Add(frames(snap(2), frame(msgCopy, []byte("copied")), frame(msgSnapData, []byte("ab"))), 10)
 	f.Fuzz(func(t *testing.T, data []byte, sent int) {
 		defer noPanic(t, data)
 		v := &View{r: bytes.NewReader(data)}
@@ -182,8 +185,11 @@ func FuzzViewNext(f *testing.F) {
 			if given > len(data) || cap(ev.Data) > 2*len(data)+64 {
 				t.Fatalf("%d bytes given on, in room for %d, of %d sent; input: %q", given, cap(ev.Data), len(data), data)
 			}
-			if ev.Kind < EventSnapshot || ev.Kind > EventExit {
+			if ev.Kind < EventSnapshot || ev.Kind > EventCopy {
 				t.Fatalf("an event of kind %d; input: %q", ev.Kind, data)
+			}
+			if ev.Kind == EventCopy && sent <= 0 {
+				t.Fatalf("a view was given a copy; input: %q", data)
 			}
 			if ev.Kind == EventExit {
 				break

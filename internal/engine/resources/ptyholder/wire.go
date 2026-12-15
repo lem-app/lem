@@ -18,7 +18,7 @@ import (
 // A frame is one type byte, a four-byte big-endian length and that many bytes. A connection's
 // first frame is msgHello, which names what the connection is for; it never changes after.
 const (
-	Version = 1
+	Version = 2
 
 	// No frame is longer.
 	MaxFrame = 256 << 10
@@ -55,9 +55,9 @@ const (
 	// On a subscription. msgSnap opens a snapshot and says how many bytes of msgSnapData carry
 	// it; what follows is the terminal's output from the snapshot's offset on. A second msgSnap
 	// replaces everything before it: the subscriber had fallen behind. While the program is in
-	// the middle of a sequence too long for the holder to keep, a snapshot comes alone and says
+	// the middle of a string too long for the holder to keep, a snapshot comes alone and says
 	// so, with no output after it, and the next thing sent is another snapshot, once the
-	// sequence has ended: a subscriber is never sent bytes that start inside a sequence.
+	// string has ended: a subscriber is never sent bytes that start inside a sequence.
 	msgSnap     byte = 34
 	msgSnapData byte = 35
 	msgOutput   byte = 36
@@ -65,6 +65,10 @@ const (
 	msgExit     byte = 38
 	// To a typist: so many more bytes of its input have been written to the terminal.
 	msgTaken byte = 39
+	// To a typist, never to a viewer: a text the program asked to put on the clipboard, as the
+	// screen read it out of the output. The holder passes it on and decides nothing: whether
+	// it reaches anyone's clipboard is the engine's to say.
+	msgCopy byte = 40
 )
 
 const (
@@ -122,8 +126,8 @@ type TermInfo struct {
 	// How many bytes of the shell's output reached the screen.
 	Output uint64 `json:"output"`
 	// How many of them came after the last place between two sequences: the length so far of
-	// what the program has begun and not ended. A new subscriber is shown nothing of it when
-	// it is longer than the holder keeps.
+	// what the program has begun and not ended. Past what the holder keeps it is a string,
+	// and a new subscriber is sent nothing of it until it has ended.
 	Unfinished  uint64 `json:"unfinished,omitempty"`
 	Subscribers int    `json:"subscribers"`
 }
@@ -163,7 +167,7 @@ type snapMsg struct {
 	Bytes  int    `json:"bytes"`
 	Title  string `json:"title,omitempty"`
 	Status string `json:"status,omitempty"`
-	// The screen as it stood before a sequence the program has not ended: nothing follows
+	// The screen as it stood before a string the program has not ended: nothing follows
 	// until it has.
 	Held bool `json:"held,omitempty"`
 }

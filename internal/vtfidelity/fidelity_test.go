@@ -297,8 +297,15 @@ func TestFidelity(t *testing.T) {
 		jobs = append(jobs, j)
 		sizes[rec.Name] = [3]int{len(data), int(last.Size()), len(j.Snapshots)}
 	}
-	results := inXterm(t, node, dir, jobs)
+	compare(t, node, dir, jobs, sizes)
+}
 
+// compare has xterm.js draw each job's snapshots and what follows them,
+// beside one sent everything, and holds the differences to the exceptions:
+// each difference covered, and each exception met as often as it says.
+func compare(t *testing.T, node, dir string, jobs []job, sizes map[string][3]int) {
+	t.Helper()
+	results := inXterm(t, node, dir, jobs)
 	met := make([]int, len(exceptions))
 	for i, res := range results {
 		if res.Name != jobs[i].Name {
@@ -585,15 +592,74 @@ func TestLongSequencesActInBothOrNeither(t *testing.T) {
 	for _, res := range inXterm(t, node, dir, jobs) {
 		diffs := res.Diffs
 		if strings.Contains(res.Name, "a full reset") {
-			// Where the reset acts, in both: xterm.js keeps the title over
-			// a full reset and the library, like a terminal, drops it; and
-			// the frame ends the status record there with a handler of
-			// its own that these terminals do not have.
-			diffs = slices.DeleteFunc(slices.Clone(diffs), func(d difference) bool { return d.Kind == "title" || d.Kind == "status" })
+			// Where the reset acts, in both: the frame ends the status record
+			// there with a handler of its own that these terminals do not have.
+			diffs = slices.DeleteFunc(slices.Clone(diffs), func(d difference) bool { return d.Kind == "status" })
 		}
 		if len(diffs) > 0 {
 			t.Errorf("%s: a browser that drew the snapshot differs from one sent everything\n%s", res.Name, sample(diffs))
 		}
 	}
 	t.Logf("%d sequences", len(jobs))
+}
+
+// xterm.js keeps a scroll region for each of the two screens, and gives the
+// alternate screen the whole of it each time it is entered; the library
+// keeps one region for both. A region set on one screen must not be the
+// other's, in what is drawn while the program goes on and in a snapshot
+// taken on either.
+func TestEachScreenHasItsOwnScrollRegion(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("LEM_REQUIRE_NODE") != "" {
+			t.Fatal("node not found and LEM_REQUIRE_NODE is set")
+		}
+		t.Skip("node not found")
+	}
+	pool := screen.NewPool(screen.Limits{})
+	defer pool.Close()
+	dir := t.TempDir()
+	lines := func(name string, n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "\r\n%s %d", name, i)
+		}
+		return b.String()
+	}
+	var jobs []job
+	for i, c := range []struct {
+		name  string
+		parts []string
+	}{
+		{"a region on the primary screen", []string{
+			"first\r\n\x1b[5;10r\x1b[10;1H" + lines("primary", 8), "\x1b[?1049h", "\x1b[24;1H" + lines("alternate", 30),
+			"\x1b[?1049l", "\x1b[10;1H" + lines("primary again", 8)}},
+		// With these two the cursor is one for both screens, and xterm.js
+		// has the primary screen's only once the program is back on it:
+		// the places looked at are all on the primary screen.
+		{"a region on the primary screen, entered the older ways", []string{
+			"first\r\n\x1b[5;10r\x1b[10;1H" + lines("primary", 8),
+			"\x1b[?47h\x1b[24;1H" + lines("alternate", 30) + "\x1b[?47l", "\x1b[10;1H" + lines("primary again", 8),
+			"\x1b[?1047h\x1b[2;1H" + lines("alternate again", 30) + "\x1b[3;6r\x1b[?1047l", "\x1b[10;1H" + lines("primary once more", 8)}},
+		{"a region on the alternate screen", []string{
+			"first" + lines("primary", 30), "\x1b[?1049h\x1b[3;6r", "\x1b[6;1H" + lines("alternate", 8),
+			"\x1b[?1049l", lines("primary again", 30)}},
+		{"a region on each", []string{
+			"first\r\n\x1b[5;10r\x1b[10;1H" + lines("primary", 8), "\x1b[?1049h", "\x1b[24;1H" + lines("alternate", 5), "\x1b[12;20r\x1b[20;1H" + lines("alternate", 12),
+			"\x1b[?1049l", "\x1b[10;1H" + lines("primary again", 8), "\x1b[?1049h", "\x1b[24;1H" + lines("alternate again", 30), "\x1b[?1049l", lines("the end", 3)}},
+	} {
+		var data []byte
+		var stops []int
+		for _, p := range c.parts {
+			data = append(data, p...)
+			stops = append(stops, len(data))
+		}
+		j, _ := attach(t, pool, dir, recording{Name: fmt.Sprintf("%d %s", i, c.name), Cols: 80, Rows: 24}, data, stops)
+		jobs = append(jobs, j)
+	}
+	for _, res := range inXterm(t, node, dir, jobs) {
+		if len(res.Diffs) > 0 {
+			t.Errorf("%s: a browser that drew the snapshot differs from one sent everything\n%s", res.Name, sample(res.Diffs))
+		}
+	}
 }

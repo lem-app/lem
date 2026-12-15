@@ -173,18 +173,21 @@ const (
 	EventSize
 	// The shell ended; the last event.
 	EventExit
+	// A typist's subscription only: a text the program asked to put on the clipboard. It is
+	// no part of the output and of no snapshot, and is passed on once.
+	EventCopy
 )
 
 type Event struct {
 	Kind EventKind
 	// EventSnapshot: VT text, the offset in the shell's output it stands at, and what the
-	// program last set as title and status. EventOutput: the bytes.
+	// program last set as title and status. EventOutput: the bytes. EventCopy: the text.
 	Data          []byte
 	Offset        uint64
 	Title, Status string
-	// EventSnapshot: the program is in the middle of a sequence too long to be shown from its
-	// start. This is the terminal as it stood before it; nothing follows until the sequence
-	// has ended, and then a snapshot does.
+	// EventSnapshot: the program is in the middle of a string too long to be sent from its
+	// start. This is the terminal as it stood before it, which is all there is to see;
+	// nothing follows until the string has ended, and then a snapshot does.
 	Held bool
 	// EventSnapshot and EventSize.
 	Cols, Rows uint16
@@ -343,6 +346,12 @@ func (v *View) next() (Event, error) {
 				return Event{}, fmt.Errorf("%w: output inside a snapshot", ErrUnreachable)
 			}
 			return Event{Kind: EventOutput, Data: body}, nil
+		case msgCopy:
+			// Only a typist is ever told of a copy: on a view it is a holder gone wrong.
+			if v.win == nil || v.snap != nil {
+				return Event{}, fmt.Errorf("%w: a copy out of place", ErrUnreachable)
+			}
+			return Event{Kind: EventCopy, Data: body}, nil
 		case msgSize:
 			var m sizeMsg
 			if json.Unmarshal(body, &m) != nil {
@@ -419,5 +428,5 @@ func (t *Typist) Signal(name string) error {
 }
 
 // SetReadDeadline bounds the wait of Next; a snapshot can be a while coming when the program
-// is in the middle of a very long sequence.
+// is in the middle of a very long string.
 func (v *View) SetReadDeadline(t time.Time) error { return v.conn.SetReadDeadline(t) }

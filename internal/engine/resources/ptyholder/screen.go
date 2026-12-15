@@ -3,10 +3,11 @@
 
 package ptyholder
 
-import "errors"
+import "github.com/lem-app/lem/internal/engine/resources/screen"
 
-// Screen is all the holder asks of a terminal emulator. One belongs to one terminal and is
-// called by one goroutine at a time.
+// Screen is all the holder asks of a terminal emulator; the emulator's own terminal
+// (screen.Screen) is one as it is. One belongs to one terminal and is called by one goroutine
+// at a time.
 type Screen interface {
 	// Write takes the program's output, in order, and returns what of it is handed on to
 	// subscribers, valid until the next Write. That is not all of it: a program's own
@@ -18,48 +19,54 @@ type Screen interface {
 	// complete; at rest it may be one character short of the end, while the next one could
 	// still join the last.
 	//
-	// A sequence that has not ended is kept, with ground at its start, up to a length of the
-	// screen's own choosing; a longer one the screen takes nothing of, and ground stays at
-	// its start until it has ended. After a restart (see Fault) ground is at or past the
-	// place the screen was begun again at, never before it.
+	// How far behind the end ground can be depends on what the program is in the middle of.
+	// In text, and in the head of an escape or control sequence, it is bounded: the screen
+	// makes a place in text that has gone on long without one, and ends a head that has grown
+	// past any real one. In a string (a title, a link, a device control or application
+	// string) it is not: ground stays at the string's start until the string has ended,
+	// however long that takes. After a restart (see Fault) ground is at or past the place the
+	// screen was begun again at, never before it.
 	Write(p []byte) (out []byte, ground uint64)
 	// Snapshot is VT text that redraws the terminal as it stood at that offset: the primary
 	// screen with its scrollback, the alternate screen when it is active, the modes, the cursor
 	// and the title. A reader that takes it, and then the bytes handed on after the offset,
 	// sees what a reader of all of them sees. It is one text, with no places marked where it
-	// may be divided.
+	// may be divided. nil is no snapshot, not one of an empty terminal: the screen is closed,
+	// has ended, or failed while it was describing itself. It may wait for other terminals'
+	// snapshots to be made first.
 	Snapshot() []byte
 	// Resize changes the size, or refuses a size the screen has no memory for and stays as
-	// it was.
+	// it was. A screen that fails in the middle of it and begins again does not refuse: that
+	// shows in Fault alone.
 	Resize(cols, rows uint16) error
 	// Effects returns what the output asked for since the last call, and forgets it.
-	Effects() Effects
-	// Fault is nil while nothing has failed. A fault that wraps ErrScreenEnded is the end:
-	// the screen hands on nothing more. Any other is a restart: the screen goes on, begun
-	// again empty, with every byte still handed on, and what subscribers were sent before no
-	// longer adds up to what it holds. Each failure is reported by a new value.
+	Effects() screen.Effects
+	// Fault is nil while nothing has failed. A fault that wraps screen.ErrEnded is the end:
+	// the screen hands on nothing more, and its terminal is lost. Any other is a restart: the
+	// screen goes on, begun again empty, with every byte still handed on, and what
+	// subscribers were sent before no longer adds up to what it holds. Each failure is
+	// reported by a new value.
 	Fault() error
 	// Memory is what the screen and its scrollback hold, in bytes.
 	Memory() uint64
 	Close()
 }
 
-// Effects is what a program's output asked of the terminal beyond drawing.
-type Effects struct {
-	// Answers to the program's queries, to be written to it as if typed.
-	Reply []byte
-	// Each text the program asked to put on the clipboard. A request to read the clipboard is
-	// never an effect.
-	Clipboard [][]byte
-	// Set when the title changed; it may point at an empty string.
-	Title *string
-	// Set when the state the program reports of itself changed: a word such as idle, working,
-	// blocked, done or error, or empty when the program took its report back.
-	Status *string
-}
-
-// ErrScreenEnded is in the Fault of a screen that cannot go on. Its terminal is lost.
-var ErrScreenEnded = errors.New("holder: the terminal's screen cannot go on")
-
-// NewScreen makes the emulator of a new terminal. The emulator bounds its own memory.
+// NewScreen makes the emulator of a new terminal. The emulator bounds its own memory, a
+// terminal's and all of them together, and says which bound a terminal it refuses would pass
+// (screen.ErrSize, screen.ErrFull).
 type NewScreen func(cols, rows uint16) (Screen, error)
+
+// Emulator is the emulator of a holder process: every terminal's screen is made in one pool,
+// which bounds what each holds and what all hold together. done frees them all.
+func Emulator(lim screen.Limits) (make NewScreen, done func()) {
+	pool := screen.NewPool(lim)
+	return func(cols, rows uint16) (Screen, error) {
+		s, err := pool.New(cols, rows)
+		if err != nil {
+			// Not s itself: a nil *screen.Screen in the interface would pass for a screen.
+			return nil, err
+		}
+		return s, nil
+	}, pool.Close
+}
