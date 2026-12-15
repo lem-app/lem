@@ -12,25 +12,28 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// sessions is every terminal the holder has, by the name its record keeps.
 func sessions(t *testing.T, e *env) []string {
 	t.Helper()
-	out, err := e.srv.Run("list-sessions", "-F", "#{session_name}")
-	if err != nil || out == "" {
-		return nil
+	var out []string
+	for _, id := range e.hold.terminals() {
+		out = append(out, ptyholder.SessionPrefix+id)
 	}
-	return strings.Split(out, "\n")
+	return out
 }
 
 func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
@@ -263,51 +266,114 @@ func TestPerResourceSerialisation(t *testing.T) {
 	}
 }
 
+// flaky is the holder's provider with a holder that, while down is set, cannot be reached.
 type flaky struct {
-	tmux.Runner
+	*ptyholder.Provider
 	mu   sync.Mutex
 	down error
 }
 
-func (f *flaky) Run(ctx context.Context, args ...string) (string, error) {
+func (f *flaky) err() error {
 	f.mu.Lock()
-	err := f.down
-	f.mu.Unlock()
-	if err != nil && args[0] == "display-message" {
-		return "", err
-	}
-	return f.Runner.Run(ctx, args...)
+	defer f.mu.Unlock()
+	return f.down
 }
+
+func (f *flaky) set(err error) {
+	f.mu.Lock()
+	f.down = err
+	f.mu.Unlock()
+}
+
+func (f *flaky) Observe(ctx context.Context, recorded map[string]resource.TerminalLocal) (map[string]resource.TerminalStatus, []string, error) {
+	if err := f.err(); err != nil {
+		return map[string]resource.TerminalStatus{}, nil, err
+	}
+	return f.Provider.Observe(ctx, recorded)
+}
+
+func (f *flaky) Adopt(ctx context.Context, id string) (resource.TerminalStatus, error) {
+	if err := f.err(); err != nil {
+		return resource.TerminalStatus{}, err
+	}
+	return f.Provider.Adopt(ctx, id)
+}
+
+func (e *env) flaky() *flaky {
+	f := &flaky{Provider: e.hold.Provider()}
+	e.terminals = func() provider.TerminalProvider { return f }
+	return f
+}
+
+var holderDown = resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", "dial unix: connection refused")
 
 func TestTransientIsNotLost(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	f := &flaky{Runner: e.runner}
-	e.runner = f
+	f := e.flaky()
 	e.restart()
 	id := e.createTerminal("t")
-	for _, injected := range []error{
-		&tmux.CmdError{Args: []string{"display-message"}, Stderr: "error connecting to " + e.srv.Sock + " (Connection refused)", Exit: 1},
-		&tmux.CmdError{Args: []string{"display-message"}, TimedOut: true},
-		&tmux.CmdError{Args: []string{"display-message"}, Stderr: "error connecting to " + e.srv.Sock + " (Resource temporarily unavailable)", Exit: 1},
-	} {
-		f.mu.Lock()
-		f.down = injected
-		f.mu.Unlock()
-		for i := 0; i < 3; i++ {
-			e.m.Reconcile(context.Background())
-			r := e.row(id)
-			if r.Terminal.Status.State != resource.TermRunning || !r.Terminal.Status.Unavailable {
-				t.Fatalf("%v, cycle %d: %+v", injected, i, r.Terminal.Status)
-			}
+	f.set(holderDown)
+	for i := 0; i < 3; i++ {
+		e.m.Reconcile(context.Background())
+		r := e.row(id)
+		if r.Terminal.Status.State != resource.TermRunning || !r.Terminal.Status.Unavailable {
+			t.Fatalf("cycle %d: %+v", i, r.Terminal.Status)
 		}
 	}
-	f.mu.Lock()
-	f.down = nil
-	f.mu.Unlock()
+	f.set(nil)
 	e.m.Reconcile(context.Background())
 	if r := e.row(id); r.Terminal.Status.State != resource.TermRunning || r.Terminal.Status.Unavailable {
 		t.Fatalf("after recovery: %+v", r.Terminal.Status)
+	}
+}
+
+// The point of keeping terminals in a holder: an engine that restarts finds its terminals
+// again, each with the same shell and with what it showed before. The shell is asked for a
+// variable only it holds, and the new attachment's snapshot for a line printed before the
+// restart.
+func TestEngineRestartKeepsShellsAndHistory(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s, _ := e.attach(id)
+	out := collect(s)
+	if _, err := s.Write([]byte("KEPT=shell-$$; echo printed-before-$((6*7)); echo pid-$$-end\r")); err != nil {
+		t.Fatal(err)
+	}
+	pidRe := regexp.MustCompile(`pid-(\d+)-end`)
+	var pid string
+	if !eventually(10*time.Second, func() bool {
+		if m := pidRe.FindStringSubmatch(out.text()); m != nil {
+			pid = m[1]
+		}
+		return pid != ""
+	}) {
+		t.Fatalf("the shell never said its pid: %q", out.text())
+	}
+	local := e.row(id).Terminal.Local
+
+	// The engine goes, with every attachment; the holder is not told and stays.
+	e.restart()
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old engine's attachment outlived it")
+	}
+	if r := e.row(id); r.Terminal.Status.State != resource.TermRunning || r.Terminal.Status.Unavailable || r.Terminal.Local != local {
+		t.Fatalf("after the engine's restart: %+v %+v", r.Terminal.Status, r.Terminal.Local)
+	}
+	s2, _ := e.attach(id)
+	defer s2.Close()
+	out2 := collect(s2)
+	if !eventually(10*time.Second, func() bool { return out2.has("printed-before-42") }) {
+		t.Fatalf("the snapshot after the restart lacks what was printed before it: %q", out2.text())
+	}
+	if _, err := s2.Write([]byte("echo \"still-$KEPT-$$\"\r")); err != nil {
+		t.Fatal(err)
+	}
+	if want := "still-shell-" + pid + "-" + pid; !eventually(10*time.Second, func() bool { return out2.has(want) }) {
+		t.Fatalf("not the same shell after the restart (want %q): %q", want, out2.text())
 	}
 }
 
@@ -315,14 +381,10 @@ func TestRestartAndLost(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	pid := e.srv.Must(t, "display-message", "-p", "-t", "=lem-"+id+":", "#{pane_pid}")
 	e.restart()
 	e.m.Reconcile(context.Background())
 	if r := e.row(id); r.Terminal.Status.State != resource.TermRunning {
 		t.Fatalf("after engine restart: %+v", r.Terminal.Status)
-	}
-	if got := e.srv.Must(t, "display-message", "-p", "-t", "=lem-"+id+":", "#{pane_pid}"); got != pid {
-		t.Fatalf("shell pid %s, was %s", got, pid)
 	}
 	s, _ := e.attach(id)
 	_ = s.Close()
@@ -335,35 +397,64 @@ func TestRestartAndLost(t *testing.T) {
 		t.Fatalf("new boot ID: %+v", r.Terminal.Status)
 	}
 
+	// The holder ends and another run of it begins: the shells went with the first. The new
+	// run announces itself, which is all it takes for the record to say lost.
 	id2 := e.createTerminal("u")
-	e.srv.Stop()
-	e.srv.StartArgv(t, e.srv.Bin, "-D", "-S", e.srv.Sock, "-f", e.srv.Dir+"/tmux.conf")
+	s2, _ := e.attach(id2)
+	e.hold.stop()
+	select {
+	case <-s2.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("an attachment outlived its holder")
+	}
+	e.m.Reconcile(context.Background())
+	if r := e.row(id2); r.Terminal.Status.State != resource.TermRunning || !r.Terminal.Status.Unavailable {
+		t.Fatalf("with the holder down the terminal is not known to be lost: %+v", r.Terminal.Status)
+	}
+	e.hold.start()
+	select {
+	case <-e.m.kick:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a new run of the holder did not prompt the reconciler")
+	}
 	e.m.Reconcile(context.Background())
 	if r := e.row(id2); r.Terminal.Status.State != resource.TermLost {
-		t.Fatalf("restarted tmux: %+v", r.Terminal.Status)
+		t.Fatalf("after the holder's restart: %+v", r.Terminal.Status)
+	}
+	if err := openTerm(e, e.lease(trm(id2), protocol.ActTerminalAttach), trm(id2)); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Fatalf("attach to a lost terminal: %v", err)
 	}
 }
 
-func TestCreateUnsupportedWithoutUserManager(t *testing.T) {
+// With no holder to reach, a terminal cannot be made, and the refusal says so in words that
+// are the engine's own; so does the capability, which the dashboard shows. Nothing of why
+// (a path, an errno) leaves the machine.
+func TestCreateRefusedWithoutAHolder(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
-	e.sysd = func() error { return errors.New("none") }
+	e.hold.stop()
 	o := e.op("k", resource.OpTerminalCreate, machine, `{"label":"x","cols":80,"rows":24}`)
-	if o.Error == nil || o.Error.Code != resource.ErrUnsupported || !strings.Contains(o.Error.Message, "systemd --user") {
+	if o.Error == nil || o.Error.Code != resource.ErrUnavailable || o.Error.Message != "terminal service is unavailable" {
 		t.Fatalf("create: %+v", o)
 	}
-	if n := len(e.m.cfg.Store.Snapshot().Resources); n != 1 {
-		t.Fatalf("rows: %d", n)
+	if r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV"); r.Error == nil || strings.Contains(fmt.Sprintf("%+v", *r.Error), "holder.sock") {
+		t.Fatalf("the result: %+v", r.Error)
 	}
-	if err := openTerm(e, e.lease(trm(id), protocol.ActTerminalStop), trm(id)); resource.CodeOf(err) != resource.ErrNotFound {
-		t.Fatalf("attach with no action: %v", err)
+	c := e.m.Hello(context.Background()).Capabilities[0]
+	if c.Provider != "holder" || c.Available || c.Reason != "terminal service is not running" {
+		t.Fatalf("capability: %+v", c)
 	}
-	if err := openTerm(e, e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); resource.CodeOf(err) != resource.ErrUnsupported {
+	if err := openTerm(e, e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); resource.CodeOf(err) != resource.ErrUnavailable {
 		t.Fatalf("attach: %v", err)
 	}
-	if n := len(sessions(t, e)); n != 1 {
-		t.Fatalf("%d sessions", n)
+
+	// An engine that was given no holder at all answers the same way.
+	e.terminals = func() provider.TerminalProvider { return noHolder{} }
+	e.restart()
+	o = e.op("k2", resource.OpTerminalCreate, machine, `{"label":"y","cols":80,"rows":24}`)
+	if o.Error == nil || o.Error.Code != resource.ErrUnavailable || o.Error.Message != "terminal service is not running" {
+		t.Fatalf("create with no holder: %+v", o)
 	}
 }
 
@@ -398,10 +489,10 @@ func TestAdoptionAfterStateLoss(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("mine")
 	oldState := e.m.cfg.Store.Snapshot().StateID
-	e.srv.Must(t, "new-session", "-d", "-s", "lem-trm_bad", "--", "/bin/sh", "-l")
-	e.srv.Must(t, "new-session", "-d", "-s", "lem-other", "--", "/bin/sh", "-l")
 	stranger := resource.NewID(resource.PrefixTerminal, time.Now())
-	e.srv.Must(t, "new-session", "-d", "-s", "lem-"+stranger, "--", "/bin/sh", "-l")
+	if _, _, err := e.hold.c.Create(context.Background(), stranger, "", 80, 24); err != nil {
+		t.Fatal(err)
+	}
 	e.m.Reconcile(context.Background())
 	if e.row(stranger) != nil {
 		t.Fatal("an orphan was adopted without state loss")
@@ -429,8 +520,8 @@ func TestAdoptionAfterStateLoss(t *testing.T) {
 	if n := len(e.m.cfg.Store.Snapshot().Resources); n != 2 {
 		t.Fatalf("adopted %d rows", n)
 	}
-	if n := len(sessions(t, e)); n != 4 {
-		t.Fatalf("a session was killed: %v", sessions(t, e))
+	if n := len(sessions(t, e)); n != 2 {
+		t.Fatalf("a terminal was ended: %v", sessions(t, e))
 	}
 	s, _ := e.attach(id)
 	_ = s.Close()

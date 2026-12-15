@@ -18,6 +18,8 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
@@ -111,7 +113,7 @@ func runEngine(stderr io.Writer) int {
 		},
 		Store: store, Opened: opened, Journal: journal,
 		EngineUID: uint32(os.Getuid()),
-		TmuxBin:   os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH
+		Holder:    foundHolder(),
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -254,3 +256,25 @@ func alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
+
+// What the terminals' screens may hold, one terminal's and all together: the holder is told
+// on its command line, before the socket's path.
+func holderArgs() []string {
+	return resources.HolderArgs(screen.Limits{Terminal: 16 << 20, Machine: 512 << 20})
+}
+
+// foundHolder is the holder that already listens where this user's does. It starts none:
+// until something does, a machine without a running holder has no terminals and says so.
+func foundHolder() resources.Holder {
+	home, _ := os.UserHomeDir()
+	sock := ptyholder.DefaultSocket(home)
+	if sock == "" {
+		return nil
+	}
+	return listeningHolder{&ptyholder.Provider{Client: &ptyholder.Client{Socket: sock}}}
+}
+
+type listeningHolder struct{ p *ptyholder.Provider }
+
+func (h listeningHolder) Provider() *ptyholder.Provider { return h.p }
+func (listeningHolder) OnRun(func(ptyholder.Info))      {}

@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
@@ -22,11 +20,10 @@ func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	a := e.createTerminal("a")
-	sa := tmux.SessionName(a)
 	own, _ := e.attach(a)
 	defer own.Close()
 	out := collect(own)
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 1 }) {
+	if !eventually(5*time.Second, func() bool { return clients(e, a) == 1 }) {
 		t.Fatal("the owner never attached")
 	}
 	if e.grantShare(shrA, a, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "").State != resource.OpSucceeded {
@@ -37,18 +34,18 @@ func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer v.Close()
-	// Never read until the end: its PTY fills, and its tmux client blocks
-	// writing to it.
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return e.srv.Clients(t, sa) == 2 }) {
+	// Never read until the end: what the holder has for it waits, and is then dropped
+	// for a snapshot.
+	if !eventually(5*time.Second, func() bool { return clients(e, a) == 2 }) {
 		t.Fatal("the viewer never attached")
 	}
 
-	// Far past what a PTY and a tmux client buffer; the mark is computed so the
+	// Far past what the holder lets wait for one subscriber; the mark is computed so the
 	// command line itself does not show it.
 	if _, err := own.Write([]byte("yes flood | head -n 300000; echo MARK-$((6*7))\r")); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(60*time.Second, func() bool { return out.has("MARK-42") }) {
+	if !eventually(60*time.Second, func() bool { return out.has("MARK-42") }) {
 		t.Fatal("the owner never saw the flood end while a viewer was stalled")
 	}
 
@@ -63,13 +60,13 @@ func TestTerminalStalledViewerStallsNoOne(t *testing.T) {
 	if _, err := own.Write([]byte("echo STOP-$((2+3))\r")); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(15*time.Second, func() bool { return out.has("STOP-5") }) {
+	if !eventually(15*time.Second, func() bool { return out.has("STOP-5") }) {
 		t.Fatal("^C never stopped the endless flood while a viewer was stalled")
 	}
 	t.Logf("^C to the shell's next command, a viewer stalled: %v", time.Since(start))
 
 	seen := collect(v)
-	if !tmuxtest.Eventually(15*time.Second, func() bool { return seen.has("STOP-5") }) {
+	if !eventually(15*time.Second, func() bool { return seen.has("STOP-5") }) {
 		t.Fatal("the stalled viewer, read again, never caught up")
 	}
 }

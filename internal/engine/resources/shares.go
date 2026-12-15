@@ -6,17 +6,14 @@ package resources
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -475,15 +472,9 @@ func (m *Manager) flushNotes(id string, n provider.TerminalNotifier) {
 	ctx, cancel := context.WithTimeout(context.Background(), announceTimeout)
 	defer cancel()
 	err := n.Notify(ctx, id, strings.ToValidUTF8(text, ""))
-	switch {
-	case err == nil:
-	case errors.Is(err, tmux.ErrNoNotify):
-		noNotifyOnce.Do(func() { log.Printf("resources: no join lines: %v", err) })
-	default:
+	if err != nil {
 		log.Printf("resources: %s: join line: %v", id, err)
 	}
 }
-
-var noNotifyOnce sync.Once
 
 func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

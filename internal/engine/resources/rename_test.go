@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
@@ -233,7 +232,7 @@ func TestRenameKeepsStream(t *testing.T) {
 	if _, err := s.Write([]byte("echo AFTER_$((40+2))_RENAME\r")); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return out.has("AFTER_42_RENAME") }) {
+	if !eventually(3*time.Second, func() bool { return out.has("AFTER_42_RENAME") }) {
 		t.Fatal("no output through the stream after the rename")
 	}
 	select {
