@@ -43,6 +43,13 @@ func (s *session) openView(id uint32, st *stream) {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": "not_found", "message": hostileWords})
 		return
 	}
+	if snapshotOn.Load() {
+		viewMu.Lock()
+		viewAll = append(viewAll, viewRef{s: s, id: id, st: st})
+		viewMu.Unlock()
+		s.openSnapshot(id, fmt.Sprintf(`{"snapshot":true,"copy":true,"cols":%d,"rows":%d}`, viewCols, viewRows))
+		return
+	}
 	b := fmt.Appendf(nil, `{"history":true,"copy":true,"cols":%d,"rows":%d}`, viewCols, viewRows)
 	historyResized(st, viewRows)
 	s.send(id, flagSYN, b)

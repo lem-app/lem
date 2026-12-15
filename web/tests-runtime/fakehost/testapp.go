@@ -435,6 +435,7 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/restart", restartAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
@@ -442,6 +443,7 @@ func main() {
 	})
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		neverImage.Store(false)
+		snapshotOn.Store(false)
 		ignorePong.Store(false)
 		otherFp.Store(false)
 		lateICE.Store(false)

@@ -572,6 +572,11 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			s.openView(id, st)
 			return
 		}
+		if snapshotOn.Load() {
+			termOpened(s, id, res)
+			s.openSnapshot(id, `{"snapshot":true,"copy":true}`)
+			return
+		}
 		// beta's SYN reply is empty, as v0.1.3's and v0.1.4's are, so the frame goes by the engine's version.
 		var reply []byte
 		if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {

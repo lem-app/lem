@@ -3,8 +3,9 @@
 
 // The xterm.js half of TestFidelity. Terminals are made as the frame makes
 // its one. For each job one is fed the recording, resized where the recording
-// was; at each snapshot's place in the recording a new one, of the first's
-// size then, is fed the snapshot, and the two are compared (phase
+// was; at each snapshot's place in the recording another, fed the recording
+// up to there too, is fed the snapshot as the frame takes one mid-stream
+// (its reset, the snapshot, its end), and the two are compared (phase
 // "snapshot"). Then each terminal that took a snapshot is fed the rest of the
 // recording, as a browser that attached there would be, and compared with
 // the one that was fed all of it (phase "continued").
@@ -18,14 +19,28 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { UNICODE, optionalAddon, tmuxWidths } from '../control/web/term.js';
+import { SNAPSHOT_END, SNAPSHOT_RESET, UNICODE, optionalAddon, tmuxWidths } from '../control/web/term.js';
 
 // The files the frame's page loads, and the same builds: with no element to
 // open in, xterm.js parses and keeps its buffers and draws nothing.
 const require = createRequire(import.meta.url);
 const vendor = new URL('../control/web/vendor/', import.meta.url).pathname;
 const { Terminal } = require(`${vendor}xterm-6.0.0/lib/xterm.js`);
-const { UnicodeGraphemesAddon } = require(`${vendor}addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js`);
+// The addon unpacks its width table as it loads. Where there is a Buffer it decodes the table
+// into one, which Node cuts from a slab shared with other small buffers, and then reads the
+// table's sizes from the start of that slab: memory that is not the table's, and differs from run
+// to run. A page has no Buffer and the addon decodes into an array of its own, so the addon is
+// loaded here as a page loads it.
+function asPage(load) {
+    const buffer = globalThis.Buffer;
+    globalThis.Buffer = undefined;
+    try {
+        return load();
+    } finally {
+        globalThis.Buffer = buffer;
+    }
+}
+const { UnicodeGraphemesAddon } = asPage(() => require(`${vendor}addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js`));
 
 // What of term.js's `new Terminal({...})` and the lines after it decides how
 // output is parsed and kept. term.js builds its terminal inside main(), so
@@ -239,9 +254,14 @@ async function run(job) {
     for (const snap of job.snapshots) {
         await feed(a, raw, resizes, from, snap.at);
         from = snap.at;
-        const b = frameTerminal(a.cols, a.rows);
+        // A terminal that has drawn everything so far, as a frame that fell behind has: the
+        // snapshot must replace all of it.
+        const b = frameTerminal(job.cols, job.rows);
+        await feed(b, raw, resizes, 0, snap.at);
         const t0 = performance.now();
+        await write(b, SNAPSHOT_RESET);
         await write(b, readFileSync(snap.path));
+        await write(b, SNAPSHOT_END);
         ms = performance.now() - t0;
         cells += compare(a, b, snap.at, 'snapshot', diffs);
         attached.push({ at: snap.at, term: b });
