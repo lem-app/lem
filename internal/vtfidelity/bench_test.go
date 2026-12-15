@@ -183,6 +183,10 @@ func plainText() []byte {
 	return b.Bytes()
 }
 
+// The scrollback a benchmarked terminal keeps: more than the frame's 5,000
+// rows.
+const scrollbackLines = 10000
+
 // throughput parses data again and again until total bytes have gone in,
 // three times over, and gives the middle rate in MB/s.
 func throughput(instance func() machine, data []byte, total int) float64 {

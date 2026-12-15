@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 )
@@ -301,7 +302,7 @@ type memStream struct {
 	output     chan struct{}
 	outputOnce sync.Once
 
-	vt     vt
+	vt     vtparse.Tracker
 	held   []byte
 	heldAt time.Time
 }
@@ -342,8 +343,8 @@ func (m *memStream) WriteDAT(payload []byte) error {
 			m.outputOnce.Do(func() { close(m.output) })
 		}
 		m.buf = append(m.buf, payload[1:]...)
-		m.vt.feed(payload[1:])
-		if m.held != nil && m.vt.ground() {
+		m.vt.Feed(payload[1:])
+		if m.held != nil && m.vt.Ground() {
 			if time.Since(m.heldAt) <= CopyHold && len(m.buf) <= CopyMaxBuffered {
 				m.buf = append(m.buf, m.held...)
 			}
@@ -360,7 +361,7 @@ func (m *memStream) copy(seq []byte, now time.Time) bool {
 	if m.closed || m.fin || len(m.buf)+len(seq) > CopyMaxBuffered {
 		return false
 	}
-	if !m.vt.ground() {
+	if !m.vt.Ground() {
 		m.held, m.heldAt = append([]byte(nil), seq...), now
 		return true
 	}

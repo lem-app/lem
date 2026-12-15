@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package screen
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+)
+
+// The module is wasm32: a pointer and a size_t are 4 bytes, and every
+// argument of the functions used here fits an i32.
+
+// The values of the C header's enums (include/ghostty/vt of the pinned release).
+const (
+	optUserdata           = 1
+	optWritePty           = 2
+	optKittyImageLimit    = 16
+	optAPCMaxBytes        = 20
+	optScrollbackMaxBytes = 28
+	optScrollbackMaxLines = 29
+	optModeDefault        = 34
+	optMode               = 35
+
+	dataCursorX        = 3
+	dataCursorY        = 4
+	dataActiveScreen   = 6
+	dataTitle          = 12
+	dataScrollbackRows = 15
+	dataProcessError   = 33
+	dataMode           = 37
+	dataGround         = 38
+	dataMemoryUsage    = 42
+
+	fmtOptEmit      = 1
+	fmtOptUnwrap    = 2
+	fmtOptTrim      = 3
+	fmtOptSelection = 4
+	fmtOptExtras    = 5
+	fmtVT           = 1
+
+	extraPalette    = 1 << 0
+	extraModes      = 1 << 1
+	extraRegion     = 1 << 2
+	extraCursor     = 1 << 6
+	extraStyle      = 1 << 7
+	extraHyperlink  = 1 << 8
+	extraProtection = 1 << 9
+	extraKittyKeys  = 1 << 10
+	extraCharsets   = 1 << 11
+	extrasAll       = 0xFFF
+
+	// What the formatter writes after a screen's rows about the place the
+	// next character goes and how it will look.
+	extrasCursor = extraCursor | extraStyle | extraHyperlink | extraProtection | extraKittyKeys | extraCharsets
+	// Everything else, without the palette: that would replace the frame's
+	// theme with the library's default colours.
+	extrasScreen = extrasAll &^ extraPalette &^ extrasCursor
+
+	pointActive = 0
+
+	// DEC private modes: bit 15, which marks an ANSI mode, is clear.
+	modeCursorKeys      = 1
+	modeOrigin          = 6
+	modeWraparound      = 7
+	modeReverseWrap     = 45
+	modeFocusReports    = 1004
+	modeBracketedPaste  = 2004
+	modeSynchronized    = 2026
+	modeAltLegacy       = 47
+	modeAltScreen       = 1047
+	modeAltSaveCursor   = 1049
+	modeGraphemeCluster = 2027
+
+	ioChunk = 64 << 10
+	tmpSize = 256
+)
+
+// term is one terminal of the library, in one machine.
+type term struct {
+	m   *machine
+	h   uint32
+	buf uint32 // ioChunk bytes for input
+	tmp uint32 // scratch for option values and out-parameters
+	// One formatter for the whole screen and one for a single cell, kept
+	// for the terminal's life.
+	whole, cell uint32
+}
+
+func (m *machine) ok(name string, args ...uint32) {
+	if r := int32(m.call(name, args...)); r != 0 {
+		panic(fmt.Sprintf("%s returned %d", name, r))
+	}
+}
+
+func (m *machine) u32(p uint32) uint32 { return binary.LittleEndian.Uint32(m.view(p, 4)) }
+func (m *machine) put32(p, x uint32)   { binary.LittleEndian.PutUint32(m.view(p, 4), x) }
+
+// handle runs a constructor that stores an opaque handle through its
+// out-parameter; fn gets the slot to pass for it.
+func (m *machine) handle(fn func(slot uint32)) uint32 {
+	slot := m.call("ghostty_wasm_alloc_opaque")
+	if slot == 0 {
+		panic("out of memory")
+	}
+	defer m.call("ghostty_wasm_free_opaque", slot)
+	fn(slot)
+	return m.call("ghostty_wasm_take_opaque", slot)
+}
+
+func (m *machine) alloc(n uint32) uint32 {
+	p := m.call("ghostty_wasm_alloc", n)
+	if p == 0 {
+		panic("out of memory")
+	}
+	return p
+}
+
+// adopt wraps a terminal the machine already holds.
+func (m *machine) adopt(h uint32) *term {
+	return &term{m: m, h: h, buf: m.alloc(ioChunk), tmp: m.alloc(tmpSize)}
+}
+
+func (m *machine) newTerm(cols, rows int) *term {
+	return m.adopt(m.handle(func(slot uint32) { m.ok("ghostty_terminal_new", 0, slot, uint32(cols), uint32(rows)) }))
+}
+
+func (t *term) set32(opt, x uint32) {
+	t.m.put32(t.tmp, x)
+	t.m.ok("ghostty_terminal_set", t.h, opt, t.tmp)
+}
+
+// configure sets what a decoded copy does not carry over and a new terminal
+// does not default to.
+//
+// Scrollback is bounded by bytes alone; the library's own default is 10,000
+// bytes, about a page. Grapheme clustering is on, also after a reset,
+// because the frame's xterm.js measures width by grapheme cluster too.
+// Images are off: the frame draws none, and their pixels would be held here
+// for nothing. No string the library buffers may be longer than strMax.
+func (t *term) configure(scrollback uint32, replies bool) {
+	t.set32(optScrollbackMaxLines, 0xFFFFFFFF)
+	t.set32(optScrollbackMaxBytes, scrollback)
+	t.putMode(modeGraphemeCluster, true)
+	t.m.ok("ghostty_terminal_set", t.h, optModeDefault, t.tmp)
+	clear(t.m.view(t.tmp, 8))
+	// Refused by a build without images, which is as good.
+	t.m.call("ghostty_terminal_set", t.h, optKittyImageLimit, t.tmp)
+	t.set32(optAPCMaxBytes, strMax)
+	if replies {
+		// A callback is passed as the pointer itself, not through one.
+		t.m.ok("ghostty_terminal_set", t.h, optWritePty, t.m.fnReply)
+	}
+}
+
+func (t *term) setScrollback(bytes uint32) { t.set32(optScrollbackMaxBytes, bytes) }
+
+// putMode writes a GhosttyTerminalModeConfig, a uint16 mode and a bool, to
+// the scratch space.
+func (t *term) putMode(mode uint16, on bool) {
+	b := t.m.view(t.tmp, 4)
+	b[0], b[1], b[2], b[3] = byte(mode), byte(mode>>8), 0, 0
+	if on {
+		b[2] = 1
+	}
+}
+
+func (t *term) mode(mode uint16) bool {
+	t.putMode(mode, false)
+	t.m.ok("ghostty_terminal_get", t.h, dataMode, t.tmp)
+	return t.m.view(t.tmp, 4)[2] != 0
+}
+
+// setMode changes the mode's value and nothing else: no screen is switched
+// or cleared and no cursor moves, as the mode's own sequence might.
+func (t *term) setMode(mode uint16, on bool) {
+	t.putMode(mode, on)
+	t.m.ok("ghostty_terminal_set", t.h, optMode, t.tmp)
+}
+
+func (t *term) free() {
+	for _, f := range []uint32{t.whole, t.cell} {
+		if f != 0 {
+			t.m.call("ghostty_formatter_free", f)
+		}
+	}
+	t.m.call("ghostty_terminal_free", t.h)
+}
+
+func (t *term) write(b []byte) {
+	for len(b) > 0 {
+		n := min(len(b), ioChunk)
+		copy(t.m.view(t.buf, uint32(n)), b[:n])
+		t.m.call("ghostty_terminal_vt_write", t.h, t.buf, uint32(n))
+		b = b[n:]
+	}
+}
+
+func (t *term) resize(cols, rows int) {
+	t.m.ok("ghostty_terminal_resize", t.h, uint32(cols), uint32(rows), 8, 16)
+}
+
+func (t *term) get32(data uint32) uint32 {
+	t.m.put32(t.tmp, 0)
+	t.m.ok("ghostty_terminal_get", t.h, data, t.tmp)
+	return t.m.u32(t.tmp)
+}
+
+func (t *term) scrollbackRows() int { return int(t.get32(dataScrollbackRows)) }
+func (t *term) alternate() bool     { return t.get32(dataActiveScreen) == 1 }
+func (t *term) ground() bool        { return t.get32(dataGround)&0xff != 0 }
+func (t *term) failed() bool        { return t.get32(dataProcessError)&0xff != 0 }
+
+// cursor is the active screen's cursor, counted from 0.
+func (t *term) cursor() (x, y int) {
+	return int(t.get32(dataCursorX) & 0xffff), int(t.get32(dataCursorY) & 0xffff)
+}
+
+// title is what the program last set with OSC 0 or 2.
+func (t *term) title() string {
+	// GhosttyString: a pointer and a length.
+	t.m.ok("ghostty_terminal_get", t.h, dataTitle, t.tmp)
+	p, n := t.m.u32(t.tmp), t.m.u32(t.tmp+4)
+	if n == 0 {
+		return ""
+	}
+	return string(t.m.view(p, n))
+}
+
+func (t *term) formatter() uint32 {
+	m := t.m
+	f := m.handle(func(slot uint32) { m.ok("ghostty_formatter_terminal_new", 0, slot, t.h) })
+	m.put32(t.tmp, fmtVT)
+	m.ok("ghostty_formatter_set", f, fmtOptEmit, t.tmp)
+	// A soft-wrapped line goes out as one line, so the reader wraps it again
+	// and marks its rows as wrapped.
+	m.view(t.tmp, 1)[0] = 1
+	m.ok("ghostty_formatter_set", f, fmtOptUnwrap, t.tmp)
+	m.view(t.tmp, 1)[0] = 0
+	m.ok("ghostty_formatter_set", f, fmtOptTrim, t.tmp)
+	return f
+}
+
+// run streams a formatter's output to dst and returns it grown: nothing of
+// it is held in the module's memory, which the terminal's rows may fill.
+func (t *term) run(f, extras uint32, dst []byte) []byte {
+	m := t.m
+	m.put32(t.tmp, extras)
+	m.ok("ghostty_formatter_set", f, fmtOptExtras, t.tmp)
+	m.sink = func(p []byte) bool { dst = append(dst, p...); return true }
+	defer func() { m.sink = nil }()
+	// GhosttyWriter: the function and its userdata.
+	m.put32(t.tmp, m.fnWrite)
+	m.put32(t.tmp+4, 0)
+	m.ok("ghostty_formatter_format", f, t.tmp)
+	return dst
+}
+
+// screen appends the active screen with its scrollback as VT text, with the
+// given extras.
+func (t *term) screen(extras uint32, dst []byte) []byte {
+	if t.whole == 0 {
+		t.whole = t.formatter()
+	}
+	return t.run(t.whole, extras, dst)
+}
+
+// state appends the VT text of the given extras alone, no row with them.
+//
+// The formatter always writes rows, so it is given one cell to write, twice:
+// with the extras that come before the cell's text and those that are
+// asked for, and with the first alone, which is then a prefix of the other.
+func (t *term) state(lead, extras uint32, dst []byte) []byte {
+	m := t.m
+	if t.cell == 0 {
+		t.cell = t.formatter()
+	}
+	// A GhosttyPoint (a tag, padding, a column and a row) names the top
+	// left cell of the active screen; the library answers with a
+	// GhosttyGridRef, 8 bytes, and a GhosttySelection is two of those and
+	// a flag. A selection is good until the terminal next changes.
+	const point, ref, sel = 32, 64, 96
+	clear(m.view(t.tmp+point, 24))
+	m.put32(t.tmp+point, pointActive)
+	m.ok("ghostty_terminal_grid_ref", t.h, t.tmp+point, t.tmp+ref)
+	clear(m.view(t.tmp+sel, 20))
+	copy(m.view(t.tmp+sel, 8), m.view(t.tmp+ref, 8))
+	copy(m.view(t.tmp+sel+8, 8), m.view(t.tmp+ref, 8))
+	m.ok("ghostty_formatter_set", t.cell, fmtOptSelection, t.tmp+sel)
+	at := len(dst)
+	dst = t.run(t.cell, lead, dst)
+	head := len(dst) - at
+	dst = t.run(t.cell, lead|extras, dst)
+	both := dst[at+head:]
+	if len(both) < head || !bytes.Equal(both[:head], dst[at:at+head]) {
+		panic("the formatter's output with extras does not begin with its output without them")
+	}
+	return append(dst[:at], both[head:]...)
+}
+
+// scrollbackBytes is the library's own account of the memory the primary
+// screen's pages hold.
+func (t *term) scrollbackBytes() uint64 {
+	// GhosttyTerminalMemoryUsage: size_t size, bool, padding to 8, then
+	// twelve uint64, six a screen; resident bytes is the third of each six.
+	const size = 8 + 12*8
+	clear(t.m.view(t.tmp, size))
+	t.m.put32(t.tmp, size)
+	t.m.ok("ghostty_terminal_get", t.h, dataMemoryUsage, t.tmp)
+	return binary.LittleEndian.Uint64(t.m.view(t.tmp+8+2*8, 8))
+}
+
+// copyTo makes a copy of the terminal in another machine, through the
+// library's binary form of one. It reports false when the library cannot
+// give that form, which is when it stands inside a sequence.
+func (t *term) copyTo(to *machine) (*term, bool) {
+	m := t.m
+	var b []byte
+	m.sink = func(p []byte) bool { b = append(b, p...); return true }
+	// GhosttyWriter and GhosttyReader: the function and its userdata.
+	m.put32(t.tmp, m.fnWrite)
+	m.put32(t.tmp+4, 0)
+	r := int32(m.call("ghostty_snapshot_encode", t.h, t.tmp))
+	m.sink = nil
+	if r != 0 {
+		return nil, false
+	}
+	to.src = func(p []byte) int {
+		n := copy(p, b)
+		b = b[n:]
+		return n
+	}
+	defer func() { to.src = nil }()
+	tmp := to.alloc(8)
+	defer to.call("ghostty_wasm_free", tmp, 8)
+	to.put32(tmp, to.fnRead)
+	to.put32(tmp+4, 0)
+	dec := to.handle(func(slot uint32) { to.ok("ghostty_snapshot_decoder_new", 0, slot, tmp) })
+	defer to.call("ghostty_snapshot_decoder_free", dec)
+	return to.adopt(to.handle(func(slot uint32) { to.ok("ghostty_snapshot_decoder_decode", dec, slot) })), true
+}

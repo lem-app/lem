@@ -129,8 +129,22 @@ mods() { # the non-main modules a package of this tree links, for both arches
       -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' "$1"
   done | sort -u
 }
+# A lem that links the package which keeps terminals in libghostty-vt holds
+# that wasm module, which no Go module accounts for: its licence, and those of
+# the code linked into it, go beside the Go modules'.
+vt_licenses() { # GOOS DIR
+  GOOS="$1" GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS"} -deps ./cmd/lem |
+    grep -qx 'github.com/lem-app/lem/internal/engine/resources/screen' || return 0
+  local w=internal/engine/resources/screen/wasm f
+  cp "$w/LICENSE" "$2/libghostty-vt"
+  (cd "$w/licenses" && find . -type f -printf '%P\n' | sort) >"$W/vt-licenses"
+  while read -r f; do
+    cp "$w/licenses/$f" "$2/libghostty-vt_$(printf '%s' "$f" | tr 'A-Z/' 'a-z_')"
+  done <"$W/vt-licenses"
+}
 # shellcheck disable=SC2046
 "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$W/licenses-engine" $(mods ./cmd/lem amd64 arm64)
+vt_licenses linux "$W/licenses-engine"
 for arch in amd64 arm64; do
   d="$W/engine-$arch"
   cp internal/engine/resources/internal/tmux/units/lem-engine.service \
@@ -173,6 +187,7 @@ darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS
   -f '{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}' ./cmd/lem | sort -u)"
 # shellcheck disable=SC2086
 "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$dd/licenses" $darwin_mods
+vt_licenses darwin "$dd/licenses"
 cp internal/engine/resources/internal/tmux/units/gg.lem.engine.plist \
   internal/engine/resources/internal/tmux/units/gg.lem.tmux.plist \
   internal/engine/resources/internal/tmux/units/tmux.conf "$dd/units/"

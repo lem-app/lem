@@ -1,0 +1,46 @@
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./effects.sh; read -rs _; ./effects-after.sh; sleep 30
+[?2004lrow 01 before the effects
+row 02 before the effects
+row 03 before the effects
+row 04 before the effects
+row 05 before the effects
+row 06 before the effects
+row 07 before the effects
+row 08 before the effects
+row 09 before the effects
+row 10 before the effects
+row 11 before the effects
+row 12 before the effects
+row 13 before the effects
+row 14 before the effects
+row 15 before the effects
+row 16 before the effects
+row 17 before the effects
+row 18 before the effects
+row 19 before the effects
+row 20 before the effects
+row 21 before the effects
+row 22 before the effects
+row 23 before the effects
+row 24 before the effects
+row 25 before the effects
+row 26 before the effects
+row 27 before the effects
+row 28 before the effects
+row 29 before the effects
+row 30 before the effects
+row 31 before the effects
+row 32 before the effects
+row 33 before the effects
+row 34 before the effects
+row 35 before the effects
+row 36 before the effects
+row 37 before the effects
+row 38 before the effects
+row 39 before the effects
+row 40 before the effects
+]2;effects: a title\]7501;state=working:app=build:msg=Y29tcGlsaW5n\]7501;id=job1:state=blockedbefore the clipboard writes
+]52;c;Y29waWVkLCBlbmRlZCBieSBCRUw=between the clipboard writes
+]52;c;Y29waWVkLCBlbmRlZCBieSBTVA==\]52;c;?\[31mred ]52;;Y29waWVkIGluc2lkZSBjb2xvdXJlZCB0ZXh0and still red[0m
+after the clipboard writes
+]52;c;Y29waWVkIGFmdGVyIHRoZSBwYXVzZQ==]7501;state=done\a last line after the effects

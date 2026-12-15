@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# libghostty-vt for the terminal fidelity corpus (internal/vtfidelity): where
-# the vendored wasm module comes from, where the corpus is recorded, and where
+# libghostty-vt, the module the engine keeps terminals in
+# (internal/engine/resources/screen): where the vendored wasm module comes
+# from, where the fidelity corpus (internal/vtfidelity) is recorded, and where
 # the benchmark runs. Network only while this builds; every stage that
 # compiles or measures does so with none.
 #
@@ -54,6 +55,20 @@ RUN set -e; src="/src/libghostty-vt-$VT"; deps="/src/libghostty-vt-$VT-deps"; ou
     grep -q "UNICODE LICENSE V3" "$out/uucode/LICENSE-UNICODE"; \
     find "$out" -type f | sort
 
+# uucode's package also names the licence of the UTF-8 decoder it carries,
+# and neither signed tarball holds that text. It comes from uucode's own
+# repository, at the commit the signed list gives for the package, and is
+# held to the sum recorded here.
+ARG UUCODE_COMMIT=1fb73433bba5d93366c57f23ff2e9d7939746500
+ARG UUCODE_UTF8_LICENSE_SHA256=de219cece932aad5a817bf763393d8d149d378a15d2ad5320e3331eac07626dd
+RUN set -e; list="/src/libghostty-vt-$VT/deps/libghostty-vt-third-party.json"; out=/dl/licenses/uucode; \
+    commit="$(python3 -c 'import json,sys; print(next(p["commit"] for p in json.load(open(sys.argv[1]))["third_party"] if p["name"]=="uucode"))' "$list")"; \
+    test "$commit" = "$UUCODE_COMMIT" || { echo "the release pins uucode at $commit" >&2; exit 1; }; \
+    grep -q "licenses/LICENSE_Bjoern_Hoehrmann" "$out/LICENSE"; \
+    curl -fsSL -o "$out/LICENSE-UTF8-DECODER" "https://raw.githubusercontent.com/jacobsandlund/uucode/$UUCODE_COMMIT/licenses/LICENSE_Bjoern_Hoehrmann"; \
+    sha256sum "$out/LICENSE-UTF8-DECODER"; \
+    echo "$UUCODE_UTF8_LICENSE_SHA256  $out/LICENSE-UTF8-DECODER" | sha256sum -c -
+
 # What `scripts/vt-corpus.sh wasm` copies out: the module, its licence, and
 # the licences of what is linked into it.
 FROM scratch AS wasm
@@ -77,6 +92,9 @@ WORKDIR /src
 COPY --chown=user:user go.mod go.sum ./
 RUN go mod download github.com/creack/pty github.com/tetratelabs/wazero golang.org/x/sys
 COPY --chown=user:user internal/vtfidelity ./internal/vtfidelity
+# The package under test, and what it imports.
+COPY --chown=user:user internal/engine/resources/screen ./internal/engine/resources/screen
+COPY --chown=user:user internal/engine/resources/internal ./internal/engine/resources/internal
 # The recorder copies these into a new working directory for each session.
 RUN mkdir -p /home/user/sessions /home/user/.config/htop /home/user/out && \
     cp internal/vtfidelity/sessions/*.sh internal/vtfidelity/sessions/sample.c /home/user/sessions/ && \
@@ -122,6 +140,8 @@ WORKDIR /src/lem
 COPY go.mod go.sum ./
 RUN go mod download github.com/creack/pty github.com/tetratelabs/wazero golang.org/x/sys
 COPY internal/vtfidelity ./internal/vtfidelity
+COPY internal/engine/resources/screen ./internal/engine/resources/screen
+COPY internal/engine/resources/internal ./internal/engine/resources/internal
 RUN --network=none wasm2go -unsafe -nanbox -pkg vtfidelity -tags vtw2g \
       -o internal/vtfidelity/w2g_generated_test.go "/dl/ghostty-vt-$VT-small-nosimd.wasm" && \
     ls -l internal/vtfidelity/w2g_generated_test.go

@@ -19,7 +19,7 @@ import (
 // the size-optimised one. scripts/vt-corpus.sh wasm fetches it again and
 // checks the release's signature.
 const (
-	wasmPath   = "testdata/ghostty-vt-1.0.2-small.wasm"
+	wasmPath   = "../engine/resources/screen/wasm/ghostty-vt-1.0.2-small.wasm"
 	wasmSHA256 = "db63f0ed3525b5b562bdc80158bdca2bbdc1e978f8db5baf28d0db56b3fbdc2a"
 )
 

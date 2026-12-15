@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package screen
+
+import (
+	"strconv"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
+)
+
+// Back to a plain pen, the four character sets as a new terminal has them,
+// and the first of them in use.
+const plainPen = "\x1b[0m\x1b(B\x1b)B\x1b*B\x1b+B\x0f"
+
+// Snapshot is VT text that redraws the terminal in a new xterm.js as it
+// stood at the offset Write last reported.
+//
+// First the title and the program's last status record, which the program
+// will not send again. Then the primary screen with its scrollback, and
+// over it the alternate screen when a full-screen program is showing; each
+// with its modes, its saved cursor and its cursor. Last the cursor's shape.
+// No clipboard string is in it, whatever the terminal holds.
+func (s *Screen) Snapshot() (out []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dead {
+		return nil
+	}
+	defer func() {
+		if s.rescue(recover()) {
+			out = nil
+		}
+	}()
+	if s.title != "" {
+		out = append(append(append(out, "\x1b]2;"...), s.title...), "\x1b\\"...)
+	}
+	if s.st.status != "" {
+		out = append(append(append(out, "\x1b]7501;"...), s.st.status...), "\x1b\\"...)
+	}
+	head, whole := len(out), false
+	s.guard(func() {
+		i := 0
+		if s.t.alternate() {
+			out = s.under(out)
+			i = 1
+		}
+		out = s.compose(s.t, &s.saved[i], false, out)
+		whole = true
+	})
+	if !whole {
+		out = out[:head]
+	}
+	if n := s.st.cursorStyle; n >= 0 {
+		out = append(strconv.AppendInt(append(out, "\x1b["...), int64(n), 10), " q"...)
+	}
+	return sieve(out)
+}
+
+// under appends the primary screen while the alternate one is showing.
+//
+// The formatter writes the active screen only, so the primary one is taken
+// from a copy of the terminal that has left the alternate screen as the
+// program will. The copy lives in an instance of its own, for as long as
+// this takes: the terminal's own has no room for two.
+func (s *Screen) under(out []byte) []byte {
+	eng, err := s.p.engine()
+	if err != nil {
+		return out
+	}
+	m, err := eng.machine()
+	if err != nil {
+		return out
+	}
+	defer m.close()
+	c, ok := s.t.copyTo(m)
+	if !ok {
+		return out
+	}
+	leave := "\x1b[?47l"
+	switch {
+	case c.mode(modeAltSaveCursor):
+		leave = "\x1b[?1049l"
+	case c.mode(modeAltScreen):
+		leave = "\x1b[?1047l"
+	}
+	c.write([]byte(leave))
+	if c.alternate() {
+		return out
+	}
+	return s.compose(c, &s.saved[0], true, out)
+}
+
+// compose appends t's active screen.
+//
+// The formatter writes the modes, the rows, the scroll region and then the
+// cursor with its pen and character sets. The saved cursor goes between
+// the last two: after the rows, because xterm.js counts its row from the
+// top of the scrollback, and before the cursor, because saving one means
+// moving there.
+//
+// The formatter sets the modes first and writes each soft-wrapped line as
+// one line. With wraparound off the reader would cut such a line at the
+// right edge, so the rows are written as if it were on and it is turned off
+// after them.
+func (s *Screen) compose(t *term, saved *savedCursor, under bool, out []byte) []byte {
+	wrap := t.mode(modeWraparound)
+	if !wrap {
+		t.setMode(modeWraparound, true)
+	}
+	if under {
+		// The library's one scroll region is the alternate screen's
+		// now; the primary screen's is the one it had when left.
+		out = append(t.screen(extrasScreen&^extraRegion, out), s.region...)
+	} else {
+		out = t.screen(extrasScreen, out)
+	}
+	if saved.set {
+		origin := t.mode(modeOrigin)
+		if origin {
+			// So that the position counts from the screen's corner; it
+			// is not part of what is saved.
+			out = append(out, "\x1b[?6l"...)
+		}
+		row := min(max(saved.row-base(t.scrollbackRows()), 0), s.rows-1)
+		out = append(out, "\x1b["...)
+		out = strconv.AppendInt(out, int64(row+1), 10)
+		out = append(out, ';')
+		out = strconv.AppendInt(out, int64(saved.x+1), 10)
+		out = append(out, 'H')
+		out = append(out, plainPen...)
+		out = append(out, saved.pen...)
+		out = append(out, "\x1b7"...)
+		out = append(out, plainPen...)
+		if origin {
+			out = append(out, "\x1b[?6h"...)
+		}
+	}
+	out = t.state(extraModes|extraRegion, extrasCursor, out)
+	if !wrap {
+		t.setMode(modeWraparound, false)
+		out = append(out, "\x1b[?7l"...)
+	}
+	return out
+}
+
+// sieve is the last thing a snapshot passes: the same reading that takes
+// clipboard strings out of the live bytes, so that none is in a snapshot
+// whatever the library kept and however it wrote it. A snapshot also ends
+// between sequences, so that the bytes after it are read as themselves.
+func sieve(snap []byte) []byte {
+	var st stream
+	st.init()
+	st.quiet = true
+	st.out = make([]byte, 0, len(snap)+1)
+	st.feed(snap)
+	if st.st != vtparse.Ground || st.nmb != 0 {
+		st.out = append(st.out, can)
+	}
+	return st.out
+}

@@ -150,6 +150,17 @@
       "rows": 24,
       "bytes": 4343,
       "sha256": "778de9fd6be3f49be9249fafa01f9e867740cf6044956e53fe132b6d06976de2"
+    },
+    {
+      "name": "effects",
+      "about": "a title, the program's status record and a job's, clipboard writes ended both ways and inside coloured text, a clipboard query; then, after a pause, one more write and a new status",
+      "cols": 80,
+      "rows": 24,
+      "cuts": [
+        1528
+      ],
+      "bytes": 1621,
+      "sha256": "18300fc563f14cb2f5ec425f6cc453023cc9c7ba8e32b81cbb081212f6a0bc52"
     }
   ]
 }

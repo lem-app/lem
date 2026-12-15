@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -204,20 +206,61 @@ var sessions = []session{
 			About: "a soft reset under set modes, a clear that erases the scrollback, a full reset from the alternate screen, and output after each"},
 		steps: typed("./reset.sh; sleep 30"),
 	},
+	{
+		recording: recording{Name: "effects", Cols: 80, Rows: 24,
+			About: "a title, the program's status record and a job's, clipboard writes ended both ways and inside coloured text, a clipboard query; then, after a pause, one more write and a new status"},
+		steps: join(typed("./effects.sh; read -rs _; ./effects-after.sh; sleep 30"), []step{keys("\r")}),
+	},
 }
 
 // TestRecord records the corpus again, into the directory LEM_VT_RECORD
 // names. It runs in the recording image (scripts/vt-corpus.sh record), whose
 // user, home and host name are fixed, so that nothing of the machine it runs
 // on reaches a recording.
+//
+// LEM_VT_RECORD_ONLY names the sessions to record, separated by spaces; the
+// others are written as the corpus has them. A recording is a live session,
+// and one recorded again moves every place the test pins in it.
 func TestRecord(t *testing.T) {
 	out := os.Getenv("LEM_VT_RECORD")
 	if out == "" {
 		t.Skip("LEM_VT_RECORD names no directory")
 	}
+	only := strings.Fields(os.Getenv("LEM_VT_RECORD_ONLY"))
+	for _, name := range only {
+		if !slices.ContainsFunc(sessions, func(s session) bool { return s.Name == name }) {
+			t.Fatalf("no session is named %q", name)
+		}
+	}
+	var kept manifest
+	if len(only) > 0 {
+		b, err := os.ReadFile(filepath.Join(corpusDir, manifestName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(b, &kept); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var m manifest
 	for _, s := range sessions {
-		rec, data := record(t, s)
+		var (
+			rec  recording
+			data []byte
+		)
+		if len(only) == 0 || slices.Contains(only, s.Name) {
+			rec, data = record(t, s)
+		} else {
+			i := slices.IndexFunc(kept.Recordings, func(r recording) bool { return r.Name == s.Name })
+			if i < 0 {
+				t.Fatalf("%s is not in the corpus: record it too", s.Name)
+			}
+			var err error
+			if data, err = os.ReadFile(filepath.Join(corpusDir, s.Name+".rec")); err != nil {
+				t.Fatal(err)
+			}
+			rec = kept.Recordings[i]
+		}
 		sum := sha256.Sum256(data)
 		rec.Bytes, rec.SHA256 = len(data), hex.EncodeToString(sum[:])
 		if err := os.WriteFile(filepath.Join(out, s.Name+".rec"), data, 0o644); err != nil {
