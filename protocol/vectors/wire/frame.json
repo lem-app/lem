@@ -489,6 +489,45 @@
       "note": "one version per channel"
     },
     {
+      "id": "ping-ok",
+      "name": "ping",
+      "json": "{\"v\":1,\"t\":\"ping\"}",
+      "ok": true
+    },
+    {
+      "id": "ping-unknown-member",
+      "name": "ping",
+      "json": "{\"v\":1,\"t\":\"ping\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "ping-missing-v",
+      "name": "ping",
+      "json": "{\"t\":\"ping\"}",
+      "ok": false
+    },
+    {
+      "id": "ping-missing-t",
+      "name": "ping",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "ping-case-folded-duplicate",
+      "name": "ping",
+      "json": "{\"v\":1,\"t\":\"ping\",\"T\":\"ping\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "ping-other-version",
+      "name": "ping",
+      "json": "{\"v\":2,\"t\":\"ping\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -1215,6 +1254,45 @@
       "ok": true
     },
     {
+      "id": "pong-ok",
+      "name": "pong",
+      "json": "{\"v\":1,\"t\":\"pong\"}",
+      "ok": true
+    },
+    {
+      "id": "pong-unknown-member",
+      "name": "pong",
+      "json": "{\"v\":1,\"t\":\"pong\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "pong-missing-v",
+      "name": "pong",
+      "json": "{\"t\":\"pong\"}",
+      "ok": false
+    },
+    {
+      "id": "pong-missing-t",
+      "name": "pong",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "pong-case-folded-duplicate",
+      "name": "pong",
+      "json": "{\"v\":1,\"t\":\"pong\",\"T\":\"pong\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "pong-other-version",
+      "name": "pong",
+      "json": "{\"v\":2,\"t\":\"pong\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "clear-ok",
       "name": "clear",
       "json": "{\"v\":1,\"t\":\"clear\"}",
@@ -1889,6 +1967,27 @@
       "json": "{\"v\":1,\"t\":\"bell\",\"n\":5}",
       "ok": false,
       "note": "bell carries nothing"
+    },
+    {
+      "id": "ping-number",
+      "name": "ping",
+      "json": "{\"v\":1,\"t\":\"ping\",\"n\":1}",
+      "ok": false,
+      "note": "ping carries nothing"
+    },
+    {
+      "id": "pong-number",
+      "name": "pong",
+      "json": "{\"v\":1,\"t\":\"pong\",\"n\":1}",
+      "ok": false,
+      "note": "pong carries nothing"
+    },
+    {
+      "id": "pong-cid",
+      "name": "pong",
+      "json": "{\"v\":1,\"t\":\"pong\",\"cid\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false,
+      "note": "a pong names no connection and no frame: whose it is comes from the window that sent it"
     },
     {
       "id": "status-other",

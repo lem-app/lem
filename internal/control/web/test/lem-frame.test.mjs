@@ -253,6 +253,37 @@ test('focus is acted on only after init, and only from its origin', async () => 
     }
 });
 
+test('ping is answered with one pong each, only after init, only from its origin, only to it', async () => {
+    for (const kind of ['terminal', 'app']) {
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host });
+        const pongs = () => s.posted.filter((p) => p.msg.t === 'pong');
+        s.send({ v: 1, t: 'ping' });
+        await settle();
+        assert.equal(pongs().length, 0, 'before init');
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send({ v: 1, t: 'ping' }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'ping' }, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'ping', n: 1 });
+        await settle();
+        assert.equal(pongs().length, 0, 'another origin, another source, or not in the schema');
+        s.send({ v: 1, t: 'ping' });
+        s.send({ v: 1, t: 'ping' });
+        await settle();
+        assert.deepEqual(pongs(), [{ msg: { v: 1, t: 'pong' }, origin: CP }, { msg: { v: 1, t: 'pong' }, origin: CP }]);
+    }
+});
+
+test('a frame left inert by its init answers no ping', async () => {
+    const s = setup();
+    s.send(initFor('other-machine', 'app'));
+    await settle();
+    assert.equal(s.frame.state, 'inert');
+    s.send({ v: 1, t: 'ping' });
+    await settle();
+    assert.ok(!s.types().includes('pong'));
+});
+
 test('offer before prepare is ignored', async () => {
     const s = setup();
     s.send(initFor('terminal'));

@@ -53,7 +53,7 @@ import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
-import { chipTone, connecting, statusLabel, tone, useConn, useConnectionOpen } from './conn';
+import { chipTone, connecting, statusLabel, tone, unresponsive, useConn, useConnectionOpen } from './conn';
 import { kindIcon, usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
 import {
@@ -113,7 +113,8 @@ function ConnChip({ tab, small }: { tab: Tab; small: boolean }) {
       onClick={open.onClick}
     >
       <Dot tone={t} pulse={connecting(s)} />
-      <span className={cn('truncate', small && 'sr-only')}>{statusLabel(s)}</span>
+      {/* A small header shows the dot alone, but not for this: amber alone would not say what is wrong. */}
+      <span className={cn('truncate', small && !unresponsive(s) && 'sr-only')}>{statusLabel(s)}</span>
     </button>
   );
 }

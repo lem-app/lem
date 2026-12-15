@@ -51,7 +51,7 @@ describe('a first connection takes its turn', () => {
     await flush();
     expect(a.creates).toHaveLength(1);
     expect(a.conn.snapshot).toMatchObject({ status: 'connecting', wait: Math.ceil(REFILL_MS / 1000) });
-    expect(a.limiter.left(a.deps.resource.ref.id)).toBe(3);
+    expect(a.limiter.left(a.key)).toBe(3);
     await vi.advanceTimersByTimeAsync(REFILL_MS - 100);
     expect(a.creates).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(100);

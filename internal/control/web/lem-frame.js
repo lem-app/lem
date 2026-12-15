@@ -24,6 +24,7 @@
  *                    certificate, the same ICE transport policy.
  *           close    end the connection
  *           copy     a terminal: the machine's program-copy decision (term.js)
+ *           ping     D asks whether this document still runs
  *   F -> D  ready    on load, with the build stamp
  *           fp       answer to prepare
  *           answer   the answer made with that certificate
@@ -42,6 +43,9 @@
  *           title, status, bell  a terminal (term.js, Status): its
  *                    program's title (cleaned text), OSC 7501 state (an
  *                    enum) and bell, for its tab; display only
+ *           pong     answer to ping, one each; it says only that this
+ *                    document's event loop turns, and app script can send
+ *                    or withhold it
  *           content  an app (app-frame.js): whether its content frame has
  *                    shown a document yet (loading | loaded | failed),
  *                    display only; app script can forge it
@@ -170,7 +174,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -305,6 +309,7 @@ export class ResourceFrame {
         else if (t === 'close') this.onClose(msg);
         else if (t === 'copy' && this.kind === 'terminal') this.hooks.onCopy?.(msg);
         else if (t === 'focus') this.hooks.onFocus?.();
+        else if (t === 'ping') this.post({ v: 1, t: 'pong' });
         return undefined;
     }
 
