@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package screen
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
+)
+
+// What a screen costs for each byte a program writes, a stage at a time: the
+// whole of Write, the stream's own pass alone, the library alone, and the
+// pass the engine makes over the same bytes. Run with -bench; the figures
+// are of the machine they are taken on.
+//
+//	scripts/go-test.sh -run '^$' -bench 'Screen' ./internal/engine/resources/screen/
+
+var benchWords = strings.Fields("build compile link cache module request response worker queue stream frame " +
+	"packet buffer session terminal render parse commit merge branch deploy listen accept connect " +
+	"error warning info debug trace ok done skipped passed failed 200 404 500 12ms 3.4s 87% " +
+	"src/main.go:42 internal/engine/host.go:318 ./cmd/lem node_modules/.bin/vite /usr/local/bin " +
+	"größe naïve café 設定 端末 出力 ├── └── │ → ✓ ✗")
+
+// Numbered lines of words, one in eight coloured, some outside ASCII and
+// some two cells wide: the end-to-end measurement's mixed text
+// (e2e/termload), as it leaves a PTY, each line ended by CR LF.
+func benchText(size int) []byte {
+	var b bytes.Buffer
+	x := uint32(0x2545f491)
+	next := func() uint32 {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		return x
+	}
+	for n := 1; b.Len() < size; n++ {
+		fmt.Fprintf(&b, "%07d ", n)
+		colour := next()%8 == 0
+		if colour {
+			fmt.Fprintf(&b, "\x1b[%dm", 31+next()%6)
+		}
+		for i, k := 0, 2+int(next()%12); i < k; i++ {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString(benchWords[next()%uint32(len(benchWords))])
+		}
+		if colour {
+			b.WriteString("\x1b[0m")
+		}
+		b.WriteString("\r\n")
+	}
+	return b.Bytes()
+}
+
+func benchLoads() []struct {
+	name string
+	p    []byte
+} {
+	return []struct {
+		name string
+		p    []byte
+	}{
+		{"text", benchText(4 << 20)},
+		{"flood", bytes.Repeat([]byte("y\r\n"), (4<<20)/3)},
+	}
+}
+
+// The sizes a read of the PTY comes in: the kernel hands over a line
+// discipline's buffer at most, and the reader asks for 32 KiB.
+var benchReads = []int{1024, 4095, 32 << 10}
+
+func eachRead(p []byte, n int, f func([]byte)) {
+	for len(p) > 0 {
+		k := min(n, len(p))
+		f(p[:k])
+		p = p[k:]
+	}
+}
+
+func BenchmarkScreenWrite(b *testing.B) {
+	for _, l := range benchLoads() {
+		for _, n := range benchReads {
+			b.Run(fmt.Sprintf("%s/read=%d", l.name, n), func(b *testing.B) {
+				s := newScreen(b, 167, 46)
+				b.SetBytes(int64(len(l.p)))
+				b.ReportAllocs()
+				for b.Loop() {
+					eachRead(l.p, n, func(p []byte) { s.Write(p) })
+				}
+				if err := s.Fault(); err != nil {
+					b.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+// The stream's pass alone: what is removed, rewritten and marked, with no
+// library behind it.
+func BenchmarkScreenFilter(b *testing.B) {
+	for _, l := range benchLoads() {
+		b.Run(l.name, func(b *testing.B) {
+			st := stream{quiet: true}
+			st.init()
+			b.SetBytes(int64(len(l.p)))
+			b.ReportAllocs()
+			for b.Loop() {
+				eachRead(l.p, 4095, func(p []byte) {
+					st.out = st.out[:0]
+					st.feed(p)
+				})
+			}
+		})
+	}
+}
+
+// The library alone, given the same bytes in the same pieces: the copy into
+// the module's memory, the call, and the question that follows each Write.
+func BenchmarkScreenLibrary(b *testing.B) {
+	for _, l := range benchLoads() {
+		for _, n := range benchReads {
+			b.Run(fmt.Sprintf("%s/read=%d", l.name, n), func(b *testing.B) {
+				s := newScreen(b, 167, 46)
+				b.SetBytes(int64(len(l.p)))
+				for b.Loop() {
+					eachRead(l.p, n, func(p []byte) {
+						s.t.write(p)
+						s.t.ground()
+					})
+				}
+			})
+		}
+	}
+}
+
+// One call into the module that does nothing to speak of: what crossing
+// into it costs.
+func BenchmarkScreenCall(b *testing.B) {
+	s := newScreen(b, 167, 46)
+	for b.Loop() {
+		s.t.ground()
+	}
+}
+
+// The engine reads every byte of output once more, to know where a copy may
+// be put in.
+func BenchmarkScreenTracker(b *testing.B) {
+	for _, l := range benchLoads() {
+		b.Run(l.name, func(b *testing.B) {
+			var v vtparse.Tracker
+			b.SetBytes(int64(len(l.p)))
+			for b.Loop() {
+				eachRead(l.p, 4095, v.Feed)
+			}
+		})
+	}
+}
