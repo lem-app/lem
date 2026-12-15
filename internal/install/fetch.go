@@ -181,6 +181,12 @@ func (in *Installer) fetch(ctx context.Context, version string, manifestOnly boo
 	if want := strings.TrimPrefix(version, "v"); want != "" && want != rel.Manifest.Version.String() {
 		return fail(refuse(ErrFetch, fmt.Sprintf("%s holds release %s, not %s", base, rel.Manifest.Version, want), ""))
 	}
+	// A candidate counts as newer than the stable release before it, so one that turns up where
+	// the latest release is expected would otherwise be installed as an ordinary update.
+	if v := rel.Manifest.Version; version == "" && v.RC != 0 {
+		return fail(refuse(ErrFetch, fmt.Sprintf("%s holds the release candidate %s, which is installed only when asked for by version", base, v),
+			"to install it, pass --version v"+v.String()))
+	}
 	if !manifestOnly {
 		tb, err := rel.TarballFor(in.Layout.goos(), in.Arch)
 		if err != nil {

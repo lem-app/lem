@@ -219,6 +219,9 @@ hostile "a legacy Ed signature" h-legacy "legacy algorithm"
 hostile "a trusted comment changed (global signature)" h-comment "trusted comment's signature does not verify"
 hostile "no tarball for this architecture" h-no-arch "has no single lem_0.1.0_linux_"
 hostile "another version than asked for" h-other-version "is for version 0.2.0, not 0.1.0" LEM_VERSION=v0.1.0
+hostile "a release candidate where no version was asked for" h-candidate "holds the release candidate 0.2.0-rc.1, which is installed only when asked for: pass --version v0.2.0-rc.1"
+# Named, the same candidate gets past that refusal (this directory holds no tarball of it).
+hostile "... and the candidate asked for by version is looked for" h-candidate "has no single lem_0.2.0-rc.1_linux_" LEM_VERSION=v0.2.0-rc.1
 hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w  11 Sep 2023, and minisign is not installed" PATH="$TOOLS/nossl"
 hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
 hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"

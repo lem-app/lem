@@ -436,6 +436,47 @@ check "publish: a verified release: draft, upload exactly the verified copy, the
   grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log && test \"\$(cat $T/gh.state)\" = published"
 check "publish: the default notes carry the key ID and the key itself, from the commit's lem-release.pub" bash -c '
   c="$(grep "^gh release create" "$1")" && grep -qF "release key $2: $3 " <<<"$c" && grep -qF -- "-P $3" <<<"$c"' _ "$T/gh.log" "$KEYID" "$KEY"
+# What gh was told about the release: on both the draft's creation and its publication.
+gh_kind() { # LOG, then the wanted --latest value, then yes or no: --prerelease is passed
+  local n=0 line
+  while read -r line; do
+    n=$((n + 1))
+    grep -qF -- " --latest=$2" <<<"$line" && [ "$(grep -o -- '--latest=' <<<"$line" | wc -l)" = 1 ] || return 1
+    if [ "$3" = yes ]; then grep -qF -- ' --prerelease' <<<"$line" || return 1; else ! grep -qF -- '--prerelease' <<<"$line" || return 1; fi
+  done < <(grep -E '^gh release (create|edit) ' "$1")
+  [ "$n" = 2 ]
+}
+check "publish: a stable tag is the latest release and no pre-release" gh_kind "$T/gh.log" true no
+publishes() { # name, latest, prerelease, tag, flags...
+  local name="$1" latest="$2" pre="$3" tag="$4" out
+  shift 4
+  if ! out="$(publish bash scripts/release-publish.sh "$tag" "$SHA2" --dir "$S" "$@" 2>&1)"; then
+    bad "publish: $name  [refused: $(tail -n 2 <<<"$out")]"
+  elif ! gh_kind "$T/gh.log" "$latest" "$pre" || [ "$(cat "$T/gh.state")" != published ]; then
+    bad "publish: $name  [$(grep -E '^gh release (create|edit) ' "$T/gh.log" | cut -c1-160 | tr '\n' '|')]"
+  else
+    ok "publish: $name"
+  fi
+}
+publishes "a stable tag with --latest: the same" true no v0.1.0 --latest
+publishes "a stable tag with --not-latest: not the latest, no pre-release" false no v0.1.0 --not-latest
+git -C "$R" tag v0.2.0-rc.1 "$SHA2" && git -C "$R" push -q origin v0.2.0-rc.1 2>/dev/null
+publishes "a release candidate: a pre-release, and not the latest, with no flag" false yes v0.2.0-rc.1
+publishes "a release candidate with --not-latest: the same" false yes v0.2.0-rc.1 --not-latest
+rc_refuses() { # flags...
+  local out
+  if out="$(publish bash scripts/release-publish.sh v0.2.0-rc.1 "$SHA2" --dir "$S" "$@" 2>&1)"; then
+    bad "publish: a release candidate asked to be the latest ($*)  [published]"
+  elif ! grep -qF -- "v0.2.0-rc.1 is a release candidate" <<<"$out"; then
+    bad "publish: a release candidate asked to be the latest ($*)  [refused, not for being a candidate: $(tail -n 2 <<<"$out")]"
+  elif [ -s "$T/gh.log" ]; then
+    bad "publish: a release candidate asked to be the latest ($*)  [gh was called: $(cat "$T/gh.log")]"
+  else
+    ok "publish: a release candidate asked to be the latest ($*) is refused before gh is called"
+  fi
+}
+rc_refuses --latest
+rc_refuses --notes /dev/null --latest
 no_gh() { ! grep -qE '^gh release (create|upload|edit|delete)' "$T/gh.log"; }
 pub_refuses() { # name, message, setup [env...]
   local name="$1" want="$2" setup="$3" out

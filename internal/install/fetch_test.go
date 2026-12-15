@@ -121,6 +121,62 @@ func TestUpdateCheckFetchesTheManifestOnly(t *testing.T) {
 	noStaging(t, m)
 }
 
+// A candidate counts as newer than the stable release before it: without --version it must not
+// be taken as the update, wherever it is served.
+func TestUpdateWithoutAVersionRefusesACandidate(t *testing.T) {
+	for _, cur := range []string{"0.1.0", "0.2.0-rc.1"} {
+		for _, check := range []bool{false, true} {
+			m := installed(t, cur)
+			rs := newReleaseServer(t, m.Release(spec("0.2.0-rc.2")))
+			err := fetching(m, rs, "/rel").Update(ctx, install.UpdateOptions{Check: check})
+			if !errors.Is(err, install.ErrFetch) || !strings.Contains(err.Error(), "release candidate 0.2.0-rc.2") {
+				t.Fatalf("from %s (check %v): %v\n%s", cur, check, err, m.Lines())
+			}
+			if got := link(t, lib(m, "current")); got != cur {
+				t.Fatalf("from %s: current -> %q", cur, got)
+			}
+			if rs.requested(".tar.gz") || strings.Contains(m.Lines(), "an update is available") {
+				t.Fatalf("from %s (check %v): requests %v\n%s", cur, check, rs.paths, m.Lines())
+			}
+			noStaging(t, m)
+		}
+	}
+}
+
+func TestUpdateToACandidateByVersion(t *testing.T) {
+	m := installed(t, "0.1.0")
+	rs := newReleaseServer(t, m.Release(spec("0.2.0-rc.1")))
+	if err := fetching(m, rs, "/rel").Update(ctx, install.UpdateOptions{Version: "v0.2.0-rc.1"}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if got := link(t, lib(m, "current")); got != "0.2.0-rc.1" {
+		t.Fatalf("current -> %q", got)
+	}
+	noStaging(t, m)
+}
+
+// What a machine on a candidate does with a plain update: on to the stable release of its own
+// version, and never back to the stable release before it.
+func TestUpdateFromACandidate(t *testing.T) {
+	m := installed(t, "0.2.0-rc.1")
+	rs := newReleaseServer(t, m.Release(spec("0.2.0")))
+	if err := fetching(m, rs, "/rel").Update(ctx, install.UpdateOptions{}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if got := link(t, lib(m, "current")); got != "0.2.0" {
+		t.Fatalf("current -> %q", got)
+	}
+	m = installed(t, "0.2.0-rc.1")
+	rs = newReleaseServer(t, m.Release(spec("0.1.0")))
+	if err := fetching(m, rs, "/rel").Update(ctx, install.UpdateOptions{}); !errors.Is(err, install.ErrDowngrade) {
+		t.Fatalf("to the older stable release: %v\n%s", err, m.Lines())
+	}
+	if got := link(t, lib(m, "current")); got != "0.2.0-rc.1" {
+		t.Fatalf("current -> %q", got)
+	}
+	noStaging(t, m)
+}
+
 // Nothing more is fetched before the manifest's signature passes.
 func TestFetchRefusals(t *testing.T) {
 	other := releasetest.NewKey()
