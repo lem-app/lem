@@ -332,6 +332,12 @@ func TestTitleAndStatusRideTheStreamAndNothingElse(t *testing.T) {
 // beside one that keeps up is not waited for: it falls behind, and is given the terminal as
 // it stands instead of what it missed.
 func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
+	if raceBuild {
+		// The holder waits for a typist for a bounded moment at each read; under the race
+		// detector the reader here is slower than that by itself, and the test would show
+		// only the detector's cost.
+		t.Skip("a test of pace: not under the race detector")
+	}
 	parallel(t)
 	// About 5 MB of numbered lines, and a mark at the end.
 	const flood = "seq 1 700000; echo flood-$((6*7))\n"

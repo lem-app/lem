@@ -51,6 +51,9 @@ type Terminal struct {
 
 // SynReply mirrors internal/engine/host synReply.
 type SynReply struct {
+	// The stream is a snapshot of the terminal and then its bytes; such a stream offers no
+	// scroll and no history, which the frame has from the snapshot.
+	Snapshot bool   `json:"snapshot"`
 	Scroll  bool   `json:"scroll"`
 	History bool   `json:"history"`
 	Copy    bool   `json:"copy"`
@@ -86,12 +89,20 @@ func (c *Conn) OpenTerminalSYN(syn map[string]any) (*Terminal, error) {
 
 func (t *Terminal) Output() string { return t.out.String() }
 
-// Tags 1 and 2 are output, tag 6 a history answer.
+// Tags 1 and 2 are output, tag 6 a history answer. Tag 8 is a snapshot: its begin replaces
+// whatever was shown, as in the frame, and its text is the terminal with its scrollback.
 func (t *Terminal) take(f swsp.Frame) {
 	if len(f.Payload) > 0 && !f.IsSYN() {
 		switch f.Payload[0] {
 		case 1, 2:
 			t.out.Write(f.Payload[1:])
+		case wire.TagSnapshot:
+			if s, err := wire.DecodeSnapshot(f.Payload); err == nil {
+				if s.Op == wire.SnapshotBegin {
+					t.out.Reset()
+				}
+				t.out.Write(s.Text)
+			}
 		case wire.TagHistory:
 			if a, err := wire.DecodeHistoryAnswer(f.Payload); err == nil {
 				t.hist = append(t.hist, a)
@@ -105,7 +116,24 @@ func (t *Terminal) take(f swsp.Frame) {
 
 // The host answers a stream's requests in order, after every frame sent
 // before them, so output arriving meanwhile is read too.
+//
+// A snapshot stream has no history to ask for: what the frame holds is the history. There
+// the answer is everything the stream has shown once it has been quiet for a moment, which
+// also lets what was sent before it be handled.
 func (t *Terminal) History(lines uint16, d time.Duration) (wire.HistoryAnswer, error) {
+	if t.SYN.Snapshot {
+		for {
+			f, err := t.Next(700 * time.Millisecond)
+			if err != nil {
+				break
+			}
+			t.take(f)
+			if f.IsFIN() {
+				return wire.HistoryAnswer{}, errors.New("the attachment ended")
+			}
+		}
+		return wire.HistoryAnswer{Text: append([]byte(nil), t.out.Bytes()...)}, nil
+	}
 	n := len(t.hist)
 	if err := t.Send(swsp.FlagDAT, wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: lines})); err != nil {
 		return wire.HistoryAnswer{}, err

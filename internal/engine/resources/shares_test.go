@@ -307,7 +307,7 @@ func TestGuestsCannotLockOutOwner(t *testing.T) {
 		go drain(s)
 	}
 	_ = first.Close()
-	drain(first)
+	<-first.Done()
 	if !eventually(5*time.Second, func() bool { return !e.m.capped(id, presence{sub: person(0).Subject, guest: true}) }) {
 		t.Fatal("the closed attachment was not released")
 	}

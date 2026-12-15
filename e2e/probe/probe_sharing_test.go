@@ -599,8 +599,8 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	if w.bT.SYN.Cols != 80 || w.bT.SYN.Rows != 24 {
 		t.Errorf("the view opened at %dx%d, not at the owner's window (80x24)", w.bT.SYN.Cols, w.bT.SYN.Rows)
 	}
-	if w.bT.SYN.Scroll || !w.bT.SYN.History {
-		t.Errorf("the view's SYN reply: %+v (want history, no scroll)", w.bT.SYN)
+	if w.bT.SYN.Scroll || w.bT.SYN.History || !w.bT.SYN.Snapshot {
+		t.Errorf("the view's SYN reply: %+v (want a snapshot stream, which offers no scroll and no history)", w.bT.SYN)
 	}
 	if w.bT.SYN.Copy {
 		t.Errorf("the view's SYN reply says copy true for a guest, whose attachment never carries them")

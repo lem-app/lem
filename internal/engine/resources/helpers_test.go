@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/holdertest"
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -123,6 +124,7 @@ func (h *testHolder) start() {
 	for time.Now().Unix() <= h.began {
 		time.Sleep(20 * time.Millisecond)
 	}
+	holdertest.Warm()
 	ctx, cancel := context.WithCancel(context.Background())
 	newScreen, done := ptyholder.Emulator(screen.Limits{})
 	served := make(chan error, 1)

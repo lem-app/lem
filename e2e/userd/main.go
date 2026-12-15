@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 type unit struct {
@@ -36,12 +37,23 @@ func main() {
 	log.SetPrefix("userd: ")
 	log.SetFlags(log.LstdFlags)
 	if len(os.Args) != 2 {
-		log.Fatal("usage: lem-e2e-userd lem-tmux.service|lem-engine.service")
+		log.Fatal("usage: lem-e2e-userd lem-holder|lem-tmux.service|lem-engine.service")
 	}
 	name := os.Args[1]
 	rt, cfg := os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("XDG_CONFIG_HOME")
 	if rt == "" || cfg == "" {
 		log.Fatal("XDG_RUNTIME_DIR and XDG_CONFIG_HOME are required")
+	}
+	if name == "lem-holder" {
+		// The terminal holder, in the container that owns the machine's namespaces: the
+		// shells outlive the engine's container. No unit file names it; its bounds are the
+		// engine's defaults.
+		if err := userManager(rt); err != nil {
+			log.Fatal(err)
+		}
+		args := append([]string{bin("LEM_BIN", "lem"), "pty-holder"},
+			resources.HolderArgs(screen.Limits{Terminal: 16 << 20, Machine: 512 << 20})...)
+		run(name, &unit{execStart: args, restart: "on-failure", restartSec: 100 * time.Millisecond, preventExit: map[int]bool{}})
 	}
 	u, err := load(name, rt, cfg)
 	if err != nil {

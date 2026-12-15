@@ -25,6 +25,21 @@ func init() {
 	}
 }
 
+var warm sync.Once
+
+// Warm makes and frees one screen, once in a process. The emulator's runtime sets up a
+// little state of its own the first time it is used, without a lock: a holder process has
+// one pool and never meets that, but a test binary with several holders in it would.
+func Warm() {
+	warm.Do(func() {
+		pool := screen.NewPool(screen.Limits{})
+		if s, err := pool.New(80, 24); err == nil {
+			_ = s
+		}
+		pool.Close()
+	})
+}
+
 // Holder is a running holder and the client to it. It is what resources.Config.Holder asks.
 type Holder struct {
 	Client *ptyholder.Client
@@ -48,6 +63,7 @@ func Start(t testing.TB) *Holder {
 		t.Fatal(err)
 	}
 	h := &Holder{Client: &ptyholder.Client{Socket: filepath.Join(root, "run", "holder.sock")}}
+	Warm()
 	ctx, cancel := context.WithCancel(context.Background())
 	newScreen, done := ptyholder.Emulator(screen.Limits{})
 	served := make(chan error, 1)
