@@ -53,6 +53,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
   latest.current = env;
   const rate = useRef(new FocusOutRate()).current;
   const leaving = useRef<{ code: string; then: () => void; timer: number } | null>(null);
+  const keysCheck = useRef(0);
 
   const set = (m: PaneMode | null) => {
     cur.current = m;
@@ -86,7 +87,9 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
     selectedAt.current = -Infinity;
     set({ entry, origin });
     // Chromium lands a frame's focus late, with no event.
-    window.setTimeout(() => {
+    // One check, of this entry, and none once the hook is gone.
+    window.clearTimeout(keysCheck.current);
+    keysCheck.current = window.setTimeout(() => {
       if (cur.current !== null && !keysHome()) cancel();
     }, KEYS_CHECK_MS);
   };
@@ -248,6 +251,7 @@ export function usePaneMode(env: PaneModeEnv): PaneMode | null {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('focusin', onFocusIn, true);
       dropLeaving();
+      window.clearTimeout(keysCheck.current);
     };
     // The listeners read everything through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps

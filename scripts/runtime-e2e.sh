@@ -113,14 +113,25 @@ done
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
-say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)"
-lem_builder
-RT_IMAGES="$(LEM_BAKE_PROGRESS=quiet lem_compose_build rt 1 --profile run)"
-refs="$(rt 1 --profile run config --images)"
-for r in $(sort -u <<<"$refs"); do
-  awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$RT_IMAGES" || RT_IMAGES="$RT_IMAGES"$'\n'"$r -"
-done
-lem_after_build
+# Prints the record; what it says goes to stderr.
+build_record() {
+  local rec refs r
+  say "building images (lem-rt-*:$RT_TAG, builder $LEM_BUILDER)" >&2
+  lem_builder >&2 || return 1
+  rec="$(LEM_BAKE_PROGRESS=quiet lem_compose_build rt 1 --profile run)" || return 1
+  refs="$(rt 1 --profile run config --images)" || return 1
+  for r in $(sort -u <<<"$refs"); do
+    awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$rec" || rec="$rec"$'\n'"$r -"
+  done
+  lem_after_build
+  printf '%s\n' "$rec"
+}
+# With RT_IMAGES_FILE, runs given the same file share one build.
+if [ -n "${RT_IMAGES_FILE:-}" ]; then
+  RT_IMAGES="$(lem_build_once "$RT_IMAGES_FILE" build_record)"
+else
+  RT_IMAGES="$(build_record)"
+fi
 printf '%s\n' "$RT_IMAGES" | sed 's/^/==> image /'
 
 # Another build of this checkout moves the tags; abort rather than run code
