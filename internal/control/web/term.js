@@ -445,13 +445,16 @@ export function dropMarkers(term) {
 // parser's entry is not public: read from the pinned file's field (its node test checks the
 // name). That the wrap is in place proves nothing about a build that calls its parser another
 // way, so ok is true only once a query fed to the terminal has been seen parsed and answered
-// under the watch: until then, and where that fails, nothing can be told apart.
+// under the watch: until then, and where that fails, nothing can be told apart. done says the
+// check is over, its reset made, whatever it found: a stream is opened only then, so the check
+// never shares the terminal with a stream's output.
 export class ParseWatch {
     constructor(term) {
         this.depth = 0;
         this.chunk = null;
         this.owners = new WeakMap();
         this.ok = false;
+        this.done = true;
         this.checked = Promise.resolve(false);
         const handler = term?._core?._inputHandler;
         if (typeof handler?.parse !== 'function') return;
@@ -474,6 +477,7 @@ export class ParseWatch {
             return;
         }
         if (handler.parse !== watched) return;
+        this.done = false;
         this.checked = this.check(term);
     }
 
@@ -492,10 +496,12 @@ export class ParseWatch {
                     sub.dispose();
                     term.reset();
                     this.ok = seen;
+                    this.done = true;
                     done(seen);
                 });
             } catch (e) {
                 sub?.dispose();
+                this.done = true;
                 done(false);
             }
         });
@@ -1704,6 +1710,8 @@ function main() {
     // output still queued from one stream is not answered into the stream after it, whatever
     // either is, and nothing is answered before a stream's SYN reply has said which kind it is.
     const parseWatch = new ParseWatch(term);
+    // A session that is ready before the check is over: its stream is opened when it is.
+    let sessionWaits = null;
     const answer = () => {
         if (parseWatch.ok) return parseWatch.parsing && (stream === null || parseWatch.answering !== stream);
         if (stream !== null && stream.opened && !stream.snapshot) return false;
@@ -3162,6 +3170,11 @@ function main() {
                 keysIn();
             },
             onSession(session) {
+                if (!parseWatch.done) {
+                    sessionWaits = session;
+                    return;
+                }
+                sessionWaits = null;
                 setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
@@ -3233,6 +3246,7 @@ function main() {
                 }
             },
             onSessionEnd() {
+                sessionWaits = null;
                 dropSize();
                 closeHistory();
                 askAt = null;
@@ -3241,6 +3255,9 @@ function main() {
                 stream = null;
             },
         },
+    });
+    void parseWatch.checked.then(() => {
+        if (sessionWaits !== null) frame.hooks.onSession(sessionWaits);
     });
     // Nothing goes back to the program: no title report and no answer to an OSC 7501 query. A view
     // never sends a title.

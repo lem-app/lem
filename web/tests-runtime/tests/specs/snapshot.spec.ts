@@ -666,3 +666,32 @@ test('a view on a snapshot stream: the snapshot and its scrollback, and nothing 
   await page.waitForTimeout(1000);
   expect((await sent('view-in', t0)).map((l) => l.tag), 'the view frame sent something').toEqual([]);
 });
+
+for (const path of ['tmux', 'snapshot'] as const) {
+  test(`a session ready before the frame's start-up check is over: its stream opens after the check, and keeps all it draws (${path})`, async ({ context, page }) => {
+    if (path === 'tmux') await host('do=off');
+    // The check's write is parsed and its callback held, as a busy page holds it.
+    await context.addInitScript(() => {
+      if (location.pathname !== '/__bb/term') return;
+      (window as unknown as { __lemT: { stall: boolean } }).__lemT.stall = true;
+    });
+    const t0 = Date.now();
+    await signIn(page);
+    await open(page, T);
+    const f = await resourceFrame(page, T);
+    // The session is open, and what its SYN would take to reach the host has passed.
+    await page.waitForTimeout(500);
+    const syns = async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.type === 'terminal' && l.resource === T.id).length;
+    // Soft: where a stream did open, what became of its output is worth seeing too.
+    expect.soft(await syns(), 'a stream was opened while the check had the terminal').toBe(0);
+    expect.soft((await termStats(f)).held, 'only the check waits').toBe(1);
+    await stall(f, false);
+    await expect(rows(f)).toContainText(path === 'tmux' ? '$' : 'live after the snapshot');
+    expect(await syns()).toBe(1);
+    await activateFrame(page, f);
+    await f.locator('.xterm').click();
+    const typed = Date.now();
+    await page.keyboard.type('ok');
+    await expect.poll(async () => (await sent('stdin', typed)).map((l) => l.data).join('')).toBe('ok');
+  });
+}

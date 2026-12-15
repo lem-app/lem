@@ -110,8 +110,10 @@ test('the parse watch: an answer xterm.js gives to a query in the output comes w
     const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true });
     const watch = new ParseWatch(term);
     assert.equal(watch.ok, false, 'ok before the watch has seen itself work');
+    assert.equal(watch.done, false, 'done before the check has given the terminal back');
     assert.equal(await watch.checked, true);
     assert.equal(watch.ok, true);
+    assert.equal(watch.done, true);
     const typed = [];
     const answers = [];
     term.onData((d) => (watch.parsing ? answers : typed).push(d));
@@ -167,8 +169,10 @@ test('the parse watch: ok only once it has seen a query parsed and answered unde
     assert.equal(typeof other._core._writeBuffer._action, 'function');
     other._core._writeBuffer._action = (data, result) => own(data, result);
     const blind = new ParseWatch(other);
+    assert.equal(blind.done, false);
     assert.equal(await blind.checked, false);
     assert.equal(blind.ok, false);
+    assert.equal(blind.done, true, 'a check that found nothing is over all the same');
     // It does parse and answer, unseen: which is why ok must be false.
     const answers = [];
     other.onData((d) => answers.push([d, blind.parsing]));
@@ -180,6 +184,22 @@ test('the parse watch: ok only once it has seen a query parsed and answered unde
     const mute = new Terminal({ cols: 20, rows: 5, allowProposedApi: true, disableStdin: true });
     assert.equal(await new ParseWatch(mute).checked, false);
     mute.dispose();
+
+    // No parser to watch: nothing is checked, and nothing is waited for.
+    const none = new ParseWatch({});
+    assert.equal(none.done, true);
+    assert.equal(await none.checked, false);
+
+    // Output queued in the same turn as the check, behind a reset as a new session makes: the
+    // check's own reset comes before any of it is parsed.
+    const busy = new Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    const first = new ParseWatch(busy);
+    busy.reset();
+    busy.write('$ kept');
+    await first.checked;
+    await write(busy, '');
+    assert.equal(busy.buffer.normal.getLine(0).translateToString(true), '$ kept');
+    busy.dispose();
 });
 
 // The planted cases: queries still queued in xterm from one stream when the next is already open.
