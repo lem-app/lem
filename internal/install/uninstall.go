@@ -305,6 +305,7 @@ func (s *session) removeHolderDir() error {
 		return nil
 	}
 	defer d.close()
+	removeLock := false
 	var st unix.Stat_t
 	if err := unix.Fstat(d.fd(), &st); err != nil || int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
 		s.in.say("kept %s: it is not the holder's (a directory of this user with mode 0700), so the installer leaves it", hd)
@@ -321,11 +322,9 @@ func (s *session) removeHolderDir() error {
 			s.in.say("kept %s: a terminal holder still runs and holds it; stop it (%s), then run lem uninstall again", hd, l.HolderStopCommand())
 			return nil
 		}
-		if lst.Size == 0 {
-			if err := d.unlink(holderLock); err != nil {
-				return err
-			}
-		}
+		// Held from here to the end, and the lock's own file goes last: a holder that
+		// something starts meanwhile cannot take the directory while its socket is removed.
+		removeLock = lst.Size == 0
 	}
 	if st, ok, _ := d.lstat(holderSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
 		if err := d.unlink(holderSock); err != nil {
@@ -339,6 +338,11 @@ func (s *session) removeHolderDir() error {
 					return err
 				}
 			}
+		}
+	}
+	if removeLock {
+		if err := d.unlink(holderLock); err != nil {
+			return err
 		}
 	}
 	if gone, err := parent.rmdir(name); err != nil {

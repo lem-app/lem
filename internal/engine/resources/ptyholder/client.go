@@ -22,6 +22,9 @@ type Client struct {
 	Socket string
 }
 
+// How long a holder may take to answer a hello.
+const helloWait = 5 * time.Second
+
 // ErrUnreachable wraps every failure to reach a holder, as against a refusal by one.
 var ErrUnreachable = errors.New("holder: unreachable")
 
@@ -138,6 +141,15 @@ func (c *Client) call(ctx context.Context, typ byte, in, out any) (Info, error) 
 		return Info{}, err
 	}
 	defer conn.Close()
+	// A holder answers a hello at once or not at all: one that is stopped or stuck is found
+	// out here, in seconds, whatever time the request itself was given.
+	whole := time.Now().Add(30 * time.Second)
+	if dl, ok := ctx.Deadline(); ok {
+		whole = dl
+	}
+	if first := time.Now().Add(helloWait); first.Before(whole) {
+		_ = conn.SetDeadline(first)
+	}
 	var info Info
 	if err := reply(conn, &info); err != nil {
 		return Info{}, err
@@ -145,6 +157,7 @@ func (c *Client) call(ctx context.Context, typ byte, in, out any) (Info, error) 
 	if typ == msgHello {
 		return info, nil
 	}
+	_ = conn.SetDeadline(whole)
 	if _, err := conn.Write(jsonFrame(typ, in)); err != nil {
 		return info, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}

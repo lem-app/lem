@@ -74,6 +74,8 @@ const (
 	engineLog   = "engine.log"
 	// sun_path is 104 bytes on macOS, and tmux needs its terminating NUL.
 	maxSockPath = 100
+	// The holder binds its own, and needs only the NUL.
+	maxHolderSockPath = 103
 
 	// The terminal holder is in no release's unit files: the engine starts it, as a transient
 	// unit or a job described in the holder's own directory. The names are the engine's

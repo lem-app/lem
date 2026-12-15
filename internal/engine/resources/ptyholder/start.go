@@ -70,7 +70,11 @@ func (s *Starter) run(ctx context.Context, argv ...string) ([]byte, int, error) 
 func (s *Starter) Ensure(ctx context.Context) error {
 	c := &Client{Socket: s.Socket}
 	answers := func() error {
-		_, err := c.Hello(ctx)
+		// Its own short wait: a holder that is there and does not answer must not hold
+		// whoever asked for as long as a request may take.
+		hctx, cancel := context.WithTimeout(ctx, helloWait)
+		_, err := c.Hello(hctx)
+		cancel()
 		if err != nil && !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrOtherVersion) {
 			return nil
 		}
@@ -162,14 +166,36 @@ func launchdPlist(label string, argv []string, logFile string) []byte {
 	return b.Bytes()
 }
 
+// systemd puts a variable's value in place of "$NAME" and "${NAME}" in the arguments of a
+// command it is asked to run, and the option that turns that off is newer than the systemd
+// Lem runs on. A path with the sign in it could then name another file than the one that was
+// checked, so no holder is started on one. A "%" is refused with it: it is the sign systemd
+// rewrites in a unit's settings, and no path of Lem's has a use for one.
+func checkCommand(argv []string) error {
+	for _, a := range argv {
+		if strings.ContainsAny(a, "$%") {
+			return fmt.Errorf("%q holds a $ or a %%, which systemd would rewrite", a)
+		}
+	}
+	return nil
+}
+
 // systemd-run's own environment is not the unit's, so nothing of the engine's reaches the
 // shells; nor do the engine unit's restrictions, which bind what the engine forks and not
 // what the user manager does. OOMPolicy: with the default, one process the kernel kills for
 // memory in any terminal would stop the unit, and with it every terminal.
-func systemdRunArgv(unit string, command []string) []string {
-	return append([]string{"systemd-run", "--user", "--collect", "--quiet", "--unit=" + unit,
-		"--description=Lem terminals", "--property=OOMPolicy=continue", "--"}, command...)
+//
+// The setting is as old as the behaviour it turns off, systemd 243. An older systemd refuses
+// the property, and has no such policy to turn off: there the unit is asked for without it.
+func systemdRunArgv(unit string, command []string, oomPolicy bool) []string {
+	argv := []string{"systemd-run", "--user", "--collect", "--quiet", "--unit=" + unit, "--description=Lem terminals"}
+	if oomPolicy {
+		argv = append(argv, "--property="+oomProperty)
+	}
+	return append(append(argv, "--"), command...)
 }
+
+const oomProperty = "OOMPolicy=continue"
 
 // The job's row in `launchctl list`, a table of PID, last exit status and label: loaded when
 // it has a row, running when the row has a PID.

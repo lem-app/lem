@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+//go:build linux
+
+// The supervisor against a service manager that is the test, as systemd answers: one command
+// a start, "already loaded" for a unit that is there. What launchd is asked, in several
+// commands, is start_darwin.go's, shown on a Mac by e2e/macos/install-test.sh.
 package ptyholder
 
 import (
@@ -11,23 +16,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
-
-// A user manager's socket, as far as the start looks for one.
-func userManager(t *testing.T, root string) {
-	t.Helper()
-	rt := filepath.Join(root, "rt")
-	if err := os.MkdirAll(filepath.Join(rt, "systemd"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	ln := listenUnix(t, filepath.Join(rt, "systemd", "private"))
-	t.Cleanup(func() { ln.Close() })
-	t.Setenv("XDG_RUNTIME_DIR", rt)
-}
 
 // supervised is a supervisor whose service manager is the test: asked for a holder, it
 // launches one, or does whatever the test puts in its place.
@@ -421,19 +415,137 @@ func TestClientRefusesASocketThatIsNotAHoldersOwn(t *testing.T) {
 	})
 }
 
-// The job the holder runs as on macOS is given no user, group, root directory or session of
-// its own, and nothing that would bring it back by itself: every key it has is one of these.
-func TestLaunchdJobAddsNothingToTheUser(t *testing.T) {
-	doc := string(launchdPlist(LaunchdLabel, []string{"/lem", "pty-holder", "/s"}, "/log"))
-	allowed := map[string]bool{"Label": true, "ProgramArguments": true, "EnvironmentVariables": true, "LC_CTYPE": true,
-		LogFileEnv: true, "RunAtLoad": true, "ProcessType": true, "LimitLoadToSessionType": true}
-	for _, part := range strings.Split(doc, "<key>")[1:] {
-		key, _, _ := strings.Cut(part, "</key>")
-		if !allowed[key] {
-			t.Errorf("the job description has the key %q", key)
+// A holder that runs and does not answer, stopped here, still has the user's shells. It is
+// never replaced: the service manager says its unit is there, and nothing else is tried. A
+// terminal asked for meanwhile waits a bounded time and is told why it cannot be made.
+func TestSupervisorNeverReplacesAHolderThatDoesNotAnswer(t *testing.T) {
+	root := newRoot(t)
+	tc := baseConfig(root)
+	h := launch(t, root, tc)
+	h.waitUp()
+	sv := supervise(t, func(sv *supervised, cfg *SupervisorConfig) {
+		sv.tc = tc
+		cfg.Starter.Socket = tc.Socket
+		cfg.Starter.Wait = 200 * time.Millisecond
+		cfg.EnsureWait = time.Second
+		sv.start = func() ([]byte, int, error) {
+			return []byte("Failed to start transient service unit: Unit lem-pty-holder.service was already loaded or has a fragment file."), 1, nil
 		}
+	})
+	waitFor(t, "the holder to be found", func() bool { return sv.sup.State().Phase == PhaseAnswers })
+	pid := h.cmd.Process.Pid
+	if err := h.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
 	}
-	if without := string(launchdPlist(LaunchdLabel, []string{"/lem"}, "")); strings.Contains(without, LogFileEnv) {
-		t.Errorf("a job with no log file names one:\n%s", without)
+	defer func() { _ = h.cmd.Process.Signal(syscall.SIGCONT) }()
+	waitFor(t, "the supervisor to see that it does not answer", func() bool { return sv.sup.State().Phase == PhaseDown })
+
+	began := time.Now()
+	_, err := sv.sup.Provider().Create(ctx(t), termID(), resource.TerminalSpec{Cols: 80, Rows: 24})
+	took := time.Since(began)
+	var re *resource.Error
+	if !errors.As(err, &re) || re.Code != resource.ErrUnavailable || !strings.Contains(err.Error(), "holder") {
+		t.Errorf("a create while the holder does not answer: %v", err)
+	}
+	// The hello's own wait and then the supervisor's: seconds, not the request's whole time.
+	if took > 15*time.Second {
+		t.Errorf("the create waited %v", took)
+	}
+	if err := h.cmd.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("the holder that did not answer is gone: %v", err)
+	}
+	sv.mu.Lock()
+	launched := len(sv.holders)
+	sv.mu.Unlock()
+	if launched != 0 {
+		t.Fatalf("%d holders were started beside it", launched)
+	}
+
+	// It answers again: the same run, its terminals with it, and nobody is told of a new one.
+	if err := h.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the holder to answer again", func() bool { return sv.sup.State().Phase == PhaseAnswers })
+	if st := sv.sup.State(); st.Info.PID != pid || sv.nRuns() != 1 {
+		t.Errorf("after it answered again: state %+v, told of %d runs", st, sv.nRuns())
+	}
+	sv.stop()
+	<-sv.done
+}
+
+// Something at the socket that refuses the hello, for a reason other than its version, is
+// neither a holder to use nor an empty place to start one in. It is asked again at the
+// supervisor's own pace, not in a loop.
+func TestSupervisorSpacesItsLooksAtAListenerThatRefuses(t *testing.T) {
+	root := newRoot(t)
+	userManager(t, root)
+	dir := filepath.Join(root, "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "holder.sock")
+	ln := listenUnix(t, sock)
+	defer ln.Close()
+	if err := os.Chmod(sock, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var conns atomic.Int64
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conns.Add(1)
+			// The hello is taken first: an answer to a peer that has not yet written is
+			// a closed connection to it, not a refusal.
+			_, _ = c.Read(make([]byte, 4096))
+			_, _ = c.Write(jsonFrame(msgErr, errf(CodeInvalid, "not today")))
+			_ = c.Close()
+		}
+	}()
+	var asked atomic.Int64
+	sup := NewSupervisor(SupervisorConfig{
+		Starter: &Starter{Self: "/opt/lem/lem", Socket: sock, Wait: 10 * time.Millisecond,
+			Run: func(context.Context, []string) ([]byte, int, error) { asked.Add(1); return nil, 0, nil }},
+		Poll: 200 * time.Millisecond, MinBackoff: 10 * time.Millisecond, MaxBackoff: 20 * time.Millisecond,
+	})
+	c, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { sup.Run(c); close(done) }()
+	time.Sleep(1500 * time.Millisecond)
+	stop()
+	<-done
+	// One look a poll: eight in a second and a half at the very most.
+	if n := conns.Load(); n < 2 || n > 10 {
+		t.Errorf("%d looks in a second and a half, with a poll of 200 ms", n)
+	}
+	if asked.Load() != 0 {
+		t.Errorf("a holder was asked for %d times beside a listener that refuses", asked.Load())
+	}
+	if st := sup.State(); st.Phase != PhaseDown || !strings.Contains(st.Err, "not today") {
+		t.Errorf("state %+v", st)
+	}
+}
+
+// A second holder on the socket of one that runs ends at once and leaves the first its
+// socket: the lock is the first holder's for as long as it lives.
+func TestASecondHolderLeavesTheFirstItsSocket(t *testing.T) {
+	first := startHolder(t, nil)
+	info, err := first.c.Hello(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := launch(t, first.root, first.cfg)
+	select {
+	case <-second.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("a second holder runs on the first one's socket")
+	}
+	if second.cmd.ProcessState.ExitCode() == 0 || !strings.Contains(second.logText(), "another holder has") {
+		t.Errorf("the second holder: exit %d, log %q", second.cmd.ProcessState.ExitCode(), second.logText())
+	}
+	if again, err := first.c.Hello(ctx(t)); err != nil || again.PID != info.PID {
+		t.Errorf("the first holder after the second came and went: %+v, %v", again, err)
 	}
 }

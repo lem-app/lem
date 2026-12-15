@@ -373,7 +373,12 @@ check "holder: the shell has the account's HOME, USER and SHELL" bash -c \
   "e=\"\$(runuser -u $U -- cat /proc/${hshell:-0}/environ | tr '\0' '\n')\"; grep -qx 'HOME=$H' <<<\"\$e\" && grep -qx 'USER=$U' <<<\"\$e\" && grep -qx 'LOGNAME=$U' <<<\"\$e\" && grep -q '^SHELL=/' <<<\"\$e\""
 leaked="$(henv | grep -E '^(INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID|NOTIFY_SOCKET|MANAGERPID|LEM_[A-Z_]*)=' | cut -d= -f1 | tr '\n' ' ')"
 check "holder: the shell has nothing of the service manager's or of the engine's unit [${leaked:-none}]" test -z "$leaked"
-holder_same() { [ "$(holder_pid)" = "${hpid:-0}" ] && kill -0 "${hpid:-0}" 2>/dev/null && kill -0 "${hshell:-0}" 2>/dev/null; }
+# A pid of 0 is the caller's own process group to kill: without a holder or a shell to name,
+# nothing is the same.
+holder_same() {
+  [ "${hpid:-0}" -gt 0 ] 2>/dev/null && [ "${hshell:-0}" -gt 0 ] 2>/dev/null || return 1
+  [ "$(holder_pid)" = "$hpid" ] && kill -0 "$hpid" 2>/dev/null && kill -0 "$hshell" 2>/dev/null
+}
 su -l "$U" -c 'systemctl --user restart lem-engine.service' </dev/null 2>/dev/null
 for _ in $(seq 1 50); do engine_on 0.1.0 && break; sleep 0.2; done
 check "holder: an engine restart leaves it and its shell running (same PIDs)" holder_same
@@ -381,23 +386,24 @@ check "holder: ... and the terminal is still the holder's, running" bash -c \
   "su -l $U -c 'lem-installer-fixture holder-term status $hterm' </dev/null | grep -qx running"
 su -l "$U" -c 'systemctl --user stop lem-engine.service' </dev/null 2>/dev/null
 check "holder: an engine stop leaves it running, with its socket (RuntimeDirectory=lem is the engine's alone)" bash -c \
-  "kill -0 ${hpid:-0} && kill -0 ${hshell:-0} && test -S $HSOCK"
+  "kill -0 ${hpid:-none} && kill -0 ${hshell:-none} && test -S $HSOCK"
 su -l "$U" -c 'systemctl --user start lem-engine.service' </dev/null 2>/dev/null
 for _ in $(seq 1 50); do engine_on 0.1.0 && break; sleep 0.2; done
 sleep 2
 check "holder: the engine that starts again finds it and starts nothing" holder_same
 # The holder killed: the user manager ends what is left of its unit, and the
 # engine, which watches it, starts the next one.
-kill -KILL "${hpid:-0}"
+if [ "${hpid:-0}" -gt 0 ] 2>/dev/null; then kill -KILL "$hpid"; fi
 for _ in $(seq 1 150); do h2="$(holder_pid)"; holder_up && [ "${h2:-0}" -gt 0 ] && [ "$h2" != "$hpid" ] && break; sleep 0.2; done
 check "holder: killed, the engine starts another [pid $hpid -> ${h2:-none}]" bash -c \
-  "test \"${h2:-0}\" -gt 0 && test \"${h2:-0}\" != \"${hpid:-0}\" && ! kill -0 ${hshell:-0} 2>/dev/null"
+  "test \"${h2:-0}\" -gt 0 && test \"${h2:-0}\" != \"${hpid:-0}\" && ! kill -0 ${hshell:-none} 2>/dev/null"
 check "holder: lem status names the new one" status_says "terminal holder: answers, pid ${h2:-0}"
 check "holder: the killed holder's terminal is not the new one's" bash -c \
   "su -l $U -c 'lem-installer-fixture holder-term status $hterm' </dev/null | grep -qx gone"
 # One holder and one shell for the rest of the run: every update, rollback
 # and crash below must leave both.
-hpid="$h2"
+hpid="${h2:-}"
+[ "${hpid:-0}" -gt 0 ] 2>/dev/null || hpid=""
 as_user lem-installer-fixture holder-term create
 hterm="$(cat "$OUT")"
 hshell="$(pgrep -P "${hpid:-0}" | head -n 1)"
@@ -558,7 +564,7 @@ check "uninstall: both units are gone from the user manager" bash -c \
    test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found"
 check "uninstall: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
 check "uninstall: the terminal holder is stopped: no unit, no process, no shell of its, no directory" bash -c \
-  "test \"$(show lem-pty-holder.service LoadState)\" = not-found && ! kill -0 ${hpid:-0} 2>/dev/null && ! kill -0 ${hshell:-0} 2>/dev/null &&
+  "test \"$(show lem-pty-holder.service LoadState)\" = not-found && ! kill -0 ${hpid:-none} 2>/dev/null && ! kill -0 ${hshell:-none} 2>/dev/null &&
    ! pgrep -u $UIDN -f 'pty-holder' >/dev/null && test ! -e $RUN/lem-holder"
 check "uninstall: the canaries survive" bash -c \
   "test \"\$(cat $H/.lem/keep)\" = keep && grep -q canary $H/.ssh/authorized_keys && grep -q canary $H/.tmux.conf && test -f $UNITS/foreign.service"

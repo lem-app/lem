@@ -570,7 +570,13 @@ func NewMachine(t testing.TB) *Machine {
 	if os.Geteuid() == 0 {
 		t.Skip("the installer refuses root; run the tests as a user")
 	}
-	root := t.TempDir()
+	// Not t.TempDir: its path carries the test's name, and a Mac's sockets, which are under
+	// the home, must fit a length that a long name alone would use up.
+	root, err := os.MkdirTemp("", "lem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
 	home := filepath.Join(root, "home", "u")
 	bin := filepath.Join(root, "usr", "bin")
 	for _, d := range []string{home, bin} {
@@ -588,7 +594,7 @@ func NewMachine(t testing.TB) *Machine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(rt) })
-	if err := os.MkdirAll(filepath.Join(rt, "systemd"), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Join(rt, "systemd"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	l, err := net.Listen("unix", filepath.Join(rt, "systemd", "private"))

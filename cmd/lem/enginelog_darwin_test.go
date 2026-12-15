@@ -7,7 +7,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -130,5 +132,19 @@ func TestDarwinHolderLogsToItsFile(t *testing.T) {
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode: %v %v", fi.Mode(), err)
+	}
+}
+
+// A test binary's engine asks launchd for nothing: the job it would load is the real one of
+// whoever runs the tests.
+func TestDarwinHolderSupervisorAsksNoLaunchd(t *testing.T) {
+	stateHome(t)
+	dir, err := openState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := newHolderSupervisor(log.New(io.Discard, "", 0), dir, layoutFrom(environment()), nil)
+	if err := sup.Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "test binary") {
+		t.Fatalf("a test binary's supervisor asked launchd: %v", err)
 	}
 }

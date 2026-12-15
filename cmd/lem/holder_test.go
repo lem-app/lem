@@ -8,16 +8,20 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/install"
 )
 
@@ -30,6 +34,13 @@ func TestHolderCommand(t *testing.T) {
 	}
 	if code, _, stderr := lem(t, holderCommand, "a", "b"); code != 2 || !strings.Contains(stderr, "lem pty-holder [SOCKET]") {
 		t.Errorf("two arguments: exit %d, %q", code, stderr)
+	}
+	// What the engine puts before the socket is read by the command itself, and anything it
+	// does not know ends the holder before it holds a terminal.
+	for _, bad := range [][]string{{"--x", "/tmp/s"}, {"--terminal-memory=many", "/tmp/s"}, {"--terminal-memory=0"}} {
+		if code, _, stderr := lem(t, append([]string{holderCommand}, bad...)...); code != 2 || !strings.Contains(stderr, "lem pty-holder: ") {
+			t.Errorf("%q: exit %d, %q", bad, code, stderr)
+		}
 	}
 	dir := filepath.Join(t.TempDir(), "run")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -73,6 +84,11 @@ func TestInstallerKnowsTheHoldersNames(t *testing.T) {
 
 // The variable that names the holder's log is the holder's alone: no shell it starts has it.
 func TestHolderCommandKeepsItsLogVariableFromItsShells(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		// There the command moves its own output into the file named, and this test's with
+		// it: the Mac's holder log is shown from a process of its own.
+		t.Skip("the holder's log takes the process's output on macOS")
+	}
 	stateHome(t)
 	t.Setenv(ptyholder.LogFileEnv, filepath.Join(t.TempDir(), "holder.log"))
 	dir := filepath.Join(t.TempDir(), "run")
@@ -146,16 +162,41 @@ func TestStatusReportsTheHolder(t *testing.T) {
 	if got := report(); !strings.Contains(got, "terminal holder: not running") || !strings.Contains(got, "the engine is not running") {
 		t.Errorf("no holder, no engine:\n%s", got)
 	}
-	// The engine's own word, while that engine runs.
+	// The engine's word counts while that engine runs. Another process that has since come
+	// by the PID is not it: the engine is the one its own status names.
 	b, _ := json.Marshal(holderStatus{PID: os.Getpid(), Phase: "down", Error: "holder: not started: systemd --user is not running", Starts: 3})
 	if err := dir.WriteFile(holderStatusFile, b); err != nil {
 		t.Fatal(err)
 	}
-	if got := report(); !strings.Contains(got, "could not start it: holder: not started: systemd --user is not running") || !strings.Contains(got, "asked for it 3 time(s)") {
+	if got := report(); strings.Contains(got, "systemd --user is not running") || !strings.Contains(got, "the engine is not running") {
+		t.Errorf("a holder.json whose PID is a process that is not the engine:\n%s", got)
+	}
+	if err := dir.SaveStatus(devstate.Status{PID: os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); !strings.Contains(got, "Lem Engine's last look: holder: not started: systemd --user is not running") || !strings.Contains(got, "asked for it 3 time(s)") {
 		t.Errorf("no holder, an engine that tried:\n%s", got)
 	}
 
 	sock := l.HolderSock()
+	// A holder that is there and says nothing, as a stopped one: it runs, and is not called
+	// gone, whatever the engine last wrote.
+	if err := os.Mkdir(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	silent, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); !strings.Contains(got, "terminal holder: running, and it did not answer") || strings.Contains(got, "terminal holder: not running") {
+		t.Errorf("a holder that does not answer:\n%s", got)
+	}
+	silent.Close()
+	_ = os.Remove(sock)
+	_ = os.Remove(filepath.Dir(sock))
 	fakeHolder(t, sock, holderFrame(33, map[string]any{"code": "version", "msg": "this holder speaks version 9", "v": 9}))
 	got := report()
 	for _, want := range []string{"from another version of Lem (it speaks protocol 9", "Its terminals keep running",
@@ -189,9 +230,9 @@ func TestStatusReportsAHolderThatAnswers(t *testing.T) {
 	if got := strings.Join(holderReport(dir, l), "\n"); got != "terminal holder: answers, pid 4711" {
 		t.Errorf("report:\n%s", got)
 	}
-	// Without XDG_RUNTIME_DIR no holder can be reached or started, and status says so.
+	// Without XDG_RUNTIME_DIR this shell cannot look; the engine's session may have one.
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	if got := strings.Join(holderReport(dir, layoutFrom(environment())), "\n"); !strings.Contains(got, "XDG_RUNTIME_DIR is not set") {
+	if got := strings.Join(holderReport(dir, layoutFrom(environment())), "\n"); !strings.Contains(got, "cannot tell from this shell") || strings.Contains(got, "cannot run") {
 		t.Errorf("no runtime directory:\n%s", got)
 	}
 }
@@ -222,10 +263,8 @@ func TestEngineRecordsWhatItKnowsOfTheHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logged bytes.Buffer
-	sup, err := newHolderSupervisor(log.New(&logged, "", 0), dir, layoutFrom(environment()), []string{"--x"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	lim := screen.Limits{Terminal: 16 << 20, Machine: 512 << 20}
+	sup := newHolderSupervisor(log.New(&logged, "", 0), dir, layoutFrom(environment()), ptyholder.LimitArgs(lim))
 	if err := sup.Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "test binary") {
 		t.Fatalf("a test binary's supervisor asked the service manager: %v", err)
 	}
@@ -238,22 +277,71 @@ func TestEngineRecordsWhatItKnowsOfTheHolder(t *testing.T) {
 		t.Errorf("the engine's log: %q", logged.String())
 	}
 
-	// What the service manager is asked to run: this binary's holder command, the extra
-	// arguments, and the socket last.
+	// What the service manager is asked to run: this binary's holder command, the bounds,
+	// and the socket last.
 	var argv []string
 	holderRun = func(_ context.Context, a []string) ([]byte, int, error) {
 		argv = a
 		return []byte("no"), 1, nil
 	}
 	defer func() { holderRun = nil }()
-	sup, err = newHolderSupervisor(log.New(io.Discard, "", 0), dir, layoutFrom(environment()), []string{"--x"})
+	sup = newHolderSupervisor(log.New(io.Discard, "", 0), dir, layoutFrom(environment()), ptyholder.LimitArgs(lim))
+	_ = sup.Ensure(context.Background())
+	self, _ := os.Executable()
+	sock := filepath.Join(rt, "lem-holder", "holder.sock")
+	want := []string{self, holderCommand, "--terminal-memory=16777216", "--machine-memory=536870912", sock}
+	if len(argv) < len(want) || !slices.Equal(argv[len(argv)-len(want):], want) {
+		t.Fatalf("asked to run %q, want it to end with %q", argv, want)
+	}
+	// The command that is started takes exactly that: its own parsing leaves the socket and
+	// nothing else, and the holder gets as far as the socket's directory, which this test
+	// has made one it refuses.
+	got, rest, err := ptyholder.ParseArgs(argv[len(argv)-3:])
+	if err != nil || got != lim || !slices.Equal(rest, []string{sock}) {
+		t.Errorf("the holder's own reading of them: %+v, %q, %v", got, rest, err)
+	}
+	if err := os.Mkdir(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := lem(t, argv[len(argv)-4:]...); code != 1 || !strings.Contains(stderr, "open to others") {
+		t.Errorf("lem %q: exit %d, %q", argv[len(argv)-4:], code, stderr)
+	}
+}
+
+// An engine that cannot learn its own path starts no holder and says why; it is an engine
+// all the same.
+func TestEngineWithoutItsOwnPathStillRuns(t *testing.T) {
+	stateHome(t)
+	if installOS != "" {
+		t.Skip("the holder's socket is placed as on Linux")
+	}
+	rt, err := os.MkdirTemp("", "lemrt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = sup.Ensure(context.Background())
-	self, _ := os.Executable()
-	want := []string{self, holderCommand, "--x", filepath.Join(rt, "lem-holder", "holder.sock")}
-	if len(argv) < 4 || !slices.Equal(argv[len(argv)-4:], want) {
-		t.Errorf("asked to run %q, want it to end with %q", argv, want)
+	t.Cleanup(func() { os.RemoveAll(rt) })
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+	dir, err := openState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable = func() (string, error) { return "", errors.New("no such link") }
+	defer func() { executable = os.Executable }()
+	asked := 0
+	holderRun = func(context.Context, []string) ([]byte, int, error) { asked++; return nil, 0, nil }
+	defer func() { holderRun = nil }()
+	var logged bytes.Buffer
+	sup := newHolderSupervisor(log.New(&logged, "", 0), dir, layoutFrom(environment()), nil)
+	if sup == nil || !strings.Contains(logged.String(), "no holder can be started: no such link") {
+		t.Fatalf("supervisor %v, log %q", sup, logged.String())
+	}
+	if err := sup.Ensure(context.Background()); err == nil || asked != 0 {
+		t.Errorf("ensure: %v, the service manager asked %d times", err, asked)
+	}
+	if st := sup.State(); st.Phase != ptyholder.PhaseDown || !strings.Contains(st.Err, "absolute") {
+		t.Errorf("state %+v", st)
 	}
 }

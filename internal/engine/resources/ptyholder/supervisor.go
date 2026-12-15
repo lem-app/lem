@@ -52,6 +52,8 @@ type SupervisorConfig struct {
 
 	// How often a holder that answers is asked again; 0 is five seconds.
 	Poll time.Duration
+	// How long Ensure waits for the supervisor's next look at the holder; 0 is ten seconds.
+	EnsureWait time.Duration
 	// The wait before the next start doubles from MinBackoff to MaxBackoff with every start,
 	// and is forgotten once a holder has answered for Stable; 0 is one second, five minutes
 	// and one minute.
@@ -79,6 +81,12 @@ type Supervisor struct {
 	answering time.Time
 	lastRun   Info
 	onRun     []func(Info)
+	// Run is watching; when the last look it finished began; what that holder of another
+	// version said.
+	running  bool
+	looked   time.Time
+	otherErr error
+	wake     chan struct{}
 }
 
 func NewSupervisor(cfg SupervisorConfig) *Supervisor {
@@ -91,10 +99,14 @@ func NewSupervisor(cfg SupervisorConfig) *Supervisor {
 	if cfg.MaxBackoff <= 0 {
 		cfg.MaxBackoff = 5 * time.Minute
 	}
+	if cfg.EnsureWait <= 0 {
+		cfg.EnsureWait = 10 * time.Second
+	}
 	if cfg.Stable <= 0 {
 		cfg.Stable = time.Minute
 	}
-	return &Supervisor{cfg: cfg, client: &Client{Socket: cfg.Starter.Socket}, st: State{Phase: PhaseUnknown, Since: time.Now()}}
+	return &Supervisor{cfg: cfg, client: &Client{Socket: cfg.Starter.Socket}, st: State{Phase: PhaseUnknown, Since: time.Now()},
+		wake: make(chan struct{}, 1)}
 }
 
 // Client reaches the supervised holder. It is the same for the supervisor's life: every call
@@ -132,27 +144,96 @@ func (s *Supervisor) logf(format string, args ...any) {
 
 // Run watches the holder until ctx ends. It returns without touching the holder.
 func (s *Supervisor) Run(ctx context.Context) {
+	s.mu.Lock()
+	s.running = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.running = false
+		s.mu.Unlock()
+	}()
 	for ctx.Err() == nil {
+		began := time.Now()
 		_ = s.step(ctx, false)
+		s.mu.Lock()
+		s.looked = began
+		st := s.st
+		s.mu.Unlock()
+		// The next look is a poll away, or sooner when a start falls due before that. A look
+		// that made no start and found no holder waits the poll like any other: whatever
+		// refuses at the socket is not asked in a loop.
 		wait := s.cfg.Poll
-		if st := s.State(); st.Phase == PhaseDown {
-			// Not sooner than the start that is due, and not a busy loop when it is overdue.
-			wait = min(max(time.Until(st.NextStart), 50*time.Millisecond), s.cfg.Poll)
+		if until := time.Until(st.NextStart); st.Phase == PhaseDown && until > 0 {
+			wait = min(until, wait)
 		}
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
+		case <-s.wake:
+			t.Stop()
 		case <-t.C:
 		}
 	}
 }
 
-// Ensure returns nil once a holder answers. It starts one only when a start is due: a start
-// that failed a moment ago is not tried again for every terminal that is asked for.
+// Ensure returns nil once a holder answers, and otherwise why none does. It makes no start of
+// its own while the supervisor runs: it asks the supervisor to look now and waits for that
+// look, no longer than EnsureWait, so that a holder that is there and does not answer, or a
+// start that takes its time, holds a terminal's creation for a bounded time and no other
+// caller behind it. A start that failed a moment ago is not tried again for every terminal
+// that is asked for.
 func (s *Supervisor) Ensure(ctx context.Context) error {
-	return s.step(ctx, true)
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if !running {
+		return s.step(ctx, true)
+	}
+	// A look in flight began before this was asked: one that began after it is the answer.
+	asked := time.Now()
+	deadline := time.NewTimer(s.cfg.EnsureWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+		s.mu.Lock()
+		st, looked := s.st, s.looked
+		s.mu.Unlock()
+		if !looked.Before(asked) {
+			if st.Phase == PhaseAnswers {
+				return nil
+			}
+			return s.why(st)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("%w: the terminal holder did not answer within %v: %v", ErrUnreachable, s.cfg.EnsureWait, s.why(st))
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Supervisor) why(st State) error {
+	switch st.Phase {
+	case PhaseOtherVersion:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.otherErr
+	case PhaseDown:
+		if until := time.Until(st.NextStart); until > 0 {
+			return fmt.Errorf("%w: %s; the next start is in %v", ErrUnreachable, st.Err, until.Round(time.Second))
+		}
+		return fmt.Errorf("%w: %s", ErrUnreachable, st.Err)
+	}
+	return fmt.Errorf("%w: the terminal holder has not been looked for yet", ErrUnreachable)
 }
 
 func (s *Supervisor) step(ctx context.Context, asked bool) error {
@@ -268,6 +349,9 @@ func (s *Supervisor) other(err error) {
 	if errors.As(err, &ve) {
 		v = ve.Holder
 	}
+	s.mu.Lock()
+	s.otherErr = err
+	s.mu.Unlock()
 	s.set(State{Phase: PhaseOtherVersion, Info: Info{V: v}, Err: err.Error()}, false,
 		"terminal holder: %v; it is left running, and no terminal can be made until it has ended", err)
 }

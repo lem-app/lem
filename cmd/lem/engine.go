@@ -18,6 +18,8 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
@@ -90,14 +92,10 @@ func runEngine(stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Arguments for the holder's command go here, before the socket: the terminals' memory
-	// limits, once the resource side says what they are.
-	var holderArgs []string
-	holder, err := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs)
-	if err != nil {
-		say(logger, "%v", err)
-		return 1
-	}
+	// What the holder's command takes before the socket: the bounds on the screens' memory,
+	// which are the resource side's to say. None leaves the holder its own.
+	holderArgs := ptyholder.LimitArgs(screen.Limits{})
+	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs)
 	// The resource side takes the holder from here (its provider, and word of a new run) when
 	// terminals move onto it; until then the holder is started, watched and reported only.
 	go holder.Run(ctx)
