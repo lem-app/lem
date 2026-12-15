@@ -121,7 +121,7 @@ describe('Liveness', () => {
     expect(w.seen.filter((x) => x === 'quiet').length).toBeGreaterThan(5);
   });
 
-  it('[secure] an answer counts only for a ping that is waiting: answers sent ahead are not saved up', () => {
+  it('an answer counts only for a ping that is waiting: answers sent ahead are not saved up', () => {
     const w = watched(() => false);
     w.l.start();
     for (let i = 0; i < 1000; i++) expect(w.l.pong()).toBe(false);

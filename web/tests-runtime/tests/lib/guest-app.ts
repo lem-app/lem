@@ -56,4 +56,11 @@ export async function openSharedApp(page: Page): Promise<void> {
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${APP.label}` }).click();
   await expect(tab(page, APP)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  // Saved, so that a reload finds the pane: the layout is written a moment after it changes.
+  await expect
+    .poll(async () => {
+      const all = (await (await page.request.get(`${D}/__rt/workspaces`)).json()) as Record<string, { state?: { panes?: { ref: string }[] } }>;
+      return Object.values(all).some((w) => w.state?.panes?.some((p) => p.ref === APP.id) === true);
+    })
+    .toBe(true);
 }

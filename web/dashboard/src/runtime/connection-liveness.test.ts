@@ -127,7 +127,7 @@ describe('ResourceConnection: is the frame still running', () => {
     s.conn.close();
   });
 
-  it('[secure] a frame that withholds its pong is reloaded at most 3 times in 5 minutes; then the pane is Stopped and nothing more is asked of anyone', async () => {
+  it('a frame that withholds its pong is reloaded at most 3 times in 5 minutes; then the pane is Stopped and nothing more is asked of anyone', async () => {
     const s = await open();
     for (let i = 1; i <= RECONNECT_LIMIT; i++) {
       await silentUntilDead();
@@ -163,7 +163,7 @@ describe('ResourceConnection: is the frame still running', () => {
     s.conn.close();
   });
 
-  it('[secure] pongs sent without end reload nothing, reconnect nothing and ask for no permit', async () => {
+  it('pongs sent without end reload nothing, reconnect nothing and ask for no permit', async () => {
     const s = await open();
     for (let round = 0; round < 12; round++) {
       for (let i = 0; i < 200; i++) pong(s);

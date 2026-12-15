@@ -142,7 +142,7 @@ describe("FrameHost: a frame's pong", () => {
     expect(f.got).toEqual([{ v: 1, t: 'pong' }]);
   });
 
-  it('[secure] a pong forged by another frame does not keep a dead pane alive', () => {
+  it('a pong forged by another frame does not keep a dead pane alive', () => {
     vi.useFakeTimers();
     try {
       const dead = frame('app');
@@ -171,7 +171,7 @@ describe("FrameHost: a frame's pong", () => {
     }
   });
 
-  it('[secure] after a reload the outgoing document cannot answer for the new one', () => {
+  it('after a reload the outgoing document cannot answer for the new one', () => {
     const f = frame();
     const old = f.host.el.contentWindow;
     f.host.reload();

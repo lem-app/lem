@@ -98,7 +98,7 @@ describe('A load after the dashboard stopped unexpectedly', () => {
     expect(ws.heldAfterCrash(tabOf(ws, pid(1)))).toBe(false);
   });
 
-  it('[secure] an app someone else shares is not started: no frame, no connection, until the user resumes that pane', async () => {
+  it('an app someone else shares is not started: no frame, no connection, until the user resumes that pane', async () => {
     const ws = await shown(true);
     expect(made, 'the shared app was started on the load after a crash').toEqual([terminal(2)]);
     const held = tabOf(ws, pid(1));

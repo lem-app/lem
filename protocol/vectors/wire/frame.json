@@ -1987,7 +1987,7 @@
       "name": "pong",
       "json": "{\"v\":1,\"t\":\"pong\",\"cid\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
       "ok": false,
-      "note": "SECURE: a pong names no connection and no frame: whose it is comes from the window that sent it"
+      "note": "a pong names no connection and no frame: whose it is comes from the window that sent it"
     },
     {
       "id": "status-other",

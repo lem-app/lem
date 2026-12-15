@@ -1581,7 +1581,7 @@ func handRejects(channel string) []Case {
 			rj("bell-count", "bell", `{"v":1,"t":"bell","n":5}`, "bell carries nothing"),
 			rj("ping-number", "ping", `{"v":1,"t":"ping","n":1}`, "ping carries nothing"),
 			rj("pong-number", "pong", `{"v":1,"t":"pong","n":1}`, "pong carries nothing"),
-			rj("pong-cid", "pong", `{"v":1,"t":"pong","cid":"AAAAAAAAAAAAAAAAAAAAAA"}`, "SECURE: a pong names no connection and no frame: whose it is comes from the window that sent it"),
+			rj("pong-cid", "pong", `{"v":1,"t":"pong","cid":"AAAAAAAAAAAAAAAAAAAAAA"}`, "a pong names no connection and no frame: whose it is comes from the window that sent it"),
 			rj("status-other", "status", `{"v":1,"t":"status","s":"urgent"}`, "s is one of the six states"),
 			rj("status-clear", "status", `{"v":1,"t":"status","s":"clear"}`, "OSC 7501's clear is sent as none"),
 			rj("status-case", "status", `{"v":1,"t":"status","s":"Working"}`, "states are lower case"),
