@@ -32,8 +32,10 @@ import (
 type Config struct {
 	// The socket's directory is made if absent and must be the user's alone.
 	Socket string
-	// The login shell and home of the user the holder runs as.
-	User hostuser.Account
+	// The login shell and home of the user the holder runs as, and the account's name when it
+	// is known.
+	User     hostuser.Account
+	UserName string
 	// nil in a build without an emulator: the holder answers and creates no terminal.
 	NewScreen NewScreen
 	Limits    Limits
@@ -44,6 +46,8 @@ type Config struct {
 
 	// The only user whose connections are taken; the holder's own unless a test says otherwise.
 	peerUID *int
+	// The protocol version spoken; the build's own unless a test says otherwise.
+	version int
 }
 
 type Server struct {
@@ -55,9 +59,14 @@ type Server struct {
 
 	mu    sync.Mutex
 	terms map[string]*term
-	conns int
+	// Terminals being made, each closed when it is there or has failed.
+	creating map[string]chan struct{}
+	conns    int
 
 	used, usedPeak, peakOfTerm, resyncs, pauses atomic.Int64
+
+	snapMu                       sync.Mutex
+	snapView, snapType, snapPeak int64
 }
 
 const helloTimeout = 5 * time.Second
@@ -74,11 +83,16 @@ func noteMax(a *atomic.Int64, v int64) {
 func (s *Server) charge(n int64) { noteMax(&s.usedPeak, s.used.Add(n)) }
 
 // reserve counts n more bytes waiting for subscribers unless the machine's bound would be
-// passed: terminals share the count, so the check and the add are one step.
-func (s *Server) reserve(n int64) bool {
+// passed: terminals share the count, so the check and the add are one step. A quarter of the
+// bound is the typists' alone.
+func (s *Server) reserve(n int64, view bool) bool {
+	bound := s.lim.MachineQueue
+	if view {
+		bound -= bound / 4
+	}
 	for {
 		old := s.used.Load()
-		if old+n > s.lim.MachineQueue {
+		if old+n > bound {
 			return false
 		}
 		if s.used.CompareAndSwap(old, old+n) {
@@ -89,6 +103,40 @@ func (s *Server) reserve(n int64) bool {
 }
 
 func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
+
+// chargeSnap counts n bytes of a snapshot on its way to a subscriber, whatever the bound.
+func (s *Server) chargeSnap(n int64, view bool) {
+	s.snapMu.Lock()
+	defer s.snapMu.Unlock()
+	if view {
+		s.snapView += n
+	} else {
+		s.snapType += n
+	}
+	s.snapPeak = max(s.snapPeak, s.snapView+s.snapType)
+}
+
+// reserveSnap counts n bytes of a snapshot unless the bound would be passed. A quarter of the
+// bound is the typists' alone, and one typist's snapshot goes whatever its size when no other
+// typist's is on its way: a bound that one snapshot exceeds must not keep every typist out.
+func (s *Server) reserveSnap(n int64, view bool) bool {
+	s.snapMu.Lock()
+	defer s.snapMu.Unlock()
+	all, bound := s.snapView+s.snapType, s.lim.Snapshots
+	if view {
+		if all+n > bound-bound/4 {
+			return false
+		}
+		s.snapView += n
+	} else {
+		if all+n > bound && s.snapType > 0 {
+			return false
+		}
+		s.snapType += n
+	}
+	s.snapPeak = max(s.snapPeak, s.snapView+s.snapType)
+	return true
+}
 
 func (s *Server) logf(format string, args ...any) {
 	if s.cfg.Logf != nil {
@@ -147,17 +195,23 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err := os.Chmod(cfg.Socket, 0o600); err != nil {
 		return err
 	}
-	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, uid: uid,
-		info: Info{V: Version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
+	if cfg.version == 0 {
+		cfg.version = Version
+	}
+	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]chan struct{}{}, uid: uid,
+		info: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
-	s.env = shellEnv(cfg.Env, cfg.User)
+	s.env = shellEnv(cfg.Env, cfg.User, cfg.UserName)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
 	s.logf("holder %d listening on %s", s.info.PID, cfg.Socket)
+	// Only the listener's own end stops the holder. Any other failure to accept, such as the
+	// process being out of file descriptors, passes: the terminals are worth waiting for it.
+	var delay time.Duration
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -165,32 +219,73 @@ func Serve(ctx context.Context, cfg Config) error {
 				s.closeAll()
 				return nil
 			}
-			return err
+			if errors.Is(err, net.ErrClosed) {
+				s.closeAll()
+				return err
+			}
+			if delay == 0 {
+				s.logf("holder: accept: %v; trying again", err)
+			}
+			delay = min(max(2*delay, 5*time.Millisecond), time.Second)
+			select {
+			case <-ctx.Done():
+			case <-time.After(delay):
+			}
+			continue
 		}
+		delay = 0
 		go s.serve(c.(*net.UnixConn))
 	}
 }
 
-func shellEnv(base []string, u hostuser.Account) []string {
+// What the service manager that runs the holder sets for the holder itself. A program in a
+// terminal that found them would take itself for that service: it would log to the holder's
+// journal stream or answer for its readiness.
+var managerEnv = map[string]bool{
+	"INVOCATION_ID": true, "JOURNAL_STREAM": true, "SYSTEMD_EXEC_PID": true, "MANAGERPID": true,
+	"NOTIFY_SOCKET": true, "WATCHDOG_PID": true, "WATCHDOG_USEC": true,
+	"LISTEN_PID": true, "LISTEN_FDS": true, "LISTEN_FDNAMES": true,
+	"MEMORY_PRESSURE_WATCH": true, "MEMORY_PRESSURE_WRITE": true,
+	"RUNTIME_DIRECTORY": true, "STATE_DIRECTORY": true, "CACHE_DIRECTORY": true,
+	"LOGS_DIRECTORY": true, "CONFIGURATION_DIRECTORY": true, "CREDENTIALS_DIRECTORY": true,
+	"XPC_SERVICE_NAME": true, "XPC_FLAGS": true,
+}
+
+// The environment of every shell: the holder's own, less what is the service manager's, with
+// the terminal's type and the account's shell, home and name in place of whatever the holder
+// was started with. The working directory's name is set when the shell is started.
+func shellEnv(base []string, u hostuser.Account, name string) []string {
 	if base == nil {
 		base = os.Environ()
 	}
-	env := []string{"TERM=xterm-256color", "SHELL=" + u.Shell}
+	set := map[string]string{"TERM": "xterm-256color", "SHELL": u.Shell, "HOME": u.Home, "PWD": "", "OLDPWD": ""}
+	env := []string{"TERM=xterm-256color", "SHELL=" + u.Shell, "HOME=" + u.Home}
+	if name != "" {
+		set["USER"], set["LOGNAME"] = name, name
+		env = append(env, "USER="+name, "LOGNAME="+name)
+	}
 	for _, kv := range base {
-		if k, _, _ := strings.Cut(kv, "="); k != "TERM" && k != "SHELL" {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, own := set[k]; !own && !managerEnv[k] {
 			env = append(env, kv)
 		}
 	}
 	return env
 }
 
+// The holder is ending: every terminal is ended first, and waited for, so that nothing of
+// theirs is left running under a service manager that stops only the holder's own group.
 func (s *Server) closeAll() {
 	s.mu.Lock()
 	terms := s.terms
 	s.terms = map[string]*term{}
 	s.mu.Unlock()
+	var ends []<-chan struct{}
 	for _, t := range terms {
-		t.kill()
+		ends = append(ends, t.kill())
+	}
+	for _, end := range ends {
+		<-end
 	}
 }
 
@@ -228,8 +323,10 @@ func (s *Server) serve(c *net.UnixConn) {
 		refuse(c, errf(CodeInvalid, "a connection opens with a hello"))
 		return
 	}
-	if h.V != Version {
-		refuse(c, errf(CodeVersion, "this holder speaks version %d", Version))
+	if h.V != s.cfg.version {
+		e := errf(CodeVersion, "this holder speaks version %d", s.cfg.version)
+		e.V = s.cfg.version
+		refuse(c, e)
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
@@ -333,8 +430,12 @@ func (s *Server) screens() (n int, bytes uint64) {
 
 func (s *Server) stats() Stats {
 	n, screens := s.screens()
+	s.snapMu.Lock()
+	snaps, snapPeak := s.snapView+s.snapType, s.snapPeak
+	s.snapMu.Unlock()
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
-		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), Pauses: s.pauses.Load()}
+		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), Pauses: s.pauses.Load(),
+		Snapshots: snaps, SnapshotsPeak: snapPeak}
 }
 
 // The login shell is run directly, as [shell, "-l"], never through another shell, in a
@@ -368,18 +469,61 @@ func (s *Server) create(m createMsg) (TermInfo, *Error) {
 		return TermInfo{}, errf(CodeInternal, "login shell unusable")
 	}
 
+	// The id is taken under the lock and the terminal made outside it: a working directory on
+	// a mount that does not answer stops this create, and no other connection.
+	for {
+		s.mu.Lock()
+		if t := s.terms[m.ID]; t != nil {
+			s.mu.Unlock()
+			return t.info(), nil
+		}
+		wait := s.creating[m.ID]
+		if wait == nil {
+			break
+		}
+		s.mu.Unlock()
+		<-wait
+	}
+	if len(s.terms)+len(s.creating) >= s.lim.Terminals {
+		n := len(s.terms)
+		s.mu.Unlock()
+		return TermInfo{}, errf(CodeExhausted, "the holder has %d terminals", n)
+	}
+	made := make(chan struct{})
+	s.creating[m.ID] = made
+	s.mu.Unlock()
+
+	t, e := s.start(m, shell, cwd)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if t := s.terms[m.ID]; t != nil {
-		return t.info(), nil
+	delete(s.creating, m.ID)
+	if t != nil {
+		s.terms[m.ID] = t
 	}
-	if len(s.terms) >= s.lim.Terminals {
-		return TermInfo{}, errf(CodeExhausted, "the holder has %d terminals", len(s.terms))
+	s.mu.Unlock()
+	close(made)
+	if e != nil {
+		return TermInfo{}, e
 	}
-	scr, err := s.cfg.NewScreen(m.Cols, m.Rows)
+	go t.read()
+	go t.write()
+	go t.wait()
+	return t.info(), nil
+}
+
+func (s *Server) start(m createMsg, shell, cwd string) (t *term, e *Error) {
+	var scr Screen
+	var err error
+	func() {
+		defer func() {
+			if recover() != nil {
+				scr, err = nil, errors.New("the screen failed as it was made")
+			}
+		}()
+		scr, err = s.cfg.NewScreen(m.Cols, m.Rows)
+	}()
 	if err != nil {
 		s.logf("holder: screen for %s: %v", m.ID, err)
-		return TermInfo{}, errf(CodeInternal, "terminal could not be created")
+		return nil, errf(CodeInternal, "terminal could not be created")
 	}
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = cwd
@@ -388,16 +532,11 @@ func (s *Server) create(m createMsg) (TermInfo, *Error) {
 	if err != nil {
 		scr.Close()
 		s.logf("holder: start %s: %v", m.ID, err)
-		return TermInfo{}, errf(CodeInternal, "terminal could not be created")
+		return nil, errf(CodeInternal, "terminal could not be created")
 	}
-	t := &term{srv: s, id: m.ID, pid: cmd.Process.Pid, pty: f, cmd: cmd, cols: m.Cols, rows: m.Rows, scr: scr,
+	return &term{srv: s, id: m.ID, pid: cmd.Process.Pid, pty: f, cmd: cmd, cols: m.Cols, rows: m.Rows, scr: scr,
 		subs: map[*sub]struct{}{}, running: true,
-		in: make(chan []byte, inputQueue), readDone: make(chan struct{}), done: make(chan struct{})}
-	s.terms[m.ID] = t
-	go t.read()
-	go t.write()
-	go t.wait()
-	return t.info(), nil
+		inWake: make(chan struct{}, 1), readDone: make(chan struct{}), done: make(chan struct{})}, nil
 }
 
 // Forgets the terminal at once; its shell is hung up and, if it stays, killed.
@@ -426,11 +565,7 @@ func (s *Server) attach(c net.Conn, id string, view bool) {
 		refuse(c, e)
 		return
 	}
-	gone := make(chan struct{})
-	go func() {
-		sb.run()
-		close(gone)
-	}()
+	go sb.run()
 	defer sb.close()
 	for {
 		typ, body, err := readFrame(c)
@@ -444,9 +579,14 @@ func (s *Server) attach(c net.Conn, id string, view bool) {
 			refuse(c, errf(CodeRefused, "a view subscription takes no messages"))
 			return
 		}
+		// Nothing here waits for the program: a signal or a resize sent after input the program
+		// is not reading acts at once.
 		switch typ {
 		case msgInput:
-			t.typed(body, gone)
+			if !t.typed(body) {
+				refuse(c, errf(CodeExhausted, "the program is not reading its input"))
+				return
+			}
 		case msgResize:
 			var m sizeMsg
 			if json.Unmarshal(body, &m) == nil {

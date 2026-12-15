@@ -41,6 +41,9 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 	c := provider.Capabilities{Provider: "holder", Has: map[provider.Capability]bool{}}
 	info, err := p.Client.Hello(ctx)
 	switch {
+	case errors.Is(err, ErrOtherVersion):
+		c.Reason = otherVersion
+		return c
 	case err != nil:
 		c.Reason = "terminal service is not running"
 		return c
@@ -54,8 +57,14 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 	return c
 }
 
+// What the user is told while a holder from another version of Lem has the terminals.
+const otherVersion = "terminal service is from another version of Lem; its terminals must end before it can be replaced"
+
 // A refusal keeps the holder's fixed text; nothing a terminal showed is ever in one.
 func mapErr(err error, internal string) error {
+	if errors.Is(err, ErrOtherVersion) {
+		return resource.Errorf(resource.ErrUnavailable, otherVersion, err.Error())
+	}
 	var e *Error
 	if !errors.As(err, &e) {
 		return resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", err.Error())
@@ -78,6 +87,9 @@ func (p *Provider) local(id string, info Info) *resource.TerminalLocal {
 }
 
 func status(t TermInfo) resource.TerminalStatus {
+	if t.Lost {
+		return resource.TerminalStatus{State: resource.TermLost}
+	}
 	if t.Running {
 		return resource.TerminalStatus{State: resource.TermRunning}
 	}
@@ -93,7 +105,9 @@ func (p *Provider) Create(ctx context.Context, id string, spec resource.Terminal
 	}
 	info, t, err := p.Client.Create(ctx, id, spec.Cwd, spec.Cols, spec.Rows)
 	if err != nil && errors.Is(err, ErrUnreachable) && p.Ensure != nil {
-		if eerr := p.Ensure(ctx); eerr != nil {
+		if eerr := p.Ensure(ctx); errors.Is(eerr, ErrOtherVersion) {
+			return resource.TerminalStatus{}, mapErr(eerr, "")
+		} else if eerr != nil {
 			return resource.TerminalStatus{}, resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", eerr.Error())
 		}
 		info, t, err = p.Client.Create(ctx, id, spec.Cwd, spec.Cols, spec.Rows)

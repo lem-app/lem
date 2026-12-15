@@ -23,6 +23,34 @@ type Client struct {
 // ErrUnreachable wraps every failure to reach a holder, as against a refusal by one.
 var ErrUnreachable = errors.New("holder: unreachable")
 
+// ErrOtherVersion is a state of its own, neither "no holder" nor a refusal of one request: a
+// holder from another version of Lem has the socket, and with it the user's running
+// terminals. It speaks another protocol, so this engine can use none of them and can start no
+// holder of its own beside it. Nothing ends that holder but the user's word: its terminals
+// must end before this version's holder can start.
+var ErrOtherVersion = errors.New("holder: a holder of another version is running; its terminals must end before this version's can start")
+
+// VersionError is ErrOtherVersion with the version the running holder speaks; 0 when it did
+// not say.
+type VersionError struct {
+	Holder  int
+	refusal *Error
+}
+
+func (e *VersionError) Error() string {
+	return fmt.Sprintf("%v (it speaks protocol version %d, this engine %d)", ErrOtherVersion, e.Holder, Version)
+}
+func (e *VersionError) Is(target error) bool { return target == ErrOtherVersion }
+func (e *VersionError) Unwrap() error        { return e.refusal }
+
+// refusal is the error for a refusal the holder sent.
+func refusal(e *Error) error {
+	if e.Code == CodeVersion {
+		return &VersionError{Holder: e.V, refusal: e}
+	}
+	return e
+}
+
 func (c *Client) dial(ctx context.Context, h helloMsg) (*net.UnixConn, error) {
 	uid := os.Geteuid()
 	// A socket in a directory someone else can write may be someone else's holder.
@@ -72,7 +100,7 @@ func reply(conn net.Conn, out any) error {
 		if json.Unmarshal(body, &e) != nil || e.Code == "" {
 			return fmt.Errorf("%w: a refusal that is not understood", ErrUnreachable)
 		}
-		return &e
+		return refusal(&e)
 	}
 	return fmt.Errorf("%w: an answer of type %d", ErrUnreachable, typ)
 }
@@ -253,7 +281,7 @@ func (v *View) Next() (Event, error) {
 			if json.Unmarshal(body, &e) != nil || e.Code == "" {
 				return Event{}, fmt.Errorf("%w: a refusal that is not understood", ErrUnreachable)
 			}
-			return Event{}, &e
+			return Event{}, refusal(&e)
 		default:
 			return Event{}, fmt.Errorf("%w: a message of type %d", ErrUnreachable, typ)
 		}

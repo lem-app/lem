@@ -12,8 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -150,6 +153,41 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	}
 	if _, ti, err := c.Status(ctx, id); err != nil || ti.Running || ti.ExitCode == nil || *ti.ExitCode != 7 {
 		t.Errorf("status after the exit: %+v, %v", ti, err)
+	}
+
+	// Closing a terminal ends its whole session: a job in the background, in a process group
+	// of its own and ignoring the hangup, goes with the shell.
+	id2 := resource.NewID(resource.PrefixTerminal, time.Now())
+	if _, ti, err := c.Create(ctx, id2, "", 80, 24); err != nil || !ti.Running {
+		t.Fatalf("create: %+v, %v", ti, err)
+	}
+	ty2, err := c.Type(ctx, id2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ty2.Close()
+	_ = ty2.SetReadDeadline(time.Now().Add(90 * time.Second))
+	ty, exit = ty2, nil
+	shown.Reset()
+	say(`set -m; trap '' HUP; sleep 600 & echo "job=$!" d$((1))`, "d1")
+	m := regexp.MustCompile(`job=(\d+) d1`).FindStringSubmatch(shown.String())
+	if m == nil {
+		t.Fatalf("the background job: %q", shown.String())
+	}
+	job, _ := strconv.Atoi(m[1])
+	if err := syscall.Kill(job, 0); err != nil {
+		t.Fatalf("the background job %d before the close: %v", job, err)
+	}
+	if err := c.Close(ctx, id2); err != nil {
+		t.Fatal(err)
+	}
+	gone := false
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && !gone; time.Sleep(50 * time.Millisecond) {
+		gone = syscall.Kill(job, 0) != nil
+	}
+	if !gone {
+		t.Errorf("a job that ignores the hangup outlived its terminal (pid %d)", job)
+		_ = syscall.Kill(job, syscall.SIGKILL)
 	}
 
 	// Another user, let in as far as the socket by modes opened after the holder checked

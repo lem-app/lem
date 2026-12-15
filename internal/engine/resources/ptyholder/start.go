@@ -61,17 +61,22 @@ func (s *Starter) run(ctx context.Context, argv ...string) ([]byte, int, error) 
 
 // Ensure returns once a holder answers on the socket, starting one if none does. A holder that
 // answers is never replaced or restarted, whatever it says: its shells are the user's work.
+// One that answers in another protocol version is ErrOtherVersion: it is left running, none
+// is started beside it, and the caller is told so that it can say what must happen first.
 func (s *Starter) Ensure(ctx context.Context) error {
 	c := &Client{Socket: s.Socket}
 	answers := func() error {
 		_, err := c.Hello(ctx)
-		if err != nil && !errors.Is(err, ErrUnreachable) {
+		if err != nil && !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrOtherVersion) {
 			return nil
 		}
 		return err
 	}
-	if answers() == nil {
+	switch err := answers(); {
+	case err == nil:
 		return nil
+	case errors.Is(err, ErrOtherVersion):
+		return err
 	}
 	if !filepath.IsAbs(s.Self) || !filepath.IsAbs(s.Socket) {
 		return fmt.Errorf("holder: %q and %q must be absolute paths", s.Self, s.Socket)
@@ -86,6 +91,9 @@ func (s *Starter) Ensure(ctx context.Context) error {
 		err := answers()
 		if err == nil {
 			return nil
+		}
+		if errors.Is(err, ErrOtherVersion) {
+			return err
 		}
 		if startErr != nil && !errors.Is(startErr, errStarting) {
 			return fmt.Errorf("holder: not started: %w", startErr)

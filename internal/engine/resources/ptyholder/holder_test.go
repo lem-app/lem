@@ -38,6 +38,19 @@ type testConfig struct {
 	NoScreen bool
 	// What each stand-in screen says it holds.
 	ScreenMemory uint64
+	// Bytes added to every snapshot, so that one is as large as a real screen's.
+	SnapshotPad int
+	// The holder runs through the command's own entry point.
+	ViaMain  bool
+	UserName string
+	// The protocol version the holder speaks, when not the build's.
+	Version int
+	// The most file descriptors the holder may have.
+	NoFile uint64
+	// While this file is there, no screen is made: a create waits.
+	HoldScreens string
+	// The holder's own environment, added to the test's; not part of what the holder is told.
+	Env []string `json:"-"`
 }
 
 func TestMain(m *testing.M) {
@@ -53,15 +66,34 @@ func holderMain(js string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-	defer stop()
-	cfg := Config{Socket: tc.Socket, Limits: tc.Limits, peerUID: tc.PeerUID, Logf: log.Printf,
-		User: hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}}
-	if !tc.NoScreen {
-		cfg.NewScreen = func(cols, rows uint16) (Screen, error) {
-			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, mem: tc.ScreenMemory}, nil
+	if tc.NoFile > 0 {
+		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: tc.NoFile, Max: tc.NoFile}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
 		}
 	}
+	var newScreen NewScreen
+	if !tc.NoScreen {
+		newScreen = func(cols, rows uint16) (Screen, error) {
+			for tc.HoldScreens != "" {
+				if _, err := os.Stat(tc.HoldScreens); err != nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, mem: tc.ScreenMemory, pad: tc.SnapshotPad}, nil
+		}
+	}
+	acct := hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}
+	adjust := func(cfg *Config) { cfg.Limits, cfg.peerUID, cfg.version = tc.Limits, tc.PeerUID, tc.Version }
+	if tc.ViaMain {
+		return mainWith([]string{tc.Socket}, os.Stderr, newScreen,
+			func(context.Context) (hostuser.Account, string, error) { return acct, tc.UserName, nil }, adjust)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	cfg := Config{Socket: tc.Socket, Logf: log.Printf, User: acct, UserName: tc.UserName, NewScreen: newScreen}
+	adjust(&cfg)
 	if err := Serve(ctx, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "holder:", err)
 		return 1
@@ -78,7 +110,11 @@ type standIn struct {
 	hash, groundHash uint64
 	eff              Effects
 	mem              uint64
+	pad              int
 }
+
+// What a screen that fails holds, and must not be seen again: the output that broke it.
+const screenPanic = "BREAK1SCREEN"
 
 const (
 	fnvInit  uint64 = 14695981039346656037
@@ -95,6 +131,9 @@ func fnv(h uint64, p []byte) uint64 {
 var titleRe = regexp.MustCompile(`\x1b\]2;([^\x07]*)\x07`)
 
 func (s *standIn) Write(p []byte) uint64 {
+	if bytes.Contains(p, []byte(screenPanic)) {
+		panic("the screen cannot take " + string(p))
+	}
 	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
 		s.groundHash = fnv(s.hash, p[:i+1])
 		s.ground = s.total + uint64(i) + 1
@@ -112,7 +151,8 @@ func (s *standIn) Write(p []byte) uint64 {
 }
 
 func (s *standIn) Snapshot() []byte {
-	return fmt.Appendf(nil, "#snap %d %d\n", s.ground, s.groundHash)
+	b := fmt.Appendf(nil, "#snap %d %d\n", s.ground, s.groundHash)
+	return append(b, bytes.Repeat([]byte{'.'}, s.pad)...)
 }
 
 func (s *standIn) Resize(cols, rows uint16) { s.cols, s.rows = cols, rows }
@@ -167,8 +207,8 @@ func launch(t *testing.T, root string, tc testConfig) *holderProc {
 	}
 	defer logf.Close()
 	h.cmd = exec.Command(os.Args[0])
-	h.cmd.Env = []string{holderEnv + "=" + string(js), "HOME=" + tc.Home, "TMPDIR=" + filepath.Join(root, "tmp"),
-		"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="}
+	h.cmd.Env = append([]string{holderEnv + "=" + string(js), "HOME=" + tc.Home, "TMPDIR=" + filepath.Join(root, "tmp"),
+		"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="}, tc.Env...)
 	h.cmd.Dir = root
 	h.cmd.Stdout, h.cmd.Stderr = logf, logf
 	if err := h.cmd.Start(); err != nil {
@@ -329,6 +369,29 @@ func (f *follower) shown() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return string(f.text)
+}
+
+func (f *follower) snapshots() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snaps
+}
+
+func (f *follower) failed() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
+}
+
+// running says whether pid is a process that can still do anything: not gone, and not exited
+// and waiting to be collected.
+func running(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	i := bytes.LastIndexByte(b, ')')
+	return i >= 0 && !bytes.HasPrefix(bytes.TrimSpace(b[i+1:]), []byte("Z"))
 }
 
 func (f *follower) titled() string {
@@ -510,11 +573,18 @@ func TestSignalAndClose(t *testing.T) {
 		t.Error("the sleep was not interrupted")
 	}
 
-	// Close hangs the shell up, kills what stays, and forgets the terminal; twice is no error.
-	if err := ty.Input([]byte("trap '' HUP; sleep 600\n")); err != nil {
+	// Close ends everything of the terminal, hangup first and kill after: the shell, a job in
+	// the background and the job in the foreground, each in a process group of its own and
+	// each ignoring the hangup. Twice is no error.
+	run(t, ty, f, `set -m; trap '' HUP; sleep 600 & echo job=$! j$((1))`, "j1")
+	job, _ := strconv.Atoi(regexp.MustCompile(`job=(\d+) j1`).FindStringSubmatch(f.shown())[1])
+	if err := ty.Input([]byte("sleep 601\n")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
+	if !running(job) || !running(pid) {
+		t.Fatalf("before the close: shell %d running %v, job %d running %v", pid, running(pid), job, running(job))
+	}
 	for range 2 {
 		if err := h.c.Close(ctx(t), id); err != nil {
 			t.Fatal(err)
@@ -523,8 +593,23 @@ func TestSignalAndClose(t *testing.T) {
 	if _, terms, _ := h.c.List(ctx(t)); len(terms) != 0 {
 		t.Errorf("a closed terminal is still listed: %+v", terms)
 	}
-	waitFor(t, "the shell to be gone", func() bool { return syscall.Kill(pid, 0) != nil })
+	waitFor(t, "the shell to be gone", func() bool { return !running(pid) })
 	<-f.done
+	deadline := time.Now().Add(3 * killGrace)
+	for running(job) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if running(job) {
+		t.Errorf("a job that ignores the hangup outlived its terminal (pid %d)", job)
+		_ = syscall.Kill(job, syscall.SIGKILL)
+	}
+	if out, _ := exec.Command("ps", "-eo", "pid,sid,args").Output(); bytes.Contains(out, []byte("sleep 60")) {
+		for _, l := range strings.Split(string(out), "\n") {
+			if fl := strings.Fields(l); len(fl) > 2 && fl[1] == strconv.Itoa(pid) {
+				t.Errorf("still in the closed terminal's session: %s", l)
+			}
+		}
+	}
 }
 
 // lines makes the shell print n lines of a fixed width and returns how many bytes of output
@@ -799,6 +884,12 @@ func TestTerminalContentsNeverReachDiskOrLog(t *testing.T) {
 	if _, _, err := h.c.Create(ctx(t), "idCANARY", "/cwdCANARY", 80, 24); err == nil {
 		t.Fatal("a bad create was taken")
 	}
+	// With an id that passes, the working directory is looked at and refused.
+	for _, cwd := range []string{"/cwdCANARY", "cwdCANARY", filepath.Join(h.root, "home", "..", "cwdCANARY")} {
+		if _, _, err := h.c.Create(ctx(t), termID(), cwd, 80, 24); CodeOf(err) != CodeInvalid {
+			t.Fatalf("create in %s: %v", cwd, err)
+		}
+	}
 	if err := ty.Input([]byte("exit 3\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -833,8 +924,10 @@ func TestTerminalContentsNeverReachDiskOrLog(t *testing.T) {
 // output all reaches the screen, and a subscriber that reads is sent every byte, or a snapshot
 // that stands for the ones it was not sent.
 func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
-	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10}
-	h := startHolder(t, func(tc *testConfig) { tc.Limits = lim })
+	// A snapshot is several times a subscriber's queue, as a real screen's is.
+	const pad = 1 << 20
+	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 8 << 20}
+	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
 	id := termID()
 	h.create(id)
 	ty, f := h.typist(id)
@@ -858,6 +951,13 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	if st.QueuedPeakOfTerm < lim.SubQueue/2 {
 		t.Errorf("the flood never filled a subscriber's queue (%d): the test shows nothing", st.QueuedPeakOfTerm)
 	}
+	if st.SnapshotsPeak > lim.Snapshots || st.SnapshotsPeak < pad {
+		t.Errorf("snapshots on their way: at most %d, bound %d, one is %d", st.SnapshotsPeak, lim.Snapshots, pad)
+	}
+	// The subscriber that reads was sent one snapshot, whole, and the stream after it.
+	if n := f.snapshots(); n != 1 {
+		t.Errorf("the reading subscriber was sent %d snapshots", n)
+	}
 	if total < want || total > want+4096 {
 		t.Errorf("the screen took %d bytes, the program wrote %d: output was dropped", total, want)
 	}
@@ -867,8 +967,9 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	}
 }
 
-// A subscriber that reads, but slower than the program writes, slows the program rather than
-// losing its place: the shell's output is read later, and every byte still arrives.
+// A typist that reads, but slower than the program writes, slows the program rather than
+// losing its place: the shell's output is read later, and the typist is sent every byte after
+// its one snapshot. A viewer that reads fast does not take that away.
 func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 	h := startHolder(t, func(tc *testConfig) { tc.Limits = Limits{SubQueue: 64 << 10, Pause: 200 * time.Millisecond} })
 	id := termID()
@@ -878,6 +979,7 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ty.Close()
+	fast := h.viewer(id)
 	if st, _ := h.c.Stats(ctx(t)); st.Pauses != 0 {
 		t.Fatalf("pauses before any output: %+v", st)
 	}
@@ -896,7 +998,7 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 		case EventOutput:
 			count += uint64(len(ev.Data))
 			hash = fnv(hash, ev.Data)
-			time.Sleep(time.Millisecond)
+			time.Sleep(2 * time.Millisecond)
 		}
 	}
 	st, err := h.c.Stats(ctx(t))
@@ -904,11 +1006,13 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d snapshots; %+v", snaps, st)
-	if st.Pauses == 0 {
-		t.Errorf("the reader never waited for the slow subscriber: %+v", st)
+	if snaps != 1 || st.Resyncs != 0 {
+		t.Errorf("the slow typist fell behind: it was sent %d snapshots, the holder counts %d subscribers that fell behind", snaps, st.Resyncs)
 	}
-	fresh := h.viewer(id)
-	total := h.settled(id, want, fresh)
+	if st.Pauses == 0 {
+		t.Errorf("the reader never waited for the slow typist: %+v", st)
+	}
+	total := h.settled(id, want, fast)
 	for count < total {
 		ev, err := ty.Next()
 		if err != nil {
@@ -919,16 +1023,17 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 			hash = fnv(hash, ev.Data)
 		}
 	}
-	if fc, fh := fresh.state(); count != fc || hash != fh {
-		t.Errorf("the slow subscriber has %d bytes with hash %x, a fresh snapshot %d with %x", count, hash, fc, fh)
+	if fc, fh := fast.state(); count != fc || hash != fh {
+		t.Errorf("the slow typist has %d bytes with hash %x, the fast viewer %d with %x", count, hash, fc, fh)
 	}
 }
 
 // A flood of terminals: no more than the bound are made, and their output together stays
 // within the machine's bound however many subscribers stall.
 func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
-	lim := Limits{Terminals: 6, SubQueue: 128 << 10, TerminalQueue: 256 << 10, MachineQueue: 400 << 10}
-	h := startHolder(t, func(tc *testConfig) { tc.Limits = lim })
+	const pad = 512 << 10
+	lim := Limits{Terminals: 6, SubQueue: 128 << 10, TerminalQueue: 256 << 10, MachineQueue: 400 << 10, Snapshots: 4 << 20}
+	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
 	type one struct {
 		id   string
 		ty   *Typist
@@ -966,6 +1071,11 @@ func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 	}
 	if st.QueuedPeak < lim.MachineQueue/2 {
 		t.Errorf("the flood never neared the machine's bound (%d): the test shows nothing", st.QueuedPeak)
+	}
+	// Twelve stalled viewers are owed more snapshots than the bound: past it they wait. One
+	// typist's snapshot may pass the bound, so that no typist is kept out by it.
+	if st.SnapshotsPeak > lim.Snapshots+pad+(64<<10) || st.SnapshotsPeak < lim.Snapshots/2 {
+		t.Errorf("snapshots on their way: at most %d, bound %d", st.SnapshotsPeak, lim.Snapshots)
 	}
 
 	// The screens' own memory is counted too: past the bound no terminal is made.

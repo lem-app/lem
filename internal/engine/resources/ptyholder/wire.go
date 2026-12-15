@@ -44,7 +44,10 @@ const (
 	msgErr byte = 33
 	// On a subscription. msgSnap opens a snapshot and says how many bytes of msgSnapData carry
 	// it; what follows is the terminal's output from the snapshot's offset on. A second msgSnap
-	// replaces everything before it: the subscriber had fallen behind.
+	// replaces everything before it: the subscriber had fallen behind. While the program is in
+	// the middle of a sequence too long for the holder to keep, a snapshot comes alone, with no
+	// output after it, and the next thing sent is another snapshot, once the sequence has ended:
+	// a subscriber is never sent bytes that start inside a sequence.
 	msgSnap     byte = 34
 	msgSnapData byte = 35
 	msgOutput   byte = 36
@@ -97,6 +100,8 @@ type signalMsg struct {
 type TermInfo struct {
 	ID      string `json:"id"`
 	Running bool   `json:"running"`
+	// The holder ended the terminal itself, because its screen failed: the shell did not exit.
+	Lost bool `json:"lost,omitempty"`
 	// Set when the shell exited by itself; a shell ended by a signal has Signal instead.
 	ExitCode *int   `json:"exit_code,omitempty"`
 	Signal   string `json:"signal,omitempty"`
@@ -126,6 +131,9 @@ type Stats struct {
 	Resyncs int64 `json:"resyncs"`
 	// Reads of a shell's output that were put off because its subscribers were behind.
 	Pauses int64 `json:"pauses"`
+	// Bytes of snapshots on their way to subscribers now, and the most there ever were.
+	Snapshots     int64 `json:"snapshots"`
+	SnapshotsPeak int64 `json:"snapshots_peak"`
 }
 
 type snapMsg struct {
@@ -159,6 +167,8 @@ const (
 type Error struct {
 	Code Code   `json:"code"`
 	Msg  string `json:"msg"`
+	// With CodeVersion, the version the holder speaks.
+	V int `json:"v,omitempty"`
 }
 
 func (e *Error) Error() string { return "holder: " + string(e.Code) + ": " + e.Msg }
