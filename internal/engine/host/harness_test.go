@@ -553,8 +553,9 @@ var testCA struct {
 
 // Many tests prove something does not happen with a fixed wait; on a busy
 // machine a removed control could act just after it. At one for every eight
-// CPUs each test has CPUs to spare.
-var harnesses = make(chan struct{}, max(2, runtime.NumCPU()/8))
+// CPUs each test has CPUs to spare: the CPUs this process may use, which on a
+// run held to a share of a large machine are fewer than the machine's.
+var harnesses = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)/8))
 
 func parallel(t *testing.T) {
 	t.Helper()

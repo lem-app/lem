@@ -7,6 +7,21 @@
 # The tests run on a fresh `--internal` network: a NIC but no route out. Not
 # `--network none`: the pion e2e tests in internal/engine/client need a
 # non-loopback interface to gather ICE candidates, and time out without one.
+# The network is a /28 this script names, under 172.30.240.0/20: left to
+# itself Docker hands out a whole /16 a network, and the one it gets to on a
+# busy machine is 172.30.0.0/16, which the end-to-end and runtime harnesses
+# take their /24s from (lem_pick_subnet, 172.30.30 to 172.30.229).
+#
+# A run is bounded, so that several at once cannot take the machine: at most
+# LEM_GO_TEST_CPUS CPUs (16, or every core where there are fewer) and
+# LEM_GO_TEST_MEMORY of memory (32g, a whole number with b, k, m or g; 0 is
+# no limit). GOMAXPROCS is the CPU bound, and what follows GOMAXPROCS follows
+# it: how many packages the go command builds and tests at once, t.Parallel,
+# a fuzz run's workers, and the tests' own limits on harnesses at once, which
+# are sized from it. Out of memory, the kernel kills a process in the
+# container, not one outside it: the run fails with "signal: killed". A
+# limit that is not below the machine's memory bounds nothing and is not
+# passed on: it would only take the container's swap away.
 #
 # /tmp is a tmpfs: the installer and SQLite fsync every write, and on a disk
 # shared with other checkouts' runs each fsync waits on theirs. The build's
@@ -33,6 +48,8 @@
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE)
 #   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh  # only the tmux and terminal-sharing tests, on that
 #                                             # tmux release (docker/go.Dockerfile TMUX); 3.2a the oldest
+#   LEM_GO_TEST_CPUS=64 LEM_GO_TEST_MEMORY=96g scripts/go-test.sh
+#                                             # a larger share of the machine for one run
 
 set -euo pipefail
 
@@ -58,6 +75,34 @@ esac
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
 SCRATCH=(--tmpfs /tmp:rw,exec,nosuid,nodev,size=4g)
+CPUS="${LEM_GO_TEST_CPUS:-16}"
+case "$CPUS" in '' | 0 | *[!0-9]*) echo "LEM_GO_TEST_CPUS is a number of CPUs, 1 or more, not $CPUS" >&2; exit 2 ;; esac
+# The sizes Docker takes, less the fractions: refused here, before the build,
+# not by the daemon after it.
+MEMORY="${LEM_GO_TEST_MEMORY:-32g}"
+MEMORY_BYTES=0
+case "$MEMORY" in
+  0) ;;
+  '' | [!0-9]* | *[!0-9bkmgBKMG]* | *[bkmgBKMG]?*) echo "LEM_GO_TEST_MEMORY is a size such as 32g, or 0 for no limit, not $MEMORY" >&2; exit 2 ;;
+  *)
+    MEMORY_BYTES="${MEMORY%[bkmgBKMG]}"
+    case "$MEMORY" in
+      *[kK]) MEMORY_BYTES=$((10#$MEMORY_BYTES * 1024)) ;;
+      *[mM]) MEMORY_BYTES=$((10#$MEMORY_BYTES * 1024 * 1024)) ;;
+      *[gG]) MEMORY_BYTES=$((10#$MEMORY_BYTES * 1024 * 1024 * 1024)) ;;
+      *) MEMORY_BYTES=$((10#$MEMORY_BYTES)) ;;
+    esac
+    if [ "$MEMORY_BYTES" -lt 6291456 ]; then
+      echo "LEM_GO_TEST_MEMORY is $MEMORY, below the 6m Docker takes at least (0 is no limit)" >&2
+      exit 2
+    fi ;;
+esac
+# The owner of a network is the process named in its name, on the host named
+# in this label: a run in a container of its own, on the same daemon, numbers
+# its processes apart and usually has another host name. Two such with one
+# host name are not told apart.
+HOST_LABEL=org.lem.go-test.host
+HOST_NAME="$(hostname 2>/dev/null || uname -n)"
 
 # ./... names the whole module, which is no selection.
 SELECT=0
@@ -107,24 +152,113 @@ rm -f "$IIDFILE"
 lem_after_build
 echo "==> image $IMAGE $IMAGE_ID"
 
+# The daemon's count, which is what it holds --cpus to; a daemon that does
+# not say gets this machine's.
+read -r cores ram quota < <(docker info --format '{{.NCPU}} {{.MemTotal}} {{.CPUCfsQuota}}' 2>/dev/null || true) || true
+case "${cores:-}" in '' | 0 | *[!0-9]*) cores="$(nproc)" ;; esac
+case "${ram:-}" in '' | *[!0-9]*) ram=0 ;; esac
+[ "$CPUS" -le "$cores" ] || CPUS="$cores"
+# GOMAXPROCS is what the darwin links below, the tests' harness limits and a
+# fuzz run's workers read. A daemon that cannot hold a container to a share
+# of the CPUs (no cpu controller: some rootless ones) refuses --cpus, so
+# there GOMAXPROCS is the whole bound: Go keeps to it, other programs do not.
+LIMITS=(--env GOMAXPROCS="$CPUS")
+cpu_bound="$CPUS of $cores CPUs"
+if [ "${quota:-}" = false ]; then
+  cpu_bound="GOMAXPROCS $CPUS of $cores CPUs, no --cpus (the daemon cannot limit CPU time)"
+else
+  LIMITS=(--cpus "$CPUS" "${LIMITS[@]}")
+fi
+# Swap is no way around the limit, so the limit takes the container's swap:
+# worth it only where the limit is below the daemon's memory. A daemon that
+# does not say how much it has gets the limit.
+if [ "$MEMORY" = 0 ]; then
+  memory_bound="no limit"
+elif [ "$ram" != 0 ] && [ "$MEMORY_BYTES" -ge "$ram" ]; then
+  memory_bound="no limit ($MEMORY is not below the daemon's $((ram / 1024 / 1024)) MiB)"
+else
+  LIMITS+=(--memory "$MEMORY" --memory-swap "$MEMORY")
+  memory_bound="$MEMORY"
+fi
+echo "==> bounds: $cpu_bound (LEM_GO_TEST_CPUS), memory $memory_bound (LEM_GO_TEST_MEMORY)"
+
+# A run killed outright, or whose container was removed under it, leaves its
+# network, and enough of them use up the daemon's address pools. Only this
+# script's networks are looked at, and one goes only when it is empty and the
+# process that made it is gone. A network is empty for a moment between its
+# creation and its container's start, so emptiness alone would take a live
+# run's; the process is what tells, and an age would have to outlast the
+# slowest start. A number reused by another process only keeps a network
+# until a later run.
+sweep_networks() {
+  local rows name host pid n
+  rows="$(docker network ls --filter "label=$LEM_LABEL=go-test" \
+    --format "{{.Name}}|{{.Label \"$HOST_LABEL\"}}" 2>/dev/null)" || return 0
+  while IFS='|' read -r name host; do
+    case "$name" in lem-go-test-*) ;; *) continue ;; esac
+    pid="${name#lem-go-test-}"
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    # No host label: a network of this script before it wrote one.
+    [ -z "$host" ] || [ "$host" = "$HOST_NAME" ] || continue
+    # A process of another user's is alive though it cannot be signalled.
+    # This process's own number on a network it has not made yet is a gone
+    # run's, and the name this run needs.
+    if [ "$pid" != "$$" ] && { kill -0 "$pid" 2>/dev/null || [ -e "/proc/$pid" ]; }; then continue; fi
+    n="$(docker network inspect --format '{{len .Containers}}' "$name" 2>/dev/null)" || continue
+    [ "$n" = 0 ] || continue
+    if docker network rm "$name" >/dev/null 2>&1; then
+      echo "==> removed $name: the network of a run that is gone"
+    fi
+  done <<<"$rows"
+}
+
+# Creating the network is what reserves its addresses: the daemon refuses a
+# subnet that overlaps another, so two runs at once never share one, and the
+# next is tried. 256 of them: 172.30.240.0/28 to 172.30.255.240/28.
+create_network() {
+  local start i k err
+  start=$((RANDOM % 256))
+  for i in $(seq 0 255); do
+    k=$(((start + i) % 256))
+    SUBNET="172.30.$((240 + k / 16)).$((k % 16 * 16))/28"
+    if err="$(docker network create --internal --subnet "$SUBNET" --label "$LEM_LABEL=go-test" \
+      --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --label "$HOST_LABEL=$HOST_NAME" "$NETWORK" 2>&1 >/dev/null)"; then
+      NETWORK_MADE=1
+      return 0
+    fi
+    case "$err" in *[Oo]verlap*) ;; *) echo "$err" >&2; return 1 ;; esac
+  done
+  echo "go-test: no free /28 under 172.30.240.0/20: every one overlaps a Docker network. A network over all of 172.30.0.0/16 does (docker network ls, then inspect); runs that are gone free theirs at the next start" >&2
+  return 1
+}
+
+# Only what this run made. A create refused because the name is taken leaves
+# a network, and the container on it, that are another run's: one whose
+# process has this one's number where processes are numbered apart. The
+# container needs no mark of its own: it has the network's name and is started
+# only on a network this run made, which is there for as long as it is.
+NETWORK_MADE=0
 cleanup() {
-  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-  docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  if [ "$NETWORK_MADE" = 1 ]; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  fi
   lem_checkout_footprint
   [ -z "$CACHE_VOLUME" ] || echo "==> the inner loop's Go build cache: volume $CACHE_VOLUME; remove it with: docker volume rm $CACHE_VOLUME"
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 
-docker network create --internal --label "$LEM_LABEL=go-test" \
-  --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" "$NETWORK" >/dev/null
+sweep_networks
+create_network
+echo "==> network $NETWORK $SUBNET"
 
 if [ -n "$TMUX_RELEASE" ]; then
   docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
-    "${SCRATCH[@]}" \
+    "${SCRATCH[@]}" "${LIMITS[@]}" \
     "$IMAGE_ID" \
     sh -c 'set -e
       echo "==> $(tmux -V)"
@@ -143,7 +277,7 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
-    "${SCRATCH[@]}" \
+    "${SCRATCH[@]}" "${LIMITS[@]}" \
     --env RACE="$RACE" \
     --env RACE_PKGS="$RACE_PKGS" \
     "$IMAGE_ID" \
@@ -162,7 +296,7 @@ if [ "$SELECT" = 1 ]; then
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
-    "${SCRATCH[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" --env CACHE_VOLUME="$CACHE_VOLUME" \
+    "${SCRATCH[@]}" "${LIMITS[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" --env CACHE_VOLUME="$CACHE_VOLUME" \
     "$IMAGE_ID" \
     sh -c "$PRELUDE"'set -e
       echo "==> inner loop (a test selection): skipped gofmt, go vet, darwin/arm64, node --test, the race and test-key passes; run without a selection for all"
@@ -178,7 +312,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
-  "${SCRATCH[@]}" \
+  "${SCRATCH[@]}" "${LIMITS[@]}" \
   --env RACE="$RACE" \
   --env DARWIN="$DARWIN" \
   --env RACE_PKGS="$RACE_CP $RACE_ENGINE" \
@@ -193,13 +327,13 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     GOOS=darwin GOARCH=arm64 go build ./...
     darwin="./cmd/lem/... ./internal/engine/... ./internal/install/... ./internal/release/..."
     GOOS=darwin GOARCH=arm64 go vet $darwin
-    # One go command a package, as many at once as there are CPUs, rather
+    # One go command a package, as many at once as the run has CPUs, rather
     # than one after another; a single command over all of them refuses two
     # test packages of one name (there are two main). Each binary goes as
     # soon as it links: they are written to /tmp, which is memory.
     tc="$(mktemp -d)"
     GOOS=darwin GOARCH=arm64 go list -f "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}" $darwin >"$tc/pkgs"
-    GOOS=darwin GOARCH=arm64 xargs -P "$(nproc)" -n 1 sh -c '\''o="$0/$(echo "$1" | tr / _).test"; go test -c -o "$o" "$1" && rm -f "$o"'\'' "$tc" <"$tc/pkgs"
+    GOOS=darwin GOARCH=arm64 xargs -P "$GOMAXPROCS" -n 1 sh -c '\''o="$0/$(echo "$1" | tr / _).test"; go test -c -o "$o" "$1" && rm -f "$o"'\'' "$tc" <"$tc/pkgs"
     echo "darwin/arm64 test binaries linked: $(grep -c . "$tc/pkgs") packages"; rm -rf "$tc"
     else
       echo "==> darwin/arm64: skipped (LEM_GO_TEST_DARWIN=0, a pull request: the merge queue runs it)"
