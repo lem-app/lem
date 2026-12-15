@@ -1258,7 +1258,10 @@ function main() {
     }
     const coarse = () => matchMedia('(pointer: coarse)').matches;
     const term = new Terminal({
-        cursorBlink: true,
+        // Steady unless the program asks for a blinking one: the DOM renderer blinks by an
+        // animation that never ends, and while one runs the browser makes a frame every 16.7 ms
+        // and handles what arrives after a key only after the next of them.
+        cursorBlink: false,
         fontFamily: 'Menlo, Monaco, "DejaVu Sans Mono", monospace',
         fontSize: chosen ?? FONT.desktop,
         scrollback: 5000,
@@ -3132,7 +3135,6 @@ function main() {
         copyPending = null;
         askAt = null;
         term.options.disableStdin = on;
-        term.options.cursorBlink = !on;
         if (term.textarea) {
             term.textarea.readOnly = on;
             if (on) term.textarea.setAttribute('inputmode', 'none');
