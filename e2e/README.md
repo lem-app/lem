@@ -62,8 +62,8 @@ It reaches a terminal only through the dashboard, the terminal frame
 measures whatever keeps the terminals on the machine without a change. The report
 (`e2e/bench-out/playwright-bench/term-bench/report.md`, or under `TERM_BENCH_OUT`) says what
 starts and stops each clock, how many runs were thrown away and kept, and the load the machine
-was under just before the first section. Its directory is beside `e2e/out`, which
-`scripts/e2e.sh` empties at each start. The sizes (`TERM_BENCH_MB`, `TERM_BENCH_TERMINALS` and
+was under just before the first section. Its directory is its own and not the suite's output
+directory, which `scripts/e2e.sh` empties at each start. The sizes (`TERM_BENCH_MB`, `TERM_BENCH_TERMINALS` and
 the others the script's header lists) have bounds, and a size outside them is refused.
 
 The query figure is of the terminal server, not of the path to the browser. The report counts
