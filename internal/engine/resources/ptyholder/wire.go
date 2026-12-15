@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package ptyholder
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+)
+
+// The protocol between the engine and the holder. Both ends are the same binary only until an
+// upgrade leaves an old holder running under a new engine, so every connection opens with the
+// version and a holder refuses one it does not speak.
+//
+// A frame is one type byte, a four-byte big-endian length and that many bytes. A connection's
+// first frame is msgHello, which names what the connection is for; it never changes after.
+const (
+	Version = 1
+
+	// No frame is longer: a snapshot goes out as several.
+	MaxFrame = 256 << 10
+)
+
+const (
+	// Engine to holder, on any connection.
+	msgHello byte = 1
+	// Engine to holder, on a control connection; each is answered by msgOK or msgErr.
+	msgCreate byte = 2
+	msgList   byte = 3
+	msgClose  byte = 4
+	msgStatus byte = 5
+	msgStats  byte = 6
+	// Engine to holder, on a typist's connection only. A viewer's connection has none: any
+	// frame on it after the hello is refused and ends it.
+	msgInput  byte = 16
+	msgResize byte = 17
+	msgSignal byte = 18
+
+	// Holder to engine.
+	msgOK  byte = 32
+	msgErr byte = 33
+	// On a subscription. msgSnap opens a snapshot and says how many bytes of msgSnapData carry
+	// it; what follows is the terminal's output from the snapshot's offset on. A second msgSnap
+	// replaces everything before it: the subscriber had fallen behind.
+	msgSnap     byte = 34
+	msgSnapData byte = 35
+	msgOutput   byte = 36
+	msgSize     byte = 37
+	msgExit     byte = 38
+)
+
+const (
+	roleControl = "control"
+	roleType    = "type"
+	roleView    = "view"
+)
+
+type helloMsg struct {
+	V    int    `json:"v"`
+	Role string `json:"role"`
+	ID   string `json:"id,omitempty"`
+}
+
+// Info identifies one run of the holder: a terminal recorded under another is lost.
+type Info struct {
+	V     int   `json:"v"`
+	PID   int   `json:"pid"`
+	Start int64 `json:"start"`
+	// False in a build without an emulator: the holder answers and creates nothing.
+	Emulator bool `json:"emulator"`
+}
+
+type createMsg struct {
+	ID   string `json:"id"`
+	Cwd  string `json:"cwd,omitempty"`
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+type idMsg struct {
+	ID string `json:"id"`
+}
+
+type sizeMsg struct {
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+type signalMsg struct {
+	Name string `json:"name"`
+}
+
+// TermInfo is one terminal as the holder knows it.
+type TermInfo struct {
+	ID      string `json:"id"`
+	Running bool   `json:"running"`
+	// Set when the shell exited by itself; a shell ended by a signal has Signal instead.
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Signal   string `json:"signal,omitempty"`
+	Cols     uint16 `json:"cols"`
+	Rows     uint16 `json:"rows"`
+	// How many bytes of the shell's output reached the screen.
+	Output      uint64 `json:"output"`
+	Subscribers int    `json:"subscribers"`
+}
+
+type listMsg struct {
+	Info
+	Terminals []TermInfo `json:"terminals"`
+}
+
+// Stats is the holder's account of the memory it holds for subscribers and screens.
+type Stats struct {
+	Terminals int `json:"terminals"`
+	// Bytes waiting for subscribers now, the most that ever waited, and the most that ever
+	// waited for one terminal's.
+	Queued           int64 `json:"queued"`
+	QueuedPeak       int64 `json:"queued_peak"`
+	QueuedPeakOfTerm int64 `json:"queued_peak_of_terminal"`
+	// The screens' own account of their memory.
+	Screens uint64 `json:"screens"`
+	// Snapshots sent to subscribers that had fallen behind.
+	Resyncs int64 `json:"resyncs"`
+	// Reads of a shell's output that were put off because its subscribers were behind.
+	Pauses int64 `json:"pauses"`
+}
+
+type snapMsg struct {
+	Cols   uint16 `json:"cols"`
+	Rows   uint16 `json:"rows"`
+	Offset uint64 `json:"offset"`
+	Bytes  int    `json:"bytes"`
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+
+type exitMsg struct {
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Signal   string `json:"signal,omitempty"`
+}
+
+// Code says why the holder refused.
+type Code string
+
+const (
+	CodeInvalid     Code = "invalid"
+	CodeNotFound    Code = "not_found"
+	CodeUnsupported Code = "unsupported"
+	CodeExhausted   Code = "exhausted"
+	CodeRefused     Code = "refused"
+	CodeVersion     Code = "version"
+	CodeInternal    Code = "internal"
+)
+
+// Error is a refusal by the holder. Its text never holds anything a terminal showed or took.
+type Error struct {
+	Code Code   `json:"code"`
+	Msg  string `json:"msg"`
+}
+
+func (e *Error) Error() string { return "holder: " + string(e.Code) + ": " + e.Msg }
+
+func errf(code Code, format string, args ...any) *Error {
+	return &Error{Code: code, Msg: fmt.Sprintf(format, args...)}
+}
+
+// CodeOf is "" for an error the holder did not send: it could not be reached, or the answer
+// could not be read.
+func CodeOf(err error) Code {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+func frame(typ byte, payload []byte) []byte {
+	b := make([]byte, 5+len(payload))
+	b[0] = typ
+	binary.BigEndian.PutUint32(b[1:], uint32(len(payload)))
+	copy(b[5:], payload)
+	return b
+}
+
+func jsonFrame(typ byte, v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // every message type here marshals
+	}
+	return frame(typ, b)
+}
+
+var errFrameTooLong = errors.New("holder: frame longer than the protocol allows")
+
+func readFrame(r io.Reader) (byte, []byte, error) {
+	var h [5]byte
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return 0, nil, err
+	}
+	n := binary.BigEndian.Uint32(h[1:])
+	if n > MaxFrame {
+		return 0, nil, errFrameTooLong
+	}
+	p := make([]byte, n)
+	if _, err := io.ReadFull(r, p); err != nil {
+		return 0, nil, err
+	}
+	return h[0], p, nil
+}
