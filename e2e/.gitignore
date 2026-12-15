@@ -1,5 +1,8 @@
 out/
 # An older run's output, moved aside by lem_fresh_out (scripts/lib/build.sh).
 out.old-*/
+# scripts/term-bench.sh's output.
+bench-out/
+bench-out.old-*/
 tests/node_modules/
 tests/results/

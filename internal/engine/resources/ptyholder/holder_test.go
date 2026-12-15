@@ -378,9 +378,12 @@ type follower struct {
 	rest atomic.Int64
 	// The bytes it was sent as output, whatever snapshots came between.
 	output uint64
-	exit   *Event
-	err    error
-	done   chan struct{}
+	// The offset its first snapshot stood at: what the shell had printed before the
+	// subscription began is in that snapshot and is never output.
+	first uint64
+	exit  *Event
+	err   error
+	done  chan struct{}
 }
 
 func follow(v *View) *follower {
@@ -402,6 +405,9 @@ func follow(v *View) *follower {
 					f.err = fmt.Errorf("a snapshot of %d bytes at offset %d with the account %d, %v", len(ev.Data), ev.Offset, g, ok)
 					f.mu.Unlock()
 					return
+				}
+				if f.snaps == 0 {
+					f.first = g
 				}
 				f.count, f.hash, f.text = g, hsh, nil
 				f.cols, f.rows, f.title, f.held = ev.Cols, ev.Rows, ev.Title, ev.Held

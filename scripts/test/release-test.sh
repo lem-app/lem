@@ -185,10 +185,21 @@ ceremony_src "$T/cer/src" && mkdir -p "$CER" &&
 check "ceremony tree: a production build whose lem and install.sh pin the (throwaway) release key" bash -c '
   d=$(mktemp -d) && tar -xzf "$1/lem_0.1.0_linux_$2.tar.gz" -C "$d" lem && test "$("$d/lem" version --keys)" = "$3" &&
   ! "$d/lem" version | grep -q "TEST BUILD"' _ "$CER" "$host" "$KEYID"
-signed() { # DIR: a signed copy of the ceremony build, with its CI-COMPARED record
-  rm -rf "$1" && cp -a "$CER" "$1" &&
-    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null 2>&1 &&
-    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 0.1.0" >/dev/null 2>&1 &&
+# signed DIR [VERSION [COMMIT]]: a signed copy of the ceremony build, with its
+# CI-COMPARED record. With VERSION or COMMIT the copy is relabelled as that
+# release before it is signed (the manifest's version and commit lines, and the
+# version in the file names), which stands in for a build of it: the publish
+# tests need a directory that is the release of their tag and commit.
+signed() {
+  local v="${2:-0.1.0}" c="${3:-}" f
+  rm -rf "$1" && cp -a "$CER" "$1" || return 1
+  if [ "$v" != 0.1.0 ]; then
+    for f in "$1"/*0.1.0*; do mv "$f" "${f//0.1.0/$v}" || return 1; done
+    sed -i "s/0\\.1\\.0/$v/g" "$1/lem-release.txt" "$1/SHA256SUMS" || return 1
+  fi
+  [ -z "$c" ] || sed -i "3s/^commit .*/commit $c/" "$1/lem-release.txt" || return 1
+  minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/lem-release.txt" -t "lem-release v2 $v" >/dev/null 2>&1 &&
+    minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$1/install.sh" -t "lem install.sh v1 $v" >/dev/null 2>&1 &&
     release_record "$1" "$1" >/dev/null
 }
 S="$T/signed"
@@ -427,7 +438,11 @@ publish() { # extra env..., then args; GH_INIT=STATE among them: the release's s
   (cd "$R" && env PATH="$FB:$PATH" GH_LOG="$T/gh.log" GH_STATE="$T/gh.state" GH_REPO="$R" \
     LEM_RELEASE_VERIFY="lem-release verify -pub $PUB -list" "$@")
 }
-signed "$S" >/dev/null 2>&1
+signed "$S" 0.1.0 "$SHA2" >/dev/null 2>&1
+SRC1="$T/signed-rc"
+check "publish: a candidate's directory for the tests below (0.2.0-rc.1 at the tagged commit) verifies" bash -c "
+  $(declare -f signed release_record release_compare); CER=$CER K=$K
+  signed $SRC1 0.2.0-rc.1 $SHA2 && lem-release verify -pub $PUB $SRC1 2>&1 | grep -q 'verified release 0.2.0-rc.1 (.*commit $SHA2)'"
 check "publish: a verified release: draft, upload exactly the verified copy, then publish" bash -c "
   $(declare -f publish); T=$T R=$R FB=$FB PUB=$PUB
   publish bash scripts/release-publish.sh v0.1.0 $SHA2 --dir $S >/dev/null 2>&1 &&
@@ -436,11 +451,70 @@ check "publish: a verified release: draft, upload exactly the verified copy, the
   grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log && test \"\$(cat $T/gh.state)\" = published"
 check "publish: the default notes carry the key ID and the key itself, from the commit's lem-release.pub" bash -c '
   c="$(grep "^gh release create" "$1")" && grep -qF "release key $2: $3 " <<<"$c" && grep -qF -- "-P $3" <<<"$c"' _ "$T/gh.log" "$KEYID" "$KEY"
+# What gh was told about the release: on both the draft's creation and its publication.
+gh_kind() { # LOG, then the wanted --latest value, then yes or no: --prerelease is passed
+  local n=0 line
+  while read -r line; do
+    n=$((n + 1))
+    grep -qF -- " --latest=$2" <<<"$line" && [ "$(grep -o -- '--latest=' <<<"$line" | wc -l)" = 1 ] || return 1
+    if [ "$3" = yes ]; then grep -qF -- ' --prerelease' <<<"$line" || return 1; else ! grep -qF -- '--prerelease' <<<"$line" || return 1; fi
+  done < <(grep -E '^gh release (create|edit) ' "$1")
+  [ "$n" = 2 ]
+}
+check "publish: a stable tag is the latest release and no pre-release" gh_kind "$T/gh.log" true no
+publishes() { # name, latest, prerelease, tag, flags...
+  local name="$1" latest="$2" pre="$3" tag="$4" out dir="$S"
+  shift 4
+  [ "$tag" = v0.1.0 ] || dir="$SRC1"
+  if ! out="$(publish bash scripts/release-publish.sh "$tag" "$SHA2" --dir "$dir" "$@" 2>&1)"; then
+    bad "publish: $name  [refused: $(tail -n 2 <<<"$out")]"
+  elif ! gh_kind "$T/gh.log" "$latest" "$pre" || [ "$(cat "$T/gh.state")" != published ]; then
+    bad "publish: $name  [$(grep -E '^gh release (create|edit) ' "$T/gh.log" | cut -c1-160 | tr '\n' '|')]"
+  else
+    ok "publish: $name"
+  fi
+}
+publishes "a stable tag with --latest: the same" true no v0.1.0 --latest
+publishes "a stable tag with --not-latest: not the latest, no pre-release" false no v0.1.0 --not-latest
+git -C "$R" tag v0.2.0-rc.1 "$SHA2" && git -C "$R" push -q origin v0.2.0-rc.1 2>/dev/null
+publishes "a release candidate: a pre-release, and not the latest, with no flag" false yes v0.2.0-rc.1
+publishes "a release candidate with --not-latest: the same" false yes v0.2.0-rc.1 --not-latest
+rc_refuses() { # flags...
+  local out
+  if out="$(publish bash scripts/release-publish.sh v0.2.0-rc.1 "$SHA2" --dir "$SRC1" "$@" 2>&1)"; then
+    bad "publish: a release candidate asked to be the latest ($*)  [published]"
+  elif ! grep -qF -- "v0.2.0-rc.1 is a release candidate" <<<"$out"; then
+    bad "publish: a release candidate asked to be the latest ($*)  [refused, not for being a candidate: $(tail -n 2 <<<"$out")]"
+  elif [ -s "$T/gh.log" ]; then
+    bad "publish: a release candidate asked to be the latest ($*)  [gh was called: $(cat "$T/gh.log")]"
+  else
+    ok "publish: a release candidate asked to be the latest ($*) is refused before gh is called"
+  fi
+}
+rc_refuses --latest
+rc_refuses --notes /dev/null --latest
+# Every other check holds the directory against its own manifest: these hold it against the tag.
+not_this_tag() { # name, message, tag, the directory's version, its commit
+  local name="$1" want="$2" tag="$3" out
+  signed "$T/p" "$4" "$5" >/dev/null 2>&1
+  if out="$(publish bash scripts/release-publish.sh "$tag" "$SHA2" --dir "$T/p" 2>&1)"; then
+    bad "publish: $name  [published: $(grep -E '^gh release (create|edit) ' "$T/gh.log" | cut -c1-90 | tr '\n' '|')]"
+  elif ! grep -qF -- "$want" <<<"$out"; then
+    bad "publish: $name  [refused, not for \"$want\": $(tail -n 2 <<<"$out")]"
+  elif grep -qE '^gh release (create|upload|edit|delete)' "$T/gh.log"; then
+    bad "publish: $name  [gh was asked to change something: $(cat "$T/gh.log")]"
+  else
+    ok "publish: $name (nothing created or uploaded)"
+  fi
+}
+not_this_tag "a candidate's signed directory under the stable tag" "holds release 0.2.0-rc.1, not 0.1.0" v0.1.0 0.2.0-rc.1 "$SHA2"
+not_this_tag "a stable release's signed directory under a candidate's tag" "holds release 0.1.0, not 0.2.0-rc.1" v0.2.0-rc.1 0.1.0 "$SHA2"
+not_this_tag "a directory built from another commit than the tag's" "was built from commit $SHA1, not $SHA2" v0.1.0 0.1.0 "$SHA1"
 no_gh() { ! grep -qE '^gh release (create|upload|edit|delete)' "$T/gh.log"; }
 pub_refuses() { # name, message, setup [env...]
   local name="$1" want="$2" setup="$3" out
   shift 3
-  signed "$T/p" >/dev/null 2>&1 && (cd "$T/p" && eval "$setup")
+  signed "$T/p" 0.1.0 "$SHA2" >/dev/null 2>&1 && (cd "$T/p" && eval "$setup")
   if out="$(publish env "$@" bash scripts/release-publish.sh v0.1.0 "$SHA2" --dir "$T/p" 2>&1)"; then
     bad "publish: $name  [published]"
   elif ! grep -qF -- "$want" <<<"$out"; then
@@ -466,7 +540,7 @@ git -C "$R" tag -f v0.1.0 "$SHA2" >/dev/null && git -C "$R" push -qf origin v0.1
 pub_cleans() { # name, message, env...
   local name="$1" want="$2" out
   shift 2
-  signed "$T/p" >/dev/null 2>&1
+  signed "$T/p" 0.1.0 "$SHA2" >/dev/null 2>&1
   if out="$(publish env "$@" bash scripts/release-publish.sh v0.1.0 "$SHA2" --dir "$T/p" 2>&1)"; then
     bad "publish: $name  [published]"
   elif ! grep -qF -- "$want" <<<"$out" || grep -q -- '--draft=false' "$T/gh.log" ||

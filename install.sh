@@ -477,6 +477,13 @@ main() {
 	if [ -n "$want_version" ] && [ "$version" != "$want_version" ]; then
 		die "the manifest is for version $version, not $want_version"
 	fi
+	# A candidate counts as newer than the stable release before it: it is
+	# installed only when it is named, wherever this manifest came from.
+	if [ -z "$want_version" ]; then
+		case "$version" in
+		*-*) die "$base holds the release candidate $version, which is installed only when asked for: pass --version v$version" ;;
+		esac
+	fi
 	say "verified release $version ($date), signed by key $key_id_print"
 	tarball="lem_${version}_${goos}_${goarch}.tar.gz"
 	no_build="no build for $goarch?"

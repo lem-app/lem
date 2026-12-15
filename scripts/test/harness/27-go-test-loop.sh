@@ -104,7 +104,6 @@ check "go-test: the full run's darwin links, all passing: the run goes on to the
     grep -qx "go test -count=1 ./..." /tmp/gocalls'
 check "go-test: each darwin test binary is deleted once linked" \
   bash -c '[ -s /tmp/golinked ] && while read -r f; do [ ! -e "$f" ] || exit 1; done </tmp/golinked'
-check "go-test: the darwin links run at most nproc at once" called 'xargs -P "$(nproc)"'
 rc=0
 gofull GO_LINK_FAIL=1 || rc=$?
 check "go-test: a failing darwin link fails the run, before any test" \

@@ -664,12 +664,26 @@ func (s *Server) start(m createMsg, shell, cwd string) (t *term, e *Error) {
 	f, err := pty.StartWithAttrs(cmd, &pty.Winsize{Rows: m.Rows, Cols: m.Cols}, &syscall.SysProcAttr{Setsid: true, Setctty: true})
 	if err != nil {
 		scr.Close()
-		s.logf("holder: start %s: %v", m.ID, err)
-		return nil, errf(CodeInternal, "terminal could not be created")
+		return nil, s.noStart(m.ID, err)
 	}
 	return &term{srv: s, id: m.ID, pid: cmd.Process.Pid, pty: f, cmd: cmd, cols: m.Cols, rows: m.Rows, scr: scr,
 		subs: map[*sub]struct{}{}, running: true, exited: make(chan struct{}),
 		inWake: make(chan struct{}, 1), readDone: make(chan struct{}), done: make(chan struct{})}, nil
+}
+
+// noStart is the refusal for a terminal whose shell could not be started on a terminal
+// device. A machine, or a user, that has no process, no terminal device or no file left is
+// full, as it is when the holder's own bounds are reached, and may have room again: that is
+// not the holder's failure. Anything else is.
+func (s *Server) noStart(id string, err error) *Error {
+	for _, none := range []syscall.Errno{syscall.EAGAIN, syscall.EMFILE, syscall.ENFILE, syscall.ENOMEM, syscall.ENOSPC} {
+		if errors.Is(err, none) {
+			s.logf("holder: start %s: no process, terminal device or file left for it: %v", id, err)
+			return errf(CodeExhausted, "the machine has no room for another terminal")
+		}
+	}
+	s.logf("holder: start %s: the shell could not be started: %v", id, err)
+	return errf(CodeInternal, "terminal could not be created")
 }
 
 // noScreen is the refusal for a terminal the emulator made no screen for. The emulator bounds
@@ -691,7 +705,7 @@ func (s *Server) noScreen(id string, err error) *Error {
 		}
 		return errf(CodeUnsupported, "the terminal emulator cannot run in this holder")
 	}
-	s.logf("holder: screen for %s: %v", id, err)
+	s.logf("holder: screen for %s: the emulator failed to make it: %v", id, err)
 	return errf(CodeInternal, "terminal could not be created")
 }
 

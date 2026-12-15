@@ -16,11 +16,13 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY e2e/probe ./e2e/probe
 COPY e2e/userd ./e2e/userd
+COPY e2e/termload ./e2e/termload
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     go build -trimpath -o /out/lem ./cmd/lem \
  && go build -trimpath -o /out/lem-control ./cmd/lem-control \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
+ && go build -trimpath -o /out/termload ./e2e/termload \
  && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does, for
 # the protocol suite. The sed must change exactly the one line, or the build
@@ -85,6 +87,8 @@ COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
 COPY --from=go-build /out/testapp /usr/local/bin/testapp
+# What scripts/term-bench.sh runs in a terminal; no suite uses it.
+COPY --from=go-build /out/termload /usr/local/bin/termload
 COPY e2e/config/machine-engine.sh /usr/local/bin/machine-engine.sh
 USER lem
 WORKDIR /data

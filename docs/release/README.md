@@ -125,6 +125,11 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
    ```
 
+   **A release candidate** is the same four steps with a tag `vX.Y.Z-rc.N`
+   (`scripts/release-publish.sh vX.Y.Z-rc.N SHA`). The script always publishes it as a GitHub
+   pre-release that is not the latest release, and refuses `--latest`: the installer and
+   `lem update` keep taking the stable release. lem.gg stays on the stable release too.
+
 5. **After publication**, `release-verify.yml` checks the release as shipped on a fresh
    runner. Then update [lem.gg](#4-lemgg).
 
@@ -138,6 +143,16 @@ curl -fsSL https://lem.gg/install.sh | sh                                       
 curl -fsSL https://github.com/lem-app/lem/releases/latest/download/install.sh | sh  # GitHub
 curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://lem.example.org        # self-hosted
 ```
+
+A release candidate is installed only by name: `sh -s -- --version vX.Y.Z-rc.N` on a new machine,
+`lem update --version vX.Y.Z-rc.N` on an installed one. Without `--version` both fetch the latest
+stable release, and refuse a fetched release that is a candidate; a release in a local directory
+given by flag (`lem update --from DIR`) is taken as asked. On a machine running a candidate:
+
+- a plain `lem update` before `X.Y.Z` is published is refused, because the latest stable release
+  is older than the candidate, and nothing changes;
+- a plain `lem update` once `X.Y.Z` is published moves it to `X.Y.Z`;
+- going from one candidate to the next (`rc.1` to `rc.2`) needs `--version` again.
 
 The cautious path, which is what actually protects a first install: fetch
 `install.sh` and `install.sh.minisig` (from either place), compare the key published at

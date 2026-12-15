@@ -5,7 +5,11 @@
 # Step 4 of the release ceremony: from the maintainer's own checkout, after
 # signing, publish the release on GitHub. No CI job holds a write token.
 #
-#   scripts/release-publish.sh vX.Y.Z SHA [--dir DIR] [--notes FILE] [--not-latest]
+#   scripts/release-publish.sh vX.Y.Z[-rc.N] SHA [--dir DIR] [--notes FILE] [--latest | --not-latest]
+#
+# A release candidate is always a GitHub pre-release and never the latest
+# release: the installer and `lem update` take the latest one, and a candidate
+# counts as newer than the stable version before it.
 #
 # Before anything is uploaded it refuses a tag that moved since the build, a
 # release that does not verify with the production key this commit pins, a
@@ -20,7 +24,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 vX.Y.Z SHA [--dir DIR] [--notes FILE] [--not-latest]" >&2
+  echo "usage: $0 vX.Y.Z[-rc.N] SHA [--dir DIR] [--notes FILE] [--latest | --not-latest]" >&2
   exit 2
 }
 [ $# -ge 2 ] || usage
@@ -29,12 +33,13 @@ SHA="$2"
 shift 2
 DIR=""
 NOTES=""
-LATEST=true
+LATEST=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) [ $# -ge 2 ] || usage; DIR="$2"; shift 2 ;;
     --notes) [ $# -ge 2 ] || usage; NOTES="$2"; shift 2 ;;
-    --not-latest) LATEST=false; shift ;;
+    --latest) [ "$LATEST" != false ] || usage; LATEST=true; shift ;;
+    --not-latest) [ "$LATEST" != true ] || usage; LATEST=false; shift ;;
     *) usage ;;
   esac
 done
@@ -42,6 +47,18 @@ die() { echo "release-publish: $*" >&2; exit 1; }
 [[ "$TAG" =~ ^v((0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.[1-9][0-9]{0,8})?)$ ]] ||
   die "not a release tag: $TAG"
 VERSION="${BASH_REMATCH[1]}"
+# Decided by the tag alone, so that no flag, and no forgotten flag, makes a
+# candidate the release every machine updates to.
+kind=()
+case "$VERSION" in
+  *-*)
+    [ "$LATEST" != true ] ||
+      die "$TAG is a release candidate: it is published as a pre-release and cannot be the latest release (drop --latest)"
+    LATEST=false
+    kind=(--prerelease)
+    ;;
+esac
+LATEST="${LATEST:-true}"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "SHA must be the full 40-hex commit"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -134,6 +151,16 @@ else
   fi
   list="$(cat "$WORK/out/publish.list")"
 fi
+# The gate checks the directory against its own manifest. Only this ties it to
+# the tag: without it another release's signed files, a candidate's among them,
+# would go out under this tag. The manifest's second and third lines are its
+# version and commit (internal/release/manifest.go).
+m_version="$(sed -n '2s/^version //p' "$V/lem-release.txt")"
+m_commit="$(sed -n '3s/^commit //p' "$V/lem-release.txt")"
+[ "$m_version" = "$VERSION" ] ||
+  die "$DIR holds release ${m_version:-of no version}, not $VERSION, the version of the tag $TAG: nothing was published"
+[ "$m_commit" = "$SHA" ] ||
+  die "$DIR was built from commit ${m_commit:-unknown}, not $SHA: nothing was published"
 files=()
 while read -r n; do
   [ -n "$n" ] || continue
@@ -145,11 +172,11 @@ done <<<"$list"
 notes=(--notes "Lem $VERSION. Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
 [ -z "$NOTES" ] || notes=(--notes-file "$NOTES")
 echo "==> gh release create $TAG --draft (${#files[@]} files)"
-gh release create "$TAG" --draft --verify-tag --title "Lem $VERSION" --latest="$LATEST" "${notes[@]}"
+gh release create "$TAG" --draft --verify-tag --title "Lem $VERSION" ${kind[@]+"${kind[@]}"} --latest="$LATEST" "${notes[@]}"
 created=1
 gh release upload "$TAG" "${files[@]}" || die "the upload failed"
 check_tag
 echo "==> publishing $TAG (immutable from here on)"
-gh release edit "$TAG" --draft=false --latest="$LATEST" || die "publishing the draft failed"
+gh release edit "$TAG" --draft=false ${kind[@]+"${kind[@]}"} --latest="$LATEST" || die "publishing the draft failed"
 published=1
 echo "==> published. release-verify.yml now checks it on a fresh runner."

@@ -47,7 +47,9 @@ func harnessBound() int {
 	if raceDetector {
 		return 2
 	}
-	return max(4, runtime.NumCPU()/8)
+	// The CPUs this process may use: a run held to a share of a large machine
+	// has fewer than the machine.
+	return max(4, runtime.GOMAXPROCS(0)/8)
 }
 
 func parallel(t *testing.T) {

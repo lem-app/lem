@@ -93,6 +93,7 @@ lem_used_subnets() {
 LEM_SUBNET_DIR="${LEM_SUBNET_DIR:-/tmp/lem-subnets-$(id -u)}"
 
 # lem_pick_subnet WHAT [PREFIX...] prints 172.30.N, a free /24 not among PREFIX.
+# N is 30 to 229: go-test.sh's networks are /28s of 172.30.240.0/20.
 lem_pick_subnet() (
   what="$1"
   shift
