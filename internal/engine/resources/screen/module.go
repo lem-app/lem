@@ -10,7 +10,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
+	"sync"
 	"sync/atomic"
 
 	_ "embed"
@@ -69,8 +71,10 @@ type engine struct {
 	live atomic.Int64
 	// For the tests: instances are made without this package's memory.
 	unhooked bool
-	// For the tests: the system has no memory to map for an instance.
+	// For the tests: the system has no memory to map for an instance, or
+	// opens no more of an instance's reservation than dry bytes.
 	starved bool
+	dry     uint64
 }
 
 type machineKey struct{}
@@ -160,6 +164,7 @@ type linear struct {
 	// Given back; never twice.
 	released bool
 	starved  bool
+	dry      uint64
 }
 
 func (l *linear) Reallocate(size uint64) []byte {
@@ -244,6 +249,9 @@ func (l *linear) grow(size, want uint64) bool {
 	}
 	// A reservation is used by one instance and then unmapped, never by a
 	// second: what is opened here was never written to, and reads as zero.
+	if l.dry != 0 && size > l.dry {
+		return false
+	}
 	if err := commit(l.buf[:cap(l.buf)], l.held.Load(), size); err != nil {
 		return false
 	}
@@ -266,21 +274,41 @@ func (l *linear) refused(err error) error {
 func (l *linear) Free() {}
 
 // release gives the memory back to the system and its count to the pool.
+// A mapping the system would not take back is still the process's, and
+// stays counted.
 func (l *linear) release() {
 	if l.released {
 		return
 	}
 	l.released = true
 	l.settle()
-	l.p.give(l.held.Swap(0))
 	buf := l.buf
 	l.buf = nil
 	if mapped && buf != nil {
-		unreserve(buf[:cap(buf)])
+		if err := unreserve(buf[:cap(buf)]); err != nil {
+			kept.Do(func() {
+				log.Printf("screen: an instance's memory was not given back to the system and stays counted: %v", err)
+			})
+			return
+		}
 	}
+	l.p.give(l.held.Swap(0))
 }
 
+// Said once a process: it does not happen, and if it did it would for
+// every instance.
+var kept sync.Once
+
 func (e *engine) close() { e.rt.Close(e.ctx) }
+
+// copyTurn waits for a turn to copy a terminal; done gives it up.
+func (e *engine) copyTurn() (done func()) {
+	if e.p == nil {
+		return func() {}
+	}
+	e.p.copying <- struct{}{}
+	return func() { <-e.p.copying }
+}
 
 // machine is one instance of the module, with a memory of its own, and the
 // three functions of this package that the library can call back.
@@ -316,7 +344,7 @@ func (e *engine) machine() (*machine, error) { return e.machineWith(0) }
 func (e *engine) machineWith(ahead uint64) (m *machine, err error) {
 	n := e.seq.Add(1)
 	name := fmt.Sprintf("vt%d", n)
-	mem := &linear{p: e.p, max: e.max, starved: e.starved, ahead: ahead}
+	mem := &linear{p: e.p, max: e.max, starved: e.starved, dry: e.dry, ahead: ahead}
 	defer func() {
 		if r := recover(); r != nil {
 			// Also when the instance could not be given its first memory.

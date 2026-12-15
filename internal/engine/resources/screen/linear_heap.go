@@ -15,4 +15,4 @@ var errUnmapped = errors.New("screen: no mapping on this system")
 
 func reserve(uint64) ([]byte, error)      { return nil, errUnmapped }
 func commit([]byte, uint64, uint64) error { return errUnmapped }
-func unreserve([]byte)                    {}
+func unreserve([]byte) error              { return nil }

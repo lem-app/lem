@@ -21,13 +21,15 @@ func reserve(n uint64) ([]byte, error) {
 }
 
 // commit opens the reservation's bytes from 'from' to 'to' for reading and
-// writing. They are the system's zero pages until written to, and are
-// charged to the process from here on; a system with no more to promise
-// refuses, and the instance is then told it has no more memory.
+// writing. They are the system's zero pages until written to. A system that
+// keeps strict accounts charges them here and refuses when it has no more
+// to promise; the instance is then told it has no more memory. Any other
+// charges a page when it is first written, and has no way to refuse then:
+// under a limit set on the process from outside (a control group's) it is
+// the process that ends, as it would for any memory of its own.
 func commit(buf []byte, from, to uint64) error {
 	return syscall.Mprotect(buf[from:to], syscall.PROT_READ|syscall.PROT_WRITE)
 }
 
-// unreserve gives the whole mapping back. A failure leaves it mapped, which
-// costs memory and breaks nothing; there is no one to tell.
-func unreserve(buf []byte) { _ = syscall.Munmap(buf) }
+// unreserve gives the whole mapping back.
+func unreserve(buf []byte) error { return syscall.Munmap(buf) }
