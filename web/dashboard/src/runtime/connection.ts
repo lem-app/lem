@@ -79,6 +79,11 @@ export const RESTARTED_TEXT = 'This pane stopped and was restarted';
 const RESTARTED_PONGS = 2;
 // How soon the Stopped pane asks the limit again when its timer came before a reconnect was free.
 const FREE_AGAIN_MS = 250;
+// How long a pane goes on waiting its turn while the control plane answers every request of its
+// own with rate_limited. Past it the pane says so and stops asking: a limit that lasts this long
+// is not this page's own burst, and nobody is told anything by a pane that waits for ever.
+export const LIMITED_MAX_MS = 120_000;
+export const LIMITED_TEXT = 'Too many connections are starting; try again in a few minutes.';
 
 export interface ConnSnapshot {
   status: ConnStatus;
@@ -139,9 +144,13 @@ export interface ConnectionDeps {
   // The frame is asked whether it still runs, and loaded again when it is silent. For a pane of
   // the dashboard: a resource's own tab has no words for it.
   liveness?: true;
-  // First connections take their turn in it; without one they start at once.
+  // First connections, and the reconnects a person asks for, take their turn in it; without one
+  // they start at once.
   queue?: StartQueue;
   shown?: () => boolean;
+  // Asked before a connection that died is made again without anyone asking. False: it is not,
+  // and the pane is the asked one's to put away.
+  revive?: () => boolean;
 }
 
 // Fixed words, never the engine's.
@@ -287,6 +296,9 @@ export class ResourceConnection {
   private readonly key: string;
   private freeTimer: ReturnType<typeof setTimeout> | null = null;
   private turn: Turn | null = null;
+  private limitedSince: number | null = null;
+  // The queue was charged for the permit request about to be made.
+  private charged = false;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -350,6 +362,17 @@ export class ResourceConnection {
 
   get machineId(): string {
     return this.d.machineId;
+  }
+
+  // False: this pane's dead connection is not made again by itself. Whoever was asked has put the
+  // pane away; if not, it says only that its connection ended.
+  private again(): boolean {
+    if (this.d.revive?.() ?? true) return true;
+    if (!this.closed) {
+      this.endAttempt('error');
+      this.set({ status: 'closed', path: null, detail: 'The connection ended.' });
+    }
+    return false;
   }
 
   focusFrame(): void {
@@ -536,7 +559,8 @@ export class ResourceConnection {
     // No frame to connect: a connect would be dropped, and the button would do nothing.
     if (this.noFrame) return this.reloadFrame();
     this.relayed = false;
-    await this.connect(true);
+    this.limitedSince = null;
+    await this.connect(true, false, false, true);
   }
 
   private leaveQueue(): void {
@@ -566,10 +590,19 @@ export class ResourceConnection {
     return true;
   }
 
-  private async connect(isReconnect: boolean, recovery = false, retry = false): Promise<void> {
+  // `turn`: the permit request waits its turn in the start queue. Every first connection does,
+  // and a reconnect that a person asked for; one the dashboard makes by itself does not.
+  private async connect(
+    isReconnect: boolean,
+    recovery = false,
+    retry = false,
+    turn = !isReconnect,
+  ): Promise<void> {
     // Before init the frame drops a prepare: start() connects then.
     if (this.closed || !this.initPosted) return;
     this.leaveQueue();
+    const charged = this.charged;
+    this.charged = false;
     const id = this.d.resource.ref.id;
     if (isReconnect && !retry && !this.d.limiter.take(this.key)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
@@ -596,7 +629,7 @@ export class ResourceConnection {
     });
     try {
       // Before the certificate, so the permit request follows its turn at once.
-      if (!isReconnect && !(await this.takeTurn(gen))) return;
+      if (turn && !(await this.takeTurn(gen))) return;
       const fp = await this.prepare();
       if (gen !== this.generation || this.closed) return;
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
@@ -613,6 +646,7 @@ export class ResourceConnection {
         ...(replaces === undefined ? {} : { replaces }),
       });
       if (gen !== this.generation || this.closed) return;
+      this.limitedSince = null;
       const mode = offerMode(this.d.guest !== undefined, resp.mode, this.d.resource.ref.kind);
       if (mode === null) {
         // Not opened: a guest permit that does not say its mode.
@@ -661,15 +695,25 @@ export class ResourceConnection {
         this.endForeign();
         return;
       }
+      // Charged for a request that issued no permit: given back.
+      if (charged && e instanceof ProblemError && e.problem.code === 'rate_limited') this.d.queue?.uncharge();
       if (
-        !isReconnect &&
+        turn &&
         this.d.queue !== undefined &&
         e instanceof ProblemError &&
         e.problem.code === 'rate_limited'
       ) {
         // No permit was issued: the start is handed back and the pane waits its turn again.
         this.d.queue.refund(this.key);
-        await this.connect(false);
+        if (isReconnect) this.d.limiter.refund(this.key);
+        const now = performance.now();
+        this.limitedSince ??= now;
+        if (now - this.limitedSince >= LIMITED_MAX_MS) {
+          this.limitedSince = null;
+          this.set({ status: 'failed', path: null, detail: LIMITED_TEXT });
+          return;
+        }
+        await this.connect(isReconnect, false, false, true);
         return;
       }
       if (retry && this.lost === null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
@@ -809,7 +853,7 @@ export class ResourceConnection {
               : 'Access was revoked.'
             : 'The connection ended.',
         });
-        if (!revoked) await this.connect(true);
+        if (!revoked && this.again()) await this.connect(true);
         return;
       }
     }
@@ -834,6 +878,10 @@ export class ResourceConnection {
     a.fallback = null;
     if (a !== this.attempt || this.closed || this.lost !== null || a.viewEnd !== null) return;
     this.relayed = true;
+    // A second permit request for this pane, and a relay credential with it: it waits for no
+    // turn, but the queue counts it, so the starts after it leave room for it.
+    this.d.queue?.charge();
+    this.charged = true;
     void this.connect(true, false, true);
   }
 
@@ -1005,6 +1053,7 @@ export class ResourceConnection {
       this.recheckIn(Math.random() * OPEN_JITTER_MS);
       return;
     }
+    if (!this.again()) return;
     if (this.d.limiter.left(this.key) === 0) {
       this.endAttempt('error');
       this.set({ status: 'limited', path: null, detail: 'Too many reconnects; try again in a few minutes.' });
@@ -1135,6 +1184,9 @@ export class ResourceConnection {
       this.recheckLater();
       return;
     }
+    // With an attempt in hand the connection may well be up: signaling dropped, nothing died.
+    // Only a pane with no connection left is the page's to put away here.
+    if (this.attempt === null && !this.again()) return;
     l.busy = true;
     await this.connect(true, true);
     if (this.lost === l && l.busy) {
@@ -1344,6 +1396,7 @@ export class ResourceConnection {
     this.endAttempt('user');
     const gen = ++this.generation;
     this.relayed = false;
+    this.limitedSince = null;
     this.initPosted = false;
     this.ready = false;
     this.pongs = 0;
