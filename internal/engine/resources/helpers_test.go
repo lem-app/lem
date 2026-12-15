@@ -67,6 +67,9 @@ type env struct {
 	selfPID int // app.discover's own process: 0 is the test process
 	// nil: loopback.Discover
 	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
+	// Terminals a test made by number.
+	made int
+
 	mu sync.Mutex
 	// The control session did not negotiate sharing apps.
 	belowV4 atomic.Bool
@@ -266,6 +269,8 @@ func (e *env) start() {
 		e.m.Close()
 	}
 	e.m = m
+	// The tests of what a frame is told do not wait out the time a frame shows a notice for.
+	m.hooks.noticeEvery = 20 * time.Millisecond
 	e.t.Cleanup(m.Close)
 }
 

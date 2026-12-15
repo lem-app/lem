@@ -249,20 +249,25 @@ func TestTerminalStreamIsSnapshotThenBytes(t *testing.T) {
 // A view-only guest can cause nothing at the terminal. Three things stand between what such a
 // guest sends and the shell: the host passes none of a view stream's DATs on, the attachment
 // has nothing to send input with, and its subscription at the holder is one that cannot
-// type. Each planted case takes the first two away, and the attack then succeeds.
+// type. The planted case takes the first two away, and the attack then succeeds; with either
+// of the two taken away alone it still fails.
 func TestViewOnlyGuestCausesNothingAtTheTerminal(t *testing.T) {
 	parallel(t)
-	for _, tc := range []struct {
-		name    string
-		planted bool
+	for _, c := range []struct {
+		name               string
+		noFilter, asTypist bool
 	}{
-		{"a view-only guest", false},
-		{"planted: no view filter, and a view attachment that can type", true},
+		{"a view-only guest", false, false},
+		// Either of the two alone stops it: each is tried without the other.
+		{"no view filter alone", true, false},
+		{"a view attachment that can type alone", false, true},
+		{"planted: no view filter, and a view attachment that can type", true, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
+			tc := struct{ planted bool }{c.noFilter && c.asTypist}
 			o := harnessOpts{cp: sharingCP, real: true}
-			if tc.planted {
-				o.hooks.noViewFilter = true
+			o.hooks.noViewFilter = c.noFilter
+			if c.asTypist {
 				o.faults = []resources.Fault{resources.FaultViewCanType}
 			}
 			h := newHarness(t, o)
@@ -303,7 +308,9 @@ func TestViewOnlyGuestCausesNothingAtTheTerminal(t *testing.T) {
 			if !tc.planted && (typed || sized) {
 				t.Fatalf("a viewer's input reached the terminal: %v, its resize: %v (size %dx%d, shown %q)", typed, sized, cols, rows, text)
 			}
-			if tc.planted && !(typed && sized) {
+			// The size is not asked of here: with the owner at work in the terminal a frame
+			// that only resizes does not size it, whatever its subscription is.
+			if tc.planted && !typed {
 				t.Fatalf("with the controls taken away, a viewer's input reached the terminal: %v, its resize: %v", typed, sized)
 			}
 
@@ -319,6 +326,67 @@ func TestViewOnlyGuestCausesNothingAtTheTerminal(t *testing.T) {
 				t.Fatalf("the terminal did not outlive the viewer's stream: %q", own.out.String())
 			}
 		})
+	}
+}
+
+// A guest who can type cannot keep the terminal's size from the owner at work in it, nor have
+// it sized over and over: a frame that only resizes takes the size from none that is typed
+// in, and one that is typed in too takes it no more often than every two seconds and then
+// sizes it at most ten times a second.
+func TestTypingGuestCannotFlapTheTerminalsSize(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{cp: sharingCP, real: true})
+	id := h.realTerminal()
+	h.realShare(id, protocol.RoleTerminalTypist)
+	owner := h.establish(browserOpts{res: id})
+	owner.termOpen(1, terminalSYN(id))
+	var own termSeen
+	owner.send(1, swsp.FlagDAT, stdin("echo owner-$((6*7))\n"))
+	if !owner.read(1, &own, 10*time.Second, func() bool { return strings.Contains(own.out.String(), "owner-42") }) {
+		t.Fatalf("the owner's shell never answered: %q", own.out.String())
+	}
+	g := h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalAttach)})
+	g.termOpen(1, fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":100,"rows":30}`, id))
+
+	// The sizes the terminal has, read as fast as the holder says them, while the guest
+	// asks for two sizes in turn.
+	flap := func(d time.Duration, guestTypes bool) (changes int, notOwners int, reads int) {
+		size := func() (uint16, uint16) {
+			_, ti, err := h.real.hold.Client.Status(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ti.Cols, ti.Rows
+		}
+		lc, lr := size()
+		end := time.Now().Add(d)
+		for i := 0; time.Now().Before(end); i++ {
+			g.send(1, swsp.FlagDAT, resize(uint16(90+10*(i%2)), uint16(28+2*(i%2))))
+			if i%20 == 0 {
+				owner.send(1, swsp.FlagDAT, stdin(" "))
+				if guestTypes {
+					g.send(1, swsp.FlagDAT, stdin(" "))
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+			c, r := size()
+			reads++
+			if c != lc || r != lr {
+				changes++
+			}
+			if c != 80 || r != 24 {
+				notOwners++
+			}
+			lc, lr = c, r
+		}
+		return
+	}
+	if changes, off, reads := flap(3*time.Second, false); changes != 0 || off != 0 {
+		t.Fatalf("a guest that only resized changed the size %d times; the terminal was not at the owner's size in %d of %d reads", changes, off, reads)
+	}
+	// A guest that types as well is at work there too: the size goes back and forth, slowly.
+	if changes, _, reads := flap(5*time.Second, true); changes > 5*10+10 {
+		t.Fatalf("a guest that typed and resized changed the size %d times in five seconds (%d reads)", changes, reads)
 	}
 }
 
@@ -422,7 +490,8 @@ func TestProgramCopyReachesOnlyTheOwnersTypingFrame(t *testing.T) {
 			}
 			if !own.noticed(wire.NoticeCopyPaused) && !tc.planted {
 				own2 := own
-				owner.readAll(ownerStreams, 5*time.Second, func() bool { return own2.noticed(wire.NoticeCopyPaused) })
+				// A frame is sent one notice in ten seconds, and has just been sent who came.
+				owner.readAll(ownerStreams, 13*time.Second, func() bool { return own2.noticed(wire.NoticeCopyPaused) })
 				if !own.noticed(wire.NoticeCopyPaused) {
 					t.Fatalf("the owner was not told that copies are paused: %v", own.notices)
 				}

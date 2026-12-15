@@ -104,7 +104,9 @@ type Manager struct {
 	// found it at another's size.
 	tsMu       sync.Mutex
 	tstreams   map[string]map[*TermStream]struct{}
-	reasserted map[string]time.Time
+	sizing     map[string]sizeTurn
+	// Bytes of snapshots being fed to browsers.
+	snapHeld int64
 
 	cpMu     sync.Mutex
 	typists  map[string]int
@@ -158,6 +160,11 @@ type hooks struct {
 	noCopyPolicy bool
 	// A shorter wait between two sizes forced on one terminal.
 	reassertGap time.Duration
+	// Shorter waits and smaller bounds, for the tests of them.
+	noticeEvery    time.Duration
+	snapshotStall  time.Duration
+	snapshotBudget int64
+	copyWindow     time.Duration
 
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
 	onePool        bool
@@ -230,7 +237,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		seenOpens:  map[string]bool{},
 		typists:    map[string]int{},
 		tstreams:   map[string]map[*TermStream]struct{}{},
-		reasserted: map[string]time.Time{},
+		sizing:     map[string]sizeTurn{},
 		resuming:   map[string]*time.Timer{},
 		changes:    make(chan struct{}, 1),
 		kick:       make(chan struct{}, 1),

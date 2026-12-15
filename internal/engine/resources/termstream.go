@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -40,8 +41,27 @@ const (
 	// DATs made and not yet taken by the connection. Small: past it the holder's connection
 	// is left unread, which is how the holder learns this browser's pace.
 	streamQueue = 8
-	// Notices waiting for the connection; one more is dropped.
-	noticeQueue = 4
+	// Notices made and not yet taken by the connection.
+	noticeQueue = 2
+	// A frame shows one notice for five seconds and the next no sooner than five after, and
+	// of those that wait it keeps the last. So a frame is sent one notice in ten seconds,
+	// holding everything it is to be told by then: none it was sent is ever displaced.
+	noticeEvery  = 10 * time.Second
+	noticeSettle = 50 * time.Millisecond
+	// What waits to be told to one frame. Past it the notices about the terminal itself go
+	// first; who came and went is never dropped.
+	noticePending = 64
+	// A frame's resizes, one after another, reach the terminal this far apart at the least.
+	resizeEvery = 100 * time.Millisecond
+	// A frame typed in this recently is in use: one that only resizes does not take the
+	// terminal's size from it.
+	sizeInUse = 10 * time.Second
+	// A browser that takes none of a snapshot for this long has its attachment ended: the
+	// snapshot it is being fed is not held for it for ever.
+	snapshotStall = 30 * time.Second
+	// Snapshots being fed to browsers, all attachments together. One more ends the
+	// attachment it was for; its frame attaches again.
+	snapshotBudget = 128 << 20
 	// A copy goes in only where the frame's parser is between sequences, and not this long
 	// after the program made it.
 	copyHold = time.Second
@@ -102,6 +122,15 @@ type TermStream struct {
 	sizeCh       chan struct{}
 	settle       *time.Timer
 	misdrawn     bool
+	// With imu held: when this frame's resize last went to the holder, and the one that waits.
+	lastSized time.Time
+	sizeTimer *time.Timer
+	// A size the holder was asked for and did not take: not asked for again.
+	refused [2]uint16
+	// What the frame is still to be told, and when it was last told anything.
+	pend      []wire.NoticeItem
+	lastNote  time.Time
+	noteTimer *time.Timer
 	ended        bool
 	exit         []byte
 	release      func()
@@ -146,7 +175,7 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 		// The terminal is at another size than this frame. The frame's is asked for, the
 		// holder's word on it waited for, and the attachment begun again: its snapshot is
 		// then one of the terminal at the size that holds, whichever that is.
-		if m.mayReassert(s) {
+		if m.maySize(s, false) {
 			s.presize(cols, rows, deadline)
 			_ = s.sub.Close()
 			first, err = s.subscribe(ctx, subs, deadline)
@@ -274,17 +303,18 @@ func (s *TermStream) run(first ptyholder.Event) {
 					continue
 				}
 			}
-			if !s.closed() {
-				// The holder ended the subscription, or is gone with its terminals: the
-				// frame is told once, as the stream's last DAT.
+			if !s.closed() && s.m.terminalGone(s.id) {
+				// The holder is gone with its terminals, or it ended this one: the frame is
+				// told once, as the stream's last DAT. A subscription that broke for another
+				// reason only ends the stream, and the frame attaches again.
 				s.mu.Lock()
 				s.ended = true
 				s.mu.Unlock()
 				if p, err := wire.EncodeNotice([]wire.NoticeItem{{Kind: wire.NoticeLost}}); err == nil {
 					s.push(p)
 				}
-				s.m.kickReconcile()
 			}
+			s.m.kickReconcile()
 			return
 		}
 	}
@@ -309,17 +339,111 @@ func (s *TermStream) push(p []byte) bool {
 	}
 }
 
-// Notice tells the frame something, outside the terminal's grid. It never waits: a frame
-// that takes nothing misses notices, not the engine its goroutine.
+// pushWithin is push for a piece of a snapshot: it gives up when the connection has taken
+// nothing for snapshotStall.
+func (s *TermStream) pushWithin(p []byte) bool {
+	stall := snapshotStall
+	if s.m.hooks.snapshotStall > 0 {
+		stall = s.m.hooks.snapshotStall
+	}
+	t := time.NewTimer(stall)
+	defer t.Stop()
+	select {
+	case s.out <- p:
+		return true
+	case <-s.done:
+		return false
+	case <-t.C:
+		return false
+	}
+}
+
+// Notice tells the frame something, outside the terminal's grid. It never waits. What is to
+// be told is gathered, and sent as one notice no more often than the frame shows one, with
+// who can now type first: nothing a guest can cause puts that line aside.
 func (s *TermStream) Notice(items ...wire.NoticeItem) {
-	p, err := wire.EncodeNotice(items)
-	if err != nil || s.closed() {
+	if s.closed() {
+		return
+	}
+	s.mu.Lock()
+	for _, it := range items {
+		if it.Name == "" && it.Count == 0 && slices.Contains(s.pend, it) {
+			continue
+		}
+		s.pend = append(s.pend, it)
+	}
+	if len(s.pend) > noticePending {
+		s.pend = slices.DeleteFunc(s.pend, func(it wire.NoticeItem) bool {
+			return it.Kind == wire.NoticeHeld || it.Kind == wire.NoticeSizeOff
+		})
+	}
+	// What one event has to say comes in pieces: they are gathered for a moment.
+	if s.noteTimer == nil {
+		s.noteTimer = time.AfterFunc(noticeSettle, s.noticeTick)
+	}
+	s.mu.Unlock()
+}
+
+func (s *TermStream) noticeTick() {
+	s.mu.Lock()
+	s.noteTimer = nil
+	s.mu.Unlock()
+	s.flushNotice()
+}
+
+func (s *TermStream) noticeGap() time.Duration {
+	if s.m != nil && s.m.hooks.noticeEvery > 0 {
+		return s.m.hooks.noticeEvery
+	}
+	return noticeEvery
+}
+
+func (s *TermStream) flushNotice() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pend) == 0 || s.streamClosed {
+		return
+	}
+	again := func(d time.Duration) {
+		if s.noteTimer == nil {
+			s.noteTimer = time.AfterFunc(d, s.noticeTick)
+		}
+	}
+	if wait := s.noticeGap() - time.Since(s.lastNote); wait > 0 {
+		again(wait)
+		return
+	}
+	// Who can now type, and that copies are paused for it, before anything else.
+	slices.SortStableFunc(s.pend, func(a, b wire.NoticeItem) int { return noticeRank(a.Kind) - noticeRank(b.Kind) })
+	n := min(len(s.pend), wire.MaxNoticeItems)
+	p, err := wire.EncodeNotice(s.pend[:n])
+	if err != nil {
+		s.pend = s.pend[n:]
 		return
 	}
 	select {
 	case s.notes <- p:
+		s.pend = append([]wire.NoticeItem(nil), s.pend[n:]...)
+		s.lastNote = time.Now()
+		if len(s.pend) > 0 {
+			again(s.noticeGap())
+		}
 	default:
+		// The connection has not taken the last one: this one waits, whole.
+		again(time.Second)
 	}
+}
+
+func noticeRank(kind byte) int {
+	switch kind {
+	case wire.NoticeJoinedTyping:
+		return 0
+	case wire.NoticeCopyPaused:
+		return 1
+	case wire.NoticeHeld, wire.NoticeSizeOff:
+		return 3
+	}
+	return 2
 }
 
 // With mu held. A typist whose frame is not at the terminal's size is told so once the
@@ -373,18 +497,25 @@ func (s *TermStream) sized(cols, rows uint16) bool {
 	return s.push(wire.EncodeSize(cols, rows))
 }
 
+// A snapshot is held here whole while the browser takes it piece by piece. It is held for a
+// browser that takes it: one that takes nothing for snapshotStall has its attachment ended,
+// and so has one whose snapshot would put all those held past snapshotBudget.
 func (s *TermStream) snapshot(ev ptyholder.Event) bool {
-	if !s.sized(ev.Cols, ev.Rows) || !s.push(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotBegin})) {
+	if !s.m.holdSnapshot(len(ev.Data)) {
+		return false
+	}
+	defer s.m.holdSnapshot(-len(ev.Data))
+	if !s.sized(ev.Cols, ev.Rows) || !s.pushWithin(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotBegin})) {
 		return false
 	}
 	for text := ev.Data; len(text) > 0; {
 		n := min(len(text), wire.MaxSnapshotChunk-wire.SnapshotHead)
-		if !s.push(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotChunk, Text: text[:n]})) {
+		if !s.pushWithin(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotChunk, Text: text[:n]})) {
 			return false
 		}
 		text = text[n:]
 	}
-	if !s.push(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotEnd})) {
+	if !s.pushWithin(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotEnd})) {
 		return false
 	}
 	// The frame ends whatever a snapshot left open and starts the output between sequences.
@@ -392,8 +523,7 @@ func (s *TermStream) snapshot(ev ptyholder.Event) bool {
 	if ev.Held {
 		// The screen as it stood before a string the program has not ended. Nothing follows
 		// until it has, so the frame is told why nothing moves.
-		p, err := wire.EncodeNotice([]wire.NoticeItem{{Kind: wire.NoticeHeld}})
-		return err != nil || s.push(p)
+		s.Notice(wire.NoticeItem{Kind: wire.NoticeHeld})
 	}
 	return true
 }
@@ -429,7 +559,11 @@ func (s *TermStream) copied(text []byte) bool {
 			return true
 		}
 		s.mu.Lock()
-		recent := !s.userInputAt.IsZero() && now.Sub(s.userInputAt) <= CopyInputWindow
+		window := time.Duration(CopyInputWindow)
+		if s.m.hooks.copyWindow > 0 {
+			window = s.m.hooks.copyWindow
+		}
+		recent := !s.userInputAt.IsZero() && now.Sub(s.userInputAt) <= window
 		if !s.lastCopy.IsZero() {
 			s.tokens = min(CopyBurst, s.tokens+now.Sub(s.lastCopy).Seconds()*CopyRate)
 		}
@@ -470,10 +604,15 @@ func (s *TermStream) spliceCopy() bool {
 
 func (s *TermStream) finish() {
 	s.mu.Lock()
+	// From here no new subscription is taken for this attachment.
+	s.streamClosed = true
 	sub, next := s.sub, s.next
 	s.next = nil
 	if s.settle != nil {
 		s.settle.Stop()
+	}
+	if s.noteTimer != nil {
+		s.noteTimer.Stop()
 	}
 	s.mu.Unlock()
 	_ = sub.Close()
@@ -567,7 +706,7 @@ func (s *TermStream) Write(p []byte) (int, error) {
 		s.mu.Lock()
 		s.userInputAt = time.Now()
 		s.mu.Unlock()
-		s.reassert()
+		s.reassert(true)
 	}
 	if err := s.typist().Input(p); err != nil {
 		return 0, io.ErrClosedPipe
@@ -585,14 +724,36 @@ func (s *TermStream) Resize(cols, rows uint16) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	s.mu.Lock()
-	s.asked = [2]uint16{cols, rows}
+	s.asked, s.refused = [2]uint16{cols, rows}, [2]uint16{}
 	misdrawn := s.misdrawn
 	s.checkSizeLocked()
 	s.mu.Unlock()
 	if misdrawn {
-		s.reassert()
+		s.reassert(false)
 		return
 	}
+	// Where the terminal is not this frame's to size, the frame is at a size that is not the
+	// terminal's, is told so, and takes it when it is next typed in.
+	if !s.m.maySize(s, false) {
+		return
+	}
+	// A frame's own resizes reach the terminal no more often than resizeEvery; the last one
+	// asked for is the one that is applied.
+	if wait := resizeEvery - time.Since(s.lastSized); wait > 0 {
+		if s.sizeTimer == nil {
+			s.sizeTimer = time.AfterFunc(wait, func() {
+				s.imu.Lock()
+				s.sizeTimer = nil
+				s.mu.Lock()
+				asked := s.asked
+				s.mu.Unlock()
+				s.imu.Unlock()
+				s.Resize(asked[0], asked[1])
+			})
+		}
+		return
+	}
+	s.lastSized = time.Now()
 	_ = t.Resize(cols, rows)
 }
 
@@ -601,22 +762,30 @@ func (s *TermStream) Resize(cols, rows uint16) {
 // the holder's word waited for, and the attachment given a new subscription, whose snapshot
 // draws the frame afresh at that size. Bounded for each terminal (reassertGap): until the
 // next turn the frame stays as it is, and what is typed goes through all the same.
-func (s *TermStream) reassert() {
+func (s *TermStream) reassert(typing bool) {
 	s.mu.Lock()
-	t, asked, misdrawn := s.typ, s.asked, s.misdrawn && s.next == nil
+	t, asked, misdrawn := s.typ, s.asked, s.misdrawn && s.next == nil && s.asked != s.refused
 	s.mu.Unlock()
 	subs, ok := s.m.terminals.(subscriber)
-	if !misdrawn || t == nil || !ok || !s.m.mayReassert(s) {
+	if !misdrawn || t == nil || !ok || !s.m.maySize(s, typing) {
 		return
+	}
+	// A size the holder does not take is asked for once: what is typed after it does not
+	// wait for it again.
+	refuse := func() {
+		s.mu.Lock()
+		s.refused = asked
+		s.mu.Unlock()
 	}
 	select {
 	case <-s.sizeCh:
 	default:
 	}
 	if t.Resize(asked[0], asked[1]) != nil {
+		refuse()
 		return
 	}
-	held := false
+	held, answered := false, false
 	for wait := time.After(sizeWait); !held; {
 		s.mu.Lock()
 		held = asked == [2]uint16{s.cols, s.rows}
@@ -624,9 +793,16 @@ func (s *TermStream) reassert() {
 		if held {
 			break
 		}
+		if answered {
+			// The holder's word on it is another size: it kept what it had.
+			refuse()
+			return
+		}
 		select {
 		case <-s.sizeCh:
+			answered = true
 		case <-wait:
+			refuse()
 			return
 		case <-s.done:
 			return
@@ -691,7 +867,7 @@ func (m *Manager) dropStream(s *TermStream) {
 	delete(m.tstreams[s.id], s)
 	if len(m.tstreams[s.id]) == 0 {
 		delete(m.tstreams, s.id)
-		delete(m.reasserted, s.id)
+		delete(m.sizing, s.id)
 	}
 }
 
@@ -712,27 +888,80 @@ func (m *Manager) reassertGap() time.Duration {
 	return reassertGap
 }
 
-// mayReassert says whether the terminal may now be sized for this attachment, which found it
-// at another size. With no one else typing there it may: nobody's frame is put wrong by it.
-// With another typist attached it takes the terminal's one turn in reassertGap, so that two
-// frames of different sizes cannot have the terminal sized, and themselves drawn again, back
-// and forth faster than that.
-func (m *Manager) mayReassert(s *TermStream) bool {
+// maySize is the one rule for who sizes a terminal, whichever way a frame asks: a resize, a
+// new attachment of another size, or a frame drawn at another's size that is typed in again.
+// With no one else typing there, it may: nobody's frame is put wrong by it. With another
+// typist attached the terminal is one attachment's to size at a time. That one sizes it as it
+// likes. Another takes it over no sooner than reassertGap after it was last taken over, and,
+// unless it is being typed in, not from a frame that was typed in within sizeInUse: the
+// window in use wins, and a frame that only resizes cannot take the size from one at work.
+func (m *Manager) maySize(s *TermStream, typing bool) bool {
 	m.tsMu.Lock()
 	defer m.tsMu.Unlock()
-	others := false
+	now := time.Now()
+	others, inUse := false, false
 	for t := range m.tstreams[s.id] {
-		if t != s && !t.view {
-			others = true
+		if t == s || t.view {
+			continue
 		}
+		others = true
+		t.mu.Lock()
+		if !t.userInputAt.IsZero() && now.Sub(t.userInputAt) < sizeInUse {
+			inUse = true
+		}
+		t.mu.Unlock()
 	}
-	if !others {
+	turn, had := m.sizing[s.id]
+	if !others || (had && turn.s == s) {
+		if !had || turn.s != s {
+			m.sizing[s.id] = sizeTurn{s: s, at: turn.at}
+		}
 		return true
 	}
-	now := time.Now()
-	if last, ok := m.reasserted[s.id]; ok && now.Sub(last) < m.reassertGap() {
+	if (had && now.Sub(turn.at) < m.reassertGap()) || (inUse && !typing) {
 		return false
 	}
-	m.reasserted[s.id] = now
+	m.sizing[s.id] = sizeTurn{s: s, at: now}
 	return true
+}
+
+// Whose the terminal is to size, and since when.
+type sizeTurn struct {
+	s  *TermStream
+	at time.Time
+}
+
+// holdSnapshot counts a snapshot an attachment is about to feed its browser (n > 0), or has
+// done with (n < 0). False when it would put those held past snapshotBudget.
+func (m *Manager) holdSnapshot(n int) bool {
+	m.tsMu.Lock()
+	defer m.tsMu.Unlock()
+	budget := int64(snapshotBudget)
+	if m.hooks.snapshotBudget > 0 {
+		budget = m.hooks.snapshotBudget
+	}
+	if n > 0 && m.snapHeld > 0 && m.snapHeld+int64(n) > budget {
+		return false
+	}
+	m.snapHeld += int64(n)
+	return true
+}
+
+// terminalGone asks the holder whether the terminal is still there to attach to. No answer,
+// or no such terminal, is gone.
+func (m *Manager) terminalGone(id string) bool {
+	subs, ok := m.terminals.(subscriber)
+	if !ok {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sizeWait)
+	defer cancel()
+	v, err := subs.View(ctx, id)
+	if err != nil {
+		return true
+	}
+	defer v.Close()
+	_ = v.SetReadDeadline(time.Now().Add(sizeWait))
+	ev, err := v.Next()
+	return err != nil || ev.Kind != ptyholder.EventSnapshot
 }

@@ -124,6 +124,10 @@ func TestLostTerminalIsToldToItsFrames(t *testing.T) {
 	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
 		t.Fatal("no snapshot")
 	}
+	// A holder that was killed answers nowhere, and its connections are broken.
+	if err := os.Rename(e.hold.sock, e.hold.sock+".gone"); err != nil {
+		t.Fatal(err)
+	}
 	s.mu.Lock()
 	sub := s.sub
 	s.mu.Unlock()
@@ -338,7 +342,8 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		// only the detector's cost.
 		t.Skip("a test of pace: not under the race detector")
 	}
-	parallel(t)
+	// Not beside the other tests: what is measured is how far a reader of a set pace falls
+	// behind, and the holder gives a lone slow reader only so long.
 	// About 5 MB of numbered lines, and a mark at the end.
 	const flood = "seq 1 700000; echo flood-$((6*7))\n"
 	slowly := func(s *TermStream, rest time.Duration) *collector {
@@ -399,4 +404,33 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 			t.Fatalf("the slow frame was sent %d snapshots and %d lines: the program waited for it", slow.snapshots(), n)
 		}
 	})
+}
+
+// An attachment whose own connection to the holder broke, while the holder and the terminal
+// are there, ends and says nothing of a lost terminal: its frame attaches again and finds it.
+func TestBrokenSubscriptionIsNotALostTerminal(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s, _ := e.attach(id)
+	c := collect(s)
+	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+		t.Fatal("no snapshot")
+	}
+	s.mu.Lock()
+	sub := s.sub
+	s.mu.Unlock()
+	_ = sub.Close()
+	select {
+	case <-c.eof:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the attachment outlived its subscription")
+	}
+	if n := c.noticed(wire.NoticeLost); n != 0 {
+		t.Fatalf("told lost %d times of a terminal that is there", n)
+	}
+	again, _ := e.attach(id)
+	if c2 := collect(again); !eventually(10*time.Second, func() bool { return c2.snapshots() == 1 }) {
+		t.Fatal("the terminal could not be attached again")
+	}
 }
