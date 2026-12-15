@@ -60,9 +60,23 @@ export async function cpState(): Promise<CpState> {
 }
 
 export type HostLine = Record<string, unknown> & { at: number };
-export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts'): Promise<HostLine[]> {
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
+}
+
+/** What r's stream took as input since its shell was told "sink": counted and
+ * hashed by the fake host, in the order it arrived. */
+export interface HostSink {
+  bytes: number;
+  frames: number;
+  largest: number;
+  sha256: string;
+}
+export async function hostSink(r: Res): Promise<HostSink> {
+  const res = await fetch(`${HOST_API}/sink?terminal=${r.id}`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as HostSink;
 }
 
 let emptied: string | null = null;

@@ -259,6 +259,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		return
 	}
 	in := payload[1:]
+	if st.sink {
+		sinkTake(s.claims.Res, in)
+		return
+	}
 	logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": string(in)})
 	if strings.Contains(string(in), "\x03") && s.stopFlood(id) {
 		st.body.Reset()
@@ -276,6 +280,12 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	if strings.HasSuffix(line, "\r") {
 		cmd := strings.TrimSpace(line)
 		st.body.Reset()
+		if cmd == "sink" {
+			st.sink = true
+			sinkReset(s.claims.Res)
+			s.termWrite(id, echo+"\x1b[?2004hsink on\r\n$ ")
+			return
+		}
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
 			return
@@ -435,6 +445,7 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/restart", restartAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {

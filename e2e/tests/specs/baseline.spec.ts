@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { createHash } from 'node:crypto';
 import { test, expect } from '../lib/fixtures.ts';
 import { xorshiftSha256 } from '../lib/xorshift.ts';
 import {
@@ -56,6 +57,45 @@ for (const transport of ['direct', 'relay'] as const) {
       await typeIn(page, g, 'echo again-$MARK\r', `again-${mark}`);
       await closeTab(page, t);
     }
+  });
+}
+
+// A paste is one input event of any size, sent as many stream frames: here into a real shell's
+// PTY, which takes it no faster than cat reads, with the echo coming back the other way. Lines,
+// since a terminal in line mode holds no line over 4 KiB; cat's terminal has no bracketed paste.
+for (const [name, bytes] of [['200 KiB', 200 * 1024], ['2 MiB', 2 * 1024 * 1024]] as const) {
+  test(`a ${name} paste into cat reaches its file whole`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'the engine and its shell are the same for every browser');
+    test.setTimeout(240_000);
+    await signIn(page);
+    const t = await createTerminal(page, await machineId(page, 'a'));
+    await open(page, t);
+    const f = await resourceFrame(page, t);
+    const mark = `p${Date.now() % 1000000}`;
+    const file = `/tmp/paste-${mark}`;
+    // The quotes keep the typed line from being taken for its own output.
+    await typeIn(
+      page, f,
+      `echo rea''dy-${mark}; cat > ${file}; echo su''m-$(sha256sum < ${file} | cut -c1-16)-$(wc -c < ${file} | tr -d ' ')-end; rm -f ${file}\r`,
+      `ready-${mark}`,
+    );
+    const lines: string[] = [];
+    for (let i = 0, n = 0; n < bytes; i++) {
+      const line = `${i.toString(36).padStart(6, '0')} the quick brown fox é中😀 jumps over the lazy dog\n`;
+      lines.push(line);
+      n += Buffer.byteLength(line);
+    }
+    const text = lines.join('');
+    await f.evaluate((p) => {
+      const term = (window as unknown as { __lemT: { term: { paste(s: string): void; input(s: string): void } } }).__lemT.term;
+      term.paste(p);
+      // End of input, at the start of a line.
+      term.input('\x04');
+    }, text);
+    const want = Buffer.from(text);
+    const sum = createHash('sha256').update(want).digest('hex').slice(0, 16);
+    await expect(f.locator('.lem-test-rows'), 'the file is not what was pasted').toContainText(`sum-${sum}-${want.length}-end`, { timeout: 180_000 });
+    await closeTab(page, t);
   });
 }
 

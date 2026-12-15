@@ -12,6 +12,15 @@ export const SWSP_VERSION = 4;
 const STREAM_WINDOW = 1 << 20;
 const STREAM_WINDOW_UPDATE_AT = STREAM_WINDOW / 2;
 export const SWSP_CHUNK_SIZE = 16384;
+// A frame is one data-channel message, and a peer may take none of 64 KiB: kept one byte under,
+// whichever way the peer counts its limit. The header is part of the message, so a payload stops
+// short of what the length field could say.
+const FRAME_HEADER = 8;
+const MAX_MESSAGE = 65535;
+const MAX_FRAME_PAYLOAD = MAX_MESSAGE - FRAME_HEADER;
+// How soon a window update the channel would not take is offered again: at first, and at most.
+const WINDOW_UPDATE_RETRY_MS = 250;
+const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
 
 // label-sw.js holds itself KEEPALIVE_HOLD_MS (25s) per keepalive; this must come round well inside
 // that.
@@ -182,6 +191,9 @@ export class StreamCredit {
         this.consumed = 0;
         this.lastUpdate = 0;
         this.overrun = false;
+        this.updateRetry = 0;
+        this.updateRetryMs = 0;
+        this.updateRefused = false;
         this.closed = false;
         this.waiters = [];
     }
@@ -242,6 +254,9 @@ export class SwspChannel {
         this.version = 0;
         this.credit = new Map();
         this.nextStreamId = 1;     // 0 is control
+        // Called with the channel a frame could not be sent on. Set by the channel's owner, who
+        // ends the connection: this class cannot.
+        this.onSendFailed = null;
     }
 
     // Header, little-endian: u32 stream id, u16 flags, u16 payload length, then the payload.
@@ -255,7 +270,14 @@ export class SwspChannel {
             payloadBytes = payload;
         }
 
-        const buffer = new ArrayBuffer(8 + payloadBytes.byteLength);
+        // Past the length field setUint16 would write the length modulo 65536 and the peer drop
+        // the frame as malformed, with nothing said on either side; just under it the channel
+        // may refuse the message. Whoever has more than a frame's worth sends pieces.
+        if (payloadBytes.byteLength > MAX_FRAME_PAYLOAD) {
+            throw new RangeError(`frame payload of ${payloadBytes.byteLength} bytes: a frame holds ${MAX_FRAME_PAYLOAD}`);
+        }
+
+        const buffer = new ArrayBuffer(FRAME_HEADER + payloadBytes.byteLength);
         const view = new DataView(buffer);
         view.setUint32(0, streamId, true);
         view.setUint16(4, flags, true);
@@ -298,15 +320,34 @@ export class SwspChannel {
 
     newStreamId() { return this.nextStreamId++; }
 
-    // Outside the credit: only for a SYN, which costs nothing.
-    send(streamId, flags, payload) {
-        this.dc.send(SwspChannel.createFrame(streamId, flags, payload));
+    // Outside the credit: only for a SYN, which costs nothing. False when the frame did not go;
+    // nothing a channel does is thrown, so a caller deep in its own setup is never left half
+    // done. Two ways not to go. The channel is no longer open, which can be so before its close
+    // event or with none at all: reported to the owner, since the connection is over. Or the
+    // channel is open and would not take this message (its send buffer is full, which a page
+    // with enough sockets can bring about): that costs the caller its one stream, not every
+    // stream of the session, so nothing is reported. With no channel attached there is nothing
+    // to end. quiet: a repeat of a send already said to have failed.
+    send(streamId, flags, payload, quiet = false) {
+        const frame = SwspChannel.createFrame(streamId, flags, payload);
+        const dc = this.dc;
+        if (dc === null) return false;
+        if (dc.readyState === 'open') {
+            try {
+                dc.send(frame);
+                return true;
+            } catch (e) {
+                if (!quiet) console.warn(`[Connection] stream ${streamId}: send failed:`, e);
+            }
+            // A send can also be what finds the channel gone.
+            if (dc.readyState === 'open') return false;
+        }
+        if (this.onSendFailed) this.onSendFailed(dc);
+        return false;
     }
 
-    sendControl(msg) {
-        if (!this.open) return false;
-        this.send(0, FLAG_SYN, JSON.stringify(msg));
-        return true;
+    sendControl(msg, quiet = false) {
+        return this.send(0, FLAG_SYN, JSON.stringify(msg), quiet);
     }
 
     // Called as the SYN goes out: the SYN opens the initial window in both directions.
@@ -321,19 +362,24 @@ export class SwspChannel {
             const bytes = (flags & FLAG_SYN) ? 0 : payload.byteLength;
             if (bytes > 0 && !(await credit.reserve(bytes))) return false;
         }
-        if (!this.open) return false;
-        this.send(streamId, flags, payload);
-        return true;
+        return this.send(streamId, flags, payload);
     }
 
     // ws.send() returns at once, so one send can wait for credit while the next arrives; the chain
     // keeps
-    // them in order, with a close behind the data before it.
+    // them in order, with a close behind the data before it. Resolves to whether all of it went.
+    // After a frame that did not, the stream has a hole in it: nothing queued behind goes either,
+    // and the caller ends the stream.
     queueOnStream(stream, streamId, frames) {
         stream.sendChain = (stream.sendChain || Promise.resolve()).then(async () => {
+            if (stream.sendBroken) return false;
             for (const [flags, payload] of frames) {
-                if (!(await this.sendOnStream(streamId, flags, payload))) return;
+                if (!(await this.sendOnStream(streamId, flags, payload))) {
+                    stream.sendBroken = true;
+                    return false;
+                }
             }
+            return true;
         });
         return stream.sendChain;
     }
@@ -351,9 +397,26 @@ export class SwspChannel {
 
     onConsumed(streamId, bytes) {
         const credit = this.credit.get(streamId);
-        if (!credit || credit.closed || bytes <= 0) return;
+        if (!credit || credit.closed || bytes < 0) return;
+        const was = credit.lastUpdate;
         const max = credit.consume(bytes);
-        if (max) this.sendControl({ type: 'window_update', stream_id: streamId, max_bytes: max });
+        if (!max) return;
+        if (this.sendControl({ type: 'window_update', stream_id: streamId, max_bytes: max }, credit.updateRefused)) {
+            credit.updateRetryMs = 0;
+            return;
+        }
+        // An update that did not go leaves the device waiting at its limit for good if nothing
+        // more is consumed here: it stays owed, and is offered again while the channel is open.
+        // Ever later, and said once a stream: a device that has stopped reading refuses every
+        // stream's updates for as long as it does.
+        credit.lastUpdate = was;
+        credit.updateRefused = true;
+        if (!this.open || credit.updateRetry) return;
+        credit.updateRetryMs = Math.min(credit.updateRetryMs * 2 || WINDOW_UPDATE_RETRY_MS, WINDOW_UPDATE_RETRY_MAX_MS);
+        credit.updateRetry = setTimeout(() => {
+            credit.updateRetry = 0;
+            this.onConsumed(streamId, 0);
+        }, credit.updateRetryMs);
     }
 
     raiseSendLimit(streamId, max) {
@@ -368,10 +431,15 @@ export class SwspChannel {
     }
 
     // Without a reset the device keeps sending a stream nobody reads. v2/v3 cannot say this.
+    // The device holds a stream, and what it opened for it, until it hears of the end. A reset
+    // the open channel would not take is therefore not dropped and not waited on: the session
+    // ends, which frees every stream.
     resetStream(streamId, code, message) {
         if (!this.flowControl) return;
         this.dropCredit(streamId);
-        this.sendControl({ type: 'stream_reset', stream_id: streamId, code, message });
+        const dc = this.dc;
+        if (this.sendControl({ type: 'stream_reset', stream_id: streamId, code, message })) return;
+        if (dc !== null && dc.readyState === 'open' && this.onSendFailed) this.onSendFailed(dc);
     }
 }
 
@@ -475,18 +543,24 @@ export class ProxyRequests {
 
         this.swsp.openCredit(streamId);
 
-        if (!hasBody) {
-            this.swsp.send(streamId, FLAG_SYN | FLAG_FIN, JSON.stringify(requestMeta));
-            return;
-        }
-
+        // A SYN that did not go is a request that never started: it is answered and forgotten
+        // here, whichever way it failed, and not left to its timeout or to a session's end, which
+        // may not come. Thrown: the page's path and headers add up to more than one frame holds.
+        let sent = false;
+        let why = 'Connection lost';
         try {
-            this.swsp.send(streamId, FLAG_SYN, JSON.stringify(requestMeta));
+            sent = this.swsp.send(streamId, hasBody ? FLAG_SYN : FLAG_SYN | FLAG_FIN, JSON.stringify(requestMeta));
         } catch (e) {
+            why = 'Request headers too large';
+        }
+        if (!sent) {
+            clearTimeout(timeout);
+            this.pending.delete(streamId);
             this.swsp.dropCredit(streamId);
-            responsePort.postMessage({ type: 'proxy_error', message: 'Failed to start upload' });
+            responsePort.postMessage({ type: 'proxy_error', message: why });
             return;
         }
+        if (!hasBody) return;
 
         let bytesSent = 0;
         let lastProgress = 0;
@@ -497,11 +571,21 @@ export class ProxyRequests {
         const failUpload = (msg) => {
             if (failed) return;
             failed = true;
+            // Its timer too, or the request would be answered a second time when that ran out.
+            clearTimeout(this.pending.get(streamId)?.timeout);
             this.pending.delete(streamId);
             responsePort.postMessage({ type: 'proxy_error', message: msg });
         };
 
         const isOpen = () => this.swsp.open;
+
+        // The device stopped the stream, which it then knows; or the channel would not take a
+        // frame of it, the body has a hole, and the device is told the stream is over.
+        const stopUpload = () => {
+            if (!isOpen()) return failUpload('Connection lost');
+            if (this.swsp.credit.has(streamId)) this.swsp.resetStream(streamId, 'send_failed', 'the upload stopped');
+            return failUpload('Upload stopped by device');
+        };
 
         onUpload = (msg) => {
             processingChain = processingChain.then(async () => {
@@ -518,9 +602,7 @@ export class ProxyRequests {
                         if (!isOpen()) return failUpload('Connection lost');
 
                         const chunk = data.subarray(i, Math.min(i + SWSP_CHUNK_SIZE, data.byteLength));
-                        if (!(await this.swsp.sendOnStream(streamId, FLAG_DAT, chunk))) {
-                            return failUpload(isOpen() ? 'Upload stopped by device' : 'Connection lost');
-                        }
+                        if (!(await this.swsp.sendOnStream(streamId, FLAG_DAT, chunk))) return stopUpload();
                     }
 
                     bytesSent += data.byteLength;
@@ -534,7 +616,7 @@ export class ProxyRequests {
                     }
                 } else if (msg.type === 'upload_end') {
                     if (!isOpen()) return failUpload('Connection lost');
-                    await this.swsp.sendOnStream(streamId, FLAG_FIN, new Uint8Array(0));
+                    if (!(await this.swsp.sendOnStream(streamId, FLAG_FIN, new Uint8Array(0)))) return stopUpload();
                 }
             });
         };
@@ -681,7 +763,16 @@ export class SocketBridge {
         this.streams.set(streamId, { page, kind: 'websocket', protocols: msg.protocols });
         assign();
         this.swsp.openCredit(streamId);
-        this.swsp.send(streamId, FLAG_SYN, JSON.stringify(syn));
+        // A SYN that did not go, or that the cookies made more than one frame holds (thrown):
+        // refused, not left CONNECTING.
+        let sent = false;
+        try {
+            sent = this.swsp.send(streamId, FLAG_SYN, JSON.stringify(syn));
+        } catch (e) { /* too large */ }
+        if (sent) return;
+        this.streams.delete(streamId);
+        this.swsp.dropCredit(streamId);
+        SocketBridge.post(page, { type: 'ws_closed', streamId, code: 1006, reason: '' });
     }
 
     send(msg) {
@@ -701,7 +792,15 @@ export class SocketBridge {
             const flags = end >= payload.length ? FLAG_DAT : (FLAG_DAT | FLAG_MORE);
             frames.push([flags, payload.subarray(off, Math.min(end, payload.length))]);
         }
-        this.swsp.queueOnStream(s, msg.streamId, frames);
+        const streamId = msg.streamId;
+        this.swsp.queueOnStream(s, streamId, frames).then((sent) => {
+            // Not sent because the stream or the session ended meanwhile: those close the socket
+            // themselves. Otherwise the channel would not take a frame, and a message with a
+            // piece missing must not be followed by the next: the socket closes, as on a reset.
+            if (sent || this.streams.get(streamId) !== s || !this.swsp.open) return;
+            this.swsp.resetStream(streamId, 'send_failed', 'a message could not be sent');
+            this.onReset(streamId, 'send failed');
+        });
     }
 
     close(msg) {
@@ -709,8 +808,15 @@ export class SocketBridge {
         if (!s) return;
         this.streams.delete(msg.streamId);
         const streamId = msg.streamId;
-        this.swsp.queueOnStream(s, streamId, [[FLAG_FIN, new Uint8Array(0)]])
-            .then(() => this.swsp.dropCredit(streamId));
+        // A FIN that did not go, itself or because a message before it did not, on a stream
+        // the device still holds: the reset says the end in its place.
+        this.swsp.queueOnStream(s, streamId, [[FLAG_FIN, new Uint8Array(0)]]).then((sent) => {
+            if (!sent && this.swsp.open && this.swsp.credit.has(streamId)) {
+                this.swsp.resetStream(streamId, 'send_failed', 'the close could not be sent');
+            } else {
+                this.swsp.dropCredit(streamId);
+            }
+        });
         // The close event comes from here: without it the socket sat in CLOSING and onclose never
         // ran.
         SocketBridge.post(s.page, {

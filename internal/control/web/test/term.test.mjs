@@ -11,8 +11,9 @@ import {
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
-    SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText,
+    SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
 } from '../term.js';
+import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
 import { validateFrameMessage } from '../lem-wire.js';
 
 const key = (keyCode, mods = {}) => ({ keyCode, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -1014,4 +1015,33 @@ test('the frame never answers OSC 7501 or reports a title: its handler only post
     assert.match(src, /getWinTitle: false/);
     assert.match(src, /getIconTitle: false/);
     assert.match(src, /pushTitle: false, popTitle: false/);
+});
+
+test('taggedFrames: input of any size goes as frames the stream can carry, each with the tag, in order', () => {
+    for (const n of [0, 1, 5, SWSP_CHUNK_SIZE - 2, SWSP_CHUNK_SIZE - 1, SWSP_CHUNK_SIZE, SWSP_CHUNK_SIZE + 1, 65534, 65535, 65536, 70 * 1024, 200 * 1024, 2 * 1024 * 1024]) {
+        const bytes = new Uint8Array(n);
+        for (let i = 0; i < n; i++) bytes[i] = (i * 31 + (i >> 8)) & 0xff;
+        const frames = taggedFrames(3, bytes);
+        assert.equal(frames.length, Math.max(1, Math.ceil(n / (SWSP_CHUNK_SIZE - 1))), `${n}: frames`);
+        const back = new Uint8Array(n);
+        let at = 0;
+        for (const [flags, payload] of frames) {
+            assert.equal(flags, FLAG_DAT, `${n}: flags`);
+            assert.ok(payload.byteLength >= 1 && payload.byteLength <= SWSP_CHUNK_SIZE, `${n}: a payload of ${payload.byteLength}`);
+            assert.equal(payload[0], 3, `${n}: the tag`);
+            back.set(payload.subarray(1), at);
+            at += payload.byteLength - 1;
+        }
+        assert.equal(at, n, `${n}: bytes carried`);
+        assert.ok(Buffer.from(back).equals(Buffer.from(bytes)), `${n}: the bytes, in order`);
+    }
+});
+
+test('taggedFrames: a multi-byte character may end one frame and begin the next; the bytes are whole', () => {
+    const text = '😀'.repeat(SWSP_CHUNK_SIZE);
+    const bytes = new TextEncoder().encode(text);
+    const frames = taggedFrames(0, bytes);
+    assert.notEqual((frames[0][1].byteLength - 1) % 4, 0, 'the first frame ends inside a character');
+    const back = Buffer.concat(frames.map(([, p]) => Buffer.from(p.subarray(1))));
+    assert.equal(back.toString('utf8'), text);
 });
