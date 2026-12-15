@@ -3,10 +3,11 @@
 
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RESTARTED_TEXT, STOPPED_TEXT } from './connection';
+import { ResourceConnection, RESTARTED_TEXT, STOPPED_TEXT } from './connection';
 import { PING_EVERY_MS } from './liveness';
+import { START_GAP_MS, StartQueue } from './pacing';
 import { RECONNECT_LIMIT, RECONNECT_WINDOW_MS } from './reconnect';
-import { BUILD, base, connected, flush } from '@/test-connection';
+import { BUILD, base, connected, flush, setup } from '@/test-connection';
 
 type Harness = Awaited<ReturnType<typeof connected>>;
 
@@ -17,7 +18,7 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const cidOf = (n: number) => (n === 1 ? base.cid : encodeBase64Url(new Uint8Array(16).fill(n)));
 
 /** A pane's connection, open: its frame said so for the permit's cid. */
-async function open(opts: { liveness?: boolean } = { liveness: true }) {
+async function open(opts: { liveness?: boolean; kind?: 'terminal' | 'app' } = { liveness: true }) {
   const s = await connected(base, opts);
   s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
   expect(s.conn.snapshot.status).toBe('open');
@@ -173,7 +174,7 @@ describe('ResourceConnection: is the frame still running', () => {
     expect(s.creates).toHaveLength(1);
     expect(s.sent).toEqual([{ type: 'connection.open', cid: base.cid }]);
     expect(s.posted.filter((m) => m.t !== 'ping').map((m) => m.t)).toEqual(['init', 'prepare']);
-    expect(s.limiter.left(s.deps.resource.ref.id)).toBe(RECONNECT_LIMIT);
+    expect(s.limiter.left(s.key)).toBe(RECONNECT_LIMIT);
     s.conn.close();
   });
 
@@ -233,6 +234,172 @@ describe('ResourceConnection: is the frame still running', () => {
     await pass(PING_EVERY_MS);
     pong(s);
     expect(s.conn.snapshot.status).toBe('open');
+    s.conn.close();
+  });
+
+  it('an app silent for a minute says Not responding and is left as it is: no reload, no permit, no note; an answer clears it', async () => {
+    const s = await open({ liveness: true, kind: 'app' });
+    await pass(PING_EVERY_MS);
+    // A dialog left open, a long task: the app's page is held, not gone.
+    await pass(60_000);
+    expect(s.reloads(), 'an app was reloaded under its user').toBe(0);
+    expect(s.creates, 'a permit was asked for a silent app').toHaveLength(1);
+    expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'direct', unresponsive: true });
+    expect(s.conn.snapshot.restarted).toBeUndefined();
+    expect(s.blanks()).toBe(0);
+    expect(s.limiter.left(s.key)).toBe(RECONNECT_LIMIT);
+    // It is still asked, at the same pace, and its answer is taken.
+    expect(pings(s)).toBe(13);
+    pong(s);
+    expect(s.conn.snapshot.unresponsive).toBeUndefined();
+    expect(s.conn.snapshot.status).toBe('open');
+    // The user's own Reload still works.
+    void s.conn.reloadFrame();
+    expect(s.reloads()).toBe(1);
+    s.conn.close();
+  });
+
+  it('Stopped takes the frame’s document down; Reload brings a new one', async () => {
+    const s = await open();
+    for (let i = 1; i <= RECONNECT_LIMIT; i++) {
+      await silentUntilDead();
+      await comesBack(s);
+    }
+    expect(s.blanks()).toBe(0);
+    await silentUntilDead();
+    expect(s.conn.snapshot.status).toBe('stopped');
+    expect(s.blanks(), 'a stopped pane’s frame was left running').toBe(1);
+    // Nothing connects into the emptied element.
+    void s.conn.reconnect();
+    await flush();
+    expect(s.creates).toHaveLength(1 + RECONNECT_LIMIT);
+    expect(s.posted.filter((m) => m.t === 'prepare')).toHaveLength(1 + RECONNECT_LIMIT);
+    await pass(RECONNECT_WINDOW_MS);
+    void s.conn.reloadFrame();
+    expect(s.reloads()).toBe(RECONNECT_LIMIT + 1);
+    await comesBack(s);
+    expect(s.blanks()).toBe(1);
+    s.conn.close();
+  });
+
+  it('the frame loaded again never comes up: Try again loads it once more, counted as a reconnect', async () => {
+    const s = await open();
+    await silentUntilDead();
+    expect(s.reloads()).toBe(1);
+    // No ready from the new frame.
+    await pass(20_000);
+    expect(s.conn.snapshot.status).toBe('failed');
+    const left = s.conn.snapshot.reconnectsLeft;
+    void s.conn.reconnect();
+    expect(s.reloads(), 'Try again did nothing for a frame that never loaded').toBe(2);
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', reconnectsLeft: left - 1 });
+    expect(s.conn.snapshot.restarted).toBeUndefined();
+    await comesBack(s);
+    expect(s.creates).toHaveLength(2);
+    s.conn.close();
+  });
+
+  it('two panes with one resource id on different machines: a silent frame spends its own pane’s reconnects only', async () => {
+    const mine = await open();
+    // Someone else's engine reports its resource under the id of one of the user's own.
+    const t = setup(base, { liveness: true });
+    t.conn.close();
+    const theirs = {
+      ...t,
+      conn: new ResourceConnection({
+        ...t.deps,
+        machineId: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MB',
+        limiter: mine.limiter,
+      }),
+    };
+    expect(theirs.deps.resource.ref.id).toBe(mine.deps.resource.ref.id);
+    void theirs.conn.start(document.createElement('div'));
+    theirs.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    theirs.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    expect(theirs.conn.snapshot.status).toBe('open');
+    for (let i = 1; i <= RECONNECT_LIMIT + 1; i++) {
+      // Mine answers every ping; theirs none.
+      for (let r = 0; r < 3; r++) {
+        await pass(PING_EVERY_MS);
+        pong(mine);
+      }
+      if (i <= RECONNECT_LIMIT) await comesBack(theirs);
+    }
+    expect(theirs.conn.snapshot).toMatchObject({ status: 'stopped', reconnectsLeft: 0 });
+    expect(mine.conn.snapshot.status).toBe('open');
+    expect(mine.limiter.left(mine.key)).toBe(RECONNECT_LIMIT);
+    void mine.conn.reconnect();
+    await flush();
+    expect(mine.conn.snapshot, 'another machine’s silent frame spent this pane’s reconnects').toMatchObject({
+      status: 'connecting',
+      reconnectsLeft: RECONNECT_LIMIT - 1,
+    });
+    expect(mine.creates).toHaveLength(2);
+    mine.conn.close();
+    theirs.conn.close();
+  });
+
+  it('Stopped: when the timer for the freed reconnect fires early, Reload is told a moment later all the same', async () => {
+    const s = await open();
+    for (let i = 1; i <= RECONNECT_LIMIT; i++) {
+      await silentUntilDead();
+      await comesBack(s);
+    }
+    await silentUntilDead();
+    expect(s.conn.snapshot).toMatchObject({ status: 'stopped', reconnectsLeft: 0 });
+    const wait = s.limiter.freeIn(s.key);
+    // The clock the limit counts on falls two seconds behind the timer's.
+    vi.setSystemTime(Date.now() - 2_000);
+    await pass(wait);
+    expect(s.limiter.left(s.key)).toBe(0);
+    expect(s.conn.snapshot.reconnectsLeft).toBe(0);
+    await pass(2_500);
+    expect(s.conn.snapshot, 'Reload stayed disabled').toMatchObject({ status: 'stopped', reconnectsLeft: 1 });
+    s.conn.close();
+  });
+
+  it('a reload by the dashboard takes its turn in the start queue: it waits, no silence is counted meanwhile, and it ends connected with the note', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const t = setup(base, { liveness: true });
+    t.conn.close();
+    const s = { ...t, conn: new ResourceConnection({ ...t.deps, queue }) };
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    expect(s.conn.snapshot.status).toBe('open');
+    await pass(3 * PING_EVERY_MS - 100);
+    // Others start just before: the queue is busy when this pane's frame is given up.
+    const others = [0, 1, 2, 3].map((i) =>
+      queue.enter(
+        `other-${i}`,
+        () => true,
+        () => {},
+      ),
+    );
+    await pass(100);
+    expect(s.reloads()).toBe(1);
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.conn.snapshot).toMatchObject({ status: 'connecting', restarted: true });
+    expect(s.creates, 'the reload did not wait its turn').toHaveLength(1);
+    const asked = pings(s);
+    await pass(4 * START_GAP_MS - 200);
+    expect(s.creates).toHaveLength(1);
+    await pass(START_GAP_MS);
+    expect(s.creates).toHaveLength(2);
+    s.frame({ v: 1, t: 'state', cid: cidOf(2), s: 'open', path: 'direct' });
+    expect(s.conn.snapshot).toMatchObject({ status: 'open', restarted: true });
+    expect(s.conn.snapshot.unresponsive).toBeUndefined();
+    expect(pings(s), 'a pane waiting its turn was pinged').toBe(asked);
+    expect(s.reloads()).toBe(1);
+    await pass(PING_EVERY_MS);
+    pong(s);
+    await pass(PING_EVERY_MS);
+    pong(s);
+    expect(s.conn.snapshot.restarted).toBeUndefined();
+    for (const o of others) o.leave();
     s.conn.close();
   });
 

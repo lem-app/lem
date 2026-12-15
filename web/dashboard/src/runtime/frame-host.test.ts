@@ -374,6 +374,25 @@ describe('FrameHost: reload', () => {
   });
 });
 
+describe('FrameHost: blank', () => {
+  it('the document is taken down in the element where it is, and a reload after it brings a new frame', () => {
+    const f = frame();
+    const el = f.host.el;
+    const told = vi.fn();
+    f.host.onElement(told);
+    f.host.blank();
+    expect(f.host.el).toBe(el);
+    expect(el.parentElement).toBe(f.parent);
+    expect(el.getAttribute('src')).toBe('about:blank');
+    expect(told).not.toHaveBeenCalled();
+    f.host.reload();
+    expect(f.host.el).not.toBe(el);
+    expect(f.host.el.parentElement).toBe(f.parent);
+    expect(f.host.el.src).toBe(`${ORIGIN}/__bb/term`);
+    expect(f.host.el.getAttribute('sandbox')).toBe(el.getAttribute('sandbox'));
+  });
+});
+
 describe('FrameHost: reload, the element', () => {
   it('tells who watches the element of the new one (and the old), once per reload, until unsubscribed', () => {
     const f = frame();

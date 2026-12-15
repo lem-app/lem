@@ -137,4 +137,26 @@ describe('A load after the dashboard stopped unexpectedly', () => {
     expect(made).toEqual([app(3)]);
     expect(ws.heldAfterCrash(tabOf(ws, pid(1)))).toBe(true);
   });
+  it('only what this load found is held: a shared app that comes with a later layout starts by itself', async () => {
+    const ws = load(true);
+    ws.adoptLayout({
+      workspaces: [{ id: wid(0), root: row(L(1)) }],
+      panes: [apane(1, 1, 1, { share_id: shareId(1) })],
+    });
+    const both = { state: 'ok' as const, value: [share({}), share({ id: shareId(3), resource: app(3) })] };
+    ws.reconcileShares(both);
+    ws.setShown(true);
+    await flush();
+    expect(made).toEqual([]);
+    // Another device adds a pane, and the layout arrives here.
+    ws.adoptLayout({
+      workspaces: [{ id: wid(0), root: row(L(1), L(3)) }],
+      panes: [apane(1, 1, 1, { share_id: shareId(1) }), apane(3, 3, 1, { share_id: shareId(3) })],
+    });
+    ws.reconcileShares(both);
+    await flush();
+    expect(made, 'a shared app that the stopped load never had was held').toEqual([app(3)]);
+    expect(ws.heldAfterCrash(tabOf(ws, pid(3)))).toBe(false);
+    expect(ws.heldAfterCrash(tabOf(ws, pid(1)))).toBe(true);
+  });
 });

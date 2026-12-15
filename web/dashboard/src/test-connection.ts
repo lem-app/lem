@@ -15,7 +15,7 @@ import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalIte
 import { ResourceConnection } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
-import { ReconnectLimiter } from '@/runtime/reconnect';
+import { ReconnectLimiter, resourceKey } from '@/runtime/reconnect';
 
 export interface OfferVector {
   id: string;
@@ -101,6 +101,7 @@ export function setup(
 ) {
   const posted: FrameOut[] = [];
   let reloads = 0;
+  let blanks = 0;
   const host: FrameHostLike = {
     onMessage: null,
     mount: () => {},
@@ -108,6 +109,9 @@ export function setup(
       reloads++;
     },
     unmount: () => {},
+    blank: () => {
+      blanks++;
+    },
     post: (m) => {
       posted.push(m);
       if (m.t === 'prepare' && autoFp)
@@ -246,6 +250,9 @@ export function setup(
     deps,
     meCalls: () => meCalls,
     reloads: () => reloads,
+    // What the limiter counts this connection's resource under.
+    key: resourceKey(v.machine_id, (kind === 'app' ? app : terminal).ref.id),
+    blanks: () => blanks,
   };
 }
 

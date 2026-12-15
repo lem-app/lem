@@ -2,9 +2,10 @@
 // Copyright (c) 2025 Lem
 
 // The dashboard decides; the frame only executes. No frame message requests a permit, reconnects
-// or restarts: app script can forge them, so a frame's word is display only. A frame's silence
-// (no pong, runtime/liveness.ts) does get it loaded again, which app script can bring about too:
-// each such reload is one of the resource's few reconnects, and past them nothing more happens. The host's offer is
+// or restarts: app script can forge them, so a frame's word is display only. A terminal frame's
+// silence (no pong, runtime/liveness.ts) does get it loaded again: each such reload is one of the
+// resource's few reconnects, and past them the frame is taken down. An app's silence, which its
+// script can bring about, only shows in the header. The host's offer is
 // verified before the frame sees it, and the frame's answer must carry the permit's fp_b.
 // The relay fallback stops only on the CP's established and the frame's open together: an
 // established connection whose data channel never opens has nothing else to end it.
@@ -34,7 +35,7 @@ import type { FrameHostLike } from './frame-host';
 import { Liveness } from './liveness';
 import type { StartQueue, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
-import type { ReconnectLimiter } from './reconnect';
+import { resourceKey, type ReconnectLimiter } from './reconnect';
 
 export const MAX_ICE = 100;
 const FP_TIMEOUT_MS = 10_000;
@@ -76,6 +77,8 @@ export const STOPPED_TEXT = 'This pane stopped responding';
 export const RESTARTED_TEXT = 'This pane stopped and was restarted';
 // The restarted note stays until the new frame has answered this many pings.
 const RESTARTED_PONGS = 2;
+// How soon the Stopped pane asks the limit again when its timer came before a reconnect was free.
+const FREE_AGAIN_MS = 250;
 
 export interface ConnSnapshot {
   status: ConnStatus;
@@ -277,25 +280,34 @@ export class ResourceConnection {
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly liveness: Liveness;
   private pongs = 0;
+  // The frame has no document that took an init: it never loaded, or it was taken down (Stopped).
+  // Only loading it again leads anywhere.
+  private noFrame = false;
+  // What the reconnect limit and the start queue count this pane's resource under.
+  private readonly key: string;
   private freeTimer: ReturnType<typeof setTimeout> | null = null;
   private turn: Turn | null = null;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
     this.d = d;
+    this.key = resourceKey(d.machineId, d.resource.ref.id);
     this.path = d.path;
     this.snap = {
       status: 'loading',
       path: null,
       transport: d.transport ?? 'auto',
-      reconnectsLeft: d.limiter.left(d.resource.ref.id),
+      reconnectsLeft: d.limiter.left(this.key),
       detail: '',
     };
     d.host.onMessage = (m) => this.onFrame(m);
     this.liveness = new Liveness({
       ping: () => this.d.host.post({ v: 1, t: 'ping' }),
       quiet: (on) => this.set({ unresponsive: on ? true : undefined }),
-      dead: () => this.frameDied(),
+      // A terminal's frame is the dashboard's own code: silent, it is broken. An app's page is
+      // someone's program and may only be held (a dialog left open, a long task), so it is never
+      // reloaded under its user: the header says Not responding until it answers.
+      ...(d.resource.ref.kind === 'terminal' ? { dead: () => this.frameDied() } : {}),
     });
     const offOpen = d.signaling.onOpen(() => this.onSignalingOpen());
     const offClose = d.signaling.onClose((code, reopens) => this.onSignalingClose(code, reopens));
@@ -311,8 +323,8 @@ export class ResourceConnection {
     const win = typeof window === 'undefined' ? null : window;
     win?.addEventListener('offline', onOffline);
     win?.addEventListener('online', onOnline);
-    const offLimit = d.limiter.onChange((id) => {
-      if (id === d.resource.ref.id && this.snap.reconnectsLeft !== d.limiter.left(id)) this.set({});
+    const offLimit = d.limiter.onChange((key) => {
+      if (key === this.key && this.snap.reconnectsLeft !== d.limiter.left(key)) this.set({});
     });
     const offCopy =
       d.copy !== undefined && d.resource.ref.kind === 'terminal'
@@ -363,7 +375,7 @@ export class ResourceConnection {
   }
 
   private set(p: Partial<ConnSnapshot>): void {
-    const next = { ...this.snap, ...p, reconnectsLeft: this.d.limiter.left(this.d.resource.ref.id) };
+    const next = { ...this.snap, ...p, reconnectsLeft: this.d.limiter.left(this.key) };
     // Pings go only to a frame whose connection is open, and only while the page is shown: a hidden
     // page's timers are slowed and its frames may be frozen, so silence there says nothing. Being
     // shown again starts from none missed.
@@ -384,19 +396,34 @@ export class ResourceConnection {
   // a frame that goes silent on purpose gets no more reloads than a user gets reconnects.
   private frameDied(): void {
     if (this.closed || this.snap.status !== 'open') return;
-    const id = this.d.resource.ref.id;
-    if (this.d.limiter.left(id) > 0) {
+    if (this.d.limiter.left(this.key) > 0) {
       void this.reloadFrame('lem');
       return;
     }
     this.endAttempt('error');
+    // Stopped is to be true of the frame too: whatever was stuck in it stops running.
+    this.generation++;
+    this.initPosted = false;
+    this.ready = false;
+    this.noFrame = true;
+    this.d.host.blank();
     this.set({ status: 'stopped', path: null, detail: STOPPED_TEXT, restarted: undefined });
-    // The limiter says nothing when a reconnect comes free: the snapshot is read again then, so
-    // Reload can be pressed.
-    this.freeTimer = setTimeout(() => {
-      this.freeTimer = null;
-      if (!this.closed && this.snap.status === 'stopped') this.set({});
-    }, this.d.limiter.freeIn(id));
+    this.tellWhenFree();
+  }
+
+  // The limiter says nothing when a reconnect comes free: the snapshot is read again then, so
+  // Reload can be pressed. A timer may fire a moment before the limiter's own clock agrees; then
+  // it is set again.
+  private tellWhenFree(): void {
+    this.freeTimer = setTimeout(
+      () => {
+        this.freeTimer = null;
+        if (this.closed || this.snap.status !== 'stopped') return;
+        if (this.d.limiter.left(this.key) > 0) this.set({});
+        else this.tellWhenFree();
+      },
+      Math.max(this.d.limiter.freeIn(this.key), FREE_AGAIN_MS),
+    );
   }
 
   private get words(): Record<keyof typeof GUEST_TEXT, string> {
@@ -449,6 +476,7 @@ export class ResourceConnection {
         build = await second;
       }
     } catch (e) {
+      this.noFrame = true;
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
       return;
     }
@@ -505,6 +533,8 @@ export class ResourceConnection {
   async reconnect(transport?: Transport): Promise<void> {
     if (transport) this.set({ transport });
     if (this.snap.restarted === true) this.set({ restarted: undefined });
+    // No frame to connect: a connect would be dropped, and the button would do nothing.
+    if (this.noFrame) return this.reloadFrame();
     this.relayed = false;
     await this.connect(true);
   }
@@ -520,7 +550,7 @@ export class ResourceConnection {
   private async takeTurn(gen: number): Promise<boolean> {
     const q = this.d.queue;
     if (q === undefined) return true;
-    const t = q.enter(this.d.resource.ref.id, this.d.shown ?? (() => true), (wait) => {
+    const t = q.enter(this.key, this.d.shown ?? (() => true), (wait) => {
       if (gen === this.generation && !this.closed) this.set({ wait });
     });
     this.turn = t;
@@ -541,7 +571,7 @@ export class ResourceConnection {
     if (this.closed || !this.initPosted) return;
     this.leaveQueue();
     const id = this.d.resource.ref.id;
-    if (isReconnect && !retry && !this.d.limiter.take(id)) {
+    if (isReconnect && !retry && !this.d.limiter.take(this.key)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
       return;
     }
@@ -638,7 +668,7 @@ export class ResourceConnection {
         e.problem.code === 'rate_limited'
       ) {
         // No permit was issued: the start is handed back and the pane waits its turn again.
-        this.d.queue.refund(id);
+        this.d.queue.refund(this.key);
         await this.connect(false);
         return;
       }
@@ -650,7 +680,7 @@ export class ResourceConnection {
       const l = this.lost;
       if (recovery && l !== null && e instanceof ProblemError && WAIT_AGAIN.has(e.problem.code)) {
         // A burst of reconnects after a restart, or an engine not yet routable: not spent.
-        this.d.limiter.refund(id);
+        this.d.limiter.refund(this.key);
         l.busy = false;
         this.set({ status: 'connecting', path: null, detail: 'Waiting to reconnect.' });
         this.recheckLater();
@@ -975,7 +1005,7 @@ export class ResourceConnection {
       this.recheckIn(Math.random() * OPEN_JITTER_MS);
       return;
     }
-    if (this.d.limiter.left(this.d.resource.ref.id) === 0) {
+    if (this.d.limiter.left(this.key) === 0) {
       this.endAttempt('error');
       this.set({ status: 'limited', path: null, detail: 'Too many reconnects; try again in a few minutes.' });
       return;
@@ -1100,7 +1130,7 @@ export class ResourceConnection {
       this.recheckLater();
       return;
     }
-    if (this.d.limiter.left(this.d.resource.ref.id) === 0) {
+    if (this.d.limiter.left(this.key) === 0) {
       this.set({ detail: 'Signaling lost; over the reconnect limit, this connection ends with its lease.' });
       this.recheckLater();
       return;
@@ -1303,8 +1333,11 @@ export class ResourceConnection {
   // pong, fail the source check.
   async reloadFrame(by: 'user' | 'lem' = 'user'): Promise<void> {
     // A prepare's fp belongs to the frame being replaced.
-    if (this.closed || !this.initPosted || this.prepared !== null) return;
-    if (!this.d.limiter.take(this.d.resource.ref.id)) return;
+    if (this.closed || (!this.initPosted && !this.noFrame) || this.prepared !== null) return;
+    if (!this.d.limiter.take(this.key)) return;
+    this.noFrame = false;
+    if (this.freeTimer !== null) clearTimeout(this.freeTimer);
+    this.freeTimer = null;
     this.leaveQueue();
     const prev = this.attempt;
     if (prev !== null && !prev.established) this.abandoned = prev.cid;
@@ -1332,6 +1365,7 @@ export class ResourceConnection {
       build = await loaded;
     } catch (e) {
       if (gen !== this.generation || this.closed) return;
+      this.noFrame = true;
       this.set({ status: 'failed', detail: e instanceof Error ? e.message : 'The frame did not load.' });
       return;
     }

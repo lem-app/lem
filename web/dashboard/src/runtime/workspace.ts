@@ -303,7 +303,9 @@ export class Workspaces {
   // The page before this one in the tab died without leaving: this load starts no app that someone
   // else shares with the user (it may be what killed the page) until the user asks for that pane.
   private readonly afterCrash: boolean;
-  private readonly resumed = new Set<string>();
+  // The shared apps that the load after a crash found in its first layout, until resumed: what
+  // the stopped page would have started again. Null until that layout is taken.
+  private held: Set<string> | null = null;
 
   constructor(
     cfg: DashboardConfig,
@@ -1191,19 +1193,12 @@ export class Workspaces {
   }
 
   heldAfterCrash(t: Tab): boolean {
-    return (
-      this.afterCrash &&
-      t.idle === 'ready' &&
-      t.guest !== undefined &&
-      t.ref.kind === 'app' &&
-      !this.resumed.has(t.id)
-    );
+    return t.idle === 'ready' && this.held?.has(t.id) === true;
   }
 
   // The user's own press on the held pane's Resume.
   resume(tabId: string): void {
-    if (this.resumed.has(tabId)) return;
-    this.resumed.add(tabId);
+    if (this.held?.delete(tabId) !== true) return;
     this.update({});
   }
 
@@ -1338,6 +1333,16 @@ export class Workspaces {
         host: null,
       };
     });
+    // A pane that comes later (another device's layout, the user's own opening) was not what the
+    // stopped page ran, and neither was one that is in use elsewhere.
+    if (this.afterCrash && this.held === null)
+      this.held = new Set(
+        tabs
+          .filter(
+            (t) => !have.has(t.id) && t.guest !== undefined && t.ref.kind === 'app' && t.elsewhere !== true,
+          )
+          .map((t) => t.id),
+      );
     const guests = shares === undefined ? this.view.tabs.filter((t) => t.guest !== undefined) : [];
     tabs.push(...guests.slice(0, Math.max(0, MAX_TABS - tabs.length)));
     const kept = new Set(tabs);

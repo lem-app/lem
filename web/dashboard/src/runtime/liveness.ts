@@ -31,7 +31,8 @@ export interface LivenessEvents {
   // One ping went unanswered (true), or the frame answered again (false).
   quiet(on: boolean): void;
   // MISSES_MAX pings in a row went unanswered. Nothing more is sent until start() is called again.
-  dead(): void;
+  // Without it silence is only told: the pings go on, and an answer takes it back.
+  dead?(): void;
 }
 
 export class Liveness {
@@ -89,15 +90,17 @@ export class Liveness {
     this.timer = null;
     const held = this.clock.now() - this.due > HELD_MS;
     const miss = this.asked && !held;
-    if (miss && this.missed + 1 >= MISSES_MAX) {
+    const dead = this.events.dead;
+    if (miss && this.missed + 1 >= MISSES_MAX && dead !== undefined) {
       this.stop();
-      this.events.dead();
+      dead.call(this.events);
       return;
     }
+    const first = miss && this.missed === 0;
     if (miss) this.missed++;
     this.asked = true;
     this.wait();
-    if (miss) this.events.quiet(true);
+    if (first) this.events.quiet(true);
     if (this.on && this.asked) this.events.ping();
   };
 }

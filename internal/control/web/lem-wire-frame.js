@@ -223,7 +223,7 @@ export const FRAME_CONTRACT = Object.freeze({
         "pong": {
           "dir": "frame→D",
           "fields": {},
-          "when": "answer to ping. D counts it only from the frame it pinged (that iframe's window and origin, as every frame message) and only while a ping of its own is unanswered. Its absence, never its presence, makes D act: one ping unanswered for 5 s shows Not responding, two in a row make D load the frame again and connect anew, counted against the resource's reconnect limit (3 in 5 minutes), past which D only says the pane stopped. An app's script shares the frame's realm and can send or withhold it: it can cause no more than that. It carries nothing and grants nothing"
+          "when": "answer to ping. D counts it only from the frame it pinged (that iframe's window and origin, as every frame message) and only while a ping of its own is unanswered. Its absence, never its presence, makes D act: one ping unanswered for 5 s shows Not responding, and for an app's frame nothing more: its page may only be held, and is never loaded again for its silence. Two in a row make D load a terminal's frame again and connect anew, counted against the resource's reconnect limit (3 in 5 minutes), past which D takes the frame's document down and says the pane stopped. An app's script shares the frame's realm and can send or withhold it: it can cause no more than Not responding. It carries nothing and grants nothing"
         },
         "prepare": {
           "dir": "D→frame",

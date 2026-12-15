@@ -2,12 +2,13 @@
 // Copyright (c) 2025 Lem
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, SUFFIX, contentFrame, cpState, open, resourceFrame, signIn, since } from '../lib/rt.ts';
+import { RES, SUFFIX, cpState, open, resourceFrame, signIn, since } from '../lib/rt.ts';
 
-const APP = RES.a1;
+// A terminal: only Lem's own frame is loaded again for its silence, an app's never.
+const TERM = RES.termA;
 const RESTARTED = 'This pane stopped and was restarted';
 
-const made = async (from: number) => since((await cpState()).connections, from).filter((c) => c.resource === APP.id);
+const made = async (from: number) => since((await cpState()).connections, from).filter((c) => c.resource === TERM.id);
 
 test.skip(({ browserName }) => browserName !== 'chromium', "only Chromium can be told to give each label a process of its own and to kill one frame's");
 
@@ -30,10 +31,9 @@ interface Seen {
 test('a pane whose frame process is killed says Not responding, is loaded again 10 s after its first unanswered ping, and connects anew', async ({ page, context }) => {
   test.setTimeout(150_000);
   await signIn(page);
-  await open(page, APP);
-  await contentFrame(page, APP);
+  await open(page, TERM);
   // Refused for a frame in the dashboard's own process: the kill below would take the page too.
-  const frame = await context.newCDPSession(await resourceFrame(page, APP));
+  const frame = await context.newCDPSession(await resourceFrame(page, TERM));
   // Playwright takes the page for crashed when a frame's process dies and refuses every call on
   // it, so from the kill on the dashboard is read over a session opened before.
   const d = await context.newCDPSession(page);
@@ -59,7 +59,7 @@ test('a pane whose frame process is killed says Not responding, is loaded again 
         frames: document.querySelectorAll('iframe').length,
       });
     },
-    { id: APP.id, label: APP.label, note: RESTARTED },
+    { id: TERM.id, label: TERM.label, note: RESTARTED },
   );
   const before = await read();
   expect(before).toMatchObject({ quiet: null, swapped: null, status: 'open', note: false, frames: 1 });
