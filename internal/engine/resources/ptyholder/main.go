@@ -51,6 +51,10 @@ func mainWith(args []string, stderr io.Writer, newScreen NewScreen,
 		for range hup {
 		}
 	}()
+	defer func() {
+		signal.Stop(hup)
+		close(hup)
+	}()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := log.New(stderr, "", log.LstdFlags)
@@ -95,6 +99,11 @@ const heapAllowance = 128 << 20
 // in it. Their memory is the emulator's own, outside the collector's, and
 // is bounded by the emulator's limits. The collector works harder as its
 // memory nears this, and nothing is refused at it.
+//
+// Not in it either: what each screen keeps beside its instance, up to a
+// megabyte a terminal, which the emulator counts against the machine's
+// limit. A holder with hundreds of terminals that each hold that megabyte
+// has the collector working harder than this limit means it to.
 func heapLimit(l Limits) int64 {
 	l = l.withDefaults()
 	return l.MachineQueue + l.Snapshots + heapAllowance

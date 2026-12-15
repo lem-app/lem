@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"context"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -37,6 +38,8 @@ func TestHolderLimitsTheCollectorsMemory(t *testing.T) {
 			t.Fatalf("a holder with no place for its socket ended with %d", code)
 		}
 	}
+	// Whatever limit the test itself was started with.
+	debug.SetMemoryLimit(math.MaxInt64)
 	start()
 	if got, want := debug.SetMemoryLimit(-1), int64(12<<20+heapAllowance); got != want {
 		t.Errorf("the collector's limit in a holder is %d, not the %d its limits come to", got, want)
