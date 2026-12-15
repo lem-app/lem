@@ -52,6 +52,40 @@ function most(times: number[], windowMs: number): number {
 }
 
 describe('Pacer', () => {
+  it('a charge is a start that waited for nothing: the starts after it wait for what it took', () => {
+    const p = new Pacer();
+    p.charge('relayed', 1_000);
+    p.add('a', on);
+    expect(p.take(1_000), 'inside the gap after the charge').toBeNull();
+    expect(p.take(1_000 + START_GAP_MS)?.resource).toBe('a');
+    // The bucket is one short for it.
+    for (let i = 0; i < BUCKET; i++) p.add(`r${i}`, on);
+    expect(run(p, 2_000, 2_000 + (BUCKET - 3) * START_GAP_MS)).toHaveLength(BUCKET - 2);
+    expect(p.wakeIn(2_000 + (BUCKET - 3) * START_GAP_MS)).toBeGreaterThan(START_GAP_MS);
+  });
+
+  it('charges past an empty bucket are made up before the next start, a refill each', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add(`r${i}`, on);
+    const emptied = run(p, 0, 60_000).at(-1)?.at ?? 0;
+    p.charge('x', emptied);
+    p.charge('y', emptied);
+    const w = p.add('late', on);
+    // The bucket counts its refills from the first start, at 0.
+    expect(p.etas(emptied).get(w)).toBe(3 * REFILL_MS - emptied);
+    expect(run(p, emptied, 3 * REFILL_MS - 1)).toEqual([]);
+    expect(run(p, emptied, 3 * REFILL_MS).map((s) => s.resource)).toEqual(['late']);
+  });
+
+  it('a charge counts on its resource too', () => {
+    const p = new Pacer();
+    for (let i = 0; i < RESOURCE_STARTS; i++) p.charge('one', i * START_GAP_MS);
+    p.add('one', on);
+    p.add('two', on);
+    const got = run(p, 10_000, 10_000 + RESOURCE_WINDOW_MS - 20_000);
+    expect(got.map((s) => s.resource)).toEqual(['two']);
+  });
+
   it('starts one every 500 ms until the bucket of 16 is empty, then 7 a minute', () => {
     const p = new Pacer();
     for (let i = 0; i < 20; i++) p.add(`r${i}`, on);

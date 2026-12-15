@@ -40,7 +40,7 @@ import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { RESTARTED_TEXT } from '@/runtime/connection';
-import type { FramedTab, Tab } from '@/runtime/workspace';
+import type { FramedTab, Suspended, Tab } from '@/runtime/workspace';
 import {
   ELSEWHERE_TEXT,
   HELD_TEXT,
@@ -50,6 +50,7 @@ import {
   inQueue,
   overText,
   statusLabel,
+  suspendedText,
   tone,
   useConn,
   viewEndText,
@@ -281,6 +282,31 @@ function Held({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties })
   );
 }
 
+// A pane that being on screen does not resume: the person suspended it, or the relay has no room
+// for it.
+function Parked({ tab, why, at, area }: { tab: Tab; why: Suspended; at: string; area?: CSSProperties }) {
+  const { workspace } = useLem();
+  const words = suspendedText(why);
+  return (
+    <div
+      className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')}
+      style={area}
+      data-testid="pane-suspended"
+      data-why={why}
+    >
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
+        <div className="flex flex-col gap-1" role="status">
+          <p className="font-medium">{words.title}</p>
+          <p className="text-sm text-muted-foreground">{words.why}</p>
+        </div>
+        <Button size="sm" onClick={() => workspace.resume(tab.id)}>
+          Resume
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // A status only: nothing in it can be pressed, and the time, which changes every second, is
 // kept out of what a screen reader announces.
 function Queued({ at, area, seconds }: { at: string; area?: CSSProperties; seconds: number }) {
@@ -303,12 +329,19 @@ function Queued({ at, area, seconds }: { at: string; area?: CSSProperties; secon
 
 // Reload loads the frame again, as the dashboard itself did until the reconnect limit was used
 // up; it can be pressed once the limit allows one more.
-function ReloadPane({ conn, left }: { conn: NonNullable<Tab['conn']>; left: number }) {
+// Suspend gives the pane's place up instead: it connects again, as for the first time, when asked.
+function ReloadPane({ tab, conn, left }: { tab: Tab; conn: NonNullable<Tab['conn']>; left: number }) {
+  const { workspace } = useLem();
   return (
-    <Button size="sm" onClick={() => void conn.reloadFrame()} disabled={left === 0}>
-      <ArrowClockwiseIcon aria-hidden="true" />
-      Reload
-    </Button>
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      <Button size="sm" onClick={() => void conn.reloadFrame()} disabled={left === 0}>
+        <ArrowClockwiseIcon aria-hidden="true" />
+        Reload
+      </Button>
+      <Button size="sm" variant="outline" onClick={() => workspace.suspend(tab.id)}>
+        Suspend
+      </Button>
+    </div>
   );
 }
 
@@ -371,6 +404,8 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
       </Waiting>
     );
   if (tab.idle === 'ready' && workspace.heldAfterCrash(tab)) return <Held tab={tab} at={at} area={area} />;
+  const parked = tab.suspended === undefined ? null : workspace.parkedWhy(tab);
+  if (parked !== null) return <Parked tab={tab} why={parked} at={at} area={area} />;
   if (inQueue(s) && s.wait !== undefined) return <Queued at={at} area={area} seconds={s.wait} />;
   if (tab.idle === 'ready' || connecting(s))
     return (
@@ -437,7 +472,7 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
             Reload page
           </Button>
         ) : s.status === 'stopped' ? (
-          <ReloadPane conn={conn} left={s.reconnectsLeft} />
+          <ReloadPane tab={tab} conn={conn} left={s.reconnectsLeft} />
         ) : (
           s.status !== 'identity_failed' && (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
@@ -505,7 +540,7 @@ function AppGuestState({ tab, at, area }: { tab: Tab; at: string; area?: CSSProp
           conn !== null &&
           !offline &&
           (s.status === 'stopped' ? (
-            <ReloadPane conn={conn} left={s.reconnectsLeft} />
+            <ReloadPane tab={tab} conn={conn} left={s.reconnectsLeft} />
           ) : (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
               <ArrowClockwiseIcon aria-hidden="true" />

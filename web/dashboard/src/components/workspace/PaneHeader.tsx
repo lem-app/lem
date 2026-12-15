@@ -53,7 +53,16 @@ import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
-import { chipTone, connecting, statusLabel, tone, unresponsive, useConn, useConnectionOpen } from './conn';
+import {
+  SUSPENDED_TEXT,
+  chipTone,
+  connecting,
+  statusLabel,
+  tone,
+  unresponsive,
+  useConn,
+  useConnectionOpen,
+} from './conn';
 import { kindIcon, usePaneMenu, type BesideAction } from './Panes';
 import { emptyText, useOpenIds, useResourceGroups } from './ResourceList';
 import {
@@ -66,7 +75,7 @@ import {
   useShownSignals,
 } from './TabSignals';
 import { captureMarks, startsGesture } from './tiling/drag';
-import { workspaceLabel } from './WorkspaceList';
+import { hasSuspended, workspaceLabel } from './WorkspaceList';
 
 export type PaneTone = 'active' | 'dim' | 'plain' | 'selected';
 
@@ -606,7 +615,10 @@ export function PhoneBar({
             menuLabel="Workspaces"
             items={[
               ...tiles.workspaces.map((w) => ({
-                label: workspaceLabel(w, tabs),
+                // On the name's own line: a second line would read as a note under a control.
+                label: hasSuspended(w, tabs)
+                  ? `${workspaceLabel(w, tabs)} · ${SUSPENDED_TEXT.title}`
+                  : workspaceLabel(w, tabs),
                 icon:
                   w.id === tiles.current.id ? <CheckIcon aria-hidden="true" /> : <span className="size-4" />,
                 onSelect: () => {

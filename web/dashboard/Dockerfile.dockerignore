@@ -3,6 +3,7 @@
 !internal/control/web/
 !internal/protocol/wire/schema.json
 !protocol/
+!deploy/coturn/turnserver.conf
 !web/dashboard/
 web/dashboard/node_modules
 web/dashboard/dist

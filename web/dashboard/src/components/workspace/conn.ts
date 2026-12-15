@@ -8,9 +8,9 @@ import { grantMark } from '@/runtime/focus-guard';
 import type { ShareItem } from '@/api/types';
 import { endText, isOver, plain, stateText, toastName } from '@/lib/sharing';
 import { GUEST_TEXT, VIEW_TEXT, type ConnSnapshot, type ConnStatus } from '@/runtime/connection';
-import type { Idle, Tab } from '@/runtime/workspace';
+import type { Idle, Suspended, Tab } from '@/runtime/workspace';
 
-export type TabStatus = ConnStatus | 'idle' | 'offline' | 'elsewhere';
+export type TabStatus = ConnStatus | 'idle' | 'offline' | 'elsewhere' | 'suspended' | 'relay_limit';
 
 export interface TabSnapshot extends Omit<ConnSnapshot, 'status'> {
   status: TabStatus;
@@ -54,12 +54,43 @@ const ELSEWHERE: TabSnapshot = {
   detail: '',
 };
 
+export const SUSPENDED_TEXT = {
+  title: 'Suspended',
+  why: 'Suspended to save connections',
+} as const;
+
+export const RELAY_LIMIT_TEXT = {
+  title: 'Relay limit reached',
+  why: 'Other panes are using the relay',
+} as const;
+
+export const suspendedText = (why: Suspended): { title: string; why: string } =>
+  why === 'relay' ? RELAY_LIMIT_TEXT : SUSPENDED_TEXT;
+
+const SUSPENDED: TabSnapshot = {
+  status: 'suspended',
+  path: null,
+  transport: 'auto',
+  reconnectsLeft: 0,
+  detail: SUSPENDED_TEXT.why,
+};
+
+const RELAY_LIMIT: TabSnapshot = { ...SUSPENDED, status: 'relay_limit', detail: RELAY_LIMIT_TEXT.why };
+
 const noSubscription = () => () => {};
 
-export function useConn(tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere'>): TabSnapshot {
+export function useConn(tab: Pick<Tab, 'conn' | 'idle' | 'elsewhere' | 'suspended'>): TabSnapshot {
   const { conn, idle, elsewhere } = tab;
   return useSyncExternalStore(conn === null ? noSubscription : (fn) => conn.subscribe(fn), () =>
-    conn === null ? (elsewhere === true ? ELSEWHERE : IDLE[idle ?? 'unchecked']) : conn.snapshot,
+    conn !== null
+      ? conn.snapshot
+      : elsewhere === true
+        ? ELSEWHERE
+        : idle === 'ready' && tab.suspended !== undefined
+          ? tab.suspended === 'relay'
+            ? RELAY_LIMIT
+            : SUSPENDED
+          : IDLE[idle ?? 'unchecked'],
   );
 }
 
@@ -76,6 +107,8 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   idle: 'not connected yet',
   offline: 'machine offline',
   elsewhere: 'in its own tab',
+  suspended: 'suspended',
+  relay_limit: 'relay limit reached',
 };
 
 // An ICE restart keeps its frame and terminal, so it is still 'open'.
@@ -99,6 +132,8 @@ export function tone(s: TabSnapshot): Tone {
     case 'idle':
     case 'offline':
     case 'elsewhere':
+    case 'suspended':
+    case 'relay_limit':
       return 'grey';
     default:
       return 'red';
@@ -140,6 +175,8 @@ export function statusLabel(s: TabSnapshot): string {
   if (s.status === 'idle') return 'Not connected yet';
   if (s.status === 'offline') return 'Machine offline';
   if (s.status === 'elsewhere') return ELSEWHERE_TEXT;
+  if (s.status === 'suspended') return SUSPENDED_TEXT.title;
+  if (s.status === 'relay_limit') return RELAY_LIMIT_TEXT.title;
   return 'Reload needed';
 }
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ResourceConnection } from './connection';
+import { LIMITED_MAX_MS, LIMITED_TEXT, ResourceConnection } from './connection';
 import { REFILL_MS, START_GAP_MS, StartQueue } from './pacing';
 import { BUILD, base, flush, refusal, setup } from '@/test-connection';
 
@@ -62,21 +62,16 @@ describe('a first connection takes its turn', () => {
     expect(a.conn.snapshot.wait).toBeUndefined();
   });
 
-  it('only that refusal waits: any other fails as before, and so does a reconnect', async () => {
+  it('only that refusal waits: any other fails as before', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const a = queued(queue);
     a.refuseCreate.push(refusal(503, 'unavailable'));
     await flush();
     expect(a.conn.snapshot.status).toBe('failed');
-    a.refuseCreate.push(refusal(429, 'rate_limited'));
-    void a.conn.reconnect();
-    await flush();
-    expect(a.creates).toHaveLength(2);
-    expect(a.conn.snapshot.status).toBe('failed');
     expect(a.conn.snapshot.wait).toBeUndefined();
   });
 
-  it('a reconnect does not wait in the queue, and takes the place of a start that does', async () => {
+  it('a reconnect that a person asks for takes its turn too, in place of a start that waits', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const a = queued(queue);
     const b = queued(queue);
@@ -84,12 +79,69 @@ describe('a first connection takes its turn', () => {
     expect(b.creates).toHaveLength(0);
     void b.conn.reconnect();
     await flush();
+    // Not at once, as it was before: at the turn the queue gives it.
+    expect(b.creates).toHaveLength(0);
+    expect(b.conn.snapshot.status).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(START_GAP_MS);
     expect(b.creates).toHaveLength(1);
-    expect(b.conn.snapshot.wait).toBeUndefined();
-    // Its place in the queue is gone: nothing more is asked at what was its turn.
+    expect(b.limiter.left(b.key)).toBe(2);
+    // One place in the queue, not two: nothing more is asked afterwards.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(b.creates).toHaveLength(1);
     expect(a.creates).toHaveLength(1);
+  });
+
+  it('a reconnect that a person asks for and the control plane rate-limits waits again and spends no reconnect', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const a = queued(queue);
+    await flush();
+    expect(a.creates).toHaveLength(1);
+    a.refuseCreate.push(refusal(429, 'rate_limited'));
+    void a.conn.reconnect();
+    await vi.advanceTimersByTimeAsync(START_GAP_MS);
+    await flush();
+    expect(a.creates).toHaveLength(2);
+    expect(a.conn.snapshot).toMatchObject({ status: 'connecting', wait: Math.ceil(REFILL_MS / 1000) });
+    await vi.advanceTimersByTimeAsync(REFILL_MS);
+    await flush();
+    expect(a.creates).toHaveLength(3);
+    expect(a.limiter.left(a.key)).toBe(2);
+  });
+
+  it('a reconnect the dashboard makes by itself waits for no turn', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const a = queued(queue);
+    const b = queued(queue);
+    await flush();
+    expect(a.creates).toHaveLength(1);
+    expect(b.creates).toHaveLength(0);
+    a.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'peer' });
+    await flush();
+    expect(a.creates).toHaveLength(2);
+  });
+
+  it('refused with rate_limited for two minutes, the pane says so and stops asking; Try again starts over', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const a = queued(queue);
+    for (let i = 0; i < 40; i++) a.refuseCreate.push(refusal(429, 'rate_limited'));
+    await flush();
+    await vi.advanceTimersByTimeAsync(LIMITED_MAX_MS - REFILL_MS);
+    await flush();
+    expect(a.conn.snapshot.status).toBe('connecting');
+    await vi.advanceTimersByTimeAsync(2 * REFILL_MS);
+    await flush();
+    expect(a.conn.snapshot).toMatchObject({ status: 'failed', detail: LIMITED_TEXT });
+    expect(a.conn.snapshot.wait).toBeUndefined();
+    const asked = a.creates.length;
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(a.creates, 'it went on asking after it said it had stopped').toHaveLength(asked);
+    expect(a.limiter.left(a.key)).toBe(3);
+    a.refuseCreate.length = 0;
+    void a.conn.reconnect();
+    await vi.advanceTimersByTimeAsync(REFILL_MS);
+    await flush();
+    expect(a.creates).toHaveLength(asked + 1);
+    expect(a.conn.snapshot.status).toBe('connecting');
   });
 
   it('a pane closed while it waits never asks', async () => {

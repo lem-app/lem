@@ -29,6 +29,8 @@ WORKDIR /src
 COPY internal/control/web ./internal/control/web
 COPY internal/protocol/wire/schema.json ./internal/protocol/wire/schema.json
 COPY protocol ./protocol
+# The relay's per-person limit, which a test holds the dashboard's relay cap to.
+COPY deploy/coturn/turnserver.conf ./deploy/coturn/turnserver.conf
 COPY web/dashboard ./web/dashboard
 WORKDIR /src/web/dashboard
 
