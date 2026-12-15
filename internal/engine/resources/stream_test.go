@@ -171,6 +171,11 @@ func TestNothingLeaks(t *testing.T) {
 		t.Fatal("no echo")
 	}
 	_ = s.Close()
+	// The attachment is let go by its reader, a moment after the close.
+	<-out.eof
+	if !eventually(5*time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+		t.Fatal("the closed attachment is still listed")
+	}
 
 	var msgs [][]byte
 	enc := func(ch string, v any) {
