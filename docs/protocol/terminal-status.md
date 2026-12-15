@@ -12,3 +12,10 @@ A pane's title reaches the client as a value, never as tmux format text: `#{}`, 
 title run and expand nothing (tmux 3.8 writes `#(` as `_(`). tmux before 3.9 passes the title and
 the bell but drops OSC 7501, so until 3.9 a program's state does not reach the tab on a real engine.
 When 3.9 ships, what else its `programstatus` feature forwards (queries especially) needs a look.
+
+On a snapshot stream (the terminal stream section of [messages.md](messages.md)) there is no tmux
+between the program and the frame: the title, the bell and OSC 7501 reach the frame as the program
+printed them, and each snapshot starts with the title and the program's last OSC 7501 root record.
+The frame takes a snapshot's title and state once, as the snapshot ends: a snapshot that sets no
+title clears the title, and one with no record clears the state. It answers no query there, an OSC
+7501 one included.

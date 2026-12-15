@@ -66,6 +66,16 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     background: #2a2a2a; color: #eee; border-radius: 6px; text-align: center;
     font: 13px -apple-system, system-ui, sans-serif; pointer-events: none;
 }
+/* The engine's notices. A line of plain text, taking no pointer: nothing about it reads as a control. */
+.lem-notice {
+    position: fixed; left: 8px; right: 8px; top: 8px; z-index: 12; padding: 6px 12px;
+    background: #2a2a2a; color: #eee; border-radius: 6px; text-align: center; overflow-wrap: anywhere;
+    font: 13px -apple-system, system-ui, sans-serif; pointer-events: none;
+}
+/* Find is at the top too. */
+body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
+/* A snapshot is drawn whole or not at all. */
+#terminal.lem-loading .xterm-screen { visibility: hidden; }
 .lem-copy-offer {
     position: fixed; left: 8px; right: 8px; bottom: 52px; z-index: 13; padding: 4px 4px 4px 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -123,6 +133,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
 }
 body.lem-keybar-on .lem-note { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
 body.lem-keybar-on .lem-copy-offer { bottom: calc(52px + var(--lem-keybar-space, 0px)); }
+body.lem-keybar-on:has(.lem-find:not([hidden])) .lem-notice { bottom: calc(104px + var(--lem-keybar-space, 0px)); }
 body.lem-keybar-on .lem-live { bottom: calc(12px + var(--lem-keybar-space, 0px)); }
 
 /* column-reverse starts at the bottom and keeps what is shown in place as older pages go in above. */
