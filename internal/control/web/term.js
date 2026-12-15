@@ -1716,7 +1716,15 @@ function main() {
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
-        stream.swsp.queueOnStream(stream, stream.id, taggedFrames(tag, bytes));
+        const s = stream;
+        s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
+            // Not sent though this stream and its channel are still there: the channel would not
+            // take a frame. Input with a piece missing must not go on as if whole: the stream ends
+            // as on a reset from the engine.
+            if (sent || stream !== s || !s.swsp.open) return;
+            s.swsp.resetStream(s.id, 'send_failed', 'input could not be sent');
+            frame.hooks.onStreamReset(s.id);
+        });
     };
     // On a snapshot stream the engine answers a program's queries from its own terminal state;
     // an answer from here too would reach the program twice, and once more for every other frame
@@ -3210,7 +3218,7 @@ function main() {
                 tmuxLines = 0;
                 scrolledBack = 0;
                 swsp.openCredit(id);
-                swsp.send(id, FLAG_SYN, JSON.stringify({
+                const sent = swsp.send(id, FLAG_SYN, JSON.stringify({
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
@@ -3222,6 +3230,12 @@ function main() {
                 // Only where the keys already are: a reconnect that took them from a dashboard
                 // button tripped the focus guard.
                 if (document.hasFocus()) keysIn();
+                // A SYN the open channel would not take: no stream will ever answer, and the page
+                // says so rather than stay empty. On a channel no longer open the session ends.
+                if (!sent && swsp.open) {
+                    swsp.dropCredit(id);
+                    frame.hooks.onStreamReset(id);
+                }
             },
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;

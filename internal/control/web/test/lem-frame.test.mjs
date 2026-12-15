@@ -628,6 +628,28 @@ test('a failed send on a connection already replaced ends nothing', async () => 
     assert.deepEqual(events, ['end']);
 });
 
+test('a send the open channel refuses ends no session: the frame is not told, and the connection stays', async () => {
+    let swsp;
+    const s = await ready({ hooks: { onSession: (session) => { swsp = session.swsp; }, onSessionEnd: () => { throw new Error('ended'); } } });
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    let full = false;
+    const dc = { readyState: 'open', send() { if (full) throw new Error('OperationError'); }, close() { this.readyState = 'closed'; } };
+    pc.ondatachannel({ channel: dc });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    full = true;
+    assert.equal(swsp.send(1, FLAG_SYN, '{}'), false);
+    await settle();
+    assert.equal(s.frame.pc, pc);
+    assert.notEqual(s.frame.session, null);
+    assert.deepEqual(states(s), ['open']);
+    full = false;
+    assert.equal(swsp.send(1, FLAG_SYN, '{}'), true);
+});
+
 async function sessionFor(over) {
     const s = await ready();
     s.send(offer(over));
