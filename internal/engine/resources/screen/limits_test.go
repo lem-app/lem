@@ -11,6 +11,7 @@ import (
 	"hash"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The size a terminal's output is read in.
@@ -110,7 +111,7 @@ var floods = []struct {
 // terminal keep something. The control: the screen never holds more than a
 // terminal's limit, and every byte is handed on.
 func TestOutputFloodStaysUnderTheLimit(t *testing.T) {
-	if testing.Short() {
+	if testing.Short() || raceBuild {
 		t.Skip("writes hundreds of megabytes")
 	}
 	p := NewPool(Limits{})
@@ -143,7 +144,7 @@ func TestOutputFloodStaysUnderTheLimit(t *testing.T) {
 // first; when cutting gives no more room a new terminal is refused; and no
 // terminal drops a byte.
 func TestTerminalFloodStaysUnderTheLimit(t *testing.T) {
-	if testing.Short() {
+	if testing.Short() || raceBuild {
 		t.Skip("writes hundreds of megabytes")
 	}
 	lim := Limits{Terminal: 16 << 20, Machine: 64 << 20}
@@ -342,7 +343,7 @@ func TestOwnFailureEndsTheTerminal(t *testing.T) {
 // the module. Whatever the library does then, nothing leaves the package but
 // the bytes, all of them.
 func TestOutOfMemoryInTheModule(t *testing.T) {
-	if testing.Short() {
+	if testing.Short() || raceBuild {
 		t.Skip("writes tens of megabytes")
 	}
 	p := NewPool(Limits{Terminal: leastTerminal})
@@ -372,6 +373,18 @@ func TestSizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// What a terminal of its own instance costs, for the record.
+	t0 := time.Now()
+	x, err := p.New(120, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := time.Since(t0)
+	x.Write([]byte("\x1b[?1049hfull screen\r\n"))
+	t0 = time.Now()
+	x.Snapshot()
+	t.Logf("a terminal: made in %v, %d bytes before any output; a snapshot with the alternate screen showing in %v", made, x.Memory(), time.Since(t0))
+	x.Close()
 	if err := s.Resize(2000, 2000); !errors.Is(err, ErrSize) {
 		t.Errorf("a resize to 2000 by 2000: %v, want %v", err, ErrSize)
 	}
