@@ -2,7 +2,9 @@
 // Copyright (c) 2025 Lem
 
 // The dashboard decides; the frame only executes. No frame message requests a permit, reconnects
-// or restarts: app script can forge them, so a frame's word is display only. The host's offer is
+// or restarts: app script can forge them, so a frame's word is display only. A frame's silence
+// (no pong, runtime/liveness.ts) does get it loaded again, which app script can bring about too:
+// each such reload is one of the resource's few reconnects, and past them nothing more happens. The host's offer is
 // verified before the frame sees it, and the frame's answer must carry the permit's fp_b.
 // The relay fallback stops only on the CP's established and the frame's open together: an
 // established connection whose data channel never opens has nothing else to end it.
@@ -29,6 +31,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { FrameHostLike } from './frame-host';
+import { Liveness } from './liveness';
 import type { ProgramCopy } from './program-copy';
 import type { ReconnectLimiter } from './reconnect';
 
@@ -58,7 +61,20 @@ export const HINT_MAX_MS = 30_000;
 const SIGN_STALE_MS = RESTART_START_MS + RESTART_ACCEPT_MS + RESTART_TIMEOUT_MS;
 
 export type ConnStatus =
-  'loading' | 'connecting' | 'open' | 'closed' | 'failed' | 'identity_failed' | 'limited' | 'stale';
+  | 'loading'
+  | 'connecting'
+  | 'open'
+  | 'closed'
+  | 'failed'
+  | 'identity_failed'
+  | 'limited'
+  | 'stale'
+  | 'stopped';
+
+export const STOPPED_TEXT = 'This pane stopped responding';
+export const RESTARTED_TEXT = 'This pane stopped and was restarted';
+// The restarted note stays until the new frame has answered this many pings.
+const RESTARTED_PONGS = 2;
 
 export interface ConnSnapshot {
   status: ConnStatus;
@@ -74,6 +90,10 @@ export interface ConnSnapshot {
   // Forgeable by the app's script: display only.
   content?: 'loading' | 'loaded' | 'failed';
   reconnecting?: true;
+  // The frame left a ping unanswered. Only ever while open.
+  unresponsive?: true;
+  // The frame went silent and was loaded again, by the dashboard and not by a click.
+  restarted?: true;
 }
 
 // A guest permit that does not say its mode is not used (null). The owner always controls; an app
@@ -110,6 +130,9 @@ export interface ConnectionDeps {
   copy?: ProgramCopy;
   guest?: { shareId: string };
   path?: string;
+  // The frame is asked whether it still runs, and loaded again when it is silent. For a pane of
+  // the dashboard: a resource's own tab has no words for it.
+  liveness?: true;
 }
 
 // Fixed words, never the engine's.
@@ -246,6 +269,9 @@ export class ResourceConnection {
   private firstSign: number | null = null;
   private hintAt = 0;
   private hintTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly liveness: Liveness;
+  private pongs = 0;
+  private freeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -259,11 +285,17 @@ export class ResourceConnection {
       detail: '',
     };
     d.host.onMessage = (m) => this.onFrame(m);
+    this.liveness = new Liveness({
+      ping: () => this.d.host.post({ v: 1, t: 'ping' }),
+      quiet: (on) => this.set({ unresponsive: on ? true : undefined }),
+      dead: () => this.frameDied(),
+    });
     const offOpen = d.signaling.onOpen(() => this.onSignalingOpen());
     const offClose = d.signaling.onClose((code, reopens) => this.onSignalingClose(code, reopens));
     // Hidden tabs' timers are throttled (Chrome: once a minute after five minutes): check at once
     // when shown.
     const onVisible = () => {
+      this.set({});
       if (document.visibilityState === 'visible') this.recheckIn(0);
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -324,8 +356,40 @@ export class ResourceConnection {
   }
 
   private set(p: Partial<ConnSnapshot>): void {
-    this.snap = { ...this.snap, ...p, reconnectsLeft: this.d.limiter.left(this.d.resource.ref.id) };
+    const next = { ...this.snap, ...p, reconnectsLeft: this.d.limiter.left(this.d.resource.ref.id) };
+    // Pings go only to a frame whose connection is open, and only while the page is shown: a hidden
+    // page's timers are slowed and its frames may be frozen, so silence there says nothing. Being
+    // shown again starts from none missed.
+    const watched =
+      this.d.liveness === true &&
+      !this.closed &&
+      next.status === 'open' &&
+      document.visibilityState === 'visible';
+    if (!watched) delete next.unresponsive;
+    this.snap = next;
+    if (watched) this.liveness.start();
+    else this.liveness.stop();
     for (const fn of this.listeners) fn();
+  }
+
+  // Two pings in a row unanswered: the frame's document is gone or stuck. It is loaded again in a
+  // new element and connects anew, as a click on Reload would, counted against the same limit, so
+  // a frame that goes silent on purpose gets no more reloads than a user gets reconnects.
+  private frameDied(): void {
+    if (this.closed || this.snap.status !== 'open') return;
+    const id = this.d.resource.ref.id;
+    if (this.d.limiter.left(id) > 0) {
+      void this.reloadFrame('lem');
+      return;
+    }
+    this.endAttempt('error');
+    this.set({ status: 'stopped', path: null, detail: STOPPED_TEXT, restarted: undefined });
+    // The limiter says nothing when a reconnect comes free: the snapshot is read again then, so
+    // Reload can be pressed.
+    this.freeTimer = setTimeout(() => {
+      this.freeTimer = null;
+      if (!this.closed && this.snap.status === 'stopped') this.set({});
+    }, this.d.limiter.freeIn(id));
   }
 
   private get words(): Record<keyof typeof GUEST_TEXT, string> {
@@ -433,6 +497,7 @@ export class ResourceConnection {
 
   async reconnect(transport?: Transport): Promise<void> {
     if (transport) this.set({ transport });
+    if (this.snap.restarted === true) this.set({ restarted: undefined });
     this.relayed = false;
     await this.connect(true);
   }
@@ -1154,6 +1219,12 @@ export class ResourceConnection {
         });
         return;
       }
+      case 'pong':
+        // FrameHost took it from this frame's own window only. It ends nothing but the wait for
+        // it.
+        if (this.liveness.pong() && this.snap.restarted === true && ++this.pongs >= RESTARTED_PONGS)
+          this.set({ restarted: undefined });
+        return;
       case 'content':
         // App script shares this frame's realm and can send this at will: nothing follows from it.
         if (this.d.resource.ref.kind === 'app' && this.initPosted && !this.closed) this.contentSaid(m.s);
@@ -1179,10 +1250,10 @@ export class ResourceConnection {
     this.set({ content: word });
   }
 
-  // Only ever a click, never a frame message. The frame comes back in a new element, so the
-  // outgoing
-  // document's ready fails the source check.
-  async reloadFrame(): Promise<void> {
+  // A click, or the dashboard's own finding that the frame is silent (frameDied); never a frame
+  // message. The frame comes back in a new element, so the outgoing document's ready, and its
+  // pong, fail the source check.
+  async reloadFrame(by: 'user' | 'lem' = 'user'): Promise<void> {
     // A prepare's fp belongs to the frame being replaced.
     if (this.closed || !this.initPosted || this.prepared !== null) return;
     if (!this.d.limiter.take(this.d.resource.ref.id)) return;
@@ -1193,10 +1264,12 @@ export class ResourceConnection {
     this.relayed = false;
     this.initPosted = false;
     this.ready = false;
+    this.pongs = 0;
     this.set({
       status: 'connecting',
       path: null,
       detail: '',
+      restarted: by === 'lem' ? true : undefined,
       content: undefined,
       reauth: undefined,
       viewSize: undefined,
@@ -1244,6 +1317,8 @@ export class ResourceConnection {
     this.closed = true;
     if (this.hintTimer !== null) clearTimeout(this.hintTimer);
     this.hintTimer = null;
+    if (this.freeTimer !== null) clearTimeout(this.freeTimer);
+    this.freeTimer = null;
     this.generation++;
     this.offEvents();
     this.endAttempt(reason);

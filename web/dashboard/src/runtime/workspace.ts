@@ -76,6 +76,7 @@ import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc
 import { V2 } from './workspace-format';
 import type { SyncedDoc } from './workspace-sync';
 import { ReconnectLimiter } from './reconnect';
+import { stoppedUnexpectedly } from './crash-mark';
 import { ResourceConnection } from './connection';
 
 interface TabBase {
@@ -296,6 +297,10 @@ export class Workspaces {
   private readonly selectedIn = new Map<string, string>();
   private readonly zoomIn = new Map<string, string>();
   private cramped = false;
+  // The page before this one in the tab died without leaving: this load starts no app that someone
+  // else shares with the user (it may be what killed the page) until the user asks for that pane.
+  private readonly afterCrash: boolean;
+  private readonly resumed = new Set<string>();
 
   constructor(
     cfg: DashboardConfig,
@@ -303,8 +308,9 @@ export class Workspaces {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
-    opts: { panes?: boolean } = {},
+    opts: { panes?: boolean; afterCrash?: boolean } = {},
   ) {
+    this.afterCrash = opts.afterCrash ?? stoppedUnexpectedly();
     this.cfg = cfg;
     this.api = api;
     this.signaling = signaling;
@@ -887,6 +893,7 @@ export class Workspaces {
         host,
         limiter: this.limiter,
         transport,
+        liveness: true,
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
       });
@@ -1166,9 +1173,32 @@ export class Workspaces {
           : v.panes;
     for (const id of shownIds) {
       const t = v.tabs.find((x) => x.id === id);
-      if (t !== undefined && t.idle === 'ready' && t.elsewhere !== true && !this.activating.has(t.id))
+      if (
+        t !== undefined &&
+        t.idle === 'ready' &&
+        t.elsewhere !== true &&
+        !this.activating.has(t.id) &&
+        !this.heldAfterCrash(t)
+      )
         void this.activate(t);
     }
+  }
+
+  heldAfterCrash(t: Tab): boolean {
+    return (
+      this.afterCrash &&
+      t.idle === 'ready' &&
+      t.guest !== undefined &&
+      t.ref.kind === 'app' &&
+      !this.resumed.has(t.id)
+    );
+  }
+
+  // The user's own press on the held pane's Resume.
+  resume(tabId: string): void {
+    if (this.resumed.has(tabId)) return;
+    this.resumed.add(tabId);
+    this.update({});
   }
 
   private async activate(t: IdleTab): Promise<void> {

@@ -43,6 +43,7 @@ const F_TO_D = new Set([
   'view_size',
   'stream_end',
   'content',
+  'pong',
 ]);
 
 export interface FrameHostLike {

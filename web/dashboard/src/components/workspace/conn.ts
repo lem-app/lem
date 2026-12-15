@@ -72,6 +72,7 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   identity_failed: 'host identity check failed',
   limited: 'reconnect limit',
   stale: 'reload needed',
+  stopped: 'stopped',
   idle: 'not connected yet',
   offline: 'machine offline',
   elsewhere: 'in its own tab',
@@ -80,9 +81,14 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
 // An ICE restart keeps its frame and terminal, so it is still 'open'.
 export const reconnecting = (s: TabSnapshot): boolean => s.status === 'open' && s.reconnecting === true;
 
+// The frame left a ping unanswered (runtime/liveness.ts); its connection may be as good as ever.
+export const unresponsive = (s: TabSnapshot): boolean => s.status === 'open' && s.unresponsive === true;
+
+export const HELD_TEXT = 'The dashboard stopped unexpectedly; shared apps were not restarted';
+
 export function tone(s: TabSnapshot): Tone {
   if (s.reauth === true) return 'amber';
-  if (reconnecting(s)) return 'amber';
+  if (reconnecting(s) || unresponsive(s)) return 'amber';
   switch (s.status) {
     case 'open':
       return 'green';
@@ -108,6 +114,7 @@ export function pathWord(s: TabSnapshot): string | null {
 }
 
 export function statusLabel(s: TabSnapshot): string {
+  if (unresponsive(s)) return 'Not responding';
   if (reconnecting(s)) return 'Reconnecting…';
   if (s.status === 'open') {
     const p = pathWord(s);
@@ -119,6 +126,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';
   if (s.status === 'limited') return 'Reconnect limit reached';
+  if (s.status === 'stopped') return 'Stopped';
   if (s.status === 'idle') return 'Not connected yet';
   if (s.status === 'offline') return 'Machine offline';
   if (s.status === 'elsewhere') return ELSEWHERE_TEXT;
@@ -156,7 +164,7 @@ export function overText(share: ShareItem): string {
 }
 
 export function connWords(s: TabSnapshot): string {
-  if (s.status !== 'open' || reconnecting(s)) return statusLabel(s);
+  if (s.status !== 'open' || reconnecting(s) || unresponsive(s)) return statusLabel(s);
   if (s.path === 'direct') return 'Connected directly';
   if (s.path === 'relay')
     return s.transport === 'relay'

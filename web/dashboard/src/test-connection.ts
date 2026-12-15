@@ -81,6 +81,7 @@ export function setup(
     guest,
     mode,
     kind = 'terminal',
+    liveness = false,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -94,6 +95,8 @@ export function setup(
     guest?: string;
     /** The stream mode the CP answers a guest connection with. */
     mode?: 'control' | 'view';
+    /** The connection pings its frame, as a pane's does. */
+    liveness?: boolean;
   } = {},
 ) {
   const posted: FrameOut[] = [];
@@ -214,6 +217,7 @@ export function setup(
     limiter,
     copy,
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
+    ...(liveness ? { liveness: true as const } : {}),
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -254,6 +258,7 @@ export async function connected(
     guest?: string;
     mode?: 'control' | 'view';
     kind?: 'terminal' | 'app';
+    liveness?: boolean;
   } = {},
 ) {
   const s = setup(v, opts);

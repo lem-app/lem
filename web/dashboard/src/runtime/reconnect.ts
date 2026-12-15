@@ -44,6 +44,13 @@ export class ReconnectLimiter {
     this.changed(resourceId);
   }
 
+  // How long until one more may be taken; 0 when one may be taken now.
+  freeIn(resourceId: string): number {
+    const list = this.recent(resourceId);
+    if (list.length < RECONNECT_LIMIT) return 0;
+    return Math.max(0, (list[0] ?? 0) + RECONNECT_WINDOW_MS - this.now());
+  }
+
   left(resourceId: string): number {
     return RECONNECT_LIMIT - this.recent(resourceId).length;
   }

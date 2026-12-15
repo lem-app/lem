@@ -215,6 +215,16 @@ export const FRAME_CONTRACT = Object.freeze({
           ],
           "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
         },
+        "ping": {
+          "dir": "D→frame",
+          "fields": {},
+          "when": "D asks whether the frame's document still runs: every 5 s while the frame's connection is open and D's page is shown, none while it is hidden. The frame answers each with one pong, from the accepted init on. It carries nothing and grants nothing"
+        },
+        "pong": {
+          "dir": "frame→D",
+          "fields": {},
+          "when": "answer to ping. D counts it only from the frame it pinged (that iframe's window and origin, as every frame message) and only while a ping of its own is unanswered. Its absence, never its presence, makes D act: one ping unanswered for 5 s shows Not responding, two in a row make D load the frame again and connect anew, counted against the resource's reconnect limit (3 in 5 minutes), past which D only says the pane stopped. An app's script shares the frame's realm and can send or withhold it: it can cause no more than that. It carries nothing and grants nothing"
+        },
         "prepare": {
           "dir": "D→frame",
           "fields": {},

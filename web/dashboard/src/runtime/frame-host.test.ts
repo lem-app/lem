@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
 import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, type FrameKind } from './frame-host';
+import { Liveness, PING_EVERY_MS } from './liveness';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
 const CID = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -116,6 +117,68 @@ describe("FrameHost: a view frame's view_size and stream_end", () => {
     f.deliver({ v: 1, t: 'stream_end', cid: CID, reason: 'ended' });
     expect(f.got).toHaveLength(2);
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("FrameHost: a frame's pong", () => {
+  /** A pane's liveness fed only by what its FrameHost takes, as its connection feeds it. */
+  const watch = (f: ReturnType<typeof frame>) => {
+    let dead = false;
+    const l = new Liveness({ ping: () => {}, quiet: () => {}, dead: () => (dead = true) });
+    f.host.onMessage = (m) => {
+      if (m.t === 'pong') l.pong();
+    };
+    l.start();
+    return { isDead: () => dead, stop: () => l.stop() };
+  };
+
+  it('is taken from its own frame, as the contract has it, and from nothing else in the schema', () => {
+    const f = frame();
+    f.deliver({ v: 1, t: 'pong' });
+    f.deliver({ v: 1, t: 'pong', n: 1 });
+    f.deliver({ v: 1, t: 'pong', cid: CID });
+    f.deliver({ v: 2, t: 'pong' });
+    f.deliver({ v: 1, t: 'ping' });
+    expect(f.got).toEqual([{ v: 1, t: 'pong' }]);
+  });
+
+  it('[secure] a pong forged by another frame does not keep a dead pane alive', () => {
+    vi.useFakeTimers();
+    try {
+      const dead = frame('app');
+      const forger = frame('app');
+      const pane = watch(dead);
+      const alive = watch(forger);
+      const theirs = forger.host.el.contentWindow;
+      for (let t = 0; t < 4 * PING_EVERY_MS; t += 500) {
+        vi.advanceTimersByTime(500);
+        // The forger answers for itself, and for the dead pane in every way a window can: as
+        // itself, under the dead pane's origin, under the dashboard's, as the dashboard's window.
+        forger.deliver({ v: 1, t: 'pong' });
+        dead.deliver({ v: 1, t: 'pong' }, { source: theirs });
+        dead.deliver({ v: 1, t: 'pong' }, { source: theirs, origin: 'https://h-other.u.lem.test' });
+        dead.deliver({ v: 1, t: 'pong' }, { source: theirs, origin: location.origin });
+        dead.deliver({ v: 1, t: 'pong' }, { source: window });
+        dead.deliver({ v: 1, t: 'pong' }, { source: null });
+      }
+      expect(dead.got, 'a pong from another window was taken for the dead pane').toEqual([]);
+      expect(pane.isDead(), 'the dead pane was kept alive by another frame').toBe(true);
+      expect(alive.isDead()).toBe(false);
+      pane.stop();
+      alive.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[secure] after a reload the outgoing document cannot answer for the new one', () => {
+    const f = frame();
+    const old = f.host.el.contentWindow;
+    f.host.reload();
+    f.deliver({ v: 1, t: 'pong' }, { source: old });
+    expect(f.got).toEqual([]);
+    f.deliver({ v: 1, t: 'pong' }, { source: f.host.el.contentWindow });
+    expect(f.got).toEqual([{ v: 1, t: 'pong' }]);
   });
 });
 

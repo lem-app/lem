@@ -250,8 +250,9 @@ test('view_size and stream_end carry numbers and an enum only, whatever the engi
   const all = await posts();
   checkShapes(all);
   const types = [...new Set(all.map((p) => String(p.data.t)))].sort();
-  // bell and status are shown in the dashboard's own words; a view never sends a title.
-  expect(types.filter((t) => !['answer', 'bell', 'fp', 'ice', 'keys', 'ready', 'state', 'status', 'stream_end', 'view_size'].includes(t)),
+  // bell and status are shown in the dashboard's own words; a view never sends a title. pong
+  // answers the dashboard's ping and carries nothing.
+  expect(types.filter((t) => !['answer', 'bell', 'fp', 'ice', 'keys', 'pong', 'ready', 'state', 'status', 'stream_end', 'view_size'].includes(t)),
     'the view frame posted a message it has no reason to').toEqual([]);
   expect(JSON.stringify(all), "the engine's words reached the dashboard").not.toMatch(/onerror|viewing ended|owned/);
 });
