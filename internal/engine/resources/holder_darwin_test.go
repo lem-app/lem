@@ -113,7 +113,8 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 		}
 		until(mark)
 	}
-	say(`echo "size=$(stty size)" "tty=$(tty)" "cwd=$PWD" a$((1))`, "a1")
+	// The shell's own $PWD keeps the name it was given; /tmp is a link on macOS.
+	say(`echo "size=$(stty size)" "tty=$(tty)" "cwd=$(pwd -P)" a$((1))`, "a1")
 	resolved, _ := filepath.EvalSymlinks(home)
 	for _, want := range []string{"size=24 80", "tty=/dev/ttys", "cwd=" + resolved} {
 		if !strings.Contains(shown.String(), want) {
@@ -127,16 +128,18 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	if !strings.Contains(shown.String(), "size=30 100") {
 		t.Errorf("after the resize: %q", shown.String())
 	}
-	if err := ty.Input([]byte("sleep 600; echo slept$((1))\n")); err != nil {
+	// Whether a shell goes on with the rest of a list after an interrupted command differs
+	// between shells, so the command stands alone and its status is asked for after it.
+	if err := ty.Input([]byte("sleep 600\n")); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(500 * time.Millisecond)
 	if err := ty.Signal("INT"); err != nil {
 		t.Fatal(err)
 	}
-	say(`echo c$((1))`, "c1")
-	if strings.Contains(shown.String(), "slept1") {
-		t.Error("the foreground job was not interrupted")
+	say(`echo "rc=$?" c$((1))`, "c1")
+	if !strings.Contains(shown.String(), "rc=130 c1") {
+		t.Errorf("the foreground job was not interrupted: %q", shown.String())
 	}
 	if err := ty.Input([]byte("exit 7\n")); err != nil {
 		t.Fatal(err)
