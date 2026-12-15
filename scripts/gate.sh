@@ -25,9 +25,12 @@ cd "$REPO_ROOT"
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
 
-# e2e.yml's control-plane set for each tier, in fewer shards than CI's.
-E2E_CP_LANES_FAST="chromium:1/2 chromium:2/2"
-E2E_CP_LANES_QUEUE="chromium:1/2 chromium:2/2 probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
+# e2e.yml's control-plane set for each tier. Chromium in CI's own six shards:
+# a shard's specs sign in as one user and share its budget of relay
+# credentials (90 in ten minutes), which half the suite on one topology
+# overruns. The other lanes in fewer shards than CI's.
+E2E_CP_LANES_FAST="chromium:1/6 chromium:2/6 chromium:3/6 chromium:4/6 chromium:5/6 chromium:6/6"
+E2E_CP_LANES_QUEUE="$E2E_CP_LANES_FAST probe:1/2 probe:2/2 samesite:1/2 samesite:2/2 allowance cut"
 
 run_check() {
   # The harness tests' seam, honoured only inside their container.
@@ -49,16 +52,19 @@ run_check() {
     harness) scripts/harness-test.sh ;;
     # Split by test, as CI does: with many runners the largest spec files
     # would otherwise set the wall time.
-    runtime) RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
-    e2e) E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
+    # runtime and burn_in build the same images, e2e and e2e_cp too: each
+    # pair shares one build (the record file), or each would move the tags
+    # under the other.
+    runtime) RT_IMAGES_FILE="$LOGS/rt.images" RT_PROJECT=chromium RT_SPLIT="${GATE_RT_SPLIT:-$(lem_runners)}" RT_OUT="$LOGS/runtime-out" scripts/runtime-e2e.sh --fully-parallel ;;
+    e2e) E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES=smoke E2E_OUT="$LOGS/e2e-out" scripts/e2e.sh ;;
     e2e_cp)
       local lanes="$E2E_CP_LANES_FAST"
       [ "$TIER" = queue ] && lanes="$E2E_CP_LANES_QUEUE"
-      E2E_LANES="$lanes" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
+      E2E_IMAGES_FILE="$LOGS/e2e.images" E2E_LANES="$lanes" E2E_OUT="$LOGS/e2e-cp-out" scripts/e2e.sh ;;
     burn_in)
       local -a s
       read -ra s <<<"$GATE_BURN_IN_SPECS"
-      BURN_IN_OUT="$LOGS/burn-in-out" scripts/burn-in.sh --repeat "$GATE_BURN_IN_REPEAT" "${s[@]}"
+      RT_IMAGES_FILE="$LOGS/rt.images" BURN_IN_OUT="$LOGS/burn-in-out" scripts/burn-in.sh --repeat "$GATE_BURN_IN_REPEAT" "${s[@]}"
       ;;
     dev)
       local -a f
@@ -219,6 +225,8 @@ fi
 
 LOGS="${GATE_LOGS:-$(mktemp -d "/tmp/lem-gate-$LEM_CHECKOUT_ID.XXXXXX")}"
 mkdir -p "$LOGS"
+# A GATE_LOGS used before holds that run's image records, of another tree.
+rm -f -- "$LOGS"/rt.images "$LOGS"/e2e.images
 echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 

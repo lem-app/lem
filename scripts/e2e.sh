@@ -286,18 +286,28 @@ serve_requests() {
 OUT="$(lem_fresh_out "$OUT" "$REPO_ROOT/e2e/out")" || exit 1
 
 # IDs come from the build's own metadata, not read back from the tags, which
-# another build may move.
-build_images() {
-  local refs r
-  say "building images (lem-e2e/*:$E2E_TAG, builder $LEM_BUILDER)"
-  lem_builder
-  E2E_IMAGES="$(lem_compose_build "${COMPOSE[@]}" --profile run)"
-  refs="$("${COMPOSE[@]}" --profile run config --images)"
+# another build may move. Prints the record; what it says goes to stderr.
+build_record() {
+  local rec refs r
+  say "building images (lem-e2e/*:$E2E_TAG, builder $LEM_BUILDER)" >&2
+  lem_builder >&2 || return 1
+  rec="$(lem_compose_build "${COMPOSE[@]}" --profile run)" || return 1
+  refs="$("${COMPOSE[@]}" --profile run config --images)" || return 1
   for r in $(sort -u <<<"$refs"); do
-    awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$E2E_IMAGES" || E2E_IMAGES="$E2E_IMAGES"$'\n'"$r -"
+    awk -v r="$r" '$1 == r {f = 1} END {exit !f}' <<<"$rec" || rec="$rec"$'\n'"$r -"
   done
-  export E2E_IMAGES
   lem_after_build
+  printf '%s\n' "$rec"
+}
+
+# With E2E_IMAGES_FILE, runs given the same file share one build.
+build_images() {
+  if [ -n "${E2E_IMAGES_FILE:-}" ]; then
+    E2E_IMAGES="$(lem_build_once "$E2E_IMAGES_FILE" build_record)"
+  else
+    E2E_IMAGES="$(build_record)"
+  fi
+  export E2E_IMAGES
   printf '%s\n' "$E2E_IMAGES" | sed 's/^/==> image /'
 }
 

@@ -255,6 +255,10 @@ check "e2e.yml: a push to main (no tier): every lane" test "$(e2e_lanes "$E2Y" "
 check "e2e.yml: the schedule (no tier): every lane" test "$(e2e_lanes "$E2Y" "" schedule "")" = "$E2E_EVERY"
 check "e2e.yml: a call naming no tier is the queue's" test "$(e2e_lanes "$E2Y" "" merge_group false)" = "$E2E_QUEUE_CP"
 check "e2e.yml: a pull request's call (tier fast): the Chromium shards alone" test "$(e2e_lanes "$E2Y" fast pull_request false)" = "$E2E_FAST"
+# One user's relay credentials cover a sixth of the suite, not half of it.
+check "gate.sh: a pull request's Chromium shards are e2e.yml's" \
+  test "$(sed -n 's/^E2E_CP_LANES_FAST="\(.*\)"$/\1/p' scripts/gate.sh | tr ' ' '\n')" = "$E2E_FAST"
+check "gate.sh: the queue's set starts with the same Chromium shards" grep -q '^E2E_CP_LANES_QUEUE="\$E2E_CP_LANES_FAST ' scripts/gate.sh
 check "e2e.yml: the tier input defaults to the queue's" bash -c 'grep -A3 "^      tier:$" "$1" | grep -qx "        default: queue"' _ "$E2Y"
 check "e2e.yml: the harness guards run on a lane the queue runs" bash -c '[ "$(grep -c "^        if: matrix.lanes == '"'"'samesite:2/3 allowance'"'"'$" "$1")" = 2 ]' _ "$E2Y"
 EP=/tmp/e2y
