@@ -318,6 +318,53 @@ outside_diff
 check "fresh: ~/.tmux.conf was not read: the server runs Lem's config" bash -c \
   "su -l $U -c 'tmux -S $RUN/lem-tmux/tmux.sock show -g prefix' </dev/null | grep -q 'C-b'"
 
+# ==== the terminal holder, started the way the engine starts it ==================================
+# The engine does not start it yet. The fixture calls the engine's start
+# function with itself as the holder, from a unit that has the engine unit's
+# NoNewPrivileges: what it shows is where the user manager puts the holder
+# and what the holder inherits, not that `lem` runs one.
+echo "==> holder: a transient unit of its own, asked for from a restricted unit"
+HSOCK="$RUN/lem-holder/holder.sock"
+as_user systemd-run --user --quiet --collect --unit=lemt-holder-starter -p NoNewPrivileges=yes \
+  /usr/local/bin/lem-installer-fixture holder-start
+for _ in $(seq 1 100); do [ -S "$HSOCK" ] && [ "$(show lemt-holder-starter.service LoadState)" = not-found ] && break; sleep 0.2; done
+if [ -S "$HSOCK" ]; then
+  ok "holder: started by a unit that runs with NoNewPrivileges, as lem-engine.service does"
+else
+  bad "holder: started by a unit that runs with NoNewPrivileges, as lem-engine.service does"
+  dump
+  su -l "$U" -c 'systemctl --user status lemt-holder-starter.service lem-pty-holder.service --no-pager -n 20' </dev/null 2>&1 | sed 's/^/       | /'
+fi
+hpid="$(show lem-pty-holder.service MainPID)"
+check "holder: lem-pty-holder.service is active [pid ${hpid:-none}]" bash -c \
+  "test \"$(show lem-pty-holder.service ActiveState)\" = active && test \"${hpid:-0}\" -gt 0"
+check "holder: the starter's unit has ended and is gone, the holder runs on" bash -c \
+  "test \"$(show lemt-holder-starter.service LoadState)\" = not-found && kill -0 ${hpid:-0}"
+check "holder: its control group is its own unit's, not the starter's or the engine's" bash -c \
+  "grep -q '/lem-pty-holder\.service\$' /proc/${hpid:-0}/cgroup && ! grep -Eq 'lemt-holder-starter|lem-engine' /proc/${hpid:-0}/cgroup"
+check "holder: it is not the engine's child or in its process group" bash -c \
+  "test \"\$(ps -o ppid= -p ${hpid:-0} | tr -d ' ')\" != \"$(engine_pid)\" && test \"\$(ps -o pgid= -p ${hpid:-0} | tr -d ' ')\" != \"\$(ps -o pgid= -p $(engine_pid) | tr -d ' ')\""
+check "holder: it did not inherit NoNewPrivileges, so sudo works in its shells" grep -qx $'NoNewPrivs:\t0' "/proc/${hpid:-0}/status"
+check "holder: its socket's directory is the user's alone" test "$(stat -c '%a %U' "$RUN/lem-holder" 2>/dev/null)" = "700 $U"
+check "holder: it answers its user" as_user lem-installer-fixture holder-probe "$HSOCK" answered
+# Root passes the directory's mode, so only the check of the peer stops it.
+check "holder: a peer of another uid (root) gets no answer" lem-installer-fixture holder-probe "$HSOCK" refused
+su -l "$U" -c 'systemctl --user restart lem-engine.service' </dev/null 2>/dev/null
+for _ in $(seq 1 50); do engine_on 0.1.0 && break; sleep 0.2; done
+check "holder: an engine restart leaves it running (same PID)" bash -c \
+  "test \"$(show lem-pty-holder.service MainPID)\" = \"${hpid:-0}\" && kill -0 ${hpid:-0}"
+su -l "$U" -c 'systemctl --user stop lem-engine.service' </dev/null 2>/dev/null
+check "holder: an engine stop leaves it running, with its socket (RuntimeDirectory=lem is the engine's alone)" bash -c \
+  "kill -0 ${hpid:-0} && test -S $HSOCK"
+su -l "$U" -c 'systemctl --user start lem-engine.service' </dev/null 2>/dev/null
+for _ in $(seq 1 50); do engine_on 0.1.0 && break; sleep 0.2; done
+check "holder: a second start finds it and starts nothing" bash -c \
+  "su -l $U -c 'lem-installer-fixture holder-start' </dev/null | grep -q '^holder ${hpid:-0} on $HSOCK\$'"
+su -l "$U" -c 'systemctl --user stop lem-pty-holder.service' </dev/null 2>/dev/null
+for _ in $(seq 1 25); do [ "$(show lem-pty-holder.service LoadState)" = not-found ] && break; sleep 0.2; done
+check "holder: stopped, the process is gone and the user manager has forgotten the unit" bash -c \
+  "! kill -0 ${hpid:-0} 2>/dev/null && test \"$(show lem-pty-holder.service LoadState)\" = not-found"
+
 # ==== reinstall ===================================================================================
 echo "==> reinstall"
 a0="$(engine_pid)" t0="$(tmux_pid)" s0="$(tree_sum)"

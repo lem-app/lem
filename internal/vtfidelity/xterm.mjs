@@ -4,11 +4,13 @@
 // The xterm.js half of TestFidelity. Terminals are made as the frame makes
 // its one. For each job one is fed what the engine's terminal handed on of a
 // recording, resized where the recording was. At each attach a second one,
-// used before and reset as the frame resets its own, is fed the snapshot and
-// then the bytes handed on between the offset the snapshot was cut at and the
-// attach, and the two are compared (phase "snapshot"). The second is then fed
-// the rest, as a browser that attached there would be, and compared with one
-// that was fed everything (phase "continued").
+// which has drawn another session and then everything up to the attach, as a
+// frame that fell behind has, is fed the snapshot as the frame takes one
+// mid-stream (its reset, the snapshot, its end) and then the bytes handed on
+// between the offset the snapshot was cut at and the attach, and the two are
+// compared (phase "snapshot"). The second is then fed the rest, as a browser
+// that attached there would be, and compared with one that was fed
+// everything (phase "continued").
 //
 //   node xterm.mjs JOBS.json
 //
@@ -19,19 +21,24 @@
 // snapshot }] }], cells and continued counting the cells compared in each
 // phase.
 import { readFileSync } from 'node:fs';
+import { SNAPSHOT_END, SNAPSHOT_RESET } from '../control/web/term.js';
 import { frameTerminal, write } from './frame.mjs';
 
-// A snapshot is drawn on a terminal that has been used and was then reset, as the frame resets its
-// one before each: whatever a reset leaves behind in xterm.js, the snapshot has to set right.
+// A snapshot is drawn on a terminal that has been used, as the frame's one has: whatever the
+// frame's reset leaves behind in xterm.js, the snapshot has to set right.
 const USED = '\x1b]2;an earlier title\x07' + 'an earlier line\r\n'.repeat(60)
     + '\x1b[?1h\x1b=\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[3g\x1b[5;9r\x1b[?6h\x1b[4h\x1b[?7l\x1b[?45h'
     + '\x1b(0\x1b)0\x0e\x1b[2 q\x1b[4;7H\x1b[1;3;4;7;9;38;5;3;48;2;1;2;3;58;5;6m\x1b7\x1b[?25l'
     + '\x1b[?1049h\x1b[?5h\x1b[?12h\x1b[3;3Hon the alternate screen\x1b[s\x1b]8;;http://example.test/\x07link';
-const SNAPSHOT_RESET = '\x18\x1bc\x1b[?25h';
 
-async function usedTerminal(cols, rows) {
-    const term = frameTerminal(cols, rows);
+// A terminal that drew another session and then everything handed on up to `to`, as a frame that
+// fell behind has, and was then reset as the frame resets its one before a snapshot: the snapshot
+// must replace all of it.
+async function usedTerminal(job, raw, resizes, to) {
+    const term = frameTerminal(job.cols, job.rows);
     await write(term, USED);
+    await write(term, '\x18\x1bc');
+    await feed(term, raw, resizes, 0, to);
     await write(term, SNAPSHOT_RESET);
     // The frame empties what it keeps of the program itself.
     term.title = '';
@@ -217,9 +224,11 @@ async function run(job) {
     for (const snap of job.snapshots) {
         await feed(a, raw, resizes, from, snap.cut);
         from = snap.cut;
-        const b = await usedTerminal(a.cols, a.rows);
+        const b = await usedTerminal(job, raw, resizes, snap.cut);
         const t0 = performance.now();
+        await write(b, SNAPSHOT_RESET);
         await write(b, readFileSync(snap.path));
+        await write(b, SNAPSHOT_END);
         ms = performance.now() - t0;
         // A snapshot is redrawn at every attach; a clipboard string in one would be a write, or a
         // question, the program never repeated.

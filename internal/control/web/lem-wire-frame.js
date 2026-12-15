@@ -213,7 +213,7 @@ export const FRAME_CONTRACT = Object.freeze({
           "optional": [
             "mode"
           ],
-          "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
+          "when": "only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6), and on a snapshot stream nothing at all; no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection"
         },
         "ping": {
           "dir": "D→frame",

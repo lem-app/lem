@@ -26,7 +26,8 @@ import { navigate, useRoute, WORKSPACES_PATH } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { MAX_WORKSPACES, panesOf, type Item } from '@/runtime/layout/model';
 import { tile } from '@/runtime/layout/tile';
-import type { Tab } from '@/runtime/workspace';
+import { isSuspended, type Tab } from '@/runtime/workspace';
+import { SUSPENDED_TEXT } from './conn';
 import { AttentionDot, NEEDS_YOU, useAttention } from './TabSignals';
 import {
   DRAG_START,
@@ -48,6 +49,12 @@ export function workspaceLabel(w: Item, tabs: readonly Tab[]): string {
   if (first === undefined) return 'New workspace';
   const name = tabs.find((t) => t.id === first)?.label ?? 'Pane';
   return ps.length > 1 ? `${name} +${ps.length - 1}` : name;
+}
+
+// A workspace with a pane that will connect anew when shown: said in words, where its name is.
+export function hasSuspended(w: Item, tabs: readonly Tab[]): boolean {
+  const ids = panesOf(w.root);
+  return tabs.some((t) => ids.includes(t.id) && isSuspended(t));
 }
 
 export function Thumb({ w, current, className }: { w: Item; current: boolean; className?: string }) {
@@ -284,7 +291,8 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
           const current = onView && w.id === t.current.id;
           const count = panesOf(w.root).length;
           const needs = attention[i] === true;
-          const name = `${label}, workspace ${i + 1} of ${n}, ${count === 1 ? '1 pane' : `${count} panes`}${needs ? NEEDS_YOU : ''}`;
+          const suspended = hasSuspended(w, tabs);
+          const name = `${label}, workspace ${i + 1} of ${n}, ${count === 1 ? '1 pane' : `${count} panes`}${suspended ? `, ${SUSPENDED_TEXT.title}` : ''}${needs ? NEEDS_YOU : ''}`;
           const target = drop === w.id;
           const dragged = reorder?.id === w.id;
           const line = reorder !== null && !dragged && reorder.to === i;
@@ -321,7 +329,9 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
                 )}
                 aria-label={name}
                 aria-current={current ? 'true' : undefined}
-                title={mount === 'strip' ? label : undefined}
+                title={
+                  mount === 'strip' ? (suspended ? `${label}, ${SUSPENDED_TEXT.title}` : label) : undefined
+                }
                 // The press is the entry's (a click or a drag): the keyboard's Enter clicks.
                 onClick={(e) => {
                   if (e.detail === 0) go(w.id);
@@ -333,6 +343,14 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
                   <>
                     <Thumb w={w} current={current} />
                     <span className="truncate">{label}</span>
+                    {suspended && (
+                      <span
+                        className="ml-auto shrink-0 text-xs font-normal text-muted-foreground"
+                        data-testid="workspace-suspended"
+                      >
+                        {SUSPENDED_TEXT.title}
+                      </span>
+                    )}
                   </>
                 )}
               </button>

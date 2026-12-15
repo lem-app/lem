@@ -4,16 +4,10 @@
 package tmux
 
 import (
-	"bufio"
-	"bytes"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"unicode"
 
-	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 )
 
 // tmux format-expands -c and -s, so "#(...)" executes, and a trailing ';' separates commands.
@@ -31,55 +25,12 @@ func unsafeForTmux(s string) bool {
 
 // tmux receives the resolved string, never the input.
 func ResolveCwd(in string, uid uint32, home string) (string, error) {
-	if in == "" {
-		in = home
-	}
-	if !filepath.IsAbs(in) {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd must be an absolute path", in)
-	}
-	if unsafeForTmux(in) {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd contains a character that is not allowed", in)
-	}
-	resolved, err := filepath.EvalSymlinks(in)
-	if err != nil {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd does not exist", err.Error())
-	}
-	if unsafeForTmux(resolved) {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd contains a character that is not allowed", resolved)
-	}
-	fi, err := os.Stat(resolved)
-	if err != nil || !fi.IsDir() {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd is not a directory", resolved)
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != uid {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd is not owned by the engine's user", resolved)
-	}
-	return resolved, nil
+	return hostuser.ResolveCwd(in, uid, home, unsafeForTmux)
 }
 
-// Shell and home come from here, never from $SHELL or $HOME.
-type Account struct {
-	UID   uint32
-	Home  string
-	Shell string
-}
+type Account = hostuser.Account
 
-func parsePasswd(b []byte, uid uint32) (Account, bool) {
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	for sc.Scan() {
-		f := strings.Split(sc.Text(), ":")
-		if len(f) != 7 {
-			continue
-		}
-		n, err := strconv.ParseUint(f[2], 10, 32)
-		if err != nil || uint32(n) != uid {
-			continue
-		}
-		if !filepath.IsAbs(f[5]) || !filepath.IsAbs(f[6]) {
-			return Account{}, false
-		}
-		return Account{UID: uid, Home: f[5], Shell: f[6]}, true
-	}
-	return Account{}, false
+// tmux checks its default socket directory, never a -S path.
+func checkSocketDir(sock string, uid int) error {
+	return hostuser.CheckSocketDir("tmux socket", sock, uid, 0o022)
 }

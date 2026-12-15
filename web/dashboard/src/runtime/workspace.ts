@@ -76,9 +76,31 @@ import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { V2 } from './workspace-format';
 import type { SyncedDoc } from './workspace-sync';
-import { ReconnectLimiter } from './reconnect';
+import { ReconnectLimiter, resourceKey } from './reconnect';
 import { stoppedUnexpectedly } from './crash-mark';
 import { ResourceConnection } from './connection';
+import { CAPS, toSuspend, type LivePane, type Why } from './caps';
+
+// Why a pane holds no frame and no connection though it had them: the caps (caps.ts), the
+// person's own press on Suspend, or a connection that died while the page was away.
+export type Suspended = Why | 'asked' | 'slept';
+
+// Showing the pane connects it again, so it reads as suspended only while nothing else is in
+// the way (its machine offline, its share over).
+export const isSuspended = (t: Pick<Tab, 'idle' | 'suspended'>): boolean =>
+  t.idle === 'ready' && t.suspended !== undefined;
+
+// How often the caps are looked at again when nothing else changes: a pane left alone turns idle
+// with no event to say so.
+export const TICK_MS = 15_000;
+// A tick this late means the page did not run: the computer slept, or the browser held the tab.
+const LATE_MS = 10_000;
+// How long after the page is back a dead connection still counts as lost while it was away:
+// signaling has to come back first, and only then is a dead connection found.
+export const BACK_MS = 60_000;
+// How long the page has to stay narrow before the phone's caps apply: a window dragged across
+// the breakpoint, or a tablet turned and turned back, suspends nothing.
+export const NARROW_MS = 30_000;
 
 interface TabBase {
   id: string;
@@ -89,6 +111,9 @@ interface TabBase {
   label: string;
   guest?: GuestInfo;
   elsewhere?: true;
+  suspended?: Suspended;
+  // Its connection was relay only by the person's choice, which a resume keeps.
+  relayOnly?: true;
 }
 
 export interface GuestInfo {
@@ -306,6 +331,15 @@ export class Workspaces {
   // The shared apps that the load after a crash found in its first layout, until resumed: what
   // the stopped page would have started again. Null until that layout is taken.
   private held: Set<string> | null = null;
+  // When each live pane was last on screen or in the workspace shown, by the wall clock. Written
+  // only from this page's own layout: no frame message reaches it.
+  private readonly last = new Map<string, number>();
+  // Since when the page has been narrow, by the wall clock; a page that started narrow always was.
+  private narrowAt = -Infinity;
+  private sized = false;
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  private tickAt = 0;
+  private backAt = -Infinity;
 
   constructor(
     cfg: DashboardConfig,
@@ -329,6 +363,16 @@ export class Workspaces {
     }
     this.view = { ...this.view, rail: readRail(store, userId) };
     this.copy = new ProgramCopy(store, userId);
+    this.signal.addEventListener('abort', () => this.stopTicker(), { once: true });
+    if (typeof document !== 'undefined')
+      document.addEventListener(
+        'visibilitychange',
+        () => {
+          if (document.visibilityState === 'visible') this.backAt = Date.now();
+          this.refresh();
+        },
+        { signal: this.signal },
+      );
     // Use here is that other page's own: here the pane stays as it is, so this path never makes a
     // second connected pane.
     if (store !== null && typeof window !== 'undefined') {
@@ -368,9 +412,156 @@ export class Workspaces {
       this.view.focus = p.focus;
     }
     if (this.autoNext) this.autos++;
-    if (v.tabs !== undefined) this.watchEnds();
+    // Before anyone is told, so before a frame is mounted: however fast panes are shown, the
+    // frames on the page are never more than the cap.
+    const put = this.settle();
+    if (v.tabs !== undefined || put) this.watchEnds();
     for (const fn of this.listeners) fn();
     this.wake();
+  }
+
+  // The caps again, when what they depend on changed without an update: the screen, the clock.
+  private refresh(): void {
+    if (this.settle()) {
+      this.watchEnds();
+      for (const fn of this.listeners) fn();
+    }
+    this.wake();
+  }
+
+  private keptIds(): Set<string> {
+    const kept = new Set<string>();
+    if (this.shown) for (const id of this.onScreen()) if (id !== null && id !== '') kept.add(id);
+    if (this.v2)
+      for (const k of leaves(currentOf(this.model, this.current, this.currentAt).item.root).map(keyOf))
+        if (k !== '') kept.add(k);
+    return kept;
+  }
+
+  // Suspends what the caps say (caps.ts). True when a pane was suspended.
+  private settle(): boolean {
+    if (this.signal.aborted) return false;
+    const now = Date.now();
+    const screen = new Set(this.shown ? this.onScreen() : []);
+    const kept = this.keptIds();
+    const live: LivePane[] = [];
+    const ids = new Set<string>();
+    for (const t of this.view.tabs) {
+      ids.add(t.id);
+      // A pane about to be framed counts already: its frame comes after this, not before.
+      const starting = screen.has(t.id) && (this.activating.has(t.id) || this.wakes(t));
+      if (t.idle !== null && !starting) continue;
+      if (kept.has(t.id) || !this.last.has(t.id)) this.last.set(t.id, now);
+      live.push({
+        id: t.id,
+        kept: kept.has(t.id),
+        last: this.last.get(t.id) ?? now,
+        idles: t.ref.kind === 'terminal' || t.guest !== undefined,
+      });
+    }
+    for (const id of [...this.last.keys()]) if (!ids.has(id)) this.last.delete(id);
+    const phone = this.narrow && now - this.narrowAt >= NARROW_MS;
+    const out = toSuspend(live, now, phone ? CAPS.phone : CAPS.wide);
+    let put = false;
+    const tabs = this.view.tabs.map((t): Tab => {
+      const why = out.get(t.id);
+      if (why === undefined || t.idle !== null) return t;
+      put = true;
+      return this.away(t, why);
+    });
+    if (put) this.view = { ...this.view, tabs };
+    if (this.view.tabs.some((t) => t.idle === null)) this.startTicker();
+    else this.stopTicker();
+    if (put && !this.hasFrames()) this.dropLock();
+    return put;
+  }
+
+  // Its connection closed and its frame removed; what is left is a pane that connects, as for the
+  // first time, when it is shown.
+  private away(t: FramedTab, why: Suspended): Tab {
+    const relayOnly = t.conn.snapshot.transport === 'relay';
+    t.conn.close('user');
+    const tab: IdleTab = {
+      id: t.id,
+      seq: t.seq,
+      machineId: t.machineId,
+      machineAlias: t.machineAlias,
+      ref: t.ref,
+      label: t.label,
+      ...(t.guest === undefined ? {} : { guest: t.guest }),
+      suspended: why,
+      ...(relayOnly ? { relayOnly: true as const } : {}),
+      // Someone else's: ready again only when the list of what is shared still has its share.
+      idle: t.guest !== undefined && this.v2 ? 'unchecked' : 'ready',
+      item: t.item,
+      since: stamp(),
+      conn: null,
+      host: null,
+    };
+    return tab.guest !== undefined && this.v2 && this.lastShared?.state === 'ok'
+      ? this.byShare(tab, this.lastShared.value)
+      : tab;
+  }
+
+  private putAway(tabId: string, why: Suspended): void {
+    const t = this.view.tabs.find((x) => x.id === tabId);
+    if (t === undefined || t.idle !== null || this.signal.aborted) return;
+    const away = this.away(t, why);
+    this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? away : x)) });
+    if (!this.hasFrames()) this.dropLock();
+  }
+
+  // The person's own press on Suspend.
+  suspend(tabId: string): void {
+    this.putAway(tabId, 'asked');
+  }
+
+  // Suspended by the person: showing it does not resume it, wherever and however often it is
+  // shown; Resume does. Suspend is offered on a pane that stopped, and a pane stops when its
+  // reloads are spent: were showing it enough, Suspend would be a reload nothing counts.
+  parked(t: Tab): boolean {
+    return isSuspended(t) && t.suspended === 'asked';
+  }
+
+  // How long until Resume may connect a pane the person suspended; 0 when it may now. Resume is a
+  // reload of the pane like any other, so it takes from the same limit.
+  resumeIn(t: Tab): number {
+    return this.limiter.freeIn(resourceKey(t.machineId, t.ref.id));
+  }
+
+  private startTicker(): void {
+    if (this.ticker !== null) return;
+    this.tickAt = Date.now();
+    this.ticker = setInterval(() => {
+      const now = Date.now();
+      if (now - this.tickAt > TICK_MS + LATE_MS) this.backAt = now;
+      this.tickAt = now;
+      this.refresh();
+    }, TICK_MS);
+  }
+
+  private stopTicker(): void {
+    if (this.ticker !== null) clearInterval(this.ticker);
+    this.ticker = null;
+  }
+
+  // The page is hidden, or has just come back from being hidden or from the computer's sleep.
+  private asleep(): boolean {
+    const now = Date.now();
+    return (
+      document.visibilityState === 'hidden' ||
+      now - this.backAt < BACK_MS ||
+      (this.ticker !== null && now - this.tickAt > TICK_MS + LATE_MS)
+    );
+  }
+
+  // A connection that died while the page was away is made again only for a pane on screen or
+  // in the workspace shown. Every pane reconnecting at once on return would ask for more permits
+  // than the control plane gives, for panes nobody is looking at; those are suspended instead.
+  private revive(tabId: string): boolean {
+    if (!this.asleep() || this.keptIds().has(tabId)) return true;
+    this.putAway(tabId, 'slept');
+    return false;
   }
 
   private tilesOf(): Tiles {
@@ -902,6 +1093,7 @@ export class Workspaces {
         liveness: true,
         queue: this.queue,
         shown: () => this.shown && this.onScreen().includes(tabId),
+        revive: () => this.revive(tabId),
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
       });
@@ -989,14 +1181,16 @@ export class Workspaces {
   }
 
   setNarrow(narrow: boolean): void {
-    if (narrow === this.narrow) return;
+    if (narrow === this.narrow && this.sized) return;
+    this.narrowAt = this.sized && narrow ? Date.now() : -Infinity;
+    this.sized = true;
     this.narrow = narrow;
-    this.wake();
+    this.refresh();
   }
 
   setShown(shown: boolean): void {
     this.shown = shown;
-    this.wake();
+    this.refresh();
   }
 
   elsewhere(tabId: string): void {
@@ -1129,44 +1323,50 @@ export class Workspaces {
     let changed = false;
     const tabs = this.view.tabs.map((t): Tab => {
       if (t.guest === undefined || t.idle === null || t.elsewhere === true) return t;
-      const s = shared.value.find((x) => x.id === t.guest?.shareId);
-      const fits =
-        s !== undefined &&
-        s.machine_id === t.machineId &&
-        s.resource === t.ref.id &&
-        isAppShare(s) === (t.ref.kind === 'app') &&
-        (t.ref.kind === 'app') === (s.role === 'app.user');
-      let next: Tab;
-      if (s === undefined || !fits) next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
-      else if (s.state === 'active' && (!isAppShare(s) || s.upstream !== undefined)) {
-        const label = resourceName(s);
-        next = {
-          ...t,
-          idle: 'ready',
-          item: shareItem(s, label),
-          label,
-          machineAlias: ownersMachine(s),
-          guest: guestInfo(s, ownerName(s)),
-        };
-      } else if (s.state === 'active') {
-        next = t.idle === 'offline' ? t : { ...t, idle: 'offline' };
-      } else if (isPending(s)) {
-        next = t.idle === 'pending' ? t : { ...t, idle: 'pending' };
-      } else next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
-      const same =
-        next.idle === t.idle &&
-        next.label === t.label &&
-        next.machineAlias === t.machineAlias &&
-        JSON.stringify(next.guest) === JSON.stringify(t.guest) &&
-        JSON.stringify(next.item) === JSON.stringify(t.item);
-      if (same) return t;
-      changed = true;
+      const next = this.byShare(t, shared.value);
+      if (next !== t) changed = true;
       return next;
     });
     if (!changed) return;
     if (auto) this.auto();
     this.update({ tabs });
     this.autoDone();
+  }
+
+  // What the list of what is shared with the user makes of a share's pane that has no frame;
+  // the same object when nothing changes.
+  private byShare(t: IdleTab, shared: readonly ShareItem[]): Tab {
+    const s = shared.find((x) => x.id === t.guest?.shareId);
+    const fits =
+      s !== undefined &&
+      s.machine_id === t.machineId &&
+      s.resource === t.ref.id &&
+      isAppShare(s) === (t.ref.kind === 'app') &&
+      (t.ref.kind === 'app') === (s.role === 'app.user');
+    let next: Tab;
+    if (s === undefined || !fits) next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
+    else if (s.state === 'active' && (!isAppShare(s) || s.upstream !== undefined)) {
+      const label = resourceName(s);
+      next = {
+        ...t,
+        idle: 'ready',
+        item: shareItem(s, label),
+        label,
+        machineAlias: ownersMachine(s),
+        guest: guestInfo(s, ownerName(s)),
+      };
+    } else if (s.state === 'active') {
+      next = t.idle === 'offline' ? t : { ...t, idle: 'offline' };
+    } else if (isPending(s)) {
+      next = t.idle === 'pending' ? t : { ...t, idle: 'pending' };
+    } else next = t.idle === 'ended' ? t : { ...t, idle: 'ended' };
+    const same =
+      next.idle === t.idle &&
+      next.label === t.label &&
+      next.machineAlias === t.machineAlias &&
+      JSON.stringify(next.guest) === JSON.stringify(t.guest) &&
+      JSON.stringify(next.item) === JSON.stringify(t.item);
+    return same ? t : next;
   }
 
   private onScreen(): readonly (string | null)[] {
@@ -1176,19 +1376,17 @@ export class Workspaces {
     return v.layout === 'single' || this.narrow ? [narrowTab(v)] : v.panes;
   }
 
+  // On screen, it would be started by wake.
+  private wakes(t: Tab): t is IdleTab {
+    return t.idle === 'ready' && t.elsewhere !== true && !this.heldAfterCrash(t) && t.suspended !== 'asked';
+  }
+
   private wake(): void {
     if (!this.shown || this.signal.aborted) return;
     const v = this.view;
     for (const id of this.onScreen()) {
       const t = v.tabs.find((x) => x.id === id);
-      if (
-        t !== undefined &&
-        t.idle === 'ready' &&
-        t.elsewhere !== true &&
-        !this.activating.has(t.id) &&
-        !this.heldAfterCrash(t)
-      )
-        void this.activate(t);
+      if (t !== undefined && this.wakes(t) && !this.activating.has(t.id)) void this.activate(t);
     }
   }
 
@@ -1196,10 +1394,20 @@ export class Workspaces {
     return t.idle === 'ready' && this.held?.has(t.id) === true;
   }
 
-  // The user's own press on the held pane's Resume.
+  // The user's own press on Resume, of a pane held after a crash or one they suspended.
   resume(tabId: string): void {
-    if (this.held?.delete(tabId) !== true) return;
-    this.update({});
+    if (this.signal.aborted) return;
+    if (this.held?.delete(tabId) === true) {
+      this.update({});
+      return;
+    }
+    const t = this.view.tabs.find((x) => x.id === tabId);
+    if (t === undefined || !this.parked(t)) return;
+    if (!this.limiter.take(resourceKey(t.machineId, t.ref.id))) return;
+    // No longer the person's to resume: on screen, it connects as any suspended pane does.
+    const next: Tab = { ...t };
+    delete next.suspended;
+    this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? next : x)) });
   }
 
   private async activate(t: IdleTab): Promise<void> {
@@ -1210,7 +1418,7 @@ export class Workspaces {
       const framed = await this.frame(
         t.machineId,
         item,
-        'auto',
+        t.relayOnly === true ? 'relay' : 'auto',
         t.id,
         () => this.view.tabs.some((x) => x.id === t.id && x.idle !== 'ended'),
         t.guest,
@@ -1228,6 +1436,8 @@ export class Workspaces {
         return;
       }
       const tab: FramedTab = { ...now, idle: null, item, ...framed };
+      delete tab.suspended;
+      delete tab.relayOnly;
       this.update({ tabs: this.view.tabs.map((x) => (x.id === t.id ? tab : x)) });
     } catch {
       // Signed out meanwhile: closeAll has removed the tab.

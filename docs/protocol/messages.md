@@ -155,7 +155,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 |---|---|---|---|---|
 | `init` | D→frame | once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says "copy":false and the engine starts no watch for it; absent is not Off. path (an app's): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one | `user_id` `str16`; `machine_id` `str16`; and exactly one of {`kind` `"terminal"`; `resource_id` `terminal_id`; `scroll?` boolean; `copy?` boolean; `copy_off?` boolean} \| {`kind` `"app"`; `resource_id` `app_id`; `upstream` {port: `port`, family: `family`}; `path?` string `^/(?:(?:(?:[!"$&-\-0->@-\[\]\^`-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABDEabde]))(?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*\|\.(?:[!"$&-\-0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))(?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*\|\.\.(?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))+\|_(?:[!"$&-.0->@-\[\]\^`-~](?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*)?\|__(?:[!"$&-.0->@AC-KM-\[\]-ac-km-~](?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*)?\|__[Bb](?:[!"$&-.0->@AC-HJ-\[\]-ac-hj-~](?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*)?\|__[Ll](?:[!"$&-.0->@-DF-\[\]-df-~](?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*)?\|__[Ll][Ee](?:[!"$&-.0->@-LN-\[\]-ln-~](?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*)?)(?:/(?:(?:[!"$&-\-0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))(?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*\|\.(?:[!"$&-\-0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))(?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))*\|\.\.(?:[!"$&-.0->@-\[\]-~]\|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]\|2[0-9A-Da-d]\|5[0-9ABD-Fabd-f]))+)?)*)?(?:\?(?:[!"$&-\[\]-~]\|%[0-9A-Fa-f]{2})*)?$` 0..2048 B} | — |
 | `prepare` | D→frame | D decided to connect; the frame makes a fresh certificate and reports fp | none | — |
-| `offer` | D→frame | only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6); no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport`; `mode?` `"view"` | — |
+| `offer` | D→frame | only after D verified HP. mode (a terminal's): view when the connection's permit only views (connection.create.response's mode is view, a guest's Can view share); absent, the connection controls (the owner's, or a guest's control permit). With view the frame opens its terminal stream as a view stream for this connection: it draws at the size the engine gives (SYN reply, terminal tag 7), scaled to fit, and sends nothing but history requests (tag 6), and on a snapshot stream nothing at all; no typing, paste, resize, scroll or program copy. Any other value is no offer; an app frame given mode makes no connection | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers`; `transport` `transport`; `mode?` `"view"` | — |
 | `ice` | both | trickled candidates; at most 100 per cid, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — |
 | `restart` | D→frame | an ICE restart of the frame's open connection: the host's new offer for cid, after D verified HP again and that its fp_H is the original offer's, with the fresh ice_servers of signaling connection.restarting. The frame takes it only for its own cid, with its session open and no restart of its own in flight, and only when the offer's fp_H (strict grammar) is the one of the offer it opened the connection with; anything else ends the connection. It keeps its certificate and its ICE transport policy (relay only stays relay only, and its candidate filter applies), takes the fresh servers, and answers with answer (fp_b unchanged) and ice, at most 100 candidates each way again. Then it answers the host's stream-0 session.ping once with session.pong | `cid` `id16`; `sdp` `sdp`; `ice_servers` `ice_servers` | — |
 | `close` | D→frame | D ends the connection | `cid` `id16`; `reason` `"user"` \| `"host"` \| `"revoked"` \| `"signout"` \| `"error"` | — |
@@ -436,6 +436,72 @@ Tag 6: open snapshots the active pane's history and screen, page reads it from t
 back (from counts the lines already read), close drops it. Text is SGR and characters only, each
 answer starting from the default attributes; answers come in request order, one DAT each, none for
 close. Vectors: `protocol/vectors/wire/terminal-history.json`, `terminal-size.json`.
+
+### Terminal stream: a snapshot stream
+
+An engine that keeps each terminal's screen and scrollback itself says `"snapshot":true` in its SYN
+reply, beside `"copy"` and a view's `"cols","rows"`, and never `"scroll"` or `"history"`: the
+frame goes by `snapshot` alone and ignores those two with it. What a stream is, its first SYN reply
+says: a later one changes nothing. On such a stream the frame sends tag
+0 (what the user types, pastes, and the mouse and focus reports a program asked for) and tag 4,
+never tag 5 or 6, and a view sends nothing. It sends no answer to anything the output asks (device
+attributes, status and cursor reports, mode and setting requests, version, colour and clipboard
+queries): the engine answers those from its own terminal state, once, however many frames are
+attached. That goes with the bytes: output of a snapshot stream is never answered, into whatever
+stream is open when the frame's terminal reaches it, and tmux's output is answered only into the
+stream it came on. Tags 0 to 4 and 7 are as above;
+the engine also sends:
+
+| Tag | Direction | Payload |
+|---|---|---|
+| 8 snapshot | engine→frame | op u8: 1 begin and 3 end, nothing more; 2 chunk, then 1 or more bytes of the snapshot's text; at most 32 KiB in all |
+| 9 notice | engine→frame | count u8 (1..8), then count items: kind u8, length u8, then length bytes |
+
+Tag 8. A snapshot is begin, chunks, end, with no other DAT of the stream between them (the frame
+drops a tag 1 that comes there, and a chunk or an end with no begin). The chunks together are VT
+text that draws the terminal on an empty one of the stream's size: the title (OSC 2) and the
+program's last OSC 7501 root record when there are any, the primary screen with its scrollback,
+then the alternate screen when it is showing, the modes and the cursor. It holds no OSC 52 and no
+query. Chunks may be cut between any two bytes of the text, and every DAT of a snapshot, its begin
+and end too, counts against the stream's window until the frame's terminal has parsed it. A snapshot
+ends where no sequence is open: the frame ends one that is, at a snapshot's end and at the end of
+every stream, so nothing of a snapshot carries into what follows it. The first DATs after the SYN reply are a snapshot; tag 1 after its end carries
+the program's output from the byte the snapshot was cut at. The engine may send another snapshot at
+any time (a frame that fell behind): at each begin the frame empties its terminal, scrollback,
+program state and the colours a program set (OSC 4, 10, 11, 12) included, and draws nothing until
+the end, or until the stream ends. On a view the engine sends tag 7 before a begin whose size
+differs from the last it gave.
+
+Tag 9. One notice is one line of a fixed height, shown for 5 seconds outside the terminal's grid
+and under the frame's own bars, in the frame's own words, which are never cut: where the line is too
+long a name is cut inside its box, and where that is not enough the frame says the notice without
+names ("3 joined, 2 left"). An item of an
+unknown kind or a wrong length makes the whole DAT no notice. A notice is told, nothing more: it
+grants and withholds nothing, and kind 6 changes no rule of program copy, which the engine and the
+dashboard enforce by their own messages. The next notice shows no sooner than 5 seconds after the
+last one went; of those that arrive before then the frame keeps the latest and drops the others, so
+an engine puts what belongs together in one notice.
+
+| Kind | Item's bytes | Shown as |
+|---|---|---|
+| 1 | a name | name joined (can type) |
+| 2 | a name | name joined (viewing) |
+| 3 | a name | name now viewing |
+| 4 | a name | name left |
+| 5 | a name | name left (could type) |
+| 6 | none | program copy paused |
+| 7 | count u16, 1 or more | count more left |
+| 8 | count u16, 1 or more | count more viewing |
+
+A name is 1 to 160 bytes of UTF-8 with no C0 control or DEL. The frame shows it as text, never as
+markup, in a box of its own with no quotes: the box is what says where a name starts and ends. Of a
+name the frame keeps letters (Unicode Lu, Ll, Lt, Lo, and the modifier letters that are ordinary
+parts of names, such as the Japanese iteration and length marks and the Arabic tatweel; not the
+spacing modifiers), decimal digits, at most 2 combining marks (Mn, Mc) after a letter or digit, the
+space, and `- . _ @ +`. That keeps out markup, separators and the plainest lookalikes of quotes; it
+does not claim that no kept letter draws like a quote, a bar or a parenthesis, which letters of
+several scripts do. A name is cut to 40 characters, and shown as someone when no letter or digit is
+left. Vectors: `protocol/vectors/wire/terminal-snapshot.json`, `terminal-notice.json`.
 
 ## App discovery's sealed answer (not readable by the control plane)
 

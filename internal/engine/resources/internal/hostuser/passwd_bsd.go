@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-package tmux
+package hostuser
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 // On macOS gecos is the Full Name and may hold ':', so the line is read from both ends.
 // `id -P 501` first looks up a user named 501, so the uid must match.
-func parseMasterPasswd(out []byte, uid uint32) (Account, error) {
+func ParseMasterPasswd(out []byte, uid uint32) (Account, error) {
 	s, ok := strings.CutSuffix(string(out), "\n")
 	if !ok || strings.ContainsAny(s, "\n\r\x00") {
 		return Account{}, fmt.Errorf("id -P: not one line: %q", out)
@@ -39,18 +39,18 @@ func parseMasterPasswd(out []byte, uid uint32) (Account, error) {
 	return Account{UID: uid, Home: home, Shell: shell}, nil
 }
 
-const fallbackShell = "/bin/zsh"
+const FallbackShell = "/bin/zsh"
 
 // Falls back rather than fails: an offline network account or a slow opendirectoryd at
 // LaunchAgent start would otherwise make lem engine run exit at every restart.
-func lookupAccountBSD(ctx context.Context, uid uint32,
+func LookupAccountBSD(ctx context.Context, uid uint32,
 	idP func(context.Context) ([]byte, error),
 	home func(uint32) (string, uint32, error),
 ) (Account, error) {
 	out, err := idP(ctx)
 	if err == nil {
 		var a Account
-		if a, err = parseMasterPasswd(out, uid); err == nil {
+		if a, err = ParseMasterPasswd(out, uid); err == nil {
 			return a, nil
 		}
 	}
@@ -69,14 +69,14 @@ func lookupAccountBSD(ctx context.Context, uid uint32,
 		case r.uid != uid || !filepath.IsAbs(r.home):
 			return Account{}, fmt.Errorf("no account entry for uid %d: %v; user database: uid %d, home %q", uid, err, r.uid, r.home)
 		}
-		log.Printf("tmux: id -P for uid %d: %v; home %s from the user database, shell %s", uid, err, r.home, fallbackShell)
-		return Account{UID: uid, Home: r.home, Shell: fallbackShell}, nil
+		log.Printf("account: id -P for uid %d: %v; home %s from the user database, shell %s", uid, err, r.home, FallbackShell)
+		return Account{UID: uid, Home: r.home, Shell: FallbackShell}, nil
 	case <-ctx.Done():
 		return Account{}, fmt.Errorf("no account entry for uid %d: %v; user database: %w", uid, err, ctx.Err())
 	}
 }
 
-func parseBootSessionUUID(s string) (string, error) {
+func ParseBootSessionUUID(s string) (string, error) {
 	if len(s) != 36 {
 		return "", fmt.Errorf("kern.bootsessionuuid: %q is not a UUID", s)
 	}

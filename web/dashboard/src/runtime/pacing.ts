@@ -49,7 +49,13 @@ function started(s: State, resource: string, t: number): number[] {
 // not, but a resource that has had its starts does not hold the others up.
 function next(s: State, waiting: readonly Waiter[], t: number): { w: Waiter; at: number } | null {
   refill(s, t);
-  const all = Math.max(t, s.last + START_GAP_MS, s.hold, s.tokens >= 1 ? t : s.at + REFILL_MS);
+  // A count below nothing (charge) is first made up, a refill at a time.
+  const all = Math.max(
+    t,
+    s.last + START_GAP_MS,
+    s.hold,
+    s.tokens >= 1 ? t : s.at + (1 - s.tokens) * REFILL_MS,
+  );
   let best: { w: Waiter; at: number; shown: boolean } | null = null;
   for (const w of waiting) {
     const list = started(s, w.resource, all);
@@ -66,11 +72,16 @@ function next(s: State, waiting: readonly Waiter[], t: number): { w: Waiter; at:
   return best;
 }
 
-function start(s: State, w: Waiter, t: number): void {
+// One permit request leaves at t.
+function spend(s: State, t: number): void {
   refill(s, t);
   s.tokens--;
   s.last = t;
-  started(s, w.resource, t).push(t);
+}
+
+function start(s: State, resource: string, t: number): void {
+  spend(s, t);
+  started(s, resource, t).push(t);
 }
 
 // The rules alone: every method is told the time, and nothing here sets a timer.
@@ -104,7 +115,7 @@ export class Pacer {
     const n = next(this.s, this.waiting, now);
     if (n === null || n.at > now) return null;
     this.remove(n.w);
-    start(this.s, n.w, now);
+    start(this.s, n.w.resource, now);
     return n.w;
   }
 
@@ -123,20 +134,32 @@ export class Pacer {
       const n = next(s, left, t);
       if (n === null) return out;
       t = n.at;
-      start(s, n.w, t);
+      start(s, n.w.resource, t);
       out.set(n.w, t - now);
       left = left.filter((x) => x !== n.w);
     }
   }
 
-  // A start the control plane turned away issued nothing, so it costs nothing. The next start
+  // A permit request that waited for no turn (a pane that found no direct path asks again, for
+  // the relay) is counted all the same: the starts after it wait for what it took. It is the
+  // same start of its resource asking a second time, so the resource's own count is left alone.
+  charge(now: number): void {
+    spend(this.s, now);
+  }
+
+  // A request the control plane turned away issued nothing, so it costs nothing. The next start
   // waits a refill's time all the same: the control plane's count is shared with this person's
   // other pages, and asking again at once would only be refused again.
-  refund(resource: string, now: number): void {
+  uncharge(now: number): void {
     refill(this.s, now);
     this.s.tokens = Math.min(BUCKET, this.s.tokens + 1);
-    started(this.s, resource, now).pop();
     this.s.hold = now + REFILL_MS;
+  }
+
+  // A start turned away: its request, and its place in its resource's count.
+  refund(resource: string, now: number): void {
+    this.uncharge(now);
+    started(this.s, resource, now).pop();
   }
 }
 
@@ -193,6 +216,18 @@ export class StartQueue {
 
   refund(resource: string): void {
     this.pacer.refund(resource, this.now());
+    this.pump();
+  }
+
+  charge(): void {
+    if (this.signal.aborted) return;
+    this.pacer.charge(this.now());
+    this.pump();
+  }
+
+  uncharge(): void {
+    if (this.signal.aborted) return;
+    this.pacer.uncharge(this.now());
     this.pump();
   }
 

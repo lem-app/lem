@@ -8,6 +8,8 @@
 // so no title is reported; a paste loses ESC and C1, since xterm brackets a paste without stripping
 // ESC
 // and a pasted ESC[201~ would end the bracket early.
+// On a snapshot stream the bytes are the program's own, with no tmux between, and no query in
+// them is answered at all: the engine answers from its own terminal state.
 
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
@@ -22,6 +24,8 @@ const TAG_RESIZE = 4;
 const TAG_SCROLL = 5;
 const TAG_HISTORY = 6;
 const TAG_SIZE = 7;
+const TAG_SNAPSHOT = 8;
+const TAG_NOTICE = 9;
 
 // No user name or password: https://bank.example@evil.example/ reads as the bank.
 export function safeLink(uri) {
@@ -366,6 +370,289 @@ export function synHistory(payload, view = false) {
     }
 }
 
+// The engine keeps the terminal's screen and history itself and sends them as snapshots: the
+// history is then xterm's own scrollback, and tmux's extras (tags 5 and 6) are not used.
+export function synSnapshot(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.snapshot === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+export function snapshotSends(tag) {
+    return tag === TAG_STDIN || tag === TAG_RESIZE;
+}
+
+// Must match wire/termsnapshot.go and protocol/vectors/wire/terminal-snapshot.json.
+export const SNAPSHOT = Object.freeze({ begin: 1, chunk: 2, end: 3, head: 2, maxChunk: 32768 });
+
+export function snapshotMessage(p) {
+    if (p.byteLength < SNAPSHOT.head || p.byteLength > SNAPSHOT.maxChunk || p[0] !== TAG_SNAPSHOT) return null;
+    const op = p[1];
+    const text = p.subarray(SNAPSHOT.head);
+    if (op === SNAPSHOT.chunk ? text.byteLength === 0 : text.byteLength !== 0 || (op !== SNAPSHOT.begin && op !== SNAPSHOT.end)) return null;
+    return { op, text };
+}
+
+// What a snapshot stream does with one DAT, open being whether a begin has had no end yet. Output
+// between the two is dropped: it would be drawn into a screen it was not written for. 'other' is
+// any other tag.
+export function snapshotStep(open, p) {
+    if (p.byteLength === 0) return 'drop';
+    if (p[0] === TAG_STDOUT || p[0] === TAG_STDERR) return open || p.byteLength < 2 ? 'drop' : 'output';
+    if (p[0] !== TAG_SNAPSHOT) return 'other';
+    const m = snapshotMessage(p);
+    if (m === null) return 'drop';
+    if (m.op === SNAPSHOT.begin) return 'begin';
+    if (!open) return 'drop';
+    return m.op === SNAPSHOT.chunk ? 'chunk' : 'end';
+}
+
+// CAN ends whatever sequence the output was cut in, RIS empties the screens, the scrollback and
+// the modes. xterm keeps across RIS a hidden cursor and the colours a program set (OSC 4, 10, 11,
+// 12), which no terminal the snapshot was written for does: text set to the background's colour
+// would stay unreadable through every later snapshot.
+export const SNAPSHOT_COLOURS = '\x1b]104\x07\x1b]110\x07\x1b]111\x07\x1b]112\x07';
+export const SNAPSHOT_RESET = `\x18\x1bc\x1b[?25h${SNAPSHOT_COLOURS}`;
+// A sequence a snapshot leaves open does not go on into the output after it, where it would count
+// as the program's live output.
+export const SNAPSHOT_END = '\x18';
+
+// Every piece of a snapshot stream that xterm is handed something for is counted against the
+// stream's window until xterm has parsed it: a begin and an end are two bytes each, and each
+// queues a reset.
+export function snapshotCredit(piece) {
+    return piece === 'begin' || piece === 'chunk' || piece === 'end' || piece === 'output';
+}
+
+// xterm's reset makes new screens and leaves the old ones' markers alive, and with them every
+// link (OSC 8) the old screens held: a program that prints links and resets would grow the page
+// without end. Not public: read from the pinned file's fields (its node test checks them).
+export function dropMarkers(term) {
+    const set = term?._core?.buffers;
+    for (const b of [set?.normal, set?.alt]) {
+        if (typeof b?.clearAllMarkers === 'function') b.clearAllMarkers();
+    }
+}
+
+// xterm hands its answers to a program's queries to onData while it parses the output that asked,
+// and the user's keys, pastes and mouse reports from events, never while it parses. So what comes
+// while the parser runs is an answer, and the parser is handed the very object that was written,
+// so an answer belongs to the bytes that asked and to the stream they came on, whatever stream is
+// open by then. Only bytes marked answerable are answered, and only into their own stream. The
+// parser's entry is not public: read from the pinned file's field (its node test checks the
+// name). That the wrap is in place proves nothing about a build that calls its parser another
+// way, so ok is true only once a query fed to the terminal has been seen parsed and answered
+// under the watch: until then, and where that fails, nothing can be told apart. done says the
+// check is over, its reset made, whatever it found: a stream is opened only then, so the check
+// never shares the terminal with a stream's output.
+export class ParseWatch {
+    constructor(term) {
+        this.depth = 0;
+        this.chunk = null;
+        this.owners = new WeakMap();
+        this.ok = false;
+        this.done = true;
+        this.checked = Promise.resolve(false);
+        const handler = term?._core?._inputHandler;
+        if (typeof handler?.parse !== 'function') return;
+        const parse = handler.parse;
+        const watch = this;
+        const watched = function (...args) {
+            const outer = watch.chunk;
+            watch.depth++;
+            watch.chunk = args[0];
+            try {
+                return parse.apply(this, args);
+            } finally {
+                watch.depth--;
+                watch.chunk = outer;
+            }
+        };
+        try {
+            handler.parse = watched;
+        } catch (e) {
+            return;
+        }
+        if (handler.parse !== watched) return;
+        this.done = false;
+        this.checked = this.check(term);
+    }
+
+    // A status report asks for nothing and draws nothing; the reset after it leaves the terminal
+    // as it was made. Run before any stream exists, so the answer has nowhere to go.
+    check(term) {
+        return new Promise((done) => {
+            const probe = new TextEncoder().encode('\x1b[5n');
+            let seen = false;
+            let sub = null;
+            try {
+                sub = term.onData((d) => {
+                    if (this.depth > 0 && this.chunk === probe && d === '\x1b[0n') seen = true;
+                });
+                term.write(probe, () => {
+                    sub.dispose();
+                    term.reset();
+                    this.ok = seen;
+                    this.done = true;
+                    done(seen);
+                });
+            } catch (e) {
+                sub?.dispose();
+                this.done = true;
+                done(false);
+            }
+        });
+    }
+
+    get parsing() {
+        return this.depth > 0;
+    }
+
+    // owner: the stream the bytes came on.
+    answerable(chunk, owner) {
+        if (typeof chunk === 'object' && chunk !== null && typeof owner === 'object' && owner !== null) this.owners.set(chunk, owner);
+    }
+
+    // The stream whose bytes xterm is answering now, or null where what it emits is no answer
+    // that may be sent.
+    get answering() {
+        if (this.depth === 0 || typeof this.chunk !== 'object' || this.chunk === null) return null;
+        return this.owners.get(this.chunk) ?? null;
+    }
+}
+
+// Must match wire/termnotice.go and protocol/vectors/wire/terminal-notice.json. A notice shows
+// for showFor, and the next one no sooner than gap after it went: a notice is up at most half the
+// time, and what is shown changes at most once in showFor + gap.
+export const NOTICE = Object.freeze({ maxItems: 8, maxName: 160, nameChars: 40, marks: 2, showFor: 5000, gap: 5000, nameMin: 48 });
+const NOTICE_NAMED = new Map([[1, 'joined (can type)'], [2, 'joined (viewing)'], [3, 'now viewing'], [4, 'left'], [5, 'left (could type)']]);
+const NOTICE_COUNTED = new Map([[7, 'more left'], [8, 'more viewing']]);
+const NOTICE_COPY_PAUSED = 6;
+
+// One bad item and the whole DAT is no notice: half a line could say the opposite of the whole.
+export function noticeMessage(p) {
+    if (p.byteLength < 2 || p[0] !== TAG_NOTICE || p[1] === 0 || p[1] > NOTICE.maxItems) return null;
+    const items = [];
+    let at = 2;
+    for (let i = 0; i < p[1]; i++) {
+        if (p.byteLength < at + 2 || p.byteLength < at + 2 + p[at + 1]) return null;
+        const kind = p[at];
+        const arg = p.subarray(at + 2, at + 2 + p[at + 1]);
+        at += 2 + arg.byteLength;
+        if (NOTICE_NAMED.has(kind)) {
+            if (arg.byteLength === 0 || arg.byteLength > NOTICE.maxName || arg.some((c) => c < 0x20 || c === 0x7f)) return null;
+            try {
+                items.push({ kind, name: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(arg) });
+            } catch (e) {
+                return null;
+            }
+        } else if (NOTICE_COUNTED.has(kind)) {
+            const count = arg.byteLength === 2 ? arg[0] | (arg[1] << 8) : 0;
+            if (count === 0) return null;
+            items.push({ kind, count });
+        } else if (kind === NOTICE_COPY_PAUSED && arg.byteLength === 0) {
+            items.push({ kind });
+        } else {
+            return null;
+        }
+    }
+    return at === p.byteLength ? items : null;
+}
+
+// A name is whatever a guest's account says. What stays: letters, decimal digits, at most
+// NOTICE.marks combining marks after a letter or digit, the space, and - . _ @ +. Of the modifier
+// letters only those that are ordinary parts of names in their scripts stay (the iteration,
+// length and voicing marks of Japanese, Thai, Lao, Khmer and others, the Arabic tatweel); the
+// spacing modifiers, which draw as quotes and accents, do not. That keeps markup, controls, separators
+// and the plainest lookalikes out, and stops marks stacking over the lines around. It does not
+// make a name free of everything that draws like a quote or a bar: letters of many scripts do.
+// What tells a name from the frame's words is the page, which draws each name in a box of its
+// own. '' is no name.
+const NAME_LETTER = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{Nd}\u3005\u309d\u309e\u30fc-\u30fe\uff70\uff9e\uff9f\u0e46\u0ec6\u17d7\u0640\ua015\ua9cf\ua9e6\uaa70]/u;
+const NAME_NOT = /[\u115f\u1160\u3164\uffa0\u01c0-\u01c3\ua78b\ua78c\u0149]/;
+const NAME_MARK = /[\p{Mn}\p{Mc}]/u;
+const NAME_PUNCTUATION = ' -._@+';
+export function noticeName(raw) {
+    let kept = '';
+    let marks = -1;
+    // Decomposed, so an accent counts as a mark however the name spells it.
+    for (const ch of sanitizeText(String(raw), 4 * NOTICE.maxName).normalize('NFD')) {
+        if (NAME_LETTER.test(ch) && !NAME_NOT.test(ch)) {
+            kept += ch;
+            marks = 0;
+        } else if (NAME_MARK.test(ch)) {
+            if (marks < 0 || marks >= NOTICE.marks) continue;
+            kept += ch;
+            marks++;
+        } else if (NAME_PUNCTUATION.includes(ch)) {
+            kept += ch;
+            marks = -1;
+        }
+    }
+    const clean = kept.normalize('NFC').replace(/ +/g, ' ').trim();
+    if (!NAME_LETTER.test(clean)) return '';
+    const chars = [...clean];
+    return chars.length > NOTICE.nameChars ? `${chars.slice(0, NOTICE.nameChars).join('').trimEnd()}\u2026` : clean;
+}
+
+// The line in pieces: the words are this frame's own, and only a cleaned name and a number come
+// from the stream. A name is a piece of its own, which the page draws in a box of its own: where
+// a name starts and ends is the box, whatever the name looks like.
+export function noticeParts(items) {
+    const parts = [];
+    for (const it of items) {
+        if (parts.length > 0) parts.push({ t: ', ', name: false });
+        if (NOTICE_NAMED.has(it.kind)) {
+            const name = noticeName(it.name);
+            parts.push(name === '' ? { t: 'someone', name: false } : { t: name, name: true });
+            parts.push({ t: ` ${NOTICE_NAMED.get(it.kind)}`, name: false });
+        } else if (NOTICE_COUNTED.has(it.kind)) {
+            parts.push({ t: `${it.count} ${NOTICE_COUNTED.get(it.kind)}`, name: false });
+        } else {
+            parts.push({ t: 'program copy paused', name: false });
+        }
+    }
+    if (parts.length > 0 && !parts[0].name) parts[0].t = parts[0].t.charAt(0).toUpperCase() + parts[0].t.slice(1);
+    return parts;
+}
+
+export function noticeText(items) {
+    return noticeParts(items).map((p) => p.t).join('');
+}
+
+// The same notice with no names, for where the whole line does not fit: how many joined, left
+// and are now viewing, in the frame's words alone. Nothing of it can be cut mid-item.
+export function noticeSummary(items) {
+    let joined = 0;
+    let left = 0;
+    let viewing = 0;
+    let paused = false;
+    for (const it of items) {
+        if (it.kind === 1 || it.kind === 2) joined++;
+        else if (it.kind === 4 || it.kind === 5) left++;
+        else if (it.kind === 3) viewing++;
+        else if (it.kind === 7) left += it.count;
+        else if (it.kind === 8) viewing += it.count;
+        else paused = true;
+    }
+    const said = [];
+    if (joined > 0) said.push(`${joined} joined`);
+    if (left > 0) said.push(`${left} left`);
+    if (viewing > 0) said.push(`${viewing} now viewing`);
+    if (paused) said.push(said.length > 0 ? 'copy paused' : 'Program copy paused');
+    return [{ t: said.join(', '), name: false }];
+}
+// Where even that does not fit.
+export const NOTICE_SHORT = Object.freeze([Object.freeze({ t: 'Sharing changed', name: false })]);
+
+// How long a notice that arrives at `now` waits, the last one having been shown at `lastAt`.
+export function noticeDelay(lastAt, now) {
+    return Math.max(0, lastAt + NOTICE.showFor + NOTICE.gap - now);
+}
+
 export function sessionMode(session) {
     return session !== null && typeof session === 'object' && session.mode === 'view' ? 'view' : 'control';
 }
@@ -631,8 +918,9 @@ export function releaseVelocity(samples, now) {
     return t1 > t0 ? (y1 - y0) / (t1 - t0) : 0;
 }
 
-export function dragRoute(mouseTrackingMode, bufferType) {
-    return mouseTrackingMode === 'none' && bufferType === 'alternate' ? 'tmux' : 'wheel';
+// On a snapshot stream no screen is tmux's: the history is xterm's own scrollback.
+export function dragRoute(mouseTrackingMode, bufferType, snapshot = false) {
+    return !snapshot && mouseTrackingMode === 'none' && bufferType === 'alternate' ? 'tmux' : 'wheel';
 }
 
 // Must match wire/termhistory.go and protocol/vectors/wire/terminal-history.json.
@@ -1405,16 +1693,34 @@ function main() {
     });
 
     let stream = null;
-    // The one gate every DAT passes: a view sends history requests only, whatever asked.
+    const snapshot = () => stream !== null && stream.snapshot;
+    // The one gate every DAT passes: a view sends history requests only, whatever asked, and a
+    // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
-        if (stream === null || (viewMode && !viewSends(tag))) return;
+        if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
         const buf = new Uint8Array(1 + bytes.length);
         buf[0] = tag;
         buf.set(bytes, 1);
         stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
     };
+    // On a snapshot stream the engine answers a program's queries from its own terminal state;
+    // an answer from here too would reach the program twice, and once more for every other frame
+    // attached. Where answers cannot be told from typing, nothing is sent.
+    // The rule goes with the bytes that asked, not with the stream open when xterm reaches them:
+    // output still queued from one stream is not answered into the stream after it, whatever
+    // either is, and nothing is answered before a stream's SYN reply has said which kind it is.
+    const parseWatch = new ParseWatch(term);
+    // A session that is ready before the check is over: its stream is opened when it is.
+    let sessionWaits = null;
+    const answer = () => {
+        if (parseWatch.ok) return parseWatch.parsing && (stream === null || parseWatch.answering !== stream);
+        if (stream !== null && stream.opened && !stream.snapshot) return false;
+        if (snapshot()) say('Typing is unavailable here: reload this page.');
+        return true;
+    };
     term.onData((data) => {
         if (viewMode) return;
+        if (answer()) return;
         if (swallowed(data)) return;
         data = keybar.typed(data);
         closeHistory(false);
@@ -1423,6 +1729,7 @@ function main() {
     });
     term.onBinary((data) => {
         if (viewMode) return;
+        if (answer()) return;
         if (swallowed(data)) return;
         closeHistory(false);
         live();
@@ -1446,6 +1753,83 @@ function main() {
         note.hidden = false;
         clearTimeout(noteTimer);
         noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
+    };
+
+    // The engine's notices (who joined a shared terminal, program copy paused): a line of their
+    // own, where no note a program can cause replaces it, and not in the grid, where a program
+    // could print one. A name is a box of its own, isolated in direction, so nothing in a name
+    // reads as the words around it. The words are always whole: only a name is cut, and where
+    // the line does not fit with each name still readable, the notice is said without names.
+    // One shows at a time, for its whole time; of those that come meanwhile the latest waits its
+    // turn and the others are dropped.
+    const noticeLine = document.createElement('div');
+    noticeLine.className = 'lem-notice';
+    noticeLine.setAttribute('role', 'status');
+    noticeLine.hidden = true;
+    document.body.append(noticeLine);
+    let noticeAt = -Infinity;
+    let noticeNext = null;
+    let noticeTimer = 0;
+    const drawNotice = (parts) => {
+        noticeLine.replaceChildren(...parts.map((p) => {
+            const piece = document.createElement(p.name ? 'bdi' : 'span');
+            piece.className = p.name ? 'lem-notice-name' : 'lem-notice-words';
+            piece.textContent = p.t;
+            return piece;
+        }));
+        // A short name is not cut to make room for a long one, and a long one keeps a readable start.
+        for (const n of noticeLine.querySelectorAll('.lem-notice-name')) n.style.minWidth = `${Math.min(n.scrollWidth, NOTICE.nameMin)}px`;
+        return noticeLine.scrollWidth <= noticeLine.clientWidth;
+    };
+    const showNotice = (items) => {
+        const wait = noticeDelay(noticeAt, performance.now());
+        if (wait > 0) {
+            if (noticeNext === null) {
+                setTimeout(() => {
+                    const p = noticeNext;
+                    noticeNext = null;
+                    if (p.length > 0) showNotice(p);
+                }, wait);
+            }
+            noticeNext = items;
+            return;
+        }
+        noticeAt = performance.now();
+        // Shown first: a hidden line has no width to fit to.
+        noticeLine.hidden = false;
+        if (!drawNotice(noticeParts(items)) && !drawNotice(noticeSummary(items))) drawNotice(NOTICE_SHORT);
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => { noticeLine.hidden = true; }, NOTICE.showFor);
+    };
+    // A notice that waited is of the attachment it came on.
+    const dropNotice = () => {
+        if (noticeNext !== null) noticeNext = [];
+    };
+
+    // Set as xterm reaches a snapshot's begin and cleared as it reaches its end: what a snapshot
+    // holds is the terminal's past, so its title and program state are told once, at the end,
+    // and it copies nothing. The grid is hidden meanwhile: no half-drawn screen shows.
+    let drawing = null;
+    const snapshotBegin = (parsed) => {
+        term.write('', () => {
+            drawing = { title: '', status: 'none' };
+            el.classList.add('lem-loading');
+        });
+        term.write(SNAPSHOT_RESET, parsed);
+    };
+    // Called at every end of a stream too, whatever the stream was, and before a new session's
+    // first bytes: nothing of a snapshot's state outlives it, and a sequence left open by one
+    // stream is never finished by the next.
+    const snapshotEnd = (whole, parsed) => {
+        term.write(SNAPSHOT_END, () => {
+            const d = drawing;
+            drawing = null;
+            el.classList.remove('lem-loading');
+            parsed?.();
+            if (d === null || !whole) return;
+            tellTitle(d.title);
+            tellStatus(d.status);
+        });
     };
 
     let lastInput = -Infinity;
@@ -1596,7 +1980,7 @@ function main() {
         // The history view would cover the matches.
         closeHistory(false);
         findBar.hidden = false;
-        findHint.hidden = term.buffer.active.type !== 'alternate';
+        findHint.hidden = snapshot() || term.buffer.active.type !== 'alternate';
         if (text !== '') findInput.value = text;
         findInput.focus();
         findInput.select();
@@ -1672,7 +2056,7 @@ function main() {
     };
     // A read ('?') is never answered. Always handled (true), so xterm does nothing more with it.
     term.parser.registerOscHandler(52, (data) => {
-        if (viewMode) return true;
+        if (viewMode || drawing !== null) return true;
         const r = programCopy(data);
         if (r.kind === 'query' || r.kind === 'invalid') return true;
         const now = performance.now();
@@ -1726,7 +2110,7 @@ function main() {
     }
     const step = (steps, x, y) => {
         if (steps === 0) return;
-        if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux') {
+        if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) === 'tmux') {
             if (canScroll === null) return;
             if (!canScroll) {
                 if (!viewMode && stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
@@ -2338,7 +2722,7 @@ function main() {
             return;
         }
         if (hist === null && (e.deltaY >= 0 || !useHistory()
-            || dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) !== 'tmux')) {
+            || dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) !== 'tmux')) {
             if (hist === null && canHistory && performance.now() < histSkipUntil) histSkipUntil = performance.now() + 1000;
             return;
         }
@@ -2520,7 +2904,7 @@ function main() {
             clearTimeout(gesture.timer);
             gesture.kind = axis === 'y' ? 'drag' : 'ignore';
             gesture.history = hist !== null || (useHistory()
-                && dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type) === 'tmux');
+                && dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) === 'tmux');
             // A scroll would leave the selection naming other text.
             if (gesture.kind === 'drag' && menuOpen()) closeMenu();
         }
@@ -2658,20 +3042,40 @@ function main() {
         const view = new Uint8Array(f.payload);
         const credit = outputCredit(view);
         const swsp = stream.swsp;
-        if (!credit.onParse) swsp.onConsumed(f.streamId, credit.bytes);
-        if (view.byteLength > 1 && (view[0] === TAG_STDOUT || view[0] === TAG_STDERR)) {
-            const n = view.byteLength - 1;
+        // A snapshot's chunks are output too: drawn in arrival order, and counted once parsed.
+        const piece = stream.snapshot ? snapshotStep(stream.loading, view) : null;
+        const text = piece === null ? (credit.onParse ? view.subarray(1) : null)
+            : piece === 'output' ? view.subarray(1) : piece === 'chunk' ? view.subarray(SNAPSHOT.head) : null;
+        const parsed = () => swsp.onConsumed(f.streamId, credit.bytes);
+        if (piece === null ? text === null : !snapshotCredit(piece)) parsed();
+        if (piece === 'begin') {
+            stream.loading = true;
+            snapshotBegin(parsed);
+        }
+        if (text !== null) {
+            const n = text.byteLength;
             outputCame(n);
-            term.write(view.subarray(1), () => {
+            // tmux's output, on a stream that has said it is no snapshot stream: its queries are
+            // this frame's to answer.
+            if (piece === null && stream.opened) parseWatch.answerable(text, stream);
+            term.write(text, () => {
                 out.parsed += n;
-                swsp.onConsumed(f.streamId, credit.bytes);
+                parsed();
             });
             if (scrollWait !== 0) scrollAnswered();
             if (hist !== null) newOutput();
         }
-        if (view.byteLength > 0 && view[0] === TAG_HISTORY) {
+        if (piece === 'end') {
+            stream.loading = false;
+            snapshotEnd(true, parsed);
+        }
+        if (piece === null && view.byteLength > 0 && view[0] === TAG_HISTORY) {
             const a = historyAnswer(view);
             if (a !== null) onHistory(a);
+        }
+        if (piece === 'other' && view[0] === TAG_NOTICE) {
+            const items = noticeMessage(view);
+            if (items !== null) showNotice(items);
         }
         const z = viewMode && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
         if (z !== null) {
@@ -2684,6 +3088,7 @@ function main() {
             closeHistory();
             stream.swsp.dropCredit(f.streamId);
             if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
+            snapshotEnd(false);
             stream = null;
             term.write('\r\n[session ended]\r\n');
         }
@@ -2765,11 +3170,20 @@ function main() {
                 keysIn();
             },
             onSession(session) {
+                if (!parseWatch.done) {
+                    sessionWaits = session;
+                    return;
+                }
+                sessionWaits = null;
                 setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
+                // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
+                // the stream said it was.
+                snapshotEnd(false);
+                dropNotice();
                 // cid from the dashboard's own offer, never the engine's.
-                stream = { id, swsp, cid: session.cid, opened: false };
+                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false };
                 canScroll = null;
                 closeHistory();
                 canHistory = false;
@@ -2786,6 +3200,7 @@ function main() {
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
                 }));
+                dropMarkers(term);
                 term.reset();
                 gate.session();
                 resendStatus();
@@ -2797,9 +3212,15 @@ function main() {
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, false);
                 if (f.flags & FLAG_SYN) {
+                    // What a stream is, its first reply says once: a later one that changed it
+                    // mid-snapshot would leave the grid hidden with nothing to end it.
+                    if (!stream.opened) {
+                        stream.snapshot = synSnapshot(f.payload);
+                        if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
+                    }
                     stream.opened = true;
-                    canScroll = viewMode ? false : touchScroll(synScroll(f.payload), byVersion);
-                    canHistory = synHistory(f.payload, viewMode);
+                    canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
+                    canHistory = !stream.snapshot && synHistory(f.payload, viewMode);
                     if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
                     if (viewMode) {
                         const z = synSize(f.payload);
@@ -2819,18 +3240,24 @@ function main() {
                     dropSize();
                     closeHistory();
                     if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
+                    snapshotEnd(false);
                     stream = null;
                     term.write('\r\n[session ended]\r\n');
                 }
             },
             onSessionEnd() {
+                sessionWaits = null;
                 dropSize();
                 closeHistory();
                 askAt = null;
+                snapshotEnd(false);
                 if (stream !== null) term.write('\r\n[disconnected]\r\n');
                 stream = null;
             },
         },
+    });
+    void parseWatch.checked.then(() => {
+        if (sessionWaits !== null) frame.hooks.onSession(sessionWaits);
     });
     // Nothing goes back to the program: no title report and no answer to an OSC 7501 query. A view
     // never sends a title.
@@ -2856,15 +3283,23 @@ function main() {
         postTitle(lastTitle);
         postStatus(lastStatus);
     };
-    term.onTitleChange((t) => tellTitle(titleText(t)));
+    term.onTitleChange((t) => {
+        if (drawing !== null) drawing.title = titleText(t);
+        else tellTitle(titleText(t));
+    });
     term.parser.registerOscHandler(7501, (data) => {
         const s = programStatus(data);
-        if (s !== null) tellStatus(s);
+        if (s === null) return true;
+        if (drawing !== null) drawing.status = s;
+        else tellStatus(s);
         return true;
     });
-    // RIS ends every OSC 7501 record; xterm's own reset goes on (false).
+    // RIS ends every OSC 7501 record; xterm's own reset goes on (false), and would keep the
+    // links of the screens it replaces.
     term.parser.registerEscHandler({ final: 'c' }, () => {
-        tellStatus('none');
+        dropMarkers(term);
+        if (drawing !== null) drawing.status = 'none';
+        else tellStatus('none');
         return false;
     });
     let lastBellPost = -Infinity;

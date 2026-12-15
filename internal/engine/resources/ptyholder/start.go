@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package ptyholder
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Starter starts the holder for the engine, as a service of its own under the user's service
+// manager: a child of the engine would be in the engine's process group and control group, and
+// would end with every engine restart, taking the shells along. There is no fallback to a
+// plain child: without a service manager the holder is not started.
+type Starter struct {
+	// The binary and the arguments that run a holder; the socket's path is added last.
+	Self string
+	Args []string
+	// Where that holder will listen.
+	Socket string
+	// The service's name; "" is the platform's.
+	Name string
+	// How long the holder may take to answer; 0 is ten seconds.
+	Wait time.Duration
+	// Runs a command of the service manager; nil runs it for real.
+	Run func(ctx context.Context, argv []string) (out []byte, code int, err error)
+}
+
+func (s *Starter) name() string {
+	if s.Name != "" {
+		return s.Name
+	}
+	return defaultName
+}
+
+func (s *Starter) command() []string {
+	return append(append([]string{s.Self}, s.Args...), s.Socket)
+}
+
+func (s *Starter) run(ctx context.Context, argv ...string) ([]byte, int, error) {
+	if s.Run != nil {
+		return s.Run(ctx, argv)
+	}
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return out, ee.ExitCode(), nil
+	}
+	if err != nil {
+		return out, -1, err
+	}
+	return out, 0, nil
+}
+
+// Ensure returns once a holder answers on the socket, starting one if none does. A holder that
+// answers is never replaced or restarted, whatever it says: its shells are the user's work.
+// One that answers in another protocol version is ErrOtherVersion: it is left running, none
+// is started beside it, and the caller is told so that it can say what must happen first.
+func (s *Starter) Ensure(ctx context.Context) error {
+	c := &Client{Socket: s.Socket}
+	answers := func() error {
+		_, err := c.Hello(ctx)
+		if err != nil && !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrOtherVersion) {
+			return nil
+		}
+		return err
+	}
+	switch err := answers(); {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrOtherVersion):
+		return err
+	}
+	if !filepath.IsAbs(s.Self) || !filepath.IsAbs(s.Socket) {
+		return fmt.Errorf("holder: %q and %q must be absolute paths", s.Self, s.Socket)
+	}
+	startErr := s.start(ctx)
+	wait := s.Wait
+	if wait <= 0 {
+		wait = 10 * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err := answers()
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, ErrOtherVersion) {
+			return err
+		}
+		if startErr != nil && !errors.Is(startErr, errStarting) {
+			return fmt.Errorf("holder: not started: %w", startErr)
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fmt.Errorf("holder: started, and no answer on %s after %v: %w", s.Socket, wait, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// The service manager already has the holder's service: it is coming up, or it is there and
+// does not answer. Either way it is waited for and never started over.
+var errStarting = errors.New("the holder's service is there already")
+
+// A launchd job description that runs argv once, now, as a job of its own. No KeepAlive: a
+// holder that ended took its shells with it, and the engine starts the next one when a
+// terminal is asked for.
+func launchdPlist(label string, argv []string) []byte {
+	var b bytes.Buffer
+	esc := func(s string) string {
+		var e bytes.Buffer
+		_ = xml.EscapeText(&e, []byte(s))
+		return e.String()
+	}
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>` + esc(label) + `</string>
+  <key>ProgramArguments</key>
+  <array>
+`)
+	for _, a := range argv {
+		b.WriteString("    <string>" + esc(a) + "</string>\n")
+	}
+	// Interactive: the user's shells and builds run here, without background throttling.
+	b.WriteString(`  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>LC_CTYPE</key><string>UTF-8</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+`)
+	return b.Bytes()
+}
+
+// systemd-run's own environment is not the unit's, so nothing of the engine's reaches the
+// shells; nor do the engine unit's restrictions, which bind what the engine forks and not
+// what the user manager does. OOMPolicy: with the default, one process the kernel kills for
+// memory in any terminal would stop the unit, and with it every terminal.
+func systemdRunArgv(unit string, command []string) []string {
+	return append([]string{"systemd-run", "--user", "--collect", "--quiet", "--unit=" + unit,
+		"--description=Lem terminals", "--property=OOMPolicy=continue", "--"}, command...)
+}
+
+// The job's row in `launchctl list`, a table of PID, last exit status and label: loaded when
+// it has a row, running when the row has a PID.
+func launchdRow(list []byte, label string) (loaded, running bool) {
+	for _, line := range strings.Split(string(list), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) == 3 && f[2] == label {
+			return true, f[0] != "-" && f[0] != ""
+		}
+	}
+	return false, false
+}
