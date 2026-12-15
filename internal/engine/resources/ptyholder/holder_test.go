@@ -632,11 +632,9 @@ func TestSignalAndClose(t *testing.T) {
 	run(t, ty, f, `echo shell=$$ up$((1))`, "up1")
 	pid, _ := strconv.Atoi(regexp.MustCompile(`shell=(\d+) up1`).FindStringSubmatch(f.shown())[1])
 
-	// The signal goes to the foreground job, as the key would.
-	if err := ty.Input([]byte("sleep 600; echo slept$((1))\n")); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)
+	// The signal goes to the foreground job, as the key would. The job says when it is there:
+	// a signal sent before the shell has started it would reach the shell instead.
+	run(t, ty, f, `sh -c 'echo in$((1)); exec sleep 600'; echo slept$((1))`, "in1")
 	if err := ty.Signal("INT"); err != nil {
 		t.Fatal(err)
 	}

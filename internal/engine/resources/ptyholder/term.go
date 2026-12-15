@@ -917,19 +917,21 @@ func (t *term) signalTo(name string) *Error {
 
 // sweep sends sigs to every process of the shell's session, and returns how many there are;
 // not listed when the session cannot be listed, and then the signals go to the two process
-// groups the kernel names, the shell's and the foreground job's.
+// groups the kernel names, the shell's and the foreground job's. Not ours when the shell has
+// been collected, or may have been: then nothing is the terminal's by its number, and nothing
+// is signalled.
 //
 // The shell leads the session, so the session has the shell's process ID. The list is made
 // first and believed only if, after it, with life held, the shell is still not collected: the
 // number was the shell's for all of the list's making, so everything listed is the terminal's.
 // The signals go out with life still held, and each process is looked at again for being the
 // one that was listed just before it is signalled.
-func (t *term) sweep(sigs ...syscall.Signal) (left int, listed bool) {
+func (t *term) sweep(sigs ...syscall.Signal) (left int, listed, ours bool) {
 	now, listed := t.srv.procs.list(t.pid)
 	t.life.Lock()
 	defer t.life.Unlock()
 	if t.reaped {
-		return 0, listed
+		return 0, listed, false
 	}
 	if !listed {
 		groups := []int{t.pid}
@@ -941,14 +943,14 @@ func (t *term) sweep(sigs ...syscall.Signal) (left int, listed bool) {
 				t.srv.procs.group(g, sig)
 			}
 		}
-		return 0, false
+		return 0, false, true
 	}
 	if len(sigs) > 0 {
 		for _, p := range now {
 			t.srv.procs.signal(p, t.pid, sigs...)
 		}
 	}
-	return len(now), true
+	return len(now), true, true
 }
 
 // kill ends everything that belongs to the terminal: every process of the shell's session is
@@ -956,6 +958,10 @@ func (t *term) sweep(sigs ...syscall.Signal) (left int, listed bool) {
 // its own, so the shell's group alone would leave a job that ignores the hangup. The returned
 // channel closes when that is done, and until then the shell is not collected, so its number
 // names the session throughout.
+//
+// Where the shell's exit cannot be seen without collecting it, its number is given up, before
+// this begins or in the middle of it, and from then on only the shell itself is ended, by the
+// handle it was started with: that names it whatever becomes of the number.
 //
 // Not reached: a process that left the session (a daemon that called setsid), one the user
 // may not signal (it runs as another user), and whatever a shell that exited by itself left
@@ -969,29 +975,10 @@ func (t *term) kill() <-chan struct{} {
 	}
 	end := make(chan struct{})
 	t.killed = end
-	reaped := t.reaped
 	t.life.Unlock()
-	if reaped {
-		// Collected already, or about to be without the holder knowing when: no number is
-		// the terminal's any more. The shell itself can still be named, by the handle it was
-		// started with.
-		go func() {
-			defer close(end)
-			_ = t.cmd.Process.Signal(syscall.SIGHUP)
-			_ = t.pty.Close()
-			select {
-			case <-t.exited:
-			case <-time.After(killGrace):
-				_ = t.cmd.Process.Kill()
-				select {
-				case <-t.exited:
-				case <-time.After(killGrace):
-				}
-			}
-		}()
-		return end
+	if _, _, ours := t.sweep(syscall.SIGHUP, syscall.SIGCONT); !ours {
+		_ = t.cmd.Process.Signal(syscall.SIGHUP)
 	}
-	t.sweep(syscall.SIGHUP, syscall.SIGCONT)
 	_ = t.pty.Close()
 	go func() {
 		defer close(end)
@@ -1007,15 +994,22 @@ func (t *term) kill() <-chan struct{} {
 				case <-time.After(killTick):
 				}
 			}
+			late := time.Now().After(grace)
 			var sigs []syscall.Signal
-			if time.Now().After(grace) {
+			if late {
 				sigs = []syscall.Signal{syscall.SIGKILL}
 			}
-			left, listed := t.sweep(sigs...)
-			if exited && (left == 0 || !listed) {
+			left, listed, ours := t.sweep(sigs...)
+			if exited && (!ours || left == 0 || !listed) {
 				return
 			}
-			if listed && left == 0 && sigs != nil {
+			if !ours {
+				if late {
+					_ = t.cmd.Process.Kill()
+				}
+				continue
+			}
+			if listed && left == 0 && late {
 				// The shell runs and is not listed: it is still its group's leader.
 				t.life.Lock()
 				if !t.reaped {

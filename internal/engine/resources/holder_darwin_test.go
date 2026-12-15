@@ -151,10 +151,9 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	}
 	// Whether a shell goes on with the rest of a list after an interrupted command differs
 	// between shells, so the command stands alone and its status is asked for after it.
-	if err := ty.Input([]byte("sleep 600\n")); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(500 * time.Millisecond)
+	// The job says when it is there: a signal sent before the shell has started it would
+	// reach the shell instead.
+	say(`sh -c 'echo _in$((1))_; exec sleep 600'`, "_in1_")
 	if err := ty.Signal("INT"); err != nil {
 		t.Fatal(err)
 	}

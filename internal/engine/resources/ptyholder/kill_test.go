@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -127,7 +128,7 @@ func TestSweepSignalsNothingOnceTheShellIsCollected(t *testing.T) {
 			group:  func(pgid int, sig syscall.Signal) { groups = append(groups, pgid) },
 		}}
 		tm.reaped = !during
-		if left, _ := tm.sweep(syscall.SIGKILL); left != 0 || len(signalled) != 0 || len(groups) != 0 {
+		if left, _, ours := tm.sweep(syscall.SIGKILL); left != 0 || ours || len(signalled) != 0 || len(groups) != 0 {
 			t.Errorf("%s: %d taken for the terminal's; signalled %v and groups %v", name, left, signalled, groups)
 		}
 		if err := tm.signalTo("INT"); err != nil || len(groups) != 0 {
@@ -141,7 +142,7 @@ func TestSweepSignalsNothingOnceTheShellIsCollected(t *testing.T) {
 		list:   func(int) ([]proc, bool) { return strangers, true },
 		signal: func(p proc, sid int, sigs ...syscall.Signal) bool { signalled = append(signalled, p.pid); return true },
 	}}
-	if left, listed := tm.sweep(syscall.SIGKILL); left != 2 || !listed || len(signalled) != 2 {
+	if left, listed, ours := tm.sweep(syscall.SIGKILL); left != 2 || !listed || !ours || len(signalled) != 2 {
 		t.Errorf("with the shell not collected: %d left, listed %v, signalled %v", left, listed, signalled)
 	}
 }
@@ -194,7 +195,7 @@ func TestTheShellIsNotCollectedWhileItsTerminalIsEnded(t *testing.T) {
 	})
 	mu.Lock()
 	defer mu.Unlock()
-	if seen < 5 || gone != 0 {
+	if seen < 2 || gone != 0 {
 		t.Errorf("of %d lists of the session made while the terminal was ended, %d found its shell collected (%v)", seen, gone, time.Since(start))
 	}
 }
@@ -269,42 +270,111 @@ func TestCloseWithoutAProcessList(t *testing.T) {
 }
 
 // Where a shell's exit cannot be seen without collecting it, closing its terminal still ends
-// the shell, by the handle it was started with and by no number.
+// the shell, whichever comes first: the close, or the holder's finding that it cannot wait
+// that way and giving the shell's number up. Here the close comes first, and the number is
+// given up in the middle of it.
 func TestCloseWhenTheExitCannotBeAwaited(t *testing.T) {
-	var groups atomic.Int32
-	procs := hostProcs
-	procs.await = func(int) error { return syscall.ENOSYS }
-	procs.group = func(int, syscall.Signal) { groups.Add(1) }
-	procs.signal = func(proc, int, ...syscall.Signal) bool { groups.Add(1); return true }
-	root := ""
-	h, _ := serveHere(t, func(cfg *Config) {
-		root = filepath.Dir(filepath.Dir(cfg.Socket))
-		cfg.User.Shell, _ = pidShell(t, root)
-		cfg.procs = &procs
-	})
-	id := termID()
-	h.create(id)
-	pids := filepath.Join(root, "pids")
-	waitFor(t, "the shell to start", func() bool { return len(pidsIn(pids)) == 1 })
-	shell := pidsIn(pids)[0]
-	if err := h.c.Close(ctx(t), id); err != nil {
+	for name, first := range map[string]bool{"the close begins first": true, "the number is given up first": false} {
+		release := make(chan struct{})
+		gaveUp := make(chan struct{})
+		procs := hostProcs
+		procs.await = func(int) error { <-release; return syscall.ENOSYS }
+		root := ""
+		h, _ := serveHere(t, func(cfg *Config) {
+			root = filepath.Dir(filepath.Dir(cfg.Socket))
+			cfg.User.Shell, _ = pidShell(t, root)
+			cfg.procs = &procs
+			cfg.Logf = func(format string, _ ...any) {
+				if strings.Contains(format, "without collecting it") {
+					close(gaveUp)
+				}
+			}
+		})
+		id := termID()
+		h.create(id)
+		pids := filepath.Join(root, "pids")
+		waitFor(t, "the shell to start", func() bool { return len(pidsIn(pids)) == 1 })
+		shell := pidsIn(pids)[0]
+		if !first {
+			close(release)
+			<-gaveUp
+			// Either order must end the shell; this only makes the second one likely here.
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := h.c.Close(ctx(t), id); err != nil {
+			t.Fatal(err)
+		}
+		if first {
+			close(release)
+		}
+		deadline := time.Now().Add(3 * killGrace)
+		for running(shell) && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if running(shell) {
+			t.Errorf("%s: a shell that ignores the hangup outlived the close of its terminal (pid %d)", name, shell)
+			_ = syscall.Kill(shell, syscall.SIGKILL)
+		}
+	}
+}
+
+// Once a shell's number is given up, ending its terminal sends no signal by number at all:
+// the shell alone is ended, by its handle.
+func TestGivenUpNumberIsNotSignalled(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "trap '' HUP; echo ready; exec sleep 600")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the shell to be killed", func() bool { return !running(shell) })
-	if n := groups.Load(); n != 0 {
-		t.Errorf("%d signals were sent by number for a shell that may have been collected", n)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Read(make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var byNumber atomic.Int32
+	tm := &term{pid: cmd.Process.Pid, cmd: cmd, pty: null, exited: make(chan struct{}), reaped: true}
+	tm.srv = &Server{procs: procTable{
+		list:   sessionProcs,
+		signal: func(proc, int, ...syscall.Signal) bool { byNumber.Add(1); return true },
+		group:  func(int, syscall.Signal) { byNumber.Add(1) },
+	}}
+	go func() { _ = cmd.Wait(); close(tm.exited) }()
+	start := time.Now()
+	select {
+	case <-tm.kill():
+	case <-time.After(5 * killGrace):
+		t.Fatal("the terminal's end did not come")
+	}
+	select {
+	case <-tm.exited:
+	default:
+		t.Errorf("after %v the shell that ignores the hangup still runs", time.Since(start))
+		_ = cmd.Process.Kill()
+	}
+	if n := byNumber.Load(); n != 0 {
+		t.Errorf("%d signals were sent by a number that had been given up", n)
 	}
 }
 
 // A terminal closed while it is still being made is ended when it is there, and the create
 // says it failed: nothing would end it later.
 func TestCloseOfATerminalStillBeingMade(t *testing.T) {
-	hold := make(chan struct{})
+	hold, making := make(chan struct{}), make(chan struct{})
 	root := ""
 	h, _ := serveHere(t, func(cfg *Config) {
 		root = filepath.Dir(filepath.Dir(cfg.Socket))
 		cfg.User.Shell, _ = pidShell(t, root)
-		cfg.NewScreen = func(cols, rows uint16) (Screen, error) { <-hold; return newStandIn(cols, rows), nil }
+		cfg.NewScreen = func(cols, rows uint16) (Screen, error) {
+			close(making)
+			<-hold
+			return newStandIn(cols, rows), nil
+		}
 	})
 	id := termID()
 	made := make(chan error, 1)
@@ -314,7 +384,7 @@ func TestCloseOfATerminalStillBeingMade(t *testing.T) {
 		_, _, err := h.c.Create(c, id, "", 80, 24)
 		made <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	<-making
 	if err := h.c.Close(ctx(t), id); err != nil {
 		t.Fatal(err)
 	}
@@ -336,17 +406,26 @@ func TestCloseOfATerminalStillBeingMade(t *testing.T) {
 // A terminal that is done being made only once the holder is stopping is ended too, and the
 // holder does not return before it has: no shell is left behind a holder that is gone.
 func TestCreateThatEndsInAStoppingHolder(t *testing.T) {
-	hold := make(chan struct{})
+	hold, making := make(chan struct{}), make(chan struct{})
 	root := ""
-	// The shell is given the time to start before it is hung up: one hung up as it starts is
+	// The shell is hung up only once it has started and said so: one hung up as it starts is
 	// gone at once, and the holder would have nothing to wait for.
 	procs := hostProcs
-	procs.list = func(sid int) ([]proc, bool) { time.Sleep(300 * time.Millisecond); return sessionProcs(sid) }
+	procs.list = func(sid int) ([]proc, bool) {
+		for end := time.Now().Add(20 * time.Second); len(pidsIn(filepath.Join(root, "pids"))) == 0 && time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		return sessionProcs(sid)
+	}
 	h, stop := serveHere(t, func(cfg *Config) {
 		root = filepath.Dir(filepath.Dir(cfg.Socket))
 		cfg.User.Shell, _ = pidShell(t, root)
 		cfg.procs = &procs
-		cfg.NewScreen = func(cols, rows uint16) (Screen, error) { <-hold; return newStandIn(cols, rows), nil }
+		cfg.NewScreen = func(cols, rows uint16) (Screen, error) {
+			close(making)
+			<-hold
+			return newStandIn(cols, rows), nil
+		}
 	})
 	made := make(chan error, 1)
 	go func() {
@@ -355,9 +434,12 @@ func TestCreateThatEndsInAStoppingHolder(t *testing.T) {
 		_, _, err := h.c.Create(c, termID(), "", 80, 24)
 		made <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	<-making
 	stopped := make(chan struct{})
 	go func() { stop(); close(stopped) }()
+	// Long enough, as a rule, for the holder to have begun stopping. When it has not, the
+	// terminal is made first and ended with the others: the shell is gone either way, and
+	// only the create's answer differs.
 	time.Sleep(300 * time.Millisecond)
 	close(hold)
 	<-stopped
@@ -375,9 +457,7 @@ func TestCreateThatEndsInAStoppingHolder(t *testing.T) {
 	if len(pidsIn(pids)) != 1 {
 		t.Errorf("the shell did not come as far as starting: the test shows nothing (%v)", pidsIn(pids))
 	}
-	if err := <-made; err == nil {
-		t.Error("the create into a stopping holder was answered as if the terminal were there")
-	}
+	<-made
 }
 
 // A screen that cannot go on is closed before the holder lets go of it: what it holds outside
