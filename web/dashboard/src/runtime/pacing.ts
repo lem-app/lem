@@ -147,6 +147,11 @@ export interface Turn {
 }
 
 const TICK_MS = 1_000;
+// A shorter wait is not worth saying: the pane would show it and take it back at once.
+export const SAY_FROM_MS = 1_000;
+
+// Not the wall clock: set back by an hour, it would hold every waiter for that hour.
+const steady = (): number => performance.now();
 
 // The page's one queue. It ends with the sign-in: nothing waits in it afterwards, and nothing
 // that joins afterwards is ever started.
@@ -160,13 +165,14 @@ export class StartQueue {
   private readonly signal: AbortSignal;
   private readonly now: () => number;
 
-  constructor(signal: AbortSignal, now: () => number = Date.now) {
+  constructor(signal: AbortSignal, now: () => number = steady) {
     this.signal = signal;
     this.now = now;
     signal.addEventListener('abort', () => this.end(), { once: true });
   }
 
-  // `say` is told the seconds left, whenever that number changes, for as long as the start waits.
+  // `say` is told the seconds left whenever that number changes, from the first time the wait is
+  // a second or more: once told, it is told to the end, so what shows it does not come and go.
   enter(resource: string, shown: () => boolean, say: (seconds: number) => void): Turn {
     if (this.signal.aborted) return { granted: Promise.resolve(false), leave: () => {} };
     const w = this.pacer.add(resource, shown);
@@ -203,7 +209,7 @@ export class StartQueue {
     for (const [w, ms] of this.pacer.etas(now)) {
       const h = this.held.get(w);
       const s = Math.max(1, Math.ceil(ms / 1000));
-      if (h === undefined || h.said === s) continue;
+      if (h === undefined || h.said === s || (h.said === 0 && ms < SAY_FROM_MS)) continue;
       h.said = s;
       h.say(s);
     }

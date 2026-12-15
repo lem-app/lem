@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppItem, ShareItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
+import type { StartQueue } from './pacing';
 import { Workspaces, type Tab } from './workspace';
 
 vi.mock('./connection', () => ({
@@ -60,6 +61,45 @@ async function three() {
   const c = await ws.open('m_1', 'alpha', term('trm_c'));
   return { ws, a, b, c };
 }
+
+describe('Sign-out and the panes waiting for their turn to connect', () => {
+  // The connections here are stand-ins that sign-out cannot close, and the waiting is done in
+  // their name: only the queue's own end can keep a turn from being granted.
+  it('ends the queue every pane was given: no turn is granted afterwards', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ws, a, c } = await three();
+      const queueOf = (id: string) =>
+        (conn(ws.snapshot.tabs.find((t) => t.id === id)) as unknown as { d: { queue: StartQueue } }).d.queue;
+      const queue = queueOf(a);
+      expect(queue).toBeDefined();
+      expect(queueOf(c)).toBe(queue);
+      const turns: boolean[] = [];
+      for (const r of ['trm_a', 'app_1', 'trm_c'])
+        void queue
+          .enter(
+            r,
+            () => true,
+            () => {},
+          )
+          .granted.then((ok) => turns.push(ok));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(turns).toEqual([true]);
+      ws.closeAll();
+      void queue
+        .enter(
+          'trm_late',
+          () => true,
+          () => {},
+        )
+        .granted.then((ok) => turns.push(ok));
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(turns).toEqual([true, false, false, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('Workspace tabs', () => {
   it('opens each resource once, in the focused pane', async () => {

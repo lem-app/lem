@@ -191,6 +191,28 @@ describe('StartQueue', () => {
     expect(said).toEqual(Array.from({ length: first }, (_, i) => first - i));
   });
 
+  it('a wait under a second is never said; a longer one is said to the end, below a second too', async () => {
+    vi.useFakeTimers();
+    const q = new StartQueue(new AbortController().signal);
+    const said: number[][] = [[], [], [], []];
+    for (const [i, to] of said.entries()) q.enter(`r${i}`, on, (s) => to.push(s));
+    await settle(3 * START_GAP_MS);
+    // 0 and 500 ms: nothing. 1000 ms: said. 1500 ms: said, and still at 500 ms left.
+    expect(said).toEqual([[], [], [1], [2, 1]]);
+  });
+
+  it('the wall clock set back holds nobody: the pace is counted on a clock that only goes forward', async () => {
+    vi.useFakeTimers();
+    const q = new StartQueue(new AbortController().signal);
+    q.enter('a', on, () => {});
+    const b = q.enter('b', on, () => {});
+    vi.setSystemTime(Date.now() - 60 * 60 * 1000);
+    let granted = false;
+    void b.granted.then((ok) => (granted = ok));
+    await settle(START_GAP_MS);
+    expect(granted).toBe(true);
+  });
+
   it('one that leaves is told so, and its place costs nothing', async () => {
     vi.useFakeTimers();
     const q = new StartQueue(new AbortController().signal);

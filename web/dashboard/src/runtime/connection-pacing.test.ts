@@ -20,20 +20,28 @@ describe('a first connection takes its turn', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('the second waits, says so with the seconds left, and asks for its permit at its turn', async () => {
+  it('the later ones wait and ask for their permits at their turns; only a wait of a second or more is said', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const a = queued(queue);
     const b = queued(queue);
+    const c = queued(queue);
     await flush();
     expect(a.creates).toHaveLength(1);
     expect(a.conn.snapshot.wait).toBeUndefined();
     expect(b.creates).toHaveLength(0);
     // The frame is asked for no certificate before the turn comes.
     expect(b.posted.map((m) => m.t)).toEqual(['init']);
-    expect(b.conn.snapshot).toMatchObject({ status: 'connecting', wait: 1 });
+    // Half a second: connecting, as far as anyone is told.
+    expect(b.conn.snapshot).toMatchObject({ status: 'connecting' });
+    expect(b.conn.snapshot.wait).toBeUndefined();
+    expect(c.conn.snapshot).toMatchObject({ status: 'connecting', wait: 1 });
     await vi.advanceTimersByTimeAsync(START_GAP_MS);
     expect(b.creates).toHaveLength(1);
-    expect(b.conn.snapshot.wait).toBeUndefined();
+    // Said once, it stays said until the turn.
+    expect(c.conn.snapshot.wait).toBe(1);
+    await vi.advanceTimersByTimeAsync(START_GAP_MS);
+    expect(c.creates).toHaveLength(1);
+    expect(c.conn.snapshot.wait).toBeUndefined();
   });
 
   it('rate-limited by the control plane, it goes back in the queue, spends nothing, and connects later', async () => {

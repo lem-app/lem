@@ -90,6 +90,11 @@ test('a reload with 20 panes starts them a few at a time, inside the limits, say
   if (said !== '' && process.env.RT_SCREENS === '1') {
     await page.screenshot({ path: './results/screens/pane-waiting.png' });
     await card.screenshot({ path: './results/screens/pane-waiting-card.png' });
+    // A phone shows one pane: the waiting one is chosen first, by a press on its header's edge.
+    await workspace(page).getByTestId('pane-head').filter({ hasText: 'Waiting to connect' }).first().click({ position: { x: 4, y: 4 } });
+    await page.setViewportSize({ width: 390, height: 800 });
+    if (await card.isVisible()) await page.screenshot({ path: './results/screens/pane-waiting-390.png' });
+    await page.setViewportSize({ width: 2000, height: 1200 });
   }
   expect(said.replace(/\s+/g, ' ').trim()).toMatch(/^Waiting to connect Lem starts a few connections at a time About \d+ s$/);
   await expect(card.getByRole('button')).toHaveCount(0);
