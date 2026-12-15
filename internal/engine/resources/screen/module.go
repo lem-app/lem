@@ -69,6 +69,8 @@ type engine struct {
 	live atomic.Int64
 	// For the tests: instances are made without this package's memory.
 	unhooked bool
+	// For the tests: the system has no memory to map for an instance.
+	starved bool
 }
 
 type machineKey struct{}
@@ -116,38 +118,137 @@ func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 // is told it is out of memory, which the library answers by dropping
 // scrollback. Every byte an instance holds, a terminal's own or a copy's
 // made for a moment, is counted the same way.
+//
+// Where the system has them (mapped), the memory is a mapping of the
+// instance's own and not the collector's: the whole of what the instance may
+// ever hold is reserved once, without access and at no cost, and growing
+// opens more of it. So growth moves and copies nothing, the pool's count is
+// what the process holds for the instance, and release gives it back to the
+// system at once. Memory of the collector's would stay with the process
+// until a collection found it and for long after, uncounted: several times
+// the machine's limit under a flood.
+//
+// A mapping is not kept alive by the slices over it, so no slice of an
+// instance's memory may be read after release, and none is:
+//
+//   - release is called by machine.close alone, after the instance is closed,
+//     and by engine.machine for an instance that never came to be. Free,
+//     which the runtime calls when an instance closes or the whole runtime
+//     does, gives back nothing: the runtime can close under a terminal that
+//     is in the middle of a call, and that terminal's own close comes later.
+//   - A machine is closed by the one goroutine that has it: under its
+//     screen's lock when it is a terminal's, or by the function that made it
+//     when it is a copy no screen has yet. A call into the instance is made
+//     under the same hold, so none is in flight at a close.
+//   - Each slice of the memory is read or written and dropped before the
+//     next call into the instance (machine.view, and the three host
+//     functions, which run inside a call): what leaves is copied out, into a
+//     buffer of the collector's. A closed machine gives no view and takes no
+//     call; it panics instead, which ends its terminal and no other.
+//   - machine.close drops what it holds of the instance, so that nothing
+//     reachable still points into the mapping once it is gone.
 type linear struct {
-	p    *Pool
-	max  uint64
+	p   *Pool
+	max uint64
+	// The reservation, where mapped: len is what was opened of it.
 	buf  []byte
 	held atomic.Uint64
-	// The pool had no room for what was asked.
+	// The pool, or the system, had no room for what was asked.
 	full bool
+	// Taken from the pool ahead of the instance, for it to grow into.
+	ahead uint64
+	// Given back; never twice.
+	released bool
+	starved  bool
 }
 
 func (l *linear) Reallocate(size uint64) []byte {
-	if size <= uint64(cap(l.buf)) {
-		l.buf = l.buf[:size]
-		return l.buf
-	}
-	if size > l.max {
+	if l.released || size > l.max {
 		return nil
 	}
-	// Room ahead, so that not every page more is a copy of the whole; and
-	// none ahead when the machine has no more than what is asked.
 	held := l.held.Load()
-	want := min(max(size, held+held/4), l.max)
-	if !l.p.take(want - held) {
-		if want = size; !l.p.take(want - held) {
+	if size <= held {
+		l.buf = l.buf[:size]
+		return l.lent()
+	}
+	want := size
+	if !mapped {
+		// Room ahead, so that not every page more is a copy of the whole;
+		// and none ahead when the machine has no more than what is asked.
+		want = min(max(size, held+held/4), l.max)
+	}
+	if !l.draw(want - held) {
+		if want = size; !l.draw(want - held) {
 			l.full = true
 			return nil
 		}
 	}
-	buf := make([]byte, size, want)
-	copy(buf, l.buf)
-	l.buf = buf
+	if !l.grow(size, want) {
+		l.p.give(want - held)
+		l.full = true
+		return nil
+	}
 	l.held.Store(want)
-	return buf
+	return l.lent()
+}
+
+// lent is the memory as the runtime is given it. Where it is a mapping the
+// slice ends where the memory that is open ends: a runtime whose instance
+// was closed under a call no longer asks here for more and appends to what
+// it has, and with nothing behind the slice that is a copy into memory of
+// the collector's, never a write into the reservation, which would end the
+// process.
+func (l *linear) lent() []byte {
+	if mapped {
+		return l.buf[:len(l.buf):len(l.buf)]
+	}
+	return l.buf
+}
+
+// draw counts n more bytes for the instance: of what was taken ahead for it
+// first, and of the pool for the rest.
+func (l *linear) draw(n uint64) bool {
+	ahead := min(n, l.ahead)
+	if !l.p.take(n - ahead) {
+		return false
+	}
+	l.ahead -= ahead
+	return true
+}
+
+// settle gives back what was taken ahead and not grown into.
+func (l *linear) settle() {
+	l.p.give(l.ahead)
+	l.ahead = 0
+}
+
+// grow makes buf size bytes long with want bytes behind it, the new ones
+// zero, and reports whether the system had them.
+func (l *linear) grow(size, want uint64) bool {
+	if !mapped {
+		buf := make([]byte, size, want)
+		copy(buf, l.buf)
+		l.buf = buf
+		return true
+	}
+	if l.buf == nil {
+		buf, err := reserve(l.max)
+		if err == nil && l.starved {
+			unreserve(buf)
+			err = ErrFull
+		}
+		if err != nil {
+			return false
+		}
+		l.buf = buf[:0]
+	}
+	// A reservation is used by one instance and then unmapped, never by a
+	// second: what is opened here was never written to, and reads as zero.
+	if err := commit(l.buf[:cap(l.buf)], l.held.Load(), size); err != nil {
+		return false
+	}
+	l.buf = l.buf[:size]
+	return true
 }
 
 // refused is err, or ErrFull when the instance failed for want of memory in
@@ -160,9 +261,23 @@ func (l *linear) refused(err error) error {
 	return err
 }
 
-func (l *linear) Free() {
+// Free is the runtime's word that the instance is closed. The memory is
+// given back by release, when whoever has the instance is done with it.
+func (l *linear) Free() {}
+
+// release gives the memory back to the system and its count to the pool.
+func (l *linear) release() {
+	if l.released {
+		return
+	}
+	l.released = true
+	l.settle()
 	l.p.give(l.held.Swap(0))
+	buf := l.buf
 	l.buf = nil
+	if mapped && buf != nil {
+		unreserve(buf[:cap(buf)])
+	}
 }
 
 func (e *engine) close() { e.rt.Close(e.ctx) }
@@ -193,17 +308,22 @@ type machine struct {
 // queries and is not read loses answers, never output.
 const replyMax = 64 << 10
 
-func (e *engine) machine() (m *machine, err error) {
+func (e *engine) machine() (*machine, error) { return e.machineWith(0) }
+
+// machineWith is machine for an instance that ahead bytes of the machine's
+// limit were already taken for. They are the instance's from here: it grows
+// into them first, and they go back with it should it not come to be.
+func (e *engine) machineWith(ahead uint64) (m *machine, err error) {
 	n := e.seq.Add(1)
 	name := fmt.Sprintf("vt%d", n)
-	mem := &linear{p: e.p, max: e.max}
+	mem := &linear{p: e.p, max: e.max, starved: e.starved, ahead: ahead}
 	defer func() {
 		if r := recover(); r != nil {
 			// Also when the instance could not be given its first memory.
 			if m != nil {
 				m.close()
 			}
-			mem.Free()
+			mem.release()
 			m, err = nil, mem.refused(fmt.Errorf("screen: %v", r))
 		}
 	}()
@@ -216,7 +336,7 @@ func (e *engine) machine() (m *machine, err error) {
 	}
 	mod, err := e.rt.InstantiateModule(ctx, e.vt, wazero.NewModuleConfig().WithName(name))
 	if err != nil {
-		mem.Free()
+		mem.release()
 		return nil, mem.refused(err)
 	}
 	// Both limits are kept where the instance's memory is handed out. A
@@ -224,7 +344,7 @@ func (e *engine) machine() (m *machine, err error) {
 	// nothing and the limits binding nothing, without a sign of it.
 	if held, size := mem.held.Load(), uint64(mod.Memory().Size()); held == 0 || size > held {
 		mod.Close(e.ctx)
-		mem.Free()
+		mem.release()
 		return nil, fmt.Errorf("%w: an instance holds %d bytes and %d were counted", ErrUncounted, size, held)
 	}
 	m = &machine{e: e, mod: mod, mem: mem, fn: map[string]api.Function{}}
@@ -261,8 +381,15 @@ func (m *machine) close() {
 		m.code.Close(m.e.ctx)
 	}
 	m.mod.Close(m.e.ctx)
-	m.mem.Free()
+	// Nothing reachable is left pointing into the memory before it goes.
+	m.mod, m.bridge, m.code, m.fn, m.sink, m.src = nil, nil, nil, nil, nil, nil
+	m.mem.release()
 }
+
+// used is the name for a machine's use after its close, which nothing in the
+// package does: its memory is gone, and a slice over it would be read from
+// whatever the system has put there since, or from nothing.
+const used = "screen: an instance was used after it was closed"
 
 // A trap is what a failure of the library is raised as, to tell it from a
 // failure of this package's own code: the first costs a terminal its
@@ -272,6 +399,9 @@ type trap string
 // call panics when the module traps; the callers at the package's edge
 // recover.
 func (m *machine) call(name string, args ...uint32) uint32 {
+	if m.closed {
+		panic(used)
+	}
 	f := m.fn[name]
 	if f == nil {
 		if f = m.mod.ExportedFunction(name); f == nil {
@@ -291,6 +421,9 @@ func (m *machine) call(name string, args ...uint32) uint32 {
 
 // view is the module's memory itself, valid until the next call into it.
 func (m *machine) view(p, n uint32) []byte {
+	if m.closed {
+		panic(used)
+	}
 	b, ok := m.mod.Memory().Read(p, n)
 	if !ok {
 		panic(trap(fmt.Sprintf("memory range %d+%d is outside the module's %d bytes", p, n, m.mod.Memory().Size())))

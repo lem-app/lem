@@ -120,7 +120,11 @@ type Pool struct {
 	mu      sync.Mutex
 	screens map[*Screen]struct{}
 	closed  bool
-	clock   atomic.Uint64
+	// Held, shared, while a terminal is made, and alone while the module is
+	// closed: the runtime is not closed under an instance that no screen's
+	// lock yet answers for.
+	making sync.RWMutex
+	clock  atomic.Uint64
 	// Bytes counted against the machine's limit.
 	held atomic.Int64
 	// What an instance holds before it has a screen.
@@ -197,6 +201,8 @@ func (p *Pool) Close() {
 	for _, s := range all {
 		s.Close()
 	}
+	p.making.Lock()
+	defer p.making.Unlock()
 	p.once.Do(func() { p.err = ErrClosed })
 	if p.eng != nil {
 		p.eng.close()
@@ -226,6 +232,14 @@ func (p *Pool) New(cols, rows uint16) (*Screen, error) {
 	budget, err := p.budget(int(cols), int(rows))
 	if err != nil {
 		return nil, err
+	}
+	p.making.RLock()
+	defer p.making.RUnlock()
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return nil, ErrClosed
 	}
 	eng, err := p.engine()
 	if err != nil {
@@ -949,8 +963,18 @@ func (s *Screen) shrink() (cut bool) {
 func (s *Screen) cut() {
 	alt := s.t.alternate()
 	rows := s.t.scrollbackRows()
-	s.t.setScrollback(uint32(s.t.scrollbackBytes() / 2))
-	s.rebuild()
+	half := s.t.scrollbackBytes() / 2
+	// Room for the instance the terminal moves to is taken before a row is
+	// dropped: for a moment both instances are held, and with many terminals
+	// cut at once there is not room for every copy. A cut whose copy got no
+	// memory would have dropped rows and given nothing back, and the next
+	// one would drop more.
+	room := s.m.memBytes() - min(half, s.m.memBytes())
+	if !s.p.take(room) {
+		return
+	}
+	s.t.setScrollback(uint32(half))
+	s.rebuildIn(room)
 	// The primary screen's saved row is counted from the top of the
 	// scrollback, which is now nearer: it moves by the rows that went, and
 	// one that was on a row that went is on the first there is. While the
@@ -969,15 +993,21 @@ func (s *Screen) cut() {
 // only way an instance's memory goes back to the system: a wasm memory
 // grows and never shrinks. Should the copy fail, the terminal stays in the
 // instance it has, and the new one is closed.
-func (s *Screen) rebuild() {
+func (s *Screen) rebuild() { s.rebuildIn(0) }
+
+// rebuildIn is rebuild with room, which the caller took of the machine's
+// limit for the new instance; what is left of it goes back.
+func (s *Screen) rebuildIn(room uint64) {
 	eng, err := s.p.engine()
 	if err != nil {
+		s.p.give(room)
 		return
 	}
-	m, err := eng.machine()
+	m, err := eng.machineWith(room)
 	if err != nil {
 		return
 	}
+	defer m.mem.settle()
 	moved := false
 	defer func() {
 		r := recover()
