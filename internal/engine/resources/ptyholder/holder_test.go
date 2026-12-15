@@ -899,10 +899,15 @@ func TestPeerOfAnotherUserIsRefused(t *testing.T) {
 	tc.PeerUID = &other
 	h := launch(t, root, tc)
 	waitFor(t, "the socket", func() bool { _, err := os.Stat(tc.Socket); return err == nil })
-	c := hello(t, tc.Socket, roleControl, "")
+	// The holder closes on such a peer before it reads a byte, so the hello may already find
+	// the connection closed: that, or an end with nothing to read, is the refusal. An answer
+	// of any kind is not.
+	c := dialUnix(t, tc.Socket)
+	_, _ = c.Write(jsonFrame(msgHello, helloMsg{V: Version, Role: roleControl}))
 	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if typ, body, err := readFrame(c); err == nil {
-		t.Fatalf("a peer of another uid was answered: type %d, %s", typ, body)
+	var one [1]byte
+	if n, err := c.Read(one[:]); n != 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a peer of another uid was not shut out: read %d bytes, %v", n, err)
 	}
 	waitFor(t, "the refusal in the log", func() bool {
 		return strings.Contains(h.logText(), fmt.Sprintf("refused a connection: peer uid %d", os.Geteuid()))

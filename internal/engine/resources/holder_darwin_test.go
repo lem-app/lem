@@ -230,8 +230,10 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	hello := fmt.Sprintf(`{"v":%d,"role":"control"}`, ptyholder.Version)
 	// The hello as the protocol frames it: a type byte, a four-byte length, the message.
 	send := fmt.Sprintf(`printf '\001\000\000\000\%03o%%s' '%s'`, len(hello), hello)
+	// What nc says of a connection closed under it is not counted: the holder closes on the
+	// other user before it reads, so nc's write may fail, and that too is the refusal.
 	answer := func(as string) string {
-		out, err := exec.CommandContext(ctx, "/bin/sh", "-c", send+" | "+as+" /usr/bin/nc -w 3 -U "+sock+" | wc -c").CombinedOutput()
+		out, err := exec.CommandContext(ctx, "/bin/sh", "-c", send+" | "+as+" /usr/bin/nc -w 3 -U "+sock+" 2>/dev/null | wc -c").CombinedOutput()
 		if err != nil {
 			t.Fatalf("the probe %s: %v: %s", as, err, out)
 		}
