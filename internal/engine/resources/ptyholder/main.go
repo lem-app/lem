@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"runtime/debug"
 	"strconv"
 	"syscall"
 
@@ -70,9 +71,31 @@ func mainWith(args []string, stderr io.Writer, newScreen NewScreen,
 	if adjust != nil {
 		adjust(&cfg)
 	}
+	// Left to itself the collector lets what is dead grow as large as what
+	// is live before it looks, and gives freed memory back to the system
+	// late. A lower limit that whoever runs the holder has set stands.
+	if limit := heapLimit(cfg.Limits); limit < debug.SetMemoryLimit(-1) {
+		debug.SetMemoryLimit(limit)
+	}
 	if err := Serve(ctx, cfg); err != nil {
 		logger.Printf("lem pty-holder: %v", err)
 		return 1
 	}
 	return 0
+}
+
+// What the holder keeps in the collector's memory beside its queues and the
+// snapshots on their way: the runtime and the compiled emulator, a read's
+// buffer, a tail and the waiting answers of each terminal, and the copy of a
+// terminal that passes through while it is cut, resized or drawn.
+const heapAllowance = 128 << 20
+
+// heapLimit is where the collector is told to keep its memory: what the
+// limits let wait for subscribers, and the allowance. The screens are not
+// in it. Their memory is the emulator's own, outside the collector's, and
+// is bounded by the emulator's limits. The collector works harder as its
+// memory nears this, and nothing is refused at it.
+func heapLimit(l Limits) int64 {
+	l = l.withDefaults()
+	return l.MachineQueue + l.Snapshots + heapAllowance
 }
