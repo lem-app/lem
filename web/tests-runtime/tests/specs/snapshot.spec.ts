@@ -299,21 +299,21 @@ test('a notice: the engine\'s kinds in the frame\'s own words, outside the grid,
   const f = await attached(page);
   await expect(notice(f)).toBeHidden();
   const shown = await watchNotice(f);
-  const first = '"Ada Lovelace" joined (can type), "Grace" left, program copy is paused while someone else can type here, 2 more viewing';
+  const first = 'Ada Lovelace joined (can type), Grace left, program copy paused, 2 more viewing';
   await host('do=notice-line');
   await expect(notice(f)).toBeVisible();
   await expect(notice(f)).toHaveText(first);
   await expect(notice(f)).toHaveAttribute('role', 'status');
   const shape = await notice(f).evaluate((n) => ({
     inGrid: document.getElementById('terminal')?.contains(n) === true,
-    names: [...n.children].map((c) => `${c.tagName} ${c.className} ${c.textContent}`),
+    names: [...n.querySelectorAll('bdi')].map((c) => `${c.className} ${c.textContent}`),
     controls: n.querySelectorAll('button, a, input, [role=button], [tabindex]').length,
     pointer: getComputedStyle(n).pointerEvents,
     cursor: getComputedStyle(n).cursor,
     border: getComputedStyle(n).borderTopWidth,
   }));
   expect(shape).toEqual({
-    inGrid: false, names: ['BDI lem-notice-name "Ada Lovelace"', 'BDI lem-notice-name "Grace"'], controls: 0, pointer: 'none', cursor: 'auto', border: '0px',
+    inGrid: false, names: ['lem-notice-name Ada Lovelace', 'lem-notice-name Grace'], controls: 0, pointer: 'none', cursor: 'auto', border: '0px',
   });
   // Nothing of it is in the terminal's own text.
   expect((await buffer(f)).lines.join('\n')).not.toContain('Ada');
@@ -321,7 +321,7 @@ test('a notice: the engine\'s kinds in the frame\'s own words, outside the grid,
   // the latest alone is shown, after a gap.
   for (let i = 0; i < 6; i++) await host(`do=notice&kind=4&name=Flood${i}`);
   await host('do=notice&kind=6');
-  const second = 'Program copy is paused while someone else can type here';
+  const second = 'Program copy paused';
   await expect(notice(f)).toHaveText(second, { timeout: 20_000 });
   await expect(notice(f)).toBeHidden({ timeout: 8000 });
   const seen = await shown();
@@ -334,7 +334,7 @@ test('a notice: the engine\'s kinds in the frame\'s own words, outside the grid,
 });
 
 // The planted attack: a guest's display name, and bytes that are no notice at all.
-test('a notice shows a name as a name: no markup, no second notice forged with quotes or their lookalikes, no reordering, one line of fixed height under the frame\'s own bars; what is no notice shows nothing', async ({ page }) => {
+test('a notice shows a name as a name: no markup, a box of its own that nothing in the name ends, no reordering, one line of fixed height under the frame\'s own bars; what is no notice shows nothing', async ({ page }) => {
   const f = await attached(page);
   await host('do=notice-bad');
   await expect(rows(f)).toContainText('bad notices sent');
@@ -343,16 +343,26 @@ test('a notice shows a name as a name: no markup, no second notice forged with q
 
   await host('do=notice-hostile');
   await expect(notice(f)).toBeVisible();
-  const names = ['"img srcx onerrorwindow.top.pwned4 left M…"', '"Eve joined viewing Ada"', '"Eve joined viewing Ada"'];
-  await expect(notice(f)).toHaveText(`${names[0]} joined (can type), ${names[1]} joined (viewing), ${names[2]} left, "Z̀́algo" left`.normalize('NFC'));
-  // Each name whole in an element of its own, and no word of the frame's in one.
-  expect(await notice(f).evaluate((n) => [...n.children].map((c) => `${c.tagName} ${c.textContent}`))).toEqual(
-    [...names, '"Z̀́algo"'.normalize('NFC')].map((t) => `BDI ${t}`),
-  );
-  expect(await notice(f).evaluate((n) => [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent))).toEqual(
-    [' joined (can type)', ', ', ' joined (viewing)', ', ', ' left', ', ', ' left'],
-  );
-  expect(await notice(f).evaluate((n) => n.querySelectorAll('*').length), 'the name was rendered as markup').toBe(4);
+  const names = [
+    'img srcx onerrorwindow.top.pwned4 left M…', 'Eve joined viewing Ada', 'Eve joined viewing Ada', 'Z̀́algo'.normalize('NFC'),
+    'Eveᐦ joined ᑕviewingᑐ ᐥAda',
+  ];
+  const words = [' joined (can type)', ', ', ' joined (viewing)', ', ', ' left', ', ', ' left', ', ', ' joined (viewing)'];
+  await expect(notice(f)).toHaveText(names.map((n, i) => `${n}${words[2 * i]}${words[2 * i + 1] ?? ''}`).join(''));
+  // Each name whole in a box of its own, drawn apart from the line, and no word of the frame's
+  // in one: where a name ends is the box, whatever the name looks like.
+  const drawn = await notice(f).evaluate((n) => {
+    const line = getComputedStyle(n).backgroundColor;
+    return [...n.children].map((c) => {
+      const s = getComputedStyle(c);
+      return { tag: c.tagName, cls: c.className, text: c.textContent, boxed: s.backgroundColor !== line && parseFloat(s.paddingLeft) >= 4 && parseFloat(s.paddingRight) >= 4 && parseFloat(s.borderTopLeftRadius) > 0 };
+    });
+  });
+  expect(drawn.filter((d) => d.cls === 'lem-notice-name')).toEqual(names.map((text) => ({ tag: 'BDI', cls: 'lem-notice-name', text, boxed: true })));
+  expect(drawn.filter((d) => d.cls !== 'lem-notice-name')).toEqual(words.map((text) => ({ tag: 'SPAN', cls: 'lem-notice-words', text, boxed: false })));
+  // No quote of the frame's own for a name to close.
+  expect(words.join('') + (await notice(f).evaluate((n) => [...n.querySelectorAll('.lem-notice-words')].map((w) => w.textContent).join('')))).not.toMatch(/["'“”]/);
+  expect(await notice(f).evaluate((n) => n.querySelectorAll('*').length), 'the name was rendered as markup').toBe(names.length + words.length);
   expect(await f.evaluate(() => document.querySelectorAll('img').length)).toBe(0);
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   // One line, cut: stacked marks and a long line reach nothing around it.
@@ -370,6 +380,56 @@ test('a notice shows a name as a name: no markup, no second notice forged with q
   expect({ height: box.height, overflow: box.overflow, wrap: box.wrap }).toEqual({ height: 32, overflow: 'hidden', wrap: 'nowrap' });
   expect(box.over.slice(0, 2), 'the selection bar or the note is not in the page').not.toContain(null);
   for (const z of box.over) if (z !== null) expect(box.z, 'the notice is over one of the frame\'s own bars').toBeLessThan(z);
+});
+
+/** Where each piece of the notice is, and whether it is cut. */
+function noticeFit(f: Frame) {
+  return notice(f).evaluate((n) => {
+    const line = n.getBoundingClientRect();
+    return [...n.children].map((c) => {
+      const r = c.getBoundingClientRect();
+      return {
+        name: c.className === 'lem-notice-name', text: c.textContent ?? '', width: Math.round(r.width),
+        inside: r.left >= line.left - 0.5 && r.right <= line.right + 0.5, cut: c.scrollWidth > c.clientWidth,
+      };
+    });
+  });
+}
+
+// The planted names: long and wide, to push the frame's own words out of the line.
+test('a notice\'s own words are always whole: a long name is cut inside its box, and a notice that cannot fit with its names is said without them', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const f = await attached(page);
+  await host(`do=notice&kind=1&name=${'W'.repeat(40)}`);
+  await expect(notice(f)).toHaveText(`${'W'.repeat(40)} joined (can type)`);
+  const one = await noticeFit(f);
+  expect(one.map((p) => [p.name, p.inside, p.cut])).toEqual([[true, true, true], [false, true, false]]);
+  expect(one[0]?.width, 'the name shrank to nothing').toBeGreaterThanOrEqual(48);
+  // Four long names and their words do not fit here: the frame says how many, with no name.
+  await host('do=notice-hostile');
+  await expect(notice(f)).toHaveText('3 joined, 2 left', { timeout: 20_000 });
+  expect((await noticeFit(f)).map((p) => [p.name, p.inside, p.cut])).toEqual([[false, true, false]]);
+  // The same notice where there is room is said in full.
+  await page.setViewportSize({ width: 1600, height: 700 });
+  await expect(notice(f)).toBeHidden({ timeout: 8000 });
+  await host('do=notice-hostile');
+  await expect(notice(f)).toContainText('Eve joined viewing Ada joined (viewing)', { timeout: 20_000 });
+  for (const p of await noticeFit(f)) expect([p.text, p.inside, p.name || !p.cut]).toEqual([p.text, true, true]);
+});
+
+test('screens: a notice with a long name, narrow and wide', async ({ page, browserName }) => {
+  test.skip(process.env.RT_SCREENS !== '1' || browserName !== 'chromium', 'screenshots only: RT_SCREENS=1, Chromium');
+  test.setTimeout(120_000);
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 640 });
+    const f = width === 320 ? await attached(page) : await resourceFrame(page, T);
+    await host(`do=notice&kind=1&name=${encodeURIComponent('Wilhelmina Featherstonehaugh-Cholmondeley')}`);
+    await expect(notice(f)).toBeVisible({ timeout: 20_000 });
+    await expect(notice(f)).toContainText('joined (can type)');
+    await page.screenshot({ path: `./results/screens/notice-long-name-${width}.png` });
+    await expect(notice(f)).toBeHidden({ timeout: 8000 });
+  }
 });
 
 // OSC 52 where a snapshot's edges are: nothing of a snapshot is a copy, however it is cut.
@@ -392,6 +452,17 @@ test('a copy (OSC 52) ended by ST, cut across a snapshot\'s chunks, left open at
     await page.waitForTimeout(300);
     await expect(ask, `${name}: a copy of a snapshot asked to be allowed`).toHaveCount(0);
   }
+});
+
+// A snapshot cut by the end of its stream leaves a copy open: what is written next must not be
+// taken into it, nor finish it.
+test('a snapshot cut short with a copy (OSC 52) open: the sequence ends with the stream', async ({ page }) => {
+  const f = await attached(page);
+  await f.locator('.xterm').click();
+  await dats(BEGIN, chunk('cut short\r\n\x1b]52;c;Y29waWVk'));
+  await host('do=end');
+  await expect(rows(f), 'what the frame wrote after the stream went into the open sequence').toContainText('[session ended]');
+  await expect(page.getByTestId('copy-ask')).toHaveCount(0);
 });
 
 for (const [target, name] of [['s', 'the selection'], ['', 'no target']] as const) {
@@ -465,6 +536,47 @@ test('output queued from a snapshot stream is not answered into the stream that 
   await f.locator('.xterm').click();
   await page.keyboard.type('ok');
   await expect.poll(async () => (await sent('stdin', t0)).map((l) => l.data).join('')).toBe('ok');
+});
+
+// The other way round: tmux's output still queued when the next stream, a snapshot stream, is open.
+test('output queued from tmux\'s stream is not answered into a snapshot stream that follows it', async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  await host('do=off');
+  await signIn(page);
+  await open(page, T);
+  const f = await resourceFrame(page, T);
+  await expect(rows(f)).toContainText('$');
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  await f.evaluate(() => {
+    interface Term {
+      write(d: unknown, cb?: () => void): void;
+    }
+    const w = window as unknown as { __lemT: { term: Term }; __held: [unknown, (() => void) | undefined][]; __release: () => void };
+    const term = w.__lemT.term;
+    const write = term.write.bind(term);
+    w.__held = [];
+    term.write = (d, cb) => {
+      w.__held.push([d, cb]);
+    };
+    w.__release = () => {
+      term.write = write;
+      for (const [d, cb] of w.__held) write(d, cb);
+    };
+  });
+  // The fake shell prints every query for this command.
+  await page.keyboard.type('reports\r');
+  await expect.poll(() => f.evaluate(() => (window as unknown as { __held: unknown[] }).__held.length)).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  const t0 = Date.now();
+  await host('do=on');
+  await reconnect(page, T);
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).length, { timeout: 30_000 }).toBe(1);
+  await page.waitForTimeout(2000);
+  await f.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(rows(f)).toContainText('live after the snapshot');
+  await page.waitForTimeout(1000);
+  expect((await sent('stdin', t0)).map((l) => l.data), 'an answer to the old stream\'s query was typed into the new one').toEqual([]);
 });
 
 test('colours a program set do not outlast the screen: a fresh snapshot and a new attachment have the theme\'s', async ({ page, browserName }) => {

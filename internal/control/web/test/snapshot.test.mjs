@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import {
-    NOTICE, ParseWatch, SNAPSHOT, SNAPSHOT_END, SNAPSHOT_RESET, dragRoute, dropMarkers, noticeDelay, noticeMessage, noticeName,
-    noticeParts, noticeText, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synSnapshot, viewSends,
+    NOTICE, NOTICE_SHORT, ParseWatch, SNAPSHOT, SNAPSHOT_END, SNAPSHOT_RESET, dragRoute, dropMarkers, noticeDelay, noticeMessage, noticeName,
+    noticeParts, noticeSummary, noticeText, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synSnapshot, viewSends,
 } from '../term.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
@@ -109,6 +109,8 @@ test('the parse watch: an answer xterm.js gives to a query in the output comes w
     assert.ok(readFileSync(XTERM, 'utf8').includes('this._inputHandler.parse(e,t)'));
     const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true });
     const watch = new ParseWatch(term);
+    assert.equal(watch.ok, false, 'ok before the watch has seen itself work');
+    assert.equal(await watch.checked, true);
     assert.equal(watch.ok, true);
     const typed = [];
     const answers = [];
@@ -137,35 +139,85 @@ test('the parse watch: without the parser, or where it cannot be wrapped, there 
         const w = new ParseWatch(none);
         assert.equal(w.ok, false);
         assert.equal(w.parsing, false);
-        assert.equal(w.answering, false);
+        assert.equal(w.answering, null);
     }
 });
 
-// The planted case: queries still queued in xterm from a snapshot stream when the next stream,
-// one of tmux's, is already open. What decides is the bytes that asked.
-test('the parse watch: an answer is sent only for bytes marked answerable, whenever xterm reaches them', async () => {
-    const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true });
-    const watch = new ParseWatch(term);
+// The planted case: a build of xterm.js that took hold of its parser when it was made, so the
+// wrap is in place and nothing ever passes through it.
+test('the parse watch: ok only once it has seen a query parsed and answered under it, and the check leaves nothing behind and sends nothing', async () => {
+    const term = new Terminal({ cols: 20, rows: 5, allowProposedApi: true });
     const sent = [];
+    const watch = new ParseWatch(term);
     term.onData((d) => {
-        if (watch.parsing && !watch.answering) return;
+        if (!watch.ok || watch.parsing) return;
         sent.push(d);
     });
-    const old = text('\x1b[c\x1b[6n\x1b]11;?\x07');
-    const cut = [text('\x1b['), text('c')];
+    assert.equal(await watch.checked, true);
+    assert.equal(watch.ok, true);
+    assert.deepEqual(sent, []);
+    assert.equal(term.buffer.normal.length, 5);
+    assert.equal(term.buffer.normal.getLine(0).translateToString(true), '');
+    assert.equal(term.buffer.active.cursorX + term.buffer.active.cursorY, 0);
+    term.dispose();
+
+    const other = new Terminal({ cols: 20, rows: 5, allowProposedApi: true });
+    const handler = other._core._inputHandler;
+    const own = handler.parse.bind(handler);
+    assert.equal(typeof other._core._writeBuffer._action, 'function');
+    other._core._writeBuffer._action = (data, result) => own(data, result);
+    const blind = new ParseWatch(other);
+    assert.equal(await blind.checked, false);
+    assert.equal(blind.ok, false);
+    // It does parse and answer, unseen: which is why ok must be false.
+    const answers = [];
+    other.onData((d) => answers.push([d, blind.parsing]));
+    await write(other, '\x1b[c');
+    assert.deepEqual(answers, [['\x1b[?1;2c', false]]);
+    other.dispose();
+
+    // A terminal that answers nothing proves nothing either.
+    const mute = new Terminal({ cols: 20, rows: 5, allowProposedApi: true, disableStdin: true });
+    assert.equal(await new ParseWatch(mute).checked, false);
+    mute.dispose();
+});
+
+// The planted cases: queries still queued in xterm from one stream when the next is already open.
+// What decides is the bytes that asked and the stream they came on.
+test('the parse watch: an answer is sent only for bytes marked answerable, and only into the stream they came on', async () => {
+    const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true });
+    const watch = new ParseWatch(term);
+    await watch.checked;
+    const first = { id: 1 };
+    const second = { id: 2 };
+    let stream = first;
+    const sent = [];
+    term.onData((d) => {
+        if (watch.parsing && (stream === null || watch.answering !== stream)) return;
+        sent.push([stream.id, d]);
+    });
+    // Never marked: a snapshot stream's bytes.
+    const unmarked = [text('\x1b[c\x1b[6n\x1b]11;?\x07'), text('\x1b['), text('c')];
+    // Marked for the first stream, and still queued when the second opens.
+    const old = text('\x1b[c\x1b[5n');
+    watch.answerable(old, first);
     const mine = text('\x1b[5n');
-    const done = [term.write(old), ...cut.map((c) => term.write(c))];
-    // The next stream opens and its output is queued behind them.
-    watch.answerable(mine);
-    await Promise.all([...done, write(term, mine)]);
-    assert.deepEqual(sent, ['\x1b[0n'], 'an answer went out for bytes of the stream before');
-    // A string is no stream's bytes; the same bytes in another object are not the marked ones.
-    watch.answerable('\x1b[c');
+    const queued = [...unmarked.map((c) => term.write(c)), term.write(old)];
+    stream = second;
+    watch.answerable(mine, second);
+    await Promise.all([...queued, write(term, mine)]);
+    assert.deepEqual(sent, [[2, '\x1b[0n']], 'an answer went out for bytes of the stream before');
+    // A string is no stream's bytes; the same bytes in another object are not the marked ones;
+    // no owner is no mark.
+    watch.answerable('\x1b[c', second);
     await write(term, '\x1b[c');
     await write(term, text('\x1b[5n'));
-    assert.deepEqual(sent, ['\x1b[0n']);
+    const none = text('\x1b[5n');
+    watch.answerable(none, null);
+    await write(term, none);
+    assert.deepEqual(sent, [[2, '\x1b[0n']]);
     term.input('typed');
-    assert.deepEqual(sent, ['\x1b[0n', 'typed']);
+    assert.deepEqual(sent, [[2, '\x1b[0n'], [2, 'typed']]);
     term.dispose();
 });
 
@@ -268,38 +320,60 @@ test('tag 9: the frame accepts exactly the vectors marked ok, with their items',
 
 test('noticeText: the frame\'s own words around a name or a count', () => {
     const one = (kind, name) => noticeText([{ kind, name }]);
-    assert.equal(one(1, 'Ada Lovelace'), '"Ada Lovelace" joined (can type)');
-    assert.equal(one(2, 'Ada'), '"Ada" joined (viewing)');
-    assert.equal(one(3, 'Ada'), '"Ada" now viewing');
-    assert.equal(one(4, 'Ada'), '"Ada" left');
-    assert.equal(one(5, 'Ada'), '"Ada" left (could type)');
+    assert.equal(one(1, 'Ada Lovelace'), 'Ada Lovelace joined (can type)');
+    assert.equal(one(2, 'Ada'), 'Ada joined (viewing)');
+    assert.equal(one(3, 'Ada'), 'Ada now viewing');
+    assert.equal(one(4, 'Ada'), 'Ada left');
+    assert.equal(one(5, 'Ada'), 'Ada left (could type)');
     assert.equal(one(4, '...'), 'Someone left');
-    assert.equal(noticeText([{ kind: 6 }]), 'Program copy is paused while someone else can type here');
+    assert.equal(noticeText([{ kind: 6 }]), 'Program copy paused');
     assert.equal(noticeText([{ kind: 7, count: 3 }]), '3 more left');
     assert.equal(noticeText([{ kind: 8, count: 2 }]), '2 more viewing');
     assert.equal(
         noticeText([{ kind: 1, name: 'Ada' }, { kind: 4, name: 'Grace Hopper' }, { kind: 4, name: '"' }, { kind: 6 }, { kind: 8, count: 2 }]),
-        '"Ada" joined (can type), "Grace Hopper" left, someone left, program copy is paused while someone else can type here, 2 more viewing',
+        'Ada joined (can type), Grace Hopper left, someone left, program copy paused, 2 more viewing',
     );
-    // A name is a piece of its own, quotes and all; the words never are.
+    // A name is a piece of its own, with no quote of the frame's to close; the words never are.
     assert.deepEqual(noticeParts([{ kind: 2, name: 'Eve joined viewing Ada' }, { kind: 6 }]), [
-        { t: '"Eve joined viewing Ada"', name: true }, { t: ' joined (viewing)', name: false }, { t: ', ', name: false },
-        { t: 'program copy is paused while someone else can type here', name: false },
+        { t: 'Eve joined viewing Ada', name: true }, { t: ' joined (viewing)', name: false }, { t: ', ', name: false },
+        { t: 'program copy paused', name: false },
     ]);
 });
 
-test('noticeName: letters, digits, a few marks, the space and - . _ @ + stay; nothing that reads as a quote, a separator or the notice\'s own punctuation', () => {
+test('noticeSummary: the notice without names, in the frame\'s words alone', () => {
+    const say = (items) => noticeSummary(items).map((p) => {
+        assert.equal(p.name, false);
+        return p.t;
+    }).join('');
+    assert.equal(say([{ kind: 1, name: 'Ada' }]), '1 joined');
+    assert.equal(say([{ kind: 1, name: 'Ada' }, { kind: 2, name: 'Bo' }, { kind: 4, name: 'Cy' }, { kind: 5, name: 'Di' }, { kind: 7, count: 3 }]), '2 joined, 5 left');
+    assert.equal(say([{ kind: 3, name: 'Ada' }, { kind: 8, count: 2 }, { kind: 6 }]), '3 now viewing, copy paused');
+    assert.equal(say([{ kind: 6 }]), 'Program copy paused');
+    assert.equal(say([{ kind: 1, name: 'A' }, { kind: 4, name: 'B' }, { kind: 3, name: 'C' }, { kind: 6 }]), '1 joined, 1 left, 1 now viewing, copy paused');
+    // The longest one a message can make, and what is said where even that is too long.
+    const most = say([{ kind: 1, name: 'A' }, { kind: 7, count: 65535 }, { kind: 8, count: 65535 }, { kind: 6 }]);
+    assert.equal(most, '1 joined, 65535 left, 65535 now viewing, copy paused');
+    assert.deepEqual(NOTICE_SHORT, [{ t: 'Sharing changed', name: false }]);
+});
+
+test('noticeName: letters, digits, a few marks, the space and - . _ @ + stay', () => {
     assert.equal(noticeName('Ada Lovelace'), 'Ada Lovelace');
     assert.equal(noticeName('山田 太郎'), '山田 太郎');
     assert.equal(noticeName('Zoë Neil-Smith Jr.'), 'Zoë Neil-Smith Jr.');
     assert.equal(noticeName('ada_l+ops@example.com'), 'ada_l+ops@example.com');
+    // Modifier letters that are ordinary parts of names in their scripts.
+    for (const name of ['佐々木 希', 'ユーザー', 'ｻｰﾊﾞｰ', 'いすゞ', 'みすゝ', 'カヽ', 'カヾ', 'เด็กๆ', 'ເດັກໆ', 'ក្មេងៗ', 'محـمد']) {
+        assert.equal(noticeName(name), name.normalize('NFC'), name);
+    }
     // The planted names: each would read as two notices if its quotes or commas stayed.
     assert.equal(noticeName("Eve'' joined (viewing), ''Ada"), 'Eve joined viewing Ada');
     assert.equal(noticeName('Ada" left, "Grace'), 'Ada left Grace');
     assert.equal(noticeName('Ada” left, “Grace„«»＂'), 'Ada left Grace');
-    // Letters and marks that draw as a quote, an apostrophe, a bar or an exclamation mark.
-    for (const like of ['\u02ba', '\u02ee', '\u02b9', '\u02bc', '\u02bb', '\u02c8', '\u2019', '\u201d', '\u2033', '\uff02', '\uff07', '\u05f4', '\ua78c', '\ua78b', '\u0149',
-        '\u01c0', '\u01c1', '\u01c3', '\u0027', '\u0060', '\u00b4', '\u055a', '\u07f4']) {
+    // The spacing modifier letters and the plainest other lookalikes of a quote, an apostrophe, a
+    // bar or an exclamation mark. Not every letter that draws like one: the page marks where a
+    // name ends, not this.
+    for (const like of ['\u02ba', '\u02ee', '\u02b9', '\u02bc', '\u02bb', '\u02c8', '\u02b0', '\u02ff', '\u2019', '\u201d', '\u2033', '\uff02', '\uff07', '\u05f4', '\ua78c', '\ua78b',
+        '\u0149', '\u01c0', '\u01c1', '\u01c3', '\u0027', '\u0060', '\u00b4', '\u055a', '\u07f4']) {
         assert.equal(noticeName(`Eve${like}${like} joined (viewing), ${like}${like}Ada`), 'Eve joined viewing Ada', `U+${like.codePointAt(0).toString(16)}`);
     }
     for (const sep of [',', ';', ':', '/', '\\', '|', '(', ')', '[', ']', '{', '}', '<', '>', '!', '?', '&', '=', '*', '#', '\u3001', '\uff0c', '\u060c', '\uff08', '\u2044']) {

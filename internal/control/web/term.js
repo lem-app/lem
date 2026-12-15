@@ -440,16 +440,19 @@ export function dropMarkers(term) {
 // xterm hands its answers to a program's queries to onData while it parses the output that asked,
 // and the user's keys, pastes and mouse reports from events, never while it parses. So what comes
 // while the parser runs is an answer, and the parser is handed the very object that was written,
-// so an answer belongs to the bytes that asked, whatever stream is open by then. Only bytes
-// marked answerable are answered. The parser's entry is not public: read from the pinned file's
-// field (its node test checks the name). Where it cannot be wrapped, ok is false and nothing can
-// be told apart.
+// so an answer belongs to the bytes that asked and to the stream they came on, whatever stream is
+// open by then. Only bytes marked answerable are answered, and only into their own stream. The
+// parser's entry is not public: read from the pinned file's field (its node test checks the
+// name). That the wrap is in place proves nothing about a build that calls its parser another
+// way, so ok is true only once a query fed to the terminal has been seen parsed and answered
+// under the watch: until then, and where that fails, nothing can be told apart.
 export class ParseWatch {
     constructor(term) {
         this.depth = 0;
         this.chunk = null;
-        this.free = new WeakSet();
+        this.owners = new WeakMap();
         this.ok = false;
+        this.checked = Promise.resolve(false);
         const handler = term?._core?._inputHandler;
         if (typeof handler?.parse !== 'function') return;
         const parse = handler.parse;
@@ -470,27 +473,55 @@ export class ParseWatch {
         } catch (e) {
             return;
         }
-        this.ok = handler.parse === watched;
+        if (handler.parse !== watched) return;
+        this.checked = this.check(term);
+    }
+
+    // A status report asks for nothing and draws nothing; the reset after it leaves the terminal
+    // as it was made. Run before any stream exists, so the answer has nowhere to go.
+    check(term) {
+        return new Promise((done) => {
+            const probe = new TextEncoder().encode('\x1b[5n');
+            let seen = false;
+            let sub = null;
+            try {
+                sub = term.onData((d) => {
+                    if (this.depth > 0 && this.chunk === probe && d === '\x1b[0n') seen = true;
+                });
+                term.write(probe, () => {
+                    sub.dispose();
+                    term.reset();
+                    this.ok = seen;
+                    done(seen);
+                });
+            } catch (e) {
+                sub?.dispose();
+                done(false);
+            }
+        });
     }
 
     get parsing() {
         return this.depth > 0;
     }
 
-    answerable(chunk) {
-        if (typeof chunk === 'object' && chunk !== null) this.free.add(chunk);
+    // owner: the stream the bytes came on.
+    answerable(chunk, owner) {
+        if (typeof chunk === 'object' && chunk !== null && typeof owner === 'object' && owner !== null) this.owners.set(chunk, owner);
     }
 
-    // Whether what xterm emits now is an answer that may be sent.
+    // The stream whose bytes xterm is answering now, or null where what it emits is no answer
+    // that may be sent.
     get answering() {
-        return this.depth > 0 && typeof this.chunk === 'object' && this.chunk !== null && this.free.has(this.chunk);
+        if (this.depth === 0 || typeof this.chunk !== 'object' || this.chunk === null) return null;
+        return this.owners.get(this.chunk) ?? null;
     }
 }
 
 // Must match wire/termnotice.go and protocol/vectors/wire/terminal-notice.json. A notice shows
 // for showFor, and the next one no sooner than gap after it went: a notice is up at most half the
 // time, and what is shown changes at most once in showFor + gap.
-export const NOTICE = Object.freeze({ maxItems: 8, maxName: 160, nameChars: 40, marks: 2, showFor: 5000, gap: 5000 });
+export const NOTICE = Object.freeze({ maxItems: 8, maxName: 160, nameChars: 40, marks: 2, showFor: 5000, gap: 5000, nameMin: 48 });
 const NOTICE_NAMED = new Map([[1, 'joined (can type)'], [2, 'joined (viewing)'], [3, 'now viewing'], [4, 'left'], [5, 'left (could type)']]);
 const NOTICE_COUNTED = new Map([[7, 'more left'], [8, 'more viewing']]);
 const NOTICE_COPY_PAUSED = 6;
@@ -525,13 +556,16 @@ export function noticeMessage(p) {
     return at === p.byteLength ? items : null;
 }
 
-// A name is whatever a guest's account says. What stays: letters that are no modifier letters,
-// decimal digits, at most NOTICE.marks combining marks after a letter or digit, the space, and
-// - . _ @ +. So no quote, comma, parenthesis, colon or slash, nor a letter that draws as one, is
-// in a name: it cannot close the quotes it is shown in, read as a second notice, reorder the line
-// or stack marks over the lines around it. The excluded letters draw nothing (the Hangul fillers)
-// or draw as a bar, an exclamation mark or an apostrophe. '' is no name.
-const NAME_LETTER = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{Nd}]/u;
+// A name is whatever a guest's account says. What stays: letters, decimal digits, at most
+// NOTICE.marks combining marks after a letter or digit, the space, and - . _ @ +. Of the modifier
+// letters only those that are ordinary parts of names in their scripts stay (the iteration,
+// length and voicing marks of Japanese, Thai, Lao, Khmer and others, the Arabic tatweel); the
+// spacing modifiers, which draw as quotes and accents, do not. That keeps markup, controls, separators
+// and the plainest lookalikes out, and stops marks stacking over the lines around. It does not
+// make a name free of everything that draws like a quote or a bar: letters of many scripts do.
+// What tells a name from the frame's words is the page, which draws each name in a box of its
+// own. '' is no name.
+const NAME_LETTER = /[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{Nd}\u3005\u309d\u309e\u30fc-\u30fe\uff70\uff9e\uff9f\u0e46\u0ec6\u17d7\u0640\ua015\ua9cf\ua9e6\uaa70]/u;
 const NAME_NOT = /[\u115f\u1160\u3164\uffa0\u01c0-\u01c3\ua78b\ua78c\u0149]/;
 const NAME_MARK = /[\p{Mn}\p{Mc}]/u;
 const NAME_PUNCTUATION = ' -._@+';
@@ -559,19 +593,20 @@ export function noticeName(raw) {
 }
 
 // The line in pieces: the words are this frame's own, and only a cleaned name and a number come
-// from the stream. A name is a piece of its own, so the page can set it apart from the words.
+// from the stream. A name is a piece of its own, which the page draws in a box of its own: where
+// a name starts and ends is the box, whatever the name looks like.
 export function noticeParts(items) {
     const parts = [];
     for (const it of items) {
         if (parts.length > 0) parts.push({ t: ', ', name: false });
         if (NOTICE_NAMED.has(it.kind)) {
             const name = noticeName(it.name);
-            parts.push(name === '' ? { t: 'someone', name: false } : { t: `"${name}"`, name: true });
+            parts.push(name === '' ? { t: 'someone', name: false } : { t: name, name: true });
             parts.push({ t: ` ${NOTICE_NAMED.get(it.kind)}`, name: false });
         } else if (NOTICE_COUNTED.has(it.kind)) {
             parts.push({ t: `${it.count} ${NOTICE_COUNTED.get(it.kind)}`, name: false });
         } else {
-            parts.push({ t: 'program copy is paused while someone else can type here', name: false });
+            parts.push({ t: 'program copy paused', name: false });
         }
     }
     if (parts.length > 0 && !parts[0].name) parts[0].t = parts[0].t.charAt(0).toUpperCase() + parts[0].t.slice(1);
@@ -581,6 +616,31 @@ export function noticeParts(items) {
 export function noticeText(items) {
     return noticeParts(items).map((p) => p.t).join('');
 }
+
+// The same notice with no names, for where the whole line does not fit: how many joined, left
+// and are now viewing, in the frame's words alone. Nothing of it can be cut mid-item.
+export function noticeSummary(items) {
+    let joined = 0;
+    let left = 0;
+    let viewing = 0;
+    let paused = false;
+    for (const it of items) {
+        if (it.kind === 1 || it.kind === 2) joined++;
+        else if (it.kind === 4 || it.kind === 5) left++;
+        else if (it.kind === 3) viewing++;
+        else if (it.kind === 7) left += it.count;
+        else if (it.kind === 8) viewing += it.count;
+        else paused = true;
+    }
+    const said = [];
+    if (joined > 0) said.push(`${joined} joined`);
+    if (left > 0) said.push(`${left} left`);
+    if (viewing > 0) said.push(`${viewing} now viewing`);
+    if (paused) said.push(said.length > 0 ? 'copy paused' : 'Program copy paused');
+    return [{ t: said.join(', '), name: false }];
+}
+// Where even that does not fit.
+export const NOTICE_SHORT = Object.freeze([Object.freeze({ t: 'Sharing changed', name: false })]);
 
 // How long a notice that arrives at `now` waits, the last one having been shown at `lastAt`.
 export function noticeDelay(lastAt, now) {
@@ -1641,11 +1701,11 @@ function main() {
     // an answer from here too would reach the program twice, and once more for every other frame
     // attached. Where answers cannot be told from typing, nothing is sent.
     // The rule goes with the bytes that asked, not with the stream open when xterm reaches them:
-    // output still queued from a snapshot stream is not answered into the stream after it, and
-    // nothing is answered before a stream's SYN reply has said which kind it is.
+    // output still queued from one stream is not answered into the stream after it, whatever
+    // either is, and nothing is answered before a stream's SYN reply has said which kind it is.
     const parseWatch = new ParseWatch(term);
     const answer = () => {
-        if (parseWatch.ok) return parseWatch.parsing && !parseWatch.answering;
+        if (parseWatch.ok) return parseWatch.parsing && (stream === null || parseWatch.answering !== stream);
         if (stream !== null && stream.opened && !stream.snapshot) return false;
         if (snapshot()) say('Typing is unavailable here: reload this page.');
         return true;
@@ -1689,9 +1749,11 @@ function main() {
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
-    // could print one. A name is an element of its own, set apart and isolated in direction, so
-    // nothing in a name reads as the words around it. One shows at a time, for its whole time;
-    // of those that come meanwhile the latest waits its turn and the others are dropped.
+    // could print one. A name is a box of its own, isolated in direction, so nothing in a name
+    // reads as the words around it. The words are always whole: only a name is cut, and where
+    // the line does not fit with each name still readable, the notice is said without names.
+    // One shows at a time, for its whole time; of those that come meanwhile the latest waits its
+    // turn and the others are dropped.
     const noticeLine = document.createElement('div');
     noticeLine.className = 'lem-notice';
     noticeLine.setAttribute('role', 'status');
@@ -1700,7 +1762,18 @@ function main() {
     let noticeAt = -Infinity;
     let noticeNext = null;
     let noticeTimer = 0;
-    const showNotice = (parts) => {
+    const drawNotice = (parts) => {
+        noticeLine.replaceChildren(...parts.map((p) => {
+            const piece = document.createElement(p.name ? 'bdi' : 'span');
+            piece.className = p.name ? 'lem-notice-name' : 'lem-notice-words';
+            piece.textContent = p.t;
+            return piece;
+        }));
+        // A short name is not cut to make room for a long one, and a long one keeps a readable start.
+        for (const n of noticeLine.querySelectorAll('.lem-notice-name')) n.style.minWidth = `${Math.min(n.scrollWidth, NOTICE.nameMin)}px`;
+        return noticeLine.scrollWidth <= noticeLine.clientWidth;
+    };
+    const showNotice = (items) => {
         const wait = noticeDelay(noticeAt, performance.now());
         if (wait > 0) {
             if (noticeNext === null) {
@@ -1710,18 +1783,13 @@ function main() {
                     if (p.length > 0) showNotice(p);
                 }, wait);
             }
-            noticeNext = parts;
+            noticeNext = items;
             return;
         }
         noticeAt = performance.now();
-        noticeLine.replaceChildren(...parts.map((p) => {
-            if (!p.name) return document.createTextNode(p.t);
-            const name = document.createElement('bdi');
-            name.className = 'lem-notice-name';
-            name.textContent = p.t;
-            return name;
-        }));
+        // Shown first: a hidden line has no width to fit to.
         noticeLine.hidden = false;
+        if (!drawNotice(noticeParts(items)) && !drawNotice(noticeSummary(items))) drawNotice(NOTICE_SHORT);
         clearTimeout(noticeTimer);
         noticeTimer = setTimeout(() => { noticeLine.hidden = true; }, NOTICE.showFor);
     };
@@ -1741,10 +1809,11 @@ function main() {
         });
         term.write(SNAPSHOT_RESET, parsed);
     };
-    // Called at every end of a stream too, whatever the stream was: nothing of a snapshot's state
-    // outlives it.
+    // Called at every end of a stream too, whatever the stream was, and before a new session's
+    // first bytes: nothing of a snapshot's state outlives it, and a sequence left open by one
+    // stream is never finished by the next.
     const snapshotEnd = (whole, parsed) => {
-        term.write(whole ? SNAPSHOT_END : '', () => {
+        term.write(SNAPSHOT_END, () => {
             const d = drawing;
             drawing = null;
             el.classList.remove('lem-loading');
@@ -2980,7 +3049,7 @@ function main() {
             outputCame(n);
             // tmux's output, on a stream that has said it is no snapshot stream: its queries are
             // this frame's to answer.
-            if (piece === null && stream.opened) parseWatch.answerable(text);
+            if (piece === null && stream.opened) parseWatch.answerable(text, stream);
             term.write(text, () => {
                 out.parsed += n;
                 parsed();
@@ -2998,7 +3067,7 @@ function main() {
         }
         if (piece === 'other' && view[0] === TAG_NOTICE) {
             const items = noticeMessage(view);
-            if (items !== null) showNotice(noticeParts(items));
+            if (items !== null) showNotice(items);
         }
         const z = viewMode && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
         if (z !== null) {

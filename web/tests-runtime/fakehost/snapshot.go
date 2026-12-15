@@ -218,7 +218,9 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 		notice(wire.NoticeItem{Kind: wire.NoticeJoinedTyping, Name: strings.ReplaceAll(hostileName, "\x1b", "")},
 			wire.NoticeItem{Kind: wire.NoticeJoinedViewing, Name: "Eve'' joined (viewing), ''Ada"},
 			wire.NoticeItem{Kind: wire.NoticeLeft, Name: "Eve\u02ba\u02ee joined (viewing), \u02ee\u02baAda"},
-			wire.NoticeItem{Kind: wire.NoticeLeft, Name: "Z" + strings.Repeat("\u0300\u0301\u0302\u0303\u0304", 8) + "algo"})
+			wire.NoticeItem{Kind: wire.NoticeLeft, Name: "Z" + strings.Repeat("\u0300\u0301\u0302\u0303\u0304", 8) + "algo"},
+			// Letters of other scripts that draw as quotes, a slash and parentheses: no list ends.
+			wire.NoticeItem{Kind: wire.NoticeJoinedViewing, Name: "Eve\u1426 joined \u1455viewing\u1450 \u1425Ada"})
 	case "notice-bad":
 		// None of these is a notice: free text, an unknown kind, a name with an escape, a cut item.
 		each(func(v snapRef) {
