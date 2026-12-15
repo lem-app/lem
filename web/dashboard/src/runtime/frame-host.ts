@@ -43,12 +43,16 @@ const F_TO_D = new Set([
   'view_size',
   'stream_end',
   'content',
+  'pong',
 ]);
 
 export interface FrameHostLike {
   mount(parent: HTMLElement): void;
   post(msg: FrameOut): void;
   reload(): void;
+  // The frame's document is taken down and the element stays where it is; reload() brings a new
+  // one.
+  blank(): void;
   unmount(): void;
   focus?(): void;
   onMessage: ((m: FrameIn) => void) | null;
@@ -153,6 +157,15 @@ export class FrameHost implements FrameHostLike {
     fresh.src = this.origin + ENTRY[this.kind];
     old.replaceWith(fresh);
     for (const fn of [...this.elementWatchers]) fn(fresh, old);
+  }
+
+  // The element stays mounted, so the pane does not take it for one never started. What ran in it
+  // stops at once: its connection, its timers, an app's script.
+  blank(): void {
+    this.inited = false;
+    if (waiting?.host === this) waiting = null;
+    resetSignals(this);
+    this.el.src = 'about:blank';
   }
 
   onElement(fn: (el: HTMLIFrameElement, was: HTMLIFrameElement) => void): () => void {

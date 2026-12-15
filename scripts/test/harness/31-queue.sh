@@ -5,9 +5,12 @@
 
 # A fake gh: the pull request from QU_STATE and QU_HEAD; `pr checks` answers
 # from the files $QU/checks.1, .2, ... (one per call, the last one repeating),
-# each line "name bucket event", through the caller's own -q filter, and a
-# file holding "ERR <text>" is a failure with that text; the enqueue is
-# refused unless it expects the head GitHub has (QU_HEAD_NOW).
+# each line "name bucket event [run]" (run 1 unless given), through the
+# caller's own -q filter, and a file holding "ERR <text>" is a failure with
+# that text; `run list` answers from QU_RUNS, lines "id status conclusion
+# head" (run 1, finished, on the head, unless given), those of the commit
+# asked for; the enqueue is refused unless it expects the head GitHub has
+# (QU_HEAD_NOW).
 QU=/tmp/qu
 mkdir -p "$QU/bin"
 cat >"$QU/bin/gh" <<'EOF'
@@ -22,7 +25,17 @@ case "$1 $2" in
     echo "$i" >"$QU/n"
     while [ "$i" -gt 1 ] && [ ! -f "$QU/checks.$i" ]; do i=$((i - 1)); done
     if grep -q '^ERR ' "$QU/checks.$i"; then sed 's/^ERR //' "$QU/checks.$i" >&2; exit 1; fi
-    jq -Rn '[inputs | split(" ") | {name: .[0], bucket: .[1], event: .[2]}]' "$QU/checks.$i" | jq -r "$q"
+    jq -Rn '[inputs | split(" ") | {name: .[0], bucket: .[1], event: .[2],
+      link: "https://github.com/o/r/actions/runs/\(.[3] // "1")/job/9"}]' "$QU/checks.$i" | jq -r "$q"
+    ;;
+  "run list")
+    [ -z "${QU_RUNS_FAIL:-}" ] || { echo "HTTP 502: Bad gateway" >&2; exit 1; }
+    c=""
+    for ((i = 1; i < $#; i++)); do [ "${!i}" != --commit ] || { j=$((i + 1)); c="${!j}"; }; done
+    case " $* " in *" --workflow gate.yml --event pull_request "*) ;; *) exit 1 ;; esac
+    printf '%b' "${QU_RUNS-1 completed success ${QU_HEAD:-aaa}\n}" |
+      jq -Rn --arg c "$c" '[inputs | split(" ") | select(.[3] == $c) |
+        {databaseId: (.[0] | tonumber), status: .[1], conclusion: .[2]}]' | jq -r "$q"
     ;;
   "api graphql")
     case "$*" in *'expectedHeadOid:$oid'*) ;; *) exit 1 ;; esac

@@ -579,6 +579,8 @@ export type FrameIn =
   | { v: 1; t: 'stream_end'; cid: string; reason: 'refused' | 'ended' }
   // Forgeable by the app's script: never acted on but to show a hint.
   | { v: 1; t: 'content'; s: 'loading' | 'loaded' | 'failed' }
+  // Says only that the frame's document runs; an app's script can send or withhold it.
+  | { v: 1; t: 'pong' }
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
@@ -622,7 +624,8 @@ export type FrameOut =
   | { v: 1; t: 'close'; cid: string; reason: 'user' | 'host' | 'revoked' | 'signout' | 'error' }
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean; paused?: boolean }
   | { v: 1; t: 'clear' }
-  | { v: 1; t: 'focus' };
+  | { v: 1; t: 'focus' }
+  | { v: 1; t: 'ping' };
 
 export type OperationDoc =
   | {

@@ -39,9 +39,11 @@ import { newerEngineNeeded } from '@/lib/engine-features';
 import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
+import { RESTARTED_TEXT } from '@/runtime/connection';
 import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   ELSEWHERE_TEXT,
+  HELD_TEXT,
   IDLE_DETAIL,
   WAIT_TEXT,
   connecting,
@@ -214,6 +216,7 @@ const STATE_ICON: Partial<Record<TabStatus, Icon>> = {
   closed: PlugsIcon,
   identity_failed: ShieldWarningIcon,
   limited: HourglassIcon,
+  stopped: ProhibitIcon,
   stale: ArrowClockwiseIcon,
   offline: WifiSlashIcon,
 };
@@ -243,6 +246,41 @@ function Waiting({
   );
 }
 
+// Words only, and no press lands on it: the pane under it stays usable.
+function Note({ at, area, children }: { at: string; area?: CSSProperties; children: string }) {
+  return (
+    <div className={cn(at, 'pointer-events-none flex flex-col items-center p-4')} style={area}>
+      <p
+        role="status"
+        className="h-fit rounded-full border border-border bg-surface/95 px-3.5 py-1.5 text-sm shadow-sm"
+        data-testid="pane-note"
+      >
+        {children}
+      </p>
+    </div>
+  );
+}
+
+function Held({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
+  const { workspace } = useLem();
+  return (
+    <div
+      className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')}
+      style={area}
+      data-testid="pane-held"
+    >
+      <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
+        <p className="text-sm text-muted-foreground" role="status">
+          {HELD_TEXT}
+        </p>
+        <Button size="sm" onClick={() => workspace.resume(tab.id)}>
+          Resume
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // A status only: nothing in it can be pressed, and the time, which changes every second, is
 // kept out of what a screen reader announces.
 function Queued({ at, area, seconds }: { at: string; area?: CSSProperties; seconds: number }) {
@@ -260,6 +298,17 @@ function Queued({ at, area, seconds }: { at: string; area?: CSSProperties; secon
         <p className="text-sm text-muted-foreground">{waitTime(seconds)}</p>
       </div>
     </div>
+  );
+}
+
+// Reload loads the frame again, as the dashboard itself did until the reconnect limit was used
+// up; it can be pressed once the limit allows one more.
+function ReloadPane({ conn, left }: { conn: NonNullable<Tab['conn']>; left: number }) {
+  return (
+    <Button size="sm" onClick={() => void conn.reloadFrame()} disabled={left === 0}>
+      <ArrowClockwiseIcon aria-hidden="true" />
+      Reload
+    </Button>
   );
 }
 
@@ -295,8 +344,15 @@ function Elsewhere({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperti
 export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string; area?: CSSProperties }) {
   const s = useConn(tab);
   const inv = useInventory();
+  const { workspace } = useLem();
   const at = cn(place, 'z-10 min-h-0 overflow-hidden');
   if (tab.elsewhere === true) return <Elsewhere tab={tab} at={at} area={area} />;
+  if (s.status === 'open' && s.restarted === true)
+    return (
+      <Note at={at} area={area}>
+        {RESTARTED_TEXT}
+      </Note>
+    );
   if (s.status === 'open')
     return tab.conn !== null && tab.ref.kind === 'app' ? (
       <StillLoading conn={tab.conn} label={tab.label} className={at} style={area} />
@@ -314,9 +370,14 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
         {tab.item === null ? 'Checking this tab…' : `Checking ${where}…`}
       </Waiting>
     );
+  if (tab.idle === 'ready' && workspace.heldAfterCrash(tab)) return <Held tab={tab} at={at} area={area} />;
   if (inQueue(s) && s.wait !== undefined) return <Queued at={at} area={area} seconds={s.wait} />;
   if (tab.idle === 'ready' || connecting(s))
-    return <Waiting at={at} area={area}>{`Connecting to ${where}…`}</Waiting>;
+    return (
+      <Waiting at={at} area={area}>
+        {s.restarted === true ? RESTARTED_TEXT : `Connecting to ${where}…`}
+      </Waiting>
+    );
   if (tab.guest !== undefined && s.viewEnd !== undefined && tab.conn !== null)
     return (
       <ViewEnded tab={tab} at={at} area={area} end={s.viewEnd} revoked={s.revoked === true} conn={tab.conn} />
@@ -375,6 +436,8 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
             <ArrowClockwiseIcon aria-hidden="true" />
             Reload page
           </Button>
+        ) : s.status === 'stopped' ? (
+          <ReloadPane conn={conn} left={s.reconnectsLeft} />
         ) : (
           s.status !== 'identity_failed' && (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
@@ -440,12 +503,15 @@ function AppGuestState({ tab, at, area }: { tab: Tab; at: string; area?: CSSProp
           </Button>
         ) : (
           conn !== null &&
-          !offline && (
+          !offline &&
+          (s.status === 'stopped' ? (
+            <ReloadPane conn={conn} left={s.reconnectsLeft} />
+          ) : (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
               <ArrowClockwiseIcon aria-hidden="true" />
               Try again
             </Button>
-          )
+          ))
         )}
       </div>
     </div>

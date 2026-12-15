@@ -272,7 +272,7 @@ describe('ResourceConnection', () => {
 
   it('a reconnect before the frame is initialised waits for it: the first connection uses the transport chosen', async () => {
     const s = setup(base);
-    const left = s.limiter.left(terminal.ref.id);
+    const left = s.limiter.left(s.key);
     void s.conn.start(document.createElement('div'));
     void s.conn.reconnect('relay');
     await flush();
@@ -281,7 +281,7 @@ describe('ResourceConnection', () => {
     await flush();
     expect(s.posted.map((m) => m.t)).toEqual(['init', 'prepare']);
     expect(s.creates.map((c) => c.transport)).toEqual(['relay']);
-    expect(s.limiter.left(terminal.ref.id), 'no reconnect spent').toBe(left);
+    expect(s.limiter.left(s.key), 'no reconnect spent').toBe(left);
   });
 
   it('ICE from the frame goes out only after the answer, and is capped', async () => {

@@ -102,6 +102,7 @@ function fakeHost(): FrameHost {
     mount: vi.fn(),
     post: vi.fn(),
     reload: vi.fn(),
+    blank: vi.fn(),
     unmount: vi.fn(),
     rearm: vi.fn(),
     el: {},

@@ -183,7 +183,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
   for (const gone of ['signed out', 'machine removed'] as const) {
     it(`over the reconnect cap the kept connection is still watched: ${gone} ends it at the next check`, async () => {
       const s = await live();
-      for (let i = 0; i < 3; i++) s.limiter.take(terminal.ref.id);
+      for (let i = 0; i < 3; i++) s.limiter.take(s.key);
       s.signalingClosed(4000, true);
       s.signalingOpened();
       await vi.advanceTimersByTimeAsync(30_000);
@@ -259,6 +259,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
       onMessage: null,
       mount: () => {},
       reload: () => {},
+      blank: () => {},
       unmount: () => {},
       post: (m) => {
         if (m.t === 'prepare')
