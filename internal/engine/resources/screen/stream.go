@@ -50,6 +50,14 @@ const (
 	statusMax = 4096
 	// Parameter bytes of a CSI kept; a longer one is no sequence acted on here.
 	paramsMax = 64
+	// The bytes an escape, control or device control sequence may spend
+	// before its last byte or its string. xterm.js acts on one of any
+	// length: it passes over NUL and other controls inside, and over a
+	// parameter's leading zeros. It keeps 32 parameters, and the longest
+	// that programs send, a run of colours, is a few hundred bytes. A head
+	// that passes this is ended with CAN for the readers and the library
+	// alike, so that neither acts on it.
+	headMax = 4096
 )
 
 const (
@@ -106,6 +114,7 @@ type stream struct {
 
 	// The sequence being read.
 	seqAt int // where it began in lib
+	head  int // the bytes of it read while it was no string
 	// The sequence being read is not for the library: its start was taken
 	// back from lib, and the rest stays out until it ends.
 	drop bool
@@ -186,8 +195,21 @@ var strict = func() (t [vtparse.States]bool) {
 	return t
 }()
 
+// head holds for the states in which a sequence that is no string is still
+// being read, and whatever ends it may make xterm.js act.
+var head = func() (t [vtparse.States]bool) {
+	for _, st := range []vtparse.State{
+		vtparse.Escape, vtparse.EscapeIntermediate,
+		vtparse.CSIEntry, vtparse.CSIParam, vtparse.CSIIntermediate, vtparse.CSIIgnore,
+		vtparse.DCSEntry, vtparse.DCSParam, vtparse.DCSIntermediate,
+	} {
+		t[st] = true
+	}
+	return t
+}()
+
 // cancel ends the sequence being read, for the readers and the library
-// alike, where bytes past ASCII stood in it.
+// alike: where bytes past ASCII stood in it, or where it grew past headMax.
 func (s *stream) cancel() {
 	s.drop = false
 	s.emit([]byte{can}, []byte{can})
@@ -202,13 +224,23 @@ func (s *stream) cancel() {
 // side): the place is its end, and a mark that comes next is drawn beside
 // the last character where it would have joined it.
 //
-// Inside a sequence the place is the sequence's start, and the library gets
-// nothing of the sequence: one this long is a string whose text the screen
-// does not show, and a screen that had taken half of it could not be
-// described from the place before it.
+// Inside the head of a sequence the place is the sequence's start, and the
+// head, which is short, stays for the library: the readers may act on the
+// sequence when it ends, and the library has to act with them.
+//
+// Inside a string the place is the string's start, and the library gets
+// nothing of the string: a screen that had taken half of it could not be
+// described from the place before it. What a snapshot then lacks is what
+// xterm.js makes of a string of more than tailMax bytes: a title, a link's
+// address, a colour of the palette, an answer to a device control string.
+// Nothing of those decides where later output is drawn.
 func (s *stream) force() {
 	if s.st == vtparse.Ground {
 		s.ground = len(s.lib)
+		return
+	}
+	if head[s.st] && !s.drop {
+		s.ground = min(max(s.seqAt, s.ground, 0), len(s.lib))
 		return
 	}
 	at := min(max(s.seqAt, s.ground, 0), len(s.lib))
@@ -238,6 +270,16 @@ func (s *stream) feed(p []byte) {
 			s.printed, s.ascii = true, true
 			i = j - 1
 			continue
+		}
+		if head[s.st] {
+			if s.head >= headMax && s.nmb == 0 && b != esc {
+				// In this byte's place: nothing more is handed on than
+				// was written.
+				s.cancel()
+				s.settle()
+				continue
+			}
+			s.head++
 		}
 		c, ok, again := s.dec.Byte(b)
 		if again {
@@ -328,6 +370,7 @@ func (s *stream) step(c rune, raw []byte) {
 		// Whatever was being kept from the library ends here, and this
 		// is the library's again.
 		s.drop = false
+		s.head = 0
 	}
 	next := vtparse.Step(prev, c)
 	if begins && next != vtparse.Ground {

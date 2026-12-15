@@ -158,8 +158,35 @@ func TestNoCutMakesAClipboardString(t *testing.T) {
 		// Cut at every place it is the slowest to ask about, so the ones
 		// asked about are those of the strings that are also asked about
 		// in a long write.
-		if long {
-			add(source{in, "snapshot", false}, s.Snapshot())
+		if !long {
+			return
+		}
+		add(source{in, "snapshot", false}, s.Snapshot())
+		// And what a browser is sent that attaches after any count of the
+		// bytes: the frame's reset, the snapshot, and what was handed on
+		// from the snapshot's offset, each in a write of its own.
+		for at := 1; at < len(in); at++ {
+			j := newScreen(t, 80, 24)
+			first, ground := j.Write([]byte(in[:at]))
+			tail := bytes.Clone(first)
+			snap := append([]byte("\x18\x1bc\x1b[?25h"), j.Snapshot()...)
+			rest, _ := j.Write([]byte(in[at:]))
+			j.Close()
+			tail = append(tail, rest...)[ground:]
+			cuts := []int{len(snap)}
+			if n := len(first) - int(ground); n > 0 && n < len(tail) {
+				cuts = append(cuts, len(snap)+n)
+			}
+			if len(tail) == 0 {
+				continue
+			}
+			h := hex.EncodeToString(append(snap, tail...))
+			if seen["join"+h] {
+				continue
+			}
+			seen["join"+h] = true
+			cases = append(cases, splitCase{Hex: h, Cuts: [][]int{cuts}})
+			from = append(from, source{in, "join", false})
 		}
 	}
 	for _, a := range clipboardAttacks {
@@ -209,7 +236,7 @@ func TestNoCutMakesAClipboardString(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("xterm.js was fed %d strings as written, %d that are clipboard strings only when cut, %d as handed on and %d snapshots", counts["raw"], counts["cut"], counts["out"], counts["snapshot"])
+	t.Logf("xterm.js was fed %d strings as written, %d that are clipboard strings only when cut, %d as handed on, %d snapshots and %d snapshots with what follows them", counts["raw"], counts["cut"], counts["out"], counts["snapshot"], counts["join"])
 }
 
 // Bytes past ASCII in a sequence's head go out as CAN, and a string with

@@ -14,7 +14,21 @@ import { UNICODE, optionalAddon, programCopy, programStatus, tmuxWidths } from '
 const require = createRequire(import.meta.url);
 const vendor = new URL('../control/web/vendor/', import.meta.url).pathname;
 const { Terminal } = require(`${vendor}xterm-6.0.0/lib/xterm.js`);
-const { UnicodeGraphemesAddon } = require(`${vendor}addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js`);
+// The addon unpacks its width table as it loads. Where there is a Buffer it decodes the table
+// into one, which Node cuts from a slab shared with other small buffers, and then reads the
+// table's sizes from the start of that slab: memory that is not the table's, and differs from run
+// to run. A page has no Buffer and the addon decodes into an array of its own, so the addon is
+// loaded here as a page loads it.
+function asPage(load) {
+    const buffer = globalThis.Buffer;
+    globalThis.Buffer = undefined;
+    try {
+        return load();
+    } finally {
+        globalThis.Buffer = buffer;
+    }
+}
+const { UnicodeGraphemesAddon } = asPage(() => require(`${vendor}addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js`));
 
 // What of term.js's `new Terminal({...})` and the lines after it decides how
 // output is parsed and kept. term.js builds its terminal inside main(), so

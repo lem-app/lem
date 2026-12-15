@@ -687,3 +687,211 @@ func TestModuleThatAsksOfItsHostIsRefused(t *testing.T) {
 		t.Fatalf("refused for another reason: %v", err)
 	}
 }
+
+// sizeOf asks the library, through the program's own question, how large
+// the screen is.
+func sizeOf(s *Screen) string {
+	s.Effects()
+	s.Write([]byte("\x1b7\x1b[999;999H\x1b[6n\x1b8"))
+	return string(s.Effects().Reply)
+}
+
+// A terminal holding all its limit lets it, made narrower: every row of the
+// scrollback becomes several, and the library may have no room for them.
+// The planted attack: a viewer of a shared terminal asks for a size of two
+// columns. The control: the resize is taken, with the newest of the
+// scrollback kept, or refused with the terminal as it was; the library does
+// not fail, and the terminal is never begun again empty.
+func TestNarrowingAFullTerminal(t *testing.T) {
+	limits := []uint64{leastTerminal, 8 << 20}
+	if !testing.Short() && !raceBuild {
+		limits = append(limits, defaultTerminal)
+	}
+	for _, limit := range limits {
+		for _, size := range [][2]uint16{{2, 24}, {1, 24}, {3, 2}, {10, 24}, {40, 24}, {79, 24}, {80, 1}, {160, 24}} {
+			t.Run(fmt.Sprintf("%d MiB to %d by %d", limit>>20, size[0], size[1]), func(t *testing.T) {
+				p := livePool(t, Limits{Terminal: limit})
+				s, err := p.New(80, 24)
+				if err != nil {
+					t.Fatal(err)
+				}
+				flood(t, s, floods[0].pattern(), int(limit)*3/2, limit, nil)
+				s.Write([]byte("\x1b[0mTHE-LAST-LINE-WRITTEN\r\n"))
+				rows, held := s.t.scrollbackRows(), s.Memory()
+				before := s.Snapshot()
+				err = s.Resize(size[0], size[1])
+				t.Logf("%d rows of scrollback in %d bytes; the resize: %v; then %d rows in %d bytes", rows, held, err, s.t.scrollbackRows(), s.Memory())
+				if s.Faults() != 0 || s.Fault() != nil {
+					t.Fatalf("the resize cost the terminal its contents: %v", s.Fault())
+				}
+				if m := s.Memory(); m > limit {
+					t.Errorf("the terminal holds %d bytes, over its limit of %d", m, limit)
+				}
+				switch {
+				case errors.Is(err, ErrSize):
+					if after := s.Snapshot(); !bytes.Equal(before, after) {
+						t.Errorf("a refused resize changed the terminal: its snapshot was %d bytes and is %d", len(before), len(after))
+					}
+					if got := sizeOf(s); got != "\x1b[24;80R" {
+						t.Errorf("after a refused resize the screen's size is %q", got)
+					}
+				case err != nil:
+					t.Fatal(err)
+				default:
+					if got, want := sizeOf(s), fmt.Sprintf("\x1b[%d;%dR", size[1], size[0]); got != want {
+						t.Errorf("after the resize the screen's size is %q, want %q", got, want)
+					}
+					if s.t.scrollbackRows() < rows/16 {
+						t.Errorf("%d rows of scrollback are left of %d", s.t.scrollbackRows(), rows)
+					}
+					if size[0] >= 21 && !bytes.Contains(s.Snapshot(), []byte("THE-LAST-LINE-WRITTEN")) {
+						t.Errorf("the last line written is not in the snapshot")
+					}
+				}
+				// It goes on working either way.
+				s.Write([]byte("\r\nafter\r\n"))
+				if s.Faults() != 0 || !bytes.Contains(s.Snapshot(), []byte("after")) && size[0] >= 5 {
+					t.Errorf("after the resize the terminal does not go on: %v", s.Fault())
+				}
+				s.Close()
+			})
+		}
+	}
+}
+
+// The library refusing a resize is no failure of the terminal. The planted
+// fault: the module fails in the copy the resize is done on, at every try.
+// The control: the resize is refused, and the terminal is as it was, its
+// contents and its size, and was not begun again.
+func TestARefusedResizeLeavesTheTerminal(t *testing.T) {
+	p := livePool(t, Limits{})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Write([]byte(strings.Repeat("a line of the owner's scrollback\r\n", 200) + "\x1b]2;kept\x07"))
+	before := s.Snapshot()
+	hit := plantAt(p, "resized", 100)
+	start := time.Now()
+	if err := s.Resize(2, 24); !errors.Is(err, ErrSize) {
+		t.Fatalf("a resize the library failed at: %v", err)
+	}
+	t.Logf("refused after %d tries in %v", *hit, time.Since(start))
+	if *hit != resizeTries {
+		t.Errorf("the resize was tried %d times, want %d", *hit, resizeTries)
+	}
+	if s.Faults() != 0 || s.Fault() != nil {
+		t.Fatalf("the refusal cost the terminal its contents: %v", s.Fault())
+	}
+	if after := s.Snapshot(); !bytes.Equal(before, after) {
+		t.Errorf("a refused resize changed the terminal:\n%q\n%q", before, after)
+	}
+	if got := sizeOf(s); got != "\x1b[24;80R" {
+		t.Errorf("after a refused resize the screen's size is %q", got)
+	}
+	if n := instances(p); n != 1 {
+		t.Errorf("%d instances are open after the refusal", n)
+	}
+	p.planted = nil
+	start = time.Now()
+	if err := s.Resize(100, 30); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("a resize taken in %v", time.Since(start))
+	if got := sizeOf(s); got != "\x1b[30;100R" {
+		t.Errorf("after the resize the screen's size is %q", got)
+	}
+	if n := instances(p); n != 1 {
+		t.Errorf("%d instances are open after the resize", n)
+	}
+}
+
+// A place is made where the library is kept waiting too long, and a
+// sequence whose head was being read then must still reach the library.
+// The planted attack: text with no place to cut at, more than is kept for
+// the library, and the head of a switch to the alternate screen at the end
+// of the same write; its last byte comes in the next. The control: the
+// library acts on the sequence as the readers will.
+func TestASequenceAfterLongTextReachesTheLibrary(t *testing.T) {
+	s := newScreen(t, 80, 24)
+	text := strings.Repeat("\u4f60", (tailMax+64<<10)/3)
+	s.Write([]byte(text + "\x1b[?1049"))
+	s.Write([]byte("h"))
+	s.Write([]byte("on the alternate screen\r\n"))
+	if s.Faults() != 0 {
+		t.Fatal(s.Fault())
+	}
+	if !s.t.alternate() {
+		t.Fatalf("the readers were handed a switch to the alternate screen that the library was not given")
+	}
+}
+
+// A sequence's head is bounded, in every state it can be in: past the
+// bound CAN goes out in the next byte's place, to the readers and the
+// library alike, and what follows is text to both.
+func TestLongHeadsAreEnded(t *testing.T) {
+	for _, c := range []struct{ name, head, tail string }{
+		{"escape", "\x1b", "c"},
+		{"escape with an intermediate", "\x1b(", "0"},
+		{"control sequence", "\x1b[", "m"},
+		{"control sequence with parameters", "\x1b[?1049", "h"},
+		{"control sequence with an intermediate", "\x1b[1 ", "q"},
+		{"control sequence passed over", "\x1b[1<1", "m"},
+		{"device control", "\x1bP", "q"},
+		{"device control with parameters", "\x1bP1;2", "q"},
+		{"device control with an intermediate", "\x1bP1$", "q"},
+	} {
+		for _, n := range []int{headMax - 16, headMax + 16, tailMax + 4096} {
+			s := newScreen(t, 80, 24)
+			in := []byte("\x1b[?25l" + c.head + strings.Repeat("\x00", n) + c.tail + "\x1b\\after\r\n")
+			out, _ := s.Write(in)
+			ended := bytes.IndexByte(out, can) >= 0
+			if want := n > headMax; ended != want {
+				t.Errorf("%s with %d bytes inside: ended with CAN %v, want %v", c.name, n, ended, want)
+			}
+			if len(out) != len(in) {
+				t.Errorf("%s with %d bytes inside: %d bytes handed on of %d", c.name, n, len(out), len(in))
+			}
+			if at := bytes.IndexByte(out, can); ended && at != len("\x1b[?25l")+headMax+1 {
+				t.Errorf("%s with %d bytes inside: ended after %d bytes", c.name, n, at-len("\x1b[?25l"))
+			}
+			if s.Faults() != 0 || s.st.drop || len(s.st.lib) > 64 {
+				t.Errorf("%s with %d bytes inside: %d failures, kept from the library %v, %d bytes waiting", c.name, n, s.Faults(), s.st.drop, len(s.st.lib))
+			}
+			s.Close()
+		}
+	}
+}
+
+// The limits are kept by a hook the runtime calls for an instance's memory.
+// The planted fault: the runtime does not call it, and hands out memory of
+// its own. The control: no terminal is made, and the error says why;
+// without it the count stays at nothing and no limit binds.
+func TestMemoryThatIsNotCountedIsRefused(t *testing.T) {
+	p := livePool(t, Limits{})
+	eng, err := p.engine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.unhooked = true
+	if s, err := p.New(80, 24); !errors.Is(err, ErrUncounted) {
+		t.Fatalf("a terminal whose memory nothing counts: %v, %d bytes counted", err, p.Memory())
+	} else if s != nil {
+		s.Close()
+	}
+	if n := instances(p); n != 0 || p.Memory() != 0 {
+		t.Errorf("%d instances are open and %d bytes counted after the refusal", n, p.Memory())
+	}
+	eng.unhooked = false
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.mu.Lock()
+	held, size := s.m.memBytes(), uint64(s.m.mod.Memory().Size())
+	s.mu.Unlock()
+	if held == 0 || size > held || p.Memory() < held {
+		t.Errorf("an instance of %d bytes: %d counted for it, %d in the pool", size, held, p.Memory())
+	}
+}

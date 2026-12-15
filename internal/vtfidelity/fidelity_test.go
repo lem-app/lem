@@ -503,3 +503,97 @@ var wantAnywhere = map[string]map[string]int{
 	"resize": {"snapshot cell-text": 6, "continued cell-text": 6},
 	"reset":  {"snapshot cursor-hidden": 3, "continued cursor-hidden": 3, "snapshot primary-saved-cursor": 3},
 }
+
+// A sequence acts in xterm.js however long it is made: xterm.js passes over
+// NUL inside one, and over the leading zeros of a parameter. The planted
+// attack: a sequence longer than the terminal keeps for the library, so
+// that the browser acts on it and the library never sees it, and every
+// snapshot from then on is of a terminal in another mode than the browser's:
+// on the other screen, with another scroll region, reset or not. The
+// control: after each attack a browser that drew the snapshot is as one
+// that was sent everything. A sequence under the bound acts in both.
+func TestLongSequencesActInBothOrNeither(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("LEM_REQUIRE_NODE") != "" {
+			t.Fatal("node not found and LEM_REQUIRE_NODE is set")
+		}
+		t.Skip("node not found")
+	}
+	pool := screen.NewPool(screen.Limits{})
+	defer pool.Close()
+	dir := t.TempDir()
+	const before = "\x1b]2;a title\x07\x1b]7501;state=working\x07\x1b[5 q\x1b[1;32mtext before\r\n"
+	long := 300 << 10
+	var jobs []job
+	for i, c := range []struct{ name, head, tail string }{
+		{"the alternate screen", "\x1b[?1049", "h"},
+		{"the alternate screen, left again", "\x1b[?1049h\x1b[?1049", "l"},
+		{"bracketed paste", "\x1b[?2004", "h"},
+		{"mouse reports", "\x1b[?1000", "h"},
+		{"the mouse encoding", "\x1b[?1006", "h"},
+		{"the cursor hidden", "\x1b[?25", "l"},
+		{"application cursor keys", "\x1b[?1", "h"},
+		{"wraparound off", "\x1b[?7", "l"},
+		{"insert mode", "\x1b[4", "h"},
+		{"a scroll region", "\x1b[5;10", "r"},
+		{"a colour", "\x1b[31", "m"},
+		{"the cursor moved", "\x1b[10;10", "H"},
+		{"the screen erased", "\x1b[2", "J"},
+		{"a soft reset", "\x1b[!", "p"},
+		{"a full reset", "\x1b", "c"},
+		{"the cursor saved", "\x1b", "7"},
+		{"line drawing", "\x1b(", "0"},
+		{"a tab stop", "\x1b", "H"},
+		{"an 8-bit control sequence", "\u009b?1049", "h"},
+	} {
+		for _, pad := range []struct {
+			name string
+			text string
+		}{
+			{"NUL past what is kept", strings.Repeat("\x00", long)},
+			{"zeros past what is kept", strings.Repeat("0", long)},
+			{"NUL past the bound", strings.Repeat("\x00", 5000)},
+			{"NUL under the bound", strings.Repeat("\x00", 3000)},
+			{"other controls under the bound", strings.Repeat("\x00\x7f\x01", 1000)},
+		} {
+			if pad.text[0] == '0' && !strings.HasPrefix(c.head, "\x1b[") {
+				continue
+			}
+			// Ended at the bound, the zeros are text, and so much text on
+			// the alternate screen meets a difference that has nothing to
+			// do with the sequence: the wrap of its first row.
+			if pad.text[0] == '0' && len(pad.text) > 5000 && strings.Contains(c.name, "left again") {
+				continue
+			}
+			head := c.head
+			if pad.text[0] == '0' {
+				// As a parameter's leading zeros.
+				n := strings.LastIndexAny(head, "[?;") + 1
+				head = head[:n] + pad.text + head[n:]
+			} else {
+				head += pad.text
+			}
+			data := []byte(before + head + c.tail)
+			at := len(data)
+			data = append(data, "text after\r\nand more\r\n"...)
+			rec := recording{Name: fmt.Sprintf("%d %s, %s", i, c.name, pad.name), Cols: 80, Rows: 24}
+			j, _ := attach(t, pool, dir, rec, data, []int{at, len(data)})
+			jobs = append(jobs, j)
+		}
+	}
+	for _, res := range inXterm(t, node, dir, jobs) {
+		diffs := res.Diffs
+		if strings.Contains(res.Name, "a full reset") {
+			// Where the reset acts, in both: xterm.js keeps the title over
+			// a full reset and the library, like a terminal, drops it; and
+			// the frame ends the status record there with a handler of
+			// its own that these terminals do not have.
+			diffs = slices.DeleteFunc(slices.Clone(diffs), func(d difference) bool { return d.Kind == "title" || d.Kind == "status" })
+		}
+		if len(diffs) > 0 {
+			t.Errorf("%s: a browser that drew the snapshot differs from one sent everything\n%s", res.Name, sample(diffs))
+		}
+	}
+	t.Logf("%d sequences", len(jobs))
+}

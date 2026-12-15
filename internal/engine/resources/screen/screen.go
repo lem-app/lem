@@ -50,6 +50,10 @@ const (
 	// screen of any size.
 	leastTerminal = 4 << 20
 
+	// What an instance is reckoned to hold before it has a screen, with
+	// room to spare.
+	leastBase = 2 << 20
+
 	// The rows the frame's xterm.js keeps above the screen
 	// (internal/control/web/term.js). The saved cursor's row is worked out
 	// as that terminal would have it, which depends on this.
@@ -204,7 +208,11 @@ func (p *Pool) budget(cols, rows int) (uint32, error) {
 	if cols < 1 || rows < 1 || cols > sideMax || rows > sideMax {
 		return 0, ErrSize
 	}
-	fixed := cells(cols, rows) + p.lim.Terminal/4
+	// A quarter of the limit, and never less than what an instance holds
+	// before it has a screen and what is kept beside it: a terminal that
+	// filled its instance to the last page could not be copied into
+	// another, which is how it is cut and how it is resized.
+	fixed := cells(cols, rows) + max(p.lim.Terminal/4, besideMax+leastBase)
 	if fixed > p.lim.Terminal {
 		return 0, ErrSize
 	}
@@ -666,8 +674,10 @@ func (s *Screen) event(kind markKind) {
 }
 
 // Resize changes the terminal's size. A size no screen has is refused with
-// ErrSize, and a larger screen than the machine's limit has room for with
-// ErrFull; the terminal is then as it was.
+// ErrSize, as is one the library cannot bring the terminal to, and a larger
+// screen than the machine's limit has room for with ErrFull; the terminal
+// is then as it was, contents and size. A terminal near its limit may lose
+// the oldest of its scrollback to a resize that is taken, never all of it.
 func (s *Screen) Resize(cols, rows uint16) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -694,22 +704,29 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 			return ErrFull
 		}
 	}
-	// Before the library is asked: should it fail, the terminal begins
-	// again at the size it is now meant to have.
-	was := s.budget
+	// Before the library is asked: should the terminal's own instance fail,
+	// the terminal begins again at the size it is now meant to have.
+	wasCols, wasRows, was := s.cols, s.rows, s.budget
 	s.cols, s.rows, s.budget = int(cols), int(rows), budget
+	faults := s.faults.Load()
+	taken := false
 	s.guard(func() {
 		s.p.plant("resize", s.t)
-		if budget < was {
-			s.t.setScrollback(budget)
-		}
 		active := 0
 		if s.t.alternate() {
 			active = 1
 		}
+		m, t := s.resized(int(cols), int(rows), budget)
+		if t == nil {
+			return
+		}
 		_, y0 := s.t.cursor()
 		g0 := base(s.t.scrollbackRows())
-		s.t.resize(int(cols), int(rows))
+		// Answers the old instance still held go with the terminal.
+		m.reply = append(m.reply, s.m.reply...)
+		s.m.close()
+		s.m, s.t = m, t
+		taken = true
 		// xterm.js puts both screens' regions back to the whole screen.
 		s.region = s.region[:0]
 		_, y1 := s.t.cursor()
@@ -729,13 +746,80 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 			// moves.
 			r.row = g1 + min(max(r.row-g0+y1-y0, 0), int(rows)-1)
 		}
-		s.t.setScrollback(budget)
 	})
 	if s.dead {
 		return s.fault
 	}
+	if !taken && s.faults.Load() == faults {
+		// Refused: the terminal's own instance was not touched.
+		s.cols, s.rows, s.budget = wasCols, wasRows, was
+		if s.p.Memory()+s.m.memBytes() > s.p.lim.Machine {
+			return ErrFull
+		}
+		return ErrSize
+	}
+	s.spent = false
 	s.account()
 	return nil
+}
+
+// The times a resize is tried: with all the scrollback, then with a half, a
+// quarter and an eighth of it.
+const resizeTries = 4
+
+// resized gives the terminal at a new size, in a new instance, and leaves
+// the terminal's own as it is: the library makes the resized rows beside
+// the old ones, has no room for both in a terminal near its limit, and says
+// nothing of what a resize that failed halfway left behind. So the resize
+// is done on a copy. Where the copy has no room for it, the oldest of the
+// copy's scrollback goes first, half of it at each try; a resize that would
+// cost more than seven eighths of the scrollback is refused, and nil is
+// returned: whoever may resize a terminal cannot empty it.
+func (s *Screen) resized(cols, rows int, budget uint32) (*machine, *term) {
+	eng, err := s.p.engine()
+	if err != nil {
+		return nil, nil
+	}
+	held := s.t.scrollbackBytes()
+	for try := 0; try < resizeTries; try++ {
+		keep := uint32(min(held>>try, uint64(budget)))
+		if m, t := s.resizedCopy(eng, cols, rows, budget, keep, try > 0); t != nil {
+			return m, t
+		}
+	}
+	return nil, nil
+}
+
+func (s *Screen) resizedCopy(eng *engine, cols, rows int, budget, keep uint32, shed bool) (m *machine, t *term) {
+	m, err := eng.machine()
+	if err != nil {
+		return nil, nil
+	}
+	done := false
+	defer func() {
+		r := recover()
+		if !done {
+			m.close()
+			m, t = nil, nil
+		}
+		if _, library := r.(trap); r != nil && !library {
+			panic(r)
+		}
+	}()
+	t, ok := s.t.copyTo(m)
+	if !ok {
+		return
+	}
+	if shed {
+		t.configure(keep, true)
+	} else {
+		t.configure(budget, true)
+	}
+	s.p.plant("resized", t)
+	t.resize(cols, rows)
+	t.setScrollback(budget)
+	done = true
+	return
 }
 
 // Effects returns what the output asked for since the last call, and

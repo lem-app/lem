@@ -352,7 +352,8 @@ func TestOutOfMemoryInTheModule(t *testing.T) {
 	p := NewPool(Limits{Terminal: leastTerminal})
 	defer p.Close()
 	for _, f := range floods[:6] {
-		s, err := p.New(300, 100)
+		// The largest screen the least limit takes.
+		s, err := p.New(240, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

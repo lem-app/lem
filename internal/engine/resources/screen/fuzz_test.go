@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,15 @@ func fuzzSeeds(t testing.TB) [][]byte {
 		"\x1b]7501;state=working\x1b\\\x1b]0;title\x07\x1b[?1049h\x1b7\x1b[5;5H\x1b[s\x1b[?1049l\x1b8\x1b[u\x1b[!p\x1b[4 q\x1bc",
 		"\x1bP1$qm\x1b\\ \x1b_Gf=100;AAAA\x1b\\ \x1b^pm\x1b\\ \x1bXsos\x1b\\ 你好 🎉 é \u009b31mred\u009b0m \u0085",
 		"\x1b[c\x1b[6n\x1b[>q\x1b]11;?\x07\x1bP$qm\x1b\\\x1b[?2004$p\x1b[5;20r\x1b[?6h\x1b[?7l\x1b[4h",
+	} {
+		seeds = append(seeds, []byte(in))
+	}
+	// Sequences made long with what xterm.js passes over inside one.
+	for _, in := range []string{
+		"\x1b[?1049" + strings.Repeat("\x00", headMax+8) + "h",
+		"\x1b[?" + strings.Repeat("0", headMax+8) + "1049h",
+		"\x1b" + strings.Repeat("\x00", headMax+8) + "c",
+		"\x1b[?1049" + strings.Repeat("\x00", headMax-64) + "h",
 	} {
 		seeds = append(seeds, []byte(in))
 	}

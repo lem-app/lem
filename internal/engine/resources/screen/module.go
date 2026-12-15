@@ -33,6 +33,10 @@ const vtWasmSHA256 = "db63f0ed3525b5b562bdc80158bdca2bbdc1e978f8db5baf28d0db56b3
 // something of its host.
 var ErrModule = errors.New("screen: not the pinned libghostty-vt module")
 
+// ErrUncounted is returned for a terminal whose instance got memory that
+// was not counted: the limits would not hold for it, so there is none.
+var ErrUncounted = errors.New("screen: the module's memory is not counted against the limits")
+
 // checkModule refuses any bytes but the pinned module's: what runs with a
 // terminal's whole contents in its memory is the build whose provenance was
 // checked, and no other.
@@ -63,6 +67,8 @@ type engine struct {
 	max uint64
 	// Instances made and not closed.
 	live atomic.Int64
+	// For the tests: instances are made without this package's memory.
+	unhooked bool
 }
 
 type machineKey struct{}
@@ -188,14 +194,25 @@ func (e *engine) machine() (m *machine, err error) {
 			m, err = nil, fmt.Errorf("screen: %v", r)
 		}
 	}()
-	ctx := experimental.WithMemoryAllocator(e.ctx, experimental.MemoryAllocatorFunc(func(_, most uint64) experimental.LinearMemory {
-		mem.max = min(mem.max, most)
-		return mem
-	}))
+	ctx := e.ctx
+	if !e.unhooked {
+		ctx = experimental.WithMemoryAllocator(ctx, experimental.MemoryAllocatorFunc(func(_, most uint64) experimental.LinearMemory {
+			mem.max = min(mem.max, most)
+			return mem
+		}))
+	}
 	mod, err := e.rt.InstantiateModule(ctx, e.vt, wazero.NewModuleConfig().WithName(name))
 	if err != nil {
 		mem.Free()
 		return nil, err
+	}
+	// Both limits are kept where the instance's memory is handed out. A
+	// runtime that handed out memory of its own would leave the count at
+	// nothing and the limits binding nothing, without a sign of it.
+	if held, size := mem.held.Load(), uint64(mod.Memory().Size()); held == 0 || size > held {
+		mod.Close(e.ctx)
+		mem.Free()
+		return nil, fmt.Errorf("%w: an instance holds %d bytes and %d were counted", ErrUncounted, size, held)
 	}
 	m = &machine{e: e, mod: mod, mem: mem, fn: map[string]api.Function{}}
 	e.live.Add(1)
