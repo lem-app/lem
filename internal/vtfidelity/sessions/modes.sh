@@ -5,7 +5,7 @@
 # Mode changes a full-screen program makes, left set at the end: cursor keys,
 # keypad, bracketed paste, mouse reporting, focus reports, origin mode inside
 # a scroll region, insert mode, wraparound off, tab stops, the line-drawing
-# character set, a saved cursor, a title, a hidden cursor.
+# character set, a cursor style, a saved cursor, a title, a hidden cursor.
 printf 'a line of 200 columns, wrapped while wraparound was still on: %0138d\n' 0
 for i in $(seq 1 30); do printf 'row %02d before the modes\n' "$i"; done
 printf '\033]0;a title\007'
@@ -25,6 +25,8 @@ printf '\033[8;1H0123456789\033[8;4H\033[4hINSERTED'   # insert mode left on
 printf '\033[10;1H\033[?7l'           # wraparound off
 printf 'no wrap: %0120d' 0
 printf '\033[12;1H\033(0lqqqqk\033[13;1Hx    x\033[14;1Hmqqqqj'   # line drawing left active
-printf '\033[7;40H\0337'              # cursor saved at row 7 (of the region), column 40
+printf '\033)0'                       # line drawing designated as G1 too, not invoked
+printf '\033[4 q'                     # cursor style: a steady underline
+printf '\033[7;40H\033[35m\0337\033[39m'   # cursor saved at row 7 (of the region), column 40, in colour 5
 printf '\033[?25l'                    # cursor hidden
 printf '\033[9;30H'

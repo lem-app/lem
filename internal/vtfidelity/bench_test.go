@@ -66,7 +66,14 @@ func TestBench(t *testing.T) {
 		return b
 	}
 	styled := corpus("scrollback")
-	vimScreen := corpus("vim")
+	// vim's recording up to its last idle moment on the alternate screen.
+	var vimScreen []byte
+	m, _ := loadManifest(t)
+	for _, rec := range m.Recordings {
+		if rec.Name == "vim" {
+			vimScreen = corpus("vim")[:rec.Cuts[len(rec.Cuts)-2]]
+		}
+	}
 	inputs := []struct {
 		name string
 		data []byte
@@ -126,6 +133,9 @@ func TestBench(t *testing.T) {
 		col = append(col, fmt.Sprintf("%s, %s (%d rows held)", mb(uint64(len(snap))), ms(d), term.totalRows()))
 		primary := snap
 		term.write(vimScreen)
+		if !term.alternate() {
+			t.Fatal("the vim recording is not on the alternate screen where the benchmark cuts it")
+		}
 		d = timed()
 		col = append(col, fmt.Sprintf("%s, %s", mb(uint64(len(snap))), ms(d)))
 		if reference == nil {

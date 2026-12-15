@@ -1,4 +1,4 @@
-[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./modes.sh; sleep 30
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./modes.sh; read -rs _; ./restore.sh; sleep 30
 [?2004la line of 200 columns, wrapped while wraparound was still on: 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 row 01 before the modes
 row 02 before the modes
@@ -33,4 +33,4 @@ row 30 before the modes
 ]0;a title[?1h=[?2004h[?1002h[?1006h[?1004h[3g[1;9HH[1;21HH[1;41HH[2;1Htab	stops	three	end[5;20r[?6h[1;1Hregion top[16;1Hregion bottom
 scrolled inside the region 1
 scrolled inside the region 2
-scrolled inside the region 3[3;10H[4h<ins>[4l[8;1H0123456789[8;4H[4hINSERTED[10;1H[?7lno wrap: 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000[12;1H(0lqqqqk[13;1Hx    x[14;1Hmqqqqj[7;40H7[?25l[9;30H
+scrolled inside the region 3[3;10H[4h<ins>[4l[8;1H0123456789[8;4H[4hINSERTED[10;1H[?7lno wrap: 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000[12;1H(0lqqqqk[13;1Hx    x[14;1Hmqqqqj)0[4 q[7;40H[35m7[39m[?25l[9;30H8(Brestored here[0m[4l[?7h[?6l[r[?25h[22;1Ha last line after the modes were put back

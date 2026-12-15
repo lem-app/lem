@@ -455,17 +455,48 @@ the result with the vendored file; `third_party/vendored.sha256` lists both
 files, and the fidelity test refuses a module with another sum.
 
 Licence: MIT, Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors;
-the text is the vendored `LICENSE.libghostty-vt`. The release's
-`deps/libghostty-vt-third-party.json` lists the third-party code linked into
-the library:
+the text is the vendored `LICENSE.libghostty-vt`.
 
-| Project | Version | Licence |
+The module has other projects' code linked into it, and the repository
+redistributes it, so their copyright notices and licence texts are vendored
+beside it, under `internal/vtfidelity/testdata/licenses/`. The release's own
+list, `deps/libghostty-vt-third-party.json` (vendored there too), names what
+is linked:
+
+| Project | Version | Licence | Copyright |
+|---|---|---|---|
+| highway | 1.2.0 | Apache-2.0 OR BSD-3-Clause | The Highway Project Authors |
+| simdutf | 9.0.0 | Apache-2.0 OR MIT | 2021 The simdutf authors |
+| translate_c | 2.0.0 | MIT | Zig contributors |
+| uucode | 0.2.0 | MIT AND Unicode-3.0 | 2026 Jacob Sandlund; Unicode data © 1991-2023 Unicode, Inc. |
+| wuffs | 0.4.0-alpha.10 | Apache-2.0 OR MIT | 2023 The Wuffs Authors |
+
+Every file is copied byte for byte from the release's two signed tarballs
+(`libghostty-vt-1.0.2.tar.gz` and `libghostty-vt-1.0.2-deps.tar.gz`, the
+package directories the list names), by the same image build, which stops if
+the list names a linked project other than these five. One file stands in for
+another: uucode's package names the Unicode licence for the Unicode data it
+carries and points to a `licenses/` directory that the tarball does not hold,
+so `uucode/LICENSE-UNICODE` is the Unicode License V3 text from the aro
+package of the same tarball (aro is used to build the library and is not
+linked). uucode's `LICENSE.md` (vendored as `uucode/LICENSE`, since its links
+lead nowhere here) also names a licence for a UTF-8 decoder (Bjoern
+Hoehrmann's, MIT) whose text the tarball does not hold either; it is not
+vendored here.
+
+| Vendored file (under `internal/vtfidelity/testdata/`) | From | SHA-256 |
 |---|---|---|
-| highway | 1.2.0 | Apache-2.0 OR BSD-3-Clause |
-| simdutf | 9.0.0 | Apache-2.0 OR MIT |
-| translate_c | 2.0.0 | MIT |
-| uucode | 0.2.0 | MIT AND Unicode-3.0 |
-| wuffs | 0.4.0-alpha.10 | Apache-2.0 OR MIT |
+| `licenses/highway/LICENSE` | highway package, `LICENSE` | `43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1` |
+| `licenses/highway/LICENSE-BSD3` | highway package, `LICENSE-BSD3` | `d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2` |
+| `licenses/libghostty-vt-third-party.json` | source tarball, `deps/libghostty-vt-third-party.json` | `906597cbab60aa3bd433a203018e38dffbe8c665fff79cddaaaf447c78651970` |
+| `licenses/simdutf/LICENSE-APACHE` | source tarball, `pkg/simdutf/vendor/LICENSE-APACHE` | `3d34610fc6b5e1b0bfe4e2f36171c2d62c28ef05cb8d704f5a0073be41a43b3d` |
+| `licenses/simdutf/LICENSE-MIT` | source tarball, `pkg/simdutf/vendor/LICENSE-MIT` | `fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f` |
+| `licenses/translate_c/LICENSE` | translate_c package, `LICENSE` | `5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177` |
+| `licenses/uucode/LICENSE` | uucode package, `LICENSE.md` | `312e901e142be2477b4ca859e9311f9e3f80d33372991759b7921c1893605f33` |
+| `licenses/uucode/LICENSE-UNICODE` | aro package, `LICENSE-UNICODE` (see below) | `361d7912957842f2ce61c774b14afba41ae91df84882982e6f7e749e01c07c91` |
+| `licenses/wuffs/LICENSE` | wuffs package, `LICENSE` | `f8ac2c75e7f629a87565c80d61ff9fe5aa15cdea0bda997d52a4dc13fdbd19cb` |
+| `licenses/wuffs/LICENSE-APACHE` | wuffs package, `LICENSE-APACHE` | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
+| `licenses/wuffs/LICENSE-MIT` | wuffs package, `LICENSE-MIT` | `bb811a4b485eac3caeb8bdc58bbafb355fbcb6116010a7ea9179e5c70b0bc878` |
 
 The benchmark (`scripts/vt-bench.sh`) uses three more things in its own
 image, none of them vendored or redistributed: the release's other published

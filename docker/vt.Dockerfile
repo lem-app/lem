@@ -32,10 +32,34 @@ RUN set -e; mkdir -p /dl /src; cd /dl; base="https://release.files.ghostty.org/l
     tar -xzf libghostty-vt-$VT.tar.gz -C /src && tar -xzf libghostty-vt-$VT-deps.tar.gz -C /src; \
     cp /src/libghostty-vt-$VT/LICENSE /dl/LICENSE
 
-# What `scripts/vt-corpus.sh wasm` copies out: the module and its licence.
+# The module is redistributed, so the notices of the code linked into it go
+# with it. They are the files of the signed tarballs: upstream's list of
+# linked projects names each package directory, and the build stops when the
+# list names a linked project this does not know.
+RUN set -e; src="/src/libghostty-vt-$VT"; deps="/src/libghostty-vt-$VT-deps"; out=/dl/licenses; \
+    list="$src/deps/libghostty-vt-third-party.json"; \
+    linked="$(python3 -c 'import json,sys; print(" ".join(sorted(p["name"] for p in json.load(open(sys.argv[1]))["third_party"] if p["use"]=="linked")))' "$list")"; \
+    test "$linked" = "highway simdutf translate_c uucode wuffs" || { echo "linked into libghostty-vt: $linked" >&2; exit 1; }; \
+    dir() { python3 -c 'import json,sys; print(next(p["hash"] for p in json.load(open(sys.argv[1]))["third_party"] if p["name"]==sys.argv[2]))' "$list" "$1"; }; \
+    mkdir -p "$out/highway" "$out/simdutf" "$out/translate_c" "$out/uucode" "$out/wuffs"; \
+    cp "$list" "$out/"; \
+    cp "$deps/$(dir highway)/LICENSE" "$deps/$(dir highway)/LICENSE-BSD3" "$out/highway/"; \
+    cp "$src/pkg/simdutf/vendor/LICENSE-APACHE" "$src/pkg/simdutf/vendor/LICENSE-MIT" "$out/simdutf/"; \
+    cp "$deps/$(dir translate_c)/LICENSE" "$out/translate_c/"; \
+    cp "$deps/$(dir uucode)/LICENSE.md" "$out/uucode/LICENSE"; \
+    cp "$deps/$(dir wuffs)/LICENSE" "$deps/$(dir wuffs)/LICENSE-APACHE" "$deps/$(dir wuffs)/LICENSE-MIT" "$out/wuffs/"; \
+    # uucode's package names the Unicode licence for the data it carries and \
+    # does not hold its text; the same tarball's aro package does. \
+    cp "$deps/$(dir aro)/LICENSE-UNICODE" "$out/uucode/LICENSE-UNICODE"; \
+    grep -q "UNICODE LICENSE V3" "$out/uucode/LICENSE-UNICODE"; \
+    find "$out" -type f | sort
+
+# What `scripts/vt-corpus.sh wasm` copies out: the module, its licence, and
+# the licences of what is linked into it.
 FROM scratch AS wasm
 ARG VT=1.0.2
 COPY --from=fetch /dl/ghostty-vt-$VT-small.wasm /dl/LICENSE /
+COPY --from=fetch /dl/licenses /licenses
 
 # Where the corpus is recorded. The user, home and host name (the script's
 # --hostname) are fixed, so a recording names nothing of the machine.
@@ -53,9 +77,10 @@ WORKDIR /src
 COPY --chown=user:user go.mod go.sum ./
 RUN go mod download github.com/creack/pty github.com/tetratelabs/wazero golang.org/x/sys
 COPY --chown=user:user internal/vtfidelity ./internal/vtfidelity
-RUN mkdir -p /home/user/w /home/user/.config/htop /home/user/out && \
-    cp internal/vtfidelity/sessions/*.sh internal/vtfidelity/sessions/sample.c /home/user/w/ && \
-    chmod +x /home/user/w/*.sh && \
+# The recorder copies these into a new working directory for each session.
+RUN mkdir -p /home/user/sessions /home/user/.config/htop /home/user/out && \
+    cp internal/vtfidelity/sessions/*.sh internal/vtfidelity/sessions/sample.c /home/user/sessions/ && \
+    chmod +x /home/user/sessions/*.sh && \
     cp internal/vtfidelity/sessions/htoprc /home/user/.config/htop/htoprc
 ENV GOPROXY=off
 

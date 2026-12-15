@@ -2,7 +2,7 @@
   "recordings": [
     {
       "name": "shell",
-      "about": "a shell session: listings, wrapped output and a wrapped command line, tabs, a line rewritten in place, 700 rows of scrollback, a pager and an editor entered and left",
+      "about": "a shell session: listings, wrapped output and a wrapped command line, tabs, a line rewritten in place, 650 rows of scrollback, a pager and an editor entered and left",
       "cols": 120,
       "rows": 40,
       "cuts": [
@@ -20,17 +20,21 @@
         89919,
         89961,
         90150
-      ]
+      ],
+      "bytes": 90248,
+      "sha256": "d9d74123c889bb883b93f5512a41fd0a7db6e9c1bcc1da0e6f187fd6f314b33d"
     },
     {
       "name": "scrollback",
       "about": "5,600 styled lines and 57 soft-wrapped ones: more rows than the frame keeps",
       "cols": 120,
-      "rows": 40
+      "rows": 40,
+      "bytes": 755656,
+      "sha256": "3d685de3488d203815ebe1a7d29c6d4538906a6fdb9de11132444b064b241644"
     },
     {
       "name": "vim",
-      "about": "vim on the alternate screen over a shell with scrollback, cut while it is on screen: syntax colours, line numbers, a search, typed text, a split",
+      "about": "vim on the alternate screen over a shell with scrollback: syntax colours, line numbers, a search, typed text, a split, a page down, then quit back to the prompt",
       "cols": 120,
       "rows": 40,
       "cuts": [
@@ -38,37 +42,54 @@
         18841,
         18883,
         20204,
-        25973
-      ]
+        25973,
+        28622,
+        28802
+      ],
+      "bytes": 28900,
+      "sha256": "36578e31979e5412043b2a29e8138b087b9cea0918675ff15f48887eb7e87df3"
     },
     {
       "name": "htop",
-      "about": "htop on the alternate screen over a shell with scrollback, cut while it is on screen: meters, a coloured table, the function-key bar",
+      "about": "htop on the alternate screen over a shell with scrollback: meters, a coloured table, the function-key bar, the tree view, then quit back to the prompt",
       "cols": 100,
       "rows": 30,
       "cuts": [
         10273,
-        11877,
-        11969
-      ]
+        11878,
+        11970,
+        12642,
+        12747
+      ],
+      "bytes": 12845,
+      "sha256": "fb71d78daf39604e033f7c604d656f2a67cdefebc72ebb7983f16054d7a1c066"
     },
     {
       "name": "modes",
-      "about": "modes left set: cursor keys, keypad, bracketed paste, mouse, focus, origin and a scroll region, insert, wraparound off, tab stops, line drawing, a hidden cursor",
+      "about": "modes left set: cursor keys, keypad, bracketed paste, mouse, focus, origin and a scroll region, insert, wraparound off, tab stops, line drawing, a cursor style, a saved cursor, a hidden cursor; then, after a pause, the saved cursor restored and text written there",
       "cols": 80,
-      "rows": 24
+      "rows": 24,
+      "cuts": [
+        1574
+      ],
+      "bytes": 1670,
+      "sha256": "c9c2056b12f649187fe73412f67cc4163999af7ba3222bcec2182c8a5f55ea6b"
     },
     {
       "name": "wide",
       "about": "wide characters, emoji, joined and flag sequences, variation selectors, combining marks: in the open, at the right edge, soft-wrapped, styled, and before text placed by column",
       "cols": 80,
-      "rows": 24
+      "rows": 24,
+      "bytes": 1897,
+      "sha256": "2e3dfa087866d5b63694a93b27a5c15ad8d87a94179bb9e7eff757d74479dafc"
     },
     {
       "name": "styles",
       "about": "the 16, 256 and truecolour colours, every text attribute alone and stacked, underline styles and colours, background erase, hyperlinks",
       "cols": 80,
-      "rows": 24
+      "rows": 24,
+      "bytes": 12449,
+      "sha256": "43ec3030f0a3f065ad8dbdffab7da9b1c0a60d494ee126d79b76c393f523e0f5"
     },
     {
       "name": "resize",
@@ -95,30 +116,40 @@
         32886,
         32927,
         35513
-      ]
+      ],
+      "bytes": 35619,
+      "sha256": "80c75cb9b823e1638b4225f4cf44013653c3d0009f7cdacebd4ccdc848871f76"
     },
     {
       "name": "resize-vim",
-      "about": "vim on the alternate screen, resized narrower while on screen and cut there: the primary screen reflows underneath",
+      "about": "vim on the alternate screen, resized narrower while on screen so that the primary screen reflows underneath, then quit back to the prompt",
       "cols": 120,
       "rows": 40,
       "resizes": [
         {
-          "at": 21036,
+          "at": 22773,
           "cols": 90,
           "rows": 28
         }
       ],
       "cuts": [
         19930,
-        21036
-      ]
+        22731,
+        22773,
+        24565,
+        25074,
+        25256
+      ],
+      "bytes": 25354,
+      "sha256": "36fc716c85dbb0dcac988b9fea6a2ef50ff8f319f0060c9180c56bfd99f2835d"
     },
     {
       "name": "reset",
       "about": "a soft reset under set modes, a clear that erases the scrollback, a full reset from the alternate screen, and output after each",
       "cols": 80,
-      "rows": 24
+      "rows": 24,
+      "bytes": 4343,
+      "sha256": "778de9fd6be3f49be9249fafa01f9e867740cf6044956e53fe132b6d06976de2"
     }
   ]
 }

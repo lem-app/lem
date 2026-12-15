@@ -11,8 +11,11 @@
 #   scripts/vt-corpus.sh record   # record the corpus again, over testdata/corpus
 #
 # Network: the image build only. A recording is a live session, so two runs
-# differ in timing and in what htop shows; review the diff of a new one with
-# scripts/go-test.sh -run TestFidelity ./internal/vtfidelity/.
+# differ in timing and in what htop shows. The test pins the manifest's
+# checksum and each known difference to its place in a recording, so a new
+# recording fails it until both are brought up to date: `record` prints the
+# checksum, and scripts/go-test.sh -run TestFidelity ./internal/vtfidelity/
+# lists the differences as they now are.
 
 set -euo pipefail
 
@@ -48,6 +51,14 @@ case "${1:-}" in
       fi
     done
     cmp -s "$OUT/LICENSE" "$DIR/LICENSE.libghostty-vt" || cp "$OUT/LICENSE" "$DIR/LICENSE.libghostty-vt"
+    # The licences of the code linked into the module, from the same tarballs.
+    if diff -r "$OUT/licenses" "$DIR/licenses" >/dev/null 2>&1; then
+      echo "==> $DIR/licenses holds the release's files"
+    else
+      rm -rf "$DIR/licenses"
+      cp -r "$OUT/licenses" "$DIR/licenses"
+      echo "==> $DIR/licenses written: record its files in third_party/vendored.sha256"
+    fi
     ;;
   record)
     lem_builder
@@ -78,6 +89,7 @@ case "${1:-}" in
     rm -f "$DIR"/corpus/*.rec "$DIR/corpus/corpus.json"
     cp "$OUT"/corpus/*.rec "$OUT/corpus/corpus.json" "$DIR/corpus/"
     ls -l "$DIR/corpus"
+    echo "==> manifestSHA256 in internal/vtfidelity/fidelity_test.go: $(sha256sum <"$DIR/corpus/corpus.json" | cut -c1-64)"
     ;;
   *)
     echo "usage: scripts/vt-corpus.sh wasm|record" >&2

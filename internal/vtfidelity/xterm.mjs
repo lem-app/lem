@@ -4,13 +4,17 @@
 // The xterm.js half of TestFidelity. Terminals are made as the frame makes
 // its one. For each job one is fed the recording, resized where the recording
 // was; at each snapshot's place in the recording a new one, of the first's
-// size then, is fed the snapshot, and every difference between the two is
-// printed.
+// size then, is fed the snapshot, and the two are compared (phase
+// "snapshot"). Then each terminal that took a snapshot is fed the rest of the
+// recording, as a browser that attached there would be, and compared with
+// the one that was fed all of it (phase "continued").
 //
 //   node xterm.mjs JOBS.json
 //
 // JOBS.json: [{ name, cols, rows, resizes: [{ at, cols, rows }], raw, snapshots: [{ at, path }] }],
-// raw and path naming files. Output: [{ name, cells, rows, ms, diffs: [{ at, kind, where, raw, snapshot }] }].
+// raw and path naming files. Output: [{ name, cells, continued, ms,
+// diffs: [{ at, phase, kind, where, raw, snapshot }] }], cells and continued
+// counting the cells compared in each phase.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -123,12 +127,16 @@ function penText(a) {
         if (on) s += ` ${name}`;
     }
     if (a.isUnderline()) s += `:${UNDERLINE[a.extended.underlineStyle] ?? a.extended.underlineStyle}`;
+    // The underline's colour is kept while nothing is underlined, for the next text that is.
+    s += ` underline-colour=${a.isUnderlineColorDefault() ? '-' : (a.isUnderlineColorRGB() ? '#' : 'p') + a.getUnderlineColor().toString(16)}`;
     return s;
 }
 
 function kindOf(a, b) {
+    const width = (s) => s.match(/ w(\d) fg=/)?.[1];
     const text = (s) => s.slice(0, s.indexOf(' fg='));
     const colours = (s) => s.match(/ fg=\S+ bg=\S+/)?.[0];
+    if (width(a) !== width(b)) return 'cell-width';
     if (text(a) !== text(b)) return 'cell-text';
     if (colours(a) !== colours(b)) return 'cell-colour';
     if (a.replace(/ link=\S+/, '') === b.replace(/ link=\S+/, '')) return 'cell-link';
@@ -166,64 +174,87 @@ function compareBuffer(name, a, b, diffs, stats) {
     }
 }
 
+// What one of the two screens holds beside its cells. A program on the
+// alternate screen comes back to the primary one's, so both are read
+// whichever is showing. The alternate screen's cursor means nothing while it
+// is not showing: entering it sets the cursor again.
+function bufferState(out, name, buf, active) {
+    if (active || name === 'primary') out[`${name}-cursor`] = `${buf.x},${buf.y}`;
+    // Where a restore would land: the saved row is kept counted from the top of the scrollback.
+    out[`${name}-saved-cursor`] = `${buf.savedX || 0},${Math.max(buf.savedY - buf.ybase, 0)}`;
+    out[`${name}-saved-pen`] = penText(buf.savedCurAttrData);
+    out[`${name}-saved-charset`] = buf.savedCharset === undefined ? 'ascii' : 'special';
+    out[`${name}-scroll-region`] = `${buf.scrollTop},${buf.scrollBottom}`;
+}
+
 // Everything else a program can leave set that changes what later output or
-// input does. Some of it has no public reader.
+// input does. Most of it has no public reader.
 function stateOf(term) {
     const core = term._core;
     const buf = core.buffer;
     const input = core._inputHandler;
-    const attr = input._curAttrData;
+    const charsets = core._charsetService;
     // Column 0 is no stop a program can reach: xterm.js marks it in a new terminal and a restored
     // set of stops does not, and nothing tells the two apart.
     const tabs = [];
     for (let x = 1; x < term.cols; x++) if (buf.tabs[x]) tabs.push(x);
-    const m = term.modes;
-    return {
+    const alternate = term.buffer.active.type === 'alternate';
+    const out = {
         'screen': term.buffer.active.type,
-        'cursor': `${term.buffer.active.cursorX},${term.buffer.active.cursorY}`,
         'cursor-hidden': core.coreService.isCursorHidden,
-        'mode-cursor-keys': m.applicationCursorKeysMode,
-        'mode-keypad': m.applicationKeypadMode,
-        'mode-bracketed-paste': m.bracketedPasteMode,
-        'mode-insert': m.insertMode,
-        'mode-mouse': m.mouseTrackingMode,
+        'mode-mouse': core.coreMouseService.activeProtocol,
         'mode-mouse-encoding': core.coreMouseService.activeEncoding,
-        'mode-origin': m.originMode,
-        'mode-reverse-wraparound': m.reverseWraparoundMode,
-        'mode-focus': m.sendFocusMode,
-        'mode-wraparound': m.wraparoundMode,
-        'scroll-region': `${buf.scrollTop},${buf.scrollBottom}`,
         'tab-stops': tabs.join(','),
-        'charset': `g${core._charsetService.glevel} ${core._charsetService.charset === undefined ? 'ascii' : 'special'}`,
-        'pen': penText(attr),
-        'saved-cursor': `${buf.savedX},${buf.savedY}`,
+        'charset-in-use': `g${charsets.glevel} ${charsets.charset === undefined ? 'ascii' : 'special'}`,
+        'pen': penText(input._curAttrData),
         'title': term.title,
     };
+    for (const g of [0, 1, 2, 3]) out[`charset-g${g}`] = charsets._charsets[g] === undefined ? 'ascii' : 'special';
+    // Every mode xterm.js keeps, cursor style and blink among them, by its own name for it.
+    for (const [k, v] of Object.entries(core.coreService.modes)) out[`mode-${k}`] = String(v);
+    for (const [k, v] of Object.entries(core.coreService.decPrivateModes)) out[`mode-${k}`] = String(v);
+    bufferState(out, 'primary', core.buffers.normal, !alternate);
+    bufferState(out, 'alternate', core.buffers.alt, alternate);
+    return out;
+}
+
+function compare(a, b, at, phase, diffs) {
+    const found = [], stats = { rows: 0, cells: 0 };
+    const sa = stateOf(a), sb = stateOf(b);
+    for (const k of new Set([...Object.keys(sa), ...Object.keys(sb)])) {
+        if (sa[k] !== sb[k]) found.push({ kind: k, where: '', raw: String(sa[k]), snapshot: String(sb[k]) });
+    }
+    compareBuffer('primary', a, b, found, stats);
+    compareBuffer('alternate', a, b, found, stats);
+    for (const d of found) diffs.push({ at, phase, ...d });
+    return stats.cells;
 }
 
 async function run(job) {
     const raw = readFileSync(job.raw);
+    const resizes = job.resizes ?? [];
     const a = frameTerminal(job.cols, job.rows);
-    const diffs = [], stats = { rows: 0, cells: 0 };
-    let from = 0, ms = 0;
+    const diffs = [], attached = [];
+    let from = 0, ms = 0, cells = 0, continued = 0;
     for (const snap of job.snapshots) {
-        await feed(a, raw, job.resizes ?? [], from, snap.at);
+        await feed(a, raw, resizes, from, snap.at);
         from = snap.at;
         const b = frameTerminal(a.cols, a.rows);
         const t0 = performance.now();
         await write(b, readFileSync(snap.path));
         ms = performance.now() - t0;
-        const found = [];
-        const sa = stateOf(a), sb = stateOf(b);
-        for (const k of Object.keys(sa)) {
-            if (sa[k] !== sb[k]) found.push({ kind: k, where: '', raw: String(sa[k]), snapshot: String(sb[k]) });
-        }
-        compareBuffer('primary', a, b, found, stats);
-        compareBuffer('alternate', a, b, found, stats);
-        for (const d of found) diffs.push({ at: snap.at, ...d });
-        b.dispose();
+        cells += compare(a, b, snap.at, 'snapshot', diffs);
+        attached.push({ at: snap.at, term: b });
     }
-    return { name: job.name, cells: stats.cells, rows: stats.rows, ms: Math.round(ms), diffs };
+    await feed(a, raw, resizes, from, raw.length);
+    for (const { at, term } of attached) {
+        if (at < raw.length) {
+            await feed(term, raw, resizes, at, raw.length);
+            continued += compare(a, term, at, 'continued', diffs);
+        }
+        term.dispose();
+    }
+    return { name: job.name, cells, continued, ms: Math.round(ms), diffs };
 }
 
 const out = [];

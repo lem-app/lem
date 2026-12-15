@@ -4,6 +4,8 @@
 package vtfidelity
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -33,6 +35,11 @@ type recording struct {
 	// to one end outside any escape sequence: the places, besides the end,
 	// where a browser could attach. A resize at a cut comes after it.
 	Cuts []int `json:"cuts,omitempty"`
+	// The recording's length and checksum. The manifest's own checksum is
+	// pinned in the test, so a recording cannot be cut short or swapped
+	// without the test saying so.
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
 }
 
 // A resize happened after At bytes of the recording.
@@ -46,17 +53,48 @@ type manifest struct {
 	Recordings []recording `json:"recordings"`
 }
 
-func loadManifest(t testing.TB) manifest {
+// loadManifest reads the manifest and holds the corpus to it: the manifest to
+// its pinned checksum and to the recorder's list of sessions, each recording
+// to the length and checksum the manifest gives.
+func loadManifest(t testing.TB) (manifest, map[string][]byte) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(corpusDir, manifestName))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := hex.EncodeToString(sha256Of(b)); got != manifestSHA256 {
+		t.Fatalf("%s has sha256 %s, not the pinned %s: the corpus changed (scripts/vt-corpus.sh record prints the new value)",
+			manifestName, got, manifestSHA256)
+	}
 	var m manifest
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatalf("%s: %v", manifestName, err)
 	}
-	return m
+	if len(m.Recordings) != len(sessions) {
+		t.Fatalf("%s lists %d recordings, the recorder has %d sessions", manifestName, len(m.Recordings), len(sessions))
+	}
+	data := map[string][]byte{}
+	for i, rec := range m.Recordings {
+		s := sessions[i].recording
+		if rec.Name != s.Name || rec.About != s.About || rec.Cols != s.Cols || rec.Rows != s.Rows {
+			t.Fatalf("%s: recording %d is %q (%dx%d), the recorder's session %q (%dx%d), or its description differs",
+				manifestName, i, rec.Name, rec.Cols, rec.Rows, s.Name, s.Cols, s.Rows)
+		}
+		d, err := os.ReadFile(filepath.Join(corpusDir, rec.Name+".rec"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hex.EncodeToString(sha256Of(d)); len(d) != rec.Bytes || got != rec.SHA256 {
+			t.Fatalf("%s.rec is %d bytes with sha256 %s; %s says %d and %s", rec.Name, len(d), got, manifestName, rec.Bytes, rec.SHA256)
+		}
+		data[rec.Name] = d
+	}
+	return m, data
+}
+
+func sha256Of(b []byte) []byte {
+	s := sha256.Sum256(b)
+	return s[:]
 }
 
 // A step types Send, or resizes the terminal; the recorder then waits until
@@ -92,13 +130,14 @@ func join(s ...[]step) []step {
 
 const vim = "vim -u NONE -N -i NONE -c 'syntax on' -c 'set number mouse=a' sample.c"
 
-// Every session is an interactive bash under a pty, typed at as a person
-// would; a session that ends inside a program is cut there, with that
-// program still on the screen.
+// Every session is an interactive bash under a pty, in a working directory
+// of its own, typed at as a person would. A full-screen program is left the
+// way a person leaves it, so the bytes after each idle point are what a
+// browser attached there would be sent next.
 var sessions = []session{
 	{
 		recording: recording{Name: "shell", Cols: 120, Rows: 40,
-			About: "a shell session: listings, wrapped output and a wrapped command line, tabs, a line rewritten in place, 700 rows of scrollback, a pager and an editor entered and left"},
+			About: "a shell session: listings, wrapped output and a wrapped command line, tabs, a line rewritten in place, 650 rows of scrollback, a pager and an editor entered and left"},
 		steps: join(typed(
 			"ls --color=always -la /usr/share/zoneinfo | head -30",
 			"printf '%0300d\\n' 0 | tr 0 x",
@@ -121,19 +160,21 @@ var sessions = []session{
 	},
 	{
 		recording: recording{Name: "vim", Cols: 120, Rows: 40,
-			About: "vim on the alternate screen over a shell with scrollback, cut while it is on screen: syntax colours, line numbers, a search, typed text, a split"},
+			About: "vim on the alternate screen over a shell with scrollback: syntax colours, line numbers, a search, typed text, a split, a page down, then quit back to the prompt"},
 		steps: join(typed("./lines.sh 120", vim),
-			[]step{keys("/sum\r"), keys("otyped in insert mode: 你好 🎉\x1b"), keys(":vsplit\r"), keys("\x06")}),
+			[]step{keys("/sum\r"), keys("otyped in insert mode: 你好 🎉\x1b"), keys(":vsplit\r"), keys("\x06"), keys(":qa!\r")},
+			typed("echo back at the prompt")),
 	},
 	{
 		recording: recording{Name: "htop", Cols: 100, Rows: 30,
-			About: "htop on the alternate screen over a shell with scrollback, cut while it is on screen: meters, a coloured table, the function-key bar"},
-		steps: join(typed("./lines.sh 80", "htop"), []step{keys("t"), keys("\x1b[B\x1b[B")}),
+			About: "htop on the alternate screen over a shell with scrollback: meters, a coloured table, the function-key bar, the tree view, then quit back to the prompt"},
+		steps: join(typed("./lines.sh 80", "htop"), []step{keys("t"), keys("\x1b[B\x1b[B"), keys("q")},
+			typed("echo back at the prompt")),
 	},
 	{
 		recording: recording{Name: "modes", Cols: 80, Rows: 24,
-			About: "modes left set: cursor keys, keypad, bracketed paste, mouse, focus, origin and a scroll region, insert, wraparound off, tab stops, line drawing, a hidden cursor"},
-		steps: typed("./modes.sh; sleep 30"),
+			About: "modes left set: cursor keys, keypad, bracketed paste, mouse, focus, origin and a scroll region, insert, wraparound off, tab stops, line drawing, a cursor style, a saved cursor, a hidden cursor; then, after a pause, the saved cursor restored and text written there"},
+		steps: join(typed("./modes.sh; read -rs _; ./restore.sh; sleep 30"), []step{keys("\r")}),
 	},
 	{
 		recording: recording{Name: "wide", Cols: 80, Rows: 24,
@@ -154,8 +195,9 @@ var sessions = []session{
 	},
 	{
 		recording: recording{Name: "resize-vim", Cols: 120, Rows: 40,
-			About: "vim on the alternate screen, resized narrower while on screen and cut there: the primary screen reflows underneath"},
-		steps: join(typed("./lines.sh 150", vim), []step{keys("/main\r"), sized(90, 28), keys("gg")}),
+			About: "vim on the alternate screen, resized narrower while on screen so that the primary screen reflows underneath, then quit back to the prompt"},
+		steps: join(typed("./lines.sh 150", vim), []step{keys("/main\r"), sized(90, 28), keys("gg"), keys(":q!\r")},
+			typed("echo back at the prompt")),
 	},
 	{
 		recording: recording{Name: "reset", Cols: 80, Rows: 24,
@@ -176,6 +218,8 @@ func TestRecord(t *testing.T) {
 	var m manifest
 	for _, s := range sessions {
 		rec, data := record(t, s)
+		sum := sha256.Sum256(data)
+		rec.Bytes, rec.SHA256 = len(data), hex.EncodeToString(sum[:])
 		if err := os.WriteFile(filepath.Join(out, s.Name+".rec"), data, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -186,16 +230,28 @@ func TestRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(out, manifestName), append(b, '\n'), 0o644); err != nil {
+	b = append(b, '\n')
+	if err := os.WriteFile(filepath.Join(out, manifestName), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("%s: sha256 %x (manifestSHA256 in fidelity_test.go)", manifestName, sha256.Sum256(b))
 }
 
 func record(t *testing.T, s session) (recording, []byte) {
 	t.Helper()
 	home := os.Getenv("HOME")
+	// A working directory made for this session alone: what an earlier one
+	// left behind (an editor's swap file, say) would change what this one
+	// shows. The same path each time, because the prompt shows it.
+	work := filepath.Join(home, "w")
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(work, os.DirFS(filepath.Join(home, "sessions"))); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("bash", "--noprofile", "--norc", "-i")
-	cmd.Dir = filepath.Join(home, "w")
+	cmd.Dir = work
 	cmd.Env = []string{
 		"TERM=xterm-256color", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "HOME=" + home, "USER=user",
 		"PATH=/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HISTFILE=/dev/null",
@@ -265,10 +321,15 @@ func record(t *testing.T, s session) (recording, []byte) {
 	for len(rec.Cuts) > 0 && rec.Cuts[len(rec.Cuts)-1] >= n {
 		rec.Cuts = rec.Cuts[:len(rec.Cuts)-1]
 	}
-	cmd.Process.Signal(syscall.SIGKILL)
+	// The shell leads the pty's session; whatever it still runs goes with it.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	cmd.Process.Kill()
 	f.Close()
 	cmd.Wait()
 	<-done
+	if left, _ := filepath.Glob(filepath.Join(work, ".*.sw?")); len(left) > 0 {
+		t.Fatalf("%s: left %v behind: an editor did not quit", s.Name, left)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	return rec, data[:n]
