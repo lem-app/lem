@@ -436,7 +436,7 @@ SOFTWARE.
 The engine keeps each terminal's screen and scrollback in
 [libghostty-vt](https://github.com/ghostty-org/ghostty), the terminal
 emulation library of Ghostty, as the `wasm32-freestanding` module its
-project publishes with each release, run in pure Go by wazero (§2). The
+project publishes with each release, run in pure Go by wazero (section 2). The
 module is vendored byte for byte and embedded by the package
 `internal/engine/resources/screen`: a `lem` binary that links that package
 contains the module, and its release tarball carries the module's licence
