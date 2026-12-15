@@ -509,6 +509,125 @@ test('session.hello, connect, ready: then open with the path', async () => {
     assert.equal(s.frame.swsp.version, 4);
 });
 
+// A session whose channel stops taking sends at `dies` (a function of the frames sent so far),
+// with no close event: readyState no longer open, and send() throwing as the browser's does.
+async function dyingSession(hooks, dies = () => true) {
+    const events = [];
+    const s = await ready({
+        hooks: {
+            onSession: (session) => hooks.onSession(session, events),
+            onSessionEnd: () => { events.push('end'); hooks.onSessionEnd?.(events); },
+        },
+    });
+    s.send(offer());
+    await settle();
+    const pc = FakePC.instances[1];
+    const sent = [];
+    const dc = {
+        readyState: 'open',
+        send(b) {
+            const f = SwspChannel.parseFrame(b);
+            if (f.streamId !== 0 && dies(sent)) this.readyState = 'closing';
+            if (this.readyState !== 'open') throw new Error("Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel.readyState is not 'open'");
+            sent.push(f);
+        },
+        close() { this.readyState = 'closed'; },
+    };
+    pc.ondatachannel({ channel: dc });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    return { s, pc, dc, sent, events };
+}
+const states = (s) => s.posted.filter((p) => p.msg.t === 'state').map((p) => p.msg.s);
+
+test('a channel that is not open at the session\'s first send ends the session as a closed channel does', async () => {
+    const { s, pc, dc, events } = await dyingSession({
+        onSession(session, ev) {
+            ev.push('session');
+            // As the terminal page: the stream's SYN, then the rest of its start.
+            ev.push(`syn ${session.swsp.send(session.swsp.newStreamId(), FLAG_SYN, '{}')}`);
+            ev.push('started');
+        },
+    });
+    // The hook ran to its end before the session did, so what it set up is what the end clears.
+    assert.deepEqual(events, ['session', 'syn false', 'started', 'end']);
+    assert.deepEqual(states(s), ['open', 'closed']);
+    assert.deepEqual(s.posted.at(-1).msg, { v: 1, t: 'state', cid: CID, s: 'closed' });
+    assert.ok(pc.closed);
+    assert.equal(s.frame.pc, null);
+    assert.equal(s.frame.session, null);
+    assert.equal(s.frame.swsp.dc, null);
+    // The close event, if it comes after all, finds nothing left to end.
+    dc.onclose();
+    await settle();
+    assert.deepEqual(events, ['session', 'syn false', 'started', 'end']);
+    assert.deepEqual(states(s), ['open', 'closed']);
+});
+
+test('every send on the dead channel fails alike, the session ends once, and its end can send nothing', async () => {
+    let swsp;
+    const { s, events } = await dyingSession({
+        onSession(session, ev) {
+            swsp = session.swsp;
+            swsp.openCredit(1);
+            ev.push(swsp.send(1, FLAG_SYN, '{}'));
+            ev.push(swsp.sendControl({ type: 'window_update', stream_id: 1, max_bytes: 1 }));
+            void swsp.sendOnStream(1, 0, new Uint8Array(1)).then((ok) => ev.push(ok));
+        },
+        // A teardown that tried to say goodbye must not start another.
+        onSessionEnd(ev) { ev.push(swsp.send(1, FLAG_SYN, '{}'), swsp.sendControl({ type: 'bye' })); },
+    });
+    assert.deepEqual(events.filter((e) => e === 'end'), ['end']);
+    assert.ok(events.every((e) => e === 'end' || e === false), JSON.stringify(events));
+    assert.deepEqual(states(s), ['open', 'closed']);
+});
+
+test('a channel that dies later in the session ends it at the send that finds out', async () => {
+    let swsp;
+    const { s, sent, events } = await dyingSession({
+        onSession(session) {
+            swsp = session.swsp;
+            swsp.openCredit(1);
+            swsp.send(1, FLAG_SYN, '{}');
+        },
+    }, (sent) => sent.filter((f) => f.streamId !== 0).length >= 2);
+    assert.deepEqual(states(s), ['open']);
+    assert.equal(await swsp.sendOnStream(1, 0, new Uint8Array([0, 97])), true);
+    await settle();
+    assert.deepEqual(events, []);
+    assert.equal(await swsp.sendOnStream(1, 0, new Uint8Array([0, 98])), false);
+    await settle();
+    assert.equal(sent.filter((f) => f.streamId === 1).length, 2);
+    assert.deepEqual(events, ['end']);
+    assert.deepEqual(states(s), ['open', 'closed']);
+});
+
+test('a failed send on a connection already replaced ends nothing', async () => {
+    let swsp;
+    const { s, dc, events } = await dyingSession({
+        onSession(session) { swsp = session.swsp; },
+    }, () => false);
+    // The old channel's failure, reported after a new connection is up.
+    s.frame.teardown('closed');
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    s.send(offer());
+    await settle();
+    const pc2 = FakePC.instances.at(-1);
+    const dc2 = { readyState: 'open', send() {}, close() { this.readyState = 'closed'; } };
+    pc2.ondatachannel({ channel: dc2 });
+    dc2.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'session.hello', cid: CID }) });
+    dc2.onmessage({ data: frameBuf(0, FLAG_SYN, { type: 'ready', negotiated_version: 4 }) });
+    await settle();
+    assert.deepEqual(events, ['end']);
+    swsp.onSendFailed(dc);
+    await settle();
+    assert.equal(s.frame.pc, pc2);
+    assert.notEqual(s.frame.session, null);
+    assert.deepEqual(events, ['end']);
+});
+
 async function sessionFor(over) {
     const s = await ready();
     s.send(offer(over));

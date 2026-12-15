@@ -226,6 +226,7 @@ export class ResourceFrame {
         this.retired = new Set();  // PeerConnections of a tier given up on, closed after retireGraceMs
         this.answered = false;
         this.swsp = new SwspChannel();
+        this.swsp.onSendFailed = (dc) => this.onSendFailed(dc);
         this.session = null;
         this.helloTimer = null;
         this.preparing = 0;        // generation counter for prepare
@@ -691,6 +692,18 @@ export class ResourceFrame {
             }
         };
         dc.onclose = () => { if (pc === this.pc) this.teardown('closed'); };
+    }
+
+    // A frame that could not be sent: the channel is gone, whether or not a close event ever
+    // says so, and the connection ends as it does on one. Not from inside the send: its caller
+    // (a session's hook, opening its stream) first finishes what it was doing, so the end finds
+    // the state it clears complete. Only for the channel still attached: by then a teardown,
+    // which sends nothing, may have come first, from another failed send or the close event.
+    onSendFailed(dc) {
+        if (dc !== this.swsp.dc) return;
+        queueMicrotask(() => {
+            if (dc === this.swsp.dc) this.teardown('closed');
+        });
     }
 
     async opened(pc) {

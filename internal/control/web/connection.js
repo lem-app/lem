@@ -12,6 +12,8 @@ export const SWSP_VERSION = 4;
 const STREAM_WINDOW = 1 << 20;
 const STREAM_WINDOW_UPDATE_AT = STREAM_WINDOW / 2;
 export const SWSP_CHUNK_SIZE = 16384;
+// What the header's length field can say.
+const MAX_FRAME_PAYLOAD = 0xffff;
 
 // label-sw.js holds itself KEEPALIVE_HOLD_MS (25s) per keepalive; this must come round well inside
 // that.
@@ -242,6 +244,9 @@ export class SwspChannel {
         this.version = 0;
         this.credit = new Map();
         this.nextStreamId = 1;     // 0 is control
+        // Called with the channel a frame could not be sent on. Set by the channel's owner, who
+        // ends the connection: this class cannot.
+        this.onSendFailed = null;
     }
 
     // Header, little-endian: u32 stream id, u16 flags, u16 payload length, then the payload.
@@ -253,6 +258,12 @@ export class SwspChannel {
             payloadBytes = new Uint8Array(payload);
         } else {
             payloadBytes = payload;
+        }
+
+        // setUint16 would write the length modulo 65536 and the peer drop the frame as malformed,
+        // with nothing said on either side. Whoever has more than a frame's worth sends pieces.
+        if (payloadBytes.byteLength > MAX_FRAME_PAYLOAD) {
+            throw new RangeError(`frame payload of ${payloadBytes.byteLength} bytes: a frame holds ${MAX_FRAME_PAYLOAD}`);
         }
 
         const buffer = new ArrayBuffer(8 + payloadBytes.byteLength);
@@ -298,15 +309,29 @@ export class SwspChannel {
 
     newStreamId() { return this.nextStreamId++; }
 
-    // Outside the credit: only for a SYN, which costs nothing.
+    // Outside the credit: only for a SYN, which costs nothing. False when the frame did not go.
+    // A channel can stop being open before its close event, or with none at all, and the
+    // browser's send() then throws; a frame missing from a stream leaves the rest of it useless
+    // either way. So every failure is reported to the owner and none is thrown: a caller deep in
+    // its own setup cannot be left half done with a connection that still looks open. With no
+    // channel attached there is nothing to end.
     send(streamId, flags, payload) {
-        this.dc.send(SwspChannel.createFrame(streamId, flags, payload));
+        const frame = SwspChannel.createFrame(streamId, flags, payload);
+        const dc = this.dc;
+        if (dc === null) return false;
+        try {
+            if (dc.readyState !== 'open') throw new Error(`the data channel is ${dc.readyState}`);
+            dc.send(frame);
+            return true;
+        } catch (e) {
+            console.warn('[Connection] send failed:', e);
+            if (this.onSendFailed) this.onSendFailed(dc);
+            return false;
+        }
     }
 
     sendControl(msg) {
-        if (!this.open) return false;
-        this.send(0, FLAG_SYN, JSON.stringify(msg));
-        return true;
+        return this.send(0, FLAG_SYN, JSON.stringify(msg));
     }
 
     // Called as the SYN goes out: the SYN opens the initial window in both directions.
@@ -321,9 +346,7 @@ export class SwspChannel {
             const bytes = (flags & FLAG_SYN) ? 0 : payload.byteLength;
             if (bytes > 0 && !(await credit.reserve(bytes))) return false;
         }
-        if (!this.open) return false;
-        this.send(streamId, flags, payload);
-        return true;
+        return this.send(streamId, flags, payload);
     }
 
     // ws.send() returns at once, so one send can wait for credit while the next arrives; the chain
@@ -475,18 +498,20 @@ export class ProxyRequests {
 
         this.swsp.openCredit(streamId);
 
-        if (!hasBody) {
-            this.swsp.send(streamId, FLAG_SYN | FLAG_FIN, JSON.stringify(requestMeta));
-            return;
-        }
-
+        // The page's path and headers can add up to more than one frame holds: refused here, or
+        // the request would wait out its timeout. A SYN that the channel did not take needs
+        // nothing more: the session ends, and with it every pending request.
+        let sent;
         try {
-            this.swsp.send(streamId, FLAG_SYN, JSON.stringify(requestMeta));
+            sent = this.swsp.send(streamId, hasBody ? FLAG_SYN : FLAG_SYN | FLAG_FIN, JSON.stringify(requestMeta));
         } catch (e) {
+            clearTimeout(timeout);
+            this.pending.delete(streamId);
             this.swsp.dropCredit(streamId);
-            responsePort.postMessage({ type: 'proxy_error', message: 'Failed to start upload' });
+            responsePort.postMessage({ type: 'proxy_error', message: 'Request headers too large' });
             return;
         }
+        if (!sent || !hasBody) return;
 
         let bytesSent = 0;
         let lastProgress = 0;
@@ -681,7 +706,14 @@ export class SocketBridge {
         this.streams.set(streamId, { page, kind: 'websocket', protocols: msg.protocols });
         assign();
         this.swsp.openCredit(streamId);
-        this.swsp.send(streamId, FLAG_SYN, JSON.stringify(syn));
+        try {
+            this.swsp.send(streamId, FLAG_SYN, JSON.stringify(syn));
+        } catch (e) {
+            // The cookies made the SYN more than one frame holds: refused, not left CONNECTING.
+            this.streams.delete(streamId);
+            this.swsp.dropCredit(streamId);
+            SocketBridge.post(page, { type: 'ws_closed', streamId, code: 1006, reason: '' });
+        }
     }
 
     send(msg) {

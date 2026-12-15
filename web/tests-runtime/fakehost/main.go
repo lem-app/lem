@@ -447,6 +447,7 @@ type stream struct {
 	acked    int
 	rx       []byte
 	view     bool
+	sink     bool
 }
 
 func (s *session) frame(b []byte) {
@@ -456,7 +457,10 @@ func (s *session) frame(b []byte) {
 	id := binary.LittleEndian.Uint32(b[0:])
 	flags := binary.LittleEndian.Uint16(b[4:])
 	n := int(binary.LittleEndian.Uint16(b[6:]))
-	if 8+n > len(b) {
+	// As the engine: a frame whose length field is not its payload's length is dropped whole, so
+	// a sender that wrapped the field loses the frame here as it would there.
+	if 8+n != len(b) {
+		logbook.add("dropped", map[string]any{"machine": s.c.m.id, "cid": s.cid, "stream": id, "said": n, "had": len(b) - 8})
 		return
 	}
 	payload := b[8 : 8+n]

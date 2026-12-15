@@ -3,7 +3,8 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
+import { createHash } from 'node:crypto';
+import { D, RES, activateFrame, hostLog, hostSink, open, pressChrome, resourceFrame, signIn, since } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
@@ -717,3 +718,54 @@ test("bidi controls in the output: the DOM renderer draws a row in cell order, e
   }, cases);
   expect(order).toEqual({ RLO: false, RLE: true, RLI: true, RLM: true });
 });
+
+// Numbered, so a piece lost, repeated or out of place changes the hash; with characters of two,
+// three and four bytes, so pieces also end inside one.
+function numbered(bytes: number): string {
+  const parts: string[] = [];
+  let n = 0;
+  for (let i = 0; n < bytes; i++) {
+    const part = `${i.toString(36).padStart(6, '0')} é中😀 `;
+    parts.push(part);
+    n += Buffer.byteLength(part);
+  }
+  return parts.join('');
+}
+
+// xterm hands a paste to the page as one input event, whatever its size, and one stream frame
+// holds less than 64 KiB.
+for (const [name, bytes] of [['70 KiB', 70 * 1024], ['200 KiB', 200 * 1024], ['2 MiB', 2 * 1024 * 1024]] as const) {
+  test(`a ${name} paste reaches the shell whole and in order, inside its bracket, ahead of what is typed after it`, async ({ page }) => {
+    await signIn(page);
+    await open(page, RES.termA);
+    const f = await resourceFrame(page, RES.termA);
+    await activateFrame(page, f);
+    await f.locator('.xterm').click();
+    await page.keyboard.type('sink\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('sink on');
+    const t0 = Date.now();
+    const text = numbered(bytes);
+    await f.evaluate((t) => {
+      const term = (window as unknown as { __lemT: { term: { paste(s: string): void; input(s: string): void } } }).__lemT.term;
+      term.paste(t);
+      term.input('typed after');
+    }, text);
+    const want = Buffer.from(`\x1b[200~${text}\x1b[201~typed after`);
+    // Until all of it is there, or nothing more comes.
+    let got = await hostSink(RES.termA);
+    for (let still = 0; got.bytes < want.length && still < 20; ) {
+      await page.waitForTimeout(250);
+      const next = await hostSink(RES.termA);
+      still = next.bytes === got.bytes ? still + 1 : 0;
+      got = next;
+    }
+    expect(since(await hostLog('dropped'), t0), 'the host dropped a frame as malformed').toEqual([]);
+    expect(got.bytes, 'bytes the shell was given').toBe(want.length);
+    expect(got.sha256, 'the bytes arrived changed or out of order').toBe(createHash('sha256').update(want).digest('hex'));
+    // A frame's payload is one tag byte and at most this much input.
+    expect(got.largest, 'the largest piece').toBeLessThanOrEqual(16383);
+    // The stream still carries input.
+    await f.evaluate(() => (window as unknown as { __lemT: { term: { input(s: string): void } } }).__lemT.term.input('!'));
+    await expect.poll(async () => (await hostSink(RES.termA)).bytes, { message: 'input after the paste' }).toBe(want.length + 1);
+  });
+}

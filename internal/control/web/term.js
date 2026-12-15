@@ -13,7 +13,7 @@
 
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
-import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from './connection.js';
+import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { sanitizeText } from './lem-wire.js';
 
@@ -655,6 +655,24 @@ export function noticeDelay(lastAt, now) {
 
 export function sessionMode(session) {
     return session !== null && typeof session === 'object' && session.mode === 'view' ? 'view' : 'control';
+}
+
+// One input event as the stream's DAT frames. xterm hands over a paste whole, whatever its size,
+// and a frame holds less than 64 KiB: so pieces, each within what the app path sends at a time,
+// and each with the tag, since the engine reads every payload's first byte as one. Only stdin
+// is ever long, and the engine writes its bytes to the shell as they come, so a piece may end
+// inside a character or an escape sequence. Queued as one batch, nothing else comes between them.
+export function taggedFrames(tag, bytes) {
+    const room = SWSP_CHUNK_SIZE - 1;
+    const frames = [];
+    for (let off = 0; off < bytes.length || off === 0; off += room) {
+        const piece = bytes.subarray(off, off + room);
+        const buf = new Uint8Array(1 + piece.length);
+        buf[0] = tag;
+        buf.set(piece, 1);
+        frames.push([FLAG_DAT, buf]);
+    }
+    return frames;
 }
 
 export function viewSends(tag) {
@@ -1698,10 +1716,7 @@ function main() {
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
-        const buf = new Uint8Array(1 + bytes.length);
-        buf[0] = tag;
-        buf.set(bytes, 1);
-        stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
+        stream.swsp.queueOnStream(stream, stream.id, taggedFrames(tag, bytes));
     };
     // On a snapshot stream the engine answers a program's queries from its own terminal state;
     // an answer from here too would reach the program twice, and once more for every other frame

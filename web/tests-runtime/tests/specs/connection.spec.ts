@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, cpState, open, resourceFrame, setHooks, signIn, tab } from '../lib/rt.ts';
+import { RES, cpState, hostLog, open, resourceFrame, setHooks, signIn, since, tab } from '../lib/rt.ts';
 
 test.beforeEach(async ({ context }) => {
   // Before any frame script runs.
@@ -58,4 +58,38 @@ test('a frame that closes its own connection causes no reconnect', async ({ page
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed');
   await page.waitForTimeout(3000);
   expect((await cpState()).connections.length, 'a frame message caused a permit request').toBe(before);
+});
+
+// A data channel can stop being open with no close event yet, or ever: its first sign is then a
+// send that fails. Stood in for here by the terminal's first stream SYN failing as a send on such
+// a channel does, once, with the channel left as it is.
+test('a terminal whose first send finds the channel not open ends as a closed connection does, and one reconnect shows the shell', async ({ page, context }) => {
+  await context.addInitScript(() => {
+    if (location.pathname !== '/__bb/term') return;
+    const w = window as unknown as { __synFailed: number };
+    w.__synFailed = 0;
+    const proto = RTCDataChannel.prototype as unknown as { send: (d: ArrayBuffer) => void };
+    const orig = proto.send;
+    proto.send = function (this: RTCDataChannel, d: ArrayBuffer) {
+      const v = new DataView(d);
+      if (w.__synFailed === 0 && v.getUint32(0, true) !== 0 && (v.getUint16(4, true) & 1) !== 0) {
+        w.__synFailed++;
+        throw new DOMException("Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel.readyState is not 'open'", 'InvalidStateError');
+      }
+      return orig.call(this, d);
+    };
+  });
+  const t0 = Date.now();
+  await signIn(page);
+  await open(page, RES.termA, { expectOpen: false });
+  const f = await resourceFrame(page, RES.termA);
+  await expect.poll(() => f.evaluate(() => (window as unknown as { __synFailed: number }).__synFailed), { message: 'the stand-in never ran' }).toBe(1);
+  const syns = async () => since(await hostLog('syn'), t0).filter((l) => l.resource === RES.termA.id).length;
+  await expect.poll(syns, { message: 'no stream was opened after the failed send: the pane stays open and empty', timeout: 30_000 }).toBe(1);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt shell');
+  // The first connection and the one reconnect, and no more once the shell is there.
+  await page.waitForTimeout(2000);
+  expect(since((await cpState()).connections, t0).filter((c) => c.resource === RES.termA.id).length, 'connections asked for').toBe(2);
+  expect(await syns(), 'streams opened').toBe(1);
 });
