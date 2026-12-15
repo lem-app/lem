@@ -30,6 +30,16 @@ test.afterEach(async () => {
 
 const rows = (f: Frame) => f.locator('.lem-test-rows');
 
+/** One DAT's payload: tag and op as numbers, text as its bytes. */
+const dat = (...parts: (number | string)[]) =>
+  Buffer.concat(parts.map((p) => (typeof p === 'number' ? Buffer.from([p]) : Buffer.from(p, 'utf8')))).toString('base64');
+const BEGIN = dat(8, 1);
+const END = dat(8, 3);
+const chunk = (text: string) => dat(8, 2, text);
+const out = (text: string) => dat(1, text);
+/** Whole DATs, in order, on every open snapshot stream. */
+const dats = (...all: string[]) => host(`do=dat&${all.map((b) => `b64=${encodeURIComponent(b)}`).join('&')}`);
+
 interface Buffer {
   type: string;
   viewportY: number;
@@ -193,10 +203,12 @@ test('nothing half-drawn shows: the grid is hidden from a begin to its end, and 
   const f = await attached(page);
   await host('do=half');
   await expect(f.locator('#terminal')).toHaveClass(/lem-loading/);
-  await expect(f.locator('.xterm-screen')).toBeHidden();
+  await expect(f.locator('.xterm-screen')).toHaveCSS('opacity', '0');
+  // The keys stay where they were: the field that takes them is inside the hidden grid.
+  expect(await f.evaluate(() => document.activeElement?.className)).toContain('xterm-helper-textarea');
   await host('do=end');
   await expect(f.locator('#terminal')).not.toHaveClass(/lem-loading/);
-  await expect(f.locator('.xterm-screen')).toBeVisible();
+  await expect(f.locator('.xterm-screen')).toHaveCSS('opacity', '1');
   await expect(rows(f)).toContainText('[session ended]');
 });
 
@@ -225,6 +237,10 @@ test('no byte goes back for a query in the output: device attributes, reports, m
   await expect(rows(f)).toContainText('reports all done');
   // The queries all ran, in both places.
   expect((await buffer(f)).lines.join('\n')).toContain('reports done');
+  // Asking for focus reports reports nothing by itself; a clipboard read by any target or ending.
+  const more = '\x1b[?1004h\x1b]52;s;?\x07\x1b]52;;?\x07\x1b]52;c;?\x1b\\\x1b]52;p;?\x1b\\';
+  await dats(out(more), BEGIN, chunk(more), END, out('\x1b[?1004lmore asked\r\n'));
+  await expect(rows(f)).toContainText('more asked');
   await page.waitForTimeout(1000);
   expect((await sent('stdin', t0)).map((l) => l.data), 'the frame answered a query').toEqual([]);
   // What the user types still goes.
@@ -261,31 +277,64 @@ test('a program\'s copy (OSC 52) in a snapshot copies nothing and asks nothing; 
 
 const notice = (f: Frame) => f.locator('.lem-notice');
 
-test('a notice: the engine\'s kinds in the frame\'s own words, outside the grid, a status and no control, gone in 5 seconds', async ({ page }) => {
+/** Every text the notice has shown since, with when. */
+async function watchNotice(f: Frame): Promise<() => Promise<{ text: string; at: number }[]>> {
+  await f.evaluate(() => {
+    const w = window as unknown as { __shown: { text: string; at: number }[] };
+    w.__shown = [];
+    const n = document.querySelector('.lem-notice');
+    if (n === null) throw new Error('no notice line');
+    const see = () => {
+      const text = (n as HTMLElement).hidden ? '' : (n.textContent ?? '');
+      if ((w.__shown.at(-1)?.text ?? '') !== text) w.__shown.push({ text, at: performance.now() });
+    };
+    new MutationObserver(see).observe(n, { attributes: true, childList: true, characterData: true, subtree: true });
+    see();
+  });
+  return () => f.evaluate(() => (window as unknown as { __shown: { text: string; at: number }[] }).__shown);
+}
+
+test('a notice: the engine\'s kinds in the frame\'s own words, outside the grid, a status and no control, for 5 seconds; the next one 5 seconds later, and only the latest of those that came meanwhile', async ({ page }) => {
+  test.setTimeout(120_000);
   const f = await attached(page);
   await expect(notice(f)).toBeHidden();
+  const shown = await watchNotice(f);
+  const first = '"Ada Lovelace" joined (can type), "Grace" left, program copy is paused while someone else can type here, 2 more viewing';
   await host('do=notice-line');
   await expect(notice(f)).toBeVisible();
-  await expect(notice(f)).toHaveText('"Ada Lovelace" joined (can type), "Grace" left, program copy is paused while someone else can type here, 2 more viewing');
+  await expect(notice(f)).toHaveText(first);
   await expect(notice(f)).toHaveAttribute('role', 'status');
   const shape = await notice(f).evaluate((n) => ({
     inGrid: document.getElementById('terminal')?.contains(n) === true,
-    children: n.childElementCount,
+    names: [...n.children].map((c) => `${c.tagName} ${c.className} ${c.textContent}`),
     controls: n.querySelectorAll('button, a, input, [role=button], [tabindex]').length,
     pointer: getComputedStyle(n).pointerEvents,
     cursor: getComputedStyle(n).cursor,
     border: getComputedStyle(n).borderTopWidth,
   }));
-  expect(shape).toEqual({ inGrid: false, children: 0, controls: 0, pointer: 'none', cursor: 'auto', border: '0px' });
+  expect(shape).toEqual({
+    inGrid: false, names: ['BDI lem-notice-name "Ada Lovelace"', 'BDI lem-notice-name "Grace"'], controls: 0, pointer: 'none', cursor: 'auto', border: '0px',
+  });
   // Nothing of it is in the terminal's own text.
   expect((await buffer(f)).lines.join('\n')).not.toContain('Ada');
-  await host(`do=notice&kind=6`);
-  await expect(notice(f)).toHaveText('Program copy is paused while someone else can type here');
+  // An engine that sends them one on another: the one showing keeps its time, and of the rest
+  // the latest alone is shown, after a gap.
+  for (let i = 0; i < 6; i++) await host(`do=notice&kind=4&name=Flood${i}`);
+  await host('do=notice&kind=6');
+  const second = 'Program copy is paused while someone else can type here';
+  await expect(notice(f)).toHaveText(second, { timeout: 20_000 });
   await expect(notice(f)).toBeHidden({ timeout: 8000 });
+  const seen = await shown();
+  expect(seen.map((x) => x.text)).toEqual([first, '', second, '']);
+  const took = seen.map((x, i) => x.at - (seen[i - 1]?.at ?? x.at));
+  expect(took[1], 'the first notice was cut short or held up').toBeGreaterThan(4500);
+  expect(took[1]).toBeLessThan(6500);
+  expect(took[2], 'the next notice came with no gap').toBeGreaterThan(4500);
+  expect(took[3]).toBeGreaterThan(4500);
 });
 
 // The planted attack: a guest's display name, and bytes that are no notice at all.
-test('a notice shows a name as a name: no markup, no second notice, no reordering; what is no notice shows nothing', async ({ page }) => {
+test('a notice shows a name as a name: no markup, no second notice forged with quotes or their lookalikes, no reordering, one line of fixed height under the frame\'s own bars; what is no notice shows nothing', async ({ page }) => {
   const f = await attached(page);
   await host('do=notice-bad');
   await expect(rows(f)).toContainText('bad notices sent');
@@ -294,10 +343,184 @@ test('a notice shows a name as a name: no markup, no second notice, no reorderin
 
   await host('do=notice-hostile');
   await expect(notice(f)).toBeVisible();
-  await expect(notice(f)).toHaveText('"img srcx onerrorwindow.top.pwned4 left,…" joined (can type)');
-  expect(await notice(f).evaluate((n) => n.childElementCount), 'the name was rendered as markup').toBe(0);
+  const names = ['"img srcx onerrorwindow.top.pwned4 left M…"', '"Eve joined viewing Ada"', '"Eve joined viewing Ada"'];
+  await expect(notice(f)).toHaveText(`${names[0]} joined (can type), ${names[1]} joined (viewing), ${names[2]} left, "Z̀́algo" left`.normalize('NFC'));
+  // Each name whole in an element of its own, and no word of the frame's in one.
+  expect(await notice(f).evaluate((n) => [...n.children].map((c) => `${c.tagName} ${c.textContent}`))).toEqual(
+    [...names, '"Z̀́algo"'.normalize('NFC')].map((t) => `BDI ${t}`),
+  );
+  expect(await notice(f).evaluate((n) => [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent))).toEqual(
+    [' joined (can type)', ', ', ' joined (viewing)', ', ', ' left', ', ', ' left'],
+  );
+  expect(await notice(f).evaluate((n) => n.querySelectorAll('*').length), 'the name was rendered as markup').toBe(4);
   expect(await f.evaluate(() => document.querySelectorAll('img').length)).toBe(0);
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
+  // One line, cut: stacked marks and a long line reach nothing around it.
+  const box = await notice(f).evaluate((n) => {
+    const z = (sel: string) => {
+      const e = document.querySelector(sel);
+      return e === null ? null : Number(getComputedStyle(e).zIndex);
+    };
+    const c = getComputedStyle(n);
+    return {
+      height: n.getBoundingClientRect().height, overflow: c.overflow, wrap: c.whiteSpace, z: Number(c.zIndex),
+      over: ['.lem-selbar', '.lem-note', '.lem-find', '.lem-copy-offer', '.lem-keybar'].map(z),
+    };
+  });
+  expect({ height: box.height, overflow: box.overflow, wrap: box.wrap }).toEqual({ height: 32, overflow: 'hidden', wrap: 'nowrap' });
+  expect(box.over.slice(0, 2), 'the selection bar or the note is not in the page').not.toContain(null);
+  for (const z of box.over) if (z !== null) expect(box.z, 'the notice is over one of the frame\'s own bars').toBeLessThan(z);
+});
+
+// OSC 52 where a snapshot's edges are: nothing of a snapshot is a copy, however it is cut.
+test('a copy (OSC 52) ended by ST, cut across a snapshot\'s chunks, left open at its end, or cut by a begin copies nothing and asks nothing', async ({ page }) => {
+  const f = await attached(page);
+  const ask = page.getByTestId('copy-ask');
+  const copy = '\x1b]52;c;Y29waWVk';
+  const cases: [string, string[]][] = [
+    ['st', [BEGIN, chunk(`${copy}\x1b\\`), END, out('st done\r\n')]],
+    ['split', [BEGIN, chunk('\x1b]5'), chunk('2;c;Y29w'), chunk('aWVk\x07'), END, out('split done\r\n')]],
+    ['open at the end', [BEGIN, chunk(`text${copy}`), END, out('\x07open at the end done\r\n')]],
+    ['open at the end, ST', [BEGIN, chunk(`text${copy}\x1b`), END, out('\\open at the end, ST done\r\n')]],
+    ['cut by a begin', [out(copy), BEGIN, chunk('\x07cut by a begin done\r\n'), END, out('$ ')]],
+  ];
+  for (const [name, pieces] of cases) {
+    // Right after the user's own input, the frame focused: when a live copy would ask.
+    await f.locator('.xterm').click();
+    await dats(...pieces);
+    await expect(rows(f)).toContainText(`${name} done`);
+    await page.waitForTimeout(300);
+    await expect(ask, `${name}: a copy of a snapshot asked to be allowed`).toHaveCount(0);
+  }
+});
+
+for (const [target, name] of [['s', 'the selection'], ['', 'no target']] as const) {
+  test(`a live copy to ${name}, ended by ST, asks as one to the clipboard does`, async ({ page }) => {
+    const f = await attached(page);
+    await f.locator('.xterm').click();
+    await dats(out(`\x1b]52;${target};Y29waWVk\x1b\\live copy sent\r\n`));
+    await expect(rows(f)).toContainText('live copy sent');
+    await expect(page.getByTestId('copy-ask')).toBeVisible();
+  });
+}
+
+test('what a stream is, its first reply says: a second reply that no longer says snapshot, mid-snapshot, changes nothing', async ({ page }) => {
+  const f = await attached(page);
+  const t0 = Date.now();
+  await dats(BEGIN, chunk('before the second reply\r\n'));
+  await host('do=syn');
+  await dats(chunk('after the second reply\r\n'), END, out('live again\r\n$ '));
+  await expect(rows(f)).toContainText('live again');
+  expect((await buffer(f)).lines).toEqual(['before the second reply', 'after the second reply', 'live again', '$ ']);
+  await expect(f.locator('#terminal')).not.toHaveClass(/lem-loading/);
+  // Still a snapshot stream: no answer, and no request of tmux's.
+  await dats(out('\x1b[c\x1b[5nasked\r\n'));
+  await expect(rows(f)).toContainText('asked');
+  await page.waitForTimeout(700);
+  expect((await sent('stdin', t0)).map((l) => l.data)).toEqual([]);
+  // And a stream that ends inside a snapshot leaves nothing hidden.
+  await dats(BEGIN, chunk('cut short\r\n'));
+  await host('do=syn');
+  await host('do=end');
+  await expect(rows(f)).toContainText('[session ended]');
+  await expect(f.locator('#terminal')).not.toHaveClass(/lem-loading/);
+});
+
+// The planted case: queries of a snapshot stream still waiting for xterm when the next stream,
+// one of tmux's, is open and has said so. Their answers would be typed into its shell.
+test('output queued from a snapshot stream is not answered into the stream that follows it', async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  const f = await attached(page);
+  // Stands for xterm being behind: what the frame hands it waits here, in order.
+  await f.evaluate(() => {
+    interface Term {
+      write(d: unknown, cb?: () => void): void;
+    }
+    const w = window as unknown as { __lemT: { term: Term }; __held: [unknown, (() => void) | undefined][]; __release: () => void };
+    const term = w.__lemT.term;
+    const write = term.write.bind(term);
+    w.__held = [];
+    term.write = (d, cb) => {
+      w.__held.push([d, cb]);
+    };
+    w.__release = () => {
+      term.write = write;
+      for (const [d, cb] of w.__held) write(d, cb);
+    };
+  });
+  const held = () => f.evaluate(() => (window as unknown as { __held: unknown[] }).__held.length);
+  await dats(out('\x1b[c\x1b[5n\x1b]11;?\x07\x1b[6nqueued queries\r\n'));
+  await expect.poll(held).toBeGreaterThan(0);
+  const t0 = Date.now();
+  await host('do=off');
+  await reconnect(page, T);
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).length, { timeout: 30_000 }).toBe(1);
+  // The new stream's reply and its first output reach the frame, behind the old stream's.
+  await page.waitForTimeout(2000);
+  await f.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(rows(f)).toContainText('$');
+  await page.waitForTimeout(1000);
+  expect((await sent('stdin', t0)).map((l) => l.data), 'an answer to the old stream\'s query was typed into the new one').toEqual([]);
+  // The new stream is tmux's, and what is typed goes.
+  await f.locator('.xterm').click();
+  await page.keyboard.type('ok');
+  await expect.poll(async () => (await sent('stdin', t0)).map((l) => l.data).join('')).toBe('ok');
+});
+
+test('colours a program set do not outlast the screen: a fresh snapshot and a new attachment have the theme\'s', async ({ page, browserName }) => {
+  const f = await attached(page);
+  const colours = () =>
+    f.evaluate(() => {
+      interface Colour {
+        css: string;
+      }
+      const c = (window as unknown as { __lemT: { term: { _core: { _themeService: { colors: { foreground: Colour; background: Colour; cursor: Colour; ansi: Colour[] } } } } } })
+        .__lemT.term._core._themeService.colors;
+      return [c.foreground.css, c.background.css, c.cursor.css, c.ansi[7]?.css, c.ansi[1]?.css];
+    });
+  const theme = await colours();
+  expect(new Set(theme).size, 'the theme').toBeGreaterThan(2);
+  // Text nobody can read: everything the background's colour.
+  const hide = '\x1b]10;#010203\x07\x1b]11;#010203\x07\x1b]12;#010203\x07\x1b]4;7;#010203\x07\x1b]4;1;#010203\x07';
+  await dats(out(`${hide}colours set\r\n`));
+  await expect(rows(f)).toContainText('colours set');
+  expect(new Set(await colours()).size).toBe(1);
+  await host('do=fresh&lines=3');
+  await expect(rows(f)).toContainText('live after fresh');
+  expect(await colours()).toEqual(theme);
+  if (browserName === 'firefox') return;
+  await dats(out(`${hide}colours set again\r\n`));
+  await expect(rows(f)).toContainText('colours set again');
+  expect(new Set(await colours()).size).toBe(1);
+  const t0 = Date.now();
+  await reconnect(page, T);
+  await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id).length, { timeout: 30_000 }).toBe(1);
+  await expect.poll(async () => (await buffer(f)).lines.slice(600), { timeout: 30_000 }).toEqual(['snap $ live after the snapshot', '$ ']);
+  expect(await colours()).toEqual(theme);
+});
+
+// Where the frame cannot tell an answer from typing (another build of xterm.js), it sends neither.
+test('with xterm\'s parser out of reach, a snapshot stream sends nothing at all and says why', async ({ page }) => {
+  await page.context().addInitScript(() => {
+    if (location.pathname !== '/__bb/term') return;
+    // xterm keeps its parser in this field; here its entry cannot be replaced.
+    Object.defineProperty(Object.prototype, '_inputHandler', {
+      configurable: true,
+      get: () => undefined,
+      set(v: { parse: unknown }) {
+        Object.defineProperty(v, 'parse', { value: v.parse, writable: false });
+        Object.defineProperty(this, '_inputHandler', { value: v, writable: true, configurable: true, enumerable: true });
+      },
+    });
+  });
+  const f = await attached(page);
+  const t0 = Date.now();
+  await host('do=reports');
+  await expect(rows(f)).toContainText('reports all done');
+  await page.keyboard.type('ok');
+  await expect(f.locator('.lem-note')).toHaveText('Typing is unavailable here: reload this page.');
+  await page.waitForTimeout(1000);
+  expect((await sent('stdin', t0)).map((l) => l.data)).toEqual([]);
 });
 
 test('a view on a snapshot stream: the snapshot and its scrollback, and nothing sent, for a wheel or a query', async ({ page }) => {

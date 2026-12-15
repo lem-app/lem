@@ -439,12 +439,15 @@ close. Vectors: `protocol/vectors/wire/terminal-history.json`, `terminal-size.js
 
 An engine that keeps each terminal's screen and scrollback itself says `"snapshot":true` in its SYN
 reply, beside `"copy"` and a view's `"cols","rows"`, and never `"scroll"` or `"history"`: the
-frame goes by `snapshot` alone and ignores those two with it. On such a stream the frame sends tag
+frame goes by `snapshot` alone and ignores those two with it. What a stream is, its first SYN reply
+says: a later one changes nothing. On such a stream the frame sends tag
 0 (what the user types, pastes, and the mouse and focus reports a program asked for) and tag 4,
 never tag 5 or 6, and a view sends nothing. It sends no answer to anything the output asks (device
 attributes, status and cursor reports, mode and setting requests, version, colour and clipboard
 queries): the engine answers those from its own terminal state, once, however many frames are
-attached. Tags 0 to 4 and 7 are as above; the engine also sends:
+attached. That goes with the bytes, not the stream: output of a snapshot stream is never answered,
+into whatever stream is open when the frame's terminal reaches it. Tags 0 to 4 and 7 are as above;
+the engine also sends:
 
 | Tag | Direction | Payload |
 |---|---|---|
@@ -456,15 +459,23 @@ drops a tag 1 that comes there, and a chunk or an end with no begin). The chunks
 text that draws the terminal on an empty one of the stream's size: the title (OSC 2) and the
 program's last OSC 7501 root record when there are any, the primary screen with its scrollback,
 then the alternate screen when it is showing, the modes and the cursor. It holds no OSC 52 and no
-query. Chunks may be cut anywhere, inside a sequence or a character too, and are ordinary DATs under
-the stream's window. The first DATs after the SYN reply are a snapshot; tag 1 after its end carries
+query. Chunks may be cut between any two bytes of the text, and every DAT of a snapshot, its begin
+and end too, counts against the stream's window until the frame's terminal has parsed it. A snapshot
+ends where no sequence is open: the frame ends one that is, so nothing of a snapshot carries into
+the output after it. The first DATs after the SYN reply are a snapshot; tag 1 after its end carries
 the program's output from the byte the snapshot was cut at. The engine may send another snapshot at
-any time (a frame that fell behind): at each begin the frame empties its terminal, scrollback and
-program state included, and draws nothing until the end, or until the stream ends. On a view the
-engine sends tag 7 before a begin whose size differs from the last it gave.
+any time (a frame that fell behind): at each begin the frame empties its terminal, scrollback,
+program state and the colours a program set (OSC 4, 10, 11, 12) included, and draws nothing until
+the end, or until the stream ends. On a view the engine sends tag 7 before a begin whose size
+differs from the last it gave.
 
-Tag 9. One notice is one line, shown for 5 seconds outside the terminal's grid, in the frame's own
-words; an item of an unknown kind or a wrong length makes the whole DAT no notice.
+Tag 9. One notice is one line of a fixed height, cut where it is longer, shown for 5 seconds
+outside the terminal's grid and under the frame's own bars, in the frame's own words; an item of an
+unknown kind or a wrong length makes the whole DAT no notice. A notice is told, nothing more: it
+grants and withholds nothing, and kind 6 changes no rule of program copy, which the engine and the
+dashboard enforce by their own messages. The next notice shows no sooner than 5 seconds after the
+last one went; of those that arrive before then the frame keeps the latest and drops the others, so
+an engine puts what belongs together in one notice.
 
 | Kind | Item's bytes | Shown as |
 |---|---|---|
@@ -478,8 +489,11 @@ words; an item of an unknown kind or a wrong length makes the whole DAT no notic
 | 8 | count u16, 1 or more | count more viewing |
 
 A name is 1 to 160 bytes of UTF-8 with no C0 control or DEL. The frame shows it as text, never as
-markup, without quotes, invisible and direction-changing characters, cut to 40 characters, and as
-Someone when no letter or digit is left. Vectors: `protocol/vectors/wire/terminal-snapshot.json`,
+markup, in an element of its own, and keeps of it only: letters (Unicode Lu, Ll, Lt, Lo; no modifier
+letter, and none that draws as nothing, a bar, an exclamation mark or an apostrophe), decimal
+digits, at most 2 combining marks (Mn, Mc) after a letter or digit, the space, and `- . _ @ +`. So a
+name holds no quote, comma, parenthesis or other separator. It is cut to 40 characters, and shown as
+someone when no letter or digit is left. Vectors: `protocol/vectors/wire/terminal-snapshot.json`,
 `terminal-notice.json`.
 
 ## App discovery's sealed answer (not readable by the control plane)

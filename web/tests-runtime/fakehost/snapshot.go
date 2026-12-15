@@ -9,6 +9,7 @@ package main
 // frame sent of its own accord.
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -183,6 +184,25 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 		})
 	case "end":
 		each(func(v snapRef) { v.s.send(v.id, flagFIN, nil) })
+	case "dat":
+		// Whole DATs as the spec wrote them, in order: the pieces of a snapshot cut where it chooses.
+		var all [][]byte
+		for _, b := range q["b64"] {
+			p, err := base64.StdEncoding.DecodeString(b)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			all = append(all, p)
+		}
+		each(func(v snapRef) {
+			for _, p := range all {
+				v.s.send(v.id, 0, p)
+			}
+		})
+	case "syn":
+		// A second SYN reply on the open stream, one that no longer says snapshot.
+		each(func(v snapRef) { v.s.send(v.id, flagSYN, []byte(`{"copy":true}`)) })
 	case "notice":
 		kind, _ := strconv.Atoi(q.Get("kind"))
 		count, _ := strconv.Atoi(q.Get("count"))
@@ -193,7 +213,12 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 	case "notice-hostile":
 		// The engine's encoder refuses the escape, as the frame does: the name goes without it
 		// here and with it, raw, in notice-bad.
-		notice(wire.NoticeItem{Kind: wire.NoticeJoinedTyping, Name: strings.ReplaceAll(hostileName, "\x1b", "")})
+		// Then names that would read as two notices, with quotes and with letters that draw as
+		// quotes, and one with marks stacked on it.
+		notice(wire.NoticeItem{Kind: wire.NoticeJoinedTyping, Name: strings.ReplaceAll(hostileName, "\x1b", "")},
+			wire.NoticeItem{Kind: wire.NoticeJoinedViewing, Name: "Eve'' joined (viewing), ''Ada"},
+			wire.NoticeItem{Kind: wire.NoticeLeft, Name: "Eve\u02ba\u02ee joined (viewing), \u02ee\u02baAda"},
+			wire.NoticeItem{Kind: wire.NoticeLeft, Name: "Z" + strings.Repeat("\u0300\u0301\u0302\u0303\u0304", 8) + "algo"})
 	case "notice-bad":
 		// None of these is a notice: free text, an unknown kind, a name with an escape, a cut item.
 		each(func(v snapRef) {

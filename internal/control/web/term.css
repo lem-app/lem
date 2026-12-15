@@ -66,16 +66,21 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000;
     background: #2a2a2a; color: #eee; border-radius: 6px; text-align: center;
     font: 13px -apple-system, system-ui, sans-serif; pointer-events: none;
 }
-/* The engine's notices. A line of plain text, taking no pointer: nothing about it reads as a control. */
+/* The engine's notices. One line of plain text of a fixed height, cut where it would be longer or
+   taller, taking no pointer and under the selection bar and the frame's own notes and prompts:
+   nothing about it reads as a control, and it covers none. */
 .lem-notice {
-    position: fixed; left: 8px; right: 8px; top: 8px; z-index: 12; padding: 6px 12px;
-    background: #2a2a2a; color: #eee; border-radius: 6px; text-align: center; overflow-wrap: anywhere;
-    font: 13px -apple-system, system-ui, sans-serif; pointer-events: none;
+    position: fixed; left: 8px; right: 8px; top: 8px; z-index: 9; box-sizing: border-box; height: 32px; padding: 6px 12px;
+    background: #2a2a2a; color: #eee; border-radius: 6px; text-align: center; line-height: 20px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font: 13px/20px -apple-system, system-ui, sans-serif; pointer-events: none;
 }
+.lem-notice-name { font-weight: 600; }
 /* Find is at the top too. */
 body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
-/* A snapshot is drawn whole or not at all. */
-#terminal.lem-loading .xterm-screen { visibility: hidden; }
+/* A snapshot is drawn whole or not at all. Not by visibility: the field that takes the keys is in
+   there, and Firefox takes the keys from a hidden one. */
+#terminal.lem-loading .xterm-screen { opacity: 0; }
 .lem-copy-offer {
     position: fixed; left: 8px; right: 8px; bottom: 52px; z-index: 13; padding: 4px 4px 4px 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 8px;

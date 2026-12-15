@@ -3,8 +3,9 @@
 
 // The xterm.js half of TestFidelity. Terminals are made as the frame makes
 // its one. For each job one is fed the recording, resized where the recording
-// was; at each snapshot's place in the recording a new one, of the first's
-// size then, is fed the snapshot, and the two are compared (phase
+// was; at each snapshot's place in the recording another, fed the recording
+// up to there too, is fed the snapshot as the frame takes one mid-stream
+// (its reset, the snapshot, its end), and the two are compared (phase
 // "snapshot"). Then each terminal that took a snapshot is fed the rest of the
 // recording, as a browser that attached there would be, and compared with
 // the one that was fed all of it (phase "continued").
@@ -18,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { UNICODE, optionalAddon, tmuxWidths } from '../control/web/term.js';
+import { SNAPSHOT_END, SNAPSHOT_RESET, UNICODE, optionalAddon, tmuxWidths } from '../control/web/term.js';
 
 // The files the frame's page loads, and the same builds: with no element to
 // open in, xterm.js parses and keeps its buffers and draws nothing.
@@ -239,9 +240,14 @@ async function run(job) {
     for (const snap of job.snapshots) {
         await feed(a, raw, resizes, from, snap.at);
         from = snap.at;
-        const b = frameTerminal(a.cols, a.rows);
+        // A terminal that has drawn everything so far, as a frame that fell behind has: the
+        // snapshot must replace all of it.
+        const b = frameTerminal(job.cols, job.rows);
+        await feed(b, raw, resizes, 0, snap.at);
         const t0 = performance.now();
+        await write(b, SNAPSHOT_RESET);
         await write(b, readFileSync(snap.path));
+        await write(b, SNAPSHOT_END);
         ms = performance.now() - t0;
         cells += compare(a, b, snap.at, 'snapshot', diffs);
         attached.push({ at: snap.at, term: b });
