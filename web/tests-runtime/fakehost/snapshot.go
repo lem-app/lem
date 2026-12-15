@@ -32,6 +32,9 @@ var (
 	snapAll []snapRef
 )
 
+// The streams the specs drive: those of the newest attachment alone. A page that is gone stays
+// a live session here until its connection is seen to fail, and it grants no credit: sent a
+// snapshot past its window, it would hold up the pages after it for good.
 func liveSnapshots() []snapRef {
 	snapMu.Lock()
 	defer snapMu.Unlock()
@@ -45,7 +48,13 @@ func liveSnapshots() []snapRef {
 		}
 	}
 	snapAll = out
-	return append([]snapRef{}, out...)
+	var newest []snapRef
+	for _, v := range out {
+		if v.s == out[len(out)-1].s {
+			newest = append(newest, v)
+		}
+	}
+	return newest
 }
 
 type snapshotOf struct {

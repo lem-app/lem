@@ -8,7 +8,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { HOST_API, RES, activateFrame, hostLog, open, paneHead, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
-import { termStats } from '../lib/term-hook.ts';
+import { stall, termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 const T = RES.termA;
@@ -225,6 +225,22 @@ test('a snapshot larger than the stream\'s window arrives under its flow control
   // The frame keeps 5,000 rows of scrollback and the screen.
   expect(b.lines.length).toBeLessThanOrEqual(5000 + s.rows);
   expect(b.lines.length).toBeGreaterThan(5000);
+});
+
+// The fake host's own rule, which the test above leans on: it speaks to the newest attachment.
+// One that grants no credit (a page that is gone, which the host has not yet seen go) once held
+// up a snapshot for every page after it.
+test('the fake host sends to the newest attachment: an earlier one that reads nothing holds up no snapshot', async ({ page, browserName }) => {
+  test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
+  const old = await attached(page);
+  await stall(old, true);
+  const next = await page.context().newPage();
+  const f = await attached(next);
+  // Not awaited: the answer comes when the snapshot has been sent.
+  const asked = fetch(`${HOST_API}/snapshot?do=fresh&lines=60000`);
+  await expect(rows(f)).toContainText('live after fresh', { timeout: 60_000 });
+  expect((await asked).status).toBe(200);
+  expect((await buffer(old)).lines.join('\n'), 'the earlier attachment was sent it too').not.toContain('fresh-');
 });
 
 // The control: the engine answers a program's queries from its own terminal state, so a frame
