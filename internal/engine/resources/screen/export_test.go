@@ -57,3 +57,17 @@ func (p *Pool) HoldTurns() (release func()) {
 		}
 	}
 }
+
+// HoldAt stops the first call that comes to the named place there, inside
+// the screen, until release. entered is closed once it is there.
+func (p *Pool) HoldAt(where string) (entered <-chan struct{}, release func()) {
+	in, gate := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	p.planted = func(at string, _ *term) {
+		if at == where && first.CompareAndSwap(false, true) {
+			close(in)
+			<-gate
+		}
+	}
+	return in, func() { close(gate) }
+}

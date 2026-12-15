@@ -391,23 +391,50 @@ func (t *term) pace() {
 	}
 }
 
-// turn waits for the terminal's turn to have a snapshot made, where its screen makes them a
-// few at a time among all terminals', and done gives the turn up. Nothing of the terminal is
-// held meanwhile: the wait is for other terminals, and only whoever asked for the snapshot
-// may share it.
-func (t *term) turn() (done func()) {
-	t.mu.Lock()
-	scr := t.scr
-	t.mu.Unlock()
-	done = func() {}
-	if q, ok := scr.(turns); ok {
-		func() {
-			// A screen that fails here fails again where it is next asked, and is ended there.
-			defer func() { _ = recover() }()
-			done = q.Turn()
-		}()
+// snapping returns with scrMu held and the terminal's turn to have a snapshot made, where its
+// screen makes them a few at a time among all terminals'; done gives the turn up. held says
+// that the caller holds scrMu already.
+//
+// Neither is ever waited for while the other is held. A turn kept while waiting for scrMu
+// would be kept for as long as the terminal's program can hold its reader in the screen, and
+// two such would leave no other terminal a snapshot; scrMu kept while waiting for a turn would
+// stop this terminal's reader for as long as other terminals' snapshots take. So one is
+// waited for with nothing held and the other then taken only if it is free at once, in turn.
+// scrMu is tried first: a mutex is handed to whoever has waited for it, so one section of the
+// reader's is the most that wait takes, and a turn is then free unless the holder is making
+// as many snapshots as it may at that moment. When it is, the wait is for a turn, which is
+// given in the order asked for, and scrMu is free then unless the reader is in the screen at
+// that moment. Nothing bounds how often both can miss while the terminal floods and the
+// holder's turns are all in use; each round waits for one of the two, so none spins, and what
+// is missed is a later snapshot for this subscriber alone.
+func (t *term) snapping(held bool) (done func()) {
+	for {
+		if !held {
+			t.scrMu.Lock()
+		}
+		held = false
+		q := t.turns()
+		if q == nil {
+			return func() {}
+		}
+		if done, ok := q.TryTurn(); ok {
+			return done
+		}
+		t.scrMu.Unlock()
+		done = q.Turn()
+		if t.scrMu.TryLock() {
+			return done
+		}
+		done()
 	}
-	return done
+}
+
+// turns is the terminal's screen where its snapshots are made in turn with others', or nil.
+func (t *term) turns() turns {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	q, _ := t.scr.(turns)
+	return q
 }
 
 // call asks fn of the terminal's screen, with scrMu held and mu not. A screen that panics ends
@@ -435,7 +462,9 @@ func (t *term) call(fn func(Screen)) (ok bool) {
 // fail ends a terminal whose screen can no longer be trusted, with both locks held. What the
 // screen panicked with may hold what the terminal showed, so none of it is logged. after is
 // for the caller to run once it has let go of mu: closing a screen can wait for another
-// terminal that is cutting this one's scrollback, and a log can wait for whatever reads it.
+// terminal that is cutting this one's scrollback, and a log can wait for whatever reads it,
+// and neither may keep a status, a list, an attach or a typist's key waiting. It may still
+// run with scrMu held, where only this terminal's reader, resizes and snapshots wait.
 func (t *term) fail() (after func()) {
 	if t.lost {
 		return func() {}
@@ -643,7 +672,7 @@ func (t *term) mayCut(s *sub, now time.Time) bool {
 }
 
 // cut gives s a snapshot and, from the snapshot's offset, everything after it. The caller
-// has the terminal's turn (see turn) and holds scrMu, and so does the reader for as long as
+// has the terminal's turn (see snapping) and holds scrMu, and so does the reader for as long as
 // output is on its way from the screen to the subscribers: no byte falls between the snapshot
 // and the stream, and none comes twice.
 //
@@ -786,8 +815,7 @@ func (s *sub) run() {
 		}
 		if len(s.snap) == 0 && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
 			t.mu.Unlock()
-			done := t.turn()
-			t.scrMu.Lock()
+			done := t.snapping(false)
 			t.cut(s, false)
 			t.scrMu.Unlock()
 			done()
@@ -1309,11 +1337,9 @@ func (t *term) wait() {
 		tried[owed] = true
 		t.mu.Unlock()
 		if done == nil {
-			// The turn is waited for with nothing held, like any other, and kept for all of
-			// the last snapshots.
-			t.scrMu.Unlock()
-			done = t.turn()
-			t.scrMu.Lock()
+			// Waited for like any other, and then kept for all of the last snapshots, which
+			// are made one after another with nothing waited for between them.
+			done = t.snapping(true)
 		}
 		t.cut(owed, true)
 		t.mu.Lock()

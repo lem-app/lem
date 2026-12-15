@@ -83,6 +83,13 @@ func (c *counted) Turn() func() {
 	return func() {}
 }
 
+func (c *counted) TryTurn() (func(), bool) {
+	if q, ok := c.Screen.(turns); ok {
+		return q.TryTurn()
+	}
+	return func() {}, true
+}
+
 func (c *counted) Composed() []byte {
 	q, ok := c.Screen.(turns)
 	if !ok {

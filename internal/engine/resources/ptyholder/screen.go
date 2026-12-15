@@ -53,12 +53,15 @@ type Screen interface {
 }
 
 // turns is a screen whose snapshots are made a few at a time among all the terminals of a
-// holder. Turn waits for this screen's turn, and done gives it up; Composed is Snapshot for
-// whoever has the turn, and waits for no other terminal. The holder waits for the turn
-// holding nothing of the terminal's, so that a terminal whose snapshot waits behind others
-// goes on reading its program, taking a size and ending.
+// holder. Turn waits for this screen's turn, and done gives it up; TryTurn takes one only if
+// it is free at once; Composed is Snapshot for whoever has the turn, and waits for no other
+// terminal. The holder waits for a turn holding nothing of the terminal's, so that a terminal
+// whose snapshot waits behind others goes on reading its program, taking a size and ending;
+// and it waits for the terminal holding no turn, so that a terminal that is slow to be had
+// keeps no other from its snapshots.
 type turns interface {
 	Turn() (done func())
+	TryTurn() (done func(), ok bool)
 	Composed() []byte
 }
 

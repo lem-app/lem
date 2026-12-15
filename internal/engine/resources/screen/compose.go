@@ -36,6 +36,16 @@ func (s *Screen) Turn() (done func()) {
 	return func() { <-s.p.composing }
 }
 
+// TryTurn is Turn when a turn is free at once, and false when none is.
+func (s *Screen) TryTurn() (done func(), ok bool) {
+	select {
+	case s.p.composing <- struct{}{}:
+		return func() { <-s.p.composing }, true
+	default:
+		return nil, false
+	}
+}
+
 // Composed is Snapshot for a caller that has the turn.
 func (s *Screen) Composed() (out []byte) {
 	s.mu.Lock()

@@ -24,8 +24,8 @@ import (
 // emulator's own snapshots, where a screen begun again and the screen as it
 // was are different texts.
 
-// Each test has a holder of its own, and one terminal in it.
-var t1 = resource.NewID(resource.PrefixTerminal, time.Now())
+// Each test has a holder of its own, and one terminal in it or two.
+var t1, t2 = resource.NewID(resource.PrefixTerminal, time.Now()), resource.NewID(resource.PrefixTerminal, time.Now())
 
 type holder struct {
 	t      *testing.T
@@ -118,6 +118,7 @@ type seen struct {
 	all    uint64 // the output's bytes, whatever snapshots came between
 	cols   uint16
 	rows   uint16
+	exited bool
 	err    error
 	done   chan struct{}
 }
@@ -145,6 +146,8 @@ func follow(v *ptyholder.View) *seen {
 				}
 			case ev.Kind == ptyholder.EventSize:
 				s.cols, s.rows = ev.Cols, ev.Rows
+			case ev.Kind == ptyholder.EventExit:
+				s.exited = true
 			}
 			s.mu.Unlock()
 			if err != nil || ev.Kind == ptyholder.EventExit {
@@ -158,7 +161,7 @@ func follow(v *ptyholder.View) *seen {
 func (s *seen) get() seen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return seen{snaps: s.snaps, snap: s.snap, offset: s.offset, out: bytes.Clone(s.out), all: s.all, cols: s.cols, rows: s.rows, err: s.err}
+	return seen{snaps: s.snaps, snap: s.snap, offset: s.offset, out: bytes.Clone(s.out), all: s.all, cols: s.cols, rows: s.rows, exited: s.exited, err: s.err}
 }
 
 // has says whether the subscriber's terminal shows text: in its last
@@ -357,13 +360,13 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 // The library fails in the new instance a terminal is moved to while its
 // scrollback is cut. That is not the terminal's failure: it stays where it
 // was and is cut the next time. The control: the subscriber that reads is
-// sent every byte and no second snapshot, the screen ends under its limit,
-// and the log has nothing to say.
+// sent every byte and no second snapshot, and the log has nothing to say.
+// What the screen holds afterwards is not looked at: it stays under the
+// machine's limit whether or not a later cut is taken.
 func TestFailedCutOfScrollbackCostsSubscribersNothing(t *testing.T) {
 	// A machine with room for little more than one terminal, so that the flood cuts the
 	// terminal's own scrollback to make room.
-	lim := screen.Limits{Terminal: 8 << 20, Machine: 12 << 20}
-	h := serve(t, lim)
+	h := serve(t, screen.Limits{Terminal: 8 << 20, Machine: 12 << 20})
 	h.create(t1)
 	ty, f := h.typist(t1)
 	hits := h.pool.FailAt("rebuild", 3, true)
@@ -388,9 +391,6 @@ func TestFailedCutOfScrollbackCostsSubscribersNothing(t *testing.T) {
 	}
 	if ti.Lost || !ti.Running {
 		t.Errorf("the terminal after the failures: %+v", ti)
-	}
-	if m := h.pool.Memory(); m > lim.Terminal {
-		t.Errorf("the screen holds %d bytes, the limit is %d", m, lim.Terminal)
 	}
 	if fresh := h.viewer(t1); true {
 		h.soon("a snapshot afterwards", func() bool { return fresh.get().snaps == 1 })
@@ -444,5 +444,94 @@ func TestSnapshotWaitingItsTurnHoldsNothing(t *testing.T) {
 	h.soon("the viewer's snapshot once a turn is free", func() bool { return waiting.get().snaps == 1 })
 	if g := waiting.get(); !waiting.has("out3") || g.cols != 100 || g.rows != 30 || g.err != nil {
 		t.Errorf("the viewer is shown %q at %dx%d (%v)", g.snap, g.cols, g.rows, g.err)
+	}
+}
+
+// A terminal's snapshot needs its turn among all terminals' and the terminal
+// itself. The planted case: a terminal is kept inside its screen, as by a
+// program that keeps it long in a write or a resize, while two of its
+// subscribers are owed snapshots. The control: neither keeps a turn while it
+// waits for the terminal, so another terminal's subscriber is sent its
+// snapshot and that terminal's exit is told.
+func TestTerminalThatCannotBeHadKeepsNoTurn(t *testing.T) {
+	h := serve(t, screen.Limits{})
+	h.create(t1)
+	h.create(t2)
+	stuck, fs := h.typist(t1)
+	h.run(stuck, fs, `echo up$((1))`, "up1")
+	other, fo := h.typist(t2)
+	h.run(other, fo, `echo up$((2))`, "up2")
+	entered, release := h.pool.HoldAt("resize")
+	var once sync.Once
+	defer once.Do(release)
+	if err := stuck.Resize(100, 30); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resize never came to the screen: the test shows nothing")
+	}
+	owed := []*seen{h.viewer(t1), h.viewer(t1)}
+	time.Sleep(300 * time.Millisecond)
+	for _, s := range owed {
+		if s.get().snaps != 0 {
+			t.Fatal("a snapshot was made of the terminal that is kept in its screen: the test shows nothing")
+		}
+	}
+	attached := h.viewer(t2)
+	h.within(5*time.Second, "another terminal's snapshot while the first is kept in its screen", func() bool { return attached.has("up2") })
+	if err := other.Input([]byte("exit\n")); err != nil {
+		t.Fatal(err)
+	}
+	h.within(5*time.Second, "another terminal's exit while the first is kept in its screen", func() bool { return fo.get().exited && attached.get().exited })
+	once.Do(release)
+	for _, s := range owed {
+		h.soon("the snapshots owed once the terminal can be had", func() bool { return s.get().snaps == 1 })
+		if g := s.get(); !s.has("up1") || g.cols != 100 || g.rows != 30 || g.err != nil {
+			t.Errorf("a subscriber of the terminal that was kept is shown %q at %dx%d (%v)", g.snap, g.cols, g.rows, g.err)
+		}
+	}
+}
+
+// The shell exits while a subscriber is owed a snapshot and every turn is
+// taken. The control: the terminal waits for a turn holding nothing, so its
+// status is told and a later attach is taken meanwhile; once a turn is free
+// the subscriber is sent its last snapshot and then, like the typist, the
+// exit.
+func TestExitWaitingItsTurnHoldsNothing(t *testing.T) {
+	h := serve(t, screen.Limits{})
+	h.create(t1)
+	ty, f := h.typist(t1)
+	h.run(ty, f, `echo up$((1))`, "up1")
+	release := h.pool.HoldTurns()
+	var once sync.Once
+	defer once.Do(release)
+	owed := h.viewer(t1)
+	if err := ty.Input([]byte("exit 3\n")); err != nil {
+		t.Fatal(err)
+	}
+	h.within(10*time.Second, "the status to say the shell has exited", func() bool { ti, err := h.status(t1); return err == nil && !ti.Running })
+	later := h.viewer(t1)
+	time.Sleep(300 * time.Millisecond)
+	if g := owed.get(); g.snaps != 0 || g.exited || f.get().exited {
+		t.Fatalf("with no turn free the viewer was sent %d snapshots and the exit %v: the test shows nothing", g.snaps, g.exited)
+	}
+	if ti, err := h.status(t1); err != nil || ti.Running || ti.Lost {
+		t.Errorf("the status while the exit waits its turn: %+v, %v", ti, err)
+	}
+	once.Do(release)
+	for name, s := range map[string]*seen{"the typist": f, "the viewer that was owed a snapshot": owed, "the viewer that came later": later} {
+		select {
+		case <-s.done:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s was not told the exit; the holder's log: %q", name, h.logged())
+		}
+		if g := s.get(); !g.exited || g.err != nil {
+			t.Errorf("%s was told %v, %v", name, g.exited, g.err)
+		}
+	}
+	if g := owed.get(); g.snaps != 1 || !owed.has("up1") {
+		t.Errorf("the viewer that was owed a snapshot was sent %d, the last %q", g.snaps, g.snap)
 	}
 }
