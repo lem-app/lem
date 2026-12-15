@@ -413,7 +413,23 @@ func (h *holderProc) typist(id string) (*Typist, *follower) {
 		h.t.Fatalf("attach: %v", err)
 	}
 	h.t.Cleanup(func() { _ = ty.Close() })
-	return ty, follow(&ty.View)
+	return ty, h.joined(follow(&ty.View))
+}
+
+// joined waits for a subscriber's first snapshot. The holder cuts it a moment after the
+// attach, and what the terminal printed before the cut is in the snapshot, not in the output
+// a test looks through: a command typed at once could be answered where the test does not look.
+func (h *holderProc) joined(f *follower) *follower {
+	h.t.Helper()
+	waitFor(h.t, "a subscriber's first snapshot", func() bool {
+		select {
+		case <-f.done:
+			return true
+		default:
+			return f.snapshots() > 0
+		}
+	})
+	return f
 }
 
 func (h *holderProc) viewer(id string) *follower {
@@ -423,7 +439,7 @@ func (h *holderProc) viewer(id string) *follower {
 		h.t.Fatalf("view: %v", err)
 	}
 	h.t.Cleanup(func() { _ = v.Close() })
-	return follow(v)
+	return h.joined(follow(v))
 }
 
 // run types a command and waits for what it prints last; mark never appears in the command as
@@ -1006,8 +1022,9 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d snapshots; %+v", snaps, st)
-	if snaps != 1 || st.Resyncs != 0 {
-		t.Errorf("the slow typist fell behind: it was sent %d snapshots, the holder counts %d subscribers that fell behind", snaps, st.Resyncs)
+	// The viewer may fall behind, and the holder counts it: nothing waits for a viewer.
+	if snaps != 1 {
+		t.Errorf("the slow typist fell behind: it was sent %d snapshots", snaps)
 	}
 	if st.Pauses == 0 {
 		t.Errorf("the reader never waited for the slow typist: %+v", st)

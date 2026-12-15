@@ -109,6 +109,21 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 			}
 		}
 	}
+	// What the terminal prints before a subscriber's first snapshot is cut is in the snapshot,
+	// which this screen leaves empty: nothing is typed before it has arrived.
+	joined := func() {
+		t.Helper()
+		for {
+			ev, err := ty.Next()
+			if err != nil {
+				t.Fatalf("waiting for the first snapshot: %v", err)
+			}
+			if ev.Kind == ptyholder.EventSnapshot {
+				return
+			}
+		}
+	}
+	joined()
 	say := func(command, mark string) {
 		t.Helper()
 		if err := ty.Input([]byte(command + "\n")); err != nil {
@@ -169,7 +184,9 @@ func TestDarwinHolderTerminalAndPeer(t *testing.T) {
 	_ = ty2.SetReadDeadline(time.Now().Add(90 * time.Second))
 	ty, exit = ty2, nil
 	shown.Reset()
-	say(`set -m; trap '' HUP; sleep 600 & echo "job=$!" d$((1))`, "d1")
+	joined()
+	// No quote after the "!": the system's shell would take the two for a history reference.
+	say(`set -m; trap '' HUP; sleep 600 & echo job=$! d$((1))`, "d1")
 	m := regexp.MustCompile(`job=(\d+) d1`).FindStringSubmatch(shown.String())
 	if m == nil {
 		t.Fatalf("the background job: %q", shown.String())
