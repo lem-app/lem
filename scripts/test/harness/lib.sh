@@ -90,6 +90,13 @@ case "$key" in
     esac ;;
   inspect) awk -v c="${!#}" '$1 == c {print $2, $3, $4; f = 1} END {exit !f}' "$F/containers" ;;
   buildx_bake)
+    # $F/bake_fails: how many more bakes fail, each with its own error.
+    n="$(cat "$F/bake_fails" 2>/dev/null || echo 0)"
+    if [ "$n" -gt 0 ]; then
+      echo $((n - 1)) >"$F/bake_fails"
+      echo "ERROR: target certs: failed to solve: failure $n" >&2
+      exit 1
+    fi
     while [ $# -gt 0 ]; do [ "$1" = --metadata-file ] && cp "$F/metadata" "$2"; shift; done ;;
   buildx_inspect) exit 1 ;;
   buildx_*) ;;

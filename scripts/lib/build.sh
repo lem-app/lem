@@ -134,6 +134,26 @@ lem_pick_subnet() (
   exit 1
 )
 
+# lem_build_retry COMMAND...: a build pulls base images and packages, and a
+# runner's network drops a connection now and then, which fails the job before
+# any test has run. On a runner the build alone is tried up to three times
+# (LEM_BUILD_ATTEMPTS, anywhere); elsewhere once, so the person at the
+# keyboard sees the error at once. Each attempt prints what it printed, so a
+# build that is wrong still fails, with its own error from the last attempt.
+lem_build_retry() {
+  local n="${LEM_BUILD_ATTEMPTS:-}" i=1 rc
+  [ -n "$n" ] || { [ "${GITHUB_ACTIONS:-}" = true ] && n=3 || n=1; }
+  case "$n" in *[!0-9]*) n=1 ;; esac
+  while :; do
+    "$@" && return 0
+    rc=$?
+    [ "$i" -lt "$n" ] || return "$rc"
+    echo "lem: build attempt $i of $n failed (exit $rc); trying again in $((i * ${LEM_BUILD_BACKOFF:-10})) s" >&2
+    sleep "$((i * ${LEM_BUILD_BACKOFF:-10}))"
+    i=$((i + 1))
+  done
+}
+
 # lem_compose_build COMPOSE-COMMAND... prints "<tag> <image ID>", the IDs from
 # the build's own metadata, not from the tags afterwards.
 lem_compose_build() {
@@ -147,7 +167,7 @@ lem_compose_build() {
   fi
   local -a deps=()
   mapfile -t deps < <(lem_deps_bake_sets "$def")
-  if ! docker buildx bake --builder "$LEM_BUILDER" --progress "${LEM_BAKE_PROGRESS:-auto}" \
+  if ! lem_build_retry docker buildx bake --builder "$LEM_BUILDER" --progress "${LEM_BAKE_PROGRESS:-auto}" \
     --file "$def" --metadata-file "$meta" "${deps[@]}" >&2; then
     rm -f "$def" "$meta"
     return 1
