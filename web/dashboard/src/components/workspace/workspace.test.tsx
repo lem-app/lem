@@ -20,7 +20,7 @@ import { share } from '@/test-sharing';
 import type { Api } from '@/api/client';
 import { useSyncExternalStore } from 'react';
 import { CFG, ALPHA, term, SHELL, BUILD, OLD, WEB, el, classes, open } from '@/test-workspace';
-import { made, create } from '@/test-fake-conn';
+import { made, create, type FakeConn } from '@/test-fake-conn';
 
 vi.mock('@/runtime/connection', async () => ({
   ResourceConnection: (await import('@/test-fake-conn')).FakeConn,
@@ -114,6 +114,32 @@ describe('Workspace from the control plane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await waitFor(() => expect(status('trm_1')).toBe('open'));
     expect(made).toEqual(['trm_1']);
+  });
+});
+
+describe('A pane waiting for its turn to connect', () => {
+  it('says so in fixed words with the time left, as a status with nothing to press', async () => {
+    keep([{ item: SHELL }]);
+    const { ws } = setup([SHELL]);
+    await waitFor(() => expect(status('trm_1')).toBe('open'));
+    const conn = ws.snapshot.tabs[0]?.conn as unknown as FakeConn;
+    act(() => conn.set({ status: 'connecting', path: null, wait: 9 }));
+    const card = screen.getByTestId('pane-waiting');
+    expect([...card.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+      'Waiting to connect',
+      'Lem starts a few connections at a time',
+      'About 9 s',
+    ]);
+    expect(within(card).queryAllByRole('button')).toEqual([]);
+    expect(card.querySelector('a, input, [tabindex]')).toBeNull();
+    expect(within(card).getByRole('status').textContent).not.toContain('About');
+    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toBe('Waiting to connect');
+    act(() => conn.set({ wait: 8 }));
+    expect(card.textContent).toContain('About 8 s');
+    // Its turn came: the usual words again.
+    act(() => conn.set({ wait: undefined }));
+    expect(screen.queryByTestId('pane-waiting')).toBeNull();
+    expect(screen.getByText('Connecting to shell on alpha…')).toBeTruthy();
   });
 });
 

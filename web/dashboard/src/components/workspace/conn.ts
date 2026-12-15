@@ -101,6 +101,15 @@ export function tone(s: TabSnapshot): Tone {
 
 export const connecting = (s: TabSnapshot): boolean => s.status === 'loading' || s.status === 'connecting';
 
+export const WAIT_TEXT = {
+  title: 'Waiting to connect',
+  why: 'Lem starts a few connections at a time',
+} as const;
+
+export const waitTime = (seconds: number): string => `About ${seconds} s`;
+
+export const inQueue = (s: TabSnapshot): boolean => connecting(s) && s.wait !== undefined;
+
 export function pathWord(s: TabSnapshot): string | null {
   if (s.path === null) return null;
   if (s.path === 'direct') return 'direct';
@@ -113,6 +122,7 @@ export function statusLabel(s: TabSnapshot): string {
     const p = pathWord(s);
     return p === null ? 'Connected' : `Connected · ${p}`;
   }
+  if (inQueue(s)) return WAIT_TEXT.title;
   if (connecting(s)) return 'Connecting…';
   if (s.reauth === true) return 'Sign-in needed';
   if (s.status === 'failed') return "Couldn't connect";
