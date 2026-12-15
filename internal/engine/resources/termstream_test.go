@@ -4,11 +4,11 @@
 package resources
 
 import (
-	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -302,7 +302,9 @@ func TestTitleAndStatusRideTheStreamAndNothingElse(t *testing.T) {
 		t.Fatalf("the title and status did not come in the output: %q", c.text())
 	}
 	late := collect(e.attachAt(id, provider.AttachControl, 80, 24))
-	if !eventually(10*time.Second, func() bool { return late.snapshots() == 1 && late.has("\x1b]2;secret-title") && late.has("\x1b]7501;state=working") }) {
+	if !eventually(10*time.Second, func() bool {
+		return late.snapshots() == 1 && late.has("\x1b]2;secret-title") && late.has("\x1b]7501;state=working")
+	}) {
 		t.Fatalf("a later frame's snapshot has no title or status: %q", late.text())
 	}
 	e.m.Reconcile(context.Background())

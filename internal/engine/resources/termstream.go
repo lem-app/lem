@@ -117,20 +117,20 @@ type TermStream struct {
 	// The subscription the reader moves to when the one it reads ends.
 	next *ptyholder.Typist
 	// The terminal's size as the holder last said it, and the size this frame has.
-	cols, rows   uint16
-	asked        [2]uint16
-	sizeCh       chan struct{}
-	settle       *time.Timer
-	misdrawn     bool
+	cols, rows uint16
+	asked      [2]uint16
+	sizeCh     chan struct{}
+	settle     *time.Timer
+	misdrawn   bool
 	// With imu held: when this frame's resize last went to the holder, and the one that waits.
 	lastSized time.Time
 	sizeTimer *time.Timer
 	// A size the holder was asked for and did not take: not asked for again.
 	refused [2]uint16
 	// What the frame is still to be told, and when it was last told anything.
-	pend      []wire.NoticeItem
-	lastNote  time.Time
-	noteTimer *time.Timer
+	pend         []wire.NoticeItem
+	lastNote     time.Time
+	noteTimer    *time.Timer
 	ended        bool
 	exit         []byte
 	release      func()

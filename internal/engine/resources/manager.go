@@ -102,9 +102,9 @@ type Manager struct {
 
 	// The attachments of each terminal, and when one was last sized for an attachment that
 	// found it at another's size.
-	tsMu       sync.Mutex
-	tstreams   map[string]map[*TermStream]struct{}
-	sizing     map[string]sizeTurn
+	tsMu     sync.Mutex
+	tstreams map[string]map[*TermStream]struct{}
+	sizing   map[string]sizeTurn
 	// Bytes of snapshots being fed to browsers.
 	snapHeld int64
 
@@ -219,31 +219,31 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		cfg.maxResources = resource.MaxResources
 	}
 	m := &Manager{
-		cfg:        cfg,
-		terminals:  cfg.terminals,
-		apps:       cfg.apps,
-		active:     map[string]string{},
-		creating:   map[string]string{},
-		attached:   map[string]int{},
-		who:        map[string]map[uint64]presence{},
-		notes:      map[string]*noteQueue{},
-		streams:    map[string]map[*liveStream]struct{}{},
-		trans:      map[transKey]*http.Transport{},
-		appWho:     map[string]map[lease]appUse{},
-		held:       map[string]string{},
-		checked:    map[checkKey]time.Time{},
-		progs:      map[string][]progEntry{},
-		gone:       map[string]bool{},
-		seenOpens:  map[string]bool{},
-		typists:    map[string]int{},
-		tstreams:   map[string]map[*TermStream]struct{}{},
-		sizing:     map[string]sizeTurn{},
-		resuming:   map[string]*time.Timer{},
-		changes:    make(chan struct{}, 1),
-		kick:       make(chan struct{}, 1),
-		adopt:      cfg.Opened.Lost,
-		origins:    cfg.Origins,
-		closeWait:  closeWait,
+		cfg:       cfg,
+		terminals: cfg.terminals,
+		apps:      cfg.apps,
+		active:    map[string]string{},
+		creating:  map[string]string{},
+		attached:  map[string]int{},
+		who:       map[string]map[uint64]presence{},
+		notes:     map[string]*noteQueue{},
+		streams:   map[string]map[*liveStream]struct{}{},
+		trans:     map[transKey]*http.Transport{},
+		appWho:    map[string]map[lease]appUse{},
+		held:      map[string]string{},
+		checked:   map[checkKey]time.Time{},
+		progs:     map[string][]progEntry{},
+		gone:      map[string]bool{},
+		seenOpens: map[string]bool{},
+		typists:   map[string]int{},
+		tstreams:  map[string]map[*TermStream]struct{}{},
+		sizing:    map[string]sizeTurn{},
+		resuming:  map[string]*time.Timer{},
+		changes:   make(chan struct{}, 1),
+		kick:      make(chan struct{}, 1),
+		adopt:     cfg.Opened.Lost,
+		origins:   cfg.Origins,
+		closeWait: closeWait,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}

@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,20 +51,20 @@ const machineID = "m_test"
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
 
 type env struct {
-	t       *testing.T
-	hold    *testHolder
-	dir     string
-	boot    string
+	t    *testing.T
+	hold *testHolder
+	dir  string
+	boot string
 	// What the manager is given as its terminals; nil is the holder's own provider.
 	terminals func() provider.TerminalProvider
-	cpMu    sync.Mutex // guards cpAt: the manager reads it from its own goroutines
-	cpAt    time.Time
-	m       *Manager
-	opened  state.Opened
-	key     bool // key material present
-	origins Origins
-	maxRes  int
-	selfPID int // app.discover's own process: 0 is the test process
+	cpMu      sync.Mutex // guards cpAt: the manager reads it from its own goroutines
+	cpAt      time.Time
+	m         *Manager
+	opened    state.Opened
+	key       bool // key material present
+	origins   Origins
+	maxRes    int
+	selfPID   int // app.discover's own process: 0 is the test process
 	// nil: loopback.Discover
 	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
 	// Terminals a test made by number.

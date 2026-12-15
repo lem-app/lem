@@ -56,11 +56,11 @@ type SynReply struct {
 	// The stream is a snapshot of the terminal and then its bytes; such a stream offers no
 	// scroll and no history, which the frame has from the snapshot.
 	Snapshot bool   `json:"snapshot"`
-	Scroll  bool   `json:"scroll"`
-	History bool   `json:"history"`
-	Copy    bool   `json:"copy"`
-	Cols    uint16 `json:"cols"`
-	Rows    uint16 `json:"rows"`
+	Scroll   bool   `json:"scroll"`
+	History  bool   `json:"history"`
+	Copy     bool   `json:"copy"`
+	Cols     uint16 `json:"cols"`
+	Rows     uint16 `json:"rows"`
 }
 
 func (c *Conn) OpenTerminal(id string, cols, rows int) (*Terminal, error) {

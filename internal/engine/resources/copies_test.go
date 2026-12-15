@@ -310,4 +310,3 @@ func TestUserInput(t *testing.T) {
 		}
 	}
 }
-

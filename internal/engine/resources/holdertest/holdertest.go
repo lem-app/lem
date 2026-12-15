@@ -96,7 +96,9 @@ func Start(t testing.TB) *Holder {
 	}
 }
 
-func (h *Holder) Provider() *ptyholder.Provider { return &ptyholder.Provider{Client: h.Client, BootID: func() (string, error) { return "boot-test", nil }} }
+func (h *Holder) Provider() *ptyholder.Provider {
+	return &ptyholder.Provider{Client: h.Client, BootID: func() (string, error) { return "boot-test", nil }}
+}
 
 // OnRun is never called: this holder runs once.
 func (h *Holder) OnRun(func(ptyholder.Info)) {}
