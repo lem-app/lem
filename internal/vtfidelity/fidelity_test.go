@@ -5,8 +5,10 @@ package vtfidelity
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,14 +16,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
-// The scrollback the terminal under test keeps: more than the frame's 5,000
-// rows, so that the frame, not the snapshot, decides where history ends.
-const scrollbackLines = 10000
-
 // The checksum of testdata/corpus/corpus.json, which holds each recording's.
-const manifestSHA256 = "e298776130b10e0b73b61851ecfd8520b9cc8ab06951f22553eb727556fcd75c"
+const manifestSHA256 = "bf09f1127b938c6456494f8526b963ad9bcfb839243ccf211f468db1f381b0f6"
 
 // An exception is one difference between the two xterm.js screens that is
 // known and explained: in one recording, in one phase, of one kind, and
@@ -82,27 +83,10 @@ func zeroWidthSpace(recording, phase string, count int) exception {
 	}
 }
 
-var (
-	underlineColour = regexp.MustCompile(`^primary row -9 col (1[3-9]|2[0-9]|30)$`)
-	restoredAtSaved = regexp.MustCompile(`^primary row -14 col (39|4[0-9]|5[01])$`)
-	restoredAtHome  = regexp.MustCompile(`^primary row -20 col ([1-9]|1[0-9]|2[0-9]|3[0-5])$`)
-)
+var underlineColour = regexp.MustCompile(`^primary row -9 col (1[3-9]|2[0-9]|30)$`)
 
 const (
-	enteredSaves = "Entering the alternate screen saves the cursor of the primary one, and xterm.js keeps " +
-		"that position after the program has left. The saved position is not in the VT text and the " +
-		"library's API does not give it, so a terminal that attached after the program left has none."
-	enteredSeen = "Nothing, unless a program later restores the cursor without having saved it first: it " +
-		"then lands at the top left instead of where the last full-screen program was started."
-	savedWhy = "The position, colour and character set saved by DECSC are not in the VT text, and the " +
-		"library's API does not give them."
-	savedSeen = "Nothing until the program restores the cursor. Then what it writes lands at the top left " +
-		"of the screen (of the scroll region, in origin mode) in the default colour, over what is there, " +
-		"instead of at the saved place in the saved colour."
-	styleWhy = "The cursor's shape and blink (DECSCUSR) are no mode and the formatter does not write " +
-		"them. The library's render state gives the shape; whatever takes the snapshot has to add the sequence."
-	styleSeen = "The cursor is the frame's default block after an attach, where the program had set an underline."
-	wrapWhy   = "Emulators differ in when a redraw clears a row's soft-wrap mark. vim's first draw ran a " +
+	wrapWhy = "Emulators differ in when a redraw clears a row's soft-wrap mark. vim's first draw ran a " +
 		"long line over the right edge and then drew the next row itself; when it redrew both for its " +
 		"split, libghostty-vt cleared the mark and xterm.js kept it."
 	wrapSeen = "The rows are drawn the same. A selection copied across the two is one line in a live " +
@@ -110,53 +94,9 @@ const (
 )
 
 var exceptions = slices.Concat(
-	group(enteredSaves, enteredSeen,
-		one("shell", "snapshot", 84607, "primary-saved-cursor", "", "0,39", "0,0", "", ""),
-		one("shell", "snapshot", 87118, "primary-saved-cursor", "", "0,17", "0,0", "", ""),
-		one("shell", "snapshot", 90150, "primary-saved-cursor", "", "0,39", "0,0", "", ""),
-		one("shell", "snapshot", 90248, "primary-saved-cursor", "", "0,37", "0,0", "", ""),
-		one("shell", "continued", 90150, "primary-saved-cursor", "", "0,37", "0,0", "", ""),
-		one("vim", "snapshot", 28802, "primary-saved-cursor", "", "0,39", "0,0", "", ""),
-		one("vim", "snapshot", 28900, "primary-saved-cursor", "", "0,37", "0,0", "", ""),
-		one("vim", "continued", 28802, "primary-saved-cursor", "", "0,37", "0,0", "", ""),
-		one("htop", "snapshot", 12747, "primary-saved-cursor", "", "0,29", "0,0", "", ""),
-		one("htop", "snapshot", 12845, "primary-saved-cursor", "", "0,27", "0,0", "", ""),
-		one("htop", "continued", 12747, "primary-saved-cursor", "", "0,27", "0,0", "", ""),
-		one("resize-vim", "snapshot", 25256, "primary-saved-cursor", "", "0,27", "0,0", "", ""),
-		one("resize-vim", "snapshot", 25354, "primary-saved-cursor", "", "0,25", "0,0", "", ""),
-		one("resize-vim", "continued", 25256, "primary-saved-cursor", "", "0,25", "0,0", "", ""),
-	),
 	group(wrapWhy, wrapSeen,
 		one("vim", "snapshot", 25973, "wrap", "alternate row -29", "true", "false", "", ""),
 		one("vim", "snapshot", 28622, "wrap", "alternate row -29", "true", "false", "", ""),
-	),
-	group(savedWhy, savedSeen,
-		one("modes", "snapshot", 1574, "primary-saved-cursor", "", "39,10", "0,0", "", ""),
-		one("modes", "snapshot", 1574, "primary-saved-pen", "", "fg=p5 bg=- underline-colour=p5", "fg=- bg=- underline-colour=-", "", ""),
-		one("modes", "snapshot", 1574, "primary-saved-charset", "", "special", "ascii", "", ""),
-		one("modes", "snapshot", 1670, "primary-saved-cursor", "", "39,10", "0,0", "", ""),
-		one("modes", "snapshot", 1670, "primary-saved-pen", "", "fg=p5 bg=- underline-colour=p5", "fg=- bg=- underline-colour=-", "", ""),
-		one("modes", "snapshot", 1670, "primary-saved-charset", "", "special", "ascii", "", ""),
-		one("modes", "continued", 1574, "primary-saved-cursor", "", "39,10", "0,0", "", ""),
-		one("modes", "continued", 1574, "primary-saved-pen", "", "fg=p5 bg=- underline-colour=p5", "fg=- bg=- underline-colour=-", "", ""),
-		one("modes", "continued", 1574, "primary-saved-charset", "", "special", "ascii", "", ""),
-		// The restore after the snapshot, on the screen: "restored here"
-		// is missing from the saved place, and inserted at the top of the
-		// scroll region, pushing that row's text along.
-		exception{recording: "modes", phase: "continued", kind: "cell-text", count: 13, fits: func(d difference) bool {
-			return d.At == 1574 && restoredAtSaved.MatchString(d.Where) && strings.HasSuffix(d.Raw, " w1 fg=p5 bg=-") && d.Snapshot == `"" w1 fg=- bg=-`
-		}},
-		exception{recording: "modes", phase: "continued", kind: "cell-text", count: 32, fits: func(d difference) bool {
-			return d.At == 1574 && restoredAtHome.MatchString(d.Where) && strings.HasSuffix(d.Raw, " w1 fg=- bg=-") && strings.HasSuffix(d.Snapshot, " w1 fg=- bg=-")
-		}},
-	),
-	group(styleWhy, styleSeen,
-		one("modes", "snapshot", 1574, "mode-cursorStyle", "", "underline", "undefined", "", ""),
-		one("modes", "snapshot", 1574, "mode-cursorBlink", "", "false", "undefined", "", ""),
-		one("modes", "snapshot", 1670, "mode-cursorStyle", "", "underline", "undefined", "", ""),
-		one("modes", "snapshot", 1670, "mode-cursorBlink", "", "false", "undefined", "", ""),
-		one("modes", "continued", 1574, "mode-cursorStyle", "", "underline", "undefined", "", ""),
-		one("modes", "continued", 1574, "mode-cursorBlink", "", "false", "undefined", "", ""),
 	),
 	[]exception{
 		zeroWidthSpace("wide", "snapshot", 1),
@@ -203,24 +143,119 @@ type job struct {
 	Snapshots []snapshot `json:"snapshots"`
 }
 
-// A snapshot was taken after At bytes of the recording.
+// A snapshot was taken after At bytes of the recording, when Cut bytes had
+// been handed on; it is of the first From of those.
 type snapshot struct {
 	At   int    `json:"at"`
+	From int    `json:"from"`
+	Cut  int    `json:"cut"`
 	Path string `json:"path"`
 }
 
-// replay feeds data[from:to] to a terminal, resizing it where the recorded
-// terminal was resized. A resize at to is left for the next call.
-func replay(t *terminal, rec recording, data []byte, from, to int) {
-	for _, r := range rec.Resizes {
-		if r.At < from || r.At >= to {
+// What a recording's program asked of the terminal besides drawing, as the
+// terminal under test reported it.
+type effects struct {
+	copies   []string
+	statuses []string
+	titles   []string
+}
+
+func (e *effects) take(term *screen.Screen) {
+	x := term.Effects()
+	for _, c := range x.Clipboard {
+		e.copies = append(e.copies, string(c))
+	}
+	if x.Status != nil {
+		e.statuses = append(e.statuses, *x.Status)
+	}
+	if x.Title != nil {
+		e.titles = append(e.titles, *x.Title)
+	}
+}
+
+// The effects a recording must report, in order; a recording not named here
+// must report no clipboard write and no status.
+var wantEffects = map[string]effects{
+	"effects": {
+		copies:   []string{"copied, ended by BEL", "copied, ended by ST", "copied inside coloured text", "copied after the pause"},
+		statuses: []string{"working", "done"},
+	},
+}
+
+// attach replays a recording into a terminal of the package, resizing it
+// where the recorded terminal was resized, and takes a snapshot at each of
+// stops, which count the recording's bytes and ascend. The job it gives is
+// over what the terminal handed on.
+func attach(t *testing.T, pool *screen.Pool, dir string, rec recording, data []byte, stops []int) (job, effects) {
+	t.Helper()
+	term, err := pool.New(uint16(rec.Cols), uint16(rec.Rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	j := job{Name: rec.Name, Cols: rec.Cols, Rows: rec.Rows}
+	var (
+		handed []byte
+		got    effects
+		ground uint64
+	)
+	for i, next := 0, 0; i < len(data); {
+		for _, r := range rec.Resizes {
+			if r.At == i {
+				if err := term.Resize(uint16(r.Cols), uint16(r.Rows)); err != nil {
+					t.Fatalf("%s: resize to %dx%d: %v", rec.Name, r.Cols, r.Rows, err)
+				}
+				j.Resizes = append(j.Resizes, resize{At: len(handed), Cols: r.Cols, Rows: r.Rows})
+			}
+		}
+		// To the next stop or resize, and no more at once than the
+		// engine reads of a terminal's output.
+		to := min(len(data), i+32<<10)
+		if next < len(stops) {
+			to = min(to, stops[next])
+		}
+		for _, r := range rec.Resizes {
+			if r.At > i {
+				to = min(to, r.At)
+			}
+		}
+		var out []byte
+		out, ground = term.Write(data[i:to])
+		if bytes.Contains(out, []byte("]52;")) {
+			t.Fatalf("%s: a clipboard string was handed on: %q", rec.Name, out)
+		}
+		handed = append(handed, out...)
+		got.take(term)
+		i = to
+		if next == len(stops) || stops[next] != i {
 			continue
 		}
-		t.write(data[from:r.At])
-		t.resize(r.Cols, r.Rows)
-		from = r.At
+		next++
+		if ground > uint64(len(handed)) {
+			t.Fatalf("%s: after %d bytes the terminal gives the offset %d, having handed on %d", rec.Name, i, ground, len(handed))
+		}
+		snap := term.Snapshot()
+		if bytes.Contains(snap, []byte("]52;")) {
+			t.Fatalf("%s: a clipboard string in the snapshot after %d bytes", rec.Name, i)
+		}
+		path := filepath.Join(dir, fmt.Sprintf("%s.%d.vt", rec.Name, i))
+		if err := os.WriteFile(path, snap, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		j.Snapshots = append(j.Snapshots, snapshot{At: i, From: int(ground), Cut: len(handed), Path: path})
 	}
-	t.write(data[from:to])
+	if n := term.Faults(); n != 0 {
+		t.Fatalf("%s: the library failed %d times", rec.Name, n)
+	}
+	// Only a clipboard string makes what is handed on shorter.
+	if short := bytes.Contains(data, []byte("\x1b]52;")); (len(handed) != len(data)) != short || len(handed) > len(data) {
+		t.Fatalf("%s: %d bytes handed on of %d", rec.Name, len(handed), len(data))
+	}
+	j.Raw = filepath.Join(dir, rec.Name+".handed")
+	if err := os.WriteFile(j.Raw, handed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return j, got
 }
 
 func TestFidelity(t *testing.T) {
@@ -232,63 +267,37 @@ func TestFidelity(t *testing.T) {
 		t.Skip("node not found")
 	}
 	m, corpus := loadManifest(t)
-	rt := newWazeroRuntime(t, readWasm(t, wasmPath, wasmSHA256))
-	defer rt.close()
+	pool := screen.NewPool(screen.Limits{})
+	defer pool.Close()
 
 	dir := t.TempDir()
 	var jobs []job
 	sizes := map[string][3]int{}
 	for _, rec := range m.Recordings {
 		data := corpus[rec.Name]
-		raw, err := filepath.Abs(filepath.Join(corpusDir, rec.Name+".rec"))
+		stops := append(slices.Clone(rec.Cuts), len(data))
+		if !slices.IsSorted(stops) || stops[0] <= 0 {
+			t.Fatalf("%s: cuts %v of %d bytes", rec.Name, rec.Cuts, len(data))
+		}
+		j, got := attach(t, pool, dir, rec, data, stops)
+		for _, s := range j.Snapshots {
+			// The session was idle there: all of it is in the snapshot
+			// but, at most, a last character that the next could join.
+			if s.Cut-s.From > 4 {
+				t.Fatalf("%s: idle after %d bytes, and the snapshot is of %d of the %d handed on", rec.Name, s.At, s.From, s.Cut)
+			}
+		}
+		if want := wantEffects[rec.Name]; !slices.Equal(got.copies, want.copies) || !slices.Equal(got.statuses, want.statuses) {
+			t.Errorf("%s: reported clipboard writes %q and statuses %q, not %q and %q", rec.Name, got.copies, got.statuses, want.copies, want.statuses)
+		}
+		last, err := os.Stat(j.Snapshots[len(j.Snapshots)-1].Path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		j := job{Name: rec.Name, Cols: rec.Cols, Rows: rec.Rows, Resizes: rec.Resizes, Raw: raw}
-		mc := rt.instance()
-		term := newVT(mc).newTerminal(rec.Cols, rec.Rows, scrollbackLines)
-		from, last := 0, 0
-		for _, at := range append(append([]int(nil), rec.Cuts...), len(data)) {
-			if at <= from || at > len(data) {
-				t.Fatalf("%s: cut at %d after %d, of %d bytes", rec.Name, at, from, len(data))
-			}
-			replay(term, rec, data, from, at)
-			from = at
-			snap := term.snapshot()
-			last = len(snap)
-			path := filepath.Join(dir, fmt.Sprintf("%s.%d.vt", rec.Name, at))
-			if err := os.WriteFile(path, snap, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			j.Snapshots = append(j.Snapshots, snapshot{At: at, Path: path})
-		}
-		mc.close()
 		jobs = append(jobs, j)
-		sizes[rec.Name] = [3]int{len(data), last, len(j.Snapshots)}
+		sizes[rec.Name] = [3]int{len(data), int(last.Size()), len(j.Snapshots)}
 	}
-	jb, err := json.Marshal(jobs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jobsPath := filepath.Join(dir, "jobs.json")
-	if err := os.WriteFile(jobsPath, jb, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := exec.Command(node, "xterm.mjs", jobsPath)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("xterm.mjs: %v\n%s", err, stderr.String())
-	}
-	var results []comparison
-	if err := json.Unmarshal(out, &results); err != nil {
-		t.Fatalf("xterm.mjs output: %v", err)
-	}
-	if len(results) != len(jobs) {
-		t.Fatalf("xterm.mjs compared %d recordings of %d", len(results), len(jobs))
-	}
+	results := inXterm(t, node, dir, jobs)
 
 	met := make([]int, len(exceptions))
 	for i, res := range results {
@@ -340,4 +349,251 @@ func sample(d []difference) string {
 		fmt.Fprintf(&b, "    %s after %d bytes, %s %s: recording %s | snapshot %s\n", x.Phase, x.At, x.Kind, x.Where, x.Raw, x.Snapshot)
 	}
 	return b.String()
+}
+
+// inXterm runs the jobs through xterm.mjs.
+func inXterm(t *testing.T, node, dir string, jobs []job) []comparison {
+	t.Helper()
+	jb, err := json.Marshal(jobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobsPath := filepath.Join(dir, "jobs.json")
+	if err := os.WriteFile(jobsPath, jb, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Long enough for a loaded machine, and well short of the test's own
+	// limit, which would say nothing of where node was.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "xterm.mjs", jobsPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("xterm.mjs: %v\n%s", err, stderr.String())
+	}
+	var results []comparison
+	if err := json.Unmarshal(out, &results); err != nil {
+		t.Fatalf("xterm.mjs output: %v", err)
+	}
+	if len(results) != len(jobs) {
+		t.Fatalf("xterm.mjs compared %d recordings of %d", len(results), len(jobs))
+	}
+	for i, res := range results {
+		if res.Name != jobs[i].Name {
+			t.Fatalf("xterm.mjs answered for %s where %s was asked", res.Name, jobs[i].Name)
+		}
+	}
+	return results
+}
+
+// The differences TestFidelity pins, by their form alone: TestAttachAnywhere
+// meets them at places of its own choosing.
+func knownAnywhere(rec string, d difference) bool {
+	switch {
+	case d.Kind == "cell-text":
+		return strings.Contains(d.Raw, "\u200b") && strings.ReplaceAll(d.Raw, "\u200b", "") == d.Snapshot
+	case d.Kind == "wrap":
+		return rec == "vim" && d.Where == "alternate row -29" && d.Raw == "true" && d.Snapshot == "false"
+	case d.Kind == "cell-attribute":
+		return rec == "styles" && d.Raw == d.Snapshot+":#ffffff"
+	case d.Kind == "cursor-hidden":
+		return rec == "reset" && d.Raw == "true" && d.Snapshot == "false"
+	case d.Kind == "primary-saved-cursor":
+		// After the scrollback is erased (ED 3) xterm.js still counts the
+		// saved row from the old top, which can lie below the screen; a
+		// snapshot can save no place but one on the screen, and saves the
+		// last row. A restore lands there in both, until the screen has
+		// scrolled by the difference; then the snapshot's lands that much
+		// higher. The recording saves again before it restores.
+		var rx, ry, sx, sy int
+		fmt.Sscanf(d.Raw, "%d,%d", &rx, &ry)
+		fmt.Sscanf(d.Snapshot, "%d,%d", &sx, &sy)
+		return rec == "reset" && d.Phase == "snapshot" && rx == sx && sy == 23 && ry > sy
+	}
+	return false
+}
+
+// TestAttachAnywhere attaches where no session was idle: in the middle of
+// output, of a line, of an escape sequence, of a character. The terminal is
+// stopped after an arbitrary count of the recording's bytes and asked for
+// its snapshot and the offset the snapshot was cut at. A browser's terminal
+// that draws the snapshot and is then sent what was handed on from that
+// offset has to end as one that was sent everything: nothing twice, nothing
+// lost, no half of a sequence on either side of the cut.
+func TestAttachAnywhere(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("LEM_REQUIRE_NODE") != "" {
+			t.Fatal("node not found and LEM_REQUIRE_NODE is set")
+		}
+		t.Skip("node not found")
+	}
+	m, corpus := loadManifest(t)
+	pool := screen.NewPool(screen.Limits{})
+	defer pool.Close()
+	dir := t.TempDir()
+	var jobs []job
+	inside := 0
+	for _, rec := range m.Recordings {
+		data := corpus[rec.Name]
+		// The stops: spread over the recording, and after every so many
+		// of its ESC bytes, so that many fall inside a sequence.
+		stops := map[int]bool{}
+		for i := 1; i <= 16; i++ {
+			stops[i*len(data)/17+i%5] = true
+		}
+		for i, n := 0, 0; i < len(data)-1; i++ {
+			if data[i] == 0x1b {
+				if n++; n%(1+bytes.Count(data, []byte{0x1b})/16) == 0 {
+					stops[i+1+n%3] = true
+				}
+			}
+		}
+		list := make([]int, 0, len(stops))
+		for at := range stops {
+			if at > 0 && at <= len(data) {
+				list = append(list, at)
+			}
+		}
+		slices.Sort(list)
+		j, _ := attach(t, pool, dir, rec, data, list)
+		for _, s := range j.Snapshots {
+			if s.From != s.Cut {
+				inside++
+			}
+		}
+		jobs = append(jobs, j)
+	}
+	if inside < 20 {
+		t.Fatalf("only %d stops fell inside a sequence or a character", inside)
+	}
+	for i, res := range inXterm(t, node, dir, jobs) {
+		t.Run(res.Name, func(t *testing.T) {
+			var loose []difference
+			known := map[string]int{}
+			for _, d := range res.Diffs {
+				if knownAnywhere(res.Name, d) {
+					known[d.Phase+" "+d.Kind]++
+				} else {
+					loose = append(loose, d)
+				}
+			}
+			if len(loose) > 0 {
+				t.Errorf("%d differences of no known form\n%s", len(loose), sample(loose))
+			}
+			want := wantAnywhere[res.Name]
+			if want == nil {
+				want = map[string]int{}
+			}
+			if !maps.Equal(known, want) {
+				t.Errorf("differences of the known forms: %v, want %v", known, want)
+			}
+			t.Logf("%d attaches; at them %d cells compared, after the rest %d", len(jobs[i].Snapshots), res.Cells, res.Continued)
+		})
+	}
+}
+
+// How often TestAttachAnywhere meets each known form, so that none can grow
+// unseen.
+var wantAnywhere = map[string]map[string]int{
+	"vim":    {"snapshot wrap": 4},
+	"wide":   {"snapshot cell-text": 20, "continued cell-text": 20},
+	"resize": {"snapshot cell-text": 6, "continued cell-text": 6},
+	"reset":  {"snapshot cursor-hidden": 3, "continued cursor-hidden": 3, "snapshot primary-saved-cursor": 3},
+}
+
+// A sequence acts in xterm.js however long it is made: xterm.js passes over
+// NUL inside one, and over the leading zeros of a parameter. The planted
+// attack: a sequence longer than the terminal keeps for the library, so
+// that the browser acts on it and the library never sees it, and every
+// snapshot from then on is of a terminal in another mode than the browser's:
+// on the other screen, with another scroll region, reset or not. The
+// control: after each attack a browser that drew the snapshot is as one
+// that was sent everything. A sequence under the bound acts in both.
+func TestLongSequencesActInBothOrNeither(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("LEM_REQUIRE_NODE") != "" {
+			t.Fatal("node not found and LEM_REQUIRE_NODE is set")
+		}
+		t.Skip("node not found")
+	}
+	pool := screen.NewPool(screen.Limits{})
+	defer pool.Close()
+	dir := t.TempDir()
+	const before = "\x1b]2;a title\x07\x1b]7501;state=working\x07\x1b[5 q\x1b[1;32mtext before\r\n"
+	long := 300 << 10
+	var jobs []job
+	for i, c := range []struct{ name, head, tail string }{
+		{"the alternate screen", "\x1b[?1049", "h"},
+		{"the alternate screen, left again", "\x1b[?1049h\x1b[?1049", "l"},
+		{"bracketed paste", "\x1b[?2004", "h"},
+		{"mouse reports", "\x1b[?1000", "h"},
+		{"the mouse encoding", "\x1b[?1006", "h"},
+		{"the cursor hidden", "\x1b[?25", "l"},
+		{"application cursor keys", "\x1b[?1", "h"},
+		{"wraparound off", "\x1b[?7", "l"},
+		{"insert mode", "\x1b[4", "h"},
+		{"a scroll region", "\x1b[5;10", "r"},
+		{"a colour", "\x1b[31", "m"},
+		{"the cursor moved", "\x1b[10;10", "H"},
+		{"the screen erased", "\x1b[2", "J"},
+		{"a soft reset", "\x1b[!", "p"},
+		{"a full reset", "\x1b", "c"},
+		{"the cursor saved", "\x1b", "7"},
+		{"line drawing", "\x1b(", "0"},
+		{"a tab stop", "\x1b", "H"},
+		{"an 8-bit control sequence", "\u009b?1049", "h"},
+	} {
+		for _, pad := range []struct {
+			name string
+			text string
+		}{
+			{"NUL past what is kept", strings.Repeat("\x00", long)},
+			{"zeros past what is kept", strings.Repeat("0", long)},
+			{"NUL past the bound", strings.Repeat("\x00", 5000)},
+			{"NUL under the bound", strings.Repeat("\x00", 3000)},
+			{"other controls under the bound", strings.Repeat("\x00\x7f\x01", 1000)},
+		} {
+			if pad.text[0] == '0' && !strings.HasPrefix(c.head, "\x1b[") {
+				continue
+			}
+			// Ended at the bound, the zeros are text, and so much text on
+			// the alternate screen meets a difference that has nothing to
+			// do with the sequence: the wrap of its first row.
+			if pad.text[0] == '0' && len(pad.text) > 5000 && strings.Contains(c.name, "left again") {
+				continue
+			}
+			head := c.head
+			if pad.text[0] == '0' {
+				// As a parameter's leading zeros.
+				n := strings.LastIndexAny(head, "[?;") + 1
+				head = head[:n] + pad.text + head[n:]
+			} else {
+				head += pad.text
+			}
+			data := []byte(before + head + c.tail)
+			at := len(data)
+			data = append(data, "text after\r\nand more\r\n"...)
+			rec := recording{Name: fmt.Sprintf("%d %s, %s", i, c.name, pad.name), Cols: 80, Rows: 24}
+			j, _ := attach(t, pool, dir, rec, data, []int{at, len(data)})
+			jobs = append(jobs, j)
+		}
+	}
+	for _, res := range inXterm(t, node, dir, jobs) {
+		diffs := res.Diffs
+		if strings.Contains(res.Name, "a full reset") {
+			// Where the reset acts, in both: xterm.js keeps the title over
+			// a full reset and the library, like a terminal, drops it; and
+			// the frame ends the status record there with a handler of
+			// its own that these terminals do not have.
+			diffs = slices.DeleteFunc(slices.Clone(diffs), func(d difference) bool { return d.Kind == "title" || d.Kind == "status" })
+		}
+		if len(diffs) > 0 {
+			t.Errorf("%s: a browser that drew the snapshot differs from one sent everything\n%s", res.Name, sample(diffs))
+		}
+	}
+	t.Logf("%d sequences", len(jobs))
 }

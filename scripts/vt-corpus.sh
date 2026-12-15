@@ -9,6 +9,7 @@
 #   scripts/vt-corpus.sh wasm     # fetch libghostty-vt's published wasm module again, check the
 #                                 # release's signature, and compare it with the vendored file
 #   scripts/vt-corpus.sh record   # record the corpus again, over testdata/corpus
+#   scripts/vt-corpus.sh record effects   # only the named sessions; the others stay as they are
 #
 # Network: the image build only. A recording is a live session, so two runs
 # differ in timing and in what htop shows. The test pins the manifest's
@@ -25,6 +26,8 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/scripts/lib/build.sh"
 
 DIR=internal/vtfidelity/testdata
+# The module and its licences ship in the engine, with the package that runs it.
+WASM=internal/engine/resources/screen/wasm
 OUT="$(mktemp -d)"
 IIDFILE="$(mktemp)"
 CONTAINER="lem-vt-corpus-$$"
@@ -43,24 +46,26 @@ case "${1:-}" in
     lem_after_build
     for f in "$OUT"/*.wasm; do
       name="${f##*/}"
-      if [ -f "$DIR/$name" ] && cmp -s "$f" "$DIR/$name"; then
-        echo "==> $DIR/$name is the published module ($(sha256sum <"$f" | cut -c1-64))"
+      if [ -f "$WASM/$name" ] && cmp -s "$f" "$WASM/$name"; then
+        echo "==> $WASM/$name is the published module ($(sha256sum <"$f" | cut -c1-64))"
       else
-        cp "$f" "$DIR/$name"
-        echo "==> $DIR/$name written ($(sha256sum <"$f" | cut -c1-64)): record it in third_party/vendored.sha256 and THIRD_PARTY_NOTICES.md"
+        cp "$f" "$WASM/$name"
+        echo "==> $WASM/$name written ($(sha256sum <"$f" | cut -c1-64)): record it in third_party/vendored.sha256, THIRD_PARTY_NOTICES.md and the package's pinned checksum"
       fi
     done
-    cmp -s "$OUT/LICENSE" "$DIR/LICENSE.libghostty-vt" || cp "$OUT/LICENSE" "$DIR/LICENSE.libghostty-vt"
+    cmp -s "$OUT/LICENSE" "$WASM/LICENSE" || cp "$OUT/LICENSE" "$WASM/LICENSE"
     # The licences of the code linked into the module, from the same tarballs.
-    if diff -r "$OUT/licenses" "$DIR/licenses" >/dev/null 2>&1; then
-      echo "==> $DIR/licenses holds the release's files"
+    if diff -r "$OUT/licenses" "$WASM/licenses" >/dev/null 2>&1; then
+      echo "==> $WASM/licenses holds the release's files"
     else
-      rm -rf "$DIR/licenses"
-      cp -r "$OUT/licenses" "$DIR/licenses"
-      echo "==> $DIR/licenses written: record its files in third_party/vendored.sha256"
+      rm -rf "$WASM/licenses"
+      cp -r "$OUT/licenses" "$WASM/licenses"
+      echo "==> $WASM/licenses written: record its files in third_party/vendored.sha256"
     fi
     ;;
   record)
+    shift
+    ONLY="$*"
     lem_builder
     docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=vt" \
       --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
@@ -71,7 +76,7 @@ case "${1:-}" in
     docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=vt" \
       --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
       --network none --security-opt no-new-privileges --hostname box \
-      --env LEM_VT_RECORD=/home/user/out \
+      --env LEM_VT_RECORD=/home/user/out --env LEM_VT_RECORD_ONLY="$ONLY" \
       "$IMAGE_ID" \
       sh -c 'go test -count=1 -v -run "^TestRecord$" ./internal/vtfidelity/ >&2 && tar -C /home/user/out -c .' >"$OUT/corpus.tar"
     mkdir "$OUT/corpus"
@@ -92,7 +97,7 @@ case "${1:-}" in
     echo "==> manifestSHA256 in internal/vtfidelity/fidelity_test.go: $(sha256sum <"$DIR/corpus/corpus.json" | cut -c1-64)"
     ;;
   *)
-    echo "usage: scripts/vt-corpus.sh wasm|record" >&2
+    echo "usage: scripts/vt-corpus.sh wasm | record [session ...]" >&2
     exit 2
     ;;
 esac

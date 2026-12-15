@@ -96,6 +96,16 @@ check "tarball: no directory entries, no ./ prefix, the fixed names, licences un
   ! grep -q "/$" <<<"$1" && ! grep -q "^\./" <<<"$1" &&
   for n in lem units/lem-engine.service units/lem-tmux.service units/tmux.conf LICENSE THIRD_PARTY_NOTICES.md SOURCE licenses/go licenses/golang.org_x_crypto; do grep -qx "$n" <<<"$1" || exit 1; done &&
   ! grep -vE "^(lem|units/(lem-engine\.service|lem-tmux\.service|tmux\.conf)|LICENSE|THIRD_PARTY_NOTICES\.md|SOURCE|licenses/[a-z0-9][a-z0-9._-]{0,127})$" <<<"$1"' _ "$list"
+# The wasm module is no Go module, so nothing but this holds its licences to the binary.
+check "tarball: a lem that holds libghostty-vt's module carries its licences, those of what is linked into it, and wazero's; one that does not, none" bash -c '
+  held=no; tar -xzOf "$2" lem | grep -qa ghostty_terminal_vt_write && held=yes
+  with=no; grep -q "^licenses/libghostty-vt" <<<"$1" && with=yes
+  [ "$held" = "$with" ] || exit 1
+  [ "$held" = no ] && exit 0
+  for n in libghostty-vt libghostty-vt_highway_license libghostty-vt_highway_license-bsd3 libghostty-vt_simdutf_license-apache libghostty-vt_simdutf_license-mit \
+    libghostty-vt_translate_c_license libghostty-vt_uucode_license libghostty-vt_uucode_license-unicode libghostty-vt_uucode_license-utf8-decoder \
+    libghostty-vt_wuffs_license libghostty-vt_wuffs_license-apache libghostty-vt_wuffs_license-mit libghostty-vt_libghostty-vt-third-party.json \
+    github.com_tetratelabs_wazero; do grep -qx "licenses/$n" <<<"$1" || exit 1; done' _ "$list" "$A/lem_0.1.0_linux_amd64.tar.gz"
 check "tarball: owner 0/0, mtime the commit's, lem 0755, the rest 0644" bash -c '
   tar -tvzf "$1" --numeric-owner --full-time | awk -v e="$(date -u -d @$2 "+%Y-%m-%d %H:%M:%S")" "
     \$2 != \"0/0\" {exit 1}

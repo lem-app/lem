@@ -2,89 +2,55 @@
 // Copyright (c) 2025 Lem
 
 // The xterm.js half of TestFidelity. Terminals are made as the frame makes
-// its one. For each job one is fed the recording, resized where the recording
-// was; at each snapshot's place in the recording another, fed the recording
-// up to there too, is fed the snapshot as the frame takes one mid-stream
-// (its reset, the snapshot, its end), and the two are compared (phase
-// "snapshot"). Then each terminal that took a snapshot is fed the rest of the
-// recording, as a browser that attached there would be, and compared with
-// the one that was fed all of it (phase "continued").
+// its one. For each job one is fed what the engine's terminal handed on of a
+// recording, resized where the recording was. At each attach a second one,
+// which has drawn another session and then everything up to the attach, as a
+// frame that fell behind has, is fed the snapshot as the frame takes one
+// mid-stream (its reset, the snapshot, its end) and then the bytes handed on
+// between the offset the snapshot was cut at and the attach, and the two are
+// compared (phase "snapshot"). The second is then fed the rest, as a browser
+// that attached there would be, and compared with one that was fed
+// everything (phase "continued").
 //
 //   node xterm.mjs JOBS.json
 //
-// JOBS.json: [{ name, cols, rows, resizes: [{ at, cols, rows }], raw, snapshots: [{ at, path }] }],
-// raw and path naming files. Output: [{ name, cells, continued, ms,
-// diffs: [{ at, phase, kind, where, raw, snapshot }] }], cells and continued
-// counting the cells compared in each phase.
-import assert from 'node:assert/strict';
+// JOBS.json: [{ name, cols, rows, resizes: [{ at, cols, rows }], raw,
+// snapshots: [{ at, from, cut, path }] }], raw and path naming files; from and
+// cut count bytes of raw, at is the attach's name in the output. Output:
+// [{ name, cells, continued, ms, diffs: [{ at, phase, kind, where, raw,
+// snapshot }] }], cells and continued counting the cells compared in each
+// phase.
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { SNAPSHOT_END, SNAPSHOT_RESET, UNICODE, optionalAddon, tmuxWidths } from '../control/web/term.js';
+import { SNAPSHOT_END, SNAPSHOT_RESET } from '../control/web/term.js';
+import { frameTerminal, write } from './frame.mjs';
 
-// The files the frame's page loads, and the same builds: with no element to
-// open in, xterm.js parses and keeps its buffers and draws nothing.
-const require = createRequire(import.meta.url);
-const vendor = new URL('../control/web/vendor/', import.meta.url).pathname;
-const { Terminal } = require(`${vendor}xterm-6.0.0/lib/xterm.js`);
-// The addon unpacks its width table as it loads. Where there is a Buffer it decodes the table
-// into one, which Node cuts from a slab shared with other small buffers, and then reads the
-// table's sizes from the start of that slab: memory that is not the table's, and differs from run
-// to run. A page has no Buffer and the addon decodes into an array of its own, so the addon is
-// loaded here as a page loads it.
-function asPage(load) {
-    const buffer = globalThis.Buffer;
-    globalThis.Buffer = undefined;
-    try {
-        return load();
-    } finally {
-        globalThis.Buffer = buffer;
-    }
-}
-const { UnicodeGraphemesAddon } = asPage(() => require(`${vendor}addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js`));
+// A snapshot is drawn on a terminal that has been used, as the frame's one has: whatever the
+// frame's reset leaves behind in xterm.js, the snapshot has to set right.
+const USED = '\x1b]2;an earlier title\x07' + 'an earlier line\r\n'.repeat(60)
+    + '\x1b[?1h\x1b=\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[3g\x1b[5;9r\x1b[?6h\x1b[4h\x1b[?7l\x1b[?45h'
+    + '\x1b(0\x1b)0\x0e\x1b[2 q\x1b[4;7H\x1b[1;3;4;7;9;38;5;3;48;2;1;2;3;58;5;6m\x1b7\x1b[?25l'
+    + '\x1b[?1049h\x1b[?5h\x1b[?12h\x1b[3;3Hon the alternate screen\x1b[s\x1b]8;;http://example.test/\x07link';
 
-// What of term.js's `new Terminal({...})` and the lines after it decides how
-// output is parsed and kept. term.js builds its terminal inside main(), so
-// these are a copy; the checks hold the copy to the source.
-const SCROLLBACK = 5000;
-const frameSource = readFileSync(new URL('../control/web/term.js', import.meta.url), 'utf8');
-for (const line of [
-    `scrollback: ${SCROLLBACK},`,
-    'convertEol: false,',
-    'allowProposedApi: true,',
-    'term.unicode.register(tmuxWidths(base));',
-    "term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => params.length > 0 && params.every((p) => p === 2026));",
-]) {
-    assert.ok(frameSource.includes(line), `term.js no longer has: ${line}`);
-}
-
-function frameTerminal(cols, rows) {
-    const term = new Terminal({
-        cols,
-        rows,
-        scrollback: SCROLLBACK,
-        convertEol: false,
-        windowOptions: {
-            restoreWin: false, minimizeWin: false, setWinPosition: false, setWinSizePixels: false,
-            raiseWin: false, lowerWin: false, refreshWin: false, setWinSizeChars: false,
-            maximizeWin: false, fullscreenWin: false, getWinState: false, getWinPosition: false,
-            getWinSizePixels: false, getScreenSizePixels: false, getCellSizePixels: false,
-            getWinSizeChars: false, getScreenSizeChars: false, getIconTitle: false,
-            getWinTitle: false, pushTitle: false, popTitle: false, setWinLines: false,
-        },
-        allowProposedApi: true,
-    });
-    const graphemes = optionalAddon(term, () => new UnicodeGraphemesAddon());
-    const base = graphemes?._provider15Graphemes;
-    assert.equal(base?.version, UNICODE.base);
-    term.unicode.register(tmuxWidths(base));
-    term.unicode.activeVersion = UNICODE.version;
-    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => params.length > 0 && params.every((p) => p === 2026));
+// A terminal that drew another session and then everything handed on up to `to`, as a frame that
+// fell behind has, and was then reset as the frame resets its one before a snapshot: the snapshot
+// must replace all of it.
+async function usedTerminal(job, raw, resizes, to) {
+    const term = frameTerminal(job.cols, job.rows);
+    await write(term, USED);
+    await write(term, '\x18\x1bc');
+    await feed(term, raw, resizes, 0, to);
+    await write(term, SNAPSHOT_RESET);
+    // The frame empties what it keeps of the program itself.
     term.title = '';
-    term.onTitleChange((t) => { term.title = t; });
+    term.status = 'none';
+    term.clipboard = [];
+    // What xterm.js would send to the program from here on: its answers to queries.
+    // Not its focus report, which it sends when focus reporting is turned on: that is the frame's
+    // to send, and tells the program what is true.
+    term.answers = [];
+    term.onData((d) => { if (d !== '\x1b[I' && d !== '\x1b[O') term.answers.push(d); });
     return term;
 }
-
-const write = (term, data) => new Promise((done) => term.write(data, done));
 
 // Feeds data[from:to], resizing where the recording was resized; a resize at `to` is left for the
 // next call.
@@ -223,6 +189,7 @@ function stateOf(term) {
         'charset-in-use': `g${charsets.glevel} ${charsets.charset === undefined ? 'ascii' : 'special'}`,
         'pen': penText(input._curAttrData),
         'title': term.title,
+        'status': term.status,
     };
     for (const g of [0, 1, 2, 3]) out[`charset-g${g}`] = charsets._charsets[g] === undefined ? 'ascii' : 'special';
     // Every mode xterm.js keeps, cursor style and blink among them, by its own name for it.
@@ -248,31 +215,38 @@ function compare(a, b, at, phase, diffs) {
 async function run(job) {
     const raw = readFileSync(job.raw);
     const resizes = job.resizes ?? [];
+    // One terminal is fed everything at once; another goes from attach to attach.
+    const whole = frameTerminal(job.cols, job.rows);
+    await feed(whole, raw, resizes, 0, raw.length);
     const a = frameTerminal(job.cols, job.rows);
-    const diffs = [], attached = [];
+    const diffs = [];
     let from = 0, ms = 0, cells = 0, continued = 0;
     for (const snap of job.snapshots) {
-        await feed(a, raw, resizes, from, snap.at);
-        from = snap.at;
-        // A terminal that has drawn everything so far, as a frame that fell behind has: the
-        // snapshot must replace all of it.
-        const b = frameTerminal(job.cols, job.rows);
-        await feed(b, raw, resizes, 0, snap.at);
+        await feed(a, raw, resizes, from, snap.cut);
+        from = snap.cut;
+        const b = await usedTerminal(job, raw, resizes, snap.cut);
         const t0 = performance.now();
         await write(b, SNAPSHOT_RESET);
         await write(b, readFileSync(snap.path));
         await write(b, SNAPSHOT_END);
         ms = performance.now() - t0;
-        cells += compare(a, b, snap.at, 'snapshot', diffs);
-        attached.push({ at: snap.at, term: b });
-    }
-    await feed(a, raw, resizes, from, raw.length);
-    for (const { at, term } of attached) {
-        if (at < raw.length) {
-            await feed(term, raw, resizes, at, raw.length);
-            continued += compare(a, term, at, 'continued', diffs);
+        // A snapshot is redrawn at every attach; a clipboard string in one would be a write, or a
+        // question, the program never repeated.
+        if (b.clipboard.length > 0) {
+            diffs.push({ at: snap.at, phase: 'snapshot', kind: 'clipboard-in-snapshot', where: '', raw: '', snapshot: b.clipboard.join(',') });
         }
-        term.dispose();
+        // Nor does a snapshot ask anything: the answer would go to the program as if typed.
+        if (b.answers.length > 0) {
+            diffs.push({ at: snap.at, phase: 'snapshot', kind: 'query-in-snapshot', where: '', raw: '', snapshot: JSON.stringify(b.answers) });
+        }
+        // The snapshot is of the bytes before snap.from; the engine sends what came after.
+        await feed(b, raw, resizes, snap.from, snap.cut);
+        cells += compare(a, b, snap.at, 'snapshot', diffs);
+        if (snap.cut < raw.length) {
+            await feed(b, raw, resizes, snap.cut, raw.length);
+            continued += compare(whole, b, snap.at, 'continued', diffs);
+        }
+        b.dispose();
     }
     return { name: job.name, cells, continued, ms: Math.round(ms), diffs };
 }

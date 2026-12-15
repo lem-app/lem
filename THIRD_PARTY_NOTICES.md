@@ -78,7 +78,7 @@ AGPL v3; its NOTICE requirement is met in §2.1.
 | github.com/pion/webrtc/v4 | v4.2.12 | MIT |
 | github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
 | github.com/skip2/go-qrcode | v0.0.0-20200617195104-da1b6568686e | MIT |
-| github.com/tetratelabs/wazero | v1.12.0 | Apache-2.0 (tests only, `internal/vtfidelity`: runs the libghostty-vt wasm module of §6 in pure Go; linked into no binary; NOTICE in §2.1) |
+| github.com/tetratelabs/wazero | v1.12.0 | Apache-2.0 (`internal/engine/resources/screen`: runs the libghostty-vt wasm module of §6 in pure Go; in a `lem` binary once a command links that package; NOTICE in §2.1) |
 | github.com/u-root/u-root (pkg/termios) | v0.16.0 | BSD-3-Clause |
 | github.com/wlynxg/anet | v0.0.5 | BSD-3-Clause |
 | golang.org/x/crypto | v0.54.0 | BSD-3-Clause |
@@ -431,18 +431,24 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 6. libghostty-vt (a wasm module, tests only)
+## 6. libghostty-vt (a wasm module, embedded in the engine)
 
-The terminal fidelity tests (`internal/vtfidelity`) run
+The engine keeps each terminal's screen and scrollback in
 [libghostty-vt](https://github.com/ghostty-org/ghostty), the terminal
 emulation library of Ghostty, as the `wasm32-freestanding` module its
-project publishes with each release. The module is vendored byte for byte
-and read by tests only: no binary, image or release of Lem contains it.
+project publishes with each release, run in pure Go by wazero (section 2). The
+module is vendored byte for byte and embedded by the package
+`internal/engine/resources/screen`: a `lem` binary that links that package
+contains the module, and its release tarball carries the module's licence
+and those of the code linked into it under `licenses/`, as
+`libghostty-vt` and `libghostty-vt_<project>_<file>`
+(`scripts/release/package.sh`). The terminal fidelity tests
+(`internal/vtfidelity`) run the same file.
 
-| File (under `internal/vtfidelity/testdata/`) | Upstream | SHA-256 |
+| File (under `internal/engine/resources/screen/wasm/`) | Upstream | SHA-256 |
 |---|---|---|
 | `ghostty-vt-1.0.2-small.wasm` | `https://release.files.ghostty.org/libghostty-vt/1.0.2/ghostty-vt-1.0.2-small.wasm` (release 1.0.2, tag `vt-1.0.2`) | `db63f0ed3525b5b562bdc80158bdca2bbdc1e978f8db5baf28d0db56b3fbdc2a` |
-| `LICENSE.libghostty-vt` | `LICENSE` of `libghostty-vt-1.0.2.tar.gz` | `386211873e5b7a02f663ae4d7adf96285999f91608f8f9f31fecfd0f4095e6f1` |
+| `LICENSE` | `LICENSE` of `libghostty-vt-1.0.2.tar.gz` | `386211873e5b7a02f663ae4d7adf96285999f91608f8f9f31fecfd0f4095e6f1` |
 
 Fetched in an image build (`docker/vt.Dockerfile`, the only network access)
 on 2026-12-14. The release's `SHA256SUMS` carries a minisign signature
@@ -452,14 +458,14 @@ project publishes for its releases,
 module and the source tarball to the signed sums, and the module also to the
 sum above. `scripts/vt-corpus.sh wasm` does all of that again and compares
 the result with the vendored file; `third_party/vendored.sha256` lists both
-files, and the fidelity test refuses a module with another sum.
+files, and the package refuses to run a module with another sum.
 
 Licence: MIT, Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors;
-the text is the vendored `LICENSE.libghostty-vt`.
+the text is the vendored `LICENSE`.
 
 The module has other projects' code linked into it, and the repository
 redistributes it, so their copyright notices and licence texts are vendored
-beside it, under `internal/vtfidelity/testdata/licenses/`. The release's own
+beside it, under `internal/engine/resources/screen/wasm/licenses/`. The release's own
 list, `deps/libghostty-vt-third-party.json` (vendored there too), names what
 is linked:
 
@@ -468,23 +474,30 @@ is linked:
 | highway | 1.2.0 | Apache-2.0 OR BSD-3-Clause | The Highway Project Authors |
 | simdutf | 9.0.0 | Apache-2.0 OR MIT | 2021 The simdutf authors |
 | translate_c | 2.0.0 | MIT | Zig contributors |
-| uucode | 0.2.0 | MIT AND Unicode-3.0 | 2026 Jacob Sandlund; Unicode data © 1991-2023 Unicode, Inc. |
+| uucode | 0.2.0 | MIT AND Unicode-3.0 | 2026 Jacob Sandlund; Unicode data © 1991-2023 Unicode, Inc.; UTF-8 decoder (MIT) © 2008-2009 Bjoern Hoehrmann |
 | wuffs | 0.4.0-alpha.10 | Apache-2.0 OR MIT | 2023 The Wuffs Authors |
 
-Every file is copied byte for byte from the release's two signed tarballs
-(`libghostty-vt-1.0.2.tar.gz` and `libghostty-vt-1.0.2-deps.tar.gz`, the
-package directories the list names), by the same image build, which stops if
-the list names a linked project other than these five. One file stands in for
-another: uucode's package names the Unicode licence for the Unicode data it
-carries and points to a `licenses/` directory that the tarball does not hold,
-so `uucode/LICENSE-UNICODE` is the Unicode License V3 text from the aro
-package of the same tarball (aro is used to build the library and is not
-linked). uucode's `LICENSE.md` (vendored as `uucode/LICENSE`, since its links
-lead nowhere here) also names a licence for a UTF-8 decoder (Bjoern
-Hoehrmann's, MIT) whose text the tarball does not hold either; it is not
-vendored here.
+Every file but one is copied byte for byte from the release's two signed
+tarballs (`libghostty-vt-1.0.2.tar.gz` and `libghostty-vt-1.0.2-deps.tar.gz`,
+the package directories the list names), by the same image build, which stops
+if the list names a linked project other than these five. uucode's
+`LICENSE.md` (vendored as `uucode/LICENSE`, since its links lead nowhere here)
+points to a `licenses/` directory that the tarball does not hold, for two
+texts:
 
-| Vendored file (under `internal/vtfidelity/testdata/`) | From | SHA-256 |
+- The Unicode licence, for the Unicode data uucode carries.
+  `uucode/LICENSE-UNICODE` is the Unicode License V3 text from the aro
+  package of the same tarball (aro is used to build the library and is not
+  linked).
+- The licence of the UTF-8 decoder uucode carries (Bjoern Hoehrmann's, MIT).
+  `uucode/LICENSE-UTF8-DECODER` is `licenses/LICENSE_Bjoern_Hoehrmann` of
+  uucode's own repository, fetched by the same image build from
+  `https://raw.githubusercontent.com/jacobsandlund/uucode/1fb73433bba5d93366c57f23ff2e9d7939746500/licenses/LICENSE_Bjoern_Hoehrmann`:
+  the commit is the one the release's signed list gives for the package (the
+  build stops if the list gives another), and the file is held to the sum
+  below. No signature covers it.
+
+| Vendored file (under `internal/engine/resources/screen/wasm/`) | From | SHA-256 |
 |---|---|---|
 | `licenses/highway/LICENSE` | highway package, `LICENSE` | `43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1` |
 | `licenses/highway/LICENSE-BSD3` | highway package, `LICENSE-BSD3` | `d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2` |
@@ -493,7 +506,8 @@ vendored here.
 | `licenses/simdutf/LICENSE-MIT` | source tarball, `pkg/simdutf/vendor/LICENSE-MIT` | `fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f` |
 | `licenses/translate_c/LICENSE` | translate_c package, `LICENSE` | `5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177` |
 | `licenses/uucode/LICENSE` | uucode package, `LICENSE.md` | `312e901e142be2477b4ca859e9311f9e3f80d33372991759b7921c1893605f33` |
-| `licenses/uucode/LICENSE-UNICODE` | aro package, `LICENSE-UNICODE` (see below) | `361d7912957842f2ce61c774b14afba41ae91df84882982e6f7e749e01c07c91` |
+| `licenses/uucode/LICENSE-UNICODE` | aro package, `LICENSE-UNICODE` (see above) | `361d7912957842f2ce61c774b14afba41ae91df84882982e6f7e749e01c07c91` |
+| `licenses/uucode/LICENSE-UTF8-DECODER` | uucode's repository at the pinned commit, `licenses/LICENSE_Bjoern_Hoehrmann` (see above) | `de219cece932aad5a817bf763393d8d149d378a15d2ad5320e3331eac07626dd` |
 | `licenses/wuffs/LICENSE` | wuffs package, `LICENSE` | `f8ac2c75e7f629a87565c80d61ff9fe5aa15cdea0bda997d52a4dc13fdbd19cb` |
 | `licenses/wuffs/LICENSE-APACHE` | wuffs package, `LICENSE-APACHE` | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
 | `licenses/wuffs/LICENSE-MIT` | wuffs package, `LICENSE-MIT` | `bb811a4b485eac3caeb8bdc58bbafb355fbcb6116010a7ea9179e5c70b0bc878` |
