@@ -1,0 +1,285 @@
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./lines.sh 200
+[?2004l[31m00001[0m [38;5;1mline[0m [38;2;1;7;13mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00002[0m [38;5;2mline[0m [38;2;2;14;26mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00003[0m [38;5;3mline[0m [38;2;3;21;39mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00004[0m [38;5;4mline[0m [38;2;4;28;52mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00005[0m [38;5;5mline[0m [38;2;5;35;65mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00006[0m [38;5;6mline[0m [38;2;6;42;78mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00007[0m [38;5;7mline[0m [38;2;7;49;91mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00008[0m [38;5;8mline[0m [38;2;8;56;104mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00009[0m [38;5;9mline[0m [38;2;9;63;117mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00010[0m [38;5;10mline[0m [38;2;10;70;130mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00011[0m [38;5;11mline[0m [38;2;11;77;143mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00012[0m [38;5;12mline[0m [38;2;12;84;156mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00013[0m [38;5;13mline[0m [38;2;13;91;169mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00014[0m [38;5;14mline[0m [38;2;14;98;182mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00015[0m [38;5;15mline[0m [38;2;15;105;195mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00016[0m [38;5;16mline[0m [38;2;16;112;208mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00017[0m [38;5;17mline[0m [38;2;17;119;221mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00018[0m [38;5;18mline[0m [38;2;18;126;234mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00019[0m [38;5;19mline[0m [38;2;19;133;247mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00020[0m [38;5;20mline[0m [38;2;20;140;4mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00021[0m [38;5;21mline[0m [38;2;21;147;17mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00022[0m [38;5;22mline[0m [38;2;22;154;30mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00023[0m [38;5;23mline[0m [38;2;23;161;43mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00024[0m [38;5;24mline[0m [38;2;24;168;56mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00025[0m [38;5;25mline[0m [38;2;25;175;69mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00026[0m [38;5;26mline[0m [38;2;26;182;82mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00027[0m [38;5;27mline[0m [38;2;27;189;95mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00028[0m [38;5;28mline[0m [38;2;28;196;108mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00029[0m [38;5;29mline[0m [38;2;29;203;121mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00030[0m [38;5;30mline[0m [38;2;30;210;134mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00031[0m [38;5;31mline[0m [38;2;31;217;147mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00032[0m [38;5;32mline[0m [38;2;32;224;160mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00033[0m [38;5;33mline[0m [38;2;33;231;173mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00034[0m [38;5;34mline[0m [38;2;34;238;186mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00035[0m [38;5;35mline[0m [38;2;35;245;199mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00036[0m [38;5;36mline[0m [38;2;36;252;212mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00037[0m [38;5;37mline[0m [38;2;37;3;225mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00038[0m [38;5;38mline[0m [38;2;38;10;238mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00039[0m [38;5;39mline[0m [38;2;39;17;251mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00040[0m [38;5;40mline[0m [38;2;40;24;8mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00041[0m [38;5;41mline[0m [38;2;41;31;21mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00042[0m [38;5;42mline[0m [38;2;42;38;34mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00043[0m [38;5;43mline[0m [38;2;43;45;47mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00044[0m [38;5;44mline[0m [38;2;44;52;60mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00045[0m [38;5;45mline[0m [38;2;45;59;73mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00046[0m [38;5;46mline[0m [38;2;46;66;86mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00047[0m [38;5;47mline[0m [38;2;47;73;99mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00048[0m [38;5;48mline[0m [38;2;48;80;112mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00049[0m [38;5;49mline[0m [38;2;49;87;125mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00050[0m [38;5;50mline[0m [38;2;50;94;138mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[33m00051[0m [38;5;51mline[0m [38;2;51;101;151mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00052[0m [38;5;52mline[0m [38;2;52;108;164mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00053[0m [38;5;53mline[0m [38;2;53;115;177mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00054[0m [38;5;54mline[0m [38;2;54;122;190mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00055[0m [38;5;55mline[0m [38;2;55;129;203mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00056[0m [38;5;56mline[0m [38;2;56;136;216mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00057[0m [38;5;57mline[0m [38;2;57;143;229mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00058[0m [38;5;58mline[0m [38;2;58;150;242mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00059[0m [38;5;59mline[0m [38;2;59;157;255mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00060[0m [38;5;60mline[0m [38;2;60;164;12mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00061[0m [38;5;61mline[0m [38;2;61;171;25mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00062[0m [38;5;62mline[0m [38;2;62;178;38mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00063[0m [38;5;63mline[0m [38;2;63;185;51mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00064[0m [38;5;64mline[0m [38;2;64;192;64mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00065[0m [38;5;65mline[0m [38;2;65;199;77mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00066[0m [38;5;66mline[0m [38;2;66;206;90mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00067[0m [38;5;67mline[0m [38;2;67;213;103mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00068[0m [38;5;68mline[0m [38;2;68;220;116mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00069[0m [38;5;69mline[0m [38;2;69;227;129mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00070[0m [38;5;70mline[0m [38;2;70;234;142mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00071[0m [38;5;71mline[0m [38;2;71;241;155mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00072[0m [38;5;72mline[0m [38;2;72;248;168mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00073[0m [38;5;73mline[0m [38;2;73;255;181mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00074[0m [38;5;74mline[0m [38;2;74;6;194mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00075[0m [38;5;75mline[0m [38;2;75;13;207mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00076[0m [38;5;76mline[0m [38;2;76;20;220mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00077[0m [38;5;77mline[0m [38;2;77;27;233mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00078[0m [38;5;78mline[0m [38;2;78;34;246mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00079[0m [38;5;79mline[0m [38;2;79;41;3mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00080[0m [38;5;80mline[0m [38;2;80;48;16mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00081[0m [38;5;81mline[0m [38;2;81;55;29mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00082[0m [38;5;82mline[0m [38;2;82;62;42mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00083[0m [38;5;83mline[0m [38;2;83;69;55mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00084[0m [38;5;84mline[0m [38;2;84;76;68mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00085[0m [38;5;85mline[0m [38;2;85;83;81mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00086[0m [38;5;86mline[0m [38;2;86;90;94mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00087[0m [38;5;87mline[0m [38;2;87;97;107mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00088[0m [38;5;88mline[0m [38;2;88;104;120mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00089[0m [38;5;89mline[0m [38;2;89;111;133mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00090[0m [38;5;90mline[0m [38;2;90;118;146mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00091[0m [38;5;91mline[0m [38;2;91;125;159mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00092[0m [38;5;92mline[0m [38;2;92;132;172mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00093[0m [38;5;93mline[0m [38;2;93;139;185mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00094[0m [38;5;94mline[0m [38;2;94;146;198mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00095[0m [38;5;95mline[0m [38;2;95;153;211mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00096[0m [38;5;96mline[0m [38;2;96;160;224mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00097[0m [38;5;97mline[0m [38;2;97;167;237mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m[31mwrap00097 [0m[32mwrap00097 [0m[33mwrap00097 [0m[34mwrap00097 [0m[35mwrap00097 [0m[36mwrap00097 [0m[37mwrap00097 [0m[30mwrap00097 [0m
+[32m00098[0m [38;5;98mline[0m [38;2;98;174;250mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00099[0m [38;5;99mline[0m [38;2;99;181;7mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00100[0m [38;5;100mline[0m [38;2;100;188;20mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[35m00101[0m [38;5;101mline[0m [38;2;101;195;33mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00102[0m [38;5;102mline[0m [38;2;102;202;46mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00103[0m [38;5;103mline[0m [38;2;103;209;59mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00104[0m [38;5;104mline[0m [38;2;104;216;72mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00105[0m [38;5;105mline[0m [38;2;105;223;85mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00106[0m [38;5;106mline[0m [38;2;106;230;98mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00107[0m [38;5;107mline[0m [38;2;107;237;111mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00108[0m [38;5;108mline[0m [38;2;108;244;124mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00109[0m [38;5;109mline[0m [38;2;109;251;137mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00110[0m [38;5;110mline[0m [38;2;110;2;150mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00111[0m [38;5;111mline[0m [38;2;111;9;163mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00112[0m [38;5;112mline[0m [38;2;112;16;176mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00113[0m [38;5;113mline[0m [38;2;113;23;189mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00114[0m [38;5;114mline[0m [38;2;114;30;202mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00115[0m [38;5;115mline[0m [38;2;115;37;215mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00116[0m [38;5;116mline[0m [38;2;116;44;228mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00117[0m [38;5;117mline[0m [38;2;117;51;241mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00118[0m [38;5;118mline[0m [38;2;118;58;254mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00119[0m [38;5;119mline[0m [38;2;119;65;11mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00120[0m [38;5;120mline[0m [38;2;120;72;24mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00121[0m [38;5;121mline[0m [38;2;121;79;37mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00122[0m [38;5;122mline[0m [38;2;122;86;50mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00123[0m [38;5;123mline[0m [38;2;123;93;63mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00124[0m [38;5;124mline[0m [38;2;124;100;76mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00125[0m [38;5;125mline[0m [38;2;125;107;89mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00126[0m [38;5;126mline[0m [38;2;126;114;102mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00127[0m [38;5;127mline[0m [38;2;127;121;115mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00128[0m [38;5;128mline[0m [38;2;128;128;128mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00129[0m [38;5;129mline[0m [38;2;129;135;141mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00130[0m [38;5;130mline[0m [38;2;130;142;154mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00131[0m [38;5;131mline[0m [38;2;131;149;167mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00132[0m [38;5;132mline[0m [38;2;132;156;180mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00133[0m [38;5;133mline[0m [38;2;133;163;193mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00134[0m [38;5;134mline[0m [38;2;134;170;206mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00135[0m [38;5;135mline[0m [38;2;135;177;219mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00136[0m [38;5;136mline[0m [38;2;136;184;232mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00137[0m [38;5;137mline[0m [38;2;137;191;245mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00138[0m [38;5;138mline[0m [38;2;138;198;2mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00139[0m [38;5;139mline[0m [38;2;139;205;15mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00140[0m [38;5;140mline[0m [38;2;140;212;28mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00141[0m [38;5;141mline[0m [38;2;141;219;41mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00142[0m [38;5;142mline[0m [38;2;142;226;54mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00143[0m [38;5;143mline[0m [38;2;143;233;67mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00144[0m [38;5;144mline[0m [38;2;144;240;80mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00145[0m [38;5;145mline[0m [38;2;145;247;93mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00146[0m [38;5;146mline[0m [38;2;146;254;106mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00147[0m [38;5;147mline[0m [38;2;147;5;119mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00148[0m [38;5;148mline[0m [38;2;148;12;132mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00149[0m [38;5;149mline[0m [38;2;149;19;145mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00150[0m [38;5;150mline[0m [38;2;150;26;158mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[37m00151[0m [38;5;151mline[0m [38;2;151;33;171mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00152[0m [38;5;152mline[0m [38;2;152;40;184mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00153[0m [38;5;153mline[0m [38;2;153;47;197mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00154[0m [38;5;154mline[0m [38;2;154;54;210mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00155[0m [38;5;155mline[0m [38;2;155;61;223mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00156[0m [38;5;156mline[0m [38;2;156;68;236mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00157[0m [38;5;157mline[0m [38;2;157;75;249mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00158[0m [38;5;158mline[0m [38;2;158;82;6mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00159[0m [38;5;159mline[0m [38;2;159;89;19mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00160[0m [38;5;160mline[0m [38;2;160;96;32mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00161[0m [38;5;161mline[0m [38;2;161;103;45mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00162[0m [38;5;162mline[0m [38;2;162;110;58mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00163[0m [38;5;163mline[0m [38;2;163;117;71mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00164[0m [38;5;164mline[0m [38;2;164;124;84mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00165[0m [38;5;165mline[0m [38;2;165;131;97mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00166[0m [38;5;166mline[0m [38;2;166;138;110mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00167[0m [38;5;167mline[0m [38;2;167;145;123mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00168[0m [38;5;168mline[0m [38;2;168;152;136mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00169[0m [38;5;169mline[0m [38;2;169;159;149mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00170[0m [38;5;170mline[0m [38;2;170;166;162mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00171[0m [38;5;171mline[0m [38;2;171;173;175mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00172[0m [38;5;172mline[0m [38;2;172;180;188mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00173[0m [38;5;173mline[0m [38;2;173;187;201mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00174[0m [38;5;174mline[0m [38;2;174;194;214mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00175[0m [38;5;175mline[0m [38;2;175;201;227mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00176[0m [38;5;176mline[0m [38;2;176;208;240mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00177[0m [38;5;177mline[0m [38;2;177;215;253mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00178[0m [38;5;178mline[0m [38;2;178;222;10mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00179[0m [38;5;179mline[0m [38;2;179;229;23mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00180[0m [38;5;180mline[0m [38;2;180;236;36mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00181[0m [38;5;181mline[0m [38;2;181;243;49mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00182[0m [38;5;182mline[0m [38;2;182;250;62mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00183[0m [38;5;183mline[0m [38;2;183;1;75mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00184[0m [38;5;184mline[0m [38;2;184;8;88mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00185[0m [38;5;185mline[0m [38;2;185;15;101mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00186[0m [38;5;186mline[0m [38;2;186;22;114mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00187[0m [38;5;187mline[0m [38;2;187;29;127mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00188[0m [38;5;188mline[0m [38;2;188;36;140mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00189[0m [38;5;189mline[0m [38;2;189;43;153mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00190[0m [38;5;190mline[0m [38;2;190;50;166mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00191[0m [38;5;191mline[0m [38;2;191;57;179mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00192[0m [38;5;192mline[0m [38;2;192;64;192mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00193[0m [38;5;193mline[0m [38;2;193;71;205mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00194[0m [38;5;194mline[0m [38;2;194;78;218mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30mwrap00194 [0m[31mwrap00194 [0m[32mwrap00194 [0m[33mwrap00194 [0m[34mwrap00194 [0m[35mwrap00194 [0m[36mwrap00194 [0m[37mwrap00194 [0m[30mwrap00194 [0m[31mwrap00194 [0m[32mwrap00194 [0m[33mwrap00194 [0m[34mwrap00194 [0m[35mwrap00194 [0m[36mwrap00194 [0m[37mwrap00194 [0m[30mwrap00194 [0m[31mwrap00194 [0m[32mwrap00194 [0m[33mwrap00194 [0m[34mwrap00194 [0m[35mwrap00194 [0m[36mwrap00194 [0m[37mwrap00194 [0m[30mwrap00194 [0m[31mwrap00194 [0m[32mwrap00194 [0m[33mwrap00194 [0m[34mwrap00194 [0m[35mwrap00194 [0m[36mwrap00194 [0m[37mwrap00194 [0m[30mwrap00194 [0m
+[33m00195[0m [38;5;195mline[0m [38;2;195;85;231mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00196[0m [38;5;196mline[0m [38;2;196;92;244mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00197[0m [38;5;197mline[0m [38;2;197;99;1mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00198[0m [38;5;198mline[0m [38;2;198;106;14mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00199[0m [38;5;199mline[0m [38;2;199;113;27mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00200[0m [38;5;200mline[0m [38;2;200;120;40mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m 中文 한국어 🎉 👍🏽 é
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ ./wide.sh
+[?2004lcjk:        你好世界 こんにちは 한국어|
+emoji:      🎉🚀🔥 😀|
+skin tone:  👍🏽 👋🏻|
+zwj:        👨‍👩‍👧 👩‍💻 🏳️‍🌈|
+vs16:       ❤️ ☀️ ✔️|
+vs15:       ❤︎|
+flags:      🇩🇪 🇯🇵 🇧🇷|
+keycap:     1️⃣ #️⃣|
+combining:  é ä́ ñ|
+hangul jamo: 한|
+zero width: a​b a‍b a﻿b|
+ambiguous:  ±§°·×÷ ─│┌┐ αβγ|
+fullwidth:  ＡＢＣ１２３|
+0000000000000000000000000000000000000000000000000000000000000000000000000000000界|
+000000000000000000000000000000000000000000000000000000000000000000000000000000界|
+0000000000000000000000000000000000000000000000000000000000000000000000000000000🎉|
+你好世界こんにちは한국어你好世界こんにちは한국어你好世界こんにちは한국어|
+🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽🎉👍🏽|
+👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️👨‍👩‍👧🇩🇪❤️|
+[1;31m你好[0m [7m🎉🎉[0m [4;38;5;208m한국어[0m|
+你好🎉👨‍👩‍👧[20Gcolumn 20|
+🇩🇪🇩🇪🇩🇪[4Cover|
+erase: 你好世界[4D[K|
+half:  你好世界[3D[1X|
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ [K[1;32muser@box[0m:[1;34m~/w[0m$ ./lines.sh 30
+[?2004l[31m00001[0m [38;5;1mline[0m [38;2;1;7;13mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00002[0m [38;5;2mline[0m [38;2;2;14;26mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00003[0m [38;5;3mline[0m [38;2;3;21;39mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00004[0m [38;5;4mline[0m [38;2;4;28;52mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00005[0m [38;5;5mline[0m [38;2;5;35;65mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00006[0m [38;5;6mline[0m [38;2;6;42;78mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00007[0m [38;5;7mline[0m [38;2;7;49;91mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00008[0m [38;5;8mline[0m [38;2;8;56;104mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00009[0m [38;5;9mline[0m [38;2;9;63;117mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00010[0m [38;5;10mline[0m [38;2;10;70;130mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00011[0m [38;5;11mline[0m [38;2;11;77;143mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00012[0m [38;5;12mline[0m [38;2;12;84;156mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00013[0m [38;5;13mline[0m [38;2;13;91;169mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00014[0m [38;5;14mline[0m [38;2;14;98;182mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00015[0m [38;5;15mline[0m [38;2;15;105;195mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00016[0m [38;5;16mline[0m [38;2;16;112;208mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00017[0m [38;5;17mline[0m [38;2;17;119;221mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00018[0m [38;5;18mline[0m [38;2;18;126;234mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00019[0m [38;5;19mline[0m [38;2;19;133;247mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00020[0m [38;5;20mline[0m [38;2;20;140;4mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00021[0m [38;5;21mline[0m [38;2;21;147;17mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00022[0m [38;5;22mline[0m [38;2;22;154;30mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00023[0m [38;5;23mline[0m [38;2;23;161;43mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00024[0m [38;5;24mline[0m [38;2;24;168;56mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00025[0m [38;5;25mline[0m [38;2;25;175;69mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00026[0m [38;5;26mline[0m [38;2;26;182;82mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00027[0m [38;5;27mline[0m [38;2;27;189;95mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00028[0m [38;5;28mline[0m [38;2;28;196;108mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00029[0m [38;5;29mline[0m [38;2;29;203;121mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00030[0m [38;5;30mline[0m [38;2;30;210;134mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ echo typed at the narrow size
+[?2004ltyped at the narrow size
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ [K[1;32muser@box[0m:[1;34m~/w[0m$ ./lines.sh 20
+[?2004l[31m00001[0m [38;5;1mline[0m [38;2;1;7;13mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00002[0m [38;5;2mline[0m [38;2;2;14;26mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00003[0m [38;5;3mline[0m [38;2;3;21;39mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00004[0m [38;5;4mline[0m [38;2;4;28;52mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00005[0m [38;5;5mline[0m [38;2;5;35;65mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00006[0m [38;5;6mline[0m [38;2;6;42;78mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00007[0m [38;5;7mline[0m [38;2;7;49;91mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00008[0m [38;5;8mline[0m [38;2;8;56;104mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00009[0m [38;5;9mline[0m [38;2;9;63;117mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00010[0m [38;5;10mline[0m [38;2;10;70;130mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00011[0m [38;5;11mline[0m [38;2;11;77;143mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00012[0m [38;5;12mline[0m [38;2;12;84;156mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[35m00013[0m [38;5;13mline[0m [38;2;13;91;169mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[36m00014[0m [38;5;14mline[0m [38;2;14;98;182mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[37m00015[0m [38;5;15mline[0m [38;2;15;105;195mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[30m00016[0m [38;5;16mline[0m [38;2;16;112;208mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[31m00017[0m [38;5;17mline[0m [38;2;17;119;221mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[32m00018[0m [38;5;18mline[0m [38;2;18;126;234mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[33m00019[0m [38;5;19mline[0m [38;2;19;133;247mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[34m00020[0m [38;5;20mline[0m [38;2;20;140;4mtruecolor[0m [1mbold[0m [4munder[0m [7minv[0m plain text plain text
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ echo typed at the wide size
+[?2004ltyped at the wide size
+[?2004h[1;32muser@box[0m:[1;34m~/w[0m$ 
