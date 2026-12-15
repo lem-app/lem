@@ -5,20 +5,19 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
-import { RELAY_CAP } from '@/runtime/caps';
 import { Workspaces } from '@/runtime/workspace';
 import { list, renderSignedIn } from '@/test-utils';
-import { ALPHA, BUILD, CFG, SHELL, fake, open, term } from '@/test-workspace';
+import { resourceKey, type ReconnectLimiter } from '@/runtime/reconnect';
+import { ALPHA, BUILD, CFG, SHELL, fake, open } from '@/test-workspace';
 import { WorkspaceList } from './WorkspaceList';
 
 // What the workspace gave each connection, by resource: the test speaks for the connection.
-const given = vi.hoisted(() => new Map<string, { relay?: () => void }>());
+const given = vi.hoisted(() => new Map<string, { limiter: ReconnectLimiter }>());
 
 vi.mock('@/runtime/connection', async () => {
   const { FakeConn } = await import('@/test-fake-conn');
   class Conn extends FakeConn {
-    usesRelay = false;
-    constructor(d: ConstructorParameters<typeof FakeConn>[0] & { relay?: () => void }) {
+    constructor(d: ConstructorParameters<typeof FakeConn>[0] & { limiter: ReconnectLimiter }) {
       super(d);
       given.set(d.resource.ref.id, d);
     }
@@ -88,7 +87,6 @@ describe('A suspended pane', () => {
         .map((b) => b.textContent),
     ).toEqual(['Resume']);
     expect(said.closest('button')).toBeNull();
-    expect(card().getAttribute('data-why')).toBe('asked');
     expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toContain('Suspended');
 
     await act(async () => {
@@ -121,38 +119,26 @@ describe('A suspended pane', () => {
     expect(within(second as HTMLElement).queryByTestId('workspace-suspended')).toBeNull();
   });
 
-  it('suspended for the relay: Relay limit reached, why, and Resume, also when shown', async () => {
+  it('with the reloads of the pane spent, Resume waits as Reload does: it cannot be pressed, and nothing connects', async () => {
     const ws = setup();
-    const away = await open(ws, SHELL);
-    Object.assign(fake(away), { usesRelay: true });
-    act(() => void ws.newWorkspace());
-    const terms = Array.from({ length: RELAY_CAP }, (_, i) => term(`trm_r${i}`, `r${i}`));
-    for (const item of terms) Object.assign(fake(await open(ws, item)), { usesRelay: true });
-    // One relayed pane too many, and the last one says it is about to ask the relay.
-    act(() => given.get(terms[RELAY_CAP - 1]?.ref.id ?? '')?.relay?.());
-    expect(fake(away).close).toHaveBeenCalledWith('user');
-    expect(within(entries()[0] as HTMLElement).getByTestId('workspace-suspended').textContent).toBe(
-      'Suspended',
+    const t = await open(ws, SHELL);
+    const limiter = given.get(SHELL.ref.id)?.limiter;
+    while (limiter?.take(resourceKey(ALPHA.machine_id, SHELL.ref.id)) === true);
+    act(() =>
+      fake(t).set({
+        status: 'stopped',
+        path: null,
+        detail: 'This pane stopped responding',
+        reconnectsLeft: 0,
+      }),
     );
-
+    fireEvent.click(screen.getByRole('button', { name: 'Suspend' }));
+    const resume = within(card()).getByRole('button', { name: 'Resume' });
+    expect(resume.hasAttribute('disabled')).toBe(true);
     await act(async () => {
-      ws.switchTo(ws.snapshot.tiles?.workspaces[0]?.id ?? '');
+      fireEvent.click(resume);
     });
-    expect(card().getAttribute('data-why')).toBe('relay');
-    expect([...within(card()).getByRole('status').children].map((p) => p.textContent)).toEqual([
-      'Relay limit reached',
-      'Other panes are using the relay',
-    ]);
-    expect(
-      within(card())
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(['Resume']);
-    expect(screen.getByRole('button', { name: 'Connection: shell' }).textContent).toContain(
-      'Relay limit reached',
-    );
-    expect(ws.snapshot.tabs.find((x) => x.id === away.id)?.idle, 'shown, it connected by itself').toBe(
-      'ready',
-    );
+    expect(ws.snapshot.tabs.find((x) => x.id === t.id)).toMatchObject({ suspended: 'asked', conn: null });
+    expect(screen.getByTestId('pane-suspended')).toBeTruthy();
   });
 });

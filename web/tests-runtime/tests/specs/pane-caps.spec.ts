@@ -5,7 +5,7 @@ import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { APP_SHARE, SHARED_APP as APP, asAppGuest, openSharedApp } from '../lib/guest-app.ts';
 import { addTerminals, asked, entry, frames, resetTerminals, showWorkspace, storeWorkspaces, suspendedEntries } from '../lib/panes.ts';
-import { D, RES, closeConnections, cpState, open, originOf, resourceFrame, signIn, signOut, since, tab, workspace, type Res } from '../lib/rt.ts';
+import { D, RES, closeConnections, cpState, dropSignaling, open, originOf, resourceFrame, signIn, signOut, since, tab, workspace, type Res } from '../lib/rt.ts';
 
 // The dashboard's caps on a wide page (web/dashboard/src/runtime/caps.ts).
 const HARD = 20;
@@ -188,6 +188,26 @@ test('connections that die while the page is hidden: the workspace shown reconne
   await showWorkspace(page, 0);
   await expect.poll(async () => (await asked([away], t0))[0], { timeout: 30_000 }).toBeGreaterThan(awayAsked);
   expect(await suspendedEntries(page)).toEqual([]);
+});
+
+test('signaling lost and back while the page is hidden, with every connection up: nothing is suspended', async ({ page }) => {
+  test.setTimeout(120_000);
+  const setHidden = await hideable(page);
+  const { groups } = await panes(page, 2, 1);
+  for (const [w, g] of groups.entries()) {
+    await showWorkspace(page, w);
+    await expect(tab(page, g[0] as Res)).toHaveAttribute('data-status', 'open', { timeout: 60_000 });
+  }
+  await setHidden(true);
+  // As a control plane that restarts: no connection dies of it.
+  await dropSignaling();
+  await page.waitForTimeout(6_000);
+  expect(await suspendedEntries(page), 'a pane with a working connection was suspended').toEqual([]);
+  expect(await frames(page)).toBe(2);
+  await setHidden(false);
+  await page.waitForTimeout(2_000);
+  expect(await suspendedEntries(page)).toEqual([]);
+  expect(await frames(page)).toBe(2);
 });
 
 // The shared app in one workspace and a terminal in another, shown: the app is away and live.

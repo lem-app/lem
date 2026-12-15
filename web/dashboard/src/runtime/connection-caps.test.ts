@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Transport } from '@/api/types';
 import { AUTO_FALLBACK_MS, ResourceConnection, type ConnectionDeps } from './connection';
 import { StartQueue } from './pacing';
-import { BUILD, base, flush, setup } from '@/test-connection';
+import { BUILD, base, flush, refusal, setup } from '@/test-connection';
 
 // A connection with the page's say in it, started and ready to ask for its permit.
 function pane(
@@ -27,63 +27,39 @@ function pane(
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-describe('the relay: the page is told before a permit is asked for it', () => {
-  it('a relay-only connection tells first, and counts as using the relay', async () => {
-    const order: string[] = [];
-    const s = pane({ relay: () => order.push('told') }, { transport: 'relay' });
-    const create = s.deps.api.createConnection;
-    s.deps.api.createConnection = (req) => {
-      order.push('asked');
-      return create(req);
-    };
-    await flush();
-    expect(order).toEqual(['told', 'asked']);
-    expect(s.creates.map((c) => c.transport)).toEqual(['relay']);
-    expect(s.conn.usesRelay).toBe(true);
-  });
-
-  it('one that may go direct tells nothing, and does not count', async () => {
-    const relay = vi.fn();
-    const s = pane({ relay });
-    await flush();
-    expect(s.creates.map((c) => c.transport)).toEqual(['auto']);
-    expect(relay).not.toHaveBeenCalled();
-    expect(s.conn.usesRelay).toBe(false);
-  });
-
-  it('with no direct path it tells before it asks for the relay, and the queue counts that request', async () => {
+describe('the relay tried for want of a direct path', () => {
+  it('is a second permit request: the queue is charged for it once, and a connection that asked for the relay itself is charged nothing', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const charge = vi.spyOn(queue, 'charge');
-    const relay = vi.fn();
-    const s = pane({ relay, queue }, { relay: true });
+    const s = pane({ queue }, { relay: true });
     await flush();
-    expect(relay).not.toHaveBeenCalled();
+    expect(charge).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
     await flush();
-    expect(relay).toHaveBeenCalledTimes(1);
     expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
-    expect(charge).toHaveBeenCalledExactlyOnceWith(s.key);
-    expect(s.conn.usesRelay).toBe(true);
+    expect(charge).toHaveBeenCalledExactlyOnceWith();
   });
 
-  it('closed by the page when told (no room on the relay): no permit is asked', async () => {
-    const s = pane({ relay: () => s.conn.close() }, { transport: 'relay' });
+  it('refused as rate_limited, it issued nothing: the charge is given back', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const uncharge = vi.spyOn(queue, 'uncharge');
+    const s = pane({ queue }, { relay: true });
     await flush();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(s.creates).toEqual([]);
-    expect(s.conn.usesRelay).toBe(false);
+    s.refuseCreate.push(refusal(429, 'rate_limited'));
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    await flush();
+    expect(s.creates.map((c) => c.transport)).toEqual(['auto', 'relay']);
+    expect(uncharge).toHaveBeenCalledTimes(1);
   });
 
-  // An app's script shares its frame's realm and can send any state it likes. Were the frame's
-  // word counted, a shared app could say "relay" and have another pane taken off the relay.
-  it("a frame's word that its path is the relay does not make it count", async () => {
-    const relay = vi.fn();
-    const s = pane({ relay }, { kind: 'app' });
+  it('answered, the charge stays', async () => {
+    const queue = new StartQueue(new AbortController().signal);
+    const uncharge = vi.spyOn(queue, 'uncharge');
+    pane({ queue }, { relay: true });
     await flush();
-    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'relay' });
-    expect(s.conn.snapshot).toMatchObject({ status: 'open', path: 'relay' });
-    expect(s.conn.usesRelay, 'the frame put its pane on the relay count').toBe(false);
-    expect(relay).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
+    await flush();
+    expect(uncharge).not.toHaveBeenCalled();
   });
 });
 
@@ -109,7 +85,9 @@ describe('a connection that died', () => {
     expect(s.conn.snapshot).toMatchObject({ status: 'closed', detail: 'The connection ended.' });
   });
 
-  it('after signaling was lost: not made again when the page says no', async () => {
+  // A control plane that restarts, or a socket that drops, takes no connection with it: the
+  // page's no is for connections that died, and this one works.
+  it('signaling lost and back with the connection up: the page is not asked, and the connection is kept and taken up again', async () => {
     const revive = vi.fn(() => false);
     const s = pane({ revive });
     await flush();
@@ -118,12 +96,9 @@ describe('a connection that died', () => {
     s.signalingOpened();
     await vi.advanceTimersByTimeAsync(60_000);
     await flush();
-    expect(revive).toHaveBeenCalled();
-    expect(s.creates).toHaveLength(1);
-    expect(s.conn.snapshot.status).toBe('closed');
-    const listed = s.listed();
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(s.listed(), 'it went on checking its machine').toBe(listed);
+    expect(revive).not.toHaveBeenCalled();
+    expect(s.conn.snapshot.status).not.toBe('closed');
+    expect(s.creates.length, 'it was not taken up again with the control plane').toBeGreaterThan(1);
   });
 
   it('a person who asks is never refused by it', async () => {

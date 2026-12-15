@@ -72,10 +72,15 @@ function next(s: State, waiting: readonly Waiter[], t: number): { w: Waiter; at:
   return best;
 }
 
-function start(s: State, resource: string, t: number): void {
+// One permit request leaves at t.
+function spend(s: State, t: number): void {
   refill(s, t);
   s.tokens--;
   s.last = t;
+}
+
+function start(s: State, resource: string, t: number): void {
+  spend(s, t);
   started(s, resource, t).push(t);
 }
 
@@ -136,19 +141,25 @@ export class Pacer {
   }
 
   // A permit request that waited for no turn (a pane that found no direct path asks again, for
-  // the relay) is counted all the same: the starts after it wait for what it took.
-  charge(resource: string, now: number): void {
-    start(this.s, resource, now);
+  // the relay) is counted all the same: the starts after it wait for what it took. It is the
+  // same start of its resource asking a second time, so the resource's own count is left alone.
+  charge(now: number): void {
+    spend(this.s, now);
   }
 
-  // A start the control plane turned away issued nothing, so it costs nothing. The next start
+  // A request the control plane turned away issued nothing, so it costs nothing. The next start
   // waits a refill's time all the same: the control plane's count is shared with this person's
   // other pages, and asking again at once would only be refused again.
-  refund(resource: string, now: number): void {
+  uncharge(now: number): void {
     refill(this.s, now);
     this.s.tokens = Math.min(BUCKET, this.s.tokens + 1);
-    started(this.s, resource, now).pop();
     this.s.hold = now + REFILL_MS;
+  }
+
+  // A start turned away: its request, and its place in its resource's count.
+  refund(resource: string, now: number): void {
+    this.uncharge(now);
+    started(this.s, resource, now).pop();
   }
 }
 
@@ -208,9 +219,15 @@ export class StartQueue {
     this.pump();
   }
 
-  charge(resource: string): void {
+  charge(): void {
     if (this.signal.aborted) return;
-    this.pacer.charge(resource, this.now());
+    this.pacer.charge(this.now());
+    this.pump();
+  }
+
+  uncharge(): void {
+    if (this.signal.aborted) return;
+    this.pacer.uncharge(this.now());
     this.pump();
   }
 

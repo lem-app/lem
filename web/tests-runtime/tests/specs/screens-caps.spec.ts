@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { addTerminals, resetTerminals, showWorkspace, storeWorkspaces, suspendedEntries } from '../lib/panes.ts';
-import { D, RES, open, relayOnly, signIn, workspace, type Res } from '../lib/rt.ts';
+import { D, RES, open, signIn, workspace, type Res } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -73,24 +73,4 @@ test('Stopped offers Suspend, and a suspended pane on screen waits for Resume', 
   await expect(workspace(page).getByTestId('pane-suspended')).toBeVisible();
   await shots(page, 'suspended');
   await workspace(page).getByTestId('pane-suspended').screenshot({ path: `${OUT}/caps-suspended-card.png` });
-});
-
-test('a ninth relayed pane: the one shown longest ago says Relay limit reached', async ({ page }) => {
-  // Eight panes side by side: wide enough for each header to keep its connection control.
-  await page.setViewportSize({ width: 2800, height: 1000 });
-  await signIn(page, 'u1', '/workspace');
-  const terms = await addTerminals(page, 9);
-  await storeWorkspaces(page, [terms.slice(0, 1), terms.slice(1)]);
-  await page.reload();
-  await showWorkspace(page, 0);
-  await relayOnly(page, terms[0] as Res);
-  await showWorkspace(page, 1);
-  for (const t of terms.slice(1)) await relayOnly(page, t);
-  await expect.poll(() => suspendedEntries(page), { timeout: 120_000 }).toEqual([0]);
-  await page.setViewportSize(DESK);
-  await showWorkspace(page, 0);
-  const card = workspace(page).getByTestId('pane-suspended');
-  await expect(card).toContainText('Relay limit reached');
-  await shots(page, 'relay-limit');
-  await card.screenshot({ path: `${OUT}/caps-relay-limit-card.png` });
 });

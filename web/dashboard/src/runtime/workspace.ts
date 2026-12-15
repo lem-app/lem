@@ -76,7 +76,7 @@ import { ProgramCopy } from './program-copy';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { V2 } from './workspace-format';
 import type { SyncedDoc } from './workspace-sync';
-import { ReconnectLimiter } from './reconnect';
+import { ReconnectLimiter, resourceKey } from './reconnect';
 import { stoppedUnexpectedly } from './crash-mark';
 import { ResourceConnection } from './connection';
 import { CAPS, toSuspend, type LivePane, type Why } from './caps';
@@ -98,6 +98,9 @@ const LATE_MS = 10_000;
 // How long after the page is back a dead connection still counts as lost while it was away:
 // signaling has to come back first, and only then is a dead connection found.
 export const BACK_MS = 60_000;
+// How long the page has to stay narrow before the phone's caps apply: a window dragged across
+// the breakpoint, or a tablet turned and turned back, suspends nothing.
+export const NARROW_MS = 30_000;
 
 interface TabBase {
   id: string;
@@ -331,10 +334,9 @@ export class Workspaces {
   // When each live pane was last on screen or in the workspace shown, by the wall clock. Written
   // only from this page's own layout: no frame message reaches it.
   private readonly last = new Map<string, number>();
-  // Panes that being on screen does not resume; Resume does. One the person suspended while it
-  // was on screen also resumes when shown again after being out of sight. One suspended for the
-  // relay does not: every showing would take the relay from another pane in turn.
-  private readonly parked = new Set<string>();
+  // Since when the page has been narrow, by the wall clock; a page that started narrow always was.
+  private narrowAt = -Infinity;
+  private sized = false;
   private ticker: ReturnType<typeof setInterval> | null = null;
   private tickAt = 0;
   private backAt = -Infinity;
@@ -418,10 +420,9 @@ export class Workspaces {
     this.wake();
   }
 
-  // The caps again, when what they depend on changed without an update: the screen, the clock, a
-  // pane about to use the relay (`asking`).
-  private refresh(asking?: string): void {
-    if (this.settle(asking)) {
+  // The caps again, when what they depend on changed without an update: the screen, the clock.
+  private refresh(): void {
+    if (this.settle()) {
       this.watchEnds();
       for (const fn of this.listeners) fn();
     }
@@ -438,16 +439,11 @@ export class Workspaces {
   }
 
   // Suspends what the caps say (caps.ts). True when a pane was suspended.
-  private settle(asking?: string): boolean {
+  private settle(): boolean {
     if (this.signal.aborted) return false;
     const now = Date.now();
     const screen = new Set(this.shown ? this.onScreen() : []);
     const kept = this.keptIds();
-    for (const id of [...this.parked]) {
-      const t = this.view.tabs.find((x) => x.id === id);
-      if (t === undefined || t.suspended === undefined || (!screen.has(id) && t.suspended !== 'relay'))
-        this.parked.delete(id);
-    }
     const live: LivePane[] = [];
     const ids = new Set<string>();
     for (const t of this.view.tabs) {
@@ -461,17 +457,16 @@ export class Workspaces {
         kept: kept.has(t.id),
         last: this.last.get(t.id) ?? now,
         idles: t.ref.kind === 'terminal' || t.guest !== undefined,
-        relayed: t.idle === null && (t.conn.usesRelay || t.id === asking),
       });
     }
     for (const id of [...this.last.keys()]) if (!ids.has(id)) this.last.delete(id);
-    const out = toSuspend(live, now, this.narrow ? CAPS.phone : CAPS.wide, asking);
+    const phone = this.narrow && now - this.narrowAt >= NARROW_MS;
+    const out = toSuspend(live, now, phone ? CAPS.phone : CAPS.wide);
     let put = false;
     const tabs = this.view.tabs.map((t): Tab => {
       const why = out.get(t.id);
       if (why === undefined || t.idle !== null) return t;
       put = true;
-      if (why === 'relay' || screen.has(t.id)) this.parked.add(t.id);
       return this.away(t, why);
     });
     if (put) this.view = { ...this.view, tabs };
@@ -511,7 +506,6 @@ export class Workspaces {
   private putAway(tabId: string, why: Suspended): void {
     const t = this.view.tabs.find((x) => x.id === tabId);
     if (t === undefined || t.idle !== null || this.signal.aborted) return;
-    if (this.shown && this.onScreen().includes(tabId)) this.parked.add(tabId);
     const away = this.away(t, why);
     this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? away : x)) });
     if (!this.hasFrames()) this.dropLock();
@@ -522,9 +516,17 @@ export class Workspaces {
     this.putAway(tabId, 'asked');
   }
 
-  // The reason a pane stays suspended until Resume, even on screen; null when it does not.
-  parkedWhy(t: Tab): Suspended | null {
-    return isSuspended(t) && this.parked.has(t.id) ? (t.suspended ?? null) : null;
+  // Suspended by the person: showing it does not resume it, wherever and however often it is
+  // shown; Resume does. Suspend is offered on a pane that stopped, and a pane stops when its
+  // reloads are spent: were showing it enough, Suspend would be a reload nothing counts.
+  parked(t: Tab): boolean {
+    return isSuspended(t) && t.suspended === 'asked';
+  }
+
+  // How long until Resume may connect a pane the person suspended; 0 when it may now. Resume is a
+  // reload of the pane like any other, so it takes from the same limit.
+  resumeIn(t: Tab): number {
+    return this.limiter.freeIn(resourceKey(t.machineId, t.ref.id));
   }
 
   private startTicker(): void {
@@ -1091,7 +1093,6 @@ export class Workspaces {
         liveness: true,
         queue: this.queue,
         shown: () => this.shown && this.onScreen().includes(tabId),
-        relay: () => this.refresh(tabId),
         revive: () => this.revive(tabId),
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
@@ -1180,7 +1181,9 @@ export class Workspaces {
   }
 
   setNarrow(narrow: boolean): void {
-    if (narrow === this.narrow) return;
+    if (narrow === this.narrow && this.sized) return;
+    this.narrowAt = this.sized && narrow ? Date.now() : -Infinity;
+    this.sized = true;
     this.narrow = narrow;
     this.refresh();
   }
@@ -1375,7 +1378,7 @@ export class Workspaces {
 
   // On screen, it would be started by wake.
   private wakes(t: Tab): t is IdleTab {
-    return t.idle === 'ready' && t.elsewhere !== true && !this.heldAfterCrash(t) && !this.parked.has(t.id);
+    return t.idle === 'ready' && t.elsewhere !== true && !this.heldAfterCrash(t) && t.suspended !== 'asked';
   }
 
   private wake(): void {
@@ -1391,11 +1394,20 @@ export class Workspaces {
     return t.idle === 'ready' && this.held?.has(t.id) === true;
   }
 
-  // The user's own press on Resume, of a pane held after a crash or suspended while on screen.
+  // The user's own press on Resume, of a pane held after a crash or one they suspended.
   resume(tabId: string): void {
-    const held = this.held?.delete(tabId) === true;
-    if (!this.parked.delete(tabId) && !held) return;
-    this.update({});
+    if (this.signal.aborted) return;
+    if (this.held?.delete(tabId) === true) {
+      this.update({});
+      return;
+    }
+    const t = this.view.tabs.find((x) => x.id === tabId);
+    if (t === undefined || !this.parked(t)) return;
+    if (!this.limiter.take(resourceKey(t.machineId, t.ref.id))) return;
+    // No longer the person's to resume: on screen, it connects as any suspended pane does.
+    const next: Tab = { ...t };
+    delete next.suspended;
+    this.update({ tabs: this.view.tabs.map((x) => (x.id === tabId ? next : x)) });
   }
 
   private async activate(t: IdleTab): Promise<void> {

@@ -148,9 +148,6 @@ export interface ConnectionDeps {
   // they start at once.
   queue?: StartQueue;
   shown?: () => boolean;
-  // Told before a permit is asked for the relay, so the page can first take another pane off
-  // it. It may close this connection instead.
-  relay?: () => void;
   // Asked before a connection that died is made again without anyone asking. False: it is not,
   // and the pane is the asked one's to put away.
   revive?: () => boolean;
@@ -299,10 +296,9 @@ export class ResourceConnection {
   private readonly key: string;
   private freeTimer: ReturnType<typeof setTimeout> | null = null;
   private turn: Turn | null = null;
-  // The permit last asked for was for the relay, by the person's choice or for want of a direct
-  // path: the dashboard's own decision, never the frame's report of its path.
-  private viaRelay = false;
   private limitedSince: number | null = null;
+  // The queue was charged for the permit request about to be made.
+  private charged = false;
   private readonly offEvents: () => void;
 
   constructor(d: ConnectionDeps) {
@@ -366,13 +362,6 @@ export class ResourceConnection {
 
   get machineId(): string {
     return this.d.machineId;
-  }
-
-  // Holds, or is about to ask for, a place on the relay.
-  get usesRelay(): boolean {
-    return (
-      this.viaRelay && !this.closed && (this.snap.status === 'connecting' || this.snap.status === 'open')
-    );
   }
 
   // False: this pane's dead connection is not made again by itself. Whoever was asked has put the
@@ -612,6 +601,8 @@ export class ResourceConnection {
     // Before init the frame drops a prepare: start() connects then.
     if (this.closed || !this.initPosted) return;
     this.leaveQueue();
+    const charged = this.charged;
+    this.charged = false;
     const id = this.d.resource.ref.id;
     if (isReconnect && !retry && !this.d.limiter.take(this.key)) {
       this.set({ status: 'limited', detail: 'Too many reconnects; try again in a few minutes.' });
@@ -642,13 +633,6 @@ export class ResourceConnection {
       const fp = await this.prepare();
       if (gen !== this.generation || this.closed) return;
       const transport: Transport = fallingBack ? 'relay' : this.snap.transport;
-      this.viaRelay = transport === 'relay';
-      if (this.viaRelay) {
-        // The relay refuses what is over its count without a word the dashboard could read: the
-        // connection just finds no path. So room is made before the request, not after.
-        this.d.relay?.();
-        if (gen !== this.generation || this.closed) return;
-      }
       const replaces = this.abandoned ?? undefined;
       // Taken by this request, whatever its answer: the CP decided it first.
       this.abandoned = null;
@@ -711,6 +695,8 @@ export class ResourceConnection {
         this.endForeign();
         return;
       }
+      // Charged for a request that issued no permit: given back.
+      if (charged && e instanceof ProblemError && e.problem.code === 'rate_limited') this.d.queue?.uncharge();
       if (
         turn &&
         this.d.queue !== undefined &&
@@ -894,7 +880,8 @@ export class ResourceConnection {
     this.relayed = true;
     // A second permit request for this pane, and a relay credential with it: it waits for no
     // turn, but the queue counts it, so the starts after it leave room for it.
-    this.d.queue?.charge(this.key);
+    this.d.queue?.charge();
+    this.charged = true;
     void this.connect(true, false, true);
   }
 
@@ -1197,7 +1184,9 @@ export class ResourceConnection {
       this.recheckLater();
       return;
     }
-    if (!this.again()) return;
+    // With an attempt in hand the connection may well be up: signaling dropped, nothing died.
+    // Only a pane with no connection left is the page's to put away here.
+    if (this.attempt === null && !this.again()) return;
     l.busy = true;
     await this.connect(true, true);
     if (this.lost === l && l.busy) {

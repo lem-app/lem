@@ -52,9 +52,9 @@ function most(times: number[], windowMs: number): number {
 }
 
 describe('Pacer', () => {
-  it('a charge is a start that waited for nothing: the starts after it wait for what it took', () => {
+  it('a charge takes a token and the gap, as a start does: the starts after it wait for what it took', () => {
     const p = new Pacer();
-    p.charge('relayed', 1_000);
+    p.charge(1_000);
     p.add('a', on);
     expect(p.take(1_000), 'inside the gap after the charge').toBeNull();
     expect(p.take(1_000 + START_GAP_MS)?.resource).toBe('a');
@@ -68,8 +68,8 @@ describe('Pacer', () => {
     const p = new Pacer();
     for (let i = 0; i < BUCKET; i++) p.add(`r${i}`, on);
     const emptied = run(p, 0, 60_000).at(-1)?.at ?? 0;
-    p.charge('x', emptied);
-    p.charge('y', emptied);
+    p.charge(emptied);
+    p.charge(emptied);
     const w = p.add('late', on);
     // The bucket counts its refills from the first start, at 0.
     expect(p.etas(emptied).get(w)).toBe(3 * REFILL_MS - emptied);
@@ -77,13 +77,33 @@ describe('Pacer', () => {
     expect(run(p, emptied, 3 * REFILL_MS).map((s) => s.resource)).toEqual(['late']);
   });
 
-  it('a charge counts on its resource too', () => {
+  it('a charge is no start of a resource: a pane that falls back to the relay at every connect still has its 8 starts in 5 minutes', () => {
     const p = new Pacer();
-    for (let i = 0; i < RESOURCE_STARTS; i++) p.charge('one', i * START_GAP_MS);
-    p.add('one', on);
-    p.add('two', on);
-    const got = run(p, 10_000, 10_000 + RESOURCE_WINDOW_MS - 20_000);
-    expect(got.map((s) => s.resource)).toEqual(['two']);
+    const starts: number[] = [];
+    let t = 0;
+    for (let i = 0; i < RESOURCE_STARTS; i++) {
+      p.add('one', on);
+      while (p.take(t) === null) t += START_GAP_MS;
+      starts.push(t);
+      // Its second permit request, for the relay.
+      p.charge(t + 100);
+      t += 20_000;
+    }
+    expect(starts.at(-1), 'a start waited out the 5-minute window').toBeLessThan(RESOURCE_WINDOW_MS);
+    // The ninth is the one that waits.
+    const w = p.add('one', on);
+    expect((p.etas(t).get(w) ?? 0) + t).toBe((starts[0] ?? 0) + RESOURCE_WINDOW_MS);
+  });
+
+  it('a charge given back costs nothing, and the next start waits a refill as after any refusal', () => {
+    const p = new Pacer();
+    for (let i = 0; i < BUCKET; i++) p.add(`r${i}`, on);
+    const emptied = run(p, 0, 60_000).at(-1)?.at ?? 0;
+    p.charge(emptied);
+    p.uncharge(emptied);
+    const w = p.add('late', on);
+    // One refill for the empty bucket, counted from 0; the refusal's hold ends later.
+    expect(p.etas(emptied).get(w)).toBe(REFILL_MS);
   });
 
   it('starts one every 500 ms until the bucket of 16 is empty, then 7 a minute', () => {

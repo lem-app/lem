@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { describe, expect, it } from 'vitest';
-import { CAPS, IDLE_MS, RELAY_CAP, SPARED_MS, toSuspend, type LivePane } from './caps';
+import { CAPS, IDLE_MS, SPARED_MS, toSuspend, type LivePane } from './caps';
 
 const MIN = 60_000;
 // A clock the test sets: every time below is minutes after T0.
@@ -15,7 +15,6 @@ const pane = (id: string, min: number, over: Partial<LivePane> = {}): LivePane =
   kept: false,
   last: at(min),
   idles: false,
-  relayed: false,
   ...over,
 });
 const kept = (id: string, over: Partial<LivePane> = {}): LivePane => pane(id, 0, { kept: true, ...over });
@@ -159,48 +158,5 @@ describe('idle', () => {
   it('the idle ones go first and count towards the cap', () => {
     const live = [...many(16, (i) => 95 + i * 0.01), pane('idle', 0, { idles: true })];
     expect(chosen(toSuspend(live, at(100), CAPS.wide))).toEqual(['idle:idle']);
-  });
-});
-
-describe('the relay', () => {
-  const relayed = (n: number, min: (i: number) => number) => many(n, min, { relayed: true });
-
-  it('as many relayed panes as the relay holds are left alone', () => {
-    expect(
-      toSuspend(
-        relayed(RELAY_CAP, (i) => 99 + i * 0.01),
-        at(100),
-        CAPS.wide,
-      ).size,
-    ).toBe(0);
-  });
-
-  it('one more: the relayed pane kept longest ago gives its place up, whatever else is older', () => {
-    const live = [
-      pane('direct', 0),
-      ...relayed(RELAY_CAP, (i) => 99 + i * 0.01),
-      kept('asks', { relayed: true }),
-    ];
-    expect(chosen(toSuspend(live, at(100), CAPS.wide, 'asks'))).toEqual(['p0:relay']);
-  });
-
-  it('nothing away to give a place up: the pane that asks is the one refused', () => {
-    const live = [
-      ...Array.from({ length: RELAY_CAP }, (_, i) => kept(`k${i}`, { relayed: true })),
-      kept('asks', { relayed: true }),
-    ];
-    expect(chosen(toSuspend(live, at(100), CAPS.wide, 'asks'))).toEqual(['asks:relay']);
-  });
-
-  it('a pane that asks from away is itself the first to go when it was kept longest ago', () => {
-    const live = [...relayed(RELAY_CAP, (i) => 99 + i * 0.01), pane('asks', 1, { relayed: true })];
-    expect(chosen(toSuspend(live, at(100), CAPS.wide, 'asks'))).toEqual(['asks:relay']);
-  });
-
-  it('panes on a direct path are not counted', () => {
-    const live = [...many(12, (i) => 99 + i * 0.01), ...relayed(RELAY_CAP, (i) => 99 + i * 0.01)].map(
-      (p, i) => ({ ...p, id: `q${i}` }),
-    );
-    expect(toSuspend(live, at(100), CAPS.wide).size).toBe(0);
   });
 });

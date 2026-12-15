@@ -6,41 +6,28 @@ import type { AppItem, InventoryItem, MachineSummary, ShareItem, TerminalItem } 
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { L, apane, app, machine, pid, row, shareId, terminal, tpane, wid } from '@/test-layout';
-import { CAPS, IDLE_MS, RELAY_CAP, SPARED_MS } from './caps';
+import { CAPS, IDLE_MS, SPARED_MS } from './caps';
 import type { ConnectionDeps } from './connection';
 import type { Layout, PaneDoc } from './layout/model';
-import { BACK_MS, TICK_MS, Workspaces, isSuspended, type InventoryState } from './workspace';
+import { RECONNECT_LIMIT, RECONNECT_WINDOW_MS, resourceKey } from './reconnect';
+import { BACK_MS, NARROW_MS, TICK_MS, Workspaces, isSuspended, type InventoryState } from './workspace';
 
 interface Fake {
   readonly d: ConnectionDeps;
   closed: boolean;
-  relay: boolean;
-  tell: () => void;
 }
 const { conns } = vi.hoisted(() => ({ conns: [] as Fake[] }));
 vi.mock('./connection', () => ({
   ResourceConnection: class {
     readonly d: ConnectionDeps;
     closed = false;
-    relay = false;
-    private readonly fns = new Set<() => void>();
     snapshot: { status: string; transport: string };
     constructor(d: ConnectionDeps) {
       this.d = d;
       this.snapshot = { status: 'open', transport: d.transport ?? 'auto' };
       conns.push(this);
     }
-    get usesRelay() {
-      return this.relay && !this.closed;
-    }
-    subscribe = (fn: () => void) => {
-      this.fns.add(fn);
-      return () => this.fns.delete(fn);
-    };
-    // What a frame's messages come to at most: the snapshot's subscribers are told.
-    tell = () => {
-      for (const fn of [...this.fns]) fn();
-    };
+    subscribe = () => () => {};
     close = () => {
       this.closed = true;
     };
@@ -249,6 +236,27 @@ describe('the live cap on a wide screen', () => {
   });
 });
 
+describe('when a pane was last shown', () => {
+  it('is the end of its showing, not the start: the workspace just left is spared, and the longest away goes', async () => {
+    const { ws } = await page(20, 4);
+    await showAll(ws, 5);
+    ws.switchTo(wid(0));
+    await flush();
+    await pass(SPARED_MS + MIN);
+    // Past 16 with the others long away: the second workspace's four went, the longest away.
+    expect([5, 6, 7, 8].map((n) => tabOf(ws, n).suspended)).toEqual(['cap', 'cap', 'cap', 'cap']);
+    ws.switchTo(wid(1));
+    await flush();
+    // Its four are live again, which makes 20, four past 16. The first workspace was shown
+    // first of all, but it was shown until a moment ago: the third's four go.
+    const liveNow = (ns: number[]) => ns.map((n) => tabOf(ws, n).idle === null);
+    expect(liveNow([5, 6, 7, 8]), 'the workspace shown').toEqual([true, true, true, true]);
+    expect(liveNow([1, 2, 3, 4]), 'the workspace just left').toEqual([true, true, true, true]);
+    expect([9, 10, 11, 12].map((n) => tabOf(ws, n).suspended)).toEqual(['cap', 'cap', 'cap', 'cap']);
+    expect(live()).toHaveLength(CAPS.wide.soft);
+  });
+});
+
 describe('the live cap on a phone', () => {
   it('a ninth pane suspends the one shown longest ago', async () => {
     const { ws } = await page(9, 1);
@@ -256,6 +264,53 @@ describe('the live cap on a phone', () => {
     await showAll(ws, 9);
     expect(live()).toHaveLength(CAPS.phone.hard);
     expect(tabOf(ws, 1).suspended).toBe('cap');
+  });
+});
+
+describe('a wide page made narrow', () => {
+  async function twenty() {
+    const made = await page(20, 4);
+    made.ws.setNarrow(false);
+    await showAll(made.ws, 5);
+    expect(live()).toHaveLength(20);
+    return made.ws;
+  }
+
+  it('for a moment (a window dragged, a tablet turned): nothing is suspended, then or later', async () => {
+    const ws = await twenty();
+    ws.setNarrow(true);
+    await pass(NARROW_MS - TICK_MS);
+    ws.setNarrow(false);
+    await pass(2 * MIN);
+    expect(live()).toHaveLength(20);
+    expect(conns).toHaveLength(20);
+  });
+
+  it('narrow again for a moment, some time after the first: the two moments are not added up', async () => {
+    const ws = await twenty();
+    ws.setNarrow(true);
+    await pass(NARROW_MS - TICK_MS);
+    ws.setNarrow(false);
+    await pass(MIN);
+    ws.setNarrow(true);
+    await pass(NARROW_MS - TICK_MS);
+    expect(live()).toHaveLength(20);
+  });
+
+  it('and left narrow for 30 seconds: the phone caps apply', async () => {
+    const ws = await twenty();
+    expect(NARROW_MS).toBe(30_000);
+    ws.setNarrow(true);
+    await pass(NARROW_MS + TICK_MS);
+    expect(live()).toHaveLength(CAPS.phone.hard);
+  });
+
+  it('by the clock on the wall: narrow through a sleep counts', async () => {
+    const ws = await twenty();
+    ws.setNarrow(true);
+    jump(10 * MIN);
+    await pass(TICK_MS);
+    expect(live().length).toBeLessThanOrEqual(CAPS.phone.hard);
   });
 });
 
@@ -293,33 +348,64 @@ describe('idle', () => {
   });
 });
 
-describe('Suspend, on a pane that is on screen', () => {
-  it('stays suspended while it stays on screen, whatever else changes; Resume connects it', async () => {
+describe('Suspend, on a pane that stopped', () => {
+  const key = resourceKey(machine(1), terminal(1));
+  // Stopped is where the reloads of a silent frame end: the reconnect limit is spent.
+  const spend = () => {
+    const limiter = connOf(terminal(1)).d.limiter;
+    while (limiter.take(key));
+    return limiter;
+  };
+
+  it('stays suspended while it stays on screen, whatever else changes; Resume connects it, and takes from the reconnect limit', async () => {
     const { ws } = await page(2, 2);
+    const limiter = connOf(terminal(1)).d.limiter;
     expect(live()).toHaveLength(2);
     ws.suspend(pid(1));
     expect(tabOf(ws, 1)).toMatchObject({ suspended: 'asked', conn: null, host: null });
-    expect(ws.parkedWhy(tabOf(ws, 1))).toBe('asked');
+    expect(ws.parked(tabOf(ws, 1))).toBe(true);
     ws.select(pid(2));
     ws.reconcile(inventory([term(1), term(2)]));
     await pass(5 * MIN);
     expect(conns).toHaveLength(2);
+    expect(ws.resumeIn(tabOf(ws, 1))).toBe(0);
     ws.resume(pid(1));
     await flush();
     expect(conns).toHaveLength(3);
-    expect(ws.parkedWhy(tabOf(ws, 1))).toBeNull();
+    expect(ws.parked(tabOf(ws, 1))).toBe(false);
+    expect(limiter.left(key)).toBe(RECONNECT_LIMIT - 1);
   });
 
-  it('out of sight and shown again, it connects with no click', async () => {
+  it('is no way round the reconnect limit: leaving and coming back connects nothing, Resume inside the window nothing, and after it one', async () => {
     const { ws } = await page(2, 1);
+    const limiter = spend();
     ws.suspend(pid(1));
+    // The connections ever made for the pane.
+    const mine = () => conns.filter((c) => c.d.resource.ref.id === terminal(1));
+    const made = mine().length;
     ws.switchTo(wid(1));
     await flush();
-    expect(isSuspended(tabOf(ws, 1))).toBe(true);
-    expect(ws.parkedWhy(tabOf(ws, 1))).toBeNull();
     ws.switchTo(wid(0));
     await flush();
+    await pass(MIN);
+    expect(mine(), 'shown again, it connected with the limit spent').toHaveLength(made);
+    expect(ws.parked(tabOf(ws, 1))).toBe(true);
+
+    expect(ws.resumeIn(tabOf(ws, 1))).toBeGreaterThan(0);
+    ws.resume(pid(1));
+    await flush();
+    await pass(MIN);
+    expect(mine(), 'Resume connected with the limit spent').toHaveLength(made);
+    expect(ws.parked(tabOf(ws, 1))).toBe(true);
+
+    await pass(RECONNECT_WINDOW_MS);
+    expect(mine(), 'the window passing connected it by itself').toHaveLength(made);
+    expect(ws.resumeIn(tabOf(ws, 1))).toBe(0);
+    ws.resume(pid(1));
+    await flush();
+    expect(mine()).toHaveLength(made + 1);
     expect(tabOf(ws, 1).idle).toBeNull();
+    expect(limiter.left(key)).toBe(RECONNECT_LIMIT - 1);
   });
 
   it('a connection that was relay only by choice is relay only again', async () => {
@@ -331,48 +417,6 @@ describe('Suspend, on a pane that is on screen', () => {
     await flush();
     expect(connOf(terminal(1)).d.transport).toBe('relay');
     expect(tabOf(ws, 1).relayOnly).toBeUndefined();
-  });
-});
-
-describe('the relay cap', () => {
-  it('a ninth relayed pane takes the place of the relayed pane shown longest ago, before it asks', async () => {
-    const { ws } = await page(10, 1);
-    await showAll(ws, 10);
-    for (let n = 2; n <= 9; n++) connOf(terminal(n)).relay = true;
-    // The pane shown now finds no direct path and is about to ask for the relay.
-    const asking = connOf(terminal(10));
-    asking.relay = true;
-    asking.d.relay?.();
-    expect(asking.closed).toBe(false);
-    expect(tabOf(ws, 2)).toMatchObject({ suspended: 'relay', conn: null, host: null });
-    expect(live()).toHaveLength(9);
-    expect(live().filter((id) => connOf(id).relay)).toHaveLength(RELAY_CAP);
-    // The oldest pane, on a direct path, is not the one to go.
-    expect(tabOf(ws, 1).idle).toBeNull();
-  });
-
-  it('a pane suspended for the relay waits for Resume when shown: showing it would take the relay from the next', async () => {
-    const { ws } = await page(10, 1);
-    await showAll(ws, 10);
-    for (let n = 2; n <= 10; n++) connOf(terminal(n)).relay = true;
-    connOf(terminal(10)).d.relay?.();
-    const made = conns.length;
-    ws.switchTo(wid(1));
-    await flush();
-    await pass(5 * MIN);
-    expect(conns, 'shown, it connected by itself').toHaveLength(made);
-    expect(ws.parkedWhy(tabOf(ws, 2))).toBe('relay');
-    ws.resume(pid(2));
-    await flush();
-    expect(conns).toHaveLength(made + 1);
-    expect(ws.parkedWhy(tabOf(ws, 2))).toBeNull();
-    // Resumed, it asks for the relay in its turn, and the next one away gives way.
-    const again = connOf(terminal(2));
-    again.relay = true;
-    again.d.relay?.();
-    expect(again.closed).toBe(false);
-    expect(tabOf(ws, 3).suspended).toBe('relay');
-    expect(live().filter((id) => connOf(id).relay)).toHaveLength(RELAY_CAP);
   });
 });
 
@@ -524,42 +568,29 @@ describe('a share that ended', () => {
   });
 });
 
-describe('what a frame sends', () => {
+describe('a shared pane suspended while what is shared could not be read', () => {
   const SHARED = apane(40, 40, 1, { share_id: shareId(40) });
 
-  it('does not keep its own pane live: a shared app that never stops talking is idle after 30 minutes all the same', async () => {
+  it('is not taken for shared still: shown, it is checked first and connects nothing', async () => {
     const { ws, extraAt } = await page(1, 1, { panes: [SHARED], shares: [share(40)] });
     ws.switchTo(extraAt(0));
     await flush();
     ws.switchTo(wid(0));
     await flush();
-    const chatty = connOf(app(40));
-    for (let t = 0; t < IDLE_MS + TICK_MS; t += 5_000) {
-      chatty.tell();
-      await pass(5_000);
-    }
-    expect(chatty.closed, 'its messages kept it live').toBe(true);
-    expect(tabOf(ws, 40).suspended).toBe('idle');
-  });
-
-  it('does not get another pane suspended in its place: it is still the one shown longest ago', async () => {
-    const { ws, extraAt } = await page(20, 4, { panes: [SHARED], shares: [share(40)] });
+    expect(live()).toContain(app(40));
+    ws.reconcileShares({ state: 'error', message: 'no answer' });
+    await pass(IDLE_MS + TICK_MS);
+    expect(tabOf(ws, 40)).toMatchObject({ suspended: 'idle', idle: 'unchecked', conn: null });
+    const made = conns.length;
     ws.switchTo(extraAt(0));
     await flush();
-    await pass(1_000);
-    const chatty = connOf(app(40));
-    for (let i = 0; i < 5; i++) {
-      ws.switchTo(wid(i));
-      chatty.tell();
-      await flush();
-      chatty.tell();
-      await pass(1_000);
-      chatty.tell();
-    }
-    // Twenty-one live: one goes, and it is the app, shown first.
-    expect(chatty.closed, 'another pane was suspended in its place').toBe(true);
-    expect(live()).toHaveLength(CAPS.wide.hard);
-    expect(live()).not.toContain(app(40));
+    await pass(5 * MIN);
+    expect(conns, 'it connected on the word of a list nobody could read').toHaveLength(made);
+    expect(tabOf(ws, 40).idle).toBe('unchecked');
+    // The list read again, with the share in it: now it connects.
+    ws.reconcileShares(listed(share(40)));
+    await flush();
+    expect(conns).toHaveLength(made + 1);
   });
 });
 

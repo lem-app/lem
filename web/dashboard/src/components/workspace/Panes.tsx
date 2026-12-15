@@ -40,7 +40,7 @@ import { useAppSharing, useSharing } from '@/lib/share-store';
 import { granteeName, isOver, markPendingOpen, plain, stateText, tabStorage } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { RESTARTED_TEXT } from '@/runtime/connection';
-import type { FramedTab, Suspended, Tab } from '@/runtime/workspace';
+import type { FramedTab, Tab } from '@/runtime/workspace';
 import {
   ELSEWHERE_TEXT,
   HELD_TEXT,
@@ -50,7 +50,7 @@ import {
   inQueue,
   overText,
   statusLabel,
-  suspendedText,
+  SUSPENDED_TEXT,
   tone,
   useConn,
   viewEndText,
@@ -282,24 +282,28 @@ function Held({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties })
   );
 }
 
-// A pane that being on screen does not resume: the person suspended it, or the relay has no room
-// for it.
-function Parked({ tab, why, at, area }: { tab: Tab; why: Suspended; at: string; area?: CSSProperties }) {
+// A pane the person suspended: being on screen does not resume it.
+function Parked({ tab, at, area }: { tab: Tab; at: string; area?: CSSProperties }) {
   const { workspace } = useLem();
-  const words = suspendedText(why);
+  // Resume counts as a reload of the pane: while those are spent it waits, as Reload does.
+  const [wait, setWait] = useState(() => workspace.resumeIn(tab));
+  useEffect(() => {
+    if (wait === 0) return;
+    const timer = setTimeout(() => setWait(workspace.resumeIn(tab)), wait);
+    return () => clearTimeout(timer);
+  }, [wait, workspace, tab]);
   return (
     <div
       className={cn(at, 'flex items-center justify-center p-1.5 sm:p-4')}
       style={area}
       data-testid="pane-suspended"
-      data-why={why}
     >
       <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-surface p-3 text-center shadow-sm sm:p-6">
         <div className="flex flex-col gap-1" role="status">
-          <p className="font-medium">{words.title}</p>
-          <p className="text-sm text-muted-foreground">{words.why}</p>
+          <p className="font-medium">{SUSPENDED_TEXT.title}</p>
+          <p className="text-sm text-muted-foreground">{SUSPENDED_TEXT.why}</p>
         </div>
-        <Button size="sm" onClick={() => workspace.resume(tab.id)}>
+        <Button size="sm" onClick={() => workspace.resume(tab.id)} disabled={wait > 0}>
           Resume
         </Button>
       </div>
@@ -404,8 +408,7 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
       </Waiting>
     );
   if (tab.idle === 'ready' && workspace.heldAfterCrash(tab)) return <Held tab={tab} at={at} area={area} />;
-  const parked = tab.suspended === undefined ? null : workspace.parkedWhy(tab);
-  if (parked !== null) return <Parked tab={tab} why={parked} at={at} area={area} />;
+  if (tab.suspended === 'asked' && workspace.parked(tab)) return <Parked tab={tab} at={at} area={area} />;
   if (inQueue(s) && s.wait !== undefined) return <Queued at={at} area={area} seconds={s.wait} />;
   if (tab.idle === 'ready' || connecting(s))
     return (
