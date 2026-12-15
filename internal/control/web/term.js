@@ -13,7 +13,7 @@
 
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
-import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from './connection.js';
+import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { sanitizeText } from './lem-wire.js';
 
@@ -655,6 +655,24 @@ export function noticeDelay(lastAt, now) {
 
 export function sessionMode(session) {
     return session !== null && typeof session === 'object' && session.mode === 'view' ? 'view' : 'control';
+}
+
+// One input event as the stream's DAT frames. xterm hands over a paste whole, whatever its size,
+// and a frame holds less than 64 KiB: so pieces, each within what the app path sends at a time,
+// and each with the tag, since the engine reads every payload's first byte as one. Only stdin
+// is ever long, and the engine writes its bytes to the shell as they come, so a piece may end
+// inside a character or an escape sequence. Queued as one batch, nothing else comes between them.
+export function taggedFrames(tag, bytes) {
+    const room = SWSP_CHUNK_SIZE - 1;
+    const frames = [];
+    for (let off = 0; off < bytes.length || off === 0; off += room) {
+        const piece = bytes.subarray(off, off + room);
+        const buf = new Uint8Array(1 + piece.length);
+        buf[0] = tag;
+        buf.set(piece, 1);
+        frames.push([FLAG_DAT, buf]);
+    }
+    return frames;
 }
 
 export function viewSends(tag) {
@@ -1698,10 +1716,16 @@ function main() {
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
-        const buf = new Uint8Array(1 + bytes.length);
-        buf[0] = tag;
-        buf.set(bytes, 1);
-        stream.swsp.queueOnStream(stream, stream.id, [[FLAG_DAT, buf]]);
+        const s = stream;
+        s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
+            // Not sent though this stream and its channel are still there: the channel would not
+            // take a frame, and input with a piece missing must not go on as if whole. This page
+            // has the one stream and no way to open another, so losing it is losing the
+            // connection: it ends as on a closed channel, and the dashboard decides what follows.
+            // Not as a stream the engine ended: the shell is alive.
+            if (sent || stream !== s || !s.swsp.open) return;
+            frame.onSendFailed(s.swsp.dc);
+        });
     };
     // On a snapshot stream the engine answers a program's queries from its own terminal state;
     // an answer from here too would reach the program twice, and once more for every other frame
@@ -3195,7 +3219,7 @@ function main() {
                 tmuxLines = 0;
                 scrolledBack = 0;
                 swsp.openCredit(id);
-                swsp.send(id, FLAG_SYN, JSON.stringify({
+                const sent = swsp.send(id, FLAG_SYN, JSON.stringify({
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
@@ -3207,6 +3231,9 @@ function main() {
                 // Only where the keys already are: a reconnect that took them from a dashboard
                 // button tripped the focus guard.
                 if (document.hasFocus()) keysIn();
+                // A SYN the open channel would not take: no stream will ever answer. The
+                // connection ends, as for input that did not go.
+                if (!sent && swsp.open) frame.onSendFailed(swsp.dc);
             },
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;

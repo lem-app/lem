@@ -483,3 +483,18 @@ test('the view ended and Shared with me says the owner stopped sharing: the reas
   await expect(end.getByRole('button')).toHaveCount(0);
   expect(v.permits()).toBe(n);
 });
+
+// The view gate stands before input is cut into frames: input of any size is no frame at all.
+// xterm drops input itself in a view; that is undone here, so it is the page's own gate that holds.
+test('a view frame sends nothing of a large paste or of large input', async ({ page }) => {
+  const t0 = Date.now();
+  const f = await viewer(page);
+  await f.evaluate(() => {
+    const term = (window as unknown as { __lemT: { term: { options: { disableStdin: boolean }; paste(s: string): void; input(s: string): void } } }).__lemT.term;
+    term.options.disableStdin = false;
+    term.paste('pasted into a view '.repeat(12_000));
+    term.input('typed into a view '.repeat(120_000));
+  });
+  expect(await sentSince(t0), 'a view frame sent input').toEqual([]);
+  expect((await hostLog('dropped')).filter((l) => l.at >= t0), 'a view frame sent a frame the host dropped').toEqual([]);
+});
