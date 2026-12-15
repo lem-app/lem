@@ -100,31 +100,65 @@ test('a terminal whose first send finds the channel not open ends as a closed co
   expect(await syns(), 'streams opened').toBe(1);
 });
 
-// A full send buffer makes send() throw on a channel that is as open as before. That is one
-// stream's loss, never the connection's: no teardown, and none of the few reconnects spent.
-test('a terminal whose first send the open channel refuses says its stream ended, and the connection stays', async ({ page, context }) => {
-  await context.addInitScript(() => {
-    if (location.pathname !== '/__bb/term') return;
-    const w = window as unknown as { __synRefused: number };
-    w.__synRefused = 0;
-    const proto = RTCDataChannel.prototype as unknown as { send: (d: ArrayBuffer) => void };
-    const orig = proto.send;
-    proto.send = function (this: RTCDataChannel, d: ArrayBuffer) {
-      const v = new DataView(d);
-      if (w.__synRefused === 0 && v.getUint32(0, true) !== 0 && (v.getUint16(4, true) & 1) !== 0) {
-        w.__synRefused++;
-        throw new DOMException("Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel send queue is full", 'OperationError');
-      }
-      return orig.call(this, d);
-    };
-  });
+// A full send buffer makes send() throw on a channel that is as open as before. A terminal page
+// has one stream and nothing to carry on with after losing it: the connection ends, as on a
+// channel that closed, and the dashboard's reconnect shows the shell again.
+function refuseOnce(which: 'syn' | 'input'): string {
+  return `(() => {
+  if (location.pathname !== '/__bb/term') return;
+  window.__refused = 0;
+  window.__refuseInput = false;
+  const orig = RTCDataChannel.prototype.send;
+  RTCDataChannel.prototype.send = function (d) {
+    const v = new DataView(d);
+    const syn = (v.getUint16(4, true) & 1) !== 0;
+    const hit = v.getUint32(0, true) !== 0 && window.__refused === 0 &&
+      (${JSON.stringify(which)} === 'syn' ? syn : !syn && window.__refuseInput && v.byteLength > 8 && v.getUint8(8) === 0);
+    if (hit) {
+      window.__refused++;
+      throw new DOMException("Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel send queue is full", 'OperationError');
+    }
+    return orig.call(this, d);
+  };
+})();`;
+}
+type Refusing = { __refused: number; __refuseInput: boolean };
+const connectionsSince = async (t0: number) => since((await cpState()).connections, t0).filter((c) => c.resource === RES.termA.id).length;
+const synsSince = async (t0: number) => since(await hostLog('syn'), t0).filter((l) => l.resource === RES.termA.id).length;
+
+test('a terminal whose first send the open channel refuses reconnects and shows the shell', async ({ page, context }) => {
+  await context.addInitScript({ content: refuseOnce('syn') });
+  const t0 = Date.now();
+  await signIn(page);
+  await open(page, RES.termA, { expectOpen: false });
+  const f = await resourceFrame(page, RES.termA);
+  await expect.poll(() => f.evaluate(() => (window as unknown as Refusing).__refused), { message: 'the stand-in never ran' }).toBe(1);
+  await expect.poll(() => synsSince(t0), { message: 'no stream after the refused send: the pane is open with no shell', timeout: 30_000 }).toBe(1);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt shell');
+  await expect(f.locator('.lem-test-rows'), 'the page says the shell exited').not.toContainText('[session ended]');
+  await page.waitForTimeout(2000);
+  expect(await connectionsSince(t0), 'connections asked for').toBe(2);
+});
+
+test('a terminal whose input the open channel refuses mid-stream reconnects and shows the shell', async ({ page, context }) => {
+  await context.addInitScript({ content: refuseOnce('input') });
   const t0 = Date.now();
   await signIn(page);
   await open(page, RES.termA);
   const f = await resourceFrame(page, RES.termA);
-  await expect.poll(() => f.evaluate(() => (window as unknown as { __synRefused: number }).__synRefused), { message: 'the stand-in never ran' }).toBe(1);
-  await expect(f.locator('.lem-test-rows'), 'the page stayed empty').toContainText('[session ended]');
-  await page.waitForTimeout(2000);
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
-  expect(since((await cpState()).connections, t0).filter((c) => c.resource === RES.termA.id).length, 'connections asked for').toBe(1);
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt shell');
+  await f.evaluate(() => {
+    (window as unknown as Refusing).__refuseInput = true;
+    (window as unknown as { __lemT: { term: { input(s: string): void } } }).__lemT.term.input('lost');
+  });
+  await expect.poll(() => f.evaluate(() => (window as unknown as Refusing).__refused), { message: 'the stand-in never ran' }).toBe(1);
+  await expect.poll(() => synsSince(t0), { message: 'no new stream after the refused input: the pane is open with a dead shell', timeout: 30_000 }).toBe(2);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await expect(f.locator('.lem-test-rows'), 'the page says the shell exited').not.toContainText('[session ended]');
+  // The new stream takes input.
+  const t1 = Date.now();
+  await f.evaluate(() => (window as unknown as { __lemT: { term: { input(s: string): void } } }).__lemT.term.input('after'));
+  await expect.poll(async () => since(await hostLog('stdin'), t1).filter((l) => l.terminal === RES.termA.id).map((l) => String(l.data)).join('')).toBe('after');
+  expect(await connectionsSince(t0), 'connections asked for').toBe(2);
 });

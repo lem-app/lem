@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, ProxyRequests, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel } from '../connection.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -19,16 +19,16 @@ function channel({ version = 4, readyState = 'open', send } = {}) {
 }
 
 test('createFrame: the length field is the payload length, up to what it can hold', () => {
-    for (const n of [0, 1, SWSP_CHUNK_SIZE, 65528]) {
+    for (const n of [0, 1, SWSP_CHUNK_SIZE, 65527]) {
         const f = SwspChannel.createFrame(7, FLAG_DAT, new Uint8Array(n));
         assert.equal(f.byteLength, 8 + n);
         assert.equal(new DataView(f).getUint16(6, true), n);
     }
 });
 
-// With its 8-byte header a frame is one message, and a peer may take none over 64 KiB.
-test('createFrame: a payload that would make a message over 64 KiB is refused, though the length field could say it', () => {
-    for (const n of [65529, 65530, 65535]) {
+// With its 8-byte header a frame is one message, kept under 64 KiB whichever way a peer counts.
+test('createFrame: a payload that would make a message of 64 KiB or more is refused, though the length field could say it', () => {
+    for (const n of [65528, 65529, 65535]) {
         assert.throws(() => SwspChannel.createFrame(7, FLAG_DAT, new Uint8Array(n)), RangeError, `${n} bytes`);
     }
 });
@@ -112,12 +112,15 @@ test('queueOnStream: an event of many frames that waits for credit goes whole be
 
 // A channel that takes frames until `full` says otherwise, staying open throughout.
 function fillable() {
-    const state = { full: false };
+    // full: true, or which frames are refused, as a function of the frame.
+    const state = { full: false, tried: 0 };
     const c = channel({});
     const sent = [];
     c.dc.send = (b) => {
-        if (state.full) throw new Error('OperationError');
-        sent.push(SwspChannel.parseFrame(b));
+        const f = SwspChannel.parseFrame(b);
+        state.tried++;
+        if (typeof state.full === 'function' ? state.full(f) : state.full) throw new Error('OperationError');
+        sent.push(f);
     };
     const controls = () => sent.filter((f) => f.streamId === 0).map((f) => JSON.parse(new TextDecoder().decode(f.payload)));
     return { ...c, sent, state, controls };
@@ -137,18 +140,47 @@ test('queueOnStream: after a frame the channel would not take, nothing queued be
     assert.deepEqual(c.failed, []);
 });
 
-test('a window update the channel would not take is offered again, so the device is not left at its limit', async () => {
+test('a window update the channel would not take is offered again, ever later, and said once', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const warn = t.mock.method(console, 'warn', () => {});
     const c = fillable();
     c.swsp.openCredit(1);
     c.state.full = true;
     c.swsp.onConsumed(1, 600 * 1024);
-    assert.deepEqual(c.controls(), []);
+    assert.equal(c.state.tried, 1);
+    // 250 ms, then twice as long each time, up to 4 s.
+    const tries = [];
+    for (let ms = 250; ms <= 16000; ms += 250) {
+        t.mock.timers.tick(250);
+        if (c.state.tried > 1 + tries.length) tries.push(ms);
+    }
+    assert.deepEqual(tries, [250, 750, 1750, 3750, 7750, 11750, 15750]);
+    assert.equal(warn.mock.callCount(), 1, 'a line per attempt');
     c.state.full = false;
-    await new Promise((r) => setTimeout(r, 400));
+    t.mock.timers.tick(4000);
     assert.deepEqual(c.controls(), [{ type: 'window_update', stream_id: 1, max_bytes: 600 * 1024 + (1 << 20) }]);
     // Once: the update that went is not owed again.
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(c.controls().length, 1);
+    const tried = c.state.tried;
+    t.mock.timers.tick(60000);
+    assert.equal(c.state.tried, tried);
+});
+
+test('a stream reset the open channel would not take ends the session: the device must hear of a stream\'s end', () => {
+    const c = fillable();
+    c.swsp.openCredit(1);
+    c.state.full = true;
+    c.swsp.resetStream(1, 'cancelled', 'x');
+    assert.deepEqual(c.failed, [c.dc]);
+    assert.equal(c.swsp.credit.size, 0);
+    // One that goes ends nothing more, and with no channel there is nothing to end.
+    const d = fillable();
+    d.swsp.openCredit(1);
+    d.swsp.resetStream(1, 'cancelled', 'x');
+    assert.deepEqual(d.controls(), [{ type: 'stream_reset', stream_id: 1, code: 'cancelled', message: 'x' }]);
+    d.swsp.detach();
+    d.swsp.version = 4;
+    d.swsp.resetStream(2, 'cancelled', 'x');
+    assert.deepEqual(d.failed, []);
 });
 
 globalThis.location = { origin: 'https://a.example' };
@@ -214,20 +246,26 @@ test('an HTTP request whose SYN the channel does not take is answered and forgot
     }
 });
 
-test('an upload chunk the channel would not take ends that upload and resets its stream', async () => {
-    const c = fillable();
-    const r = requests(c.swsp);
-    const p = port();
-    r.start(get({ hasBody: true, method: 'POST', contentLength: 6 }), p);
-    assert.equal(c.sent.length, 1);
-    c.state.full = true;
-    p.onmessage({ data: { type: 'upload_chunk', data: new Uint8Array(3) } });
-    await tick();
-    await tick();
-    assert.deepEqual(p.posted, [{ type: 'proxy_error', message: 'Upload stopped by device' }]);
-    assert.equal(r.pending.size, 0);
-    assert.equal(c.swsp.credit.size, 0);
-    assert.deepEqual(c.failed, []);
+const dataOnly = (f) => f.streamId !== 0;
+const resets = (c) => c.controls().filter((m) => m.type === 'stream_reset').map((m) => m.stream_id);
+
+test('an upload chunk the channel would not take ends that upload: the device is sent a reset, or the session ends', async () => {
+    for (const [full, wire, failed] of [[dataOnly, [1], 0], [true, [], 1]]) {
+        const c = fillable();
+        const r = requests(c.swsp);
+        const p = port();
+        r.start(get({ hasBody: true, method: 'POST', contentLength: 6 }), p);
+        assert.equal(c.sent.length, 1);
+        c.state.full = full;
+        p.onmessage({ data: { type: 'upload_chunk', data: new Uint8Array(3) } });
+        await tick();
+        await tick();
+        assert.deepEqual(p.posted, [{ type: 'proxy_error', message: 'Upload stopped by device' }]);
+        assert.equal(r.pending.size, 0);
+        assert.equal(c.swsp.credit.size, 0);
+        assert.deepEqual(resets(c), wire, 'resets on the wire');
+        assert.deepEqual(c.failed, failed ? [c.dc] : [], 'the session');
+    }
 });
 
 function sockets(swsp, cookies = '') {
@@ -273,12 +311,12 @@ test('a WebSocket message the channel would not take closes that socket and rese
     const s = sockets(c.swsp);
     await s.b.open(wsOpen, s.page);
     await s.b.open({ ...wsOpen, openId: 6 }, s.page);
-    c.state.full = true;
+    c.state.full = dataOnly;
     s.b.send({ type: 'ws_send', streamId: 1, isText: true, data: 'a'.repeat(3 * SWSP_CHUNK_SIZE) });
     await tick();
     c.state.full = false;
-    await tick();
     assert.deepEqual(s.posted.filter((m) => m.type === 'ws_closed').map((m) => [m.streamId, m.code]), [[1, 1011]]);
+    assert.deepEqual(resets(c), [1], 'resets on the wire');
     assert.deepEqual([...s.b.streams.keys()], [2]);
     assert.deepEqual([...c.swsp.credit.keys()], [2]);
     assert.deepEqual(c.failed, []);
@@ -288,4 +326,57 @@ test('a WebSocket message the channel would not take closes that socket and rese
     await tick();
     const data = c.sent.filter((f) => f.streamId !== 0 && !(f.flags & FLAG_SYN) && !(f.flags & FLAG_FIN));
     assert.deepEqual(data.map((f) => f.streamId), [2]);
+});
+
+test('a WebSocket message refused with the reset refused too ends the session', async () => {
+    const c = fillable();
+    const s = sockets(c.swsp);
+    await s.b.open(wsOpen, s.page);
+    c.state.full = true;
+    s.b.send({ type: 'ws_send', streamId: 1, isText: true, data: 'a'.repeat(3 * SWSP_CHUNK_SIZE) });
+    await tick();
+    assert.deepEqual(resets(c), []);
+    assert.deepEqual(c.failed, [c.dc]);
+});
+
+// The page's ws.send(big); ws.close(): the socket is gone here at once, and the device still has
+// to hear that its stream is over.
+test('a WebSocket closed behind a message the channel would not take: the device is sent a reset, or the session ends', async () => {
+    for (const [full, wire, failed] of [[dataOnly, [1], 0], [true, [], 1]]) {
+        const c = fillable();
+        const s = sockets(c.swsp);
+        await s.b.open(wsOpen, s.page);
+        c.state.full = full;
+        s.b.send({ type: 'ws_send', streamId: 1, isText: true, data: 'a'.repeat(3 * SWSP_CHUNK_SIZE) });
+        s.b.close({ type: 'ws_close', streamId: 1, code: 1000, reason: '' });
+        await tick();
+        await tick();
+        assert.deepEqual(s.posted.filter((m) => m.type === 'ws_closed').map((m) => [m.streamId, m.code]), [[1, 1000]]);
+        assert.equal(c.swsp.credit.size, 0);
+        assert.deepEqual(resets(c), wire, 'resets on the wire');
+        assert.deepEqual(c.failed, failed ? [c.dc] : [], 'the session');
+    }
+});
+
+test('a WebSocket whose closing FIN alone the channel would not take: the same', async () => {
+    for (const [full, wire, failed] of [[dataOnly, [1], 0], [true, [], 1]]) {
+        const c = fillable();
+        const s = sockets(c.swsp);
+        await s.b.open(wsOpen, s.page);
+        c.state.full = full;
+        s.b.close({ type: 'ws_close', streamId: 1, code: 1000, reason: '' });
+        await tick();
+        await tick();
+        assert.deepEqual(resets(c), wire, 'resets on the wire');
+        assert.deepEqual(c.failed, failed ? [c.dc] : [], 'the session');
+        assert.equal(c.swsp.credit.size, 0);
+    }
+    // A close that goes is a FIN and nothing else.
+    const c = fillable();
+    const s = sockets(c.swsp);
+    await s.b.open(wsOpen, s.page);
+    s.b.close({ type: 'ws_close', streamId: 1, code: 1000, reason: '' });
+    await tick();
+    assert.deepEqual(c.sent.map((f) => [f.streamId, f.flags]), [[1, FLAG_SYN], [1, FLAG_FIN]]);
+    assert.deepEqual(c.failed, []);
 });

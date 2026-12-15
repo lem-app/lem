@@ -76,7 +76,7 @@ for (const [name, bytes] of [['200 KiB', 200 * 1024], ['2 MiB', 2 * 1024 * 1024]
     // The quotes keep the typed line from being taken for its own output.
     await typeIn(
       page, f,
-      `echo rea''dy-${mark}; cat > ${file}; echo su''m-$(sha256sum < ${file} | cut -c1-16)-$(wc -c < ${file} | tr -d ' ')-end\r`,
+      `echo rea''dy-${mark}; cat > ${file}; echo su''m-$(sha256sum < ${file} | cut -c1-16)-$(wc -c < ${file} | tr -d ' ')-end; rm -f ${file}\r`,
       `ready-${mark}`,
     );
     const lines: string[] = [];

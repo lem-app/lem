@@ -12,13 +12,15 @@ export const SWSP_VERSION = 4;
 const STREAM_WINDOW = 1 << 20;
 const STREAM_WINDOW_UPDATE_AT = STREAM_WINDOW / 2;
 export const SWSP_CHUNK_SIZE = 16384;
-// A frame is one data-channel message, and a peer may take no message over 64 KiB. The header
-// counts against that, so a payload stops short of what the length field could say.
+// A frame is one data-channel message, and a peer may take none of 64 KiB: kept one byte under,
+// whichever way the peer counts its limit. The header is part of the message, so a payload stops
+// short of what the length field could say.
 const FRAME_HEADER = 8;
-const MAX_MESSAGE = 65536;
+const MAX_MESSAGE = 65535;
 const MAX_FRAME_PAYLOAD = MAX_MESSAGE - FRAME_HEADER;
-// How soon a window update the channel would not take is offered again.
+// How soon a window update the channel would not take is offered again: at first, and at most.
 const WINDOW_UPDATE_RETRY_MS = 250;
+const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
 
 // label-sw.js holds itself KEEPALIVE_HOLD_MS (25s) per keepalive; this must come round well inside
 // that.
@@ -190,6 +192,8 @@ export class StreamCredit {
         this.lastUpdate = 0;
         this.overrun = false;
         this.updateRetry = 0;
+        this.updateRetryMs = 0;
+        this.updateRefused = false;
         this.closed = false;
         this.waiters = [];
     }
@@ -323,8 +327,8 @@ export class SwspChannel {
     // channel is open and would not take this message (its send buffer is full, which a page
     // with enough sockets can bring about): that costs the caller its one stream, not every
     // stream of the session, so nothing is reported. With no channel attached there is nothing
-    // to end.
-    send(streamId, flags, payload) {
+    // to end. quiet: a repeat of a send already said to have failed.
+    send(streamId, flags, payload, quiet = false) {
         const frame = SwspChannel.createFrame(streamId, flags, payload);
         const dc = this.dc;
         if (dc === null) return false;
@@ -333,7 +337,7 @@ export class SwspChannel {
                 dc.send(frame);
                 return true;
             } catch (e) {
-                console.warn(`[Connection] stream ${streamId}: send failed:`, e);
+                if (!quiet) console.warn(`[Connection] stream ${streamId}: send failed:`, e);
             }
             // A send can also be what finds the channel gone.
             if (dc.readyState === 'open') return false;
@@ -342,8 +346,8 @@ export class SwspChannel {
         return false;
     }
 
-    sendControl(msg) {
-        return this.send(0, FLAG_SYN, JSON.stringify(msg));
+    sendControl(msg, quiet = false) {
+        return this.send(0, FLAG_SYN, JSON.stringify(msg), quiet);
     }
 
     // Called as the SYN goes out: the SYN opens the initial window in both directions.
@@ -396,15 +400,23 @@ export class SwspChannel {
         if (!credit || credit.closed || bytes < 0) return;
         const was = credit.lastUpdate;
         const max = credit.consume(bytes);
-        if (!max || this.sendControl({ type: 'window_update', stream_id: streamId, max_bytes: max })) return;
+        if (!max) return;
+        if (this.sendControl({ type: 'window_update', stream_id: streamId, max_bytes: max }, credit.updateRefused)) {
+            credit.updateRetryMs = 0;
+            return;
+        }
         // An update that did not go leaves the device waiting at its limit for good if nothing
         // more is consumed here: it stays owed, and is offered again while the channel is open.
+        // Ever later, and said once a stream: a device that has stopped reading refuses every
+        // stream's updates for as long as it does.
         credit.lastUpdate = was;
+        credit.updateRefused = true;
         if (!this.open || credit.updateRetry) return;
+        credit.updateRetryMs = Math.min(credit.updateRetryMs * 2 || WINDOW_UPDATE_RETRY_MS, WINDOW_UPDATE_RETRY_MAX_MS);
         credit.updateRetry = setTimeout(() => {
             credit.updateRetry = 0;
             this.onConsumed(streamId, 0);
-        }, WINDOW_UPDATE_RETRY_MS);
+        }, credit.updateRetryMs);
     }
 
     raiseSendLimit(streamId, max) {
@@ -419,10 +431,15 @@ export class SwspChannel {
     }
 
     // Without a reset the device keeps sending a stream nobody reads. v2/v3 cannot say this.
+    // The device holds a stream, and what it opened for it, until it hears of the end. A reset
+    // the open channel would not take is therefore not dropped and not waited on: the session
+    // ends, which frees every stream.
     resetStream(streamId, code, message) {
         if (!this.flowControl) return;
         this.dropCredit(streamId);
-        this.sendControl({ type: 'stream_reset', stream_id: streamId, code, message });
+        const dc = this.dc;
+        if (this.sendControl({ type: 'stream_reset', stream_id: streamId, code, message })) return;
+        if (dc !== null && dc.readyState === 'open' && this.onSendFailed) this.onSendFailed(dc);
     }
 }
 
@@ -562,11 +579,11 @@ export class ProxyRequests {
 
         const isOpen = () => this.swsp.open;
 
-        // The device stopped the stream, or the channel would not take a frame of it: either way
-        // the body has a hole now, and the device is told the stream is over.
+        // The device stopped the stream, which it then knows; or the channel would not take a
+        // frame of it, the body has a hole, and the device is told the stream is over.
         const stopUpload = () => {
             if (!isOpen()) return failUpload('Connection lost');
-            this.swsp.resetStream(streamId, 'send_failed', 'the upload stopped');
+            if (this.swsp.credit.has(streamId)) this.swsp.resetStream(streamId, 'send_failed', 'the upload stopped');
             return failUpload('Upload stopped by device');
         };
 
@@ -791,8 +808,15 @@ export class SocketBridge {
         if (!s) return;
         this.streams.delete(msg.streamId);
         const streamId = msg.streamId;
-        this.swsp.queueOnStream(s, streamId, [[FLAG_FIN, new Uint8Array(0)]])
-            .then(() => this.swsp.dropCredit(streamId));
+        // A FIN that did not go, itself or because a message before it did not, on a stream
+        // the device still holds: the reset says the end in its place.
+        this.swsp.queueOnStream(s, streamId, [[FLAG_FIN, new Uint8Array(0)]]).then((sent) => {
+            if (!sent && this.swsp.open && this.swsp.credit.has(streamId)) {
+                this.swsp.resetStream(streamId, 'send_failed', 'the close could not be sent');
+            } else {
+                this.swsp.dropCredit(streamId);
+            }
+        });
         // The close event comes from here: without it the socket sat in CLOSING and onclose never
         // ran.
         SocketBridge.post(s.page, {

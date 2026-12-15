@@ -1719,11 +1719,12 @@ function main() {
         const s = stream;
         s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
             // Not sent though this stream and its channel are still there: the channel would not
-            // take a frame. Input with a piece missing must not go on as if whole: the stream ends
-            // as on a reset from the engine.
+            // take a frame, and input with a piece missing must not go on as if whole. This page
+            // has the one stream and no way to open another, so losing it is losing the
+            // connection: it ends as on a closed channel, and the dashboard decides what follows.
+            // Not as a stream the engine ended: the shell is alive.
             if (sent || stream !== s || !s.swsp.open) return;
-            s.swsp.resetStream(s.id, 'send_failed', 'input could not be sent');
-            frame.hooks.onStreamReset(s.id);
+            frame.onSendFailed(s.swsp.dc);
         });
     };
     // On a snapshot stream the engine answers a program's queries from its own terminal state;
@@ -3230,12 +3231,9 @@ function main() {
                 // Only where the keys already are: a reconnect that took them from a dashboard
                 // button tripped the focus guard.
                 if (document.hasFocus()) keysIn();
-                // A SYN the open channel would not take: no stream will ever answer, and the page
-                // says so rather than stay empty. On a channel no longer open the session ends.
-                if (!sent && swsp.open) {
-                    swsp.dropCredit(id);
-                    frame.hooks.onStreamReset(id);
-                }
+                // A SYN the open channel would not take: no stream will ever answer. The
+                // connection ends, as for input that did not go.
+                if (!sent && swsp.open) frame.onSendFailed(swsp.dc);
             },
             onStreamFrame(f) {
                 if (stream === null || f.streamId !== stream.id) return;

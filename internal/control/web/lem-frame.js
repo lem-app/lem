@@ -694,11 +694,13 @@ export class ResourceFrame {
         dc.onclose = () => { if (pc === this.pc) this.teardown('closed'); };
     }
 
-    // A frame that could not be sent: the channel is gone, whether or not a close event ever
-    // says so, and the connection ends as it does on one. Not from inside the send: its caller
-    // (a session's hook, opening its stream) first finishes what it was doing, so the end finds
-    // the state it clears complete. Only for the channel still attached: by then a teardown,
-    // which sends nothing, may have come first, from another failed send or the close event.
+    // A frame that could not be sent, and with it the connection: the channel is gone, whether
+    // or not a close event ever says so, or it is open and refused what cannot be done without
+    // (the end of a stream, a terminal's one stream). The connection ends as on a closed
+    // channel. Not from inside the send: its caller (a session's hook, opening its stream) first
+    // finishes what it was doing, so the end finds the state it clears complete. Only for the
+    // channel still attached: by then a teardown, which sends nothing, may have come first, from
+    // another failed send or the close event.
     onSendFailed(dc) {
         if (dc !== this.swsp.dc) return;
         queueMicrotask(() => {
