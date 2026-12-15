@@ -32,8 +32,8 @@ type Screen interface {
 	// and the title. A reader that takes it, and then the bytes handed on after the offset,
 	// sees what a reader of all of them sees. It is one text, with no places marked where it
 	// may be divided. nil is no snapshot, not one of an empty terminal: the screen is closed,
-	// has ended, or failed while it was describing itself. It may wait for other terminals'
-	// snapshots to be made first.
+	// has ended, or failed while it was describing itself. A screen that makes its snapshots
+	// in turn with other terminals' is a turns as well, and is then asked through that.
 	Snapshot() []byte
 	// Resize changes the size, or refuses a size the screen has no memory for and stays as
 	// it was. A screen that fails in the middle of it and begins again does not refuse: that
@@ -50,6 +50,19 @@ type Screen interface {
 	// Memory is what the screen and its scrollback hold, in bytes.
 	Memory() uint64
 	Close()
+}
+
+// turns is a screen whose snapshots are made a few at a time among all the terminals of a
+// holder. Turn waits for this screen's turn, and done gives it up; TryTurn takes one only if
+// it is free at once; Composed is Snapshot for whoever has the turn, and waits for no other
+// terminal. The holder waits for a turn holding nothing of the terminal's, so that a terminal
+// whose snapshot waits behind others goes on reading its program, taking a size and ending;
+// and it waits for the terminal holding no turn, so that a terminal that is slow to be had
+// keeps no other from its snapshots.
+type turns interface {
+	Turn() (done func())
+	TryTurn() (done func(), ok bool)
+	Composed() []byte
 }
 
 // NewScreen makes the emulator of a new terminal. The emulator bounds its own memory, a

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -68,6 +69,33 @@ func (c *counted) Write(p []byte) ([]byte, uint64) {
 
 func (c *counted) Snapshot() []byte {
 	snap := c.Screen.Snapshot()
+	if snap == nil {
+		return nil
+	}
+	return fmt.Appendf(snap, "\x1b_account %d %d\x1b\\", c.ground, c.hash)
+}
+
+// The emulator's turns are the counted screen's: the holder asks through them when it can.
+func (c *counted) Turn() func() {
+	if q, ok := c.Screen.(turns); ok {
+		return q.Turn()
+	}
+	return func() {}
+}
+
+func (c *counted) TryTurn() (func(), bool) {
+	if q, ok := c.Screen.(turns); ok {
+		return q.TryTurn()
+	}
+	return func() {}, true
+}
+
+func (c *counted) Composed() []byte {
+	q, ok := c.Screen.(turns)
+	if !ok {
+		return c.Snapshot()
+	}
+	snap := q.Composed()
 	if snap == nil {
 		return nil
 	}
@@ -324,15 +352,19 @@ func TestCopyOnAViewIsRefusedByTheClient(t *testing.T) {
 	}
 }
 
-// What the emulator lets through as an answer, as this test reads it: a control sequence of
-// numbers, a setting's or the terminal's name in a device control string, a colour.
-var answerRe = regexp.MustCompile(`^(?:\x1b\[[<=>?]?[0-9;:]*[ $]?[@-Z\\^-~]|\x1bP[01]\$r[0-9;:]*[ "$]?[a-zA-Z]?\x1b\\|\x1bP>\|[A-Za-z0-9 ._()-]{1,48}\x1b\\|\x1b\][0-9]{1,4};(?:[0-9]{1,3};)?rgb:[0-9a-fA-F/]+(?:\x07|\x1b\\))*$`)
+// The forms of answer the emulator passes on, one after another and no wider than its own
+// gate has them: a control sequence of numbers, a setting's or the terminal's name in a
+// device control string, a colour of three hex parts.
+var answerRe = regexp.MustCompile(`^(?:\x1b\[[<=>?]?[0-9;:]*[ $]?[@-Z\\^-~]|\x1bP[01]\$r[0-9;:]*[ "$]?[a-zA-Z]?\x1b\\|\x1bP>\|[A-Za-z0-9 ._()-]{1,48}\x1b\\|\x1b\][0-9]{1,4};(?:[0-9]{1,3};)?rgb:[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}(?:\x07|\x1b\\))+$`)
 
-// The pin for the control that an answer typed at the program never carries text the
-// program chose. The planted attack: a program that gives the terminal a title, a directory
-// and a status, and then asks every question whose answer could hold them. The control: what
-// arrives at the program's terminal as input is answers of numbers and fixed names alone.
-func TestAnswersCarryNoProgramText(t *testing.T) {
+// A program that gives the terminal a title, a directory and a status, and then asks every
+// question whose answer could hold them, is typed answers of numbers and fixed names alone,
+// and is answered at all: the answers do arrive through the holder. This shows the pair on
+// what the library answers today. It does not fail when the gate on answers is taken away,
+// because the library pinned here answers none of these with the program's text; what holds
+// against a library that would is pinned in the emulator's package, by its test of forged
+// answers and by its test of one typed at a shell through the holder.
+func TestProgramIsTypedAnswersAlone(t *testing.T) {
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
@@ -787,11 +819,12 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 		n, hash := f.state()
 		fn, fh := fresh.state()
 		f.mu.Lock()
-		output := f.output
+		output, first := f.output, f.first
 		f.mu.Unlock()
-		if f.snapshots() != 1 || output != total || n != total || fn != total || hash != fh || f.failed() != nil {
-			t.Errorf("a slow typist alone was sent %d snapshots and %d of %d bytes as output (%v); it has %d with hash %x, a fresh snapshot %d with %x",
-				f.snapshots(), output, total, f.failed(), n, hash, fn, fh)
+		// Every byte after its first snapshot's offset, as output: none came in a second.
+		if f.snapshots() != 1 || first+output != total || n != total || fn != total || hash != fh || f.failed() != nil {
+			t.Errorf("a slow typist alone was sent %d snapshots, the first at %d, and %d of %d bytes as output (%v); it has %d with hash %x, a fresh snapshot %d with %x",
+				f.snapshots(), first, output, total, f.failed(), n, hash, fn, fh)
 		}
 		if st.Pauses == 0 {
 			t.Errorf("the reader never waited for the typist (%+v): the test shows nothing", st)
@@ -819,7 +852,7 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 		fn, fh := fresh.state()
 		kn, kh := fast.state()
 		slow.mu.Lock()
-		output := slow.output
+		output, first := slow.output, slow.first
 		slow.mu.Unlock()
 		// How many snapshots it was sent is not held to one: the rule is the same for both,
 		// and whichever of two typists is a queue behind while the other has nothing waiting
@@ -827,8 +860,8 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 		if kn != total || kh != fh || fast.failed() != nil {
 			t.Errorf("the typist that keeps up has %d of %d bytes, hash %x for %x (%v)", kn, total, kh, fh, fast.failed())
 		}
-		if slow.snapshots() < 2 || output >= total {
-			t.Errorf("the slow typist was sent %d snapshots and %d of %d bytes as output: the program waited for it", slow.snapshots(), output, total)
+		if slow.snapshots() < 2 || first+output >= total {
+			t.Errorf("the slow typist was sent %d snapshots, the first at %d, and %d of %d bytes as output: the program waited for it", slow.snapshots(), first, output, total)
 		}
 		if n != total || fn != total || hash != fh || slow.failed() != nil {
 			t.Errorf("the slow typist ends with %d bytes and hash %x (%v); a fresh snapshot has %d with %x; the screen %d", n, hash, slow.failed(), fn, fh, total)
@@ -852,6 +885,39 @@ func pooled(t *testing.T, lim screen.Limits, holder Limits) (*holderProc, *scree
 		})
 	})
 	return h, pool
+}
+
+// A shell that cannot be started because the machine or the user has no process, terminal
+// device or file left is a machine with no room, which may have room again; anything else
+// is the holder's failure. The log says which, in different words.
+func TestStartFailuresAreToldApart(t *testing.T) {
+	var log []string
+	s := &Server{cfg: Config{Logf: func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) }}}
+	for _, c := range []struct {
+		err  error
+		code Code
+	}{
+		{&os.PathError{Op: "open", Path: "/dev/ptmx", Err: syscall.EMFILE}, CodeExhausted},
+		{&os.PathError{Op: "open", Path: "/dev/ptmx", Err: syscall.ENFILE}, CodeExhausted},
+		{&os.PathError{Op: "open", Path: "/dev/ptmx", Err: syscall.ENOSPC}, CodeExhausted},
+		{&os.PathError{Op: "fork/exec", Path: "/bin/sh", Err: syscall.EAGAIN}, CodeExhausted},
+		{&os.PathError{Op: "fork/exec", Path: "/bin/sh", Err: syscall.ENOMEM}, CodeExhausted},
+		{&os.PathError{Op: "fork/exec", Path: "/bin/sh", Err: syscall.ENOENT}, CodeInternal},
+		{&os.PathError{Op: "fork/exec", Path: "/bin/sh", Err: syscall.EACCES}, CodeInternal},
+	} {
+		if e := s.noStart("t1", c.err); e.Code != c.code {
+			t.Errorf("%v is reported as %q", c.err, e.Code)
+		}
+	}
+	full := s.noScreen("t1", fmt.Errorf("%w: an instance got no memory", screen.ErrFull))
+	broken := s.noScreen("t1", errors.New("the module would not start"))
+	if full.Code != CodeExhausted || broken.Code != CodeInternal {
+		t.Errorf("a full pool is reported as %q and a failure as %q", full.Code, broken.Code)
+	}
+	if len(log) != 8 || !strings.Contains(log[0], "no process, terminal device or file left") ||
+		!strings.Contains(log[5], "the shell could not be started") || !strings.Contains(log[7], "the emulator failed to make it") {
+		t.Errorf("the log does not tell them apart: %q", log)
+	}
 }
 
 // watch notes the most the pool, and the holder's screens by their own account, ever hold,

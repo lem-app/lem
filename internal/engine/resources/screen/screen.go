@@ -303,20 +303,29 @@ func (p *Pool) fit(cur *Screen, room uint64) {
 			if p.Memory()+room <= want {
 				return
 			}
-			if s != cur && !s.mu.TryLock() {
-				continue
-			}
-			if s.shrink() {
+			if p.shrunk(s, s != cur) {
 				cut = true
-			}
-			if s != cur {
-				s.mu.Unlock()
 			}
 		}
 		if !cut {
 			return
 		}
 	}
+}
+
+// shrunk cuts s's scrollback once. Another terminal's screen is locked for
+// it, and passed over when it is busy. However the cut ends the lock is
+// given back, and a failure in it is that terminal's: it ends there, and
+// neither holds its lock for good nor ends the terminal that asked for room.
+func (p *Pool) shrunk(s *Screen, other bool) bool {
+	if other {
+		if !s.mu.TryLock() {
+			return false
+		}
+		defer s.mu.Unlock()
+		defer func() { s.rescue(recover()) }()
+	}
+	return s.shrink()
 }
 
 // Effects is what a program's output asked of the terminal beyond drawing.

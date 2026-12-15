@@ -391,6 +391,52 @@ func (t *term) pace() {
 	}
 }
 
+// snapping returns with scrMu held and the terminal's turn to have a snapshot made, where its
+// screen makes them a few at a time among all terminals'; done gives the turn up. held says
+// that the caller holds scrMu already.
+//
+// Neither is ever waited for while the other is held. A turn kept while waiting for scrMu
+// would be kept for as long as the terminal's program can hold its reader in the screen, and
+// two such would leave no other terminal a snapshot; scrMu kept while waiting for a turn would
+// stop this terminal's reader for as long as other terminals' snapshots take. So one is
+// waited for with nothing held and the other then taken only if it is free at once, in turn.
+// scrMu is tried first: a mutex is handed to whoever has waited for it, so one section of the
+// reader's is the most that wait takes, and a turn is then free unless the holder is making
+// as many snapshots as it may at that moment. When it is, the wait is for a turn, which is
+// given in the order asked for, and scrMu is free then unless the reader is in the screen at
+// that moment. Nothing bounds how often both can miss while the terminal floods and the
+// holder's turns are all in use; each round waits for one of the two, so none spins, and what
+// is missed is a later snapshot for this subscriber alone.
+func (t *term) snapping(held bool) (done func()) {
+	for {
+		if !held {
+			t.scrMu.Lock()
+		}
+		held = false
+		q := t.turns()
+		if q == nil {
+			return func() {}
+		}
+		if done, ok := q.TryTurn(); ok {
+			return done
+		}
+		t.scrMu.Unlock()
+		done = q.Turn()
+		if t.scrMu.TryLock() {
+			return done
+		}
+		done()
+	}
+}
+
+// turns is the terminal's screen where its snapshots are made in turn with others', or nil.
+func (t *term) turns() turns {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	q, _ := t.scr.(turns)
+	return q
+}
+
 // call asks fn of the terminal's screen, with scrMu held and mu not. A screen that panics ends
 // its own terminal and no other: false, and the terminal is lost.
 func (t *term) call(fn func(Screen)) (ok bool) {
@@ -404,8 +450,9 @@ func (t *term) call(fn func(Screen)) (ok bool) {
 		if recover() != nil {
 			ok = false
 			t.mu.Lock()
-			t.fail()
+			after := t.fail()
 			t.mu.Unlock()
+			after()
 		}
 	}()
 	fn(scr)
@@ -413,18 +460,25 @@ func (t *term) call(fn func(Screen)) (ok bool) {
 }
 
 // fail ends a terminal whose screen can no longer be trusted, with both locks held. What the
-// screen panicked with may hold what the terminal showed, so none of it is logged.
-func (t *term) fail() {
+// screen panicked with may hold what the terminal showed, so none of it is logged. after is
+// for the caller to run once it has let go of mu: closing a screen can wait for another
+// terminal that is cutting this one's scrollback, and a log can wait for whatever reads it,
+// and neither may keep a status, a list, an attach or a typist's key waiting. It may still
+// run with scrMu held, where only this terminal's reader, resizes and snapshots wait.
+func (t *term) fail() (after func()) {
 	if t.lost {
-		return
+		return func() {}
 	}
-	t.srv.logf("holder: %s: its screen failed; the terminal is lost", t.id)
-	if scr := t.scr; scr != nil {
-		// Whatever it still holds outside the holder's own memory is given back.
-		func() {
-			defer func() { _ = recover() }()
-			scr.Close()
-		}()
+	scr := t.scr
+	after = func() {
+		t.srv.logf("holder: %s: its screen failed; the terminal is lost", t.id)
+		if scr != nil {
+			// Whatever it still holds outside the holder's own memory is given back.
+			func() {
+				defer func() { _ = recover() }()
+				scr.Close()
+			}()
+		}
 	}
 	t.scr, t.tail, t.lost = nil, nil, true
 	bye := jsonFrame(msgErr, errf(CodeInternal, "the terminal is lost"))
@@ -438,26 +492,27 @@ func (t *term) fail() {
 		s.stale, s.last = false, true
 	}
 	go t.kill()
+	return after
 }
 
 // faulted looks at what the screen said of itself after a call, with both locks held: every
 // call into a screen is followed by one. A screen that cannot go on ends the terminal: false.
 // One that was begun again empty no longer holds what the subscribers were sent, so each of
 // them is owed a snapshot before anything more, at once and in place of whatever was on its
-// way. What the fault says may hold what the terminal showed, so it is not logged.
-func (t *term) faulted(err error) (ok bool) {
+// way. What the fault says may hold what the terminal showed, so it is not logged. after is
+// for the caller to run once it has let go of mu, as fail's is.
+func (t *term) faulted(err error) (ok bool, after func()) {
 	if t.scr == nil {
-		return false
+		return false, func() {}
 	}
 	if err == nil || err == t.fault {
-		return true
+		return true, func() {}
 	}
 	t.fault = err
 	if errors.Is(err, screen.ErrEnded) {
-		t.fail()
-		return false
+		return false, t.fail()
 	}
-	t.srv.logf("holder: %s: its screen failed and was begun again empty", t.id)
+	after = func() { t.srv.logf("holder: %s: its screen failed and was begun again empty", t.id) }
 	t.srv.restarts.Add(1)
 	for s := range t.subs {
 		if s.last || s.gone {
@@ -470,7 +525,7 @@ func (t *term) faulted(err error) (ok bool) {
 		// way out, and its end would be taken for the end of a snapshot of this screen.
 		s.synced = false
 	}
-	return true
+	return true, after
 }
 
 // outFrames is p as output frames, none longer than a frame may be: a screen may hand on more
@@ -505,11 +560,12 @@ func (t *term) feed(p []byte) {
 		return
 	}
 	t.mu.Lock()
-	if !t.faulted(fault) {
-		t.mu.Unlock()
+	ok, after := t.faulted(fault)
+	t.mu.Unlock()
+	after()
+	if !ok {
 		return
 	}
-	t.mu.Unlock()
 	if len(e.Reply) > 0 {
 		// Not waited for: a program that floods and reads nothing must not stop its own reader.
 		t.typed(e.Reply, nil)
@@ -616,11 +672,13 @@ func (t *term) mayCut(s *sub, now time.Time) bool {
 }
 
 // cut gives s a snapshot and, from the snapshot's offset, everything after it. The caller
-// holds scrMu, and so does the reader for as long as output is on its way from the screen to
-// the subscribers: no byte falls between the snapshot and the stream, and none comes twice.
+// has the terminal's turn (see snapping) and holds scrMu, and so does the reader for as long as
+// output is on its way from the screen to the subscribers: no byte falls between the snapshot
+// and the stream, and none comes twice.
 //
 // The snapshot itself is made without mu, which is what a status, an attach and a typist's
-// key need: making one can take long, and can wait for other terminals' snapshots. Everything
+// key need: making one can take long. The wait for other terminals' snapshots is over before
+// scrMu is taken, so the terminal's reader waits only while its own is made. Everything
 // the snapshot must agree with (the offset, the bytes after it, the size, the title) changes
 // only under scrMu, so it is read after the snapshot is there and is still the screen's.
 //
@@ -652,13 +710,23 @@ func (t *term) cut(s *sub, force bool) bool {
 	var snap []byte
 	var fault error
 	made := t.call(func(scr Screen) {
-		snap = scr.Snapshot()
+		if q, ok := scr.(turns); ok {
+			snap = q.Composed()
+		} else {
+			snap = scr.Snapshot()
+		}
 		fault = scr.Fault()
 	})
 
+	after := func() {}
+	defer func() { after() }()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if before := t.fault; !made || !t.faulted(fault) || t.fault != before || snap == nil || s.gone {
+	ok, before := made, t.fault
+	if made {
+		ok, after = t.faulted(fault)
+	}
+	if !ok || t.fault != before || snap == nil || s.gone {
 		// The screen failed in making it, or had none to give: nothing is sent, and every
 		// subscriber it failed for, this one too, is owed the next.
 		t.srv.chargeSnap(-guess, s.view)
@@ -747,9 +815,10 @@ func (s *sub) run() {
 		}
 		if len(s.snap) == 0 && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
 			t.mu.Unlock()
-			t.scrMu.Lock()
+			done := t.snapping(false)
 			t.cut(s, false)
 			t.scrMu.Unlock()
+			done()
 			t.mu.Lock()
 			if s.gone {
 				t.mu.Unlock()
@@ -1010,8 +1079,10 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 			return nil, false
 		}
 		t.mu.Lock()
-		defer t.mu.Unlock()
-		return err, t.faulted(fault)
+		ok, after := t.faulted(fault)
+		t.mu.Unlock()
+		after()
+		return err, ok
 	}
 	err, alive := ask(a.cols, a.rows)
 	if !alive {
@@ -1251,6 +1322,7 @@ func (t *term) wait() {
 	// Every subscriber that is owed a snapshot is made its last one, each tried once: one
 	// may arrive while another's is made.
 	tried := map[*sub]bool{}
+	var done func()
 	for {
 		var owed *sub
 		for s := range t.subs {
@@ -1264,8 +1336,16 @@ func (t *term) wait() {
 		}
 		tried[owed] = true
 		t.mu.Unlock()
+		if done == nil {
+			// Waited for like any other, and then kept for all of the last snapshots, which
+			// are made one after another with nothing waited for between them.
+			done = t.snapping(true)
+		}
 		t.cut(owed, true)
 		t.mu.Lock()
+	}
+	if done != nil {
+		done()
 	}
 	bye := jsonFrame(msgExit, exitMsg{ExitCode: t.exitCode, Signal: t.signal})
 	for s := range t.subs {
@@ -1277,15 +1357,18 @@ func (t *term) wait() {
 		s.enqueue(bye)
 		s.stale, s.last = false, true
 	}
-	if scr := t.scr; scr != nil {
+	scr := t.scr
+	t.scr, t.tail = nil, nil
+	t.mu.Unlock()
+	t.scrMu.Unlock()
+	if scr != nil {
+		// Outside both: closing may wait for the screen while another terminal cuts its
+		// scrollback.
 		func() {
 			defer func() { _ = recover() }()
 			scr.Close()
 		}()
 	}
-	t.scr, t.tail = nil, nil
-	t.mu.Unlock()
-	t.scrMu.Unlock()
 	close(t.done)
 }
 
