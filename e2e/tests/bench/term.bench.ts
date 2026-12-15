@@ -737,13 +737,14 @@ function report(r: Results): string {
   if (r.attach !== undefined) {
     o.push('## 4. Attach and reattach', '');
     o.push(
-      `The clock starts just before the page is reloaded, or before the press on Resume for a terminal whose pane was closed, on the test runner's wall clock; it stops on the frame's (the same host's). **Frame** is the terminal frame's document starting, **connected** its peer connection saying it is connected, **first** the first message on the data channel, **correct** the rows of xterm's buffer matching what the terminal showed before (checked every 4 ms), **render** xterm's render of them. One attach thrown away first, ${ATTACHES} kept.`,
+      `The clock starts just before the page is reloaded, or before the press on Resume for a terminal whose pane was closed, on the test runner's wall clock; it stops on the frame's (the same host's). **Frame** is the terminal frame's document starting, **connected** its peer connection saying it is connected, **first** the first message on the data channel, **correct** the rows of xterm's buffer matching what the terminal showed before (checked every 4 ms), **render** xterm's render of them. One attach thrown away first, ${ATTACHES} kept: the control plane allows 12 connections to one terminal in five minutes, so the sample is small and no percentile is given.`,
       '',
     );
     for (const [name, a] of Object.entries(r.attach)) {
-      o.push(`### ${name}`, '', `how | stop | ${LAT_HEAD}`, `--- | --- | ${LAT_RULE}`);
+      o.push(`### ${name}`, '', 'how | stop | median | min | max | n', '--- | --- | ---: | ---: | ---: | ---:');
       for (const [how, x] of [['page reloaded', a.reload], ['Resume pressed', a.resume]] as const) {
-        o.push(`${how} | frame | ${lat(x.frame)}`, `${how} | connected | ${lat(x.connected)}`, `${how} | first | ${lat(x.first)}`, `${how} | correct | ${lat(x.correct)}`, `${how} | render | ${lat(x.rendered)}`);
+        const few = (v: Sum) => `${f1(v.p50)} | ${f1(v.min)} | ${f1(v.max)} | ${v.n}`;
+        o.push(`${how} | frame | ${few(x.frame)}`, `${how} | connected | ${few(x.connected)}`, `${how} | first | ${few(x.first)}`, `${how} | correct | ${few(x.correct)}`, `${how} | render | ${few(x.rendered)}`);
       }
       o.push('', `After the attach xterm holds ${a.resume.scrollback} rows of scrollback itself. Load average ${a.resume.load}.`);
       if (a.history !== undefined) o.push(`One turn of the wheel upwards gave: ${a.history.how}; ${a.history.lines} lines after ${a.history.ms} ms (seen from outside the page every 20 ms).`);
