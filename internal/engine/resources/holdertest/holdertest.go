@@ -35,6 +35,9 @@ type Holder struct {
 // Start runs a holder until the test ends. Its shells are /bin/sh in a home of their own.
 func Start(t testing.TB) *Holder {
 	t.Helper()
+	if !testing.Testing() {
+		panic("holdertest is for tests only")
+	}
 	// Short: a socket's path is limited to about a hundred bytes.
 	root, err := os.MkdirTemp("", "lh")
 	if err != nil {

@@ -3,7 +3,7 @@
 
 package resources
 
-import "flag"
+import "testing"
 
 // A Fault is one control of a terminal attachment, taken away so that a test can watch what
 // the control was for happen.
@@ -17,9 +17,10 @@ const (
 )
 
 // PlantFault is for tests of the stream path that live outside this package, and for nothing
-// else: it panics in a binary that is not a test's.
+// else: it panics in a binary that is not a test's, before it has touched anything. What it
+// takes away is taken from this manager alone.
 func (m *Manager) PlantFault(f Fault) {
-	if flag.Lookup("test.v") == nil {
+	if !testing.Testing() {
 		panic("resources: PlantFault outside a test")
 	}
 	switch f {
