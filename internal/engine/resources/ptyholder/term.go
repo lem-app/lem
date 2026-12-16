@@ -155,9 +155,10 @@ const (
 	// A pace measured longer ago than this, while the connection has kept up since, says
 	// nothing of it now.
 	paceKept = time.Second
-	// A write that begins this soon after the last ended follows it: the writer had the next
-	// one ready.
-	backToBack = time.Millisecond
+	// A write that waited this long waited for the link; a shorter one found room.
+	blocked = 100 * time.Microsecond
+	// Whatever is measured, scrollback owed to a subscriber that keeps up comes within this.
+	wholeMost = 5 * time.Second
 	// A subscriber sent the screen alone is owed the whole once it has kept up this long; a
 	// whole one goes no sooner than wholeGap after the last, and takes no more than one part
 	// in wholeShare of what the subscriber's connection takes (see wholeDue).
@@ -303,8 +304,9 @@ type sub struct {
 	pace      float64
 	paceBytes int64
 	paceTook  time.Duration
-	// When its last write ended, and when its pace was last measured; its writer's own.
-	wrote, paceAt time.Time
+	// Bytes it took at once, and when its pace was last measured.
+	freeBytes int64
+	paceAt    time.Time
 	// Its last snapshot was the screen alone, and it is owed the whole (whole): the scrollback
 	// it skipped. Since when it has been owed it, and when the last whole one was written.
 	screenOnly, whole    bool
@@ -357,29 +359,29 @@ func (s *sub) lag() int64 {
 // drained counts n bytes written to s's connection in took. Only writes that waited are a
 // measure of its pace: one the kernel took at once says only that there was room.
 func (s *sub) drained(n int, took time.Duration) {
-	s.paceBytes += int64(n)
-	s.paceTook += took
-	switch {
-	case s.paceTook >= paceSpan:
-		s.pace, s.paceAt = float64(s.paceBytes)/s.paceTook.Seconds(), time.Now()
-	case s.paceBytes >= fastBytes*s.t.srv.lim.Lag:
-		// Taken with hardly a wait: as fast as it comes. A connection that waited now and
-		// then, but less than paceSpan in all, is taken at the pace it showed.
-		if s.paceTook < paceSpan/4 {
+	if took < blocked {
+		// Taken at once: room says nothing of the link's pace, and many such bytes with
+		// hardly a wait between them say it takes all it is given.
+		s.freeBytes += int64(n)
+		if s.freeBytes >= fastBytes*s.t.srv.lim.Lag && s.paceTook < paceSpan/4 {
 			s.pace = 0
-		} else {
-			s.pace, s.paceAt = float64(s.paceBytes)/s.paceTook.Seconds(), time.Now()
+			s.paceBytes, s.paceTook, s.freeBytes = 0, 0, 0
 		}
-	default:
 		return
 	}
-	s.paceBytes, s.paceTook = 0, 0
+	s.paceBytes += int64(n)
+	s.paceTook += took
+	if s.paceTook >= paceSpan {
+		s.pace, s.paceAt = float64(s.paceBytes)/s.paceTook.Seconds(), time.Now()
+		s.paceBytes, s.paceTook, s.freeBytes = 0, 0, 0
+	}
 }
 
 // wholeDue says whether s, sent the screen alone, may be sent the whole now. It has kept up
 // for keptUp, it is wholeGap since the last whole one, and the whole one is no more than one
-// part in wholeShare of what its connection has taken since it was first owed it. Live output comes first: the scrollback is paid for when the
-// link can afford it. A connection whose pace is not known takes all it is given at once.
+// part in wholeShare of what its connection has taken since it was first owed it. Live output
+// comes first: the scrollback is paid for when the link can afford it, and within wholeMost
+// whatever its pace was measured at.
 func (s *sub) wholeDue(now time.Time) bool {
 	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp {
 		return false
@@ -387,8 +389,9 @@ func (s *sub) wholeDue(now time.Time) bool {
 	if !s.wholeDone.IsZero() && now.Sub(s.wholeDone) < wholeGap {
 		return false
 	}
-	if now.Sub(s.t.lastFeed) >= wholeGap {
-		// The program has stopped: the link has nothing else to do.
+	if now.Sub(s.t.lastFeed) >= wholeGap || now.Sub(s.owedSince) >= wholeMost {
+		// The program has stopped, and the link has nothing else to do; or it has been owed
+		// long enough that no estimate holds it back further.
 		return true
 	}
 	if s.pace <= 0 || now.Sub(s.paceAt) >= paceKept {
@@ -1143,14 +1146,7 @@ func (s *sub) run() {
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 		began := time.Now()
 		_, err := s.conn.Write(f)
-		ended := time.Now()
-		// Writes one after another with the next one ready are the connection's own time:
-		// what passed since the last ended counts, not only the wait in this one.
-		took := ended.Sub(began)
-		if since := ended.Sub(s.wrote); since < took+backToBack {
-			took = since
-		}
-		s.wrote = ended
+		took := time.Since(began)
 		t.mu.Lock()
 		s.drained(len(f), took)
 		sh := s.writingShot

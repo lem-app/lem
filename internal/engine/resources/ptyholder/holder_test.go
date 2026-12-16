@@ -477,6 +477,12 @@ func (f *follower) saw(s string) bool {
 	return bytes.Contains(f.text, []byte(s))
 }
 
+func (f *follower) sawInSnapshot(s string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return bytes.Contains(f.lastSnap, []byte(s))
+}
+
 func (f *follower) shown() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -573,7 +579,8 @@ func run(t *testing.T, ty *Typist, f *follower, command, mark string) {
 	if err := ty.Input([]byte(command + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, fmt.Sprintf("%q after %q", mark, command), func() bool { return f.saw(mark) })
+	// The mark may come as output or, to a subscriber that skipped ahead, in a snapshot.
+	waitFor(t, fmt.Sprintf("%q after %q", mark, command), func() bool { return f.saw(mark) || f.sawInSnapshot(mark) })
 }
 
 func TestCreateTypeResizeExit(t *testing.T) {

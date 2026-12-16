@@ -883,7 +883,9 @@ func TestProgramIsNotHeldBackByATypist(t *testing.T) {
 // sent every byte once and no second snapshot, and the stalled one, once it reads again, the
 // screen as it stands.
 func TestStalledTypistHoldsNoOneBack(t *testing.T) {
-	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20}
+	// Room for a busy machine's pauses in the typist that reads: what is tested is that the
+	// stalled one holds no one back, not how short a pause skips a reader ahead.
+	lim := Limits{SubQueue: 1 << 20, TerminalQueue: 4 << 20, MachineQueue: 8 << 20, Snapshots: 64 << 20, Lag: 1 << 20}
 	h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
 	id := termID()
 	h.create(id)
@@ -1188,4 +1190,37 @@ func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
 		defer f.mu.Unlock()
 		return bytes.Contains(f.lastWhole, []byte("bursts-1-done")) && bytes.Contains(f.lastWhole, []byte("burst line 30,"))
 	})
+}
+
+// A typist that fell behind once, in a burst, and then keeps up with a program that writes a
+// little at a time, faster than a millisecond apart, is sent its scrollback within a few
+// seconds: the program's trickle is not taken for the pace of its link.
+func TestATrickleIsNotTakenForTheLinksPace(t *testing.T) {
+	h, _ := pooled(t, screen.Limits{}, Limits{})
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	f.rest.Store(int64(2 * time.Millisecond))
+	line := strings.Repeat("0123456789abcdef", 4)
+	tick := `perl -MTime::HiRes=usleep -e '$|=1; for (1..15000) { print "tick $_\n"; usleep(700) } print "ticks-", 1, "-done\n"'`
+	if err := ty.Input([]byte("yes " + line + " | head -n 22000; " + tick + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the screen alone", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.screens > 0 })
+	f.rest.Store(0)
+	waitFor(t, "the ticks", func() bool { return f.saw("tick ") })
+	began := time.Now()
+	for {
+		f.mu.Lock()
+		whole, done := bytes.Contains(f.lastWhole, []byte(line)), bytes.Contains(f.text, []byte("ticks-1-done"))
+		f.mu.Unlock()
+		if whole {
+			break
+		}
+		if done || time.Since(began) > 7*time.Second {
+			t.Fatalf("the typist kept up for %v and had no scrollback", time.Since(began))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Logf("the scrollback came %v after the typist caught up", time.Since(began))
 }

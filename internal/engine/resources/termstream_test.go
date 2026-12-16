@@ -342,7 +342,9 @@ func TestProgramIsNotHeldBackByASlowFrame(t *testing.T) {
 		t.Skip("five megabytes through the emulator take too long under the race detector")
 	}
 	parallel(t)
-	lim := ptyholder.Limits{}
+	// Room for a busy machine's pauses in the reader that keeps up: what is tested is that the
+	// stalled one holds no one back, not how short a pause skips a reader ahead.
+	lim := ptyholder.Limits{Lag: 1 << 20}
 	// About 5 MB of numbered lines, and a mark at the end.
 	const flood = "seq 1 700000; echo flood-$((6*7))\n"
 	slowly := func(s *TermStream, rest time.Duration) *collector {

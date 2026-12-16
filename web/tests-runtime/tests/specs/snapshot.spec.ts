@@ -287,6 +287,21 @@ test('scrolled up while a fresh snapshot is gathered: it waits for the bottom as
   expect(await syncOn(f)).toBe(false);
 });
 
+test('with something selected at the bottom, a fresh snapshot waits until the selection is gone', async ({ page }) => {
+  const f = await attached(page);
+  type T = { __lemT: { term: { select(c: number, r: number, n: number): void; clearSelection(): void; hasSelection(): boolean; buffer: { active: { baseY: number } } } } };
+  await f.evaluate(() => {
+    const term = (window as unknown as T).__lemT.term;
+    term.select(0, term.buffer.active.baseY, 4);
+  });
+  await host('do=fresh&lines=40');
+  await page.waitForTimeout(500);
+  expect(await f.evaluate(() => (window as unknown as T).__lemT.term.hasSelection()), 'the selection was cleared').toBe(true);
+  expect((await buffer(f)).lines).not.toContain('fresh $ live after fresh');
+  await f.evaluate(() => (window as unknown as T).__lemT.term.clearSelection());
+  await expect.poll(async () => (await buffer(f)).lines.slice(-2), { timeout: 10_000 }).toEqual(['fresh $ live after fresh', '$ ']);
+});
+
 test('scrolled up, what waits for the bottom is bounded: past HOLD.max it is drawn', async ({ page }) => {
   test.slow();
   const f = await attached(page);

@@ -435,8 +435,9 @@ export const RESYNC = Object.freeze({ gatherMax: 8 << 20, syncOn: '\x1b[?2026h',
 // waits is credited at this pace, so the engine keeps sending, the stream is never taken for one
 // that stopped, and the engine, finding the frame slow, sends a newer snapshot that replaces what
 // waits rather than every byte. What waits is bounded by max: past it, it is drawn, and the place
-// is lost. Output that large has as a rule pushed the place out of xterm's 5000 rows anyway.
-export const HOLD = Object.freeze({ rate: 128 << 10, tick: 100, max: 4 << 20 });
+// is lost. Output that large has as a rule pushed the place out of xterm's 5000 rows anyway. A
+// selection at the bottom is kept the same way, for selectionMs at the most each time.
+export const HOLD = Object.freeze({ rate: 128 << 10, tick: 100, max: 4 << 20, selectionMs: 10000 });
 
 // Every piece of a snapshot stream that xterm is handed something for is counted against the
 // stream's window until xterm has parsed it: a begin and an end are two bytes each, and each
@@ -3111,6 +3112,9 @@ function main() {
         const b = term.buffer.active;
         return b.type === 'normal' && b.viewportY < b.baseY;
     };
+    // A resync waits while the person is scrolled up, or has something selected: their place
+    // and their selection stay. A selection holds it for HOLD.selectionMs at the most.
+    const keepsPlace = (s) => scrolledUp() || (term.hasSelection() && (s.heldAt === 0 || performance.now() - s.heldAt < HOLD.selectionMs));
     // What waits for a person scrolled up (HOLD) is credited a little at a time, and handed to
     // the stream again, already credited, once they are back at the bottom.
     const holdTick = (s) => {
@@ -3118,7 +3122,7 @@ function main() {
             clearInterval(s.holdTimer);
             return;
         }
-        if (!scrolledUp()) {
+        if (!keepsPlace(s)) {
             unhold(s);
             return;
         }
@@ -3130,6 +3134,7 @@ function main() {
         }
     };
     const hold = (s) => {
+        s.heldAt = performance.now();
         s.held = [];
         s.heldBytes = 0;
         s.heldOwed = 0;
@@ -3137,6 +3142,7 @@ function main() {
     };
     const unhold = (s) => {
         clearInterval(s.holdTimer);
+        s.heldAt = 0;
         const frames = s.held;
         s.held = null;
         if (s.heldOwed > 0) s.swsp.onConsumed(s.id, s.heldOwed);
@@ -3192,7 +3198,7 @@ function main() {
         const swsp = stream.swsp;
         // A snapshot's chunks are output too: drawn in arrival order, and counted once parsed.
         const piece = stream.snapshot ? snapshotStep(stream.loading, view) : null;
-        if (piece === 'begin' && stream.drawn && !credited && scrolledUp()) {
+        if (piece === 'begin' && stream.drawn && !credited && keepsPlace(stream)) {
             hold(stream);
             holdFrame(stream, f);
             return;
@@ -3223,7 +3229,7 @@ function main() {
             g.frames.push(f);
             g.bytes += text.byteLength;
             parsed();
-            if (g.bytes > RESYNC.gatherMax && scrolledUp() && !credited) {
+            if (g.bytes > RESYNC.gatherMax && keepsPlace(stream) && !credited) {
                 toHold();
             } else if (g.bytes > RESYNC.gatherMax) {
                 // Too large to draw at once: drawn as it comes, as a first snapshot is.
@@ -3234,7 +3240,7 @@ function main() {
             return;
         }
         // What waited and is drawn now is drawn: past HOLD.max, scrolled up or not.
-        if (piece === 'end' && g !== null && scrolledUp() && !credited) {
+        if (piece === 'end' && g !== null && keepsPlace(stream) && !credited) {
             g.frames.push(f);
             toHold();
             stream.heldOwed += credit.bytes;
@@ -3381,7 +3387,7 @@ function main() {
                 snapshotEnd(false);
                 dropNotice();
                 // cid from the dashboard's own offer, never the engine's.
-                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
+                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldAt: 0, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
                 canScroll = null;
                 closeHistory();
                 canHistory = false;
