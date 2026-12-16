@@ -5,6 +5,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { ROWS_ON } from '../lib/screen.ts';
 import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, cellOf, grid } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
@@ -195,6 +196,7 @@ test('a drag that starts on text, which the first redraw replaces, scrolls all t
 });
 
 test('a drag over a full-screen program in tmux\'s pane (no history: the engine answers alt) asks the engine to scroll (tag 5); typing first returns to the live screen', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   await run(page, f, 'fullscreen', 'full screen');
@@ -345,6 +347,7 @@ for (const c of [
   { name: 'an engine that says so in its SYN reply, whatever its version reads: it scrolls', res: RES.termA, version: 'lem-0.1.3', scrolls: true, fullscreen: true },
 ]) {
   test(`touch scroll at a tmux prompt, ${c.name}`, async ({ page, browserName }) => {
+    test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
     await signIn(page);
     if (c.version !== null) {
       await setHooks(page, [`engine:${c.res.machine}:${c.version}`]);
@@ -384,6 +387,7 @@ for (const c of [
 // One scroll in flight; the next goes when the engine's output answers, with
 // what came meanwhile summed.
 test('a 20-row drag in tmux\'s screen over a full-screen program: the first scroll leaves once the engine says alt, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   await run(page, f, 'fullscreen', 'full screen');
@@ -403,6 +407,7 @@ test('a 20-row drag in tmux\'s screen over a full-screen program: the first scro
 // Each scroll is a tmux call on the engine. Touches every 2 ms are dispatched
 // in the frame itself, faster than Playwright can send them one by one.
 test('a fast drag against an engine that answers at once: at most one scroll an animation frame', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
   const { f } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   await run(page, f, 'fullscreen', 'full screen');

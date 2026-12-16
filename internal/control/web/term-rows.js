@@ -15,7 +15,7 @@
 // keys as it does for the byte stream. The mouse, when a program reads it,
 // is reported from here (draw-input.js), as xterm.js would report it.
 
-import { Ask, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY } from './rows.js';
+import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY } from './rows.js';
 import { RowRenderer } from './draw.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
 import { linkAt } from './draw-text.js';
@@ -23,8 +23,8 @@ import { linkAt } from './draw-text.js';
 export const ROWS_KEY = 'lem.term.rows.v1';
 // A program's copy and the bell, on a stream of frames.
 const TAG_COPY = 12, TAG_BELL = 13;
-// One more byte than term.js lets through, so that its own word for a copy too big is said.
-const COPY_MAX = 100 * 1024 + 1;
+// A copy one byte past what term.js takes, in base64: what it says no to with its own word.
+const TOO_LONG_B64 = Math.ceil((100 * 1024 + 1) / 3) * 4;
 
 export function rowsWanted(storage) {
     try {
@@ -415,19 +415,24 @@ export class RowsView {
 
     // copy takes a piece of a program's copy; the whole goes to term.js's own handler of OSC 52,
     // as it would come in output, so today's rule decides: the question, the user's grant,
-    // focus, the rate, the bound. Nothing is answered.
+    // focus, the rate, the bound. A copy the machine found too long comes as one past the bound,
+    // so the handler says so as it does today. Nothing is answered.
     copy(dat) {
-        if (dat.length < 2 || dat[1] > 1) return true;
-        this.copying ??= [];
-        this.copySize = (this.copySize ?? 0) + dat.length - 2;
-        if (this.copySize <= COPY_MAX) this.copying.push(dat.subarray(2));
-        if (dat[1] !== 1) return true;
-        const parts = this.copying, size = this.copySize;
-        this.copying = null;
-        this.copySize = 0;
-        if (size > COPY_MAX) return true;
+        let c;
+        try {
+            c = (this.copies ??= new CopyAssembler()).push(dat);
+        } catch (e) {
+            if (e instanceof RowsError) return true;
+            throw e;
+        }
+        if (c === null) return true;
+        if (c.tooLong) {
+            this.term.write(`\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
+            return true;
+        }
+        const bytes = new TextEncoder().encode(c.text);
         let bin = '';
-        for (const p of parts) for (let i = 0; i < p.length; i += 0x8000) bin += String.fromCharCode(...p.subarray(i, i + 0x8000));
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         this.term.write(`\x1b]52;c;${btoa(bin)}\x07`);
         return true;
     }

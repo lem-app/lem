@@ -68,6 +68,11 @@ func (s *session) framesWrite(id uint32, text string) bool {
 	// is term.js's to decide, as it is for output.
 	e := f.s.Effects()
 	for _, c := range e.Clipboard {
+		// An empty copy is one too long to take: only the fact goes.
+		if len(c) == 0 {
+			s.send(id, 0, wire.EncodeFramesCopyTooLong())
+			continue
+		}
 		for off := 0; off < len(c) || off == 0; off += framePieceMax {
 			end := min(off+framePieceMax, len(c))
 			s.send(id, 0, wire.EncodeFramesCopy(end == len(c), c[off:end]))
