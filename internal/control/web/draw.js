@@ -457,10 +457,14 @@ export class RowRenderer {
     }
 
     // cellAt is the cell under a point of the page, kept to the grid.
-    cellAt(clientX, clientY) {
+    // laidOut: the point was moved to where it lies in the grid as laid out, before a scale
+    // drew it smaller (term.js does so for mouse and wheel events): read against the box's own
+    // size, not its drawn one.
+    cellAt(clientX, clientY, laidOut = false) {
         const r = this.root.getBoundingClientRect();
         const cols = this.cells.cols, rows = this.cells.rows;
-        const x = Math.floor(((clientX - r.left) / r.width) * cols), y = Math.floor(((clientY - r.top) / r.height) * rows);
+        const w = laidOut ? this.root.offsetWidth || r.width : r.width, h = laidOut ? this.root.offsetHeight || r.height : r.height;
+        const x = Math.floor(((clientX - r.left) / w) * cols), y = Math.floor(((clientY - r.top) / h) * rows);
         return { x: Math.min(cols - 1, Math.max(0, x)), y: Math.min(rows - 1, Math.max(0, y)) };
     }
 

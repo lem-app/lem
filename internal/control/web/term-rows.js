@@ -240,6 +240,16 @@ export class RowsView {
         // The grid's box is xterm.js's screen's at once, before the frame of a new size comes:
         // the page lays out by it, and the rows are drawn into it.
         this.boxed = term.onResize(() => this.box());
+        // The rows draw in xterm.js's cell: when term.js changes its font (its own size, a pinch,
+        // a view or another window's size drawn smaller), xterm.js lays out again and renders,
+        // and the rows take the new cell.
+        this.cellWatch = term.onRender(() => {
+            const c = term._core?._renderService?.dimensions?.css?.cell;
+            if (!c || (c.width === this.cellW && c.height === this.cellH)) return;
+            this.cellW = c.width;
+            this.cellH = c.height;
+            r.setFont(term.options.fontFamily, term.options.fontSize);
+        });
         this.box();
         this.asm = new FrameAssembler();
         this.modes = -1;
@@ -255,6 +265,8 @@ export class RowsView {
         this.r = null;
         this.boxed?.dispose();
         this.boxed = null;
+        this.cellWatch?.dispose();
+        this.cellWatch = null;
         term.textarea?.removeEventListener('focus', this.onFocus);
         term.textarea?.removeEventListener('blur', this.onBlur);
         for (const [c, v] of this.hidden ?? []) c.style.visibility = v;
@@ -490,7 +502,8 @@ export class RowsView {
         const lines = Math.trunc(e.deltaY / Math.max(1, r.m.ch / r.m.scale)) || Math.sign(e.deltaY);
         let b = null;
         if ((v.mouse & 7) !== 0 && !e.shiftKey) {
-            const { x, y } = r.cellAt(e.clientX, e.clientY);
+            // A wheel event's point is moved into the laid-out grid when term.js draws it scaled.
+            const { x, y } = r.cellAt(e.clientX, e.clientY, true);
             b = mouseReport(v.mouse, 'wheel', lines < 0 ? 64 : 65, 0, x, y, e);
         } else if ((v.modes & Modes.altScreen) !== 0 && (v.modes & Modes.altScroll) !== 0) {
             b = wheelKeys(lines, (v.modes & Modes.cursorKeys) !== 0);
