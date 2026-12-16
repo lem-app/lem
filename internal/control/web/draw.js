@@ -562,6 +562,14 @@ export class RowRenderer {
         this.request();
     }
 
+    // select selects from one cell to another, both taken in.
+    select(x0, y0, x1, y1) {
+        if (this.view.seq === 0) return;
+        this.sync();
+        this.sel.set(x0, y0, x1, y1);
+        this.request();
+    }
+
     selectAll() {
         if (this.view.seq === 0) return;
         this.sel.set(0, 0, this.cells.cols - 1, this.cells.rows - 1);

@@ -474,12 +474,15 @@ for (const notices of [false, true]) {
         }, { message: `layout at ${size.width}x${size.height}` })
         .toEqual({ pageScrolls: false, frameInView: true, gridInFrame: true, gridFillsFrame: true });
       if (size.width === 1440) continue; // the SYN carried the first size
-      const { grid } = await layout(page, f);
+      // The rows shown come after the resize reached the shell: both are read until they agree.
       await expect
-        .poll(async () => (await hostLog('resize')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).at(-1)?.rows, {
+        .poll(async () => {
+          const sent = (await hostLog('resize')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).at(-1)?.rows;
+          return sent !== undefined && sent === (await layout(page, f)).grid.rows;
+        }, {
           message: `resize to ${size.width}x${size.height} reached the shell`,
         })
-        .toBe(grid.rows);
+        .toBe(true);
     }
   });
 }

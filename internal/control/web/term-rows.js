@@ -51,6 +51,50 @@ const MODE_SEQ = [
     [Modes.focusReports, '\x1b[?1004h', '\x1b[?1004l'],
 ];
 
+const MOUSE_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l';
+const MOUSE_TRACK = ['', '\x1b[?9h', '\x1b[?1000h', '\x1b[?1002h', '\x1b[?1003h'];
+const MOUSE_FORMAT = ['', '\x1b[?1005h', '\x1b[?1015h', '\x1b[?1006h', '\x1b[?1006h'];
+
+// rowsBuffer answers the part of xterm.js's buffer API term.js reads (a cell's characters and
+// width, a line's text, the cursor, which screen), from the rows.
+function rowsBuffer(r) {
+    const cell = (i, tail, wide) => ({ getChars: () => (tail ? '' : r.cells.text(i).trim() === '' ? '' : r.cells.text(i)), getWidth: () => (tail ? 0 : wide ? 2 : 1) });
+    const active = {
+        get type() {
+            return (r.view.modes & Modes.altScreen) !== 0 ? 'alternate' : 'normal';
+        },
+        viewportY: 0,
+        baseY: 0,
+        get length() {
+            return r.view.rows;
+        },
+        get cursorX() {
+            return r.view.cursor.x;
+        },
+        get cursorY() {
+            return r.view.cursor.y;
+        },
+        getLine(y) {
+            const c = r.cells;
+            if (y < 0 || y >= c.rows) return undefined;
+            return {
+                isWrapped: (c.rowFlags[y] & 2) !== 0,
+                length: c.cols,
+                getCell: (x) => {
+                    if (x < 0 || x >= c.cols) return undefined;
+                    const i = y * c.cols + x, f = c.flags[i];
+                    return cell(i, (f & 2) !== 0, (f & 1) !== 0);
+                },
+                translateToString: (trim) => {
+                    const t = c.rowText(y);
+                    return trim ? t.replace(/\s+$/, '') : t;
+                },
+            };
+        },
+    };
+    return { active, normal: active, alternate: active };
+}
+
 export class RowsView {
     // term: the xterm.js Terminal; el: its element; send(tag, bytes): the
     // stream's gate; hooks: title(s), status(s), links {hover, leave,
@@ -63,6 +107,7 @@ export class RowsView {
         this.asm = new FrameAssembler();
         this.r = null;
         this.modes = -1;
+        this.mouse = 0;
         this.title = null;
         this.status = null;
         this.view = false;
@@ -121,6 +166,13 @@ export class RowsView {
         r.root.addEventListener('pointerup', (e) => this.mouse(e, 'up'), true);
         r.root.addEventListener('pointermove', (e) => this.mouse(e, 'move'), true);
         r.root.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+        // xterm.js knows the program's mouse mode (term.js reads it there) and would report the
+        // mouse too: its own events stop at the rows while the program has the mouse.
+        for (const t of ['mousedown', 'mousemove', 'mouseup']) {
+            r.root.addEventListener(t, (e) => {
+                if (!this.view && (r.view.mouse & 7) !== 0 && !e.shiftKey) e.stopPropagation();
+            }, true);
+        }
         term.textarea?.addEventListener('focus', this.onFocus = () => r.setFocused(true));
         term.textarea?.addEventListener('blur', this.onBlur = () => r.setFocused(false));
         r.setFocused(document.activeElement === term.textarea);
@@ -128,7 +180,8 @@ export class RowsView {
         // the IME's composition shows from it.
         this.hidden = [];
         for (const c of term.element?.querySelector('.xterm-screen')?.children ?? []) {
-            if (c.classList.contains('xterm-helpers')) continue;
+            // term.js's paste layer lives there too, over the grid: it stays.
+            if (c.classList.contains('xterm-helpers') || c.classList.contains('lem-paste-layer')) continue;
             this.hidden.push([c, c.style.visibility]);
             c.style.visibility = 'hidden';
         }
@@ -138,6 +191,13 @@ export class RowsView {
         term.getSelection = () => r.getSelection();
         term.clearSelection = () => r.clearSelection();
         term.selectAll = () => r.selectAll();
+        // term.js reads the cells under a finger and selects by xterm.js's API: answered from the rows.
+        term.select = (col, row, length) => {
+            const cols = r.view.cols, a = row * cols + col, b = a + Math.max(1, length) - 1;
+            r.select(a % cols, Math.floor(a / cols), b % cols, Math.floor(b / cols));
+        };
+        const buffer = rowsBuffer(r);
+        Object.defineProperty(term, 'buffer', { configurable: true, get: () => buffer });
         this.r = r;
         // The grid's box is xterm.js's screen's at once, before the frame of a new size comes:
         // the page lays out by it, and the rows are drawn into it.
@@ -145,6 +205,7 @@ export class RowsView {
         this.box();
         this.asm = new FrameAssembler();
         this.modes = -1;
+        this.mouse = 0;
         this.title = null;
         this.status = null;
     }
@@ -162,10 +223,14 @@ export class RowsView {
         this.hidden = [];
         if (this.saved) {
             for (const k of Object.keys(this.saved)) delete term[k];
+            delete term.select;
+            delete term.buffer;
             this.saved = null;
         }
         // Modes set for the rows' keys go: the next stream sets its own.
         if (this.modes > 0) term.write(MODE_SEQ.map(([, , off]) => off).join(''));
+        if (this.mouse !== 0) term.write(MOUSE_OFF);
+        this.mouse = 0;
         this.modes = -1;
     }
 
@@ -189,6 +254,12 @@ export class RowsView {
             return true;
         }
         const v = r.view;
+        if (v.mouse !== this.mouse) {
+            // term.js decides by xterm.js's mouse mode whether a drag scrolls or goes to the
+            // program; the reports themselves are made here (mouse()), not by xterm.js.
+            this.mouse = v.mouse;
+            this.term.write(MOUSE_OFF + (MOUSE_TRACK[v.mouse & 7] ?? '') + (MOUSE_FORMAT[(v.mouse >> 3) & 7] ?? ''));
+        }
         if (v.modes !== this.modes) {
             let s = '';
             for (const [bit, on, off] of MODE_SEQ) if ((v.modes & bit) !== (this.modes < 0 ? -1 : this.modes & bit)) s += v.modes & bit ? on : off;
@@ -269,6 +340,7 @@ export class RowsView {
         }
         if (b === null) return;
         e.preventDefault();
+        e.stopPropagation();
         this.send(0, b);
     }
 }

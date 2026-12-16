@@ -7,6 +7,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { ROWS_ON } from '../lib/screen.ts';
 import { HOST_API, RES, activateFrame, hostLog, open, paneHead, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
 import { stall, termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -675,6 +676,7 @@ test('output queued from a snapshot stream is not answered into the stream that 
 
 // The other way round: tmux's output still queued when the next stream, a snapshot stream, is open.
 test('output queued from tmux\'s stream is not answered into a snapshot stream that follows it', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'answers xterm.js would make to queries in output it parses; with the rows the output is parsed on the machine');
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await host('do=off');
   await signIn(page);

@@ -7,6 +7,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { ROWS_ON } from '../lib/screen.ts';
 import { RES, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { stall, termStats } from '../lib/term-hook.ts';
 
@@ -27,6 +28,7 @@ async function terminal(page: Page): Promise<Frame> {
 const floodEvents = async (t0: number) => (await hostLog('flood')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id);
 
 test('a flood: xterm never holds more than the window unparsed, the flood keeps going, and ^C ends it at once', async ({ page }) => {
+  test.skip(ROWS_ON, 'counts what xterm.js holds unparsed and the credit it grants; with the rows the window is frames in flight, paced by acks, which the engine\'s own tests hold');
   const f = await terminal(page);
   const t0 = Date.now();
   await page.keyboard.type('flood\r');
@@ -45,6 +47,7 @@ test('a flood: xterm never holds more than the window unparsed, the flood keeps 
 });
 
 test('a frame that stops parsing stops the flood a window on, and its keys still go through', async ({ page }) => {
+  test.skip(ROWS_ON, 'counts what xterm.js holds unparsed and the credit it grants; with the rows the window is frames in flight, paced by acks, which the engine\'s own tests hold');
   const f = await terminal(page);
   await stall(f, true);
   const t0 = Date.now();
@@ -71,6 +74,7 @@ test('a frame that stops parsing stops the flood a window on, and its keys still
 });
 
 test('a hidden terminal does not deadlock its stream: shown again, the flood is there and ^C ends it', async ({ page }) => {
+  test.skip(ROWS_ON, 'counts what xterm.js holds unparsed and the credit it grants; with the rows the window is frames in flight, paced by acks, which the engine\'s own tests hold');
   const f = await terminal(page);
   const iframe = await f.frameElement();
   const t0 = Date.now();

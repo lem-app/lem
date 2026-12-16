@@ -195,6 +195,12 @@ export class Mirror {
             if (all || cells.change[y] !== 0) this.stale[y] = 1;
             if (!all && cells.change[y] === 1) this.said[y] = 1;
         }
+        // A new size is read out at once: what the screen holds is another thing then.
+        if (this.rows.length !== cells.rows) {
+            clearTimeout(this.timer);
+            this.flush();
+            return;
+        }
         if (this.timer === 0) this.timer = setTimeout(this.flushCb, 250);
     }
 
