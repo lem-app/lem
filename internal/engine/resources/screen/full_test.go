@@ -747,3 +747,55 @@ func TestGrowthPastTheRuntimesLimitIsSeen(t *testing.T) {
 		}
 	}
 }
+
+// Terminals written to at once near the machine's limit: between the room
+// one finds for a piece of its output and the library asking for it, the
+// others take that room. The planted case: the rest of the pool is taken
+// right before the library is given each piece. The control: the library is
+// never refused, and the terminal is never begun again for it.
+func TestRoomTakenByOthersMeanwhile(t *testing.T) {
+	lim := Limits{Terminal: 16 << 20, Machine: 128 << 20}
+	p := livePool(t, lim)
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Near where cutting begins, but not past it.
+	pad := p.high() - p.lim.Machine/32 - p.Memory()
+	if !p.take(pad) {
+		t.Fatal("the pool could not be taken")
+	}
+	defer p.give(pad)
+	var others uint64
+	p.planted = func(at string, _ *term) {
+		if at != "piece" {
+			return
+		}
+		if rest := lim.Machine - p.Memory(); rest > 0 && p.take(rest) {
+			others += rest
+		}
+	}
+	text := logLines(20000)
+	for range 4 {
+		s.Write(text)
+		p.give(others)
+		others = 0
+	}
+	p.planted = nil
+	if n := s.Faults(); n != 0 {
+		t.Fatalf("the terminal was begun again %d times: %v", n, s.Fault())
+	}
+	// What was taken ahead and not used is given back with each piece.
+	s.mu.Lock()
+	ahead := s.m.mem.ahead
+	s.mu.Unlock()
+	if n := unaccounted(p, []*Screen{s}) - int64(pad); ahead != 0 || n != 0 {
+		t.Errorf("after the writes %d bytes are held ahead, and %d counted that no screen holds", ahead, n)
+	}
+	t.Logf("%d rows of scrollback, %d bytes held", s.t.scrollbackRows(), s.Memory())
+	s.Close()
+	if n := p.Memory(); n != pad {
+		t.Errorf("with the terminal closed the pool counts %d bytes, %d of them taken by the test", n, pad)
+	}
+}
