@@ -109,15 +109,40 @@ func (s *session) tmuxUnitPlaced() bool {
 	return err == nil
 }
 
-// Said before an update or an install begins, so that nobody learns it from shells that ended.
+// The installer removes only what it wrote: a unit file changed since is the person's to retire.
+func (s *session) tmuxUnitOurs() bool {
+	d, err := openDir(s.in.Layout.UnitDir())
+	if err != nil {
+		return false
+	}
+	defer d.close()
+	b, ok, err := d.readFile(s.in.Layout.tmuxUnit(), maxFile)
+	return err == nil && ok && s.rec.hasHash(d.join(s.in.Layout.tmuxUnit()), sum(b))
+}
+
+func (l Layout) tmuxStopCommand() string {
+	if l.darwin() {
+		return "launchctl bootout gui/$(id -u)/" + strings.TrimSuffix(plistTmux, ".plist")
+	}
+	return "systemctl --user disable --now " + unitTmux
+}
+
+// Said before an update or an install begins, before an interrupted one is finished, so that nobody
+// learns it from shells that ended.
 func (s *session) tmuxNotice() {
 	if !s.tmuxUnitPlaced() || s.tmuxNoticeSaid {
 		return
 	}
 	s.tmuxNoticeSaid = true
+	l := s.in.Layout
+	if !s.tmuxUnitOurs() {
+		s.in.say("%s is the terminal server (tmux) of the Lem from before the terminal holder, and its unit file changed since lem install wrote it, so it is left as it is: "+
+			"Lem no longer uses it. When the shells in it are done, stop it (%s) and remove %s.", l.tmuxUnit(), l.tmuxStopCommand(), filepath.Join(l.UnitDir(), l.tmuxUnit()))
+		return
+	}
 	s.in.say("%s is the terminal server (tmux) of the Lem from before the terminal holder. Once the new engine is healthy it is stopped, disabled and removed, "+
 		"which ends the shells still open in it: Lem cannot reach them after this update anyway. Terminals made from now on live in the terminal holder.",
-		s.in.Layout.tmuxUnit())
+		l.tmuxUnit())
 }
 
 // retireTmux stops, disables and removes the old terminal server once version v's engine is healthy;
@@ -125,7 +150,9 @@ func (s *session) tmuxNotice() {
 // so it is left for a run from a terminal of the holder.
 func (s *session) retireTmux(v string, healthy bool) error {
 	in, l := s.in, s.in.Layout
-	if !s.tmuxUnitPlaced() {
+	// A version whose engine keeps its terminals in tmux needs its server, whoever asks: an interrupted
+	// update to one, finished by this installer, is such a version.
+	if !s.tmuxUnitOurs() || s.tmuxVersion(v) {
 		return nil
 	}
 	if in.insideTmux(s.ctx) {

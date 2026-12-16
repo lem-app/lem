@@ -41,7 +41,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		warning = "This boots out the LaunchAgent gg.lem.engine and the terminal holder the engine started (gg.lem.holder), which ends every terminal."
 	}
 	if _, err := os.Lstat(filepath.Join(in.Layout.UnitDir(), in.Layout.tmuxUnit())); err == nil {
-		warning += " It also stops and removes " + in.Layout.tmuxUnit() + ", the terminal server of an earlier version, ending the shells still open in it."
+		warning += " It also stops " + in.Layout.tmuxUnit() + ", the terminal server of an earlier version, ending the shells still open in it, and removes the files lem install wrote for it."
 	}
 	if inside {
 		warning += " You are typing in a Lem terminal: if this machine is reachable only through Lem, this removes that access."

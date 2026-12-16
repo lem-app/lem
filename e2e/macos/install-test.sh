@@ -497,8 +497,8 @@ if [ -d "$REL/tmux-0.0.11" ]; then
   "$LIB/0.2.0/lem" uninstall --yes </dev/null >"$OUTD/tmux-uninstall.log" 2>&1
   rc=$?
   sed 's/^/    | /' "$OUTD/tmux-uninstall.log"
-  check "tmuxera: uninstalled, saying it removes gg.lem.tmux.plist: no Lem job, plist, socket or library left" bash -c '
-    [ "$1" = 0 ] && grep -q "It also stops and removes gg.lem.tmux.plist" "$2" &&
+  check "tmuxera: uninstalled, saying it stops gg.lem.tmux.plist: no Lem job, plist, socket or library left" bash -c '
+    [ "$1" = 0 ] && grep -q "It also stops gg.lem.tmux.plist" "$2" &&
     for l in gg.lem.engine gg.lem.tmux gg.lem.holder; do [ "$(launchctl print "gui/$3/$l" >/dev/null 2>&1; echo $?)" = 113 ] || exit 1; done
     ! ls "$4" 2>/dev/null | grep -q "^gg\.lem\." && [ ! -e "$5" ]' _ "$rc" "$OUTD/tmux-uninstall.log" "$uid" "$LA" "$LIB"
 else

@@ -632,3 +632,19 @@ func TestMacStoppedItselfMarker(t *testing.T) {
 		t.Fatalf("uninstall kept %s (the marker)", m.L.Lib())
 	}
 }
+
+// The job stays loaded, exiting 1 between respawns: booted out with its plist in
+// place it would show off in Login Items.
+func TestMacEngineTakeBack(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} })
+	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); !errors.Is(err, install.ErrUnhealthy) {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if m.Read("Library/LaunchAgents/"+enginePlist) == "" {
+		t.Fatal("an engine plist that was there before this run was taken back")
+	}
+}

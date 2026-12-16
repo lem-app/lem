@@ -91,10 +91,10 @@ func (s *session) finishFromDir(rel *release.Release, opt UpdateOptions, f *fact
 	if err := s.cleanStaging(opt.From); err != nil {
 		return err
 	}
+	s.tmuxNotice()
 	if err := s.resume(f); err != nil {
 		return err
 	}
-	s.tmuxNotice()
 	return s.update(rel, opt.From, f, updateFlags{allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange})
 }
 
@@ -369,7 +369,7 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 	if healthy {
 		return s.retireTmux(p.To, true)
 	}
-	if s.tmuxUnitPlaced() {
+	if s.tmuxUnitOurs() && !s.tmuxVersion(p.To) {
 		in.say("%s is left running until version %s's engine has run healthy: the next lem install or lem update retires it.", in.Layout.tmuxUnit(), p.To)
 	}
 	return nil

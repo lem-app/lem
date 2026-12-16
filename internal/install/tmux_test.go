@@ -362,7 +362,7 @@ func TestUninstallRemovesALeftoverTmuxUnit(t *testing.T) {
 			t.Errorf("%s left", p)
 		}
 	}
-	if !strings.Contains(m.Lines(), "It also stops and removes "+tmuxUnit) {
+	if !strings.Contains(m.Lines(), "It also stops "+tmuxUnit) {
 		t.Fatalf("warning:\n%s", m.Lines())
 	}
 
@@ -454,4 +454,78 @@ func TestMacTmuxNotRetiredFromInsideIt(t *testing.T) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	tmuxRetired(t, m)
+}
+
+// An update between two versions that both keep their terminals in tmux (v0.1.10 to v0.1.11, made by
+// the old binary) cut short after the switch is finished by this installer's next run. That version
+// needs its terminal server, so finishing it retires nothing, though the run's own update is refused.
+func TestTmuxKeptForAResumedUpdateToAVersionBeforeV3(t *testing.T) {
+	m := installed(t, "0.1.0")
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	tmuxify(t, m, "0.1.0")
+	tmuxify(t, m, "0.2.0")
+	var r map[string]any
+	b, err := os.ReadFile(lib(m, "install.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	r["pending"] = map[string]any{"op": "update", "from": "0.1.0", "to": "0.2.0", "step": "switched", "old_connected": false}
+	b, _ = json.MarshalIndent(r, "", "  ")
+	if err := os.WriteFile(lib(m, "install.json"), append(b, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pid := m.Sys.PID(tmuxUnit)
+	err = m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.1.5"))})
+	if !errors.Is(err, install.ErrDowngrade) {
+		t.Fatalf("the run's own update: %v\n%s", err, m.Lines())
+	}
+	out := m.Lines()
+	if i, j := strings.Index(out, "is the terminal server (tmux)"), strings.Index(out, "finishing it first"); i < 0 || j < 0 || i > j {
+		t.Fatalf("the notice is not said before the interrupted update is finished (%d, %d):\n%s", i, j, out)
+	}
+	if r := record(t, m); r.Pending != nil || link(t, lib(m, "current")) != "0.2.0" || m.Sys.Running() != "0.2.0" {
+		t.Fatalf("the interrupted update was not finished: running %q\n%s", m.Sys.Running(), out)
+	}
+	if m.Sys.Contains("disable --now "+tmuxUnit) || m.Sys.PID(tmuxUnit) != pid || strings.Contains(out, "Retiring") {
+		t.Fatalf("the terminal server of a version that needs it was retired: %v\n%s", m.Sys.Calls, out)
+	}
+	if _, err := os.Lstat(filepath.Join(m.L.UnitDir(), tmuxUnit)); err != nil {
+		t.Fatalf("its unit file: %v", err)
+	}
+}
+
+// A unit file the person changed is theirs: it is said once a run that Lem leaves it, never that it
+// is retired, and no later run claims to retire it either.
+func TestTmuxChangedUnitIsLeft(t *testing.T) {
+	m := installed(t, "0.1.0")
+	tmuxify(t, m, "0.1.0")
+	p := filepath.Join(m.L.UnitDir(), tmuxUnit)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("# changed by the person\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	pid := m.Sys.PID(tmuxUnit)
+	for _, v := range []string{"0.2.0", "0.2.0"} {
+		m.Out.Reset()
+		if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec(v))}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		out := m.Lines()
+		if strings.Count(out, "changed since lem install wrote it, so it is left as it is") != 1 || strings.Contains(out, "Retiring") ||
+			strings.Contains(out, "Once the new engine is healthy it is stopped") {
+			t.Fatalf("output:\n%s", out)
+		}
+	}
+	if m.Sys.Contains("disable --now "+tmuxUnit) || m.Sys.PID(tmuxUnit) != pid || !strings.Contains(m.Read(".config/systemd/user/"+tmuxUnit), "# changed by the person") {
+		t.Fatalf("a changed unit was retired: %v", m.Sys.Calls)
+	}
 }

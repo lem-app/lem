@@ -919,7 +919,7 @@ check "tmuxera: ... lem-tmux.service placed again from 0.0.11's own template, an
 
 # Uninstall by this tree's lem, with the old terminal server back: it goes too.
 if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "tmuxera: this tree's lem uninstall --yes over 0.0.11"; else bad "tmuxera: lem uninstall"; dump 30; fi
-check "tmuxera: ... it said it removes the old terminal server" said "It also stops and removes lem-tmux.service"
+check "tmuxera: ... it said it removes the old terminal server" said "It also stops lem-tmux.service"
 check "tmuxera: no Lem unit is left in the user manager, and no socket directory" bash -c \
   "for u in lem-engine.service lem-tmux.service; do test \"\$(su -l $U -c \"systemctl --user show \$u -p LoadState --value\" </dev/null)\" = not-found || exit 1; done; test ! -e $RUN/lem-tmux"
 check "tmuxera: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"

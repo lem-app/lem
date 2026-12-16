@@ -21,8 +21,6 @@ func engineTarball(arch, binPin string) []byte {
 	return releasetest.Tarball([]releasetest.TarEntry{
 		{Name: "lem", Body: releasetest.ELF(arch, "\x00pinnedKeys\x00"+binPin+"\x00")},
 		{Name: "units/lem-engine.service", Body: []byte(tmpl.Engine)},
-		{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
-		{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 	})
 }
 

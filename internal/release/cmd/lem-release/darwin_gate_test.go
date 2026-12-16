@@ -22,8 +22,6 @@ func darwinTarball(marker string) []byte {
 	return releasetest.Tarball([]releasetest.TarEntry{
 		{Name: "lem", Body: releasetest.MachO(0, "\x00pinnedKeys\x00"+marker+"\x00")},
 		{Name: "units/gg.lem.engine.plist", Body: []byte(tmpl.Engine)},
-		{Name: "units/gg.lem.tmux.plist", Body: []byte(tmpl.Tmux)},
-		{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 	})
 }
 
@@ -46,8 +44,7 @@ func TestDarwinGateCLI(t *testing.T) {
 	}
 	units := t.TempDir()
 	lt, dt := releasetest.DefaultTemplates(), releasetest.DarwinTemplates()
-	for n, b := range map[string]string{"lem-engine.service": lt.Engine, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
-		"gg.lem.engine.plist": dt.Engine, "gg.lem.tmux.plist": dt.Tmux} {
+	for n, b := range map[string]string{"lem-engine.service": lt.Engine, "gg.lem.engine.plist": dt.Engine} {
 		write(t, units, n, []byte(b))
 	}
 	formats := filepath.Join(t.TempDir(), "formats")
@@ -132,8 +129,7 @@ func TestDarwinGate(t *testing.T) {
 	released := false
 	units := t.TempDir()
 	lt, dt := releasetest.DefaultTemplates(), releasetest.DarwinTemplates()
-	for n, b := range map[string]string{"lem-engine.service": lt.Engine, "lem-tmux.service": lt.Tmux, "tmux.conf": lt.Conf,
-		"gg.lem.engine.plist": dt.Engine, "gg.lem.tmux.plist": dt.Tmux} {
+	for n, b := range map[string]string{"lem-engine.service": lt.Engine, "gg.lem.engine.plist": dt.Engine} {
 		write(t, units, n, []byte(b))
 	}
 	formats := filepath.Join(t.TempDir(), "formats")

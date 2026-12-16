@@ -70,10 +70,10 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.legacyCheck(); err != nil {
 		return err
 	}
+	s.tmuxNotice()
 	if err := s.resume(f); err != nil {
 		return err
 	}
-	s.tmuxNotice()
 	cur, err := s.versionLink(currentLink)
 	if err != nil {
 		return err

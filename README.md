@@ -100,9 +100,8 @@ What is different on a Mac:
 - **Local Network:** the first connection from a device on your LAN may make macOS ask whether
   Lem may use the local network; until you allow it, such connections go over the Internet
   instead. macOS may ask again after an update.
-- **Files and Folders:** reading `~/Documents`, `~/Desktop` or `~/Downloads` from a Lem terminal
-  may need Full Disk Access for the terminal holder, Lem's `lem` (System Settings > Privacy &
-  Security), again after an update, which installs a new `lem`.
+- **Files and Folders:** macOS may ask before a program in a Lem terminal reads `~/Documents`,
+  `~/Desktop` or `~/Downloads`; allow it then, or later in System Settings > Privacy & Security.
 - **The binary is signed ad hoc, not by an Apple developer.** `curl | sh` and `lem update` mark
   nothing as downloaded, so Gatekeeper does not get involved. A tarball downloaded in a browser is
   marked, and its `lem` is blocked; clear the mark with `xattr -d com.apple.quarantine lem` after
