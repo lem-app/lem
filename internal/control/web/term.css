@@ -217,3 +217,12 @@ body.lem-view #terminal {
 }
 body.lem-view #terminal .xterm { flex: none; box-shadow: 0 0 0 1px #3a3a3a; transform-origin: center; }
 body.lem-view #terminal .xterm .xterm-scrollable-element > .scrollbar { display: none; }
+
+/* A typing frame drawing another window's terminal: the grid at the top left, as the terminal
+   in use has it, and the rest of the window plainly none of it. */
+body.lem-follow #terminal {
+    display: flex; align-items: flex-start; justify-content: flex-start;
+    background: repeating-linear-gradient(135deg, #0a0a0a 0 6px, #171717 6px 12px);
+}
+body.lem-follow #terminal .xterm { flex: none; box-shadow: 0 0 0 1px #3a3a3a; transform-origin: top left; }
+body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { display: none; }
