@@ -559,9 +559,9 @@ const resizeHeapBound = 96 << 20
 // The planted fault: the system opens no more of an instance's reservation,
 // as one that keeps strict accounts does when it has no more to promise.
 // The control: a terminal that could not grow into its first screen is
-// refused as one the machine has no room for; a terminal that is there
-// keeps what it has and goes on; and in both nothing stays counted that is
-// not held, and nothing panics.
+// refused as one the machine has no room for; a terminal that is there and
+// is refused memory for its output begins again and goes on; and in both
+// nothing stays counted that is not held, and nothing panics.
 func TestNoMoreMemoryToOpen(t *testing.T) {
 	if !mapped {
 		t.Skip("instances' memory is the collector's on this system")
@@ -598,12 +598,15 @@ func TestNoMoreMemoryToOpen(t *testing.T) {
 	}
 	s.Write([]byte("\r\nstill here\r\n"))
 	s.mu.Lock()
-	held, same, refused := s.m.memBytes(), s.m.mem.dry == dry, s.m.mem.full
+	held, same := s.m.memBytes(), s.m.mem.dry == dry
 	s.mu.Unlock()
-	if !same || !refused {
-		t.Errorf("the instance was refused no growth (its own still: %v, refused: %v): the test shows nothing", same, refused)
+	// The library refused memory may have gone on without a row it was
+	// writing: the terminal begins again, and says so, rather than keep a
+	// screen the program did not draw.
+	if !errors.Is(s.Fault(), ErrRestarted) {
+		t.Errorf("a terminal whose library was refused memory went on without being begun again: %v", s.Fault())
 	}
-	if held > dry {
+	if same && held > dry {
 		t.Errorf("the instance holds %d bytes and the system opened no more than %d", held, dry)
 	}
 	if errors.Is(s.Fault(), ErrEnded) || !bytes.Contains(s.Snapshot(), []byte("still here")) {

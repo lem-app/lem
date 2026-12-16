@@ -161,6 +161,9 @@ type linear struct {
 	// open, up to max.
 	share uint64
 	open  bool
+	// The instance was refused memory it asked for since this was last
+	// cleared: the library may have gone on without what it wanted it for.
+	denied bool
 	// The reservation, where mapped: len is what was opened of it.
 	buf  []byte
 	held atomic.Uint64
@@ -184,6 +187,7 @@ func (l *linear) limit() uint64 {
 
 func (l *linear) Reallocate(size uint64) []byte {
 	if l.released || size > l.limit() {
+		l.denied = true
 		return nil
 	}
 	held := l.held.Load()
@@ -199,13 +203,13 @@ func (l *linear) Reallocate(size uint64) []byte {
 	}
 	if !l.draw(want - held) {
 		if want = size; !l.draw(want - held) {
-			l.full = true
+			l.full, l.denied = true, true
 			return nil
 		}
 	}
 	if !l.grow(size, want) {
 		l.p.give(want - held)
-		l.full = true
+		l.full, l.denied = true, true
 		return nil
 	}
 	l.held.Store(want)
