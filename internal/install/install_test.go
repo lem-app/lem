@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/units"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
 	"github.com/lem-app/lem/internal/release/releasetest"
+	"github.com/lem-app/lem/internal/units"
 )
 
 var ctx = context.Background()

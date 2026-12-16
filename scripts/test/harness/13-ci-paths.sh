@@ -38,7 +38,12 @@ check "ci-paths: THIRD_PARTY_NOTICES.md runs the macOS installer" has macos_inst
 check "ci-paths: LICENSE runs the installers" has installer LICENSE
 check "ci-paths: a release script runs the installers and the release pipeline" has installer scripts/release-build.sh
 check "ci-paths: scripts/release/ runs the macOS installer" has macos_installer scripts/release/package.sh
-check "ci-paths: the unit templates run the macOS installer" has macos_installer internal/units/gg.lem.engine.plist
+# A release carries the unit templates: a change to one alone runs every suite that builds or installs one.
+for f in internal/units/lem-engine.service internal/units/gg.lem.engine.plist; do
+  for k in go_full installer bundle macos_installer; do
+    check "ci-paths: $f alone runs $k" has "$k" "$f"
+  done
+done
 check "ci-paths: docker/release* runs the installers" has installer docker/release-test.Dockerfile
 check "ci-paths: the control plane gets its e2e set" has e2e_cp internal/cp/auth/auth.go
 check "ci-paths: the control plane gets -race on its packages" has go_race_cp cmd/lem-control/main.go
