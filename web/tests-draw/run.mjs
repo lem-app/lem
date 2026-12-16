@@ -349,7 +349,9 @@ t('links: hovering finds them, a plain click opens nothing, Ctrl+click opens', [
 t('a screen reader is given the screen\'s text', ['webgl'], async ({ p }) => {
     const id = await mount(p, { renderer: 'webgl' });
     await feed(p, id, rec('sample').map((r) => r.frame));
-    await feed(p, id, rec('echo').slice(0, 6).map((r) => r.frame));
+    await feed(p, id, rec('echo').slice(0, 1).map((r) => r.frame));
+    await settle(p, id);
+    await feed(p, id, rec('echo').slice(1, 6).map((r) => r.frame));
     await p.waitForTimeout(500);
     const text = await p.evaluate((id) => window.__T.r[id].root.querySelector('[role=document]').textContent, id);
     ok(text.includes('script0.sh'), `the mirror holds ${JSON.stringify(text.slice(0, 60))}`);
@@ -690,6 +692,75 @@ async function bench(bname, r, sections) {
     return out;
 }
 
+// ---- bench, every run, and its summary ----
+
+const med = (a) => {
+    const b = a.filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
+    if (b.length === 0) return NaN;
+    return b.length % 2 ? b[(b.length - 1) / 2] : (b[b.length / 2 - 1] + b[b.length / 2]) / 2;
+};
+const fmt = (a, d = 1) => {
+    const b = a.filter((x) => Number.isFinite(x));
+    if (b.length === 0) return '-';
+    return b.length > 1 ? `${med(b).toFixed(d)} (${Math.min(...b).toFixed(d)}–${Math.max(...b).toFixed(d)})` : med(b).toFixed(d);
+};
+
+function summarize(all) {
+    // all: [{run, browser, result}]
+    const rows = new Map();
+    const loads = [];
+    for (const { run, result } of all) {
+        loads.push(`run ${run}: ${result.load.join(' ')} → ${result.loadEnd.join(' ')}`);
+        for (const r of result.runs) {
+            const key = `${r.browser} ${r.renderer}`;
+            if (!rows.has(key)) rows.set(key, []);
+            rows.get(key).push(r);
+        }
+    }
+    const lines = ['| browser, renderer (drawn with) | flood MB/s | mixed | styled | cjk | whole screen: script ms | frame ms | CDP task ms | key: drawn ms | key: next frame ms | idle rAF/3 s | memory 1 / 8 (MB PSS) |', '|---|---|---|---|---|---|---|---|---|---|---|---|'];
+    const json = {};
+    for (const [key, rs] of rows) {
+        const tp = (c) => rs.map((r) => r[`tp_${c}`]?.mbps);
+        const rd = rs.map((r) => r.redraw);
+        const echo = (i) => rs.map((r) => med((r.echo?.samples ?? []).map((x) => x[i])));
+        const kind = rs.map((r) => r.redraw?.kind ?? r.tp_flood?.kind).find(Boolean) ?? '?';
+        const task = rd.map((x) => (x?.cdp ? (x.cdp.TaskDuration * 1000) / x.updates : NaN));
+        const mem = (n) => rs.map((r) => (r[`memory_${n}`]?.fullPssKiB - r[`memory_${n}`]?.browserOnlyPssKiB) / 1024);
+        const o = {
+            flood: tp('flood'), mixed: tp('mixed'), styled: tp('styled'), cjk: tp('cjk'),
+            script: rd.map((x) => x?.scriptPerUpdate), frame: rd.map((x) => x?.framePerUpdate), task,
+            presented: rd.map((x) => x?.presented), updates: rd.map((x) => x?.updates),
+            keyDrawn: echo(0), keyFrame: echo(1), idleRaf: rs.map((r) => r.idle?.visible?.raf), idleHiddenRaf: rs.map((r) => r.idle?.hidden?.raf),
+            idleBusy: rs.map((r) => r.idle?.visible?.busy), mem1: mem(1), mem8: mem(8),
+            errors: rs.flatMap((r) => Object.entries(r).filter(([, v]) => v?.error).map(([k, v]) => `${k}: ${v.error.slice(0, 160)}`)),
+        };
+        json[key] = { kind, ...o };
+        lines.push(`| ${key} (${kind}) | ${fmt(o.flood)} | ${fmt(o.mixed)} | ${fmt(o.styled)} | ${fmt(o.cjk)} | ${fmt(o.script, 2)} | ${fmt(o.frame, 2)} | ${fmt(o.task, 2)} | ${fmt(o.keyDrawn, 2)} | ${fmt(o.keyFrame, 1)} | ${fmt(o.idleRaf, 0)} | ${fmt(o.mem1, 0)} / ${fmt(o.mem8, 0)} |`);
+    }
+    return { md: `${lines.join('\n')}\n\nMedian of the runs (lowest–highest). Load average (1, 5, 15 min) at start and end:\n${loads.map((l) => `- ${l}`).join('\n')}\n`, json };
+}
+
+async function benchAll(browsers, renderers, runs, sections) {
+    mkdirSync(`${OUT}/bench`, { recursive: true });
+    const all = [];
+    for (let run = 1; run <= runs; run++) {
+        for (const bname of browsers) {
+            const result = { load: loadavg(), cores: readFileSync('/proc/cpuinfo', 'utf8').split('\n').filter((l) => l.startsWith('processor')).length, runs: [] };
+            for (const r of renderers) {
+                process.stderr.write(`run ${run} ${bname} ${r}\n`);
+                result.runs.push(await bench(bname, r, sections));
+            }
+            result.loadEnd = loadavg();
+            writeFileSync(`${OUT}/bench/${bname}-run${run}.json`, JSON.stringify(result, null, 1));
+            all.push({ run, browser: bname, result });
+        }
+    }
+    const { md, json } = summarize(all);
+    writeFileSync(`${OUT}/bench/summary.md`, md);
+    writeFileSync(`${OUT}/bench/summary.json`, JSON.stringify(json, null, 1));
+    console.log(md);
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 const srv = await serve(8080);
 let good = true;
@@ -710,6 +781,9 @@ if (cmd === 'unit') {
     }
     result.loadEnd = loadavg();
     process.stdout.write(JSON.stringify(result) + '\n');
+} else if (cmd === 'benchall') {
+    const [bs, rs, runs, secs] = args;
+    await benchAll(bs.split(','), rs.split(','), Number(runs ?? 3), (secs ?? 'throughput,echo,redraw,idle,memory').split(','));
 } else {
     console.error('usage: run.mjs unit | cells | test [browsers] [filter] | bench <browser> <renderers> [sections]');
     good = false;

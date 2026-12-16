@@ -35,15 +35,28 @@ export class Selection {
         this.b = { x: bx, y: by };
     }
 
-    // range is the selection as [first, past last] of y * cols + x, or [-1, -1].
+    // range is the selection as [first, past last] of y * cols + x, or
+    // [-1, -1]; also left in this.s0 and this.s1, for a caller that would
+    // rather not have an array made.
     range(cells) {
-        if (this.a === null) return [-1, -1];
+        this.bounds(cells);
+        return [this.s0, this.s1];
+    }
+
+    bounds(cells) {
+        this.s0 = this.s1 = -1;
+        if (this.a === null) return;
         const cols = cells.cols;
         let s = this.a.y * cols + this.a.x, e = this.b.y * cols + this.b.x;
-        if (s > e) [s, e] = [e, s];
+        if (s > e) {
+            const t = s;
+            s = e;
+            e = t;
+        }
         if (cells.flags[s] & F.tail) s--;
         if (cells.flags[e] & F.wide) e++;
-        return [Math.max(0, s), Math.min(cols * cells.rows, e + 1)];
+        this.s0 = Math.max(0, s);
+        this.s1 = Math.min(cols * cells.rows, e + 1);
     }
 
     // text is what the selection holds: rows a line wrapped across are
@@ -167,6 +180,7 @@ export class Mirror {
         this.said = new Uint8Array(0);
         this.timer = 0;
         this.cells = null;
+        this.flushCb = () => this.flush();
     }
 
     // mark notes the rows a frame changed; the text follows a moment later.
@@ -181,7 +195,7 @@ export class Mirror {
             if (all || cells.change[y] !== 0) this.stale[y] = 1;
             if (!all && cells.change[y] === 1) this.said[y] = 1;
         }
-        if (this.timer === 0) this.timer = setTimeout(() => this.flush(), 250);
+        if (this.timer === 0) this.timer = setTimeout(this.flushCb, 250);
     }
 
     flush() {

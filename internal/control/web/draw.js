@@ -36,6 +36,12 @@ const PRESS_MS = 350;
 const BLINK_MS = 600;
 const CLICK_MS = 500;
 
+// markRows marks the rows of cells a to b (not included) as drawn over.
+function markRows(d, cols, a, b) {
+    if (a < 0 || b <= a) return;
+    for (let y = Math.floor(a / cols); y <= Math.floor((b - 1) / cols) && y < d.length; y++) d[y] |= 2;
+}
+
 export class RowRenderer {
     constructor(el, opts = {}) {
         this.opts = {
@@ -306,7 +312,8 @@ export class RowRenderer {
         const reverse = (v.modes & Modes.reverse) !== 0;
         ov.cursorColor = reverse ? th.bg : th.cursor;
         ov.cursorText = reverse ? th.fg : th.cursorAccent;
-        const [s0, s1] = this.sel.range(cells);
+        this.sel.bounds(cells);
+        const s0 = this.sel.s0, s1 = this.sel.s1;
         ov.sel0 = s0;
         ov.sel1 = s1;
         ov.selColor = th.selection;
@@ -314,22 +321,19 @@ export class RowRenderer {
         ov.hover0 = this.hover ? this.hover.start : -1;
         ov.hover1 = this.hover ? this.hover.end : -1;
         const was = this.drawnOv, d = this.dirty, cols = cells.cols;
-        const mark = (a, b) => {
-            if (a < 0 || b <= a) return;
-            for (let y = Math.floor(a / cols); y <= Math.floor((b - 1) / cols) && y < d.length; y++) d[y] |= 2;
-        };
+        const mark = markRows;
         const curY = c.shape >= 0 ? c.y : -1;
         if (curY !== was.curY || c.shape !== was.shape || c.x !== was.curX) {
             if (was.curY >= 0 && was.curY < d.length) d[was.curY] |= 2;
             if (curY >= 0) d[curY] |= 2;
         }
         if (s0 !== was.sel0 || s1 !== was.sel1) {
-            mark(was.sel0, was.sel1);
-            mark(s0, s1);
+            mark(d, cols, was.sel0, was.sel1);
+            mark(d, cols, s0, s1);
         }
         if (ov.hover0 !== was.hover0 || ov.hover1 !== was.hover1) {
-            mark(was.hover0, was.hover1);
-            mark(ov.hover0, ov.hover1);
+            mark(d, cols, was.hover0, was.hover1);
+            mark(d, cols, ov.hover0, ov.hover1);
         }
         was.curY = curY;
         was.curX = c.x;
