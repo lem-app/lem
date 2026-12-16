@@ -44,6 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func engineRun(stderr io.Writer) int {
+	boundProcs()
 	code := runEngine(stderr)
 	if code == exitRevoked {
 		stopRevokedJob(stderr) // else launchd respawns a revoked engine every 30 s
@@ -69,6 +70,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		}
 	case holderCommand:
 		// The holder is the one command that keeps terminals' screens: nothing starts it yet.
+		boundProcs()
 		newScreen, done := ptyholder.Emulator(screen.Limits{})
 		defer done()
 		return ptyholder.Main(args[1:], stderr, newScreen)
