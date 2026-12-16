@@ -83,6 +83,20 @@ func TestRealMinisignVectors(t *testing.T) {
 	if _, err := release.Verify(a, read(t, "v2-manifest.txt"), read(t, "v2-ok.minisig")); !errors.Is(err, release.ErrManifestTmux) {
 		t.Errorf("v2 release: got %v, want ErrManifestTmux", err)
 	}
+	// Named only with the trusted comment a v2 release was signed with, and with today's words.
+	_, err := release.Verify(a, read(t, "v2-manifest.txt"), read(t, "v2-ok.minisig"))
+	var old *release.TmuxReleaseError
+	if !errors.As(err, &old) || old.Manifest.Version.String() != "0.1.0" || err.Error() != release.ErrManifestTmux.Error() {
+		t.Errorf("v2 release: got %v, want a TmuxReleaseError for 0.1.0", err)
+	}
+	k := releasetest.NewKey()
+	v2 := read(t, "v2-manifest.txt")
+	for _, tc := range []string{"lem-release v3 0.1.0", "lem-release v2 0.1.1", "lem-release v2 0.1.0 ", "timestamp:1\tfile:lem-release.txt"} {
+		_, err := release.Verify(releasetest.KeySet(k), v2, k.Sign(v2, tc))
+		if !errors.Is(err, release.ErrManifestTmux) || errors.As(err, &old) {
+			t.Errorf("v2 release signed %q: got %#v", tc, err)
+		}
+	}
 	if _, err := release.Verify(a, read(t, "v2-manifest.txt"), read(t, "ok.minisig")); !errors.Is(err, release.ErrBadSignature) {
 		t.Errorf("v2 manifest under v3's signature: got %v, want ErrBadSignature", err)
 	}

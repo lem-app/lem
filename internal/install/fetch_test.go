@@ -5,6 +5,7 @@ package install_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -194,6 +195,122 @@ func TestUpdateFromACandidate(t *testing.T) {
 		t.Fatalf("current -> %q", got)
 	}
 	noStaging(t, m)
+}
+
+func v2Spec(v string) releasetest.Spec { return releasetest.Spec{Version: v, Grammar: 2} }
+
+const olderLatest = "is older than this machine's version, so there is nothing to install"
+
+// A candidate before the first stable release without tmux finds the latest stable release is a v2
+// one, older than itself: nothing to install, and nothing failed.
+func TestUpdateWhenTheLatestIsAnOlderV2Release(t *testing.T) {
+	for _, check := range []bool{true, false} {
+		m := installed(t, "0.2.0-rc.2")
+		rs := newReleaseServer(t, m.Release(v2Spec("0.1.11")))
+		if err := fetching(m, rs, "/rel").Update(ctx, install.UpdateOptions{Check: check}); err != nil {
+			t.Fatalf("check %v: %v\n%s", check, err, m.Lines())
+		}
+		want := "the latest release, 0.1.11 (2026-11-28), " + olderLatest + "; installed: 0.2.0-rc.2\n"
+		if !strings.Contains(m.Lines(), want) || strings.Contains(m.Lines(), "an update is available") {
+			t.Fatalf("check %v:\n%s", check, m.Lines())
+		}
+		if got := link(t, lib(m, "current")); got != "0.2.0-rc.2" || m.Sys.Running() != "0.2.0-rc.2" {
+			t.Fatalf("check %v: current -> %q, running %q", check, got, m.Sys.Running())
+		}
+		if rs.requested(".tar.gz") {
+			t.Fatalf("check %v: the tarball was fetched: %v", check, rs.paths)
+		}
+		noStaging(t, m)
+	}
+}
+
+// Only a v2 manifest that passes the signature and names its version in the trusted comment, a
+// stable release older than the installed one, and only when no version was asked for.
+func TestUpdateWhenTheLatestIsAV2ReleaseStillRefuses(t *testing.T) {
+	other := releasetest.NewKey()
+	for name, c := range map[string]struct {
+		cur   string
+		setup func(m *installtest.Machine) string
+		opt   install.UpdateOptions
+		want  error
+	}{
+		"unsigned": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			d := m.Release(v2Spec("0.1.11"))
+			if err := os.Remove(filepath.Join(d, release.SignatureName)); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}, install.UpdateOptions{}, install.ErrFetch},
+		"signed by another key": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			d := filepath.Join(t.TempDir(), "other")
+			if _, err := releasetest.Write(d, other, v2Spec("0.1.11")); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}, install.UpdateOptions{}, release.ErrUnknownKey},
+		"changed after signing": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			d := m.Release(v2Spec("0.1.11"))
+			p := filepath.Join(d, release.ManifestName)
+			b, _ := os.ReadFile(p)
+			if err := os.WriteFile(p, []byte(strings.Replace(string(b), "date 2026-11-28", "date 2026-11-29", 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		}, install.UpdateOptions{}, release.ErrBadSignature},
+		"a trusted comment naming another version": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			s := v2Spec("0.1.11")
+			s.TrustedComment = "lem-release v2 0.1.12"
+			return m.Release(s)
+		}, install.UpdateOptions{}, release.ErrManifestTmux},
+		"a trusted comment of another grammar": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			s := v2Spec("0.1.11")
+			s.TrustedComment = "lem-release v3 0.1.11"
+			return m.Release(s)
+		}, install.UpdateOptions{}, release.ErrManifestTmux},
+		"malformed": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			s := v2Spec("0.1.11")
+			s.Manifest = []byte("lem-release v2\nversion 0.1.11\ncommit " + strings.Repeat("ab", 20) + "\ndate 2026-11-28\nformat state\n")
+			return m.Release(s)
+		}, install.UpdateOptions{}, release.ErrManifest},
+		"the installed version": {"0.1.11", func(m *installtest.Machine) string {
+			return m.Release(v2Spec("0.1.11"))
+		}, install.UpdateOptions{}, release.ErrManifestTmux},
+		"newer than the installed version": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			return m.Release(v2Spec("0.3.0"))
+		}, install.UpdateOptions{}, release.ErrManifestTmux},
+		"an older candidate": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			return m.Release(v2Spec("0.1.11-rc.1"))
+		}, install.UpdateOptions{}, release.ErrManifestTmux},
+		"asked for by version": {"0.2.0-rc.2", func(m *installtest.Machine) string {
+			return m.Release(v2Spec("0.1.11"))
+		}, install.UpdateOptions{Version: "v0.1.11"}, release.ErrManifestTmux},
+	} {
+		for _, check := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/check=%v", name, check), func(t *testing.T) {
+				m := installed(t, c.cur)
+				rs := newReleaseServer(t, c.setup(m))
+				opt := c.opt
+				opt.Check = check
+				err := fetching(m, rs, "/rel").Update(ctx, opt)
+				if !errors.Is(err, c.want) {
+					t.Fatalf("%v (want %v)\n%s", err, c.want, m.Lines())
+				}
+				if errors.Is(err, release.ErrManifestTmux) && err.Error() != release.ErrManifestTmux.Error() {
+					t.Fatalf("the refusal changed its words: %v", err)
+				}
+				if strings.Contains(m.Lines(), olderLatest) {
+					t.Fatalf("said there is nothing to install:\n%s", m.Lines())
+				}
+				if got := link(t, lib(m, "current")); got != c.cur || m.Sys.Running() != c.cur {
+					t.Fatalf("current -> %q, running %q", got, m.Sys.Running())
+				}
+				if rs.requested(".tar.gz") {
+					t.Fatalf("the tarball was fetched: %v", rs.paths)
+				}
+				noStaging(t, m)
+			})
+		}
+	}
 }
 
 // Nothing more is fetched before the manifest's signature passes.
