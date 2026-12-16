@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
+	"github.com/tetratelabs/wazero/api"
 )
 
 // The row stream: frames of the finished screen for a reader to draw,
@@ -34,7 +35,6 @@ const (
 	rsOptDirty        = 1
 
 	rsRowRaw      = 2
-	rsRowID       = 7
 	rsRowCells    = 3
 	rsRowCellsRaw = 5
 	rsRowOptDirty = 1
@@ -246,8 +246,8 @@ const linesKept = 8
 // them is not in the cells, read under the screen's lock; line is made of
 // it after, under the row stream's own.
 type rowRead struct {
-	id    [2]uint64
 	sum   uint64
+	node  uint32
 	raw   []uint64
 	flags byte
 	// Whether the cells hold a character joined to another or a link, which
@@ -294,6 +294,10 @@ type rowState struct {
 	built              map[uint64][]byte
 	canon              []byte
 	tokA, tokB, tokC   []tok
+	raw                []uint64
+
+	// The functions called for every row, found once.
+	fnMulti, fnGridRef, fnNextDirty, fnRowSet api.Function
 
 	// A reader that wants a read while a Write holds the screen: the Write
 	// reads for it between its pieces, and counts the reads.
@@ -431,6 +435,7 @@ func (s *Screen) readRows(now bool) {
 		r.iter = m.handle(func(slot uint32) { m.ok("ghostty_render_state_row_iterator_new", 0, slot) })
 		r.cells = m.handle(func(slot uint32) { m.ok("ghostty_render_state_row_cells_new", 0, slot) })
 		r.tmp = m.alloc(rowScratch)
+		r.prepare()
 	}
 	if !now && t.mode(modeSynchronized) {
 		if r.heldSince.IsZero() {
@@ -456,31 +461,32 @@ func (s *Screen) readRows(now bool) {
 	}
 	var read []int
 	if r.get32(rsDataDirty) != 0 {
-		// Where each row of the last read was, by the library's identity of
-		// it: a row that only moved is not read again.
-		var byID map[[2]uint64]int
+		// Where each row of the last read was, by its cells: a row that only
+		// moved is not read again.
+		var bySum map[uint64]int
 		m.put32(r.tmp, r.iter)
 		m.ok("ghostty_render_state_get", r.rs, rsDataRowIterator, r.tmp)
 		for {
-			if m.call("ghostty_render_state_row_iterator_next_dirty", r.iter, r.tmp) == 0 {
+			if r.fast(r.fnNextDirty, r.iter, r.tmp) == 0 {
 				break
 			}
 			y := int(binary.LittleEndian.Uint16(m.view(r.tmp, 2)))
 			if y >= s.rows {
 				panic(trap(fmt.Sprintf("the render state has a row %d of %d", y, s.rows)))
 			}
-			if byID == nil && prev != nil {
-				byID = make(map[[2]uint64]int, len(prev))
+			// A map only once there are rows enough to pay for it.
+			if bySum == nil && prev != nil && len(read) >= 4 {
+				bySum = make(map[uint64]int, len(prev))
 				for i, p := range prev {
-					if p.id != [2]uint64{} {
-						byID[p.id] = i
+					if _, ok := bySum[p.sum]; !ok {
+						bySum[p.sum] = i
 					}
 				}
 			}
-			at[y] = r.readRow(t, y, s.cols, prev, byID)
+			at[y] = r.readRow(t, y, s.cols, prev, bySum)
 			read = append(read, y)
-			m.view(r.tmp, 1)[0] = 0
-			m.ok("ghostty_render_state_row_set", r.iter, rsRowOptDirty, r.tmp)
+			m.view(r.tmp+multiFalse, 1)[0] = 0
+			r.fast(r.fnRowSet, r.iter, rsRowOptDirty, r.tmp+multiFalse)
 		}
 		m.put32(r.tmp, 0)
 		m.ok("ghostty_render_state_set", r.rs, rsOptDirty, r.tmp)
@@ -655,42 +661,70 @@ func (r *rowState) hash(l *Line) uint64 {
 }
 
 // readRow reads row y, where the iterator stands: the packed cells, and
-// what is not in them for the cells that need it. A row of the last read
-// that only moved here is that read again.
-func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, byID map[[2]uint64]int) *rowRead {
+// what is not in them for the cells that need it. A row with the same
+// packed cells as one of the last read, styles from the same page, and no
+// character joined or link, which can change while the packed cell does
+// not, is that read again: a row that only moved costs a hash.
+func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint64]int) *rowRead {
 	m := r.m
-	m.ok("ghostty_render_state_row_get", r.iter, rsRowID, r.tmp)
-	var id [2]uint64
-	id[0] = binary.LittleEndian.Uint64(m.view(r.tmp, 8))
-	id[1] = binary.LittleEndian.Uint64(m.view(r.tmp+8, 8))
-	m.ok("ghostty_render_state_row_get", r.iter, rsRowCellsRaw, r.tmp)
-	p, n := m.u32(r.tmp), m.u32(r.tmp+4)
+	// The row's value and its cells in one call (the keys and the places
+	// for the values are set where the render state is made).
+	if res := int32(r.fast(r.fnMulti, r.iter, 2, r.tmp+multiKeys, r.tmp+multiVals, 0)); res != 0 {
+		panic(trap(fmt.Sprintf("ghostty_render_state_row_get_multi returned %d", res)))
+	}
+	head := m.view(r.tmp, 24)
+	p, n := binary.LittleEndian.Uint32(head), binary.LittleEndian.Uint32(head[4:])
+	row := binary.LittleEndian.Uint64(head[16:])
 	if int(n) > cols {
 		panic(trap(fmt.Sprintf("a row of %d cells on a screen of %d columns", n, cols)))
 	}
-	// The cells are copied out before the next call into the module, which
-	// may move its memory.
-	raw := make([]uint64, n)
+	// The cells are hashed and copied out before the next call into the
+	// module, which may move its memory.
 	var h maphash.Hash
 	h.SetSeed(seed)
+	var w [8]byte
+	binary.LittleEndian.PutUint64(w[:], row)
+	h.Write(w[:])
+	raw := r.raw[:0]
+	styled := false
 	if n > 0 {
 		b := m.view(p, n*8)
 		h.Write(b)
-		for i := range raw {
-			raw[i] = binary.LittleEndian.Uint64(b[i*8:])
+		for i := uint32(0); i < n; i++ {
+			c := binary.LittleEndian.Uint64(b[i*8:])
+			raw = append(raw, c)
+			styled = styled || uint16(c>>cellStyleBits) != 0
 		}
 	}
-	m.ok("ghostty_render_state_row_get", r.iter, rsRowRaw, r.tmp+16)
-	row := binary.LittleEndian.Uint64(m.view(r.tmp+16, 8))
-	h.Write(m.view(r.tmp+16, 8))
 	sum := h.Sum64()
-	// The same row of the library, with the same cells: unless a cell has a
-	// character joined or a link, which can change while its packed cell
-	// does not, it is drawn the same.
-	if i, ok := byID[id]; ok && prev[i].sum == sum && !prev[i].rich && id != [2]uint64{} {
-		return prev[i]
+	// A style id means something only in its page: a styled row is the
+	// same only in the same page.
+	var node uint32
+	if styled {
+		pt, ref := r.tmp+32, r.tmp+64
+		clear(m.view(pt, pointSize))
+		m.put32(pt, pointViewport)
+		m.put32(pt+pointY, uint32(y))
+		if res := int32(r.fast(r.fnGridRef, t.h, pt, ref)); res != 0 {
+			panic(trap(fmt.Sprintf("ghostty_terminal_grid_ref returned %d", res)))
+		}
+		node = m.u32(ref)
 	}
-	rr := &rowRead{id: id, sum: sum, raw: raw}
+	r.raw = raw
+	i, ok := 0, bySum == nil
+	if !ok {
+		i, ok = bySum[sum]
+	}
+	if ok {
+		// The first row of the last read with these cells, or failing that
+		// any other, rarely.
+		for ; i < len(prev); i++ {
+			if q := prev[i]; q.sum == sum && !q.rich && q.node == node {
+				return q
+			}
+		}
+	}
+	rr := &rowRead{sum: sum, node: node, raw: slices.Clone(raw)}
 	m.ok64("ghostty_row_get", row, rowDataWrap, uint64(r.tmp))
 	if m.view(r.tmp, 1)[0] != 0 {
 		rr.flags |= RowWrapped
@@ -936,10 +970,28 @@ func (r *rowState) build(since uint64) []byte {
 		h.status = &r.status
 	}
 	old := base.hashes
-	// Where each line the reader has is, for the rows that moved.
-	at := make(map[uint64]int, len(old))
-	for y := len(old) - 1; y >= 0; y-- {
-		at[old[y]] = y
+	// Where each line the reader has is, for the rows that moved: a map
+	// when many rows changed, else a look along the rows.
+	changed := 0
+	for y, hh := range r.hashes {
+		if old[y] != hh {
+			changed++
+		}
+	}
+	var at map[uint64]int
+	if changed > 4 {
+		at = make(map[uint64]int, len(old))
+		for y := len(old) - 1; y >= 0; y-- {
+			at[old[y]] = y
+		}
+	}
+	find := func(hh uint64) (int, bool) {
+		if at != nil {
+			p, ok := at[hh]
+			return p, ok
+		}
+		p := slices.Index(old, hh)
+		return p, p >= 0
 	}
 	var moves []move
 	var rows []sentRow
@@ -952,7 +1004,7 @@ func (r *rowState) build(since uint64) []byte {
 		src := -1
 		if last >= 0 && last+1 < len(old) && old[last+1] == hh {
 			src = last + 1
-		} else if p, ok := at[hh]; ok {
+		} else if p, ok := find(hh); ok {
 			src = p
 		}
 		if src < 0 {
@@ -1040,4 +1092,50 @@ func (r *rowState) patchOf(old, new *Line) (int, Line, bool) {
 		pt = append(pt, tok{col: at, w: 1, b: emptyCell})
 	}
 	return x0, Line{Flags: new.Flags, Runs: runsOf(pt)}, true
+}
+
+// Where in the scratch the keys of the row's multiple read are, the places
+// its values go, and a false to clear a row's dirty mark with.
+const (
+	multiKeys  = 200
+	multiVals  = 208
+	multiFalse = 216
+)
+
+// prepare finds the functions called for every row, and sets the keys of
+// the row's multiple read: its cells, into the scratch's first 8 bytes,
+// and its value, into the 8 from 16.
+func (r *rowState) prepare() {
+	m := r.m
+	find := func(name string) api.Function {
+		f := m.mod.ExportedFunction(name)
+		if f == nil {
+			panic(trap("the module exports no " + name))
+		}
+		return f
+	}
+	r.fnMulti = find("ghostty_render_state_row_get_multi")
+	r.fnGridRef = find("ghostty_terminal_grid_ref")
+	r.fnNextDirty = find("ghostty_render_state_row_iterator_next_dirty")
+	r.fnRowSet = find("ghostty_render_state_row_set")
+	m.put32(r.tmp+multiKeys, rsRowCellsRaw)
+	m.put32(r.tmp+multiKeys+4, rsRowRaw)
+	m.put32(r.tmp+multiVals, r.tmp)
+	m.put32(r.tmp+multiVals+4, r.tmp+16)
+}
+
+// fast is machine.call for a function found already.
+func (r *rowState) fast(f api.Function, args ...uint32) uint32 {
+	m := r.m
+	if m.closed {
+		panic(used)
+	}
+	stack := m.args[:max(len(args), 1)]
+	for i, a := range args {
+		stack[i] = uint64(a)
+	}
+	if err := f.CallWithStack(m.ctx, stack); err != nil {
+		panic(trap(fmt.Sprintf("a call into the module: %v", err)))
+	}
+	return uint32(stack[0])
 }
