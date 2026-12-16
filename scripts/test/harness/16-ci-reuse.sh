@@ -226,6 +226,12 @@ secure "the run's gate job not green" gate gate_red
 
 shard_red() { cr_conclude 'go-full / go (harness tests)' failure; }
 secure "a shard of the suite failed beside its verdict green" suite-jobs shard_red
+reused_inside() { # go.yml's own reuse job ran in the queue: its jobs skipped, its verdict green
+  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+  jq -c '.jobs |= (map(if (.name | startswith("go-full / go")) and .name != "go-full / go verdict" then .conclusion = "skipped" else . end)
+    + [{name: "go-full / reuse / tested on its pull request? (go)", conclusion: "success"}])' "$f" >"$f.x" && mv "$f.x" "$f"
+}
+secure "the queue's suite took its own reuse job's word and ran nothing" not-reused reused_inside
 gate_only() { cr_jobs 101 "$CR_GATEONLY"; }
 secure "the queue ran the gate only" suite gate_only
 cr_base

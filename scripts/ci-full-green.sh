@@ -5,13 +5,19 @@
 # release-check.yml's full-green: the commit is on main and the full tier is
 # green on it.
 #
-#   scripts/ci-full-green.sh <sha>     # REPO=<owner/name>, GH_TOKEN for gh
-#   scripts/ci-full-green.sh --want    # the table below
+#   scripts/ci-full-green.sh <sha> [<tag>]   # REPO=<owner/name>, GH_TOKEN for gh
+#   scripts/ci-full-green.sh --want          # the table below
 #
 # Only runs from main's own triggers count, never a pull request's. A suite
 # main skipped because the queue ran it counts only if ci-reuse.sh, run here,
 # proves it again. The reuse job's name is mirrored on the hosts (lem-green):
 # do not rename it. Exit 0: green; 1: not; 2: usage.
+#
+# A release candidate (a tag of exactly the form vX.Y.Z-rc.N) need not wait
+# for main's runs: a suite counts once ci-reuse.sh --candidate proves the
+# merge queue's run of this very commit ran it green. Main still runs it, and
+# a main run of it that has already failed sends the suite back to main's
+# rule. Any other tag, or none, gets main's rule for every suite.
 
 set -uo pipefail
 
@@ -34,10 +40,30 @@ ci.yml|-|license-headers
 WANT
 }
 
+# The queue's suite for each workflow, for a candidate.
+candidate_suite() {
+  case "$1" in
+    runtime-e2e.yml) echo runtime ;;
+    e2e.yml) echo e2e ;;
+    go.yml) echo go ;;
+    bundle.yml) echo bundle ;;
+    installer.yml) echo installer ;;
+    macos.yml) echo macos ;;
+    macos-installer.yml) echo macos_installer ;;
+    dashboard.yml) echo dashboard ;;
+    ci.yml) echo license-headers ;;
+    *) return 1 ;;
+  esac
+}
+
 [ "${1:-}" = --want ] && { want; exit 0; }
 SHA="${1:-}"
+TAG="${2:-}"
+candidate=0
+# release-publish.sh's candidate form, whole: anything else is a stable tag.
+[[ "$TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})-rc\.[1-9][0-9]{0,8}$ ]] && candidate=1
 if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "usage: REPO=<owner/name> scripts/ci-full-green.sh <40-hex sha> | --want" >&2
+  echo "usage: REPO=<owner/name> scripts/ci-full-green.sh <40-hex sha> [<tag>] | --want" >&2
   exit 2
 fi
 
@@ -50,7 +76,20 @@ runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | j
   | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
 printf '%s\n' "$runs"
 missing=0
+[ "$candidate" = 0 ] || echo "full-green: $TAG is a release candidate: a suite the merge queue ran green on $SHA counts"
 while IFS='|' read -r wf suite jobs; do
+  if [ "$candidate" = 1 ] && cs="$(candidate_suite "$wf")"; then
+    red="$(awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $3 == "completed" && $4 != "success" {print $2 " (" $4 ")"; exit}' <<<"$runs")"
+    proof="$(REPO="$REPO" GH="$GH" bash "$REUSE" --candidate "$cs" "$SHA")" || proof="proven=false"
+    if [ -n "$red" ]; then
+      echo "full-green: $wf: main's run $red did not pass: main's rule decides"
+    elif grep -qx 'proven=true' <<<"$proof"; then
+      echo "full-green: $wf: proven in the merge queue for this candidate ($(sed -n 's/^reason=//p' <<<"$proof")); main's run not awaited"
+      continue
+    else
+      echo "full-green: $wf: not proven in the merge queue ($(sed -n 's/^reason=//p' <<<"$proof")): main's rule decides"
+    fi
+  fi
   id="$(awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $3 == "completed" && $4 == "success" {print $5 "\t" $2}' <<<"$runs" | sort -r | head -1 | cut -f2)"
   if [ -z "$id" ]; then
     echo "full-green: no green run of $wf on $SHA" >&2

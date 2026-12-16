@@ -88,7 +88,11 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    commit, run each skipped workflow by hand (`gh workflow run <file> --ref vX.Y.Z`). A merge pushed
    with `[skip ci]` has no main run at all, so a tag on it cannot be released. If you
    tagged before main's runs finished, re-run the failed jobs once they are green (the tag cannot
-   be moved). Wait for it to finish, then fetch its hashes:
+   be moved). A release candidate's tag (exactly `vX.Y.Z-rc.N`) need not wait: a suite counts once
+   the merge queue's run of `SHA` itself ran it green, unless the queue's push changed `.github/`
+   or `scripts/`. Main still runs Firefox and WebKit end to end and the full-size transfers
+   after that; a main run that has already failed sends its suite back to main's rule. Wait for
+   it to finish, then fetch its hashes:
 
    ```sh
    gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z
