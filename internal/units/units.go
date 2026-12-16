@@ -8,5 +8,5 @@ package units
 
 import "embed"
 
-//go:embed lem-tmux.service lem-engine.service tmux.conf
+//go:embed lem-engine.service
 var FS embed.FS

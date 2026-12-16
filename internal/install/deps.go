@@ -36,7 +36,7 @@ type Systemd interface {
 	Linger(ctx context.Context) (bool, error)
 	// As the user, never sudo.
 	SetLinger(ctx context.Context, on bool) error
-	// So that a command typed in a Lem terminal survives stopping lem-tmux.service.
+	// So that a command typed in a Lem terminal survives stopping the units that hold it.
 	RunTransient(ctx context.Context, unit string, argv []string) error
 }
 

@@ -29,9 +29,21 @@
 #               lem-agent.service): its lem update refuses this
 #               tree's release and changes nothing; install.sh of this
 #               tree's release moves it to lem-engine.service, keeping the
-#               enrollment, the device key and the terminal; no rollback to
-#               it; uninstall (removes the pre-v0.1.4 names; delete after
-#               v0.2)
+#               enrollment and the device key, and retires its terminal
+#               server; no rollback to it; uninstall (removes the pre-v0.1.4
+#               names; delete after v0.2)
+#   tmuxera     a machine installed by v0.1.11, the last release that kept
+#               its terminals in tmux (built from its own source): its lem
+#               update refuses this tree's release (lem-release v3) and
+#               changes nothing; a failed update rolls back with the tmux
+#               unit untouched; install.sh retires lem-tmux.service once the
+#               new engine is healthy, saying so first; --rollback to it
+#               refused without tmux and done with it; uninstall removes a
+#               tmux unit an earlier version left
+#   rc          a machine installed by v0.2.0-rc.1 (the holder, and still
+#               the tmux unit): its lem update refuses this tree's release;
+#               install.sh retires the tmux unit, the holder's terminal
+#               living on
 # ---------------------------------------------------------------------------
 
 set -uo pipefail
@@ -74,15 +86,15 @@ diag() {
     echo "--- systemctl status user@$UIDN.service"
     systemctl status "user@$UIDN.service" --no-pager -n 20 2>&1
     echo "--- systemctl --user (as the user): is-system-running, status of Lem's units, show"
-    $u 'systemctl --user is-system-running; systemctl --user status lem-engine.service lem-tmux.service --no-pager -n 30;
+    $u 'systemctl --user is-system-running; systemctl --user status lem-engine.service --no-pager -n 30;
       systemctl --user show lem-engine.service -p ActiveState -p SubState -p Result -p NRestarts -p MainPID -p ExecMainCode -p ExecMainStatus' </dev/null 2>&1
     echo "--- the rendered units"
-    cat "$UNITS/lem-engine.service" "$UNITS/lem-tmux.service" 2>&1
+    cat "$UNITS/lem-engine.service" 2>&1
     # In a runtime directory of its own: systemd 249 binds the socket of the manager it makes
     # for the test over the live user manager's, which then answers nobody, and every case
     # after the first failure would fail with it.
     echo "--- systemd-analyze --user verify (as the user)"
-    $u "d=\$(mktemp -d) && XDG_RUNTIME_DIR=\$d systemd-analyze --user verify $UNITS/lem-engine.service $UNITS/lem-tmux.service; rm -rf \"\$d\"" </dev/null 2>&1
+    $u "d=\$(mktemp -d) && XDG_RUNTIME_DIR=\$d systemd-analyze --user verify $UNITS/lem-engine.service; rm -rf \"\$d\"" </dev/null 2>&1
     echo "--- the library"
     ls -la "$LIB" 2>&1
     cat "$LIB/install.json" 2>&1 | head -60
@@ -303,15 +315,14 @@ else
 fi
 check "fresh: install.sh verified the release before the hand-over" said "verified release 0.1.0 (2025-11-29), signed by key 2D44DC0FC8A4922B"
 check "fresh: current -> 0.1.0, no previous" test "$(current)" = 0.1.0 -a -z "$(previous)"
-check "fresh: lem-tmux.service active" test "$(show lem-tmux.service ActiveState)" = active
+check "fresh: no terminal server unit: lem-tmux.service not loaded, no unit file, no tmux.conf" bash -c \
+  "test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-tmux.service && test ! -e $H/.config/lem/tmux.conf"
 check "fresh: lem-engine.service active, running $LIB/0.1.0/lem" engine_on 0.1.0
 check "fresh: ~/.local/bin/lem -> current/lem, which says it is 0.1.0 and a test build" bash -c \
   "test \"\$(readlink $H/.local/bin/lem)\" = $LIB/current/lem && su -l $U -c '~/.local/bin/lem version' </dev/null | grep -q 'lem 0.1.0' &&
    su -l $U -c '~/.local/bin/lem version' </dev/null | grep -q 'TEST BUILD'"
-check "fresh: the units are rendered with absolute paths (lem, tmux)" bash -c \
-  "grep -qx 'ExecStart=\"$LIB/current/lem\" engine run' $UNITS/lem-engine.service &&
-   grep -q '^Environment=\"LEM_TMUX_BIN=/usr/bin/tmux\"' $UNITS/lem-engine.service &&
-   grep -q '^ExecStart=\"/usr/bin/tmux\" -D' $UNITS/lem-tmux.service"
+check "fresh: the engine unit is rendered with lem's absolute path, and names no tmux" bash -c \
+  "grep -qx 'ExecStart=\"$LIB/current/lem\" engine run' $UNITS/lem-engine.service && ! grep -qi tmux $UNITS/lem-engine.service"
 check "fresh: the staging directory is gone" bash -c "! ls -d $LIB/.staging-* 2>/dev/null"
 check "fresh: the library is 0700" test "$(stat -c %a "$LIB")" = 700
 check "fresh: linger was not enabled without consent" bash -c "test ! -e /var/lib/systemd/linger/$U && grep -q 'Linger left off' $OUT"
@@ -321,8 +332,6 @@ check "fresh: install.json records the directories install.sh made" bash -c \
   "grep -q '\"$H/.local/lib\"' $LIB/install.json && grep -q '\"$LIB\"' $LIB/install.json"
 check "fresh: nothing outside HOME changed" test "$(outside)" = "$base_outside"
 outside_diff
-check "fresh: ~/.tmux.conf was not read: the server runs Lem's config" bash -c \
-  "su -l $U -c 'tmux -S $RUN/lem-tmux/tmux.sock show -g prefix' </dev/null | grep -q 'C-b'"
 
 # ==== the terminal holder, which the engine starts ===============================================
 # `lem install` started the engine, and the engine its user's holder: a
@@ -414,9 +423,9 @@ check "holder: a shell in the new holder [${hterm:-no terminal}, shell pid ${hsh
 
 # ==== reinstall ===================================================================================
 echo "==> reinstall"
-a0="$(engine_pid)" t0="$(tmux_pid)" s0="$(tree_sum)"
+a0="$(engine_pid)" s0="$(tree_sum)"
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "reinstall: lem install of the same version"; else bad "reinstall: lem install of the same version"; dump; fi
-check "reinstall: nothing restarted, nothing rewritten" test "$(engine_pid)" = "$a0" -a "$(tmux_pid)" = "$t0" -a "$(tree_sum)" = "$s0"
+check "reinstall: nothing restarted, nothing rewritten" test "$(engine_pid)" = "$a0" -a "$(tree_sum)" = "$s0"
 # An engine that crash-looped into its start
 # limit before the user runs lem install again recovers. Not a test of
 # reset-failed: `systemctl --user enable --now` reloads the manager first,
@@ -438,13 +447,14 @@ else
   bad "reinstall: an engine failed at its start limit is started again"
   dump 20
 fi
-cp "$UNITS/lem-tmux.service" /var/tmp/lem-tmux.orig
-echo "# edited by the user" >>"$UNITS/lem-tmux.service"
+cp "$UNITS/lem-engine.service" /var/tmp/lem-engine.orig
+echo "# edited by the user" >>"$UNITS/lem-engine.service"
 as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"
 check "reinstall: a unit the user edited is reported and kept" bash -c \
-  "grep -q 'lem-tmux.service' $OUT && grep -qx '# edited by the user' $UNITS/lem-tmux.service"
-cp /var/tmp/lem-tmux.orig "$UNITS/lem-tmux.service"
-chown "$U:$U" "$UNITS/lem-tmux.service"
+  "grep -q 'lem-engine.service' $OUT && grep -qx '# edited by the user' $UNITS/lem-engine.service"
+cp /var/tmp/lem-engine.orig "$UNITS/lem-engine.service"
+chown "$U:$U" "$UNITS/lem-engine.service"
+su -l "$U" -c 'systemctl --user daemon-reload' </dev/null
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0" --enable-linger; then ok "reinstall: --enable-linger"; else bad "reinstall: --enable-linger"; dump; fi
 check "linger: enabled with consent, by logind, as the user" bash -c \
   "test -e /var/lib/systemd/linger/$U && test \"\$(loginctl show-user $UIDN --property=Linger --value)\" = yes"
@@ -452,17 +462,12 @@ check "linger: recorded as enabled by Lem" grep -q '"linger_enabled_by_lem": tru
 
 # ==== the update chain ===========================================================================
 echo "==> chain"
-SOCK="$RUN/lem-tmux/tmux.sock"
-su -l "$U" -c "tmux -S $SOCK new-session -d -s lemt 'sleep 1000000'" </dev/null
-shell_pid="$(su -l "$U" -c "tmux -S $SOCK display-message -p -t lemt '#{pane_pid}'" </dev/null)"
-check "chain: a shell in Lem's terminal server" test "${shell_pid:-0}" -gt 0
-t0="$(tmux_pid)"
-alive() { kill -0 "$shell_pid" 2>/dev/null && [ "$(tmux_pid)" = "$t0" ]; }
+alive() { holder_same; }
 
 if as_user env LEM_DOWNLOAD_URL="$URL/v0.2.0" sh "$REL/install.sh"; then ok "chain: install.sh over 0.1.0 installs 0.2.0 (an update)"; else bad "chain: install.sh over 0.1.0 installs 0.2.0"; dump 30; fi
 check "chain: current 0.2.0, previous 0.1.0, the engine healthy on 0.2.0" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.2.0 -a \"\$(readlink $LIB/previous)\" = 0.1.0" && check "chain: ... running 0.2.0" engine_on 0.2.0
-check "chain: the shell and the terminal server survived" alive
+check "chain: the holder and its shell survived" alive
 
 if as_user "$H/.local/bin/lem" update --from "$REL/v0.3.0"; then ok "chain: lem update to 0.3.0"; else bad "chain: lem update to 0.3.0"; dump 30; fi
 check "chain: 0.3.0's changed engine unit is placed" grep -q 'this release changed its engine unit' "$UNITS/lem-engine.service"
@@ -562,10 +567,10 @@ check "chain: the terminal holder and its shell survived every update, rollback 
 # ==== uninstall ==================================================================================
 echo "==> uninstall"
 if as_user "$LIB/0.2.0/lem" uninstall --yes --disable-linger; then ok "uninstall: lem uninstall --yes --disable-linger"; else bad "uninstall"; dump 30; fi
-check "uninstall: both units are gone from the user manager" bash -c \
+check "uninstall: the engine's unit is gone from the user manager, and there is no lem-tmux.service" bash -c \
   "test \"\$(su -l $U -c 'systemctl --user show lem-engine.service -p LoadState --value' </dev/null)\" = not-found &&
    test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found"
-check "uninstall: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
+check "uninstall: no lem process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
 check "uninstall: the terminal holder is stopped: no unit, no process, no shell of its, no directory" bash -c \
   "test \"$(show lem-pty-holder.service LoadState)\" = not-found && ! kill -0 ${hpid:-none} 2>/dev/null && ! kill -0 ${hshell:-none} 2>/dev/null &&
    ! pgrep -u $UIDN -f 'pty-holder' >/dev/null && test ! -e $RUN/lem-holder"
@@ -739,12 +744,10 @@ fi
 check "legacy: lem-agent.service active, running $LIB/0.0.3/lem" bash -c \
   "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p ActiveState --value' </dev/null)\" = active &&
    grep -qx 'ExecStart=\"$LIB/current/lem\" agent run' $UNITS/lem-agent.service"
-local SOCK="$RUN/lem-tmux/tmux.sock" lshell t1 keys0 state0
+local SOCK="$RUN/lem-tmux/tmux.sock" lshell keys0 state0
 su -l "$U" -c "tmux -S $SOCK new-session -d -s lemtl 'sleep 1000000'" </dev/null
 lshell="$(su -l "$U" -c "tmux -S $SOCK display-message -p -t lemtl '#{pane_pid}'" </dev/null)"
-t1="$(tmux_pid)"
 check "legacy: a shell in Lem's terminal server" test "${lshell:-0}" -gt 0
-lalive() { kill -0 "$lshell" 2>/dev/null && [ "$(tmux_pid)" = "$t1" ]; }
 keys0="$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)"
 state0="$(tree_sum)"
 local apid
@@ -771,17 +774,20 @@ else
   dump 40
 fi
 check "legacy: ... says lem-agent.service is retired" said "called the agent before v0.1.4"
-check "legacy: ... and says once that a terminal server restart is pending (its tmux unit or tmux.conf changed)" test "$(grep -cF 'terminal server restart pending' "$OUT")" = 1
+check "legacy: ... and that the old terminal server is retired once the new engine is healthy, before it is" bash -c \
+  "n=\$(grep -nF 'which ends the shells still open in it' $OUT | head -n 1 | cut -d: -f1); r=\$(grep -nF 'Retiring lem-tmux.service' $OUT | head -n 1 | cut -d: -f1);
+   test -n \"\$n\" && test -n \"\$r\" && test \"\$n\" -lt \"\$r\""
 check "legacy: lem-agent.service is gone: not loaded, no unit file" bash -c \
   "test \"\$(su -l $U -c 'systemctl --user show lem-agent.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-agent.service"
 check "legacy: lem-engine.service active on 0.1.0, current 0.1.0, previous 0.0.3" bash -c \
   "test \"\$(readlink $LIB/current)\" = 0.1.0 -a \"\$(readlink $LIB/previous)\" = 0.0.3" && check "legacy: ... running 0.1.0" engine_on 0.1.0
 check "legacy: exactly one engine process" test "$(pgrep -c -u "$UIDN" -f ' (agent|engine) run$')" = 1
 check "legacy: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
-check "legacy: the shell and the terminal server survived" lalive
+check "legacy: lem-tmux.service is retired: not loaded, no unit file, no tmux.conf, and its shell ended with it" bash -c \
+  "test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-tmux.service &&
+   test ! -e $H/.config/lem/tmux.conf && ! kill -0 $lshell 2>/dev/null"
 if as_user "$H/.local/bin/lem" install --from "$REL/v0.1.0"; then ok "legacy: lem install of the same release again"; else bad "legacy: lem install of the same release again"; dump 20; fi
-check "legacy: ... says no terminal server restart is pending this time" bash -c "! grep -qF 'terminal server restart pending' $OUT"
-check "legacy: ... and the shell and the terminal server still run" lalive
+check "legacy: ... says nothing of a terminal server this time" bash -c "! grep -qF 'lem-tmux.service' $OUT"
 check "legacy: install.json no longer names $UNITS/lem-agent.service (0.0.3's own template stays with it)" bash -c "! grep -qF '\"$UNITS/lem-agent.service\"' $LIB/install.json"
 check "legacy: the old marker name is not left" test ! -e "$LIB/agent-stopped-itself"
 
@@ -794,12 +800,186 @@ check "legacy: ... saying why, and nothing changed" bash -c "grep -q 'before v0.
 if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "legacy: lem uninstall --yes"; else bad "legacy: lem uninstall"; dump 30; fi
 check "legacy: no Lem unit is left in the user manager" bash -c \
   "for u in lem-engine.service lem-agent.service lem-tmux.service; do test \"\$(su -l $U -c \"systemctl --user show \$u -p LoadState --value\" </dev/null)\" = not-found || exit 1; done"
-check "legacy: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
+check "legacy: no lem process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
 local left
 left="$(comm -13 <(echo "$home0") <(home_list) | grep -v '^\.local/state/lem/' || true)"
 check "legacy: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
 [ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"
 systemctl stop lemt-session-legacy >/dev/null 2>&1 || true
+}
+
+# ==== tmuxera: from v0.1.11, the last release that kept its terminals in tmux =====================
+case_tmuxera() {
+echo "==> tmuxera: a machine installed by v0.1.11 (lem-tmux.service), its own updater, then install.sh"
+local T="$REL/tmux-0.0.11"
+if [ ! -d "$T" ]; then
+  bad "tmuxera: no tmux-0.0.11 release in $REL (make-releases.sh got no TMUX_SRC)"
+  return
+fi
+systemd-run --quiet --unit="lemt-session-tmuxera" su -l "$U" -c 'exec sleep infinity'
+for _ in $(seq 1 100); do [ -S "$RUN/systemd/private" ] && break; sleep 0.2; done
+as_user lem-installer-fixture enroll || { bad "tmuxera: the enrollment fixture"; dump; }
+local home0 sd="$H/.local/state/lem" SOCK="$RUN/lem-tmux/tmux.sock" tshell t1 keys0 state0 epid tmuxbin
+home0="$(home_list)"
+if as_user env LEM_DOWNLOAD_URL="$URL/tmux-0.0.11" sh "$T/install.sh"; then
+  ok "tmuxera: v0.1.11's install.sh installed it (as 0.0.11)"
+else
+  bad "tmuxera: v0.1.11's install.sh installed it"
+  dump 30
+fi
+check "tmuxera: lem-tmux.service active, and the engine running 0.0.11" bash -c "test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p ActiveState --value' </dev/null)\" = active" &&
+  check "tmuxera: ... running 0.0.11" engine_on 0.0.11
+su -l "$U" -c "tmux -S $SOCK new-session -d -s lemtx 'sleep 1000000'" </dev/null
+tshell="$(su -l "$U" -c "tmux -S $SOCK display-message -p -t lemtx '#{pane_pid}'" </dev/null)"
+t1="$(tmux_pid)"
+check "tmuxera: a shell in the old terminal server" test "${tshell:-0}" -gt 0
+talive() { kill -0 "$tshell" 2>/dev/null && [ "$(tmux_pid)" = "$t1" ]; }
+keys0="$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)"
+state0="$(tree_sum)"
+epid="$(engine_pid)"
+
+# v0.1.11's own lem update against this tree's release: refused at the manifest's header
+# (lem-release v3), before anything is changed.
+if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" "$H/.local/bin/lem" update; then
+  bad "tmuxera: v0.1.11's lem update refuses this tree's release"
+  dump 20
+else
+  ok "tmuxera: v0.1.11's lem update refuses this tree's release"
+fi
+check "tmuxera: ... saying it is a newer manifest format, to be installed by hand" said "newer manifest format than this lem can read"
+check "tmuxera: ... and nothing changed: the installation, the engine's PID, the version, the old terminal server and its shell" bash -c \
+  "test '$(tree_sum)' = '$state0' && test \"\$(su -l $U -c 'systemctl --user show lem-engine.service -p MainPID --value' </dev/null)\" = '$epid' && test \"\$(readlink $LIB/current)\" = 0.0.11" &&
+  check "tmuxera: ... the old terminal server and its shell still run" talive
+check "tmuxera: ... and its staging directory is gone" bash -c "! ls -d $LIB/.staging-* 2>/dev/null"
+
+# A release whose engine fails its health check, installed by this tree's lem (the release's own
+# lem is the failing one, so it cannot install itself): the rollback to 0.0.11 places its units
+# again, and the old terminal server is never stopped.
+local newlem=/var/tmp/lemt-newlem
+rm -rf "$newlem" && mkdir -p "$newlem" &&
+  tar -xzf "$(ls "$REL"/v0.1.0/lem_0.1.0_linux_*.tar.gz | grep "_$(dpkg --print-architecture 2>/dev/null || uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz")" -C "$newlem" lem &&
+  chmod 0755 "$newlem" "$newlem/lem"
+if as_user "$newlem/lem" install --from "$REL/v0.4.0-crash"; then
+  bad "tmuxera: a failed update from 0.0.11 rolls back with the old terminal server intact  [it reported success]"
+  dump 30
+else
+  check "tmuxera: a failed update from 0.0.11 rolls back with the old terminal server intact" said "rolled back to 0.0.11"
+  said "rolled back to 0.0.11" || dump 40
+fi
+check "tmuxera: ... it said first that the old terminal server goes once the new engine is healthy, and did not retire it" bash -c \
+  "grep -qF 'which ends the shells still open in it' $OUT && ! grep -qF 'Retiring lem-tmux.service' $OUT"
+rm -rf "$newlem"
+check "tmuxera: ... current 0.0.11, its engine running" bash -c "test \"\$(readlink $LIB/current)\" = 0.0.11" &&
+  check "tmuxera: ... running 0.0.11" engine_on 0.0.11
+check "tmuxera: ... lem-tmux.service kept its PID and its unit file, and the shell runs" bash -c "test -f $UNITS/lem-tmux.service" &&
+  check "tmuxera: ... the shell in the old terminal server survived" talive
+
+# The way up: install.sh of this tree's release. The old terminal server goes once the new engine
+# is healthy, and not before; the enrollment stays.
+if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh "$REL/install.sh"; then
+  ok "tmuxera: install.sh of this tree's 0.1.0 over 0.0.11"
+else
+  bad "tmuxera: install.sh of this tree's 0.1.0 over 0.0.11"
+  dump 40
+fi
+check "tmuxera: ... install.sh and lem install said so before the update, and it was retired after the health check" bash -c \
+  "s=\$(grep -nF 'this machine runs the terminal server of an earlier Lem' $OUT | head -n 1 | cut -d: -f1)
+   n=\$(grep -nF 'which ends the shells still open in it' $OUT | grep -vF 'earlier Lem (' | head -n 1 | cut -d: -f1)
+   h=\$(grep -nF 'checking that version 0.1.0 is healthy' $OUT | head -n 1 | cut -d: -f1)
+   r=\$(grep -nF 'Retiring lem-tmux.service' $OUT | head -n 1 | cut -d: -f1)
+   test -n \"\$s\" -a -n \"\$n\" -a -n \"\$h\" -a -n \"\$r\" && test \"\$s\" -lt \"\$n\" -a \"\$n\" -lt \"\$h\" -a \"\$h\" -lt \"\$r\""
+check "tmuxera: ... current 0.1.0, previous 0.0.11" bash -c \
+  "test \"\$(readlink $LIB/current)\" = 0.1.0 -a \"\$(readlink $LIB/previous)\" = 0.0.11" && check "tmuxera: ... running 0.1.0" engine_on 0.1.0
+check "tmuxera: lem-tmux.service is retired: not loaded, no unit file, no tmux.conf, no socket directory" bash -c \
+  "test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found && test ! -e $UNITS/lem-tmux.service &&
+   test ! -e $H/.config/lem/tmux.conf && test ! -e $RUN/lem-tmux"
+check "tmuxera: ... and the shell in it ended with it" bash -c "! kill -0 $tshell 2>/dev/null"
+check "tmuxera: install.json names neither file" bash -c "! grep -qF '\"$UNITS/lem-tmux.service\"' $LIB/install.json && ! grep -qF '\"$H/.config/lem/tmux.conf\"' $LIB/install.json"
+check "tmuxera: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
+check "tmuxera: the engine started its terminal holder" bash -c "test -S $RUN/lem-holder/holder.sock"
+
+# Back to 0.0.11, which needs tmux: refused, before anything changes, while there is none.
+local s1
+s1="$(tree_sum)"
+epid="$(engine_pid)"
+tmuxbin="$(command -v tmux)"
+mv "$tmuxbin" "$tmuxbin.lemt-off"
+if as_user "$H/.local/bin/lem" update --rollback; then bad "tmuxera: --rollback to 0.0.11 without tmux is refused"; dump 20; else ok "tmuxera: --rollback to 0.0.11 without tmux is refused"; fi
+mv "$tmuxbin.lemt-off" "$tmuxbin"
+check "tmuxera: ... saying why, and nothing changed" bash -c \
+  "grep -q 'keeps Lem.s terminals in tmux' $OUT && test '$(tree_sum)' = '$s1' && test \"\$(readlink $LIB/current)\" = 0.1.0" &&
+  check "tmuxera: ... the engine still runs 0.1.0, not restarted" bash -c "test \"$(engine_pid)\" = '$epid'"
+
+# With tmux: done, from 0.0.11's own stored release, its terminal server started again.
+if as_user "$H/.local/bin/lem" update --rollback; then ok "tmuxera: --rollback to 0.0.11 with tmux"; else bad "tmuxera: --rollback to 0.0.11 with tmux"; dump 30; fi
+check "tmuxera: ... current 0.0.11, running" bash -c "test \"\$(readlink $LIB/current)\" = 0.0.11" && check "tmuxera: ... running 0.0.11" engine_on 0.0.11
+check "tmuxera: ... lem-tmux.service placed again from 0.0.11's own template, and active, with its tmux.conf" bash -c \
+  "test -s $UNITS/lem-tmux.service && test \"\$(sed 's|@TMUX_BIN@|\"$tmuxbin\"|' $LIB/0.0.11/units/lem-tmux.service)\" = \"\$(cat $UNITS/lem-tmux.service)\" &&
+   test -f $H/.config/lem/tmux.conf && test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p ActiveState --value' </dev/null)\" = active"
+
+# Uninstall by this tree's lem, with the old terminal server back: it goes too.
+if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "tmuxera: this tree's lem uninstall --yes over 0.0.11"; else bad "tmuxera: lem uninstall"; dump 30; fi
+check "tmuxera: ... it said it removes the old terminal server" said "It also stops lem-tmux.service"
+check "tmuxera: no Lem unit is left in the user manager, and no socket directory" bash -c \
+  "for u in lem-engine.service lem-tmux.service; do test \"\$(su -l $U -c \"systemctl --user show \$u -p LoadState --value\" </dev/null)\" = not-found || exit 1; done; test ! -e $RUN/lem-tmux"
+check "tmuxera: no lem or Lem tmux process is left" bash -c "! pgrep -u $UIDN -f '$LIB|lem-tmux/tmux.sock' >/dev/null"
+local left
+left="$(comm -13 <(echo "$home0") <(home_list) | grep -v '^\.local/state/lem/' || true)"
+check "tmuxera: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
+[ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"
+systemctl stop lemt-session-tmuxera >/dev/null 2>&1 || true
+}
+
+# ==== rc: from v0.2.0-rc.1, terminals in the holder, the tmux unit still shipped ==================
+case_rc() {
+echo "==> rc: a machine installed by v0.2.0-rc.1 (its own updater), then install.sh"
+local R="$REL/rc-0.0.12"
+if [ ! -d "$R" ]; then
+  bad "rc: no rc-0.0.12 release in $REL (make-releases.sh got no RC_SRC)"
+  return
+fi
+systemd-run --quiet --unit="lemt-session-rc" su -l "$U" -c 'exec sleep infinity'
+for _ in $(seq 1 100); do [ -S "$RUN/systemd/private" ] && break; sleep 0.2; done
+as_user lem-installer-fixture enroll || { bad "rc: the enrollment fixture"; dump; }
+local home0 sd="$H/.local/state/lem" keys0 state0 epid rterm
+home0="$(home_list)"
+if as_user env LEM_DOWNLOAD_URL="$URL/rc-0.0.12" sh "$R/install.sh"; then
+  ok "rc: v0.2.0-rc.1's install.sh installed it (as 0.0.12)"
+else
+  bad "rc: v0.2.0-rc.1's install.sh installed it"
+  dump 30
+fi
+check "rc: lem-tmux.service active, the engine running 0.0.12" bash -c "test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p ActiveState --value' </dev/null)\" = active" &&
+  check "rc: ... running 0.0.12" engine_on 0.0.12
+for _ in $(seq 1 100); do [ -S "$RUN/lem-holder/holder.sock" ] && break; sleep 0.2; done
+as_user lem-installer-fixture holder-term create
+rterm="$(cat "$OUT")"
+check "rc: a terminal in its holder [${rterm:-none}]" bash -c "su -l $U -c 'lem-installer-fixture holder-term status $rterm' </dev/null | grep -qx running"
+keys0="$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)"
+state0="$(tree_sum)"
+epid="$(engine_pid)"
+if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" "$H/.local/bin/lem" update; then
+  bad "rc: v0.2.0-rc.1's lem update refuses this tree's release"
+  dump 20
+else
+  ok "rc: v0.2.0-rc.1's lem update refuses this tree's release"
+fi
+check "rc: ... saying it is a newer manifest format, and nothing changed" bash -c \
+  "grep -qF 'newer manifest format than this lem can read' $OUT && test '$(tree_sum)' = '$state0' && test \"\$(readlink $LIB/current)\" = 0.0.12 &&
+   test \"\$(su -l $U -c 'systemctl --user show lem-engine.service -p MainPID --value' </dev/null)\" = '$epid'"
+if as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh "$REL/install.sh"; then ok "rc: install.sh of this tree's 0.1.0 over 0.0.12"; else bad "rc: install.sh of this tree's 0.1.0 over 0.0.12"; dump 40; fi
+check "rc: ... current 0.1.0" bash -c "test \"\$(readlink $LIB/current)\" = 0.1.0" && check "rc: ... running 0.1.0" engine_on 0.1.0
+check "rc: lem-tmux.service retired after the health check: not loaded, no unit file, no tmux.conf" bash -c \
+  "grep -qF 'Retiring lem-tmux.service' $OUT && test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p LoadState --value' </dev/null)\" = not-found &&
+   test ! -e $UNITS/lem-tmux.service && test ! -e $H/.config/lem/tmux.conf"
+check "rc: the holder's terminal outlived the update" bash -c "su -l $U -c 'lem-installer-fixture holder-term status $rterm' </dev/null | grep -qx running"
+check "rc: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
+if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "rc: lem uninstall --yes"; else bad "rc: lem uninstall"; dump 30; fi
+local left
+left="$(comm -13 <(echo "$home0") <(home_list) | grep -v '^\.local/state/lem/' || true)"
+check "rc: nothing of Lem is left in HOME (only the engine's state)" test -z "$left"
+[ -z "$left" ] || note "left: $(tr '\n' ' ' <<<"$left")"
+systemctl stop lemt-session-rc >/dev/null 2>&1 || true
 }
 
 # A published release, downloaded by release-verify.yml and copied
@@ -829,6 +1009,8 @@ for s in "${sections[@]}"; do
     shipped) case_shipped ;;
     lifecycle) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the lifecycle cases need systemd"; continue; }; case_lifecycle ;;
     legacy) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the legacy cases need systemd"; continue; }; case_legacy ;;
+    tmuxera) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the tmuxera cases need systemd"; continue; }; case_tmuxera ;;
+    rc) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the rc cases need systemd"; continue; }; case_rc ;;
     *) bad "unknown section $s" ;;
   esac
 done

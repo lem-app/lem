@@ -272,7 +272,6 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fs.BoolVar(&uopt.Rollback, "rollback", false, "roll back to the previous version")
 		fs.BoolVar(&uopt.AllowDowngrade, "allow-downgrade", false, "allow an older release (needs an interactive yes)")
 		fs.BoolVar(&uopt.AcceptFormatChange, "accept-format-change", false, "accept an update that changes a persisted format (no automatic rollback)")
-		fs.BoolVar(&uopt.RestartTerminals, "restart-terminals", false, "restart the terminal server if its unit or tmux.conf changed (ends every terminal)")
 	case "uninstall":
 		fs.BoolVar(&xopt.Yes, "yes", false, "confirm without a prompt")
 		fs.BoolVar(&xopt.PurgeState, "purge-state", false, "also rename the engine's state directory aside (nothing is deleted)")

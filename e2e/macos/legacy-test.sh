@@ -10,9 +10,9 @@
 # published source by e2e/macos/make-releases.sh), its engine the job whose
 # label is the old one, upgraded by this tree's install.sh (v0.2.0): the old
 # job booted out and its plist removed, gg.lem.engine bootstrapped from the
-# new plist, one engine, the terminal server and its session untouched, a
-# terminal server restart pending said once (and not again on a second
-# install of 0.2.0), the enrollment kept, no rollback to 0.0.3; uninstall.
+# new plist, one engine, the old terminal server retired once the new engine
+# is healthy (said first; nothing of it said on a second install of 0.2.0),
+# the enrollment kept, no rollback to 0.0.3; uninstall.
 # The same guard as install-test.sh: never run it on a developer's Mac.
 #
 #   legacy-test.sh RELEASES_DIR
@@ -86,14 +86,18 @@ rc=$?
 sed 's/^/    | /' "$OUTD/install-new.log"
 check "install.sh of 0.2.0 over v0.1.3: exit 0" test "$rc" = 0
 check "it said the old job is retired" grep -q "called the agent before v0.1.4" "$OUTD/install-new.log"
-check "it said once that a terminal server restart is pending (gg.lem.tmux.plist or tmux.conf changed)" test "$(grep -c "terminal server restart pending" "$OUTD/install-new.log")" = 1
+check "it said the old terminal server goes once the new engine is healthy, then retired it" bash -c '
+  n="$(grep -n "which ends the shells still open in it" "$1" | head -n 1 | cut -d: -f1)"; r="$(grep -n "Retiring gg.lem.tmux.plist" "$1" | head -n 1 | cut -d: -f1)"
+  [ -n "$n" ] && [ -n "$r" ] && [ "$n" -lt "$r" ]' _ "$OUTD/install-new.log"
 check "$old is booted out (print exits 113) and its plist is gone" bash -c '[ "$1" = 113 ] && [ ! -e "$2/$3.plist" ]' _ "$(print_rc "$old")" "$LA" "$old"
 check "gg.lem.engine is loaded, from a plist naming 0.2.0/lem, and runs it" bash -c '
   [ "$1" = 0 ] && [ "$(plutil -extract ProgramArguments.0 raw "$2/gg.lem.engine.plist")" = "$3/0.2.0/lem" ] &&
   p="$(launchctl list | awk -F "\t" "\$3 == \"gg.lem.engine\" {print \$1}")" && [ "$p" != - ] && ps -o comm= -p "$p" | grep -qx "$3/0.2.0/lem"' _ \
   "$(print_rc gg.lem.engine)" "$LA" "$LIB"
 check "exactly one engine process" test "$(engines)" = 1
-check "the terminal server kept its PID, and the session its shell" bash -c '[ "$(launchctl list | awk -F "\t" "\$3 == \"gg.lem.tmux\" {print \$1}")" = "$1" ] && kill -0 "$2"' _ "$tpid" "$spid"
+check "gg.lem.tmux is booted out, its plist, tmux.conf and socket gone, and its session's shell ended" bash -c '
+  [ "$(launchctl print "gui/$1/gg.lem.tmux" >/dev/null 2>&1; echo $?)" = 113 ] && [ ! -e "$2/gg.lem.tmux.plist" ] &&
+  [ ! -e "$HOME/.config/lem/tmux.conf" ] && [ ! -e "$3" ] && ! kill -0 "$4" 2>/dev/null' _ "$uid" "$LA" "$SOCK" "$spid"
 check "the enrollment and the device key are unchanged" test "$(cd "$SD" && shasum -a 256 enrollment.json identity.key 2>&1)" = "$keys0"
 check "the old marker name is not left" test ! -e "$LIB/agent-stopped-itself"
 
@@ -102,8 +106,7 @@ echo "==> lem install of 0.2.0 again"
 rc=$?
 sed 's/^/    | /' "$OUTD/install-again.log"
 check "lem install of the same release again: exit 0" test "$rc" = 0
-check "it says no terminal server restart is pending this time" bash -c '! grep -q "terminal server restart pending" "$1"' _ "$OUTD/install-again.log"
-check "the terminal server still has its PID, and the session its shell" bash -c '[ "$(launchctl list | awk -F "\t" "\$3 == \"gg.lem.tmux\" {print \$1}")" = "$1" ] && kill -0 "$2"' _ "$tpid" "$spid"
+check "it says nothing of the old terminal server this time" bash -c '! grep -q "gg.lem.tmux" "$1"' _ "$OUTD/install-again.log"
 check "lem status: gg.lem.engine running, and nothing of $old" bash -c '"$1" status >"$2" 2>&1; grep -q "gg.lem.engine: running" "$2" && ! grep -q "$3" "$2"' _ "$HOME/.local/bin/lem" "$OUTD/status.log" "$old"
 
 echo "==> no rollback to 0.0.3"
@@ -112,7 +115,6 @@ rc=$?
 check "lem update --rollback is refused, saying why, and 0.2.0 stays" bash -c '[ "$1" != 0 ] && grep -q "before v0.1.4" "$2" && [ "$(readlink "$3/current")" = 0.2.0 ]' _ "$rc" "$OUTD/rollback.log" "$LIB"
 
 echo "==> lem uninstall --yes"
-tmux -N -S "$SOCK" kill-session -t lemtl 2>/dev/null
 "$HOME/.local/bin/lem" uninstall --yes </dev/null >"$OUTD/uninstall.log" 2>&1
 rc=$?
 check "lem uninstall --yes: exit 0" test "$rc" = 0

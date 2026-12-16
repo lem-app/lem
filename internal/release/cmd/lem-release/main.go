@@ -278,8 +278,9 @@ func checkTarball(path, goos, arch, units string) error {
 		}
 		seen++
 	}
-	if seen != 3 {
-		return fmt.Errorf("%s: %d unit files, want 3", filepath.Base(path), seen)
+	// The engine's unit alone: a release since lem-release v3 ships no tmux unit.
+	if seen != 1 {
+		return fmt.Errorf("%s: %d unit files, want 1", filepath.Base(path), seen)
 	}
 	return nil
 }

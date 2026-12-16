@@ -124,10 +124,13 @@ if [ "$CI" = 0 ]; then
 fi
 
 if [ "$CI" = 0 ]; then
+  # The manifest's trusted comment is its header line and the version, as the installer checks it.
+  header="$(head -n 1 "$OUT/lem-release.txt")"
+  case "$header" in "lem-release v"[0-9]*) ;; *) die "$OUT/lem-release.txt does not start with a lem-release header" ;; esac
   cat <<EOF
 
 Next (docs/release/README.md, step 3), in a separate signing session:
-  minisign -S -s <path to the release key> -m $OUT/lem-release.txt -t 'lem-release v2 $VERSION'
+  minisign -S -s <path to the release key> -m $OUT/lem-release.txt -t '$header $VERSION'
   minisign -S -s <path to the release key> -m $OUT/install.sh -t 'lem install.sh v1 $VERSION'
 then (step 4): scripts/release-publish.sh $TAG $SHA --dir $OUT
 EOF

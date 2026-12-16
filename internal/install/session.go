@@ -64,6 +64,9 @@ type session struct {
 	lock    *os.File
 	rec     *record
 	offSaid bool
+	// tmuxFor's, resolved once per run.
+	tmux           string
+	tmuxNoticeSaid bool
 }
 
 // With lenient, an unreadable record is treated as empty: a corrupt record can only shrink
@@ -652,7 +655,7 @@ func (s *session) removeVersion(v string) error {
 		}
 	}
 	if ud, err := vd.sub("units"); err == nil {
-		for _, n := range append(s.in.Layout.templateNames(), s.in.Layout.legacyEngineUnit()) {
+		for _, n := range s.in.Layout.allTemplateNames() {
 			if _, err := s.removeOurs(ud, n); err != nil {
 				ud.close()
 				return err

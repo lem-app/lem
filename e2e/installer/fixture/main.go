@@ -13,7 +13,8 @@
 //	          the holder, under the user's service manager
 //	pty-holder    that holder; it has no emulator and creates no terminal
 //	holder-term   create: make a terminal in the user's holder and print its
-//	          id; status ID: print running, exited or gone
+//	          id; status ID: print running, exited or gone; type ID TEXT:
+//	          type TEXT into it, as a person at that terminal would
 //	holder-probe  SOCKET answered|refused: connect as whoever runs it and say
 //	          whether the holder answered a hello
 package main
@@ -145,8 +146,27 @@ func holderTerm(args []string) error {
 			fmt.Println("exited")
 		}
 		return nil
+	case len(args) == 3 && args[0] == "type":
+		t, err := c.Type(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		defer t.Close()
+		if err := t.Input([]byte(args[2])); err != nil {
+			return err
+		}
+		// Taken, not only sent: the holder's word comes in through Next.
+		if err := t.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			return err
+		}
+		for t.Pending() > 0 {
+			if _, err := t.Next(); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return fmt.Errorf("usage: holder-term create | status ID")
+	return fmt.Errorf("usage: holder-term create | status ID | type ID TEXT")
 }
 
 // Without the client's own checks, which would stop another user before the holder could:

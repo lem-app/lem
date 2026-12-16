@@ -10,7 +10,7 @@
 # test key A (internal/release/testdata/minisign). Nothing here is a
 # production key or a real release.
 #
-#   make-releases.sh SRC OUT [LEGACY_SRC]
+#   make-releases.sh SRC OUT [LEGACY_SRC [TMUX_SRC [RC_SRC]]]
 #
 # OUT/<name>/ for:
 #   v0.1.0, v0.2.0          ordinary releases
@@ -36,6 +36,13 @@
 #                           0.0.3: its engine unit lem-agent.service, a
 #                           grammar v1 manifest (removes the pre-v0.1.4
 #                           names; delete after v0.2)
+#   tmux-0.0.11             v0.1.11's source (TMUX_SRC, its published source
+#                           tarball) built by its own package.sh as 0.0.11:
+#                           the last release that keeps its terminals in
+#                           tmux, a grammar v2 manifest, its own updater
+#   rc-0.0.12               v0.2.0-rc.1's source (RC_SRC) built as 0.0.12:
+#                           terminals in the holder, the tmux unit still
+#                           shipped, a grammar v2 manifest
 # ---------------------------------------------------------------------------
 
 set -euo pipefail
@@ -52,7 +59,7 @@ host="$(go env GOHOSTARCH)"
 
 sign() { # DIR VERSION [KEY]
   local key="${3:-$KEYS/test-a.key}"
-  minisign -S -s "$key" -m "$1/lem-release.txt" -t "lem-release v2 $2" >/dev/null
+  minisign -S -s "$key" -m "$1/lem-release.txt" -t "$(head -n 1 "$1/lem-release.txt") $2" >/dev/null
   minisign -S -s "$key" -m "$1/install.sh" -t "lem install.sh v1 $2" >/dev/null
 }
 release() { # VERSION NAME [source patch command]
@@ -126,6 +133,30 @@ if [ -n "${3:-}" ]; then
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
 fi
 
+# ---- the last release that kept its terminals in tmux (the "tmuxera" cases) -------------
+if [ -n "${4:-}" ]; then
+  mkdir "$W/tmuxera" "$OUT/tmux-0.0.11"
+  tar -xzf "$4" -C "$W/tmuxera"
+  tsrc="$(find "$W/tmuxera" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
+    >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
+  rm -rf "$OUT/tmux-0.0.11/SHA256SUMS" "$OUT/tmux-0.0.11/lem-0.0.11-src.tar.gz" "$OUT/tmux-0.0.11/unreleased"
+  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
+  sign "$OUT/tmux-0.0.11" 0.0.11
+fi
+
+# ---- the first release with the holder, which still shipped the tmux unit ---------------
+if [ -n "${5:-}" ]; then
+  mkdir "$W/rc" "$OUT/rc-0.0.12"
+  tar -xzf "$5" -C "$W/rc"
+  rsrc="$(find "$W/rc" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$rsrc/scripts/release/package.sh" "$rsrc" "$OUT/rc-0.0.12" 0.0.12 "$(printf '%040x' 12)" "$DATE" "$EPOCH" \
+    >"$W/rc.log" 2>&1 || { cat "$W/rc.log" >&2; exit 1; }
+  rm -rf "$OUT/rc-0.0.12/SHA256SUMS" "$OUT/rc-0.0.12/lem-0.0.12-src.tar.gz" "$OUT/rc-0.0.12/unreleased"
+  head -n 1 "$OUT/rc-0.0.12/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the rc release is not grammar v2" >&2; exit 1; }
+  sign "$OUT/rc-0.0.12" 0.0.12
+fi
+
 # ---- hostile downloads for install.sh ------------------------------------------------
 hostile() { # NAME: a copy of v0.1.0 to spoil
   mkdir "$OUT/$1"
@@ -143,25 +174,25 @@ byte="$(od -An -tu1 -j "$mid" -N1 "$OUT/h-tampered/$t" | tr -d ' ')"
 printf "\\$(printf '%03o' "$((byte ^ 255))")" | dd of="$OUT/h-tampered/$t" bs=1 seek="$mid" conv=notrunc 2>/dev/null
 cmp -s "$OUT/v0.1.0/$t" "$OUT/h-tampered/$t" && { echo "tampering failed" >&2; exit 1; }
 hostile h-wrong-key
-minisign -S -s "$KEYS/test-b.key" -m "$OUT/h-wrong-key/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
+minisign -S -s "$KEYS/test-b.key" -m "$OUT/h-wrong-key/lem-release.txt" -t "lem-release v3 0.1.0" >/dev/null
 hostile h-truncated
 head -c "$(($(stat -c %s "$OUT/h-truncated/lem-release.txt") - 30))" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-truncated/lem-release.txt"
 hostile h-legacy
-minisign -S -l -s "$KEYS/test-a.key" -m "$OUT/h-legacy/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
+minisign -S -l -s "$KEYS/test-a.key" -m "$OUT/h-legacy/lem-release.txt" -t "lem-release v3 0.1.0" >/dev/null
 hostile h-comment
-sed -i '3s/.*/trusted comment: lem-release v2 9.9.9/' "$OUT/h-comment/lem-release.txt.minisig"
+sed -i '3s/.*/trusted comment: lem-release v3 9.9.9/' "$OUT/h-comment/lem-release.txt.minisig"
 mkdir "$OUT/h-no-arch"
 other=amd64
 [ "$host" = amd64 ] && other=arm64
 cp "$OUT/v0.1.0/install.sh" "$OUT/v0.1.0/lem_0.1.0_linux_${other}.tar.gz" "$OUT/h-no-arch/"
 grep -v "lem_0.1.0_linux_${host}" "$OUT/v0.1.0/lem-release.txt" >"$OUT/h-no-arch/lem-release.txt"
-minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-no-arch/lem-release.txt" -t "lem-release v2 0.1.0" >/dev/null
+minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-no-arch/lem-release.txt" -t "lem-release v3 0.1.0" >/dev/null
 mkdir "$OUT/h-other-version"
 cp -a "$OUT/v0.2.0/." "$OUT/h-other-version/"
 mkdir "$OUT/h-candidate"
 sed '2s/^version 0\.2\.0$/version 0.2.0-rc.1/' "$OUT/v0.2.0/lem-release.txt" >"$OUT/h-candidate/lem-release.txt"
 grep -qx 'version 0.2.0-rc.1' "$OUT/h-candidate/lem-release.txt" || { echo "h-candidate: the manifest's version line was not rewritten" >&2; exit 1; }
-minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-candidate/lem-release.txt" -t "lem-release v2 0.2.0-rc.1" >/dev/null
+minisign -S -s "$KEYS/test-a.key" -m "$OUT/h-candidate/lem-release.txt" -t "lem-release v3 0.2.0-rc.1" >/dev/null
 
 # The test copy of install.sh, pinning test key A (as every release above).
 cp "$OUT/v0.1.0/install.sh" "$OUT/install.sh"

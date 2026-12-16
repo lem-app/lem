@@ -53,14 +53,10 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(la, "gg.lem.engine.plist")); err == nil {
 		t.Fatal("--no-enroll placed gg.lem.engine.plist")
 	}
+	// Nothing of tmux: no LaunchAgent for it, no tmux.conf.
 	sock := filepath.Join(m.L.Lib(), "run", "tmux.sock")
-	tm := m.Read("Library/LaunchAgents/gg.lem.tmux.plist")
-	if !strings.Contains(tm, "<string>"+m.Tmux+"</string><string>-D</string><string>-S</string><string>"+sock+"</string>") &&
-		!strings.Contains(tm, "<string>"+sock+"</string>") {
-		t.Errorf("gg.lem.tmux.plist:\n%s", tm)
-	}
-	if m.Read(".config/lem/tmux.conf") == "" {
-		t.Error("no tmux.conf")
+	if _, err := os.Lstat(filepath.Join(la, "gg.lem.tmux.plist")); err == nil || m.Read(".config/lem/tmux.conf") != "" {
+		t.Error("gg.lem.tmux.plist or tmux.conf was placed")
 	}
 	if _, err := os.Stat(filepath.Join(m.Home, ".config/systemd")); err == nil {
 		t.Error("a systemd directory on macOS")
@@ -70,10 +66,10 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		t.Fatalf("run/: %v %v", fi, err)
 	}
 	r := record(t, m)
-	if !contains(r.Dirs, filepath.Join(m.L.Lib(), "run")) || !contains(r.Dirs, la) || !r.has(filepath.Join(la, "gg.lem.tmux.plist")) {
+	if !contains(r.Dirs, filepath.Join(m.L.Lib(), "run")) {
 		t.Fatalf("record: %+v", r)
 	}
-	if !m.Sys.Contains("enable --now gg.lem.tmux.plist") || m.Sys.Contains("enable --now gg.lem.engine.plist") || m.Sys.Contains("linger") {
+	if m.Sys.Contains("enable --now") || m.Sys.Contains("linger") {
 		t.Fatalf("calls %v", m.Sys.Calls)
 	}
 	if !m.Sys.Contains("verify") || len(m.Sys.VerifyRuntimeDirs) != 1 || m.Sys.VerifyRuntimeDirs[0] != "" {
@@ -102,8 +98,8 @@ func TestMacInstallNoEnroll(t *testing.T) {
 		}
 	}
 
-	// A real socket, as a graceful stop of tmux leaves it: macOS refuses mknod of
-	// a socket to a non-root user.
+	// A real socket, as a graceful stop of an earlier version's tmux leaves it: macOS refuses
+	// mknod of a socket to a non-root user.
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -120,8 +116,12 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, m.Lines())
 	}
-	if !m.Sys.Contains("disable --now gg.lem.engine.plist") || !m.Sys.Contains("disable --now gg.lem.tmux.plist") {
+	// With no tmux plist placed, nothing of tmux is booted out.
+	if !m.Sys.Contains("disable --now gg.lem.engine.plist") || m.Sys.Contains("gg.lem.tmux.plist") {
 		t.Fatalf("calls %v", m.Sys.Calls)
+	}
+	if _, err := os.Lstat(sock); err == nil {
+		t.Error("the old server's socket is left")
 	}
 	for _, p := range []string{".local/lib/lem", ".local/bin/lem", "Library/LaunchAgents/gg.lem.engine.plist", "Library/LaunchAgents/gg.lem.tmux.plist", ".config/lem"} {
 		if _, err := os.Lstat(filepath.Join(m.Home, p)); err == nil {
@@ -131,7 +131,7 @@ func TestMacInstallNoEnroll(t *testing.T) {
 	if m.Read("Library/LaunchAgents/com.example.other.plist") != "x" {
 		t.Error("another LaunchAgent was touched")
 	}
-	if !strings.Contains(m.Lines(), "gg.lem.tmux ends every terminal") {
+	if !strings.Contains(m.Lines(), "gg.lem.holder), which ends every terminal") || strings.Contains(m.Lines(), "gg.lem.tmux") {
 		t.Errorf("warning:\n%s", m.Lines())
 	}
 }
@@ -323,12 +323,14 @@ func TestMacInstallEnrolled(t *testing.T) {
 	}
 	engine := m.Read("Library/LaunchAgents/gg.lem.engine.plist")
 	vlem := filepath.Join(m.L.Lib(), "0.2.0", "lem")
-	sock := filepath.Join(m.L.Lib(), "run", "tmux.sock")
-	for _, want := range []string{"<string>" + vlem + "</string><string>engine</string>", "<key>LEM_TMUX_SOCK</key><string>" + sock + "</string>",
-		"<key>LEM_TMUX_BIN</key><string>" + m.Tmux + "</string>", "<key>LEM_LOG_FILE</key><string>" + filepath.Join(m.Home, ".local/state/lem/engine.log") + "</string>"} {
+	for _, want := range []string{"<string>" + vlem + "</string><string>engine</string>",
+		"<key>LEM_LOG_FILE</key><string>" + filepath.Join(m.Home, ".local/state/lem/engine.log") + "</string>"} {
 		if !strings.Contains(engine, want) {
 			t.Errorf("gg.lem.engine.plist lacks %s:\n%s", want, engine)
 		}
+	}
+	if strings.Contains(engine, "TMUX") {
+		t.Errorf("gg.lem.engine.plist names tmux:\n%s", engine)
 	}
 	if strings.Contains(engine, "current/lem") {
 		t.Error("the engine plist names current/lem, not V/lem")
@@ -356,9 +358,6 @@ func TestMacUnhealthyEngineLeavesNoPlist(t *testing.T) {
 	if !m.Sys.Contains("stop gg.lem.engine.plist") {
 		t.Fatalf("the engine job was not booted out: %v", m.Sys.Calls)
 	}
-	if m.Read("Library/LaunchAgents/gg.lem.tmux.plist") == "" {
-		t.Fatal("the terminal server's plist went too")
-	}
 	m.Sys.Behave = nil
 	if err := in.Install(ctx, install.InstallOptions{From: from}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
@@ -383,29 +382,6 @@ func TestMacFetchPicksTheDarwinTarball(t *testing.T) {
 	defer cleanup()
 	if _, err := os.Stat(filepath.Join(dir, "lem_0.3.0_darwin_arm64.tar.gz")); err != nil || !rs.requested("lem_0.3.0_darwin_arm64.tar.gz") || rs.requested("linux_arm64.tar.gz") {
 		t.Fatalf("fetched %v; requested %v", err, rs.paths)
-	}
-}
-
-func TestMacTerminalsPendingNote(t *testing.T) {
-	m, in := macMachine(t)
-	from := macRelease(m, "0.2.0")
-	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(m.Home, ".config/lem/tmux.conf"), []byte("set -g mine on\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
-	m.Out.Reset()
-	if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true, Force: true}); !errors.Is(err, install.ErrEnrollPending) {
-		t.Fatal(err)
-	}
-	out := m.Lines()
-	if !strings.Contains(out, "terminal server restart pending") || !strings.Contains(out, "next login") || !strings.Contains(out, "lem update --restart-terminals") {
-		t.Fatalf("note:\n%s", out)
-	}
-	if m.Sys.Contains("restart gg.lem.tmux.plist") || m.Sys.Contains("stop gg.lem.tmux.plist") {
-		t.Fatalf("the terminal server was restarted: %v", m.Sys.Calls)
 	}
 }
 
@@ -474,19 +450,9 @@ func TestMacPreflight(t *testing.T) {
 			}
 			m.Host.Mounts += "2 0 0:0 / " + real + " rw - smbfs //srv/home rw\n"
 		}, install.ErrNetworkHome, "smbfs"},
-		"no tmux": {func(m *installtest.Machine, in *install.Installer) { in.Env["PATH"] = "/nonexistent" }, install.ErrTmux, "brew install tmux"},
-		"long socket": {func(m *installtest.Machine, in *install.Installer) {
-			long := filepath.Join(m.Home, strings.Repeat("h", 80))
-			if err := os.MkdirAll(long, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			moveHome(m, in, long)
-		}, install.ErrLayout, "terminal server's socket"},
-		// A home in which the terminal server's socket still fits and the holder's, a
-		// directory deeper, does not.
+		// A home in which the holder's socket is one byte past what macOS allows.
 		"holder": {func(m *installtest.Machine, in *install.Installer) {
-			// The terminal server's at its limit: the holder's is nine bytes more, six past its own.
-			pad := 100 - len(filepath.Join(m.Home, "x", ".local/lib/lem/run/tmux.sock")) + 1
+			pad := 104 - len(filepath.Join(m.Home, "x", ".local/lib/lem/run/holder/holder.sock")) + 1
 			if pad < 1 {
 				t.Skipf("the test's temporary home is too long already (%d)", len(m.Home))
 			}
@@ -495,8 +461,8 @@ func TestMacPreflight(t *testing.T) {
 				t.Fatal(err)
 			}
 			moveHome(m, in, long)
-			if n := len(in.Layout.TmuxSock()); n != 100 {
-				t.Fatalf("the terminal server's socket is %d bytes", n)
+			if n := len(in.Layout.HolderSock()); n != 104 {
+				t.Fatalf("the holder's socket is %d bytes", n)
 			}
 		}, install.ErrLayout, "terminal holder's socket"},
 	} {
@@ -510,9 +476,19 @@ func TestMacPreflight(t *testing.T) {
 			}
 		})
 	}
-	m, _ := macMachine(t)
-	if n := len(filepath.Join(m.L.Lib(), "run", "tmux.sock")); n > 100 {
-		t.Skipf("the test's temporary home is too long already (%d)", n)
+	// One byte shorter, the holder's socket fits, and nothing of an old terminal server's limits.
+	m, in := macMachine(t)
+	pad := 103 - len(filepath.Join(m.Home, "x", ".local/lib/lem/run/holder/holder.sock")) + 1
+	if pad < 1 {
+		t.Skipf("the test's temporary home is too long already (%d)", len(m.Home))
+	}
+	long := filepath.Join(m.Home, strings.Repeat("h", pad))
+	if err := os.MkdirAll(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	moveHome(m, in, long)
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0"), NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
+		t.Fatalf("a 103-byte holder socket: %v", err)
 	}
 }
 

@@ -6,7 +6,7 @@
 fake_reset
 cat >"$FAKE/metadata" <<'EOF'
 {
-  "a-tmux": {
+  "a-machine": {
     "buildx.build.ref": "lem/lem0/x",
     "containerimage.config.digest": "sha256:cfg1",
     "containerimage.descriptor": {

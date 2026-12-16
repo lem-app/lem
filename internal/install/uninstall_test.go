@@ -357,17 +357,6 @@ func TestInsideLemReRunsInATransientUnit(t *testing.T) {
 	if !strings.Contains(m.Lines(), "journalctl --user -u lem-uninstall-") || !strings.Contains(m.Lines(), "removes that access") {
 		t.Fatalf("output:\n%s", m.Lines())
 	}
-	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
-	from := m.Release(spec("0.2.0"))
-	if err := m.Installer().Update(ctx, install.UpdateOptions{From: from, RestartTerminals: true}); err != nil {
-		t.Fatal(err)
-	}
-	if len(m.Sys.Transient) != 2 || !slices.Equal(m.Sys.Transient[1][1:], []string{"update", "--from", from, "--restart-terminals"}) {
-		t.Fatalf("transient %v", m.Sys.Transient)
-	}
-	if link(t, lib(m, "current")) != "0.1.0" {
-		t.Fatal("the in-terminal process updated")
-	}
 }
 
 func caPEM(t *testing.T) []byte {

@@ -57,13 +57,12 @@ func tmuxUntouched(t *testing.T, m *installtest.Machine, pid int) {
 }
 
 // launchd runs the plist's program, not current/lem: an update that left the old
-// plist would keep running the old version. gg.lem.tmux is not restarted though
-// tmux.conf changed.
+// plist would keep running the old version.
 func TestMacUpdate(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
 	tmuxPID := m.Sys.PID(tmuxPlist)
 	next := releasetest.DarwinTemplates()
-	next.Conf = "set -s exit-empty off\nset -g history-limit 20000\n"
+	next.Engine = strings.Replace(next.Engine, "<key>RunAtLoad</key>", "<key>Nice</key><integer>1</integer>\n  <key>RunAtLoad</key>", 1)
 	m.Out.Reset()
 	if err := in.Update(ctx, install.UpdateOptions{From: macReleaseT(m, "0.3.0", next)}); err != nil {
 		t.Fatalf("%v\n%s", err, m.Lines())
@@ -77,13 +76,10 @@ func TestMacUpdate(t *testing.T) {
 	if !m.Sys.Contains("restart " + enginePlist) {
 		t.Fatalf("the engine job was not booted out and in: %v", m.Sys.Calls)
 	}
-	if !strings.Contains(m.Read(".config/lem/tmux.conf"), "20000") {
-		t.Fatal("the new tmux.conf was not placed")
+	if !strings.Contains(m.Read("Library/LaunchAgents/"+enginePlist), "<key>Nice</key>") {
+		t.Fatal("the new engine plist was not placed")
 	}
 	tmuxUntouched(t, m, tmuxPID)
-	if out := m.Lines(); !strings.Contains(out, "terminal server restart pending") || !strings.Contains(out, "lem update --restart-terminals") {
-		t.Fatalf("no pending note:\n%s", out)
-	}
 	r := record(t, m)
 	if r.Pending != nil || r.Result != "" || !r.has(filepath.Join(m.Home, "Library/LaunchAgents", enginePlist)) {
 		t.Fatalf("record %+v", r)
@@ -95,12 +91,6 @@ func TestMacUpdate(t *testing.T) {
 		t.Fatalf("running %s, plist %s", m.Sys.Running(), plistProgram(t, m))
 	}
 	tmuxUntouched(t, m, tmuxPID)
-	if err := in.Update(ctx, install.UpdateOptions{From: macRelease(m, "0.4.0"), RestartTerminals: true}); err != nil {
-		t.Fatal(err)
-	}
-	if !m.Sys.Contains("restart "+tmuxPlist) || m.Sys.PID(tmuxPlist) == tmuxPID || m.Sys.PID(tmuxPlist) == 0 {
-		t.Fatalf("--restart-terminals did not restart gg.lem.tmux: %v", m.Sys.Calls)
-	}
 }
 
 func TestMacUpdateRollsBack(t *testing.T) {
@@ -275,66 +265,6 @@ func TestMacUpdateNotEnrolled(t *testing.T) {
 	}
 }
 
-// A plist that was there before this run is not this run's to remove.
-func TestMacTmuxTakeBack(t *testing.T) {
-	la := filepath.Join("Library", "LaunchAgents", tmuxPlist)
-	t.Run("placed", func(t *testing.T) {
-		m, in := macMachine(t)
-		from := macRelease(m, "0.2.0")
-		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
-			t.Fatal(err)
-		}
-		// Unloaded and its plist gone (a user's launchctl bootout and rm).
-		if err := m.Sys.Stop(ctx, tmuxPlist); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(filepath.Join(m.Home, la)); err != nil {
-			t.Fatal(err)
-		}
-		m.Sys.BootstrapErr = map[string]error{tmuxPlist: errors.New("launchctl bootstrap exited 5")}
-		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); err == nil {
-			t.Fatal("a failed bootstrap passed")
-		}
-		if _, err := os.Lstat(filepath.Join(m.Home, la)); err == nil {
-			t.Fatal("the repair run left the tmux plist it placed to the next login")
-		}
-	})
-	t.Run("before", func(t *testing.T) {
-		m, in := macMachine(t)
-		from := macRelease(m, "0.2.0")
-		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); !errors.Is(err, install.ErrEnrollPending) {
-			t.Fatal(err)
-		}
-		if err := m.Sys.Stop(ctx, tmuxPlist); err != nil {
-			t.Fatal(err)
-		}
-		before := m.Read(la)
-		m.Sys.BootstrapErr = map[string]error{tmuxPlist: errors.New("launchctl bootstrap exited 5")}
-		if err := in.Install(ctx, install.InstallOptions{From: from, NoEnroll: true}); err == nil {
-			t.Fatal("a failed bootstrap passed")
-		}
-		if m.Read(la) != before || before == "" {
-			t.Fatal("a tmux plist that was there before this run was taken back")
-		}
-	})
-}
-
-// The job stays loaded, exiting 1 between respawns: booted out with its plist in
-// place it would show off in Login Items.
-func TestMacEngineTakeBack(t *testing.T) {
-	m, in := macInstalled(t, "0.2.0")
-	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} })
-	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
-		t.Fatal(err)
-	}
-	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); !errors.Is(err, install.ErrUnhealthy) {
-		t.Fatalf("%v\n%s", err, m.Lines())
-	}
-	if m.Read("Library/LaunchAgents/"+enginePlist) == "" {
-		t.Fatal("an engine plist that was there before this run was taken back")
-	}
-}
-
 // "In a Lem terminal": TMUX names the Lem socket or, with TMUX unset or
 // rewritten, an ancestor is the gg.lem.tmux or gg.lem.engine job's PID.
 func TestMacInsideLemReRunsDetached(t *testing.T) {
@@ -356,7 +286,9 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			// A shell of the old terminal server, left by an earlier version, counts too.
 			m, in := macInstalled(t, "0.2.0")
+			tmuxify(t, m, "0.2.0")
 			inside(m, in)
 			before := m.Snapshot()
 			calls := len(m.Sys.Calls)
@@ -381,25 +313,13 @@ func TestMacInsideLemReRunsDetached(t *testing.T) {
 			}
 		})
 	}
-	m, in := macInstalled(t, "0.2.0")
-	in.Env["TMUX"] = sock(m)
-	m.Prompt.Tty, m.Prompt.Answers = true, []bool{true}
-	from := macRelease(m, "0.3.0")
-	if err := in.Update(ctx, install.UpdateOptions{From: from, RestartTerminals: true}); err != nil {
-		t.Fatal(err)
-	}
-	if len(m.Sys.Transient) != 1 || !slices.Equal(m.Sys.Transient[0][1:], []string{"update", "--from", from, "--restart-terminals"}) {
-		t.Fatalf("transient %v", m.Sys.Transient)
-	}
-	if link(t, lib(m, "current")) != "0.2.0" {
-		t.Fatal("the in-terminal process updated")
-	}
 }
 
 // The detached re-run (setsid, no terminal) is outside though TMUX was
 // inherited; without this check it would re-run itself forever.
 func TestMacDetachedReRunProceeds(t *testing.T) {
 	m, in := macInstalled(t, "0.2.0")
+	tmuxify(t, m, "0.2.0")
 	in.Env["TMUX"] = filepath.Join(m.L.Lib(), "run", "tmux.sock") + ",4242,0"
 	m.Host.Parents = []int{9000, 8999, m.Sys.PID(tmuxPlist)}
 	m.Host.IsDetached = true
@@ -422,13 +342,20 @@ func TestMacStatus(t *testing.T) {
 	lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
 	for _, want := range []string{
 		"gg.lem.engine: running, pid " + itoa(m.Sys.PID(enginePlist)),
-		"gg.lem.tmux: running, pid " + itoa(m.Sys.PID(tmuxPlist)),
 		"macOS has no linger",
 		"engine log: " + filepath.Join(m.Home, ".local/state/lem/engine.log"),
 	} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("status lacks %q:\n%s", want, lines)
 		}
+	}
+	if strings.Contains(lines, "gg.lem.tmux") {
+		t.Errorf("status names gg.lem.tmux with no plist of it:\n%s", lines)
+	}
+	// One an earlier version left is shown until it is retired.
+	tmuxify(t, m, "0.2.0")
+	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.tmux: running, pid "+itoa(m.Sys.PID(tmuxPlist))) {
+		t.Errorf("status lacks the leftover gg.lem.tmux:\n%s", lines)
 	}
 	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 2} })
 	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
@@ -449,7 +376,7 @@ func TestMacStatus(t *testing.T) {
 	if err := in.Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.engine: not loaded") || !strings.Contains(lines, "gg.lem.tmux: not loaded") {
+	if lines := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n"); !strings.Contains(lines, "gg.lem.engine: not loaded") || strings.Contains(lines, "gg.lem.tmux") {
 		t.Errorf("status after uninstall:\n%s", lines)
 	}
 }
@@ -507,7 +434,7 @@ func TestMacLoginItemsOff(t *testing.T) {
 	}
 	status := strings.Join(install.DarwinReport(ctx, m.Sys, m.L), "\n")
 	if !strings.Contains(status, "gg.lem.engine: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)") ||
-		!strings.Contains(status, "gg.lem.tmux: running") {
+		strings.Contains(status, "gg.lem.tmux") {
 		t.Fatalf("lem status:\n%s", status)
 	}
 
@@ -703,5 +630,21 @@ func TestMacStoppedItselfMarker(t *testing.T) {
 	}
 	if _, err := os.Lstat(m.L.Lib()); err == nil {
 		t.Fatalf("uninstall kept %s (the marker)", m.L.Lib())
+	}
+}
+
+// The job stays loaded, exiting 1 between respawns: booted out with its plist in
+// place it would show off in Login Items.
+func TestMacEngineTakeBack(t *testing.T) {
+	m, in := macInstalled(t, "0.2.0")
+	m.Sys.Behave = behave(func(string) installtest.Engine { return installtest.Engine{ExitStatus: 1} })
+	if err := m.Sys.Restart(ctx, enginePlist); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(ctx, install.InstallOptions{From: macRelease(m, "0.2.0")}); !errors.Is(err, install.ErrUnhealthy) {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if m.Read("Library/LaunchAgents/"+enginePlist) == "" {
+		t.Fatal("an engine plist that was there before this run was taken back")
 	}
 }

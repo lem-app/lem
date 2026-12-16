@@ -16,3 +16,7 @@ func Render(name string, tmpl []byte, lemBin, tmuxBin string) ([]byte, error) {
 func Fetch(ctx context.Context, in *Installer, version string) (string, func(), error) {
 	return in.fetch(ctx, version, false)
 }
+
+func RenderPlist(name string, tmpl []byte, lemBin, tmuxBin, tmuxSock, tmuxConf, engineLog string) ([]byte, error) {
+	return renderPlist(name, tmpl, plistValues{LemBin: lemBin, TmuxBin: tmuxBin, TmuxSock: tmuxSock, TmuxConf: tmuxConf, EngineLog: engineLog})
+}

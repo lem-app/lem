@@ -7,14 +7,12 @@ Copyright (c) 2025 Lem
 The LaunchAgent for Lem Engine on macOS, the
 counterpart of lem-engine.service. A template: the installer renders the
 absolute paths of the versioned lem binary (V/lem, never current/lem: the
-health check reads the running path, which launchd does not resolve),
-tmux, its socket and the engine's log file, each the whole text of a string
-element (frozen at the first darwin release).
+health check reads the running path, which launchd does not resolve) and
+the engine's log file, each the whole text of a string element (frozen at
+the first darwin release).
 
-The engine reads LEM_TMUX_BIN, LEM_TMUX_SOCK and LEM_LOG_FILE and nothing
-else of launchd's: it opens the log itself (launchd never rotates
-StandardErrorPath). No ordering against gg.lem.tmux: the engine tolerates
-an absent tmux server and never starts one. launchd has no
+The engine reads LEM_LOG_FILE and nothing else of launchd's: it opens the
+log itself (launchd never rotates StandardErrorPath). launchd has no
 RestartPreventExitStatus: a revoked engine (exit 3) is respawned at most
 once per ThrottleInterval and exits again before any network I/O.
 -->
@@ -25,8 +23,6 @@ once per ThrottleInterval and exits again before any network I/O.
   <array><string>@LEM_BIN@</string><string>engine</string><string>run</string></array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>
-    <key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>
     <key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>
   </dict>
   <key>RunAtLoad</key><true/>

@@ -6,7 +6,8 @@
 # makes two unencrypted TEST keys (or reuses the ones beside this script,
 # if the build context has them) and real-minisign signatures over
 # manifest.txt, for internal/release's vector tests, plus v1-ok.minisig over
-# v1-manifest.txt: a release from before v0.1.4 (grammar v1).
+# v1-manifest.txt, a release from before v0.1.4 (grammar v1), and v2-ok.minisig
+# over v2-manifest.txt, a release from before the tmux unit left (grammar v2).
 set -eu
 out=$1
 mkdir -p "$out"
@@ -20,11 +21,13 @@ else
 fi
 cp /gen/manifest.txt manifest.txt
 cp /gen/v1-manifest.txt v1-manifest.txt
-minisign -S -s test-a.key -m manifest.txt -x ok.minisig -t "lem-release v2 0.1.0"
-minisign -S -s test-a.key -m manifest.txt -x wrong-comment.minisig -t "lem-release v2 0.2.0"
-minisign -S -s test-b.key -m manifest.txt -x other-key.minisig -t "lem-release v2 0.1.0"
+cp /gen/v2-manifest.txt v2-manifest.txt
+minisign -S -s test-a.key -m manifest.txt -x ok.minisig -t "lem-release v3 0.1.0"
+minisign -S -s test-a.key -m manifest.txt -x wrong-comment.minisig -t "lem-release v3 0.2.0"
+minisign -S -s test-b.key -m manifest.txt -x other-key.minisig -t "lem-release v3 0.1.0"
 minisign -S -s test-a.key -m v1-manifest.txt -x v1-ok.minisig -t "lem-release v1 0.1.0"
-if ! minisign -S -l -s test-a.key -m manifest.txt -x legacy.minisig -t "lem-release v2 0.1.0"; then
+minisign -S -s test-a.key -m v2-manifest.txt -x v2-ok.minisig -t "lem-release v2 0.1.0"
+if ! minisign -S -l -s test-a.key -m manifest.txt -x legacy.minisig -t "lem-release v3 0.1.0"; then
   echo "this minisign cannot make a legacy signature" >legacy.unavailable
 fi
 minisign -V -p test-a.pub -m manifest.txt -x ok.minisig

@@ -12,13 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-type facts struct {
-	tmux string
-}
+// What preflight found that later steps use; nothing yet.
+type facts struct{}
 
 func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	if in.EUID == 0 {
@@ -50,15 +50,11 @@ func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	if err := in.checkLocalFS(); err != nil {
 		return nil, err
 	}
-	f := &facts{}
-	if f.tmux, err = in.findTmux(ctx); err != nil {
-		return nil, err
-	}
 	in.nameCheck(menv["PATH"])
 	if err := in.checkControlPlane(cp); err != nil {
 		return nil, err
 	}
-	return f, nil
+	return &facts{}, nil
 }
 
 func (in *Installer) checkControlPlane(cp string) error {
@@ -98,24 +94,15 @@ func (in *Installer) preflightDarwin(ctx context.Context, cp string) (*facts, er
 	if err := in.checkLocalFS(); err != nil {
 		return nil, err
 	}
-	if n := len(in.Layout.TmuxSock()); n > maxSockPath {
-		return nil, refuse(ErrLayout, fmt.Sprintf("the terminal server's socket %s is %d bytes, more than macOS allows (%d)", in.Layout.TmuxSock(), n, maxSockPath),
-			"Lem needs a shorter home directory path on macOS")
-	}
-	// The holder's socket is a directory deeper than the terminal server's.
 	if n := len(in.Layout.HolderSock()); n > maxHolderSockPath {
 		return nil, refuse(ErrLayout, fmt.Sprintf("the terminal holder's socket %s is %d bytes, more than macOS allows (%d)", in.Layout.HolderSock(), n, maxHolderSockPath),
 			"Lem needs a shorter home directory path on macOS")
-	}
-	f := &facts{}
-	if f.tmux, err = in.findTmux(ctx); err != nil {
-		return nil, err
 	}
 	in.nameCheck(menv["PATH"])
 	if err := in.checkControlPlane(cp); err != nil {
 		return nil, err
 	}
-	return f, nil
+	return &facts{}, nil
 }
 
 // launchd gives a LaunchAgent HOME from the account and no XDG variable unless launchctl setenv set one.
@@ -252,31 +239,6 @@ func lookPath(name, path string) string {
 	return ""
 }
 
-var tmuxVersionRE = regexp.MustCompile(`([0-9]+)\.([0-9]+)`)
-
-// Checked by running the resolved path, the one the units use.
-func (in *Installer) findTmux(ctx context.Context) (string, error) {
-	hint := in.packageHint("tmux")
-	p := lookPath("tmux", in.Env["PATH"])
-	if p == "" {
-		return "", refuse(ErrTmux, "tmux is not installed (Lem's terminals need tmux 3.2 or later)", hint)
-	}
-	out, _, code, err := in.Runner.Run(ctx, []string{p, "-V"})
-	if err != nil || code != 0 {
-		return "", refuse(ErrTmux, fmt.Sprintf("%s -V failed", p), hint)
-	}
-	m := tmuxVersionRE.FindStringSubmatch(string(out))
-	if m == nil {
-		return "", refuse(ErrTmux, fmt.Sprintf("%s -V printed %q, not a version", p, strings.TrimSpace(string(out))), hint)
-	}
-	major, _ := strconv.Atoi(m[1])
-	minor, _ := strconv.Atoi(m[2])
-	if major < 3 || (major == 3 && minor < 2) {
-		return "", refuse(ErrTmux, fmt.Sprintf("%s is tmux %s.%s; Lem needs 3.2 or later", p, m[1], m[2]), hint)
-	}
-	return p, nil
-}
-
 func (in *Installer) packageHint(pkg string) string {
 	if in.Layout.darwin() {
 		return "install it with Homebrew: brew install " + pkg + " (then rerun; Homebrew's bin directory must be on your PATH)"
@@ -303,7 +265,7 @@ func (in *Installer) packageHint(pkg string) string {
 			}
 		}
 	}
-	return "install " + pkg + " 3.2 or later with your distribution's package manager, then rerun"
+	return "install " + pkg + " with your distribution's package manager, then rerun"
 }
 
 // The Lem editor ships a lem too.
@@ -337,6 +299,11 @@ func (in *Installer) insideLem(ctx context.Context) bool {
 	if in.Layout.darwin() {
 		return in.insideLemDarwin(ctx)
 	}
+	return in.inUnits(unitTmux, unitEngine, legacyUnitEngine, unitHolder)
+}
+
+// inUnits: this process's control group is one of the units'.
+func (in *Installer) inUnits(units ...string) bool {
 	b, err := in.Host.SelfCgroup()
 	if err != nil {
 		return false
@@ -349,7 +316,7 @@ func (in *Installer) insideLem(ctx context.Context) bool {
 			}
 		}
 		for _, part := range strings.Split(path, "/") {
-			if part == unitTmux || part == unitEngine || part == legacyUnitEngine || part == unitHolder {
+			if slices.Contains(units, part) {
 				return true
 			}
 		}

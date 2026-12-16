@@ -28,7 +28,8 @@ staging-tmp|install.sh|s/\tstage="\$lib\/\.staging-\$rnd"/\tstage="\/tmp\/.lem-s
 g1-marker|e2e/installer/entry.sh|s/\n  refuse "no root-owned marker \/etc\/lem-installer-test: this is not the purpose-built image"\n/\n  :\n/|guard (lifecycle): no marker||
 nnp|internal/units/lem-engine.service|s/\nNoNewPrivileges=yes\n/\n/|fresh: the engine runs with NoNewPrivs (S-04)||
 linger|internal/install/install.go|s/\tyes := flag\n/\tyes := false \&\& flag\n/|linger: enabled with consent, by logind, as the user (I-05)||
-uninstall-stop|internal/install/uninstall.go|s/\t\tif err := in\.Systemd\.DisableNow\(ctx, u\); err != nil \{/\t\tif err := error(nil); err != nil \&\& u != "" {/|uninstall: no lem or Lem tmux process is left||
+uninstall-stop|internal/install/uninstall.go|s/\t\tif err := in\.Systemd\.DisableNow\(ctx, u\); err != nil \{/\t\tif err := error(nil); err != nil \&\& u != "" {/|uninstall: no lem process is left||
+tmux-early|internal/install/update.go|s/(\tengineUnit := in\.Layout\.engineUnit\(\)\n\tu, err := in\.Systemd\.Show\(s\.ctx, engineUnit\))/\t_ = s.retireTmux(p.To, true)\n$1/|tmuxera: ... lem-tmux.service kept its PID and its unit file, and the shell runs||
 verify-runtime|internal/install/units.go|s/verr := s\.in\.Systemd\.Verify\(s\.ctx, rd\.join\(verifyRuntime\), paths\)/verr := s.in.Systemd.Verify(s.ctx, s.in.Layout.RuntimeDir, paths)/|install.sh installed 0.1.0|ubuntu2204|Failed to connect to bus
 EOF
 )

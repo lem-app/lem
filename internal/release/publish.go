@@ -20,7 +20,7 @@ const installScriptCommentFmt = "lem install.sh v1 %s"
 
 func InstallScriptComment(v Version) string { return fmt.Sprintf(installScriptCommentFmt, v) }
 
-func ManifestComment(v Version) string { return fmt.Sprintf(trustedCommentFmt, v) }
+func ManifestComment(v Version) string { return fmt.Sprintf(trustedCommentFmt, ManifestGrammar, v) }
 
 func VerifyDetached(ks KeySet, msg, sig []byte) (trustedComment, keyID string, err error) {
 	tc, k, err := ks.verifySignature(msg, sig)
@@ -47,7 +47,7 @@ func (ks KeySet) Literals() []string {
 // Parsed back and must give m again, so the pipeline can only write what every installer reads.
 func (m *Manifest) Encode() ([]byte, error) {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "lem-release v2\nversion %s\ncommit %s\ndate %s\n", m.Version, m.Commit, m.Date)
+	fmt.Fprintf(&b, "lem-release v%d\nversion %s\ncommit %s\ndate %s\n", ManifestGrammar, m.Version, m.Commit, m.Date)
 	for _, f := range m.Formats {
 		fmt.Fprintf(&b, "format %s %d\n", f.Kind, f.Schema)
 	}

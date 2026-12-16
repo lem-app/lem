@@ -174,8 +174,8 @@ func (l *launchd) disabled(ctx context.Context, label string) bool {
 	return false
 }
 
-// A loaded job is left alone: bootstrapping it again fails, and restarting gg.lem.tmux would
-// end every terminal. launchctl enable and disable write outside HOME and are not used.
+// A loaded job is left alone: bootstrapping it again fails, and restarting a job that holds
+// terminals would end them. launchctl enable and disable write outside HOME and are not used.
 func (l *launchd) EnableNow(ctx context.Context, u string) error {
 	label, err := l.label(u)
 	if err != nil {

@@ -52,7 +52,12 @@ func Report(l Layout, h Host, enginePID int) []string {
 
 func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	lines := []string{"launchd (gui domain of this user):"}
-	for _, u := range []string{plistEngine, plistTmux, plistHolder} {
+	units := []string{plistEngine, plistHolder}
+	if plistPlaced(l, plistTmux) {
+		// An earlier version's terminal server, until the next lem install or lem update retires it.
+		units = append(units, plistTmux)
+	}
+	for _, u := range units {
 		label := strings.TrimSuffix(u, ".plist")
 		st, err := sys.Show(ctx, u)
 		switch {

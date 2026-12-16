@@ -75,11 +75,11 @@ COPY e2e/config/nat.sh /usr/local/bin/nat.sh
 ENTRYPOINT ["sh", "/usr/local/bin/nat.sh"]
 CMD ["router"]
 
-# The shells tmux starts live in the tmux container, so this image has the
-# user's tools.
+# The shells the terminal holder starts live in the machine's own container, so
+# this image has the user's tools.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS machine
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends ca-certificates bash tmux procps >/dev/null \
+ && apt-get install -y -qq --no-install-recommends ca-certificates bash procps >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --home-dir /data --shell /bin/bash lem \
  && install -d -o 10001 -g 10001 -m 0700 /run/user/10001

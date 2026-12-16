@@ -22,9 +22,9 @@
 # command that finishes it.
 #
 # On macOS: Apple silicon and macOS 15 or later only, a GUI login session
-# for this user (launchctl print gui/<uid>), and tmux and minisign from
-# Homebrew (brew install tmux minisign): the system openssl is LibreSSL,
-# which cannot verify the signature.
+# for this user (launchctl print gui/<uid>), and minisign from Homebrew
+# (brew install minisign): the system openssl is LibreSSL, which cannot
+# verify the signature.
 #
 # Options (everything else is passed to `lem install`):
 #   --version vX.Y.Z   install this release, not the latest (or LEM_VERSION)
@@ -280,14 +280,12 @@ main() {
 		esac
 	fi
 	if [ "$goos" = darwin ]; then
-		# What macOS lacks, in one line: Lem's terminals need
-		# tmux, and /usr/bin/openssl is LibreSSL, which cannot verify the
-		# release (no BLAKE2b, no Ed25519 pkeyutl -rawin), so the verifier is
-		# minisign unless an OpenSSL 3 or later is first on PATH.
+		# /usr/bin/openssl is LibreSSL, which cannot verify the release (no
+		# BLAKE2b, no Ed25519 pkeyutl -rawin), so the verifier is minisign
+		# unless an OpenSSL 3 or later is first on PATH.
 		missing=''
-		command -v tmux >/dev/null 2>&1 || missing='tmux'
 		if [ "$openssl_ok" != yes ] && ! command -v minisign >/dev/null 2>&1; then
-			missing="${missing:+$missing }minisign"
+			missing=minisign
 		fi
 		[ -z "$missing" ] ||
 			die "Lem on macOS needs $missing from Homebrew: brew install $missing (if Homebrew is installed but not on PATH: eval \"\$(/opt/homebrew/bin/brew shellenv)\"); the system openssl is LibreSSL, which cannot verify the release"
@@ -510,6 +508,16 @@ main() {
 	for n in key.der key.pem sig.bin gsig.bin gdata digest pub.bin sig.raw fetch.rc fetch.log; do
 		rm -f -- "$stage/$n"
 	done
+	# The terminal server of a Lem from before the terminal holder: said here
+	# too, before anything changes, since it ends shells (lem install says
+	# when it does it).
+	case "$goos" in
+	darwin) old_tmux="$HOME/Library/LaunchAgents/gg.lem.tmux.plist" ;;
+	*) old_tmux="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/lem-tmux.service" ;;
+	esac
+	if [ -e "$old_tmux" ]; then
+		say "this machine runs the terminal server of an earlier Lem ($old_tmux): once the new engine is healthy, lem install stops and removes it, which ends the shells still open in it. Lem cannot reach them after the update anyway."
+	fi
 	say "running $stage/lem install --release-dir $stage $*"
 	# From here on the staging directory is lem install's: it removes it
 	# when done, and any marked leftover on its next run.

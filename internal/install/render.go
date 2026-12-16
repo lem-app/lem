@@ -12,6 +12,8 @@ import (
 
 // Frozen at v0.1.0: any binary must render any release's templates. % is doubled (a systemd specifier),
 // and $ too in ExecStart; a path that would need more escaping is refused, as is a placeholder anywhere else.
+// @TMUX_BIN@ is a release's from before lem-release v3 (tmux.go): rendered only with a tmux given, refused
+// in a newer release's.
 
 const (
 	phLem  = "@LEM_BIN@"
@@ -23,8 +25,6 @@ var (
 	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-var templateNames = []string{unitTmux, unitEngine, tmuxConf}
-
 type renderValues struct {
 	LemBin, TmuxBin string
 }
@@ -34,7 +34,7 @@ func (v renderValues) lookup(token string) (string, bool) {
 	case phLem:
 		return v.LemBin, true
 	case phTmux:
-		return v.TmuxBin, true
+		return v.TmuxBin, v.TmuxBin != ""
 	}
 	return "", false
 }
@@ -60,9 +60,12 @@ func checkPath(p string) error {
 }
 
 func render(name string, tmpl []byte, v renderValues) ([]byte, error) {
-	for _, p := range []string{v.LemBin, v.TmuxBin} {
-		if err := checkPath(p); err != nil {
-			return nil, refuse(ErrTemplate, "cannot render the units: "+err.Error(), "install lem and tmux under paths without quotes, backslashes or control characters")
+	if err := checkPath(v.LemBin); err != nil {
+		return nil, refuse(ErrTemplate, "cannot render the units: "+err.Error(), "install lem under a path without quotes, backslashes or control characters")
+	}
+	if v.TmuxBin != "" {
+		if err := checkPath(v.TmuxBin); err != nil {
+			return nil, refuse(ErrTemplate, "cannot render the units: "+err.Error(), "install tmux under a path without quotes, backslashes or control characters")
 		}
 	}
 	s := string(tmpl)

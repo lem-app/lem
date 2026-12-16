@@ -134,6 +134,29 @@ SQLite client on `/var/lib/lem/control/control.db`:
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.
 
+## Machines that keep their terminals in tmux (v0.1.11, v0.2.0-rc.1 and older)
+
+The first release without tmux has a newer manifest format (lem-release v3) and ships no
+tmux unit. On a machine still on v0.1.11, v0.2.0-rc.1 or older:
+
+- **`lem update` refuses it** before it changes anything: "this release uses a newer manifest format
+  than this lem can read; install it by hand as its release notes say". The dashboard shows such
+  machines the install line instead of `lem update`.
+- **Run the install line** on the machine, outside a Lem terminal:
+  `curl -fsSL https://lem.gg/install.sh | sh` (self-hosted: the same line you installed with; a
+  machine already enrolled stays enrolled). It says first what follows: once the new engine has passed
+  its health check, the lem-tmux service (macOS: the gg.lem.tmux job) is stopped, disabled and its files
+  removed, which ends the shells still open in the old terminal server. Lem cannot reach them after
+  the update anyway: its terminals now live in the terminal holder. Run from a terminal of the old
+  server, the install leaves that server running and says so; a `lem update` from a terminal of the
+  holder retires it later.
+- **A failed health check** rolls back to the old version with its terminal server untouched.
+- **`lem update --rollback` to the old version** places that version's own units again from its
+  stored release and starts its terminal server; it needs tmux 3.2 or later installed, and without
+  it the rollback is refused before anything changes. Once the machine runs the new release, tmux
+  itself can be removed from it, with that one consequence.
+- `lem uninstall` removes an old terminal server and its socket, if one is left.
+
 ## Upgrading to v0.1.4
 
 v0.1.4 renames the software on each machine to Lem Engine: the command, the service, the macOS
@@ -213,25 +236,6 @@ of an upgrade, say): that works, and the engine's log says to run the installer 
 - Linux: `systemctl --user status lem-engine.service`, `journalctl --user -u lem-engine.service`.
 - macOS: `launchctl print gui/$(id -u)/gg.lem.engine`; the log is
   `~/.local/state/lem/engine.log`, which `lem status` prints as `engine log:`.
-
-## Machines that ran v0.1.5 or v0.1.6: tmux control clients
-
-v0.1.5 and v0.1.6 read program copies through a tmux control-mode client, which crashes tmux 3.2
-to 3.6, and every terminal with it. The upgrade ends those clients.
-
-- **What can stay behind** is tmux's own record of a client whose output broke under v0.1.5 (no
-  keeper): tmux keeps it until the server stops, and on tmux before 3.7 it can still be the
-  client one of those crashes needs. The engine never detaches or kills one (on those versions
-  that is a crash path too). At its start it looks, and logs one line if it finds any (one of the
-  user's own, `tmux -CC` say, counts too): `tmux: N control-mode client(s) attached to Lem's tmux
-  server (pids …)`. Check with
-  `journalctl --user -u lem-engine.service | grep control-mode` (macOS: `grep control-mode
-  ~/.local/state/lem/engine.log`).
-- **To clear them**, restart Lem's tmux server when no terminal is in use: `systemctl --user
-  restart lem-tmux.service` (macOS: `launchctl kickstart -k gui/$(id -u)/gg.lem.tmux`). This
-  ends every terminal and its programs. The engine does not need a restart: program copy works
-  again on the new server by itself (its FIFOs are in the engine's own runtime directory, which a
-  `lem-tmux` restart leaves alone).
 
 ## The relay's peer list
 

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lem-app/lem/internal/release/releasetest"
 )
 
 const templateDir = "../units"
@@ -31,44 +33,74 @@ var goldenValues = plistValues{
 	EngineLog: "/Users/u & co/.local/state/lem/engine.log",
 }
 
+// What this installer renders a release's plist with: no tmux.
+var engineValues = plistValues{LemBin: goldenValues.LemBin, EngineLog: goldenValues.EngineLog}
+
 func TestPlistGolden(t *testing.T) {
-	for _, n := range []string{plistEngine, plistTmux} {
-		got, err := renderPlist(n, readTemplate(t, n), goldenValues)
-		if err != nil {
-			t.Fatalf("%s: %v", n, err)
-		}
-		want, err := os.ReadFile(filepath.Join("testdata", "plist", n+".golden"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(got) != string(want) {
-			t.Errorf("%s rendered\n%s\nwant (testdata/plist/%s.golden)\n%s", n, got, n, want)
-		}
-		p, err := parsePlist(got)
-		if err != nil {
-			t.Fatalf("%s: %v", n, err)
-		}
-		if p.strings["Label"] != strings.TrimSuffix(n, ".plist") {
-			t.Errorf("%s: Label %q", n, p.strings["Label"])
-		}
+	got, err := renderPlist(plistEngine, readTemplate(t, plistEngine), engineValues)
+	if err != nil {
+		t.Fatal(err)
 	}
-	p, _ := parsePlist(must(renderPlist(plistEngine, readTemplate(t, plistEngine), goldenValues)))
+	want, err := os.ReadFile(filepath.Join("testdata", "plist", plistEngine+".golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("rendered\n%s\nwant (testdata/plist/%s.golden)\n%s", got, plistEngine, want)
+	}
+	p, err := parsePlist(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.strings["Label"] != strings.TrimSuffix(plistEngine, ".plist") {
+		t.Errorf("Label %q", p.strings["Label"])
+	}
 	if args := p.arrays["ProgramArguments"]; len(args) != 3 || args[0] != goldenValues.LemBin || args[1] != "engine" || args[2] != "run" {
 		t.Fatalf("engine ProgramArguments %q", args)
 	}
-	tm, _ := parsePlist(must(renderPlist(plistTmux, readTemplate(t, plistTmux), goldenValues)))
-	if args := tm.arrays["ProgramArguments"]; strings.Join(args, " ") != "/opt/homebrew/bin/tmux -D -S "+goldenValues.TmuxSock+" -f "+goldenValues.TmuxConf {
-		t.Fatalf("tmux ProgramArguments %q", args)
-	}
-	// The engine reads these three and nothing else of launchd's.
+	// The engine reads this and nothing else of launchd's; tmux is gone from it.
 	a := string(readTemplate(t, plistEngine))
-	for _, k := range []string{"<key>LEM_TMUX_BIN</key><string>@TMUX_BIN@</string>", "<key>LEM_TMUX_SOCK</key><string>@TMUX_SOCK@</string>",
-		"<key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>", "<string>@LEM_BIN@</string><string>engine</string><string>run</string>"} {
+	for _, k := range []string{"<key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>", "<string>@LEM_BIN@</string><string>engine</string><string>run</string>"} {
 		if !strings.Contains(a, k) {
 			t.Errorf("the engine template lacks %s", k)
 		}
 	}
-	if _, err := renderPlist(tmuxConf, readTemplate(t, tmuxConf), goldenValues); err != nil {
+	if strings.Contains(a, "TMUX") {
+		t.Errorf("the engine template names tmux:\n%s", a)
+	}
+	if _, err := os.Stat(filepath.Join(templateDir, plistTmux)); err == nil {
+		t.Errorf("the tree still has %s", plistTmux)
+	}
+}
+
+// A release from before lem-release v3 is still rendered for a rollback to it, with a tmux; without
+// one, its tmux placeholders are refused, as any unknown one is.
+func TestPlistOfAVersionBeforeV3(t *testing.T) {
+	old := releasetest.DarwinTmuxTemplates()
+	tm, err := renderPlist(plistTmux, []byte(old.Tmux), goldenValues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := parsePlist(tm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args := p.arrays["ProgramArguments"]; strings.Join(args, " ") != "/opt/homebrew/bin/tmux -D -S "+goldenValues.TmuxSock+" -f "+goldenValues.TmuxConf {
+		t.Fatalf("tmux ProgramArguments %q", args)
+	}
+	if _, err := renderPlist(plistEngine, []byte(old.Engine), goldenValues); err != nil {
+		t.Fatalf("the old engine plist with a tmux: %v", err)
+	}
+	for _, n := range []string{plistEngine, plistTmux} {
+		tmpl := old.Engine
+		if n == plistTmux {
+			tmpl = old.Tmux
+		}
+		if _, err := renderPlist(n, []byte(tmpl), engineValues); !errors.Is(err, ErrTemplate) {
+			t.Errorf("%s with no tmux given: %v", n, err)
+		}
+	}
+	if _, err := renderPlist(tmuxConf, []byte(old.Conf), goldenValues); err != nil {
 		t.Fatalf("tmux.conf: %v", err)
 	}
 }

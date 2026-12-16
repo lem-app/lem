@@ -859,7 +859,7 @@ test('terminal measurements', async ({ browser }) => {
     path: (await tab(page, t.r).getAttribute('data-path')) ?? '',
     'terminal size': `${String(machine['cols'])} x ${String(machine['rows'])}, TERM=${String(machine['term'])}`,
     'engine built with': machine['engine_go'] ?? 'unknown',
-    'terminal server': machine['tmux'] ?? 'not tmux',
+    'terminal server': 'the terminal holder',
     "the machine container's limits": `cpu.max "${String(machine['cpu_max'])}", memory.max "${String(machine['memory_max'])}"`,
     "the browser container's limits": `cpu.max "${readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim()}", memory.max "${readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim()}"`,
     sizes: `${KEYS} keys, ${QUERIES} queries, ${MB} MiB x ${RUNS}, ${ATTACHES} attaches, ${TERMINALS} terminals`,

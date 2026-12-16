@@ -70,6 +70,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.legacyCheck(); err != nil {
 		return err
 	}
+	s.tmuxNotice()
 	if err := s.resume(f); err != nil {
 		return err
 	}
@@ -85,12 +86,6 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		}
 	}
 	engineUnitChanged := false
-	// So a failed bootstrap takes back only a plist this run placed.
-	tmuxPlistFresh := false
-	if in.Layout.darwin() {
-		_, err := os.Lstat(filepath.Join(in.Layout.UnitDir(), plistTmux))
-		tmuxPlistFresh = errors.Is(err, os.ErrNotExist)
-	}
 	if cur != "" && cur != v {
 		if err := s.update(rel, opt.From, f, updateFlags{
 			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca, force: force,
@@ -106,11 +101,11 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			st.remove()
 			return err
 		}
-		err = s.verifyUnits(st, v, f.tmux)
+		err = s.verifyUnits(st, v)
 		st.remove()
 		if err == nil && in.Layout.darwin() {
 			// Before anything is placed: a plist in ~/Library/LaunchAgents loads at the next login anyway, so
-			// a refusal must leave none. launchd creates no directory, and tmux does not create -S's parent.
+			// a refusal must leave none. launchd creates no directory, and the holder's lives in it.
 			err = s.makeRunDir()
 		}
 		if err != nil {
@@ -125,20 +120,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		if _, err := s.link(s.lib, currentLink, v, nil); err != nil {
 			return err
 		}
-		p, err := s.placeUnits(v, f.tmux, "", force)
+		p, err := s.placeUnits(v, "", force)
 		if err != nil {
 			return err
 		}
 		if p.any() || cur == "" {
 			if err := in.Systemd.DaemonReload(ctx); err != nil {
 				return err
-			}
-		}
-		if p.terminalsPending() && cur != "" {
-			if in.Layout.darwin() {
-				in.say("%s", in.darwinTerminalsPending())
-			} else {
-				in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. Run lem update --restart-terminals when convenient.")
 			}
 		}
 		engineUnitChanged = p[in.Layout.engineUnit()]
@@ -148,15 +136,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	}
 	if in.Layout.darwin() && cur == "" {
 		// macOS 26 titles it "App Background Activity", macOS 15 "Background Items Added".
-		in.say("macOS may now notify you that Lem can run in the background (\"App Background Activity\", or \"Background Items Added\" before macOS 26): Lem's LaunchAgents appear in System Settings > General > Login Items & Extensions as \"tmux\" and, once the machine is enrolled, \"lem\". Turning them off there stops Lem; lem update and lem install leave \"lem\" off.")
-	}
-	if err := in.Systemd.EnableNow(ctx, in.Layout.tmuxUnit()); err != nil {
-		if tmuxPlistFresh {
-			// A placed plist loads at the next login: one this run placed and could not start is taken back;
-			// one there before is not this run's to remove.
-			s.unplace(plistTmux)
-		}
-		return err
+		in.say("macOS may now notify you that Lem can run in the background (\"App Background Activity\", or \"Background Items Added\" before macOS 26): Lem's LaunchAgent appears in System Settings > General > Login Items & Extensions as \"lem\" once the machine is enrolled. Turning it off there stops Lem; lem update and lem install leave it off.")
 	}
 	if err := s.in.step("units placed"); err != nil {
 		return err
@@ -167,11 +147,16 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if _, _, err := s.retireLegacy(); err != nil {
 		return err
 	}
-	off, err := s.startEngine(v, f.tmux, engineUnitChanged)
+	off, err := s.startEngine(v, engineUnitChanged)
 	if err != nil {
 		return err
 	}
 	s.forgetLegacyOn()
+	if !off {
+		if err := s.retireTmux(v, false); err != nil {
+			return err
+		}
+	}
 	if err := s.lingerStep(opt.EnableLinger); err != nil {
 		return err
 	}
@@ -332,7 +317,7 @@ func defaultCPHint(def string) string {
 
 // A fresh install whose engine fails to start or become healthy is booted out and its plist taken
 // back, so nothing respawns at login. A plist present with its job unloaded is off in Login Items.
-func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err error) {
+func (s *session) startEngine(v string, unitChanged bool) (off bool, err error) {
 	if !s.in.Layout.darwin() {
 		return false, s.startEngineUnit(v, unitChanged)
 	}
@@ -345,7 +330,7 @@ func (s *session) startEngine(v, tmux string, unitChanged bool) (off bool, err e
 		}
 		off = s.engineOff(u)
 	}
-	changed, err := s.placeEnginePlist(v, tmux)
+	changed, err := s.placeEnginePlist(v)
 	if err != nil {
 		return false, err
 	}
@@ -511,5 +496,5 @@ func (s *session) resume(f *facts) error {
 		}
 		return nil
 	}
-	return s.finishUpdate(f, false, false)
+	return s.finishUpdate(f, false)
 }

@@ -28,7 +28,8 @@
 # Steps: install.sh piped from curl -> lem install --no-enroll (exit 3, the
 # enrollment pending); the installed lem is the version, pins exactly the
 # key, carries no quarantine attribute, has the linker's ad-hoc signature and
-# runs; gg.lem.tmux runs, no engine plist; lem status; the update (and its
+# runs; no engine plist (and gg.lem.tmux runs, for a release from before the
+# terminal holder: lem-release v2); lem status; the update (and its
 # rollback) or the checks; lem uninstall --yes, after which nothing of Lem's
 # but what uninstall keeps is left.
 #
@@ -89,7 +90,7 @@ lem() { "$HOME/.local/bin/lem" "$@"; }
 no_quarantine() { ! xattr -lr "$1" 2>/dev/null | grep -q 'com\.apple\.quarantine'; }
 
 echo "==> macOS $(sw_vers -productVersion), $(uname -m), uid $uid; release $V from $INSTALL_SH${MIRROR:+ (assets: $MIRROR)}"
-echo "    tmux $(command -v tmux), minisign $(command -v minisign), openssl $(command -v openssl): $(openssl version)"
+echo "    minisign $(command -v minisign), openssl $(command -v openssl): $(openssl version)"
 # Fresh: nothing installed, never enrolled. (A state directory without an
 # enrollment, left by an earlier --no-enroll run of this script, is fine:
 # uninstall keeps it, and nothing here enrols.)
@@ -120,15 +121,22 @@ show "$OUTD/codesign.txt"
 check "lem has the Go linker's ad-hoc signature (adhoc, linker-signed), and it verifies" bash -c '
   grep -q "flags=0x20002(adhoc,linker-signed)" "$1" && grep -qx "Signature=adhoc" "$1" && codesign --verify --strict "$2"' _ "$OUTD/codesign.txt" "$bin"
 echo "    spctl --assess (informational: it rejects ad-hoc code, and matters only for quarantined files): $(spctl --assess --type execute "$bin" 2>&1)"
-check "gg.lem.tmux is loaded and runs" bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null' _ "$(print_rc gg.lem.tmux)" "$(tmux_pid)"
+# A published release from before the terminal holder (lem-release v2) runs a terminal server.
+tmuxera=no
+[ "$(head -n 1 "$LIB/$V/lem-release.txt" 2>/dev/null)" = "lem-release v2" ] && tmuxera=yes
+if [ "$tmuxera" = yes ]; then
+  check "gg.lem.tmux is loaded and runs" bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null' _ "$(print_rc gg.lem.tmux)" "$(tmux_pid)"
+else
+  check "no terminal server: no gg.lem.tmux plist or job" bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.tmux.plist" "$(print_rc gg.lem.tmux)"
+fi
 tpid="$(tmux_pid)"
 check "not enrolled: no engine plist, no engine job" bash -c '[ ! -e "$1" ] && [ "$2" = 113 ]' _ "$LA/gg.lem.engine.plist" "$(print_rc gg.lem.engine)"
 
 lem status >"$OUTD/status.log" 2>&1
 show "$OUTD/status.log"
-check "lem status: version $V, gg.lem.tmux running with its PID, gg.lem.engine not loaded, the lifetime line" bash -c '
-  grep -q "(version $2" "$1" && grep -q "gg.lem.tmux: running, pid $3\$" "$1" && grep -q "gg.lem.engine: not loaded" "$1" &&
-  grep -q "macOS has no linger" "$1"' _ "$OUTD/status.log" "$V" "$tpid"
+check "lem status: version $V, gg.lem.engine not loaded, the lifetime line (and gg.lem.tmux running with its PID before the holder)" bash -c '
+  grep -q "(version $2" "$1" && grep -q "gg.lem.engine: not loaded" "$1" && grep -q "macOS has no linger" "$1" &&
+  if [ "$4" = yes ]; then grep -q "gg.lem.tmux: running, pid $3\$" "$1"; else ! grep -q "gg.lem.tmux" "$1"; fi' _ "$OUTD/status.log" "$V" "$tpid" "$tmuxera"
 
 # ---- lem update -------------------------------------------------------------------------
 if [ -n "$UMIRROR" ]; then

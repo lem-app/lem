@@ -27,9 +27,11 @@ export function engineHas(feature: EngineFeature, engineVersion: string | undefi
   return parseVersion(engineVersion) !== null && newerEngineNeeded(feature, engineVersion) === null;
 }
 
-// An older engine's lem update refuses every release from v0.1.4 on (their manifest's newer
-// format): it needs the installer again.
-export const LEM_UPDATE_SINCE = 'v0.1.4';
+// An older engine's lem update refuses every release from the first without tmux on: its
+// manifest's format is newer (lem-release v3) than the one that lem reads, as v0.1.4's was for
+// the engines before it. Those engines need the installer again. Unlike a feature, a release
+// candidate counts: v0.2.0-rc.1 still kept the tmux unit.
+export const LEM_UPDATE_SINCE = 'v0.2.0-rc.2';
 
 export type EngineUpdateWay =
   { by: 'lem-update'; command: 'lem update' } | { by: 'installer'; command: string | null };
@@ -40,9 +42,8 @@ export function engineUpdateWay(
 ): EngineUpdateWay {
   const have = parseVersion(engineVersion);
   const min = parseVersion(LEM_UPDATE_SINCE);
-  if (have !== null && min !== null) {
-    const release = { major: have.major, minor: have.minor, patch: have.patch };
-    if (compareVersions(release, min) >= 0) return { by: 'lem-update', command: 'lem update' };
+  if (have !== null && min !== null && compareVersions(have, min) >= 0) {
+    return { by: 'lem-update', command: 'lem update' };
   }
   return { by: 'installer', command: installCommand };
 }

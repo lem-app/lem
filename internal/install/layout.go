@@ -55,8 +55,6 @@ func LayoutFrom(env map[string]string) Layout {
 // The uninstaller computes its delete set from these, never from install.json alone.
 const (
 	unitEngine   = "lem-engine.service"
-	unitTmux     = "lem-tmux.service"
-	tmuxConf     = "tmux.conf"
 	caFile       = "ca.pem"
 	recordName   = "install.json"
 	lockName     = ".lock"
@@ -66,15 +64,9 @@ const (
 
 	// Frozen at the first darwin release, like the systemd unit names.
 	plistEngine = EngineLabel + ".plist"
-	plistTmux   = "gg.lem.tmux.plist"
 	runDir      = "run"
-	tmuxSock    = "tmux.sock"
-	// The engine makes it at its start, so it is in no record.
-	copyFIFODir = "copy"
 	engineLog   = "engine.log"
-	// sun_path is 104 bytes on macOS, and tmux needs its terminating NUL.
-	maxSockPath = 100
-	// The holder binds its own, and needs only the NUL.
+	// sun_path is 104 bytes on macOS; the holder binds its own socket, and needs only the NUL.
 	maxHolderSockPath = 103
 
 	// The terminal holder is in no release's unit files: the engine starts it, as a transient
@@ -132,26 +124,8 @@ func (l Layout) engineUnit() string {
 	return unitEngine
 }
 
-func (l Layout) tmuxUnit() string {
-	if l.darwin() {
-		return plistTmux
-	}
-	return unitTmux
-}
-
-func (l Layout) templateNames() []string {
-	if l.darwin() {
-		return darwinTemplateNames
-	}
-	return templateNames
-}
-
-var darwinTemplateNames = []string{plistTmux, plistEngine, tmuxConf}
-
 // macOS has no XDG_RUNTIME_DIR, and $TMPDIR is cleaned of unaccessed files.
 func (l Layout) RunDir() string { return filepath.Join(l.Lib(), runDir) }
-
-func (l Layout) TmuxSock() string { return filepath.Join(l.RunDir(), tmuxSock) }
 
 func (l Layout) EngineLog() string { return filepath.Join(l.StateDir(), engineLog) }
 

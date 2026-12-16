@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -25,7 +26,7 @@ func (s *session) templates(v string) (map[string][]byte, error) {
 	}
 	defer ud.close()
 	out := map[string][]byte{}
-	for _, n := range s.in.Layout.templateNames() {
+	for _, n := range s.templateNames(v) {
 		b, ok, err := ud.readFile(n, 1<<20)
 		if err != nil {
 			return nil, err
@@ -40,8 +41,8 @@ func (s *session) templates(v string) (map[string][]byte, error) {
 
 func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte, error) {
 	out := map[string][]byte{}
-	for _, n := range templateNames {
-		b, err := render(n, tmpls[n], renderValues{LemBin: lemBin, TmuxBin: tmux})
+	for n, t := range tmpls {
+		b, err := render(n, t, renderValues{LemBin: lemBin, TmuxBin: tmux})
 		if err != nil {
 			return nil, err
 		}
@@ -51,18 +52,22 @@ func renderAll(tmpls map[string][]byte, lemBin, tmux string) (map[string][]byte,
 }
 
 // launchd reports the path it was given, so the health check needs the version in it.
-func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (map[string][]byte, error) {
+func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin string) (map[string][]byte, error) {
+	tmux, err := s.tmuxFor(v)
+	if err != nil {
+		return nil, err
+	}
 	l := s.in.Layout
 	if !l.darwin() {
 		return renderAll(tmpls, lemBin, tmux)
 	}
-	vals := plistValues{
-		LemBin: filepath.Join(s.lib.path, v, "lem"), TmuxBin: tmux,
-		TmuxSock: l.TmuxSock(), TmuxConf: filepath.Join(l.ConfDir(), tmuxConf), EngineLog: l.EngineLog(),
+	vals := plistValues{LemBin: filepath.Join(s.lib.path, v, "lem"), EngineLog: l.EngineLog()}
+	if tmux != "" {
+		vals.TmuxBin, vals.TmuxSock, vals.TmuxConf = tmux, l.TmuxSock(), filepath.Join(l.ConfDir(), tmuxConf)
 	}
 	out := map[string][]byte{}
-	for _, n := range darwinTemplateNames {
-		b, err := renderPlist(n, tmpls[n], vals)
+	for n, t := range tmpls {
+		b, err := renderPlist(n, t, vals)
 		if err != nil {
 			return nil, err
 		}
@@ -71,12 +76,23 @@ func (s *session) renderUnits(tmpls map[string][]byte, v, lemBin, tmux string) (
 	return out, nil
 }
 
-func (s *session) verifyPlists(st *staging, v, tmux string) error {
+// The units a version places, in the order they are verified.
+func unitNames(r map[string][]byte) []string {
+	var out []string
+	for _, n := range []string{unitTmux, unitEngine, plistTmux, plistEngine} {
+		if _, ok := r[n]; ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (s *session) verifyPlists(st *staging, v string) error {
 	tmpls, err := s.templates(v)
 	if err != nil {
 		return err
 	}
-	r, err := s.renderUnits(tmpls, v, "", tmux)
+	r, err := s.renderUnits(tmpls, v, "")
 	if err != nil {
 		return err
 	}
@@ -89,7 +105,7 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 	}
 	defer rd.close()
 	var paths []string
-	for _, n := range []string{plistTmux, plistEngine} {
+	for _, n := range unitNames(r) {
 		if err := rd.writeAtomic(n, r[n], 0o600); err != nil {
 			return err
 		}
@@ -97,7 +113,7 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 	}
 	verr := s.in.Systemd.Verify(s.ctx, "", paths)
 	if verr == nil {
-		for _, n := range []string{plistTmux, plistEngine} {
+		for _, n := range unitNames(r) {
 			if verr = checkPlist(n, r[n]); verr != nil {
 				break
 			}
@@ -112,19 +128,19 @@ func (s *session) verifyPlists(st *staging, v, tmux string) error {
 
 // The scratch copy runs V/lem, which exists; verify checks the executable exists, and
 // current/lem does not point at V yet.
-func (s *session) verifyUnits(st *staging, v, tmux string) error {
+func (s *session) verifyUnits(st *staging, v string) error {
 	if s.in.Layout.darwin() {
-		return s.verifyPlists(st, v, tmux)
+		return s.verifyPlists(st, v)
 	}
 	tmpls, err := s.templates(v)
 	if err != nil {
 		return err
 	}
-	r, err := renderAll(tmpls, filepath.Join(s.lib.path, v, "lem"), tmux)
+	r, err := s.renderUnits(tmpls, v, filepath.Join(s.lib.path, v, "lem"))
 	if err != nil {
 		return err
 	}
-	if _, err := renderAll(tmpls, s.in.Layout.CurrentBin(), tmux); err != nil {
+	if _, err := s.renderUnits(tmpls, v, s.in.Layout.CurrentBin()); err != nil {
 		return err
 	}
 	if err := st.d.mkdir("render"); err != nil {
@@ -136,7 +152,7 @@ func (s *session) verifyUnits(st *staging, v, tmux string) error {
 	}
 	defer rd.close()
 	var paths []string
-	for _, n := range []string{unitTmux, unitEngine} {
+	for _, n := range unitNames(r) {
 		if err := rd.writeAtomic(n, r[n], 0o600); err != nil {
 			return err
 		}
@@ -190,21 +206,19 @@ func (p placed) any() bool {
 	return p[unitEngine] || p[unitTmux] || p[tmuxConf] || p[plistEngine] || p[plistTmux]
 }
 
-func (p placed) terminalsPending() bool { return p[unitTmux] || p[tmuxConf] || p[plistTmux] }
-
-func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, error) {
+func (s *session) placeUnits(v, otherVersion string, force bool) (placed, error) {
 	tmpls, err := s.templates(v)
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.renderUnits(tmpls, v, s.in.Layout.CurrentBin(), tmux)
+	r, err := s.renderUnits(tmpls, v, s.in.Layout.CurrentBin())
 	if err != nil {
 		return nil, err
 	}
 	alsoOurs := map[string]bool{}
 	if otherVersion != "" && otherVersion != v {
 		if ot, err := s.templates(otherVersion); err == nil {
-			if or, err := s.renderUnits(ot, otherVersion, s.in.Layout.CurrentBin(), tmux); err == nil {
+			if or, err := s.renderUnits(ot, otherVersion, s.in.Layout.CurrentBin()); err == nil {
 				for _, b := range or {
 					alsoOurs[sum(b)] = true
 				}
@@ -220,19 +234,19 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 		return nil, err
 	}
 	defer unitDir.close()
-	confDir, err := s.dirAt(s.in.Layout.ConfDir())
-	if err != nil {
-		return nil, err
-	}
-	defer confDir.close()
-	out := placed{}
-	names := s.in.Layout.templateNames()
-	if s.in.Layout.darwin() {
-		// On macOS a placed plist is an enabled one, started at the next login, so it waits for enrollment.
-		names = []string{plistTmux, tmuxConf}
-		if s.enginePlistPlaced() {
-			names = []string{plistTmux, plistEngine, tmuxConf}
+	var confDir *dir
+	if _, ok := r[tmuxConf]; ok {
+		if confDir, err = s.dirAt(s.in.Layout.ConfDir()); err != nil {
+			return nil, err
 		}
+		defer confDir.close()
+	}
+	out := placed{}
+	names := s.templateNames(v)
+	if s.in.Layout.darwin() {
+		// On macOS a placed plist is an enabled one, started at the next login, so the engine's waits for
+		// enrollment.
+		names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == plistEngine && !s.enginePlistPlaced() })
 	}
 	for _, n := range names {
 		d := unitDir
@@ -248,12 +262,12 @@ func (s *session) placeUnits(v, tmux, otherVersion string, force bool) (placed, 
 	return out, nil
 }
 
-func (s *session) placeEnginePlist(v, tmux string) (bool, error) {
+func (s *session) placeEnginePlist(v string) (bool, error) {
 	tmpls, err := s.templates(v)
 	if err != nil {
 		return false, err
 	}
-	r, err := s.renderUnits(tmpls, v, "", tmux)
+	r, err := s.renderUnits(tmpls, v, "")
 	if err != nil {
 		return false, err
 	}

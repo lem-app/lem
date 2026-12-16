@@ -39,13 +39,13 @@ afterEach(cleanup);
 
 describe("the machine page: its engine's version", () => {
   it('behind: the badge, the target version and lem update to copy; no button that updates', async () => {
-    renderPage(alpha('lem-0.1.4'), 'v0.1.5');
-    expect(await screen.findByText('Engine v0.1.4')).toBeTruthy();
+    renderPage(alpha('lem-0.2.0'), 'v0.2.1');
+    expect(await screen.findByText('Engine v0.2.0')).toBeTruthy();
     expect(screen.getByText('Update available')).toBeTruthy();
     const region = screen.getByRole('region', { name: 'Engine update' });
-    expect(region.textContent).toContain('Update available: Lem Engine v0.1.5');
+    expect(region.textContent).toContain('Update available: Lem Engine v0.2.1');
     expect(region.textContent).toContain(
-      'alpha runs Lem Engine v0.1.4. To update it, run this in a terminal on alpha:',
+      'alpha runs Lem Engine v0.2.0. To update it, run this in a terminal on alpha:',
     );
     expect(within(region).getByText('lem update')).toBeTruthy();
     expect(
@@ -54,6 +54,17 @@ describe("the machine page: its engine's version", () => {
         .map((b) => b.getAttribute('aria-label')),
     ).toEqual(['Copy command']);
     expect(screen.queryByRole('button', { name: /update/i })).toBeNull();
+  });
+
+  // Its lem update refuses the releases without tmux (lem-release v3): the install line, to copy.
+  it('behind on v0.1.11: the install line, not lem update', async () => {
+    renderPage(alpha('lem-0.1.11'), 'v0.2.0');
+    expect(await screen.findByText('Engine v0.1.11')).toBeTruthy();
+    const region = screen.getByRole('region', { name: 'Engine update' });
+    expect(region.textContent).toContain(
+      'alpha runs Lem Engine v0.1.11, which lem update cannot update to it.',
+    );
+    expect(within(region).queryByText('lem update')).toBeNull();
   });
 
   it('a version that is markup is shown as text', async () => {
