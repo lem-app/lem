@@ -34,6 +34,10 @@ const (
 	findHold      = time.Millisecond
 )
 
+// pageHold is the time a page's piece reads rows for, past the first, once the library has
+// brought the rows into view: the rest of the page comes in the next piece.
+var pageHold = time.Millisecond
+
 // histState is a screen's addresses: the address of the screen's top row, and a reference
 // the library keeps on that row as output pushes it into the scrollback.
 type histState struct {
@@ -186,8 +190,9 @@ func (s *Screen) Page(a Ask) (Answer, error) {
 				return out, nil
 			}
 		}
-		got := uint64(piece.Count)
-		if ans.Status == HistoryUnavailable || got >= uint64(a.Count) || a.From+got > ans.Newest {
+		// What this piece covered: the rows gone before the oldest, and those read.
+		got := ans.Gone + uint64(len(ans.Lines))
+		if ans.Status == HistoryUnavailable || got == 0 || got >= uint64(a.Count) || a.From+got > ans.Newest {
 			return out, nil
 		}
 		a.From += got
@@ -260,6 +265,7 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 		m.ok("ghostty_terminal_scroll_viewport", t.h, scroll)
 	}()
 	y0, y1 := int(first-ans.Oldest), int(last-ans.Oldest)
+	t0 := time.Now()
 	for y0 < y1 {
 		clear(m.view(scroll, scrollSize))
 		m.put32(scroll, scrollRow)
@@ -284,6 +290,11 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 			}
 			if top+k < y0 {
 				continue
+			}
+			if len(ans.Lines) > 0 && time.Since(t0) >= pageHold {
+				// The lock is held for so much work at a time, whatever the rows hold: the
+				// rest of the page is read in the next piece.
+				return ans
 			}
 			rr := r.readRow(t, k, s.cols, nil, nil)
 			ans.Lines = append(ans.Lines, *r.make(rr))
@@ -417,6 +428,11 @@ func (f *Find) Step() (done bool, err error) {
 	if len(p.Lines) == 0 {
 		f.done = true
 		return true, nil
+	}
+	if want := int(f.next - from); len(p.Lines) < want && p.Gone == 0 {
+		// The piece was cut for the work it took: fewer rows at a time, from the same place.
+		f.rows = max(1, len(p.Lines))
+		return false, nil
 	}
 	f.search(p)
 	f.next = p.First

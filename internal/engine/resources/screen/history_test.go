@@ -493,3 +493,36 @@ func TestHistoryAcrossAMoveAndAClear(t *testing.T) {
 		}
 	}
 }
+
+// A page or a find holds the lock for so much work at a time, whatever each cell holds: the
+// screen's rows in view, and rows read for pageHold. Cut as finely as can be, a page is still
+// the page and a find still finds every hit.
+func TestPagesAreReadInPiecesOfWork(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(167, 46)
+	var b strings.Builder
+	for i := range 6 * 167 * 46 {
+		b.WriteRune('a' + rune(i%26))
+		b.WriteString("́")
+	}
+	s.Write([]byte(b.String() + "\x1b[m"))
+	a := page(t, s, Ask{Kind: AskPage, From: 0, Count: 1})
+	ask := Ask{Kind: AskPage, Layout: a.Layout, From: a.Oldest, Count: historyPageMax}
+	whole := page(t, s, ask)
+	hits, _, _ := findAll(t, s, "źa")
+	was := pageHold
+	pageHold = time.Nanosecond
+	defer func() { pageHold = was }()
+	piece, err := s.pagePiece(Ask{Kind: AskPage, Layout: a.Layout, From: a.Oldest, Count: 46})
+	if err != nil || len(piece.Lines) != 1 {
+		t.Fatalf("a piece read %d rows past its time, %v", len(piece.Lines), err)
+	}
+	cut := page(t, s, ask)
+	if len(cut.Lines) != len(whole.Lines) || EncodeAnswer(cut) == nil || string(EncodeAnswer(cut)) != string(EncodeAnswer(whole)) {
+		t.Fatalf("a page read a row at a time: %d rows, the page %d", len(cut.Lines), len(whole.Lines))
+	}
+	if again, _, _ := findAll(t, s, "źa"); len(again) != len(hits) || len(hits) == 0 {
+		t.Fatalf("a find read a row at a time: %d hits, %d before", len(again), len(hits))
+	}
+}
