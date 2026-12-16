@@ -125,7 +125,8 @@ func fakeHolder(t *testing.T, sock string, answer []byte) {
 			if err != nil {
 				return
 			}
-			_, _ = io.ReadFull(c, make([]byte, 5))
+			// The whole hello: closing with part of it unread resets the connection.
+			_, _ = c.Read(make([]byte, 4096))
 			_, _ = c.Write(answer)
 			_ = c.Close()
 		}

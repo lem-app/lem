@@ -316,7 +316,9 @@ func TestClientRefusesASocketThatIsNotAHoldersOwn(t *testing.T) {
 					return
 				}
 				n.Add(1)
-				// What a holder would say, so that a client that came this far is answered.
+				// What a holder would say once it has read the hello, so that a client that
+				// came this far is answered.
+				_, _ = c.Read(make([]byte, 4096))
 				_, _ = c.Write(jsonFrame(msgOK, Info{V: Version, PID: 1, Start: 1, Emulator: true}))
 				_ = c.Close()
 			}
