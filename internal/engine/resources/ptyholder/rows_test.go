@@ -209,6 +209,8 @@ func (c *counted) FrameWhole(epoch, have uint64, digest bool) ([]byte, uint64, e
 	return c.Screen.(framer).FrameWhole(epoch, have, digest)
 }
 
+func (c *counted) Again() time.Duration { return c.Screen.(framer).Again() }
+
 func (c *counted) Whole(epoch, since uint64) bool { return c.Screen.(framer).Whole(epoch, since) }
 func (c *counted) Epoch() uint64                  { return c.Screen.(framer).Epoch() }
 
@@ -228,6 +230,7 @@ func (f *fakeFramer) FrameWith(epoch, since uint64, fresh, digest bool) ([]byte,
 func (f *fakeFramer) FrameWhole(epoch, have uint64, digest bool) ([]byte, uint64, error) {
 	return f.FrameWith(epoch, 0, true, digest)
 }
+func (f *fakeFramer) Again() time.Duration          { return 0 }
 func (f *fakeFramer) Whole(epoch, since uint64) bool { return f.whole }
 func (f *fakeFramer) Epoch() uint64                  { return 7 }
 

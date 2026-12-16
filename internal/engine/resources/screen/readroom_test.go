@@ -45,10 +45,18 @@ func TestAReaderRefusedMemoryEndsNothing(t *testing.T) {
 		}
 		return true
 	}
-	refuseRenders(p, 1)
 	take()
+	s.Write([]byte("refused\r\n"))
+	refuseRenders(p, 1)
+	if take() {
+		t.Fatal("a frame of a read refused memory")
+	}
 	if s.Faults() != 0 {
 		t.Fatalf("a frame refused memory began the terminal again: %v", s.Fault())
+	}
+	// Its reader is told when to ask again, with no output to wake it.
+	if d := s.Again(); d <= 0 || d > refusedAgain {
+		t.Fatalf("a read refused memory is to be made again in %v", d)
 	}
 	s.Write([]byte("after\r\n"))
 	take()

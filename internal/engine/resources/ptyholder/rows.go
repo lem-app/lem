@@ -38,6 +38,7 @@ import (
 type framer interface {
 	FrameWith(epoch, since uint64, fresh, digest bool) (frame []byte, seq uint64, err error)
 	FrameWhole(epoch, have uint64, digest bool) (frame []byte, seq uint64, err error)
+	Again() time.Duration
 	Whole(epoch, since uint64) bool
 	Epoch() uint64
 }
@@ -252,8 +253,13 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 	} else {
 		f, seq, err = scr.FrameWith(p.epoch, since, p.first || force, digest)
 	}
-	if err != nil || f == nil {
+	if err != nil {
 		return nil, 0
+	}
+	if f == nil {
+		// Nothing new: perhaps held, by the program or for want of memory, with nothing
+		// to come that would wake the subscription.
+		return nil, scr.Again()
 	}
 	if f[1]&8 != 0 {
 		p.digestAt = now

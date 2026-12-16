@@ -88,6 +88,8 @@ const (
 	framesKept = 64
 	// The longest a program's hold on output (mode 2026) keeps frames back.
 	holdMax = time.Second
+	// A read refused memory is tried again after this, output or not.
+	refusedAgain = 50 * time.Millisecond
 
 	// Scratch in the module's memory: out-parameters, a cell's characters
 	// and a link.
@@ -319,6 +321,9 @@ type rowState struct {
 	// last update; and a read of every row asked for, for a whole frame or a digest.
 	rendersAt uint64
 	fresh     atomic.Bool
+	// When a read that showed nothing new is to be made again, in Unix nanoseconds: the end
+	// of a hold of the program's, or a while after the library was refused memory.
+	again atomic.Int64
 
 	// The functions called for every row, found once.
 	fnMulti, fnGridRef, fnNextDirty, fnRowSet api.Function
@@ -365,6 +370,21 @@ func (s *Screen) FrameWith(epoch, since uint64, fresh, digest bool) (frame []byt
 // the last it was sent: every frame sent has its own, so that its ack names it alone.
 func (s *Screen) FrameWhole(epoch, have uint64, digest bool) (frame []byte, seq uint64, err error) {
 	return s.frameFrom(epoch, 0, have, false, false, digest)
+}
+
+// Again is how long until a read that could show nothing new is to be made again with no
+// output to wake its reader: the end of the program's hold, or a while after a read refused
+// memory. Zero when there is none.
+func (s *Screen) Again() time.Duration {
+	r := s.frames.Load()
+	if r == nil {
+		return 0
+	}
+	at := r.again.Load()
+	if at == 0 {
+		return 0
+	}
+	return max(time.Unix(0, at).Sub(s.p.now()), time.Millisecond)
 }
 
 // FrameNow is Frame that always makes a frame: for a reader at the last frame already, one
@@ -540,7 +560,7 @@ func (s *Screen) readRows(now bool) {
 		default:
 		}
 	}()
-	if !s.releaseHeld() && r.m == s.m && r.off == s.off && r.read && r.rendersAt == s.renders && !r.fresh.Load() {
+	if !s.releaseHeld() && r.m == s.m && r.off == s.off && r.read && r.rendersAt == s.renders && !r.fresh.Load() && r.again.Load() == 0 {
 		return
 	}
 	t := s.t
@@ -562,6 +582,7 @@ func (s *Screen) readRows(now bool) {
 			r.heldSince = s.p.now()
 		}
 		if s.p.now().Sub(r.heldSince) < holdMax && r.read {
+			r.again.Store(r.heldSince.Add(holdMax).UnixNano())
 			return
 		}
 	} else {
@@ -582,8 +603,10 @@ func (s *Screen) readRows(now bool) {
 	if !s.renderUpdate(&r.rs) {
 		// Refused memory: no frame now, and the next read reads every row.
 		r.read = false
+		r.again.Store(s.p.now().Add(refusedAgain).UnixNano())
 		return
 	}
+	r.again.Store(0)
 	r.rendersAt = s.renders
 	r.off = s.off
 	r.read = true
