@@ -423,3 +423,70 @@ func TestPagesBetweenFrames(t *testing.T) {
 		t.Errorf("a page had the frames' reader read %d rows again", r.lastRead)
 	}
 }
+
+// Addresses across the ways a terminal leaves its instance or its contents: a move keeps
+// every row at its address, though output pushed rows since they were last counted; a
+// terminal begun again empty in the instance it has (clearFor) keeps none.
+func TestHistoryAcrossAMoveAndAClear(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(40, 10)
+	n := 0
+	write := func(k int) {
+		for range k {
+			s.Write(fmt.Appendf(nil, "L%05d\r\n", n))
+			n++
+		}
+	}
+	// The line at each address, by its number.
+	offsets := func(a Answer) map[int64]bool {
+		got := map[int64]bool{}
+		for i, l := range a.Lines {
+			var k int
+			if _, err := fmt.Sscanf(lineString(l.Cells(a.Cols)), "L%05d", &k); err == nil {
+				got[int64(k)-int64(a.First)-int64(i)] = true
+			}
+		}
+		return got
+	}
+	write(2000)
+	before := page(t, s, Ask{Kind: AskPage, From: 1000, Count: 50})
+	if o := offsets(before); len(o) != 1 {
+		t.Fatalf("lines and addresses before: %v", o)
+	}
+	write(30) // fewer bytes than are counted at a time
+	s.mu.Lock()
+	m0 := s.m
+	s.guard(func() { s.moveTurn(nil) })
+	moved := s.m != m0
+	s.mu.Unlock()
+	if !moved {
+		t.Fatal("no move")
+	}
+	write(30)
+	after := page(t, s, Ask{Kind: AskPage, Layout: before.Layout, From: 1000, Count: 50})
+	if after.Layout != before.Layout || after.Status != HistoryOK {
+		t.Fatalf("a move laid the rows out again: layout %d then %d, status %d", before.Layout, after.Layout, after.Status)
+	}
+	if after.Newest != uint64(n) {
+		t.Fatalf("the newest row's address is %d after %d lines", after.Newest, n)
+	}
+	if o, b := offsets(after), offsets(before); len(o) != 1 || fmt.Sprint(o) != fmt.Sprint(b) {
+		t.Fatalf("after a move the rows at the same addresses are other rows: %v, before %v", o, b)
+	}
+	s.mu.Lock()
+	s.clearFor("a test")
+	s.mu.Unlock()
+	write(5)
+	cleared := page(t, s, Ask{Kind: AskPage, Layout: after.Layout, From: after.Oldest, Count: 256})
+	if cleared.Layout == after.Layout || cleared.Status != HistoryReflowed || cleared.Oldest <= after.Newest {
+		t.Fatalf("after a clear: layout %d then %d, status %d, rows %d to %d, before %d to %d",
+			after.Layout, cleared.Layout, cleared.Status, cleared.Oldest, cleared.Newest, after.Oldest, after.Newest)
+	}
+	for _, l := range cleared.Lines {
+		var k int
+		if _, err := fmt.Sscanf(lineString(l.Cells(cleared.Cols)), "L%05d", &k); err == nil && k < 2060 {
+			t.Fatalf("a row of before the clear was answered: L%05d", k)
+		}
+	}
+}

@@ -532,7 +532,7 @@ func (s *Screen) readRows(now bool) {
 		// cut or moved. The render state is made again and reads every row.
 		m.checkLayout()
 		r.m = m
-		r.rs = m.handle(func(slot uint32) { m.ok("ghostty_render_state_new", 0, slot) })
+		r.rs = 0
 		r.iter = m.handle(func(slot uint32) { m.ok("ghostty_render_state_row_iterator_new", 0, slot) })
 		r.cells = m.handle(func(slot uint32) { m.ok("ghostty_render_state_row_cells_new", 0, slot) })
 		r.tmp = m.alloc(rowScratch)
@@ -548,13 +548,17 @@ func (s *Screen) readRows(now bool) {
 	} else {
 		r.heldSince = time.Time{}
 	}
+	// A render state made again reads every row, as one of a new instance does.
+	if s.renderState(&r.rs) {
+		moved = true
+	}
+	if !s.renderUpdate(&r.rs) {
+		// Refused memory: no frame now, and the next read reads every row.
+		r.read = false
+		return
+	}
 	r.off = s.off
 	r.read = true
-	// A render state is a reader's working memory, past the terminal's share when the
-	// scrollback fills it, as a copy's is: refused, it would end the terminal.
-	m.mem.open = true
-	defer func() { m.mem.open = false }()
-	m.ok("ghostty_render_state_update", r.rs, t.h)
 	// at is only ever written here, so it is read here without mu.
 	prev := r.at
 	at := slices.Clone(prev)
@@ -654,7 +658,12 @@ func (s *Screen) releaseHeld() bool {
 		s.t.mode(modeInsert) || s.t.mode(modeOrigin) {
 		return false
 	}
+	// Output, given room as output is (flushRoomy).
+	done := s.readRoom()
 	s.t.write(text)
+	if done() {
+		panic(short("the library was refused memory for the output"))
+	}
 	s.early = len(st.lib)
 	s.held, s.heldX, s.heldY = st.lib[:s.early:s.early], x, y
 	return true
@@ -671,7 +680,7 @@ func (s *Screen) settleEarly() {
 	}
 	st := &s.st
 	st.ground = max(st.ground, s.early)
-	s.flush()
+	s.flushRoomy()
 }
 
 // relocateHeld finds, after a resize, where characters given to the library early now

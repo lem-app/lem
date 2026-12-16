@@ -540,6 +540,7 @@ type short string
 // terminal is begun again in a new instance (restart).
 func (s *Screen) clearFor(r any) {
 	s.faults.Add(1)
+	s.restarts++
 	s.saved = [2]savedCursor{}
 	s.skip()
 	faults := s.faults.Load()
@@ -1122,6 +1123,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 			return ErrFull
 		}
 	}
+	s.guard(s.histMoved)
 	// Before the library is asked: should the terminal's own instance fail,
 	// the terminal begins again at the size it is now meant to have.
 	wasCols, wasRows, was := s.cols, s.rows, s.budget
@@ -1145,6 +1147,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 		s.m.close()
 		s.m, s.t = m, t
 		taken = true
+		s.histMoved()
 		// xterm.js puts both screens' regions back to the whole screen.
 		s.region = s.region[:0]
 		_, y1 := s.t.cursor()
@@ -1584,11 +1587,13 @@ func (s *Screen) moveIn(room uint64, more func(c *term) bool, grow bool) (moved,
 	t.configure(s.limit(s.budget), true)
 	s.capped = false
 	s.p.plant("rebuild", t)
+	s.histMoved()
 	// Answers the old instance still held go with the terminal.
 	m.reply = append(m.reply, s.m.reply...)
 	s.m.close()
 	s.m, s.t = m, t
 	moved = true
+	s.histMoved()
 	// The primary screen's saved row is counted from the top of the
 	// scrollback, which is now nearer: it moves by the rows that went, and
 	// one that was on a row that went is on the first there is. While the

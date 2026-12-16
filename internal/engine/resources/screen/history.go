@@ -58,6 +58,15 @@ func (s *Screen) histTrack() {
 	}
 }
 
+// histMoved brings the addresses up to date before the terminal leaves its instance, while
+// the old one can still say how many rows output pushed, and again in the new one at once, so
+// that the rows output pushes there are counted from where the move left them.
+func (s *Screen) histMoved() {
+	if s.hist != nil && s.t != nil {
+		s.histUpdate()
+	}
+}
+
 // histUpdate brings the addresses up to date. The screen's lock is held.
 func (s *Screen) histUpdate() {
 	h := s.hist
@@ -73,6 +82,12 @@ func (s *Screen) histUpdate() {
 		return
 	}
 	sb := uint64(t.scrollbackRows())
+	if h.m == m && s.restarts != h.restarts {
+		// Begun again empty in the instance it had (clearFor): the anchor goes with what
+		// was there, and is made again below.
+		m.call("ghostty_tracked_grid_ref_free", h.anchor)
+		h.m = nil
+	}
 	if h.m != m {
 		switch {
 		case !h.started:
@@ -89,8 +104,10 @@ func (s *Screen) histUpdate() {
 			h.p = uint64(max(int64(h.p)+int64(h.rows)-int64(s.rows), 0))
 		}
 		m.checkLayout()
-		h.m, h.reader, h.restarts = m, nil, s.restarts
-		h.tmp = m.alloc(64)
+		if h.reader == nil || h.reader.m != m {
+			h.reader, h.tmp = nil, m.alloc(64)
+		}
+		h.m, h.restarts = m, s.restarts
 		pt := h.point(0)
 		h.anchor = m.handle(func(slot uint32) {
 			if int32(m.call("ghostty_terminal_grid_ref_track", t.h, pt, slot)) != 0 {
@@ -150,6 +167,10 @@ func (s *Screen) Page(a Ask) (Answer, error) {
 		if err != nil {
 			return Answer{}, err
 		}
+		if ans.Status == HistoryBusy {
+			// No room to read in: the page is asked for again later, whole.
+			return ans, nil
+		}
 		if first {
 			out = ans
 		} else {
@@ -197,13 +218,6 @@ func (s *Screen) pagePiece(a Ask) (ans Answer, err error) {
 }
 
 func (s *Screen) page(a Ask, ans Answer) Answer {
-	// A page is read through a render state of its own: working memory, past the share.
-	s.m.mem.open = true
-	defer func() {
-		if s.m != nil {
-			s.m.mem.open = false
-		}
-	}()
 	s.histUpdate()
 	h, t, m := s.hist, s.t, s.m
 	ans.Layout, ans.Screen = h.layout, s.Epoch()
@@ -225,7 +239,6 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 	}
 	if h.reader == nil {
 		r := &rowState{m: m, built: map[uint64][]byte{}}
-		r.rs = m.handle(func(slot uint32) { m.ok("ghostty_render_state_new", 0, slot) })
 		r.iter = m.handle(func(slot uint32) { m.ok("ghostty_render_state_row_iterator_new", 0, slot) })
 		r.cells = m.handle(func(slot uint32) { m.ok("ghostty_render_state_row_cells_new", 0, slot) })
 		r.tmp = m.alloc(rowScratch)
@@ -246,7 +259,12 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 		m.put32(scroll, scrollRow)
 		m.put32(scroll+scrollValue, uint32(y0))
 		m.ok("ghostty_terminal_scroll_viewport", t.h, scroll)
-		m.ok("ghostty_render_state_update", r.rs, t.h)
+		s.renderState(&r.rs)
+		if !s.renderUpdate(&r.rs) {
+			// Refused memory: asked again later, the page is read then.
+			ans.Status, ans.Lines = HistoryBusy, nil
+			return ans
+		}
 		// The viewport goes no lower than the screen.
 		top := min(y0, sb)
 		m.put32(r.tmp, r.iter)
@@ -351,6 +369,9 @@ func (f *Find) Step() (done bool, err error) {
 			f.done = true
 			return true, nil
 		}
+		if p.Status == HistoryBusy {
+			return false, nil
+		}
 		f.started, f.next, f.layout = true, p.Newest+1, p.Layout
 	}
 	// As many rows as read in about findHold: a screen's rows of plain text, a few of
@@ -374,6 +395,10 @@ func (f *Find) Step() (done bool, err error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	if p.Status == HistoryBusy {
+		// No room to read in: the same rows at the next step.
+		return false, nil
 	}
 	if p.Status == HistoryUnavailable || p.Layout != f.layout {
 		// The alternate screen, or the rows laid out again: what was found stands.

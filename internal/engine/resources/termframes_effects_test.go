@@ -248,3 +248,21 @@ func TestFramesCopyTooLongIsToldOnlyToTheOwnersTabThatTyped(t *testing.T) {
 		}
 	}
 }
+
+// A program's own empty clipboard write is no copy and no word of one too long: the frame
+// that typed it is sent nothing on tag 12.
+func TestFramesEmptyCopyIsNotTooLong(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("empty-copy")
+	mine := e.attachFrames(id, provider.AttachControl)
+	me := readEffects(t, mine)
+	_, _ = mine.Write([]byte("sleep 0.1; printf '\\033]52;c;\\a'; printf '\\033]52;;\\a'; echo copied-$((6*7))\r"))
+	if !eventually(15*time.Second, func() bool { return me.r.has("copied-42") }) {
+		t.Fatal("the line did not run")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if c, _ := me.state(); len(c) != 0 {
+		t.Fatalf("an empty clipboard write was sent as %q", c)
+	}
+}
