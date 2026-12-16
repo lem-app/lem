@@ -162,6 +162,12 @@ const (
 	wholeTimes    = 3
 	wholeWaitMost = time.Minute
 	wholeReset    = 30 * time.Second
+	// A program silent this long, and longer than the last whole one took, has stopped: the
+	// whole one goes, whatever the wait.
+	wholeSilent     = time.Second
+	wholeSilentMost = 8 * time.Second
+	// A write that waits this soon after a whole snapshot was written waits for it to be taken.
+	wholeOpenFor = 10 * time.Second
 	// A guest is given a snapshot no more often than this while the program writes.
 	guestResyncGap = time.Second
 	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
@@ -308,6 +314,7 @@ type sub struct {
 	screenOnly, whole     bool
 	wholeBegan, wholeDone time.Time
 	wholeTook             time.Duration
+	wholeOpen             bool
 	backoff               int
 	// Nothing follows what is queued.
 	last bool
@@ -379,12 +386,20 @@ func (s *sub) drained(n int, took time.Duration) {
 // for keptUp. The first whole one after it fell behind comes then. One that falls behind again
 // soon after a whole one waits wholeTimes as long as that one took to be taken, and twice as
 // long for each time more, up to wholeWaitMost: history is paid for, and what is live comes
-// first, at whatever pace the link takes it.
+// first, at whatever pace the link takes it. A program that has stopped for longer than the
+// last whole one took, and for wholeSilent, has the whole sent whatever the wait; one silent
+// for wholeSilentMost has it sent whatever the last took.
 func (s *sub) wholeDue(now time.Time) bool {
 	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp {
 		return false
 	}
 	if s.backoff == 0 || s.wholeDone.IsZero() {
+		return true
+	}
+	if silent := now.Sub(s.t.lastFeed); silent >= min(wholeSilentMost, max(wholeSilent, s.wholeTook)) {
+		// The program has stopped for longer than the last whole one took: the link has the
+		// time, and output that comes on again waits no longer than that one would. A whole
+		// one that took long because the reader slept says nothing of when it stopped.
 		return true
 	}
 	wait := wholeWaitMost
@@ -1150,12 +1165,16 @@ func (s *sub) run() {
 		if s.release() {
 			s.lastSnap = time.Now()
 			if sh != nil && !sh.screen {
-				// How long it took to be taken: what the writes waited, or, where buffers
-				// ahead took it at once, what it takes at the pace output is taken at.
-				s.wholeDone, s.wholeTook = s.lastSnap, s.lastSnap.Sub(s.wholeBegan)
-				if s.pace > 0 {
-					s.wholeTook = max(s.wholeTook, time.Duration(float64(sh.size)/s.pace*float64(time.Second)))
-				}
+				s.wholeDone, s.wholeTook, s.wholeOpen = s.lastSnap, s.lastSnap.Sub(s.wholeBegan), true
+			}
+		} else if s.wholeOpen {
+			// How long the whole one took to be taken: until the connection had room again
+			// after it. Buffers ahead may take it at once, and the first write after it that
+			// waits, waits for it to be taken. One that waits long after says nothing of it.
+			if now := time.Now(); now.Sub(s.wholeDone) > wholeOpenFor {
+				s.wholeOpen = false
+			} else if took >= blocked {
+				s.wholeDone, s.wholeTook, s.wholeOpen = now, now.Sub(s.wholeBegan), false
 			}
 		}
 		t.mu.Unlock()

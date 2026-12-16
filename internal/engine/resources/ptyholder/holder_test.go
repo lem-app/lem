@@ -403,6 +403,9 @@ type follower struct {
 	lastWhole, lastSnap     []byte
 	// Each whole snapshot as it came: when, its size, and the output before it.
 	wholeLog []wholeSeen
+	// Whole snapshots that paid for history skipped: each came after the screen alone.
+	paid       int
+	lastScreen bool
 }
 
 type wholeSeen struct {
@@ -441,7 +444,12 @@ func follow(v *View) *follower {
 				if bytes.Contains(ev.Data, []byte(screenMark)) {
 					f.screens++
 					f.screenBytes += len(ev.Data)
+					f.lastScreen = true
 				} else {
+					if f.lastScreen {
+						f.paid++
+					}
+					f.lastScreen = false
 					f.wholes++
 					f.wholeBytes += len(ev.Data)
 					f.lastWhole = ev.Data
@@ -484,6 +492,15 @@ func (f *follower) saw(s string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return bytes.Contains(f.text, []byte(s))
+}
+
+// unasked is how many snapshots it was sent that are neither the screen alone, sent when it
+// fell behind, nor the whole one after that, which pays for the history skipped: those a
+// subscriber that keeps up is never sent.
+func (f *follower) unasked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snaps - f.screens - f.paid
 }
 
 func (f *follower) sawInSnapshot(s string) bool {

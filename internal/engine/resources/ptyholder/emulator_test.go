@@ -1088,8 +1088,9 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	v := h.viewer(id)
 	want := flood(t, ty, 300000)
 	h.settled(id, want, f, v)
-	// Either may have skipped ahead in the flood: what counts is what the resize costs.
-	fs, vs := f.snapshots(), v.snapshots()
+	// Either may have skipped ahead in the flood, and be sent its history later: what counts is
+	// what the resize costs, a snapshot that is neither.
+	fs, vs := f.unasked(), v.unasked()
 	if err := ty.Resize(132, 50); err != nil {
 		t.Fatal(err)
 	}
@@ -1106,8 +1107,8 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	if n, hsh := fresh.state(); n != total || hsh != fh || !f.saw("size=50 132") {
 		t.Errorf("after the resize a fresh snapshot stands at %d of %d, hash %x for %x; the program says %q", n, total, hsh, fh, f.shown()[max(0, len(f.shown())-60):])
 	}
-	if f.snapshots() != fs || v.snapshots() != vs {
-		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d", f.snapshots(), v.snapshots(), fs, vs)
+	if f.unasked() != fs || v.unasked() != vs {
+		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d of their %d, %d", f.unasked(), v.unasked(), fs, vs, f.snapshots(), v.snapshots())
 	}
 	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 0 {
 		t.Errorf("the screen failed in the resize: %+v", st)
@@ -1210,16 +1211,29 @@ func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
 					t.Errorf("whole snapshots took %d of %d bytes and %v of %v: the scrollback is in the way of the output", wholes, int(out)+wholes, took, after)
 				}
 			}
-			if !first.IsZero() {
-				// It came while the program wrote; the next may wait up to a minute.
-				return
+			// Once the program has stopped, for longer than the last whole snapshot took and a
+			// second at least, the scrollback comes, however long the wait it was owed: within
+			// that and the time it takes to be taken, a few seconds more on a busy machine.
+			f.mu.Lock()
+			took := time.Second
+			if n := len(f.wholeLog); n > 0 {
+				took = max(took, time.Duration(float64(f.wholeLog[n-1].n)/rate*float64(time.Second)))
 			}
-			// None came while the program wrote: it comes once the program has stopped.
-			waitFor(t, "the scrollback after the program stopped", func() bool {
+			f.mu.Unlock()
+			deadline := end.Add(2*took + 5*time.Second)
+			for {
 				f.mu.Lock()
-				defer f.mu.Unlock()
-				return bytes.Contains(f.lastWhole, []byte("bursts-1-done"))
-			})
+				done := bytes.Contains(f.lastWhole, []byte("bursts-1-done"))
+				f.mu.Unlock()
+				if done {
+					t.Logf("the scrollback came %v after the program stopped; the last whole snapshot took %v", time.Since(end).Round(time.Millisecond), took)
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the program stopped %v ago and the scrollback has not come; the last whole snapshot took %v", time.Since(end), took)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 		})
 	}
 }

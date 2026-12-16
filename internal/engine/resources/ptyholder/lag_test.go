@@ -109,3 +109,33 @@ func TestASlowConnectionLagsByTimeNotBytes(t *testing.T) {
 		t.Errorf("a connection that takes all at once lags by %d, not %d", s.lag(), lag)
 	}
 }
+
+// A program that has stopped has the scrollback owed sent: once it has been silent for longer
+// than the last whole snapshot took, and for wholeSilentMost whatever that took, as when the
+// reader slept in the middle of it, though the wait after falling behind again is not over.
+func TestASilentProgramHasTheScrollbackSent(t *testing.T) {
+	tm, subs := lagTerm(Limits{}, false)
+	s := subs[0]
+	now := time.Now()
+	s.screenOnly, s.backoff = true, 3
+	s.lastSnap = now.Add(-time.Second)
+	s.wholeBegan, s.wholeDone = now.Add(-40*time.Second), now.Add(-10*time.Second)
+	s.wholeTook = 30 * time.Second
+	tm.lastFeed = now.Add(-wholeSilentMost + 100*time.Millisecond)
+	if s.wholeDue(now) {
+		t.Fatalf("silent for %v, with the wait not over and the last whole taking %v: sent", wholeSilentMost-100*time.Millisecond, s.wholeTook)
+	}
+	tm.lastFeed = now.Add(-wholeSilentMost)
+	if !s.wholeDue(now) {
+		t.Errorf("silent for %v: the scrollback is still held back", wholeSilentMost)
+	}
+	s.wholeTook = 2 * time.Second
+	tm.lastFeed = now.Add(-2100 * time.Millisecond)
+	if !s.wholeDue(now) {
+		t.Errorf("silent for longer than the last whole took (%v): the scrollback is still held back", s.wholeTook)
+	}
+	tm.lastFeed = now.Add(-1900 * time.Millisecond)
+	if s.wholeDue(now) {
+		t.Errorf("silent for less than the last whole took: sent, though the wait is not over")
+	}
+}
