@@ -114,3 +114,6 @@ jobs:
           go test -count=1 -v -run 'PTY' ./internal/engine/streamtype/
           go test -count=1 -v -run 'Darwin|CopyCommandNeverWaits|CopyLockDir|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
             ./internal/engine/resources/internal/tmux/ ./internal/engine/resources/ ./cmd/lem/
+          # The holder's launchd job as it is written; the rest of that package's tests stand in
+          # for systemd.
+          go test -count=1 -v -run 'Launchd' ./internal/engine/resources/ptyholder/

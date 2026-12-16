@@ -102,6 +102,11 @@ func (in *Installer) preflightDarwin(ctx context.Context, cp string) (*facts, er
 		return nil, refuse(ErrLayout, fmt.Sprintf("the terminal server's socket %s is %d bytes, more than macOS allows (%d)", in.Layout.TmuxSock(), n, maxSockPath),
 			"Lem needs a shorter home directory path on macOS")
 	}
+	// The holder's socket is a directory deeper than the terminal server's.
+	if n := len(in.Layout.HolderSock()); n > maxHolderSockPath {
+		return nil, refuse(ErrLayout, fmt.Sprintf("the terminal holder's socket %s is %d bytes, more than macOS allows (%d)", in.Layout.HolderSock(), n, maxHolderSockPath),
+			"Lem needs a shorter home directory path on macOS")
+	}
 	f := &facts{}
 	if f.tmux, err = in.findTmux(ctx); err != nil {
 		return nil, err
@@ -344,7 +349,7 @@ func (in *Installer) insideLem(ctx context.Context) bool {
 			}
 		}
 		for _, part := range strings.Split(path, "/") {
-			if part == unitTmux || part == unitEngine || part == legacyUnitEngine {
+			if part == unitTmux || part == unitEngine || part == legacyUnitEngine || part == unitHolder {
 				return true
 			}
 		}

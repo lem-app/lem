@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	defaultName   = "gg.lem.holder"
+	defaultName   = LaunchdLabel
 	launchctlPath = "/bin/launchctl"
 	// launchctl's exit status for the bootstrap of a job that is loaded, or not yet gone.
 	lcLoaded = 5
@@ -52,7 +52,7 @@ func (s *Starter) start(ctx context.Context) error {
 	}
 	plist := filepath.Join(dir, s.name()+".plist")
 	tmp := plist + ".new"
-	if err := os.WriteFile(tmp, launchdPlist(s.name(), s.command()), 0o600); err != nil {
+	if err := os.WriteFile(tmp, launchdPlist(s.name(), s.command(), s.LogFile), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, plist); err != nil {

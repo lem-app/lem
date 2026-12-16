@@ -178,7 +178,7 @@ lem_builder
 # turned into the image by that tree's own `lem-build-image --release`, as the
 # operator does; the source build is the fallback.
 REL="$STAGE/rel"
-docker buildx build --builder "$LEM_BUILDER" --progress "${LEM_BUILD_PROGRESS:-quiet}" \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --progress "${LEM_BUILD_PROGRESS:-quiet}" \
   --label "$LEM_LABEL=bundle" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --build-arg GO_IMAGE="$GO_IMAGE" --build-arg NODE_IMAGE="$NODE_IMAGE" \
   --file deploy/test/release.Dockerfile --output "type=local,dest=$REL" . >"$OUT/release-build.log" 2>&1 &
@@ -285,7 +285,7 @@ release_image() {
     LEM_BUILDX_FLAGS="--builder $LEM_BUILDER --label $LEM_LABEL=bundle --label $LEM_CHECKOUT_LABEL=$LEM_CHECKOUT $*" \
     deploy/bin/lem-build-image --release "$dir" "$out")
 }
-release_image "$REL/good" "$STAGE/control-release.tar.gz" --progress quiet --tag "lem-e2e/bcontrol-release:$BUNDLE_TAG" \
+lem_build_retry release_image "$REL/good" "$STAGE/control-release.tar.gz" --progress quiet --tag "lem-e2e/bcontrol-release:$BUNDLE_TAG" \
   >"$OUT/release-image.log" 2>&1 || { cat "$OUT/release-image.log" >&2; echo "bundle: lem-build-image --release refused the good release" >&2; exit 1; }
 cat "$OUT/release-image.log"
 # As upgrade.md has the operator do: pin the id docker load prints, which may
@@ -299,7 +299,7 @@ CONTROL_IMAGE="$(gunzip -c "$TAR" | docker load | sed -n 's/^Loaded image ID: \(
 rm -f "$TAR"
 image_of() { awk -v t="lem-e2e/b$1:$BUNDLE_TAG" '$1 == t {print $2}' <<<"$IMAGES"; }
 say "pulling the pinned images"
-for i in "$NGINX_IMAGE" "$LEGO_IMAGE" "$COTURN_IMAGE" "$DEBIAN_IMAGE"; do docker pull -q "$i" >/dev/null; done
+for i in "$NGINX_IMAGE" "$LEGO_IMAGE" "$COTURN_IMAGE" "$DEBIAN_IMAGE"; do lem_build_retry docker pull -q "$i" >/dev/null; done
 check_images() {
   lem_check_images "$IMAGES" "$WORLD" ||
     { echo "bundle: ABORTING before $1: the images changed under this run" >&2; exit 1; }

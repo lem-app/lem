@@ -67,6 +67,8 @@ type env struct {
 	selfPID   int // app.discover's own process: 0 is the test process
 	// nil: loopback.Discover
 	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
+	// What the manager is given in place of the test's holder itself.
+	holder Holder
 	// Terminals a test made by number.
 	made int
 
@@ -266,7 +268,7 @@ func (e *env) start() {
 		CPNow:      func() (time.Time, bool) { return e.now(), true },
 		AppSharing: func() bool { return !e.belowV4.Load() },
 		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
-		Holder: e.hold, terminals: e.terminalProvider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
+		Holder: e.holderOf(), terminals: e.terminalProvider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	})
 	if err != nil {
@@ -279,6 +281,13 @@ func (e *env) start() {
 	// The tests of what a frame is told do not wait out the time a frame shows a notice for.
 	m.hooks.noticeEvery = 20 * time.Millisecond
 	e.t.Cleanup(m.Close)
+}
+
+func (e *env) holderOf() Holder {
+	if e.holder != nil {
+		return e.holder
+	}
+	return e.hold
 }
 
 func (e *env) restart() { e.start() }

@@ -218,3 +218,32 @@ func TestRefusedSizeDoesNotHoldInput(t *testing.T) {
 		t.Fatalf("the refused size was asked for again and taken: %v", got)
 	}
 }
+
+// A frame just opened is the window in use: the terminal takes its size though another was
+// typed in a moment ago, and its first snapshot is of the terminal at that size. A frame that
+// only resizes does not take it back. Opening frames in a loop gains no more than one size in
+// a turn.
+func TestOpeningAFrameSizesTheTerminal(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.reassertGap = time.Hour
+	id := e.createTerminal("t")
+	first := e.attachAt(id, provider.AttachControl, 80, 24)
+	c := collect(first)
+	_, _ = first.Write([]byte("echo first-$((6*7))\r"))
+	if !eventually(10*time.Second, func() bool { return c.has("first-42") }) {
+		t.Fatal("the shell never answered")
+	}
+	second := e.attachAt(id, provider.AttachControl, 100, 30)
+	collect(second)
+	if cols, rows := second.Size(); cols != 100 || rows != 30 || e.size(id) != [2]uint16{100, 30} {
+		t.Fatalf("a frame opened at 100x30 is shown the terminal at %dx%d; it is at %v", cols, rows, e.size(id))
+	}
+	first.Resize(70, 20)
+	third := e.attachAt(id, provider.AttachControl, 60, 20)
+	collect(third)
+	time.Sleep(300 * time.Millisecond)
+	if got := e.size(id); got != [2]uint16{100, 30} {
+		t.Fatalf("the size was taken over twice in one turn: %v", got)
+	}
+}

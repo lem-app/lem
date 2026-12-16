@@ -67,6 +67,11 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 			return legacyEngineRun(stderr)
 		}
 	case holderCommand:
+		// Under launchd the holder's output goes nowhere unless it opens a file for it, as the
+		// engine does. The variable that names the file is the holder's alone: it is taken
+		// out before any shell could inherit it.
+		defer startEngineLog(stderr)()
+		_ = os.Unsetenv(ptyholder.LogFileEnv)
 		// The bounds on the screens' memory are the engine's to say, on the command line.
 		lim, rest, err := ptyholder.ParseArgs(args[1:])
 		if err != nil {

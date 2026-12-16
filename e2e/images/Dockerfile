@@ -86,6 +86,8 @@ RUN apt-get update -qq \
 COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
+# The engine asks the user manager for its terminal holder by this name.
+RUN ln -s lem-e2e-userd /usr/local/bin/systemd-run
 COPY --from=go-build /out/testapp /usr/local/bin/testapp
 # What scripts/term-bench.sh runs in a terminal; no suite uses it.
 COPY --from=go-build /out/termload /usr/local/bin/termload

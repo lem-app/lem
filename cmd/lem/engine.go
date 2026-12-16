@@ -18,7 +18,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources"
-	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -96,7 +95,7 @@ func runEngine(stderr io.Writer) int {
 	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
 	defer journal.Close()
-	m, err := resources.New(ctx, resources.Config{
+	m, err := openResources(ctx, logger, dir, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
 		CPNow: func() (time.Time, bool) {
@@ -113,7 +112,6 @@ func runEngine(stderr io.Writer) int {
 		},
 		Store: store, Opened: opened, Journal: journal,
 		EngineUID: uint32(os.Getuid()),
-		Holder:    foundHolder(),
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -200,6 +198,9 @@ func runStatus(stdout, stderr io.Writer) int {
 	for _, l := range platformStatus(layout) {
 		sayTo(stdout, "%s\n", l)
 	}
+	for _, l := range holderReport(dir, layout) {
+		sayTo(stdout, "%s\n", l)
+	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
 		fmt.Fprintln(stdout, "enrollment: not enrolled (run lem enroll)")
@@ -263,18 +264,16 @@ func holderArgs() []string {
 	return resources.HolderArgs(screen.Limits{Terminal: 16 << 20, Machine: 512 << 20})
 }
 
-// foundHolder is the holder that already listens where this user's does. It starts none:
-// until something does, a machine without a running holder has no terminals and says so.
-func foundHolder() resources.Holder {
-	home, _ := os.UserHomeDir()
-	sock := ptyholder.DefaultSocket(home)
-	if sock == "" {
-		return nil
+// openResources is the machine's resource side with this user's terminal holder under it,
+// started, watched and bounded by this engine for as long as ctx lasts.
+func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, cfg resources.Config) (*resources.Manager, error) {
+	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
+	cfg.Holder = holder
+	m, err := resources.New(ctx, cfg)
+	if err != nil {
+		return nil, err
 	}
-	return listeningHolder{&ptyholder.Provider{Client: &ptyholder.Client{Socket: sock}}}
+	// Only now: the resource side is to hear of every run of the holder, the first included.
+	go holder.Run(ctx)
+	return m, nil
 }
-
-type listeningHolder struct{ p *ptyholder.Provider }
-
-func (h listeningHolder) Provider() *ptyholder.Provider { return h.p }
-func (listeningHolder) OnRun(func(ptyholder.Info))      {}

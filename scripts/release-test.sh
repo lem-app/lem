@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 IMAGE="lem-release-test:local-$LEM_CHECKOUT_ID"
 IIDFILE="$(mktemp)"
 lem_builder
-docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BUILD_PROGRESS:-quiet}" \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BUILD_PROGRESS:-quiet}" \
   --label "$LEM_LABEL=release-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --iidfile "$IIDFILE" --file docker/release-test.Dockerfile --tag "$IMAGE" . >/dev/null
 IMAGE_ID="$(cat "$IIDFILE")"

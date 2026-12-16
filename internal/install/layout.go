@@ -6,6 +6,7 @@ package install
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 // Nothing in this package reads the environment or resolves HOME itself.
@@ -73,7 +74,56 @@ const (
 	engineLog   = "engine.log"
 	// sun_path is 104 bytes on macOS, and tmux needs its terminating NUL.
 	maxSockPath = 100
+	// The holder binds its own, and needs only the NUL.
+	maxHolderSockPath = 103
+
+	// The terminal holder is in no release's unit files: the engine starts it, as a transient
+	// unit or a job described in the holder's own directory. The names are the engine's
+	// (ptyholder), which cmd/lem's tests hold these to.
+	unitHolder       = "lem-pty-holder.service"
+	plistHolder      = "gg.lem.holder.plist"
+	holderRuntimeDir = "lem-holder"
+	holderRunDir     = "holder"
+	holderSock       = "holder.sock"
+	holderLock       = "holder.lock"
+	holderLog        = "holder.log"
 )
+
+func (l Layout) holderUnit() string {
+	if l.darwin() {
+		return plistHolder
+	}
+	return unitHolder
+}
+
+// "" when this user has no runtime directory: no holder can run then.
+func (l Layout) HolderDir() string {
+	if l.darwin() {
+		return filepath.Join(l.RunDir(), holderRunDir)
+	}
+	if l.RuntimeDir == "" {
+		return ""
+	}
+	return filepath.Join(l.RuntimeDir, holderRuntimeDir)
+}
+
+func (l Layout) HolderSock() string {
+	if d := l.HolderDir(); d != "" {
+		return filepath.Join(d, holderSock)
+	}
+	return ""
+}
+
+// Beside the engine's log, and like it never removed by the installer.
+func (l Layout) HolderLog() string { return filepath.Join(l.StateDir(), holderLog) }
+
+// What a user types to end the holder, and with it every terminal it holds.
+func (l Layout) HolderStopCommand() string {
+	if l.darwin() {
+		return "launchctl bootout gui/$(id -u)/" + strings.TrimSuffix(plistHolder, ".plist")
+	}
+	return "systemctl --user stop " + unitHolder
+}
 
 func (l Layout) engineUnit() string {
 	if l.darwin() {

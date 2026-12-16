@@ -52,12 +52,15 @@ func Report(l Layout, h Host, enginePID int) []string {
 
 func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	lines := []string{"launchd (gui domain of this user):"}
-	for _, u := range []string{plistEngine, plistTmux} {
+	for _, u := range []string{plistEngine, plistTmux, plistHolder} {
 		label := strings.TrimSuffix(u, ".plist")
 		st, err := sys.Show(ctx, u)
 		switch {
 		case err != nil:
 			lines = append(lines, fmt.Sprintf("  %s: unknown (%v)", label, err))
+		case u == plistHolder && st.LoadState != "loaded":
+			// No file in LaunchAgents and no Login Item: the engine loads it when it starts.
+			lines = append(lines, fmt.Sprintf("  %s: not loaded (the engine starts it)", label))
 		case st.LoadState != "loaded" && plistPlaced(l, u) && !(u == plistEngine && StoppedItself(l)):
 			lines = append(lines, fmt.Sprintf("  %s: not loaded: off in Login Items (System Settings > General > Login Items & Extensions)", label))
 		case st.LoadState != "loaded":
@@ -72,7 +75,8 @@ func DarwinReport(ctx context.Context, sys Systemd, l Layout) []string {
 	}
 	return append(lines,
 		"  Lem runs while you are logged in to this Mac (macOS has no linger)",
-		"  engine log: "+l.EngineLog())
+		"  engine log: "+l.EngineLog(),
+		"  terminal holder log: "+l.HolderLog())
 }
 
 // Placed and not loaded is a job turned off in Login Items.
