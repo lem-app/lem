@@ -456,6 +456,8 @@ type Screen struct {
 	resting   bool
 	restUntil time.Time
 	rests     uint
+	// The row stream, from when a reader first asks for a frame.
+	frames *rowState
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -1272,6 +1274,7 @@ func (s *Screen) Close() {
 			s.m, s.t = nil, nil
 		}
 		s.st = stream{}
+		s.frames = nil
 		s.used.Store(0)
 		s.notOver()
 		s.p.give(besideMax)

@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package screen
+
+import (
+	"errors"
+	"fmt"
+	"unicode/utf8"
+)
+
+// The row stream's wire form, version 1: what a frame carries of a
+// terminal's screen, ready to draw, and how a reader that trusts nothing of
+// its sender reads it. internal/control/web/rows.js is the browser's reader of
+// the same form; protocol/vectors/rows-v1.json holds the cases both are held to.
+//
+//	frame   = version:u8 flags:u8 seq base cols rows
+//	          cx cy cflags:u8 shape:u8 modes mouse:u8 kitty:u8
+//	          [title] [status] nstyles style* nlinks link* nops op*
+//	style   = attrs color color color        (fg, bg, underline)
+//	color   = 0 | 1 index:u8 | 2 r:u8 g:u8 b:u8
+//	link    = len bytes
+//	op      = 1 src dst n                    (move n rows of the base frame)
+//	        | 2 y rflags:u8 nruns run*       (a row, whole)
+//	run     = style link len text            (style and link: 0 none, else 1-based)
+//
+// Every number not marked u8 is an unsigned LEB128 varint of at most 5 bytes.
+//
+// A run's text is its cells, left to right: a UTF-8 character that is not a
+// control is a cell one column wide; 0x00 an empty cell; 0x01 and a character
+// a cell two columns wide, whose second column is implied; 0x02 the empty
+// last column of a row whose wide character went on to the next one; 0x03 and
+// a character, one more character of the cell before it, which must hold one.
+// Columns after the last run are empty and unstyled.
+//
+// A key frame (flag 1) is the whole screen: every row it does not send is
+// empty, and it has no moves. Any other frame changes the frame named base,
+// and is refused by a reader at any other: the moves read the base frame's
+// rows, then the rows replace theirs. A row is moved to or sent, not both,
+// and at most once; rows are sent in ascending order.
+const (
+	rowsVersion = 1
+
+	flagKey    = 1
+	flagTitle  = 2
+	flagStatus = 4
+	flagsKnown = flagKey | flagTitle | flagStatus
+
+	opMove = 1
+	opRow  = 2
+
+	// Row flags: the row goes on in the next one, and the row goes on from
+	// the one before: a line the program wrote that was wider than the screen.
+	RowWrapped      = 1
+	RowContinuation = 2
+	rowFlagsKnown   = RowWrapped | RowContinuation
+
+	cellEmpty  = 0x00
+	cellWide   = 0x01
+	cellHead   = 0x02
+	cellJoin   = 0x03
+	cellMarkup = 0x20 // the first byte that is a character
+
+	// Cursor flags.
+	CursorVisible  = 1
+	CursorBlinking = 2
+	CursorInView   = 4
+	CursorWideTail = 8
+	cursorKnown    = CursorVisible | CursorBlinking | CursorInView | CursorWideTail
+
+	// Bounds of a frame, so that a reader's work and memory are known before
+	// it reads one.
+	wireSideMax     = sideMax
+	wireTitleMax    = titleMax
+	wireStatusMax   = statusMax
+	wireLinkMax     = 2048
+	wireStylesMax   = 4096
+	wireLinksMax    = 256
+	wireJoinMax     = 31 // more characters of one cell
+	wireShapeMax    = 3
+	wireMouseKnown  = 0x3f
+	wireKittyKnown  = 0x1f
+	wireRunTextMax  = 4 + (wireJoinMax+1)*4 // bytes of one cell at most
+	wireStyleAttrsK = 0x7ff
+)
+
+// Modes a browser needs to turn input into what the program expects, and
+// to draw: application cursor keys and keypad, bracketed paste, focus
+// reports, the wheel as arrow keys on the alternate screen, reverse video,
+// the alternate screen showing, and output held by the program (mode 2026).
+const (
+	ModeCursorKeys = 1 << iota
+	ModeKeypad
+	ModeBracketedPaste
+	ModeFocusReports
+	ModeAltScroll
+	ModeReverse
+	ModeAltScreen
+	ModeHeld
+	modesKnown = ModeHeld<<1 - 1
+)
+
+// A Color is a style's colour: none, an index of the palette, or red, green
+// and blue.
+type Color struct {
+	Tag     byte // 0 none, 1 palette, 2 rgb
+	R, G, B byte // the index is R
+}
+
+// A Style is how a cell looks: the attributes (bold, italic, faint, blink,
+// inverse, invisible, strikethrough, overline, then three bits of underline)
+// and its three colours.
+type Style struct {
+	Attrs          uint16
+	Fg, Bg, Underl Color
+}
+
+// A Cell is one column of a row as a reader holds it.
+type Cell struct {
+	// The characters, empty for an empty cell.
+	Text string
+	// 0 a narrow cell, 1 the first column of a wide one, 2 its second, 3 the
+	// empty end of a row whose wide character went on to the next.
+	Wide  byte
+	Style Style
+	Link  string
+}
+
+// A Run is a stretch of a row's cells with one style and link.
+type Run struct {
+	Style Style
+	Link  string
+	Text  []byte
+}
+
+// A Line is one row: its flags, and its runs from the first column.
+type Line struct {
+	Flags byte
+	Runs  []Run
+}
+
+// A Cursor is where the cursor is and how it is drawn.
+type Cursor struct {
+	X, Y  int
+	Flags byte
+	Shape byte
+}
+
+// View is a reader's screen: what the frames read so far make of it.
+type View struct {
+	Seq        uint64
+	Cols, Rows int
+	Cursor     Cursor
+	Modes      uint32
+	Mouse      byte // tracking in the low three bits, format in the next three
+	Kitty      byte
+	Title      string
+	Status     string
+	Lines      []Line
+}
+
+// ErrFrame is wrapped by every reason a frame is refused.
+var ErrFrame = errors.New("rows: frame refused")
+
+func refuse(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrFrame, fmt.Sprintf(format, a...))
+}
+
+type frameReader struct {
+	b   []byte
+	at  int
+	err error
+}
+
+func (r *frameReader) fail(format string, a ...any) {
+	if r.err == nil {
+		r.err = refuse("at byte %d: %s", r.at, fmt.Sprintf(format, a...))
+	}
+}
+
+func (r *frameReader) u8() byte {
+	if r.err != nil {
+		return 0
+	}
+	if r.at >= len(r.b) {
+		r.fail("ends early")
+		return 0
+	}
+	c := r.b[r.at]
+	r.at++
+	return c
+}
+
+// uv reads a varint no greater than most.
+func (r *frameReader) uv(most uint64, what string) uint64 {
+	var x uint64
+	for i := 0; i < 5; i++ {
+		c := r.u8()
+		if r.err != nil {
+			return 0
+		}
+		x |= uint64(c&0x7f) << (7 * i)
+		if c < 0x80 {
+			if i > 0 && c == 0 {
+				r.fail("%s: a varint longer than it needs to be", what)
+				return 0
+			}
+			if x > most {
+				r.fail("%s %d is over %d", what, x, most)
+				return 0
+			}
+			return x
+		}
+	}
+	r.fail("%s: a varint of more than 5 bytes", what)
+	return 0
+}
+
+func (r *frameReader) bytes(n int) []byte {
+	if r.err != nil {
+		return nil
+	}
+	if len(r.b)-r.at < n {
+		r.fail("ends early")
+		return nil
+	}
+	b := r.b[r.at : r.at+n]
+	r.at += n
+	return b
+}
+
+// text reads a string that is UTF-8 with no control characters in it.
+func (r *frameReader) text(most uint64, what string) string {
+	n := r.uv(most, what+" length")
+	b := r.bytes(int(n))
+	if r.err != nil {
+		return ""
+	}
+	for len(b) > 0 {
+		c, size := utf8.DecodeRune(b)
+		if c == utf8.RuneError && size <= 1 {
+			r.fail("%s is not UTF-8", what)
+			return ""
+		}
+		if control(c) {
+			r.fail("%s holds a control character", what)
+			return ""
+		}
+		b = b[size:]
+	}
+	return string(r.b[r.at-int(n) : r.at])
+}
+
+func control(c rune) bool { return c < 0x20 || (c >= 0x7f && c <= 0x9f) }
+
+func (r *frameReader) color(what string) Color {
+	switch tag := r.u8(); tag {
+	case 0:
+		return Color{}
+	case 1:
+		return Color{Tag: 1, R: r.u8()}
+	case 2:
+		b := r.bytes(3)
+		if r.err != nil {
+			return Color{}
+		}
+		return Color{Tag: 2, R: b[0], G: b[1], B: b[2]}
+	default:
+		r.fail("%s colour of kind %d", what, tag)
+		return Color{}
+	}
+}
+
+// Apply reads one frame onto the view. A frame refused leaves the view as it
+// was: everything is read and checked before anything of it is kept.
+func (v *View) Apply(frame []byte) error {
+	r := &frameReader{b: frame}
+	if ver := r.u8(); r.err == nil && ver != rowsVersion {
+		return refuse("version %d, not %d", ver, rowsVersion)
+	}
+	flags := r.u8()
+	if flags&^flagsKnown != 0 {
+		r.fail("unknown flags %#x", flags)
+	}
+	key := flags&flagKey != 0
+	seq := r.uv(1<<35-1, "seq")
+	base := r.uv(1<<35-1, "base")
+	cols := int(r.uv(wireSideMax, "cols"))
+	rows := int(r.uv(wireSideMax, "rows"))
+	if r.err != nil {
+		return r.err
+	}
+	if cols == 0 || rows == 0 {
+		return refuse("a screen of %dx%d", cols, rows)
+	}
+	if seq == 0 {
+		return refuse("frame 0")
+	}
+	if key && base != 0 {
+		return refuse("a key frame with a base")
+	}
+	if !key {
+		if v.Seq == 0 || base != v.Seq {
+			return refuse("a change to frame %d, and the view is at %d", base, v.Seq)
+		}
+		if cols != v.Cols || rows != v.Rows {
+			return refuse("a change at %dx%d to a view of %dx%d", cols, rows, v.Cols, v.Rows)
+		}
+	}
+	if seq <= base {
+		return refuse("frame %d after %d", seq, base)
+	}
+	var cur Cursor
+	cur.X = int(r.uv(uint64(cols-1), "cursor column"))
+	cur.Y = int(r.uv(uint64(rows-1), "cursor row"))
+	cur.Flags = r.u8()
+	cur.Shape = r.u8()
+	if cur.Flags&^cursorKnown != 0 {
+		r.fail("unknown cursor flags %#x", cur.Flags)
+	}
+	if cur.Shape > wireShapeMax {
+		r.fail("cursor shape %d", cur.Shape)
+	}
+	modes := uint32(r.uv(modesKnown, "modes"))
+	mouse := r.u8()
+	kitty := r.u8()
+	if mouse&^wireMouseKnown != 0 || mouse&7 > 4 || mouse>>3 > 4 {
+		r.fail("mouse %#x", mouse)
+	}
+	if kitty&^wireKittyKnown != 0 {
+		r.fail("keyboard flags %#x", kitty)
+	}
+	title, status := v.Title, v.Status
+	if key {
+		title, status = "", ""
+	}
+	if flags&flagTitle != 0 {
+		title = r.text(wireTitleMax, "title")
+	}
+	if flags&flagStatus != 0 {
+		status = r.text(wireStatusMax, "status")
+	}
+	cells := uint64(cols) * uint64(rows)
+	nstyles := int(r.uv(min(wireStylesMax, cells), "styles"))
+	styles := make([]Style, 0, min(nstyles, len(frame)))
+	for i := 0; i < nstyles && r.err == nil; i++ {
+		s := Style{Attrs: uint16(r.uv(wireStyleAttrsK, "attributes"))}
+		s.Fg, s.Bg, s.Underl = r.color("fg"), r.color("bg"), r.color("underline")
+		styles = append(styles, s)
+	}
+	nlinks := int(r.uv(min(wireLinksMax, cells), "links"))
+	links := make([]string, 0, min(nlinks, len(frame)))
+	for i := 0; i < nlinks && r.err == nil; i++ {
+		l := r.text(wireLinkMax, "link")
+		if l == "" && r.err == nil {
+			r.fail("an empty link")
+		}
+		links = append(links, l)
+	}
+	nops := int(r.uv(2*uint64(rows), "ops"))
+	if r.err != nil {
+		return r.err
+	}
+	lines := make([]Line, rows)
+	if !key {
+		copy(lines, v.Lines)
+	}
+	taken := make([]bool, rows)
+	last := -1
+	for i := 0; i < nops && r.err == nil; i++ {
+		switch op := r.u8(); op {
+		case opMove:
+			src := int(r.uv(uint64(rows-1), "move from"))
+			dst := int(r.uv(uint64(rows-1), "move to"))
+			n := int(r.uv(uint64(rows), "rows moved"))
+			if r.err != nil {
+				break
+			}
+			if key {
+				r.fail("a move in a key frame")
+				break
+			}
+			if last >= 0 {
+				r.fail("a move after a row")
+				break
+			}
+			if n == 0 || src+n > rows || dst+n > rows {
+				r.fail("a move of %d rows from %d to %d", n, src, dst)
+				break
+			}
+			for k := 0; k < n; k++ {
+				if taken[dst+k] {
+					r.fail("row %d moved to twice", dst+k)
+					break
+				}
+				taken[dst+k] = true
+				lines[dst+k] = v.Lines[src+k]
+			}
+		case opRow:
+			y := int(r.uv(uint64(rows-1), "row"))
+			if r.err != nil {
+				break
+			}
+			if y <= last || taken[y] {
+				r.fail("row %d out of order or twice", y)
+				break
+			}
+			last = y
+			taken[y] = true
+			lines[y] = r.line(cols, styles, links)
+		default:
+			r.fail("op %d", op)
+		}
+	}
+	if r.err != nil {
+		return r.err
+	}
+	if r.at != len(frame) {
+		return refuse("%d bytes after the frame", len(frame)-r.at)
+	}
+	*v = View{Seq: seq, Cols: cols, Rows: rows, Cursor: cur, Modes: modes, Mouse: mouse, Kitty: kitty, Title: title, Status: status, Lines: lines}
+	return nil
+}
+
+// line reads a row's flags and runs, and checks that its cells fit the row.
+func (r *frameReader) line(cols int, styles []Style, links []string) Line {
+	var l Line
+	l.Flags = r.u8()
+	if l.Flags&^rowFlagsKnown != 0 {
+		r.fail("unknown row flags %#x", l.Flags)
+	}
+	nruns := int(r.uv(uint64(cols), "runs"))
+	if nruns > 0 {
+		l.Runs = make([]Run, 0, min(nruns, len(r.b)-r.at))
+	}
+	col := 0
+	for i := 0; i < nruns && r.err == nil; i++ {
+		si := int(r.uv(uint64(len(styles)), "style"))
+		li := int(r.uv(uint64(len(links)), "link"))
+		n := int(r.uv(uint64(cols-col)*wireRunTextMax, "run length"))
+		text := r.bytes(n)
+		if r.err != nil {
+			break
+		}
+		if n == 0 {
+			r.fail("an empty run")
+			break
+		}
+		w, ok := runWidth(text)
+		if !ok {
+			r.fail("a run's cells are not well formed")
+			break
+		}
+		if col+w > cols {
+			r.fail("a row of more than %d columns", cols)
+			break
+		}
+		col += w
+		run := Run{Text: text}
+		if si > 0 {
+			run.Style = styles[si-1]
+		}
+		if li > 0 {
+			run.Link = links[li-1]
+		}
+		l.Runs = append(l.Runs, run)
+	}
+	return l
+}
+
+// runWidth is the columns of a run's cells, and false when they are not
+// well formed.
+func runWidth(b []byte) (int, bool) {
+	w := 0
+	// Whether the cell before holds a character more may join, and how
+	// many it has joined.
+	joinable, joined := false, 0
+	for len(b) > 0 {
+		switch b[0] {
+		case cellEmpty, cellHead:
+			b, w, joinable = b[1:], w+1, false
+		case cellWide, cellJoin:
+			mark := b[0]
+			c, size := utf8.DecodeRune(b[1:])
+			if (c == utf8.RuneError && size <= 1) || control(c) {
+				return 0, false
+			}
+			b = b[1+size:]
+			if mark == cellWide {
+				w, joinable, joined = w+2, true, 0
+				continue
+			}
+			if !joinable || joined == wireJoinMax {
+				return 0, false
+			}
+			joined++
+		default:
+			if b[0] < cellMarkup {
+				return 0, false
+			}
+			c, size := utf8.DecodeRune(b)
+			if (c == utf8.RuneError && size <= 1) || control(c) {
+				return 0, false
+			}
+			b, w, joinable, joined = b[size:], w+1, true, 0
+		}
+	}
+	return w, true
+}
+
+// Cells is a line as cols cells.
+func (l Line) Cells(cols int) []Cell {
+	out := make([]Cell, cols)
+	x := 0
+	for _, run := range l.Runs {
+		b := run.Text
+		// A run fits its row (Apply saw to it), and a character joined to the
+		// row's last cell comes after the column past it.
+		for len(b) > 0 {
+			if b[0] == cellJoin {
+				_, size := utf8.DecodeRune(b[1:])
+				p := &out[x-1]
+				if p.Wide == 2 {
+					p = &out[x-2]
+				}
+				p.Text += string(b[1 : 1+size])
+				b = b[1+size:]
+				continue
+			}
+			c := &out[x]
+			c.Style, c.Link = run.Style, run.Link
+			switch b[0] {
+			case cellEmpty:
+				b, x = b[1:], x+1
+			case cellHead:
+				c.Wide = 3
+				b, x = b[1:], x+1
+			case cellWide:
+				_, size := utf8.DecodeRune(b[1:])
+				c.Text, c.Wide = string(b[1:1+size]), 1
+				b = b[1+size:]
+				if x+1 < cols {
+					t := &out[x+1]
+					t.Wide, t.Style, t.Link = 2, run.Style, run.Link
+				}
+				x += 2
+			default:
+				_, size := utf8.DecodeRune(b)
+				c.Text = string(b[:size])
+				b, x = b[size:], x+1
+			}
+		}
+	}
+	return out
+}
+
+// frameWriter appends a frame.
+type frameWriter struct{ b []byte }
+
+func (w *frameWriter) u8(c byte) { w.b = append(w.b, c) }
+func (w *frameWriter) uv(x uint64) {
+	for x >= 0x80 {
+		w.b = append(w.b, byte(x)|0x80)
+		x >>= 7
+	}
+	w.b = append(w.b, byte(x))
+}
+func (w *frameWriter) str(s string) { w.uv(uint64(len(s))); w.b = append(w.b, s...) }
+func (w *frameWriter) color(c Color) {
+	switch c.Tag {
+	case 1:
+		w.b = append(w.b, 1, c.R)
+	case 2:
+		w.b = append(w.b, 2, c.R, c.G, c.B)
+	default:
+		w.b = append(w.b, 0)
+	}
+}
+
+// frameHead is what a frame says besides its rows.
+type frameHead struct {
+	key            bool
+	seq, base      uint64
+	cols, rows     int
+	cursor         Cursor
+	modes          uint32
+	mouse, kitty   byte
+	title, status  *string
+}
+
+// A move is n rows of the base frame from src to dst.
+type move struct{ src, dst, n int }
+
+// A sent row is a line and where it goes.
+type sentRow struct {
+	y    int
+	line *Line
+}
+
+// encodeFrame appends a frame to dst. The rows go in ascending order.
+func encodeFrame(dst []byte, h frameHead, moves []move, rows []sentRow) []byte {
+	w := frameWriter{b: dst}
+	flags := byte(0)
+	if h.key {
+		flags |= flagKey
+	}
+	if h.title != nil {
+		flags |= flagTitle
+	}
+	if h.status != nil {
+		flags |= flagStatus
+	}
+	w.u8(rowsVersion)
+	w.u8(flags)
+	w.uv(h.seq)
+	w.uv(h.base)
+	w.uv(uint64(h.cols))
+	w.uv(uint64(h.rows))
+	w.uv(uint64(h.cursor.X))
+	w.uv(uint64(h.cursor.Y))
+	w.u8(h.cursor.Flags)
+	w.u8(h.cursor.Shape)
+	w.uv(uint64(h.modes))
+	w.u8(h.mouse)
+	w.u8(h.kitty)
+	if h.title != nil {
+		w.str(*h.title)
+	}
+	if h.status != nil {
+		w.str(*h.status)
+	}
+	// The tables of styles and links the rows use, in the order first used.
+	var styles []Style
+	var links []string
+	si := map[Style]int{}
+	li := map[string]int{}
+	for _, r := range rows {
+		for _, run := range r.line.Runs {
+			if run.Style != (Style{}) {
+				if _, ok := si[run.Style]; !ok {
+					styles = append(styles, run.Style)
+					si[run.Style] = len(styles)
+				}
+			}
+			if run.Link != "" {
+				if _, ok := li[run.Link]; !ok {
+					links = append(links, run.Link)
+					li[run.Link] = len(links)
+				}
+			}
+		}
+	}
+	w.uv(uint64(len(styles)))
+	for _, s := range styles {
+		w.uv(uint64(s.Attrs))
+		w.color(s.Fg)
+		w.color(s.Bg)
+		w.color(s.Underl)
+	}
+	w.uv(uint64(len(links)))
+	for _, l := range links {
+		w.str(l)
+	}
+	w.uv(uint64(len(moves) + len(rows)))
+	for _, m := range moves {
+		w.u8(opMove)
+		w.uv(uint64(m.src))
+		w.uv(uint64(m.dst))
+		w.uv(uint64(m.n))
+	}
+	for _, r := range rows {
+		w.u8(opRow)
+		w.uv(uint64(r.y))
+		w.u8(r.line.Flags)
+		w.uv(uint64(len(r.line.Runs)))
+		for _, run := range r.line.Runs {
+			w.uv(uint64(si[run.Style]))
+			w.uv(uint64(li[run.Link]))
+			w.uv(uint64(len(run.Text)))
+			w.b = append(w.b, run.Text...)
+		}
+	}
+	return w.b
+}

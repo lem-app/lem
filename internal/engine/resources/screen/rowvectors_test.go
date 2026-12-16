@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package screen
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The shared cases of the row stream's form, which rows.js is held to as
+// well (internal/control/web/test/rows.test.mjs).
+const vectorsFile = "../../../../protocol/vectors/rows-v1.json"
+
+type acceptedVector struct {
+	Name    string   `json:"name"`
+	Frames  []string `json:"frames"`
+	Digests []string `json:"digests"`
+}
+
+type refusedVector struct {
+	Name   string   `json:"name"`
+	Before []string `json:"before"`
+	Frame  string   `json:"frame"`
+}
+
+type rowVectors struct {
+	About    string           `json:"about"`
+	Accepted []acceptedVector `json:"accepted"`
+	Refused  []refusedVector  `json:"refused"`
+}
+
+// scenario feeds a terminal the steps' output and takes a frame after each,
+// for one reader.
+func scenario(t *testing.T, name string, cols, rows uint16, steps ...string) acceptedVector {
+	t.Helper()
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, err := p.New(cols, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := acceptedVector{Name: name}
+	var v View
+	for _, step := range steps {
+		if w, h, ok := strings.Cut(step, "x"); ok && strings.HasPrefix(step, "resize ") {
+			var c, r uint16
+			fmt.Sscan(strings.TrimPrefix(w, "resize "), &c)
+			fmt.Sscan(h, &r)
+			if err := s.Resize(c, r); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			// The end of a character or a string is known at the next byte.
+			s.Write([]byte(step + "\x1b[m"))
+		}
+		f, _, err := s.frame(v.Seq, true)
+		if err != nil || f == nil {
+			t.Fatalf("%s: no frame after %q: %v", name, step, err)
+		}
+		if err := v.Apply(f); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if d := differs(t, s, &v); d != "" {
+			t.Fatalf("%s: %s", name, d)
+		}
+		a.Frames = append(a.Frames, hex.EncodeToString(f))
+		a.Digests = append(a.Digests, v.digest())
+	}
+	return a
+}
+
+func makeVectors(t *testing.T) rowVectors {
+	vs := rowVectors{About: "Frames of the row stream, version 1 (internal/engine/resources/screen/rowwire.go): " +
+		"each accepted case is frames read in order, with the SHA-256 of the view's canon after each; " +
+		"each refused frame is refused by a reader that read the frames before it, and leaves its view as it was."}
+	vs.Accepted = []acceptedVector{
+		scenario(t, "plain text and a typed key", 20, 4, "$ ls", "\r\nREADME  go.mod\r\n$ ", "x"),
+		scenario(t, "styles", 30, 3, "\x1b[1;31mbold red\x1b[0m \x1b[38;5;208m208\x1b[48;2;1;2;3mrgb bg",
+			"\r\n\x1b[4:3;58;5;9mcurly\x1b[0m \x1b[7minverse\x1b[0m \x1b[2;3;9mfaint\x1b[53mover",
+			"\r\n\x1b[44m\x1b[K"),
+		scenario(t, "wide and joined characters", 10, 3, "a漢字b", "\r\né 👍🏽 ok", "\r\n12345678漢"),
+		scenario(t, "scrolling moves rows", 12, 4, "one\r\ntwo\r\nthree\r\nfour", "\r\nfive", "\r\nsix\r\nseven",
+			"\x1b[2;3r\x1b[2H\x1bM", "\x1b[r\x1b[2J"),
+		scenario(t, "a link", 30, 2, "see \x1b]8;;https://example.com/a\x1b\\here\x1b]8;;\x1b\\ now"),
+		scenario(t, "title, status and modes", 20, 3, "\x1b]2;a title\x1b\\", "\x1b]7501;state=working\x1b\\",
+			"\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h", "\x1b[?1002h\x1b[?1006h\x1b[?25l\x1b[5 q", "\x1b[>5u",
+			"\x1b[?1049hfull screen", "\x1b[?1049l"),
+		scenario(t, "a resize sends the whole screen", 10, 3, "abc\r\ndef", "resize 12x4", "g"),
+	}
+	base := vs.Accepted[0]
+	key, _ := hex.DecodeString(base.Frames[0])
+	next, _ := hex.DecodeString(base.Frames[1])
+	refuse := func(name string, before []string, f []byte) {
+		vs.Refused = append(vs.Refused, refusedVector{Name: name, Before: before, Frame: hex.EncodeToString(f)})
+	}
+	edit := func(f []byte, fn func([]byte) []byte) []byte { return fn(bytes.Clone(f)) }
+	none := []string{}
+	one := base.Frames[:1]
+	refuse("empty", none, nil)
+	refuse("version 2", none, edit(key, func(b []byte) []byte { b[0] = 2; return b }))
+	refuse("an unknown flag", none, edit(key, func(b []byte) []byte { b[1] |= 8; return b }))
+	refuse("cut short", none, key[:len(key)-1])
+	refuse("a byte after the frame", none, append(bytes.Clone(key), 0))
+	refuse("a change with no frame before it", none, next)
+	refuse("a change to another frame", base.Frames[:2], next)
+	// Frames written by hand from here.
+	h := frameHead{key: true, seq: 1, cols: 10, rows: 3}
+	line := func(runs ...Run) *Line { return &Line{Runs: runs} }
+	text := func(s string) Run { return Run{Text: []byte(s)} }
+	good := encodeFrame(nil, h, nil, []sentRow{{0, line(text("ok"))}})
+	refuse("a varint longer than it needs to be", none, edit(good, func(b []byte) []byte {
+		return append(append(b[:2:2], 0x81, 0x00), b[3:]...)
+	}))
+	refuse("a varint of six bytes", none, edit(good, func(b []byte) []byte {
+		return append(append(b[:2:2], 0x81, 0x80, 0x80, 0x80, 0x80, 0x00), b[3:]...)
+	}))
+	hd := func(fn func(*frameHead)) frameHead { c := h; fn(&c); return c }
+	refuse("frame 0", none, encodeFrame(nil, hd(func(h *frameHead) { h.seq = 0 }), nil, nil))
+	refuse("no columns", none, encodeFrame(nil, hd(func(h *frameHead) { h.cols = 0 }), nil, nil))
+	refuse("1001 columns", none, encodeFrame(nil, hd(func(h *frameHead) { h.cols = 1001 }), nil, nil))
+	refuse("a key frame with a base", none, encodeFrame(nil, hd(func(h *frameHead) { h.base = 1; h.seq = 2 }), nil, nil))
+	refuse("the cursor past the last column", none, encodeFrame(nil, hd(func(h *frameHead) { h.cursor.X = 10 }), nil, nil))
+	refuse("an unknown cursor flag", none, encodeFrame(nil, hd(func(h *frameHead) { h.cursor.Flags = 16 }), nil, nil))
+	refuse("an unknown mode", none, encodeFrame(nil, hd(func(h *frameHead) { h.modes = 256 }), nil, nil))
+	refuse("mouse tracking 5", none, encodeFrame(nil, hd(func(h *frameHead) { h.mouse = 5 }), nil, nil))
+	long := strings.Repeat("t", wireTitleMax+1)
+	refuse("a title too long", none, encodeFrame(nil, hd(func(h *frameHead) { h.title = &long }), nil, nil))
+	ctl := "a\x07b"
+	refuse("a title with a control character", none, encodeFrame(nil, hd(func(h *frameHead) { h.title = &ctl }), nil, nil))
+	bad := "a\xffb"
+	refuse("a title that is not UTF-8", none, encodeFrame(nil, hd(func(h *frameHead) { h.title = &bad }), nil, nil))
+	row := func(runs ...Run) []sentRow { return []sentRow{{0, line(runs...)}} }
+	refuse("a row wider than the screen", none, encodeFrame(nil, h, nil, row(text("0123456789x"))))
+	refuse("a wide character in the last column", none, encodeFrame(nil, h, nil, row(text("012345678\x01漢"))))
+	refuse("a character joined to an empty cell", none, encodeFrame(nil, h, nil, row(text("\x00\x03́"))))
+	refuse("a character joined at the start of a run", none, encodeFrame(nil, h, nil, row(text("a"), Run{Style: Style{Attrs: 1}, Text: []byte("\x03́")})))
+	refuse("32 characters joined to one cell", none, encodeFrame(nil, h, nil, row(text("e"+strings.Repeat("\x03́", 32)))))
+	refuse("a control character in a cell", none, encodeFrame(nil, h, nil, row(text("a\x1bb"))))
+	refuse("a C1 control in a cell", none, encodeFrame(nil, h, nil, row(text("a\u0085"))))
+	refuse("a cell that is not UTF-8", none, encodeFrame(nil, h, nil, row(text("a\xc3"))))
+	refuse("a surrogate in a cell", none, encodeFrame(nil, h, nil, row(text("a\xed\xa0\x80"))))
+	refuse("an empty run", none, encodeFrame(nil, h, nil, row(text(""))))
+	refuse("a link with a control character", none, encodeFrame(nil, h, nil, row(Run{Link: "https://a/\x01", Text: []byte("x")})))
+	refuse("a style past the table", none, edit(encodeFrame(nil, h, nil, row(text("x"))), func(b []byte) []byte {
+		// The run's style index is the fourth byte from the end.
+		b[len(b)-4] = 1
+		return b
+	}))
+	refuse("a colour of an unknown kind", none, edit(encodeFrame(nil, h, nil, row(Run{Style: Style{Fg: Color{Tag: 1, R: 3}}, Text: []byte("x")})), func(b []byte) []byte {
+		i := bytes.Index(b, []byte{1, 3, 0, 0}) // fg palette 3, no bg, no underline
+		b[i] = 3
+		return b
+	}))
+	refuse("rows out of order", none, encodeFrame(nil, h, nil, []sentRow{{1, line(text("b"))}, {0, line(text("a"))}}))
+	refuse("a row sent twice", none, encodeFrame(nil, h, nil, []sentRow{{1, line(text("b"))}, {1, line(text("a"))}}))
+	refuse("a row past the last", none, encodeFrame(nil, h, nil, []sentRow{{3, line(text("b"))}}))
+	refuse("an unknown row flag", none, encodeFrame(nil, h, nil, []sentRow{{0, &Line{Flags: 4}}}))
+	refuse("a move in a key frame", none, encodeFrame(nil, h, []move{{0, 1, 1}}, nil))
+	delta := frameHead{seq: 2, base: 1, cols: base.cols(t), rows: base.rows(t)}
+	refuse("a move past the last row", one, encodeFrame(nil, delta, []move{{2, 3, 2}}, nil))
+	refuse("a move of no rows", one, encodeFrame(nil, delta, []move{{0, 1, 0}}, nil))
+	refuse("two moves to one row", one, encodeFrame(nil, delta, []move{{0, 1, 1}, {2, 1, 1}}, nil))
+	refuse("a row moved to and sent", one, encodeFrame(nil, delta, []move{{0, 1, 1}}, []sentRow{{1, line(text("x"))}}))
+	refuse("a change of another size", one, encodeFrame(nil, frameHead{seq: 2, base: 1, cols: 21, rows: 4}, nil, nil))
+	refuse("a change to a later frame", one, encodeFrame(nil, frameHead{seq: 1, base: 1, cols: 20, rows: 4}, nil, nil))
+	return vs
+}
+
+// cols and rows are the size of the case's first frame.
+func (a acceptedVector) cols(t *testing.T) int { return a.view(t).Cols }
+func (a acceptedVector) rows(t *testing.T) int { return a.view(t).Rows }
+func (a acceptedVector) view(t *testing.T) View {
+	var v View
+	f, _ := hex.DecodeString(a.Frames[0])
+	if err := v.Apply(f); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestRowVectors holds the committed cases to what this package makes and
+// reads.
+func TestRowVectors(t *testing.T) {
+	vs := makeVectors(t)
+	for _, a := range vs.Accepted {
+		var v View
+		for i, f := range a.Frames {
+			b, _ := hex.DecodeString(f)
+			if err := v.Apply(b); err != nil || v.digest() != a.Digests[i] {
+				t.Fatalf("%s: frame %d: %v", a.Name, i, err)
+			}
+		}
+	}
+	for _, r := range vs.Refused {
+		var v View
+		for _, f := range r.Before {
+			b, _ := hex.DecodeString(f)
+			if err := v.Apply(b); err != nil {
+				t.Fatalf("%s: a frame before it refused: %v", r.Name, err)
+			}
+		}
+		was := v.digest()
+		b, _ := hex.DecodeString(r.Frame)
+		if err := v.Apply(b); err == nil {
+			t.Errorf("%s: taken", r.Name)
+		} else if v.digest() != was {
+			t.Errorf("%s: refused, and the view changed", r.Name)
+		} else {
+			t.Logf("%s: %v", r.Name, err)
+		}
+	}
+	out, err := json.MarshalIndent(vs, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = append(out, '\n')
+	if have, _ := os.ReadFile(vectorsFile); !bytes.Equal(have, out) {
+		// Between the marks, for whoever means to change the cases.
+		fmt.Printf("<<<VECTORS\n%s>>>VECTORS\n", out)
+		t.Fatalf("%s is not what this package makes; it is printed between <<<VECTORS and >>>VECTORS", vectorsFile)
+	}
+}

@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The reader of the row stream, version 1: frames of a terminal's finished
+// screen that the machine sends, ready to draw. The engine's
+// internal/engine/resources/screen/rowwire.go writes them and has the form;
+// protocol/vectors/rows-v1.json holds the cases both are held to.
+//
+// Nothing of a frame is trusted: every count and length is bounded before
+// anything is made for it, every character is checked, and a frame refused
+// leaves the view as it was.
+
+export class RowsError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'RowsError';
+    }
+}
+
+const VERSION = 1;
+const FLAG_KEY = 1, FLAG_TITLE = 2, FLAG_STATUS = 4, FLAGS_KNOWN = 7;
+const OP_MOVE = 1, OP_ROW = 2;
+const ROW_FLAGS_KNOWN = 3;
+const CELL_EMPTY = 0, CELL_WIDE = 1, CELL_HEAD = 2, CELL_JOIN = 3;
+const CURSOR_KNOWN = 15;
+const MODES_KNOWN = 0xff;
+const SIDE_MAX = 1000, TITLE_MAX = 4096, STATUS_MAX = 4096, LINK_MAX = 2048;
+const STYLES_MAX = 4096, LINKS_MAX = 256, JOIN_MAX = 31, SHAPE_MAX = 3;
+const MOUSE_KNOWN = 0x3f, KITTY_KNOWN = 0x1f, ATTRS_KNOWN = 0x7ff;
+const RUN_TEXT_MAX = 4 + (JOIN_MAX + 1) * 4;
+const SEQ_MAX = 2 ** 35 - 1;
+
+export const RowFlags = Object.freeze({ wrapped: 1, continuation: 2 });
+export const CursorFlags = Object.freeze({ visible: 1, blinking: 2, inView: 4, wideTail: 8 });
+export const Modes = Object.freeze({
+    cursorKeys: 1, keypad: 2, bracketedPaste: 4, focusReports: 8,
+    altScroll: 16, reverse: 32, altScreen: 64, held: 128,
+});
+
+const NO_STYLE = Object.freeze({ attrs: 0, fg: null, bg: null, ul: null });
+const utf8 = new TextDecoder();
+
+// rune is the character at b[i] and its length in bytes, or [-1, 1] where
+// the bytes are not UTF-8: as Go's utf8.DecodeRune reads them.
+function rune(b, i) {
+    const c0 = b[i];
+    if (c0 < 0x80) return [c0, 1];
+    const n = b.length - i;
+    if (c0 >= 0xc2 && c0 <= 0xdf) {
+        if (n < 2 || (b[i + 1] & 0xc0) !== 0x80) return [-1, 1];
+        return [((c0 & 0x1f) << 6) | (b[i + 1] & 0x3f), 2];
+    }
+    if (c0 >= 0xe0 && c0 <= 0xef) {
+        if (n < 3) return [-1, 1];
+        const c1 = b[i + 1], c2 = b[i + 2];
+        const lo = c0 === 0xe0 ? 0xa0 : 0x80, hi = c0 === 0xed ? 0x9f : 0xbf;
+        if (c1 < lo || c1 > hi || (c2 & 0xc0) !== 0x80) return [-1, 1];
+        return [((c0 & 0x0f) << 12) | ((c1 & 0x3f) << 6) | (c2 & 0x3f), 3];
+    }
+    if (c0 >= 0xf0 && c0 <= 0xf4) {
+        if (n < 4) return [-1, 1];
+        const c1 = b[i + 1], c2 = b[i + 2], c3 = b[i + 3];
+        const lo = c0 === 0xf0 ? 0x90 : 0x80, hi = c0 === 0xf4 ? 0x8f : 0xbf;
+        if (c1 < lo || c1 > hi || (c2 & 0xc0) !== 0x80 || (c3 & 0xc0) !== 0x80) return [-1, 1];
+        return [((c0 & 0x07) << 18) | ((c1 & 0x3f) << 12) | ((c2 & 0x3f) << 6) | (c3 & 0x3f), 4];
+    }
+    return [-1, 1];
+}
+
+const control = (c) => c < 0x20 || (c >= 0x7f && c <= 0x9f);
+
+class Reader {
+    constructor(b) {
+        this.b = b;
+        this.at = 0;
+    }
+
+    fail(what) {
+        throw new RowsError(`rows: frame refused: at byte ${this.at}: ${what}`);
+    }
+
+    u8() {
+        if (this.at >= this.b.length) this.fail('ends early');
+        return this.b[this.at++];
+    }
+
+    // A varint of at most 5 bytes, no greater than most.
+    uv(most, what) {
+        let x = 0;
+        for (let i = 0; i < 5; i++) {
+            const c = this.u8();
+            x += (c & 0x7f) * 2 ** (7 * i);
+            if (c < 0x80) {
+                if (i > 0 && c === 0) this.fail(`${what}: a varint longer than it needs to be`);
+                if (x > most) this.fail(`${what} ${x} is over ${most}`);
+                return x;
+            }
+        }
+        this.fail(`${what}: a varint of more than 5 bytes`);
+    }
+
+    bytes(n) {
+        if (this.b.length - this.at < n) this.fail('ends early');
+        const s = this.b.subarray(this.at, this.at + n);
+        this.at += n;
+        return s;
+    }
+
+    text(most, what) {
+        const b = this.bytes(this.uv(most, `${what} length`));
+        for (let i = 0; i < b.length;) {
+            const [c, size] = rune(b, i);
+            if (c < 0) this.fail(`${what} is not UTF-8`);
+            if (control(c)) this.fail(`${what} holds a control character`);
+            i += size;
+        }
+        return utf8.decode(b);
+    }
+
+    color(what) {
+        const tag = this.u8();
+        if (tag === 0) return null;
+        if (tag === 1) return { tag: 1, r: this.u8(), g: 0, b: 0 };
+        if (tag === 2) {
+            const b = this.bytes(3);
+            return { tag: 2, r: b[0], g: b[1], b: b[2] };
+        }
+        this.fail(`${what} colour of kind ${tag}`);
+    }
+
+    line(cols, styles, links) {
+        const flags = this.u8();
+        if (flags & ~ROW_FLAGS_KNOWN) this.fail(`unknown row flags ${flags}`);
+        const nruns = this.uv(cols, 'runs');
+        const runs = [];
+        let col = 0;
+        for (let i = 0; i < nruns; i++) {
+            const si = this.uv(styles.length, 'style');
+            const li = this.uv(links.length, 'link');
+            const n = this.uv((cols - col) * RUN_TEXT_MAX, 'run length');
+            const text = this.bytes(n);
+            if (n === 0) this.fail('an empty run');
+            const w = runWidth(text);
+            if (w < 0) this.fail("a run's cells are not well formed");
+            if (col + w > cols) this.fail(`a row of more than ${cols} columns`);
+            col += w;
+            runs.push({ style: si ? styles[si - 1] : NO_STYLE, link: li ? links[li - 1] : '', text });
+        }
+        return { flags, runs };
+    }
+}
+
+// runWidth is the columns of a run's cells, or -1 when they are not well formed.
+function runWidth(b) {
+    let w = 0, joinable = false, joined = 0;
+    for (let i = 0; i < b.length;) {
+        const m = b[i];
+        if (m === CELL_EMPTY || m === CELL_HEAD) {
+            i++; w++; joinable = false;
+            continue;
+        }
+        if (m === CELL_WIDE || m === CELL_JOIN) {
+            if (i + 1 >= b.length) return -1;
+            const [c, size] = rune(b, i + 1);
+            if (c < 0 || control(c)) return -1;
+            i += 1 + size;
+            if (m === CELL_WIDE) {
+                w += 2; joinable = true; joined = 0;
+                continue;
+            }
+            if (!joinable || joined === JOIN_MAX) return -1;
+            joined++;
+            continue;
+        }
+        if (m < 0x20) return -1;
+        const [c, size] = rune(b, i);
+        if (c < 0 || control(c)) return -1;
+        i += size; w++; joinable = true; joined = 0;
+    }
+    return w;
+}
+
+const EMPTY_LINE = Object.freeze({ flags: 0, runs: Object.freeze([]) });
+
+// A RowView is a reader's screen: what the frames read so far make of it.
+export class RowView {
+    constructor() {
+        this.seq = 0;
+        this.cols = 0;
+        this.rows = 0;
+        this.cursor = { x: 0, y: 0, flags: 0, shape: 0 };
+        this.modes = 0;
+        this.mouse = 0;
+        this.kitty = 0;
+        this.title = '';
+        this.status = '';
+        this.lines = [];
+    }
+
+    // apply reads one frame onto the view and returns the rows that changed;
+    // a frame refused throws RowsError and changes nothing.
+    apply(frame) {
+        const r = new Reader(frame);
+        const ver = r.u8();
+        if (ver !== VERSION) r.fail(`version ${ver}, not ${VERSION}`);
+        const flags = r.u8();
+        if (flags & ~FLAGS_KNOWN) r.fail(`unknown flags ${flags}`);
+        const key = (flags & FLAG_KEY) !== 0;
+        const seq = r.uv(SEQ_MAX, 'seq');
+        const base = r.uv(SEQ_MAX, 'base');
+        const cols = r.uv(SIDE_MAX, 'cols');
+        const rows = r.uv(SIDE_MAX, 'rows');
+        if (cols === 0 || rows === 0) r.fail(`a screen of ${cols}x${rows}`);
+        if (seq === 0) r.fail('frame 0');
+        if (key && base !== 0) r.fail('a key frame with a base');
+        if (!key) {
+            if (this.seq === 0 || base !== this.seq) r.fail(`a change to frame ${base}, and the view is at ${this.seq}`);
+            if (cols !== this.cols || rows !== this.rows) r.fail(`a change at ${cols}x${rows} to a view of ${this.cols}x${this.rows}`);
+        }
+        if (seq <= base) r.fail(`frame ${seq} after ${base}`);
+        const cursor = { x: r.uv(cols - 1, 'cursor column'), y: r.uv(rows - 1, 'cursor row'), flags: r.u8(), shape: r.u8() };
+        if (cursor.flags & ~CURSOR_KNOWN) r.fail(`unknown cursor flags ${cursor.flags}`);
+        if (cursor.shape > SHAPE_MAX) r.fail(`cursor shape ${cursor.shape}`);
+        const modes = r.uv(MODES_KNOWN, 'modes');
+        const mouse = r.u8();
+        const kitty = r.u8();
+        if (mouse & ~MOUSE_KNOWN || (mouse & 7) > 4 || mouse >> 3 > 4) r.fail(`mouse ${mouse}`);
+        if (kitty & ~KITTY_KNOWN) r.fail(`keyboard flags ${kitty}`);
+        let title = key ? '' : this.title, status = key ? '' : this.status;
+        if (flags & FLAG_TITLE) title = r.text(TITLE_MAX, 'title');
+        if (flags & FLAG_STATUS) status = r.text(STATUS_MAX, 'status');
+        const cells = cols * rows;
+        const nstyles = r.uv(Math.min(STYLES_MAX, cells), 'styles');
+        const styles = [];
+        for (let i = 0; i < nstyles; i++) {
+            const attrs = r.uv(ATTRS_KNOWN, 'attributes');
+            const fg = r.color('fg'), bg = r.color('bg'), ul = r.color('underline');
+            styles.push(Object.freeze({ attrs, fg, bg, ul }));
+        }
+        const nlinks = r.uv(Math.min(LINKS_MAX, cells), 'links');
+        const links = [];
+        for (let i = 0; i < nlinks; i++) {
+            const l = r.text(LINK_MAX, 'link');
+            if (l === '') r.fail('an empty link');
+            links.push(l);
+        }
+        const nops = r.uv(2 * rows, 'ops');
+        const lines = key ? new Array(rows).fill(EMPTY_LINE) : this.lines.slice();
+        const taken = new Uint8Array(rows);
+        const changed = [];
+        let last = -1;
+        for (let i = 0; i < nops; i++) {
+            const op = r.u8();
+            if (op === OP_MOVE) {
+                const src = r.uv(rows - 1, 'move from');
+                const dst = r.uv(rows - 1, 'move to');
+                const n = r.uv(rows, 'rows moved');
+                if (key) r.fail('a move in a key frame');
+                if (last >= 0) r.fail('a move after a row');
+                if (n === 0 || src + n > rows || dst + n > rows) r.fail(`a move of ${n} rows from ${src} to ${dst}`);
+                for (let k = 0; k < n; k++) {
+                    if (taken[dst + k]) r.fail(`row ${dst + k} moved to twice`);
+                    taken[dst + k] = 1;
+                    lines[dst + k] = this.lines[src + k];
+                    changed.push(dst + k);
+                }
+            } else if (op === OP_ROW) {
+                const y = r.uv(rows - 1, 'row');
+                if (y <= last || taken[y]) r.fail(`row ${y} out of order or twice`);
+                last = y;
+                taken[y] = 1;
+                lines[y] = r.line(cols, styles, links);
+                changed.push(y);
+            } else {
+                r.fail(`op ${op}`);
+            }
+        }
+        if (r.at !== frame.length) r.fail(`${frame.length - r.at} bytes after the frame`);
+        Object.assign(this, { seq, cols, rows, cursor, modes, mouse, kitty, title, status, lines });
+        return key ? null : changed;
+    }
+}
+
+// cells is a line as cols cells: {text, wide, style, link}, wide being 0 a
+// narrow cell, 1 the first column of a wide one, 2 its second, 3 the empty
+// end of a row whose wide character went on to the next.
+export function cells(line, cols) {
+    const out = [];
+    for (let x = 0; x < cols; x++) out.push({ text: '', wide: 0, style: NO_STYLE, link: '' });
+    let x = 0;
+    for (const run of line.runs) {
+        const b = run.text;
+        // A run fits its row (apply saw to it), and a character joined to the
+        // row's last cell comes after the column past it.
+        for (let i = 0; i < b.length;) {
+            if (b[i] === CELL_JOIN) {
+                const [, size] = rune(b, i + 1);
+                let p = out[x - 1];
+                if (p.wide === 2) p = out[x - 2];
+                p.text += utf8.decode(b.subarray(i + 1, i + 1 + size));
+                i += 1 + size;
+                continue;
+            }
+            const c = out[x];
+            c.style = run.style;
+            c.link = run.link;
+            const m = b[i];
+            if (m === CELL_EMPTY) {
+                i++; x++;
+            } else if (m === CELL_HEAD) {
+                c.wide = 3; i++; x++;
+            } else if (m === CELL_WIDE) {
+                const [, size] = rune(b, i + 1);
+                c.text = utf8.decode(b.subarray(i + 1, i + 1 + size));
+                i += 1 + size;
+                c.wide = 1;
+                if (x + 1 < cols) Object.assign(out[x + 1], { wide: 2, style: run.style, link: run.link });
+                x += 2;
+            } else {
+                const [, size] = rune(b, i);
+                c.text = utf8.decode(b.subarray(i, i + size));
+                i += size; x++;
+            }
+        }
+    }
+    return out;
+}
+
+const color = (c) => (c ? `${c.tag},${c.r},${c.g},${c.b}` : '0');
+
+// canon is the view as one string, the same as the Go tests' canon: what
+// the two readers are compared by.
+export function canon(v) {
+    const parts = [
+        `${v.seq} ${v.cols} ${v.rows}`,
+        `${v.cursor.x} ${v.cursor.y} ${v.cursor.flags} ${v.cursor.shape}`,
+        `${v.modes} ${v.mouse} ${v.kitty}`,
+        `${v.title}\x1f${v.status}`,
+    ];
+    for (const line of v.lines) {
+        const cs = cells(line, v.cols).map((c) => [c.text, c.wide, c.style.attrs, color(c.style.fg), color(c.style.bg), color(c.style.ul), c.link].join('\x1f'));
+        parts.push(`${line.flags}:${cs.join('\x1e')}`);
+    }
+    return parts.join('\n');
+}
