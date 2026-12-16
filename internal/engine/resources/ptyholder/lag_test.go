@@ -139,3 +139,43 @@ func TestASilentProgramHasTheScrollbackSent(t *testing.T) {
 		t.Errorf("silent for less than the last whole took: sent, though the wait is not over")
 	}
 }
+
+// A subscriber of frames is one from the moment any other can see it: an exit that comes at
+// once never finds it owed a snapshot.
+func TestAFramesSubscriberIsNeverOwedASnapshot(t *testing.T) {
+	tm, _ := lagTerm(Limits{})
+	tm.scr = &standIn{cols: 80, rows: 24}
+	seen := make(chan bool, 1)
+	stop := make(chan struct{})
+	go func() {
+		bad := false
+		for {
+			select {
+			case <-stop:
+				seen <- bad
+				return
+			default:
+			}
+			tm.mu.Lock()
+			for s := range tm.subs {
+				if s.stale {
+					bad = true
+				}
+			}
+			tm.mu.Unlock()
+		}
+	}()
+	for range 2000 {
+		s, e := tm.subscribe(nil, false, false, func(s *sub) { s.stale, s.synced = false, true })
+		if e != nil {
+			t.Fatal(e)
+		}
+		tm.mu.Lock()
+		delete(tm.subs, s)
+		tm.mu.Unlock()
+	}
+	close(stop)
+	if <-seen {
+		t.Error("a subscriber of frames was seen owed a snapshot")
+	}
+}

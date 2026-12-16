@@ -761,7 +761,7 @@ func (s *Server) subscribe(c io.ReadWriter, id string, view, guest bool) (subscr
 	if uc, ok := conn.(*net.UnixConn); ok {
 		_ = uc.SetWriteBuffer(subBuffer)
 	}
-	sb, e := t.subscribe(conn, view, guest)
+	sb, e := t.subscribe(conn, view, guest, nil)
 	if e != nil {
 		return nil, e
 	}

@@ -1290,7 +1290,10 @@ func (s *sub) close() {
 	s.poke()
 }
 
-func (t *term) subscribe(conn net.Conn, view, guest bool) (*sub, *Error) {
+// subscribe adds a subscriber. as, when not nil, makes it what it is before any other can
+// see it: one of
+// frames is never owed a snapshot, not even by an exit that comes at once.
+func (t *term) subscribe(conn net.Conn, view, guest bool, as func(*sub)) (*sub, *Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.scr == nil {
@@ -1307,6 +1310,9 @@ func (t *term) subscribe(conn net.Conn, view, guest bool) (*sub, *Error) {
 		return nil, errf(CodeExhausted, "the terminal has %d subscribers", len(t.subs))
 	}
 	s := &sub{t: t, conn: conn, view: view, guest: guest, stale: true, staleSince: time.Now(), wake: make(chan struct{}, 1)}
+	if as != nil {
+		as(s)
+	}
 	t.subs[s] = struct{}{}
 	return s, nil
 }

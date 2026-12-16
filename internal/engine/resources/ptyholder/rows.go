@@ -408,16 +408,15 @@ func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, epo
 	if t.rowsScreen() == nil {
 		return nil, errf(CodeUnsupported, "the terminal's screen makes no frames")
 	}
-	sb, e := t.subscribe(conn, view, guest)
+	sb, e := t.subscribe(conn, view, guest, func(sb *sub) {
+		sb.rows = newRowPump(guest, epoch, from)
+		sb.asker = newAsker(sb)
+		// Owed no snapshot: it is sent frames.
+		sb.stale, sb.synced = false, true
+	})
 	if e != nil {
 		return nil, e
 	}
-	t.mu.Lock()
-	sb.rows = newRowPump(guest, epoch, from)
-	sb.asker = newAsker(sb)
-	// Owed no snapshot: it is sent frames.
-	sb.stale, sb.synced = false, true
-	t.mu.Unlock()
 	go sb.run()
 	if view {
 		return rowsViewing{viewing{s: sb}}, nil
