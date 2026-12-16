@@ -276,6 +276,8 @@ type sub struct {
 	view bool
 	// The engine attached it for a guest.
 	guest bool
+	// Sent frames of the screen in place of snapshots and output (rows.go); set before run.
+	rows *rowPump
 
 	// All under t.mu.
 	// A snapshot on its way: sent before anything in q, and never dropped for it. shotAt is
@@ -526,6 +528,10 @@ func (s *sub) drop() {
 // has it.
 func (s *sub) fallBehind() {
 	s.drop()
+	if s.rows != nil {
+		// Frames are made of the screen as it stands: nothing is owed.
+		return
+	}
 	s.stale, s.staleSince, s.held = true, time.Now(), false
 	s.poke()
 }
@@ -817,11 +823,17 @@ func (t *term) feed(p []byte) {
 			if s.view != view {
 				continue
 			}
-			if s.stale {
+			if s.rows != nil {
+				// A frame may be due: the screen has the output.
+				s.poke()
+			} else if s.stale {
 				s.poke() // a snapshot may be possible now
 				continue
 			}
 			for _, f := range fs {
+				if s.rows != nil {
+					break
+				}
 				t.offer(s, f, false)
 			}
 			if view {
@@ -1135,11 +1147,47 @@ func (s *sub) run() {
 			s.shotAt++
 			s.snapBytes -= int64(len(f))
 			s.writing, s.writingSnap, s.writingShot = int64(len(f)), true, s.shot
+		case len(s.q) > 0 && s.rows != nil && s.q[0][0] == msgExit && !s.rows.flushed:
+			// The screen as the shell left it, before its exit.
+			t.mu.Unlock()
+			for {
+				p, _ := s.rowsNext(true)
+				if p == nil {
+					break
+				}
+				_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+				if _, err := s.conn.Write(p); err != nil {
+					return
+				}
+			}
+			t.mu.Lock()
+			s.rows.flushed = true
+			t.mu.Unlock()
+			continue
 		case len(s.q) > 0:
 			f, s.q[0] = s.q[0], nil
 			s.q = s.q[1:]
 			s.queued -= int64(len(f))
 			s.writing, s.writingSnap = int64(len(f)), false
+		case s.rows != nil && !s.last:
+			t.mu.Unlock()
+			p, wait := s.rowsNext(false)
+			if p != nil {
+				_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+				if _, err := s.conn.Write(p); err != nil {
+					return
+				}
+				continue
+			}
+			var retry <-chan time.Time
+			if wait > 0 {
+				retry = time.After(wait)
+			}
+			select {
+			case <-s.wake:
+			case <-retry:
+			}
+			continue
 		default:
 			if s.wholeDue(time.Now()) {
 				// Sent the screen alone while it was behind, it has kept up since: what it

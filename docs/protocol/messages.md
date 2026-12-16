@@ -514,6 +514,23 @@ does not claim that no kept letter draws like a quote, a bar or a parenthesis, w
 several scripts do. A name is cut to 40 characters, and shown as someone when no letter or digit is
 left. Vectors: `protocol/vectors/wire/terminal-snapshot.json`, `terminal-notice.json`.
 
+### Terminal stream: frames
+
+A frame may ask for the screen as frames of its rows, ready to draw, in place of snapshots and
+output: `"frames":true` in the SYN, or the number of the frame it holds, which the first frame may
+build on. An engine whose terminal service makes them says `"frames":true` in its reply, and the
+stream is then one of frames; otherwise it is as above. Off unless both ask.
+
+| Tag | Direction | Payload |
+|---|---|---|
+| 10 frames | engine→frame | last u8 (1 on a frame's last piece), then a piece of a frame of the row stream (`protocol/vectors/rows-v1.json`); at most 32 KiB with its head |
+| 11 frames ack | frame→engine | exactly 11 bytes: seq u64, the frame drawn; draw u16, how often the frame draws, in milliseconds |
+
+A frame builds on the frame before it, in order; several may be on their way. The engine sends one
+at once after the frame's typing, one a draw otherwise, and holds back while what is unacked passes
+what the link took in its last round trip. A view's stream passes no ack: the engine acks a view's
+frames as it sends them. An ack of a frame not on its way is counted, and many end the stream.
+
 ## App discovery's sealed answer (not readable by the control plane)
 
 `app.discover` travels through the CP as every operation does, but the machine's listening ports,

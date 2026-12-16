@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package wire
+
+import (
+	"encoding/binary"
+	"errors"
+)
+
+// Frames of the screen (the row stream), on a terminal stream whose SYN asked
+// "frames":true and whose reply said so: the engine sends tag TagFrames in place of
+// snapshots and output, and a typing frame sends TagFramesAck for each frame it drew.
+const (
+	TagFrames    byte = 10
+	TagFramesAck byte = 11
+	// A piece's head: the tag and a flag, 1 on a frame's last piece.
+	FramesHead = 2
+	// FramesAckLen is an ack's exact length: tag, seq u64, draw u16 (milliseconds).
+	FramesAckLen = 11
+)
+
+var ErrFrames = errors.New("wire: not a terminal frames message")
+
+// EncodeFramesPiece is one piece of a frame, at most MaxSnapshotChunk bytes with its head.
+func EncodeFramesPiece(last bool, b []byte) []byte {
+	p := make([]byte, FramesHead, FramesHead+len(b))
+	p[0] = TagFrames
+	if last {
+		p[1] = 1
+	}
+	return append(p, b...)
+}
+
+// EncodeFramesAck is a frame's ack: the frame drawn, and how often the frame draws.
+func EncodeFramesAck(seq uint64, drawMs uint16) []byte {
+	p := make([]byte, FramesAckLen)
+	p[0] = TagFramesAck
+	binary.LittleEndian.PutUint64(p[1:], seq)
+	binary.LittleEndian.PutUint16(p[9:], drawMs)
+	return p
+}
+
+// DecodeFramesAck reads an ack, exactly FramesAckLen bytes.
+func DecodeFramesAck(p []byte) (seq uint64, drawMs uint16, err error) {
+	if len(p) != FramesAckLen || p[0] != TagFramesAck {
+		return 0, 0, ErrFrames
+	}
+	return binary.LittleEndian.Uint64(p[1:]), binary.LittleEndian.Uint16(p[9:]), nil
+}

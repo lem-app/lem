@@ -141,6 +141,8 @@ type TermStream struct {
 	lastCopy     time.Time
 	userInputAt  time.Time
 	streamClosed bool
+	// Frames of the screen in place of snapshots and output (termframes.go).
+	fr frames
 }
 
 // TerminalStream is what the host is handed for a terminal attachment.
@@ -169,12 +171,17 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 	}
 	s := &TermStream{m: m, id: id, view: view, guest: guest, copies: copies, out: make(chan []byte, streamQueue), notes: make(chan []byte, noticeQueue),
 		done: make(chan struct{}), sizeCh: make(chan struct{}, 1), release: release, asked: [2]uint16{cols, rows}, tokens: CopyBurst}
+	s.fr.ask(ctx, m)
 	deadline := time.Now().Add(firstSnapshot)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	first, err := s.subscribe(ctx, subs, deadline)
-	if err == nil && !view && !m.hooks.viewAsTypist && (first.Cols != cols || first.Rows != rows) {
+	if err == nil && s.fr.on && !view && (first.Cols != cols || first.Rows != rows) && m.maySize(s, true) {
+		// Frames say their size: the frame's is asked for, and the frames that follow are
+		// of the size that holds.
+		_ = s.typ.Resize(cols, rows)
+	} else if err == nil && !s.fr.on && !view && !m.hooks.viewAsTypist && (first.Cols != cols || first.Rows != rows) {
 		// The terminal is at another size than this frame. The frame's is asked for, the
 		// holder's word on it waited for, and the attachment begun again: its snapshot is
 		// then one of the terminal at the size that holds, whichever that is.
@@ -209,6 +216,9 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 
 // subscribe makes the subscription and takes its first snapshot.
 func (s *TermStream) subscribe(ctx context.Context, subs subscriber, deadline time.Time) (ptyholder.Event, error) {
+	if s.fr.on {
+		return s.subscribeFrames(ctx, deadline)
+	}
 	var err error
 	if s.view && !s.m.hooks.viewAsTypist {
 		s.sub, err = subs.View(ctx, s.id, s.guest)
@@ -270,6 +280,10 @@ func (s *TermStream) run(first ptyholder.Event) {
 			}
 		case ptyholder.EventOutput:
 			if !s.output(ev.Data) {
+				return
+			}
+		case ptyholder.EventRows:
+			if !s.frame(ev) {
 				return
 			}
 		case ptyholder.EventSize:
@@ -792,6 +806,10 @@ func (s *TermStream) Resize(cols, rows uint16) {
 // draws the frame afresh at that size. Bounded for each terminal (reassertGap): until the
 // next turn the frame stays as it is, and what is typed goes through all the same.
 func (s *TermStream) reassert(typing bool) {
+	if s.fr.on {
+		// Frames are always of the terminal's own size: nothing is drawn wrongly.
+		return
+	}
 	s.mu.Lock()
 	t, asked, misdrawn := s.typ, s.asked, s.misdrawn && s.next == nil && s.asked != s.refused
 	s.mu.Unlock()

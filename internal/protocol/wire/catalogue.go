@@ -342,6 +342,20 @@ func Catalogue() []byte {
 	w("several scripts do. A name is cut to 40 characters, and shown as someone when no letter or digit is\n")
 	w("left. Vectors: `protocol/vectors/wire/terminal-snapshot.json`, `terminal-notice.json`.\n")
 
+	w("\n### Terminal stream: frames\n\n")
+	w("A frame may ask for the screen as frames of its rows, ready to draw, in place of snapshots and\n")
+	w("output: `\"frames\":true` in the SYN, or the number of the frame it holds, which the first frame may\n")
+	w("build on. An engine whose terminal service makes them says `\"frames\":true` in its reply, and the\n")
+	w("stream is then one of frames; otherwise it is as above. Off unless both ask.\n\n")
+	w("| Tag | Direction | Payload |\n|---|---|---|\n")
+	w("| %d frames | engine→frame | last u8 (1 on a frame's last piece), then a piece of a frame of the row stream (`protocol/vectors/rows-v1.json`); at most %s with its head |\n",
+		TagFrames, size(MaxSnapshotChunk))
+	w("| %d frames ack | frame→engine | exactly %d bytes: seq u64, the frame drawn; draw u16, how often the frame draws, in milliseconds |\n\n",
+		TagFramesAck, FramesAckLen)
+	w("A frame builds on the frame before it, in order; several may be on their way. The engine sends one\n")
+	w("at once after the frame's typing, one a draw otherwise, and holds back while what is unacked passes\n")
+	w("what the link took in its last round trip. A view's stream passes no ack: the engine acks a view's\n")
+	w("frames as it sends them. An ack of a frame not on its way is counted, and many end the stream.\n")
 	w("\n## App discovery's sealed answer (not readable by the control plane)\n\n")
 	w("`app.discover` travels through the CP as every operation does, but the machine's listening ports,\n")
 	w("their owners and process names are the owner's. The dashboard makes a P-256 key pair per request\n")

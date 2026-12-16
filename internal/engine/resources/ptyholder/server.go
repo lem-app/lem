@@ -250,7 +250,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -456,7 +456,7 @@ func converse(c io.ReadWriter, version int, b backend, logf func(string, ...any)
 	case roleControl:
 		control(c, b)
 	case roleType, roleView:
-		attach(c, b, h.ID, h.Role == roleView, h.Guest, logf)
+		attach(c, b, h, logf)
 	default:
 		refuse(c, errf(CodeInvalid, "no such role"))
 	}
@@ -780,12 +780,13 @@ func (v viewing) resize(uint16, uint16) {}
 func (v viewing) signal(string)         {}
 func (v viewing) leave()                { v.s.close() }
 
-func attach(c io.ReadWriter, b backend, id string, view, guest bool, logf func(string, ...any)) {
+func attach(c io.ReadWriter, b backend, h helloMsg, logf func(string, ...any)) {
+	id, view := h.ID, h.Role == roleView
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		refuse(c, errf(CodeInvalid, "bad terminal id"))
 		return
 	}
-	sb, e := b.subscribe(c, id, view, guest)
+	sb, e := subscribeAs(c, b, h)
 	if e != nil {
 		refuse(c, e)
 		return
@@ -795,6 +796,14 @@ func attach(c io.ReadWriter, b backend, id string, view, guest bool, logf func(s
 		typ, body, err := readFrame(c)
 		if err != nil {
 			return
+		}
+		// Acks of frames, on a subscription of frames, a viewer's too (rows.go).
+		if rs, ok := sb.(rowsSub); ok && typ == msgRowsAck {
+			if !rs.ack(body) {
+				refuse(c, errf(CodeInvalid, "acks of no frame sent"))
+				return
+			}
+			continue
 		}
 		// A viewer's connection carries nothing towards the terminal: there is no message it
 		// may send, so whatever arrives is refused before it is looked at.

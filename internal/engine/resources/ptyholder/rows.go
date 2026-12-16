@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package ptyholder
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"sync"
+	"time"
+)
+
+// Frames of the screen, ready to draw, in place of a snapshot and the output after it: a
+// subscription that asks for them (helloMsg.Rows) is sent the rows that changed since the last
+// frame it was sent, as fast as its browser draws them and its link takes them, and never
+// queued behind either.
+//
+// The data channel the engine passes them on is reliable and ordered, so a frame builds on the
+// last one sent, not the last the browser said it drew. Several may be on their way:
+//
+//   - A frame made after the subscriber's typist typed goes at once, past every bound below:
+//     it carries the key's echo.
+//   - Otherwise one a draw, as often as the browser says it draws (at most 240 a second for the
+//     owner, 30 for a guest); what changes in between is merged into the next.
+//   - What is on its way is bounded in bytes: one and a quarter times what the acks took in the
+//     last round trip, and never less than 64 KiB (16 KiB for a guest), never more than 8 MiB
+//     (1 MiB): the link's own pace, learnt from the acks, with room to grow.
+//   - And in age: nothing more goes while the oldest frame not yet drawn is older than the
+//     shortest round trip seen and 100 ms. A slow link sees fewer frames, never a queue.
+//   - A guest is sent a whole screen at most twice a second.
+//
+// An ack names a frame on its way, later than the last ack: anything else is counted, and a
+// subscription that sends many is ended.
+
+// framer is a screen that makes frames: screen.Screen is one. Its frames may be asked for
+// from any goroutine, at the same time as it takes output.
+type framer interface {
+	Frame(since uint64) (frame []byte, seq uint64, err error)
+}
+
+const (
+	rowsDrawOwner   = time.Second / 240
+	rowsDrawGuest   = time.Second / 30
+	rowsDrawSlowest = time.Second
+	rowsFlightLeast = 64 << 10
+	rowsFlightMost  = 8 << 20
+	rowsGuestLeast  = 16 << 10
+	rowsGuestMost   = 1 << 20
+	rowsAgeSlack    = 100 * time.Millisecond
+	rowsEchoFor     = time.Second
+	rowsGuestKeys   = 2
+	rowsBadAcks     = 64
+)
+
+type flown struct {
+	seq   uint64
+	bytes int
+	at    time.Time
+}
+
+// rowPump is one subscription's frames: what it was sent and what of that was drawn. Its
+// fields are the subscription's writer's, and its acks' and keys' under the term's mu.
+type rowPump struct {
+	mu    sync.Mutex
+	guest bool
+	// The frame the browser holds when the subscription began, and the last one sent.
+	sent uint64
+	// On its way, oldest first.
+	flight   []flown
+	inFlight int
+	// The shortest round trip seen, and what acks took lately.
+	rttMin time.Duration
+	acked  []flown
+	draw   time.Duration
+	last   time.Time
+	// The typist typed: the next frame is its echo.
+	echo time.Time
+	keys []time.Time
+	// A frame being written, the pieces left of it.
+	pieces [][]byte
+	bad    int
+	// The last frame was sent after the shell exited.
+	flushed bool
+	lastAck uint64
+}
+
+func newRowPump(guest bool, from uint64) *rowPump {
+	p := &rowPump{guest: guest, sent: from, draw: time.Second / 60, rttMin: time.Hour}
+	if guest {
+		p.draw = rowsDrawGuest
+	}
+	return p
+}
+
+// typed arms the echo: the frame made next goes at once.
+func (p *rowPump) typed(now time.Time) {
+	p.mu.Lock()
+	p.echo = now
+	p.mu.Unlock()
+}
+
+// ack takes the browser's word that it drew frame seq. False when the subscription has sent
+// too many acks that name no frame on its way.
+func (p *rowPump) ack(m rowsAckMsg, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if m.Seq <= p.lastAck || m.Seq > p.sent || len(p.flight) == 0 || m.Seq < p.flight[0].seq {
+		p.bad++
+		return p.bad <= rowsBadAcks
+	}
+	p.lastAck = m.Seq
+	for len(p.flight) > 0 && p.flight[0].seq <= m.Seq {
+		f := p.flight[0]
+		p.flight = p.flight[1:]
+		p.inFlight -= f.bytes
+		p.rttMin = min(p.rttMin, now.Sub(f.at))
+		p.acked = append(p.acked, flown{bytes: f.bytes, at: now})
+	}
+	if m.Draw > 0 {
+		least := rowsDrawOwner
+		if p.guest {
+			least = rowsDrawGuest
+		}
+		p.draw = min(max(time.Duration(m.Draw)*time.Millisecond, least), rowsDrawSlowest)
+	}
+	return true
+}
+
+// limit is the most that may be on its way.
+func (p *rowPump) limit(now time.Time) int {
+	rtt := p.rttMin
+	if rtt == time.Hour {
+		rtt = 0
+	}
+	keep := p.acked[:0]
+	took := 0
+	for _, a := range p.acked {
+		if now.Sub(a.at) <= rtt+p.draw {
+			keep = append(keep, a)
+			took += a.bytes
+		}
+	}
+	p.acked = keep
+	least, most := rowsFlightLeast, rowsFlightMost
+	if p.guest {
+		least, most = rowsGuestLeast, rowsGuestMost
+	}
+	return min(max(least, took*5/4), most)
+}
+
+// due says whether a frame may go now, and if not, how long until one may: 0 is when an ack
+// or output comes.
+func (p *rowPump) due(now time.Time) (bool, time.Duration) {
+	if !p.echo.IsZero() {
+		if now.Sub(p.echo) < rowsEchoFor {
+			return true, 0
+		}
+		p.echo = time.Time{}
+	}
+	if len(p.flight) > 0 {
+		rtt := p.rttMin
+		if rtt == time.Hour {
+			rtt = 0
+		}
+		if now.Sub(p.flight[0].at) > rtt+p.draw+rowsAgeSlack || p.inFlight >= p.limit(now) {
+			return false, 0
+		}
+	}
+	if wait := p.draw - now.Sub(p.last); wait > 0 {
+		return false, wait
+	}
+	return true, 0
+}
+
+// next is the next msgRows frame for the subscription, or nil and how long to wait for one:
+// 0 is until something wakes it.
+func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.pieces) > 0 {
+		f := p.pieces[0]
+		p.pieces = p.pieces[1:]
+		return f, 0
+	}
+	if scr == nil {
+		return nil, 0
+	}
+	if !force {
+		if ok, wait := p.due(now); !ok {
+			return nil, wait
+		}
+	}
+	since := p.sent
+	if p.guest && !force {
+		keep := p.keys[:0]
+		for _, k := range p.keys {
+			if now.Sub(k) < time.Second {
+				keep = append(keep, k)
+			}
+		}
+		p.keys = keep
+	}
+	f, seq, err := scr.Frame(since)
+	if err != nil || f == nil {
+		return nil, 0
+	}
+	if f[1]&1 != 0 && p.guest && !force {
+		if len(p.keys) >= rowsGuestKeys {
+			return nil, time.Second - now.Sub(p.keys[0])
+		}
+		p.keys = append(p.keys, now)
+	}
+	p.sent, p.last, p.echo = seq, now, time.Time{}
+	p.flight = append(p.flight, flown{seq: seq, bytes: len(f), at: now})
+	p.inFlight += len(f)
+	for len(f) > 0 {
+		n := min(len(f), RowsPiece)
+		last := byte(0)
+		if n == len(f) {
+			last = 1
+		}
+		p.pieces = append(p.pieces, frame(msgRows, append([]byte{last}, f[:n]...)))
+		f = f[n:]
+	}
+	first := p.pieces[0]
+	p.pieces = p.pieces[1:]
+	return first, 0
+}
+
+// rowsAck reads an ack's body; false for one that is not.
+func rowsAck(body []byte) (rowsAckMsg, bool) {
+	var m rowsAckMsg
+	return m, json.Unmarshal(body, &m) == nil
+}
+
+// rowsScreen is the terminal's screen as a framer, or nil.
+func (t *term) rowsScreen() framer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	f, _ := t.scr.(framer)
+	return f
+}
+
+// rowsNext is the subscription's next frame, for its writer. mu is not held.
+func (s *sub) rowsNext(force bool) ([]byte, time.Duration) {
+	scr := s.t.rowsScreen()
+	return s.rows.next(scr, time.Now(), force)
+}
+
+// rowsBackend is a backend that sends frames.
+type rowsBackend interface {
+	subscribeRows(c io.ReadWriter, id string, view, guest bool, from uint64) (subscription, *Error)
+}
+
+// rowsSub is a subscription of frames: it takes acks, and a typist's input arms the echo.
+type rowsSub interface {
+	subscription
+	ack(body []byte) bool
+}
+
+type rowsTyping struct{ typing }
+
+func (y rowsTyping) typed(p []byte) bool {
+	y.s.rows.typed(time.Now())
+	return y.typing.typed(p)
+}
+
+func (y rowsTyping) ack(body []byte) bool { return ackOn(y.s, body) }
+
+type rowsViewing struct{ viewing }
+
+func (v rowsViewing) ack(body []byte) bool { return ackOn(v.s, body) }
+
+func ackOn(s *sub, body []byte) bool {
+	m, ok := rowsAck(body)
+	if !ok {
+		return false
+	}
+	if !s.rows.ack(m, time.Now()) {
+		return false
+	}
+	s.poke()
+	return true
+}
+
+func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, from uint64) (subscription, *Error) {
+	conn, ok := c.(net.Conn)
+	if !ok {
+		return nil, errf(CodeInternal, "not a connection")
+	}
+	t := s.term(id)
+	if t == nil {
+		return nil, errf(CodeNotFound, "no such terminal")
+	}
+	if t.rowsScreen() == nil {
+		return nil, errf(CodeUnsupported, "the terminal's screen makes no frames")
+	}
+	sb, e := t.subscribe(conn, view, guest)
+	if e != nil {
+		return nil, e
+	}
+	t.mu.Lock()
+	sb.rows = newRowPump(guest, from)
+	// Owed no snapshot: it is sent frames.
+	sb.stale, sb.synced = false, true
+	t.mu.Unlock()
+	go sb.run()
+	if view {
+		return rowsViewing{viewing{s: sb}}, nil
+	}
+	return rowsTyping{typing{t: t, s: sb}}, nil
+}
+
+// subscribeAs subscribes as the hello asks: to frames, or to a snapshot and the output after.
+func subscribeAs(c io.ReadWriter, b backend, h helloMsg) (subscription, *Error) {
+	view := h.Role == roleView
+	if !h.Rows {
+		return b.subscribe(c, h.ID, view, h.Guest)
+	}
+	rb, ok := b.(rowsBackend)
+	if !ok {
+		return nil, errf(CodeUnsupported, "no frames")
+	}
+	return rb.subscribeRows(c, h.ID, view, h.Guest, h.RowsFrom)
+}

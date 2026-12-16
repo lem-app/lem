@@ -433,3 +433,44 @@ export function canon(v) {
     }
     return parts.join('\n');
 }
+
+// The DATs that carry frames on a terminal stream whose SYN reply said "frames":true: tag 10,
+// a flag (1 on a frame's last piece), a piece; and the ack a frame sends for each frame drawn.
+export const TAG_FRAMES = 10, TAG_FRAMES_ACK = 11;
+// No frame of a screen of 1000x1000 cells comes near this.
+const FRAME_MAX = 192 << 20;
+
+// FrameAssembler puts a frame together from its pieces: push each DAT's payload, tag first;
+// it returns the frame once its last piece is in, else null. Throws RowsError on a DAT that is
+// not a piece, or a frame past the bound.
+export class FrameAssembler {
+    constructor() {
+        this.parts = [];
+        this.size = 0;
+    }
+
+    push(dat) {
+        if (dat.length < 2 || dat[0] !== TAG_FRAMES || dat[1] > 1) throw new RowsError('rows: not a piece of a frame');
+        const piece = dat.subarray(2);
+        this.size += piece.length;
+        if (this.size > FRAME_MAX) throw new RowsError('rows: a frame past the bound');
+        this.parts.push(piece);
+        if (dat[1] !== 1) return null;
+        const out = new Uint8Array(this.size);
+        let o = 0;
+        for (const p of this.parts) { out.set(p, o); o += p.length; }
+        this.parts = [];
+        this.size = 0;
+        return out;
+    }
+}
+
+// encodeAck is the DAT that says frame seq was drawn, and how often the frame draws.
+export function encodeAck(seq, drawMs) {
+    const b = new Uint8Array(11);
+    const dv = new DataView(b.buffer);
+    b[0] = TAG_FRAMES_ACK;
+    dv.setBigUint64(1, BigInt(seq), true);
+    dv.setUint16(9, Math.min(Math.max(Math.round(drawMs), 0), 65535), true);
+    return b;
+}

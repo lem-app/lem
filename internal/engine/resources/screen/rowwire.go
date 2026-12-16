@@ -494,7 +494,8 @@ func (r *frameReader) line(col, cols int, styles []Style, links []string) Line {
 			break
 		}
 		col += w
-		run := Run{Text: text}
+		// The view outlives the frame, whose buffer its reader may use again.
+		run := Run{Text: append([]byte(nil), text...)}
 		if si > 0 {
 			run.Style = styles[si-1]
 		}
@@ -830,4 +831,20 @@ func encodeFrame(dst []byte, h frameHead, moves []move, rows []sentRow) []byte {
 		}
 	}
 	return w.b
+}
+
+// FrameHead reads what a frame says of itself before its rows: its number, the frame it
+// changes (0 for a key frame), and the screen's size. False when the bytes do not begin a
+// frame of this version.
+func FrameHead(frame []byte) (seq, base uint64, cols, rows int, ok bool) {
+	r := &frameReader{b: frame}
+	if r.u8() != rowsVersion {
+		return 0, 0, 0, 0, false
+	}
+	r.u8()
+	seq = r.uv(1<<35-1, "seq")
+	base = r.uv(1<<35-1, "base")
+	cols = int(r.uv(wireSideMax, "cols"))
+	rows = int(r.uv(wireSideMax, "rows"))
+	return seq, base, cols, rows, r.err == nil && cols > 0 && rows > 0 && seq > 0
 }

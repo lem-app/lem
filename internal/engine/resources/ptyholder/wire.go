@@ -48,6 +48,10 @@ const (
 	msgInput  byte = 16
 	msgResize byte = 17
 	msgSignal byte = 18
+	// Engine to holder, on a subscription of frames (helloMsg.Rows), a viewer's too: the
+	// browser has drawn the frame named, and how often it draws (rowsAckMsg). Nothing else
+	// may come on a viewer's.
+	msgRowsAck byte = 19
 
 	// Holder to engine.
 	msgOK  byte = 32
@@ -69,7 +73,15 @@ const (
 	// screen read it out of the output. The holder passes it on and decides nothing: whether
 	// it reaches anyone's clipboard is the engine's to say.
 	msgCopy byte = 40
+	// On a subscription of frames, in place of msgSnap, msgSnapData and msgOutput: a piece of a
+	// frame of the row stream (screen.Frame), a flag byte first, 1 on its last piece.
+	msgRows byte = 41
 )
+
+// RowsPiece is the most of a frame one msgRows carries.
+// The DAT that carries a piece on to the browser adds a head of two bytes to it, and
+// is at most 32768 bytes (wire.MaxSnapshotChunk).
+const RowsPiece = 32766
 
 const (
 	roleControl = "control"
@@ -86,6 +98,18 @@ type helloMsg struct {
 	// subscription counted as the owner's, and a holder that does not read it counts them as
 	// it always did.
 	Guest bool `json:"guest,omitempty"`
+	// On a subscription: the engine takes frames of the screen, ready to draw, in place of a
+	// snapshot and the output after it. RowsFrom is the frame its browser holds, which the
+	// first frame may build on; 0 for none. A holder that does not say Rows in its Info has
+	// no frames, and is not asked for them.
+	Rows     bool   `json:"rows,omitempty"`
+	RowsFrom uint64 `json:"rows_from,omitempty"`
+}
+
+type rowsAckMsg struct {
+	Seq uint64 `json:"seq"`
+	// How often the browser draws, in milliseconds.
+	Draw int `json:"draw_ms,omitempty"`
 }
 
 // Info identifies one run of the holder: a terminal recorded under another is lost.
@@ -98,6 +122,8 @@ type Info struct {
 	// The holder counts the snapshots guests' subscriptions hold apart from the owner's
 	// (helloMsg.Guest). A holder that does not say so counts them all as one.
 	Guests bool `json:"guests,omitempty"`
+	// The holder sends frames of the screen on a subscription that asks (helloMsg.Rows).
+	Rows bool `json:"rows,omitempty"`
 }
 
 type createMsg struct {
