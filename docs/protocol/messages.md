@@ -492,6 +492,17 @@ an engine puts what belongs together in one notice.
 | 6 | none | program copy paused |
 | 7 | count u16, 1 or more | count more left |
 | 8 | count u16, 1 or more | count more viewing |
+| 9 | none | output held until a program finishes a long sequence |
+| 10 | none | this terminal was lost |
+| 11 | none | this window's size is not the terminal's |
+
+Kinds 9 to 11 are about the terminal, not about who is there. 9 follows a snapshot sent alone: the
+screen as it stood before a string the program has not ended, with no output until it has, and then
+another snapshot. 10 is the last DAT of a stream whose terminal is gone (its holder ended, or its screen
+failed). 11 says the terminal is not the size this frame asked for: the size was refused, or another
+attachment that can type set its own; the engine asks for this frame's size again when it next sends
+input or a resize, and then sends a snapshot. A frame older than these kinds takes a notice that holds
+one for no notice, as it does any unknown kind.
 
 A name is 1 to 160 bytes of UTF-8 with no C0 control or DEL. The frame shows it as text, never as
 markup, in a box of its own with no quotes: the box is what says where a name starts and ends. Of a

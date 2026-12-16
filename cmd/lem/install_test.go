@@ -274,7 +274,7 @@ func TestTestHelpersAreNotInTheBinary(t *testing.T) {
 		t.Fatalf("go list -deps did not list the installer: %v", deps)
 	}
 	for _, d := range deps {
-		if strings.HasSuffix(d, "/releasetest") || strings.HasSuffix(d, "/installtest") {
+		if strings.HasSuffix(d, "/releasetest") || strings.HasSuffix(d, "/installtest") || strings.HasSuffix(d, "/holdertest") {
 			t.Errorf("the lem binary depends on %s", d)
 		}
 	}

@@ -229,9 +229,7 @@ lem_build_once() {
 LEM_DEPS_REPO=ghcr.io/lem-app/lem-ci-deps
 LEM_DEPS_IDENTITY=https://github.com/lem-app/lem/.github/workflows/publish-main.yml@refs/heads/main
 # "<Dockerfile> <stage> [ARG=value...]", the build arguments as the job passes them.
-LEM_DEPS_SPECS='docker/go.Dockerfile go-deps TMUX=
-docker/go.Dockerfile go-deps TMUX=3.8a
-docker/go.Dockerfile go-deps TMUX=3.2a
+LEM_DEPS_SPECS='docker/go.Dockerfile go-deps
 web/tests-runtime/images/Dockerfile go-deps
 web/tests-runtime/images/Dockerfile dash-deps
 web/tests-runtime/images/Dockerfile playwright-deps

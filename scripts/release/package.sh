@@ -150,9 +150,9 @@ vt_licenses() { # GOOS DIR
 vt_licenses linux "$W/licenses-engine"
 for arch in amd64 arm64; do
   d="$W/engine-$arch"
-  cp internal/engine/resources/internal/tmux/units/lem-engine.service \
-    internal/engine/resources/internal/tmux/units/lem-tmux.service \
-    internal/engine/resources/internal/tmux/units/tmux.conf "$d/units/"
+  cp internal/units/lem-engine.service \
+    internal/units/lem-tmux.service \
+    internal/units/tmux.conf "$d/units/"
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
   cp "$W"/licenses-engine/* "$d/licenses/"
   printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
@@ -191,9 +191,9 @@ darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS
 # shellcheck disable=SC2086
 "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$dd/licenses" $darwin_mods
 vt_licenses darwin "$dd/licenses"
-cp internal/engine/resources/internal/tmux/units/gg.lem.engine.plist \
-  internal/engine/resources/internal/tmux/units/gg.lem.tmux.plist \
-  internal/engine/resources/internal/tmux/units/tmux.conf "$dd/units/"
+cp internal/units/gg.lem.engine.plist \
+  internal/units/gg.lem.tmux.plist \
+  internal/units/tmux.conf "$dd/units/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$dd/"
 printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$dd/SOURCE"
 normalize "$dd"
@@ -233,7 +233,7 @@ if [ -n "$DASH" ]; then
 fi
 
 "$TOOL" manifest -version "$V" -commit "$COMMIT" -date "$DATE" -formats "$W/formats" \
-  -units internal/engine/resources/internal/tmux/units -dir "$OUT" -o "$OUT/lem-release.txt" "${names[@]}"
+  -units internal/units -dir "$OUT" -o "$OUT/lem-release.txt" "${names[@]}"
 # find, not a glob, so that unreleased/ is listed by its files.
 (cd "$OUT" && find . -type f -printf '%P\n' | sort | xargs -d '\n' sha256sum -- | sort -k2 >"$W/sums" && mv "$W/sums" SHA256SUMS)
 echo "==> $OUT:"

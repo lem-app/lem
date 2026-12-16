@@ -46,16 +46,21 @@ type Terminal struct {
 	out  bytes.Buffer
 	fin  []byte
 	hist []wire.HistoryAnswer
-	SYN  SynReply
+	// What the frame was told beside the terminal's grid (tag 9), in order.
+	Notices [][]wire.NoticeItem
+	SYN     SynReply
 }
 
 // SynReply mirrors internal/engine/host synReply.
 type SynReply struct {
-	Scroll  bool   `json:"scroll"`
-	History bool   `json:"history"`
-	Copy    bool   `json:"copy"`
-	Cols    uint16 `json:"cols"`
-	Rows    uint16 `json:"rows"`
+	// The stream is a snapshot of the terminal and then its bytes; such a stream offers no
+	// scroll and no history, which the frame has from the snapshot.
+	Snapshot bool   `json:"snapshot"`
+	Scroll   bool   `json:"scroll"`
+	History  bool   `json:"history"`
+	Copy     bool   `json:"copy"`
+	Cols     uint16 `json:"cols"`
+	Rows     uint16 `json:"rows"`
 }
 
 func (c *Conn) OpenTerminal(id string, cols, rows int) (*Terminal, error) {
@@ -86,12 +91,24 @@ func (c *Conn) OpenTerminalSYN(syn map[string]any) (*Terminal, error) {
 
 func (t *Terminal) Output() string { return t.out.String() }
 
-// Tags 1 and 2 are output, tag 6 a history answer.
+// Tags 1 and 2 are output, tag 6 a history answer. Tag 8 is a snapshot: its begin replaces
+// whatever was shown, as in the frame, and its text is the terminal with its scrollback.
 func (t *Terminal) take(f swsp.Frame) {
 	if len(f.Payload) > 0 && !f.IsSYN() {
 		switch f.Payload[0] {
 		case 1, 2:
 			t.out.Write(f.Payload[1:])
+		case wire.TagSnapshot:
+			if s, err := wire.DecodeSnapshot(f.Payload); err == nil {
+				if s.Op == wire.SnapshotBegin {
+					t.out.Reset()
+				}
+				t.out.Write(s.Text)
+			}
+		case wire.TagNotice:
+			if items, err := wire.DecodeNotice(f.Payload); err == nil {
+				t.Notices = append(t.Notices, items)
+			}
 		case wire.TagHistory:
 			if a, err := wire.DecodeHistoryAnswer(f.Payload); err == nil {
 				t.hist = append(t.hist, a)
@@ -105,7 +122,24 @@ func (t *Terminal) take(f swsp.Frame) {
 
 // The host answers a stream's requests in order, after every frame sent
 // before them, so output arriving meanwhile is read too.
+//
+// A snapshot stream has no history to ask for: what the frame holds is the history. There
+// the answer is everything the stream has shown once it has been quiet for a moment, which
+// also lets what was sent before it be handled.
 func (t *Terminal) History(lines uint16, d time.Duration) (wire.HistoryAnswer, error) {
+	if t.SYN.Snapshot {
+		for {
+			f, err := t.Next(700 * time.Millisecond)
+			if err != nil {
+				break
+			}
+			t.take(f)
+			if f.IsFIN() {
+				return wire.HistoryAnswer{}, errors.New("the attachment ended")
+			}
+		}
+		return wire.HistoryAnswer{Text: append([]byte(nil), t.out.Bytes()...)}, nil
+	}
 	n := len(t.hist)
 	if err := t.Send(swsp.FlagDAT, wire.EncodeHistoryRequest(wire.HistoryRequest{Op: wire.HistoryOpen, Lines: lines})); err != nil {
 		return wire.HistoryAnswer{}, err
@@ -160,6 +194,36 @@ func (t *Terminal) Until(what string, d time.Duration, cond func(string) bool) (
 		}
 	}
 	return t.out.String(), nil
+}
+
+// Told waits for a notice that says one of the kinds of name ("" for a kind that names no one).
+func (t *Terminal) Told(name string, d time.Duration, kinds ...byte) error {
+	told := func() bool {
+		for _, items := range t.Notices {
+			for _, it := range items {
+				if bytes.IndexByte(kinds, it.Kind) >= 0 && it.Name == name {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(d)
+	for !told() {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return fmt.Errorf("no such notice; told %+v", t.Notices)
+		}
+		f, err := t.Next(left)
+		if err != nil {
+			return fmt.Errorf("%w; told %+v", err, t.Notices)
+		}
+		t.take(f)
+		if f.IsFIN() && !told() {
+			return errors.New("the attachment ended")
+		}
+	}
+	return nil
 }
 
 func (t *Terminal) Ended(d time.Duration) error {

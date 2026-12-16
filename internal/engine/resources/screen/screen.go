@@ -72,6 +72,11 @@ const (
 	// Snapshots composed at once in a pool; a further one waits. Each holds
 	// its text, and a copy of the terminal when the alternate screen shows.
 	composeMax = 2
+	// Terminals copied from one instance to another at once in a pool; a
+	// further copy waits. A copy passes through the collector's memory, a
+	// few megabytes of it for a full terminal, and a window that is resized
+	// resizes every terminal in it at the same moment.
+	copyTurns = 4
 	// A terminal whose library fails more often than this within
 	// restartWindow ends instead of beginning again.
 	restartsMax   = 3
@@ -120,14 +125,20 @@ type Pool struct {
 	mu      sync.Mutex
 	screens map[*Screen]struct{}
 	closed  bool
-	clock   atomic.Uint64
+	// Held, shared, while a terminal is made, and alone while the module is
+	// closed: the runtime is not closed under an instance that no screen's
+	// lock yet answers for.
+	making sync.RWMutex
+	clock  atomic.Uint64
 	// Bytes counted against the machine's limit.
 	held atomic.Int64
 	// What an instance holds before it has a screen.
 	base atomic.Uint64
 	// One slot a snapshot being composed.
 	composing chan struct{}
-	now       func() time.Time
+	// One slot a terminal being copied.
+	copying chan struct{}
+	now     func() time.Time
 	// For the tests: called with a terminal at the named place, to fail there.
 	planted func(where string, t *term)
 }
@@ -172,7 +183,7 @@ func newPool(lim Limits, wasm []byte) *Pool {
 		lim.Machine = defaultMachine
 	}
 	lim.Terminal = max(lim.Terminal, leastTerminal) / pageSize * pageSize
-	p := &Pool{lim: lim, wasm: wasm, screens: map[*Screen]struct{}{}, composing: make(chan struct{}, composeMax), now: time.Now}
+	p := &Pool{lim: lim, wasm: wasm, screens: map[*Screen]struct{}{}, composing: make(chan struct{}, composeMax), copying: make(chan struct{}, copyTurns), now: time.Now}
 	p.base.Store(3 << 19)
 	return p
 }
@@ -197,6 +208,8 @@ func (p *Pool) Close() {
 	for _, s := range all {
 		s.Close()
 	}
+	p.making.Lock()
+	defer p.making.Unlock()
 	p.once.Do(func() { p.err = ErrClosed })
 	if p.eng != nil {
 		p.eng.close()
@@ -226,6 +239,14 @@ func (p *Pool) New(cols, rows uint16) (*Screen, error) {
 	budget, err := p.budget(int(cols), int(rows))
 	if err != nil {
 		return nil, err
+	}
+	p.making.RLock()
+	defer p.making.RUnlock()
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return nil, ErrClosed
 	}
 	eng, err := p.engine()
 	if err != nil {
@@ -409,7 +430,9 @@ func (s *Screen) start(eng *engine, budget uint32) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			m.close()
-			err = fmt.Errorf("screen: %v", r)
+			// For want of memory when that is why: the instance was made
+			// and could not grow into a terminal.
+			err = m.mem.refused(fmt.Errorf("screen: %v", r))
 		}
 	}()
 	t := m.newTerm(s.cols, s.rows)
@@ -931,13 +954,20 @@ func (s *Screen) shrink() (cut bool) {
 		return false
 	}
 	before := s.used.Load()
+	refused := false
 	s.guard(func() {
 		if s.t.scrollbackRows() == 0 && s.m.memBytes() <= s.p.base.Load()+cells(s.cols, s.rows)+s.p.lim.Terminal/8 {
 			return
 		}
-		s.cut()
+		refused = !s.cutIfRoom()
 	})
 	s.account()
+	if refused {
+		// The pool had no room for the copy just now, with others being
+		// cut or copied. The terminal has as much to give as it had, and is
+		// asked again when room is next looked for.
+		return false
+	}
 	// The library drops whole pages of rows; a terminal down to its last
 	// has no more to give until it is written to again.
 	s.spent = s.used.Load() >= before
@@ -946,11 +976,41 @@ func (s *Screen) shrink() (cut bool) {
 
 // cut halves the scrollback's bytes and moves the terminal to an instance
 // that holds no more than what is left.
-func (s *Screen) cut() {
+func (s *Screen) cut() { s.cutIfRoom() }
+
+// cutIfRoom is cut. It reports false, and leaves the terminal as it was,
+// when the pool has no room for the smaller instance.
+func (s *Screen) cutIfRoom() bool {
 	alt := s.t.alternate()
 	rows := s.t.scrollbackRows()
-	s.t.setScrollback(uint32(s.t.scrollbackBytes() / 2))
-	s.rebuild()
+	half := s.t.scrollbackBytes() / 2
+	// The turn to copy comes first and the room second: a cut that waits
+	// behind others' copies would otherwise hold room that does nothing,
+	// while terminals that could grow into it are refused. Taking the room
+	// never waits.
+	defer s.m.e.copyTurn()()
+	// Room for the instance the terminal moves to is taken before a row is
+	// dropped: for a moment both instances are held, and with many terminals
+	// cut at once there is not room for every copy. A cut whose copy gets no
+	// memory has dropped rows and given nothing back. That can still happen:
+	// the room is a reckoning, and a copy that needs more than it asks a
+	// pool that may by then be full.
+	room := s.copyRoom(half)
+	if !s.p.take(room) {
+		return false
+	}
+	// The room is this function's to give back until the new instance has
+	// it: the library may fail between the two.
+	mine := true
+	defer func() {
+		if mine {
+			s.p.give(room)
+		}
+	}()
+	s.t.setScrollback(uint32(half))
+	s.p.plant("cut", s.t)
+	mine = false
+	s.rebuildIn(room)
 	// The primary screen's saved row is counted from the top of the
 	// scrollback, which is now nearer: it moves by the rows that went, and
 	// one that was on a row that went is on the first there is. While the
@@ -963,6 +1023,32 @@ func (s *Screen) cut() {
 			r.row = max(r.row-(base(rows)-base(s.t.scrollbackRows())), 0)
 		}
 	}
+	return true
+}
+
+// What an instance holds beside its rows once a terminal is copied into
+// it, with room to spare, and how much more than the library's count of its
+// rows the rows of a copy have been seen to take: rows of text take their
+// count, rows with a colour or a link of their own for every cell near
+// three times it.
+const (
+	copyBeside = 2 << 20
+	copyRows   = 3
+)
+
+// copyRoom is what is taken of the machine's limit for the instance a
+// terminal is cut into, when drop bytes of its scrollback go first. It is
+// the less of two reckonings: the instance the terminal has without what is
+// dropped, and what the rows that stay take in a new one. The second is far
+// the less for a terminal that grew large and was cleared: its instance
+// never shrank, and its copy is small. An instance that needs more than was
+// taken for it asks the pool for the rest as it grows.
+func (s *Screen) copyRoom(drop uint64) uint64 {
+	mem := s.m.memBytes()
+	byInstance := mem - min(drop, mem) + 8*pageSize
+	pages := s.t.pageBytes()
+	byRows := copyRows*(pages-min(drop, pages)) + copyBeside
+	return min(byInstance, byRows, s.p.lim.Terminal)
 }
 
 // rebuild moves the terminal to a new instance of the module, which is the
@@ -970,14 +1056,24 @@ func (s *Screen) cut() {
 // grows and never shrinks. Should the copy fail, the terminal stays in the
 // instance it has, and the new one is closed.
 func (s *Screen) rebuild() {
+	defer s.m.e.copyTurn()()
+	s.rebuildIn(0)
+}
+
+// rebuildIn is rebuild for a caller that has a turn to copy, with room,
+// which the caller took of the machine's limit for the new instance; what
+// is left of it goes back.
+func (s *Screen) rebuildIn(room uint64) {
 	eng, err := s.p.engine()
 	if err != nil {
+		s.p.give(room)
 		return
 	}
-	m, err := eng.machine()
+	m, err := eng.machineWith(room)
 	if err != nil {
 		return
 	}
+	defer m.mem.settle()
 	moved := false
 	defer func() {
 		r := recover()
@@ -988,7 +1084,7 @@ func (s *Screen) rebuild() {
 			panic(r)
 		}
 	}()
-	t, ok := s.t.copyTo(m)
+	t, ok := s.t.copyInTurn(m)
 	if !ok {
 		return
 	}

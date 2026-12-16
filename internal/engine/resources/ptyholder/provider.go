@@ -15,7 +15,7 @@ import (
 const SessionPrefix = "lem-"
 
 // Provider is the holder as the resource manager sees a terminal provider. A terminal is
-// reached by a subscription (View, Type), never by a command to run: Attach refuses.
+// reached by a subscription (View, Type), never by a command to run.
 type Provider struct {
 	Client *Client
 	// nil reads the machine's.
@@ -26,7 +26,6 @@ type Provider struct {
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
-var _ provider.ViewSizer = (*Provider)(nil)
 
 func (p *Provider) boot() string {
 	f := p.BootID
@@ -58,6 +57,9 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 }
 
 // What the user is told while a holder from another version of Lem has the terminals.
+// Said of a create that found no holder and that the engine could not get one for in time.
+const notStarted = "terminal service did not start; lem status on the machine says why"
+
 const otherVersion = "terminal service is from another version of Lem; its terminals must end before it can be replaced"
 
 // A refusal keeps the holder's fixed text; nothing a terminal showed is ever in one.
@@ -112,7 +114,7 @@ func (p *Provider) Create(ctx context.Context, id string, spec resource.Terminal
 		if eerr := p.Ensure(ctx); errors.Is(eerr, ErrOtherVersion) {
 			return resource.TerminalStatus{}, mapErr(eerr, "")
 		} else if eerr != nil {
-			return resource.TerminalStatus{}, resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", eerr.Error())
+			return resource.TerminalStatus{}, resource.Errorf(resource.ErrUnavailable, notStarted, eerr.Error())
 		}
 		info, t, err = p.Client.Create(ctx, id, spec.Cwd, spec.Cols, spec.Rows)
 	}
@@ -178,10 +180,6 @@ func (p *Provider) Stop(ctx context.Context, id string) error {
 		return mapErr(err, "terminal could not be stopped")
 	}
 	return nil
-}
-
-func (p *Provider) Attach(context.Context, string, provider.AttachMode) (provider.AttachCommand, error) {
-	return provider.AttachCommand{}, resource.Errorf(resource.ErrUnsupported, "this terminal service attaches by subscription", "")
 }
 
 func (p *Provider) Adopt(ctx context.Context, id string) (resource.TerminalStatus, error) {

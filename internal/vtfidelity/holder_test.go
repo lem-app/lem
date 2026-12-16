@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+// Not in the benchmark's build, which is the one made with vtw2g: its image
+// holds the emulator and its modules alone, and the holder needs more.
+
+//go:build !vtw2g
+
 package vtfidelity
 
 import (
@@ -126,6 +131,10 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 		mu     sync.Mutex
 		typed  []byte
 		redraw int
+		from   uint64
+		// The typist was sent output that is not the next of what the
+		// emulator hands on: it can no longer come to want.
+		astray bool
 		failed error
 	)
 	go func() {
@@ -136,8 +145,12 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 			case err != nil:
 				failed = err
 			case ev.Kind == ptyholder.EventSnapshot:
-				redraw++
+				if redraw++; redraw == 1 {
+					from = ev.Offset
+				}
 			case ev.Kind == ptyholder.EventOutput:
+				n := len(typed) + len(ev.Data)
+				astray = astray || n > len(want) || !bytes.Equal(want[len(typed):n], ev.Data)
 				typed = append(typed, ev.Data...)
 			}
 			mu.Unlock()
@@ -150,6 +163,21 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 		_, err := os.Stat(filepath.Join(cwd, "ready"))
 		return err == nil
 	})
+	// What the recording prints goes to the typist as output only once its
+	// first snapshot is made: printed before that, it would be in the
+	// snapshot, and want would never be reached. The program has printed
+	// nothing yet, so the snapshot is of nothing.
+	until(t, rec.Name+": the typist's first snapshot", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return failed != nil || redraw > 0
+	})
+	mu.Lock()
+	if failed != nil || from != 0 {
+		mu.Unlock()
+		t.Fatalf("%s: the typist's first snapshot is of %d bytes, before the program printed any (%v)", rec.Name, from, failed)
+	}
+	mu.Unlock()
 	in, err := os.OpenFile(fifo, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -219,10 +247,13 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 			}
 		}
 	}
+	// Done as soon as the typist's account can no longer come out right: a
+	// second snapshot, or output that is not the next of want, is a failure
+	// now, not after a minute.
 	until(t, rec.Name+": the typist to have been sent everything", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return failed != nil || len(typed) >= len(want)
+		return failed != nil || redraw != 1 || astray || len(typed) >= len(want)
 	})
 	mu.Lock()
 	defer mu.Unlock()
@@ -231,7 +262,7 @@ func through(t *testing.T, c context.Context, client *ptyholder.Client, home, di
 		for at < len(typed) && at < len(want) && typed[at] == want[at] {
 			at++
 		}
-		t.Fatalf("%s: the typist was sent %d bytes and %d snapshots (%v); the emulator hands on %d, and they differ from byte %d", rec.Name, len(typed), redraw, failed, len(want), at)
+		t.Fatalf("%s: the typist was sent %d bytes and %d snapshots, the first of %d bytes (%v); the emulator hands on %d, and they differ from byte %d", rec.Name, len(typed), redraw, from, failed, len(want), at)
 	}
 	return snaps
 }

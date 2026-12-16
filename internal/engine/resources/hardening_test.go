@@ -21,8 +21,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -461,9 +459,8 @@ func TestReadyGate(t *testing.T) {
 	web := newWebApp(t)
 	e.m.hooks.afterNewSession = func() error { return errKilled }
 	e.op("pending", resource.OpTerminalCreate, machine, `{"label":"t","cols":80,"rows":24}`)
-	f := &flaky{Runner: e.runner}
-	f.down = &tmux.CmdError{Args: []string{"display-message"}, Stderr: "no server running on " + e.srv.Sock, Exit: 1}
-	e.runner = f
+	f := e.flaky()
+	f.set(holderDown)
 	e.restart()
 	if o := e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`); o.Error == nil || o.Error.Message != "engine is reconciling" {
 		t.Fatalf("terminal op before reconciliation: %+v", o)
@@ -471,9 +468,7 @@ func TestReadyGate(t *testing.T) {
 	if o := e.op(randomID(), resource.OpAppCreate, machine, fmt.Sprintf(`{"label":"w","port":%d}`, web.port)); o.State != resource.OpSucceeded {
 		t.Fatalf("app op before terminal reconciliation: %+v", o)
 	}
-	f.mu.Lock()
-	f.down = nil
-	f.mu.Unlock()
+	f.set(nil)
 	e.m.Reconcile(context.Background())
 	if o := e.op(randomID(), resource.OpTerminalCreate, machine, `{"label":"u","cols":80,"rows":24}`); o.State != resource.OpSucceeded {
 		t.Fatalf("after reconciliation: %+v", o)
@@ -579,7 +574,7 @@ func TestCloseWaitsForReleases(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		e.attach(id)
 	}
-	tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Clients(t, "lem-"+id) == 3 })
+	eventually(3*time.Second, func() bool { return clients(e, id) == 3 })
 	e.m.Close()
 	if n := e.m.Attached(id); n != 0 {
 		t.Fatalf("Close returned with %d attachments", n)
@@ -606,7 +601,7 @@ func TestCloseDoesNotWaitForeverForARelease(t *testing.T) {
 	e.m.hooks.release = func() { entered <- time.Now(); <-never }
 	e.m.closeWait = 500 * time.Millisecond
 	e.attach(id)
-	tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Clients(t, "lem-"+id) == 1 })
+	eventually(3*time.Second, func() bool { return clients(e, id) == 1 })
 	done := make(chan time.Time, 1)
 	go func() { e.m.Close(); done <- time.Now() }()
 	var returned time.Time

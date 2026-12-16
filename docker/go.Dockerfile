@@ -16,27 +16,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 # The tests run as an unprivileged user: root writes through any file mode
 # and connects to any socket, so the permission tests skip under root.
-ARG TMUX=
-RUN set -e; apt-get update -qq; \
-    if [ -z "$TMUX" ]; then \
-      apt-get install -y -qq --no-install-recommends tmux >/dev/null; \
-    else \
-      case "$TMUX" in \
-        3.2a) sum=551553a4f82beaa8dadc9256800bcc284d7c000081e47aa6ecbb6ff36eacd05f ;; \
-        3.7a) sum=8ee44ce951182845fd57ad12dd6f27fb677b1afb900e2e84df4798112ed0dbf0 ;; \
-        3.8) sum=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e ;; \
-        3.8a) sum=fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9 ;; \
-        *) echo "no checksum for tmux $TMUX" >&2; exit 1 ;; \
-      esac; \
-      apt-get install -y -qq --no-install-recommends libevent-dev libncurses-dev bison pkg-config >/dev/null; \
-      curl -fsSL -o /tmp/tmux.tar.gz "https://github.com/tmux/tmux/releases/download/$TMUX/tmux-$TMUX.tar.gz"; \
-      echo "$sum  /tmp/tmux.tar.gz" | sha256sum -c - >/dev/null; \
-      mkdir /tmp/tmux && tar -xzf /tmp/tmux.tar.gz -C /tmp/tmux --strip-components=1; \
-      (cd /tmp/tmux && ./configure --prefix=/usr/local >/dev/null && make -j"$(nproc)" >/dev/null && make install >/dev/null); \
-      rm -rf /tmp/tmux /tmp/tmux.tar.gz; \
-      test "$(tmux -V)" = "tmux $TMUX"; \
-    fi; \
-    rm -rf /var/lib/apt/lists/*; \
+RUN set -e; \
     useradd --uid 10001 --create-home --home-dir /home/lem lem; \
     install -d -o lem -g lem /src
 

@@ -129,7 +129,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		m.opMu.Unlock()
 		return fail(resource.AsError(err))
 	}
-	// App operations need no tmux.
+	// App operations need no terminal service.
 	if ready := m.appsReady && (m.termsReady || targetKind == resource.KindApp || kind == resource.OpAppCreate); !ready {
 		m.opMu.Unlock()
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
@@ -182,7 +182,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 		label = a.ac.Label
 	}
 
-	// Write-ahead, before tmux or the network is touched. The name check is in the same write, under
+	// Write-ahead, before the terminal service or the network is touched. The name check is in the same write, under
 	// opMu and the store's lock, so of two creates of one name exactly one gets it.
 	var prev resource.TerminalState
 	var taken *resource.Error
@@ -242,7 +242,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	switch kind {
 	case resource.OpTerminalCreate:
 		finalize, opErr, err = m.runTerminalCreate(ctx, op, a.tc)
-		log.Printf("resources: %s %s %s: tmux returned after %s (error %v, %v)", op.Kind, op.ID, op.Target.ID,
+		log.Printf("resources: %s %s %s: the provider returned after %s (error %v, %v)", op.Kind, op.ID, op.Target.ID,
 			m.cfg.Now().Sub(started).Round(time.Millisecond), opErr, err)
 	case resource.OpTerminalStop:
 		finalize, opErr = m.runTerminalStop(ctx, op, prev)

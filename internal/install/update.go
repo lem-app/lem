@@ -405,6 +405,19 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 	return nil
 }
 
+// A rollback never stops the holder: its shells are the user's work, and an engine that
+// speaks its protocol goes on using it. One that does not leaves it running and says so; one
+// from before there was a holder does not know of it, which is why it is said here.
+func (s *session) holderKept(target string) {
+	in := s.in
+	st, err := in.Systemd.Show(s.ctx, in.Layout.holderUnit())
+	if err != nil || st.LoadState == "not-found" || st.MainPID <= 0 {
+		return
+	}
+	in.say("The terminal holder (pid %d) was left running with its terminals. If version %s cannot use it, its terminals stay open and out of Lem's reach until it ends: lem status says so. To end it and every terminal it holds: %s",
+		st.MainPID, target, in.Layout.HolderStopCommand())
+}
+
 func (s *session) enginePlistPlaced() bool {
 	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistEngine))
 	return err == nil
@@ -528,6 +541,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 	if err := in.step("switched back"); err != nil {
 		return err
 	}
+	s.holderKept(target)
 	if _, err := s.placeUnits(target, f.tmux, failed, false); err != nil {
 		return err
 	}

@@ -11,26 +11,21 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os/exec"
 	"reflect"
 	"sync"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-type TerminalStream = attach.Stream
-
 type AppUpstream = loopback.Upstream
-
-var Units = tmux.Units
 
 type Config struct {
 	MachineID string
@@ -45,9 +40,10 @@ type Config struct {
 	Journal *state.Journal
 
 	EngineUID uint32
-	TmuxBin   string
-	TmuxSock  string
 	ProcRoot  string
+	// Whoever runs the terminal holder. Without one there are no terminals: every terminal
+	// operation is refused, and the capability says why.
+	Holder Holder
 
 	Origins Origins
 
@@ -61,6 +57,16 @@ type Config struct {
 	maxResources int
 	selfPID      int
 	discover     func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
+}
+
+// Holder is what the manager asks of whoever starts and watches the terminal holder.
+type Holder interface {
+	// The holder's provider. Reaching the holder, and starting it when it is not there, is
+	// the provider's own business at each call.
+	Provider() *ptyholder.Provider
+	// f is called with every run of the holder found answering that is not the run found
+	// before: terminals recorded under another run are gone. It must not block.
+	OnRun(f func(ptyholder.Info))
 }
 
 type Manager struct {
@@ -91,12 +97,20 @@ type Manager struct {
 	closed    bool
 	closeWait time.Duration
 
+	// The attachments of each terminal, and when one was last sized for an attachment that
+	// found it at another's size.
+	tsMu     sync.Mutex
+	tstreams map[string]map[*TermStream]struct{}
+	sizing   map[string]sizeTurn
+	// Bytes of snapshots being fed to browsers: the owner's, and guests'.
+	snapHeld, snapHeldGuests int64
+	// The owner's that wait for room, first come first.
+	snapWait []*snapTurn
+
 	cpMu     sync.Mutex
-	copies   map[string]*copyWatch
 	typists  map[string]int
 	resuming map[string]*time.Timer
 	cpClosed bool
-	cpWG     sync.WaitGroup
 
 	jMu       sync.Mutex
 	seenOpens map[string]bool
@@ -116,15 +130,6 @@ type Manager struct {
 
 	who    map[string]map[uint64]presence
 	whoSeq uint64
-
-	viewMu     sync.Mutex
-	views      map[*attach.Stream]struct{}
-	viewGuard  bool
-	viewTerms  map[string]map[*attach.Stream]struct{}
-	viewDone   bool
-	viewWG     sync.WaitGroup
-	viewCtx    context.Context
-	viewCancel context.CancelFunc
 
 	// Taken after attMu when both are held.
 	noteMu sync.Mutex
@@ -147,12 +152,20 @@ type hooks struct {
 	running          func(resource.OpKind)
 	afterAdmitApp    func()
 	release          func()
-	copied           func(id string)
-	noViewStream     bool
-	viewAtSYNSize    bool
-	noViewGuard      bool
-	noViewFollow     bool
 	holdNotes        bool
+	// Faults for the tests of the controls they take away: a view attachment given a
+	// subscription that can type, and a copy given to whoever's subscription it came on.
+	viewAsTypist bool
+	noCopyPolicy bool
+	// A shorter wait between two sizes forced on one terminal.
+	reassertGap time.Duration
+	// Shorter waits and smaller bounds, for the tests of them.
+	noticeEvery    time.Duration
+	snapshotStall  time.Duration
+	snapshotBudget int64
+	snapshotFirst  time.Duration // both, or neither
+	snapshotRate   int64
+	copyWindow     time.Duration
 
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
 	onePool        bool
@@ -179,7 +192,7 @@ type liveStream struct {
 // serve a guest on the owner's connection.
 type transKey struct{ app, sub, via string }
 
-// With tmux unreachable, terminal operations are refused until Run's reconciler completes the pass.
+// With the holder unreachable, terminal operations are refused until Run's reconciler completes the pass.
 func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.Store == nil || cfg.CPNow == nil || cfg.MachineID == "" {
 		return nil, fmt.Errorf("resources: Store, CPNow and MachineID are required")
@@ -206,46 +219,45 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.maxResources == 0 {
 		cfg.maxResources = resource.MaxResources
 	}
-	viewCtx, viewCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		cfg:        cfg,
-		terminals:  cfg.terminals,
-		apps:       cfg.apps,
-		active:     map[string]string{},
-		creating:   map[string]string{},
-		attached:   map[string]int{},
-		who:        map[string]map[uint64]presence{},
-		views:      map[*attach.Stream]struct{}{},
-		viewTerms:  map[string]map[*attach.Stream]struct{}{},
-		viewCtx:    viewCtx,
-		viewCancel: viewCancel,
-		notes:      map[string]*noteQueue{},
-		streams:    map[string]map[*liveStream]struct{}{},
-		trans:      map[transKey]*http.Transport{},
-		appWho:     map[string]map[lease]appUse{},
-		held:       map[string]string{},
-		checked:    map[checkKey]time.Time{},
-		progs:      map[string][]progEntry{},
-		gone:       map[string]bool{},
-		seenOpens:  map[string]bool{},
-		copies:     map[string]*copyWatch{},
-		typists:    map[string]int{},
-		resuming:   map[string]*time.Timer{},
-		changes:    make(chan struct{}, 1),
-		kick:       make(chan struct{}, 1),
-		adopt:      cfg.Opened.Lost,
-		origins:    cfg.Origins,
-		closeWait:  closeWait,
+		cfg:       cfg,
+		terminals: cfg.terminals,
+		apps:      cfg.apps,
+		active:    map[string]string{},
+		creating:  map[string]string{},
+		attached:  map[string]int{},
+		who:       map[string]map[uint64]presence{},
+		notes:     map[string]*noteQueue{},
+		streams:   map[string]map[*liveStream]struct{}{},
+		trans:     map[transKey]*http.Transport{},
+		appWho:    map[string]map[lease]appUse{},
+		held:      map[string]string{},
+		checked:   map[checkKey]time.Time{},
+		progs:     map[string][]progEntry{},
+		gone:      map[string]bool{},
+		seenOpens: map[string]bool{},
+		typists:   map[string]int{},
+		tstreams:  map[string]map[*TermStream]struct{}{},
+		sizing:    map[string]sizeTurn{},
+		resuming:  map[string]*time.Timer{},
+		changes:   make(chan struct{}, 1),
+		kick:      make(chan struct{}, 1),
+		adopt:     cfg.Opened.Lost,
+		origins:   cfg.Origins,
+		closeWait: closeWait,
 	}
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
 	}
 	if m.terminals == nil {
-		p, err := newTmux(ctx, cfg)
-		if err != nil {
-			return nil, err
+		if cfg.Holder == nil {
+			m.terminals = noHolder{}
+		} else {
+			m.terminals = cfg.Holder.Provider()
+			// Its terminals went with the run before: the reconciler says so now, not at its
+			// next tick. Only a kick: this runs on the caller's goroutine.
+			cfg.Holder.OnRun(func(ptyholder.Info) { m.kickReconcile() })
 		}
-		m.terminals = p
 	}
 	for _, q := range cfg.Opened.Quarantined {
 		m.journal(state.Entry{Event: "state", Outcome: "quarantined", Detail: q.Error()})
@@ -257,22 +269,28 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	return m, nil
 }
 
-func newTmux(ctx context.Context, cfg Config) (*tmux.Provider, error) {
-	acct, err := tmux.LookupAccount(ctx, cfg.EngineUID)
-	if err != nil {
-		return nil, fmt.Errorf("resources: %w", err)
-	}
-	bin := cfg.TmuxBin
-	if bin == "" {
-		if bin, err = exec.LookPath("tmux"); err != nil {
-			bin = "tmux"
-		}
-	}
-	sock := cfg.TmuxSock
-	if sock == "" {
-		sock = tmux.DefaultSocket()
-	}
-	return tmux.New(tmux.Config{Runner: &tmux.ExecRunner{Bin: bin, Sock: sock}, Bin: bin, Sock: sock, User: acct}), nil
+// HolderArgs is what a holder is started with, before its socket's path, to hold its
+// terminals' screens within lim.
+func HolderArgs(lim screen.Limits) []string { return ptyholder.LimitArgs(lim) }
+
+// noHolder is the terminal provider of an engine that was given no holder: it has no
+// terminals and says so.
+type noHolder struct{}
+
+var errNoHolder = resource.Errorf(resource.ErrUnavailable, "terminal service is not running", "")
+
+func (noHolder) Capabilities(context.Context) provider.Capabilities {
+	return provider.Capabilities{Provider: "holder", Reason: "terminal service is not running", Has: map[provider.Capability]bool{}}
+}
+func (noHolder) Create(context.Context, string, resource.TerminalSpec) (resource.TerminalStatus, error) {
+	return resource.TerminalStatus{}, errNoHolder
+}
+func (noHolder) Observe(context.Context, map[string]resource.TerminalLocal) (map[string]resource.TerminalStatus, []string, error) {
+	return nil, nil, errNoHolder
+}
+func (noHolder) Stop(context.Context, string) error { return errNoHolder }
+func (noHolder) Adopt(context.Context, string) (resource.TerminalStatus, error) {
+	return resource.TerminalStatus{}, errNoHolder
 }
 
 func (m *Manager) Run(ctx context.Context) {
@@ -595,8 +613,7 @@ func (m *Manager) Close() {
 		go func() { defer wg.Done(); f() }()
 	}
 	wg.Wait()
-	m.stopViews()
-	m.closeCopies(m.closeWait)
+	m.closeCopies()
 	// Bounded: an attach client that cannot be reaped must not keep a revoked engine from exiting.
 	released := make(chan struct{})
 	go func() { m.attWG.Wait(); m.bgWG.Wait(); close(released) }()

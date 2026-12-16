@@ -43,8 +43,8 @@ check "go-test: the full run, locally: no persistent cache volume" not_called "t
 check "go-test: the full run, locally: no volume is created" not_called "volume create"
 LEM_GO_TEST_RACE=cp gorun -run TestFoo
 check "go-test: LEM_GO_TEST_RACE=cp, even with a selection: no persistent cache volume" not_called "type=volume"
-LEM_GO_TEST_TMUX=3.8a gorun -run TestFoo
-check "go-test: LEM_GO_TEST_TMUX, even with a selection: no persistent cache volume" not_called "type=volume"
+LEM_GO_TEST_RACE=engine gorun -run TestFoo
+check "go-test: LEM_GO_TEST_RACE=engine, even with a selection: no persistent cache volume" not_called "type=volume"
 gorun -run TestFoo ./internal/cp/
 check "go-test: the inner loop, locally: the checkout's cache volume on GOCACHE" \
   called "type=volume,src=lem-go-cache-$LEM_CHECKOUT_ID,dst=/home/lem/.cache/go-build"

@@ -75,7 +75,7 @@ func (in *Installer) insideLemDarwin(ctx context.Context) bool {
 		return false
 	}
 	jobs := map[int]bool{}
-	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.engineUnit(), in.Layout.legacyEngineUnit()} {
+	for _, u := range []string{in.Layout.tmuxUnit(), in.Layout.holderUnit(), in.Layout.engineUnit(), in.Layout.legacyEngineUnit()} {
 		st, err := in.Systemd.Show(ctx, u)
 		if err != nil {
 			return true

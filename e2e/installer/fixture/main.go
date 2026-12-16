@@ -9,9 +9,11 @@
 //	serve     HTTPS file server for install.sh (the container has no route
 //	          out) and an enrollment control plane that approves at once
 //	gen-cert  a test CA and a certificate for 127.0.0.1
-//	holder-start  start the terminal holder as the engine will: this binary as
+//	holder-start  start the terminal holder as the engine does: this binary as
 //	          the holder, under the user's service manager
 //	pty-holder    that holder; it has no emulator and creates no terminal
+//	holder-term   create: make a terminal in the user's holder and print its
+//	          id; status ID: print running, exited or gone
 //	holder-probe  SOCKET answered|refused: connect as whoever runs it and say
 //	          whether the holder answered a hello
 package main
@@ -40,6 +42,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -67,6 +70,8 @@ func main() {
 		os.Exit(ptyholder.Main(os.Args[2:], os.Stderr, nil))
 	case "holder-probe":
 		err = holderProbe(os.Args[2:])
+	case "holder-term":
+		err = holderTerm(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -108,6 +113,40 @@ func holderStart() error {
 	}
 	fmt.Printf("holder %d on %s\n", info.PID, sock)
 	return nil
+}
+
+// Through the engine's client, checks and all: what the engine's terminals will go through.
+func holderTerm(args []string) error {
+	sock, err := holderSocket()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := &ptyholder.Client{Socket: sock}
+	switch {
+	case len(args) == 1 && args[0] == "create":
+		id := resource.NewID(resource.PrefixTerminal, time.Now())
+		if _, _, err := c.Create(ctx, id, "", 80, 24); err != nil {
+			return err
+		}
+		fmt.Println(id)
+		return nil
+	case len(args) == 2 && args[0] == "status":
+		_, t, err := c.Status(ctx, args[1])
+		switch {
+		case ptyholder.CodeOf(err) == ptyholder.CodeNotFound:
+			fmt.Println("gone")
+		case err != nil:
+			return err
+		case t.Running:
+			fmt.Println("running")
+		default:
+			fmt.Println("exited")
+		}
+		return nil
+	}
+	return fmt.Errorf("usage: holder-term create | status ID")
 }
 
 // Without the client's own checks, which would stop another user before the holder could:

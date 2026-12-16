@@ -6,135 +6,93 @@ package resources
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func clients(e *env, id string) int { return e.srv.Clients(e.t, "lem-"+id) }
+func clients(e *env, id string) int { return e.hold.info(id).Subscribers }
 
 func waitClients(t *testing.T, e *env, id string, n int, d time.Duration) {
 	t.Helper()
-	if !tmuxtest.Eventually(d, func() bool { return clients(e, id) == n }) {
-		t.Fatalf("clients of %s: %d, want %d within %v", id, clients(e, id), n, d)
+	if !eventually(d, func() bool { return clients(e, id) == n }) {
+		t.Fatalf("subscribers of %s: %d, want %d within %v", id, clients(e, id), n, d)
 	}
 }
 
-func TestTerminalScrollRedraws(t *testing.T) {
+// An attachment is a snapshot stream: the terminal as it stands first, between a begin and an
+// end, then the program's own bytes from the place the snapshot was cut at, and the shell's
+// exit as the stream's last word.
+func TestAttachmentIsSnapshotThenOutput(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	s, _ := e.attach(id)
-	defer s.Close()
 	out := collect(s)
-	waitClients(t, e, id, 1, 3*time.Second)
-	if _, err := s.Write([]byte("seq 1 3000\r")); err != nil {
+	if _, err := s.Write([]byte("echo before-$((6*7))\r")); err != nil {
 		t.Fatal(err)
 	}
-	// Wait on the pane's screen, not the client's bytes: tmux sends a client what
-	// draws the screen, so a line scrolled off within one read is never sent.
-	done := regexp.MustCompile(`(?m)^3000\n\$ *$`)
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		screen, err := e.srv.Run("capture-pane", "-p", "-t", "=lem-"+id+":")
-		return err == nil && done.MatchString(screen)
-	}) {
-		screen, _ := e.srv.Run("capture-pane", "-p", "-t", "=lem-"+id+":")
-		t.Fatalf("seq did not finish; the pane shows:\n%s", screen)
+	if !eventually(10*time.Second, func() bool { return out.has("before-42") }) {
+		t.Fatalf("no output: %q", out.text())
 	}
-	// The typed command's echo may or may not have been sent.
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		out.mu.Lock()
-		defer out.mu.Unlock()
-		b := out.buf.String()
-		return strings.Count(b, "3000") > strings.Count(b, "seq 1 3000")
-	}) {
-		t.Fatal("no output reached the client")
+	_ = s.Close()
+	<-out.eof
+	out.mu.Lock()
+	first := out.dats[0]
+	out.mu.Unlock()
+	if len(first) != 2 || first[0] != wire.TagSnapshot || first[1] != wire.SnapshotBegin {
+		t.Fatalf("the first DAT is not a snapshot's begin: %q", first)
 	}
-	pos := 0
-	for round, gap := range []time.Duration{0, 1500 * time.Millisecond, 0} {
-		time.Sleep(gap)
-		for _, n := range []int{3, 2, 2, 3, 2, 3, 2, 3} {
-			t0 := time.Now()
-			s.Scroll(n)
-			ran := time.Since(t0)
-			pos += n
-			want := fmt.Sprintf("[%d/", pos)
-			if !tmuxtest.Eventually(2*time.Second, func() bool { return out.has(want) }) {
-				t.Fatalf("round %d: scrolled to %d, and the client shows no %s", round, pos, want)
-			}
-			t.Logf("round %d: scroll %d to %d: tmux call %v, redraw %v", round, n, pos, ran.Round(time.Millisecond), time.Since(t0).Round(time.Millisecond))
-		}
-	}
-}
 
-// tmux answers an OSC 52 query itself, from its newest paste buffer, when
-// set-clipboard is on; a hook deleting the buffer still loses the race (3.2a to
-// 3.5a), so Lem keeps it off. B stands for the far end of an ssh.
-func TestTerminalCopyQueryUnanswered(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	a := e.createTerminal("a")
-	b := e.createTerminal("b")
-	sa, _ := e.attach(a)
-	defer sa.Close()
-	sb, _ := e.attach(b)
-	defer sb.Close()
-	outA, outB := collect(sa), collect(sb)
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitClients(t, e, b, 1, 3*time.Second)
-	query := func(mark string) string {
-		t.Helper()
-		// "secret-copy" in base64. Raw mode, so a reply is read as it comes.
-		if _, err := sa.Write([]byte(`printf '\033]52;c;%s\007' c2VjcmV0LWNvcHk=; echo copied-` + mark + `-$((6*7))` + "\r")); err != nil {
-			t.Fatal(err)
-		}
-		if !tmuxtest.Eventually(3*time.Second, func() bool { return outA.has("copied-" + mark + "-42") }) {
-			t.Fatal("terminal A did not copy")
-		}
-		cmd := `stty raw -echo; printf '\033]52;c;?\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\n'); stty sane; echo "` + mark + `[$r]"` + "\r"
-		if _, err := sb.Write([]byte(cmd)); err != nil {
-			t.Fatal(err)
-		}
-		re := regexp.MustCompile(mark + `\[([A-Za-z0-9+/=]*)\]`)
-		var got string
-		if !tmuxtest.Eventually(6*time.Second, func() bool {
-			outB.mu.Lock()
-			defer outB.mu.Unlock()
-			m := re.FindStringSubmatch(outB.buf.String())
-			if m != nil {
-				got = m[1]
-			}
-			return m != nil
-		}) {
-			t.Fatalf("terminal B's query never finished (%s)", mark)
-		}
-		raw, err := base64.StdEncoding.DecodeString(got)
-		if err != nil {
-			t.Fatalf("%s: %q: %v", mark, got, err)
-		}
-		return string(raw)
+	// A second attachment is drawn what the first one saw happen, from the snapshot alone.
+	s2, _ := e.attach(id)
+	out2 := collect(s2)
+	if !eventually(10*time.Second, func() bool { return out2.has("before-42") }) {
+		t.Fatalf("the snapshot does not hold what was printed before it: %q", out2.text())
 	}
-	if v := e.srv.Must(t, "show-options", "-s", "-v", "set-clipboard"); v == "on" {
-		t.Fatalf("set-clipboard is on after attach: tmux answers OSC 52 queries")
+	out2.mu.Lock()
+	open := false
+	for _, p := range out2.dats {
+		switch {
+		case p[0] == wire.TagSnapshot && p[1] == wire.SnapshotBegin:
+			open = true
+		case p[0] == wire.TagSnapshot && p[1] == wire.SnapshotEnd:
+			open = false
+		case p[0] == wire.TagSnapshot && !open:
+			t.Errorf("a chunk outside a snapshot: %q", p)
+		case p[0] == tagStdout && open:
+			t.Errorf("output inside a snapshot: %q", p)
+		}
+		if len(p) > wire.MaxSnapshotChunk {
+			t.Errorf("a DAT of %d bytes", len(p))
+		}
 	}
-	if got := query("off"); strings.Contains(got, "]52") {
-		t.Fatalf("terminal B's OSC 52 query was answered: %q (terminal A copied c2VjcmV0LWNvcHk=)", got)
+	out2.mu.Unlock()
+	if _, err := s2.Write([]byte("exit 3\r")); err != nil {
+		t.Fatal(err)
 	}
-	e.srv.Must(t, "set-option", "-s", "set-clipboard", "on")
-	if got := query("on"); !strings.Contains(got, "]52;") || !strings.Contains(got, "c2VjcmV0LWNvcHk=") {
-		t.Fatalf("the probe cannot see a leak: with set-clipboard on, B read %q", got)
+	select {
+	case <-out2.eof:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream outlived the shell")
+	}
+	if got := string(s2.Exit()); got != `{"exit_code":3}` {
+		t.Fatalf("the stream's last word: %q", got)
+	}
+	if !eventually(5*time.Second, func() bool {
+		e.m.Reconcile(context.Background())
+		r := e.row(id)
+		return r.Terminal.Status.State == resource.TermExited && r.Terminal.Status.ExitCode != nil && *r.Terminal.Status.ExitCode == 3
+	}) {
+		t.Fatalf("the record after the exit: %+v", e.row(id).Terminal.Status)
 	}
 }
 
@@ -147,7 +105,7 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 	waitClients(t, e, id, 1, 3*time.Second)
 	_ = s.Close()
 	waitClients(t, e, id, 0, time.Second)
-	if !tmuxtest.Eventually(time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+	if !eventually(time.Second, func() bool { return e.m.Attached(id) == 0 }) {
 		t.Fatal("slot not released")
 	}
 
@@ -161,7 +119,7 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 	}
 	waitClients(t, e, id, 0, 2*time.Second)
 
-	var streams []*attach.Stream
+	var streams []*TermStream
 	for i := 0; i < 8; i++ {
 		st, _ := e.attach(id)
 		streams = append(streams, st)
@@ -185,7 +143,7 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 			t.Fatalf("stream %d survived terminal.stop", i)
 		}
 	}
-	if !tmuxtest.Eventually(2*time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+	if !eventually(2*time.Second, func() bool { return e.m.Attached(id) == 0 }) {
 		t.Fatalf("attach processes left: %d", e.m.Attached(id))
 	}
 	if err := openTerm(e, e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); resource.CodeOf(err) != resource.ErrNotFound {
@@ -209,10 +167,15 @@ func TestNothingLeaks(t *testing.T) {
 	out := collect(s)
 	waitClients(t, e, id, 1, 3*time.Second)
 	_, _ = s.Write([]byte("echo TYPED_CANARY_$((6*7))\r"))
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return out.has("TYPED_CANARY_42") }) {
+	if !eventually(3*time.Second, func() bool { return out.has("TYPED_CANARY_42") }) {
 		t.Fatal("no echo")
 	}
 	_ = s.Close()
+	// The attachment is let go by its reader, a moment after the close.
+	<-out.eof
+	if !eventually(5*time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+		t.Fatal("the closed attachment is still listed")
+	}
 
 	var msgs [][]byte
 	enc := func(ch string, v any) {
@@ -232,7 +195,7 @@ func TestNothingLeaks(t *testing.T) {
 	r.ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	enc(wire.ChanControl, r)
 	all := bytes.Join(msgs, []byte("\n"))
-	for _, secret := range []string{"TYPED_CANARY", "cwdcanary", "lem-trm_", "tmux.sock", e.srv.Sock, "/bin/sh"} {
+	for _, secret := range []string{"TYPED_CANARY", "cwdcanary", "lem-trm_", "holder.sock", e.hold.sock, "/bin/sh"} {
 		if bytes.Contains(all, []byte(secret)) {
 			t.Errorf("%q reached a control message:\n%s", secret, all)
 		}

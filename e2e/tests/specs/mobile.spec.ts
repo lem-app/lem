@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Chromium only: touches are CDP's Input.dispatchTouchEvent. tmux runs with
-// its mouse option off, so wheel reports pass through to the pane.
+// Chromium only: touches are CDP's Input.dispatchTouchEvent.
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures.ts';
-import { createTerminal, machineId, relayOnly, resourceFrame, signIn, tab, typeIn } from '../lib/lem.ts';
+import { createTerminal, machineId, resourceFrame, signIn, typeIn } from '../lib/lem.ts';
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 
@@ -40,23 +39,22 @@ const rowAt = (f: Frame, y: number) =>
     return (rows[Math.floor(((y - s.top) * rows.length) / s.height)]?.textContent ?? '').trimEnd();
   }, y);
 
-const viewLineAt = (f: Frame, x: number, y: number) =>
-  f.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.lem-hl')?.textContent?.trimEnd() ?? '', { x, y });
-
-test('a phone: 80 columns, a drag at the prompt opens the history under the finger and typing comes back, a full-screen program gets cursor keys, a mouse program gets wheel reports where the finger is', async ({ page }) => {
+test('a phone: 80 columns, a drag at the prompt scrolls the terminal\'s own scrollback under the finger and typing comes back, a drag over a full-screen program types nothing', async ({ page }) => {
   test.setTimeout(180_000);
   await signIn(page);
   const t = await createTerminal(page, await machineId(page, 'a'));
   const f = await resourceFrame(page, t);
   const cdp = await page.context().newCDPSession(page);
+  const rows = f.locator('.lem-test-rows');
 
   const mark = `sz${Date.now() % 100000}`;
   await typeIn(page, f, `echo ${mark} $(stty size) ${mark}\r`, new RegExp(`${mark} \\d+ \\d+ ${mark}`));
-  const size = new RegExp(`${mark} (\\d+) (\\d+) ${mark}`).exec(await f.locator('.lem-test-rows').innerText());
+  const size = new RegExp(`${mark} (\\d+) (\\d+) ${mark}`).exec(await rows.innerText());
   const cols = Number(size?.[2]);
   expect(cols, 'columns the shell has on a 390 px phone').toBeGreaterThanOrEqual(80);
 
-  // [n/m] is tmux's copy-mode indicator: the drag must not enter copy mode.
+  // The scrollback is the frame's own: the drag asks the machine for nothing and shows no
+  // history view over the terminal.
   await typeIn(page, f, 'seq 1 400 | sed s/^/n-/\r', 'n-400');
   const g = await grid(f);
   const ch = g.height / g.rows;
@@ -66,106 +64,22 @@ test('a phone: 80 columns, a drag at the prompt opens the history under the fing
   const held = await rowAt(f, y0);
   expect(held).toMatch(/^n-\d+$/);
   await drag(page, cdp, f, x, y0, y1);
-  await expect(f.locator('.lem-history')).toBeVisible();
-  await expect(f.locator('.lem-live')).toBeVisible();
-  const under = Number(/^n-(\d+)$/.exec(await viewLineAt(f, x, y1))?.[1]);
-  expect(Math.abs(under - Number(held.slice(2))), `the line under the finger (${held} at the start)`).toBeLessThanOrEqual(1);
-  await expect(f.locator('.lem-history .lem-hl', { hasText: /^n-1$/ })).toHaveCount(1);
-  await expect(f.locator('.lem-test-rows')).not.toContainText(/\[\d+\/\d+\]/);
+  await expect(rows).not.toContainText('n-400');
+  await expect(f.locator('.lem-history')).toBeHidden();
+  const under = Number(/^n-(\d+)$/.exec(await rowAt(f, y1))?.[1]);
+  expect(Math.abs(under - Number(held.slice(2))), `the line under the finger (${held} at the start)`).toBeLessThanOrEqual(2);
 
   await page.keyboard.type('echo live-$((40+2))\r');
-  await expect(f.locator('.lem-history')).toBeHidden();
-  await expect(f.locator('.lem-test-rows')).toContainText('live-42');
+  await expect(rows).toContainText('live-42');
+  await expect(rows).toContainText('n-400');
 
-  // On the alternate screen the drag is Up keys; sleep's terminal echoes them.
-  await typeIn(page, f, 'printf "\\033[?1049hfull-%s\\n" $((3*7)); sleep 6; printf "\\033[?1049l"\r', 'full-21');
+  // On the alternate screen there is no scrollback to show, and the drag is not turned
+  // into keys: sleep's terminal would echo them.
+  await typeIn(page, f, 'printf "\\033[?1049hfull-%s\\n" $((3*7)); sleep 4; printf "\\033[?1049l"; echo back-$((4*4))\r', 'full-21');
   await drag(page, cdp, f, x, y0, y0 + 4 * ch);
-  await expect(f.locator('.lem-test-rows')).toContainText('^[[A');
-  await expect(f.locator('.lem-test-rows')).not.toContainText(/\[\d+\/\d+\]/);
+  await expect(rows).toContainText('back-16', { timeout: 15_000 });
+  await expect(rows).not.toContainText('^[[A');
   await expect(f.locator('.lem-history')).toBeHidden();
-  // The echoed Ups then reach the shell's line editor; Ctrl+C clears them.
-  await expect(f.locator('.lem-test-rows')).not.toContainText('full-21', { timeout: 15_000 });
-  await page.keyboard.press('Control+c');
-
-  // The markers are computed so the typed command line does not match them.
-  await typeIn(page, f, 'clear; printf "\\033[?1000h\\033[?1006hgo-%s\\n" $((6*7)); stty raw -echo; timeout 8 cat -v; stty sane; printf "\\033[?1000l\\033[?1006l\\nend-%s\\n" $((5*5))\r', 'go-42');
-  const h = await grid(f);
-  const cw = h.width / cols;
-  const hch = h.height / h.rows;
-  await drag(page, cdp, f, h.left + 9.5 * cw, h.top + 4.5 * hch, h.top + 7.9 * hch);
-  await expect(f.locator('.lem-test-rows')).toContainText('end-25', { timeout: 15_000 });
-  const got = await f.locator('.lem-test-rows').innerText();
-  const reports = [...got.matchAll(/\^\[\[<(\d+);(\d+);(\d+)M/g)];
-  expect(reports.length, got).toBe(3);
-  for (const [, b, col, row] of reports) {
-    expect([b, col]).toEqual(['64', '10']);
-    expect(Number(row)).toBeGreaterThanOrEqual(5);
-    expect(Number(row)).toBeLessThanOrEqual(8);
-  }
-});
-
-// Times, in ms, from the first touchmove to the view showing, and from each
-// later touchmove to the view's next scroll.
-async function timedOpen(page: Page, cdp: CDPSession, f: Frame, x: number, y0: number, y1: number) {
-  await f.evaluate(() => {
-    const m = { moves: [] as number[], shown: 0, lag: [] as number[], pending: 0, lines: [] as number[] };
-    (window as unknown as { __m: typeof m }).__m = m;
-    const hv = document.querySelector('.lem-history') as HTMLElement;
-    window.addEventListener('touchmove', () => {
-      const now = performance.now();
-      m.moves.push(now);
-      if (m.shown !== 0 && m.pending === 0) m.pending = now;
-    }, { capture: true });
-    hv.addEventListener('scroll', () => {
-      if (m.pending !== 0) m.lag.push(performance.now() - m.pending);
-      m.pending = 0;
-    }, { passive: true });
-    new MutationObserver(() => {
-      if (!hv.hidden && m.shown === 0) m.shown = performance.now();
-      m.lines.push(hv.querySelectorAll('.lem-hl').length);
-    }).observe(hv, { attributes: true, childList: true, subtree: true });
-  });
-  await drag(page, cdp, f, x, y0, y1);
-  // The second drag scrolls the already open view.
-  await drag(page, cdp, f, x, y0, y1);
-  await page.waitForTimeout(500);
-  return f.evaluate(() => {
-    const m = (window as unknown as { __m: { moves: number[]; shown: number; lag: number[]; lines: number[] } }).__m;
-    const lag = [...m.lag].sort((a, b) => a - b);
-    return {
-      firstPaintMs: m.shown === 0 ? -1 : Math.round(m.shown - (m.moves[0] ?? 0)),
-      stepLagMs: { median: Math.round(lag[Math.floor(lag.length / 2)] ?? -1), max: Math.round(lag.at(-1) ?? -1), steps: lag.length },
-      lines: m.lines.at(-1) ?? 0,
-    };
-  });
-}
-
-// A measurement: the asserts are sanity bounds only; the numbers go to annotations.
-test('the history view at the prompt: time to first paint, and scroll steps without the network, direct and relayed', async ({ page }) => {
-  test.setTimeout(240_000);
-  await signIn(page);
-  const t = await createTerminal(page, await machineId(page, 'a'));
-  let f = await resourceFrame(page, t);
-  const cdp = await page.context().newCDPSession(page);
-  for (const path of ['direct', 'relay'] as const) {
-    if (path === 'relay') {
-      await relayOnly(page, t);
-      await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-      f = await resourceFrame(page, t);
-    }
-    await typeIn(page, f, `seq 1 3000 | sed s/^/${path}-/\r`, `${path}-3000`);
-    const g = await grid(f);
-    const ch = g.height / g.rows;
-    const r = await timedOpen(page, cdp, f, g.width / 2, g.top + 3.5 * ch, g.top + 23.5 * ch);
-    test.info().annotations.push({ type: `history-${path}`, description: JSON.stringify(r) });
-    console.log(`history-${path}`, JSON.stringify(r));
-    expect(r.firstPaintMs, `${path}: the view never showed`).toBeGreaterThanOrEqual(0);
-    expect(r.stepLagMs.steps, `${path}: the open view did not scroll`).toBeGreaterThan(0);
-    // A scroll step is local to the page, never a round trip.
-    expect(r.stepLagMs.median, `${path}: ${JSON.stringify(r)}`).toBeLessThan(50);
-    await page.keyboard.type('echo live\r');
-    await expect(f.locator('.lem-history')).toBeHidden();
-  }
 });
 
 // The on-screen keyboard is emulated as Android's Chrome shows one: a shorter

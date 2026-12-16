@@ -23,7 +23,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -593,7 +592,7 @@ func TestAppShareEndClosesGuestStreams(t *testing.T) {
 				}
 				return
 			}
-			if !tmuxtest.Eventually(5*time.Second, closed) {
+			if !eventually(5*time.Second, closed) {
 				t.Fatal("the guest's WebSocket and response outlived the share")
 			}
 			select {
@@ -645,7 +644,7 @@ func TestHeldClosesGuestWebSockets(t *testing.T) {
 	if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) {
 		t.Fatalf("precondition: %v", err)
 	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
+	if !eventually(5*time.Second, func() bool {
 		select {
 		case <-gu.Done():
 			return true
@@ -770,7 +769,7 @@ func TestAppPresence(t *testing.T) {
 	}
 	seq1 := snap.Seq
 	gl.end()
-	if !tmuxtest.Eventually(5*time.Second, func() bool { snap, _ = e.m.Snapshot(); return len(snap.AttachedBy) == 1 && snap.Seq > seq1 }) {
+	if !eventually(5*time.Second, func() bool { snap, _ = e.m.Snapshot(); return len(snap.AttachedBy) == 1 && snap.Seq > seq1 }) {
 		t.Fatalf("after the guest's lease ended: %+v", snap.AttachedBy)
 	}
 	if snap.AttachedBy[0].Sub != owner.Subject || snap.Seq <= seq1 {

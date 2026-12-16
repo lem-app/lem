@@ -148,14 +148,18 @@ hashes="$(while read -r f s a; do
   h_of "$f" "$s" $a || echo FAIL
 done <<<"$(specs)")"
 check "deps: every dependency stage hashes (pinned bases, named files only)" \
-  bash -c '! grep -q FAIL <<<"$1" && [ "$(grep -cE "^[0-9a-f]{64}$" <<<"$1")" = 9 ]' _ "$hashes"
+  bash -c '! grep -q FAIL <<<"$1" && [ "$(grep -cE "^[0-9a-f]{64}$" <<<"$1")" = 7 ]' _ "$hashes"
 check "deps: each spec is an image of its own (each Dockerfile's .dockerignore differs)" \
-  bash -c '[ "$(sort -u <<<"$1" | grep -c .)" = 9 ]' _ "$hashes"
+  bash -c '[ "$(sort -u <<<"$1" | grep -c .)" = 7 ]' _ "$hashes"
 h_pw="$(h_of $E2E playwright-deps)"
 h_rtpw="$(h_of $RTF playwright-deps)"
 h_go="$(h_of $E2E go-deps)"
-h_gt="$(h_of docker/go.Dockerfile go-deps TMUX=)"
-check "deps: the build arguments are an input" test "$h_gt" != "$(h_of docker/go.Dockerfile go-deps TMUX=3.8a)"
+h_gt="$(h_of docker/go.Dockerfile go-deps)"
+# Planted: a build argument in the Go image's dependency stage.
+plant_variant() { sed -i 's|^RUN go mod download && go mod verify$|ARG VARIANT=\nRUN go mod download \&\& go mod verify|' "$TREE/docker/go.Dockerfile"; }
+plant_variant
+check "deps: the build arguments are an input" test "$(h_of docker/go.Dockerfile go-deps VARIANT=)" != "$(h_of docker/go.Dockerfile go-deps VARIANT=a)"
+deps_tree
 # Planted: one byte of a lockfile.
 printf 'x' >>"$TREE/e2e/tests/pnpm-lock.yaml"
 check "deps: one byte of e2e/tests/pnpm-lock.yaml changes the e2e Playwright image" test "$(h_of $E2E playwright-deps)" != "$h_pw"
@@ -163,13 +167,13 @@ check "deps: ... and not the runtime suite's" test "$(h_of $RTF playwright-deps)
 deps_tree
 sed -i '$ s/.$/x/' "$TREE/go.sum"
 check "deps: one byte of go.sum changes the Go images" \
-  bash -c '[ "$1" != "$2" ] && [ "$3" != "$4" ]' _ "$(h_of $E2E go-deps)" "$h_go" "$(h_of docker/go.Dockerfile go-deps TMUX=)" "$h_gt"
+  bash -c '[ "$1" != "$2" ] && [ "$3" != "$4" ]' _ "$(h_of $E2E go-deps)" "$h_go" "$(h_of docker/go.Dockerfile go-deps)" "$h_gt"
 deps_tree
 sed -i 's/^RUN go mod download && go mod verify$/RUN go mod download \&\& go mod verify \&\& true/' "$TREE/$E2E"
 check "deps: a dependency stage's text is an input" test "$(h_of $E2E go-deps)" != "$h_go"
 deps_tree
 sed -i 's/^FROM node:26-bookworm-slim@sha256:c/FROM node:26-bookworm-slim@sha256:d/' "$TREE/docker/go.Dockerfile"
-check "deps: the digest of a stage it copies from is an input" test "$(h_of docker/go.Dockerfile go-deps TMUX=)" != "$h_gt"
+check "deps: the digest of a stage it copies from is an input" test "$(h_of docker/go.Dockerfile go-deps)" != "$h_gt"
 deps_tree
 echo 'RUN true' >>"$TREE/$E2E"
 check "deps: a later stage is not an input" test "$(h_of $E2E playwright-deps)" = "$h_pw"
@@ -334,20 +338,23 @@ deps_reset
 publish $E2E go-deps $DG1 "$GOOD_ID" "$GH_ISS" lem-app/lem refs/heads/main push -
 check "deps: a digest main signed with no hash (lem-control's) is refused" test -z "$(deps_run -- lem_deps_contexts $E2E)"
 
-# Exact build arguments: each tmux variant matches only its own.
+# Exact build arguments: each variant of a stage matches only its own.
 deps_reset
-for v in "" 3.8a 3.2a; do
-  h="$(h_of docker/go.Dockerfile go-deps "TMUX=$v")"
+plant_variant
+VSPECS="$(printf 'docker/go.Dockerfile go-deps VARIANT=%s\n' "" a b)"
+with_specs() { LEM_DEPS_SPECS="$VSPECS"; "$@"; }
+for v in "" a b; do
+  h="$(h_of docker/go.Dockerfile go-deps "VARIANT=$v")"
   d="sha256:$(printf '%s' "v$v" | sha256sum | cut -c1-64)"
   echo "$REPO_DEPS:deps-$h $d" >>"$D/registry"
   echo "$REPO_DEPS@$d" >>"$D/pullable"
   echo "$REPO_DEPS@$d $GOOD_ID $GH_ISS lem-app/lem refs/heads/main push lem-deps-hash=$h" >>"$D/signatures"
 done
-for v in "" 3.8a 3.2a; do
-  out="$(deps_run -- lem_deps_contexts docker/go.Dockerfile "TMUX=$v")"
-  check "deps: TMUX=$v takes its own image only" test "$out" = "$(expect_ctx go-deps "sha256:$(printf '%s' "v$v" | sha256sum | cut -c1-64)")"
+for v in "" a b; do
+  out="$(deps_run -- with_specs lem_deps_contexts docker/go.Dockerfile "VARIANT=$v")"
+  check "deps: VARIANT=$v takes its own image only" test "$out" = "$(expect_ctx go-deps "sha256:$(printf '%s' "v$v" | sha256sum | cut -c1-64)")"
 done
-check "deps: no build arguments take none of the tmux images" test -z "$(deps_run -- lem_deps_contexts docker/go.Dockerfile)"
+check "deps: no build arguments take none of the variants' images" test -z "$(deps_run -- with_specs lem_deps_contexts docker/go.Dockerfile)"
 # Planted: a build argument in a hashed stage that the job does not pass.
 deps_tree
 sed -i 's|^RUN go mod download && go mod verify$|ARG GOFLAGS_EXTRA\nRUN go mod download \&\& go mod verify|' "$TREE/$E2E"

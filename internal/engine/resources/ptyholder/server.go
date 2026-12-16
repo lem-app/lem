@@ -236,7 +236,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		cfg.version = Version
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
-		procs: hostProcs, setsize: pty.Setsize,
+		procs: hostProcs, setsize: setWinsize,
 		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
@@ -580,7 +580,7 @@ func (s *Server) create(m createMsg) (TermInfo, *Error) {
 	if s.noEmulator.Load() {
 		return TermInfo{}, errf(CodeUnsupported, "the terminal emulator cannot run in this holder")
 	}
-	cwd, err := hostuser.ResolveCwd(m.Cwd, s.cfg.User.UID, s.cfg.User.Home, nil)
+	cwd, err := hostuser.ResolveCwd(m.Cwd, s.cfg.User.UID, s.cfg.User.Home)
 	if err != nil {
 		var re *resource.Error
 		if errors.As(err, &re) {

@@ -17,7 +17,7 @@ func (m *Manager) Snapshot() (wire.InventorySnapshot, bool) {
 		Grants: m.shareItems(st), AttachedBy: m.attachedBy()}, true
 }
 
-// An allowlist built field by field: nothing else (cwd, tmux names, PIDs, pins, addresses)
+// An allowlist built field by field: nothing else (cwd, session names, PIDs, pins, addresses)
 // may leave the engine.
 func (m *Manager) items(st *state.State) []wire.InventoryItem {
 	out := make([]wire.InventoryItem, 0, len(st.Resources))

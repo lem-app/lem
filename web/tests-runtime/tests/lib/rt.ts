@@ -319,6 +319,23 @@ export async function go(page: Page, path: string): Promise<void> {
   );
 }
 
+/** Safari's keyboard as iOS shows one: it covers the page, the layout viewport stays, and only the
+ * visual viewport shrinks, to `left` px (null: the keyboard goes). Neither harness browser has it. */
+export async function safariKeyboard(page: Page, left: number | null): Promise<void> {
+  await page.evaluate((left) => {
+    const w = window as unknown as { __vv?: PropertyDescriptor };
+    if (left === null) {
+      if (w.__vv !== undefined) Object.defineProperty(window, 'visualViewport', w.__vv);
+      delete w.__vv;
+    } else {
+      w.__vv ??= Object.getOwnPropertyDescriptor(window, 'visualViewport') ?? Object.getOwnPropertyDescriptor(Window.prototype, 'visualViewport');
+      const fake = Object.assign(new EventTarget(), { height: left, width: innerWidth, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+    }
+    dispatchEvent(new Event('resize'));
+  }, left);
+}
+
 /** The page scrolls inside its own scroller, not the document, so the viewport
  * is made as tall as the page for the shot. */
 export async function screenshotPage(page: Page, path: string): Promise<void> {

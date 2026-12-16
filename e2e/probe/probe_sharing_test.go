@@ -599,8 +599,8 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 	if w.bT.SYN.Cols != 80 || w.bT.SYN.Rows != 24 {
 		t.Errorf("the view opened at %dx%d, not at the owner's window (80x24)", w.bT.SYN.Cols, w.bT.SYN.Rows)
 	}
-	if w.bT.SYN.Scroll || !w.bT.SYN.History {
-		t.Errorf("the view's SYN reply: %+v (want history, no scroll)", w.bT.SYN)
+	if w.bT.SYN.Scroll || w.bT.SYN.History || !w.bT.SYN.Snapshot {
+		t.Errorf("the view's SYN reply: %+v (want a snapshot stream, which offers no scroll and no history)", w.bT.SYN)
 	}
 	if w.bT.SYN.Copy {
 		t.Errorf("the view's SYN reply says copy true for a guest, whose attachment never carries them")
@@ -640,11 +640,9 @@ func (w *shareWorld) viewOnly(t *testing.T) {
 			}
 		}
 	}
-	// Coalesced: one line may name several events after "Lem: ".
-	if out, err := w.aT1.Until(`"\"Bob\" joined (viewing)"`, 10*time.Second, func(s string) bool {
-		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (viewing)`)
-	}); err != nil {
-		t.Errorf("the owner's terminal never showed bob joining: %v\n%q", err, Plain(out)[max(0, len(Plain(out))-400):])
+	// Told beside the grid, by a notice, and never written into the terminal.
+	if err := w.aT1.Told("Bob", 25*time.Second, wire.NoticeJoinedViewing); err != nil {
+		t.Errorf("the owner's frame was never told of bob joining: %v", err)
 	}
 
 	_ = w.aT1.Type("echo live-" + m + "\r")
@@ -901,10 +899,8 @@ func (w *shareWorld) typist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bob's control attachment: %v", err)
 	}
-	if out, err := aTT.Until(`"\"Bob\" joined (can type)"`, 10*time.Second, func(s string) bool {
-		return strings.Contains(Plain(s), "Lem: ") && strings.Contains(Plain(s), `"Bob" joined (can type)`)
-	}); err != nil {
-		t.Errorf("the owner's terminal never showed bob joining to type: %v %q", err, Plain(out))
+	if err := aTT.Told("Bob", 25*time.Second, wire.NoticeJoinedTyping); err != nil {
+		t.Errorf("the owner's frame was never told of bob joining to type: %v", err)
 	}
 	m := mark()
 	_ = bTT.Type("echo typed-$((6*7))-" + m + "\r")
@@ -926,7 +922,7 @@ func (w *shareWorld) typist(t *testing.T) {
 	if got, _ := Find(as(t, w.bob).Shared(), s.ID); got.State != "left" {
 		t.Errorf("bob's view after leaving: %+v", got)
 	}
-	if _, err := aTT.Until(`"\"Bob\" left"`, 10*time.Second, func(s string) bool { return strings.Contains(Plain(s), `"Bob" left`) }); err != nil {
+	if err := aTT.Told("Bob", 25*time.Second, wire.NoticeLeft, wire.NoticeLeftTyped); err != nil {
 		t.Errorf("the owner's terminal never showed bob leaving: %v", err)
 	}
 	oc.Close()
@@ -1043,10 +1039,8 @@ func (w *shareWorld) capsRevoke(t *testing.T) {
 		return p.Online && dave
 	})
 	if aTC != nil {
-		if _, err := aTC.Until("bob's leave line", 10*time.Second, func(s string) bool {
-			return regexp.MustCompile(`Lem: [^\r\n]*"Bob" left`).MatchString(Plain(s))
-		}); err != nil {
-			t.Errorf("the owner's terminal never showed bob leaving TC: %q", regexp.MustCompile(`Lem: [^\r\n]*`).FindAllString(Plain(aTC.Output()), -1))
+		if err := aTC.Told("Bob", 25*time.Second, wire.NoticeLeft, wire.NoticeLeftTyped); err != nil {
+			t.Errorf("the owner's frame was never told of bob leaving TC: %v", err)
 		}
 	}
 }

@@ -47,7 +47,7 @@ svplant() { # file, sed script
   rm -rf "$SVD" && cp -r .github/workflows "$SVD" && sed -i "$2" "$SVD/$1"
   ! cmp -s ".github/workflows/$1" "$SVD/$1" && ! verdicts_ok "$SVD" 2>/dev/null
 }
-check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-race-cp, go-harness, go-tmux, go-tmux-32a]/'
+check "suite verdicts guard: a job missing from go.yml's verdict's needs fails" svplant go.yml 's/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-harness\]$/    needs: [reuse, go, go-race-cp, go-harness]/'
 check "suite verdicts guard: a new job in bundle.yml its verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: a new job with a capital in its id that bundle.yml's verdict does not need fails" svplant bundle.yml '/^  verdict:$/i\  Extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n'
 check "suite verdicts guard: the verdict on !cancelled() fails" svplant installer.yml 's/^    if: always()$/    if: ${{ !cancelled() }}/'
@@ -132,7 +132,7 @@ svtplant() { # which (1 lem-green, 2 ci-full-green.sh, 3 ci-reuse.sh), sed scrip
   ! sv_tables_ok "${f[@]}" 2>/dev/null
 }
 check "suite verdicts guard: lem-green reading go.yml's shards fails" \
-  svtplant 1 's/^go\.yml|go|go verdict$/go.yml|go|go;go (tmux 3.8);go (tmux 3.2a)/'
+  svtplant 1 's/^go\.yml|go|go verdict$/go.yml|go|go;go (harness tests)/'
 check "suite verdicts guard: ci-full-green.sh reading a shard beside bundle.yml's verdict fails" \
   svtplant 2 's/^bundle\.yml|bundle|bundle verdict$/bundle.yml|bundle|bundle verdict;bundle (part 1)/'
 check "suite verdicts guard: ci-reuse.sh reading an installer shard for its verdict fails" \
@@ -141,7 +141,7 @@ check "suite verdicts guard: ci-reuse.sh reading an installer shard for its verd
 # The checkers name no shard, so the jobs each suite runs are pinned here:
 # a job, lane or shard added or dropped fails until this list changes with
 # it. Each `k/N` set in the names is whole, 1 to N.
-SV_PINNED='go.yml|go;go (harness tests);go (tmux 3.2a);go (tmux 3.8);go -race (control plane, protocol);go -race (engine, installer);go verdict;reuse
+SV_PINNED='go.yml|go;go (harness tests);go -race (control plane, protocol);go -race (engine, installer);go verdict;reuse
 e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e verdict
 runtime-e2e.yml|reuse;runtime-e2e (chromium 1/5);runtime-e2e (chromium 2/5);runtime-e2e (chromium 3/5);runtime-e2e (chromium 4/5);runtime-e2e (chromium 5/5);runtime-e2e (firefox 1/4);runtime-e2e (firefox 2/4);runtime-e2e (firefox 3/4);runtime-e2e (firefox 4/4);runtime-e2e verdict;runtime-e2e (webkit 1/6);runtime-e2e (webkit 2/6);runtime-e2e (webkit 3/6);runtime-e2e (webkit 4/6);runtime-e2e (webkit 5/6);runtime-e2e (webkit 6/6)
 bundle.yml|bundle (part 1);bundle (part 2);bundle (part 3);bundle (part 4);bundle (part 5);bundle verdict;reuse
@@ -220,8 +220,8 @@ svpplant() { # file, sed script
 check "suite verdicts guard: a runtime-e2e shard dropped fails" svpplant runtime-e2e.yml '/^          - "webkit 6\/6"$/d'
 check "suite verdicts guard: a runtime-e2e shard renumbered fails" svpplant runtime-e2e.yml 's/^          - "firefox 4\/4"$/          - "firefox 4\/5"/'
 check "suite verdicts guard: an e2e lane dropped fails" svpplant e2e.yml '/^          - "cut"$/d'
-check "suite verdicts guard: go (tmux 3.2a) removed from go.yml fails" \
-  svpplant go.yml '/^  go-tmux-32a:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux, go-tmux-32a\]$/    needs: [reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux]/'
+check "suite verdicts guard: go (harness tests) removed from go.yml fails" \
+  svpplant go.yml '/^  go-harness:$/,/^  verdict:$/{/^  verdict:$/!d}; s/^    needs: \[reuse, go, go-race-cp, go-race-engine, go-harness\]$/    needs: [reuse, go, go-race-cp, go-race-engine]/'
 check "suite verdicts guard: an installer distro added fails" svpplant installer.yml 's/^        distro: \[debian12, ubuntu2204, alma9\]$/        distro: [debian12, ubuntu2204, alma9, debian13]/'
 check "suite verdicts guard: runtime-e2e.yml's exclude rewritten to drop a shard on main fails" \
   svpplant runtime-e2e.yml "s/ || '\[\]') }}\$/ || '[{\"part\":\"webkit 6\/6\"}]') }}/"

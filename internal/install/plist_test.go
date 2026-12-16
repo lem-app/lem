@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const templateDir = "../engine/resources/internal/tmux/units"
+const templateDir = "../units"
 
 func readTemplate(t *testing.T, name string) []byte {
 	t.Helper()
