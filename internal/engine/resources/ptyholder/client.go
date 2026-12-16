@@ -215,6 +215,9 @@ const (
 	// A typist's subscription only: a text the program asked to put on the clipboard. It is
 	// no part of the output and of no snapshot, and is passed on once.
 	EventCopy
+	// On a view that hands snapshots on in pieces (Pieces): the next piece of the snapshot's
+	// text, Size of it in all, in order and with nothing else between them.
+	EventSnapshotPiece
 )
 
 type Event struct {
@@ -230,6 +233,9 @@ type Event struct {
 	Held bool
 	// EventSnapshot and EventSize.
 	Cols, Rows uint16
+	// EventSnapshot: how many bytes its text has; on a view that hands it on in pieces, Data
+	// is empty and the text follows as that many bytes of EventSnapshotPiece.
+	Size int
 	// EventExit.
 	ExitCode *int
 	Signal   string
@@ -240,9 +246,11 @@ type Event struct {
 type View struct {
 	conn net.Conn
 	r    io.Reader
-	// A snapshot being put together.
-	snap *Event
-	want int
+	// A snapshot being put together, or on a view that hands it on in pieces, one being
+	// passed on.
+	snap   *Event
+	want   int
+	pieces bool
 	// A typist's.
 	win *window
 }
@@ -334,6 +342,10 @@ func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
 	return &Typist{View: View{conn: conn, r: conn, win: newWindow()}}, nil
 }
 
+// Pieces has every snapshot from here on handed on as it comes, piece by piece, and not
+// gathered whole first: whoever passes it on holds no more of it than a piece at a time.
+func (v *View) Pieces() { v.pieces = true }
+
 // Next waits for the next event. After an error, or an EventExit, there are no more.
 func (v *View) Next() (Event, error) {
 	ev, err := v.next()
@@ -353,21 +365,35 @@ func (v *View) next() (Event, error) {
 		if err != nil {
 			return Event{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 		}
+		// Pieces already handed on cannot be taken back: nothing but the rest of the snapshot,
+		// and a typist's account of its input, may come before its end.
+		if v.pieces && v.snap != nil && typ != msgSnapData && typ != msgTaken {
+			return Event{}, fmt.Errorf("%w: a message of type %d inside a snapshot", ErrUnreachable, typ)
+		}
 		switch typ {
 		case msgSnap:
 			var m snapMsg
 			if json.Unmarshal(body, &m) != nil || m.Bytes < 0 || m.Bytes > maxSnapshot {
 				return Event{}, fmt.Errorf("%w: a snapshot that is not understood", ErrUnreachable)
 			}
-			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows, Held: m.Held}
+			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows, Held: m.Held, Size: m.Bytes}
 			if m.Bytes == 0 {
 				v.snap = nil
 				return ev, nil
 			}
 			v.snap, v.want = &ev, m.Bytes
+			if v.pieces {
+				return ev, nil
+			}
 		case msgSnapData:
 			if v.snap == nil || len(body) > v.want {
 				return Event{}, fmt.Errorf("%w: snapshot data out of place", ErrUnreachable)
+			}
+			if v.pieces {
+				if v.want -= len(body); v.want == 0 {
+					v.snap = nil
+				}
+				return Event{Kind: EventSnapshotPiece, Data: body}, nil
 			}
 			v.snap.Data = append(v.snap.Data, body...)
 			if v.want -= len(body); v.want == 0 {

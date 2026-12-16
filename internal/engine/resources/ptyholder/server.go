@@ -95,8 +95,8 @@ type Server struct {
 	// The emulator cannot make a screen for any terminal, and said why once.
 	noEmulator atomic.Bool
 
-	snapMu                       sync.Mutex
-	snapView, snapType, snapPeak int64
+	snapMu           sync.Mutex
+	snapAll, snapPeak int64
 }
 
 // making is a terminal on its way: done closes when it is there, has failed, or was ended
@@ -141,38 +141,42 @@ func (s *Server) reserve(n int64, view bool) bool {
 
 func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
 
-// chargeSnap counts n bytes of a snapshot on its way to a subscriber, whatever the bound.
-func (s *Server) chargeSnap(n int64, view bool) {
+// reserveShot counts n more bytes of terminal t's snapshots unless a bound would be passed,
+// with t.mu held. force counts them whatever the bounds: a terminal's last snapshots, at its
+// shell's exit.
+//
+// A snapshot is held whole until the slowest subscriber it was given to has it, and a guest
+// who can type decides how large the terminal's are (a screen of 1000 by 1000 cells whose
+// colours alternate is described in some 58 MiB). So each terminal's first is let through
+// past the bound, up to twice it in all: one terminal's, however large, does not keep
+// another's waiting, and every terminal can be drawn. Past its first, a terminal has at most
+// half the bound, and all terminals together the bound. Subscribers owed a snapshot at the
+// same moment share one, so eight attachments of one terminal cost one snapshot, not eight.
+func (s *Server) reserveShot(t *term, n int64, force bool) bool {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
-	if view {
-		s.snapView += n
-	} else {
-		s.snapType += n
+	bound := s.lim.Snapshots
+	switch {
+	case force:
+	case t.shots == 0:
+		if s.snapAll+n > 2*bound {
+			return false
+		}
+	case s.snapAll+n > bound || t.shots+n > bound/2:
+		return false
 	}
-	s.snapPeak = max(s.snapPeak, s.snapView+s.snapType)
+	s.snapAll += n
+	t.shots += n
+	s.snapPeak = max(s.snapPeak, s.snapAll)
+	return true
 }
 
-// reserveSnap counts n bytes of a snapshot unless the bound would be passed. A quarter of the
-// bound is the typists' alone, and one typist's snapshot goes whatever its size when no other
-// typist's is on its way: a bound that one snapshot exceeds must not keep every typist out.
-func (s *Server) reserveSnap(n int64, view bool) bool {
+// freeShot gives back n bytes of t's snapshots, with t.mu held.
+func (s *Server) freeShot(t *term, n int64) {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
-	all, bound := s.snapView+s.snapType, s.lim.Snapshots
-	if view {
-		if all+n > bound-bound/4 {
-			return false
-		}
-		s.snapView += n
-	} else {
-		if all+n > bound && s.snapType > 0 {
-			return false
-		}
-		s.snapType += n
-	}
-	s.snapPeak = max(s.snapPeak, s.snapView+s.snapType)
-	return true
+	s.snapAll -= n
+	t.shots -= n
 }
 
 func (s *Server) logf(format string, args ...any) {
@@ -555,7 +559,7 @@ func (s *Server) screens() (n int, bytes uint64) {
 func (s *Server) stats() Stats {
 	n, screens := s.screens()
 	s.snapMu.Lock()
-	snaps, snapPeak := s.snapView+s.snapType, s.snapPeak
+	snaps, snapPeak := s.snapAll, s.snapPeak
 	s.snapMu.Unlock()
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
 		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), Pauses: s.pauses.Load(),

@@ -95,8 +95,8 @@ func (e *env) fill(id string) {
 	<-c.eof
 }
 
-// A snapshot is held whole for a browser that takes it. One that takes none of it has its
-// attachment ended, and what was held for it let go.
+// A snapshot is kept, in the holder, for a browser that takes it. One that takes none of it has
+// its attachment ended, and what was kept for it let go.
 func TestSnapshotIsNotHeldForABrowserThatTakesNone(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -110,78 +110,7 @@ func TestSnapshotIsNotHeldForABrowserThatTakesNone(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("an attachment whose browser took nothing of its snapshot was kept")
 	}
-	if !eventually(5*time.Second, func() bool {
-		e.m.tsMu.Lock()
-		defer e.m.tsMu.Unlock()
-		return e.m.snapHeld == 0
-	}) {
-		t.Fatal("the snapshot is still counted as held")
-	}
 	waitClients(t, e, id, 0, 5*time.Second)
-}
-
-// The snapshots fed to browsers at once are bounded, and none of the owner's is refused for
-// it: an attachment past the bound waits, and is drawn once there is room. One closed while
-// it waits takes no room with it.
-func TestOwnersSnapshotWaitsForRoom(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	e.m.hooks.snapshotStall = 5 * time.Minute
-	e.m.hooks.snapshotBudget = 1 << 20
-	id, other := e.createTerminal("t"), e.createTerminal("other")
-	e.fill(id)
-	at := func() (held int64, waiting int) {
-		e.m.tsMu.Lock()
-		defer e.m.tsMu.Unlock()
-		return e.m.snapHeld, len(e.m.snapWait)
-	}
-	first := e.attachAt(id, provider.AttachView, 80, 24)
-	if !eventually(5*time.Second, func() bool { held, _ := at(); return held > 1<<20 }) {
-		t.Fatal("the terminal's snapshot is smaller than the test needs")
-	}
-	waits := func(n int) {
-		t.Helper()
-		if !eventually(5*time.Second, func() bool { _, w := at(); return w == n }) {
-			_, w := at()
-			t.Fatalf("%d snapshots wait for room, want %d", w, n)
-		}
-	}
-	second := e.attachAt(id, provider.AttachView, 80, 24)
-	c := collect(second)
-	waits(1)
-	third := e.attachAt(id, provider.AttachView, 80, 24)
-	waits(2)
-	select {
-	case <-second.Done():
-		t.Fatal("the owner's attachment was refused for want of room")
-	case <-time.After(300 * time.Millisecond):
-	}
-	if c.snapshots() != 0 {
-		t.Fatal("a snapshot was fed past the bound")
-	}
-	// Nothing anyone needs is held while they wait: a terminal is sized and typed in, and the
-	// one already being fed goes on.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = e.size(other)
-		_ = third.Close()
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("a waiting snapshot keeps others from the manager")
-	}
-	waits(1)
-	collect(first)
-	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
-		t.Fatal("the owner's attachment that waited was not drawn once there was room")
-	}
-	if !eventually(5*time.Second, func() bool { held, w := at(); return held == 0 && w == 0 }) {
-		held, w := at()
-		t.Fatalf("%d bytes are still held and %d wait", held, w)
-	}
-	waitClients(t, e, id, 2, 5*time.Second)
 }
 
 // An attachment that ended while it was taking a new subscription for its size keeps none:
@@ -285,14 +214,12 @@ func TestOpeningAFrameSizesTheTerminal(t *testing.T) {
 	}
 }
 
-// What guests hold of their snapshots, and how slowly they take them, keeps none from the
+// What guests are sent of their snapshots, and how slowly they take them, keeps none from the
 // owner: an attachment of the owner's is made and drawn afresh beside them, at that terminal
-// and at one that is not shared. A guest that takes a piece now and then has its attachment
-// ended, though it never stops for long.
+// and at one that is not shared.
 func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	e.m.hooks.snapshotBudget = 2 << 20
 	e.m.hooks.snapshotFirst, e.m.hooks.snapshotRate = time.Minute, 1<<20
 	id, alone := e.createTerminal("t"), e.createTerminal("alone")
 	e.fill(id)
@@ -300,23 +227,9 @@ func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
 	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "Ada").State != resource.OpSucceeded {
 		t.Fatal("share.grant")
 	}
-	held := func() int64 {
-		e.m.tsMu.Lock()
-		defer e.m.tsMu.Unlock()
-		return e.m.snapHeldGuests
-	}
-	// One guest's is always let in; it is past the guests' share by itself, and past what
-	// would be left of one bound for everyone.
+	// Two guest tabs that take nothing of their snapshots.
 	g := e.guestAttach(id, shrA, guest, provider.AttachView)
-	if !eventually(5*time.Second, func() bool { return held() > 1<<20 }) {
-		t.Fatalf("the guest holds %d bytes: less than the test needs", held())
-	}
-	second := e.guestAttach(id, shrA, guest, provider.AttachView)
-	select {
-	case <-second.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("guests held more than their share")
-	}
+	e.guestAttach(id, shrA, guest, provider.AttachView)
 	for _, at := range []string{alone, id} {
 		s := e.attachAt(at, provider.AttachControl, 80, 24)
 		c := collect(s)
@@ -331,9 +244,6 @@ func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
 		if !eventually(10*time.Second, func() bool { return c.snapshots() == 2 && c.has("back-42") }) {
 			t.Fatalf("the owner's frame was not drawn afresh beside a guest: %d snapshots", c.snapshots())
 		}
-	}
-	if held() == 0 {
-		t.Fatal("the guest held nothing any more: the test shows nothing")
 	}
 	_ = g.Close()
 }
