@@ -869,6 +869,40 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 	})
 }
 
+// A typist that stalled and waits on a snapshot has little on its way. That does not make it
+// the one the program runs for: beside it a typist in step is waited for as it is alone, and
+// is sent every byte once and no second snapshot. Pause is far longer than the machine could
+// keep the reader here from its turn, so nothing but the rule decides.
+func TestStalledTypistDoesNotSetThePace(t *testing.T) {
+	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20, Pause: 30 * time.Second}
+	h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	stalled, err := h.c.Type(ctx(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stalled.Close() })
+	waitFor(t, "the second typist", func() bool { return h.status(id).Subscribers == 2 })
+	// Nothing reads the second one. The first takes its time over each read.
+	f.rest.Store(int64(time.Millisecond))
+	want := flood(t, ty, 30000)
+	total := h.settled(id, want, f)
+	f.mu.Lock()
+	output, first := f.output, f.first
+	f.mu.Unlock()
+	if f.snapshots() != 1 || first+output != total || f.failed() != nil {
+		t.Errorf("beside a stalled typist the one in step was sent %d snapshots and %d of %d bytes as output (%v)", f.snapshots(), first+output, total, f.failed())
+	}
+	// And the stalled one did fall out, or the test shows nothing.
+	late := h.joined(follow(&stalled.View))
+	h.settled(id, want, late)
+	if late.snapshots() < 2 {
+		t.Errorf("the stalled typist was sent %d snapshots: it never fell out", late.snapshots())
+	}
+}
+
 // pooled is a holder inside the test whose screens are the emulator's, in a pool the test can
 // ask what it holds.
 func pooled(t *testing.T, lim screen.Limits, holder Limits) (*holderProc, *screen.Pool) {
