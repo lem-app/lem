@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { COARSE_QUERY } from '@/lib/viewport';
@@ -130,5 +130,114 @@ describe('Dialog', () => {
     expect(d.open).toBe(true);
     unmount();
     expect(d.open).toBe(false);
+  });
+});
+
+// jsdom lays nothing out: the dialog's box and its content's places are given, the content moving
+// up as the dialog scrolls.
+function laidOut(d: HTMLDialogElement, box: { top: number; bottom: number }, place: (el: Element) => number) {
+  let scroll = 0;
+  Object.defineProperty(d, 'scrollTop', {
+    configurable: true,
+    get: () => scroll,
+    set: (v: number) => (scroll = Math.max(0, v)),
+  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === d) return DOMRect.fromRect({ x: 0, y: box.top, width: 390, height: box.bottom - box.top });
+    return DOMRect.fromRect({ x: 20, y: place(this) - scroll, width: 350, height: 36 });
+  });
+}
+
+describe('Dialog above an on-screen keyboard', () => {
+  function phone() {
+    const vv = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, scale: 1 });
+    vi.stubGlobal('visualViewport', vv);
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerHeight', 844);
+    // Safari on iOS: only the visual viewport shrinks, and it may be scrolled.
+    return (height: number, offsetTop = 0, scale = 1) =>
+      act(() => {
+        Object.assign(vv, { height, offsetTop, scale });
+        vv.dispatchEvent(new Event('resize'));
+      });
+  }
+
+  function Form({ error }: { error: boolean }) {
+    return (
+      <Dialog open onOpenChange={() => {}}>
+        <DialogHeader>
+          <DialogTitle>New terminal</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <input aria-label="Machine" />
+          <input aria-label="Name" aria-describedby={error ? 'name-error' : undefined} />
+          {error && <p id="name-error">Taken.</p>}
+        </DialogBody>
+        <DialogFooter>
+          <button type="submit">Create</button>
+        </DialogFooter>
+      </Dialog>
+    );
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('sits in the part the keyboard leaves, no taller, scrolling, without the inset; and goes back', () => {
+    const keyboard = phone();
+    render(<Form error={false} />);
+    const d = dialogEl();
+    expect(d.getAttribute('style')).toBeNull();
+    keyboard(340, 60);
+    expect(d.style.top).toBe('60px');
+    expect(d.style.bottom).toBe(`${844 - 60 - 340}px`);
+    expect(d.style.maxHeight).toBe('340px');
+    expect(d.style.overflowY).toBe('auto');
+    expect(d.style.paddingBottom).toBe('0px');
+    expect(d.hasAttribute('data-keyboard')).toBe(true);
+    // The body no longer shrinks: the dialog scrolls instead.
+    expect(screen.getByLabelText('Name').parentElement?.className).toContain('in-data-keyboard:shrink-0');
+    d.scrollTop = 80;
+    keyboard(844);
+    expect(d.getAttribute('style') ?? '').toBe('');
+    expect(d.hasAttribute('data-keyboard')).toBe(false);
+    expect(d.scrollTop, 'kept scrolled, the top would stay cut off').toBe(0);
+  });
+
+  it('nothing changes when pinch-zoomed, which is no keyboard', () => {
+    const keyboard = phone();
+    render(<Form error={false} />);
+    keyboard(422, 100, 2);
+    expect(dialogEl().getAttribute('style')).toBeNull();
+  });
+
+  it('scrolls the focused field into view as the keyboard comes up, as the focus moves, and with its error line', async () => {
+    const keyboard = phone();
+    const { rerender } = render(<Form error={false} />);
+    const d = dialogEl();
+    const machine = screen.getByLabelText('Machine');
+    const name = screen.getByLabelText('Name');
+    const at: Record<string, number> = { Machine: 40, Name: 380, 'name-error': 380 + 36 };
+    laidOut(d, { top: 0, bottom: 340 }, (el) => at[el.getAttribute('aria-label') ?? el.id] ?? 0);
+    act(() => name.focus());
+    keyboard(340);
+    const inView = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= 340;
+    };
+    expect(inView(name), 'the field under the keyboard').toBe(true);
+    act(() => machine.focus());
+    expect(inView(machine), 'the field the focus moved to').toBe(true);
+    act(() => name.focus());
+    expect(inView(name)).toBe(true);
+    rerender(<Form error />);
+    const error = document.getElementById('name-error') as HTMLElement;
+    expect(inView(error), 'not yet scrolled: the test would prove nothing').toBe(false);
+    // The observer reports in a microtask.
+    await act(async () => {});
+    expect(inView(error), 'the error line under the keyboard').toBe(true);
+    expect(inView(name)).toBe(true);
   });
 });

@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activityDialog, go, open, screenshotPage, signIn, tab } from '../lib/rt.ts';
+import { D, RES, activityDialog, go, open, safariKeyboard, screenshotPage, signIn, tab } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 300_000 });
@@ -338,4 +338,33 @@ test('screens: enrollment', async ({ page }) => {
   await expect(page.getByText('new-box has joined and is online.')).toBeVisible();
   await shot(page, '44-enroll-joined');
   await page.unroute(`${D}/v1/machines`);
+});
+
+// What shows above Safari's keyboard: the visible part only, as it comes up and scrolled to the end.
+test('screens: dialogs above the keyboard', async ({ page }) => {
+  for (const width of [320, 390]) {
+    const left = 340;
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, 'u1', '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA');
+    await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
+    for (const [item, name, file] of [
+      ['New terminal', 'New terminal', 'new-terminal'],
+      ['Connect an app', 'Connect an app', 'connect-app'],
+    ] as const) {
+      await banner(page).getByRole('button', { name: 'Create', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Create' }).getByRole('button', { name: new RegExp(`^${item}`) }).click();
+      const d = page.getByRole('dialog', { name });
+      await expect(d).toBeVisible();
+      await safariKeyboard(page, left);
+      await page.waitForTimeout(400);
+      const clip = { x: 0, y: 0, width, height: left };
+      await page.screenshot({ path: `${OUT}/40-keyboard-${file}-${width}.png`, clip });
+      await d.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${OUT}/40-keyboard-${file}-${width}-end.png`, clip });
+      await safariKeyboard(page, null);
+      await page.keyboard.press('Escape');
+      await expect(d).toBeHidden();
+    }
+  }
 });

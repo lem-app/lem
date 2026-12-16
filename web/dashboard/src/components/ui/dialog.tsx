@@ -11,13 +11,15 @@ import {
   createContext,
   useContext,
   useId,
+  useEffect,
   useLayoutEffect,
   useRef,
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import { cn } from '@/lib/utils';
-import { coarseNow } from '@/lib/viewport';
+import { coarseNow, useKeyboardViewport, type KeyboardViewport } from '@/lib/viewport';
 
 const Ids = createContext<{ title: string; description: string }>({ title: '', description: '' });
 
@@ -43,6 +45,42 @@ function hide(el: HTMLDialogElement): void {
   if (!el.open) return;
   if (typeof el.close === 'function') el.close();
   else el.removeAttribute('open');
+}
+
+// Safari on iOS covers the page with its keyboard and leaves the layout viewport as it is, and the
+// root is locked against scrolling, so it cannot bring a field into view itself: the dialog moves
+// into the part left visible and scrolls as a whole there, as that part can be too short for even
+// its title and buttons (an iPad, a phone on its side). The home indicator's inset is under the
+// keyboard.
+function aboveKeyboard(kb: KeyboardViewport): CSSProperties {
+  return {
+    top: kb.top,
+    bottom: Math.max(0, window.innerHeight - kb.top - kb.height),
+    maxHeight: kb.height,
+    overflowY: 'auto',
+    paddingBottom: 0,
+  };
+}
+
+const MARGIN = 12;
+
+// By hand, not scrollIntoView: that also pans Safari's visual viewport, which moves the dialog.
+function reveal(dialog: HTMLDialogElement): void {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || el === dialog || !dialog.contains(el)) return;
+  // The field together with its error line.
+  const parts = [el];
+  for (const id of (el.getAttribute('aria-describedby') ?? '').split(/\s+/)) {
+    const d = id === '' ? null : document.getElementById(id);
+    if (d !== null && dialog.contains(d)) parts.push(d);
+  }
+  const rects = parts.map((p) => p.getBoundingClientRect());
+  const top = Math.min(...rects.map((r) => r.top));
+  const bottom = Math.max(...rects.map((r) => r.bottom));
+  const box = dialog.getBoundingClientRect();
+  if (bottom > box.bottom - MARGIN) {
+    dialog.scrollTop += Math.min(bottom - box.bottom + MARGIN, top - box.top - MARGIN);
+  } else if (top < box.top + MARGIN) dialog.scrollTop -= box.top + MARGIN - top;
 }
 
 const sizes = {
@@ -80,6 +118,29 @@ export function Dialog({
     if (open) show(el);
     else hide(el);
   }, [open]);
+  const keyboard = useKeyboardViewport();
+  const kb = open ? keyboard : null;
+  const up = kb !== null;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    // Its scroll is kept by overflow: hidden, and would cut off the top once the keyboard is down.
+    if (!up) el.scrollTop = 0;
+    else reveal(el);
+  }, [up, kb?.top, kb?.height]);
+  // A field taking the focus with the keyboard already up, and an error line coming in.
+  useEffect(() => {
+    const el = ref.current;
+    if (el === null || !up) return;
+    const again = () => reveal(el);
+    el.addEventListener('focusin', again);
+    const errors = new MutationObserver(again);
+    errors.observe(el, { childList: true, subtree: true, attributeFilter: ['aria-describedby'] });
+    return () => {
+      el.removeEventListener('focusin', again);
+      errors.disconnect();
+    };
+  }, [up]);
   // Closed before unmount, while still in the document, so the focus goes back where it was.
   useLayoutEffect(() => {
     const el = ref.current;
@@ -102,6 +163,8 @@ export function Dialog({
         sizes[size],
         className,
       )}
+      data-keyboard={up ? '' : undefined}
+      style={kb !== null ? aboveKeyboard(kb) : undefined}
       onCancel={(e) => {
         e.preventDefault();
         onOpenChange(false);
@@ -162,7 +225,15 @@ export function DialogDescription({ className, ...props }: ComponentProps<'p'>) 
 
 export function DialogBody({ className, ...props }: ComponentProps<'div'>) {
   return (
-    <div className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-2', className)} {...props} />
+    <div
+      className={cn(
+        // Above a keyboard the dialog scrolls as a whole (aboveKeyboard): squeezed, the body could
+        // shrink to nothing.
+        'flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-2 in-data-keyboard:shrink-0',
+        className,
+      )}
+      {...props}
+    />
   );
 }
 

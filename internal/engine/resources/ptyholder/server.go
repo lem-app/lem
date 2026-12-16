@@ -245,7 +245,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		cfg.version = Version
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
-		procs: hostProcs, setsize: pty.Setsize,
+		procs: hostProcs, setsize: setWinsize,
 		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
