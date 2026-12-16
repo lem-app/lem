@@ -10,7 +10,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, go, signIn } from '../lib/rt.ts';
+import { D, go, safariKeyboard, signIn } from '../lib/rt.ts';
 
 // An iPad Air's page in portrait, Safari's bars taken off; a short one.
 const TABLET = { width: 820, height: 1106 };
@@ -292,4 +292,44 @@ test("an offset Safari's keyboard left the page at goes back to 0 once the keybo
   await page.evaluate(() => window.scrollTo(0, 50));
   await expect.poll(() => page.evaluate(() => Math.round(scrollY)), 'a later offset: back to 0').toBe(0);
   await page.evaluate(() => document.getElementById('stand-in')?.remove());
+});
+
+// The dialog is pinned to the bottom of the layout viewport, which Safari's keyboard covers, and
+// the root cannot scroll to reveal a field.
+async function dialogAboveKeyboard(page: Page, open: string, submit: string, left: number) {
+  await page.getByRole('banner').getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Create' }).getByRole('button', { name: new RegExp(`^${open}`) }).click();
+  const d = page.getByRole('dialog', { name: open === 'New terminal' ? 'New terminal' : 'Connect an app' });
+  await expect(d).toBeVisible();
+  const name = d.getByLabel('Name', { exact: true });
+  await expect(name).toBeFocused();
+  const before = await d.boundingBox();
+  await safariKeyboard(page, left);
+  const visible = async (what: string) => {
+    const r = await d.locator(what === 'field' ? ':focus' : `button:has-text("${submit}")`).first().boundingBox();
+    return r !== null && r.y >= -0.5 && r.y + r.height <= left + 0.5;
+  };
+  await expect.poll(() => visible('field'), `${open}: the focused field above the keyboard`).toBe(true);
+  const box = await d.boundingBox();
+  expect(box !== null && box.y >= -0.5 && box.y + box.height <= left + 0.5, `${open}: the dialog inside the visible part`).toBe(true);
+  // The buttons and the title: on screen, or reached by scrolling the dialog.
+  await d.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  expect(await visible('submit'), `${open}: ${submit} reached by scrolling`).toBe(true);
+  await d.evaluate((el) => (el.scrollTop = 0));
+  const title = await d.getByRole('heading').first().boundingBox();
+  expect(title !== null && title.y >= -0.5, `${open}: the title reached by scrolling`).toBe(true);
+  await safariKeyboard(page, null);
+  await expect.poll(() => d.boundingBox(), `${open}: back in its place`).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(d).toBeHidden();
+}
+
+test("a dialog's field and buttons stay above Safari's keyboard, on a phone and on its side", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, 'u1', '/machines/m_01JDX5Q0Z8K3M4N5P6R7S8T9MA');
+  await expect(page.getByRole('list', { name: 'Terminals' })).toBeVisible();
+  await dialogAboveKeyboard(page, 'New terminal', 'Create terminal', 340);
+  await dialogAboveKeyboard(page, 'Connect an app', 'Connect and open', 340);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await dialogAboveKeyboard(page, 'New terminal', 'Create terminal', 150);
 });
