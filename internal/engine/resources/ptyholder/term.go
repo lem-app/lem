@@ -1158,23 +1158,6 @@ func (s *sub) run() {
 			s.shotAt++
 			s.snapBytes -= int64(len(f))
 			s.writing, s.writingSnap, s.writingShot = int64(len(f)), true, s.shot
-		case len(s.q) > 0 && s.rows != nil && s.q[0][0] == msgExit && !s.rows.flushed:
-			// The screen as the shell left it, before its exit.
-			t.mu.Unlock()
-			for {
-				p, _ := s.rowsNext(true)
-				if p == nil {
-					break
-				}
-				_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-				if _, err := s.conn.Write(p); err != nil {
-					return
-				}
-			}
-			t.mu.Lock()
-			s.rows.flushed = true
-			t.mu.Unlock()
-			continue
 		case len(s.q) > 0:
 			f, s.q[0] = s.q[0], nil
 			s.q = s.q[1:]
@@ -1765,10 +1748,12 @@ func (t *term) wait() {
 		done()
 	}
 	bye := jsonFrame(msgExit, exitMsg{ExitCode: t.exitCode, Signal: t.signal})
+	finals := t.lastFrames()
 	for s := range t.subs {
 		if s.last {
 			continue // the screen failed in a snapshot, and said so to every subscriber
 		}
+		t.sendLast(s, finals[s])
 		if s.stale {
 			// Still owed the screen: a guest that had no room for it, or one the screen had
 			// none to give. It is never told of the exit in place of the screen: what it has

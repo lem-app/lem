@@ -98,8 +98,8 @@ type rowPump struct {
 	// A frame being written, the pieces left of it.
 	pieces [][]byte
 	bad    int
-	// The last frame was sent after the shell exited.
-	flushed bool
+	// The shell exited: no frame is made but the last.
+	ended bool
 	lastAck uint64
 }
 
@@ -215,7 +215,7 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 		p.pieces = p.pieces[1:]
 		return f, 0
 	}
-	if scr == nil {
+	if scr == nil || p.ended && !force {
 		return nil, 0
 	}
 	if !force {
@@ -425,3 +425,56 @@ func (s *sub) ring() {
 	s.enqueue(f)
 }
 
+// lastFrames is the screen as the shell left it, for each subscriber of frames, made before
+// the screen goes at the exit: what is still on its way of a frame, then one frame made now.
+// mu is held, and let go while the frames are made.
+func (t *term) lastFrames() map[*sub][][]byte {
+	var subs []*sub
+	for s := range t.subs {
+		if s.rows != nil && !s.last && !s.stale && !s.gone {
+			subs = append(subs, s)
+		}
+	}
+	scr, _ := t.scr.(framer)
+	if len(subs) == 0 || scr == nil {
+		return nil
+	}
+	t.mu.Unlock()
+	defer t.mu.Lock()
+	out := map[*sub][][]byte{}
+	now := time.Now()
+	for _, s := range subs {
+		out[s] = s.rows.final(scr, now)
+	}
+	return out
+}
+
+// sendLast queues a subscriber's last frame before its exit. mu is held.
+func (t *term) sendLast(s *sub, pieces [][]byte) {
+	if s.rows == nil || pieces == nil {
+		return
+	}
+	for _, p := range pieces {
+		t.srv.charge(int64(len(p)))
+		s.enqueue(p)
+	}
+}
+
+// final is what is left of the frame being written, then one frame made now, whatever the
+// window: one, and no more, since a frame forced on a live screen is made anew at every ask.
+func (p *rowPump) final(scr framer, now time.Time) [][]byte {
+	p.mu.Lock()
+	out := p.pieces
+	p.pieces, p.ended = nil, true
+	p.mu.Unlock()
+	f, _ := p.next(scr, now, true)
+	if f == nil {
+		return out
+	}
+	out = append(out, f)
+	p.mu.Lock()
+	out = append(out, p.pieces...)
+	p.pieces = nil
+	p.mu.Unlock()
+	return out
+}
