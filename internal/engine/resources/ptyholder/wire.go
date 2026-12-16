@@ -157,6 +157,9 @@ type Stats struct {
 	Screens uint64 `json:"screens"`
 	// Snapshots sent to subscribers that had fallen behind.
 	Resyncs int64 `json:"resyncs"`
+	// Times a typist fell behind for want of room that others' output held, not for what
+	// waited for it alone: what viewers or other terminals cost it.
+	TypistsCrowdedOut int64 `json:"typists_crowded_out"`
 	// Bytes of snapshots on their way to subscribers now, and the most there ever were.
 	Snapshots     int64 `json:"snapshots"`
 	SnapshotsPeak int64 `json:"snapshots_peak"`

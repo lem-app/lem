@@ -92,7 +92,9 @@ func TestViewersCannotKeepTheTypistOut(t *testing.T) {
 
 // Viewers that take nothing fill their own part of the terminal's bound and no more: the
 // typist, which reads, is never made to fall behind for them. Its own queue is one a reader in
-// step keeps under: the program is not held back for it.
+// step keeps under: the program is not held back for it. A machine too busy to run the typist's
+// reader may make it fall behind for its own queue, as it would with no viewer at all: what
+// counts is that it is never crowded out by the viewers' output.
 func TestStalledViewersCostTheTypistNothing(t *testing.T) {
 	lim := Limits{SubQueue: 1 << 20, TerminalQueue: 4 << 20}
 	h := startHolder(t, func(tc *testConfig) { tc.Limits = lim })
@@ -111,8 +113,8 @@ func TestStalledViewersCostTheTypistNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%+v", st)
-	if n := f.snapshots(); n != 1 {
-		t.Errorf("the typist was sent %d snapshots: it fell behind for the viewers", n)
+	if st.TypistsCrowdedOut != 0 {
+		t.Errorf("the typist fell behind %d times for the viewers (%d snapshots)", st.TypistsCrowdedOut, f.snapshots())
 	}
 	if st.QueuedPeakOfTerm > lim.TerminalQueue || st.QueuedPeakOfTerm < lim.SubQueue {
 		t.Errorf("waiting for the terminal's subscribers: at most %d, bound %d", st.QueuedPeakOfTerm, lim.TerminalQueue)

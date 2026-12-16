@@ -93,7 +93,7 @@ type Server struct {
 	stopping bool
 	conns    int
 
-	used, usedPeak, peakOfTerm, resyncs, restarts, viewSnaps atomic.Int64
+	used, usedPeak, peakOfTerm, resyncs, restarts, viewSnaps, crowdedOut atomic.Int64
 	// The emulator cannot make a screen for any terminal, and said why once.
 	noEmulator atomic.Bool
 
@@ -571,7 +571,7 @@ func (s *Server) stats() Stats {
 	snaps, snapPeak := s.snapAll[owners]+s.snapAll[guests], s.snapPeak
 	s.snapMu.Unlock()
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
-		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(),
+		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), TypistsCrowdedOut: s.crowdedOut.Load(),
 		Snapshots: snaps, SnapshotsPeak: snapPeak, ViewerSnapshots: s.viewSnaps.Load(), ScreenRestarts: s.restarts.Load()}
 }
 

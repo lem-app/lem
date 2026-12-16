@@ -579,6 +579,9 @@ func (t *term) offer(s *sub, f []byte, copy bool) {
 		return
 	}
 	if !t.room(s, int64(len(f))) {
+		if !s.view && s.queued+int64(len(f)) <= t.srv.lim.SubQueue {
+			t.srv.crowdedOut.Add(1)
+		}
 		s.fallBehind()
 		return
 	}
