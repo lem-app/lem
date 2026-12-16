@@ -533,3 +533,25 @@ func (p *rowPump) final(scr framer, now time.Time) [][]byte {
 	p.mu.Unlock()
 	return out
 }
+
+// answers is what of s's queue is answers of history and find, which are sent whole or not
+// begun: one whose first pieces are on their way is never cut. They are bounded apart
+// (historyHeld).
+func (s *sub) answers() (q [][]byte, bytes int64) {
+	if s.rows == nil {
+		return nil, 0
+	}
+	for _, f := range s.q {
+		if len(f) > 0 && f[0] == msgRowsAnswer {
+			q = append(q, f)
+			bytes += int64(len(f))
+		}
+	}
+	return q, bytes
+}
+
+// droppable is what of s's queue falling behind would free.
+func (s *sub) droppable() int64 {
+	_, kept := s.answers()
+	return s.queued - kept
+}

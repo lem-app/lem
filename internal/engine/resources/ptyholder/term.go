@@ -526,9 +526,10 @@ func (s *sub) poke() {
 
 // drop frees the output that waits for s. A snapshot on its way stays.
 func (s *sub) drop() {
-	s.count(-s.queued)
-	s.t.srv.charge(-s.queued)
-	s.q, s.queued = nil, 0
+	keep, kept := s.answers()
+	s.count(-(s.queued - kept))
+	s.t.srv.charge(-(s.queued - kept))
+	s.q, s.queued = keep, kept
 }
 
 // A subscriber that cannot be given what comes next loses what waits for it and is owed a
@@ -548,7 +549,7 @@ func (s *sub) fallBehind() {
 func (t *term) dropViewer() bool {
 	var most *sub
 	for s := range t.subs {
-		if s.view && !s.gone && s.queued > 0 && (most == nil || s.queued > most.queued) {
+		if s.view && !s.gone && s.droppable() > 0 && (most == nil || s.droppable() > most.droppable()) {
 			most = s
 		}
 	}

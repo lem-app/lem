@@ -179,3 +179,33 @@ func TestAFramesSubscriberIsNeverOwedASnapshot(t *testing.T) {
 		t.Error("a subscriber of frames was seen owed a snapshot")
 	}
 }
+
+// An answer of history or find is sent whole or not begun: a subscriber of frames that falls
+// behind, or a viewer dropped for others' room, keeps the answers it has waiting, whose
+// pieces may already be on their way, and loses only the rest.
+func TestFallingBehindCutsNoAnswer(t *testing.T) {
+	tm, subs := lagTerm(Limits{}, true)
+	s := subs[0]
+	s.rows = newRowPump(true, 0, 0)
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	answer := [][]byte{frame(msgRowsAnswer, []byte{0, 1, 2}), frame(msgRowsAnswer, []byte{1, 3})}
+	s.enqueue(frame(msgCopy, []byte("a copy")))
+	for _, f := range answer {
+		s.enqueue(f)
+	}
+	s.fallBehind()
+	if len(s.q) != len(answer) || s.queued != int64(len(answer[0])+len(answer[1])) {
+		t.Fatalf("after falling behind %d waits, %d bytes", len(s.q), s.queued)
+	}
+	if tm.dropViewer() {
+		t.Fatal("a viewer with nothing but answers was dropped")
+	}
+	s.enqueue(frame(msgCopy, []byte("a copy")))
+	if !tm.dropViewer() {
+		t.Fatal("no viewer to drop")
+	}
+	if len(s.q) != len(answer) {
+		t.Fatalf("a viewer dropped for room lost an answer: %d wait", len(s.q))
+	}
+}
