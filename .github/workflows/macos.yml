@@ -114,3 +114,4 @@ jobs:
           go test -count=1 -v -run 'PTY' ./internal/engine/streamtype/
           go test -count=1 -v -run 'Darwin|CopyCommandNeverWaits|CopyLockDir|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
             ./internal/engine/resources/internal/tmux/ ./internal/engine/resources/ ./cmd/lem/
+          go test -count=1 -v -run 'TestInstanceMemoryGrowsInPlace|TestNoMappingIsNoRoom|TestCloseInTheMiddleOfUse|TestClosedMachineIsNotRead|TestNoMoreMemoryToOpen' ./internal/engine/resources/screen/
