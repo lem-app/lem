@@ -231,6 +231,23 @@ func rulerOutput() string {
 	return b.String()
 }
 
+// scrollbackOutput prints the fake history as output, for a stream of frames, whose history is
+// the screen's own scrollback. The hostile line keeps what a cell can hold (a link, markup as
+// text); what would act on the live screen as it is printed (a copy, a title, a clear, a
+// report, controls that move the cursor) is no part of a row.
+func scrollbackOutput() string {
+	var b strings.Builder
+	// From a clear screen and no scrollback: the history starts at its first line.
+	b.WriteString("\x1b[H\x1b[2J\x1b[3J")
+	for i, l := range fakeHistory() {
+		if i+1 == 1400 {
+			l = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\x07<img src=x onerror=window.top.pwned=2>hostile-history"
+		}
+		b.WriteString(l + "\r\n")
+	}
+	return b.String() + "$ "
+}
+
 func linesOutput() string {
 	var b strings.Builder
 	for i := 1; i <= 200; i++ {
@@ -309,6 +326,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "lines" {
 			s.termWrite(id, echo+linesOutput())
+			return
+		}
+		if cmd == "scrollback" {
+			s.termWrite(id, echo+scrollbackOutput())
 			return
 		}
 		if cmd == "ruler" {

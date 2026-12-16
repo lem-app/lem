@@ -80,6 +80,22 @@ const ANSWERS: [string, RegExp][] = [
   ['OSC 12', /^\x1b\]12;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
   ['OSC 4;1', /^\x1b\]4;1;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
 ];
+// With the rows on, the machine's screen answers, as it does on a snapshot stream: its own fixed
+// shapes. It names itself (XTVERSION) and its keyboard flags (a number); it answers no colour
+// but the palette's, which it holds, and nothing for a setting it does not know.
+const ROWS_ANSWERS: [string, RegExp][] = [
+  ['DA1', /^\x1b\[\?[\d;]+c$/],
+  ['DA2', /^\x1b\[>[\d;]+c$/],
+  ['DSR status', /^\x1b\[0n$/],
+  ['CPR', /^\x1b\[\d+;\d+R$/],
+  ['DECXCPR', /^\x1b\[\?\d+;\d+(;\d+)?R$/],
+  ['DECRQM ?2026 (synchronized output)', /^\x1b\[\?2026;[0-4]\$y$/],
+  ['DECRQM 4', /^\x1b\[4;[0-4]\$y$/],
+  ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
+  ['OSC 4;1', /^\x1b\]4;1;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
+  ['XTVERSION, twice', /^\x1bP>\|libghostty\x1b\\$/],
+  ['kitty keyboard flags', /^\x1b\[\?\d+u$/],
+];
 
 test('the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
   const f = await hostile(page);
@@ -92,7 +108,7 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
     .map((l) => String(l.data))
     .filter((d) => d.startsWith('\x1b') || d === '\x05' || /^\d/.test(d));
   const left = [...answers];
-  for (const [name, shape] of ANSWERS) {
+  for (const [name, shape] of ROWS_ON ? ROWS_ANSWERS : ANSWERS) {
     const want = name.includes('twice') ? 2 : 1;
     for (let n = 0; n < want; n++) {
       const i = left.findIndex((a) => shape.test(a));
@@ -104,7 +120,8 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
   expect(all, "the program's own text came back in an answer").not.toContain('EVIL');
   expect(answers.filter((a) => /t$/.test(a)), 'a window or title report was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1b]52')), 'the clipboard query was answered').toEqual([]);
-  expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), 'XTVERSION, XTGETTCAP or a kitty keyboard query was answered').toEqual([]);
+  if (!ROWS_ON) expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), 'XTVERSION, XTGETTCAP or a kitty keyboard query was answered').toEqual([]);
+  expect(answers.filter((a) => a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r')), 'XTGETTCAP was answered').toEqual([]);
   expect(left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
 });
 

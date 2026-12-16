@@ -9,6 +9,7 @@ package main
 // frame building on the one before; it reads no acks.
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/lem-app/lem/internal/engine/resources/screen"
@@ -28,22 +29,54 @@ type frameScreen struct {
 	mu         sync.Mutex
 	s          *screen.Screen
 	epoch, seq uint64
+	owner      *session
 }
 
-// openFrames makes a stream's screen; false when none could be made.
-func (s *session) openFrames(id uint32, cols, rows int) bool {
+// The screen a terminal's last stream of frames drew, for the next to go on with: an engine
+// keeps one screen a terminal, whatever connection reads it.
+var frameLast = map[string]*frameScreen{}
+
+// openFrames makes a stream's screen, or, for a SYN that holds a frame of it (from), takes over
+// the screen of the terminal's stream whose connection has closed; false when none could be
+// made.
+func (s *session) openFrames(id uint32, cols, rows int, from string) bool {
 	if cols <= 0 || rows <= 0 {
 		cols, rows = frameCols, frameRows
 	}
-	sc, err := framePool().New(uint16(cols), uint16(rows))
-	if err != nil {
-		return false
+	res := s.claims.Res
+	frameMu.Lock()
+	f := frameLast[res]
+	frameMu.Unlock()
+	if f != nil && (from == "" || fmt.Sprintf("%016x", f.epoch) != from) {
+		f = nil
+	}
+	if f != nil {
+		f.owner.mu.Lock()
+		closed := f.owner.closed
+		f.owner.mu.Unlock()
+		if !closed {
+			f = nil
+		}
+	}
+	if f != nil {
+		f.mu.Lock()
+		_ = f.s.Resize(uint16(cols), uint16(rows))
+		// A new stream starts from a whole frame.
+		f.seq, f.owner = 0, s
+		f.mu.Unlock()
+	} else {
+		sc, err := framePool().New(uint16(cols), uint16(rows))
+		if err != nil {
+			return false
+		}
+		f = &frameScreen{s: sc, owner: s}
 	}
 	frameMu.Lock()
 	if frameScreens[s] == nil {
 		frameScreens[s] = map[uint32]*frameScreen{}
 	}
-	frameScreens[s][id] = &frameScreen{s: sc}
+	frameScreens[s][id] = f
+	frameLast[res] = f
 	frameMu.Unlock()
 	return true
 }
@@ -81,8 +114,30 @@ func (s *session) framesWrite(id uint32, text string) bool {
 	if e.Bells > 0 {
 		s.send(id, 0, []byte{wire.TagFramesBell})
 	}
+	// The screen's answers to the program's queries go to the program as the engine types
+	// them: logged as its input, one answer an entry, as the byte stream's come from xterm.js.
+	for _, r := range splitReplies(e.Reply) {
+		logbook.add("stdin", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "data": r})
+	}
 	s.framesSend(id, f)
 	return true
+}
+
+// splitReplies cuts the screen's answers at each escape that begins one: an escape followed by
+// a backslash ends a string instead.
+func splitReplies(b []byte) []string {
+	var out []string
+	start := 0
+	for i := 1; i < len(b); i++ {
+		if b[i] == 0x1b && (i+1 >= len(b) || b[i+1] != '\\') {
+			out = append(out, string(b[start:i]))
+			start = i
+		}
+	}
+	if start < len(b) {
+		out = append(out, string(b[start:]))
+	}
+	return out
 }
 
 func (s *session) framesResize(id uint32, cols, rows int) bool {
@@ -124,6 +179,36 @@ func (s *session) framesHistory(id uint32, payload []byte) bool {
 	a, err := screen.DecodeAsk(payload[1:])
 	if err != nil {
 		return true
+	}
+	logbook.add("history", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
+		"frames": true, "kind": int(a.Kind), "id": a.ID, "from": a.From, "count": a.Count})
+	// histlate and histbad, on a stream of frames: the next page's answer is held until the
+	// one after it is answered, or is bytes no reader takes.
+	s.mu.Lock()
+	st := s.streams[id]
+	s.mu.Unlock()
+	if st != nil && a.Kind == screen.AskPage {
+		histMu.Lock()
+		h := histOf(st)
+		late, bad, held := h.late, h.bad, h.heldFrames
+		h.late, h.bad, h.heldFrames = false, false, nil
+		histMu.Unlock()
+		if bad {
+			s.send(id, 0, append([]byte{wire.TagHistory, 1}, "\x01\x01malformed-answer"...))
+			return true
+		}
+		if late {
+			ans, err := f.s.Page(a)
+			if err == nil {
+				histMu.Lock()
+				h.heldFrames = &ans
+				histMu.Unlock()
+			}
+			return true
+		}
+		if held != nil {
+			defer s.sendAnswer(id, *held)
+		}
 	}
 	if a.Kind == screen.AskFind {
 		// The whole find at once, newest first, in answers of at most 512 hits.

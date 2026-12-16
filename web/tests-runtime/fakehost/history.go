@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -52,6 +53,7 @@ type histState struct {
 	bad        bool
 	late       bool
 	held       *wire.HistoryAnswer
+	heldFrames *screen.Answer
 	snap       uint32
 	lines      []string
 }

@@ -585,7 +585,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		if ask, _ := st.syn["frames"].(map[string]any); ask != nil {
 			cols, _ := st.syn["cols"].(float64)
 			rows, _ := st.syn["rows"].(float64)
-			if s.openFrames(id, int(cols), int(rows)) {
+			from, _ := ask["from"].(map[string]any)
+			epoch, _ := from["epoch"].(string)
+			if s.openFrames(id, int(cols), int(rows), epoch) {
 				// Program copy as the same engine's byte stream says it (beta's reply has none).
 				reply := `{"frames":{"v":1}}`
 				if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
