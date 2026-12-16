@@ -60,6 +60,7 @@ void main() {
   }
   int t = uLine.y, y = lp.y, uy = uLine.x;
   uint u = (f >> ${S_UL_SHIFT}u) & 7u;
+  if (u == 0u && (f & ${S_LINK}u) != 0u) u = 4u; // a program's link: dotted, until the pointer is on it
   int ax = p.x;
   bool line = false;
   if (u == 1u) line = y >= uy && y < uy + t;
@@ -104,6 +105,15 @@ function program(gl) {
 
 const ATLAS_START = 512, ATLAS_MAX = 2048;
 
+function glName(gl) {
+    try {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+    } catch (e) {
+        return '';
+    }
+}
+
 export class GLBackend {
     // Throws when the browser gives no WebGL 2, or refuses it.
     constructor(canvas, { preserve = false, caveat = false } = {}) {
@@ -115,6 +125,12 @@ export class GLBackend {
             preserveDrawingBuffer: preserve, failIfMajorPerformanceCaveat: caveat,
         });
         if (!gl) throw new Error('draw-gl: no WebGL 2');
+        // Asked to refuse a slow GL, refuse one that names itself software,
+        // as a browser started to allow it may not.
+        if (caveat && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(glName(gl))) {
+            gl.getExtension('WEBGL_lose_context')?.loseContext();
+            throw new Error('draw-gl: a software GL');
+        }
         this.gl = gl;
         this.prog = program(gl);
         this.vao = gl.createVertexArray();

@@ -81,7 +81,7 @@ async function cells() {
                 break;
             }
         }
-        console.log(`${name}: ${k} frames`);
+        console.log(`${name}: ${k} frames, cursor at ${v.cursor.x},${v.cursor.y}`);
     }
     console.log(`${frames} frames, ${bad} recordings differ`);
     return bad === 0;
@@ -189,6 +189,13 @@ t('the sample is drawn as its known picture', KINDS, async ({ p, kind, bname, no
     note(compare(`${bname}-${s.g.kind}-sample`, s.buf));
 });
 
+t('left to choose, it draws with what suits the browser', ['auto'], async ({ p, note }) => {
+    const id = await mount(p, {});
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    note((await geometry(p, id)).kind);
+});
+
 t('colours are the theme\'s, to the pixel', KINDS, async ({ p, kind }) => {
     const id = await mount(p, { renderer: kind });
     await feed(p, id, rec('sample').map((r) => r.frame));
@@ -237,9 +244,9 @@ t('box drawing and blocks join without seams', ['webgl', 'canvas', 'dom'], async
     let dark = 0;
     s.box(21, 0, 20, 10, (c) => (dark += c[0] < 250 ? 1 : 0));
     const msg = `${gaps.length} gaps in ┼ lines (${gaps.slice(0, 4).join(', ')}), ${dark} pixels of █ not white`;
-    if (kind === 'dom') {
-        // The page's text draws these with the font: reported, not held to.
-        note(`with the font: ${msg}`);
+    if (kind === 'dom' && dpr > 1 && gaps.length === 0 && dark <= 10 * Math.round(s.ch)) {
+        // The page places a canvas at a half CSS pixel a pixel off: a block's edge, reported.
+        note(`one column off: ${msg}`);
         return;
     }
     ok(gaps.length === 0 && dark === 0, msg);
@@ -578,8 +585,12 @@ function pssKiB() {
     return sum;
 }
 
+// The pixel ratio and size the bench runs at: set by benchAll's plan.
+const AT = { dpr: 1, phone: false };
+
 async function benchPage(browser, r, extra = '') {
-    const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: AT.dpr });
+    if (AT.phone) extra += '&phone&cols=45&rows=40';
     const page = await ctx.newPage();
     const logs = [];
     page.on('pageerror', (e) => logs.push(`pageerror: ${e.message}`));
@@ -615,7 +626,7 @@ async function section(out, name, fn) {
 
 async function bench(bname, r, sections) {
     const engine = ENGINES[bname];
-    const out = { renderer: r, browser: bname };
+    const out = { renderer: r, browser: bname, dpr: AT.dpr, phone: AT.phone };
     const want = (s) => sections.includes(s);
     let browser = await engine.launch(launchOpts(bname));
     out.version = browser.version();
@@ -712,12 +723,12 @@ function summarize(all) {
     for (const { run, result } of all) {
         loads.push(`run ${run}: ${result.load.join(' ')} → ${result.loadEnd.join(' ')}`);
         for (const r of result.runs) {
-            const key = `${r.browser} ${r.renderer}`;
+            const key = `${r.browser} ${r.phone ? '45x40' : '167x46'} @${r.dpr} ${r.renderer}`;
             if (!rows.has(key)) rows.set(key, []);
             rows.get(key).push(r);
         }
     }
-    const lines = ['| browser, renderer (drawn with) | flood MB/s | mixed | styled | cjk | whole screen: script ms | frame ms | CDP task ms | key: drawn ms | key: next frame ms | idle rAF/3 s | memory 1 / 8 (MB PSS) |', '|---|---|---|---|---|---|---|---|---|---|---|---|'];
+    const lines = ['| browser, size, ratio, renderer (drawn with) | flood MB/s | mixed | styled | cjk | whole screen: script ms | frame ms | CDP task ms | updates drawn of 180 | key: drawn ms | key: next frame ms | idle rAF/3 s | memory 1 / 8 (MB PSS) |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
     const json = {};
     for (const [key, rs] of rows) {
         const tp = (c) => rs.map((r) => r[`tp_${c}`]?.mbps);
@@ -729,30 +740,52 @@ function summarize(all) {
         const o = {
             flood: tp('flood'), mixed: tp('mixed'), styled: tp('styled'), cjk: tp('cjk'),
             script: rd.map((x) => x?.scriptPerUpdate), frame: rd.map((x) => x?.framePerUpdate), task,
-            presented: rd.map((x) => x?.presented), updates: rd.map((x) => x?.updates),
+            presented: rd.map((x) => x?.presented), drawn: rd.map((x) => (x ? (x.draws * 180) / x.updates : NaN)), updates: rd.map((x) => x?.updates),
             keyDrawn: echo(0), keyFrame: echo(1), idleRaf: rs.map((r) => r.idle?.visible?.raf), idleHiddenRaf: rs.map((r) => r.idle?.hidden?.raf),
             idleBusy: rs.map((r) => r.idle?.visible?.busy), mem1: mem(1), mem8: mem(8),
             errors: rs.flatMap((r) => Object.entries(r).filter(([, v]) => v?.error).map(([k, v]) => `${k}: ${v.error.slice(0, 160)}`)),
         };
         json[key] = { kind, ...o };
-        lines.push(`| ${key} (${kind}) | ${fmt(o.flood)} | ${fmt(o.mixed)} | ${fmt(o.styled)} | ${fmt(o.cjk)} | ${fmt(o.script, 2)} | ${fmt(o.frame, 2)} | ${fmt(o.task, 2)} | ${fmt(o.keyDrawn, 2)} | ${fmt(o.keyFrame, 1)} | ${fmt(o.idleRaf, 0)} | ${fmt(o.mem1, 0)} / ${fmt(o.mem8, 0)} |`);
+        lines.push(`| ${key} (${kind}) | ${fmt(o.flood)} | ${fmt(o.mixed)} | ${fmt(o.styled)} | ${fmt(o.cjk)} | ${fmt(o.script, 2)} | ${fmt(o.frame, 2)} | ${fmt(o.task, 2)} | ${fmt(o.drawn, 0)} | ${fmt(o.keyDrawn, 2)} | ${fmt(o.keyFrame, 1)} | ${fmt(o.idleRaf, 0)} | ${fmt(o.mem1, 0)} / ${fmt(o.mem8, 0)} |`);
     }
     return { md: `${lines.join('\n')}\n\nMedian of the runs (lowest–highest). Load average (1, 5, 15 min) at start and end:\n${loads.map((l) => `- ${l}`).join('\n')}\n`, json };
 }
 
-async function benchAll(browsers, renderers, runs, sections) {
+// PLAN is what benchall measures, each line run once a run: browsers,
+// pixel ratios, the desktop's size or a phone's, renderers, sections.
+const ALL = 'xterm-dom,rows-webgl,rows-dom,rows-canvas';
+const PLAN = [
+    { browsers: ['chromium', 'webkit'], dpr: 1, phone: false, renderers: `xterm-webgl,${ALL}`, sections: 'throughput,echo,redraw,idle,memory' },
+    { browsers: ['firefox'], dpr: 1, phone: false, renderers: 'xterm-dom,rows-webgl,rows-dom', sections: 'throughput,echo,redraw,idle' },
+    { browsers: ['chromium', 'webkit'], dpr: 2, phone: false, renderers: ALL, sections: 'echo,redraw' },
+    { browsers: ['chromium', 'webkit'], dpr: 3, phone: false, renderers: ALL, sections: 'echo,redraw' },
+    { browsers: ['chromium', 'webkit'], dpr: 2, phone: true, renderers: ALL, sections: 'echo,redraw' },
+    { browsers: ['chromium', 'webkit'], dpr: 3, phone: true, renderers: ALL, sections: 'echo,redraw' },
+];
+
+async function benchAll(runs, only) {
     mkdirSync(`${OUT}/bench`, { recursive: true });
     const all = [];
     for (let run = 1; run <= runs; run++) {
-        for (const bname of browsers) {
-            const result = { load: loadavg(), cores: readFileSync('/proc/cpuinfo', 'utf8').split('\n').filter((l) => l.startsWith('processor')).length, runs: [] };
-            for (const r of renderers) {
-                process.stderr.write(`run ${run} ${bname} ${r}\n`);
-                result.runs.push(await bench(bname, r, sections));
+        PLAN.forEach((step, si) => {
+            step.si = si;
+        });
+        for (const step of PLAN) {
+            if (only && !only.includes(String(step.si))) continue;
+            for (const bname of step.browsers) {
+                Object.assign(AT, { dpr: step.dpr, phone: step.phone });
+                const result = { load: loadavg(), cores: readFileSync('/proc/cpuinfo', 'utf8').split('\n').filter((l) => l.startsWith('processor')).length, runs: [] };
+                // The renderers in another order each run, so none always goes first.
+                const rs = step.renderers.split(',');
+                for (let k = 0; k < rs.length; k++) {
+                    const r = rs[(k + run - 1) % rs.length];
+                    process.stderr.write(`run ${run} ${bname} @${step.dpr}${step.phone ? ' phone' : ''} ${r}\n`);
+                    result.runs.push(await bench(bname, r, step.sections.split(',')));
+                }
+                result.loadEnd = loadavg();
+                writeFileSync(`${OUT}/bench/${bname}-${step.si}-run${run}.json`, JSON.stringify(result, null, 1));
+                all.push({ run, browser: bname, result });
             }
-            result.loadEnd = loadavg();
-            writeFileSync(`${OUT}/bench/${bname}-run${run}.json`, JSON.stringify(result, null, 1));
-            all.push({ run, browser: bname, result });
         }
     }
     const { md, json } = summarize(all);
@@ -782,8 +815,7 @@ if (cmd === 'unit') {
     result.loadEnd = loadavg();
     process.stdout.write(JSON.stringify(result) + '\n');
 } else if (cmd === 'benchall') {
-    const [bs, rs, runs, secs] = args;
-    await benchAll(bs.split(','), rs.split(','), Number(runs ?? 3), (secs ?? 'throughput,echo,redraw,idle,memory').split(','));
+    await benchAll(Number(args[0] ?? 3), args[1]?.split(','));
 } else {
     console.error('usage: run.mjs unit | cells | test [browsers] [filter] | bench <browser> <renderers> [sections]');
     good = false;

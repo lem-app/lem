@@ -169,14 +169,17 @@ export class Canvas2DBackend {
         // Lines.
         for (let x = 0; x < cols; x++) {
             const i = base + x, f = FL[i];
-            const u = (f & F.ulMask) >> F.ulShift;
+            let u = (f & F.ulMask) >> F.ulShift;
+            // A program's link: dotted, until the pointer is on it.
+            if (u === 0 && (f & F.link) !== 0) u = 4;
             const hover = base + x >= ov.hover0 && base + x < ov.hover1;
             if (u === 0 && (f & (F.strike | F.over)) === 0 && !hover) continue;
             const left = x * cw;
             if (u !== 0 || hover) {
-                c.fillStyle = this.color(u !== 0 ? UL[i] : FG[i]);
+                c.fillStyle = this.color(u !== 0 && !hover ? UL[i] : FG[i]);
                 const t = m.line, uy = top + m.ulTop;
-                if (u === 2) {
+                if (hover) c.fillRect(left, uy, cw, t);
+                else if (u === 2) {
                     c.fillRect(left, uy - t, cw, t);
                     c.fillRect(left, uy + t, cw, t);
                 } else if (u === 4) {

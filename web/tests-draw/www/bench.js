@@ -20,6 +20,8 @@ const OPTS = {
     preserve: R.endsWith('webglp'),
 };
 const N = Number(q.get('n') ?? 1);
+// ?phone: the recordings at a phone's size, 45x40.
+const SIZE = q.has('phone') ? '-phone' : '';
 const el = document.getElementById('t');
 let T = [];
 H.mark = {};
@@ -45,6 +47,7 @@ H.write = (msg) => {
 // or the frames taken at them.
 const cache = new Map();
 async function msgs(name) {
+    if (['first', 'echo', 'redraw'].includes(name)) name += SIZE;
     if (cache.has(name)) return cache.get(name);
     const rec = new Uint8Array(await (await fetch(`/rec/${name}.rows`)).arrayBuffer());
     const dv = new DataView(rec.buffer);

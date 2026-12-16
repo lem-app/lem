@@ -154,30 +154,27 @@ const first = (() => {
     for (let i = 0; i < 30; i++) s += `${e}1;34mdir${i}${e}0m  ${e}32mscript${i}.sh${e}0m  notes-${i}.txt  ${e}1;36mlink${i}${e}0m  data_${i}.csv\r\n`;
     return s + `${e}1;32muser@host${e}0m:${e}1;34m~/project${e}0m$ `;
 })();
-put('first', enc.encode(first));
-
-// Keys typed at the prompt and echoed: a frame a key.
-{
+// Keys typed at the prompt and echoed, a frame a key; and a full-screen
+// program, every row new and coloured at each update: at a desktop's size
+// and at a phone's.
+for (const [suffix, cols, rows] of [['', COLS, ROWS], ['-phone', 45, 40]]) {
+    put(`first${suffix}`, enc.encode(first), { cols, rows });
     const parts = [first];
-    for (let i = 0; i < 400; i++) parts.push(i % 60 === 59 ? '\r\n$ ' : 'x');
-    put('echo', enc.encode(parts.join('')), { cuts: cutsOf(parts) });
-}
-
-// A full-screen program: every row new and coloured at each update.
-{
+    for (let i = 0; i < 400; i++) parts.push(i % 40 === 39 ? '\r\n$ ' : 'x');
+    put(`echo${suffix}`, enc.encode(parts.join('')), { cols, rows, cuts: cutsOf(parts) });
     const r = rng(9);
-    const parts = [];
+    const screens = [];
     for (let k = 0; k < 240; k++) {
         let s = '\x1b[H';
-        for (let y = 0; y < ROWS; y++) {
+        for (let y = 0; y < rows; y++) {
             s += `\x1b[${y + 1};1H\x1b[48;5;${(y * 7 + k) % 256}m\x1b[38;2;${(k * 3) % 256};${(y * 9) % 256};200m`;
             let line = '';
-            while (line.length < COLS) line += `${(r() * 1e6) | 0} `;
-            s += line.slice(0, COLS) + '\x1b[0m';
+            while (line.length < cols) line += `${(r() * 1e6) | 0} `;
+            s += line.slice(0, cols) + '\x1b[0m';
         }
-        parts.push(s);
+        screens.push(s);
     }
-    put('redraw', enc.encode(parts.join('')), { cuts: cutsOf(parts) });
+    put(`redraw${suffix}`, enc.encode(screens.join('')), { cols, rows, cuts: cutsOf(screens) });
 }
 
 // 10,000 lines of styled text, for memory.

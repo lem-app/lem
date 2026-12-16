@@ -6,6 +6,7 @@
 // it needs no context, so any number of terminals can have it.
 
 import { CLUSTER, F } from './draw-cells.js';
+import { shape } from './draw-glyphs.js';
 
 export class DOMBackend {
     constructor(host) {
@@ -110,11 +111,25 @@ export class DOMBackend {
         const dbg = cells.reverse ? cells.theme.fg : cells.theme.bg;
         for (let x = 0; x < cols;) {
             const i = base + x, f = FL[i];
+            if ((f & F.custom) !== 0 && (f & F.invisible) === 0) {
+                // Box drawing and blocks: drawn from shapes on a small canvas,
+                // so they join their neighbours as the canvas renderers' do.
+                let e = x;
+                while (e < cols && (FL[base + e] & F.custom) !== 0 && FG[base + e] === FG[i] && BG[base + e] === BG[i]) e += FL[base + e] & F.wide ? 2 : 1;
+                e = Math.min(e, cols);
+                // In the text's flow, blanks hold the place; the canvas sits
+                // on the grid itself, where the text's spacing cannot move it.
+                const gap = document.createElement('span');
+                gap.textContent = ' '.repeat(e - x);
+                out.push(gap, this.shapes(cells, base, x, e));
+                x = e;
+                continue;
+            }
             const wide = (f & F.wide) !== 0;
             let e = x + (wide ? 2 : 1);
             if (!wide) {
                 while (e < cols && FG[base + e] === FG[i] && BG[base + e] === BG[i] && UL[base + e] === UL[i] &&
-                    (FL[base + e] & ~F.custom) === (f & ~F.custom) && G[base + e] < CLUSTER && (FL[base + e] & (F.wide | F.tail)) === 0) e++;
+                    FL[base + e] === f && G[base + e] < CLUSTER && (FL[base + e] & (F.wide | F.tail)) === 0) e++;
             }
             let text = '';
             for (let j = x; j < e; j++) {
@@ -130,7 +145,9 @@ export class DOMBackend {
             if (f & F.bold) st.fontWeight = 'bold';
             if (f & F.italic) st.fontStyle = 'italic';
             const deco = [];
-            const u = (f & F.ulMask) >> F.ulShift;
+            let u = (f & F.ulMask) >> F.ulShift;
+            // A program's link: dotted, until the pointer is on it.
+            if (u === 0 && (f & F.link) !== 0) u = 4;
             if (u) deco.push('underline');
             if (f & F.strike) deco.push('line-through');
             if (f & F.over) deco.push('overline');
@@ -153,6 +170,31 @@ export class DOMBackend {
             x = e;
         }
         this.lines[y].replaceChildren(...out);
+    }
+
+    shapes(cells, base, x0, x1) {
+        const m = this.m, k = 1 / m.scale;
+        const c = document.createElement('canvas');
+        c.width = (x1 - x0) * m.cw;
+        c.height = m.ch;
+        const st = c.style;
+        st.position = 'absolute';
+        st.top = '0';
+        st.left = `${x0 * m.cw * k}px`;
+        st.width = `${(x1 - x0) * m.cw * k}px`;
+        st.height = `${m.ch * k}px`;
+        const g = c.getContext('2d');
+        if (g) {
+            g.fillStyle = hex(cells.bg[base + x0]);
+            g.fillRect(0, 0, c.width, c.height);
+            g.fillStyle = hex(cells.fg[base + x0]);
+            for (let x = x0; x < x1; x++) {
+                const f = cells.flags[base + x];
+                if (f & F.tail) continue;
+                shape(g, cells.glyph[base + x], (x - x0) * m.cw, 0, m.cw * (f & F.wide ? 2 : 1), m.ch);
+            }
+        }
+        return c;
     }
 
     overlays(ov, cells) {

@@ -26,7 +26,7 @@ import { DOMBackend } from './draw-dom.js';
 import { lineAt, linkAt, Mirror, Selection, wordAt } from './draw-text.js';
 
 export const FONT_FAMILY = 'Menlo, Monaco, "DejaVu Sans Mono", monospace';
-const ORDER = Object.freeze({ auto: ['webgl', 'canvas', 'dom'], webgl: ['webgl', 'canvas', 'dom'], canvas: ['canvas', 'dom'], dom: ['dom'] });
+const ORDER = Object.freeze({ auto: ['webgl', 'dom', 'canvas'], webgl: ['webgl', 'canvas', 'dom'], canvas: ['canvas', 'dom'], dom: ['dom'] });
 // The largest canvas drawn at full sharpness: past it a terminal is drawn
 // at a lower scale, so a frame naming a huge screen cannot make one that
 // fails or takes the device's memory.
@@ -45,7 +45,7 @@ function markRows(d, cols, a, b) {
 export class RowRenderer {
     constructor(el, opts = {}) {
         this.opts = {
-            fontFamily: FONT_FAMILY, fontSize: 14, theme: {}, renderer: 'auto', preserve: false, caveat: false,
+            fontFamily: FONT_FAMILY, fontSize: 14, theme: {}, renderer: 'auto', preserve: false, caveat: undefined,
             blink: false, mirror: true, copy: true, onDrawn: null, links: null, ...opts,
         };
         this.el = el;
@@ -141,7 +141,10 @@ export class RowRenderer {
                     const c = document.createElement('canvas');
                     c.style.display = 'block';
                     c.setAttribute('aria-hidden', 'true');
-                    b = kind === 'webgl' ? new GLBackend(c, { preserve: this.opts.preserve, caveat: this.opts.caveat }) : new Canvas2DBackend(c);
+                    // Left to choose, WebGL only where the browser does not call it slow:
+                    // software GL in Chromium draws fast and shows the frame late.
+                    const caveat = this.opts.caveat ?? this.opts.renderer === 'auto';
+                    b = kind === 'webgl' ? new GLBackend(c, { preserve: this.opts.preserve, caveat }) : new Canvas2DBackend(c);
                     c.addEventListener('webglcontextlost', (e) => {
                         e.preventDefault();
                         this.lose(kind);
