@@ -36,10 +36,10 @@ type holderStatus struct {
 	Since    int64  `json:"since"` // Unix ms, wall clock, display only
 }
 
-// Runs the service manager's commands for the holder's start; nil runs them for real. A test
-// binary never does: no test may reach the user manager of whoever runs it.
 var executable = os.Executable
 
+// Runs the service manager's commands for the holder's start; nil runs them for real. A test
+// binary never does: no test may reach the user manager of whoever runs it.
 var holderRun func(ctx context.Context, argv []string) ([]byte, int, error)
 
 // The holder is started when the engine starts, not when the first terminal is asked for:
