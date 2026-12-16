@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { expect, test, type BrowserContext, type Frame, type Page } from '@playwright/test';
 import {
-  activateFrame, closeTab, createTerminal, go, machineId, open, openButton, relayOnly, resourceFrame, signIn, sleep, tab, type Res,
+  activateFrame, ask, closeTab, createTerminal, go, machineId, open, openButton, relayOnly, resourceFrame, signIn, sleep, tab, type Res,
 } from '../lib/lem.ts';
 import { armKey, expectRows, hasTerm, hookBench, keyTimes, rows, shown, waitFor, watchAsks, wire, type KeyTimes, type Shown, type Wire } from './hook.ts';
 
@@ -35,6 +35,10 @@ const KEYS = num('TERM_BENCH_KEYS', 300, 1, 5000);
 const QUERIES = num('TERM_BENCH_QUERIES', 500, 1, 20_000);
 const MB = num('TERM_BENCH_MB', 16, 0.1, 256, false);
 const RUNS = num('TERM_BENCH_RUNS', 5, 1, 50);
+// Milliseconds each way added to the relayed path, as over a distant relay: the terminal is then
+// machine c's, which the browser reaches only through the relay, behind its router that holds
+// every packet so long (e2e/config/nat.sh delay). 0 is machine a, and no delay.
+const DELAY = num('TERM_BENCH_DELAY', 0, 0, 200);
 const ATTACHES = num('TERM_BENCH_ATTACHES', 4, 1, 20);
 // Two at least: the history is printed in terminals no browser is on, and one terminal has none.
 const TERMINALS = num('TERM_BENCH_TERMINALS', 50, 2, 200);
@@ -839,7 +843,8 @@ test('terminal measurements', async ({ browser }) => {
   const page = await context.newPage();
   let screen = (): Promise<string> => Promise.resolve('');
   await signIn(page);
-  const t = await newTerminal(context, page, await machineId(page, 'a'), '$ ');
+  if (DELAY > 0) await ask(`delay c ${DELAY}`);
+  const t = await newTerminal(context, page, await machineId(page, DELAY > 0 ? 'c' : 'a'), '$ ');
   if (PATH === 'relay') {
     await relayOnly(page, t.r);
     await expect(tab(page, t.r)).toHaveAttribute('data-path', 'relay', { timeout: 60_000 });
@@ -856,7 +861,7 @@ test('terminal measurements', async ({ browser }) => {
     'load average at the start': load(),
     chromium: `${browser.version()} (headless, Playwright ${test.info().config.version})`,
     'xterm renderer': await t.f.evaluate(() => document.getElementById('terminal')?.dataset['renderer'] ?? ''),
-    path: (await tab(page, t.r).getAttribute('data-path')) ?? '',
+    path: `${(await tab(page, t.r).getAttribute('data-path')) ?? ''}${DELAY > 0 ? `, machine c behind a router that adds ${DELAY} ms each way` : ''}`,
     'terminal size': `${String(machine['cols'])} x ${String(machine['rows'])}, TERM=${String(machine['term'])}`,
     'engine built with': machine['engine_go'] ?? 'unknown',
     'terminal server': 'the terminal holder',

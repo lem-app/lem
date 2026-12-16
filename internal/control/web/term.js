@@ -425,38 +425,9 @@ export const SNAPSHOT_END = '\x18';
 // the old screen stays until the new one is complete: nothing flickers, and on a slow link no
 // half-drawn screen shows while the rest arrives. One larger than this is drawn as a first
 // snapshot is, with the grid hidden: xterm would hold more than a window unparsed, and xterm
-// ends synchronized output by itself a second after it began, which parsing more can take.
+// ends synchronized output by itself a second after it began, which parsing more can take. The
+// frame turns synchronized output on only for this: a program's own is never honoured.
 export const RESYNC = Object.freeze({ gatherMax: 960 << 10, syncOn: '\x1b[?2026h', syncOff: '\x1b[?2026l' });
-
-// Whether a snapshot turns synchronized output on: the program was in the middle of an update of
-// its own, and its end is the program's to send, as for a browser that had every byte.
-export function setsSync(parts) {
-    const want = [0x32, 0x30, 0x32, 0x36];
-    for (const p of parts) {
-        for (let i = p.indexOf(0x3f); i >= 0 && i < p.byteLength; i = p.indexOf(0x3f, i + 1)) {
-            if (i === 0 || p[i - 1] !== 0x5b) continue;
-            // ESC [ ? then numbers and ';' to an 'h', one of them 2026.
-            let j = i + 1;
-            let num = 0;
-            let n = 0;
-            let found = false;
-            for (; j < p.byteLength; j++) {
-                const c = p[j];
-                if (c >= 0x30 && c <= 0x39) {
-                    num = n < 4 && c === want[n] ? num + 1 : -64;
-                    n++;
-                    continue;
-                }
-                if (num === 4 && n === 4) found = true;
-                num = 0;
-                n = 0;
-                if (c !== 0x3b) break;
-            }
-            if (found && j < p.byteLength && p[j] === 0x68) return true;
-        }
-    }
-    return false;
-}
 
 // While the person has scrolled up in the history, a snapshot that would replace it waits, with
 // everything after it, until they are back at the bottom: their place and selection stay. What
@@ -1434,12 +1405,13 @@ function main() {
         term.unicode.activeVersion = UNICODE.base;
     }
     const searcher = optionalAddon(term, () => new SearchAddon.SearchAddon({ highlightLimit: FIND.highlightLimit }));
-    // DEC mode 2026 is not honoured: xterm holds the redraw up to a second per set, so a program
-    // repeating
-    // it would hold a viewer's screen to one redraw a second.
-    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => params.length > 0 && params.every((p) => p === 2026));
+    // DEC mode 2026 is not honoured from a program: xterm holds the redraw up to a second per
+    // set, so a program repeating it would hold a viewer's screen to one redraw a second. The
+    // frame sets it itself around a resync (RESYNC), and only then is it let through.
+    let resyncing = false;
+    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => !resyncing && params.length > 0 && params.every((p) => p === 2026));
     term.onWriteParsed(() => {
-        if (term.modes.synchronizedOutputMode) term.write('\x1b[?2026l');
+        if (!resyncing && term.modes.synchronizedOutputMode) term.write('\x1b[?2026l');
     });
     const gpu = new RendererChoice();
     const screenEl = term.element.querySelector('.xterm-screen');
@@ -3186,10 +3158,13 @@ function main() {
     const resyncDraw = (parts, parsed) => {
         term.write('', () => {
             drawing = { title: '', status: 'none' };
+            resyncing = true;
         });
         term.write(SNAPSHOT_RESET + RESYNC.syncOn);
         for (const p of parts) term.write(p);
-        term.write(SNAPSHOT_END + (setsSync(parts) ? '' : RESYNC.syncOff), () => {
+        // Off at the end, whatever the snapshot set: a program's own is not honoured.
+        term.write(SNAPSHOT_END + RESYNC.syncOff, () => {
+            resyncing = false;
             const d = drawing;
             drawing = null;
             parsed();

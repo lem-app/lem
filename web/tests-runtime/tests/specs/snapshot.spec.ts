@@ -14,6 +14,8 @@ import { openAsViewer } from '../lib/viewer.ts';
 const T = RES.termA;
 /** Must match connection.js's STREAM_WINDOW. */
 const WINDOW = 1 << 20;
+/** Must match term.js's RESYNC.gatherMax: a resync gathered up to this before it is drawn as it comes. */
+const GATHER = 960 << 10;
 
 async function host(q: string): Promise<number> {
   const r = await fetch(`${HOST_API}/snapshot?${q}`);
@@ -233,14 +235,14 @@ test('a fresh snapshot over a drawn screen is drawn whole, at once, inside synch
   expect(await syncOn(f), 'the frame left synchronized output on').toBe(false);
 });
 
-test('a program in the middle of a synchronized update when its screen is skipped to ends that update itself', async ({ page }) => {
+test('a program in the middle of a synchronized update when it is skipped ahead: the frame honours its 2026 no more than in live output', async ({ page }) => {
   const f = await attached(page);
-  await dats(BEGIN, chunk('mid-update\r\n\x1b[?25;2026h'), END, out('still inside\r\n'));
-  await expect.poll(() => syncOn(f)).toBe(true);
+  await dats(BEGIN, chunk('mid-update\r\n\x1b[?25;2026h'), END, out('still inside\r\n\x1b[?2026h'));
+  await expect.poll(async () => (await buffer(f)).lines, { intervals: [20] }).toEqual(['mid-update', 'still inside']);
+  expect(await syncOn(f), 'a program\'s synchronized output was honoured').toBe(false);
   await dats(out('\x1b[?2026ldone updating\r\n$ '));
   await expect(rows(f)).toContainText('done updating');
   expect(await syncOn(f)).toBe(false);
-  expect((await buffer(f)).lines).toEqual(['mid-update', 'still inside', 'done updating', '$ ']);
 });
 
 test('scrolled up, a fresh snapshot waits with what follows it until the bottom; output that is none goes on, and the stream is never stalled', async ({ page }) => {
@@ -249,7 +251,7 @@ test('scrolled up, a fresh snapshot waits with what follows it until the bottom;
   await toStart(page, f);
   // Ordinary output below the person reading: it comes, and their place stays.
   await host('do=output&text=below-while-reading');
-  await expect.poll(async () => (await buffer(f)).lines.includes('snap $ below-while-reading')).toBe(true);
+  await expect.poll(async () => (await buffer(f)).lines.includes('$ below-while-reading')).toBe(true);
   expect((await buffer(f)).viewportY).toBe(0);
   // A snapshot, and then one larger than the window: both wait, the second in place of the first.
   // The host sends under the stream's credit, so this returns only if credit kept coming.
@@ -273,7 +275,8 @@ test('a snapshot larger than the stream\'s window arrives under its flow control
   await expect(rows(f)).toContainText('live after fresh', { timeout: 60_000 });
   const s = await termStats(f);
   expect(s.written, 'the snapshot was under a window: nothing proven').toBeGreaterThan(WINDOW);
-  expect(s.maxPending, `xterm held ${s.maxPending} bytes unparsed: credit was granted as chunks arrived`).toBeLessThanOrEqual(WINDOW);
+  // A resync too large to draw at once hands xterm what was gathered of it, and then a window.
+  expect(s.maxPending, `xterm held ${s.maxPending} bytes unparsed: credit was granted as chunks arrived`).toBeLessThanOrEqual(WINDOW + GATHER);
   const b = await buffer(f);
   expect(b.lines.slice(-3)).toEqual(['fresh-60000 of 60000', 'fresh $ live after fresh', '$ ']);
   // The frame keeps 5,000 rows of scrollback and the screen.
@@ -716,6 +719,8 @@ test('a view on a snapshot stream: the snapshot and its scrollback, and nothing 
   await toStart(page, f);
   await expect(f.locator('.lem-history')).toBeHidden();
   await host('do=reports');
+  // What follows the snapshot in it waits for the bottom.
+  await f.evaluate(() => (window as unknown as { __lemT: { term: { scrollToBottom(): void } } }).__lemT.term.scrollToBottom());
   await expect(rows(f)).toContainText('reports all done');
   await page.waitForTimeout(1000);
   expect((await sent('view-in', t0)).map((l) => l.tag), 'the view frame sent something').toEqual([]);

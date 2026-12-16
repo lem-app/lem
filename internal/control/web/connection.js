@@ -268,10 +268,14 @@ export class StreamCredit {
         }
         const t = this.now();
         this.adapt(t);
-        if (this.consumed - this.lastUpdate < this.window / 4) return 0;
+        // A sender stops at the first frame that does not fit in what it was granted, so one
+        // whose bytes are all here but less than a frame's worth may be waiting for a grant: it
+        // is given one, whatever the window was when the last grant went.
+        const drained = this.receiveLimit - this.received < MAX_FRAME_PAYLOAD;
+        if (this.consumed - this.lastUpdate < this.window / 4 && !drained) return 0;
         const probe = t >= this.probeDue;
-        // Waits for every granted byte; a sender with no more to send needs no grant meanwhile.
-        if (probe && this.received < this.receiveLimit) return 0;
+        // Waits for what was granted to arrive; a sender with no more to send needs no grant.
+        if (probe && !drained) return 0;
         // Never lower than granted already: a grant cannot be taken back.
         const limit = Math.max(this.receiveLimit, this.consumed + this.window);
         if (limit === this.receiveLimit) return 0;

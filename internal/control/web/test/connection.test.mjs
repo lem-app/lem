@@ -385,7 +385,7 @@ test('a WebSocket whose closing FIN alone the channel would not take: the same',
 // after a delay, and a page that parses so many bytes a millisecond, a millisecond at a time.
 // What comes out: what the page parsed in the last second, and how far behind the sender it was
 // on average over that second, in milliseconds of its own rate.
-function flow({ adaptive = true, link, delay, parse, ms, stall = null }) {
+function flow({ adaptive = true, link, delay, parse, ms, stall = null, frame = 0 }) {
     let t = 0;
     const c = new StreamCredit(adaptive, () => t);
     let sendLimit = 1 << 20;
@@ -395,12 +395,23 @@ function flow({ adaptive = true, link, delay, parse, ms, stall = null }) {
     const wire = [];
     const grants = [];
     const late = [];
+    // With frame, the sender sends whole frames only, and stops at the first that does not fit.
+    let linkBudget = 0;
     for (t = 0; t < ms; t++) {
         while (grants.length > 0 && grants[0].at <= t) sendLimit = Math.max(sendLimit, grants.shift().max);
-        const n = Math.min(link, sendLimit - sent);
-        if (n > 0) {
-            sent += n;
-            wire.push({ at: t + delay, bytes: n });
+        if (frame > 0) {
+            linkBudget = Math.min(linkBudget + link, Math.max(link, frame));
+            while (linkBudget >= frame && sent + frame <= sendLimit) {
+                sent += frame;
+                linkBudget -= frame;
+                wire.push({ at: t + delay, bytes: frame });
+            }
+        } else {
+            const n = Math.min(link, sendLimit - sent);
+            if (n > 0) {
+                sent += n;
+                wire.push({ at: t + delay, bytes: n });
+            }
         }
         while (wire.length > 0 && wire[0].at <= t) {
             const w = wire.shift();
@@ -439,6 +450,15 @@ for (const rtt of [80, 150]) {
         assert.ok(r.window < ADAPT.max, `the window stood at its most (${r.window})`);
     });
 }
+
+test('a sender that stops at the first frame that does not fit is never left waiting for a grant', () => {
+    for (const frame of [8193, 32776]) {
+        const direct = flow({ link: 100000, delay: 1, parse: 8900, ms: 4000, frame });
+        assert.ok(direct.rate >= 0.9 * 8900, `frames of ${frame}: parsed ${direct.rate} bytes a ms of 8900`);
+        const relay = flow({ link: 2100, delay: 50, parse: 50000, ms: 15000, frame });
+        assert.ok(relay.rate >= 0.9 * 2100, `frames of ${frame} over a relay: parsed ${relay.rate} bytes a ms of 2100`);
+    }
+});
 
 test('an adaptive window grows back after the page stalled', () => {
     const before = flow({ link: 100000, delay: 1, parse: 8900, ms: 3000 });

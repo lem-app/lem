@@ -286,3 +286,204 @@ func until(t *testing.T, what string, ok func() bool) {
 		}
 	}
 }
+
+// The recordings again through a holder, read by a typist far slower than the program writes
+// and given almost no lag, so that it falls behind and is skipped ahead to the screen as it
+// stands again and again. At every skip the stream picks up at exactly the snapshot's offset:
+// the bytes after one snapshot and before the next are what the emulator handed on from that
+// offset, none twice and none missing, and the last ends with the recording. Where a recording
+// is not resized, a browser that drew the last snapshot and the bytes after it ends as one sent
+// everything, by the comparison TestAttachAnywhere makes.
+func TestSkipAheadThroughTheHolder(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("LEM_REQUIRE_NODE") != "" {
+			t.Fatal("node not found and LEM_REQUIRE_NODE is set")
+		}
+		t.Skip("node not found")
+	}
+	m, corpus := loadManifest(t)
+	pool := screen.NewPool(screen.Limits{})
+	defer pool.Close()
+	root, err := os.MkdirTemp("", "lh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shell := filepath.Join(root, "play")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nstty raw -echo\nexec 3<&0\ncat <&3 >/dev/null &\necho >ready\nexec cat in\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	emulator, done := ptyholder.Emulator(screen.Limits{})
+	defer done()
+	cfg := ptyholder.Config{Socket: filepath.Join(root, "run", "holder.sock"), NewScreen: emulator,
+		Env: []string{"PATH=" + os.Getenv("PATH")}, Limits: ptyholder.Limits{Lag: 1 << 10, ResyncGap: time.Millisecond}}
+	cfg.User.UID, cfg.User.Home, cfg.User.Shell = uint32(os.Getuid()), home, shell
+	c, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- ptyholder.Serve(c, cfg) }()
+	defer func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("the holder: %v", err)
+		}
+	}()
+	client := &ptyholder.Client{Socket: cfg.Socket}
+	until(t, "the holder to answer", func() bool { _, err := client.Hello(c); return err == nil })
+
+	dir := t.TempDir()
+	var jobs []job
+	skips := 0
+	for _, rec := range m.Recordings {
+		data := corpus[rec.Name]
+		ref, _ := attach(t, pool, dir, rec, data, nil)
+		want, err := os.ReadFile(ref.Raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snaps := skipped(t, c, client, home, rec, data, want, ref)
+		skips += len(snaps) - 1
+		if len(rec.Resizes) > 0 {
+			continue
+		}
+		last := snaps[len(snaps)-1]
+		path := filepath.Join(dir, rec.Name+".skip.vt")
+		if err := os.WriteFile(path, last.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ref.Snapshots = []snapshot{{At: len(data), From: int(last.offset), Cut: int(last.offset), Path: path}}
+		jobs = append(jobs, ref)
+	}
+	if skips < len(m.Recordings) {
+		t.Fatalf("only %d skips across %d recordings: the test shows nothing", skips, len(m.Recordings))
+	}
+	for i, res := range inXterm(t, node, dir, jobs) {
+		t.Run(res.Name, func(t *testing.T) {
+			var loose []difference
+			for _, d := range res.Diffs {
+				if !knownAnywhere(res.Name, d) {
+					loose = append(loose, d)
+				}
+			}
+			if len(loose) > 0 {
+				t.Errorf("%d differences of no known form after a skip\n%s", len(loose), sample(loose))
+			}
+			t.Logf("last skip at %d bytes; %d cells compared there, %d after the rest", jobs[i].Snapshots[0].From, res.Cells, res.Continued)
+		})
+	}
+	t.Logf("%d skips across %d recordings", skips, len(m.Recordings))
+}
+
+type skip struct {
+	offset uint64
+	data   []byte
+}
+
+// skipped plays a recording into a new terminal of the holder, read slowly by a typist, and
+// returns the snapshots it was sent; it fails the test where the stream after one is not the
+// emulator's from its offset.
+func skipped(t *testing.T, c context.Context, client *ptyholder.Client, home string, rec recording, data, want []byte, ref job) []skip {
+	t.Helper()
+	cwd := filepath.Join(home, "skip-"+rec.Name)
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("mkfifo", filepath.Join(cwd, "in")).Run(); err != nil {
+		t.Fatal(err)
+	}
+	id := resource.NewID(resource.PrefixTerminal, time.Now())
+	if _, _, err := client.Create(c, id, cwd, uint16(rec.Cols), uint16(rec.Rows)); err != nil {
+		t.Fatalf("%s: %v", rec.Name, err)
+	}
+	defer client.Close(c, id)
+	typist, err := client.Type(c, id)
+	if err != nil {
+		t.Fatalf("%s: %v", rec.Name, err)
+	}
+	defer typist.Close()
+	var (
+		mu     sync.Mutex
+		snaps  []skip
+		at     uint64
+		failed error
+	)
+	go func() {
+		for {
+			ev, err := typist.Next()
+			mu.Lock()
+			switch {
+			case err != nil:
+				failed = err
+			case ev.Kind == ptyholder.EventSnapshot:
+				snaps = append(snaps, skip{offset: ev.Offset, data: ev.Data})
+				at = ev.Offset
+			case ev.Kind == ptyholder.EventOutput:
+				end := at + uint64(len(ev.Data))
+				if end > uint64(len(want)) || !bytes.Equal(ev.Data, want[at:end]) {
+					failed = fmt.Errorf("output after the snapshot at %d is not the emulator's from byte %d", snaps[len(snaps)-1].offset, at)
+				}
+				at = end
+			}
+			mu.Unlock()
+			if err != nil || failed != nil || ev.Kind == ptyholder.EventExit {
+				return
+			}
+			// Far slower than the program: it falls behind.
+			time.Sleep(3 * time.Millisecond)
+		}
+	}()
+	until(t, rec.Name+": the terminal's program to start", func() bool {
+		_, err := os.Stat(filepath.Join(cwd, "ready"))
+		return err == nil
+	})
+	in, err := os.OpenFile(filepath.Join(cwd, "in"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	status := func() ptyholder.TermInfo {
+		_, ti, err := client.Status(c, id)
+		if err != nil {
+			t.Fatalf("%s: %v", rec.Name, err)
+		}
+		return ti
+	}
+	for i := 0; i < len(data); {
+		to := len(data)
+		for _, r := range rec.Resizes {
+			if r.At > i {
+				to = min(to, r.At)
+			}
+		}
+		// In small writes, so that the holder reads it in many pieces and has many places to
+		// skip at.
+		for p := i; p < to; p += 2 << 10 {
+			if _, err := in.Write(data[p:min(to, p+2<<10)]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		i = to
+		for k, r := range rec.Resizes {
+			if r.At == i && i < len(data) {
+				at := uint64(ref.Resizes[k].At)
+				until(t, fmt.Sprintf("%s: %d bytes of output before the resize", rec.Name, at), func() bool { return status().Output == at })
+				resizeTo(t, typist, status, rec.Name, r)
+			}
+		}
+	}
+	until(t, rec.Name+": the typist to have come to the end", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return failed != nil || at == uint64(len(want))
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if failed != nil || len(snaps) == 0 {
+		t.Fatalf("%s: %v (%d snapshots)", rec.Name, failed, len(snaps))
+	}
+	return snaps
+}

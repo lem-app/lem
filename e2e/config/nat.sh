@@ -24,6 +24,9 @@
 #   nat.sh cut off       the cut undone.
 #   nat.sh direct on|off a direct path between the LAN and the browsers
 #                        (.30), and none again (the default).
+#   nat.sh delay MS      every packet through the router held MS ms each
+#                        way, so the machine's round trip grows by twice
+#                        that, as over a distant relay; 0 takes it away.
 set -eu
 : "${NET:?}" "${LAN:?}"
 
@@ -141,8 +144,22 @@ case "${1:-}" in
       *) echo "usage: nat.sh direct on|off" >&2; exit 2 ;;
     esac
     ;;
+  delay)
+    ms="${2:-}"
+    case "$ms" in
+      '' | *[!0-9]*) echo "usage: nat.sh delay MS" >&2; exit 2 ;;
+    esac
+    for i in "$(iface "$NET.4")" "$(iface "$LAN.4")"; do
+      if [ "$ms" = 0 ]; then
+        tc qdisc del dev "$i" root 2>/dev/null || true
+      else
+        tc qdisc replace dev "$i" root netem delay "${ms}ms" limit 100000
+      fi
+    done
+    echo "nat: ${ms} ms each way"
+    ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | delay MS" >&2
     exit 2
     ;;
 esac
