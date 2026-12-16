@@ -199,11 +199,15 @@ t('the sample is drawn as its known picture', KINDS, async ({ p, kind, bname, no
     note(compare(`${bname}-${s.g.kind}-sample`, s.buf));
 });
 
-t('left to choose, it draws with what suits the browser', ['auto'], async ({ p, note }) => {
+t('left to choose, it draws with what suits the browser', ['auto'], async ({ p, note, bname, dpr }) => {
+    // At 2 pixels on a phone's width WebKit is given the page's own rows.
+    if (dpr === 2) await p.setViewportSize({ width: 400, height: 800 });
     const id = await mount(p, {});
     await feed(p, id, rec('sample').map((r) => r.frame));
     await settle(p, id);
-    note((await geometry(p, id)).kind);
+    const kind = (await geometry(p, id)).kind;
+    note(kind);
+    if (dpr === 2 && bname === 'webkit') ok(kind === 'dom', `WebKit on a phone at 2: ${kind}`);
 });
 
 t('colours are the theme\'s, to the pixel', KINDS, async ({ p, kind }) => {
@@ -612,7 +616,7 @@ async function runTests(browsers, filter) {
         for (const test of TESTS) {
             if (filter && !test.name.includes(filter)) continue;
             for (const kind of test.kinds) {
-                for (const dpr of test.name.startsWith('box drawing') ? [1, 2] : [1]) {
+                for (const dpr of test.name.startsWith('box drawing') || test.name.startsWith('left to choose') ? [1, 2] : [1]) {
                     const label = `${bname} ${kind}${dpr > 1 ? ' dpr2' : ''}: ${test.name}`;
                     const notes = [];
                     const { ctx, p, logs } = await newPage(browser, { dpr });

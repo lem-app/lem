@@ -131,7 +131,13 @@ export class RowRenderer {
     // choose takes the first way to draw, in the order asked for, that the
     // browser gives and that has not failed here.
     choose() {
-        for (const kind of ORDER[this.opts.renderer] ?? ORDER.auto) {
+        let order = ORDER[this.opts.renderer] ?? ORDER.auto;
+        // WebKit at 2 pixels to the CSS pixel on a phone's width: the page's own rows drew more
+        // whole-screen updates than WebGL (147 against 138 of 180 at 45x40, software GL).
+        const webkit = typeof navigator !== 'undefined' && navigator.vendor === 'Apple Computer, Inc.';
+        const dpr = window.devicePixelRatio || 1;
+        if (this.opts.renderer === 'auto' && webkit && dpr >= 2 && dpr < 3 && (this.el.clientWidth || window.innerWidth) <= 600) order = ['dom', 'webgl', 'canvas'];
+        for (const kind of order) {
             if (this.failed.has(kind)) continue;
             try {
                 let b;
