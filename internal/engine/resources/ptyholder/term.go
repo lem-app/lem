@@ -1122,6 +1122,23 @@ var signals = map[string]syscall.Signal{
 	"TERM": syscall.SIGTERM, "KILL": syscall.SIGKILL,
 }
 
+// setWinsize sets the size of the program's terminal. Not pty.Setsize, which takes the file's
+// number by Fd(): the terminal can end and the file be closed before that number is used, and
+// the number is then nobody's, or another terminal's.
+func setWinsize(f *os.File, ws *pty.Winsize) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var serr error
+	if err := rc.Control(func(fd uintptr) {
+		serr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: ws.Rows, Col: ws.Cols, Xpixel: ws.X, Ypixel: ws.Y})
+	}); err != nil {
+		return err
+	}
+	return serr
+}
+
 // The terminal's foreground job, as the kernel names it; 0 when it does not.
 func (t *term) foreground() int {
 	// Not Fd(): it would make the file blocking, and a close could no longer end a read.
