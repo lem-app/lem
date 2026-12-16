@@ -20,6 +20,10 @@ import { RowRenderer } from './draw.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
 
 export const ROWS_KEY = 'lem.term.rows.v1';
+// A program's copy and the bell, on a stream of frames.
+const TAG_COPY = 12, TAG_BELL = 13;
+// One more byte than term.js lets through, so that its own word for a copy too big is said.
+const COPY_MAX = 100 * 1024 + 1;
 
 export function rowsWanted(storage) {
     try {
@@ -236,7 +240,14 @@ export class RowsView {
 
     // data takes a DAT of the stream; false when it is not one of frames.
     data(dat) {
-        if (this.r === null || dat.length === 0 || dat[0] !== TAG_FRAMES) return false;
+        if (this.r === null || dat.length === 0) return false;
+        if (dat[0] === TAG_COPY) return this.copy(dat);
+        if (dat[0] === TAG_BELL) {
+            // The bell takes today's path: xterm.js's, which term.js listens to.
+            this.term.write('\x07');
+            return true;
+        }
+        if (dat[0] !== TAG_FRAMES) return false;
         let f;
         try {
             f = this.asm.push(dat);
@@ -294,6 +305,25 @@ export class RowsView {
         const st = this.r.root.style;
         st.width = `${scr.offsetWidth}px`;
         st.height = `${scr.offsetHeight}px`;
+    }
+
+    // copy takes a piece of a program's copy; the whole goes to term.js's own handler of OSC 52,
+    // as it would come in output, so today's rule decides: the question, the user's grant,
+    // focus, the rate, the bound. Nothing is answered.
+    copy(dat) {
+        if (dat.length < 2 || dat[1] > 1) return true;
+        this.copying ??= [];
+        this.copySize = (this.copySize ?? 0) + dat.length - 2;
+        if (this.copySize <= COPY_MAX) this.copying.push(dat.subarray(2));
+        if (dat[1] !== 1) return true;
+        const parts = this.copying, size = this.copySize;
+        this.copying = null;
+        this.copySize = 0;
+        if (size > COPY_MAX) return true;
+        let bin = '';
+        for (const p of parts) for (let i = 0; i < p.length; i += 0x8000) bin += String.fromCharCode(...p.subarray(i, i + 0x8000));
+        this.term.write(`\x1b]52;c;${btoa(bin)}\x07`);
+        return true;
     }
 
     drawn(seq) {

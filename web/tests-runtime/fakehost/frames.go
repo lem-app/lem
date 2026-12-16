@@ -63,6 +63,19 @@ func (s *session) framesWrite(id uint32, text string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.s.Write([]byte(text))
+	// A program's copies and the bell, ahead of the frame that shows the output they came in.
+	// The fake sends a copy to every frame that asked for frames: what reaches the clipboard
+	// is term.js's to decide, as it is for output.
+	e := f.s.Effects()
+	for _, c := range e.Clipboard {
+		for off := 0; off < len(c) || off == 0; off += framePieceMax {
+			end := min(off+framePieceMax, len(c))
+			s.send(id, 0, wire.EncodeFramesCopy(end == len(c), c[off:end]))
+		}
+	}
+	if e.Bells > 0 {
+		s.send(id, 0, []byte{wire.TagFramesBell})
+	}
 	s.framesSend(id, f)
 	return true
 }
