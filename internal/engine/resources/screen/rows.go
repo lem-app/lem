@@ -58,6 +58,10 @@ const (
 
 	tagCodepoint = 0
 	tagGrapheme  = 1
+
+	dataPendingWrap = 5
+	// Insert mode, an ANSI mode: bit 15 marks one.
+	modeInsert = 4 | 1<<15
 	tagBgPalette = 2
 	tagBgRGB     = 3
 
@@ -420,8 +424,7 @@ func (s *Screen) readRows(now bool) {
 		default:
 		}
 	}()
-	s.releaseHeld()
-	if r.m == s.m && r.off == s.off && r.read {
+	if !s.releaseHeld() && r.m == s.m && r.off == s.off && r.read {
 		return
 	}
 	t := s.t
@@ -510,19 +513,49 @@ func (s *Screen) readRows(now bool) {
 }
 
 // releaseHeld gives the library the characters the stream keeps from it
-// after a printed one, when nothing else is unfinished. The stream keeps
-// them so that a snapshot is never cut between a character and one that
-// joins it later, which xterm.js would not join; the library joins them
-// itself, whenever they come. Without this a frame would show a key's echo
-// only when the next output came. Where a frame was taken, a snapshot can
-// now be cut after a character: a character joined to it by the very next
-// write is then drawn apart by a browser that attached there.
-func (s *Screen) releaseHeld() {
+// after a printed one, when nothing else is unfinished, and reports whether
+// it gave any: without this a frame would show a key's echo only when the
+// next output came. The library joins a character that comes later itself.
+//
+// The stream keeps them so that a snapshot is not cut between a character
+// and one that joins it later, which xterm.js would draw apart, and they
+// stay after the snapshot's offset: a snapshot made now draws them, and
+// then puts the cursor back where they began (reprintHeld), so that the
+// bytes after the offset print them again on the same cells and what joins
+// them follows. That is only sure to draw the same cells when printing them
+// cannot wrap or scroll, insert or count from a margin; otherwise they stay
+// held.
+func (s *Screen) releaseHeld() bool {
 	st := &s.st
-	if st.ground >= 0 && st.ground < len(st.lib) && st.st == vtparse.Ground && st.nmb == 0 && st.osc.phase == oscNone && !st.drop {
-		st.ground = len(st.lib)
-		s.flush()
+	if st.ground != 0 || s.early >= len(st.lib) || st.st != vtparse.Ground || st.nmb != 0 || st.osc.phase != oscNone ||
+		st.drop || st.gap != 0 || len(st.marks) != 0 {
+		return false
 	}
+	text := st.lib[s.early:]
+	x, y := s.t.cursor()
+	if s.early > 0 {
+		if s.held == nil {
+			return false
+		}
+		x, y = s.heldX, s.heldY
+	}
+	if x+2*utf8.RuneCount(st.lib) >= s.cols || s.t.get32(dataPendingWrap)&0xff != 0 ||
+		s.t.mode(modeInsert) || s.t.mode(modeOrigin) {
+		return false
+	}
+	s.t.write(text)
+	s.early = len(st.lib)
+	s.held, s.heldX, s.heldY = st.lib[:s.early:s.early], x, y
+	return true
+}
+
+// reprintHeld appends to a snapshot, when the library has characters the
+// snapshot's offset is before, the cursor's move back to where they begin.
+func (s *Screen) reprintHeld(out []byte) []byte {
+	if s.early == 0 || s.held == nil {
+		return out
+	}
+	return fmt.Appendf(out, "\x1b[%d;%dH", s.heldY+1, s.heldX+1)
 }
 
 // settle makes a frame of what was read since the last, when anything of

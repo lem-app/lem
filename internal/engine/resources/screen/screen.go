@@ -458,6 +458,12 @@ type Screen struct {
 	rests     uint
 	// The row stream, from when a reader first asks for a frame.
 	frames atomic.Pointer[rowState]
+	// Characters given to the library for a frame before the stream would
+	// have, and where the cursor was before them (releaseHeld).
+	held         []byte
+	heldX, heldY int
+	// The bytes at the start of what the stream keeps that the library has.
+	early int
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -570,6 +576,7 @@ func (s *Screen) restartFor(r any, counted bool) {
 	s.m.close()
 	s.m, s.t = nil, nil
 	s.saved, s.region = [2]savedCursor{}, s.region[:0]
+	s.held = nil
 	s.title, s.titleSet = "", s.title != ""
 	s.skip()
 	now := s.p.now()
@@ -695,6 +702,7 @@ func (s *Screen) skip() {
 	at := st.ground == len(st.lib)
 	s.off += uint64(len(st.lib))
 	st.lib, st.marks, st.seqAt, st.ground = st.lib[:0], st.marks[:0], 0, -1
+	s.early = 0
 	if at {
 		st.ground = 0
 	}
@@ -956,7 +964,10 @@ func (s *Screen) flush() {
 	if upto < 0 || (upto == 0 && !passed) {
 		return
 	}
-	fed := 0
+	// What a frame gave the library early is not given again.
+	fed := min(s.early, upto)
+	s.early -= fed
+	s.held = nil
 	later := st.marks[:0]
 	for _, mk := range st.marks {
 		if mk.at > upto {
@@ -1105,6 +1116,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	// Before the library is asked: should the terminal's own instance fail,
 	// the terminal begins again at the size it is now meant to have.
 	wasCols, wasRows, was := s.cols, s.rows, s.budget
+	s.held = nil
 	s.cols, s.rows, s.budget = int(cols), int(rows), budget
 	faults := s.faults.Load()
 	taken := false
