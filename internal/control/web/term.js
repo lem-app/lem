@@ -2233,6 +2233,12 @@ function main() {
             flushTmux();
             return;
         }
+        // A program on the rows' alternate screen that reads no mouse: the drag is its cursor keys,
+        // a key a row, as a wheel there is.
+        if (rowsView?.on && term.modes.mouseTrackingMode === 'none' && term.buffer.active.type === 'alternate') {
+            rowsView.dragKeys(steps);
+            return;
+        }
         // Not a wheel event: xterm 6 scrolls a wheel line by its own sensitivity, several rows.
         if (term.modes.mouseTrackingMode === 'none') {
             term.scrollLines(-steps);

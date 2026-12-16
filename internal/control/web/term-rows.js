@@ -478,6 +478,14 @@ export class RowsView {
         if (b !== null) this.send(0, b);
     }
 
+    // dragKeys sends a drag of steps rows (> 0 the finger down, older lines up) as cursor keys.
+    dragKeys(steps) {
+        const r = this.r;
+        if (r === null || this.view) return;
+        const b = wheelKeys(-steps, (r.view.modes & Modes.cursorKeys) !== 0);
+        if (b !== null) this.send(0, b);
+    }
+
     wheel(e) {
         const r = this.r;
         if (r === null || this.view) return;
