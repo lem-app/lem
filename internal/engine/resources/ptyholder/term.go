@@ -62,7 +62,8 @@ type Limits struct {
 	GuestSnapshots int64
 	// The shortest time from the end of one snapshot to a subscriber to the next one to it,
 	// while the program goes on writing: once it stops, a subscriber that is behind is given
-	// the screen at once.
+	// the screen at once. Two frames: a subscriber that has a screen drawn is sent the screen
+	// alone while the program writes, which is small, and the whole once it stops.
 	ResyncGap time.Duration
 	// How long a new subscriber waits for a string the program has not ended, and that is too
 	// long to be sent from its start, before it is given the screen as it stood before the
@@ -102,7 +103,7 @@ func (l Limits) withDefaults() Limits {
 		l.Lag = 128 << 10
 	}
 	if l.ResyncGap <= 0 {
-		l.ResyncGap = 150 * time.Millisecond
+		l.ResyncGap = 33 * time.Millisecond
 	}
 	if l.GroundWait <= 0 {
 		l.GroundWait = 250 * time.Millisecond
@@ -275,6 +276,9 @@ type sub struct {
 	// It has had a snapshot of the screen as it is, the last of them sent by lastSnap.
 	synced   bool
 	lastSnap time.Time
+	// Its last snapshot was the screen alone, and it is owed the whole once the program stops
+	// writing (whole): the scrollback it skipped.
+	screenOnly, whole bool
 	// Nothing follows what is queued.
 	last bool
 	gone bool
@@ -300,9 +304,22 @@ type shot struct {
 	total      uint64
 	cols, rows uint16
 	alone      bool
+	// It is the screen alone, without the scrollback: what a subscriber that fell behind is
+	// sent while the program writes, so that its screen is drawn current at once. The whole
+	// follows once the program stops.
+	screen bool
 	// The owner's subscribers that hold it, and guests'.
 	refs [2]int
 }
+
+// wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
+// drawn, and is not owed the whole. One that has the screen as it stood before a string is
+// sent the whole once the string has ended, as the first was.
+func (s *sub) wantsScreen() bool { return s.synced && !s.whole && !s.held }
+
+// screenAlone is a screen that can describe its screen without the scrollback, for whoever has
+// the turn.
+type screenAlone interface{ ComposedScreen() []byte }
 
 // class is whose a subscription is, for the snapshots it holds: the owner's, or a guest's.
 type class int
@@ -762,7 +779,7 @@ func (t *term) mayCut(s *sub, now time.Time) bool {
 	if t.scr == nil || !t.due(s, now, t.ground < t.tailStart) {
 		return false
 	}
-	if t.reusable(false) != nil {
+	if t.reusable(false, s.wantsScreen()) != nil {
 		return true
 	}
 	c := s.class()
@@ -780,9 +797,10 @@ const composeShare = 3
 // has changed since, with mu held: the offset, the output after it, the size, and with them
 // the title and status, which change only with the output. At the shell's exit (last), not one
 // that holds the screen as it stood before a string: the last snapshot comes with its stream.
-func (t *term) reusable(last bool) *shot {
+// The screen alone is given only to one that is to be sent no more (screen).
+func (t *term) reusable(last, screen bool) *shot {
 	sh := t.last
-	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone {
+	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone || sh.screen && !screen {
 		return nil
 	}
 	return sh
@@ -802,6 +820,10 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 			t.srv.resyncs.Add(1)
 		}
 		to.synced, to.lastSnap = true, now
+		to.screenOnly = sh.screen
+		if !sh.screen {
+			to.whole = false
+		}
 		if sh.alone {
 			to.held = true
 		} else {
@@ -812,7 +834,7 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 	}
 	given := one(s)
 	for o := range t.subs {
-		if o != s && o.stale && !o.gone && !o.last && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
+		if o != s && o.stale && !o.gone && !o.last && (!sh.screen || o.wantsScreen()) && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
 			one(o)
 		}
 	}
@@ -849,12 +871,14 @@ func (t *term) cut(s *sub, last bool) bool {
 		t.mu.Unlock()
 		return false
 	}
-	if sh := t.reusable(last); sh != nil {
+	if sh := t.reusable(last, !last && s.wantsScreen()); sh != nil {
 		given := t.give(s, sh, time.Now(), last)
 		t.mu.Unlock()
 		return given
 	}
 	c := s.class()
+	_, can := t.scr.(screenAlone)
+	screenOnly := can && !last && s.wantsScreen() && t.ground >= t.tailStart
 	head := func(n int, alone bool) []byte {
 		return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
 	}
@@ -871,7 +895,9 @@ func (t *term) cut(s *sub, last bool) bool {
 	var snap []byte
 	var fault error
 	made := t.call(func(scr Screen) {
-		if q, ok := scr.(turns); ok {
+		if q, ok := scr.(screenAlone); ok && screenOnly {
+			snap = q.ComposedScreen()
+		} else if q, ok := scr.(turns); ok {
 			snap = q.Composed()
 		} else {
 			snap = scr.Snapshot()
@@ -908,7 +934,7 @@ func (t *term) cut(s *sub, last bool) bool {
 		t.viewSnap[c] = now
 		t.srv.viewSnaps.Add(1)
 	}
-	sh := &shot{frames: [][]byte{head(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone}
+	sh := &shot{frames: [][]byte{head(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone, screen: screenOnly}
 	sh.size = int64(len(sh.frames[0]))
 	for len(snap) > 0 {
 		n := pieceOf(snap)
@@ -920,7 +946,10 @@ func (t *term) cut(s *sub, last bool) bool {
 		sh.frames = append(sh.frames, f)
 		sh.size += int64(len(f))
 	}
-	t.snapSize = sh.size - int64(len(sh.frames[0])) - int64(len(rest))
+	if !screenOnly {
+		// The guess of the next is of a whole one: the screen alone is far smaller.
+		t.snapSize = sh.size - int64(len(sh.frames[0])) - int64(len(rest))
+	}
 	// One larger than the guess that there is no room for is given to no one: the next try
 	// knows its size.
 	return t.give(s, sh, now, last)
@@ -951,7 +980,7 @@ func (s *sub) run() {
 			return
 		}
 		if s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
-			if sh := t.reusable(false); sh != nil {
+			if sh := t.reusable(false, s.wantsScreen()); sh != nil {
 				// One on its way to another: no turn, no screen, nothing to wait for.
 				t.give(s, sh, time.Now(), false)
 			} else {
@@ -985,7 +1014,15 @@ func (s *sub) run() {
 			s.queued -= int64(len(f))
 			s.writing, s.writingSnap = int64(len(f)), false
 		default:
-			last, stale, held := s.last, s.stale, s.held
+			if s.screenOnly && !s.stale && !s.last && time.Since(t.lastFeed) >= dryWait {
+				// Sent the screen alone while the program wrote; it has stopped, and what s
+				// skipped of the scrollback comes now, with the whole.
+				s.whole = true
+				s.fallBehind()
+				t.mu.Unlock()
+				continue
+			}
+			last, stale, held, screenOnly := s.last, s.stale, s.held, s.screenOnly
 			t.mu.Unlock()
 			if last {
 				return
@@ -996,6 +1033,8 @@ func (s *sub) run() {
 				retry = time.After(heldRetry)
 			} else if stale {
 				retry = time.After(staleRetry)
+			} else if screenOnly {
+				retry = time.After(dryWait)
 			}
 			select {
 			case <-s.wake:
@@ -1485,6 +1524,13 @@ func (t *term) wait() {
 	// may arrive while another's is made. The owner's first: the owner's is made whatever the
 	// room, and guests are given it as their own room allows. One that has a snapshot on its
 	// way is sent the last after it.
+	// One that was sent the screen alone is owed the scrollback it skipped: the whole, last.
+	for s := range t.subs {
+		if s.screenOnly && !s.stale && !s.last && !s.gone {
+			s.whole = true
+			s.fallBehind()
+		}
+	}
 	tried := map[*sub]bool{}
 	var done func()
 	for {

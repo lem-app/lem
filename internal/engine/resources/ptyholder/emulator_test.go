@@ -971,8 +971,8 @@ func watch(t *testing.T, h *holderProc, pool *screen.Pool) (stop func() (poolPea
 // The pin for the control that a flood of output stays under a terminal's memory limit
 // through the holder. The planted attack: a program that writes many times what a terminal
 // may hold. The control: the terminal's screen never holds more than its limit; the program
-// is read no faster than the emulator takes it; and no byte is dropped on the way to a
-// subscriber that reads.
+// is read no faster than the emulator takes it; and a subscriber that reads ends with every
+// byte, though it may have skipped ahead on the way when it fell behind.
 func TestOutputFloodStaysUnderTheTerminalLimit(t *testing.T) {
 	lim := screen.Limits{Terminal: 8 << 20, Machine: 64 << 20}
 	h, pool := pooled(t, lim, Limits{})
@@ -996,7 +996,7 @@ func TestOutputFloodStaysUnderTheTerminalLimit(t *testing.T) {
 		t.Errorf("the screen took %d bytes, the program wrote %d: output was dropped", total, want)
 	}
 	n, hash := f.state()
-	if fn, fh := fresh.state(); n != total || fn != total || hash != fh || f.snapshots() != 1 {
+	if fn, fh := fresh.state(); n != total || fn != total || hash != fh {
 		t.Errorf("the subscriber that read has %d bytes with hash %x after %d snapshots; a fresh snapshot %d with %x; the screen %d",
 			n, hash, f.snapshots(), fn, fh, total)
 	}

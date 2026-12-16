@@ -83,9 +83,9 @@ type term struct {
 	h   uint32
 	buf uint32 // ioChunk bytes for input
 	tmp uint32 // scratch for option values and out-parameters
-	// One formatter for the whole screen and one for a single cell, kept
-	// for the terminal's life.
-	whole, cell uint32
+	// One formatter for the whole screen, one for the active screen alone
+	// and one for a single cell, kept for the terminal's life.
+	whole, active, cell uint32
 }
 
 func (m *machine) ok(name string, args ...uint32) {
@@ -180,7 +180,7 @@ func (t *term) setMode(mode uint16, on bool) {
 }
 
 func (t *term) free() {
-	for _, f := range []uint32{t.whole, t.cell} {
+	for _, f := range []uint32{t.whole, t.active, t.cell} {
 		if f != 0 {
 			t.m.call("ghostty_formatter_free", f)
 		}
@@ -264,6 +264,30 @@ func (t *term) screen(extras uint32, dst []byte) []byte {
 		t.whole = t.formatter()
 	}
 	return t.run(t.whole, extras, dst)
+}
+
+// activeScreen appends the active screen without its scrollback, cols by
+// rows, as screen does the whole: what a reader that is to be drawn the
+// screen at once is sent first, the scrollback after.
+func (t *term) activeScreen(cols, rows int, extras uint32, dst []byte) []byte {
+	m := t.m
+	if t.active == 0 {
+		t.active = t.formatter()
+	}
+	// Its top left and bottom right cells, as state names one (see there):
+	// a GhosttyPoint's column is a uint16 at 8 and its row a uint32 at 12.
+	const point, ref, sel = 32, 64, 96
+	clear(m.view(t.tmp+sel, 20))
+	for i, at := range [2][2]int{{0, 0}, {cols - 1, rows - 1}} {
+		clear(m.view(t.tmp+point, 24))
+		m.put32(t.tmp+point, pointActive)
+		binary.LittleEndian.PutUint16(m.view(t.tmp+point+8, 2), uint16(at[0]))
+		m.put32(t.tmp+point+12, uint32(at[1]))
+		m.ok("ghostty_terminal_grid_ref", t.h, t.tmp+point, t.tmp+ref)
+		copy(m.view(t.tmp+sel+uint32(8*i), 8), m.view(t.tmp+ref, 8))
+	}
+	m.ok("ghostty_formatter_set", t.active, fmtOptSelection, t.tmp+sel)
+	return t.run(t.active, extras, dst)
 }
 
 // state appends the VT text of the given extras alone, no row with them.
