@@ -9,7 +9,9 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -18,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,13 +39,26 @@ type unit struct {
 func main() {
 	log.SetPrefix("userd: ")
 	log.SetFlags(log.LstdFlags)
+	if filepath.Base(os.Args[0]) == "systemd-run" {
+		os.Exit(systemdRun(os.Args[1:], os.Stdout))
+	}
 	if len(os.Args) != 2 {
-		log.Fatal("usage: lem-e2e-userd lem-holder|lem-tmux.service|lem-engine.service")
+		log.Fatal("usage: lem-e2e-userd manager|lem-holder|lem-tmux.service|lem-engine.service")
 	}
 	name := os.Args[1]
 	rt, cfg := os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("XDG_CONFIG_HOME")
 	if rt == "" || cfg == "" {
 		log.Fatal("XDG_RUNTIME_DIR and XDG_CONFIG_HOME are required")
+	}
+	if name == "manager" {
+		// The user manager alone, in the container that owns the machine's namespaces: what
+		// the engine has it start outlives the engine's container.
+		if err := userManager(rt); err != nil {
+			log.Fatal(err)
+		}
+		if err := manage(rt); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if name == "lem-holder" {
 		// The terminal holder, in the container that owns the machine's namespaces: the
@@ -204,4 +220,112 @@ func run(name string, u *unit) {
 		}
 		time.Sleep(u.restartSec)
 	}
+}
+
+// A transient unit, as systemd-run asks the user manager for one.
+type transient struct {
+	Unit string
+	Argv []string
+}
+
+func transientSocket(rt string) string { return filepath.Join(rt, "systemd", "transient") }
+
+// manage starts the transient units it is asked for, each once while it runs, as children of
+// its own, and ends them when it is ended. It returns only an error.
+func manage(rt string) error {
+	path := transientSocket(rt)
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	var mu sync.Mutex
+	units := map[string]*exec.Cmd{}
+	go func() {
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+		<-sigs
+		mu.Lock()
+		for name, c := range units {
+			log.Printf("%s: stopping", name)
+			_ = c.Process.Signal(syscall.SIGTERM)
+		}
+		mu.Unlock()
+		for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			mu.Lock()
+			n := len(units)
+			mu.Unlock()
+			if n == 0 {
+				break
+			}
+		}
+		os.Exit(0)
+	}()
+	start := func(u transient) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if units[u.Unit] != nil {
+			return fmt.Errorf("Failed to start transient service unit: Unit %s was already loaded or has a fragment file.", u.Unit)
+		}
+		if u.Unit == "" || len(u.Argv) == 0 {
+			return fmt.Errorf("no unit or no command")
+		}
+		log.Printf("%s: starting %s", u.Unit, strings.Join(u.Argv, " "))
+		c := exec.Command(u.Argv[0], u.Argv[1:]...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Start(); err != nil {
+			return err
+		}
+		units[u.Unit] = c
+		go func() {
+			err := c.Wait()
+			log.Printf("%s: exited: %v", u.Unit, err)
+			mu.Lock()
+			delete(units, u.Unit)
+			mu.Unlock()
+		}()
+		return nil
+	}
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		var u transient
+		if err := json.NewDecoder(c).Decode(&u); err == nil {
+			if err := start(u); err != nil {
+				fmt.Fprint(c, err)
+			}
+		}
+		_ = c.Close()
+	}
+}
+
+// systemdRun stands in for systemd-run: it has the machine's user manager start the command.
+func systemdRun(args []string, out io.Writer) int {
+	var u transient
+	for i, a := range args {
+		if a == "--" {
+			u.Argv = args[i+1:]
+			break
+		}
+		if v, ok := strings.CutPrefix(a, "--unit="); ok {
+			u.Unit = v
+		}
+	}
+	c, err := net.Dial("unix", transientSocket(os.Getenv("XDG_RUNTIME_DIR")))
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return 1
+	}
+	defer c.Close()
+	if err := json.NewEncoder(c).Encode(u); err != nil {
+		fmt.Fprintln(out, err)
+		return 1
+	}
+	if said, err := io.ReadAll(c); err != nil || len(said) > 0 {
+		fmt.Fprintf(out, "%s\n", said)
+		return 1
+	}
+	return 0
 }
