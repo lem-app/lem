@@ -105,8 +105,8 @@ type Manager struct {
 	tsMu     sync.Mutex
 	tstreams map[string]map[*TermStream]struct{}
 	sizing   map[string]sizeTurn
-	// Bytes of snapshots being fed to browsers.
-	snapHeld int64
+	// Bytes of snapshots being fed to browsers: the owner's, and guests'.
+	snapHeld, snapHeldGuests int64
 
 	cpMu     sync.Mutex
 	typists  map[string]int
@@ -164,6 +164,8 @@ type hooks struct {
 	noticeEvery    time.Duration
 	snapshotStall  time.Duration
 	snapshotBudget int64
+	snapshotFirst  time.Duration // both, or neither
+	snapshotRate   int64
 	copyWindow     time.Duration
 
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)

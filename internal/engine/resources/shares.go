@@ -438,47 +438,104 @@ func noteLine(items []wire.NoticeItem) [][]wire.NoticeItem {
 	return out
 }
 
-func (m *Manager) takeNoteLine(id string) [][]wire.NoticeItem {
+// personNote is one person at a terminal: as a frame was last told of them, and as they are.
+type personNote struct {
+	sub, name string
+	prev, cur level
+	sawType   bool
+}
+
+func (p personNote) items() []wire.NoticeItem { return personItems(p.name, p.prev, p.cur, p.sawType) }
+
+// tellLocked takes in what has become of people since, while what was there to tell of them
+// waits: each is told as they are when the notice is made, never as they were in between. One
+// who left and is back before anyone was told is told as newly come, so that the last word on
+// them is that they are here and what they may do.
+func (s *TermStream) tellLocked(people []personNote) {
+	for _, n := range people {
+		i := slices.IndexFunc(s.people, func(p personNote) bool { return p.sub == n.sub })
+		if i < 0 {
+			s.people = append(s.people, n)
+			continue
+		}
+		p := &s.people[i]
+		if p.cur == gone && n.cur != gone {
+			p.prev, p.sawType = gone, false
+		}
+		p.name, p.cur, p.sawType = n.name, n.cur, p.sawType || n.sawType || n.cur == typing
+	}
+}
+
+// noticeLocked is the next notice of what waits to be told, and leaves what is past it.
+func (s *TermStream) noticeLocked() []wire.NoticeItem {
+	var items []wire.NoticeItem
+	for _, p := range s.people {
+		items = append(items, p.items()...)
+	}
+	for _, k := range s.fixed {
+		items = append(items, wire.NoticeItem{Kind: k})
+	}
+	lines := noteLine(items)
+	if len(lines) == 0 {
+		s.people, s.fixed = nil, nil
+		return nil
+	}
+	if len(lines) == 1 {
+		s.people, s.fixed = nil, nil
+		return lines[0]
+	}
+	// More than one notice holds, which only people who can type make it: they are told
+	// first, and that copies are paused for them.
+	var out []wire.NoticeItem
+	for i := range s.people {
+		p := &s.people[i]
+		if it := p.items(); len(it) > 0 && it[0].Kind == wire.NoticeJoinedTyping && len(out) < wire.MaxNoticeItems-1 {
+			out = append(out, it[0])
+			p.prev, p.sawType = typing, false
+		}
+	}
+	if i := slices.Index(s.fixed, wire.NoticeCopyPaused); i >= 0 {
+		out = append(out, wire.NoticeItem{Kind: wire.NoticeCopyPaused})
+		s.fixed = slices.Delete(s.fixed, i, i+1)
+	}
+	return out
+}
+
+func (m *Manager) takeNotes(id string) (people []personNote, fixed []byte) {
 	m.attMu.Lock()
 	defer m.attMu.Unlock()
 	m.noteMu.Lock()
 	defer m.noteMu.Unlock()
 	q := m.notes[id]
 	if q == nil {
-		return nil
+		return nil, nil
 	}
-	var items []wire.NoticeItem
 	for _, sub := range q.order {
 		c := q.changed[sub]
 		cur := m.levelLocked(id, sub)
-		items = append(items, personItems(c.name, q.shown[sub], cur, c.sawType)...)
+		people = append(people, personNote{sub: sub, name: c.name, prev: q.shown[sub], cur: cur, sawType: c.sawType})
 		if cur == gone {
 			delete(q.shown, sub)
 		} else {
 			q.shown[sub] = cur
 		}
 	}
-	for _, k := range q.notices {
-		items = append(items, wire.NoticeItem{Kind: k})
-	}
+	fixed = q.notices
 	clear(q.changed)
 	q.order, q.notices, q.armed, q.last = nil, nil, false, time.Now()
-	return noteLine(items)
+	return people, fixed
 }
 
 // flushNotes tells the owner's attachments who came and went. A guest's are told nothing of
 // the others there.
 func (m *Manager) flushNotes(id string) {
-	lines := m.takeNoteLine(id)
-	if len(lines) == 0 || m.isClosed() {
+	people, fixed := m.takeNotes(id)
+	if len(people)+len(fixed) == 0 || m.isClosed() {
 		return
 	}
 	for _, s := range m.streamsOf(id) {
-		if s.guest {
-			continue
-		}
-		for _, items := range lines {
-			s.Notice(items...)
+		if !s.guest {
+			s.tell(people, fixed...)
 		}
 	}
 }

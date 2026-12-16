@@ -4,7 +4,10 @@
 package resources
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -245,5 +248,192 @@ func TestOpeningAFrameSizesTheTerminal(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := e.size(id); got != [2]uint16{100, 30} {
 		t.Fatalf("the size was taken over twice in one turn: %v", got)
+	}
+}
+
+// What guests hold of their snapshots, and how slowly they take them, keeps none from the
+// owner: an attachment of the owner's is made and drawn afresh beside them, at that terminal
+// and at one that is not shared. A guest that takes a piece now and then has its attachment
+// ended, though it never stops for long.
+func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.snapshotBudget = 2 << 20
+	e.m.hooks.snapshotFirst, e.m.hooks.snapshotRate = time.Minute, 1<<20
+	id, alone := e.createTerminal("t"), e.createTerminal("alone")
+	e.fill(id)
+	e.fill(alone)
+	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "Ada").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	held := func() int64 {
+		e.m.tsMu.Lock()
+		defer e.m.tsMu.Unlock()
+		return e.m.snapHeldGuests
+	}
+	// One guest's is always let in; it is past the guests' share by itself, and past what
+	// would be left of one bound for everyone.
+	g := e.guestAttach(id, shrA, guest, provider.AttachView)
+	if !eventually(5*time.Second, func() bool { return held() > 1<<20 }) {
+		t.Fatalf("the guest holds %d bytes: less than the test needs", held())
+	}
+	second := e.guestAttach(id, shrA, guest, provider.AttachView)
+	select {
+	case <-second.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("guests held more than their share")
+	}
+	for _, at := range []string{alone, id} {
+		s := e.attachAt(at, provider.AttachControl, 80, 24)
+		c := collect(s)
+		if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 && len(c.tagged(wire.TagSnapshot)) > 40 }) {
+			t.Fatal("the owner's attachment was refused for what a guest holds")
+		}
+		// Typed in at a size of its own, it is drawn afresh.
+		s.mu.Lock()
+		s.misdrawn = true
+		s.mu.Unlock()
+		_, _ = s.Write([]byte("echo back-$((6*7))\r"))
+		if !eventually(10*time.Second, func() bool { return c.snapshots() == 2 && c.has("back-42") }) {
+			t.Fatalf("the owner's frame was not drawn afresh beside a guest: %d snapshots", c.snapshots())
+		}
+	}
+	if held() == 0 {
+		t.Fatal("the guest held nothing any more: the test shows nothing")
+	}
+	_ = g.Close()
+}
+
+func TestASnapshotTakenInDripsIsEnded(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.snapshotFirst, e.m.hooks.snapshotRate = time.Second, 8<<20
+	id := e.createTerminal("t")
+	e.fill(id)
+	s := e.attachAt(id, provider.AttachView, 80, 24)
+	end := time.After(20 * time.Second)
+	for {
+		select {
+		case <-s.Done():
+			return
+		case <-end:
+			t.Fatal("an attachment that takes a piece now and then was kept")
+		case <-time.After(400 * time.Millisecond):
+			if p, _ := s.NextDAT(); bytes.Equal(p, wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotEnd})) {
+				t.Fatal("an attachment took its snapshot a piece now and then, and was kept to the end of it")
+			}
+		}
+	}
+}
+
+// A person who could type, left, and is back before the owner could be told, is told of as
+// they are: here, and able to type.
+func TestTheLastWordOnAPersonIsWhatTheyAre(t *testing.T) {
+	note := func(name string, prev, cur level, saw bool) personNote {
+		return personNote{sub: "u_" + name, name: name, prev: prev, cur: cur, sawType: saw}
+	}
+	item := func(k byte, name string) wire.NoticeItem { return wire.NoticeItem{Kind: k, Name: name} }
+	for _, tc := range []struct {
+		what  string
+		notes []personNote
+		want  []wire.NoticeItem
+	}{
+		{"told as typing, left, back", []personNote{note("G", typing, gone, true), note("G", gone, typing, true)}, []wire.NoticeItem{item(wire.NoticeJoinedTyping, "G")}},
+		{"came, left, back", []personNote{note("G", gone, typing, true), note("G", typing, gone, true), note("G", gone, typing, true)}, []wire.NoticeItem{item(wire.NoticeJoinedTyping, "G")}},
+		{"came and left", []personNote{note("G", gone, typing, true), note("G", typing, gone, true)}, []wire.NoticeItem{item(wire.NoticeLeftTyped, "G")}},
+		{"now views, types again", []personNote{note("G", typing, viewing, true), note("G", viewing, typing, true)}, nil},
+		{"left, back to view", []personNote{note("G", typing, gone, true), note("G", gone, viewing, false)}, []wire.NoticeItem{item(wire.NoticeJoinedViewing, "G")}},
+		// Two people of one name are two people.
+		{"one of two leaves", []personNote{{sub: "u_1", name: "Sam", cur: typing, sawType: true}, {sub: "u_2", name: "Sam", prev: viewing, cur: gone}},
+			[]wire.NoticeItem{item(wire.NoticeJoinedTyping, "Sam"), item(wire.NoticeLeft, "Sam")}},
+	} {
+		s := &TermStream{}
+		for _, n := range tc.notes {
+			s.tellLocked([]personNote{n})
+		}
+		if got := s.noticeLocked(); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: told %v, want %v", tc.what, got, tc.want)
+		}
+	}
+	// Past what one notice holds, those who can type come first and no one is lost.
+	s := &TermStream{fixed: []byte{wire.NoticeCopyPaused}}
+	for i := range 10 {
+		s.tellLocked([]personNote{{sub: fmt.Sprint(i), name: fmt.Sprint(i), cur: typing, sawType: true}})
+	}
+	s.tellLocked([]personNote{note("L", viewing, gone, false)})
+	told := map[string]byte{}
+	for range 4 {
+		for _, it := range s.noticeLocked() {
+			told[it.Name] = it.Kind
+		}
+	}
+	if len(told) != 12 || told["L"] != wire.NoticeLeft || told["9"] != wire.NoticeJoinedTyping {
+		t.Errorf("told of %v", told)
+	}
+}
+
+// The same through a guest's own attachments: gone and back inside the time one notice is
+// shown, the guest is at last said to be able to type, and is not said to have left.
+func TestGuestBackBeforeTheOwnerIsToldIsNotSaidToHaveLeft(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.noticeEvery = 6 * time.Second
+	id := e.createTerminal("t")
+	typist := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}
+	if e.grantShare(shrB, id, typist.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	os := e.attachAt(id, provider.AttachControl, 80, 24)
+	own := collect(os)
+	g := e.guestAttach(id, shrB, typist, provider.AttachControl)
+	gone1 := collect(g)
+	if !eventually(5*time.Second, func() bool { return own.noticed(wire.NoticeJoinedTyping) == 1 }) {
+		t.Fatal("the owner was not told of the guest")
+	}
+	waits := func(l level) func() bool {
+		return func() bool {
+			os.mu.Lock()
+			defer os.mu.Unlock()
+			return len(os.people) == 1 && os.people[0].cur == l
+		}
+	}
+	_ = g.Close()
+	<-gone1.eof
+	if !eventually(5*time.Second, waits(gone)) {
+		t.Fatal("that the guest left does not wait to be told: the test shows nothing")
+	}
+	collect(e.guestAttach(id, shrB, typist, provider.AttachControl))
+	if !eventually(15*time.Second, func() bool { return own.noticed(wire.NoticeJoinedTyping) == 2 }) {
+		t.Fatalf("the owner was told %v", own.notices())
+	}
+	if n := own.noticed(wire.NoticeLeft) + own.noticed(wire.NoticeLeftTyped); n != 0 {
+		t.Fatalf("the owner was told that a guest who is there and can type left: %v", own.notices())
+	}
+}
+
+// A size that holds after all is not a refused one: the answer to an earlier size can come
+// before it. The frame, drawn at another size until then, is drawn afresh at the next key.
+func TestASizeTakenLateIsNotRefused(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s := e.attachAt(id, provider.AttachControl, 80, 24)
+	c := collect(s)
+	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+		t.Fatal("no snapshot")
+	}
+	s.mu.Lock()
+	s.asked, s.misdrawn, s.refused = [2]uint16{100, 30}, true, [2]uint16{100, 30}
+	ty := s.typ
+	s.mu.Unlock()
+	if err := ty.Resize(100, 30); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(10*time.Second, func() bool { cols, _ := s.Size(); return cols == 100 }) {
+		t.Fatal("the size was not taken")
+	}
+	_, _ = s.Write([]byte(" "))
+	if !eventually(10*time.Second, func() bool { return c.snapshots() == 2 }) {
+		t.Fatal("the frame stays as it was drawn at the other size")
 	}
 }
