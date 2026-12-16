@@ -763,7 +763,7 @@ const PLAN = [
     { browsers: ['chromium', 'webkit'], dpr: 3, phone: true, renderers: ALL, sections: 'echo,redraw' },
 ];
 
-async function benchAll(runs, only) {
+async function benchAll(runs, only, onlyBrowsers, onlyRenderers, onlySections) {
     mkdirSync(`${OUT}/bench`, { recursive: true });
     const all = [];
     for (let run = 1; run <= runs; run++) {
@@ -773,14 +773,15 @@ async function benchAll(runs, only) {
         for (const step of PLAN) {
             if (only && !only.includes(String(step.si))) continue;
             for (const bname of step.browsers) {
+                if (onlyBrowsers && !onlyBrowsers.includes(bname)) continue;
                 Object.assign(AT, { dpr: step.dpr, phone: step.phone });
                 const result = { load: loadavg(), cores: readFileSync('/proc/cpuinfo', 'utf8').split('\n').filter((l) => l.startsWith('processor')).length, runs: [] };
                 // The renderers in another order each run, so none always goes first.
-                const rs = step.renderers.split(',');
+                const rs = step.renderers.split(',').filter((r) => !onlyRenderers || onlyRenderers.includes(r));
                 for (let k = 0; k < rs.length; k++) {
                     const r = rs[(k + run - 1) % rs.length];
                     process.stderr.write(`run ${run} ${bname} @${step.dpr}${step.phone ? ' phone' : ''} ${r}\n`);
-                    result.runs.push(await bench(bname, r, step.sections.split(',')));
+                    result.runs.push(await bench(bname, r, onlySections ?? step.sections.split(',')));
                 }
                 result.loadEnd = loadavg();
                 writeFileSync(`${OUT}/bench/${bname}-${step.si}-run${run}.json`, JSON.stringify(result, null, 1));
@@ -815,7 +816,9 @@ if (cmd === 'unit') {
     result.loadEnd = loadavg();
     process.stdout.write(JSON.stringify(result) + '\n');
 } else if (cmd === 'benchall') {
-    await benchAll(Number(args[0] ?? 3), args[1]?.split(','));
+    // benchall [runs] [steps] [browsers] [renderers] [sections]: a part of the plan.
+    const part = (i) => (args[i] && args[i] !== 'all' ? args[i].split(',') : undefined);
+    await benchAll(Number(args[0] ?? 3), part(1), part(2), part(3), part(4));
 } else {
     console.error('usage: run.mjs unit | cells | test [browsers] [filter] | bench <browser> <renderers> [sections]');
     good = false;

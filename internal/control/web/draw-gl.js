@@ -13,7 +13,7 @@ import { CLUSTER, F } from './draw-cells.js';
 import { raster } from './draw-glyphs.js';
 
 // Flags of a cell as the shader reads them.
-const S_COLOR = 1, S_UL_SHIFT = 1, S_STRIKE = 16, S_OVER = 32, S_LINK = 64;
+const S_COLOR = 1, S_UL_SHIFT = 1, S_UL_MASK = 14, S_STRIKE = 16, S_OVER = 32, S_LINK = 64;
 
 const VS = `#version 300 es
 void main() {
@@ -58,30 +58,37 @@ void main() {
     vec4 t = texelFetch(uAtlas, s + lp, 0);
     c = (f & ${S_COLOR}u) != 0u ? mix(c, t.rgb, t.a) : mix(c, fg, t.a);
   }
-  int t = uLine.y, y = lp.y, uy = uLine.x;
-  uint u = (f >> ${S_UL_SHIFT}u) & 7u;
-  if (u == 0u && (f & ${S_LINK}u) != 0u) u = 4u; // a program's link: dotted, until the pointer is on it
-  int ax = p.x;
-  bool line = false;
-  if (u == 1u) line = y >= uy && y < uy + t;
-  else if (u == 2u) line = (y >= uy - t && y < uy) || (y >= uy + t && y < uy + 2 * t);
-  else if (u == 3u) {
-    float w = float(uy) + float(t) * (0.5 + 0.9 * sin(6.2831853 * float(ax) / float(uCell.x)));
-    line = abs(float(y) + 0.5 - w) < float(t) * 0.75;
-  }
-  else if (u == 4u) line = y >= uy && y < uy + t && ((ax / t) & 1) == 0;
-  else if (u == 5u) line = y >= uy && y < uy + t && (ax % (6 * t)) < 4 * t;
-  if (line) c = ul;
-  if ((f & ${S_STRIKE}u) != 0u && y >= uLine.z && y < uLine.z + t) c = fg;
-  if ((f & ${S_OVER}u) != 0u && y < t) c = fg;
-  if (idx >= uHover.x && idx < uHover.y && y >= uy && y < uy + t) c = fg;
-  if (cur) {
-    int cw = uCell.x * uCursor.w, lx = p.x - uCursor.x * uCell.x;
-    int ct = max(t, uCell.x / 8);
-    if ((uCursor.z == 0 && lx < ct) || (uCursor.z == 2 && y >= uCell.y - ct) ||
-        (uCursor.z == 3 && (lx < t || lx >= cw - t || y < t || y >= uCell.y - t))) c = uCursorColor;
-  }
-  if (idx >= uSel.x && idx < uSel.y) c = mix(c, uSelColor.rgb, uSelColor.a);
+  // Most pixels have no line, cursor, selection or link over them: one test
+  // for all of those, and the rest only when it passes.
+  int idxEnd = idx + 1;
+  bool over = (f & ${S_UL_MASK | S_STRIKE | S_OVER | S_LINK}u) != 0u || cell.y == uCursor.y ||
+    (idxEnd > uSel.x && idx < uSel.y) || (idxEnd > uHover.x && idx < uHover.y);
+  if (over) {
+    int t = uLine.y, y = lp.y, uy = uLine.x;
+    uint u = (f >> ${S_UL_SHIFT}u) & 7u;
+    if (u == 0u && (f & ${S_LINK}u) != 0u) u = 4u; // a program's link: dotted, until the pointer is on it
+    int ax = p.x;
+    bool line = false;
+    if (u == 1u) line = y >= uy && y < uy + t;
+    else if (u == 2u) line = (y >= uy - t && y < uy) || (y >= uy + t && y < uy + 2 * t);
+    else if (u == 3u) {
+      float w = float(uy) + float(t) * (0.5 + 0.9 * sin(6.2831853 * float(ax) / float(uCell.x)));
+      line = abs(float(y) + 0.5 - w) < float(t) * 0.75;
+    }
+    else if (u == 4u) line = y >= uy && y < uy + t && ((ax / t) & 1) == 0;
+    else if (u == 5u) line = y >= uy && y < uy + t && (ax % (6 * t)) < 4 * t;
+    if (line) c = ul;
+    if ((f & ${S_STRIKE}u) != 0u && y >= uLine.z && y < uLine.z + t) c = fg;
+    if ((f & ${S_OVER}u) != 0u && y < t) c = fg;
+    if (idx >= uHover.x && idx < uHover.y && y >= uy && y < uy + t) c = fg;
+    if (cur) {
+      int cw = uCell.x * uCursor.w, lx = p.x - uCursor.x * uCell.x;
+      int ct = max(t, uCell.x / 8);
+      if ((uCursor.z == 0 && lx < ct) || (uCursor.z == 2 && y >= uCell.y - ct) ||
+          (uCursor.z == 3 && (lx < t || lx >= cw - t || y < t || y >= uCell.y - t))) c = uCursorColor;
+    }
+    if (idx >= uSel.x && idx < uSel.y) c = mix(c, uSelColor.rgb, uSelColor.a);
+}
   o = vec4(c, 1.0);
 }`;
 
