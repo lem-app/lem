@@ -4,6 +4,7 @@
 package screen
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -167,5 +168,42 @@ func TestTheWorstScreenIsRead(t *testing.T) {
 		a := page(t, s, Ask{Kind: AskPage, From: 0, Count: historyPageMax})
 		t.Logf("%dx%d: a whole frame of %d bytes with %d styles and %d links; a page of %d rows", sz[0], sz[1], len(f), len(styles), len(links)-1, len(a.Lines))
 		s.Close()
+	}
+}
+
+// The planted attack: readers that say they are at frames never sent, thousands of them, on an
+// idle screen. The control: each is sent the whole screen, the frames kept for readers are
+// bounded, and the screen counts what they hold.
+func TestFramesForMadeUpNumbersAreBounded(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(167, 46)
+	s.Write([]byte(strings.Repeat("abcdefgh ", 800) + "\x1b[m"))
+	var v View
+	takeFrame(t, s, &v)
+	whole, _, _ := s.FrameWith(0, 0, false, false)
+	for i := range 5000 {
+		f, _, err := s.FrameWith(s.Epoch(), uint64(1<<20+i), true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && !bytes.Equal(f, whole) {
+			t.Error("a reader at a frame never sent was not sent the whole screen")
+		}
+	}
+	r := s.frames.Load()
+	r.mu.Lock()
+	n, held := len(r.built), 0
+	for _, f := range r.built {
+		held += len(f)
+	}
+	r.mu.Unlock()
+	t.Logf("after 5000 readers at made-up frames: %d frames kept, %d bytes", n, held)
+	if n > builtMax {
+		t.Errorf("%d frames kept for readers", n)
+	}
+	s.Write([]byte("x\x1b[m"))
+	if s.Memory() < uint64(held) {
+		t.Errorf("the screen counts %d bytes, and its frames alone hold %d", s.Memory(), held)
 	}
 }

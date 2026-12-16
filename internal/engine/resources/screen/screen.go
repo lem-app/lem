@@ -737,6 +737,9 @@ func (s *Screen) account() {
 	for _, c := range s.st.copies {
 		n += uint64(cap(c))
 	}
+	if r := s.frames.Load(); r != nil {
+		n += uint64(r.builtBytes.Load())
+	}
 	s.used.Store(n)
 	over := s.m != nil && s.m.memBytes() > s.p.own()
 	if s.overShare.Swap(over) != over {

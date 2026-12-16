@@ -86,6 +86,9 @@ const (
 	// Frames a reader can be behind and still be sent a change, not the
 	// whole screen.
 	framesKept = 64
+	// The frames made for readers that are kept for others at the same frame: one for each
+	// frame kept, with the digest and without, and the whole screen.
+	builtMax = 2*framesKept + 2
 	// The longest a program's hold on output (mode 2026) keeps frames back.
 	holdMax = time.Second
 	// A read refused memory is tried again after this, output or not.
@@ -311,6 +314,7 @@ type rowState struct {
 	digest           uint32
 	kept             []capture
 	built            map[uint64][]byte
+	builtBytes       atomic.Int64
 	canon            []byte
 	tokA, tokB, tokC []tok
 	// The styles looked up in this read, by page and number (stylesHold).
@@ -428,7 +432,9 @@ func (s *Screen) frameFrom(epoch, since, have uint64, now, fresh, digest bool) (
 	if r.seq == 0 {
 		return nil, 0, nil
 	}
-	if epoch != r.epoch {
+	if r.base(epoch, since) == nil {
+		// Another screen's, no frame, one let go of, or one never sent: the whole screen,
+		// one frame for all of them.
 		since = 0
 	}
 	if since == r.seq {
@@ -448,8 +454,17 @@ func (s *Screen) frameFrom(epoch, since, have uint64, now, fresh, digest bool) (
 		return f, r.seq, nil
 	}
 	f := r.build(since, digest)
-	r.built[memo] = f
+	if len(r.built) < builtMax {
+		r.built[memo] = f
+		r.builtBytes.Add(int64(len(f)))
+	}
 	return f, r.seq, nil
+}
+
+// forget lets go of the frames made for readers. mu is held.
+func (r *rowState) forget() {
+	clear(r.built)
+	r.builtBytes.Store(0)
 }
 
 // mint makes a frame that changes nothing. mu is held.
@@ -458,7 +473,7 @@ func (s *Screen) frameFrom(epoch, since, have uint64, now, fresh, digest bool) (
 // subscriber that comes again and again pushes nobody's base out.
 func (r *rowState) mint() {
 	r.seq++
-	clear(r.built)
+	r.forget()
 	if n := len(r.kept); n > 0 {
 		r.kept[n-1].to = r.seq
 		return
@@ -844,7 +859,7 @@ func (r *rowState) settle() {
 		return
 	}
 	r.seq++
-	clear(r.built)
+	r.forget()
 	r.keep()
 }
 
