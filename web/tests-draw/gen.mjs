@@ -177,6 +177,21 @@ for (const [suffix, cols, rows] of [['', COLS, ROWS], ['-phone', 45, 40]]) {
     put(`redraw${suffix}`, enc.encode(screens.join('')), { cols, rows, cuts: cutsOf(screens) });
 }
 
+// One line at a time at the bottom of a full screen: the screen scrolls by one line a frame.
+{
+    const r = rng(11);
+    const parts = [];
+    let fill = '';
+    for (let i = 0; i < ROWS; i++) fill += `\x1b[3${i % 8}m${String(i).padStart(4, '0')}\x1b[0m ${word(r)} ${word(r)} ${word(r)}\r\n`;
+    parts.push(fill);
+    for (let i = 0; i < 300; i++) {
+        let s = `\x1b[3${i % 8}m${String(ROWS + i).padStart(4, '0')}\x1b[0m`;
+        while (s.length < 100) s += ` ${word(r)}`;
+        parts.push(`${s}\r\n`);
+    }
+    put('scroll1', enc.encode(parts.join('')), { cuts: cutsOf(parts) });
+}
+
 // 10,000 lines of styled text, for memory.
 {
     const r = rng(5);
