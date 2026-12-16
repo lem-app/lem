@@ -92,7 +92,8 @@ export class RowsView {
         this.stop();
         this.view = view;
         const term = this.term;
-        const r = new RowRenderer(this.el, {
+        // Inside xterm.js's element, over its screen: what is pressed there is pressed on the terminal.
+        const r = new RowRenderer(term.element ?? this.el, {
             fontFamily: term.options.fontFamily,
             fontSize: term.options.fontSize,
             onDrawn: (seq) => this.drawn(seq),
