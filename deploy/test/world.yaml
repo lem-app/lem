@@ -145,7 +145,7 @@ services:
     image: lem-e2e/bmachine:${BUNDLE_TAG:?}
     profiles: [machines]
     hostname: machine-a
-    command: ["lem-e2e-userd", "lem-tmux.service"]
+    command: ["lem-e2e-userd", "manager"]
     volumes: ["a-run:/run/user/10001"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.41" } }
   a-engine:
@@ -168,7 +168,7 @@ services:
     image: lem-e2e/bmachine:${BUNDLE_TAG:?}
     profiles: [machines]
     hostname: machine-b
-    command: ["lem-e2e-userd", "lem-tmux.service"]
+    command: ["lem-e2e-userd", "manager"]
     volumes: ["b-run:/run/user/10001"]
     networks: { world: { ipv4_address: "${BUNDLE_NET}.42" } }
   b-engine:

@@ -530,7 +530,14 @@ export class ParseWatch {
 export const NOTICE = Object.freeze({ maxItems: 8, maxName: 160, nameChars: 40, marks: 2, showFor: 5000, gap: 5000, nameMin: 48 });
 const NOTICE_NAMED = new Map([[1, 'joined (can type)'], [2, 'joined (viewing)'], [3, 'now viewing'], [4, 'left'], [5, 'left (could type)']]);
 const NOTICE_COUNTED = new Map([[7, 'more left'], [8, 'more viewing']]);
-const NOTICE_COPY_PAUSED = 6;
+// Kinds that say one fixed thing, with nothing from the stream in it: the whole line, and the
+// short form for where the line is said without names.
+const NOTICE_FIXED = new Map([
+    [6, ['program copy paused', 'copy paused']],
+    [9, ['output held until a program finishes a long sequence', 'output held']],
+    [10, ['this terminal was lost', 'terminal lost']],
+    [11, ['this window\'s size is not the terminal\'s', 'size not applied']],
+]);
 
 // One bad item and the whole DAT is no notice: half a line could say the opposite of the whole.
 export function noticeMessage(p) {
@@ -553,7 +560,7 @@ export function noticeMessage(p) {
             const count = arg.byteLength === 2 ? arg[0] | (arg[1] << 8) : 0;
             if (count === 0) return null;
             items.push({ kind, count });
-        } else if (kind === NOTICE_COPY_PAUSED && arg.byteLength === 0) {
+        } else if (NOTICE_FIXED.has(kind) && arg.byteLength === 0) {
             items.push({ kind });
         } else {
             return null;
@@ -612,7 +619,7 @@ export function noticeParts(items) {
         } else if (NOTICE_COUNTED.has(it.kind)) {
             parts.push({ t: `${it.count} ${NOTICE_COUNTED.get(it.kind)}`, name: false });
         } else {
-            parts.push({ t: 'program copy paused', name: false });
+            parts.push({ t: NOTICE_FIXED.get(it.kind)?.[0] ?? '', name: false });
         }
     }
     if (parts.length > 0 && !parts[0].name) parts[0].t = parts[0].t.charAt(0).toUpperCase() + parts[0].t.slice(1);
@@ -629,21 +636,23 @@ export function noticeSummary(items) {
     let joined = 0;
     let left = 0;
     let viewing = 0;
-    let paused = false;
+    const fixed = [];
     for (const it of items) {
         if (it.kind === 1 || it.kind === 2) joined++;
         else if (it.kind === 4 || it.kind === 5) left++;
         else if (it.kind === 3) viewing++;
         else if (it.kind === 7) left += it.count;
         else if (it.kind === 8) viewing += it.count;
-        else paused = true;
+        else if (NOTICE_FIXED.has(it.kind) && !fixed.includes(NOTICE_FIXED.get(it.kind)[1])) fixed.push(NOTICE_FIXED.get(it.kind)[1]);
     }
     const said = [];
     if (joined > 0) said.push(`${joined} joined`);
     if (left > 0) said.push(`${left} left`);
     if (viewing > 0) said.push(`${viewing} now viewing`);
-    if (paused) said.push(said.length > 0 ? 'copy paused' : 'Program copy paused');
-    return [{ t: said.join(', '), name: false }];
+    said.push(...fixed);
+    if (said.length > 0 && said[0] === 'copy paused') said[0] = 'program copy paused';
+    const line = said.join(', ');
+    return [{ t: line.charAt(0).toUpperCase() + line.slice(1), name: false }];
 }
 // Where even that does not fit.
 export const NOTICE_SHORT = Object.freeze([Object.freeze({ t: 'Sharing changed', name: false })]);

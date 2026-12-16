@@ -13,8 +13,10 @@ import (
 	"os/user"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"syscall"
 
+	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 )
 
@@ -57,7 +59,9 @@ func mainWith(args []string, stderr io.Writer, newScreen NewScreen,
 	}()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logger := log.New(stderr, "", log.LstdFlags)
+	// What an error names, a directory of the user's among it, is written as every other
+	// text Lem shows is: no control character of a path reaches whoever reads the log.
+	logger := log.New(sanitized{stderr}, "", log.LstdFlags)
 	acct, name, err := lookup(ctx)
 	if err != nil {
 		logger.Printf("lem pty-holder: %v", err)
@@ -86,6 +90,15 @@ func mainWith(args []string, stderr io.Writer, newScreen NewScreen,
 		return 1
 	}
 	return 0
+}
+
+type sanitized struct{ w io.Writer }
+
+func (s sanitized) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(s.w, display.Line(strings.TrimSuffix(string(p), "\n"))+"\n"); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // What the holder keeps in the collector's memory beside its queues and the

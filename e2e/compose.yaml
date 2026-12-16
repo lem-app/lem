@@ -48,15 +48,15 @@ x-common: &common
 x-net: &net
   NET: ${E2E_NET}
 
-# The tmux container owns the machine's namespaces, so restarting the
-# engine's container leaves the shells (and the app) running.
+# This container owns the machine's namespaces and runs the terminal holder, so
+# restarting the engine's container leaves the shells (and the app) running.
 x-machine-tmux: &machine-tmux
   <<: *common
   # Built by a-tmux alone: two services building one tag would leave it
   # naming whichever build loaded last, not the ID the build recorded.
   image: lem-e2e/machine:${E2E_TAG:?}
   dns: [ "${E2E_NET}.3" ]
-  command: [ "lem-e2e-userd", "lem-tmux.service" ]
+  command: [ "lem-e2e-userd", "manager" ]
   depends_on:
     certs: { condition: service_completed_successfully }
     dns-engine: { condition: service_started }

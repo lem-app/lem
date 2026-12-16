@@ -10,22 +10,22 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
+	"github.com/lem-app/lem/internal/engine/resources/holdertest"
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -51,40 +51,209 @@ const machineID = "m_test"
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
 
 type env struct {
-	t       *testing.T
-	srv     *tmuxtest.Server
-	dir     string
-	runner  tmux.Runner
-	boot    string
-	sysd    func() error
-	cpMu    sync.Mutex // guards cpAt: the manager reads it from its own goroutines
-	cpAt    time.Time
-	m       *Manager
-	opened  state.Opened
-	key     bool // key material present
-	origins Origins
-	maxRes  int
-	selfPID int // app.discover's own process: 0 is the test process
+	t    *testing.T
+	hold *testHolder
+	dir  string
+	boot string
+	// What the manager is given as its terminals; nil is the holder's own provider.
+	terminals func() provider.TerminalProvider
+	cpMu      sync.Mutex // guards cpAt: the manager reads it from its own goroutines
+	cpAt      time.Time
+	m         *Manager
+	opened    state.Opened
+	key       bool // key material present
+	origins   Origins
+	maxRes    int
+	selfPID   int // app.discover's own process: 0 is the test process
 	// nil: loopback.Discover
 	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
-	// 0: the default; read at a start or restart.
-	copyWindow time.Duration
-	mu         sync.Mutex
+	// What the manager is given in place of the test's holder itself.
+	holder Holder
+	// Terminals a test made by number.
+	made int
+
+	mu sync.Mutex
 	// The control session did not negotiate sharing apps.
 	belowV4 atomic.Bool
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, srv: tmuxtest.Start(t), boot: "boot-a", cpAt: time.Unix(1_800_000_000, 0), key: true, origins: Origins{Suffix: "u.lem.test"},
-		sysd: func() error { return nil }}
+	return newEnvLimits(t, ptyholder.Limits{})
+}
+
+// newEnvLimits is newEnv with a holder that keeps those bounds.
+func newEnvLimits(t *testing.T, lim ptyholder.Limits) *env {
+	t.Helper()
+	e := &env{t: t, boot: "boot-a", cpAt: time.Unix(1_800_000_000, 0), key: true, origins: Origins{Suffix: "u.lem.test"}}
+	e.hold = startTestHolder(t, e.bootID, lim)
 	e.dir = filepath.Join(t.TempDir(), "state")
 	if err := state.CheckDir(e.dir, os.Geteuid()); err != nil {
 		t.Fatal(err)
 	}
-	e.runner = &tmux.ExecRunner{Bin: e.srv.Bin, Sock: e.srv.Sock, Env: e.srv.Env()}
 	e.start()
 	return e
+}
+
+// testHolder is a holder with the emulator it ships with, in this process: a manager made
+// anew finds it as an engine that restarted finds its holder. Each run of it is told apart by
+// its start, as two runs of a real one are by that and their process IDs.
+type testHolder struct {
+	t    *testing.T
+	root string
+	home string
+	sock string
+	c    *ptyholder.Client
+	boot func() (string, error)
+	lim  ptyholder.Limits
+
+	// One start or stop at a time. A supervisor asks for the next holder as soon as this one
+	// answers nobody, which is before its shells have ended and it has let go of the lock: the
+	// next would find the lock taken and end, and nothing here would start another.
+	turn   sync.Mutex
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	served chan error
+	done   func()
+	began  int64
+	onRun  func(ptyholder.Info)
+}
+
+func startTestHolder(t *testing.T, boot func() (string, error), lim ptyholder.Limits) *testHolder {
+	t.Helper()
+	// Short: a socket's path is limited to about a hundred bytes.
+	root, err := os.MkdirTemp("", "lh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	h := &testHolder{t: t, root: root, home: filepath.Join(root, "home"), sock: filepath.Join(root, "run", "holder.sock"), boot: boot, lim: lim}
+	if err := os.Mkdir(h.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.c = &ptyholder.Client{Socket: h.sock}
+	h.start()
+	t.Cleanup(h.stop)
+	return h
+}
+
+func (h *testHolder) start() {
+	h.t.Helper()
+	h.turn.Lock()
+	defer h.turn.Unlock()
+	// A run is known by the second it began in: the next one begins in a later second.
+	for time.Now().Unix() <= h.began {
+		time.Sleep(20 * time.Millisecond)
+	}
+	holdertest.Warm()
+	ctx, cancel := context.WithCancel(context.Background())
+	newScreen, done := ptyholder.Emulator(screen.Limits{})
+	served := make(chan error, 1)
+	go func() {
+		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.sock, NewScreen: newScreen, Limits: h.lim,
+			Env:  []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="},
+			User: hostuser.Account{UID: uint32(os.Getuid()), Home: h.home, Shell: "/bin/sh"}})
+	}()
+	h.mu.Lock()
+	h.cancel, h.served, h.done = cancel, served, done
+	h.mu.Unlock()
+	var info ptyholder.Info
+	if !eventually(10*time.Second, func() bool {
+		var err error
+		info, err = h.c.Hello(context.Background())
+		return err == nil
+	}) {
+		h.t.Fatal("the holder never answered")
+	}
+	h.mu.Lock()
+	h.began = info.Start
+	f := h.onRun
+	h.mu.Unlock()
+	if f != nil {
+		f(info)
+	}
+}
+
+// stop ends the holder, and with it every shell it holds.
+func (h *testHolder) stop() {
+	h.turn.Lock()
+	defer h.turn.Unlock()
+	h.mu.Lock()
+	cancel, served, done := h.cancel, h.served, h.done
+	h.cancel = nil
+	h.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	select {
+	case <-served:
+	case <-time.After(15 * time.Second):
+		h.t.Error("the holder did not stop")
+	}
+	done()
+}
+
+func (h *testHolder) Provider() *ptyholder.Provider {
+	return &ptyholder.Provider{Client: h.c, BootID: h.boot}
+}
+
+func (h *testHolder) OnRun(f func(ptyholder.Info)) {
+	h.mu.Lock()
+	h.onRun = f
+	h.mu.Unlock()
+}
+
+func (h *testHolder) info(id string) ptyholder.TermInfo {
+	h.t.Helper()
+	_, ti, err := h.c.Status(context.Background(), id)
+	if err != nil {
+		h.t.Fatalf("status of %s: %v", id, err)
+	}
+	return ti
+}
+
+// terminals is every terminal the holder has.
+func (h *testHolder) terminals() []string {
+	h.t.Helper()
+	_, list, err := h.c.List(context.Background())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var ids []string
+	for _, ti := range list {
+		ids = append(ids, ti.ID)
+	}
+	return ids
+}
+
+// shown is the terminal as a new viewer is shown it: the text of a snapshot.
+func (h *testHolder) shown(id string) string {
+	h.t.Helper()
+	v, err := h.c.View(context.Background(), id)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer v.Close()
+	_ = v.SetReadDeadline(time.Now().Add(10 * time.Second))
+	ev, err := v.Next()
+	if err != nil || ev.Kind != ptyholder.EventSnapshot {
+		h.t.Fatalf("snapshot of %s: %+v, %v", id, ev.Kind, err)
+	}
+	return string(ev.Data)
+}
+
+func eventually(d time.Duration, ok func() bool) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if ok() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // Both lock: the manager reads it from its own goroutines (a stream's close
@@ -94,15 +263,6 @@ func (e *env) now() time.Time { e.cpMu.Lock(); defer e.cpMu.Unlock(); return e.c
 func (e *env) setNow(t time.Time) { e.cpMu.Lock(); defer e.cpMu.Unlock(); e.cpAt = t }
 
 func (e *env) bootID() (string, error) { e.mu.Lock(); defer e.mu.Unlock(); return e.boot, nil }
-
-func (e *env) provider() *tmux.Provider {
-	return tmux.New(tmux.Config{
-		Runner: e.runner, Bin: e.srv.Bin, Sock: e.srv.Sock,
-		User:       tmux.Account{UID: uint32(os.Getuid()), Home: e.srv.Home, Shell: "/bin/sh"},
-		Supervisor: func() error { return e.sysd() }, BootID: e.bootID, Env: e.srv.Env(),
-		CopyInputWindow: e.copyWindow, CopyDir: e.srv.CopyDir(),
-	})
-}
 
 func (e *env) start() {
 	e.t.Helper()
@@ -116,7 +276,7 @@ func (e *env) start() {
 		CPNow:      func() (time.Time, bool) { return e.now(), true },
 		AppSharing: func() bool { return !e.belowV4.Load() },
 		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
-		terminals: e.provider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
+		Holder: e.holderOf(), terminals: e.terminalProvider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	})
 	if err != nil {
@@ -126,10 +286,26 @@ func (e *env) start() {
 		e.m.Close()
 	}
 	e.m = m
+	// The tests of what a frame is told do not wait out the time a frame shows a notice for.
+	m.hooks.noticeEvery = 20 * time.Millisecond
 	e.t.Cleanup(m.Close)
 }
 
+func (e *env) holderOf() Holder {
+	if e.holder != nil {
+		return e.holder
+	}
+	return e.hold
+}
+
 func (e *env) restart() { e.start() }
+
+func (e *env) terminalProvider() provider.TerminalProvider {
+	if e.terminals != nil {
+		return e.terminals()
+	}
+	return nil
+}
 
 func randomID() string {
 	var b [16]byte
@@ -215,7 +391,7 @@ func (l *fakeLease) end() {
 	l.once.Do(func() { close(l.done) })
 }
 
-func (e *env) attach(id string) (*attach.Stream, *fakeLease) {
+func (e *env) attach(id string) (*TermStream, *fakeLease) {
 	e.t.Helper()
 	l := e.lease(trm(id), protocol.ActTerminalAttach)
 	s, err := e.m.openTerminal(context.Background(), l, trm(id), provider.AttachControl, 80, 24)
@@ -225,25 +401,36 @@ func (e *env) attach(id string) (*attach.Stream, *fakeLease) {
 	return s, l
 }
 
+// collector reads an attachment as a frame does: it keeps the text a terminal would be
+// written (a snapshot's and the output after it) and every DAT as it came.
 type collector struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	eof chan struct{}
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	dats  [][]byte
+	snaps int
+	eof   chan struct{}
 }
 
-func collect(r io.Reader) *collector {
+func collect(s *TermStream) *collector {
 	c := &collector{eof: make(chan struct{})}
 	go func() {
-		b := make([]byte, 4096)
+		defer close(c.eof)
 		for {
-			n, err := r.Read(b)
-			c.mu.Lock()
-			c.buf.Write(b[:n])
-			c.mu.Unlock()
+			p, err := s.NextDAT()
 			if err != nil {
-				close(c.eof)
 				return
 			}
+			c.mu.Lock()
+			c.dats = append(c.dats, p)
+			switch {
+			case p[0] == tagStdout:
+				c.buf.Write(p[1:])
+			case p[0] == wire.TagSnapshot && p[1] == wire.SnapshotChunk:
+				c.buf.Write(p[wire.SnapshotHead:])
+			case p[0] == wire.TagSnapshot && p[1] == wire.SnapshotBegin:
+				c.snaps++
+			}
+			c.mu.Unlock()
 		}
 	}()
 	return c
@@ -253,4 +440,23 @@ func (c *collector) has(s string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return strings.Contains(c.buf.String(), s)
+}
+
+func (c *collector) text() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
+// tagged is every DAT that came with that tag.
+func (c *collector) tagged(tag byte) [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out [][]byte
+	for _, p := range c.dats {
+		if p[0] == tag {
+			out = append(out, p)
+		}
+	}
+	return out
 }

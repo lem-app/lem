@@ -4,198 +4,246 @@
 package resources
 
 import (
-	"bytes"
-	"context"
 	"encoding/base64"
 	"fmt"
-	"io"
-	"regexp"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmuxtest"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-func typed(t *testing.T, e *env, target, cmd, mark string) {
+// What a frame is sent for a copy of that text.
+func copyOf(text string) string {
+	return "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text))
+}
+
+// A shell line that has the program ask for a copy of each text, after a wait.
+func copyLine(wait string, texts ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "sleep %s", wait)
+	for _, x := range texts {
+		fmt.Fprintf(&b, `; printf '\033]52;c;%s\a'`, base64.StdEncoding.EncodeToString([]byte(x)))
+	}
+	return b.String() + "; echo copied-$((6*7))\r"
+}
+
+func (e *env) copyTerminal() (string, *TermStream, *collector) {
+	e.t.Helper()
+	e.made++
+	id := e.createTerminal(fmt.Sprintf("t%d", e.made))
+	s := e.attachAt(id, provider.AttachControl, 200, 24)
+	c := collect(s)
+	if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 }) {
+		e.t.Fatal("no snapshot")
+	}
+	return id, s, c
+}
+
+func typeLine(t *testing.T, s *TermStream, c *collector, line string) {
 	t.Helper()
-	e.srv.Must(t, "send-keys", "-t", target, strings.TrimSuffix(cmd, "\r"), "Enter")
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		return strings.Contains(e.srv.Must(t, "capture-pane", "-p", "-t", target), mark+"-42")
-	}) {
-		t.Fatalf("%s did not run in %s", mark, target)
+	if _, err := s.Write([]byte(line)); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(15*time.Second, func() bool { return c.has("copied-42") }) {
+		t.Fatalf("the line did not run:\n%s", c.text())
+	}
+	// A copy follows the output it came in at the latest a moment after.
+	time.Sleep(300 * time.Millisecond)
+}
+
+// A program's copy goes to a frame that was typed in a moment ago, and to none that was not:
+// a program left running cannot write the clipboard long after the person has turned away.
+func TestProgramCopyNeedsInputAMomentAgo(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.copyWindow = time.Second
+	_, s, c := e.copyTerminal()
+	typeLine(t, s, c, copyLine("0.1", "soon"))
+	if !c.has(copyOf("soon")) {
+		t.Fatalf("a copy made at once after typing did not come:\n%q", c.text())
+	}
+	_, s, c = e.copyTerminal()
+	typeLine(t, s, c, copyLine("2.5", "late"))
+	if c.has(copyOf("late")) {
+		t.Fatal("a copy made long after the last key reached the frame")
 	}
 }
 
-func TestTerminalProgramCopyDeclined(t *testing.T) {
+// What a frame was typed in is that frame's alone: a copy goes to the window in use, not to
+// another of the owner's that shows the same terminal.
+func TestProgramCopyGoesToTheFrameTypedIn(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	l := e.lease(trm(a), protocol.ActTerminalAttach)
-	s, err := e.m.openTerminalCopies(context.Background(), l, trm(a), provider.AttachControl, 80, 24, false)
-	if err != nil {
-		t.Fatal(err)
+	id, s, c := e.copyTerminal()
+	other := collect(e.attachAt(id, provider.AttachControl, 200, 24))
+	if !eventually(10*time.Second, func() bool { return other.snapshots() >= 1 }) {
+		t.Fatal("no snapshot")
 	}
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, a, 1, 3*time.Second)
-	if !s.CarriesCopies() || s.WantsCopies() {
-		t.Fatalf("carries %v wants %v", s.CarriesCopies(), s.WantsCopies())
+	typeLine(t, s, c, copyLine("0.1", "mine"))
+	if !c.has(copyOf("mine")) {
+		t.Fatalf("the frame typed in got no copy:\n%q", c.text())
 	}
-	time.Sleep(500 * time.Millisecond)
-	if n := e.srv.Pipes(t, "lem-"+a); n != 0 || e.m.CopyWatches() != 0 {
-		t.Fatalf("an attachment that declined copies started a watch (%d pipes, %d watches)", n, e.m.CopyWatches())
-	}
-	if _, err := s.Write([]byte(printfSet("declined", "one"))); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("one-42") }) {
-		t.Fatal("no marker")
+	if !eventually(5*time.Second, func() bool { return other.has("copied-42") }) {
+		t.Fatal("the other frame did not see the output")
 	}
 	time.Sleep(300 * time.Millisecond)
-	if out.has(osc("declined")) || copied(a) != 0 {
-		t.Fatal("a copy reached an attachment that declined copies")
-	}
-	s2, _ := e.attach(a)
-	out2 := collect(s2)
-	waitWatch(t, e, a, 1)
-	if _, err := s2.Write([]byte(printfSet("to the taker", "two"))); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return out2.has(osc("to the taker")) }) {
-		t.Fatal("the attachment that takes copies got none")
-	}
-	time.Sleep(300 * time.Millisecond)
-	if out.has(osc("to the taker")) {
-		t.Fatal("another attachment's watch handed a copy to one that declined")
-	}
-	_ = s2.Close()
-	waitWatch(t, e, a, 0)
-}
-
-// Status is off, so nothing shows the hidden window is there.
-func TestTerminalProgramCopyVisibleOnly(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	s, _ := e.attach(a)
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	pa := "=lem-" + a + ":"
-	hidden := e.srv.Must(t, "new-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
-	split := e.srv.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
-	if _, err := s.Write([]byte("\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+a) == 2 }) {
-		t.Fatalf("%d pipes, want 2", e.srv.Pipes(t, "lem-"+a))
-	}
-	typed(t, e, hidden, printfSet("from a hidden window", "hid"), "hid")
-	typed(t, e, split, printfSet("from a split", "spl"), "spl")
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has(osc("from a split")) }) {
-		t.Fatal("the copy from a split in the window shown did not arrive")
-	}
-	time.Sleep(300 * time.Millisecond)
-	if out.has(osc("from a hidden window")) || copied(a) != 1 {
-		t.Fatalf("a copy from a window not shown was handed on (%d copies)", copied(a))
+	if other.has(copyOf("mine")) {
+		t.Fatal("a frame nobody typed in was sent the copy")
 	}
 }
 
-func TestTerminalProgramCopySwitchedAway(t *testing.T) {
+// What the terminal's own frame answers a program is not typing: a program that asks where
+// the cursor is, and is answered, has not thereby been typed to.
+func TestProgramCopyIsNotEarnedByAReply(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	b := e.createTerminal("b")
-	s, _ := e.attach(a)
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	pa, pb := "=lem-"+a+":", "=lem-"+b+":"
-	moved := e.srv.Must(t, "split-window", "-d", "-t", pa, "-P", "-F", "#{pane_id}")
-	if _, err := s.Write([]byte("\r")); err != nil {
+	e.m.hooks.copyWindow = time.Second
+	_, s, c := e.copyTerminal()
+	if _, err := s.Write([]byte(copyLine("2.5", "replied"))); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+a) == 2 }) {
-		t.Fatalf("%d pipes, want 2", e.srv.Pipes(t, "lem-"+a))
-	}
-	e.srv.Must(t, "join-pane", "-d", "-s", moved, "-t", pb)
-	if e.srv.Pipes(t, "lem-"+b) != 1 {
-		t.Fatal("the moved pane is to keep the watch's pipe until the next input")
-	}
-	typed(t, e, moved, printfSet("from the moved pane", "mv"), "mv")
-	time.Sleep(500 * time.Millisecond)
-	if out.has(osc("from the moved pane")) || copied(a) != 0 {
-		t.Fatalf("a copy from a pane moved to another terminal was handed on (%d copies)", copied(a))
-	}
-	if _, err := s.Write([]byte("\r")); err != nil {
+	time.Sleep(1800 * time.Millisecond)
+	// A cursor report, a focus report and a wheel turn, as the frame sends them.
+	if _, err := s.Write([]byte("\x1b[12;40R\x1b[I\x1b[<64;10;5M")); err != nil {
 		t.Fatal(err)
 	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.srv.Pipes(t, "lem-"+b) == 0 }) {
-		t.Fatal("the moved pane kept the watch's pipe after the panes were listed again")
+	if !eventually(15*time.Second, func() bool { return c.has("copied-42") }) {
+		t.Fatal("the line did not run")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if c.has(copyOf("replied")) {
+		t.Fatal("a reply of the frame's counted as typing: the copy came")
 	}
 }
 
-func TestTerminalProgramCopyAfterIdle(t *testing.T) {
+// Copies come no faster than a person makes them: a program that asks for many at once has
+// the first few handed on and the rest dropped.
+func TestProgramCopiesAreRated(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	const window = 600 * time.Millisecond
-	e.copyWindow = window
-	e.restart()
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	s, _ := e.attach(a)
-	defer s.Close()
-	out := collect(s)
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	// A pane the watch has not seen print is paused at its first output after
-	// the window.
-	if _, err := s.Write([]byte("echo first-$((40+2))\r")); err != nil {
-		t.Fatal(err)
+	_, s, c := e.copyTerminal()
+	var texts []string
+	for i := range 40 {
+		texts = append(texts, fmt.Sprintf("burst-%02d", i))
 	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has("first-42") }) {
-		t.Fatal("no output")
-	}
-	time.Sleep(window + 400*time.Millisecond)
-	typed(t, e, "=lem-"+a+":", printfSet("with no input", "none"), "none")
-	time.Sleep(300 * time.Millisecond)
-	if out.has(osc("with no input")) || copied(a) != 0 {
-		t.Fatal("a copy was read with no input for longer than the window")
-	}
-	// A program that queries would keep it open if these counted.
-	if _, err := s.Write([]byte("\x1b[12;40R\x1b[I\x1b[<35;3;3M")); err != nil {
-		t.Fatal(err)
-	}
-	e.srv.Must(t, "send-keys", "-t", "=lem-"+a+":", "C-u")
-	typed(t, e, "=lem-"+a+":", printfSet("after a reply", "reply"), "reply")
-	time.Sleep(300 * time.Millisecond)
-	if out.has(osc("after a reply")) || copied(a) != 0 {
-		t.Fatal("the terminal's own replies opened the watch")
-	}
-	for i := range 3 {
-		text, mark := fmt.Sprintf("after idle %d", i), fmt.Sprintf("idle%d", i)
-		if _, err := s.Write([]byte(printfSet(text, mark))); err != nil {
-			t.Fatal(err)
+	typeLine(t, s, c, copyLine("0.1", texts...))
+	n := 0
+	for _, x := range texts {
+		if c.has(copyOf(x)) {
+			n++
 		}
-		if !tmuxtest.Eventually(5*time.Second, func() bool { return out.has(osc(text)) }) {
-			t.Fatalf("round %d: the copy made on the first input after a quiet spell did not arrive", i)
-		}
-		time.Sleep(window + 400*time.Millisecond)
 	}
-	// tmux continues a pane from now.
-	if out.has(osc("with no input")) || out.has(osc("after a reply")) {
-		t.Fatal("a copy printed while the watch was paused was handed on once it read again")
+	// The burst, and what the rate adds while the line runs.
+	t.Logf("%d of %d copies came", n, len(texts))
+	if n == 0 || n > CopyBurst+2 {
+		t.Fatalf("%d of %d copies made at once reached the frame, want at most %d", n, len(texts), CopyBurst+2)
+	}
+}
+
+// After the last guest who could type has gone, copies stay paused a while: what the guest
+// started just before leaving cannot write the owner's clipboard the moment it is gone.
+func TestProgramCopyStaysPausedAfterATypingGuestLeaves(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id, s, c := e.copyTerminal()
+	typist := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}
+	if e.grantShare(shrB, id, typist.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	g := e.guestAttach(id, shrB, typist, provider.AttachControl)
+	gc := collect(g)
+	if !eventually(10*time.Second, func() bool { return gc.snapshots() >= 1 }) {
+		t.Fatal("no snapshot for the guest")
+	}
+	_ = g.Close()
+	<-gc.eof
+	typeLine(t, s, c, copyLine("0.1", "just-after"))
+	if c.has(copyOf("just-after")) {
+		t.Fatal("a copy came the moment the typing guest had gone")
+	}
+	time.Sleep(copyResumeDelay)
+	c.mu.Lock()
+	c.buf.Reset()
+	c.mu.Unlock()
+	typeLine(t, s, c, copyLine("0.1", "later"))
+	if !c.has(copyOf("later")) {
+		t.Fatal("copies did not come back after the guest had been gone a while")
+	}
+}
+
+func bareStream(e *env) *TermStream {
+	return &TermStream{m: e.m, id: "trm_none", copies: true, out: make(chan []byte, 64), done: make(chan struct{})}
+}
+
+func drained(s *TermStream) string {
+	var b strings.Builder
+	for {
+		select {
+		case p := <-s.out:
+			b.Write(p[1:])
+		default:
+			return b.String()
+		}
+	}
+}
+
+// The rate is the attachment's own, whatever the holder hands on: of many copies at once the
+// burst goes to the frame and the rest nowhere.
+func TestCopiesPastTheRateAreDropped(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	s := bareStream(e)
+	s.tokens, s.userInputAt = CopyBurst, time.Now()
+	for i := range 40 {
+		if !s.copied([]byte(fmt.Sprintf("burst-%02d", i))) {
+			t.Fatal("ended")
+		}
+	}
+	if n := strings.Count(drained(s), "]52;"); n != CopyBurst {
+		t.Fatalf("%d of 40 copies made at once went to the frame, want %d", n, CopyBurst)
+	}
+}
+
+// A copy is put into the output only where the frame's parser stands between sequences: in
+// the middle of one it would be taken for a part of it, or end it.
+func TestCopyWaitsForTheEndOfASequence(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.noCopyPolicy = true
+	s := bareStream(e)
+	if !s.output([]byte("a\x1b[3")) || !s.copied([]byte("text")) {
+		t.Fatal("ended")
+	}
+	if got := drained(s); got != "a\x1b[3" {
+		t.Fatalf("inside a sequence the frame was sent %q", got)
+	}
+	if !s.output([]byte("1mb")) {
+		t.Fatal("ended")
+	}
+	if got, want := drained(s), "1mb"+copyOf("text"); !strings.HasPrefix(got, want) {
+		t.Fatalf("after the sequence the frame was sent %q, want %q first", got, want)
+	}
+}
+
+// A copy that could not be placed for a second is old: it is dropped, not written to the
+// clipboard whenever the program next ends a sequence.
+func TestCopyThatWaitedTooLongIsDropped(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.noCopyPolicy = true
+	s := bareStream(e)
+	if !s.output([]byte("\x1b[3")) || !s.copied([]byte("stale")) {
+		t.Fatal("ended")
+	}
+	time.Sleep(copyHold + 200*time.Millisecond)
+	if !s.output([]byte("1mb")) || !s.output([]byte("c")) {
+		t.Fatal("ended")
+	}
+	if got := drained(s); strings.Contains(got, "]52;") {
+		t.Fatalf("a copy that waited past its time was sent: %q", got)
 	}
 }
 
@@ -260,285 +308,5 @@ func TestUserInput(t *testing.T) {
 		if got := userInput([]byte(c.in)); got != c.want {
 			t.Errorf("%q: %v, want %v", c.in, got, c.want)
 		}
-	}
-}
-
-func TestTerminalProgramCopyRevoked(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	s, l := e.attach(a)
-	out := collect(s)
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	l.end()
-	if !tmuxtest.Eventually(3*time.Second, func() bool {
-		return clients(e, a) == 0 && e.srv.Pipes(t, "lem-"+a) == 0 && e.m.CopyWatches() == 0
-	}) {
-		t.Fatalf("after revocation %d attach clients, %d pipes, %d watches", clients(e, a), e.srv.Pipes(t, "lem-"+a), e.m.CopyWatches())
-	}
-	typed(t, e, "=lem-"+a+":", printfSet("after revocation", "rev"), "rev")
-	time.Sleep(300 * time.Millisecond)
-	if copied(a) != 0 || out.has(osc("after revocation")) {
-		t.Fatal("a copy made after revocation was handed on")
-	}
-}
-
-func b64s(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
-
-// A typed command's echo has only "\033", never the ESC byte.
-func osc(text string) string { return "\x1b]52;c;" + b64s(text) + "\x07" }
-
-// The marker is computed by the shell, so the command's echo does not match it.
-func printfSet(text, mark string) string {
-	return `printf '\033]52;c;%s\007' ` + b64s(text) + `; echo ` + mark + `-$((40+2))` + "\r"
-}
-
-func copiedCounter(e *env) func(id string) int {
-	var mu sync.Mutex
-	n := map[string]int{}
-	e.m.hooks.copied = func(id string) { mu.Lock(); n[id]++; mu.Unlock() }
-	return func(id string) int { mu.Lock(); defer mu.Unlock(); return n[id] }
-}
-
-func waitRunning(t *testing.T, e *env, id string) {
-	t.Helper()
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		e.m.cpMu.Lock()
-		defer e.m.cpMu.Unlock()
-		w := e.m.copies[id]
-		return w != nil && w.cancel != nil && w.in != nil
-	}) {
-		t.Fatalf("no watch of %s runs", id)
-	}
-}
-
-func waitWatch(t *testing.T, e *env, id string, n int) {
-	t.Helper()
-	// One started again waits for an input instead (waitRunning).
-	if !tmuxtest.Eventually(5*time.Second, func() bool {
-		p := e.srv.Pipes(t, "lem-"+id)
-		return (n > 0) == (p > 0) && e.srv.ControlClients(t, "lem-"+id) == 0
-	}) {
-		t.Fatalf("pipes of %s: %d, want a watch %v", id, e.srv.Pipes(t, "lem-"+id), n > 0)
-	}
-}
-
-func TestTerminalProgramCopy(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	b := e.createTerminal("b")
-	sa, _ := e.attach(a)
-	sb, _ := e.attach(b)
-	defer sb.Close()
-	outA, outB := collect(sa), collect(sb)
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	waitWatch(t, e, b, 1)
-
-	if _, err := sa.Write([]byte(printfSet("copied in a", "one"))); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA.has(osc("copied in a")) }) {
-		t.Fatal("the program's copy did not reach its terminal's attachment")
-	}
-	if !outA.has("one-42") {
-		t.Fatal("no marker")
-	}
-	time.Sleep(300 * time.Millisecond)
-	if outB.has(b64s("copied in a")) {
-		t.Fatal("terminal A's copy reached terminal B's attachment")
-	}
-
-	// Raw, so a reply is read as it comes; whatever came back within 2 s, as base64.
-	cmd := `stty raw -echo; printf '\033]52;c;?\007'; r=$(timeout --foreground 2 dd bs=4096 count=1 2>/dev/null | base64 | tr -d '\n'); stty sane; echo "q[$r]-$((1+1))"` + "\r"
-	if _, err := sa.Write([]byte(cmd)); err != nil {
-		t.Fatal(err)
-	}
-	re := regexp.MustCompile(`q\[([A-Za-z0-9+/=]*)\]-2`)
-	var reply string
-	if !tmuxtest.Eventually(8*time.Second, func() bool {
-		outA.mu.Lock()
-		defer outA.mu.Unlock()
-		m := re.FindStringSubmatch(outA.buf.String())
-		if m != nil {
-			reply = m[1]
-		}
-		return m != nil
-	}) {
-		t.Fatal("the query never finished")
-	}
-	if reply != "" {
-		t.Fatalf("the pane's OSC 52 query was answered: %q", reply)
-	}
-	if outA.has("\x1b]52;c;?") {
-		t.Fatal("a query was forwarded to the attachment")
-	}
-
-	before := copied(a)
-	_ = sa.Close()
-	waitClients(t, e, a, 0, 3*time.Second)
-	waitWatch(t, e, a, 0)
-	e.srv.Must(t, "send-keys", "-t", "=lem-"+a+":", strings.TrimSuffix(printfSet("while nobody watched", "two"), "\r"), "Enter")
-	time.Sleep(time.Second)
-	sa2, _ := e.attach(a)
-	outA2 := collect(sa2)
-	waitWatch(t, e, a, 1)
-	if _, err := sa2.Write([]byte("echo back-$((1+1))\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA2.has("back-2") }) {
-		t.Fatal("no output after re-attaching")
-	}
-	// tmux redraws the typed command, base64 included, on attach, so the check is
-	// for the sequence itself.
-	if outA2.has(osc("while nobody watched")) {
-		t.Fatal("a copy made while nobody was attached reached a later attachment")
-	}
-	if n := copied(a); n != before {
-		t.Fatalf("a copy made while nobody was attached was handed on (%d copies, want %d)", n, before)
-	}
-
-	_ = sa2.Close()
-	e.restart()
-	waitWatch(t, e, a, 0)
-	waitWatch(t, e, b, 0)
-	copied = copiedCounter(e)
-	sa3, _ := e.attach(a)
-	defer sa3.Close()
-	outA3 := collect(sa3)
-	waitWatch(t, e, a, 1)
-	if _, err := sa3.Write([]byte(printfSet("after restart", "three"))); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return outA3.has(osc("after restart")) }) {
-		t.Fatal("no copy after an engine restart")
-	}
-	if copied(a) != 1 {
-		t.Fatalf("copied %d times", copied(a))
-	}
-
-	if o := e.op("stop", resource.OpTerminalStop, trm(a), `{}`); o.State != resource.OpSucceeded {
-		t.Fatalf("stop: %+v", o)
-	}
-	if !tmuxtest.Eventually(3*time.Second, func() bool { return e.m.CopyWatches() == 0 }) {
-		t.Fatalf("watches left after stop: %d", e.m.CopyWatches())
-	}
-}
-
-func TestTerminalProgramCopyFanOutAndRate(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	copied := copiedCounter(e)
-	a := e.createTerminal("a")
-	s1, _ := e.attach(a)
-	defer s1.Close()
-	s2, _ := e.attach(a)
-	defer s2.Close()
-	o1, o2 := collect(s1), collect(s2)
-	waitClients(t, e, a, 2, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	if _, err := s1.Write([]byte(printfSet("to both", "one"))); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return o1.has(osc("to both")) && o2.has(osc("to both")) }) {
-		t.Fatal("the copy did not reach both attachments")
-	}
-	before := copied(a)
-	if _, err := s1.Write([]byte(`i=0; while [ $i -lt 40 ]; do printf '\033]52;c;%s\007' QUFB; i=$((i+1)); done; echo burst-$((1+1))` + "\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(5*time.Second, func() bool { return o1.has("burst-2") }) {
-		t.Fatal("no burst marker")
-	}
-	time.Sleep(time.Second)
-	n := copied(a) - before
-	o1.mu.Lock()
-	inOut := strings.Count(o1.buf.String(), "\x1b]52;c;QUFB\x07")
-	o1.mu.Unlock()
-	// The loop takes well under a second: at most the burst and what the rate
-	// refills meanwhile.
-	if n < 1 || n > CopyBurst+CopyRate || inOut != n {
-		t.Fatalf("a burst of 40 copies handed on %d (in the output %d), want 1 to %d", n, inOut, CopyBurst+CopyRate)
-	}
-}
-
-type tail struct {
-	mu    sync.Mutex
-	last  []byte
-	n     int64
-	found map[string]bool
-}
-
-func watchTail(r io.Reader, want ...string) *tail {
-	t := &tail{found: map[string]bool{}}
-	for _, w := range want {
-		t.found[w] = false
-	}
-	go func() {
-		b := make([]byte, 64<<10)
-		for {
-			k, err := r.Read(b)
-			t.mu.Lock()
-			t.n += int64(k)
-			t.last = append(t.last, b[:k]...)
-			for w := range t.found {
-				if bytes.Contains(t.last, []byte(w)) {
-					t.found[w] = true
-				}
-			}
-			if len(t.last) > 4096 {
-				t.last = append(t.last[:0], t.last[len(t.last)-4096:]...)
-			}
-			t.mu.Unlock()
-			if err != nil {
-				return
-			}
-		}
-	}()
-	return t
-}
-
-func (t *tail) has(w string) bool { t.mu.Lock(); defer t.mu.Unlock(); return t.found[w] }
-
-// Output in the second after a flood is queued behind what tmux still holds
-// and discarded with it, so the copy comes once the pane has settled.
-func TestTerminalProgramCopyUnderFlood(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	a := e.createTerminal("a")
-	s, _ := e.attach(a)
-	defer s.Close()
-	out := watchTail(s, "flood-42", "settle-42", "after-42", osc("after the flood"))
-	waitClients(t, e, a, 1, 3*time.Second)
-	waitWatch(t, e, a, 1)
-	const size = 60 << 20
-	t0 := time.Now()
-	if _, err := s.Write([]byte(`yes 0123456789012345678901234567890123456789012345678901234567890123456789 | head -c ` +
-		strconv.Itoa(size) + `; echo flood-$((40+2))` + "\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(60*time.Second, func() bool { return out.has("flood-42") }) {
-		t.Fatalf("the flood did not finish in 60 s (%d bytes read)", out.n)
-	}
-	el := time.Since(t0)
-	t.Logf("%d MB printed in %v with the watch", size>>20, el.Round(time.Millisecond))
-	if _, err := s.Write([]byte("sleep 1; echo settle-$((40+2))\r")); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(10*time.Second, func() bool { return out.has("settle-42") }) {
-		t.Fatal("the pane did not settle")
-	}
-	if _, err := s.Write([]byte(printfSet("after the flood", "after"))); err != nil {
-		t.Fatal(err)
-	}
-	if !tmuxtest.Eventually(10*time.Second, func() bool { return out.has("after-42") && out.has(osc("after the flood")) }) {
-		t.Fatal("no copy after the flood (a paused pane not continued?)")
-	}
-	if el > 45*time.Second {
-		t.Fatalf("the watched flood took %v", el)
 	}
 }

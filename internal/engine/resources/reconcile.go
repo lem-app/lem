@@ -127,7 +127,7 @@ func prune(st *state.State, now time.Time) {
 	st.CapOperations(resource.MaxFinishedOps, resource.MaxRefusedOps)
 }
 
-// Queued operations fail interrupted and are never re-run; terminal operations wait until tmux answers for all.
+// Queued operations fail interrupted and are never re-run; terminal operations wait until the terminal service answers for all.
 func (m *Manager) reconcileOps(ctx context.Context) (appsOK, termsOK bool) {
 	st := m.cfg.Store.Snapshot()
 	type result struct {

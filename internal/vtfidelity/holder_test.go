@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+// Not in the benchmark's build, which is the one made with vtw2g: its image
+// holds the emulator and its modules alone, and the holder needs more.
+
+//go:build !vtw2g
+
 package vtfidelity
 
 import (

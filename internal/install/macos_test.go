@@ -440,6 +440,15 @@ func TestMacRefusals(t *testing.T) {
 	}
 }
 
+// The whole layout under another home, as the shell and launchd would both have it.
+func moveHome(m *installtest.Machine, in *install.Installer, home string) {
+	in.Env["HOME"] = home
+	m.Sys.Env["HOME"] = home
+	l := install.LayoutFrom(in.Env)
+	l.OS = in.Layout.OS
+	in.Layout = l
+}
+
 func TestMacPreflight(t *testing.T) {
 	try := func(t *testing.T, change func(m *installtest.Machine, in *install.Installer)) (error, *installtest.Machine) {
 		m, in := macMachine(t)
@@ -471,10 +480,25 @@ func TestMacPreflight(t *testing.T) {
 			if err := os.MkdirAll(long, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			in.Layout.Home = long
-			in.Env["HOME"] = long
-			m.Sys.Env["HOME"] = long
-		}, install.ErrLayout, "socket"},
+			moveHome(m, in, long)
+		}, install.ErrLayout, "terminal server's socket"},
+		// A home in which the terminal server's socket still fits and the holder's, a
+		// directory deeper, does not.
+		"holder": {func(m *installtest.Machine, in *install.Installer) {
+			// The terminal server's at its limit: the holder's is nine bytes more, six past its own.
+			pad := 100 - len(filepath.Join(m.Home, "x", ".local/lib/lem/run/tmux.sock")) + 1
+			if pad < 1 {
+				t.Skipf("the test's temporary home is too long already (%d)", len(m.Home))
+			}
+			long := filepath.Join(m.Home, strings.Repeat("h", pad))
+			if err := os.MkdirAll(long, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			moveHome(m, in, long)
+			if n := len(in.Layout.TmuxSock()); n != 100 {
+				t.Fatalf("the terminal server's socket is %d bytes", n)
+			}
+		}, install.ErrLayout, "terminal holder's socket"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err, m := try(t, c.change)

@@ -58,6 +58,9 @@ func (p *Provider) Capabilities(ctx context.Context) provider.Capabilities {
 }
 
 // What the user is told while a holder from another version of Lem has the terminals.
+// Said of a create that found no holder and that the engine could not get one for in time.
+const notStarted = "terminal service did not start; lem status on the machine says why"
+
 const otherVersion = "terminal service is from another version of Lem; its terminals must end before it can be replaced"
 
 // A refusal keeps the holder's fixed text; nothing a terminal showed is ever in one.
@@ -112,7 +115,7 @@ func (p *Provider) Create(ctx context.Context, id string, spec resource.Terminal
 		if eerr := p.Ensure(ctx); errors.Is(eerr, ErrOtherVersion) {
 			return resource.TerminalStatus{}, mapErr(eerr, "")
 		} else if eerr != nil {
-			return resource.TerminalStatus{}, resource.Errorf(resource.ErrUnavailable, "terminal service is unavailable", eerr.Error())
+			return resource.TerminalStatus{}, resource.Errorf(resource.ErrUnavailable, notStarted, eerr.Error())
 		}
 		info, t, err = p.Client.Create(ctx, id, spec.Cwd, spec.Cols, spec.Rows)
 	}

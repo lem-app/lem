@@ -93,7 +93,9 @@ func TestEncodeNoticeRefusesWhatTheFrameWould(t *testing.T) {
 	for name, items := range map[string][]NoticeItem{
 		"none":             nil,
 		"too many":         make([]NoticeItem, MaxNoticeItems+1),
-		"unknown kind":     {{Kind: 9}},
+		"unknown kind":     {{Kind: 12}},
+		"name on a lost":   {{Kind: NoticeLost, Name: "a"}},
+		"count on a held":  {{Kind: NoticeHeld, Count: 2}},
 		"no name":          {{Kind: NoticeLeft}},
 		"control in name":  {{Kind: NoticeLeft, Name: "a\x1b[31mb"}},
 		"not utf-8":        {{Kind: NoticeLeft, Name: "a\xffb"}},

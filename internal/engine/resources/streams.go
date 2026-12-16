@@ -5,16 +5,14 @@ package resources
 
 import (
 	"context"
-	"errors"
 	"net/netip"
-	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources/internal/attach"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // Only the verifier can make a live *protocol.ConnectionLease; this lets the package tests drive these paths.
@@ -48,19 +46,15 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 		Resource: ref.ID, Action: string(act), Outcome: outcome})
 }
 
-const historyTimeout = 3 * time.Second
-
-const scrollTimeout = 2 * time.Second
-
 func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*TerminalStream, error) {
 	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, copies)
 }
 
-func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*attach.Stream, error) {
+func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*TermStream, error) {
 	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, true)
 }
 
-func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*attach.Stream, error) {
+func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*TermStream, error) {
 	g, live := l.Grant()
 	act := protocol.ActTerminalAttach
 	switch mode {
@@ -84,10 +78,6 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "cols and rows must be 2 to 1000", "")
 	}
 	guest := g.Principal != m.cfg.Owner
-	if guest {
-		// A guest never takes the owner's program copies.
-		copies = false
-	}
 	who := presence{sub: g.Principal.Subject, mode: string(mode), guest: guest}
 	if guest {
 		if sh, ok := m.cfg.Store.Share(g.Via); ok {
@@ -95,76 +85,28 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 		}
 		who.display = m.shareDisplay(g.Via)
 	}
-	// The cap first: a SYN it refuses runs no tmux work, so no one can make the engine harden and read the
-	// bindings at will.
+	// The cap first: a SYN it refuses costs the holder nothing.
 	if m.capped(ref.ID, who) {
 		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", attachLimitMsg)
 	}
-	cmd, err := m.terminals.Attach(ctx, ref.ID, mode)
+	// The engine's permission is the kind of subscription: a view attachment is given one
+	// that has no way to type, size or signal. A program's copies go to the owner's typing
+	// attachments that asked for them, and to no one else's.
+	s, err := m.openStream(ctx, ref.ID, mode == provider.AttachView, cols, rows, guest,
+		copies && !guest && mode == provider.AttachControl, m.acquire(ref.ID, who))
 	if err != nil {
-		return nil, resource.AsError(err)
-	}
-	if mode == provider.AttachView && cmd.Cols != 0 && cmd.Rows != 0 && !m.hooks.viewAtSYNSize {
-		// A viewer opens at the window's own size, never its SYN's: tmux sizes the window by it when no ordinary
-		// client is attached.
-		cols, rows = cmd.Cols, cmd.Rows
-	}
-	open := attach.Open
-	if mode == provider.AttachView && !m.hooks.noViewStream {
-		// Layer 1 of three: the stream drops input, signals, resizes and scrolls.
-		open = attach.OpenView
-	}
-	s, err := open(cmd, cols, rows, m.acquire(ref.ID, who))
-	if err != nil {
-		var re *attach.RefusedError
-		if errors.As(err, &re) {
-			return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", re.Msg)
-		}
-		return nil, resource.AsError(err)
-	}
-	if sc, ok := m.terminals.(provider.TerminalScroller); ok && mode != provider.AttachView {
-		id := ref.ID
-		s.SetScroll(func(lines int) {
-			ctx, cancel := context.WithTimeout(context.Background(), scrollTimeout)
-			defer cancel()
-			_ = sc.Scroll(ctx, id, lines)
-		})
-	}
-	if hp, ok := m.terminals.(provider.TerminalHistory); ok {
-		id := ref.ID
-		s.SetHistory(func(ctx context.Context) ([]byte, bool, bool, error) {
-			ctx, cancel := context.WithTimeout(ctx, historyTimeout)
-			defer cancel()
-			h, err := hp.History(ctx, id)
-			return h.Text, h.Alt, h.Cut, err
-		})
-	}
-	if tc, ok := m.terminals.(provider.TerminalCopies); ok {
-		// So its SYN reply says "copy":false: a frame that trusted true would offer a feature that never works.
-		s.SetCopies(!guest && tc.CopiesSupported(ctx), copies)
-		if s.WantsCopies() {
-			id := ref.ID
-			s.SetInput(func(p []byte) { m.copyInput(id, p) })
-		}
+		return nil, err
 	}
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
 		_ = s.Close()
 		return nil, resource.NotFound()
 	}
-	if s.WantsCopies() {
-		m.addCopySink(ref.ID, s)
-	}
-	if mode == provider.AttachView {
-		m.addView(ref.ID, s)
-	}
 	go func() {
 		select {
 		case <-l.Done():
 		case <-s.Done():
 		}
-		m.removeView(ref.ID, s)
-		m.removeCopySink(ref.ID, s)
 		_ = s.Close()
 		unregister()
 	}()
@@ -233,8 +175,8 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		typist := who.guest && who.mode == string(provider.AttachControl)
 		first := typist && m.pauseCopies(id)
 		m.touchAttached(id, true)
-		if n, ok := m.terminals.(provider.TerminalNotifier); first && ok {
-			m.notice(id, n, copyPausedText)
+		if first {
+			m.notice(id, wire.NoticeCopyPaused)
 		}
 		return func() {
 			defer m.attWG.Done()

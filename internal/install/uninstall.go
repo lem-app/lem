@@ -36,9 +36,9 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		return refuse(ErrNotOnMacOS, "--disable-linger: macOS has no linger, and Lem never enabled any", "run lem uninstall without it")
 	}
 	inside := in.insideLem(ctx)
-	warning := "This stops and disables lem-engine.service and lem-tmux.service. Stopping lem-tmux.service ends every terminal."
+	warning := "This stops and disables lem-engine.service and lem-tmux.service, and stops the terminal holder the engine started (lem-pty-holder.service). Stopping lem-tmux.service ends every terminal, and so does stopping the holder."
 	if in.Layout.darwin() {
-		warning = "This boots out the LaunchAgents gg.lem.engine and gg.lem.tmux. Stopping gg.lem.tmux ends every terminal."
+		warning = "This boots out the LaunchAgents gg.lem.engine and gg.lem.tmux, and the terminal holder the engine started (gg.lem.holder). Stopping gg.lem.tmux ends every terminal, and so does stopping the holder."
 	}
 	if inside {
 		warning += " You are typing in a Lem terminal: if this machine is reachable only through Lem, this removes that access."
@@ -106,6 +106,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 			}
 		}
 	}
+	in.stopHolder(ctx)
 	if err := in.step("stopped"); err != nil {
 		return err
 	}
@@ -187,6 +188,9 @@ func (s *session) removeAll() (kept int, err error) {
 			}
 		}
 	}
+	if err := s.removeHolderDir(); err != nil {
+		return kept, err
+	}
 	names, err := s.lib.names()
 	if err != nil {
 		return kept, err
@@ -255,6 +259,98 @@ func (s *session) removeAll() (kept int, err error) {
 		in.say("kept %s: it still holds files the installer did not write", l.Lib())
 	}
 	return kept, nil
+}
+
+// After the engine, which would start the next holder. The engine started this one and
+// nothing enabled it, so there is nothing to disable: a transient unit ends with its stop, and
+// the launchd job's description is the holder directory's, removed with it. A holder that
+// ended by itself is still loaded under launchd, and is booted out as well.
+func (in *Installer) stopHolder(ctx context.Context) {
+	u := in.Layout.holderUnit()
+	if st, err := in.Systemd.Show(ctx, u); err == nil && st.LoadState == "not-found" {
+		return
+	}
+	if err := in.Systemd.Stop(ctx, u); err != nil {
+		in.say("note: the terminal holder was not stopped (%v); stop it with: %s", err, in.Layout.HolderStopCommand())
+	}
+}
+
+// The holder made its directory, its lock and its socket, and the engine the job's
+// description, so none has a recorded hash: each is removed only if it is what the holder or
+// the engine would have left there, in a directory that is this user's alone. A holder that
+// still runs holds the lock, and then nothing is touched.
+func (s *session) removeHolderDir() error {
+	l := s.in.Layout
+	hd := l.HolderDir()
+	if hd == "" {
+		return nil
+	}
+	var parent *dir
+	var err error
+	if l.darwin() {
+		parent, err = s.lib.sub(runDir)
+	} else {
+		parent, err = openDir(filepath.Dir(hd))
+	}
+	if err != nil {
+		return nil
+	}
+	defer parent.close()
+	name := filepath.Base(hd)
+	d, err := parent.sub(name)
+	if err != nil {
+		if _, there, _ := parent.lstat(name); there {
+			s.in.say("kept %s: it is not a directory the holder made", hd)
+		}
+		return nil
+	}
+	defer d.close()
+	removeLock := false
+	var st unix.Stat_t
+	if err := unix.Fstat(d.fd(), &st); err != nil || int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+		s.in.say("kept %s: it is not the holder's (a directory of this user with mode 0700), so the installer leaves it", hd)
+		return nil
+	}
+	if lst, ok, _ := d.lstat(holderLock); ok && lst.Mode&unix.S_IFMT == unix.S_IFREG {
+		fd, err := unix.Openat(d.fd(), holderLock, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			s.in.say("kept %s: %s: %v", hd, holderLock, err)
+			return nil
+		}
+		defer unix.Close(fd)
+		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			s.in.say("kept %s: a terminal holder still runs and holds it; stop it (%s), then run lem uninstall again", hd, l.HolderStopCommand())
+			return nil
+		}
+		// Held from here to the end, and the lock's own file goes last: a holder that
+		// something starts meanwhile cannot take the directory while its socket is removed.
+		removeLock = lst.Size == 0
+	}
+	if st, ok, _ := d.lstat(holderSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+		if err := d.unlink(holderSock); err != nil {
+			return err
+		}
+	}
+	if l.darwin() {
+		for _, n := range []string{plistHolder, plistHolder + ".new"} {
+			if st, ok, _ := d.lstat(n); ok && st.Mode&unix.S_IFMT == unix.S_IFREG && int(st.Uid) == os.Geteuid() {
+				if err := d.unlink(n); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if removeLock {
+		if err := d.unlink(holderLock); err != nil {
+			return err
+		}
+	}
+	if gone, err := parent.rmdir(name); err != nil {
+		s.in.say("note: %v", err)
+	} else if !gone {
+		s.in.say("kept %s: it holds files the holder did not make", hd)
+	}
+	return nil
 }
 
 // Must stay in step with tmux newCopyToken (TestCopyFIFOShape).

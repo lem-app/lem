@@ -50,7 +50,9 @@ func TestHistoryKeepsColoursAndLeavesThePane(t *testing.T) {
 		"echo "+long, "Enter")
 	if !tmuxtest.Eventually(5*time.Second, func() bool {
 		h, err := p.History(ctx, id)
-		return err == nil && bytes.Contains(h.Text, []byte(long+"\n"))
+		// The output on a line of its own: the command line the shell echoes
+		// ends in "echo "+long, so long+"\n" alone can match before it runs.
+		return err == nil && bytes.Contains(h.Text, []byte("\n"+long+"\n"))
 	}) {
 		t.Fatal("no history")
 	}

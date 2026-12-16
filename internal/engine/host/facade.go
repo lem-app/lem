@@ -41,8 +41,9 @@ type Resources interface {
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
 
+// A stream is read either as DATs it makes itself (NextDAT) or as plain output (io.Reader).
 type TerminalStream interface {
-	io.ReadWriteCloser
+	io.WriteCloser
 	Resize(cols, rows uint16)
 	Done() <-chan struct{}
 	Exit() []byte

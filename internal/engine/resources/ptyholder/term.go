@@ -356,7 +356,9 @@ func (s *sub) behind() int64 {
 // queue is on its way to every typist, each read is put off, for Pause at the most, so a
 // typist that stalls slows the program and cannot stop it. Viewers are followed only when
 // there is no typist: one that reads fast must not let the program outrun the typist, nor one
-// that reads slowly hold the typist back.
+// that reads slowly hold the typist back. One that fell out and is being sent a snapshot sets
+// the pace only while no other is in step: the little that is on its way to a typist that
+// stalled says nothing of how far the one at work is behind.
 func (t *term) pace() {
 	lim := t.srv.lim
 	deadline := time.Now().Add(lim.Pause)
@@ -370,13 +372,15 @@ func (t *term) pace() {
 				break
 			}
 		}
-		least := int64(-1)
+		least, inStep := int64(-1), false
 		for s := range t.subs {
-			if s.view == typist {
+			w := s.behind()
+			if s.view == typist || w < 0 {
 				continue
 			}
-			if w := s.behind(); w >= 0 && (least < 0 || w < least) {
-				least = w
+			step := !s.stale && s.snapBytes == 0
+			if least < 0 || step && !inStep || step == inStep && w < least {
+				least, inStep = w, step
 			}
 		}
 		t.mu.Unlock()

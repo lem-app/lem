@@ -18,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/host"
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
@@ -94,7 +95,7 @@ func runEngine(stderr io.Writer) int {
 	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
 	defer journal.Close()
-	m, err := resources.New(ctx, resources.Config{
+	m, err := openResources(ctx, logger, dir, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
 		CPNow: func() (time.Time, bool) {
@@ -111,7 +112,6 @@ func runEngine(stderr io.Writer) int {
 		},
 		Store: store, Opened: opened, Journal: journal,
 		EngineUID: uint32(os.Getuid()),
-		TmuxBin:   os.Getenv("LEM_TMUX_BIN"), // "" means the tmux on PATH
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -198,6 +198,9 @@ func runStatus(stdout, stderr io.Writer) int {
 	for _, l := range platformStatus(layout) {
 		sayTo(stdout, "%s\n", l)
 	}
+	for _, l := range holderReport(dir, layout) {
+		sayTo(stdout, "%s\n", l)
+	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
 		fmt.Fprintln(stdout, "enrollment: not enrolled (run lem enroll)")
@@ -253,4 +256,24 @@ func alive(pid int) bool {
 	}
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// What the terminals' screens may hold, one terminal's and all together: the holder is told
+// on its command line, before the socket's path.
+func holderArgs() []string {
+	return resources.HolderArgs(screen.Limits{Terminal: 16 << 20, Machine: 512 << 20})
+}
+
+// openResources is the machine's resource side with this user's terminal holder under it,
+// started, watched and bounded by this engine for as long as ctx lasts.
+func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, cfg resources.Config) (*resources.Manager, error) {
+	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
+	cfg.Holder = holder
+	m, err := resources.New(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	// Only now: the resource side is to hear of every run of the holder, the first included.
+	go holder.Run(ctx)
+	return m, nil
 }

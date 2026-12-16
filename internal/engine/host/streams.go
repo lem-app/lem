@@ -49,6 +49,9 @@ type synReply struct {
 	Scroll  bool `json:"scroll,omitempty"`
 	History bool `json:"history,omitempty"`
 	Copy    bool `json:"copy,omitempty"`
+	// The engine keeps the screen and sends it as snapshots: the frame takes that path, and
+	// neither scrolls nor reads history through the engine.
+	Snapshot bool `json:"snapshot,omitempty"`
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -68,6 +71,12 @@ func (r synReply) bytes() []byte {
 	}
 	b, _ := json.Marshal(r)
 	return b
+}
+
+// A stream that makes its own DATs, tag first: a snapshot, the output after it, a size, a
+// notice.
+type terminalFramer interface {
+	NextDAT() ([]byte, error)
 }
 
 type terminalCopier interface {
@@ -138,6 +147,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	var reply synReply
 	var hist *historyServer
+	_, reply.Snapshot = ts.(terminalFramer)
 	if _, ok := ts.(terminalScroller); ok && h.mode != AttachView {
 		reply.Scroll = true
 	}
@@ -180,10 +190,31 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 }
 
 func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
+	if fr, ok := ts.(terminalFramer); ok {
+		for {
+			p, err := fr.NextDAT()
+			if err != nil {
+				break
+			}
+			if s.WriteDAT(p) != nil {
+				_ = ts.Close()
+				return
+			}
+		}
+		h.closeHistory()
+		_ = s.WriteFIN(ts.Exit())
+		return
+	}
+	r, ok := ts.(io.Reader)
+	if !ok {
+		_ = ts.Close()
+		_ = s.WriteFIN(nil)
+		return
+	}
 	buf := make([]byte, swsp.MaxChunkSize)
 	buf[0] = tagStdout
 	for {
-		n, err := ts.Read(buf[1:])
+		n, err := r.Read(buf[1:])
 		if n > 0 {
 			if werr := s.WriteDAT(buf[:1+n]); werr != nil {
 				_ = ts.Close()
@@ -259,7 +290,7 @@ func clampCells(n uint16) uint16 {
 	return min(max(n, minTermCells), maxTermCells)
 }
 
-// A browser FIN ends only the attachment: the client gets SIGHUP; the shell and its tmux session stay.
+// A browser FIN ends only the attachment: the shell and its terminal stay.
 func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
 	h.closeHistory()
 	if ts := h.stream(); ts != nil {
