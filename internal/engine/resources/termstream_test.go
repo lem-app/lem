@@ -389,11 +389,14 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 	})
 	t.Run("beside a frame that keeps up", func(t *testing.T) {
 		e := newEnvLimits(t, lim)
+		// The stalled frame is this test's to end, however long the flood takes.
+		e.m.hooks.snapshotStall = 10 * time.Minute
 		id := e.createTerminal("t")
 		fs, _ := e.attach(id)
 		fast := collect(fs)
+		// Nothing reads it until the program is done: it stalled, and so is behind at
+		// every moment, whichever of the two the machine runs first.
 		ss, _ := e.attach(id)
-		slow := slowly(ss, 200*time.Millisecond)
 		_, _ = fs.Write([]byte(flood))
 		if !eventually(120*time.Second, func() bool { return fast.has("flood-42") }) {
 			t.Fatal("the flood never ended")
@@ -401,6 +404,7 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		if n := strings.Count(fast.text(), "\n"); fast.snapshots() != 1 || n < 700000 {
 			t.Fatalf("the frame that keeps up was sent %d snapshots and %d of 700000 lines", fast.snapshots(), n)
 		}
+		slow := slowly(ss, 0)
 		if !eventually(120*time.Second, func() bool { return slow.has("flood-42") }) {
 			t.Fatal("the slow frame never came to the terminal as it stands")
 		}
