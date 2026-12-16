@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -191,6 +192,23 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 
 func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 	if fr, ok := ts.(terminalFramer); ok {
+		// SCRATCH: measurement only.
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			tk := time.NewTicker(50 * time.Millisecond)
+			defer tk.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-tk.C:
+					if b := s.BufferedAmount(); b > 0 {
+						log.Printf("lemdbg dcbuf %d %d", time.Now().UnixMilli(), b)
+					}
+				}
+			}
+		}()
 		for {
 			p, err := fr.NextDAT()
 			if err != nil {

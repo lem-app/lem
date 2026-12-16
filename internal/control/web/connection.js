@@ -319,6 +319,7 @@ export class SwspChannel {
         this.dc = null;
         this.version = 0;
         this.credit = new Map();
+        globalThis.__lemCredits = this.credit; // SCRATCH: measurement only
         this.nextStreamId = 1;     // 0 is control
         // Called with the channel a frame could not be sent on. Set by the channel's owner, who
         // ends the connection: this class cannot.

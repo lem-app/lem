@@ -328,6 +328,10 @@ interface Flood {
   cpu_ms: Record<string, number>;
   right: boolean;
   load: string;
+  samples?: number[][];
+  start_ms?: number;
+  end_ms?: number;
+  at_ms?: number;
 }
 
 function cpuDelta(a: Stat, b: Stat): Record<string, number> {
@@ -357,8 +361,27 @@ async function flood(t: T, kind: string, mb: number): Promise<Flood> {
   const id = nextId();
   await focus(t.page, t.f);
   const done = waitFor(t.f, `TBEND${id}`);
+  // SCRATCH: the frame's window over time.
+  await t.f.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const S: number[][] = [];
+    w['__lemSamp'] = S;
+    w['__lemSampT'] = setInterval(() => {
+      const m = (globalThis as unknown as { __lemCredits?: Map<number, Record<string, number>> }).__lemCredits;
+      if (!m) return;
+      for (const [sid, c] of m.entries()) {
+        S.push([Date.now(), sid, c['window'] ?? 0, Math.round(c['rtt'] ?? 0), (c['received'] ?? 0) - (c['consumed'] ?? 0), (c['receiveLimit'] ?? 0) - (c['received'] ?? 0)]);
+      }
+    }, 50);
+  });
   await t.page.keyboard.type(`termload print -kind ${kind} -mb ${mb} -id ${id}\r`);
   const d = await within(done, 900_000, 'the end mark of the load');
+  await sleep(500);
+  const samples = await t.f.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    clearInterval(w['__lemSampT'] as number);
+    return w['__lemSamp'] as number[][];
+  });
   const p = await result<Printed>(t.f, id);
   const screen = await rows(t.f);
   const w1: Wire = await wire(t.f);
@@ -377,6 +400,10 @@ async function flood(t: T, kind: string, mb: number): Promise<Flood> {
     cpu_ms: cpuDelta(s0, s1),
     right: endsRight(screen, id, p),
     load: load(),
+    samples,
+    start_ms: p.start_ms,
+    end_ms: p.end_ms,
+    at_ms: d.at,
   };
 }
 
