@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
 	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
@@ -257,15 +258,17 @@ func (s *stream) force() {
 // feed reads p. Bytes of a character that has not ended, and the first few
 // of an OSC whose number is not known yet, are kept back.
 //
-// Between sequences, a run of ASCII text and of the controls that leave the
-// parser there is taken whole: most output is that, a line feed and a
-// carriage return included. What the run does is what reading it a code
-// point at a time does (feedSlow); the tests hold the two to each other.
+// Between sequences, a run of text and of the controls that leave the parser
+// there is taken whole: most output is that, a line feed and a carriage
+// return included. What the run does is what reading it a code point at a
+// time does (feedSlow); the tests hold the two to each other.
 func (s *stream) feed(p []byte) {
 	for i := 0; i < len(p); i++ {
 		if s.st == vtparse.Ground && s.nmb == 0 && !s.drop && s.osc.phase == oscNone && inRun[p[i]] {
-			i = s.run(p, i) - 1
-			continue
+			if j := s.run(p, i); j > i {
+				i = j - 1
+				continue
+			}
 		}
 		i = s.byte(p, i)
 	}
@@ -278,44 +281,66 @@ func (s *stream) feedSlow(p []byte) {
 	}
 }
 
-// inRun holds for the bytes a run between sequences is made of: ASCII text,
-// and the C0 controls but ESC, which leave the parser between sequences.
-// DEL is not one: it does nothing, and leaves the last character as it was.
+// inRun holds for the bytes a run between sequences may begin with: ASCII
+// text, the C0 controls but ESC, which leave the parser between sequences,
+// and the first byte of a character past ASCII. DEL is not one: it does
+// nothing, and leaves the last character as it was.
 var inRun = func() (t [256]bool) {
 	for b := range 0x7f {
 		t[b] = b != esc
+	}
+	for b := 0xc2; b <= 0xf4; b++ {
+		t[b] = true
 	}
 	return t
 }()
 
 // run takes the run that starts at p[i], with the stream between sequences
-// and characters, and returns where it ends. Each byte of it does what step
-// and settle would do with it: a control makes the place after it one to
-// cut at, and so does an ASCII character the place before it when the code
-// point before was one too.
+// and characters, and returns where it ends: i when it is none. Each code
+// point of it does what step and settle would do with it: a control makes
+// the place after it one to cut at, and so does an ASCII character the place
+// before it when the code point before was one too. A character past ASCII
+// is in the run only whole, as xterm.js reads it, and only where it is text
+// to xterm.js: not an 8-bit control, and not U+FEFF, which it drops.
 func (s *stream) run(p []byte, i int) int {
-	base, g, ascii := len(s.lib), s.ground, s.ascii
+	base, g, printed, ascii := len(s.lib), s.ground, s.printed, s.ascii
 	j := i
-	for ; j < len(p) && inRun[p[j]]; j++ {
+	for j < len(p) {
+		b := p[j]
 		at := base
 		if !s.quiet {
 			at += j - i
 		}
-		if p[j] >= 0x20 {
+		switch {
+		case b >= 0x20 && b < 0x7f:
 			if ascii && !s.quiet {
 				g = at
 			}
-			ascii = true
-		} else {
-			ascii = false
+			printed, ascii = true, true
+			j++
+			continue
+		case b < 0x20 && b != esc:
+			printed, ascii = false, false
 			g = at
 			if !s.quiet {
 				g++
 			}
+			j++
+			continue
+		case b >= 0xc2 && b <= 0xf4:
+			c, n := utf8.DecodeRune(p[j:])
+			if n > 1 && c > 0x9f && c != 0xfeff {
+				printed, ascii = true, false
+				j += n
+				continue
+			}
 		}
+		break
 	}
-	s.emit(p[i:j], p[i:j])
-	s.ground, s.printed, s.ascii = g, ascii, ascii
+	if j > i {
+		s.emit(p[i:j], p[i:j])
+		s.ground, s.printed, s.ascii = g, printed, ascii
+	}
 	return j
 }
 

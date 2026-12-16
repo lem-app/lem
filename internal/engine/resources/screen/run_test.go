@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
 )
 
 // taken does to a stream what a screen's flush does with what it read: the
@@ -39,6 +41,17 @@ func taken(st *stream, force bool) {
 	st.ground = 0
 }
 
+// scratchless is st without its scratch, which a run does not go through:
+// the decoder's last code point while no character has begun, and the bytes
+// kept of characters that ended.
+func scratchless(st stream) stream {
+	if !st.dec.Pending() {
+		st.dec = vtparse.Decoder{}
+	}
+	clear(st.mb[st.nmb:])
+	return st
+}
+
 // sameReading feeds in to two streams in the pieces the cuts make, one with
 // runs taken whole and one a code point at a time, and fails where they
 // differ in anything: what is handed on, what the library is given, the
@@ -54,7 +67,7 @@ func sameReading(t *testing.T, in []byte, cuts []int, forced map[int]bool, quiet
 	for k, to := range append(cuts, len(in)) {
 		fast.feed(in[from:to])
 		slow.feedSlow(in[from:to])
-		if !reflect.DeepEqual(fast, slow) {
+		if !reflect.DeepEqual(scratchless(fast), scratchless(slow)) {
 			t.Fatalf("%q, quiet %v, cut at %v: after %q the run reads it as\n%+v\nand a code point at a time as\n%+v", in, quiet, cuts, in[:to], fast, slow)
 		}
 		from = to
