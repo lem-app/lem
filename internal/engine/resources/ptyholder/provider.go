@@ -212,23 +212,23 @@ func (p *Provider) ViewSize(ctx context.Context, id string) (cols, rows uint16, 
 	return t.Cols, t.Rows, nil
 }
 
-// View subscribes with no way to type, resize or signal.
-func (p *Provider) View(ctx context.Context, id string) (*View, error) {
+// View subscribes with no way to type, resize or signal. guest: the attachment is a guest's.
+func (p *Provider) View(ctx context.Context, id string, guest bool) (*View, error) {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
-	v, err := p.Client.View(ctx, id)
+	v, err := p.Client.ViewAs(ctx, id, guest)
 	if err != nil {
 		return nil, mapErr(err, "terminal could not be attached")
 	}
 	return v, nil
 }
 
-func (p *Provider) Type(ctx context.Context, id string) (*Typist, error) {
+func (p *Provider) Type(ctx context.Context, id string, guest bool) (*Typist, error) {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
-	t, err := p.Client.Type(ctx, id)
+	t, err := p.Client.TypeAs(ctx, id, guest)
 	if err != nil {
 		return nil, mapErr(err, "terminal could not be attached")
 	}

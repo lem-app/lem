@@ -33,10 +33,20 @@ type Limits struct {
 	// Viewers have a part of each; the rest is the typists' alone.
 	TerminalQueue int64
 	MachineQueue  int64
-	// Snapshots on their way to subscribers, every terminal's together. They are counted apart
-	// from the output that waits: a snapshot is never thrown away for what comes after it.
-	// Each terminal's first may pass it, up to twice it in all (see reserveShot).
-	Snapshots int64
+	// Snapshots on their way to the owner's subscribers, every terminal's together, and to
+	// guests'. They are counted apart from the output that waits: a snapshot is never thrown
+	// away for what comes after it. The owner's and guests' are counted apart, and one that
+	// both hold is counted in both, so nothing a guest holds is ever the owner's to wait for.
+	// Each terminal's first may pass its bound, up to twice it in all (see admit).
+	//
+	// So the most the holder holds of snapshots is 2*Snapshots of the owner's and
+	// 2*GuestSnapshots of guests', and, counted nowhere, what is being composed: no more than
+	// two at once (the emulator's turns), each at most three times its text (the emulator's
+	// buffer, its sieved copy, and the frames cut from it before they are counted). A screen
+	// is at most 16 MiB, described in at most some 58 MiB. With the defaults that is
+	// 256 MiB + 64 MiB + 2*3*58 MiB = 668 MiB, some 700 million bytes, at the worst.
+	Snapshots      int64
+	GuestSnapshots int64
 	// The longest the shell's output is left unread, a read at a time, while the typist is
 	// behind, or with no typist every viewer that keeps up.
 	Pause time.Duration
@@ -72,6 +82,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.Snapshots <= 0 {
 		l.Snapshots = 128 << 20
+	}
+	if l.GuestSnapshots <= 0 {
+		l.GuestSnapshots = l.Snapshots / 4
 	}
 	if l.Pause <= 0 {
 		l.Pause = 50 * time.Millisecond
@@ -159,13 +172,16 @@ type term struct {
 	queued, viewQueued int64
 	// The size of the last snapshot: what the next one is taken to need before it is made.
 	snapSize int64
-	// Bytes of this terminal's snapshots that some subscriber is still to be sent, the last one
-	// made while any subscriber has it, and the soonest another may be made.
-	shots       int64
-	last        *shot
-	nextCompose time.Time
-	// When a snapshot was last made for a viewer.
-	viewSnap time.Time
+	// Bytes of this terminal's snapshots that some subscriber of the owner's, and of a
+	// guest's, is still to be sent (see admit), and the last one made while any subscriber
+	// has it.
+	shots [2]int64
+	last  *shot
+	// For the owner's subscribers and for guests', apart: the soonest another snapshot may be
+	// made for them, and when one was last made for a viewer. What a guest makes the holder do
+	// never puts the owner's next snapshot off.
+	nextCompose [2]time.Time
+	viewSnap    [2]time.Time
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
@@ -209,10 +225,13 @@ type sub struct {
 	t    *term
 	conn net.Conn
 	view bool
+	// The engine attached it for a guest.
+	guest bool
 
 	// All under t.mu.
 	// A snapshot on its way: sent before anything in q, and never dropped for it. shotAt is
-	// its next frame, snapBytes what is left of it from there.
+	// its next frame, snapBytes what is left of it from there. Set by hold and cleared by
+	// letGo, and nowhere else.
 	shot      *shot
 	shotAt    int
 	snapBytes int64
@@ -244,9 +263,10 @@ type sub struct {
 
 // shot is one snapshot as the frames that carry it, with the output after its offset that the
 // tail held. Every subscriber owed a snapshot of the terminal as it stands is given the same
-// one: its bytes are held, and counted, once, until the last subscriber it was given to has
-// written it or gone. A terminal with many subscribers, a guest's among them, costs no more
-// than one snapshot for all who are owed one at the same moment.
+// one: its bytes are held once until the last subscriber it was given to has written it or
+// gone, and counted once for the owner's subscribers that hold it and once for guests'. A
+// terminal with many subscribers, a guest's among them, costs no more than one snapshot for
+// all who are owed one at the same moment.
 type shot struct {
 	frames [][]byte
 	size   int64
@@ -255,29 +275,54 @@ type shot struct {
 	total      uint64
 	cols, rows uint16
 	alone      bool
-	refs       int
+	// The owner's subscribers that hold it, and guests'.
+	refs [2]int
 }
 
-// With t.mu held.
-func (s *sub) takeShot(sh *shot) {
+// class is whose a subscription is, for the snapshots it holds: the owner's, or a guest's.
+type class int
+
+const (
+	owners class = iota
+	guests
+)
+
+func (s *sub) class() class {
+	if s.guest {
+		return guests
+	}
+	return owners
+}
+
+// hold gives s the snapshot sh, with t.mu held, and is the only way a subscriber comes to have
+// one. A subscriber that has one on its way is not given another: false. Nor is one whose
+// class has no room for sh, where no other subscriber of its class holds it already (see
+// admit). last: the terminal's shell has exited, and this is its last snapshot.
+func (s *sub) hold(sh *shot, last bool) bool {
+	if s.shot != nil {
+		return false
+	}
+	c := s.class()
+	if sh.refs[c] == 0 && !s.t.srv.admit(s.t, c, sh.size, last) {
+		return false
+	}
+	sh.refs[c]++
 	s.shot, s.shotAt, s.snapBytes = sh, 0, sh.size
-	sh.refs++
+	return true
 }
 
-// endShot lets go of the snapshot s has, whatever is left of it to send, with t.mu held.
-func (s *sub) endShot() {
-	if s.shot == nil {
+// letGo lets go of the snapshot s has, whatever is left of it to send, with t.mu held. It is
+// the only way a subscriber stops having one: what hold counted, this gives back.
+func (s *sub) letGo() {
+	sh, t := s.shot, s.t
+	if sh == nil {
 		return
 	}
-	s.t.unref(s.shot)
 	s.shot, s.shotAt, s.snapBytes = nil, 0, 0
-}
-
-// With t.mu held.
-func (t *term) unref(sh *shot) {
-	if sh.refs--; sh.refs == 0 {
-		t.srv.freeShot(t, sh.size)
-		if t.last == sh {
+	c := s.class()
+	if sh.refs[c]--; sh.refs[c] == 0 {
+		t.srv.unadmit(t, c, sh.size)
+		if sh.refs == [2]int{} && t.last == sh {
 			t.last = nil
 		}
 	}
@@ -573,13 +618,13 @@ func (t *term) faulted(err error) (ok bool, after func()) {
 			continue
 		}
 		s.fallBehind()
-		s.endShot()
+		s.letGo()
 		// Not the time of its last snapshot set back: a piece of that one may still be on its
 		// way out, and its end would be taken for the end of a snapshot of this screen.
 		s.synced = false
 	}
 	// No snapshot made before describes the screen as it now is, and the next is owed at once.
-	t.last, t.nextCompose = nil, time.Time{}
+	t.last, t.nextCompose = nil, [2]time.Time{}
 	return true, after
 }
 
@@ -718,42 +763,51 @@ func (t *term) due(s *sub, now time.Time, lost bool) bool {
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
 // another subscriber and still describes the terminal as it is is given at no cost. Making a
 // new one keeps the reader waiting and costs the holder the time it takes, so a terminal has
-// one made no sooner than composeShare times as long as its last took after it: a subscriber,
-// or a guest who attaches again and again, cannot have the holder doing little else. Viewers,
-// who may come and go as they like, are made one no more often than ViewerSnapshotGap between
-// them all. A typist's is made when the typist is due it.
+// one made for the owner's subscribers no sooner than composeShare times as long as their last
+// took after it, and for guests' likewise, apart: a subscriber, or a guest who attaches again
+// and again, cannot have the holder doing little else, and nothing a guest does puts the
+// owner's next snapshot off. Viewers, who may come and go as they like, are made one no more
+// often than ViewerSnapshotGap, the owner's and guests' apart. A typist's is made when the
+// typist is due it.
 func (t *term) mayCut(s *sub, now time.Time) bool {
 	if t.scr == nil || !t.due(s, now, t.ground < t.tailStart) {
 		return false
 	}
-	if t.reusable() != nil {
+	if t.reusable(false) != nil {
 		return true
 	}
-	if now.Before(t.nextCompose) {
+	c := s.class()
+	if now.Before(t.nextCompose[c]) {
 		return false
 	}
-	return !s.view || now.Sub(t.viewSnap) >= t.srv.lim.ViewerSnapshotGap
+	return !s.view || now.Sub(t.viewSnap[c]) >= t.srv.lim.ViewerSnapshotGap
 }
 
-// composeShare: a terminal's snapshots take at most one part in composeShare+1 of the time.
+// composeShare: a terminal's snapshots take at most one part in composeShare+1 of the time,
+// for each class of subscriber.
 const composeShare = 3
 
 // reusable is the last snapshot made when some subscriber still has it and nothing it says
 // has changed since, with mu held: the offset, the output after it, the size, and with them
-// the title and status, which change only with the output.
-func (t *term) reusable() *shot {
+// the title and status, which change only with the output. At the shell's exit (last), not one
+// that holds the screen as it stood before a string: the last snapshot comes with its stream.
+func (t *term) reusable(last bool) *shot {
 	sh := t.last
-	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows {
+	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone {
 		return nil
 	}
 	return sh
 }
 
-// give hands sh to s, and to every other subscriber owed a snapshot and due one, with mu held.
-func (t *term) give(s *sub, sh *shot, now time.Time) {
+// give hands sh to s, and to every other subscriber owed a snapshot and due one, with mu held;
+// at the shell's exit (last), to every other owed one. Each is given it only if hold allows.
+// False when s was not given it.
+func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 	lost := t.ground < t.tailStart
-	one := func(to *sub) {
-		to.takeShot(sh)
+	one := func(to *sub) bool {
+		if !to.hold(sh, last) {
+			return false
+		}
 		if to.synced {
 			t.srv.resyncs.Add(1)
 		}
@@ -764,13 +818,18 @@ func (t *term) give(s *sub, sh *shot, now time.Time) {
 			to.stale, to.held = false, false
 		}
 		to.poke()
+		return true
 	}
-	one(s)
+	given := one(s)
 	for o := range t.subs {
-		if o != s && o.stale && !o.gone && !o.last && o.shot == nil && t.due(o, now, lost) {
+		if o != s && o.stale && !o.gone && !o.last && o.shot == nil && (last || t.due(o, now, lost)) {
 			one(o)
 		}
 	}
+	if sh.refs != [2]int{} {
+		t.last = sh
+	}
+	return given
 }
 
 // cut gives s a snapshot and, from the snapshot's offset, everything after it. The caller
@@ -791,22 +850,28 @@ func (t *term) give(s *sub, sh *shot, now time.Time) {
 //
 // No snapshot, where the screen has none to give, is never sent as an empty one: s stays owed
 // one and is given the next that can be made, or the word that the terminal is lost.
-func (t *term) cut(s *sub, force bool) bool {
+//
+// last: the shell has exited, and this is the terminal's last snapshot, made whenever s is
+// owed one and given to everyone owed one. One that has a snapshot on its way keeps it.
+func (t *term) cut(s *sub, last bool) bool {
 	t.mu.Lock()
-	if t.scr == nil || s.gone || s.last || !s.stale || (!force && (s.shot != nil || !t.mayCut(s, time.Now()))) {
+	if t.scr == nil || s.gone || s.last || !s.stale || s.shot != nil || (!last && !t.mayCut(s, time.Now())) {
 		t.mu.Unlock()
 		return false
 	}
-	if sh := t.reusable(); sh != nil && !force {
-		t.give(s, sh, time.Now())
+	if sh := t.reusable(last); sh != nil {
+		given := t.give(s, sh, time.Now(), last)
 		t.mu.Unlock()
-		return true
+		return given
 	}
+	c := s.class()
 	head := func(n int, alone bool) []byte {
 		return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
 	}
+	// Room for what the last one took is had before this one is made: one there would be no
+	// room for is not made.
 	guess := int64(len(head(0, false))) + 16 + t.snapSize + int64(t.total-max(t.ground, t.tailStart))
-	if !t.srv.reserveShot(t, guess, force) {
+	if !t.srv.admit(t, c, guess, last) {
 		t.mu.Unlock()
 		return false
 	}
@@ -828,8 +893,11 @@ func (t *term) cut(s *sub, force bool) bool {
 	defer func() { after() }()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// The guess is given back before the snapshot is counted at its own size (in give), so
+	// that the snapshot is counted by the same rule as the guess was.
+	t.srv.unadmit(t, c, guess)
 	now := time.Now()
-	t.nextCompose = now.Add(composeShare * now.Sub(began))
+	t.nextCompose[c] = now.Add(composeShare * now.Sub(began))
 	ok, before := made, t.fault
 	if made {
 		ok, after = t.faulted(fault)
@@ -837,7 +905,6 @@ func (t *term) cut(s *sub, force bool) bool {
 	if !ok || t.fault != before || snap == nil || s.gone {
 		// The screen failed in making it, or had none to give: nothing is sent, and every
 		// subscriber it failed for, this one too, is owed the next.
-		t.srv.freeShot(t, guess)
 		return false
 	}
 	var rest []byte
@@ -846,9 +913,9 @@ func (t *term) cut(s *sub, force bool) bool {
 		rest = t.tail[t.ground-t.tailStart:]
 	}
 	// At the shell's exit the tail may be lost for good: the last snapshot goes alone.
-	alone := lost && !force
-	if s.view && !force {
-		t.viewSnap = now
+	alone := lost && !last
+	if s.view && !last {
+		t.viewSnap[c] = now
 		t.srv.viewSnaps.Add(1)
 	}
 	sh := &shot{frames: [][]byte{head(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone}
@@ -864,18 +931,9 @@ func (t *term) cut(s *sub, force bool) bool {
 		sh.size += int64(len(f))
 	}
 	t.snapSize = sh.size - int64(len(sh.frames[0])) - int64(len(rest))
-	if more := sh.size - guess; more > 0 && !t.srv.reserveShot(t, more, force) {
-		// Larger than the last one, and past the bound: the next try knows its size.
-		t.srv.freeShot(t, guess)
-		return false
-	} else if more < 0 {
-		t.srv.freeShot(t, -more)
-	}
-	if !force {
-		t.last = sh
-	}
-	t.give(s, sh, now)
-	return true
+	// One larger than the guess that there is no room for is given to no one: the next try
+	// knows its size.
+	return t.give(s, sh, now, last)
 }
 
 // pieceOf is how much of a snapshot's text goes in its next piece: at most SnapshotPiece
@@ -903,9 +961,9 @@ func (s *sub) run() {
 			return
 		}
 		if s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
-			if sh := t.reusable(); sh != nil {
+			if sh := t.reusable(false); sh != nil {
 				// One on its way to another: no turn, no screen, nothing to wait for.
-				t.give(s, sh, time.Now())
+				t.give(s, sh, time.Now(), false)
 			} else {
 				t.mu.Unlock()
 				done := t.snapping(false)
@@ -977,7 +1035,7 @@ func (s *sub) release() (ended bool) {
 		s.count(-s.writing)
 		s.t.srv.charge(-s.writing)
 	} else if sh := s.shot; sh != nil && sh == s.writingShot && s.shotAt == len(sh.frames) {
-		s.endShot()
+		s.letGo()
 		ended = true
 	}
 	s.writing, s.writingShot = 0, nil
@@ -990,7 +1048,7 @@ func (s *sub) close() {
 	if !s.gone {
 		s.gone = true
 		s.drop()
-		s.endShot()
+		s.letGo()
 		delete(t.subs, s)
 	}
 	t.mu.Unlock()
@@ -998,7 +1056,7 @@ func (s *sub) close() {
 	s.poke()
 }
 
-func (t *term) subscribe(conn net.Conn, view bool) (*sub, *Error) {
+func (t *term) subscribe(conn net.Conn, view, guest bool) (*sub, *Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.scr == nil {
@@ -1014,7 +1072,7 @@ func (t *term) subscribe(conn net.Conn, view bool) (*sub, *Error) {
 	if len(t.subs) >= t.srv.lim.Subscribers || (view && viewers >= t.srv.lim.Subscribers-1) {
 		return nil, errf(CodeExhausted, "the terminal has %d subscribers", len(t.subs))
 	}
-	s := &sub{t: t, conn: conn, view: view, stale: true, staleSince: time.Now(), wake: make(chan struct{}, 1)}
+	s := &sub{t: t, conn: conn, view: view, guest: guest, stale: true, staleSince: time.Now(), wake: make(chan struct{}, 1)}
 	t.subs[s] = struct{}{}
 	return s, nil
 }
@@ -1413,15 +1471,16 @@ func (t *term) wait() {
 		}
 	}
 	// Every subscriber that is owed a snapshot is made its last one, each tried once: one
-	// may arrive while another's is made.
+	// may arrive while another's is made. The owner's first, so that the snapshot is made
+	// within the owner's room and guests are given it as their own room allows. One that has
+	// a snapshot on its way keeps it, and is sent the exit after it.
 	tried := map[*sub]bool{}
 	var done func()
 	for {
 		var owed *sub
 		for s := range t.subs {
-			if s.stale && !s.last && !s.gone && !tried[s] {
+			if s.stale && !s.last && !s.gone && s.shot == nil && !tried[s] && (owed == nil || owed.guest && !s.guest) {
 				owed = s
-				break
 			}
 		}
 		if owed == nil {

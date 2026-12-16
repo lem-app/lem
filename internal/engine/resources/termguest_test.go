@@ -5,11 +5,15 @@ package resources
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -71,4 +75,59 @@ func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
 		t.Fatalf("the owner's other terminal was not drawn in %v beside a guest's terminal of %v", time.Since(began), size)
 	}
 	t.Logf("the owner's other terminal was drawn in %v beside a guest's terminal of %v", time.Since(began), size)
+}
+
+// whose records, for each subscription the manager asks the holder for, whether it said the
+// attachment was a guest's.
+type whose struct {
+	*ptyholder.Provider
+	mu     sync.Mutex
+	guests []bool
+}
+
+func (w *whose) note(guest bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.guests = append(w.guests, guest)
+}
+
+func (w *whose) said() []bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.guests)
+}
+
+func (w *whose) View(ctx context.Context, id string, guest bool) (*ptyholder.View, error) {
+	w.note(guest)
+	return w.Provider.View(ctx, id, guest)
+}
+
+func (w *whose) Type(ctx context.Context, id string, guest bool) (*ptyholder.Typist, error) {
+	w.note(guest)
+	return w.Provider.Type(ctx, id, guest)
+}
+
+// The holder keeps what guests' subscriptions hold apart from the owner's, and it is the
+// engine that knows whose an attachment is: every subscription for a guest's attachment says
+// so, and none of the owner's does.
+func TestTheHolderIsToldWhichSubscriptionsAreGuests(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	w := &whose{Provider: e.hold.Provider()}
+	e.terminals = func() provider.TerminalProvider { return w }
+	e.restart()
+	id := e.createTerminal("shared")
+	viewer := protocol.Principal{Issuer: owner.Issuer, Subject: "u_viewer", Tenant: owner.Tenant}
+	if e.grantShare(shrB, id, viewer.Subject, protocol.RoleTerminalViewer, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	e.attachAt(id, provider.AttachControl, 80, 24)
+	owners := w.said()
+	if len(owners) == 0 || slices.Contains(owners, true) {
+		t.Fatalf("the owner's attachment asked for subscriptions said to be a guest's: %v", owners)
+	}
+	e.guestAttach(id, shrB, viewer, provider.AttachView)
+	if guests := w.said()[len(owners):]; len(guests) == 0 || slices.Contains(guests, false) {
+		t.Fatalf("a guest's attachment asked for subscriptions not said to be a guest's: %v", guests)
+	}
 }

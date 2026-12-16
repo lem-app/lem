@@ -81,7 +81,7 @@ func TestProviderLifecycle(t *testing.T) {
 
 	// Exited, with its exit status, once; the holder then no longer has it, and a terminal
 	// this holder does not have ended.
-	ty, err := p.Type(c, id)
+	ty, err := p.Type(c, id, false)
 	if err != nil {
 		t.Fatal(err)
 	}

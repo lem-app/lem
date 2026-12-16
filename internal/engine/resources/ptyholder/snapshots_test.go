@@ -4,7 +4,11 @@
 package ptyholder
 
 import (
+	"fmt"
+	"io"
+	"math/rand/v2"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -99,5 +103,195 @@ func TestAttachingInALoopBuysNoEndOfSnapshots(t *testing.T) {
 	}
 	if n > most {
 		t.Errorf("%d snapshots were made in %v for attaches in a loop: more than %d", n, spell, most)
+	}
+}
+
+// guestHello attaches as the engine does for a guest's attachment: the hello says whose it is.
+func guestHello(t *testing.T, sock, role, id string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if _, err := c.Write(jsonFrame(msgHello, map[string]any{"v": Version, "role": role, "id": id, "guest": true})); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// firstFrame reads a stalled attachment's first frame, the header of its snapshot, and then
+// nothing more: the rest of the snapshot stays on its way.
+func firstFrame(t *testing.T, c net.Conn, wait time.Duration) bool {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(wait))
+	typ, _, err := readFrame(c)
+	return err == nil && typ == msgSnap
+}
+
+func snapshotsHeld(t *testing.T, h *holderProc) int64 {
+	t.Helper()
+	st, err := h.c.Stats(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Snapshots
+}
+
+// An attachment that falls behind while its snapshot is still on its way is owed another, and
+// the shell's exit makes it its last one. The snapshot it was being sent is let go all the
+// same: the holder's account of what it holds comes back to nothing once everybody has gone.
+// An account that kept it would reach the bound after a few exits, and no terminal would be
+// drawn again.
+func TestASnapshotOnItsWayAtTheShellsExitIsLetGo(t *testing.T) {
+	const pad = 4 << 20
+	h := startHolder(t, func(tc *testConfig) { tc.SnapshotPad = pad })
+	id := h.create(termID()).ID
+	ty, f := h.typist(id)
+	run(t, ty, f, `echo up$((1))`, "up1")
+	stalled := hello(t, h.cfg.Socket, roleView, id)
+	if !firstFrame(t, stalled, 10*time.Second) {
+		t.Fatal("the stalled viewer was not given its snapshot")
+	}
+	// More output than may wait for one subscriber: the viewer falls behind, its snapshot
+	// still on its way.
+	run(t, ty, f, `head -c 3000000 /dev/zero | tr '\0' x; echo; echo flooded$((2))`, "flooded2")
+	if err := ty.Input([]byte("exit\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-f.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the shell did not exit")
+	}
+	_ = stalled.Close()
+	_ = ty.Close()
+	deadline := time.Now().Add(15 * time.Second)
+	for n := snapshotsHeld(t, h); n != 0; n = snapshotsHeld(t, h) {
+		if time.Now().After(deadline) {
+			t.Fatalf("every attachment has gone, and the holder still counts %d bytes of snapshots", n)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A guest's viewer takes its snapshot of a shared terminal as slowly as it may. The owner
+// types, so that snapshot no longer describes the terminal, and opens it again: the owner's
+// new attachment is drawn at once. What only a guest still holds is never the owner's to wait
+// for.
+func TestAGuestsSlowSnapshotKeepsNoOwnersNextOneWaiting(t *testing.T) {
+	const pad = 3 << 19
+	lim := Limits{Snapshots: 4 << 20}
+	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
+	id := h.create(termID()).ID
+	ty, f := h.typist(id)
+	run(t, ty, f, `echo up$((1))`, "up1")
+	g := guestHello(t, h.cfg.Socket, roleView, id)
+	if !firstFrame(t, g, 10*time.Second) {
+		t.Fatal("the guest's viewer was not given its snapshot")
+	}
+	run(t, ty, f, `echo typed$((2))`, "typed2")
+	again, err := h.c.Type(ctx(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	fa := follow(&again.View)
+	soon(t, "the owner's new attachment to be given its snapshot", func() bool { return fa.snapshots() == 1 })
+}
+
+// Guests of several shared terminals take their snapshots as slowly as they may, as many as
+// the holder lets through. The owner's new terminal is drawn at once all the same.
+func TestGuestsCannotKeepTheOwnersNewTerminalFromItsFirstSnapshot(t *testing.T) {
+	const pad = 3 << 19
+	lim := Limits{Snapshots: 4 << 20}
+	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
+	for range 5 {
+		id := h.create(termID()).ID
+		g := guestHello(t, h.cfg.Socket, roleView, id)
+		// As many as are given theirs: the rest wait, and hold nothing.
+		firstFrame(t, g, time.Second)
+	}
+	id := h.create(termID()).ID
+	ty, err := h.c.Type(ctx(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ty.Close() })
+	f := follow(&ty.View)
+	soon(t, "the owner's new terminal to be given its first snapshot", func() bool { return f.snapshots() == 1 })
+}
+
+// Attachments of the owner's and of guests', typists and viewers, that read or take nothing,
+// come and go in any order while the terminals' programs flood and exit. Once all of them have
+// gone, the holder counts no snapshot.
+func TestSnapshotsAreAllLetGoWhenEverybodyHasGone(t *testing.T) {
+	const pad = 1 << 19
+	lim := Limits{Snapshots: 4 << 20}
+	h := startHolder(t, func(tc *testConfig) { tc.Limits, tc.SnapshotPad = lim, pad })
+	seed := uint64(time.Now().UnixNano())
+	t.Logf("seed %d", seed)
+	rng := rand.New(rand.NewPCG(seed, seed))
+	type terminal struct {
+		id string
+		ty *Typist
+	}
+	open := func() *terminal {
+		id := h.create(termID()).ID
+		ty, _ := h.typist(id)
+		return &terminal{id: id, ty: ty}
+	}
+	terms := []*terminal{open(), open(), open()}
+	var conns []net.Conn
+	for range 60 {
+		tm := terms[rng.IntN(len(terms))]
+		switch rng.IntN(6) {
+		case 0, 1:
+			role := []string{roleType, roleView}[rng.IntN(2)]
+			var c net.Conn
+			if rng.IntN(2) == 0 {
+				c = guestHello(t, h.cfg.Socket, role, tm.id)
+			} else {
+				c = hello(t, h.cfg.Socket, role, tm.id)
+			}
+			if rng.IntN(2) == 0 {
+				go func() { _, _ = io.Copy(io.Discard, c) }()
+			}
+			conns = append(conns, c)
+		case 2:
+			_ = tm.ty.Input([]byte(fmt.Sprintf("head -c %d /dev/zero | tr '\\0' x; echo\n", 1+rng.IntN(3<<20))))
+		case 3:
+			_ = tm.ty.Input([]byte("echo $RANDOM\n"))
+		case 4:
+			if len(conns) > 0 {
+				i := rng.IntN(len(conns))
+				_ = conns[i].Close()
+				conns = slices.Delete(conns, i, i+1)
+			}
+		case 5:
+			_ = tm.ty.Input([]byte("exit\n"))
+			*tm = *open()
+		}
+		time.Sleep(time.Duration(rng.IntN(100)) * time.Millisecond)
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	for _, tm := range terms {
+		_ = tm.ty.Input([]byte("exit\n"))
+	}
+	deadline := time.Now().Add(40 * time.Second)
+	for n := snapshotsHeld(t, h); n != 0; n = snapshotsHeld(t, h) {
+		if time.Now().After(deadline) {
+			t.Fatalf("every attachment has gone, and the holder still counts %d bytes of snapshots (seed %d)", n, seed)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	st, err := h.c.Stats(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if most := 2*lim.Snapshots + 2*(lim.Snapshots/4); st.SnapshotsPeak > most {
+		t.Errorf("snapshots on their way: %d at most, past twice the owner's and twice the guests' bound, %d (seed %d)", st.SnapshotsPeak, most, seed)
 	}
 }

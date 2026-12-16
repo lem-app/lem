@@ -135,7 +135,7 @@ func TestEndedAttachmentKeepsNoNewSubscription(t *testing.T) {
 	s.mu.Unlock()
 	_ = sub.Close()
 	<-c.eof
-	nt, err := e.m.terminals.(subscriber).Type(context.Background(), id)
+	nt, err := e.m.terminals.(subscriber).Type(context.Background(), id, false)
 	if err != nil {
 		t.Fatal(err)
 	}

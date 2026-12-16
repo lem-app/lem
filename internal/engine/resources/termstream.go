@@ -24,10 +24,11 @@ import (
 
 // subscriber is what the manager asks of the terminal service beyond a provider's operations:
 // a terminal is reached by a subscription, and which kind is the whole of what the attachment
-// may do.
+// may do. guest says that the subscription is for a guest's attachment: the holder keeps
+// what guests hold apart from the owner's, so that the owner never waits for a guest.
 type subscriber interface {
-	View(ctx context.Context, id string) (*ptyholder.View, error)
-	Type(ctx context.Context, id string) (*ptyholder.Typist, error)
+	View(ctx context.Context, id string, guest bool) (*ptyholder.View, error)
+	Type(ctx context.Context, id string, guest bool) (*ptyholder.Typist, error)
 }
 
 const (
@@ -209,9 +210,9 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 func (s *TermStream) subscribe(ctx context.Context, subs subscriber, deadline time.Time) (ptyholder.Event, error) {
 	var err error
 	if s.view && !s.m.hooks.viewAsTypist {
-		s.sub, err = subs.View(ctx, s.id)
+		s.sub, err = subs.View(ctx, s.id, s.guest)
 	} else {
-		if s.typ, err = subs.Type(ctx, s.id); err == nil {
+		if s.typ, err = subs.Type(ctx, s.id, s.guest); err == nil {
 			s.sub = &s.typ.View
 		}
 	}
@@ -311,7 +312,7 @@ func (s *TermStream) run(first ptyholder.Event) {
 					continue
 				}
 			}
-			if !s.closed() && s.m.terminalGone(s.id) {
+			if !s.closed() && s.m.terminalGone(s.id, s.guest) {
 				// The holder is gone with its terminals, or it ended this one: the frame is
 				// told once, as the stream's last DAT. A subscription that broke for another
 				// reason only ends the stream, and the frame attaches again.
@@ -835,7 +836,7 @@ func (s *TermStream) reassert(typing bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sizeWait)
 	defer cancel()
-	nt, err := subs.Type(ctx, s.id)
+	nt, err := subs.Type(ctx, s.id, s.guest)
 	if err != nil {
 		return
 	}
@@ -954,19 +955,21 @@ type sizeTurn struct {
 }
 
 // terminalGone asks the holder whether the terminal is still there to attach to. No answer,
-// or no such terminal, is gone.
-func (m *Manager) terminalGone(id string) bool {
+// or no such terminal, is gone. It asks for whoever's attachment it is (guest), and takes no
+// more of the snapshot than its header.
+func (m *Manager) terminalGone(id string, guest bool) bool {
 	subs, ok := m.terminals.(subscriber)
 	if !ok {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sizeWait)
 	defer cancel()
-	v, err := subs.View(ctx, id)
+	v, err := subs.View(ctx, id, guest)
 	if err != nil {
 		return true
 	}
 	defer v.Close()
+	v.Pieces()
 	_ = v.SetReadDeadline(time.Now().Add(sizeWait))
 	ev, err := v.Next()
 	return err != nil || ev.Kind != ptyholder.EventSnapshot

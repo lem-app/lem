@@ -315,8 +315,8 @@ func (w *window) end(err error) {
 	w.cond.Broadcast()
 }
 
-func (c *Client) attach(ctx context.Context, id, role string) (net.Conn, error) {
-	conn, err := c.dial(ctx, helloMsg{Role: role, ID: id})
+func (c *Client) attach(ctx context.Context, id, role string, guest bool) (net.Conn, error) {
+	conn, err := c.dial(ctx, helloMsg{Role: role, ID: id, Guest: guest})
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +327,13 @@ func (c *Client) attach(ctx context.Context, id, role string) (net.Conn, error) 
 // View subscribes without a way to write. The first Next is the snapshot, or the holder's
 // refusal.
 func (c *Client) View(ctx context.Context, id string) (*View, error) {
-	conn, err := c.attach(ctx, id, roleView)
+	return c.ViewAs(ctx, id, false)
+}
+
+// ViewAs is View for the owner's attachment or, with guest, for a guest's: the holder counts
+// the snapshots a guest's subscription holds apart from the owner's.
+func (c *Client) ViewAs(ctx context.Context, id string, guest bool) (*View, error) {
+	conn, err := c.attach(ctx, id, roleView, guest)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +341,12 @@ func (c *Client) View(ctx context.Context, id string) (*View, error) {
 }
 
 func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
-	conn, err := c.attach(ctx, id, roleType)
+	return c.TypeAs(ctx, id, false)
+}
+
+// TypeAs is Type for the owner's attachment or, with guest, for a guest's.
+func (c *Client) TypeAs(ctx context.Context, id string, guest bool) (*Typist, error) {
+	conn, err := c.attach(ctx, id, roleType, guest)
 	if err != nil {
 		return nil, err
 	}

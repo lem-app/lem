@@ -81,6 +81,11 @@ type helloMsg struct {
 	V    int    `json:"v"`
 	Role string `json:"role"`
 	ID   string `json:"id,omitempty"`
+	// On a subscription: the engine attaches it for a guest, not for the owner. The snapshots
+	// it holds are counted against the guests' bound. An engine that does not say so has every
+	// subscription counted as the owner's, and a holder that does not read it counts them as
+	// it always did.
+	Guest bool `json:"guest,omitempty"`
 }
 
 // Info identifies one run of the holder: a terminal recorded under another is lost.
