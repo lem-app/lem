@@ -92,6 +92,10 @@ func makeVectors(t *testing.T) rowVectors {
 			"\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h", "\x1b[?1002h\x1b[?1006h\x1b[?25l\x1b[5 q", "\x1b[>5u",
 			"\x1b[?1049hfull screen", "\x1b[?1049l"),
 		scenario(t, "a resize sends the whole screen", 10, 3, "abc\r\ndef", "resize 12x4", "g"),
+		scenario(t, "keys patch their row", 30, 3, "$ echo hello", " world", "\b\b\b\b\b\x1b[K", "\x1b[1;3H\x1b[1mE", "\x1b[2;20Hfar out"),
+		scenario(t, "wide characters patched in half", 10, 2, "漢字漢字ab", "\x1b[1;2Hx", "\x1b[1;5H字", "\x1b[1;9H漢"),
+		scenario(t, "a scroll and a status line", 16, 5, "1 one\r\n2 two\r\n3 three\r\n4 four\r\n\x1b[7m-- INSERT --\x1b[m",
+			"\x1b[1;4r\x1b[4;1H\n5 five\x1b[r\x1b[5;1H\x1b[7m-- INSERT -- 5\x1b[m"),
 	}
 	base := vs.Accepted[0]
 	key, _ := hex.DecodeString(base.Frames[0])
@@ -113,7 +117,7 @@ func makeVectors(t *testing.T) rowVectors {
 	h := frameHead{key: true, seq: 1, cols: 10, rows: 3}
 	line := func(runs ...Run) *Line { return &Line{Runs: runs} }
 	text := func(s string) Run { return Run{Text: []byte(s)} }
-	good := encodeFrame(nil, h, nil, []sentRow{{0, line(text("ok"))}})
+	good := encodeFrame(nil, h, nil, []sentRow{{y: 0, line: line(text("ok"))}})
 	refuse("a varint longer than it needs to be", none, edit(good, func(b []byte) []byte {
 		return append(append(b[:2:2], 0x81, 0x00), b[3:]...)
 	}))
@@ -135,7 +139,7 @@ func makeVectors(t *testing.T) rowVectors {
 	refuse("a title with a control character", none, encodeFrame(nil, hd(func(h *frameHead) { h.title = &ctl }), nil, nil))
 	bad := "a\xffb"
 	refuse("a title that is not UTF-8", none, encodeFrame(nil, hd(func(h *frameHead) { h.title = &bad }), nil, nil))
-	row := func(runs ...Run) []sentRow { return []sentRow{{0, line(runs...)}} }
+	row := func(runs ...Run) []sentRow { return []sentRow{{y: 0, line: line(runs...)}} }
 	refuse("a row wider than the screen", none, encodeFrame(nil, h, nil, row(text("0123456789x"))))
 	refuse("a wide character in the last column", none, encodeFrame(nil, h, nil, row(text("012345678\x01漢"))))
 	refuse("a character joined to an empty cell", none, encodeFrame(nil, h, nil, row(text("\x00\x03́"))))
@@ -157,17 +161,32 @@ func makeVectors(t *testing.T) rowVectors {
 		b[i] = 3
 		return b
 	}))
-	refuse("rows out of order", none, encodeFrame(nil, h, nil, []sentRow{{1, line(text("b"))}, {0, line(text("a"))}}))
-	refuse("a row sent twice", none, encodeFrame(nil, h, nil, []sentRow{{1, line(text("b"))}, {1, line(text("a"))}}))
-	refuse("a row past the last", none, encodeFrame(nil, h, nil, []sentRow{{3, line(text("b"))}}))
-	refuse("an unknown row flag", none, encodeFrame(nil, h, nil, []sentRow{{0, &Line{Flags: 4}}}))
+	refuse("rows out of order", none, encodeFrame(nil, h, nil, []sentRow{{y: 1, line: line(text("b"))}, {y: 0, line: line(text("a"))}}))
+	refuse("a row sent twice", none, encodeFrame(nil, h, nil, []sentRow{{y: 1, line: line(text("b"))}, {y: 1, line: line(text("a"))}}))
+	refuse("a row past the last", none, encodeFrame(nil, h, nil, []sentRow{{y: 3, line: line(text("b"))}}))
+	refuse("an unknown row flag", none, encodeFrame(nil, h, nil, []sentRow{{y: 0, line: &Line{Flags: 4}}}))
 	refuse("a move in a key frame", none, encodeFrame(nil, h, []move{{0, 1, 1}}, nil))
 	delta := frameHead{seq: 2, base: 1, cols: base.cols(t), rows: base.rows(t)}
 	refuse("a move past the last row", one, encodeFrame(nil, delta, []move{{2, 3, 2}}, nil))
 	refuse("a move of no rows", one, encodeFrame(nil, delta, []move{{0, 1, 0}}, nil))
 	refuse("two moves to one row", one, encodeFrame(nil, delta, []move{{0, 1, 1}, {2, 1, 1}}, nil))
-	refuse("a row moved to and sent", one, encodeFrame(nil, delta, []move{{0, 1, 1}}, []sentRow{{1, line(text("x"))}}))
+	refuse("a row moved to and sent", one, encodeFrame(nil, delta, []move{{0, 1, 1}}, []sentRow{{y: 1, line: line(text("x"))}}))
 	refuse("a change of another size", one, encodeFrame(nil, frameHead{seq: 2, base: 1, cols: 21, rows: 4}, nil, nil))
+	refuse("a patch in a key frame", none, encodeFrame(nil, h, nil, []sentRow{{y: 0, line: line(text("x")), x: 1, patch: true}}))
+	refuse("a patch past the last column", one, encodeFrame(nil, delta, nil, []sentRow{{y: 0, line: line(text("x")), x: 20, patch: true}}))
+	refuse("a patch wider than the row", one, encodeFrame(nil, delta, nil, []sentRow{{y: 0, line: line(text("xyz")), x: 18, patch: true}}))
+	refuse("an empty patch", one, encodeFrame(nil, delta, nil, []sentRow{{y: 0, line: line(), x: 1, patch: true}}))
+	refuse("a patch after a row", one, encodeFrame(nil, delta, nil, []sentRow{{y: 1, line: line(text("a"))}, {y: 0, line: line(text("x")), x: 1, patch: true}}))
+	refuse("a row after a patch of it", one, encodeFrame(nil, delta, nil, []sentRow{{y: 1, line: line(text("x")), x: 1, patch: true}, {y: 1, line: line(text("a"))}}))
+	wide := acceptedVector{}
+	for _, a := range vs.Accepted {
+		if a.Name == "wide and joined characters" {
+			wide = a
+		}
+	}
+	wh := frameHead{seq: 2, base: 1, cols: 10, rows: 3}
+	refuse("a patch that starts inside a wide character", wide.Frames[:1], encodeFrame(nil, wh, nil, []sentRow{{y: 0, line: line(text("x")), x: 2, patch: true}}))
+	refuse("a patch that ends inside a wide character", wide.Frames[:1], encodeFrame(nil, wh, nil, []sentRow{{y: 0, line: line(text("xx")), x: 0, patch: true}}))
 	refuse("a change to a later frame", one, encodeFrame(nil, frameHead{seq: 1, base: 1, cols: 20, rows: 4}, nil, nil))
 	return vs
 }

@@ -185,7 +185,10 @@ func TestRowsBench(t *testing.T) {
 			k := &kindStats{}
 			for i := 0; i < 200; i++ {
 				// A new reader each time: the frame is made again, not kept.
-				s.frames.built = map[uint64][]byte{}
+				r := s.frames.Load()
+				r.mu.Lock()
+				clear(r.built)
+				r.mu.Unlock()
 				t0 := time.Now()
 				f, _, _ := s.Frame(0)
 				k.enc = append(k.enc, time.Since(t0))

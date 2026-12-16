@@ -22,6 +22,7 @@ import (
 //	link    = len bytes
 //	op      = 1 src dst n                    (move n rows of the base frame)
 //	        | 2 y rflags:u8 nruns run*       (a row, whole)
+//	        | 3 y x rflags:u8 nruns run*     (the row's cells from column x)
 //	run     = style link len text            (style and link: 0 none, else 1-based)
 //
 // Every number not marked u8 is an unsigned LEB128 varint of at most 5 bytes.
@@ -38,6 +39,12 @@ import (
 // and is refused by a reader at any other: the moves read the base frame's
 // rows, then the rows replace theirs. A row is moved to or sent, not both,
 // and at most once; rows are sent in ascending order.
+//
+// A patch (op 3) replaces the cells of a row from column x for as many
+// columns as its runs hold, and the row's flags; the rest of the row stays.
+// It goes where a row would, in the same order, onto the row the base frame
+// had there or the one moved there, and not in a key frame. Neither of its
+// ends may fall inside a wide character of the row it changes.
 const (
 	rowsVersion = 1
 
@@ -46,8 +53,9 @@ const (
 	flagStatus = 4
 	flagsKnown = flagKey | flagTitle | flagStatus
 
-	opMove = 1
-	opRow  = 2
+	opMove  = 1
+	opRow   = 2
+	opPatch = 3
 
 	// Row flags: the row goes on in the next one, and the row goes on from
 	// the one before: a line the program wrote that was wider than the screen.
@@ -407,7 +415,37 @@ func (v *View) Apply(frame []byte) error {
 			}
 			last = y
 			taken[y] = true
-			lines[y] = r.line(cols, styles, links)
+			lines[y] = r.line(0, cols, styles, links)
+		case opPatch:
+			y := int(r.uv(uint64(rows-1), "row"))
+			x := int(r.uv(uint64(cols-1), "patch column"))
+			if r.err != nil {
+				break
+			}
+			if key {
+				r.fail("a patch in a key frame")
+				break
+			}
+			if y <= last {
+				r.fail("row %d out of order or twice", y)
+				break
+			}
+			last = y
+			taken[y] = true
+			p := r.line(x, cols, styles, links)
+			if r.err != nil {
+				break
+			}
+			if len(p.Runs) == 0 {
+				r.fail("an empty patch")
+				break
+			}
+			l, ok := splice(lines[y], x, p, cols)
+			if !ok {
+				r.fail("a patch of row %d at column %d inside a wide character", y, x)
+				break
+			}
+			lines[y] = l
 		default:
 			r.fail("op %d", op)
 		}
@@ -422,8 +460,9 @@ func (v *View) Apply(frame []byte) error {
 	return nil
 }
 
-// line reads a row's flags and runs, and checks that its cells fit the row.
-func (r *frameReader) line(cols int, styles []Style, links []string) Line {
+// line reads a row's flags and runs, and checks that its cells fit the row
+// from column col.
+func (r *frameReader) line(col, cols int, styles []Style, links []string) Line {
 	var l Line
 	l.Flags = r.u8()
 	if l.Flags&^rowFlagsKnown != 0 {
@@ -433,7 +472,6 @@ func (r *frameReader) line(cols int, styles []Style, links []string) Line {
 	if nruns > 0 {
 		l.Runs = make([]Run, 0, min(nruns, len(r.b)-r.at))
 	}
-	col := 0
 	for i := 0; i < nruns && r.err == nil; i++ {
 		si := int(r.uv(uint64(len(styles)), "style"))
 		li := int(r.uv(uint64(len(links)), "link"))
@@ -506,6 +544,108 @@ func runWidth(b []byte) (int, bool) {
 		}
 	}
 	return w, true
+}
+
+// A tok is one cell of a line as the wire has it: where it is, how wide, and
+// its bytes, a character joined to it with them.
+type tok struct {
+	col, w int
+	style  Style
+	link   string
+	b      []byte
+}
+
+// toks is a line's cells, the empty ones after its last run left out.
+func toks(l *Line, dst []tok) []tok {
+	x := 0
+	for _, run := range l.Runs {
+		b := run.Text
+		for len(b) > 0 {
+			n, w := 1, 1
+			switch b[0] {
+			case cellJoin:
+				_, size := utf8.DecodeRune(b[1:])
+				t := &dst[len(dst)-1]
+				t.b = t.b[:len(t.b)+1+size]
+				b = b[1+size:]
+				continue
+			case cellEmpty, cellHead:
+			case cellWide:
+				_, size := utf8.DecodeRune(b[1:])
+				n, w = 1+size, 2
+			default:
+				_, n = utf8.DecodeRune(b)
+			}
+			// The token's bytes are a slice of the run's, so that a joined
+			// character extends it in place.
+			dst = append(dst, tok{col: x, w: w, style: run.Style, link: run.Link, b: b[:n:len(b)]})
+			b, x = b[n:], x+w
+		}
+	}
+	return dst
+}
+
+// boundary says whether a cell of these begins at column x, or none is there.
+func boundary(ts []tok, x int) bool {
+	for _, t := range ts {
+		if t.col < x && x < t.col+t.w {
+			return false
+		}
+	}
+	return true
+}
+
+// runsOf makes runs of cells, one a stretch of one style and link.
+func runsOf(ts []tok) []Run {
+	var runs []Run
+	for _, t := range ts {
+		if n := len(runs); n > 0 && runs[n-1].Style == t.style && runs[n-1].Link == t.link {
+			runs[n-1].Text = append(runs[n-1].Text, t.b...)
+			continue
+		}
+		runs = append(runs, Run{Style: t.style, Link: t.link, Text: append([]byte(nil), t.b...)})
+	}
+	return runs
+}
+
+// emptyCell is an empty unstyled cell, for the columns before a patch that
+// starts past the end of a row.
+var emptyCell = []byte{cellEmpty}
+
+// splice is old with p's cells from column x, and p's flags; false when an
+// end of p falls inside a wide character of old.
+func splice(old Line, x int, p Line, cols int) (Line, bool) {
+	ot := toks(&old, nil)
+	pt := toks(&p, nil)
+	end := x
+	for _, t := range pt {
+		end = t.col + t.w
+	}
+	end += x
+	if !boundary(ot, x) || !boundary(ot, end) {
+		return Line{}, false
+	}
+	var out []tok
+	at := 0
+	for _, t := range ot {
+		if t.col < x {
+			out = append(out, t)
+			at = t.col + t.w
+		}
+	}
+	for ; at < x; at++ {
+		out = append(out, tok{col: at, w: 1, b: emptyCell})
+	}
+	for _, t := range pt {
+		t.col += x
+		out = append(out, t)
+	}
+	for _, t := range ot {
+		if t.col >= end {
+			out = append(out, t)
+		}
+	}
+	return Line{Flags: p.Flags, Runs: runsOf(out)}, true
 }
 
 // Cells is a line as cols cells.
@@ -591,10 +731,13 @@ type frameHead struct {
 // A move is n rows of the base frame from src to dst.
 type move struct{ src, dst, n int }
 
-// A sent row is a line and where it goes.
+// A sent row is a line and where it goes: the whole row, or its cells from
+// column x when patch is set.
 type sentRow struct {
-	y    int
-	line *Line
+	y     int
+	line  *Line
+	x     int
+	patch bool
 }
 
 // encodeFrame appends a frame to dst. The rows go in ascending order.
@@ -669,8 +812,14 @@ func encodeFrame(dst []byte, h frameHead, moves []move, rows []sentRow) []byte {
 		w.uv(uint64(m.n))
 	}
 	for _, r := range rows {
-		w.u8(opRow)
-		w.uv(uint64(r.y))
+		if r.patch {
+			w.u8(opPatch)
+			w.uv(uint64(r.y))
+			w.uv(uint64(r.x))
+		} else {
+			w.u8(opRow)
+			w.uv(uint64(r.y))
+		}
 		w.u8(r.line.Flags)
 		w.uv(uint64(len(r.line.Runs)))
 		for _, run := range r.line.Runs {

@@ -457,7 +457,7 @@ type Screen struct {
 	restUntil time.Time
 	rests     uint
 	// The row stream, from when a reader first asks for a frame.
-	frames *rowState
+	frames atomic.Pointer[rowState]
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -773,6 +773,7 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 		s.guard(s.roomFor)
 		s.p.plant("piece", s.t)
 		s.guard(s.flushRoomy)
+		s.serveFrames()
 	}
 	s.guard(s.compact)
 	if s.dead {
@@ -1274,7 +1275,7 @@ func (s *Screen) Close() {
 			s.m, s.t = nil, nil
 		}
 		s.st = stream{}
-		s.frames = nil
+		s.frames.Store(nil)
 		s.used.Store(0)
 		s.notOver()
 		s.p.give(besideMax)

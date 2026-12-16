@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -30,6 +32,7 @@ const (
 	rsOptDirty        = 1
 
 	rsRowRaw      = 2
+	rsRowID       = 7
 	rsRowCells    = 3
 	rsRowCellsRaw = 5
 	rsRowOptDirty = 1
@@ -224,33 +227,76 @@ func (m *machine) call64(name string, args ...uint64) uint32 {
 	return uint32(stack[0])
 }
 
-// A capture is what a reader that has a frame has of its rows.
+// A capture is what a reader that has a frame has of its rows: their
+// hashes, and for the last few frames the rows themselves, which a change
+// to one of them is made against.
 type capture struct {
 	seq        uint64
 	cols, rows int
 	hashes     []uint64
+	lines      []*Line
 }
+
+// The frames whose rows are kept, for patches against them.
+const linesKept = 8
+
+// A rowRead is a row as the library had it: its packed cells and what of
+// them is not in the cells, read under the screen's lock; line is made of
+// it after, under the row stream's own.
+type rowRead struct {
+	id    [2]uint64
+	sum   uint64
+	raw   []uint64
+	flags byte
+	// Whether the cells hold a character joined to another or a link, which
+	// the packed cells do not show a change of.
+	rich   bool
+	styles []styleAt
+	joins  map[int][]byte
+	links  map[int]string
+	line   *Line
+	hash   uint64
+}
+
+var emptyRead = func() *rowRead { return &rowRead{line: &Line{}} }
 
 // rowState is a screen's row stream: the render state in the terminal's
 // instance, and the frames made from it.
 type rowState struct {
-	m                 *machine
-	rs, iter, cells   uint32
-	tmp               uint32
-	off               uint64
-	cols, rows        int
-	lines             []Line
-	hashes            []uint64
-	seq               uint64
-	head              frameHead
-	title, status     string
-	titleAt, statusAt uint64
-	kept              []capture
-	built             map[uint64][]byte
-	heldSince         time.Time
-	raw               []uint64
-	styles            []styleAt
-	canon             []byte
+	// Under the screen's lock: what is read of the library.
+	m               *machine
+	rs, iter, cells uint32
+	tmp             uint32
+	off             uint64
+	heldSince       time.Time
+	read            bool
+
+	// Under mu, which is taken after the screen's lock and never before it:
+	// what the last read found, and the frames made of it.
+	mu                 sync.Mutex
+	readCols, readRows int
+	at                 []*rowRead
+	dirty              []bool
+	pending            bool
+	next               frameHead
+	nextTitle          string
+	nextStatus         string
+	cols, rows         int
+	lines              []*Line
+	hashes             []uint64
+	seq                uint64
+	head               frameHead
+	title, status      string
+	titleAt, statusAt  uint64
+	kept               []capture
+	built              map[uint64][]byte
+	canon              []byte
+
+	// A reader that wants a read while a Write holds the screen: the Write
+	// reads for it between its pieces, and counts the reads.
+	want  atomic.Bool
+	reads atomic.Uint64
+	wake  chan struct{}
 }
 
 type styleAt struct {
@@ -264,6 +310,10 @@ type styleAt struct {
 // whole screen. The frame is shared with other readers and is not to be
 // changed.
 //
+// The screen's lock is held only to read the library; the frame is made
+// after. A reader that comes while output is being written is read for by
+// the writer, between two of its pieces, and does not wait for the rest.
+//
 // While the program holds its output (mode 2026) the last frame stands, for
 // at most a second.
 func (s *Screen) Frame(since uint64) (frame []byte, seq uint64, err error) {
@@ -271,25 +321,17 @@ func (s *Screen) Frame(since uint64) (frame []byte, seq uint64, err error) {
 }
 
 func (s *Screen) frame(since uint64, now bool) (frame []byte, seq uint64, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil, 0, ErrClosed
+	if err := s.readFor(now); err != nil {
+		return nil, 0, err
 	}
-	if s.dead {
-		return nil, 0, s.fault
+	r := s.frames.Load()
+	if r == nil {
+		return nil, 0, nil
 	}
-	defer func() {
-		if s.rescue(recover()) {
-			frame, seq, err = nil, 0, s.fault
-		}
-	}()
-	s.guard(func() { s.capture(now) })
-	if s.dead {
-		return nil, 0, s.fault
-	}
-	r := s.frames
-	if r == nil || r.seq == 0 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.settle()
+	if r.seq == 0 {
 		return nil, 0, nil
 	}
 	if since == r.seq {
@@ -303,15 +345,75 @@ func (s *Screen) frame(since uint64, now bool) (frame []byte, seq uint64, err er
 	return f, r.seq, nil
 }
 
-// capture reads what changed since the last frame, and makes a new frame
-// when anything did.
-func (s *Screen) capture(now bool) {
-	r := s.frames
-	if r == nil {
-		r = &rowState{built: map[uint64][]byte{}}
-		s.frames = r
+// readFor reads the library for a frame: under the screen's lock, or by
+// the writer that has it.
+func (s *Screen) readFor(now bool) (err error) {
+	if r := s.frames.Load(); r != nil && !now && !s.mu.TryLock() {
+		n := r.reads.Load()
+		r.want.Store(true)
+		t := time.NewTimer(time.Millisecond)
+		defer t.Stop()
+		for {
+			if r.reads.Load() != n {
+				return nil
+			}
+			if s.mu.TryLock() {
+				break
+			}
+			t.Reset(200 * time.Microsecond)
+			select {
+			case <-r.wake:
+			case <-t.C:
+			}
+		}
+	} else if r == nil || now {
+		s.mu.Lock()
 	}
-	if r.m == s.m && r.off == s.off && r.cols == s.cols && r.rows == s.rows && r.seq > 0 {
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	if s.dead {
+		return s.fault
+	}
+	defer func() {
+		if s.rescue(recover()) {
+			err = s.fault
+		}
+	}()
+	s.guard(func() { s.readRows(now) })
+	if s.dead {
+		return s.fault
+	}
+	return nil
+}
+
+// serveFrames reads for a reader that waits, when one does; Write calls it
+// between its pieces, with the screen's lock.
+func (s *Screen) serveFrames() {
+	if r := s.frames.Load(); r != nil && r.want.Load() {
+		s.guard(func() { s.readRows(false) })
+	}
+}
+
+// readRows reads what changed in the library since the last read: the rows
+// the render state marks, the cursor and the modes. The screen's lock is
+// held.
+func (s *Screen) readRows(now bool) {
+	r := s.frames.Load()
+	if r == nil {
+		r = &rowState{built: map[uint64][]byte{}, wake: make(chan struct{}, 1)}
+		s.frames.Store(r)
+	}
+	defer func() {
+		r.want.Store(false)
+		r.reads.Add(1)
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}()
+	if r.m == s.m && r.off == s.off && r.read {
 		return
 	}
 	t := s.t
@@ -330,24 +432,29 @@ func (s *Screen) capture(now bool) {
 		if r.heldSince.IsZero() {
 			r.heldSince = s.p.now()
 		}
-		if s.p.now().Sub(r.heldSince) < holdMax && r.seq > 0 {
+		if s.p.now().Sub(r.heldSince) < holdMax && r.read {
 			return
 		}
 	} else {
 		r.heldSince = time.Time{}
 	}
 	r.off = s.off
+	r.read = true
 	m.ok("ghostty_render_state_update", r.rs, t.h)
-	if r.cols != s.cols || r.rows != s.rows {
-		r.cols, r.rows = s.cols, s.rows
-		r.lines = make([]Line, s.rows)
-		r.hashes = make([]uint64, s.rows)
-		for y := range r.hashes {
-			r.hashes[y] = r.hash(&r.lines[y])
+	// at is only ever written here, so it is read here without mu.
+	prev := r.at
+	at := slices.Clone(prev)
+	if r.readCols != s.cols || r.readRows != s.rows {
+		prev, at = nil, make([]*rowRead, s.rows)
+		for y := range at {
+			at[y] = emptyRead()
 		}
 	}
-	changed := false
+	var read []int
 	if r.get32(rsDataDirty) != 0 {
+		// Where each row of the last read was, by the library's identity of
+		// it: a row that only moved is not read again.
+		var byID map[[2]uint64]int
 		m.put32(r.tmp, r.iter)
 		m.ok("ghostty_render_state_get", r.rs, rsDataRowIterator, r.tmp)
 		for {
@@ -355,13 +462,19 @@ func (s *Screen) capture(now bool) {
 				break
 			}
 			y := int(binary.LittleEndian.Uint16(m.view(r.tmp, 2)))
-			if y >= r.rows {
-				panic(trap(fmt.Sprintf("the render state has a row %d of %d", y, r.rows)))
+			if y >= s.rows {
+				panic(trap(fmt.Sprintf("the render state has a row %d of %d", y, s.rows)))
 			}
-			r.read(t, y, &r.lines[y])
-			if h := r.hash(&r.lines[y]); h != r.hashes[y] {
-				r.hashes[y], changed = h, true
+			if byID == nil && prev != nil {
+				byID = make(map[[2]uint64]int, len(prev))
+				for i, p := range prev {
+					if p.id != [2]uint64{} {
+						byID[p.id] = i
+					}
+				}
 			}
+			at[y] = r.readRow(t, y, s.cols, prev, byID)
+			read = append(read, y)
 			m.view(r.tmp, 1)[0] = 0
 			m.ok("ghostty_render_state_row_set", r.iter, rsRowOptDirty, r.tmp)
 		}
@@ -369,18 +482,69 @@ func (s *Screen) capture(now bool) {
 		m.ok("ghostty_render_state_set", r.rs, rsOptDirty, r.tmp)
 	}
 	head := r.state(s)
-	if s.title != r.title {
-		r.title, changed = s.title, true
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.readCols != s.cols || r.readRows != s.rows {
+		r.readCols, r.readRows = s.cols, s.rows
+		r.dirty = make([]bool, s.rows)
+		for y := range r.dirty {
+			r.dirty[y] = true
+		}
+	}
+	r.at = at
+	for _, y := range read {
+		r.dirty[y] = true
+	}
+	r.next, r.nextTitle, r.nextStatus = head, s.title, s.st.status
+	r.pending = true
+}
+
+// settle makes a frame of what was read since the last, when anything of
+// it changed. mu is held.
+func (r *rowState) settle() {
+	if !r.pending {
+		return
+	}
+	r.pending = false
+	resized := r.cols != r.readCols || r.rows != r.readRows
+	if resized {
+		r.cols, r.rows = r.readCols, r.readRows
+		r.lines = make([]*Line, r.rows)
+		r.hashes = make([]uint64, r.rows)
+		empty := r.hash(&Line{})
+		for y := range r.lines {
+			r.lines[y], r.hashes[y] = &Line{}, empty
+		}
+	}
+	changed := resized
+	for y, d := range r.dirty {
+		if !d {
+			continue
+		}
+		r.dirty[y] = false
+		rr := r.at[y]
+		if rr.line == nil {
+			rr.line = r.make(rr)
+			rr.hash = r.hash(rr.line)
+		} else if rr.hash == 0 {
+			rr.hash = r.hash(rr.line)
+		}
+		if rr.hash != r.hashes[y] {
+			r.hashes[y], r.lines[y], changed = rr.hash, rr.line, true
+		}
+	}
+	if r.nextTitle != r.title {
+		r.title, changed = r.nextTitle, true
 		r.titleAt = r.seq + 1
 	}
-	if s.st.status != r.status {
-		r.status, changed = s.st.status, true
+	if r.nextStatus != r.status {
+		r.status, changed = r.nextStatus, true
 		r.statusAt = r.seq + 1
 	}
-	if head != r.head {
-		r.head, changed = head, true
+	if r.next != r.head {
+		r.head, changed = r.next, true
 	}
-	if !changed && r.seq > 0 && (len(r.kept) == 0 || r.kept[len(r.kept)-1].cols == r.cols && r.kept[len(r.kept)-1].rows == r.rows) {
+	if !changed && r.seq > 0 {
 		return
 	}
 	r.seq++
@@ -389,7 +553,10 @@ func (s *Screen) capture(now bool) {
 		copy(r.kept, r.kept[1:])
 		r.kept = r.kept[:framesKept-1]
 	}
-	r.kept = append(r.kept, capture{seq: r.seq, cols: r.cols, rows: r.rows, hashes: append([]uint64(nil), r.hashes...)})
+	if n := len(r.kept); n >= linesKept {
+		r.kept[n-linesKept].lines = nil
+	}
+	r.kept = append(r.kept, capture{seq: r.seq, cols: r.cols, rows: r.rows, hashes: slices.Clone(r.hashes), lines: slices.Clone(r.lines)})
 }
 
 func (r *rowState) get32(data uint32) uint32 {
@@ -407,8 +574,8 @@ func (r *rowState) state(s *Screen) frameHead {
 	m.ok("ghostty_render_state_get", r.rs, rsDataCursor, r.tmp)
 	c := m.view(r.tmp, curSize)
 	if c[curHasValue] != 0 {
-		h.cursor.X = min(int(binary.LittleEndian.Uint16(c[curX:])), r.cols-1)
-		h.cursor.Y = min(int(binary.LittleEndian.Uint16(c[curY:])), r.rows-1)
+		h.cursor.X = min(int(binary.LittleEndian.Uint16(c[curX:])), s.cols-1)
+		h.cursor.Y = min(int(binary.LittleEndian.Uint16(c[curY:])), s.rows-1)
 		h.cursor.Flags |= CursorInView
 		if c[curWideTail] != 0 {
 			h.cursor.Flags |= CursorWideTail
@@ -467,35 +634,53 @@ func (r *rowState) hash(l *Line) uint64 {
 	return maphash.Bytes(seed, b)
 }
 
-// read makes row y, where the iterator stands, into a line.
-func (r *rowState) read(t *term, y int, l *Line) {
+// readRow reads row y, where the iterator stands: the packed cells, and
+// what is not in them for the cells that need it. A row of the last read
+// that only moved here is that read again.
+func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, byID map[[2]uint64]int) *rowRead {
 	m := r.m
+	m.ok("ghostty_render_state_row_get", r.iter, rsRowID, r.tmp)
+	var id [2]uint64
+	id[0] = binary.LittleEndian.Uint64(m.view(r.tmp, 8))
+	id[1] = binary.LittleEndian.Uint64(m.view(r.tmp+8, 8))
 	m.ok("ghostty_render_state_row_get", r.iter, rsRowCellsRaw, r.tmp)
 	p, n := m.u32(r.tmp), m.u32(r.tmp+4)
-	if int(n) > r.cols {
-		panic(trap(fmt.Sprintf("a row of %d cells on a screen of %d columns", n, r.cols)))
+	if int(n) > cols {
+		panic(trap(fmt.Sprintf("a row of %d cells on a screen of %d columns", n, cols)))
 	}
-	r.raw = r.raw[:0]
+	// The cells are copied out before the next call into the module, which
+	// may move its memory.
+	raw := make([]uint64, n)
+	var h maphash.Hash
+	h.SetSeed(seed)
 	if n > 0 {
 		b := m.view(p, n*8)
-		for i := uint32(0); i < n; i++ {
-			r.raw = append(r.raw, binary.LittleEndian.Uint64(b[i*8:]))
+		h.Write(b)
+		for i := range raw {
+			raw[i] = binary.LittleEndian.Uint64(b[i*8:])
 		}
 	}
-	m.ok("ghostty_render_state_row_get", r.iter, rsRowRaw, r.tmp)
-	row := binary.LittleEndian.Uint64(m.view(r.tmp, 8))
-	l.Flags = 0
+	m.ok("ghostty_render_state_row_get", r.iter, rsRowRaw, r.tmp+16)
+	row := binary.LittleEndian.Uint64(m.view(r.tmp+16, 8))
+	h.Write(m.view(r.tmp+16, 8))
+	sum := h.Sum64()
+	// The same row of the library, with the same cells: unless a cell has a
+	// character joined or a link, which can change while its packed cell
+	// does not, it is drawn the same.
+	if i, ok := byID[id]; ok && prev[i].sum == sum && !prev[i].rich && id != [2]uint64{} {
+		return prev[i]
+	}
+	rr := &rowRead{id: id, sum: sum, raw: raw}
 	m.ok64("ghostty_row_get", row, rowDataWrap, uint64(r.tmp))
 	if m.view(r.tmp, 1)[0] != 0 {
-		l.Flags |= RowWrapped
+		rr.flags |= RowWrapped
 	}
 	m.ok64("ghostty_row_get", row, rowDataContinuation, uint64(r.tmp))
 	if m.view(r.tmp, 1)[0] != 0 {
-		l.Flags |= RowContinuation
+		rr.flags |= RowContinuation
 	}
-	// The cells' iterator, for styles and characters beyond the first.
 	cellsReady := false
-	cellsAt := func(x int) {
+	at := func(x int) {
 		if !cellsReady {
 			m.put32(r.tmp, r.cells)
 			m.ok("ghostty_render_state_row_get", r.iter, rsRowCells, r.tmp)
@@ -503,17 +688,38 @@ func (r *rowState) read(t *term, y int, l *Line) {
 		}
 		m.ok("ghostty_render_state_row_cells_select", r.cells, uint32(x))
 	}
-	r.styles = r.styles[:0]
-	// The last cell that is not empty and unstyled: the row ends there.
-	end := len(r.raw)
-	for end > 0 && blankCell(r.raw[end-1]) {
+	for x, c := range rr.raw {
+		if id := uint16(c >> cellStyleBits); id != 0 && !slices.ContainsFunc(rr.styles, func(s styleAt) bool { return s.id == id }) {
+			rr.styles = append(rr.styles, styleAt{id, r.style(x, at)})
+		}
+		if c&3 == tagGrapheme {
+			if rr.joins == nil {
+				rr.joins = map[int][]byte{}
+			}
+			rr.joins[x] = r.joined(nil, x, at)
+			rr.rich = true
+		}
+		if (c>>cellLinkBits)&1 != 0 {
+			if rr.links == nil {
+				rr.links = map[int]string{}
+			}
+			rr.links[x] = r.link(t, x, y)
+			rr.rich = true
+		}
+	}
+	return rr
+}
+
+// make makes a row read into a line, out of the screen's lock.
+func (r *rowState) make(rr *rowRead) *Line {
+	l := &Line{Flags: rr.flags}
+	end := len(rr.raw)
+	for end > 0 && blankCell(rr.raw[end-1]) {
 		end--
 	}
-	// Runs are rebuilt in place: their texts are kept and grown.
-	runs := l.Runs[:0]
 	var cur *Run
 	for x := 0; x < end; x++ {
-		c := r.raw[x]
+		c := rr.raw[x]
 		wide := (c >> cellWideBits) & 3
 		if wide == wideTail {
 			continue
@@ -528,21 +734,16 @@ func (r *rowState) read(t *term, y int, l *Line) {
 			st.Bg = Color{Tag: 2, R: byte(content), G: byte(content >> 8), B: byte(content >> 16)}
 		}
 		if id := uint16(c >> cellStyleBits); id != 0 {
-			st = r.style(id, x, cellsAt)
-		}
-		link := ""
-		if (c>>cellLinkBits)&1 != 0 {
-			link = r.link(t, x, y)
-		}
-		if cur == nil || cur.Style != st || cur.Link != link {
-			if len(runs) < cap(runs) {
-				runs = runs[:len(runs)+1]
-				runs[len(runs)-1].Text = runs[len(runs)-1].Text[:0]
-			} else {
-				runs = append(runs, Run{})
+			for _, s := range rr.styles {
+				if s.id == id {
+					st = s.s
+				}
 			}
-			cur = &runs[len(runs)-1]
-			cur.Style, cur.Link = st, link
+		}
+		link := rr.links[x]
+		if cur == nil || cur.Style != st || cur.Link != link {
+			l.Runs = append(l.Runs, Run{Style: st, Link: link})
+			cur = &l.Runs[len(l.Runs)-1]
 		}
 		cp := rune(content & (1<<21 - 1))
 		switch {
@@ -558,12 +759,10 @@ func (r *rowState) read(t *term, y int, l *Line) {
 				cur.Text = append(cur.Text, cellWide)
 			}
 			cur.Text = utf8.AppendRune(cur.Text, cp)
-			if tag == tagGrapheme {
-				cur.Text = r.joined(cur.Text, x, cellsAt)
-			}
+			cur.Text = append(cur.Text, rr.joins[x]...)
 		}
 	}
-	l.Runs = runs
+	return l
 }
 
 // blankCell is a cell with nothing in it to draw: no character, style,
@@ -601,13 +800,8 @@ func (r *rowState) joined(dst []byte, x int, at func(int)) []byte {
 	return dst
 }
 
-// style is the style of the given id in this row.
-func (r *rowState) style(id uint16, x int, at func(int)) Style {
-	for _, s := range r.styles {
-		if s.id == id {
-			return s.s
-		}
-	}
+// style is the style of the cell at x.
+func (r *rowState) style(x int, at func(int)) Style {
 	m := r.m
 	at(x)
 	m.ok("ghostty_render_state_row_cells_get", r.cells, rsCellStyle, r.tmp)
@@ -621,9 +815,7 @@ func (r *rowState) style(id uint16, x int, at func(int)) Style {
 		}
 		return Color{}
 	}
-	s := Style{Attrs: binary.LittleEndian.Uint16(b[12:]) & wireStyleAttrsK, Fg: color(b[0:4]), Bg: color(b[4:8]), Underl: color(b[8:12])}
-	r.styles = append(r.styles, styleAt{id, s})
-	return s
+	return Style{Attrs: binary.LittleEndian.Uint16(b[12:]) & wireStyleAttrsK, Fg: color(b[0:4]), Bg: color(b[4:8]), Underl: color(b[8:12])}
 }
 
 // link is the link of the cell at x, y of the screen; none when it is too
@@ -683,9 +875,9 @@ func (r *rowState) build(since uint64) []byte {
 			h.status = &r.status
 		}
 		var rows []sentRow
-		for y := range r.lines {
-			if l := &r.lines[y]; l.Flags != 0 || len(l.Runs) > 0 {
-				rows = append(rows, sentRow{y, l})
+		for y, l := range r.lines {
+			if l.Flags != 0 || len(l.Runs) > 0 {
+				rows = append(rows, sentRow{y: y, line: l})
 			}
 		}
 		return encodeFrame(nil, h, nil, rows)
@@ -718,7 +910,7 @@ func (r *rowState) build(since uint64) []byte {
 			src = p
 		}
 		if src < 0 {
-			rows = append(rows, sentRow{y, &r.lines[y]})
+			rows = append(rows, r.change(base, y))
 			last = -2
 			continue
 		}
@@ -730,4 +922,74 @@ func (r *rowState) build(since uint64) []byte {
 		last = src
 	}
 	return encodeFrame(nil, h, moves, rows)
+}
+
+// change is row y as the reader at base is to be sent it: its cells that
+// differ from the row the reader has there, when that row is kept and they
+// are fewer, or else the whole row.
+func (r *rowState) change(base *capture, y int) sentRow {
+	whole := sentRow{y: y, line: r.lines[y]}
+	if base.lines == nil {
+		return whole
+	}
+	x, p, ok := patchOf(base.lines[y], r.lines[y])
+	if !ok || textBytes(&p)+2 >= textBytes(r.lines[y]) {
+		return whole
+	}
+	return sentRow{y: y, line: &p, x: x, patch: true}
+}
+
+func textBytes(l *Line) int {
+	n := 0
+	for _, run := range l.Runs {
+		n += len(run.Text) + 3
+	}
+	return n
+}
+
+// patchOf is the patch that makes old into new: its column and its cells,
+// from the first cell that differs to the last, neither end inside a wide
+// character of either; false when no cell differs.
+func patchOf(old, new *Line) (int, Line, bool) {
+	ot, nt := toks(old, nil), toks(new, nil)
+	same := func(a, b tok) bool {
+		return a.col == b.col && a.w == b.w && a.style == b.style && a.link == b.link && string(a.b) == string(b.b)
+	}
+	i := 0
+	for i < len(ot) && i < len(nt) && same(ot[i], nt[i]) {
+		i++
+	}
+	end := func(ts []tok) int {
+		if len(ts) == 0 {
+			return 0
+		}
+		return ts[len(ts)-1].col + ts[len(ts)-1].w
+	}
+	x0 := max(end(ot[:i]), 0)
+	oj, nj := len(ot), len(nt)
+	for oj > i && nj > i && same(ot[oj-1], nt[nj-1]) {
+		oj, nj = oj-1, nj-1
+	}
+	x1 := max(end(ot[:oj]), end(nt[:nj]))
+	if x1 <= x0 {
+		return 0, Line{}, false
+	}
+	for x0 > 0 && (!boundary(ot, x0) || !boundary(nt, x0)) {
+		x0--
+	}
+	for !boundary(ot, x1) || !boundary(nt, x1) {
+		x1++
+	}
+	var pt []tok
+	at := x0
+	for _, t := range nt {
+		if t.col >= x0 && t.col < x1 {
+			pt = append(pt, t)
+			at = t.col + t.w
+		}
+	}
+	for ; at < x1; at++ {
+		pt = append(pt, tok{col: at, w: 1, b: emptyCell})
+	}
+	return x0, Line{Flags: new.Flags, Runs: runsOf(pt)}, true
 }

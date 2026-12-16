@@ -412,7 +412,7 @@ func keyFrameOf(v *View) []byte {
 	var rows []sentRow
 	for y := range v.Lines {
 		if l := &v.Lines[y]; l.Flags != 0 || len(l.Runs) > 0 {
-			rows = append(rows, sentRow{y, l})
+			rows = append(rows, sentRow{y: y, line: l})
 		}
 	}
 	return encodeFrame(nil, h, nil, rows)

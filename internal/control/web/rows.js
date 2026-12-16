@@ -19,7 +19,7 @@ export class RowsError extends Error {
 
 const VERSION = 1;
 const FLAG_KEY = 1, FLAG_TITLE = 2, FLAG_STATUS = 4, FLAGS_KNOWN = 7;
-const OP_MOVE = 1, OP_ROW = 2;
+const OP_MOVE = 1, OP_ROW = 2, OP_PATCH = 3;
 const ROW_FLAGS_KNOWN = 3;
 const CELL_EMPTY = 0, CELL_WIDE = 1, CELL_HEAD = 2, CELL_JOIN = 3;
 const CURSOR_KNOWN = 15;
@@ -128,12 +128,12 @@ class Reader {
         this.fail(`${what} colour of kind ${tag}`);
     }
 
-    line(cols, styles, links) {
+    // line reads a row's flags and runs, which must fit the row from column col.
+    line(col, cols, styles, links) {
         const flags = this.u8();
         if (flags & ~ROW_FLAGS_KNOWN) this.fail(`unknown row flags ${flags}`);
         const nruns = this.uv(cols, 'runs');
         const runs = [];
-        let col = 0;
         for (let i = 0; i < nruns; i++) {
             const si = this.uv(styles.length, 'style');
             const li = this.uv(links.length, 'link');
@@ -269,8 +269,21 @@ export class RowView {
                 if (y <= last || taken[y]) r.fail(`row ${y} out of order or twice`);
                 last = y;
                 taken[y] = 1;
-                lines[y] = r.line(cols, styles, links);
+                lines[y] = r.line(0, cols, styles, links);
                 changed.push(y);
+            } else if (op === OP_PATCH) {
+                const y = r.uv(rows - 1, 'row');
+                const x = r.uv(cols - 1, 'patch column');
+                if (key) r.fail('a patch in a key frame');
+                if (y <= last) r.fail(`row ${y} out of order or twice`);
+                last = y;
+                const p = r.line(x, cols, styles, links);
+                if (p.runs.length === 0) r.fail('an empty patch');
+                const l = splice(lines[y], x, p);
+                if (!l) r.fail(`a patch of row ${y} at column ${x} inside a wide character`);
+                lines[y] = l;
+                if (!taken[y]) changed.push(y);
+                taken[y] = 1;
             } else {
                 r.fail(`op ${op}`);
             }
@@ -280,6 +293,83 @@ export class RowView {
         return key ? null : changed;
     }
 }
+
+// toks is a line's cells: where each is, how wide, its style and link, and
+// its bytes with the characters joined to it.
+function toks(line) {
+    const out = [];
+    let x = 0;
+    for (const run of line.runs) {
+        const b = run.text;
+        for (let i = 0; i < b.length;) {
+            const m = b[i];
+            if (m === CELL_JOIN) {
+                const [, size] = rune(b, i + 1);
+                const t = out[out.length - 1];
+                t.b = b.subarray(t.start, i + 1 + size);
+                i += 1 + size;
+                continue;
+            }
+            let n = 1, w = 1;
+            if (m === CELL_WIDE) {
+                n = 1 + rune(b, i + 1)[1];
+                w = 2;
+            } else if (m !== CELL_EMPTY && m !== CELL_HEAD) {
+                n = rune(b, i)[1];
+            }
+            out.push({ col: x, w, style: run.style, link: run.link, start: i, b: b.subarray(i, i + n) });
+            i += n;
+            x += w;
+        }
+    }
+    return out;
+}
+
+const boundary = (ts, x) => ts.every((t) => !(t.col < x && x < t.col + t.w));
+const EMPTY_CELL = Uint8Array.of(CELL_EMPTY);
+
+// splice is old with p's cells from column x, and p's flags; null when an end
+// of p falls inside a wide character of old.
+function splice(old, x, p) {
+    const ot = toks(old), pt = toks(p);
+    const last = pt[pt.length - 1];
+    const end = x + last.col + last.w;
+    if (!boundary(ot, x) || !boundary(ot, end)) return null;
+    const out = [];
+    let at = 0;
+    for (const t of ot) {
+        if (t.col < x) {
+            out.push(t);
+            at = t.col + t.w;
+        }
+    }
+    for (; at < x; at++) out.push({ style: NO_STYLE, link: '', b: EMPTY_CELL });
+    for (const t of pt) out.push(t);
+    for (const t of ot) if (t.col >= end) out.push(t);
+    const runs = [];
+    let cur = null, parts = [];
+    const close = () => {
+        if (!cur) return;
+        const n = parts.reduce((a, q) => a + q.length, 0);
+        const text = new Uint8Array(n);
+        let o = 0;
+        for (const q of parts) { text.set(q, o); o += q.length; }
+        runs.push({ style: cur.style, link: cur.link, text });
+    };
+    for (const t of out) {
+        if (!cur || !sameStyle(cur.style, t.style) || cur.link !== t.link) {
+            close();
+            cur = { style: t.style, link: t.link };
+            parts = [];
+        }
+        parts.push(t.b);
+    }
+    close();
+    return { flags: p.flags, runs };
+}
+
+const sameColor = (a, b) => (a === b) || (a !== null && b !== null && a.tag === b.tag && a.r === b.r && a.g === b.g && a.b === b.b);
+const sameStyle = (a, b) => a === b || (a.attrs === b.attrs && sameColor(a.fg, b.fg) && sameColor(a.bg, b.bg) && sameColor(a.ul, b.ul));
 
 // cells is a line as cols cells: {text, wide, style, link}, wide being 0 a
 // narrow cell, 1 the first column of a wide one, 2 its second, 3 the empty
