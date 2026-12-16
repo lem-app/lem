@@ -440,7 +440,8 @@ if [ -d "$REL/tmux-0.0.11" ]; then
   talive() { [ "$(tmuxpid)" = "$tpid" ] && kill -0 "$tshell" 2>/dev/null; }
 
   echo "==> tmuxera: v0.1.11's own lem update against this tree's release"
-  LEM_DOWNLOAD_URL="$URL/v0.2.0" "$HOME/.local/bin/lem" update </dev/null >"$OUTD/tmux-old-update.log" 2>&1
+  # From the directory: lem update fetches with Go, which here trusts the system's certificates only.
+  "$HOME/.local/bin/lem" update --from "$REL/v0.2.0" </dev/null >"$OUTD/tmux-old-update.log" 2>&1
   rc=$?
   sed 's/^/    | /' "$OUTD/tmux-old-update.log"
   check "tmuxera: refused (a newer manifest format), and 0.0.11 stays, its engine and terminal server running" \

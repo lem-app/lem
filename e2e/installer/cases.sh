@@ -914,7 +914,7 @@ check "tmuxera: ... saying why, and nothing changed" bash -c \
 if as_user "$H/.local/bin/lem" update --rollback; then ok "tmuxera: --rollback to 0.0.11 with tmux"; else bad "tmuxera: --rollback to 0.0.11 with tmux"; dump 30; fi
 check "tmuxera: ... current 0.0.11, running" bash -c "test \"\$(readlink $LIB/current)\" = 0.0.11" && check "tmuxera: ... running 0.0.11" engine_on 0.0.11
 check "tmuxera: ... lem-tmux.service placed again from 0.0.11's own template, and active, with its tmux.conf" bash -c \
-  "cmp -s <(sed 's|@TMUX_BIN@|\"$tmuxbin\"|' $LIB/0.0.11/units/lem-tmux.service) $UNITS/lem-tmux.service &&
+  "test -s $UNITS/lem-tmux.service && test \"\$(sed 's|@TMUX_BIN@|\"$tmuxbin\"|' $LIB/0.0.11/units/lem-tmux.service)\" = \"\$(cat $UNITS/lem-tmux.service)\" &&
    test -f $H/.config/lem/tmux.conf && test \"\$(su -l $U -c 'systemctl --user show lem-tmux.service -p ActiveState --value' </dev/null)\" = active"
 
 # Uninstall by this tree's lem, with the old terminal server back: it goes too.
