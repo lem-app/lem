@@ -4,6 +4,7 @@
 package ptyholder
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -208,6 +209,12 @@ type View struct {
 	win *window
 }
 
+// readAhead is how much of what a holder has sent a subscription takes from its connection at
+// once. A frame is read in two steps, its head and its body, and a holder sends many small
+// frames in one write when a program prints short lines: without it each frame would cost two
+// reads of the connection.
+const readAhead = 32 << 10
+
 // maxSnapshot is the longest snapshot taken from a holder: several times what a screen at the
 // bound on its memory can describe itself in. A longer one is a holder gone wrong.
 const maxSnapshot = 256 << 20
@@ -284,7 +291,7 @@ func (c *Client) View(ctx context.Context, id string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &View{conn: conn, r: conn}, nil
+	return &View{conn: conn, r: bufio.NewReaderSize(conn, readAhead)}, nil
 }
 
 func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
@@ -292,7 +299,7 @@ func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Typist{View: View{conn: conn, r: conn, win: newWindow()}}, nil
+	return &Typist{View: View{conn: conn, r: bufio.NewReaderSize(conn, readAhead), win: newWindow()}}, nil
 }
 
 // Next waits for the next event. After an error, or an EventExit, there are no more.

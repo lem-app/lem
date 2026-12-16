@@ -11,10 +11,21 @@
 # the figures are of the machine it runs on.
 #
 #   scripts/holder-bench.sh
+#   scripts/holder-bench.sh path [GOMAXPROCS,...]
+#
+# path measures the way of a program's output through the holder and of a key
+# to its echo (TestHolderPathBench): frames a MiB and their size, MiB/s and
+# processor time a MiB for text and for a flood of short lines, one terminal
+# and many at once; a key's echo idle, beside a flood and among many
+# terminals. Once for each GOMAXPROCS named (0, the default, leaves it to
+# the runtime); LEM_GO_TEST_CPUS is how many CPUs the run may have at all.
 #
 # Network: the image build only, as scripts/go-test.sh.
 
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+if [ "${1:-}" = path ]; then
+  exec scripts/go-test.sh -v -timeout 60m -run '^TestHolderPathBench$' ./internal/engine/resources/ptyholder/ -holderpath -holderprocs "${2:-0}"
+fi
 exec scripts/go-test.sh -v -timeout 40m -run '^TestHolderBench$' ./internal/engine/resources/ptyholder/ -holderbench

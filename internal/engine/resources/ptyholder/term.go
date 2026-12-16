@@ -98,6 +98,13 @@ func (l Limits) viewersOfTerminal() int64 {
 
 const (
 	readChunk = 32 << 10
+	// The reads that may follow one read, of what the terminal has ready, before the screen is
+	// given what they took; and the size from which a read is taken to be one of output that
+	// comes in bulk, half of the page a terminal hands over at once, and none follows it.
+	readsMax = 256
+	readBulk = 2 << 10
+	// Output that comes this long after the last is the first of something new, not more of it.
+	readRest = time.Millisecond
 	// Output kept past the last point between sequences, so a snapshot cut there can be followed
 	// by the start of what is in progress. Text and the head of a sequence never run this far
 	// past such a point: the screen makes a point in text that has gone this long without one,
@@ -114,6 +121,10 @@ const (
 	// A subscriber that takes nothing for this long is dropped; the engine attaches again.
 	writeTimeout = 30 * time.Second
 	staleRetry   = 50 * time.Millisecond
+	// The most output a subscriber's writer sends in one write when more than one frame waits,
+	// and the most frames: what the writer keeps for the next write grows with their number.
+	writeBatch  = 64 << 10
+	writeFrames = 1024
 	// A screen's answers that may wait for a program that is not reading. Past it they are
 	// dropped: a program that asks without end and reads nothing is owed no answer.
 	replyMax = 1 << 20
@@ -210,7 +221,7 @@ type sub struct {
 	snapBytes int64
 	q         [][]byte
 	queued    int64
-	// The frame being written, of the snapshot or of q.
+	// What is being written: a frame of the snapshot, or frames of q.
 	writing     int64
 	writingSnap bool
 	// It is owed a snapshot: it is new, or it fell behind and what waited for it was dropped.
@@ -325,21 +336,77 @@ func (t *term) offer(s *sub, f []byte) {
 	s.enqueue(f)
 }
 
+// The most of the shell's output the reader gives the screen, and offers the subscribers, at
+// once. The reader is let on while half a queue waits for the typist (see pace), so one more
+// of these must fit in the other half, whatever the queue's size.
+func (l Limits) batch() int {
+	return int(min(readChunk, max(l.SubQueue/4, 1)))
+}
+
 // The reader's loop: the shell's output goes to the screen first and to the subscribers after,
 // so a snapshot always holds everything a subscriber was not sent.
+//
+// A read returns what the kernel has at that moment, which for a program that prints short
+// lines is often one line, and each thing given to the screen costs a call into it, a frame to
+// every subscriber and a wake of every subscriber's writer whatever its size. So after a short
+// read, what the terminal has ready by then is taken with it, up to a batch, and the screen is
+// given it all at once. Nothing is waited for, and output that comes after a rest is not even
+// asked about: the asking can wait for the kernel to finish handing over, which a lone key's
+// echo would pay for and gain nothing by.
 func (t *term) read() {
 	defer close(t.readDone)
-	buf := make([]byte, readChunk)
+	buf := make([]byte, t.srv.lim.batch())
+	rc, _ := t.pty.SyscallConn()
+	var fed time.Time
 	for {
 		t.pace()
 		n, err := t.pty.Read(buf)
+		if err == nil && rc != nil && n < readBulk && time.Since(fed) < readRest {
+			n += ready(rc, buf[n:])
+		}
 		if n > 0 {
 			t.feed(buf[:n])
+			fed = time.Now()
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// ready reads into p what the terminal has to give at this moment and returns at once when it
+// has no more: the terminal is asked whether it has anything before each read, so the read
+// never waits, whether or not the file is one the runtime waits on. An end or a failure of
+// the terminal is left for the reader's next read to find.
+//
+// It stops at the first read of readBulk bytes or more. The kernel hands a terminal's output
+// over a page at a time and fills the next page while the last is being looked at: a reader
+// that asks for page after page waits for each to be filled, where one that takes a page to
+// the screen finds the next one there when it is back. Short reads are what cost a frame
+// each, and they are what is put together here.
+//
+// It reads no more than readsMax times. A program that writes a byte at a time, as fast as
+// they are read, would otherwise keep what was read first waiting until p was full.
+func ready(rc syscall.RawConn, p []byte) (n int) {
+	_ = rc.Read(func(fd uintptr) bool {
+		ask := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		for reads := 0; n < len(p) && reads < readsMax; reads++ {
+			if k, err := unix.Poll(ask, 0); err != nil || k != 1 || ask[0].Revents&unix.POLLIN == 0 {
+				break
+			}
+			m, err := unix.Read(int(fd), p[n:])
+			if err != nil || m <= 0 {
+				break
+			}
+			n += m
+			if m >= readBulk {
+				break
+			}
+		}
+		// Done, whatever was read: returning false would wait for the terminal.
+		return true
+	})
+	return n
 }
 
 // behind is what is on its way to s and not yet written, or -1 when nothing is: it fell behind
@@ -807,6 +874,7 @@ func pieceOf(text []byte) int {
 func (s *sub) run() {
 	defer s.close()
 	t := s.t
+	var batch net.Buffers
 	for {
 		t.mu.Lock()
 		if s.gone {
@@ -840,10 +908,18 @@ func (s *sub) run() {
 			s.snapBytes -= int64(len(f))
 			s.writing, s.writingSnap = int64(len(f)), true
 		case len(s.q) > 0:
-			f, s.q[0] = s.q[0], nil
-			s.q = s.q[1:]
-			s.queued -= int64(len(f))
-			s.writing, s.writingSnap = int64(len(f)), false
+			// Everything that waits, up to a batch, goes in one write, each frame as it is and
+			// in its order: a subscriber that was slower than the program for a moment costs a
+			// write for the moment, not one for each thing the program printed in it.
+			var n int64
+			for len(s.q) > 0 && (n == 0 || (n+int64(len(s.q[0])) <= writeBatch && len(batch) < writeFrames)) {
+				n += int64(len(s.q[0]))
+				batch = append(batch, s.q[0])
+				s.q[0] = nil
+				s.q = s.q[1:]
+			}
+			s.queued -= n
+			s.writing, s.writingSnap = n, false
 		default:
 			last, stale := s.last, s.stale
 			t.mu.Unlock()
@@ -863,7 +939,15 @@ func (s *sub) run() {
 		}
 		t.mu.Unlock()
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-		_, err := s.conn.Write(f)
+		var err error
+		if len(batch) > 0 {
+			// The write takes the frames out of a copy of the slice: batch keeps its room.
+			out := batch
+			_, err = out.WriteTo(s.conn)
+			batch = batch[:0]
+		} else {
+			_, err = s.conn.Write(f)
+		}
 		t.mu.Lock()
 		s.release()
 		if snap && len(s.snap) == 0 {
@@ -876,7 +960,7 @@ func (s *sub) run() {
 	}
 }
 
-// release gives back the bytes of the frame that was being written.
+// release gives back the bytes of what was being written.
 func (s *sub) release() {
 	if s.writing == 0 {
 		return
