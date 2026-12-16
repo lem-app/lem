@@ -33,12 +33,12 @@ echo "==> tmux sources: CMD_READONLY per release and master (network: this build
 # GH_TOKEN only lifts the API rate limit; a build secret, in no layer.
 secret=()
 if [ -n "${GH_TOKEN:-}" ]; then secret=(--secret id=github_token,env=GH_TOKEN); fi
-docker buildx build --builder "$LEM_BUILDER" --build-arg STAMP="$(date -u +%Y%m%dT%H%M%S)" \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --build-arg STAMP="$(date -u +%Y%m%dT%H%M%S)" \
   "${secret[@]}" --file docker/tmux-canary.Dockerfile --output "type=local,dest=$OUT" .
 test -s "$OUT/readonly.txt"
 
 echo "==> go-test image"
-docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
   --file docker/go.Dockerfile --tag "$IMAGE" .
 IMAGE_ID="$(cat "$IIDFILE")"

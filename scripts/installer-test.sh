@@ -59,6 +59,8 @@ avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
 [ "${avail:-0}" -ge 10 ] || { echo "installer-test: only ${avail} GB free on /" >&2; exit 1; }
 OUT="$(lem_fresh_out "${LEM_INSTALLER_OUT:-$REPO_ROOT/e2e/installer/out}" "$REPO_ROOT/e2e/installer/out")"
 
+# A published release is checked against Docker Hub itself, with no cache between.
+[ -z "$SHIPPED" ] || LEM_HUB_MIRROR=0
 lem_builder
 containers=()
 cleanup() {
@@ -111,7 +113,7 @@ declare -A IMAGE_IDS
 for d in "${distros[@]}"; do
   iid="$(mktemp)"
   echo "==> building lem-installer-test:local-$LEM_CHECKOUT_ID-$d"
-  docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BUILD_PROGRESS:-quiet}" \
+  lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --progress "${LEM_BUILD_PROGRESS:-quiet}" \
     "${LABELS[@]}" --build-arg "BASE=${BASES[$d]}" --iidfile "$iid" \
     --file docker/installer-test.Dockerfile --tag "lem-installer-test:local-$LEM_CHECKOUT_ID-$d" . >/dev/null
   IMAGE_IDS[$d]="$(cat "$iid")"
