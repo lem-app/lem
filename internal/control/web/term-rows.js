@@ -405,6 +405,7 @@ export class RowsView {
             if (e instanceof RowsError) return true;
             throw e;
         }
+        if (a.kind === Ask.find) return this.found(a), true;
         const q = this.asked, h = this.hist;
         if (!q || a.id !== q.id || a.kind !== Ask.page || !h) return true;
         this.asked = null;
@@ -424,6 +425,79 @@ export class RowsView {
             flags: a.status === HistoryStatus.cut ? 8 : 0, text: new TextEncoder().encode(text),
         });
         return true;
+    }
+
+    // Find, on the machine: term.js's find bar asks as it asks xterm.js's search addon, and is
+    // answered from the machine's hits, newest first. A hit on the screen is selected; one in
+    // the history is counted.
+    get searcher() {
+        return {
+            findNext: (q) => this.find(q, 1),
+            findPrevious: (q) => this.find(q, -1),
+            clearDecorations: () => this.findStop(),
+            onDidChangeResults: () => {},
+        };
+    }
+
+    find(q, dir) {
+        if (this.r === null) return;
+        if (q !== this.findQ) {
+            this.findStop();
+            this.findQ = q;
+            this.hits = [];
+            this.findIdx = -1;
+            this.findDone = false;
+            this.findId = (this.histId = ((this.histId ?? 0) + 1) >>> 0) || (this.histId = 1);
+            try {
+                this.send(TAG_HISTORY, encodeAsk({ kind: Ask.find, id: this.findId, layout: this.hist?.layout ?? 0, needle: q }));
+            } catch (e) {
+                if (!(e instanceof RowsError)) throw e;
+                this.findShow();
+            }
+            return;
+        }
+        if (this.hits.length === 0) return this.findShow();
+        this.findIdx = (this.findIdx + dir + this.hits.length) % this.hits.length;
+        this.findSelect();
+    }
+
+    found(a) {
+        if (a.id !== this.findId || this.findQ === null) return;
+        this.hits.push(...a.hits);
+        this.findSpan = { oldest: a.oldest, newest: a.newest };
+        if (a.more) return;
+        this.findDone = true;
+        this.findIdx = this.hits.length > 0 ? 0 : -1;
+        this.findSelect();
+    }
+
+    findSelect() {
+        const r = this.r, h = this.hits[this.findIdx];
+        if (r !== null && h && this.findSpan) {
+            const top = this.findSpan.newest - r.view.rows + 1;
+            const y0 = h.addr - top, y1 = h.endAddr - top;
+            if (y0 >= 0 && y1 < r.view.rows) r.select(h.x, y0, h.endX, y1);
+            else r.clearSelection();
+        }
+        this.findShow();
+    }
+
+    findShow() {
+        this.hooks.findShow?.({ resultIndex: this.findIdx, resultCount: this.hits?.length ?? 0 });
+    }
+
+    findStop() {
+        if (this.findQ !== null && this.findQ !== undefined && this.findId) {
+            try {
+                this.send(TAG_HISTORY, encodeAsk({ kind: Ask.stop, id: this.findId, layout: this.hist?.layout ?? 0 }));
+            } catch (e) {
+                if (!(e instanceof RowsError)) throw e;
+            }
+        }
+        this.findQ = null;
+        this.hits = [];
+        this.findIdx = -1;
+        this.r?.clearSelection();
     }
 
     // copy takes a piece of a program's copy; the whole goes to term.js's own handler of OSC 52,

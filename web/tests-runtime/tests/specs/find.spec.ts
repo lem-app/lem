@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { GRID, shown } from '../lib/screen.ts';
+import { GRID, ROWS_ON, shown } from '../lib/screen.ts';
 import { RES, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { selected } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -70,6 +70,7 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
 });
 
 test('find in tmux\'s screen (the alternate screen): it says it searches what is on screen, and that the history closes it', async ({ page }) => {
+  test.skip(ROWS_ON, 'with the rows the machine\'s find searches the history too: there is nothing to say');
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
   await expect.poll(async () => (await shown(f)).screen).toBe('alternate');
@@ -112,8 +113,11 @@ const pasteHere = (f: Frame, text: string) =>
 
 test('the history view opened under find (a wheel at tmux\'s prompt) closes find, and what was being typed into it reaches nothing: keys, Enter, a paste', async ({ page }) => {
   const f = await terminal(page);
-  await page.keyboard.type('alt\r');
-  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  // tmux keeps its shell on the alternate screen; the rows' history is the primary screen's.
+  if (!ROWS_ON) {
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  }
   await page.keyboard.press('Control+Shift+F');
   await expect(bar(f)).toBeVisible();
   const t0 = Date.now();
@@ -150,7 +154,8 @@ test('a wheel under find that opens no history view (a full-screen program: the 
   if (s === null) throw new Error('no screen');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
-  await expect.poll(async () => (await hostLog('history')).filter((l) => l.at >= t0 && l.op === 1).length, { message: 'the wheel asked for the history' }).toBe(1);
+  // tmux's engine is asked and says alt; the rows know the screen and ask nothing.
+  if (!ROWS_ON) await expect.poll(async () => (await hostLog('history')).filter((l) => l.at >= t0 && l.op === 1).length, { message: 'the wheel asked for the history' }).toBe(1);
   await page.waitForTimeout(500);
   await expect(f.locator('.lem-history')).toBeHidden();
   await expect(bar(f), 'find went, with no history view to show').toBeVisible();
@@ -161,13 +166,18 @@ test('a wheel under find that opens no history view (a full-screen program: the 
   await pasteHere(f, '-pasted');
   await expect(field(f)).toHaveValue('history');
   await page.waitForTimeout(500);
-  expect(JSON.stringify(await typedSince(t0)), 'keys meant for find reached the shell').toBe('""');
+  // With the rows the wheel is the program's, as cursor keys; the keys typed are find's still.
+  if (ROWS_ON) expect(await typedSince(t0), 'keys meant for find reached the shell').toMatch(/^(\x1b\[A|\x1bOA)*$/);
+  else expect(JSON.stringify(await typedSince(t0)), 'keys meant for find reached the shell').toBe('""');
 });
 
 test('the history view opened under find, then wheeled back down: find comes back with its query and the keys, and nothing typed reaches the shell', async ({ page }) => {
   const f = await terminal(page);
-  await page.keyboard.type('alt\r');
-  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  // tmux keeps its shell on the alternate screen; the rows' history is the primary screen's.
+  if (!ROWS_ON) {
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  }
   await page.keyboard.press('Control+Shift+F');
   await expect(bar(f)).toBeVisible();
   const t0 = Date.now();

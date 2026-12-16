@@ -122,13 +122,46 @@ func (s *session) framesHistory(id uint32, payload []byte) bool {
 		return false
 	}
 	a, err := screen.DecodeAsk(payload[1:])
-	if err != nil || a.Kind != screen.AskPage {
+	if err != nil {
+		return true
+	}
+	if a.Kind == screen.AskFind {
+		// The whole find at once, newest first, in answers of at most 512 hits.
+		fd := f.s.NewFind(a.Needle)
+		defer fd.Close()
+		var hits []screen.Hit
+		for {
+			done, err := fd.Step()
+			if err != nil {
+				return true
+			}
+			hits = append(hits, fd.Take()...)
+			if done || len(hits) >= 1000 {
+				break
+			}
+		}
+		hits = hits[:min(len(hits), 1000)]
+		span, _ := f.s.Page(screen.Ask{Kind: screen.AskPage, Layout: fd.Layout(), Count: 1})
+		for first := true; first || len(hits) > 0; first = false {
+			n := min(len(hits), 512)
+			ans := screen.Answer{Kind: screen.AskFind, ID: a.ID, Screen: span.Screen, Layout: fd.Layout(), Oldest: span.Oldest, Newest: span.Newest, More: n < len(hits), Hits: hits[:n]}
+			s.sendAnswer(id, ans)
+			hits = hits[n:]
+		}
+		return true
+	}
+	if a.Kind != screen.AskPage {
 		return true
 	}
 	ans, err := f.s.Page(a)
 	if err != nil {
 		return true
 	}
+	s.sendAnswer(id, ans)
+	return true
+}
+
+func (s *session) sendAnswer(id uint32, ans screen.Answer) {
 	b := screen.EncodeAnswer(ans)
 	for off := 0; off < len(b) || off == 0; off += framePieceMax {
 		end := min(off+framePieceMax, len(b))
@@ -138,5 +171,4 @@ func (s *session) framesHistory(id uint32, payload []byte) bool {
 		}
 		s.send(id, 0, append([]byte{wire.TagHistory, last}, b[off:end]...))
 	}
-	return true
 }

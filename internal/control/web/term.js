@@ -1781,6 +1781,7 @@ function main() {
         term, el, send: (tag, bytes) => send(tag, bytes),
         hooks: {
             history: (a) => onHistory(a),
+            findShow: (r) => findShow(r),
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
                 if (hist !== null) newOutput();
@@ -2078,22 +2079,24 @@ function main() {
         findCount.textContent = findInput.value === '' ? '' : findCountText(r.resultIndex, r.resultCount);
     };
     searcher?.onDidChangeResults(findShow);
+    // With the rows drawn, find is the machine's (term-rows.js); else xterm.js's search addon.
+    const finder = () => (rowsView?.on ? rowsView.searcher : searcher);
     const findGo = (back) => {
         const q = findInput.value;
         if (q === '') {
-            searcher?.clearDecorations();
+            finder()?.clearDecorations();
             findCount.textContent = '';
             return;
         }
-        if (back) searcher?.findPrevious(q, findOpts);
-        else searcher?.findNext(q, findOpts);
+        if (back) finder()?.findPrevious(q, findOpts);
+        else finder()?.findNext(q, findOpts);
     };
     const findOpen = (text = '') => {
         if (searcher === null) return;
         // The history view would cover the matches.
         closeHistory(false);
         findBar.hidden = false;
-        findHint.hidden = snapshot() || term.buffer.active.type !== 'alternate';
+        findHint.hidden = snapshot() || rowsView?.on || term.buffer.active.type !== 'alternate';
         if (text !== '') findInput.value = text;
         findInput.focus();
         findInput.select();
@@ -2103,13 +2106,13 @@ function main() {
         if (findBar.hidden) return;
         if (document.activeElement === findInput) findInput.blur();
         findBar.hidden = true;
-        searcher?.clearDecorations();
+        finder()?.clearDecorations();
         findCount.textContent = '';
         if (focus) term.focus();
     };
     findInput.addEventListener('input', () => {
         if (findInput.value === '') findGo(false);
-        else searcher?.findNext(findInput.value, { ...findOpts, incremental: true });
+        else finder()?.findNext(findInput.value, { ...findOpts, incremental: true });
     });
     findInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
