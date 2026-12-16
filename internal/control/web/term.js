@@ -16,7 +16,6 @@ import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-con
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { sanitizeText } from './lem-wire.js';
-import { RowsView, rowsWanted, synFrames } from './term-rows.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -1316,11 +1315,15 @@ function main() {
     term.open(el);
     // The row stream drawn in place of xterm.js's screen: a developers' switch, off by default
     // (term-rows.js).
+    // Loaded only with the switch on: with it off the frame loads what it always did.
     let rowsOn = false;
     try {
-        rowsOn = rowsWanted(localStorage);
+        rowsOn = localStorage.getItem('lem.term.rows.v1') === 'on';
     } catch (e) {
     }
+    let rowsMod = null;
+    let rowsView = null;
+    if (rowsOn) import('./term-rows.js').then((m) => { rowsMod = m; }, () => { rowsOn = false; });
     // Until armed, every key, paste and IME text is dropped here, in the window's capture phase,
     // before anything
     // else sees it. Key releases go on: the key bar and xterm keep their state by them.
@@ -1654,7 +1657,7 @@ function main() {
             term.options.fontSize = FONT.desktop;
         }
         fit.fit();
-        if (rowsView.on) {
+        if (rowsView?.on) {
             // The rows' own cell: the grid asked for is the one drawn.
             rowsView.setFont(term.options.fontFamily, term.options.fontSize);
             const g = rowsView.fit();
@@ -1772,7 +1775,7 @@ function main() {
 
     let stream = null;
     const snapshot = () => stream !== null && stream.snapshot;
-    const rowsView = new RowsView({
+    const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
         term, el, send: (tag, bytes) => send(tag, bytes),
         hooks: {
             title: (t) => tellTitle(titleText(t)),
@@ -1788,7 +1791,7 @@ function main() {
                 leave: () => linkLeave(),
             },
         },
-    });
+    }));
     // The one gate every DAT passes: a view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
@@ -3441,7 +3444,7 @@ function main() {
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
-                    ...(rowsOn ? { frames: rowsView.ask() } : {}),
+                    ...(rowsOn && rowsMod !== null ? { frames: rowsMake().ask() } : {}),
                 }));
                 dropMarkers(term);
                 term.reset();
@@ -3462,11 +3465,11 @@ function main() {
                     // mid-snapshot would leave the grid hidden with nothing to end it.
                     if (!stream.opened) {
                         // Frames where the engine offers them; xterm.js's own screen at once where not.
-                        stream.frames = rowsOn && synFrames(f.payload);
+                        stream.frames = rowsMod !== null && rowsMod.synFrames(f.payload);
                         if (stream.frames) {
-                            rowsView.start(viewMode);
+                            rowsMake().start(viewMode);
                             refit();
-                        } else rowsView.stop();
+                        } else rowsView?.stop();
                         stream.snapshot = synSnapshot(f.payload);
                         if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
                     }
