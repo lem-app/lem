@@ -1646,7 +1646,9 @@ function main() {
         e.stopPropagation();
         findOpen();
     }, true);
+    let imeKey = false;
     term.attachCustomKeyEventHandler((e) => {
+        if (e.type === 'keydown') imeKey = e.isComposing || e.keyCode === 229;
         if (viewMode) {
             if (clipboardKey(e, { mac, selection: term.hasSelection() }) === 'copy' && e.type === 'keydown') {
                 e.preventDefault();
@@ -1676,6 +1678,18 @@ function main() {
         }
         // false: xterm neither handles nor cancels the key, so the browser pastes.
         return k === null;
+    });
+    // xterm cancels most keys at keydown, but it takes capitals, the space and what a layout
+    // composes (dead keys, AltGr, Option) at keypress and lets the browser type them into its
+    // hidden textarea too. Nothing reads them there, and the edit costs a frame that the key's
+    // echo then waits for. The browser still types them
+    // - on a phone, whose keyboard corrects and deletes by what the field holds;
+    // - after a key an IME took, whose text xterm reads from the field;
+    // - over a selection, which is the text selected with the mouse, put there by xterm: left
+    //   there, it would throw off where xterm looks for the next composition.
+    term.onKey(({ domEvent: e }) => {
+        const { selectionStart, selectionEnd } = term.textarea;
+        if (e.type === 'keypress' && !imeKey && !coarse() && selectionStart === selectionEnd) e.preventDefault();
     });
 
     let copying = null;
