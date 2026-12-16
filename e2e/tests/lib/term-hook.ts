@@ -61,7 +61,8 @@ export function termHook(renderer: Renderer = RENDERER): string {
       const d = rows.dataset;
       const [cols, n] = (d.grid ?? '0x0').split('x').map(Number);
       const [cx, cy] = (d.cursor ?? '0,0').split(',').map(Number);
-      const lines = [...(rows.querySelector('[role=document]')?.children ?? [])].map((e) => e.textContent ?? '');
+      // The mirror drops the blanks at a row's end; xterm.js's translateToString(false) keeps them.
+      const lines = [...(rows.querySelector('[role=document]')?.children ?? [])].map((e) => (e.textContent ?? '').padEnd(cols, ' '));
       const r = rows.getBoundingClientRect();
       return { by: 'rows', box: { left: r.left, top: r.top, width: r.width, height: r.height }, cols, rows: n, lines, cursor: { x: cx, y: cy }, screen: d.screen ?? 'normal' };
     }
