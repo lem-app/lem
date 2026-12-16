@@ -272,7 +272,7 @@ func TestProcessStaysWithinTheMachinesLimit(t *testing.T) {
 	}
 	for i, s := range all {
 		if n := s.Faults(); n != 0 {
-			t.Errorf("terminal %d: the library failed %d times", i, n)
+			t.Errorf("terminal %d: the library failed %d times: %v", i, n, s.Fault())
 		}
 		s.Close()
 	}

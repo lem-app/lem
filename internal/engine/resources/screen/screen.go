@@ -769,6 +769,7 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 			continue
 		}
 		s.guard(s.roomFor)
+		s.p.plant("piece", s.t)
 		s.guard(s.flushRoomy)
 	}
 	s.guard(s.compact)
@@ -789,6 +790,10 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 	return s.st.out, s.ground
 }
 
+// What a piece of output is reckoned to need of the pool at most, as text:
+// a few of the library's pages.
+const pieceRoom = 1 << 20
+
 // roomFor makes room in the pool before a piece of output is given to the
 // library: a library refused memory begins the terminal again, and many
 // terminals written to at once fill what is left above where cutting
@@ -803,6 +808,19 @@ func (s *Screen) roomFor() {
 		s.p.fit(nil, 0)
 	}
 	tight := s.p.Memory() > s.p.high()
+	// Near where cutting begins, terminals written to at once can each find
+	// room that the others take before the library asks for it, and the
+	// library refused begins the terminal again: what a piece of output may
+	// need is taken ahead (flushRoomy gives back what it did not use), and
+	// a terminal that cannot have it keeps no more scrollback than it has,
+	// so that the library takes the pages for new rows from its oldest.
+	if s.p.Memory() > s.p.high()-s.p.lim.Machine/16 {
+		if s.p.take(pieceRoom) {
+			s.m.mem.ahead += pieceRoom
+		} else {
+			tight = true
+		}
+	}
 	// A terminal that cannot be moved for output (linked), or that output
 	// leaves in pieces where the pool has no room past its share, gives up
 	// its history before the library is refused memory and the screen is
@@ -840,7 +858,10 @@ func (s *Screen) roomFor() {
 func (s *Screen) flushRoomy() {
 	mem := s.m.mem
 	mem.open, mem.denied = s.p.roomToGrow() && !s.linked(), false
-	defer func() { mem.open = false }()
+	defer func() {
+		mem.open = false
+		mem.settle()
+	}()
 	s.flush()
 	if mem.denied {
 		panic(short("the library was refused memory for the output"))
