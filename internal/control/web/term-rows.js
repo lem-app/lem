@@ -106,8 +106,14 @@ export class RowsView {
         s.top = '0';
         s.zIndex = '3';
         // The keys stay in xterm.js's field: a click on the rows gives it the focus.
-        r.root.tabIndex = -1;
+        // Not focusable at all: a click would take the focus from the field to it.
+        r.root.removeAttribute('tabindex');
         r.root.addEventListener('pointerdown', () => term.focus(), true);
+        // A press on an element that takes no focus would leave the field for the page: kept.
+        r.root.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            term.focus();
+        });
         r.root.addEventListener('pointerdown', (e) => this.mouse(e, 'down'), true);
         r.root.addEventListener('pointerup', (e) => this.mouse(e, 'up'), true);
         r.root.addEventListener('pointermove', (e) => this.mouse(e, 'move'), true);
@@ -115,8 +121,14 @@ export class RowsView {
         term.textarea?.addEventListener('focus', this.onFocus = () => r.setFocused(true));
         term.textarea?.addEventListener('blur', this.onBlur = () => r.setFocused(false));
         r.setFocused(document.activeElement === term.textarea);
-        const screen = term.element?.querySelector('.xterm-screen');
-        if (screen) screen.style.visibility = 'hidden';
+        // xterm.js's drawing is hidden, not its text field: a hidden field takes no focus, and
+        // the IME's composition shows from it.
+        this.hidden = [];
+        for (const c of term.element?.querySelector('.xterm-screen')?.children ?? []) {
+            if (c.classList.contains('xterm-helpers')) continue;
+            this.hidden.push([c, c.style.visibility]);
+            c.style.visibility = 'hidden';
+        }
         // Selection and copying are the rows' own: term.js asks xterm.js's methods.
         this.saved = { hasSelection: term.hasSelection, getSelection: term.getSelection, clearSelection: term.clearSelection, selectAll: term.selectAll };
         term.hasSelection = () => r.hasSelection();
@@ -137,8 +149,8 @@ export class RowsView {
         this.r = null;
         term.textarea?.removeEventListener('focus', this.onFocus);
         term.textarea?.removeEventListener('blur', this.onBlur);
-        const screen = term.element?.querySelector('.xterm-screen');
-        if (screen) screen.style.visibility = '';
+        for (const [c, v] of this.hidden ?? []) c.style.visibility = v;
+        this.hidden = [];
         if (this.saved) {
             for (const k of Object.keys(this.saved)) delete term[k];
             this.saved = null;
