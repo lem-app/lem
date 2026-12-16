@@ -29,6 +29,14 @@ type Limits struct {
 	Connections int
 	// Output one subscriber may have waiting before it is given a snapshot in its place.
 	SubQueue int64
+	// Output a subscriber may have waiting, once it has had its snapshot, before it falls
+	// behind on purpose: what waits is dropped, and it is sent the screen as it then stands.
+	// The program is never held back for a subscriber, so this is how far one may lag.
+	// Its connection and the engine take little ahead of it, and the engine takes as the
+	// browser draws, so a browser that draws slower than the program writes is given the
+	// screen and not every byte. A program that writes a little at a time never comes near
+	// it.
+	Lag int64
 	// Output waiting for all of one terminal's subscribers, and for every terminal's together.
 	// Viewers have a part of each; the rest is the typists' alone.
 	TerminalQueue int64
@@ -52,10 +60,10 @@ type Limits struct {
 	// is owed it has it or has gone.
 	Snapshots      int64
 	GuestSnapshots int64
-	// The longest the shell's output is left unread, a read at a time, while the typist is
-	// behind, or with no typist every viewer that keeps up.
-	Pause time.Duration
-	// The shortest time from the end of one snapshot to a subscriber to the next one to it.
+	// The shortest time from the end of one snapshot to a subscriber to the next one to it,
+	// while the program goes on writing: once it stops, a subscriber that is behind is given
+	// the screen at once. Two frames: a subscriber that has a screen drawn is sent the screen
+	// alone while the program writes, which is small, and the whole once it stops.
 	ResyncGap time.Duration
 	// How long a new subscriber waits for a string the program has not ended, and that is too
 	// long to be sent from its start, before it is given the screen as it stood before the
@@ -91,11 +99,11 @@ func (l Limits) withDefaults() Limits {
 	if l.GuestSnapshots <= 0 {
 		l.GuestSnapshots = l.Snapshots / 4
 	}
-	if l.Pause <= 0 {
-		l.Pause = 50 * time.Millisecond
+	if l.Lag <= 0 {
+		l.Lag = 128 << 10
 	}
 	if l.ResyncGap <= 0 {
-		l.ResyncGap = time.Second
+		l.ResyncGap = 33 * time.Millisecond
 	}
 	if l.GroundWait <= 0 {
 		l.GroundWait = 250 * time.Millisecond
@@ -132,7 +140,41 @@ const (
 	killGrace = 2 * time.Second
 	// A subscriber that takes nothing for this long is dropped; the engine attaches again.
 	writeTimeout = 30 * time.Second
-	staleRetry   = 50 * time.Millisecond
+	// How often a subscriber owed a snapshot looks again whether it may have one; one that has
+	// the screen as it stood before a string the program has not ended, less often: it waits
+	// on the program, not on output stopping.
+	staleRetry = 5 * time.Millisecond
+	heldRetry  = 50 * time.Millisecond
+	// A subscriber may lag by what it takes in lagTime, and no less than minLag; its pace is
+	// measured over writes that waited paceSpan in all.
+	lagTime  = 50 * time.Millisecond
+	minLag   = 16 << 10
+	paceSpan = 100 * time.Millisecond
+	// A connection that takes this many lags of bytes with hardly a wait takes all it is given.
+	fastBytes = 8
+	// A write that waited this long waited for the link; a shorter one found room.
+	blocked = 100 * time.Microsecond
+	// A subscriber sent the screen alone is owed the whole once it has kept up this long. One
+	// that falls behind again after a whole one waits wholeTimes as long as that one took to
+	// be taken, twice that the next time, up to wholeWaitMost; once it has kept up wholeReset
+	// after a whole one, it starts again (see wholeDue).
+	keptUp        = 100 * time.Millisecond
+	wholeTimes    = 3
+	wholeWaitMost = time.Minute
+	wholeReset    = 30 * time.Second
+	// A program silent this long, and longer than the last whole one took, has stopped: the
+	// whole one goes, whatever the wait.
+	wholeSilent     = time.Second
+	wholeSilentMost = 8 * time.Second
+	// A write that waits this soon after a whole snapshot was written waits for it to be taken.
+	wholeOpenFor = 10 * time.Second
+	// A guest is given a snapshot no more often than this while the program writes.
+	guestResyncGap = time.Second
+	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
+	dryWait = 10 * time.Millisecond
+	// The send buffer of a subscriber's connection: what the kernel holds ahead of the engine
+	// is lag the holder cannot see, so it is small.
+	subBuffer = 32 << 10
 	// A screen's answers that may wait for a program that is not reading. Past it they are
 	// dropped: a program that asks without end and reads nothing is owed no answer.
 	replyMax = 1 << 20
@@ -187,6 +229,8 @@ type term struct {
 	// never puts the owner's next snapshot off.
 	nextCompose [2]time.Time
 	viewSnap    [2]time.Time
+	// When the screen last took output.
+	lastFeed time.Time
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
@@ -257,6 +301,22 @@ type sub struct {
 	// It has had a snapshot of the screen as it is, the last of them sent by lastSnap.
 	synced   bool
 	lastSnap time.Time
+	// The pace its connection takes bytes at, 0 while it takes them as fast as they come,
+	// and what is being measured of it.
+	pace      float64
+	paceBytes int64
+	paceTook  time.Duration
+	// Bytes it took at once.
+	freeBytes int64
+	// Its last snapshot was the screen alone, and it is owed the whole (whole): the scrollback
+	// it skipped. When the last whole one began to be written and when it was, how long it
+	// took to be taken, and how many times it fell behind again soon after one.
+	screenOnly, whole     bool
+	wholeBegan, wholeDone time.Time
+	wholeTook             time.Duration
+	wholeSize             int64
+	wholeOpen             bool
+	backoff               int
 	// Nothing follows what is queued.
 	last bool
 	gone bool
@@ -282,9 +342,93 @@ type shot struct {
 	total      uint64
 	cols, rows uint16
 	alone      bool
+	// It is the screen alone, without the scrollback: what a subscriber that fell behind is
+	// sent while the program writes, so that its screen is drawn current at once. The whole
+	// follows once the program stops.
+	screen bool
 	// The owner's subscribers that hold it, and guests'.
 	refs [2]int
 }
+
+// lag is how much output may wait for s before it falls behind: what it takes in lagTime at
+// the pace its connection has been taking it, within Limits.Lag and minLag. A subscriber at
+// the end of a slow link is then never more than that far behind, where a fixed amount
+// would be seconds of it.
+func (s *sub) lag() int64 {
+	most := s.t.srv.lim.Lag
+	if s.pace <= 0 {
+		return most
+	}
+	return min(most, max(minLag, int64(s.pace*lagTime.Seconds())))
+}
+
+// drained counts n bytes written to s's connection in took. Only writes that waited are a
+// measure of its pace: one the kernel took at once says only that there was room.
+func (s *sub) drained(n int, took time.Duration) {
+	if took < blocked {
+		// Taken at once: room says nothing of the link's pace, and many such bytes with
+		// hardly a wait between them say it takes all it is given.
+		s.freeBytes += int64(n)
+		if s.freeBytes >= fastBytes*s.t.srv.lim.Lag && s.paceTook < paceSpan/4 {
+			s.pace = 0
+			s.paceBytes, s.paceTook, s.freeBytes = 0, 0, 0
+		}
+		return
+	}
+	s.paceBytes += int64(n)
+	s.paceTook += took
+	if s.paceTook >= paceSpan {
+		s.pace = float64(s.paceBytes) / s.paceTook.Seconds()
+		s.paceBytes, s.paceTook, s.freeBytes = 0, 0, 0
+	}
+}
+
+// wholeDue says whether s, sent the screen alone, may be sent the whole now. It has kept up
+// for keptUp. The first whole one after it fell behind comes then. One that falls behind again
+// soon after a whole one waits wholeTimes as long as that one took to be taken, and twice as
+// long for each time more, up to wholeWaitMost: history is paid for, and what is live comes
+// first, at whatever pace the link takes it. A program that has stopped for longer than the
+// last whole one took, and for wholeSilent, has the whole sent whatever the wait; one silent
+// for wholeSilentMost has it sent whatever the last took.
+func (s *sub) wholeDue(now time.Time) bool {
+	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp {
+		return false
+	}
+	if s.backoff == 0 || s.wholeDone.IsZero() {
+		return true
+	}
+	if silent := now.Sub(s.t.lastFeed); silent >= min(wholeSilentMost, max(wholeSilent, s.wholeTook)) {
+		// The program has stopped for longer than the last whole one took: the link has the
+		// time, and output that comes on again waits no longer than that one would. A whole
+		// one that took long because the reader slept says nothing of when it stopped.
+		return true
+	}
+	wait := wholeWaitMost
+	if s.backoff < 20 {
+		wait = min(wait, wholeTimes*s.wholeTook<<(s.backoff-1))
+	}
+	return now.Sub(s.wholeDone) >= wait
+}
+
+// took is how long the last whole snapshot took to be taken, measured to have taken measured:
+// no less than its size at the pace output is taken at, since buffers ahead may take it at
+// once and the first write that waits after it come only when they have filled, and no more
+// than a write may wait before the subscriber is dropped.
+func (s *sub) took(measured time.Duration) time.Duration {
+	if s.pace > 0 {
+		measured = max(measured, time.Duration(float64(s.wholeSize)/s.pace*float64(time.Second)))
+	}
+	return min(measured, writeTimeout)
+}
+
+// wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
+// drawn, and is not owed the whole. One that has the screen as it stood before a string is
+// sent the whole once the string has ended, as the first was.
+func (s *sub) wantsScreen() bool { return s.synced && !s.whole && !s.held }
+
+// screenAlone is a screen that can describe its screen without the scrollback, for whoever has
+// the turn.
+type screenAlone interface{ ComposedScreen() []byte }
 
 // class is whose a subscription is, for the snapshots it holds: the owner's, or a guest's.
 type class int
@@ -424,11 +568,20 @@ func (t *term) room(s *sub, n int64) bool {
 	return true
 }
 
-func (t *term) offer(s *sub, f []byte) {
+// offer queues f for s. Output past the lag budget makes s fall behind instead; a copy never
+// does, so a subscriber that is not behind is never made to lose one.
+func (t *term) offer(s *sub, f []byte, copy bool) {
 	if s.stale || s.gone || s.last {
 		return
 	}
+	if !copy && s.queued+int64(len(f)) > s.lag() {
+		s.fallBehind()
+		return
+	}
 	if !t.room(s, int64(len(f))) {
+		if !s.view && s.queued+int64(len(f)) <= t.srv.lim.SubQueue {
+			t.srv.crowdedOut.Add(1)
+		}
 		s.fallBehind()
 		return
 	}
@@ -441,7 +594,6 @@ func (t *term) read() {
 	defer close(t.readDone)
 	buf := make([]byte, readChunk)
 	for {
-		t.pace()
 		n, err := t.pty.Read(buf)
 		if n > 0 {
 			t.feed(buf[:n])
@@ -449,59 +601,6 @@ func (t *term) read() {
 		if err != nil {
 			return
 		}
-	}
-}
-
-// behind is what is on its way to s and not yet written, or -1 when nothing is: it fell behind
-// and waits for a snapshot.
-func (s *sub) behind() int64 {
-	if s.gone || (s.stale && s.shot == nil && s.writing == 0) {
-		return -1
-	}
-	return s.snapBytes + s.queued + s.writing
-}
-
-// Reading slower is how a flood is held: the kernel's terminal buffer fills and the program
-// waits in its write. The reader follows the typist: while a snapshot or more than half a
-// queue is on its way to every typist, each read is put off, for Pause at the most, so a
-// typist that stalls slows the program and cannot stop it. Viewers are followed only when
-// there is no typist: one that reads fast must not let the program outrun the typist, nor one
-// that reads slowly hold the typist back. One that fell out and is being sent a snapshot sets
-// the pace only while no other is in step: the little that is on its way to a typist that
-// stalled says nothing of how far the one at work is behind.
-func (t *term) pace() {
-	lim := t.srv.lim
-	deadline := time.Now().Add(lim.Pause)
-	waited := false
-	for {
-		t.mu.Lock()
-		typist := false
-		for s := range t.subs {
-			if !s.view && !s.gone {
-				typist = true
-				break
-			}
-		}
-		least, inStep := int64(-1), false
-		for s := range t.subs {
-			w := s.behind()
-			if s.view == typist || w < 0 {
-				continue
-			}
-			step := !s.stale && s.snapBytes == 0
-			if least < 0 || step && !inStep || step == inStep && w < least {
-				least, inStep = w, step
-			}
-		}
-		t.mu.Unlock()
-		if least <= lim.SubQueue/2 || !time.Now().Before(deadline) {
-			return
-		}
-		if !waited {
-			waited = true
-			t.srv.pauses.Add(1)
-		}
-		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -690,6 +789,7 @@ func (t *term) feed(p []byte) {
 	defer t.mu.Unlock()
 	// Only what the screen hands on goes further, never what the program wrote.
 	t.total += uint64(len(out))
+	t.lastFeed = time.Now()
 	t.ground = min(max(g, t.ground), t.total)
 	// A screen that was begun again stands at or past the place it began again at, which is
 	// past where the tail starts: the tail is cut to it like any other.
@@ -722,7 +822,7 @@ func (t *term) feed(p []byte) {
 				continue
 			}
 			for _, f := range fs {
-				t.offer(s, f)
+				t.offer(s, f, false)
 			}
 			if view {
 				continue
@@ -731,7 +831,7 @@ func (t *term) feed(p []byte) {
 			// is never told of one, and a typist that is owed a snapshot is not either: a
 			// copy is no part of the screen, and is not kept for later.
 			for _, f := range copies {
-				t.offer(s, f)
+				t.offer(s, f, true)
 			}
 		}
 	}
@@ -767,13 +867,19 @@ func clip(s string) string {
 // due says whether s, owed a snapshot, may be given one now. With the tail lost, the program
 // is in a string too long to keep: s waits GroundWait for its end and is then given the screen
 // as it stood before the string, once. A subscriber that keeps falling behind costs a
-// snapshot, for whose making the reader waits, each time: no more often than ResyncGap.
+// snapshot, for whose making the reader waits, each time: no more often than ResyncGap while
+// the program writes, and at once when it has stopped, so that what is left on the screen is
+// drawn without a wait.
 func (t *term) due(s *sub, now time.Time, lost bool) bool {
 	lim := t.srv.lim
 	if lost && (s.held || now.Sub(s.staleSince) < lim.GroundWait) {
 		return false
 	}
-	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap
+	if s.guest {
+		// A guest's share of the holder's time is far smaller than the owner's.
+		return !s.synced || now.Sub(s.lastSnap) >= max(lim.ResyncGap, guestResyncGap)
+	}
+	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap || now.Sub(t.lastFeed) >= dryWait
 }
 
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
@@ -789,7 +895,7 @@ func (t *term) mayCut(s *sub, now time.Time) bool {
 	if t.scr == nil || !t.due(s, now, t.ground < t.tailStart) {
 		return false
 	}
-	if t.reusable(false) != nil {
+	if t.reusable(false, s.wantsScreen()) != nil {
 		return true
 	}
 	c := s.class()
@@ -807,9 +913,10 @@ const composeShare = 3
 // has changed since, with mu held: the offset, the output after it, the size, and with them
 // the title and status, which change only with the output. At the shell's exit (last), not one
 // that holds the screen as it stood before a string: the last snapshot comes with its stream.
-func (t *term) reusable(last bool) *shot {
+// The screen alone is given only to one that is to be sent no more (screen).
+func (t *term) reusable(last, screen bool) *shot {
 	sh := t.last
-	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone {
+	if sh == nil || sh.total != t.total || sh.cols != t.cols || sh.rows != t.rows || last && sh.alone || sh.screen && !screen {
 		return nil
 	}
 	return sh
@@ -829,6 +936,18 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 			t.srv.resyncs.Add(1)
 		}
 		to.synced, to.lastSnap = true, now
+		if sh.screen && !to.screenOnly {
+			// Behind again: soon after a whole one, it waits longer for the next.
+			if !to.wholeDone.IsZero() && now.Sub(to.wholeDone) < wholeReset {
+				to.backoff++
+			} else {
+				to.backoff = 0
+			}
+		}
+		to.screenOnly = sh.screen
+		if !sh.screen {
+			to.whole = false
+		}
 		if sh.alone {
 			to.held = true
 		} else {
@@ -839,7 +958,7 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 	}
 	given := one(s)
 	for o := range t.subs {
-		if o != s && o.stale && !o.gone && !o.last && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
+		if o != s && o.stale && !o.gone && !o.last && (!sh.screen || o.wantsScreen()) && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
 			one(o)
 		}
 	}
@@ -876,12 +995,14 @@ func (t *term) cut(s *sub, last bool) bool {
 		t.mu.Unlock()
 		return false
 	}
-	if sh := t.reusable(last); sh != nil {
+	if sh := t.reusable(last, !last && s.wantsScreen()); sh != nil {
 		given := t.give(s, sh, time.Now(), last)
 		t.mu.Unlock()
 		return given
 	}
 	c := s.class()
+	_, can := t.scr.(screenAlone)
+	screenOnly := can && !last && s.wantsScreen() && t.ground >= t.tailStart
 	head := func(n int, alone bool) []byte {
 		return jsonFrame(msgSnap, snapMsg{Cols: t.cols, Rows: t.rows, Offset: t.ground, Bytes: n, Title: t.title, Status: t.status, Held: alone})
 	}
@@ -898,7 +1019,9 @@ func (t *term) cut(s *sub, last bool) bool {
 	var snap []byte
 	var fault error
 	made := t.call(func(scr Screen) {
-		if q, ok := scr.(turns); ok {
+		if q, ok := scr.(screenAlone); ok && screenOnly {
+			snap = q.ComposedScreen()
+		} else if q, ok := scr.(turns); ok {
 			snap = q.Composed()
 		} else {
 			snap = scr.Snapshot()
@@ -935,7 +1058,7 @@ func (t *term) cut(s *sub, last bool) bool {
 		t.viewSnap[c] = now
 		t.srv.viewSnaps.Add(1)
 	}
-	sh := &shot{frames: [][]byte{head(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone}
+	sh := &shot{frames: [][]byte{head(len(snap), alone)}, total: t.total, cols: t.cols, rows: t.rows, alone: alone, screen: screenOnly}
 	sh.size = int64(len(sh.frames[0]))
 	for len(snap) > 0 {
 		n := pieceOf(snap)
@@ -947,7 +1070,10 @@ func (t *term) cut(s *sub, last bool) bool {
 		sh.frames = append(sh.frames, f)
 		sh.size += int64(len(f))
 	}
-	t.snapSize = sh.size - int64(len(sh.frames[0])) - int64(len(rest))
+	if !screenOnly {
+		// The guess of the next is of a whole one: the screen alone is far smaller.
+		t.snapSize = sh.size - int64(len(sh.frames[0])) - int64(len(rest))
+	}
 	// One larger than the guess that there is no room for is given to no one: the next try
 	// knows its size.
 	return t.give(s, sh, now, last)
@@ -978,7 +1104,7 @@ func (s *sub) run() {
 			return
 		}
 		if s.shot == nil && len(s.q) == 0 && s.stale && !s.last && t.mayCut(s, time.Now()) {
-			if sh := t.reusable(false); sh != nil {
+			if sh := t.reusable(false, s.wantsScreen()); sh != nil {
 				// One on its way to another: no turn, no screen, nothing to wait for.
 				t.give(s, sh, time.Now(), false)
 			} else {
@@ -1002,6 +1128,9 @@ func (s *sub) run() {
 			f = jsonFrame(msgTaken, takenMsg{Bytes: s.taken})
 			s.taken = 0
 		case s.shot != nil:
+			if s.shotAt == 0 && !s.shot.screen {
+				s.wholeBegan = time.Now()
+			}
 			f = s.shot.frames[s.shotAt]
 			s.shotAt++
 			s.snapBytes -= int64(len(f))
@@ -1012,15 +1141,27 @@ func (s *sub) run() {
 			s.queued -= int64(len(f))
 			s.writing, s.writingSnap = int64(len(f)), false
 		default:
-			last, stale := s.last, s.stale
+			if s.wholeDue(time.Now()) {
+				// Sent the screen alone while it was behind, it has kept up since: what it
+				// skipped of the scrollback comes now, with the whole.
+				s.whole = true
+				s.fallBehind()
+				t.mu.Unlock()
+				continue
+			}
+			last, stale, held, screenOnly := s.last, s.stale, s.held, s.screenOnly
 			t.mu.Unlock()
 			if last {
 				return
 			}
 			// Memory another terminal frees, and time passing, wake nobody here.
 			var retry <-chan time.Time
-			if stale {
+			if stale && held {
+				retry = time.After(heldRetry)
+			} else if stale {
 				retry = time.After(staleRetry)
+			} else if screenOnly {
+				retry = time.After(keptUp / 4)
 			}
 			select {
 			case <-s.wake:
@@ -1030,10 +1171,32 @@ func (s *sub) run() {
 		}
 		t.mu.Unlock()
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+		began := time.Now()
 		_, err := s.conn.Write(f)
+		took := time.Since(began)
 		t.mu.Lock()
+		if !s.writingSnap {
+			// Output alone measures the pace: a snapshot may be taken by buffers ahead, or by a
+			// reader that takes it whole at once, faster than what is live.
+			s.drained(len(f), took)
+		}
+		sh := s.writingShot
 		if s.release() {
 			s.lastSnap = time.Now()
+			if sh != nil && !sh.screen {
+				s.wholeDone, s.wholeSize, s.wholeOpen = s.lastSnap, sh.size, true
+				s.wholeTook = s.took(s.lastSnap.Sub(s.wholeBegan))
+			}
+		} else if s.wholeOpen {
+			// How long the whole one took to be taken: until the connection had room again
+			// after it. Buffers ahead may take it at once, and the first write after it that
+			// waits, waits for it to be taken. One that waits long after says nothing of it.
+			if now := time.Now(); now.Sub(s.wholeDone) > wholeOpenFor {
+				s.wholeOpen = false
+			} else if took >= blocked {
+				s.wholeDone, s.wholeOpen = now, false
+				s.wholeTook = s.took(now.Sub(s.wholeBegan))
+			}
 		}
 		t.mu.Unlock()
 		if err != nil {
@@ -1230,7 +1393,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 		defer t.mu.Unlock()
 		f := jsonFrame(msgSize, sizeMsg{Cols: t.cols, Rows: t.rows})
 		for _, s := range a.from {
-			t.offer(s, f)
+			t.offer(s, f, false)
 		}
 	}
 	if a.cols == wasCols && a.rows == wasRows {
@@ -1279,7 +1442,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 	t.cols, t.rows = a.cols, a.rows
 	f := jsonFrame(msgSize, sizeMsg{Cols: a.cols, Rows: a.rows})
 	for s := range t.subs {
-		t.offer(s, f)
+		t.offer(s, f, false)
 	}
 }
 
@@ -1510,6 +1673,13 @@ func (t *term) wait() {
 	// may arrive while another's is made. The owner's first: the owner's is made whatever the
 	// room, and guests are given it as their own room allows. One that has a snapshot on its
 	// way is sent the last after it.
+	// One that was sent the screen alone is owed the scrollback it skipped: the whole, last.
+	for s := range t.subs {
+		if s.screenOnly && !s.stale && !s.last && !s.gone {
+			s.whole = true
+			s.fallBehind()
+		}
+	}
 	tried := map[*sub]bool{}
 	var done func()
 	for {

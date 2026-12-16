@@ -149,6 +149,15 @@ func snapshotAPI(w http.ResponseWriter, r *http.Request) {
 		})
 	case "output":
 		each(func(v snapRef) { v.s.termWrite(v.id, q.Get("text")+"\r\n$ ") })
+	case "flood":
+		// kb KiB of numbered lines, sent as they are made, whatever the window.
+		kb, _ := strconv.Atoi(q.Get("kb"))
+		var b strings.Builder
+		for i := 1; b.Len() < min(max(kb, 0), 64<<10)<<10; i++ {
+			fmt.Fprintf(&b, "flood-%07d %s\r\n", i, strings.Repeat("y", 40))
+		}
+		b.WriteString("flood done\r\n$ ")
+		each(func(v snapRef) { v.s.termWrite(v.id, b.String()) })
 	case "reports":
 		// Every query, as a program's live output and then inside a snapshot.
 		each(func(v snapRef) {

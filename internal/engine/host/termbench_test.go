@@ -214,9 +214,9 @@ func TestTermPathBench(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%s, %.0f MiB written by the program: %.2fs, %.2f MiB/s; %.3f bytes of output a byte written; %d DATs of output, %.0f a MiB written, of %d bytes median, %d at the 10th percentile, %d at the 90th, %d the largest; this process (holder, engine and peer) %.0f ms of CPU a MiB written; the holder put off %d reads and sent %d snapshots to subscribers behind",
+		t.Logf("%s, %.0f MiB written by the program: %.2fs, %.2f MiB/s; %.3f bytes of output a byte written; %d DATs of output, %.0f a MiB written, of %d bytes median, %d at the 10th percentile, %d at the 90th, %d the largest; this process (holder, engine and peer) %.0f ms of CPU a MiB written; the holder sent %d snapshots to subscribers behind",
 			*termPath, mib, took.Seconds(), mib/took.Seconds(), float64(sink.output)/float64(len(load)), n, float64(n)/mib,
-			sink.sizes[n/2], sink.sizes[n/10], sink.sizes[n*9/10], sink.sizes[n-1], float64(cpu.Milliseconds())/mib, st.Pauses, st.Resyncs)
+			sink.sizes[n/2], sink.sizes[n/10], sink.sizes[n*9/10], sink.sizes[n-1], float64(cpu.Milliseconds())/mib, st.Resyncs)
 	case "keys":
 		// A key is a character the shell's line discipline echoes; each is one nothing else
 		// prints. The clock runs from before the send to the frame with the echo taken here.

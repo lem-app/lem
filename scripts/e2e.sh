@@ -251,6 +251,13 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "delay c "[0-9] | "delay c "[0-9][0-9] | "delay c "[0-9][0-9][0-9])
+          say "asked: $action"
+          # shellcheck disable=SC2086 # two words
+          if out="$("${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh delay ${action#delay c } 2>&1)"; then
+            res=ok
+          else res="failed"; fi
+          say "$out" ;;
         "restart coturn")
           # The meter shares coturn's network namespace and loses it with the
           # old container, so it restarts too. The cut lane only: no relay
@@ -512,7 +519,7 @@ for ph in $PHASES; do
       say "$bench_host"
       # By name: the runner has no use for a path on the host.
       bench_env=("TERM_BENCH_HOST=$bench_host")
-      for v in TERM_BENCH_ONLY TERM_BENCH_PATH TERM_BENCH_KEYS TERM_BENCH_QUERIES TERM_BENCH_MB TERM_BENCH_RUNS TERM_BENCH_ATTACHES TERM_BENCH_TERMINALS; do
+      for v in TERM_BENCH_ONLY TERM_BENCH_PATH TERM_BENCH_DELAY TERM_BENCH_KEYS TERM_BENCH_QUERIES TERM_BENCH_MB TERM_BENCH_RUNS TERM_BENCH_ATTACHES TERM_BENCH_TERMINALS; do
         [ -z "${!v:-}" ] || bench_env+=("$v=${!v}")
       done
       phase bench playwright env "${bench_env[@]}" pnpm exec playwright test --config=bench/playwright.config.ts

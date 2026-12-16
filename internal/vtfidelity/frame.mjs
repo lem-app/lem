@@ -40,7 +40,8 @@ for (const line of [
     'convertEol: false,',
     'allowProposedApi: true,',
     'term.unicode.register(tmuxWidths(base));',
-    "term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => params.length > 0 && params.every((p) => p === 2026));",
+    // The frame lets its own 2026 through around a resync; a program's never.
+    "term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => !resyncing && params.length > 0 && params.every((p) => p === 2026));",
     'term.parser.registerOscHandler(52, (data) => {',
     'term.parser.registerOscHandler(7501, (data) => {',
 ]) {

@@ -699,3 +699,47 @@ func TestRegionFollowsTheScreen(t *testing.T) {
 		s.Close()
 	}
 }
+
+// The screen alone is the whole snapshot's screen without its scrollback: drawn into a new
+// terminal, it shows what the whole one shows, with nothing above it. Under a full-screen
+// program's, the primary screen is there for when it leaves.
+func TestScreenAloneIsTheScreenWithoutItsScrollback(t *testing.T) {
+	for _, alt := range []bool{false, true} {
+		s := newScreen(t, 40, 6)
+		var in bytes.Buffer
+		for i := range 30 {
+			fmt.Fprintf(&in, "\x1b[3%dmline %02d\x1b[0m %s\r\n", i%8, i, strings.Repeat("w", i))
+		}
+		in.WriteString("\x1b[?2004h\x1b[2;5rlast\x1b[3;7H")
+		if alt {
+			in.WriteString("\x1b[?1049h\x1b[Hfull screen\r\n\x1b[1mbold\x1b[4;2H")
+		}
+		s.Write(in.Bytes())
+		only, whole := s.ComposedScreen(), s.Snapshot()
+		if bytes.Contains(only, []byte("line 05")) || !bytes.Contains(whole, []byte("line 05")) {
+			t.Fatalf("alt %v: the screen alone has the scrollback, or the whole has none: %q", alt, only)
+		}
+		a, b := newScreen(t, 40, 6), newScreen(t, 40, 6)
+		a.Write(whole)
+		b.Write(only)
+		// The four character sets as a new terminal has them, said or not: the same.
+		plain := func(b []byte) []byte { return bytes.TrimSuffix(b, []byte("\x1b(B\x1b)B\x1b*B\x1b+B")) }
+		if got, want := plain(b.ComposedScreen()), plain(a.ComposedScreen()); !bytes.Equal(got, want) {
+			t.Errorf("alt %v: drawn, the screen alone is\n%q\nthe whole snapshot's screen\n%q", alt, got, want)
+		}
+		b.mu.Lock()
+		n := b.t.scrollbackRows()
+		b.mu.Unlock()
+		if n != 0 {
+			t.Errorf("alt %v: the screen alone, drawn, left %d rows of scrollback", alt, n)
+		}
+		if alt {
+			// The full-screen program leaves: the primary screen under it is there.
+			a.Write([]byte("\x1b[?1049l"))
+			b.Write([]byte("\x1b[?1049l"))
+			if got, want := plain(b.ComposedScreen()), plain(a.ComposedScreen()); !bytes.Equal(got, want) {
+				t.Errorf("after the full-screen program, the screen alone's primary screen is\n%q\nthe whole's\n%q", got, want)
+			}
+		}
+	}
+}

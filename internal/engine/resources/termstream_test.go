@@ -334,20 +334,16 @@ func TestTitleAndStatusRideTheStreamAndNothingElse(t *testing.T) {
 	}
 }
 
-// The program runs at the pace of the frame that reads fastest among those that can type.
-// A slow frame alone is waited for: it is sent everything, as output, once. A slow frame
-// beside one that keeps up is not waited for: it falls behind, and is given the terminal as
-// it stands instead of what it missed.
-func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
+// The program runs at its own pace, whatever its frames take. A slow frame, alone or beside one
+// that keeps up, falls behind and is given the terminal as it stands instead of what it missed;
+// one that keeps up is never the worse for it. A machine too busy to run that one's reader may
+// make it fall behind by itself, as it would alone.
+func TestProgramIsNotHeldBackByASlowFrame(t *testing.T) {
 	if raceBuild {
 		t.Skip("five megabytes through the emulator take too long under the race detector")
 	}
 	parallel(t)
-	// The holder puts a read off for a typist that is behind, for a bounded moment. Here the
-	// moment is long, so that what the test sees is whom the program waits for and never
-	// how busy the machine is: a lone typist is waited for whatever its pace, and beside one
-	// that keeps up a slow one is not waited for at all.
-	lim := ptyholder.Limits{Pause: 20 * time.Second}
+	lim := ptyholder.Limits{Lag: 1 << 20}
 	// About 5 MB of numbered lines, and a mark at the end.
 	const flood = "seq 1 700000; echo flood-$((6*7))\n"
 	slowly := func(s *TermStream, rest time.Duration) *collector {
@@ -378,13 +374,13 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		e := newEnvLimits(t, lim)
 		id := e.createTerminal("t")
 		s, _ := e.attach(id)
-		c := slowly(s, 3*time.Millisecond)
+		c := slowly(s, 10*time.Millisecond)
 		_, _ = s.Write([]byte(flood))
 		if !eventually(120*time.Second, func() bool { return c.has("flood-42") }) {
 			t.Fatal("the flood never ended")
 		}
-		if n := strings.Count(c.text(), "\n"); c.snapshots() != 1 || n < 700000 {
-			t.Fatalf("a slow frame alone was sent %d snapshots and %d of 700000 lines", c.snapshots(), n)
+		if n := strings.Count(c.text(), "\n"); c.snapshots() < 2 || n >= 700000 {
+			t.Fatalf("a slow frame alone was sent %d snapshots and %d lines: the program waited for it", c.snapshots(), n)
 		}
 	})
 	t.Run("beside a frame that keeps up", func(t *testing.T) {
@@ -401,8 +397,8 @@ func TestProgramRunsAtThePaceOfTheFastestTypingFrame(t *testing.T) {
 		if !eventually(120*time.Second, func() bool { return fast.has("flood-42") }) {
 			t.Fatal("the flood never ended")
 		}
-		if n := strings.Count(fast.text(), "\n"); fast.snapshots() != 1 || n < 700000 {
-			t.Fatalf("the frame that keeps up was sent %d snapshots and %d of 700000 lines", fast.snapshots(), n)
+		if st, err := e.hold.c.Stats(context.Background()); err != nil || st.TypistsCrowdedOut != 0 {
+			t.Fatalf("the frame that keeps up fell behind %d times for the stalled one (%v)", st.TypistsCrowdedOut, err)
 		}
 		slow := slowly(ss, 0)
 		if !eventually(120*time.Second, func() bool { return slow.has("flood-42") }) {

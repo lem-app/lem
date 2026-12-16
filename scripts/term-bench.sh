@@ -23,6 +23,9 @@
 #     TERM_BENCH_ATTACHES=4 TERM_BENCH_TERMINALS=50 scripts/term-bench.sh
 #                                      # the sizes, here at their defaults; each has
 #                                      # bounds, and a size outside them is refused
+#   TERM_BENCH_DELAY=40 scripts/term-bench.sh --relay
+#                                      # machine c, behind a router that holds every
+#                                      # packet 40 ms each way: a relay 80 ms further off
 #   TERM_BENCH_OUT=/tmp/tb scripts/term-bench.sh
 #                                      # the output directory
 #
@@ -84,6 +87,7 @@ bound TERM_BENCH_MB 0.1 256
 bound TERM_BENCH_RUNS 1 50
 bound TERM_BENCH_ATTACHES 1 20
 bound TERM_BENCH_TERMINALS 2 200
+bound TERM_BENCH_DELAY 0 200
 
 DEFAULT_OUT="$REPO_ROOT/e2e/bench-out"
 OUT="${TERM_BENCH_OUT:-$DEFAULT_OUT}"

@@ -70,7 +70,7 @@ func serveHere(t *testing.T, mod func(*Config)) (h *holderProc, stop func()) {
 	cfg := Config{Socket: filepath.Join(root, "run", "holder.sock"),
 		User:      hostuser.Account{UID: uint32(os.Getuid()), Home: filepath.Join(root, "home"), Shell: "/bin/sh"},
 		NewScreen: func(cols, rows uint16) (Screen, error) { return newStandIn(cols, rows), nil },
-		Env:       []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="}}
+		Env:       []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="}, Limits: Limits{Lag: testLag}}
 	if onEmulator(t) {
 		emulator, done := Emulator(screen.Limits{})
 		t.Cleanup(done)

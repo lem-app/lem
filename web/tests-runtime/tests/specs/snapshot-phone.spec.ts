@@ -47,6 +47,11 @@ test('a drag scrolls the snapshot\'s scrollback; over a full-screen program it a
   await expect(f.locator('.lem-history')).toBeHidden();
 
   await host('do=fresh&lines=100&alt=1');
+  // Scrolled up, a fresh snapshot waits for the bottom: the place read stays.
+  await page.waitForTimeout(500);
+  await expect(rows).toContainText(`snap-${600 - g.rows} of 600`);
+  await expect(rows).not.toContainText('fresh full screen');
+  await f.evaluate(() => (window as unknown as { __lemT: { term: { scrollToBottom(): void } } }).__lemT.term.scrollToBottom());
   await expect(rows).toContainText('fresh full screen');
   await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 18 * ch }, { steps: 20 });
   await page.waitForTimeout(500);

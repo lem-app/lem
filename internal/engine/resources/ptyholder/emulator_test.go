@@ -102,6 +102,23 @@ func (c *counted) Composed() []byte {
 	return fmt.Appendf(snap, "\x1b_account %d %d\x1b\\", c.ground, c.hash)
 }
 
+// ComposedScreen is the emulator's screen alone, marked so that a follower can tell it from
+// a whole snapshot.
+func (c *counted) ComposedScreen() []byte {
+	q, ok := c.Screen.(screenAlone)
+	if !ok {
+		return c.Composed()
+	}
+	snap := q.ComposedScreen()
+	if snap == nil {
+		return nil
+	}
+	return fmt.Appendf(snap, "%s\x1b_account %d %d\x1b\\", screenMark, c.ground, c.hash)
+}
+
+// screenMark is in a counted screen's snapshot of the screen alone.
+const screenMark = "\x1b_screen\x1b\\"
+
 var accountRe = regexp.MustCompile(`\x1b_account (\d+) (\d+)\x1b\\$`)
 
 // snapAccount is the offset a snapshot stands at and the hash of the output before it, as
@@ -133,7 +150,7 @@ func TestOnTheEmulator(t *testing.T) {
 		{"ViewSubscriptionCannotTypeResizeOrSignal", TestViewSubscriptionCannotTypeResizeOrSignal},
 		{"TerminalContentsNeverReachDiskOrLog", TestTerminalContentsNeverReachDiskOrLog},
 		{"OutputFloodStaysWithinTheBounds", TestOutputFloodStaysWithinTheBounds},
-		{"SlowSubscriberSlowsTheReader", TestSlowSubscriberSlowsTheReader},
+		{"SlowSubscriberSkipsAhead", TestSlowSubscriberSkipsAhead},
 		{"TerminalFloodStaysWithinTheBounds", TestTerminalFloodStaysWithinTheBounds},
 		{"ViewersCannotKeepTheTypistOut", TestViewersCannotKeepTheTypistOut},
 		{"StalledViewersCostTheTypistNothing", TestStalledViewersCostTheTypistNothing},
@@ -659,7 +676,8 @@ func TestNoSnapshotIsNotABlankScreen(t *testing.T) {
 	h.create(id)
 	ty, f := h.typist(id)
 	run(t, ty, f, `echo up$((1))`, "up1")
-	none.Store(4)
+	// More refusals than the subscriber looks again in the wait below.
+	none.Store(60)
 	v, err := h.c.View(ctx(t), id)
 	if err != nil {
 		t.Fatal(err)
@@ -792,42 +810,34 @@ func TestSnapshotBeingMadeHoldsNothingElse(t *testing.T) {
 	}
 }
 
-// What the reader's pace is today, pinned so that a change to it is a change here: the
-// program is read at the pace of the typist that is least behind. A typist alone is that
-// one: while it takes more in each Pause than the program is read at once, the program waits
-// for it, and it is sent every byte once and no second snapshot. Beside a typist that keeps
-// up it is not: the program runs at the other's pace, and the slow one, once more than a
-// queue behind, loses what waited for it and is sent the screen as it is and the output from
-// there on. Nothing the program wrote is missing from what it ends with.
-func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
-	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20, Pause: time.Second}
+// What the reader's pace is, pinned so that a change to it is a change here: the program is
+// read as fast as it writes, whatever its subscribers take. A typist that takes less than the
+// program writes, alone or beside one that keeps up, falls behind once more than its lag is
+// waiting, loses what waited for it and is sent the screen as it is and the output from there
+// on. Nothing the program wrote is missing from what it ends with.
+func TestProgramIsNotHeldBackByATypist(t *testing.T) {
+	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20}
 	t.Run("alone", func(t *testing.T) {
 		h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
 		id := termID()
 		h.create(id)
 		ty, f := h.typist(id)
-		// 400 KiB a second, where the reader, held back, reads at most 32 KiB in each Pause.
+		// 400 KiB a second, of a program that writes many times that.
 		f.rest.Store(int64(2500 * time.Microsecond))
-		want := flood(t, ty, 12000)
+		want := flood(t, ty, 40000)
 		total := h.settled(id, want, f)
 		fresh := h.viewer(id)
 		h.settled(id, want, f, fresh)
-		st, err := h.c.Stats(ctx(t))
-		if err != nil {
-			t.Fatal(err)
-		}
 		n, hash := f.state()
 		fn, fh := fresh.state()
 		f.mu.Lock()
 		output, first := f.output, f.first
 		f.mu.Unlock()
-		// Every byte after its first snapshot's offset, as output: none came in a second.
-		if f.snapshots() != 1 || first+output != total || n != total || fn != total || hash != fh || f.failed() != nil {
-			t.Errorf("a slow typist alone was sent %d snapshots, the first at %d, and %d of %d bytes as output (%v); it has %d with hash %x, a fresh snapshot %d with %x",
-				f.snapshots(), first, output, total, f.failed(), n, hash, fn, fh)
+		if f.snapshots() < 2 || first+output >= total {
+			t.Errorf("a slow typist alone was sent %d snapshots, the first at %d, and %d of %d bytes as output: the program waited for it", f.snapshots(), first, output, total)
 		}
-		if st.Pauses == 0 {
-			t.Errorf("the reader never waited for the typist (%+v): the test shows nothing", st)
+		if n != total || fn != total || hash != fh || f.failed() != nil {
+			t.Errorf("the slow typist ends with %d bytes and hash %x (%v); a fresh snapshot has %d with %x; the screen %d", n, hash, f.failed(), fn, fh, total)
 		}
 	})
 	t.Run("beside a typist that keeps up", func(t *testing.T) {
@@ -869,12 +879,11 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 	})
 }
 
-// A typist that stalled and waits on a snapshot has little on its way. That does not make it
-// the one the program runs for: beside it a typist in step is waited for as it is alone, and
-// is sent every byte once and no second snapshot. Pause is far longer than the machine could
-// keep the reader here from its turn, so nothing but the rule decides.
-func TestStalledTypistDoesNotSetThePace(t *testing.T) {
-	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20, Pause: 30 * time.Second}
+// A typist that stalled holds back neither the program nor a typist that reads: that one never
+// falls behind for what waits for the other, only for its own reader on a machine too busy to
+// run it, and the stalled one, once it reads again, is sent the screen as it stands.
+func TestStalledTypistHoldsNoOneBack(t *testing.T) {
+	lim := Limits{SubQueue: 1 << 20, TerminalQueue: 4 << 20, MachineQueue: 8 << 20, Snapshots: 64 << 20, Lag: 1 << 20}
 	h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
 	id := termID()
 	h.create(id)
@@ -885,15 +894,11 @@ func TestStalledTypistDoesNotSetThePace(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = stalled.Close() })
 	waitFor(t, "the second typist", func() bool { return h.status(id).Subscribers == 2 })
-	// Nothing reads the second one. The first takes its time over each read.
-	f.rest.Store(int64(time.Millisecond))
+	// Nothing reads the second one.
 	want := flood(t, ty, 30000)
-	total := h.settled(id, want, f)
-	f.mu.Lock()
-	output, first := f.output, f.first
-	f.mu.Unlock()
-	if f.snapshots() != 1 || first+output != total || f.failed() != nil {
-		t.Errorf("beside a stalled typist the one in step was sent %d snapshots and %d of %d bytes as output (%v)", f.snapshots(), first+output, total, f.failed())
+	h.settled(id, want, f)
+	if st, err := h.c.Stats(ctx(t)); err != nil || st.TypistsCrowdedOut != 0 || f.failed() != nil {
+		t.Errorf("beside a stalled typist the one that reads fell behind %d times for it (%v, %v)", st.TypistsCrowdedOut, err, f.failed())
 	}
 	// And the stalled one did fall out, or the test shows nothing.
 	late := h.joined(follow(&stalled.View))
@@ -980,8 +985,8 @@ func watch(t *testing.T, h *holderProc, pool *screen.Pool) (stop func() (poolPea
 // The pin for the control that a flood of output stays under a terminal's memory limit
 // through the holder. The planted attack: a program that writes many times what a terminal
 // may hold. The control: the terminal's screen never holds more than its limit; the program
-// is read no faster than the emulator takes it; and no byte is dropped on the way to a
-// subscriber that reads.
+// is read no faster than the emulator takes it; and a subscriber that reads ends with every
+// byte, though it may have skipped ahead on the way when it fell behind.
 func TestOutputFloodStaysUnderTheTerminalLimit(t *testing.T) {
 	lim := screen.Limits{Terminal: 8 << 20, Machine: 64 << 20}
 	h, pool := pooled(t, lim, Limits{})
@@ -1005,7 +1010,7 @@ func TestOutputFloodStaysUnderTheTerminalLimit(t *testing.T) {
 		t.Errorf("the screen took %d bytes, the program wrote %d: output was dropped", total, want)
 	}
 	n, hash := f.state()
-	if fn, fh := fresh.state(); n != total || fn != total || hash != fh || f.snapshots() != 1 {
+	if fn, fh := fresh.state(); n != total || fn != total || hash != fh {
 		t.Errorf("the subscriber that read has %d bytes with hash %x after %d snapshots; a fresh snapshot %d with %x; the screen %d",
 			n, hash, f.snapshots(), fn, fh, total)
 	}
@@ -1078,6 +1083,10 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	v := h.viewer(id)
 	want := flood(t, ty, 300000)
 	h.settled(id, want, f, v)
+	// Either may have skipped ahead in the flood: nothing is owed to either before the resize,
+	// the history it skipped sent, so that every snapshot after it is the resize's.
+	waitFor(t, "every subscriber's history", func() bool { return f.owesNothing() && v.owesNothing() })
+	fs, vs := f.snapshots(), v.snapshots()
 	if err := ty.Resize(132, 50); err != nil {
 		t.Fatal(err)
 	}
@@ -1094,10 +1103,185 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	if n, hsh := fresh.state(); n != total || hsh != fh || !f.saw("size=50 132") {
 		t.Errorf("after the resize a fresh snapshot stands at %d of %d, hash %x for %x; the program says %q", n, total, hsh, fh, f.shown()[max(0, len(f.shown())-60):])
 	}
-	if f.snapshots() != 1 || v.snapshots() != 1 {
-		t.Errorf("the resize cost the subscribers a snapshot: %d, %d", f.snapshots(), v.snapshots())
+	if f.snapshots() != fs || v.snapshots() != vs {
+		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d", f.snapshots(), v.snapshots(), fs, vs)
 	}
 	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 0 {
 		t.Errorf("the screen failed in the resize: %+v", st)
 	}
+}
+
+// A typist sent the screen alone while it was behind is sent the scrollback it skipped once it
+// has kept up, though the program never stops writing for long: a program that prints a line
+// every millisecond or two, as a busy log does, leaves it no pause.
+func TestAReaderThatKeptUpIsSentTheScrollbackThoughTheProgramNeverPauses(t *testing.T) {
+	h, _ := pooled(t, screen.Limits{}, Limits{SubQueue: 64 << 10, Lag: 64 << 10})
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	// Slow while the program floods, so that it falls behind; the program then goes straight
+	// on to a line every millisecond or so.
+	f.rest.Store(int64(2 * time.Millisecond))
+	line := strings.Repeat("0123456789abcdef", 4)
+	if err := ty.Input([]byte(h.script("steady.sh", "yes "+line+" | head -n 20000; i=0; while [ $i -lt 4000 ]; do echo \"steady $i\"; i=$((i+1)); sleep 0.001; done; echo steady-$((1))-done") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the screen alone", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.screens > 0 })
+	f.rest.Store(0)
+	waitFor(t, "the steady lines", func() bool { return f.saw("steady 10") })
+	began := time.Now()
+	waitFor(t, "a whole snapshot while the program goes on", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return bytes.Contains(f.lastWhole, []byte(line)) || bytes.Contains(f.text, []byte("steady-1-done"))
+	})
+	f.mu.Lock()
+	whole, done := bytes.Contains(f.lastWhole, []byte(line)), bytes.Contains(f.text, []byte("steady-1-done"))
+	f.mu.Unlock()
+	if !whole || done {
+		t.Fatalf("the reader kept up and had no scrollback until the program ended")
+	}
+	if d := time.Since(began); d > 2*time.Second {
+		t.Errorf("the scrollback came %v after the reader caught up", d)
+	}
+}
+
+// At the end of a slow link, a program that writes in bursts is sent as output first: after
+// the first whole snapshot, those that bring back the scrollback take no more than a third of
+// the bytes, or of the time, whether the bursts are a twentieth of a second apart, half a
+// second or two seconds, and every pause is one.
+func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
+	for _, c := range []struct {
+		gap    string
+		atOnce bool
+	}{{"0.05", false}, {"0.5", false}, {"2", false}, {"0.05", true}, {"0.5", true}, {"2", true}} {
+		gap := c.gap
+		name := gap
+		if c.atOnce {
+			// A reader that takes a snapshot whole at once, and then output at its pace: the
+			// writes after a whole one wait only once buffers ahead have filled.
+			name += " snapshots at once"
+		}
+		t.Run(name, func(t *testing.T) {
+			// Each is some twenty seconds of a program's time, and they share nothing.
+			t.Parallel()
+			h, _ := pooled(t, screen.Limits{}, Limits{})
+			id := termID()
+			h.create(id)
+			ty, f := h.typist(id)
+			// A scrollback worth sending.
+			want := flood(t, ty, 8000)
+			h.settled(id, want, f)
+			// About 200 KB a second: it rests 5 ms for every KiB.
+			const rate = 1024 / 0.005
+			f.rest.Store(int64(5 * time.Millisecond))
+			f.snapAtOnce.Store(c.atOnce)
+			g, _ := strconv.ParseFloat(gap, 64)
+			// 1500 lines are some 140 KB, more than may wait for a reader: it falls behind.
+			bursts := int(20/(g+0.05)) + 1
+			began := time.Now()
+			if err := ty.Input([]byte(h.script("bursts.sh", fmt.Sprintf(`n=0; while [ $n -lt %d ]; do yes "burst line $n, as long as a line of a build log that names a file and what was done to it" | head -n 1500; sleep %s; n=$((n+1)); done; echo bursts-$((1))-done`, bursts, gap)) + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			// The end may come as output or in a snapshot.
+			waitFor(t, "the bursts to end", func() bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return bytes.Contains(f.text, []byte("bursts-1-done")) || bytes.Contains(f.lastSnap, []byte("bursts-1-done"))
+			})
+			end := time.Now()
+			f.mu.Lock()
+			var first time.Time
+			var out uint64
+			wholes := 0
+			for _, w := range f.wholeLog {
+				if w.at.Before(began) {
+					continue
+				}
+				if first.IsZero() {
+					first, out = w.at, w.output
+					continue
+				}
+				wholes += w.n
+			}
+			out = f.output - out
+			screens := f.screens
+			f.mu.Unlock()
+			if screens == 0 {
+				t.Fatal("the reader never fell behind: the test shows nothing")
+			}
+			if first.IsZero() {
+				t.Logf("no whole snapshot while the program wrote; %d bytes of output", out)
+			} else {
+				took := time.Duration(float64(wholes) / rate * float64(time.Second))
+				after := end.Sub(first)
+				t.Logf("after the first whole snapshot: %d bytes of output, %d of whole snapshots taking %v of %v", out, wholes, took, after)
+				if wholes*3 > (int(out)+wholes)*1 && took*3 > after {
+					t.Errorf("whole snapshots took %d of %d bytes and %v of %v: the scrollback is in the way of the output", wholes, int(out)+wholes, took, after)
+				}
+			}
+			// Once the program has stopped, for longer than the last whole snapshot took and a
+			// second at least, the scrollback comes, however long the wait it was owed: within
+			// that and the time it takes to be taken, a few seconds more on a busy machine.
+			f.mu.Lock()
+			took := time.Second
+			if n := len(f.wholeLog); n > 0 {
+				took = max(took, time.Duration(float64(f.wholeLog[n-1].n)/rate*float64(time.Second)))
+			}
+			f.mu.Unlock()
+			deadline := end.Add(2*took + 5*time.Second)
+			for {
+				f.mu.Lock()
+				done := bytes.Contains(f.lastWhole, []byte("bursts-1-done"))
+				f.mu.Unlock()
+				if done {
+					t.Logf("the scrollback came %v after the program stopped; the last whole snapshot took %v", time.Since(end).Round(time.Millisecond), took)
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the program stopped %v ago and the scrollback has not come; the last whole snapshot took %v", time.Since(end), took)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// A typist that fell behind once, in a burst, and then keeps up with a program that writes a
+// little at a time, faster than a millisecond apart, is sent its scrollback within a few
+// seconds, whether it reads fast or slowly: the program's trickle is no measure of its link.
+func TestATrickleIsNotTakenForTheLinksPace(t *testing.T) {
+	for _, after := range []time.Duration{0, 2 * time.Millisecond} {
+		t.Run(fmt.Sprintf("reading at %v a KiB", after), func(t *testing.T) { trickle(t, after) })
+	}
+}
+
+func trickle(t *testing.T, after time.Duration) {
+	h, _ := pooled(t, screen.Limits{}, Limits{})
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	f.rest.Store(int64(2 * time.Millisecond))
+	line := strings.Repeat("0123456789abcdef", 4)
+	tick := `perl -MTime::HiRes=usleep -e '$|=1; for (1..15000) { print "tick $_\n"; usleep(700) } print "ticks-", 1, "-done\n"'`
+	if err := ty.Input([]byte("yes " + line + " | head -n 22000; " + tick + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the screen alone", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.screens > 0 })
+	f.rest.Store(int64(after))
+	waitFor(t, "the ticks", func() bool { return f.saw("tick ") })
+	began := time.Now()
+	for {
+		f.mu.Lock()
+		whole, done := bytes.Contains(f.lastWhole, []byte(line)), bytes.Contains(f.text, []byte("ticks-1-done"))
+		f.mu.Unlock()
+		if whole {
+			break
+		}
+		if done || time.Since(began) > 7*time.Second {
+			t.Fatalf("the typist kept up for %v and had no scrollback", time.Since(began))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Logf("the scrollback came %v after the typist caught up", time.Since(began))
 }

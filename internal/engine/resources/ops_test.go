@@ -401,6 +401,9 @@ func TestRestartAndLost(t *testing.T) {
 	// run announces itself, which is all it takes for the record to say lost.
 	id2 := e.createTerminal("u")
 	s2, _ := e.attach(id2)
+	// Read as a frame reads: the engine holds two DATs for an attachment, and one whose browser
+	// takes nothing is left with its push until the browser does.
+	collect(s2)
 	e.hold.stop()
 	select {
 	case <-s2.Done():

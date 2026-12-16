@@ -370,8 +370,9 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 
 // The library fails in the new instance a terminal is moved to while its
 // scrollback is cut. That is not the terminal's failure: it stays where it
-// was and is cut the next time. The control: the subscriber that reads is
-// sent every byte and no second snapshot, and the log has nothing to say.
+// was and is cut the next time. The control: no
+// screen is begun again, the subscriber that reads has all of the output,
+// and the log has nothing to say.
 // What the screen holds afterwards is not looked at: it stays under the
 // machine's limit whether or not a later cut is taken.
 func TestFailedCutOfScrollbackCostsSubscribersNothing(t *testing.T) {
@@ -397,8 +398,9 @@ func TestFailedCutOfScrollbackCostsSubscribersNothing(t *testing.T) {
 	if hits() != 3 {
 		t.Fatalf("the cut failed %d times of the 3 planted: the test shows nothing", hits())
 	}
-	if g := f.get(); g.snaps != 1 || g.err != nil || g.all < lines*uint64(len(line)+2) {
-		t.Errorf("the subscriber that read was sent %d snapshots and %d bytes of output (%v); the program wrote %d", g.snaps, g.all, g.err, lines*(len(line)+2))
+	st, err := h.c.Stats(context.Background())
+	if g := f.get(); err != nil || st.ScreenRestarts != 0 || g.err != nil || ti.Output < lines*uint64(len(line)+2) {
+		t.Errorf("%d screens were begun again (%v), the subscriber: %v; %d bytes of output, the program wrote %d", st.ScreenRestarts, err, g.err, ti.Output, lines*(len(line)+2))
 	}
 	if ti.Lost || !ti.Running {
 		t.Errorf("the terminal after the failures: %+v", ti)

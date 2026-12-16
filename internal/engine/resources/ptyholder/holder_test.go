@@ -63,6 +63,11 @@ type testConfig struct {
 	Env []string `json:"-"`
 }
 
+// A test's own reader is sent every byte unless it is far behind: it reads in step with a
+// program that the stand-in screen lets run at the PTY's own pace, and a test that would see
+// a subscriber skip ahead sets a lag of its own.
+const testLag = 8 << 20
+
 func TestMain(m *testing.M) {
 	// First: a probe runs in a terminal of a holder that was itself started by its variable.
 	if to := os.Getenv(probeEnv); to != "" {
@@ -103,6 +108,9 @@ func holderMain(js string) int {
 			}
 			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, pad: tc.SnapshotPad}, nil
 		}
+	}
+	if tc.Limits.Lag == 0 {
+		tc.Limits.Lag = testLag
 	}
 	acct := hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}
 	adjust := func(cfg *Config) {
@@ -380,6 +388,8 @@ type follower struct {
 	// How long it rests for each KiB it is sent, in nanoseconds: a subscriber that reads
 	// slowly, at so many bytes a second whatever the size of what arrives at once.
 	rest atomic.Int64
+	// It takes a snapshot whole at once, and rests only for output.
+	snapAtOnce atomic.Bool
 	// The bytes it was sent as output, whatever snapshots came between.
 	output uint64
 	// The offset its first snapshot stood at: what the shell had printed before the
@@ -388,6 +398,21 @@ type follower struct {
 	exit  *Event
 	err   error
 	done  chan struct{}
+	// Snapshots of the screen alone and whole ones, and the bytes of each, from a counted
+	// screen; the last whole one's text.
+	screens, wholes         int
+	screenBytes, wholeBytes int
+	lastWhole, lastSnap     []byte
+	// Each whole snapshot as it came: when, its size, and the output before it.
+	wholeLog []wholeSeen
+	// Its last snapshot was the screen alone: history is owed to it.
+	lastScreen bool
+}
+
+type wholeSeen struct {
+	at     time.Time
+	n      int
+	output uint64
 }
 
 func follow(v *View) *follower {
@@ -416,6 +441,18 @@ func follow(v *View) *follower {
 				f.count, f.hash, f.text = g, hsh, nil
 				f.cols, f.rows, f.title, f.held = ev.Cols, ev.Rows, ev.Title, ev.Held
 				f.snaps++
+				f.lastSnap = ev.Data
+				if bytes.Contains(ev.Data, []byte(screenMark)) {
+					f.screens++
+					f.screenBytes += len(ev.Data)
+					f.lastScreen = true
+				} else {
+					f.lastScreen = false
+					f.wholes++
+					f.wholeBytes += len(ev.Data)
+					f.lastWhole = ev.Data
+					f.wholeLog = append(f.wholeLog, wholeSeen{at: time.Now(), n: len(ev.Data), output: f.output})
+				}
 			case EventOutput:
 				f.hash = fnv(f.hash, ev.Data)
 				f.count += uint64(len(ev.Data))
@@ -435,7 +472,7 @@ func follow(v *View) *follower {
 				return
 			}
 			f.mu.Unlock()
-			if d := f.rest.Load(); d > 0 {
+			if d := f.rest.Load(); d > 0 && !(ev.Kind == EventSnapshot && f.snapAtOnce.Load()) {
 				time.Sleep(time.Duration(d) * time.Duration(len(ev.Data)) / 1024)
 			}
 		}
@@ -453,6 +490,19 @@ func (f *follower) saw(s string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return bytes.Contains(f.text, []byte(s))
+}
+
+// owesNothing says that its last snapshot was a whole one: it is owed no history.
+func (f *follower) owesNothing() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.lastScreen
+}
+
+func (f *follower) sawInSnapshot(s string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return bytes.Contains(f.lastSnap, []byte(s))
 }
 
 func (f *follower) shown() string {
@@ -551,7 +601,8 @@ func run(t *testing.T, ty *Typist, f *follower, command, mark string) {
 	if err := ty.Input([]byte(command + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, fmt.Sprintf("%q after %q", mark, command), func() bool { return f.saw(mark) })
+	// The mark may come as output or, to a subscriber that skipped ahead, in a snapshot.
+	waitFor(t, fmt.Sprintf("%q after %q", mark, command), func() bool { return f.saw(mark) || f.sawInSnapshot(mark) })
 }
 
 func TestCreateTypeResizeExit(t *testing.T) {
@@ -1105,10 +1156,6 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	if st.SnapshotsPeak > lim.Snapshots || st.SnapshotsPeak < int64(pad) {
 		t.Errorf("snapshots on their way: at most %d, bound %d, one is %d", st.SnapshotsPeak, lim.Snapshots, pad)
 	}
-	// The subscriber that reads was sent one snapshot, whole, and the stream after it.
-	if n := f.snapshots(); n != 1 {
-		t.Errorf("the reading subscriber was sent %d snapshots", n)
-	}
 	if total < want || total > want+4096 {
 		t.Errorf("the screen took %d bytes, the program wrote %d: output was dropped", total, want)
 	}
@@ -1118,11 +1165,11 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	}
 }
 
-// A typist that reads, but slower than the program writes, slows the program rather than
-// losing its place: the shell's output is read later, and the typist is sent every byte after
-// its one snapshot. A viewer that reads fast does not take that away.
-func TestSlowSubscriberSlowsTheReader(t *testing.T) {
-	h := startHolder(t, func(tc *testConfig) { tc.Limits = Limits{SubQueue: 64 << 10, Pause: 200 * time.Millisecond} })
+// A typist that reads, but slower than the program writes, does not slow the program: it falls
+// behind, is sent the screen as it stands, and ends with what a subscriber that kept up has. A
+// viewer that reads fast is sent every byte beside it.
+func TestSlowSubscriberSkipsAhead(t *testing.T) {
+	h := startHolder(t, func(tc *testConfig) { tc.Limits = Limits{SubQueue: 64 << 10, Lag: 64 << 10} })
 	id := termID()
 	h.create(id)
 	ty, err := h.c.Type(ctx(t), id)
@@ -1131,9 +1178,6 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 	}
 	defer ty.Close()
 	fast := h.viewer(id)
-	if st, _ := h.c.Stats(ctx(t)); st.Pauses != 0 {
-		t.Fatalf("pauses before any output: %+v", st)
-	}
 	want := flood(t, ty, 30000)
 	var count, hash uint64
 	snaps := 0
@@ -1152,28 +1196,28 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 		}
 	}
-	st, err := h.c.Stats(ctx(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("%d snapshots; %+v", snaps, st)
-	// The viewer may fall behind, and the holder counts it: nothing waits for a viewer.
-	if snaps != 1 {
-		t.Errorf("the slow typist fell behind: it was sent %d snapshots", snaps)
-	}
-	if st.Pauses == 0 {
-		t.Errorf("the reader never waited for the slow typist: %+v", st)
-	}
 	total := h.settled(id, want, fast)
 	for count < total {
 		ev, err := ty.Next()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == EventOutput {
+		switch ev.Kind {
+		case EventSnapshot:
+			count, hash, _ = snapAccount(ev.Data)
+			snaps++
+		case EventOutput:
 			count += uint64(len(ev.Data))
 			hash = fnv(hash, ev.Data)
 		}
+	}
+	st, err := h.c.Stats(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d snapshots; %+v", snaps, st)
+	if snaps < 2 {
+		t.Errorf("the slow typist was sent every byte: the program waited for it")
 	}
 	if fc, fh := fast.state(); count != fc || hash != fh {
 		t.Errorf("the slow typist has %d bytes with hash %x, the fast viewer %d with %x", count, hash, fc, fh)
@@ -1226,9 +1270,10 @@ func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 	if st.QueuedPeak < lim.MachineQueue/2 {
 		t.Errorf("the flood never neared the machine's bound (%d): the test shows nothing", st.QueuedPeak)
 	}
-	// Twelve stalled viewers are owed more snapshots than the bound: past it they wait. One
-	// typist's snapshot may pass the bound, so that no typist is kept out by it.
-	if st.SnapshotsPeak > lim.Snapshots+pad+(64<<10) || (st.SnapshotsPeak < lim.Snapshots/2 && !onEmulator(t)) {
+	// Twelve stalled viewers are owed more snapshots than the bound: past it they wait. Each
+	// terminal's first may pass it, up to twice the bound in all (Server.admit), and with a
+	// slow machine's six floods at once more than one does.
+	if st.SnapshotsPeak > 2*lim.Snapshots || (st.SnapshotsPeak < lim.Snapshots/2 && !onEmulator(t)) {
 		t.Errorf("snapshots on their way: at most %d, bound %d", st.SnapshotsPeak, lim.Snapshots)
 	}
 }

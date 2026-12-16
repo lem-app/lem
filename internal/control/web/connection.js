@@ -18,6 +18,15 @@ export const SWSP_CHUNK_SIZE = 16384;
 const FRAME_HEADER = 8;
 const MAX_MESSAGE = 65535;
 const MAX_FRAME_PAYLOAD = MAX_MESSAGE - FRAME_HEADER;
+// An adaptive window (a terminal's output) grants what the stream is taking now for lagMs, or for
+// twice the link's round trip, whichever is longer: enough that the link never waits for a grant,
+// and little more, because whatever is granted and not yet drawn is how far the screen is behind
+// the program. The rate is measured over spans of rateMs. A round trip timed while bytes are
+// queued ahead is the queue's as much as the link's, so every probeMs one grant waits until all
+// that was granted has arrived, and the round trip after it, with nothing in flight, is the
+// link's own: a pause of one round trip in ten seconds. A window shrinks by at most a tenth a
+// span, so a pause in the output does not leave the next burst a small one.
+export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 50, rateMs: 100, probeMs: 10000, rttMax: 1000, shrink: 0.9 });
 // How soon a window update the channel would not take is offered again: at first, and at most.
 const WINDOW_UPDATE_RETRY_MS = 250;
 const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
@@ -183,7 +192,18 @@ function shimMessage(m) {
 // credit.
 // Must match the Go connector's stream.
 export class StreamCredit {
-    constructor() {
+    constructor(adaptive = false, now = () => performance.now()) {
+        this.adaptive = adaptive;
+        this.now = now;
+        this.window = STREAM_WINDOW;
+        this.rateAt = -1;
+        this.rateFrom = 0;
+        // The link's round trip, 0 before it was timed; when the grant being timed went out, and
+        // when the next is to be.
+        this.rtt = 0;
+        this.probeAt = -1;
+        this.probeFrom = 0;
+        this.probeDue = 0;
         this.sendLimit = STREAM_WINDOW;  // the SYN opens both directions
         this.sent = 0;
         this.receiveLimit = STREAM_WINDOW;
@@ -228,6 +248,13 @@ export class StreamCredit {
     // An overrun is logged and kept, not dropped: dropping would corrupt the stream.
     arrived(bytes, streamId) {
         this.received += bytes;
+        // The first byte past what was granted before the probe is the first the probe's grant
+        // let through. A sample longer than rttMax is a sender that had nothing to send.
+        if (this.probeAt >= 0 && this.received > this.probeFrom) {
+            const rtt = this.now() - this.probeAt;
+            if (rtt <= ADAPT.rttMax) this.rtt = rtt;
+            this.probeAt = -1;
+        }
         if (this.received > this.receiveLimit && !this.overrun) {
             this.overrun = true;
             console.warn(`[Connection] stream ${streamId}: peer sent past its window ` +
@@ -237,10 +264,49 @@ export class StreamCredit {
 
     consume(bytes) {
         this.consumed += bytes;
-        if (this.consumed - this.lastUpdate < STREAM_WINDOW_UPDATE_AT) return 0;
+        if (!this.adaptive) {
+            if (this.consumed - this.lastUpdate < STREAM_WINDOW_UPDATE_AT) return 0;
+            this.lastUpdate = this.consumed;
+            this.receiveLimit = this.consumed + STREAM_WINDOW;
+            return this.receiveLimit;
+        }
+        const t = this.now();
+        this.adapt(t);
+        // A sender stops at the first frame that does not fit in what it was granted, so one
+        // whose bytes are all here but less than a frame's worth may be waiting for a grant: it
+        // is given one, whatever the window was when the last grant went.
+        const drained = this.receiveLimit - this.received < MAX_FRAME_PAYLOAD;
+        if (this.consumed - this.lastUpdate < this.window / 4 && !drained) return 0;
+        const probe = t >= this.probeDue;
+        // Waits for what was granted to arrive; a sender with no more to send needs no grant.
+        if (probe && !drained) return 0;
+        // Never lower than granted already: a grant cannot be taken back.
+        // Whole bytes: the engine refuses a grant that is not.
+        const limit = Math.max(this.receiveLimit, Math.floor(this.consumed + this.window));
+        if (limit === this.receiveLimit) return 0;
+        if (probe) {
+            this.probeFrom = this.receiveLimit;
+            this.probeAt = t;
+            this.probeDue = t + ADAPT.probeMs;
+        }
         this.lastUpdate = this.consumed;
-        this.receiveLimit = this.consumed + STREAM_WINDOW;
-        return this.receiveLimit;
+        this.receiveLimit = limit;
+        return limit;
+    }
+
+    adapt(t) {
+        if (this.rateAt < 0) {
+            this.rateAt = t;
+            this.rateFrom = this.consumed;
+            return;
+        }
+        const span = t - this.rateAt;
+        if (span < ADAPT.rateMs) return;
+        const rate = (this.consumed - this.rateFrom) / span;
+        this.rateAt = t;
+        this.rateFrom = this.consumed;
+        const want = rate * Math.max(ADAPT.lagMs, 2 * this.rtt);
+        this.window = Math.round(Math.min(ADAPT.max, Math.max(ADAPT.min, want, this.window * ADAPT.shrink)));
     }
 }
 
@@ -351,8 +417,10 @@ export class SwspChannel {
     }
 
     // Called as the SYN goes out: the SYN opens the initial window in both directions.
-    openCredit(streamId) {
-        if (this.flowControl) this.credit.set(streamId, new StreamCredit());
+    // adaptive: the window follows what the stream takes (ADAPT) instead of standing at its
+    // most. Grants only ever rise, so a peer of any version takes them as they come.
+    openCredit(streamId, { adaptive = false } = {}) {
+        if (this.flowControl) this.credit.set(streamId, new StreamCredit(adaptive));
     }
 
     async sendOnStream(streamId, flags, payload) {

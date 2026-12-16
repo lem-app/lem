@@ -91,9 +91,12 @@ func TestViewersCannotKeepTheTypistOut(t *testing.T) {
 }
 
 // Viewers that take nothing fill their own part of the terminal's bound and no more: the
-// typist, which reads, is never made to fall behind for them.
+// typist, which reads, is never made to fall behind for them. Its own queue is one a reader in
+// step keeps under: the program is not held back for it. A machine too busy to run the typist's
+// reader may make it fall behind for its own queue, as it would with no viewer at all: what
+// counts is that it is never crowded out by the viewers' output.
 func TestStalledViewersCostTheTypistNothing(t *testing.T) {
-	lim := Limits{SubQueue: 64 << 10, TerminalQueue: 256 << 10}
+	lim := Limits{SubQueue: 1 << 20, TerminalQueue: 4 << 20}
 	h := startHolder(t, func(tc *testConfig) { tc.Limits = lim })
 	id := termID()
 	h.create(id)
@@ -110,8 +113,8 @@ func TestStalledViewersCostTheTypistNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%+v", st)
-	if n := f.snapshots(); n != 1 {
-		t.Errorf("the typist was sent %d snapshots: it fell behind for the viewers", n)
+	if st.TypistsCrowdedOut != 0 {
+		t.Errorf("the typist fell behind %d times for the viewers (%d snapshots)", st.TypistsCrowdedOut, f.snapshots())
 	}
 	if st.QueuedPeakOfTerm > lim.TerminalQueue || st.QueuedPeakOfTerm < lim.SubQueue {
 		t.Errorf("waiting for the terminal's subscribers: at most %d, bound %d", st.QueuedPeakOfTerm, lim.TerminalQueue)
@@ -123,7 +126,7 @@ func TestStalledViewersCostTheTypistNothing(t *testing.T) {
 }
 
 // A snapshot many times a subscriber's queue arrives whole while the program floods: what the
-// program writes after it does not throw it away, and the reader waits for the typist's.
+// program writes after it does not throw it away.
 func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 	pad := 3 << 20
 	if onEmulator(t) {
@@ -146,8 +149,9 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 	_, late := h.typist(id)
 	v := h.viewer(id)
 	total := h.settled(id, want, late, v)
-	// A subscriber that falls behind is given a snapshot no more often than the gap allows.
-	most := 2 * (int64(time.Since(began)/lim.ResyncGap) + 1)
+	// A subscriber that falls behind is given a snapshot no more often than the gap allows,
+	// and once more when the output stops.
+	most := 2 * (int64(time.Since(began)/lim.ResyncGap) + 2)
 	st, err := h.c.Stats(ctx(t))
 	if err != nil {
 		t.Fatal(err)
@@ -156,14 +160,11 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 	if st.SnapshotsPeak < int64(pad) {
 		t.Fatalf("no snapshot of %d bytes was on its way (%d): the test shows nothing", pad, st.SnapshotsPeak)
 	}
-	if n := late.snapshots(); n != 1 {
-		t.Errorf("the typist was sent %d snapshots", n)
+	if n := late.snapshots(); n < 1 {
+		t.Errorf("the typist was sent no snapshot")
 	}
 	if st.Resyncs > most {
 		t.Errorf("%d snapshots were made for two subscribers that fell behind, in %v", st.Resyncs, time.Since(began))
-	}
-	if st.Pauses == 0 {
-		t.Errorf("the reader never waited for the typist's snapshot: %+v", st)
 	}
 	lc, lh := late.state()
 	if vc, vh := v.state(); lc != total || vc != total || lh != vh {

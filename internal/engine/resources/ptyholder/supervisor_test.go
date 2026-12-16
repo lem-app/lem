@@ -9,8 +9,10 @@
 package ptyholder
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -438,6 +440,11 @@ func TestSupervisorNeverReplacesAHolderThatDoesNotAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = h.cmd.Process.Signal(syscall.SIGCONT) }()
+	// The signal is sent, not yet taken: until it has stopped it may still answer once.
+	waitFor(t, "the holder to have stopped", func() bool {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		return err == nil && bytes.HasPrefix(b[bytes.LastIndexByte(b, ')')+1:], []byte(" T"))
+	})
 	// The look that finds it out takes a while. Whoever asks meanwhile is told what is known.
 	if err := sv.sup.Ensure(ctx(t)); !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "is not answering now") {
 		t.Errorf("a holder that has just gone silent: %v", err)

@@ -47,7 +47,16 @@ func (s *Screen) TryTurn() (done func(), ok bool) {
 }
 
 // Composed is Snapshot for a caller that has the turn.
-func (s *Screen) Composed() (out []byte) {
+func (s *Screen) Composed() []byte { return s.composed(false) }
+
+// ComposedScreen is Composed without the scrollback: the screen as it
+// shows, and under a full-screen program's the primary screen without its
+// scrollback, for a reader that already has a screen drawn and is to be
+// drawn this one at once. What it leaves out comes in a whole snapshot
+// after it.
+func (s *Screen) ComposedScreen() []byte { return s.composed(true) }
+
+func (s *Screen) composed(only bool) (out []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.dead {
@@ -73,10 +82,14 @@ func (s *Screen) Composed() (out []byte) {
 			s.p.plant("snapshot", s.t)
 			i := 0
 			if s.t.alternate() {
-				out = s.under(out)
+				out = s.under(out, only)
 				i = 1
 			}
-			out = s.compose(s.t, &s.saved[i], false, out)
+			if only {
+				out = s.composeActive(&s.saved[i], out)
+			} else {
+				out = s.compose(s.t, &s.saved[i], false, out)
+			}
 			// Writing the terminal out for the copy may have grown its
 			// instance past its share.
 			s.settle()
@@ -107,7 +120,7 @@ func (s *Screen) Composed() (out []byte) {
 // the primary screen, which a browser then shows empty once the full-screen
 // program leaves; the terminal itself is as it was, and so is the next
 // snapshot's chance.
-func (s *Screen) under(out []byte) (res []byte) {
+func (s *Screen) under(out []byte, only bool) (res []byte) {
 	head := len(out)
 	eng, err := s.p.engine()
 	if err != nil {
@@ -143,7 +156,7 @@ func (s *Screen) under(out []byte) (res []byte) {
 	if c.alternate() {
 		return out
 	}
-	return s.compose(c, &s.saved[0], true, out)
+	return s.composeRows(c, &s.saved[0], true, only, out)
 }
 
 // compose appends t's active screen.
@@ -159,11 +172,25 @@ func (s *Screen) under(out []byte) (res []byte) {
 // right edge, so the rows are written as if it were on and it is turned off
 // after them.
 func (s *Screen) compose(t *term, saved *savedCursor, under bool, out []byte) []byte {
+	return s.composeRows(t, saved, under, false, out)
+}
+
+// composeActive is compose of the terminal's active screen, without its
+// scrollback.
+func (s *Screen) composeActive(saved *savedCursor, out []byte) []byte {
+	return s.composeRows(s.t, saved, false, true, out)
+}
+
+func (s *Screen) composeRows(t *term, saved *savedCursor, under, only bool, out []byte) []byte {
 	wrap := t.mode(modeWraparound)
 	if !wrap {
 		t.setMode(modeWraparound, true)
 	}
-	if under {
+	if only && under {
+		out = append(t.activeScreen(s.cols, s.rows, extrasScreen&^extraRegion, out), s.region...)
+	} else if only {
+		out = t.activeScreen(s.cols, s.rows, extrasScreen, out)
+	} else if under {
 		// The library's one scroll region is the alternate screen's
 		// now; the primary screen's is the one it had when left.
 		out = append(t.screen(extrasScreen&^extraRegion, out), s.region...)
