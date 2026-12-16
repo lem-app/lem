@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"bytes"
 	"testing"
+	"time"
 )
 
 // lagTerm is a terminal with no program and no screen, and its subscribers, for what offer
@@ -75,5 +76,36 @@ func TestACopyNeverMakesATypistFallBehind(t *testing.T) {
 	tm.offer(s, frame(msgOutput, []byte("more")), false)
 	if !s.stale {
 		t.Errorf("output past the lag did not make the typist fall behind: %d bytes waiting, lag %d", s.queued, lag)
+	}
+}
+
+// A subscriber whose connection takes its bytes slowly lags by what it takes in lagTime, not
+// by the whole of Limits.Lag: at the end of a slow link a fixed amount is seconds behind.
+func TestASlowConnectionLagsByTimeNotBytes(t *testing.T) {
+	const lag = 128 << 10
+	tm, subs := lagTerm(Limits{Lag: lag}, false)
+	s := subs[0]
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if s.lag() != lag {
+		t.Fatalf("before its pace is known a subscriber lags by %d, not %d", s.lag(), lag)
+	}
+	// 400 KB a second, each write waiting for the link.
+	for range 20 {
+		s.drained(4000, 10*time.Millisecond)
+	}
+	if want := int64(400_000 * lagTime.Seconds()); s.lag() > want+1 || s.lag() < minLag {
+		t.Errorf("at 400 KB a second a subscriber lags by %d bytes, %d is %v of it", s.lag(), want, lagTime)
+	}
+	tm.offer(s, frame(msgOutput, bytes.Repeat([]byte("y"), 30<<10)), false)
+	if !s.stale {
+		t.Errorf("30 KiB waiting for a subscriber at 400 KB a second did not make it fall behind")
+	}
+	// Writes the kernel takes at once: no measure of a pace, and the whole lag again.
+	for range 100 {
+		s.drained(4000, 0)
+	}
+	if s.lag() != lag {
+		t.Errorf("a connection that takes all at once lags by %d, not %d", s.lag(), lag)
 	}
 }

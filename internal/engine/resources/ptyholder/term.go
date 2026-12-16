@@ -145,6 +145,11 @@ const (
 	// on the program, not on output stopping.
 	staleRetry = 5 * time.Millisecond
 	heldRetry  = 50 * time.Millisecond
+	// A subscriber may lag by what it takes in lagTime, and no less than minLag; its pace is
+	// measured over writes that waited paceSpan in all, or over Lag bytes.
+	lagTime  = 50 * time.Millisecond
+	minLag   = 16 << 10
+	paceSpan = 100 * time.Millisecond
 	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
 	dryWait = 10 * time.Millisecond
 	// The send buffer of a subscriber's connection: what the kernel holds ahead of the engine
@@ -276,6 +281,11 @@ type sub struct {
 	// It has had a snapshot of the screen as it is, the last of them sent by lastSnap.
 	synced   bool
 	lastSnap time.Time
+	// The pace its connection takes bytes at, 0 while it takes them as fast as they come,
+	// and what is being measured of it.
+	pace      float64
+	paceBytes int64
+	paceTook  time.Duration
 	// Its last snapshot was the screen alone, and it is owed the whole once the program stops
 	// writing (whole): the scrollback it skipped.
 	screenOnly, whole bool
@@ -310,6 +320,34 @@ type shot struct {
 	screen bool
 	// The owner's subscribers that hold it, and guests'.
 	refs [2]int
+}
+
+// lag is how much output may wait for s before it falls behind: what it takes in lagTime at
+// the pace its connection has been taking it, within Limits.Lag and minLag. A subscriber at
+// the end of a slow link is then never more than that far behind, where a fixed amount
+// would be seconds of it.
+func (s *sub) lag() int64 {
+	most := s.t.srv.lim.Lag
+	if s.pace <= 0 {
+		return most
+	}
+	return min(most, max(minLag, int64(s.pace*lagTime.Seconds())))
+}
+
+// drained counts n bytes written to s's connection in took. Only writes that waited are a
+// measure of its pace: one the kernel took at once says only that there was room.
+func (s *sub) drained(n int, took time.Duration) {
+	s.paceBytes += int64(n)
+	s.paceTook += took
+	if s.paceTook < paceSpan && s.paceBytes < s.t.srv.lim.Lag {
+		return
+	}
+	if s.paceTook >= paceSpan/4 {
+		s.pace = float64(s.paceBytes) / s.paceTook.Seconds()
+	} else {
+		s.pace = 0
+	}
+	s.paceBytes, s.paceTook = 0, 0
 }
 
 // wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
@@ -465,7 +503,7 @@ func (t *term) offer(s *sub, f []byte, copy bool) {
 	if s.stale || s.gone || s.last {
 		return
 	}
-	if !copy && s.queued+int64(len(f)) > t.srv.lim.Lag {
+	if !copy && s.queued+int64(len(f)) > s.lag() {
 		s.fallBehind()
 		return
 	}
@@ -1044,8 +1082,11 @@ func (s *sub) run() {
 		}
 		t.mu.Unlock()
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+		began := time.Now()
 		_, err := s.conn.Write(f)
+		took := time.Since(began)
 		t.mu.Lock()
+		s.drained(len(f), took)
 		if s.release() {
 			s.lastSnap = time.Now()
 		}
