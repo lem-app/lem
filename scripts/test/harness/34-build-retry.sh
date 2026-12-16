@@ -51,7 +51,42 @@ check "build retry: LEM_BUILD_ATTEMPTS sets the bound" test "$(br_tries GITHUB_A
 check "build retry: a bound that is no number is one attempt" test "$(br_tries GITHUB_ACTIONS=true LEM_BUILD_ATTEMPTS=x 9)" = "1 1"
 check "build retry: the failing command's own status is returned" \
   bash -c '. scripts/lib/build.sh; LEM_BUILD_ATTEMPTS=2 LEM_BUILD_BACKOFF=0 lem_build_retry sh -c "exit 7" 2>/dev/null; [ $? = 7 ]'
-# Only the bake is retried: no script wraps anything else, a test run least of all.
-check "build retry: nothing but lib/build.sh's bake is retried" \
-  test "$(grep -rl 'lem_build_retry' scripts .github/workflows --exclude-dir=test)|$(grep -c '^[^#]*lem_build_retry' scripts/lib/build.sh)" = "scripts/lib/build.sh|2"
 check "build retry: the bake is retried" grep -q '^  if ! lem_build_retry docker buildx bake ' scripts/lib/build.sh
+
+# br_bare FILE...: the lines that build or pull with no retry, as a command,
+# not in a comment or a message. Two need none: a prebuilt stage that cannot be
+# pulled is built, and the clean script's test kills its build on purpose.
+br_bare() {
+  grep -HnE '^[^#]*docker (buildx (build|bake)|build|pull) ' "$@" |
+    grep -vE 'lem_build_retry docker |(echo|say|printf) ' |
+    grep -vF -e 'docker pull -q "$LEM_DEPS_REPO@$digest"' \
+      -e 'scripts/e2e-clean-test.sh:'"$(grep -n -- '--no-cache' scripts/e2e-clean-test.sh | cut -d: -f1):"
+}
+# Every script a workflow names, the library they build with and the workflows
+# themselves, but for a release's own: those build and verify as they always did.
+mapfile -t br_ci < <({
+  grep -ohE 'scripts/[a-z0-9-]+\.sh' .github/workflows/*.yml
+  echo scripts/lib/build.sh
+  ls .github/workflows/*.yml
+} | sort -u | grep -vE '/release-(build|publish)\.sh$|/release-(check|verify)\.yml$')
+check "build retry: the scripts CI runs are found" \
+  bash -c 'for s in go harness installer release bundle; do [[ " $* " == *" scripts/$s-test.sh "* ]] || exit 1; done' _ "${br_ci[@]}"
+br_found="$(br_bare "${br_ci[@]}")"
+[ -z "$br_found" ] || printf '%s\n' "$br_found" >&2
+check "build retry: everything CI builds or pulls is retried" test -z "$br_found"
+printf '%s\n' '  docker buildx build --load .' 'x="$(docker build -q .)"' 'for i in $l; do docker pull -q "$i"; done' \
+  '# docker build .' 'lem_build_retry docker buildx build .' >/tmp/br-plant.sh
+check "build retry: a build or pull added without the retry is found" test "$(br_bare /tmp/br-plant.sh | cut -d: -f2 | xargs)" = "1 2 3"
+# A test that passes on its second run is not a pass.
+check "build retry: nothing but a build or a pull is retried" \
+  test -z "$(grep -nE '^[^#]*lem_build_retry' "${br_ci[@]}" | grep -vE 'lem_build_retry (docker (buildx (build|bake)|pull) |release_image )|:lem_build_retry\(\) \{$')"
+
+br_harness() { # how many builds fail; prints the status, the builds and the runs
+  fake_reset
+  echo 'Driver: docker' >"$FAKE/driver"
+  echo "$1" >"$FAKE/build_fails"
+  env -u LEM_BUILDER -u LEM_BUILD_ATTEMPTS GITHUB_ACTIONS=true LEM_BUILD_BACKOFF=0 bash scripts/harness-test.sh >/dev/null 2>"$FAKE/err"
+  echo "$? $(grep -c '^buildx build ' "$FAKE/calls") $(grep -c '^run ' "$FAKE/calls")"
+}
+check "build retry: harness-test.sh survives a first build that fails on a runner" test "$(br_harness 1)" = "0 2 1"
+check "build retry: harness-test.sh fails after three, and runs nothing" test "$(br_harness 9)" = "1 3 0"

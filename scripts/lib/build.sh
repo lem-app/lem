@@ -436,7 +436,7 @@ lem_deps_publish() {
       v="$(sed -n "s/^$a=//p" "$LEM_CHECKOUT/deploy/pins.env" 2>/dev/null | tail -1)"
       ba+=(--build-arg "$a=${v:-scratch}")
     done
-    docker buildx build --builder "$LEM_BUILDER" --load --provenance=false --sbom=false "${ba[@]}" \
+    lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --provenance=false --sbom=false "${ba[@]}" \
       --label org.opencontainers.image.source=https://github.com/lem-app/lem \
       --label "org.opencontainers.image.description=CI dependency layers of $f $stage; not a release" \
       --target "$stage" --file "$LEM_CHECKOUT/$f" --tag "$ref" "$LEM_CHECKOUT" || return 1
@@ -605,7 +605,57 @@ lem_builder_is_ours() {
     grep -qx "$LEM_BUILDER_MARK"
 }
 
+# Docker Hub refuses some of GitHub's runners outright, which no further attempt
+# on the same runner gets past. So there, its images are asked for from
+# Google's public cache of it first, with no account; what the cache lacks or
+# fails to answer comes from Docker Hub as before. The digests the images are
+# pinned by are checked whoever answers. LEM_HUB_MIRROR=0 leaves a run on
+# Docker Hub alone; 1 gives the cache to a builder of Lem's own as well, which
+# a release's does not have. Never on anyone's own machine, a self-hosted
+# runner's included: it restarts the daemon.
+LEM_HUB_MIRROR_HOST=mirror.gcr.io
+
+lem_hub_mirror_on() {
+  [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] &&
+    [ "${LEM_HUB_MIRROR:-$LEM_BUILDER_DAEMON}" = 1 ]
+}
+
+lem_hub_mirror_set() {
+  docker info --format '{{json .RegistryConfig.Mirrors}}' 2>/dev/null | grep -qF "//$LEM_HUB_MIRROR_HOST"
+}
+
+# lem_hub_mirror fails no build: without the cache, Docker Hub is still there.
+lem_hub_mirror() {
+  lem_hub_mirror_on || return 0
+  lem_hub_mirror_set && return 0
+  local conf=/etc/docker/daemon.json old new running rc=1
+  # The restart would stop them.
+  running="$(docker ps -q)" && [ -z "$running" ] ||
+    { echo "lem: containers are running; images come from Docker Hub alone" >&2; return 0; }
+  old="$(mktemp)"
+  new="$(mktemp)"
+  sudo cat "$conf" >"$old" 2>/dev/null || echo '{}' >"$old"
+  # A restart, not a reload: the daemon's BuildKit reads its mirrors once.
+  if jq --arg m "https://$LEM_HUB_MIRROR_HOST" '."registry-mirrors" = [$m]' "$old" >"$new" &&
+    sudo dockerd --validate --config-file "$new" >/dev/null 2>&1 &&
+    sudo install -m 0644 "$new" "$conf"; then
+    if sudo systemctl restart docker && lem_hub_mirror_set; then
+      rc=0
+    else
+      { sudo install -m 0644 "$old" "$conf"; sudo systemctl reset-failed docker; sudo systemctl restart docker; } || true
+    fi
+  fi
+  rm -f "$old" "$new"
+  if [ "$rc" = 0 ]; then
+    echo "==> Docker Hub's images: from $LEM_HUB_MIRROR_HOST first, then Docker Hub" >&2
+  else
+    echo "lem: could not set $LEM_HUB_MIRROR_HOST up; images come from Docker Hub alone" >&2
+  fi
+  return 0
+}
+
 lem_builder() {
+  lem_hub_mirror
   if [ "$LEM_BUILDER_DAEMON" = 1 ]; then
     [ "$(docker buildx inspect "$LEM_BUILDER" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker ] && return 0
     echo "lem: builder $LEM_BUILDER is not the daemon's own (driver docker); set LEM_BUILDER to build on another" >&2
@@ -625,6 +675,9 @@ lem_builder() {
     all = true
     keepBytes = $LEM_BUILD_CACHE_MAX
 EOF
+  if lem_hub_mirror_on; then
+    printf '[registry."docker.io"]\n  mirrors = ["%s"]\n' "$LEM_HUB_MIRROR_HOST" >>"$conf"
+  fi
   docker buildx create --name "$LEM_BUILDER" --driver docker-container \
     --driver-opt "env.$LEM_BUILDER_MARK" --buildkitd-config "$conf" --bootstrap >/dev/null
   local rc=$?

@@ -143,7 +143,7 @@ IIDFILE="$(mktemp)"
 
 lem_builder
 mapfile -t DEPS < <(lem_deps_contexts docker/go.Dockerfile "TMUX=$TMUX_RELEASE")
-docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
   --build-arg TMUX="$TMUX_RELEASE" "${DEPS[@]}" \
   --file docker/go.Dockerfile --tag "$IMAGE" .

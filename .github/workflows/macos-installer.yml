@@ -54,7 +54,9 @@ jobs:
       - name: Build the test releases (scripts/release/package.sh, test key A)
         run: |
           set -eu
-          docker buildx build --label org.lem.harness=macos-release \
+          . scripts/lib/build.sh
+          lem_builder
+          lem_build_retry docker buildx build --builder "$LEM_BUILDER" --label org.lem.harness=macos-release \
             --output "type=local,dest=$RUNNER_TEMP/releases" \
             --file docker/macos-test-release.Dockerfile .
           ls -lR "$RUNNER_TEMP/releases"

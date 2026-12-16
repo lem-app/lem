@@ -98,7 +98,19 @@ case "$key" in
       exit 1
     fi
     while [ $# -gt 0 ]; do [ "$1" = --metadata-file ] && cp "$F/metadata" "$2"; shift; done ;;
-  buildx_inspect) exit 1 ;;
+  buildx_build)
+    # $F/build_fails: how many more builds fail.
+    n="$(cat "$F/build_fails" 2>/dev/null || echo 0)"
+    if [ "$n" -gt 0 ]; then
+      echo $((n - 1)) >"$F/build_fails"
+      echo "ERROR: failed to build: failure $n" >&2
+      exit 1
+    fi ;;
+  buildx_inspect) [ -f "$F/driver" ] || exit 1; cat "$F/driver" ;;
+  buildx_create)
+    while [ $# -gt 0 ]; do [ "$1" = --buildkitd-config ] && cp "$2" "$F/buildkitd"; shift; done ;;
+  # The mirrors are the daemon's, read when it started: $BIN/sudo's restart.
+  info) case "$all" in *Mirrors*) cat "$F/mirrors" 2>/dev/null || echo null ;; esac ;;
   buildx_*) ;;
   compose)
     case "$all" in
