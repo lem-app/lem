@@ -120,34 +120,68 @@ func TestSnapshotIsNotHeldForABrowserThatTakesNone(t *testing.T) {
 	waitClients(t, e, id, 0, 5*time.Second)
 }
 
-// The snapshots held for browsers at once are bounded: the attachment whose snapshot would
-// pass the bound ends, and the one already being fed goes on.
-func TestSnapshotsHeldAtOnceAreBounded(t *testing.T) {
+// The snapshots fed to browsers at once are bounded, and none of the owner's is refused for
+// it: an attachment past the bound waits, and is drawn once there is room. One closed while
+// it waits takes no room with it.
+func TestOwnersSnapshotWaitsForRoom(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	e.m.hooks.snapshotStall = 20 * time.Second
+	e.m.hooks.snapshotStall = 5 * time.Minute
 	e.m.hooks.snapshotBudget = 1 << 20
-	id := e.createTerminal("t")
+	id, other := e.createTerminal("t"), e.createTerminal("other")
 	e.fill(id)
-	first := e.attachAt(id, provider.AttachView, 80, 24)
-	if !eventually(5*time.Second, func() bool {
+	at := func() (held int64, waiting int) {
 		e.m.tsMu.Lock()
 		defer e.m.tsMu.Unlock()
-		return e.m.snapHeld > 1<<20
-	}) {
+		return e.m.snapHeld, len(e.m.snapWait)
+	}
+	first := e.attachAt(id, provider.AttachView, 80, 24)
+	if !eventually(5*time.Second, func() bool { held, _ := at(); return held > 1<<20 }) {
 		t.Fatal("the terminal's snapshot is smaller than the test needs")
 	}
+	waits := func(n int) {
+		t.Helper()
+		if !eventually(5*time.Second, func() bool { _, w := at(); return w == n }) {
+			_, w := at()
+			t.Fatalf("%d snapshots wait for room, want %d", w, n)
+		}
+	}
 	second := e.attachAt(id, provider.AttachView, 80, 24)
+	c := collect(second)
+	waits(1)
+	third := e.attachAt(id, provider.AttachView, 80, 24)
+	waits(2)
 	select {
 	case <-second.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("a second snapshot was held past the bound")
+		t.Fatal("the owner's attachment was refused for want of room")
+	case <-time.After(300 * time.Millisecond):
 	}
+	if c.snapshots() != 0 {
+		t.Fatal("a snapshot was fed past the bound")
+	}
+	// Nothing anyone needs is held while they wait: a terminal is sized and typed in, and the
+	// one already being fed goes on.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = e.size(other)
+		_ = third.Close()
+	}()
 	select {
-	case <-first.Done():
-		t.Fatal("the attachment already being fed was ended")
-	default:
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a waiting snapshot keeps others from the manager")
 	}
+	waits(1)
+	collect(first)
+	if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 }) {
+		t.Fatal("the owner's attachment that waited was not drawn once there was room")
+	}
+	if !eventually(5*time.Second, func() bool { held, w := at(); return held == 0 && w == 0 }) {
+		held, w := at()
+		t.Fatalf("%d bytes are still held and %d wait", held, w)
+	}
+	waitClients(t, e, id, 2, 5*time.Second)
 }
 
 // An attachment that ended while it was taking a new subscription for its size keeps none:
@@ -287,7 +321,7 @@ func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
 		s := e.attachAt(at, provider.AttachControl, 80, 24)
 		c := collect(s)
 		if !eventually(10*time.Second, func() bool { return c.snapshots() == 1 && len(c.tagged(wire.TagSnapshot)) > 40 }) {
-			t.Fatal("the owner's attachment was refused for what a guest holds")
+			t.Fatal("the owner's attachment was kept out for what a guest holds")
 		}
 		// Typed in at a size of its own, it is drawn afresh.
 		s.mu.Lock()
@@ -304,25 +338,47 @@ func TestGuestsSnapshotsDoNotKeepTheOwnersOut(t *testing.T) {
 	_ = g.Close()
 }
 
-func TestASnapshotTakenInDripsIsEnded(t *testing.T) {
+// A guest's browser has so long for the whole of a snapshot, and one that takes a piece now
+// and then is ended at that. The owner's has not: a tab on a slow line is drawn in the end.
+func TestASnapshotTakenInDripsIsEndedForAGuestOnly(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	e.m.hooks.snapshotFirst, e.m.hooks.snapshotRate = time.Second, 8<<20
 	id := e.createTerminal("t")
 	e.fill(id)
-	s := e.attachAt(id, provider.AttachView, 80, 24)
-	end := time.After(20 * time.Second)
-	for {
-		select {
-		case <-s.Done():
-			return
-		case <-end:
-			t.Fatal("an attachment that takes a piece now and then was kept")
-		case <-time.After(400 * time.Millisecond):
-			if p, _ := s.NextDAT(); bytes.Equal(p, wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotEnd})) {
-				t.Fatal("an attachment took its snapshot a piece now and then, and was kept to the end of it")
+	if e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalViewer, time.Hour, "Ada").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	// Whether the snapshot was taken to its end, a piece at a time.
+	whole := func(s *TermStream) bool {
+		for {
+			select {
+			case <-s.Done():
+				return false
+			case <-time.After(300 * time.Millisecond):
+			}
+			p, err := s.NextDAT()
+			if err != nil {
+				return false
+			}
+			if bytes.Equal(p, wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotEnd})) {
+				return true
 			}
 		}
+	}
+	theirs := make(chan bool, 1)
+	g := e.guestAttach(id, shrA, guest, provider.AttachView)
+	go func() { theirs <- whole(g) }()
+	own := e.attachAt(id, provider.AttachView, 80, 24)
+	began := time.Now()
+	if !whole(own) {
+		t.Fatal("the owner's slow tab was ended before it was drawn")
+	}
+	if d := time.Since(began); d < 2*time.Second {
+		t.Fatalf("the owner's tab was drawn in %v: the test shows nothing", d)
+	}
+	if <-theirs {
+		t.Fatal("a guest took its snapshot a piece now and then, and was kept to the end of it")
 	}
 }
 

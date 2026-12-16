@@ -56,12 +56,14 @@ const (
 	// A browser that takes none of a snapshot for this long has its attachment ended: the
 	// snapshot it is being fed is not held for it for ever.
 	snapshotStall = 30 * time.Second
-	// And one that takes it has the whole of it within snapshotStall and what it takes at
-	// this many bytes a second, so that taking a little now and then holds none for hours.
+	// And a guest's that takes it has the whole of it within snapshotStall and what it takes
+	// at this many bytes a second, so that taking a little now and then holds none for hours.
 	snapshotRate = 32 << 10
 	// Snapshots being fed to browsers, all attachments together, and the part of it, one in
-	// so many, that is all guests' attachments may hold. One more ends the attachment it was
-	// for; its frame attaches again.
+	// so many, that is all guests' attachments may hold. One more of a guest's ends the
+	// attachment it was for; one more of the owner's waits for room. A snapshot can be larger
+	// than the screen it comes from: one of 16 MiB whose cells alternate two 24-bit colours
+	// gives some 33 MiB, and 58 MiB where background and foreground both alternate.
 	snapshotBudget = 128 << 20
 	guestShare     = 4
 	// A copy goes in only where the frame's parser is between sequences, and not this long
@@ -343,23 +345,31 @@ func (s *TermStream) push(p []byte) bool {
 	}
 }
 
-// snapshotEnd is when a snapshot of n bytes has to have been taken whole.
-func (m *Manager) snapshotEnd(n int) time.Time {
+// snapshotEnd is when a guest's browser has to have taken a snapshot of n bytes whole. The
+// owner's has no such time: several tabs that come back over a slow line share it, and each
+// is slow without fault. It is zero.
+func (s *TermStream) snapshotEnd(n int) time.Time {
+	if !s.guest {
+		return time.Time{}
+	}
 	first, rate := snapshotStall, int64(snapshotRate)
-	if m.hooks.snapshotFirst > 0 {
-		first, rate = m.hooks.snapshotFirst, m.hooks.snapshotRate
+	if h := s.m.hooks; h.snapshotFirst > 0 {
+		first, rate = h.snapshotFirst, h.snapshotRate
 	}
 	return time.Now().Add(first + time.Duration(n)*time.Second/time.Duration(rate))
 }
 
 // pushWithin is push for a piece of a snapshot: it gives up when the connection has taken
-// nothing for snapshotStall, and at end however much it has taken by then.
+// nothing for snapshotStall, and at end, where there is one, however much it has taken.
 func (s *TermStream) pushWithin(p []byte, end time.Time) bool {
 	stall := snapshotStall
 	if s.m.hooks.snapshotStall > 0 {
 		stall = s.m.hooks.snapshotStall
 	}
-	t := time.NewTimer(min(stall, time.Until(end)))
+	if !end.IsZero() {
+		stall = min(stall, time.Until(end))
+	}
+	t := time.NewTimer(stall)
 	defer t.Stop()
 	select {
 	case s.out <- p:
@@ -496,15 +506,16 @@ func (s *TermStream) sized(cols, rows uint16) bool {
 }
 
 // A snapshot is held here whole while the browser takes it piece by piece. It is held for a
-// browser that takes it: one that takes nothing for snapshotStall, or is slower over the whole
-// than snapshotEnd allows, has its attachment ended, and so has one whose snapshot would put
-// those held past their bound.
+// browser that takes it: one that takes nothing for snapshotStall has its attachment ended. So
+// has a guest's that is slower over the whole than snapshotEnd allows, or whose snapshot would
+// put guests' past their share.
 func (s *TermStream) snapshot(ev ptyholder.Event) bool {
-	if !s.m.holdSnapshot(len(ev.Data), s.guest) {
+	size := int64(len(ev.Data))
+	if !s.holdSnapshot(size) {
 		return false
 	}
-	defer s.m.holdSnapshot(-len(ev.Data), s.guest)
-	end := s.m.snapshotEnd(len(ev.Data))
+	defer s.dropSnapshot(size)
+	end := s.snapshotEnd(len(ev.Data))
 	if !s.sized(ev.Cols, ev.Rows) || !s.pushWithin(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotBegin}), end) {
 		return false
 	}
@@ -931,26 +942,94 @@ type sizeTurn struct {
 	at time.Time
 }
 
-// holdSnapshot counts a snapshot an attachment is about to feed its browser (n > 0), or has
-// done with (n < 0). False when it would put those held past the bound. Guests' are counted
-// apart, against a share of their own: however many they hold and however slowly they take
-// them, the owner's are not refused for it.
-func (m *Manager) holdSnapshot(n int, guest bool) bool {
+// snapTurn is a snapshot of an owner's attachment that waits for room.
+type snapTurn struct {
+	n    int64
+	room chan struct{} // closed once the room is its own
+}
+
+func (m *Manager) snapshotBound(guest bool) int64 {
 	budget := int64(snapshotBudget)
 	if m.hooks.snapshotBudget > 0 {
 		budget = m.hooks.snapshotBudget
 	}
-	held, bound := &m.snapHeld, budget-budget/guestShare
 	if guest {
-		held, bound = &m.snapHeldGuests, budget/guestShare
+		return budget / guestShare
+	}
+	return budget - budget/guestShare
+}
+
+// With tsMu held. One goes whatever its size when no other is on its way.
+func (m *Manager) ownerRoomLocked(n int64) bool {
+	return m.snapHeld == 0 || m.snapHeld+n <= m.snapshotBound(false)
+}
+
+// With tsMu held. Room goes to those that wait in the order they came, so that a large one is
+// not passed over for ever by small ones.
+func (m *Manager) grantRoomLocked() {
+	for len(m.snapWait) > 0 && m.ownerRoomLocked(m.snapWait[0].n) {
+		m.snapHeld += m.snapWait[0].n
+		close(m.snapWait[0].room)
+		m.snapWait = m.snapWait[1:]
+	}
+}
+
+// holdSnapshot counts a snapshot of n bytes that the attachment is about to feed its browser.
+// Guests' are counted apart, against a share of their own, and one past it is refused: the
+// owner's are not kept waiting for what guests hold. An owner's is never refused: it waits
+// for those before it, until there is room or the attachment ends. False when there is none.
+//
+// A snapshot that waits has already been read whole from the holder, so it is in memory while
+// it waits: the bound says how much is fed to browsers at once, not how much is held. What the
+// owner's attachments hold together is bounded only by their number, MaxAttachments a
+// terminal, each with one snapshot no larger than its screen gives (see snapshotBudget).
+// Nothing is read from the subscription meanwhile, as while a snapshot is fed: on a terminal
+// that goes on printing, the holder drops it once its writes have waited its write timeout,
+// and the attachment ends after its snapshot and attaches again.
+func (s *TermStream) holdSnapshot(n int64) bool {
+	m := s.m
+	m.tsMu.Lock()
+	if s.guest {
+		defer m.tsMu.Unlock()
+		if m.snapHeldGuests > 0 && m.snapHeldGuests+n > m.snapshotBound(true) {
+			return false
+		}
+		m.snapHeldGuests += n
+		return true
+	}
+	if len(m.snapWait) == 0 && m.ownerRoomLocked(n) {
+		m.snapHeld += n
+		m.tsMu.Unlock()
+		return true
+	}
+	turn := &snapTurn{n: n, room: make(chan struct{})}
+	m.snapWait = append(m.snapWait, turn)
+	m.tsMu.Unlock()
+	select {
+	case <-turn.room:
+		return true
+	case <-s.done:
 	}
 	m.tsMu.Lock()
 	defer m.tsMu.Unlock()
-	if n > 0 && *held > 0 && *held+int64(n) > bound {
-		return false
+	if i := slices.Index(m.snapWait, turn); i >= 0 {
+		m.snapWait = slices.Delete(m.snapWait, i, i+1)
+	} else {
+		m.snapHeld -= n
 	}
-	*held += int64(n)
-	return true
+	m.grantRoomLocked()
+	return false
+}
+
+func (s *TermStream) dropSnapshot(n int64) {
+	s.m.tsMu.Lock()
+	defer s.m.tsMu.Unlock()
+	if s.guest {
+		s.m.snapHeldGuests -= n
+		return
+	}
+	s.m.snapHeld -= n
+	s.m.grantRoomLocked()
 }
 
 // terminalGone asks the holder whether the terminal is still there to attach to. No answer,

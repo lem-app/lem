@@ -107,6 +107,8 @@ type Manager struct {
 	sizing   map[string]sizeTurn
 	// Bytes of snapshots being fed to browsers: the owner's, and guests'.
 	snapHeld, snapHeldGuests int64
+	// The owner's that wait for room, first come first.
+	snapWait []*snapTurn
 
 	cpMu     sync.Mutex
 	typists  map[string]int
