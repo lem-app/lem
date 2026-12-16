@@ -95,6 +95,11 @@ type TermStream struct {
 	guest bool
 	// The owner's, typing, and it asked for the program's copies.
 	copies bool
+	// A typist whose frame draws the terminal at the terminal's size, as a view does, and so
+	// is told that size (tag 7) before what is drawn at it, its first snapshot included. It
+	// shows plainly that its window is not the terminal's size, so it is told so (NoticeSizeOff)
+	// only of a size of its own that the holder refused.
+	follow bool
 
 	out   chan []byte
 	notes chan []byte
@@ -121,6 +126,8 @@ type TermStream struct {
 	// The terminal's size as the holder last said it, and the size this frame has.
 	cols, rows uint16
 	asked      [2]uint16
+	// The size a view's or a following typist's frame was last told.
+	told       [2]uint16
 	sizeCh     chan struct{}
 	settle     *time.Timer
 	misdrawn   bool
@@ -158,7 +165,7 @@ func refused(err error) error {
 // what the attachment is told is what the holder said, never what was asked for. cols and
 // rows are the size of a typist's frame, which is asked of the terminal first; a view's are
 // not looked at.
-func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, rows uint16, guest, copies bool, acquire func() (func(), string)) (*TermStream, error) {
+func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, rows uint16, guest, copies, follow bool, acquire func() (func(), string)) (*TermStream, error) {
 	subs, ok := m.terminals.(subscriber)
 	if !ok {
 		return nil, resource.Errorf(resource.ErrUnsupported, "this terminal service takes no attachments", "")
@@ -167,7 +174,7 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 	if release == nil {
 		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", msg)
 	}
-	s := &TermStream{m: m, id: id, view: view, guest: guest, copies: copies, out: make(chan []byte, streamQueue), notes: make(chan []byte, noticeQueue),
+	s := &TermStream{m: m, id: id, view: view, guest: guest, copies: copies, follow: follow && !view, out: make(chan []byte, streamQueue), notes: make(chan []byte, noticeQueue),
 		done: make(chan struct{}), sizeCh: make(chan struct{}, 1), release: release, asked: [2]uint16{cols, rows}, tokens: CopyBurst}
 	deadline := time.Now().Add(firstSnapshot)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -183,6 +190,9 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 			s.presize(cols, rows, deadline)
 			_ = s.sub.Close()
 			first, err = s.subscribe(ctx, subs, deadline)
+			if err == nil && s.follow && (first.Cols != cols || first.Rows != rows) {
+				s.tell(nil, wire.NoticeSizeOff)
+			}
 		}
 	}
 	if err != nil {
@@ -197,7 +207,8 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 	_ = s.sub.SetReadDeadline(time.Time{})
 	s.cols, s.rows = first.Cols, first.Rows
 	if view {
-		s.asked = [2]uint16{first.Cols, first.Rows}
+		// The SYN reply tells a view its size; a following typist is told by tag 7.
+		s.asked, s.told = [2]uint16{first.Cols, first.Rows}, [2]uint16{first.Cols, first.Rows}
 	}
 	s.mu.Lock()
 	s.checkSizeLocked()
@@ -456,7 +467,8 @@ func (s *TermStream) flushNotice() {
 }
 
 // With mu held. A typist whose frame is not at the terminal's size is told so once the
-// difference has lasted, and is from then on taken to be drawn wrongly.
+// difference has lasted (one that follows shows it, and is not), and is from then on taken to
+// be drawn at another's size.
 func (s *TermStream) checkSizeLocked() {
 	if s.view || s.typ == nil {
 		return
@@ -482,32 +494,38 @@ func (s *TermStream) checkSizeLocked() {
 			s.misdrawn = true
 		}
 		s.mu.Unlock()
-		if off {
+		if off && !s.follow {
 			s.tell(nil, wire.NoticeSizeOff)
 		}
 	})
 }
 
-// A view is told the terminal's size before whatever is drawn at it; a typist's frame keeps
-// the size it has.
+// A view, and a typist that follows, is told the terminal's size before whatever is drawn at
+// it; any other typist's frame keeps the size it has.
 func (s *TermStream) sized(cols, rows uint16) bool {
 	s.mu.Lock()
-	same := s.cols == cols && s.rows == rows
 	s.cols, s.rows = cols, rows
 	if s.view {
 		s.asked = [2]uint16{cols, rows}
 	}
 	s.checkSizeLocked()
+	tell := (s.view || s.follow) && s.told != [2]uint16{cols, rows}
+	if tell {
+		s.told = [2]uint16{cols, rows}
+	}
 	s.mu.Unlock()
 	select {
 	case s.sizeCh <- struct{}{}:
 	default:
 	}
-	if same || !s.view {
+	if !tell {
 		return true
 	}
 	return s.push(wire.EncodeSize(cols, rows))
 }
+
+// Follows says that this attachment's frame is told the terminal's size and draws at it.
+func (s *TermStream) Follows() bool { return s.follow }
 
 // A snapshot is passed on piece by piece as the holder sends it and the browser takes it, so
 // what an attachment holds here is a piece, whatever the snapshot's size: the holder keeps the
@@ -805,6 +823,9 @@ func (s *TermStream) reassert(typing bool) {
 		s.mu.Lock()
 		s.refused = asked
 		s.mu.Unlock()
+		if s.follow {
+			s.tell(nil, wire.NoticeSizeOff)
+		}
 	}
 	select {
 	case <-s.sizeCh:

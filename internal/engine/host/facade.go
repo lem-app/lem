@@ -35,7 +35,7 @@ type Resources interface {
 	HelloAck(epoch uint64) error
 	PolicyRevoke(epoch uint64, permitIDs []string, cpNow time.Time) error
 
-	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error)
+	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies, follow bool) (TerminalStream, error)
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
 
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
@@ -130,8 +130,8 @@ func (r managerResources) PolicyRevoke(epoch uint64, ids []string, cpNow time.Ti
 	return r.m.PolicyRevoke(epoch, ids, cpNow)
 }
 
-func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies bool) (TerminalStream, error) {
-	s, err := r.m.OpenTerminalStream(ctx, l, ref, provider.AttachMode(mode), cols, rows, copies)
+func (r managerResources) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies, follow bool) (TerminalStream, error) {
+	s, err := r.m.OpenTerminalStream(ctx, l, ref, provider.AttachMode(mode), cols, rows, copies, follow)
 	if err != nil {
 		return nil, err
 	}
