@@ -528,9 +528,9 @@ export function canon(v) {
 // ack a frame sends for each frame drawn. Other DATs of the stream may come between the pieces
 // of a frame: only tag 10 goes to the assembler.
 export const TAG_FRAMES = 10, TAG_FRAMES_ACK = 11;
-// A program's copy, in pieces as a frame's (FrameAssembler with TAG_FRAMES_COPY): its text, to
-// the owner's tab that typed, which asks before putting it on the clipboard; and the bell,
-// no payload.
+// A program's copy, in pieces (CopyAssembler): its text, to the owner's tab that typed, which
+// asks before putting it on the clipboard, or word that it was too long and nothing was copied;
+// and the bell, no payload.
 export const TAG_FRAMES_COPY = 12, TAG_FRAMES_BELL = 13;
 // On a stream of frames, history and find go on tag 6: an ask whole in one DAT, tag first; an
 // answer in pieces as a frame's are (FrameAssembler with TAG_HISTORY).
@@ -562,6 +562,49 @@ export class FrameAssembler {
         this.parts = [];
         this.size = 0;
         return out;
+    }
+}
+
+// The flag of a copy's only piece when the copy was too long to take.
+const COPY_TOO_LONG = 2;
+// A copy is at most 100 KB of text (osc52.MaxText), less than a piece's head per piece.
+const COPY_MAX = 100 * 1024;
+const PIECE_MAX = 32768;
+
+// CopyAssembler puts a program's copy together from its pieces (tag 12): push each DAT's
+// payload, tag first; it returns null until the last piece, then { text } (a string) or
+// { tooLong: true }. Throws RowsError on a DAT that is not a piece of a copy.
+export class CopyAssembler {
+    constructor() {
+        this.parts = [];
+        this.size = 0;
+    }
+
+    push(dat) {
+        const flags = dat.length >= 2 ? dat[1] : -1;
+        const tooLong = (flags & COPY_TOO_LONG) !== 0, last = (flags & 1) !== 0;
+        const piece = dat.subarray(2);
+        if (flags < 0 || dat.length > PIECE_MAX || dat[0] !== TAG_FRAMES_COPY || (flags & ~(1 | COPY_TOO_LONG)) !== 0 ||
+            (tooLong ? !last || piece.length > 0 || this.parts.length > 0 : piece.length === 0)) {
+            this.parts = [];
+            this.size = 0;
+            throw new RowsError('rows: not a piece of a copy');
+        }
+        if (tooLong) return { tooLong: true };
+        this.size += piece.length;
+        if (this.size > COPY_MAX) {
+            this.parts = [];
+            this.size = 0;
+            throw new RowsError('rows: a copy past the bound');
+        }
+        this.parts.push(piece);
+        if (!last) return null;
+        const out = new Uint8Array(this.size);
+        let o = 0;
+        for (const p of this.parts) { out.set(p, o); o += p.length; }
+        this.parts = [];
+        this.size = 0;
+        return { text: new TextDecoder('utf-8', { fatal: true }).decode(out) };
     }
 }
 

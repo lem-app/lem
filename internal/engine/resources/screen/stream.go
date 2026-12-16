@@ -740,9 +740,14 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 		}
 		return false
 	case oscRemove:
-		if done && o.num == 52 && !o.long {
-			if text, ok := copyText(o.text); ok {
-				s.copies = append(s.copies, text)
+		if done && o.num == 52 {
+			if !o.long {
+				if text, ok := copyText(o.text); ok {
+					s.copies = append(s.copies, text)
+				}
+			} else if _, ok := copyTargets(o.text); ok {
+				// Too long to take: the frame is told nothing was copied.
+				s.copies = append(s.copies, []byte{})
 			}
 		}
 	case oscStatus:
@@ -774,6 +779,16 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 // clipboard or nothing, and the payload is strict base64 of UTF-8 no longer
 // than the frame takes. A query, whose payload is "?", is no write.
 func copyText(text []byte) ([]byte, bool) {
+	payload, ok := copyTargets(text)
+	if !ok {
+		return nil, false
+	}
+	return osc52.Text(payload)
+}
+
+// copyTargets is the payload of a clipboard write whose targets the frame
+// takes: of the known letters, naming the clipboard or nothing.
+func copyTargets(text []byte) ([]byte, bool) {
 	i := bytes.IndexByte(text, ';')
 	if i < 0 || i > osc52.MaxTargets {
 		return nil, false
@@ -792,7 +807,7 @@ func copyText(text []byte) ([]byte, bool) {
 	if !named {
 		return nil, false
 	}
-	return osc52.Text(payload)
+	return payload, true
 }
 
 // The states a program can report (term.js PROGRAM_STATES), and the caps a

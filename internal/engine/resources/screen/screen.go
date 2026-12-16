@@ -373,8 +373,9 @@ type Effects struct {
 	// chose: device attributes, status and cursor position, a mode's or a
 	// setting's value, the terminal's name, a colour.
 	Reply []byte
-	// Each text the program asked to put on the clipboard. A request to
-	// read the clipboard is never an effect, and is never answered.
+	// Each text the program asked to put on the clipboard; an empty one is a
+	// write too long to take, of which only the fact is passed on. A request
+	// to read the clipboard is never an effect, and is never answered.
 	Clipboard [][]byte
 	// Set when the title changed; it may point at an empty string.
 	Title *string

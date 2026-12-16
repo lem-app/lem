@@ -25,6 +25,9 @@ const (
 	// (FramesAckWhole: the frame's rows are not the screen's, and it asks for a whole frame).
 	FramesAckLen   = 12
 	FramesAckWhole = 1
+	// FramesCopyTooLong is a copy's flag, beside last: the program's copy was too long to take
+	// and nothing was copied. The piece carries no text and is the copy's only one.
+	FramesCopyTooLong = 2
 	// FramesAskMax bounds an ask of history or find (TagHistory on a stream of frames), its
 	// tag included.
 	FramesAskMax = 1 + 16 + 5 + 256
@@ -65,4 +68,22 @@ func EncodeFramesCopy(last bool, b []byte) []byte {
 	p := EncodeFramesPiece(last, b)
 	p[0] = TagFramesCopy
 	return p
+}
+
+// EncodeFramesCopyTooLong says a program's copy was too long to take: nothing was copied.
+func EncodeFramesCopyTooLong() []byte {
+	return []byte{TagFramesCopy, 1 | FramesCopyTooLong}
+}
+
+// DecodeFramesCopy reads one piece of a copy: whether it is the last, whether the copy was
+// too long to take, and the piece's text.
+func DecodeFramesCopy(p []byte) (last, tooLong bool, text []byte, err error) {
+	if len(p) < FramesHead || len(p) > MaxSnapshotChunk || p[0] != TagFramesCopy || p[1]&^(1|FramesCopyTooLong) != 0 {
+		return false, false, nil, ErrFrames
+	}
+	last, tooLong, text = p[1]&1 != 0, p[1]&FramesCopyTooLong != 0, p[2:]
+	if tooLong && (!last || len(text) > 0) || !tooLong && len(text) == 0 {
+		return false, false, nil, ErrFrames
+	}
+	return last, tooLong, text, nil
 }

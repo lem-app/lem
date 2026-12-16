@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { canon, cells, RowsError, RowView } from '../rows.js';
+import { canon, cells, CopyAssembler, RowsError, RowView } from '../rows.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
 const vectors = JSON.parse(readFileSync(new URL('protocol/vectors/rows-v1.json', ROOT), 'utf8'));
@@ -112,4 +112,20 @@ test('a frame comes together from its pieces, and an ack is twelve bytes', async
     assert.equal(ack[0], 11);
     assert.equal(new DataView(ack.buffer).getBigUint64(1, true), BigInt(2 ** 33 + 5));
     assert.equal(new DataView(ack.buffer).getUint16(9, true), 17);
+});
+
+test('a copy\'s pieces read as the engine wrote them (terminal-frames-copy.json)', () => {
+    const { cases } = JSON.parse(readFileSync(new URL('protocol/vectors/wire/terminal-frames-copy.json', ROOT), 'utf8'));
+    assert.ok(cases.length >= 12);
+    for (const c of cases) {
+        const a = new CopyAssembler();
+        if (!c.ok) {
+            assert.throws(() => a.push(hex(c.hex)), RowsError, c.id);
+            continue;
+        }
+        const got = a.push(hex(c.hex));
+        if (!c.last) assert.equal(got, null, c.id);
+        else if (c.too_long) assert.deepEqual(got, { tooLong: true }, c.id);
+        else assert.deepEqual(got, { text: c.text }, c.id);
+    }
 });

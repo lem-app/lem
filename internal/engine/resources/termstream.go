@@ -626,7 +626,11 @@ func (s *TermStream) copied(text []byte) bool {
 			return true
 		}
 	}
-	if len(text) == 0 || len(text) > osc52.MaxText || !utf8.Valid(text) {
+	if len(text) == 0 {
+		// A copy too long to take: a stream of frames says so, the output has no way to.
+		return !s.fr.on || s.push(wire.EncodeFramesCopyTooLong())
+	}
+	if len(text) > osc52.MaxText || !utf8.Valid(text) {
 		return true
 	}
 	if s.fr.on {

@@ -354,9 +354,9 @@ func Catalogue() []byte {
 		TagFrames, size(MaxSnapshotChunk))
 	w("| %d frames ack | frame→engine | exactly %d bytes: seq u64, the frame drawn; draw u16, how often the frame draws, in milliseconds; flags u8 (%d: the frame's rows are not the screen's, send a whole frame) |\n",
 		TagFramesAck, FramesAckLen, FramesAckWhole)
-	w("| %d copy | engine→frame | last u8, then a piece of a program's copy (OSC 52): its text, UTF-8, at most %s in all |\n", TagFramesCopy, size(100*1024))
+	w("| %d copy | engine→frame | flags u8 (1 on the last piece; %d with no text, alone: the copy was too long to take and nothing was copied), then a piece of a program's copy (OSC 52): its text, UTF-8, at most %s in all (`protocol/vectors/wire/terminal-frames-copy.json`) |\n", TagFramesCopy, FramesCopyTooLong, size(100*1024))
 	w("| %d bell | engine→frame | nothing |\n\n", TagFramesBell)
-	w("A program's copy goes only to the owner's frame that typed a moment ago, under the same rule,\n")
+	w("A program's copy, or word that it was too long, goes only to the owner's frame that typed a moment ago, under the same rule,\n")
 	w("limits and rate as on a stream of output: never to a view or a guest's, never at an attach or with\n")
 	w("a whole frame, and no query is ever answered. It comes before the frame that shows the output it\n")
 	w("came in. The frame asks before it puts the text on the clipboard as it does today. The bell goes\n")
