@@ -82,6 +82,8 @@ const (
 type term struct {
 	m   *machine
 	h   uint32
+	// The library calls out for bells (ringing).
+	rings bool
 	buf uint32 // ioChunk bytes for input
 	tmp uint32 // scratch for option values and out-parameters
 	// One formatter for the whole screen, one for the active screen alone
@@ -155,7 +157,16 @@ func (t *term) configure(scrollback uint32, replies bool) {
 	if replies {
 		// A callback is passed as the pointer itself, not through one.
 		t.m.ok("ghostty_terminal_set", t.h, optWritePty, t.m.fnReply)
+	}
+}
+
+// ringing has the library call out for each bell the program rings, from when frames are
+// read: a call for every BEL costs five times the output's own work, for nobody when no one
+// reads frames.
+func (t *term) ringing() {
+	if !t.rings {
 		t.m.ok("ghostty_terminal_set", t.h, optBell, t.m.fnBell)
+		t.rings = true
 	}
 }
 

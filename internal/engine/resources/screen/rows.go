@@ -580,6 +580,7 @@ func (s *Screen) readRows(now bool) {
 	}
 	t := s.t
 	m := s.m
+	t.ringing()
 	moved := r.m != m
 	if moved {
 		// A new instance: the library failed, or the terminal was resized,
