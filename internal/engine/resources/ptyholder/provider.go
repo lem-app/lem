@@ -221,6 +221,7 @@ func (p *Provider) View(ctx context.Context, id string, guest bool) (*View, erro
 	if err != nil {
 		return nil, mapErr(err, "terminal could not be attached")
 	}
+	v.whole = p.guestWhole(ctx, guest)
 	return v, nil
 }
 
@@ -232,5 +233,20 @@ func (p *Provider) Type(ctx context.Context, id string, guest bool) (*Typist, er
 	if err != nil {
 		return nil, mapErr(err, "terminal could not be attached")
 	}
+	t.whole = p.guestWhole(ctx, guest)
 	return t, nil
+}
+
+// guestWhole is how large a snapshot a guest's subscription takes, gathered whole, from a
+// holder that does not say it keeps guests apart (one from before it did, which outlives an
+// engine upgrade); 0 where snapshots are streamed: the owner's, and guests' on a holder that
+// keeps them apart.
+func (p *Provider) guestWhole(ctx context.Context, guest bool) int {
+	if !guest {
+		return 0
+	}
+	if info, err := p.Client.Hello(ctx); err == nil && info.Guests {
+		return 0
+	}
+	return GuestWhole
 }

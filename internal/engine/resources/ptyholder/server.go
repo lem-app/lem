@@ -50,6 +50,8 @@ type Config struct {
 	peerUID *int
 	// The protocol version spoken; the build's own unless a test says otherwise.
 	version int
+	// Answers as a holder from before guests' snapshots were kept apart, for a test.
+	mixedGuests bool
 	// The host's processes and the terminal's size; the kernel's unless a test says otherwise.
 	procs   *procTable
 	setsize func(*os.File, *pty.Winsize) error
@@ -163,7 +165,9 @@ func (s *Server) admit(t *term, c class, n int64, last bool) bool {
 		bound = s.lim.GuestSnapshots
 	}
 	all := s.snapAll[c]
-	if last || t.shots[c] == 0 {
+	if last && c == owners {
+		// The owner is never sent an exit in place of the screen.
+	} else if last || t.shots[c] == 0 {
 		if all+n > 2*bound {
 			return false
 		}
@@ -246,7 +250,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}

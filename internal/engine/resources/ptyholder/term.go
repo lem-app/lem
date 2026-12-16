@@ -45,6 +45,11 @@ type Limits struct {
 	// buffer, its sieved copy, and the frames cut from it before they are counted). A screen
 	// is at most 16 MiB, described in at most some 58 MiB. With the defaults that is
 	// 256 MiB + 64 MiB + 2*3*58 MiB = 668 MiB, some 700 million bytes, at the worst.
+	//
+	// Beyond it: the owner's last snapshot of a terminal whose shell has exited is counted
+	// whatever the room, so that the owner is never sent an exit in place of the screen. Each
+	// such terminal has one, some 58 MiB at the most, until the owner's last subscriber that
+	// is owed it has it or has gone.
 	Snapshots      int64
 	GuestSnapshots int64
 	// The longest the shell's output is left unread, a read at a time, while the typist is
@@ -231,8 +236,10 @@ type sub struct {
 	// All under t.mu.
 	// A snapshot on its way: sent before anything in q, and never dropped for it. shotAt is
 	// its next frame, snapBytes what is left of it from there. Set by hold and cleared by
-	// letGo, and nowhere else.
+	// letGo, and nowhere else. then is the terminal's last snapshot, made at its shell's exit
+	// while this one was still on its way, and sent after it.
 	shot      *shot
+	then      *shot
 	shotAt    int
 	snapBytes int64
 	q         [][]byte
@@ -295,11 +302,11 @@ func (s *sub) class() class {
 }
 
 // hold gives s the snapshot sh, with t.mu held, and is the only way a subscriber comes to have
-// one. A subscriber that has one on its way is not given another: false. Nor is one whose
-// class has no room for sh, where no other subscriber of its class holds it already (see
-// admit). last: the terminal's shell has exited, and this is its last snapshot.
+// one. A subscriber that has one on its way is not given another: false; except the
+// terminal's last (last), which follows the one on its way. Nor is one whose class has no
+// room for sh, where no other subscriber of its class holds it already (see admit).
 func (s *sub) hold(sh *shot, last bool) bool {
-	if s.shot != nil {
+	if s.shot != nil && (!last || s.then != nil || s.shot == sh) {
 		return false
 	}
 	c := s.class()
@@ -307,18 +314,26 @@ func (s *sub) hold(sh *shot, last bool) bool {
 		return false
 	}
 	sh.refs[c]++
-	s.shot, s.shotAt, s.snapBytes = sh, 0, sh.size
+	if s.shot != nil {
+		s.then = sh
+	} else {
+		s.shot, s.shotAt, s.snapBytes = sh, 0, sh.size
+	}
 	return true
 }
 
-// letGo lets go of the snapshot s has, whatever is left of it to send, with t.mu held. It is
-// the only way a subscriber stops having one: what hold counted, this gives back.
+// letGo lets go of the snapshot s has, whatever is left of it to send, with t.mu held, and
+// puts the one that follows it in its place. It is the only way a subscriber stops having
+// one: what hold counted, this gives back.
 func (s *sub) letGo() {
 	sh, t := s.shot, s.t
 	if sh == nil {
 		return
 	}
 	s.shot, s.shotAt, s.snapBytes = nil, 0, 0
+	if s.then != nil {
+		s.shot, s.snapBytes, s.then = s.then, s.then.size, nil
+	}
 	c := s.class()
 	if sh.refs[c]--; sh.refs[c] == 0 {
 		t.srv.unadmit(t, c, sh.size)
@@ -617,8 +632,9 @@ func (t *term) faulted(err error) (ok bool, after func()) {
 		if s.last || s.gone {
 			continue
 		}
+		// One on its way is sent to its end, so that the next begins after it, never inside
+		// it: it is owed the next all the same.
 		s.fallBehind()
-		s.letGo()
 		// Not the time of its last snapshot set back: a piece of that one may still be on its
 		// way out, and its end would be taken for the end of a snapshot of this screen.
 		s.synced = false
@@ -800,7 +816,8 @@ func (t *term) reusable(last bool) *shot {
 }
 
 // give hands sh to s, and to every other subscriber owed a snapshot and due one, with mu held;
-// at the shell's exit (last), to every other owed one. Each is given it only if hold allows.
+// at the shell's exit (last), to every other owed one, after the one it has on its way. Each
+// is given it only if hold allows.
 // False when s was not given it.
 func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 	lost := t.ground < t.tailStart
@@ -822,7 +839,7 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 	}
 	given := one(s)
 	for o := range t.subs {
-		if o != s && o.stale && !o.gone && !o.last && o.shot == nil && (last || t.due(o, now, lost)) {
+		if o != s && o.stale && !o.gone && !o.last && (last && o.then == nil || o.shot == nil && t.due(o, now, lost)) {
 			one(o)
 		}
 	}
@@ -852,10 +869,10 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 // one and is given the next that can be made, or the word that the terminal is lost.
 //
 // last: the shell has exited, and this is the terminal's last snapshot, made whenever s is
-// owed one and given to everyone owed one. One that has a snapshot on its way keeps it.
+// owed one and given to everyone owed one, after any it has on its way.
 func (t *term) cut(s *sub, last bool) bool {
 	t.mu.Lock()
-	if t.scr == nil || s.gone || s.last || !s.stale || s.shot != nil || (!last && !t.mayCut(s, time.Now())) {
+	if t.scr == nil || s.gone || s.last || !s.stale || s.then != nil || (!last && (s.shot != nil || !t.mayCut(s, time.Now()))) {
 		t.mu.Unlock()
 		return false
 	}
@@ -1048,7 +1065,9 @@ func (s *sub) close() {
 	if !s.gone {
 		s.gone = true
 		s.drop()
-		s.letGo()
+		for s.shot != nil {
+			s.letGo()
+		}
 		delete(t.subs, s)
 	}
 	t.mu.Unlock()
@@ -1488,15 +1507,15 @@ func (t *term) wait() {
 		}
 	}
 	// Every subscriber that is owed a snapshot is made its last one, each tried once: one
-	// may arrive while another's is made. The owner's first, so that the snapshot is made
-	// within the owner's room and guests are given it as their own room allows. One that has
-	// a snapshot on its way keeps it, and is sent the exit after it.
+	// may arrive while another's is made. The owner's first: the owner's is made whatever the
+	// room, and guests are given it as their own room allows. One that has a snapshot on its
+	// way is sent the last after it.
 	tried := map[*sub]bool{}
 	var done func()
 	for {
 		var owed *sub
 		for s := range t.subs {
-			if s.stale && !s.last && !s.gone && s.shot == nil && !tried[s] && (owed == nil || owed.guest && !s.guest) {
+			if s.stale && !s.last && !s.gone && s.then == nil && !tried[s] && (owed == nil || owed.guest && !s.guest) {
 				owed = s
 			}
 		}
@@ -1520,6 +1539,15 @@ func (t *term) wait() {
 	for s := range t.subs {
 		if s.last {
 			continue // the screen failed in a snapshot, and said so to every subscriber
+		}
+		if s.stale {
+			// Still owed the screen: a guest that had no room for it, or one the screen had
+			// none to give. It is never told of the exit in place of the screen: what it has
+			// on its way goes, and the subscription then ends, and is attached again.
+			s.drop()
+			s.stale, s.last = false, true
+			s.poke()
+			continue
 		}
 		// Past the bounds if it must be: it is the last thing this subscriber is sent.
 		t.srv.charge(int64(len(bye)))

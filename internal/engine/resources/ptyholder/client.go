@@ -251,6 +251,9 @@ type View struct {
 	snap   *Event
 	want   int
 	pieces bool
+	// A guest's on a holder that does not keep guests apart: the largest snapshot it takes,
+	// gathered whole.
+	whole int
 	// A typist's.
 	win *window
 }
@@ -353,9 +356,23 @@ func (c *Client) TypeAs(ctx context.Context, id string, guest bool) (*Typist, er
 	return &Typist{View: View{conn: conn, r: conn, win: newWindow()}}, nil
 }
 
+// GuestWhole is the largest snapshot a guest's subscription takes from a holder that does
+// not keep guests' snapshots apart from the owner's. There a snapshot a guest takes slowly
+// would be the owner's to wait for, so a guest's is read whole, at the reader's pace, and one
+// larger than this ends the subscription (ErrGuestWhole).
+const GuestWhole = 4 << 20
+
+// ErrGuestWhole is a guest's subscription, on a holder that does not keep guests apart, that
+// was ended for a snapshot larger than GuestWhole. The terminal is there all the same.
+var ErrGuestWhole = errors.New("a guest's snapshot too large to be read whole")
+
 // Pieces has every snapshot from here on handed on as it comes, piece by piece, and not
-// gathered whole first: whoever passes it on holds no more of it than a piece at a time.
-func (v *View) Pieces() { v.pieces = true }
+// gathered whole first: whoever passes it on holds no more of it than a piece at a time. Not
+// on a guest's subscription to a holder that does not keep guests apart: those are gathered.
+func (v *View) Pieces() { v.pieces = v.whole == 0 }
+
+// Streams says whether snapshots are handed on in pieces (Pieces).
+func (v *View) Streams() bool { return v.pieces }
 
 // Next waits for the next event. After an error, or an EventExit, there are no more.
 func (v *View) Next() (Event, error) {
@@ -386,6 +403,9 @@ func (v *View) next() (Event, error) {
 			var m snapMsg
 			if json.Unmarshal(body, &m) != nil || m.Bytes < 0 || m.Bytes > maxSnapshot {
 				return Event{}, fmt.Errorf("%w: a snapshot that is not understood", ErrUnreachable)
+			}
+			if v.whole > 0 && m.Bytes > v.whole {
+				return Event{}, fmt.Errorf("%w: %w of %d bytes", ErrUnreachable, ErrGuestWhole, m.Bytes)
 			}
 			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows, Held: m.Held, Size: m.Bytes}
 			if m.Bytes == 0 {

@@ -41,7 +41,7 @@ func TestHolderLimitsTheCollectorsMemory(t *testing.T) {
 	// Whatever limit the test itself was started with.
 	debug.SetMemoryLimit(math.MaxInt64)
 	start()
-	if got, want := debug.SetMemoryLimit(-1), int64(12<<20+heapAllowance); got != want {
+	if got, want := debug.SetMemoryLimit(-1), int64(8<<20+2*4<<20+2*1<<20+heapAllowance); got != want {
 		t.Errorf("the collector's limit in a holder is %d, not the %d its limits come to", got, want)
 	}
 	debug.SetMemoryLimit(64 << 20)
@@ -49,7 +49,7 @@ func TestHolderLimitsTheCollectorsMemory(t *testing.T) {
 	if got := debug.SetMemoryLimit(-1); got != 64<<20 {
 		t.Errorf("a limit of %d set for the holder was replaced by %d", 64<<20, got)
 	}
-	if got, want := heapLimit(Limits{}), int64(128<<20+128<<20+heapAllowance); got != want {
+	if got, want := heapLimit(Limits{}), int64(128<<20+2*128<<20+2*32<<20+heapAllowance); got != want {
 		t.Errorf("with the limits as they come the collector's limit is %d, not %d", got, want)
 	}
 }

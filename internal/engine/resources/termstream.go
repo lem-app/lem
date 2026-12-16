@@ -521,14 +521,20 @@ func (s *TermStream) snapshot(ev ptyholder.Event) (ok bool, err error) {
 		return false, nil
 	}
 	for left := ev.Size; left > 0; {
-		p, err := s.sub.Next()
-		if err != nil {
-			return false, err
-		}
-		if p.Kind != ptyholder.EventSnapshotPiece || len(p.Data) > left {
-			return false, nil
+		// Gathered whole where the holder does not keep a guest's apart (see GuestWhole).
+		p := ev
+		if s.sub.Streams() {
+			if p, err = s.sub.Next(); err != nil {
+				return false, err
+			}
+			if p.Kind != ptyholder.EventSnapshotPiece || len(p.Data) > left {
+				return false, nil
+			}
 		}
 		left -= len(p.Data)
+		if len(p.Data) == 0 {
+			return false, nil
+		}
 		for text := p.Data; len(text) > 0; {
 			n := min(len(text), wire.MaxSnapshotChunk-wire.SnapshotHead)
 			if !s.pushWithin(wire.EncodeSnapshot(wire.Snapshot{Op: wire.SnapshotChunk, Text: text[:n]}), end) {
@@ -972,5 +978,8 @@ func (m *Manager) terminalGone(id string, guest bool) bool {
 	v.Pieces()
 	_ = v.SetReadDeadline(time.Now().Add(sizeWait))
 	ev, err := v.Next()
+	if errors.Is(err, ptyholder.ErrGuestWhole) {
+		return false
+	}
 	return err != nil || ev.Kind != ptyholder.EventSnapshot
 }

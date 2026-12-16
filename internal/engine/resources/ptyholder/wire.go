@@ -95,6 +95,9 @@ type Info struct {
 	Start int64 `json:"start"`
 	// False in a build without an emulator: the holder answers and creates nothing.
 	Emulator bool `json:"emulator"`
+	// The holder counts the snapshots guests' subscriptions hold apart from the owner's
+	// (helloMsg.Guest). A holder that does not say so counts them all as one.
+	Guests bool `json:"guests,omitempty"`
 }
 
 type createMsg struct {
