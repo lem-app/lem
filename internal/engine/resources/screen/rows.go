@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
 )
 
 // The row stream: frames of the finished screen for a reader to draw,
@@ -291,6 +293,7 @@ type rowState struct {
 	kept               []capture
 	built              map[uint64][]byte
 	canon              []byte
+	tokA, tokB, tokC   []tok
 
 	// A reader that wants a read while a Write holds the screen: the Write
 	// reads for it between its pieces, and counts the reads.
@@ -413,6 +416,7 @@ func (s *Screen) readRows(now bool) {
 		default:
 		}
 	}()
+	s.releaseHeld()
 	if r.m == s.m && r.off == s.off && r.read {
 		return
 	}
@@ -497,6 +501,22 @@ func (s *Screen) readRows(now bool) {
 	}
 	r.next, r.nextTitle, r.nextStatus = head, s.title, s.st.status
 	r.pending = true
+}
+
+// releaseHeld gives the library the characters the stream keeps from it
+// after a printed one, when nothing else is unfinished. The stream keeps
+// them so that a snapshot is never cut between a character and one that
+// joins it later, which xterm.js would not join; the library joins them
+// itself, whenever they come. Without this a frame would show a key's echo
+// only when the next output came. Where a frame was taken, a snapshot can
+// now be cut after a character: a character joined to it by the very next
+// write is then drawn apart by a browser that attached there.
+func (s *Screen) releaseHeld() {
+	st := &s.st
+	if st.ground >= 0 && st.ground < len(st.lib) && st.st == vtparse.Ground && st.nmb == 0 && st.osc.phase == oscNone && !st.drop {
+		st.ground = len(st.lib)
+		s.flush()
+	}
 }
 
 // settle makes a frame of what was read since the last, when anything of
@@ -710,14 +730,21 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, byID map[[2]ui
 	return rr
 }
 
-// make makes a row read into a line, out of the screen's lock.
+// make makes a row read into a line, out of the screen's lock. The runs'
+// texts share one buffer.
 func (r *rowState) make(rr *rowRead) *Line {
 	l := &Line{Flags: rr.flags}
 	end := len(rr.raw)
 	for end > 0 && blankCell(rr.raw[end-1]) {
 		end--
 	}
-	var cur *Run
+	buf := make([]byte, 0, end+8)
+	type cut struct {
+		style Style
+		link  string
+		at    int
+	}
+	var cuts []cut
 	for x := 0; x < end; x++ {
 		c := rr.raw[x]
 		wide := (c >> cellWideBits) & 3
@@ -737,29 +764,48 @@ func (r *rowState) make(rr *rowRead) *Line {
 			for _, s := range rr.styles {
 				if s.id == id {
 					st = s.s
+					break
 				}
 			}
 		}
-		link := rr.links[x]
-		if cur == nil || cur.Style != st || cur.Link != link {
-			l.Runs = append(l.Runs, Run{Style: st, Link: link})
-			cur = &l.Runs[len(l.Runs)-1]
+		link := ""
+		if (c>>cellLinkBits)&1 != 0 {
+			link = rr.links[x]
+		}
+		if n := len(cuts); n == 0 || cuts[n-1].style != st || cuts[n-1].link != link {
+			cuts = append(cuts, cut{st, link, len(buf)})
 		}
 		cp := rune(content & (1<<21 - 1))
 		switch {
 		case wide == wideHead:
-			cur.Text = append(cur.Text, cellHead)
+			buf = append(buf, cellHead)
 		case (tag != tagCodepoint && tag != tagGrapheme) || cp == 0:
-			cur.Text = append(cur.Text, cellEmpty)
+			buf = append(buf, cellEmpty)
 		default:
 			if control(cp) || !utf8.ValidRune(cp) {
 				cp = utf8.RuneError
 			}
 			if wide == wideWide {
-				cur.Text = append(cur.Text, cellWide)
+				buf = append(buf, cellWide)
 			}
-			cur.Text = utf8.AppendRune(cur.Text, cp)
-			cur.Text = append(cur.Text, rr.joins[x]...)
+			if cp < utf8.RuneSelf {
+				buf = append(buf, byte(cp))
+			} else {
+				buf = utf8.AppendRune(buf, cp)
+			}
+			if tag == tagGrapheme {
+				buf = append(buf, rr.joins[x]...)
+			}
+		}
+	}
+	if len(cuts) > 0 {
+		l.Runs = make([]Run, len(cuts))
+		for i, c := range cuts {
+			e := len(buf)
+			if i+1 < len(cuts) {
+				e = cuts[i+1].at
+			}
+			l.Runs[i] = Run{Style: c.style, Link: c.link, Text: buf[c.at:e:e]}
 		}
 	}
 	return l
@@ -932,7 +978,7 @@ func (r *rowState) change(base *capture, y int) sentRow {
 	if base.lines == nil {
 		return whole
 	}
-	x, p, ok := patchOf(base.lines[y], r.lines[y])
+	x, p, ok := r.patchOf(base.lines[y], r.lines[y])
 	if !ok || textBytes(&p)+2 >= textBytes(r.lines[y]) {
 		return whole
 	}
@@ -950,8 +996,9 @@ func textBytes(l *Line) int {
 // patchOf is the patch that makes old into new: its column and its cells,
 // from the first cell that differs to the last, neither end inside a wide
 // character of either; false when no cell differs.
-func patchOf(old, new *Line) (int, Line, bool) {
-	ot, nt := toks(old, nil), toks(new, nil)
+func (r *rowState) patchOf(old, new *Line) (int, Line, bool) {
+	r.tokA, r.tokB = toks(old, r.tokA[:0]), toks(new, r.tokB[:0])
+	ot, nt := r.tokA, r.tokB
 	same := func(a, b tok) bool {
 		return a.col == b.col && a.w == b.w && a.style == b.style && a.link == b.link && string(a.b) == string(b.b)
 	}
@@ -980,7 +1027,8 @@ func patchOf(old, new *Line) (int, Line, bool) {
 	for !boundary(ot, x1) || !boundary(nt, x1) {
 		x1++
 	}
-	var pt []tok
+	pt := r.tokC[:0]
+	defer func() { r.tokC = pt[:0] }()
 	at := x0
 	for _, t := range nt {
 		if t.col >= x0 && t.col < x1 {

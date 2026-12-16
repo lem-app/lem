@@ -55,10 +55,15 @@ func TestRowsPTYFlood(t *testing.T) {
 		{"yes", func() *exec.Cmd { return exec.Command("yes") }},
 	}
 	for _, pr := range progs {
-		for _, readers := range []int{0, 1, 8} {
+		// -1 readers: the PTY read and the bytes dropped, no screen.
+		for _, readers := range []int{-1, 0, 1, 8} {
 			for run := 1; run <= 3; run++ {
 				mbs, rps, per, fps, p50, p99 := ptyFlood(t, pr.cmd(), readers)
-				fmt.Fprintf(&b, "| %s | %d | %d | %.1f | %.0f | %.0f | %.1f | %.0f µs | %.0f µs |\n", pr.name, readers, run, mbs, rps, per, fps, p50, p99)
+				who := fmt.Sprint(readers)
+				if readers < 0 {
+					who = "no screen"
+				}
+				fmt.Fprintf(&b, "| %s | %s | %d | %.1f | %.0f | %.0f | %.1f | %.0f µs | %.0f µs |\n", pr.name, who, run, mbs, rps, per, fps, p50, p99)
 			}
 		}
 	}
@@ -121,7 +126,9 @@ func ptyFlood(t *testing.T, cmd *exec.Cmd, readers int) (mbs, rps, per, fps, p50
 		if err != nil {
 			break
 		}
-		s.Write(buf[:n])
+		if readers >= 0 {
+			s.Write(buf[:n])
+		}
 		total += n
 		reads++
 	}

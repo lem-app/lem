@@ -63,6 +63,7 @@ type simResult struct {
 	echoes    []float64
 	bytes     int
 	maxQueued float64 // ms of the oldest frame unacked, at most
+	keys      int
 }
 
 const (
@@ -92,13 +93,13 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 	out := floodOutput(rng, 64<<20)
 	keys := keysAt(rand.New(rand.NewPCG(3, 4)))
 	down := &link{oneWay: rtt / 2, bw: bw}
-	var res simResult
+	res := simResult{keys: len(keys)}
 	var flight []inflight
 	var arrivals []arrival
 	var acks []arrival // acks on their way back: at, seq drawn
 	var sent, drawnSeq, arrivedSeq uint64
 	lastSend := -1e9
-	srtt := max(rtt, 1)
+	rttMin := 1e9
 	ackedBytes := []struct {
 		at float64
 		n  int
@@ -138,7 +139,7 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 			for len(flight) > 0 && flight[0].seq <= a.seq {
 				f := flight[0]
 				flight = flight[1:]
-				srtt = 0.875*srtt + 0.125*(now-f.sentAt)
+				rttMin = min(rttMin, now-f.sentAt)
 				ackedBytes = append(ackedBytes, struct {
 					at float64
 					n  int
@@ -157,16 +158,17 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 				for _, x := range flight {
 					inBytes += x.bytes
 				}
-				// What the link took in the last round trip, twice over, and
-				// never less than 32 KiB.
+				// What the link took in the last round trip and a quarter
+				// more, and never less than 16 KiB; and nothing older in
+				// flight than the shortest round trip seen and 50 ms.
 				rate := 0
 				for _, a := range ackedBytes {
-					if a.at >= now-srtt-vsync {
+					if a.at >= now-rttMin-vsync {
 						rate += a.n
 					}
 				}
-				limit := max(32<<10, 2*rate)
-				old := len(flight) > 0 && now-flight[0].sentAt > srtt+250
+				limit := max(16<<10, rate*5/4)
+				old := len(flight) > 0 && now-flight[0].sentAt > rttMin+vsync+50
 				paced := now-lastSend >= vsync-0.01
 				ok = echoPending || (paced && inBytes+len(f) <= limit && !old)
 			}
@@ -208,7 +210,7 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 func simBytes(rtt, bw float64, flooding bool) simResult {
 	keys := keysAt(rand.New(rand.NewPCG(3, 4)))
 	down := &link{oneWay: rtt / 2, bw: bw}
-	var res simResult
+	res := simResult{keys: len(keys)}
 	type chunk struct {
 		at  float64
 		key int
@@ -283,8 +285,19 @@ func TestRowsWindow(t *testing.T) {
 				load = "flood 20 MiB/s"
 			}
 			row := func(name string, r simResult) {
-				fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %.0f | %.0f | %.0f | %.0f |\n", l.name, load, name,
-					float64(r.drawn)/(simMs/1000), pct(r.echoes, 0.5), pct(r.echoes, 0.95), float64(r.bytes)/simMs, r.maxQueued)
+				echo := func(q float64) string {
+					// A key whose echo never came counts as the longest.
+					all := slices.Clone(r.echoes)
+					for len(all) < r.keys {
+						all = append(all, 1e9)
+					}
+					if v := pct(all, q); v < 1e9 {
+						return fmt.Sprintf("%.0f", v)
+					}
+					return "never"
+				}
+				fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %.0f | %.0f |\n", l.name, load, name,
+					float64(r.drawn)/(simMs/1000), echo(0.5), echo(0.95), float64(r.bytes)/simMs, r.maxQueued)
 			}
 			row("rows, window", simRows(t, l.rtt, l.bw, flooding, window))
 			row("rows, one in flight", simRows(t, l.rtt, l.bw, flooding, oneInFlight))
