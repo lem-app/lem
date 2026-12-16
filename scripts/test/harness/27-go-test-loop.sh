@@ -87,6 +87,21 @@ case "$1 ${2:-}" in
   "test -c")
     [ "$5" = example/bad ] && { echo "link failed: $5" >&2; exit 1; }
     : >"$4"; echo "$4" >>/tmp/golinked ;;
+  # A pattern's packages: resources/... holds the two the holder's job takes.
+  "list "*)
+    shift
+    for p in "$@"; do
+      case "$p" in
+        ./internal/engine/resources/...) printf '%s\n' ./internal/engine/resources ./internal/engine/resources/ptyholder ./internal/engine/resources/screen ./internal/engine/resources/state ;;
+        *) echo "${p%/...}" ;;
+      esac
+    done ;;
+  "test -race")
+    case "$*" in
+      *" -list "*) [ -n "${GO_NO_TESTS:-}" ] || printf '%s\n' TestA TestB TestC FuzzD ExampleE BenchmarkF; printf 'ok  \t%s\t0.1s\n' "${!#}" ;;
+      *" -run "*) [ -z "${GO_SHARD_FAIL:-}" ] || case "$*" in *"$GO_SHARD_FAIL"*) echo "--- FAIL: $GO_SHARD_FAIL"; exit 1 ;; esac
+        echo "ok  ${!#} half" ;;
+    esac ;;
 esac
 exit 0
 GO
@@ -108,12 +123,57 @@ rc=0
 gofull GO_LINK_FAIL=1 || rc=$?
 check "go-test: a failing darwin link fails the run, before any test" \
   bash -c '[ "$1" != 0 ] && grep -q "link failed: example/bad" /tmp/gorun.out && ! grep -q "^go test -count=1" /tmp/gocalls' _ "$rc"
-gorace() { gofull LEM_GO_TEST_RACE="$1" && sed -n 's/^go test -race -count=1 //p' /tmp/gocalls | tr ' ' '\n' | sort; }
+gorace() { gofull LEM_GO_TEST_RACE="$1" && sed -n 's/^go test -race -count=1 -timeout 15m //p' /tmp/gocalls | tr ' ' '\n' | grep -v '^-run$' | grep -v '^^(' | expand_pkgs; }
+expand_pkgs() { # patterns, one a line: their packages as the fake go lists them, each once
+  local p
+  while read -r p; do
+    case "$p" in
+      ./internal/engine/resources/...) printf '%s\n' ./internal/engine/resources ./internal/engine/resources/ptyholder ./internal/engine/resources/screen ./internal/engine/resources/state ;;
+      ?*) echo "${p%/...}" ;;
+    esac
+  done | sort -u
+}
 GO_RACE_ALL="./cmd/lem/... ./internal/cp/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/resources/... ./internal/engine/session/... ./internal/install/... ./internal/protocol/... ./internal/release/..."
 race_split_ok() {
-  local all cp engine
-  all="$(gorace 1)" && cp="$(gorace cp)" && engine="$(gorace engine)" || return 1
-  [ "$all" = "$(tr ' ' '\n' <<<"$GO_RACE_ALL" | sort)" ] && [ -n "$cp" ] && [ -n "$engine" ] &&
-    [ -z "$(comm -12 <(echo "$cp") <(echo "$engine"))" ] && [ "$(sort <<<"$cp"$'\n'"$engine")" = "$all" ]
+  local all cp engine holder
+  all="$(gorace 1)" && cp="$(gorace cp)" && engine="$(gorace engine)" && holder="$(gorace holder)" || return 1
+  [ "$all" = "$(tr ' ' '\n' <<<"$GO_RACE_ALL" | expand_pkgs)" ] && [ -n "$cp" ] && [ -n "$engine" ] &&
+    [ "$holder" = "$(printf '%s\n' ./internal/engine/resources/ptyholder ./internal/engine/resources/screen)" ] &&
+    [ -z "$(comm -12 <(echo "$cp") <(echo "$engine"))" ] && [ -z "$(comm -12 <(echo "$cp") <(echo "$holder"))" ] &&
+    [ -z "$(comm -12 <(echo "$engine") <(echo "$holder"))" ] && [ "$(sort <<<"$cp"$'\n'"$engine"$'\n'"$holder")" = "$all" ]
 }
-check "go-test: LEM_GO_TEST_RACE=cp and =engine split the full run's race pass, each package once" race_split_ok
+check "go-test: LEM_GO_TEST_RACE=cp, =engine and =holder split the full run's race pass, each package once" race_split_ok
+# The holder's job: each package in two processes, every test, fuzz target
+# and example of its list in exactly one of them, no benchmark.
+halves_ok() {
+  local p runs got
+  gofull LEM_GO_TEST_RACE=holder || return 1
+  for p in ./internal/engine/resources/ptyholder ./internal/engine/resources/screen; do
+    runs="$(grep -F "go test -race -count=1 -timeout 15m -run " /tmp/gocalls | awk -v p="$p" '$NF == p')"
+    [ "$(grep -c . <<<"$runs")" = 2 ] || return 1
+    got="$(sed -E 's/.* -run \^\(([^)]*)\)\$ .*/\1/' <<<"$runs" | tr '|' '\n' | sort)"
+    [ "$got" = "$(printf '%s\n' ExampleE FuzzD TestA TestB TestC)" ] || return 1
+  done
+}
+check "go-test: LEM_GO_TEST_RACE=holder runs each package in two halves, every test once" halves_ok
+half_fails() {
+  local rc=0
+  gofull LEM_GO_TEST_RACE=holder GO_SHARD_FAIL=TestB || rc=$?
+  [ "$rc" != 0 ] && grep -q -- "--- FAIL: TestB" /tmp/gorun.out && grep -q "half" /tmp/gorun.out
+}
+check "go-test: a failing half fails the holder's run, and the other half's output is still shown" half_fails
+no_tests() { local rc=0; gofull LEM_GO_TEST_RACE=holder GO_NO_TESTS=1 || rc=$?; [ "$rc" != 0 ] && grep -q "lists no test" /tmp/gorun.out; }
+check "go-test: a holder package that lists no test fails the run" no_tests
+# go test's own limit fails a stuck binary with its stacks before the job's
+# limit kills it with none: below the race jobs' 20 minutes, with room for
+# the build before it.
+race_limit_ok() {
+  local m job
+  m="$(sed -n 's/^RACE_TIMEOUT=\([0-9][0-9]*\)m$/\1/p' scripts/go-test.sh)"
+  [ -n "$m" ] || return 1
+  for job in go-race-cp go-race-engine go-race-holder; do
+    [ "$(awk -v j="  $job:" '$0 == j {f = 1; next} f && /^  [a-z]/ {f = 0} f && /timeout-minutes:/ {print $2}' .github/workflows/go.yml)" -ge "$((m + 3))" ] || return 1
+  done
+  [ "$m" -ge 10 ] && grep -c -- '-timeout "$RACE_TIMEOUT"' scripts/go-test.sh | grep -qx 3
+}
+check "go-test: the race pass's limit sits below each race job's, with room, and every race run has it" race_limit_ok
