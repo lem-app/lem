@@ -78,8 +78,11 @@ diag() {
       systemctl --user show lem-engine.service -p ActiveState -p SubState -p Result -p NRestarts -p MainPID -p ExecMainCode -p ExecMainStatus' </dev/null 2>&1
     echo "--- the rendered units"
     cat "$UNITS/lem-engine.service" "$UNITS/lem-tmux.service" 2>&1
+    # In a runtime directory of its own: systemd 249 binds the socket of the manager it makes
+    # for the test over the live user manager's, which then answers nobody, and every case
+    # after the first failure would fail with it.
     echo "--- systemd-analyze --user verify (as the user)"
-    $u "systemd-analyze --user verify $UNITS/lem-engine.service $UNITS/lem-tmux.service" </dev/null 2>&1
+    $u "d=\$(mktemp -d) && XDG_RUNTIME_DIR=\$d systemd-analyze --user verify $UNITS/lem-engine.service $UNITS/lem-tmux.service; rm -rf \"\$d\"" </dev/null 2>&1
     echo "--- the library"
     ls -la "$LIB" 2>&1
     cat "$LIB/install.json" 2>&1 | head -60
@@ -351,7 +354,7 @@ check "holder: it is this release's lem, run as the holder with the terminals' m
 check "holder: its control group is its own unit's, not the engine's" bash -c \
   "grep -q '/lem-pty-holder\.service\$' /proc/${hpid:-0}/cgroup && ! grep -q 'lem-engine' /proc/${hpid:-0}/cgroup"
 check "holder: it is not the engine's child or in its process group" bash -c \
-  "test \"\$(ps -o ppid= -p ${hpid:-0} | tr -d ' ')\" != \"$(engine_pid)\" && test \"\$(ps -o pgid= -p ${hpid:-0} | tr -d ' ')\" != \"\$(ps -o pgid= -p $(engine_pid) | tr -d ' ')\""
+  "test \"$(engine_pid)\" -gt 0 && test \"\$(ps -o ppid= -p ${hpid:-0} | tr -d ' ')\" != \"$(engine_pid)\" && test \"\$(ps -o pgid= -p ${hpid:-0} | tr -d ' ')\" != \"\$(ps -o pgid= -p $(engine_pid) | tr -d ' ')\""
 check "holder: it did not inherit NoNewPrivileges, so sudo works in its shells" grep -qx $'NoNewPrivs:\t0' "/proc/${hpid:-0}/status"
 check "holder: it runs as the user, with no capability" bash -c \
   "test \"\$(stat -c %U /proc/${hpid:-0})\" = $U && grep -qx \$'CapEff:\t0000000000000000' /proc/${hpid:-0}/status && grep -qx \$'CapAmb:\t0000000000000000' /proc/${hpid:-0}/status"
@@ -363,7 +366,7 @@ check "holder: a peer of another uid (root) gets no answer" lem-installer-fixtur
 check "holder: lem status says it answers [pid $hpid]" status_says "terminal holder: answers, pid $hpid"
 as_user lem-installer-fixture holder-term create
 hterm="$(cat "$OUT")"
-hshell="$(pgrep -P "${hpid:-0}" | head -n 1)"
+hshell="$(pgrep -P "${hpid:-none}" 2>/dev/null | head -n 1)"
 check "holder: a terminal made through its client runs a shell [${hterm:-no terminal}, shell pid ${hshell:-none}]" bash -c \
   "test \"${hshell:-0}\" -gt 0 && su -l $U -c 'lem-installer-fixture holder-term status $hterm' </dev/null | grep -qx running"
 # The shell's environment is the account's: nothing of the engine's unit, and
@@ -406,7 +409,7 @@ hpid="${h2:-}"
 [ "${hpid:-0}" -gt 0 ] 2>/dev/null || hpid=""
 as_user lem-installer-fixture holder-term create
 hterm="$(cat "$OUT")"
-hshell="$(pgrep -P "${hpid:-0}" | head -n 1)"
+hshell="$(pgrep -P "${hpid:-none}" 2>/dev/null | head -n 1)"
 check "holder: a shell in the new holder [${hterm:-no terminal}, shell pid ${hshell:-none}]" test "${hshell:-0}" -gt 0
 
 # ==== reinstall ===================================================================================
