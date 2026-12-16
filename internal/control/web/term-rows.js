@@ -660,7 +660,11 @@ export class RowsView {
             e.preventDefault();
             // The release and the drag are the program's too, wherever they end: a right press
             // moves xterm.js's field under the pointer, over the rows.
-            r.root.setPointerCapture?.(e.pointerId);
+            try {
+                r.root.setPointerCapture?.(e.pointerId);
+            } catch (err) {
+                // A pointer the browser no longer has (a made-up event): nothing to capture.
+            }
         }
         if (b !== null) this.send(0, b);
     }
