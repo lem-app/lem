@@ -34,6 +34,7 @@ const SIDE_MAX = 8192, AREA_MAX = 16 << 20;
 // Shorter than iOS's and Android's own long press, so the selection comes first.
 const PRESS_MS = 350;
 const BLINK_MS = 600;
+const CLICK_MS = 500;
 
 export class RowRenderer {
     constructor(el, opts = {}) {
@@ -73,6 +74,8 @@ export class RowRenderer {
         this.stats = { frames: 0, draws: 0, refused: 0, fallbacks: 0, lastMs: 0 };
         this.mirror = this.opts.mirror ? new Mirror(root) : null;
         this.acked = 0;
+        this.rebuild = false;
+        this.keyFrame = false;
         this.frameCb = (t) => this.frame(t);
         this.metrics();
         this.layout();
@@ -87,8 +90,14 @@ export class RowRenderer {
         let m = measure(fontFamily, fontSize, dpr);
         this.m0 = m;
         const cols = Math.max(1, this.view.cols), rows = Math.max(1, this.view.rows);
-        const k = Math.min(1, SIDE_MAX / (cols * m.cw), SIDE_MAX / (rows * m.ch), Math.sqrt(AREA_MAX / (cols * m.cw * rows * m.ch)));
-        if (k < 1) m = measure(fontFamily, fontSize, Math.max(0.05, dpr * k * 0.98));
+        const over = (m) => Math.min(1, SIDE_MAX / (cols * m.cw), SIDE_MAX / (rows * m.ch), Math.sqrt(AREA_MAX / (cols * m.cw * rows * m.ch)));
+        // The cell is whole pixels, so a smaller scale can round to a cell
+        // that is still too large: smaller again until it is not.
+        for (let k = over(m), scale = dpr; k < 1 && scale > 0.05;) {
+            scale = Math.max(0.05, scale * Math.min(k, 0.95));
+            m = measure(fontFamily, fontSize, scale);
+            k = over(m);
+        }
         this.m = m;
         this.dpr = dpr;
     }
@@ -218,13 +227,13 @@ export class RowRenderer {
     }
 
     // apply reads one frame of the row stream. False: the frame was refused
-    // and the view is as it was; the connection asks for a key frame.
+    // and the view is as it was; the connection asks for a key frame. The
+    // cells are brought to the view when they are next drawn, so frames
+    // that come faster than the screen draws cost only their reading.
     apply(frame) {
-        const v = this.view;
-        const cols = v.cols, rows = v.rows;
         let changed;
         try {
-            changed = v.apply(frame);
+            changed = this.view.apply(frame);
         } catch (e) {
             if (e instanceof RowsError) {
                 this.stats.refused++;
@@ -233,25 +242,34 @@ export class RowRenderer {
             throw e;
         }
         this.stats.frames++;
-        const all = this.cells.update(v, changed);
-        if (v.cols !== cols || v.rows !== rows) {
+        if (changed === null) this.keyFrame = true;
+        this.request();
+        return true;
+    }
+
+    // sync brings the cells to the view and marks the rows that changed.
+    sync() {
+        const v = this.view, cells = this.cells;
+        const resized = v.cols !== cells.cols || v.rows !== cells.rows;
+        const all = cells.update(v, this.rebuild);
+        this.rebuild = false;
+        if (resized) {
             this.sel.clear();
             this.hover = null;
             this.metrics();
             this.layout();
         }
-        const d = this.dirty, change = this.cells.change;
+        const d = this.dirty, change = cells.change;
         if (all) this.all = true;
         else for (let y = 0; y < d.length; y++) if (change[y] !== 0) d[y] |= 1;
         // A selection goes with the rows a frame moved, and is gone with the
         // ones it wrote; a key frame (a new size, a new start) ends it.
-        if (!all) this.sel.moved(this.cells);
-        else this.sel.clear();
+        if (this.keyFrame || all) this.sel.clear();
+        else this.sel.moved(cells);
+        this.keyFrame = false;
         if (this.hover !== null && (all || this.hoverTouched())) this.hover = null;
-        this.mirror?.mark(this.cells, all);
+        this.mirror?.mark(cells, all);
         this.blink();
-        this.request();
-        return true;
     }
 
     hoverTouched() {
@@ -326,6 +344,7 @@ export class RowRenderer {
         this.scheduled = false;
         if (!this.visible || this.view.seq === 0) return;
         const t0 = performance.now();
+        this.sync();
         this.overlay();
         let any = this.all;
         for (let y = 0; y < this.dirty.length && !any; y++) any = this.dirty[y] !== 0;
@@ -384,9 +403,7 @@ export class RowRenderer {
     setTheme(theme) {
         this.opts.theme = theme;
         this.cells.setTheme(theme);
-        this.cells.prevLines = null;
-        if (this.view.seq !== 0) this.cells.update(this.view, null);
-        this.all = true;
+        this.rebuild = true;
         this.request();
     }
 
@@ -434,10 +451,14 @@ export class RowRenderer {
         const link = linkAt(this.cells, x, y);
         if (link && this.opts.links?.activate && this.opts.links.activate(e, link.uri) === true) return;
         this.root.setPointerCapture?.(e.pointerId);
-        if (e.detail === 2) {
+        // Clicks counted here: a pointer event's detail is not the count in every browser.
+        const t = performance.now(), last = this.lastClick;
+        const n = last && t - last.t < CLICK_MS && last.x === x && last.y === y ? last.n + 1 : 1;
+        this.lastClick = { t, x, y, n };
+        if (n === 2) {
             const [x0, x1] = wordAt(this.cells, x, y);
             this.sel.set(x0, y, x1, y);
-        } else if (e.detail >= 3) {
+        } else if (n >= 3) {
             const [y0, y1] = lineAt(this.cells, y);
             this.sel.set(0, y0, this.cells.cols - 1, y1);
         } else if (e.shiftKey && !this.sel.empty) {

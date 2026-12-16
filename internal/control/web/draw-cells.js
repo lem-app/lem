@@ -116,7 +116,7 @@ export class Cells {
         this.links = [''];
         this.linkIds = new Map();
         this.epoch = 0; // counts restarts of the two tables
-        this.prevLines = null;
+        this.built = null; // the line each row was built from
         this.size(1, 1);
     }
 
@@ -136,44 +136,47 @@ export class Cells {
         this.src = new Int16Array(rows);
         this.scratch = { glyph: new Uint32Array(n), fg: new Uint32Array(n), bg: new Uint32Array(n), ul: new Uint32Array(n),
             flags: new Uint16Array(n), link: new Uint16Array(n), rowFlags: new Uint8Array(rows) };
-        this.prevLines = null;
+        this.built = null;
     }
 
     setTheme(theme) {
         this.theme = resolveTheme(theme);
     }
 
-    // update reads the view after RowView.apply: changed is what apply
-    // returned (null for a key frame, which rebuilds every row). It fills
-    // this.change and this.src, and says whether every row was rebuilt.
-    update(view, changed) {
+    // update brings the cells to the view: rows whose line is the one they
+    // were built from stay, rows whose line was built elsewhere are copied
+    // from there (a frame's moves, however many frames since the last
+    // update), and the rest are built. So it can run once a draw, whatever
+    // number of frames came between. force builds every row. It fills
+    // this.change (0 the same, 1 built, 2 copied from this.src) and says
+    // whether every row was built.
+    update(view, force = false) {
         const lines = view.lines;
         const reverse = (view.modes & Modes.reverse) !== 0;
-        let all = changed === null || view.cols !== this.cols || view.rows !== this.rows || reverse !== this.reverse || this.prevLines === null;
+        const all = force || view.cols !== this.cols || view.rows !== this.rows || reverse !== this.reverse || this.built === null;
         if (view.cols !== this.cols || view.rows !== this.rows) this.size(view.cols, view.rows);
         this.reverse = reverse;
-        const change = this.change;
+        const change = this.change, built = this.built, rows = this.rows;
         change.fill(0);
         if (all) {
             this.rebuildAll(lines);
-            this.prevLines = lines;
+            this.built = lines.slice();
             return true;
         }
-        const prev = this.prevLines;
-        const rows = this.rows;
-        // A moved row is the base frame's own line object: find where it was,
-        // trying the last move's distance first, as a scroll moves every row
-        // by one distance.
-        let delta = 0, moved = 0;
-        for (let k = 0; k < changed.length; k++) {
-            const y = changed[k];
+        // A moved row is the line object it was built from: find where,
+        // trying the last move's distance first, as a scroll moves every
+        // row by one distance.
+        let delta = 0, moved = 0, any = 0;
+        for (let y = 0; y < rows; y++) {
             const line = lines[y];
+            if (built[y] === line) continue;
+            any++;
             let s = -1;
             const t = y + delta;
-            if (t >= 0 && t < rows && prev[t] === line) s = t;
+            if (t >= 0 && t < rows && built[t] === line) s = t;
             else {
                 for (let i = 0; i < rows; i++) {
-                    if (prev[i] === line) {
+                    if (built[i] === line) {
                         s = i;
                         break;
                     }
@@ -188,12 +191,15 @@ export class Cells {
                 change[y] = 1;
             }
         }
+        if (any === 0) return false;
         if (moved > 0) this.applyMoves();
-        for (let k = 0; k < changed.length; k++) {
-            const y = changed[k];
+        const epoch = this.epoch;
+        for (let y = 0; y < rows; y++) {
             if (change[y] === 1) this.buildRow(y, lines[y]);
+            built[y] = lines[y];
+            // A table filled and started again: rows built before hold numbers of the old one.
+            if (this.epoch !== epoch) return this.update(view, true);
         }
-        this.prevLines = lines;
         return false;
     }
 

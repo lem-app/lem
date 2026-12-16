@@ -16,7 +16,12 @@ const hex = (s) => Uint8Array.from(Buffer.from(s, 'hex'));
 
 function reader() {
     const v = new RowView(), c = new Cells();
-    return { v, c, read: (f) => c.update(v, v.apply(f)) };
+    return {
+        v, c, read: (f) => {
+            v.apply(f);
+            return c.update(v);
+        },
+    };
 }
 
 test('the cells hold what the decoder reads, cell by cell, through every vector', () => {
@@ -34,7 +39,7 @@ test('reverse video and a new theme rebuild every row with their colours', () =>
         const { v, c, read } = reader();
         for (const f of a.frames) read(hex(f));
         c.setTheme({ foreground: '#102030', background: '#fafafa', ansi: ['#010101'] });
-        c.update(v, null);
+        c.update(v, true);
         assert.equal(checkCells(v, c), null, a.name);
     }
 });

@@ -15,8 +15,9 @@ const OPTS = {
     rows: Number(q.get('rows') ?? 46),
     fontSize: Number(q.get('fs') ?? 14),
     fontFamily: FONT,
-    renderer: R.split('-')[1],
-    preserve: q.has('preserve'),
+    // rows-webglp: WebGL keeping its drawing and drawing only the rows that changed.
+    renderer: R.split('-')[1].replace(/p$/, ''),
+    preserve: R.endsWith('webglp'),
 };
 const N = Number(q.get('n') ?? 1);
 const el = document.getElementById('t');

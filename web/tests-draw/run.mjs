@@ -55,7 +55,8 @@ async function cells() {
         const v = new RowView(), c = new Cells();
         let k = 0;
         for (const { frame } of rec(name)) {
-            c.update(v, v.apply(frame));
+            v.apply(frame);
+            c.update(v);
             const d = checkCells(v, c);
             frames++;
             if (d !== null) {
@@ -64,6 +65,21 @@ async function cells() {
                 break;
             }
             k++;
+        }
+        // Again, brought up to date only every fifth frame, as a draw does
+        // when frames come faster than the screen draws.
+        const v2 = new RowView(), c2 = new Cells();
+        let j = 0;
+        for (const { frame } of rec(name)) {
+            v2.apply(frame);
+            if (++j % 5 !== 0) continue;
+            c2.update(v2);
+            const d = checkCells(v2, c2);
+            if (d !== null) {
+                bad++;
+                console.log(`FAIL ${name} frame ${j - 1}, every fifth: ${d}`);
+                break;
+            }
         }
         console.log(`${name}: ${k} frames`);
     }
@@ -95,7 +111,15 @@ const find = (p, id, y, s) => p.evaluate(([id, y, s]) => window.__T.find(id, y, 
 
 async function shot(p, id, name) {
     const g = await geometry(p, id);
-    const buf = await p.screenshot({ clip: { x: g.left, y: g.top, width: g.width, height: g.height } });
+    // WebKit's screenshots add a style element of Playwright's, which the
+    // policy refuses: what is refused while one is taken is not the page's.
+    const n = await p.evaluate(() => window.__T.csp.length);
+    const buf = await p.screenshot({ clip: { x: g.left, y: g.top, width: g.width, height: g.height }, caret: 'initial' });
+    await p.waitForTimeout(30);
+    await p.evaluate((n) => {
+        const c = window.__T.csp;
+        window.__T.csp = c.slice(0, n).concat(c.slice(n).filter((v) => !v.startsWith('style-src-elem inline')));
+    }, n);
     if (name) writeFileSync(`${OUT}/shots/${name}.png`, buf);
     const img = decode(buf);
     const at = (x, y) => {
@@ -225,15 +249,15 @@ t('the cursor: a block with the focus, hollow without', KINDS, async ({ p, kind 
     const id = await mount(p, { renderer: kind });
     await feed(p, id, rec('sample').map((r) => r.frame));
     await settle(p, id);
+    const { x, y } = await p.evaluate((id) => window.__T.r[id].view.cursor, id);
     let s = await shot(p, id);
-    // After "$ " on the last row written.
-    ok(near(s.cell(2, 7), [0, 0, 0], 8), `unfocused, the middle of the cursor is ${hex(s.cell(2, 7))}`);
-    ok(bright(s.cell(2, 7, 0.02, 0.5)), `unfocused, the cursor's left side is ${hex(s.cell(2, 7, 0.02, 0.5))}`);
+    ok(near(s.cell(x, y), [0, 0, 0], 8), `unfocused, the middle of the cursor is ${hex(s.cell(x, y))}`);
+    ok(bright(s.cell(x, y, 0.02, 0.5)), `unfocused, the cursor's left side is ${hex(s.cell(x, y, 0.02, 0.5))}`);
     await p.evaluate((id) => window.__T.r[id].root.focus(), id);
     await settle(p, id);
     await p.waitForTimeout(50);
     s = await shot(p, id);
-    ok(near(s.cell(2, 7), [255, 255, 255], 8), `focused, the cursor is ${hex(s.cell(2, 7))}`);
+    ok(near(s.cell(x, y), [255, 255, 255], 8), `focused, the cursor is ${hex(s.cell(x, y))}`);
 });
 
 t('wide characters take two cells and emoji keep their colours', KINDS, async ({ p, kind }) => {
@@ -325,9 +349,10 @@ t('links: hovering finds them, a plain click opens nothing, Ctrl+click opens', [
 t('a screen reader is given the screen\'s text', ['webgl'], async ({ p }) => {
     const id = await mount(p, { renderer: 'webgl' });
     await feed(p, id, rec('sample').map((r) => r.frame));
+    await feed(p, id, rec('echo').slice(0, 6).map((r) => r.frame));
     await p.waitForTimeout(500);
     const text = await p.evaluate((id) => window.__T.r[id].root.querySelector('[role=document]').textContent, id);
-    ok(text.includes('bold italic under'), `the mirror holds ${JSON.stringify(text.slice(0, 60))}`);
+    ok(text.includes('script0.sh'), `the mirror holds ${JSON.stringify(text.slice(0, 60))}`);
     const live = await p.evaluate((id) => window.__T.r[id].root.querySelector('[aria-live]').textContent, id);
     ok(live.length > 0, 'nothing read out');
 });
@@ -395,6 +420,7 @@ t('a lost WebGL context gives way to the 2D canvas', ['webgl'], async ({ p, note
 });
 
 t('more terminals than a page has contexts all draw', ['webgl'], async ({ p, note }) => {
+    await p.setViewportSize({ width: 1400, height: 8000 });
     const ids = [];
     for (let i = 0; i < 20; i++) ids.push(await mount(p, { renderer: 'webgl', fontSize: 6 }));
     for (const id of ids) {
