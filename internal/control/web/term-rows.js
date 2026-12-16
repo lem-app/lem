@@ -145,7 +145,7 @@ export class RowsView {
         this.asm = new FrameAssembler();
         this.r = null;
         this.modes = -1;
-        this.mouse = 0;
+        this.mouseMode = 0;
         this.title = null;
         this.status = null;
         this.view = false;
@@ -243,7 +243,7 @@ export class RowsView {
         this.box();
         this.asm = new FrameAssembler();
         this.modes = -1;
-        this.mouse = 0;
+        this.mouseMode = 0;
         this.title = null;
         this.status = null;
     }
@@ -267,8 +267,8 @@ export class RowsView {
         }
         // Modes set for the rows' keys go: the next stream sets its own.
         if (this.modes > 0) term.write(MODE_SEQ.map(([, , off]) => off).join(''));
-        if (this.mouse !== 0) term.write(MOUSE_OFF);
-        this.mouse = 0;
+        if (this.mouseMode !== 0) term.write(MOUSE_OFF);
+        this.mouseMode = 0;
         this.modes = -1;
     }
 
@@ -301,10 +301,10 @@ export class RowsView {
         }
         const v = r.view;
         this.hooks.output?.();
-        if (v.mouse !== this.mouse) {
+        if (v.mouse !== this.mouseMode) {
             // term.js decides by xterm.js's mouse mode whether a drag scrolls or goes to the
             // program; the reports themselves are made here (mouse()), not by xterm.js.
-            this.mouse = v.mouse;
+            this.mouseMode = v.mouse;
             this.term.write(MOUSE_OFF + (MOUSE_TRACK[v.mouse & 7] ?? '') + (MOUSE_FORMAT[(v.mouse >> 3) & 7] ?? ''));
         }
         if (v.modes !== this.modes) {
