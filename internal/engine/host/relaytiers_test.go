@@ -189,8 +189,10 @@ func TestAutoGathersOnEveryURL(t *testing.T) {
 	b := h.newBrowser(browserOpts{res: trmA, transport: "auto", ice: ice})
 	h.expectEstablished(b.cid)
 	b.handshake()
-	deadline := time.Now().Add(5 * time.Second)
-	for tcpAllocs.Load() == 0 && time.Now().Before(deadline) {
+	// A candidate is told after its allocation, so both are waited for, and
+	// long enough for a machine that is busy with other tests.
+	deadline := time.Now().Add(20 * time.Second)
+	for (tcpAllocs.Load() == 0 || relays.Load() < 2) && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if tcpAllocs.Load() == 0 || relays.Load() < 2 {
