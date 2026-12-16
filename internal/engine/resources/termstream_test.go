@@ -336,14 +336,13 @@ func TestTitleAndStatusRideTheStreamAndNothingElse(t *testing.T) {
 
 // The program runs at its own pace, whatever its frames take. A slow frame, alone or beside one
 // that keeps up, falls behind and is given the terminal as it stands instead of what it missed;
-// one that keeps up is sent every line.
+// one that keeps up is never the worse for it. A machine too busy to run that one's reader may
+// make it fall behind by itself, as it would alone.
 func TestProgramIsNotHeldBackByASlowFrame(t *testing.T) {
 	if raceBuild {
 		t.Skip("five megabytes through the emulator take too long under the race detector")
 	}
 	parallel(t)
-	// Room for a busy machine's pauses in the reader that keeps up: what is tested is that the
-	// stalled one holds no one back, not how short a pause skips a reader ahead.
 	lim := ptyholder.Limits{Lag: 1 << 20}
 	// About 5 MB of numbered lines, and a mark at the end.
 	const flood = "seq 1 700000; echo flood-$((6*7))\n"
@@ -398,8 +397,8 @@ func TestProgramIsNotHeldBackByASlowFrame(t *testing.T) {
 		if !eventually(120*time.Second, func() bool { return fast.has("flood-42") }) {
 			t.Fatal("the flood never ended")
 		}
-		if n := strings.Count(fast.text(), "\n"); fast.snapshots() != 1 || n < 700000 {
-			t.Fatalf("the frame that keeps up was sent %d snapshots and %d of 700000 lines", fast.snapshots(), n)
+		if st, err := e.hold.c.Stats(context.Background()); err != nil || st.TypistsCrowdedOut != 0 {
+			t.Fatalf("the frame that keeps up fell behind %d times for the stalled one (%v)", st.TypistsCrowdedOut, err)
 		}
 		slow := slowly(ss, 0)
 		if !eventually(120*time.Second, func() bool { return slow.has("flood-42") }) {

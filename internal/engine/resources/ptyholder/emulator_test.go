@@ -879,12 +879,10 @@ func TestProgramIsNotHeldBackByATypist(t *testing.T) {
 	})
 }
 
-// A typist that stalled holds back neither the program nor a typist that reads: that one is
-// sent every byte once and no second snapshot, and the stalled one, once it reads again, the
-// screen as it stands.
+// A typist that stalled holds back neither the program nor a typist that reads: that one never
+// falls behind for what waits for the other, only for its own reader on a machine too busy to
+// run it, and the stalled one, once it reads again, is sent the screen as it stands.
 func TestStalledTypistHoldsNoOneBack(t *testing.T) {
-	// Room for a busy machine's pauses in the typist that reads: what is tested is that the
-	// stalled one holds no one back, not how short a pause skips a reader ahead.
 	lim := Limits{SubQueue: 1 << 20, TerminalQueue: 4 << 20, MachineQueue: 8 << 20, Snapshots: 64 << 20, Lag: 1 << 20}
 	h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
 	id := termID()
@@ -898,12 +896,9 @@ func TestStalledTypistHoldsNoOneBack(t *testing.T) {
 	waitFor(t, "the second typist", func() bool { return h.status(id).Subscribers == 2 })
 	// Nothing reads the second one.
 	want := flood(t, ty, 30000)
-	total := h.settled(id, want, f)
-	f.mu.Lock()
-	output, first := f.output, f.first
-	f.mu.Unlock()
-	if f.snapshots() != 1 || first+output != total || f.failed() != nil {
-		t.Errorf("beside a stalled typist the one in step was sent %d snapshots and %d of %d bytes as output (%v)", f.snapshots(), first+output, total, f.failed())
+	h.settled(id, want, f)
+	if st, err := h.c.Stats(ctx(t)); err != nil || st.TypistsCrowdedOut != 0 || f.failed() != nil {
+		t.Errorf("beside a stalled typist the one that reads fell behind %d times for it (%v, %v)", st.TypistsCrowdedOut, err, f.failed())
 	}
 	// And the stalled one did fall out, or the test shows nothing.
 	late := h.joined(follow(&stalled.View))

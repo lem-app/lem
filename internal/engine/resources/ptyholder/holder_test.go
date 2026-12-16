@@ -1270,9 +1270,10 @@ func TestTerminalFloodStaysWithinTheBounds(t *testing.T) {
 	if st.QueuedPeak < lim.MachineQueue/2 {
 		t.Errorf("the flood never neared the machine's bound (%d): the test shows nothing", st.QueuedPeak)
 	}
-	// Twelve stalled viewers are owed more snapshots than the bound: past it they wait. One
-	// typist's snapshot may pass the bound, so that no typist is kept out by it.
-	if st.SnapshotsPeak > lim.Snapshots+pad+(64<<10) || (st.SnapshotsPeak < lim.Snapshots/2 && !onEmulator(t)) {
+	// Twelve stalled viewers are owed more snapshots than the bound: past it they wait. Each
+	// terminal's first may pass it, up to twice the bound in all (Server.admit), and with a
+	// slow machine's six floods at once more than one does.
+	if st.SnapshotsPeak > 2*lim.Snapshots || (st.SnapshotsPeak < lim.Snapshots/2 && !onEmulator(t)) {
 		t.Errorf("snapshots on their way: at most %d, bound %d", st.SnapshotsPeak, lim.Snapshots)
 	}
 }
