@@ -1381,6 +1381,12 @@ function main() {
     let touchedAt = -Infinity;
     let tapping = false;
     function tapLink(x, y) {
+        if (rowsView?.on) {
+            // The rows find their own links: a tap on one asks.
+            const href = safeLink(rowsView.linkAt(x, y) ?? '');
+            if (href !== null) offerLink(href);
+            return;
+        }
         if (screenEl === null) return;
         const move = (cy) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: cy }));
         const r = screenEl.getBoundingClientRect();
@@ -1779,6 +1785,8 @@ function main() {
             say: (t) => say(t),
             links: {
                 activate: (e, uri) => {
+                    // A tap is tapLink's, as on xterm.js's links.
+                    if (e.pointerType === 'touch') return true;
                     const act = linkAction(e, { mac, touch: coarse(), view: viewMode });
                     openLink(e, uri);
                     return act !== null;

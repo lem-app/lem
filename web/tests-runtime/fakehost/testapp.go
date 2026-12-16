@@ -4,6 +4,7 @@
 package main
 
 import (
+	"io"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -449,6 +450,20 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	// /print?terminal=…: the body written to that terminal's open streams as its program's
+	// output, for specs that print as if a program did.
+	mux.HandleFunc("/print", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		terms := liveTerms(r.URL.Query().Get("terminal"))
+		if len(terms) == 0 {
+			http.Error(w, "no open stream for that terminal", http.StatusNotFound)
+			return
+		}
+		for _, t := range terms {
+			t.s.termWrite(t.id, string(body))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/restart", restartAPI)

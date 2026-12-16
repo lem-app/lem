@@ -60,6 +60,12 @@ export async function cpState(): Promise<CpState> {
 }
 
 export type HostLine = Record<string, unknown> & { at: number };
+/** Writes text to r's open streams as its program's output. */
+export async function hostPrint(r: { id: string }, text: string): Promise<void> {
+  const res = await fetch(`${HOST_API}/print?terminal=${r.id}`, { method: 'POST', body: text });
+  expect(res.status).toBe(204);
+}
+
 export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];

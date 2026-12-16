@@ -18,6 +18,7 @@
 import { encodeAck, FrameAssembler, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK } from './rows.js';
 import { RowRenderer } from './draw.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
+import { linkAt } from './draw-text.js';
 
 export const ROWS_KEY = 'lem.term.rows.v1';
 // A program's copy and the bell, on a stream of frames.
@@ -333,6 +334,13 @@ export class RowsView {
         // A view acks nothing: the engine acks a view's frames as it sends them.
         // A view whose rows do not hash to the frame's digest asks for a whole frame.
         if (!this.view) this.send(TAG_FRAMES_ACK, encodeAck(seq, this.drawMs, this.r?.view.wrong === true).subarray(1));
+    }
+
+    // linkAt is the link under a point of the page, or null.
+    linkAt(clientX, clientY) {
+        if (this.r === null || this.r.view.seq === 0) return null;
+        const { x, y } = this.r.cellAt(clientX, clientY);
+        return linkAt(this.r.cells, x, y)?.uri ?? null;
     }
 
     // fit is the grid the element has room for, in the rows' own cell.

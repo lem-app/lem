@@ -5,7 +5,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { GRID, ROWS_ON } from '../lib/screen.ts';
 import { createHash } from 'node:crypto';
-import { D, RES, activateFrame, hostLog, hostSink, open, pressChrome, resourceFrame, signIn, since } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, hostSink, open, pressChrome, resourceFrame, signIn, since, hostPrint } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
@@ -497,11 +497,19 @@ async function shell(page: Page): Promise<Frame> {
 }
 
 /** As if the shell printed it; resolves once parsed. */
-const print = (f: Frame, data: string) =>
-  f.evaluate((d) => {
+// With the rows on, the shell's output comes from the host, as frames: what xterm.js parses
+// is not drawn. Done once the rows show it, a moment later.
+const print = async (f: Frame, data: string) => {
+  if (ROWS_ON) {
+    await hostPrint(RES.termA, data);
+    await f.waitForTimeout(500);
+    return;
+  }
+  await f.evaluate((d) => {
     const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void } } }).__lemT.term;
     return new Promise<void>((r) => term.write(d, r));
   }, data);
+};
 
 /** window.open recorded, not run. */
 const recordOpens = (f: Frame) =>
