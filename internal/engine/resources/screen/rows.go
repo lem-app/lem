@@ -61,7 +61,7 @@ const (
 
 	dataPendingWrap = 5
 	// Insert mode, an ANSI mode: bit 15 marks one.
-	modeInsert = 4 | 1<<15
+	modeInsert   = 4 | 1<<15
 	tagBgPalette = 2
 	tagBgRGB     = 3
 
