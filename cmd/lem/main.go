@@ -43,6 +43,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func engineRun(stderr io.Writer) int {
+	boundProcs()
 	code := runEngine(stderr)
 	if code == exitRevoked {
 		stopRevokedJob(stderr) // else launchd respawns a revoked engine every 30 s
@@ -71,6 +72,7 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		// engine does. The variable that names the file is the holder's alone: it is taken
 		// out before any shell could inherit it.
 		defer startEngineLog(stderr)()
+		boundProcs()
 		_ = os.Unsetenv(ptyholder.LogFileEnv)
 		// The bounds on the screens' memory are the engine's to say, on the command line.
 		lim, rest, err := ptyholder.ParseArgs(args[1:])

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
 	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
@@ -256,58 +257,131 @@ func (s *stream) force() {
 
 // feed reads p. Bytes of a character that has not ended, and the first few
 // of an OSC whose number is not known yet, are kept back.
+//
+// Between sequences, a run of text and of the controls that leave the parser
+// there is taken whole: most output is that, a line feed and a carriage
+// return included. What the run does is what reading it a code point at a
+// time does (feedSlow); the tests hold the two to each other.
 func (s *stream) feed(p []byte) {
 	for i := 0; i < len(p); i++ {
-		b := p[i]
-		if s.st == vtparse.Ground && s.nmb == 0 && plain(b) {
-			j := i + 1
-			for j < len(p) && plain(p[j]) {
-				j++
-			}
-			s.emit(p[i:j], p[i:j])
-			// Between two of these no character is ever joined.
-			if s.ascii || j-i > 1 {
-				s.ground = len(s.lib) - 1
-			}
-			s.printed, s.ascii = true, true
-			i = j - 1
-			continue
-		}
-		if head[s.st] {
-			if s.head >= headMax && s.nmb == 0 && b != esc {
-				// In this byte's place: nothing more is handed on than
-				// was written.
-				s.cancel()
-				s.settle()
+		if s.st == vtparse.Ground && s.nmb == 0 && !s.drop && s.osc.phase == oscNone && inRun[p[i]] {
+			if j := s.run(p, i); j > i {
+				i = j - 1
 				continue
 			}
-			s.head++
 		}
-		c, ok, again := s.dec.Byte(b)
-		if again {
-			// No place to cut at between the bytes of a character that
-			// broke off and the byte that broke it: to a reader of the
-			// bytes before, the character is still open there.
-			s.junk()
-			i--
-			continue
-		}
-		if b >= 0x80 && s.nmb < len(s.mb) {
-			s.mb[s.nmb] = b
-			s.nmb++
+		i = s.byte(p, i)
+	}
+}
+
+// feedSlow is feed one code point at a time: the reading the run is held to.
+func (s *stream) feedSlow(p []byte) {
+	for i := 0; i < len(p); i++ {
+		i = s.byte(p, i)
+	}
+}
+
+// inRun holds for the bytes a run between sequences may begin with: ASCII
+// text, the C0 controls but ESC, which leave the parser between sequences,
+// and the first byte of a character past ASCII. DEL is not one: it does
+// nothing, and leaves the last character as it was.
+var inRun = func() (t [256]bool) {
+	for b := range 0x7f {
+		t[b] = b != esc
+	}
+	for b := 0xc2; b <= 0xf4; b++ {
+		t[b] = true
+	}
+	return t
+}()
+
+// run takes the run that starts at p[i], with the stream between sequences
+// and characters, and returns where it ends: i when it is none. Each code
+// point of it does what step and settle would do with it: a control makes
+// the place after it one to cut at, and so does an ASCII character the place
+// before it when the code point before was one too. A character past ASCII
+// is in the run only whole, as xterm.js reads it, and only where it is text
+// to xterm.js: not an 8-bit control, and not U+FEFF, which it drops.
+func (s *stream) run(p []byte, i int) int {
+	base, g, printed, ascii := len(s.lib), s.ground, s.printed, s.ascii
+	j := i
+	for j < len(p) {
+		b := p[j]
+		at := base
+		if !s.quiet {
+			at += j - i
 		}
 		switch {
-		case ok && b < 0x80:
-			s.code(c, p[i:i+1])
-		case ok:
-			n := s.nmb
-			s.nmb = 0
-			s.code(c, s.mb[:n])
-		case !s.dec.Pending():
-			s.junk()
+		case b >= 0x20 && b < 0x7f:
+			if ascii && !s.quiet {
+				g = at
+			}
+			printed, ascii = true, true
+			j++
+			continue
+		case b < 0x20 && b != esc:
+			printed, ascii = false, false
+			g = at
+			if !s.quiet {
+				g++
+			}
+			j++
+			continue
+		case b >= 0xc2 && b <= 0xf4:
+			c, n := utf8.DecodeRune(p[j:])
+			if n > 1 && c > 0x9f && c != 0xfeff {
+				printed, ascii = true, false
+				j += n
+				continue
+			}
 		}
-		s.settle()
+		break
 	}
+	if j > i {
+		s.emit(p[i:j], p[i:j])
+		s.ground, s.printed, s.ascii = g, printed, ascii
+	}
+	return j
+}
+
+// byte reads the code point p[i] is part of, one byte of it, and returns
+// the index of the last byte taken: i, or i-1 when p[i] is to be read again.
+func (s *stream) byte(p []byte, i int) int {
+	b := p[i]
+	if head[s.st] {
+		if s.head >= headMax && s.nmb == 0 && b != esc {
+			// In this byte's place: nothing more is handed on than
+			// was written.
+			s.cancel()
+			s.settle()
+			return i
+		}
+		s.head++
+	}
+	c, ok, again := s.dec.Byte(b)
+	if again {
+		// No place to cut at between the bytes of a character that
+		// broke off and the byte that broke it: to a reader of the
+		// bytes before, the character is still open there.
+		s.junk()
+		return i - 1
+	}
+	if b >= 0x80 && s.nmb < len(s.mb) {
+		s.mb[s.nmb] = b
+		s.nmb++
+	}
+	switch {
+	case ok && b < 0x80:
+		s.code(c, p[i:i+1])
+	case ok:
+		n := s.nmb
+		s.nmb = 0
+		s.code(c, s.mb[:n])
+	case !s.dec.Pending():
+		s.junk()
+	}
+	s.settle()
+	return i
 }
 
 var nul [8]byte
