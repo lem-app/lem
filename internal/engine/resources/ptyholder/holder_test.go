@@ -63,6 +63,11 @@ type testConfig struct {
 	Env []string `json:"-"`
 }
 
+// A test's own reader is sent every byte unless it is far behind: it reads in step with a
+// program that the stand-in screen lets run at the PTY's own pace, and a test that would see
+// a subscriber skip ahead sets a lag of its own.
+const testLag = 8 << 20
+
 func TestMain(m *testing.M) {
 	// First: a probe runs in a terminal of a holder that was itself started by its variable.
 	if to := os.Getenv(probeEnv); to != "" {
@@ -103,6 +108,9 @@ func holderMain(js string) int {
 			}
 			return &standIn{cols: cols, rows: rows, hash: fnvInit, groundHash: fnvInit, pad: tc.SnapshotPad}, nil
 		}
+	}
+	if tc.Limits.Lag == 0 {
+		tc.Limits.Lag = testLag
 	}
 	acct := hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}
 	adjust := func(cfg *Config) {
@@ -1105,10 +1113,6 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	if st.SnapshotsPeak > lim.Snapshots || st.SnapshotsPeak < int64(pad) {
 		t.Errorf("snapshots on their way: at most %d, bound %d, one is %d", st.SnapshotsPeak, lim.Snapshots, pad)
 	}
-	// The subscriber that reads was sent one snapshot, whole, and the stream after it.
-	if n := f.snapshots(); n != 1 {
-		t.Errorf("the reading subscriber was sent %d snapshots", n)
-	}
 	if total < want || total > want+4096 {
 		t.Errorf("the screen took %d bytes, the program wrote %d: output was dropped", total, want)
 	}
@@ -1118,11 +1122,11 @@ func TestOutputFloodStaysWithinTheBounds(t *testing.T) {
 	}
 }
 
-// A typist that reads, but slower than the program writes, slows the program rather than
-// losing its place: the shell's output is read later, and the typist is sent every byte after
-// its one snapshot. A viewer that reads fast does not take that away.
-func TestSlowSubscriberSlowsTheReader(t *testing.T) {
-	h := startHolder(t, func(tc *testConfig) { tc.Limits = Limits{SubQueue: 64 << 10, Pause: 200 * time.Millisecond} })
+// A typist that reads, but slower than the program writes, does not slow the program: it falls
+// behind, is sent the screen as it stands, and ends with what a subscriber that kept up has. A
+// viewer that reads fast is sent every byte beside it.
+func TestSlowSubscriberSkipsAhead(t *testing.T) {
+	h := startHolder(t, func(tc *testConfig) { tc.Limits = Limits{SubQueue: 64 << 10, Lag: 64 << 10} })
 	id := termID()
 	h.create(id)
 	ty, err := h.c.Type(ctx(t), id)
@@ -1131,9 +1135,6 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 	}
 	defer ty.Close()
 	fast := h.viewer(id)
-	if st, _ := h.c.Stats(ctx(t)); st.Pauses != 0 {
-		t.Fatalf("pauses before any output: %+v", st)
-	}
 	want := flood(t, ty, 30000)
 	var count, hash uint64
 	snaps := 0
@@ -1152,28 +1153,28 @@ func TestSlowSubscriberSlowsTheReader(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 		}
 	}
-	st, err := h.c.Stats(ctx(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("%d snapshots; %+v", snaps, st)
-	// The viewer may fall behind, and the holder counts it: nothing waits for a viewer.
-	if snaps != 1 {
-		t.Errorf("the slow typist fell behind: it was sent %d snapshots", snaps)
-	}
-	if st.Pauses == 0 {
-		t.Errorf("the reader never waited for the slow typist: %+v", st)
-	}
 	total := h.settled(id, want, fast)
 	for count < total {
 		ev, err := ty.Next()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ev.Kind == EventOutput {
+		switch ev.Kind {
+		case EventSnapshot:
+			count, hash, _ = snapAccount(ev.Data)
+			snaps++
+		case EventOutput:
 			count += uint64(len(ev.Data))
 			hash = fnv(hash, ev.Data)
 		}
+	}
+	st, err := h.c.Stats(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d snapshots; %+v", snaps, st)
+	if snaps < 2 {
+		t.Errorf("the slow typist was sent every byte: the program waited for it")
 	}
 	if fc, fh := fast.state(); count != fc || hash != fh {
 		t.Errorf("the slow typist has %d bytes with hash %x, the fast viewer %d with %x", count, hash, fc, fh)

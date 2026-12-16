@@ -420,6 +420,51 @@ export const SNAPSHOT_RESET = `\x18\x1bc\x1b[?25h${SNAPSHOT_COLOURS}`;
 // as the program's live output.
 export const SNAPSHOT_END = '\x18';
 
+// A snapshot that replaces a screen already drawn (the engine skipped output a slow browser
+// could not keep up with) is gathered whole and drawn at once inside synchronized output, so
+// the old screen stays until the new one is complete: nothing flickers, and on a slow link no
+// half-drawn screen shows while the rest arrives. One larger than this is drawn as a first
+// snapshot is, with the grid hidden: xterm would hold more than a window unparsed, and xterm
+// ends synchronized output by itself a second after it began, which parsing more can take.
+export const RESYNC = Object.freeze({ gatherMax: 960 << 10, syncOn: '\x1b[?2026h', syncOff: '\x1b[?2026l' });
+
+// Whether a snapshot turns synchronized output on: the program was in the middle of an update of
+// its own, and its end is the program's to send, as for a browser that had every byte.
+export function setsSync(parts) {
+    const want = [0x32, 0x30, 0x32, 0x36];
+    for (const p of parts) {
+        for (let i = p.indexOf(0x3f); i >= 0 && i < p.byteLength; i = p.indexOf(0x3f, i + 1)) {
+            if (i === 0 || p[i - 1] !== 0x5b) continue;
+            // ESC [ ? then numbers and ';' to an 'h', one of them 2026.
+            let j = i + 1;
+            let num = 0;
+            let n = 0;
+            let found = false;
+            for (; j < p.byteLength; j++) {
+                const c = p[j];
+                if (c >= 0x30 && c <= 0x39) {
+                    num = n < 4 && c === want[n] ? num + 1 : -64;
+                    n++;
+                    continue;
+                }
+                if (num === 4 && n === 4) found = true;
+                num = 0;
+                n = 0;
+                if (c !== 0x3b) break;
+            }
+            if (found && j < p.byteLength && p[j] === 0x68) return true;
+        }
+    }
+    return false;
+}
+
+// While the person has scrolled up in the history, a snapshot that would replace it waits, with
+// everything after it, until they are back at the bottom: their place and selection stay. What
+// waits is credited at this pace, so the engine keeps sending, the stream is never taken for one
+// that stopped, and the engine, finding the frame slow, sends a newer snapshot that replaces what
+// waits rather than every byte.
+export const HOLD = Object.freeze({ rate: 128 << 10, tick: 100 });
+
 // Every piece of a snapshot stream that xterm is handed something for is counted against the
 // stream's window until xterm has parsed it: a begin and an end are two bytes each, and each
 // queues a reset.
@@ -3088,16 +3133,116 @@ function main() {
         layoutView();
         postView(viewSizeMessage(s.cid, z));
     };
-    const streamData = (f) => {
+    const scrolledUp = () => {
+        const b = term.buffer.active;
+        return b.type === 'normal' && b.viewportY < b.baseY;
+    };
+    // What waits for a person scrolled up (HOLD) is credited a little at a time, and handed to
+    // the stream again, already credited, once they are back at the bottom.
+    const holdTick = (s) => {
+        if (stream !== s || s.held === null) {
+            clearInterval(s.holdTimer);
+            return;
+        }
+        if (!scrolledUp()) {
+            unhold(s);
+            return;
+        }
+        const n = Math.min(s.heldOwed, HOLD.rate * HOLD.tick / 1000);
+        if (n > 0) {
+            s.heldOwed -= n;
+            s.swsp.onConsumed(s.id, n);
+        }
+    };
+    const hold = (s) => {
+        s.held = [];
+        s.heldOwed = 0;
+        s.holdTimer = setInterval(() => holdTick(s), HOLD.tick);
+    };
+    const unhold = (s) => {
+        clearInterval(s.holdTimer);
+        const frames = s.held;
+        s.held = null;
+        if (s.heldOwed > 0) s.swsp.onConsumed(s.id, s.heldOwed);
+        s.heldOwed = 0;
+        for (const g of frames) {
+            if (stream !== s) return;
+            streamData(g, true);
+        }
+    };
+    const holdFrame = (s, f) => {
+        const v = new Uint8Array(f.payload);
+        if (f.flags & FLAG_FIN) {
+            unhold(s);
+            streamData(f);
+            return;
+        }
+        // A newer screen: whatever waited before it is past.
+        if (v.byteLength >= SNAPSHOT.head && v[0] === TAG_SNAPSHOT && v[1] === SNAPSHOT.begin) s.held = [];
+        s.held.push(f);
+        s.heldOwed += outputCredit(v).bytes;
+    };
+    // A snapshot that replaces what is drawn, drawn at once inside synchronized output.
+    const resyncDraw = (parts, parsed) => {
+        term.write('', () => {
+            drawing = { title: '', status: 'none' };
+        });
+        term.write(SNAPSHOT_RESET + RESYNC.syncOn);
+        for (const p of parts) term.write(p);
+        term.write(SNAPSHOT_END + (setsSync(parts) ? '' : RESYNC.syncOff), () => {
+            const d = drawing;
+            drawing = null;
+            parsed();
+            if (d === null) return;
+            tellTitle(d.title);
+            tellStatus(d.status);
+        });
+    };
+    const streamData = (f, credited = false) => {
+        if (stream.held !== null) {
+            holdFrame(stream, f);
+            return;
+        }
         const view = new Uint8Array(f.payload);
         const credit = outputCredit(view);
         const swsp = stream.swsp;
         // A snapshot's chunks are output too: drawn in arrival order, and counted once parsed.
         const piece = stream.snapshot ? snapshotStep(stream.loading, view) : null;
+        if (piece === 'begin' && stream.drawn && !credited && scrolledUp()) {
+            hold(stream);
+            holdFrame(stream, f);
+            return;
+        }
         const text = piece === null ? (credit.onParse ? view.subarray(1) : null)
             : piece === 'output' ? view.subarray(1) : piece === 'chunk' ? view.subarray(SNAPSHOT.head) : null;
-        const parsed = () => swsp.onConsumed(f.streamId, credit.bytes);
+        const parsed = credited ? () => {} : () => swsp.onConsumed(f.streamId, credit.bytes);
         if (piece === null ? text === null : !snapshotCredit(piece)) parsed();
+        const g = stream.gather;
+        if (piece === 'begin' && stream.drawn) {
+            stream.loading = true;
+            stream.gather = { parts: [], bytes: 0 };
+            parsed();
+            return;
+        }
+        if (piece === 'chunk' && g !== null) {
+            outputCame(text.byteLength);
+            g.parts.push(text);
+            g.bytes += text.byteLength;
+            parsed();
+            if (g.bytes > RESYNC.gatherMax) {
+                // Too large to draw at once: drawn as it comes, as a first snapshot is.
+                stream.gather = null;
+                snapshotBegin(null);
+                for (const p of g.parts) term.write(p);
+            }
+            return;
+        }
+        if (piece === 'end' && g !== null) {
+            stream.gather = null;
+            stream.loading = false;
+            resyncDraw(g.parts, parsed);
+            return;
+        }
         if (piece === 'begin') {
             stream.loading = true;
             snapshotBegin(parsed);
@@ -3117,6 +3262,7 @@ function main() {
         }
         if (piece === 'end') {
             stream.loading = false;
+            stream.drawn = true;
             snapshotEnd(true, parsed);
         }
         if (piece === null && view.byteLength > 0 && view[0] === TAG_HISTORY) {
@@ -3232,7 +3378,7 @@ function main() {
                 snapshotEnd(false);
                 dropNotice();
                 // cid from the dashboard's own offer, never the engine's.
-                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false };
+                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldOwed: 0, holdTimer: 0 };
                 canScroll = null;
                 closeHistory();
                 canHistory = false;
@@ -3243,7 +3389,8 @@ function main() {
                 frameGate = 0;
                 tmuxLines = 0;
                 scrolledBack = 0;
-                swsp.openCredit(id);
+                // The window follows what the link and this page take (connection.js).
+                swsp.openCredit(id, { adaptive: true });
                 const sent = swsp.send(id, FLAG_SYN, JSON.stringify({
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,

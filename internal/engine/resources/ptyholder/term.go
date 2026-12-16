@@ -29,6 +29,14 @@ type Limits struct {
 	Connections int
 	// Output one subscriber may have waiting before it is given a snapshot in its place.
 	SubQueue int64
+	// Output a subscriber may have waiting, once it has had its snapshot, before it falls
+	// behind on purpose: what waits is dropped, and it is sent the screen as it then stands.
+	// The program is never held back for a subscriber, so this is how far one may lag.
+	// Its connection and the engine take little ahead of it, and the engine takes as the
+	// browser draws, so a browser that draws slower than the program writes is given the
+	// screen and not every byte. A program that writes a little at a time never comes near
+	// it.
+	Lag int64
 	// Output waiting for all of one terminal's subscribers, and for every terminal's together.
 	// Viewers have a part of each; the rest is the typists' alone.
 	TerminalQueue int64
@@ -52,10 +60,9 @@ type Limits struct {
 	// is owed it has it or has gone.
 	Snapshots      int64
 	GuestSnapshots int64
-	// The longest the shell's output is left unread, a read at a time, while the typist is
-	// behind, or with no typist every viewer that keeps up.
-	Pause time.Duration
-	// The shortest time from the end of one snapshot to a subscriber to the next one to it.
+	// The shortest time from the end of one snapshot to a subscriber to the next one to it,
+	// while the program goes on writing: once it stops, a subscriber that is behind is given
+	// the screen at once.
 	ResyncGap time.Duration
 	// How long a new subscriber waits for a string the program has not ended, and that is too
 	// long to be sent from its start, before it is given the screen as it stood before the
@@ -91,11 +98,11 @@ func (l Limits) withDefaults() Limits {
 	if l.GuestSnapshots <= 0 {
 		l.GuestSnapshots = l.Snapshots / 4
 	}
-	if l.Pause <= 0 {
-		l.Pause = 50 * time.Millisecond
+	if l.Lag <= 0 {
+		l.Lag = 128 << 10
 	}
 	if l.ResyncGap <= 0 {
-		l.ResyncGap = time.Second
+		l.ResyncGap = 150 * time.Millisecond
 	}
 	if l.GroundWait <= 0 {
 		l.GroundWait = 250 * time.Millisecond
@@ -132,7 +139,13 @@ const (
 	killGrace = 2 * time.Second
 	// A subscriber that takes nothing for this long is dropped; the engine attaches again.
 	writeTimeout = 30 * time.Second
-	staleRetry   = 50 * time.Millisecond
+	// How often a subscriber owed a snapshot looks again whether it may have one.
+	staleRetry = 5 * time.Millisecond
+	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
+	dryWait = 10 * time.Millisecond
+	// The send buffer of a subscriber's connection: what the kernel holds ahead of the engine
+	// is lag the holder cannot see, so it is small.
+	subBuffer = 32 << 10
 	// A screen's answers that may wait for a program that is not reading. Past it they are
 	// dropped: a program that asks without end and reads nothing is owed no answer.
 	replyMax = 1 << 20
@@ -187,6 +200,8 @@ type term struct {
 	// never puts the owner's next snapshot off.
 	nextCompose [2]time.Time
 	viewSnap    [2]time.Time
+	// When the screen last took output.
+	lastFeed time.Time
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
@@ -424,8 +439,14 @@ func (t *term) room(s *sub, n int64) bool {
 	return true
 }
 
-func (t *term) offer(s *sub, f []byte) {
+// offer queues f for s. Output past the lag budget makes s fall behind instead; a copy never
+// does, so a subscriber that is not behind is never made to lose one.
+func (t *term) offer(s *sub, f []byte, copy bool) {
 	if s.stale || s.gone || s.last {
+		return
+	}
+	if !copy && s.queued+int64(len(f)) > t.srv.lim.Lag {
+		s.fallBehind()
 		return
 	}
 	if !t.room(s, int64(len(f))) {
@@ -441,7 +462,6 @@ func (t *term) read() {
 	defer close(t.readDone)
 	buf := make([]byte, readChunk)
 	for {
-		t.pace()
 		n, err := t.pty.Read(buf)
 		if n > 0 {
 			t.feed(buf[:n])
@@ -449,59 +469,6 @@ func (t *term) read() {
 		if err != nil {
 			return
 		}
-	}
-}
-
-// behind is what is on its way to s and not yet written, or -1 when nothing is: it fell behind
-// and waits for a snapshot.
-func (s *sub) behind() int64 {
-	if s.gone || (s.stale && s.shot == nil && s.writing == 0) {
-		return -1
-	}
-	return s.snapBytes + s.queued + s.writing
-}
-
-// Reading slower is how a flood is held: the kernel's terminal buffer fills and the program
-// waits in its write. The reader follows the typist: while a snapshot or more than half a
-// queue is on its way to every typist, each read is put off, for Pause at the most, so a
-// typist that stalls slows the program and cannot stop it. Viewers are followed only when
-// there is no typist: one that reads fast must not let the program outrun the typist, nor one
-// that reads slowly hold the typist back. One that fell out and is being sent a snapshot sets
-// the pace only while no other is in step: the little that is on its way to a typist that
-// stalled says nothing of how far the one at work is behind.
-func (t *term) pace() {
-	lim := t.srv.lim
-	deadline := time.Now().Add(lim.Pause)
-	waited := false
-	for {
-		t.mu.Lock()
-		typist := false
-		for s := range t.subs {
-			if !s.view && !s.gone {
-				typist = true
-				break
-			}
-		}
-		least, inStep := int64(-1), false
-		for s := range t.subs {
-			w := s.behind()
-			if s.view == typist || w < 0 {
-				continue
-			}
-			step := !s.stale && s.snapBytes == 0
-			if least < 0 || step && !inStep || step == inStep && w < least {
-				least, inStep = w, step
-			}
-		}
-		t.mu.Unlock()
-		if least <= lim.SubQueue/2 || !time.Now().Before(deadline) {
-			return
-		}
-		if !waited {
-			waited = true
-			t.srv.pauses.Add(1)
-		}
-		time.Sleep(2 * time.Millisecond)
 	}
 }
 
@@ -690,6 +657,7 @@ func (t *term) feed(p []byte) {
 	defer t.mu.Unlock()
 	// Only what the screen hands on goes further, never what the program wrote.
 	t.total += uint64(len(out))
+	t.lastFeed = time.Now()
 	t.ground = min(max(g, t.ground), t.total)
 	// A screen that was begun again stands at or past the place it began again at, which is
 	// past where the tail starts: the tail is cut to it like any other.
@@ -722,7 +690,7 @@ func (t *term) feed(p []byte) {
 				continue
 			}
 			for _, f := range fs {
-				t.offer(s, f)
+				t.offer(s, f, false)
 			}
 			if view {
 				continue
@@ -731,7 +699,7 @@ func (t *term) feed(p []byte) {
 			// is never told of one, and a typist that is owed a snapshot is not either: a
 			// copy is no part of the screen, and is not kept for later.
 			for _, f := range copies {
-				t.offer(s, f)
+				t.offer(s, f, true)
 			}
 		}
 	}
@@ -767,13 +735,15 @@ func clip(s string) string {
 // due says whether s, owed a snapshot, may be given one now. With the tail lost, the program
 // is in a string too long to keep: s waits GroundWait for its end and is then given the screen
 // as it stood before the string, once. A subscriber that keeps falling behind costs a
-// snapshot, for whose making the reader waits, each time: no more often than ResyncGap.
+// snapshot, for whose making the reader waits, each time: no more often than ResyncGap while
+// the program writes, and at once when it has stopped, so that what is left on the screen is
+// drawn without a wait.
 func (t *term) due(s *sub, now time.Time, lost bool) bool {
 	lim := t.srv.lim
 	if lost && (s.held || now.Sub(s.staleSince) < lim.GroundWait) {
 		return false
 	}
-	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap
+	return !s.synced || now.Sub(s.lastSnap) >= lim.ResyncGap || now.Sub(t.lastFeed) >= dryWait
 }
 
 // mayCut says, under mu, whether a snapshot would be given s now. One that is on its way to
@@ -1230,7 +1200,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 		defer t.mu.Unlock()
 		f := jsonFrame(msgSize, sizeMsg{Cols: t.cols, Rows: t.rows})
 		for _, s := range a.from {
-			t.offer(s, f)
+			t.offer(s, f, false)
 		}
 	}
 	if a.cols == wasCols && a.rows == wasRows {
@@ -1279,7 +1249,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 	t.cols, t.rows = a.cols, a.rows
 	f := jsonFrame(msgSize, sizeMsg{Cols: a.cols, Rows: a.rows})
 	for s := range t.subs {
-		t.offer(s, f)
+		t.offer(s, f, false)
 	}
 }
 

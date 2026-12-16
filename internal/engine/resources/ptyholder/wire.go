@@ -157,8 +157,6 @@ type Stats struct {
 	Screens uint64 `json:"screens"`
 	// Snapshots sent to subscribers that had fallen behind.
 	Resyncs int64 `json:"resyncs"`
-	// Reads of a shell's output that were put off because its subscribers were behind.
-	Pauses int64 `json:"pauses"`
 	// Bytes of snapshots on their way to subscribers now, and the most there ever were.
 	Snapshots     int64 `json:"snapshots"`
 	SnapshotsPeak int64 `json:"snapshots_peak"`

@@ -133,7 +133,7 @@ func TestOnTheEmulator(t *testing.T) {
 		{"ViewSubscriptionCannotTypeResizeOrSignal", TestViewSubscriptionCannotTypeResizeOrSignal},
 		{"TerminalContentsNeverReachDiskOrLog", TestTerminalContentsNeverReachDiskOrLog},
 		{"OutputFloodStaysWithinTheBounds", TestOutputFloodStaysWithinTheBounds},
-		{"SlowSubscriberSlowsTheReader", TestSlowSubscriberSlowsTheReader},
+		{"SlowSubscriberSkipsAhead", TestSlowSubscriberSkipsAhead},
 		{"TerminalFloodStaysWithinTheBounds", TestTerminalFloodStaysWithinTheBounds},
 		{"ViewersCannotKeepTheTypistOut", TestViewersCannotKeepTheTypistOut},
 		{"StalledViewersCostTheTypistNothing", TestStalledViewersCostTheTypistNothing},
@@ -659,7 +659,8 @@ func TestNoSnapshotIsNotABlankScreen(t *testing.T) {
 	h.create(id)
 	ty, f := h.typist(id)
 	run(t, ty, f, `echo up$((1))`, "up1")
-	none.Store(4)
+	// More refusals than the subscriber looks again in the wait below.
+	none.Store(60)
 	v, err := h.c.View(ctx(t), id)
 	if err != nil {
 		t.Fatal(err)
@@ -792,42 +793,34 @@ func TestSnapshotBeingMadeHoldsNothingElse(t *testing.T) {
 	}
 }
 
-// What the reader's pace is today, pinned so that a change to it is a change here: the
-// program is read at the pace of the typist that is least behind. A typist alone is that
-// one: while it takes more in each Pause than the program is read at once, the program waits
-// for it, and it is sent every byte once and no second snapshot. Beside a typist that keeps
-// up it is not: the program runs at the other's pace, and the slow one, once more than a
-// queue behind, loses what waited for it and is sent the screen as it is and the output from
-// there on. Nothing the program wrote is missing from what it ends with.
-func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
-	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20, Pause: time.Second}
+// What the reader's pace is, pinned so that a change to it is a change here: the program is
+// read as fast as it writes, whatever its subscribers take. A typist that takes less than the
+// program writes, alone or beside one that keeps up, falls behind once more than its lag is
+// waiting, loses what waited for it and is sent the screen as it is and the output from there
+// on. Nothing the program wrote is missing from what it ends with.
+func TestProgramIsNotHeldBackByATypist(t *testing.T) {
+	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20}
 	t.Run("alone", func(t *testing.T) {
 		h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
 		id := termID()
 		h.create(id)
 		ty, f := h.typist(id)
-		// 400 KiB a second, where the reader, held back, reads at most 32 KiB in each Pause.
+		// 400 KiB a second, of a program that writes many times that.
 		f.rest.Store(int64(2500 * time.Microsecond))
-		want := flood(t, ty, 12000)
+		want := flood(t, ty, 40000)
 		total := h.settled(id, want, f)
 		fresh := h.viewer(id)
 		h.settled(id, want, f, fresh)
-		st, err := h.c.Stats(ctx(t))
-		if err != nil {
-			t.Fatal(err)
-		}
 		n, hash := f.state()
 		fn, fh := fresh.state()
 		f.mu.Lock()
 		output, first := f.output, f.first
 		f.mu.Unlock()
-		// Every byte after its first snapshot's offset, as output: none came in a second.
-		if f.snapshots() != 1 || first+output != total || n != total || fn != total || hash != fh || f.failed() != nil {
-			t.Errorf("a slow typist alone was sent %d snapshots, the first at %d, and %d of %d bytes as output (%v); it has %d with hash %x, a fresh snapshot %d with %x",
-				f.snapshots(), first, output, total, f.failed(), n, hash, fn, fh)
+		if f.snapshots() < 2 || first+output >= total {
+			t.Errorf("a slow typist alone was sent %d snapshots, the first at %d, and %d of %d bytes as output: the program waited for it", f.snapshots(), first, output, total)
 		}
-		if st.Pauses == 0 {
-			t.Errorf("the reader never waited for the typist (%+v): the test shows nothing", st)
+		if n != total || fn != total || hash != fh || f.failed() != nil {
+			t.Errorf("the slow typist ends with %d bytes and hash %x (%v); a fresh snapshot has %d with %x; the screen %d", n, hash, f.failed(), fn, fh, total)
 		}
 	})
 	t.Run("beside a typist that keeps up", func(t *testing.T) {
@@ -869,12 +862,11 @@ func TestProgramRunsAtThePaceOfTheFastestTypist(t *testing.T) {
 	})
 }
 
-// A typist that stalled and waits on a snapshot has little on its way. That does not make it
-// the one the program runs for: beside it a typist in step is waited for as it is alone, and
-// is sent every byte once and no second snapshot. Pause is far longer than the machine could
-// keep the reader here from its turn, so nothing but the rule decides.
-func TestStalledTypistDoesNotSetThePace(t *testing.T) {
-	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20, Pause: 30 * time.Second}
+// A typist that stalled holds back neither the program nor a typist that reads: that one is
+// sent every byte once and no second snapshot, and the stalled one, once it reads again, the
+// screen as it stands.
+func TestStalledTypistHoldsNoOneBack(t *testing.T) {
+	lim := Limits{SubQueue: 128 << 10, TerminalQueue: 320 << 10, MachineQueue: 512 << 10, Snapshots: 64 << 20}
 	h := realHolder(t, func(tc *testConfig) { tc.Limits = lim })
 	id := termID()
 	h.create(id)
@@ -885,8 +877,7 @@ func TestStalledTypistDoesNotSetThePace(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = stalled.Close() })
 	waitFor(t, "the second typist", func() bool { return h.status(id).Subscribers == 2 })
-	// Nothing reads the second one. The first takes its time over each read.
-	f.rest.Store(int64(time.Millisecond))
+	// Nothing reads the second one.
 	want := flood(t, ty, 30000)
 	total := h.settled(id, want, f)
 	f.mu.Lock()

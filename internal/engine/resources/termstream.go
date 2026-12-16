@@ -39,9 +39,10 @@ const (
 	// new subscriber waiting a quarter of a second, and a screen at its bound takes a while to
 	// describe itself.
 	firstSnapshot = 10 * time.Second
-	// DATs made and not yet taken by the connection. Small: past it the holder's connection
-	// is left unread, which is how the holder learns this browser's pace.
-	streamQueue = 8
+	// DATs made and not yet taken by the connection. Two: past them the holder's connection
+	// is left unread, which is how the holder learns this browser's pace, and what waits here
+	// is lag the holder cannot see and a browser that falls behind still has to draw.
+	streamQueue = 2
 	// Notices made and not yet taken by the connection.
 	noticeQueue = 2
 	// A frame shows one notice for five seconds and the next no sooner than five after, and

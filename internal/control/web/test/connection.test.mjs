@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, ProxyRequests, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel } from '../connection.js';
+import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel } from '../connection.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -379,4 +379,85 @@ test('a WebSocket whose closing FIN alone the channel would not take: the same',
     await tick();
     assert.deepEqual(c.sent.map((f) => [f.streamId, f.flags]), [[1, FLAG_SYN], [1, FLAG_FIN]]);
     assert.deepEqual(c.failed, []);
+});
+
+// A sender with more to send than it is granted, a link of so many bytes a millisecond each way
+// after a delay, and a page that parses so many bytes a millisecond, a millisecond at a time.
+// What comes out: what the page parsed in the last second, and how far behind the sender it was
+// on average over that second, in milliseconds of its own rate.
+function flow({ adaptive = true, link, delay, parse, ms, stall = null }) {
+    let t = 0;
+    const c = new StreamCredit(adaptive, () => t);
+    let sendLimit = 1 << 20;
+    let sent = 0;
+    let queued = 0;
+    let parsed = 0;
+    const wire = [];
+    const grants = [];
+    const late = [];
+    for (t = 0; t < ms; t++) {
+        while (grants.length > 0 && grants[0].at <= t) sendLimit = Math.max(sendLimit, grants.shift().max);
+        const n = Math.min(link, sendLimit - sent);
+        if (n > 0) {
+            sent += n;
+            wire.push({ at: t + delay, bytes: n });
+        }
+        while (wire.length > 0 && wire[0].at <= t) {
+            const w = wire.shift();
+            c.arrived(w.bytes, 1);
+            queued += w.bytes;
+        }
+        const p = stall !== null && t >= stall[0] && t < stall[1] ? 0 : Math.min(queued, parse);
+        if (p > 0) {
+            queued -= p;
+            parsed += p;
+            const max = c.consume(p);
+            if (max) grants.push({ at: t + delay, max });
+        }
+        if (t >= ms - 1000) late.push({ parsed, behind: sent - parsed });
+    }
+    const rate = (late[late.length - 1].parsed - late[0].parsed) / 1000;
+    const behind = late.reduce((a, x) => a + x.behind, 0) / late.length;
+    return { rate, behindMs: behind / Math.min(link, parse), window: c.window };
+}
+
+test('an adaptive window: a page slower than its link is kept at its own pace, about one lag behind, not a megabyte', () => {
+    // 8.5 MiB/s of parsing on a link far faster, as a browser on the direct path.
+    const r = flow({ link: 100000, delay: 1, parse: 8900, ms: 5000 });
+    assert.ok(r.rate >= 0.97 * 8900, `parsed ${r.rate} bytes a ms of 8900`);
+    assert.ok(r.behindMs <= 2.5 * ADAPT.lagMs, `${r.behindMs} ms behind`);
+    const fixed = flow({ adaptive: false, link: 100000, delay: 1, parse: 8900, ms: 5000 });
+    assert.ok(fixed.behindMs > 1.5 * r.behindMs, `a fixed window is ${fixed.behindMs} ms behind, the adaptive ${r.behindMs}`);
+});
+
+for (const rtt of [80, 150]) {
+    test(`an adaptive window over a relay of ${rtt} ms: the link stays full, and what waits is about two round trips`, () => {
+        // 2 MiB/s, the page far faster.
+        const r = flow({ link: 2100, delay: rtt / 2, parse: 50000, ms: 15000 });
+        assert.ok(r.rate >= 0.95 * 2100, `parsed ${r.rate} bytes a ms of 2100`);
+        assert.ok(r.behindMs <= 3 * rtt, `${r.behindMs} ms behind at a round trip of ${rtt} ms`);
+        assert.ok(r.window < ADAPT.max, `the window stood at its most (${r.window})`);
+    });
+}
+
+test('an adaptive window grows back after the page stalled', () => {
+    const before = flow({ link: 100000, delay: 1, parse: 8900, ms: 3000 });
+    // Five seconds of nothing parsed, then two of parsing as before.
+    const r = flow({ link: 100000, delay: 1, parse: 8900, ms: 9000, stall: [2000, 7000] });
+    assert.ok(r.rate >= 0.97 * before.rate, `after the stall it parsed ${r.rate} bytes a ms, before it ${before.rate}`);
+    assert.ok(r.window >= ADAPT.min && r.window <= ADAPT.max);
+});
+
+test('a window that is not adaptive is the protocol\'s: a megabyte, granted again each half of it', () => {
+    const c = new StreamCredit();
+    assert.equal(c.consume((1 << 19) - 1), 0);
+    assert.equal(c.consume(1), (1 << 19) + (1 << 20));
+    // An adaptive one never grants lower than it granted: a grant cannot be taken back.
+    let t = 0;
+    const a = new StreamCredit(true, () => t);
+    a.arrived(1 << 20, 1);
+    for (t = 0; t < 3000; t += 10) {
+        const max = a.consume(1000);
+        assert.ok(max === 0 || max >= 1 << 20, `granted ${max}`);
+    }
 });

@@ -199,17 +199,71 @@ test('pieces that are no snapshot are dropped: a chunk with no begin, an abandon
   expect(b.lines).toEqual(['kept-1', 'kept-2', 'broken sent', '$ ']);
 });
 
-test('nothing half-drawn shows: the grid is hidden from a begin to its end, and shown again when the stream ends without one', async ({ page }) => {
+test('nothing half-drawn shows: a fresh snapshot over a drawn screen leaves it as it is until the snapshot ends, and when the stream ends without one', async ({ page }) => {
   const f = await attached(page);
   await host('do=half');
-  await expect(f.locator('#terminal')).toHaveClass(/lem-loading/);
-  await expect(f.locator('.xterm-screen')).toHaveCSS('opacity', '0');
-  // The keys stay where they were: the field that takes them is inside the hidden grid.
-  expect(await f.evaluate(() => document.activeElement?.className)).toContain('xterm-helper-textarea');
-  await host('do=end');
+  // Gathered, not drawn: the screen it would replace stays, and the grid is never hidden.
+  await expect.poll(() => termStats(f).then((s) => s.written)).toBeGreaterThan(0);
   await expect(f.locator('#terminal')).not.toHaveClass(/lem-loading/);
   await expect(f.locator('.xterm-screen')).toHaveCSS('opacity', '1');
+  await expect(rows(f)).toContainText('live after the snapshot');
+  await expect(rows(f)).not.toContainText('half a snapshot');
+  expect(await f.evaluate(() => document.activeElement?.className)).toContain('xterm-helper-textarea');
+  await host('do=end');
   await expect(rows(f)).toContainText('[session ended]');
+  await expect(rows(f)).not.toContainText('half a snapshot');
+  await expect(f.locator('#terminal')).not.toHaveClass(/lem-loading/);
+});
+
+/** xterm's own state of synchronized output (DECSET 2026). */
+const syncOn = (f: Frame) =>
+  f.evaluate(() => (window as unknown as { __lemT: { term: { modes: { synchronizedOutputMode: boolean } } } }).__lemT.term.modes.synchronizedOutputMode);
+
+test('a fresh snapshot over a drawn screen is drawn whole, at once, inside synchronized output that it ends', async ({ page }) => {
+  const f = await attached(page);
+  await dats(BEGIN, chunk('\x1b[2mgathered-1\x1b[0m\r\n'), chunk('gathered-2\r\n'));
+  await host('do=output&text=not-yet');
+  await expect(rows(f)).toContainText('live after the snapshot');
+  await expect(rows(f)).not.toContainText('gathered-1');
+  await expect(f.locator('#terminal')).not.toHaveClass(/lem-loading/);
+  await dats(END, out('after the gathered one\r\n$ '));
+  await expect(rows(f)).toContainText('after the gathered one');
+  const b = await buffer(f);
+  expect(b.lines).toEqual(['gathered-1', 'gathered-2', 'after the gathered one', '$ ']);
+  expect(await syncOn(f), 'the frame left synchronized output on').toBe(false);
+});
+
+test('a program in the middle of a synchronized update when its screen is skipped to ends that update itself', async ({ page }) => {
+  const f = await attached(page);
+  await dats(BEGIN, chunk('mid-update\r\n\x1b[?25;2026h'), END, out('still inside\r\n'));
+  await expect.poll(() => syncOn(f)).toBe(true);
+  await dats(out('\x1b[?2026ldone updating\r\n$ '));
+  await expect(rows(f)).toContainText('done updating');
+  expect(await syncOn(f)).toBe(false);
+  expect((await buffer(f)).lines).toEqual(['mid-update', 'still inside', 'done updating', '$ ']);
+});
+
+test('scrolled up, a fresh snapshot waits with what follows it until the bottom; output that is none goes on, and the stream is never stalled', async ({ page }) => {
+  test.slow();
+  const f = await attached(page);
+  await toStart(page, f);
+  // Ordinary output below the person reading: it comes, and their place stays.
+  await host('do=output&text=below-while-reading');
+  await expect.poll(async () => (await buffer(f)).lines.includes('snap $ below-while-reading')).toBe(true);
+  expect((await buffer(f)).viewportY).toBe(0);
+  // A snapshot, and then one larger than the window: both wait, the second in place of the first.
+  // The host sends under the stream's credit, so this returns only if credit kept coming.
+  await host('do=fresh&lines=40');
+  await host('do=fresh&lines=30000');
+  let b = await buffer(f);
+  expect(b.viewportY, 'the place of the person reading moved').toBe(0);
+  expect(b.lines[0]).toBe('snap-1 of 600');
+  expect(b.lines).not.toContain('fresh $ live after fresh');
+  await f.evaluate(() => (window as unknown as { __lemT: { term: { scrollToBottom(): void } } }).__lemT.term.scrollToBottom());
+  await expect.poll(async () => (await buffer(f)).lines.slice(-3), { timeout: 30_000 }).toEqual(['fresh-30000 of 30000', 'fresh $ live after fresh', '$ ']);
+  b = await buffer(f);
+  expect(b.lines).not.toContain('fresh-40 of 40');
+  await expect(rows(f)).not.toContainText('[session ended]');
 });
 
 test('a snapshot larger than the stream\'s window arrives under its flow control', async ({ page }) => {
