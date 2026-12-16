@@ -61,7 +61,6 @@ func TestAWholeFrameOnAnIdleScreen(t *testing.T) {
 	}
 	// The screen is idle, the shell waiting for a line: a whole frame is asked for with the
 	// ack of the last frame.
-	time.Sleep(100 * time.Millisecond)
 	was := v.Seq
 	_ = ty.Ack(v.Seq, 16*time.Millisecond, true)
 	for !next() {

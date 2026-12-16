@@ -673,6 +673,14 @@ func (s *Screen) readRows(now bool) {
 		m.put32(r.tmp, 0)
 		m.ok("ghostty_render_state_set", r.rs, rsOptDirty, r.tmp)
 	}
+	if !moved && len(read) > 0 && r.stale(t, at, read) {
+		// Every row is read again, of a render state made anew.
+		m.call("ghostty_render_state_free", r.rs)
+		r.rs = 0
+		r.read = false
+		s.readRows(now)
+		return
+	}
 	head := r.state(s)
 	colours := r.coloursOf(t)
 	r.mu.Lock()
@@ -1527,3 +1535,58 @@ func (s *Screen) Epoch() uint64 {
 
 // newEpoch numbers a new screen's frames.
 var newEpoch = func() uint64 { return rand.Uint64() | 1 }
+
+// stale says whether a row next to one read changed without the render state being told:
+// the library changes whether a row wraps into the next, or is wrapped into, and what stands
+// in its last cell for a wide character that did not fit, without marking the row it did not
+// write. Its flags and its last cell are read of the library itself.
+func (r *rowState) stale(t *term, at []*rowRead, read []int) bool {
+	m := r.m
+	seen := make(map[int]bool, len(read)*2)
+	for _, y := range read {
+		seen[y] = true
+	}
+	pt, ref, out := r.tmp+32, r.tmp+64, r.tmp+96
+	look := func(z, x int) {
+		clear(m.view(pt, pointSize))
+		m.put32(pt, pointViewport)
+		binary.LittleEndian.PutUint16(m.view(pt+pointX, 2), uint16(x))
+		m.put32(pt+pointY, uint32(z))
+		if int32(r.fast(r.fnGridRef, t.h, pt, ref)) != 0 {
+			panic(trap("ghostty_terminal_grid_ref failed on a row of the screen"))
+		}
+	}
+	for _, y := range read {
+		for _, z := range [2]int{y - 1, y + 1} {
+			if z < 0 || z >= len(at) || seen[z] {
+				continue
+			}
+			seen[z] = true
+			a := at[z]
+			if n := len(a.raw); n > 0 {
+				look(z, n-1)
+				m.ok("ghostty_grid_ref_cell", ref, out)
+				if binary.LittleEndian.Uint64(m.view(out, 8)) != a.raw[n-1] {
+					return true
+				}
+			} else {
+				look(z, 0)
+			}
+			m.ok("ghostty_grid_ref_row", ref, out)
+			row := binary.LittleEndian.Uint64(m.view(out, 8))
+			var flags byte
+			m.ok64("ghostty_row_get", row, rowDataWrap, uint64(out))
+			if m.view(out, 1)[0] != 0 {
+				flags |= RowWrapped
+			}
+			m.ok64("ghostty_row_get", row, rowDataContinuation, uint64(out))
+			if m.view(out, 1)[0] != 0 {
+				flags |= RowContinuation
+			}
+			if flags != a.flags {
+				return true
+			}
+		}
+	}
+	return false
+}

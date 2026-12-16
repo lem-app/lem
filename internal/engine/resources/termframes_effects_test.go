@@ -74,6 +74,17 @@ func readEffects(t *testing.T, s *TermStream) *effects {
 	return e
 }
 
+// shownTo waits until each reader's frames show the mark: a copy comes before the frame that
+// shows the output it came in, so whatever copy its line made has come by then.
+func shownTo(t *testing.T, mark string, xs ...*effects) {
+	t.Helper()
+	for _, x := range xs {
+		if !eventually(15*time.Second, func() bool { return x.r.has(mark) }) {
+			t.Fatalf("%q never shown", mark)
+		}
+	}
+}
+
 // tooLongCopy stands for word that a copy was too long, among the copies an effects read.
 const tooLongCopy = "\x00too long"
 
@@ -116,7 +127,7 @@ func TestFramesCopyGoesOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	if c, _ := me.state(); c[0] != "mine" {
 		t.Fatalf("the copy is %q", c[0])
 	}
-	time.Sleep(500 * time.Millisecond)
+	shownTo(t, "copied-42", oe, ve)
 	for name, x := range map[string]*effects{"a second tab": oe, "a view": ve} {
 		if c, _ := x.state(); len(c) != 0 {
 			t.Errorf("%s was sent the copy", name)
@@ -125,7 +136,7 @@ func TestFramesCopyGoesOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	// A tab that attaches again, from the frame it held, is sent no copy made before.
 	again := e.attachFrames(id, provider.AttachControl)
 	ae := readEffects(t, again)
-	time.Sleep(500 * time.Millisecond)
+	shownTo(t, "copied-42", ae)
 	if c, _ := ae.state(); len(c) != 0 {
 		t.Error("a tab that attached after the copy was sent it")
 	}
@@ -136,11 +147,8 @@ func TestFramesCopyGoesOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	}
 	g := e.guestAttachFrames(id, shrB, guest, provider.AttachControl)
 	ge := readEffects(t, g)
-	_, _ = g.Write([]byte(copyLine("0.1", "theirs")))
-	if !eventually(15*time.Second, func() bool { return ge.r.has("copied-42") }) {
-		t.Fatal("the guest's line did not run")
-	}
-	time.Sleep(500 * time.Millisecond)
+	_, _ = g.Write([]byte(copyLine("0.1", "theirs") + "echo theirs-$((6*7))\r"))
+	shownTo(t, "theirs-42", ge, me, oe)
 	for name, x := range map[string]*effects{"the guest": ge, "the owner's tab": me, "a second tab": oe} {
 		if c, _ := x.state(); len(c) > 0 && strings.Contains(strings.Join(c, ","), "theirs") {
 			t.Errorf("%s was sent a copy made after a guest typed", name)
@@ -190,10 +198,7 @@ func TestFramesCopyNotToATabThatDeclinedCopies(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	x := readEffects(t, s)
 	_, _ = s.Write([]byte(copyLine("0.1", "declined")))
-	if !eventually(15*time.Second, func() bool { return x.r.has("copied-42") }) {
-		t.Fatal("the line did not run")
-	}
-	time.Sleep(500 * time.Millisecond)
+	shownTo(t, "copied-42", x)
 	if c, _ := x.state(); len(c) != 0 {
 		t.Fatalf("a tab that declined copies was sent %q", c)
 	}
@@ -225,7 +230,7 @@ func TestFramesCopyTooLongIsToldOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	if c, _ := me.state(); c[0] != tooLongCopy {
 		t.Fatalf("the tab that typed was sent %.40q", c[0])
 	}
-	time.Sleep(500 * time.Millisecond)
+	shownTo(t, "copied-42", oe, ve)
 	for name, x := range map[string]*effects{"a second tab": oe, "a view": ve} {
 		if c, _ := x.state(); len(c) != 0 {
 			t.Errorf("%s was told of the copy", name)
@@ -238,10 +243,7 @@ func TestFramesCopyTooLongIsToldOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	g := e.guestAttachFrames(id, shrB, guest, provider.AttachControl)
 	ge := readEffects(t, g)
 	_, _ = g.Write([]byte(tooLongLine("0.1", "theirs")))
-	if !eventually(15*time.Second, func() bool { return ge.r.has("theirs-42") }) {
-		t.Fatal("the guest's line did not run")
-	}
-	time.Sleep(500 * time.Millisecond)
+	shownTo(t, "theirs-42", ge, me, oe, ve)
 	for name, x := range map[string]*effects{"the guest": ge, "the owner's tab": me, "a second tab": oe, "a view": ve} {
 		if c, _ := x.state(); len(c) > 1 || name != "the owner's tab" && len(c) > 0 {
 			t.Errorf("%s was told of a copy a guest's line made", name)
@@ -258,10 +260,7 @@ func TestFramesEmptyCopyIsNotTooLong(t *testing.T) {
 	mine := e.attachFrames(id, provider.AttachControl)
 	me := readEffects(t, mine)
 	_, _ = mine.Write([]byte("sleep 0.1; printf '\\033]52;c;\\a'; printf '\\033]52;;\\a'; echo copied-$((6*7))\r"))
-	if !eventually(15*time.Second, func() bool { return me.r.has("copied-42") }) {
-		t.Fatal("the line did not run")
-	}
-	time.Sleep(500 * time.Millisecond)
+	shownTo(t, "copied-42", me)
 	if c, _ := me.state(); len(c) != 0 {
 		t.Fatalf("an empty clipboard write was sent as %q", c)
 	}
