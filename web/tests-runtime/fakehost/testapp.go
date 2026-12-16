@@ -367,6 +367,9 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			})
 			return
 		}
+		if s.probeCommand(id, cmd, echo) {
+			return
+		}
 		s.termWrite(id, echo+"$ ")
 		return
 	}

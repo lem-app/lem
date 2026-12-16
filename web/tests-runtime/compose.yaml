@@ -85,6 +85,8 @@ services:
       RT_ALL_ENGINES: ${RT_ALL_ENGINES:-}
       RT_SCREENS: ${RT_SCREENS:-}
       RT_TERM_RENDERER: ${RT_TERM_RENDERER:-}
+      RT_MEASURE: ${RT_MEASURE:-}
+      RT_ECHO_KEYS: ${RT_ECHO_KEYS:-}
       HOST_API: http://${RT_NET:?}.20:8091
     volumes: ["certs:/certs:ro"]
     depends_on:
