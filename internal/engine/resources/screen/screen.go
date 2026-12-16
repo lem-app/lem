@@ -984,11 +984,17 @@ func (s *Screen) cutIfRoom() bool {
 	alt := s.t.alternate()
 	rows := s.t.scrollbackRows()
 	half := s.t.scrollbackBytes() / 2
+	// The turn to copy comes first and the room second: a cut that waits
+	// behind others' copies would otherwise hold room that does nothing,
+	// while terminals that could grow into it are refused. Taking the room
+	// never waits.
+	defer s.m.e.copyTurn()()
 	// Room for the instance the terminal moves to is taken before a row is
 	// dropped: for a moment both instances are held, and with many terminals
-	// cut at once there is not room for every copy. A cut whose copy got no
-	// memory would have dropped rows and given nothing back, and the next
-	// one would drop more.
+	// cut at once there is not room for every copy. A cut whose copy gets no
+	// memory has dropped rows and given nothing back. That can still happen:
+	// the room is a reckoning, and a copy that needs more than it asks a
+	// pool that may by then be full.
 	room := s.copyRoom(half)
 	if !s.p.take(room) {
 		return false
@@ -1049,10 +1055,14 @@ func (s *Screen) copyRoom(drop uint64) uint64 {
 // only way an instance's memory goes back to the system: a wasm memory
 // grows and never shrinks. Should the copy fail, the terminal stays in the
 // instance it has, and the new one is closed.
-func (s *Screen) rebuild() { s.rebuildIn(0) }
+func (s *Screen) rebuild() {
+	defer s.m.e.copyTurn()()
+	s.rebuildIn(0)
+}
 
-// rebuildIn is rebuild with room, which the caller took of the machine's
-// limit for the new instance; what is left of it goes back.
+// rebuildIn is rebuild for a caller that has a turn to copy, with room,
+// which the caller took of the machine's limit for the new instance; what
+// is left of it goes back.
 func (s *Screen) rebuildIn(room uint64) {
 	eng, err := s.p.engine()
 	if err != nil {
@@ -1074,7 +1084,7 @@ func (s *Screen) rebuildIn(room uint64) {
 			panic(r)
 		}
 	}()
-	t, ok := s.t.copyTo(m)
+	t, ok := s.t.copyInTurn(m)
 	if !ok {
 		return
 	}

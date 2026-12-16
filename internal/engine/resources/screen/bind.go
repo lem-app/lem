@@ -329,12 +329,22 @@ func (t *term) usage() (primary, alternate uint64) {
 // The binary form is held in the collector's memory until the other machine
 // has read it, so only so many copies are made at once in a pool. The turn
 // is waited for with the terminal's lock held, and a snapshot's turn with
-// it when the copy is for one; whoever has the turn waits for nothing, it
-// only runs the two instances and gives the turn up, so no wait for a lock
-// or for a snapshot's turn can stand behind it in a ring.
+// it when the copy is for one; whoever has the turn takes no lock of a
+// terminal's and waits for no other turn, it only runs the two instances
+// and gives the turn up, so no wait for a lock or for a snapshot's turn can
+// stand behind it in a ring. A cut has the turn from before it takes its
+// room until it is done, and copies with copyInTurn: a second turn taken
+// under the first could wait for ever.
 func (t *term) copyTo(to *machine) (*term, bool) {
+	defer t.m.e.copyTurn()()
+	return t.copyInTurn(to)
+}
+
+// copyInTurn is copyTo for a caller that has the turn.
+func (t *term) copyInTurn(to *machine) (*term, bool) {
 	m := t.m
-	defer m.e.copyTurn()()
+	m.e.p.plant("copying", t)
+	defer m.e.p.plant("copied", t)
 	var b []byte
 	m.sink = func(p []byte) bool { b = append(b, p...); return true }
 	defer func() { m.sink = nil }()

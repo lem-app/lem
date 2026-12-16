@@ -380,6 +380,46 @@ func TestCutRefusedForRoomIsTriedAgain(t *testing.T) {
 	}
 }
 
+// The planted fault: every turn to copy is taken, and a terminal is to be
+// cut. The control: the cut waits for its turn with none of the machine's
+// limit taken, so that terminals that grow meanwhile have the room, and is
+// done once there is a turn.
+func TestCutWaitingForItsTurnHoldsNoRoom(t *testing.T) {
+	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 64 << 20})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Write(logLines(10000))
+	was := p.Memory()
+	for range copyTurns {
+		p.copying <- struct{}{}
+	}
+	cut := make(chan bool)
+	go func() { cut <- p.shrunk(s, true) }()
+	// The cut has the terminal's lock from just before it wants its turn.
+	for s.mu.TryLock() {
+		s.mu.Unlock()
+		runtime.Gosched()
+	}
+	for range 50 {
+		if now := p.Memory(); now != was {
+			t.Errorf("a cut that waits for its turn took %d bytes of the machine's limit", now-was)
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for range copyTurns {
+		<-p.copying
+	}
+	if !<-cut || p.Memory() >= was {
+		t.Errorf("with a turn free the terminal was not cut: %d bytes counted, %d before", p.Memory(), was)
+	}
+	if n := unaccounted(p, []*Screen{s}); n != 0 {
+		t.Errorf("%d bytes are counted that no screen holds", n)
+	}
+}
+
 // A terminal that grew to its limit and was cleared holds an instance that
 // never shrank and next to nothing in it. The control: it is moved to a
 // small instance with only a few megabytes free in the pool. Reckoned by
@@ -426,6 +466,7 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 		t.Skip("floods thirty terminals")
 	}
 	const terminals, bound = 30, resizeHeapBound
+	var copying, most atomic.Int64
 	p := livePool(t, Limits{Terminal: 16 << 20, Machine: 512 << 20})
 	var all []*Screen
 	for range terminals {
@@ -440,6 +481,19 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 		sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 		metrics.Read(sample)
 		return sample[0].Value.Uint64()
+	}
+	// Copies in flight, counted where they are made. Each stays a moment,
+	// so that they overlap on a machine of few processors too.
+	p.planted = func(where string, _ *term) {
+		switch where {
+		case "copying":
+			n := copying.Add(1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(time.Millisecond)
+		case "copied":
+			copying.Add(-1)
+		}
 	}
 	runtime.GC()
 	before := inUse()
@@ -475,7 +529,12 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 	close(end)
 	<-ended
 	grew := peak.Load() - min(before, peak.Load())
-	t.Logf("%d terminals resized 4 times at once, %d resizes taken: the collector's memory in use rose by %.1f MiB at most", terminals, taken.Load(), float64(grew)/(1<<20))
+	t.Logf("%d terminals resized 4 times at once, %d resizes taken, %d copies in flight at most: the collector's memory in use rose by %.1f MiB at most", terminals, taken.Load(), most.Load(), float64(grew)/(1<<20))
+	if n := most.Load(); n > copyTurns {
+		t.Errorf("%d copies were in flight at once, over %d", n, copyTurns)
+	} else if n < 2 {
+		t.Errorf("%d copies were in flight at once: the test shows nothing", n)
+	}
 	if grew > bound {
 		t.Errorf("the collector's memory in use rose by %d bytes, over %d", grew, uint64(bound))
 	}
@@ -539,9 +598,12 @@ func TestNoMoreMemoryToOpen(t *testing.T) {
 	}
 	s.Write([]byte("\r\nstill here\r\n"))
 	s.mu.Lock()
-	held, same := s.m.memBytes(), s.m.mem.dry == dry
+	held, same, refused := s.m.memBytes(), s.m.mem.dry == dry, s.m.mem.full
 	s.mu.Unlock()
-	if same && held > dry {
+	if !same || !refused {
+		t.Errorf("the instance was refused no growth (its own still: %v, refused: %v): the test shows nothing", same, refused)
+	}
+	if held > dry {
 		t.Errorf("the instance holds %d bytes and the system opened no more than %d", held, dry)
 	}
 	if errors.Is(s.Fault(), ErrEnded) || !bytes.Contains(s.Snapshot(), []byte("still here")) {
@@ -683,7 +745,10 @@ func TestCloseInTheMiddleOfUse(t *testing.T) {
 	}
 	text := logLines(400)
 	for range pools {
-		p := NewPool(Limits{Terminal: 4 << 20, Machine: 24 << 20})
+		// A machine's limit these few terminals and their copies cannot
+		// reach: growth refused in the middle of a call can fail the library,
+		// and a failure is what the test takes for a slice read too late.
+		p := NewPool(Limits{Terminal: 4 << 20, Machine: 256 << 20})
 		for round := range rounds {
 			last := round == rounds-1
 			var all []*Screen
