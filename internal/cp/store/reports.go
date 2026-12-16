@@ -127,7 +127,7 @@ const ReasonCSAM = "csam"
 // A csam report is kept a year from the report to NCMEC, which the table does
 // not record, so only the operator removes one.
 func (d *DB) PruneReports(ctx context.Context, before time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ? AND held = 0`,
+	res, err := d.exec(ctx, `DELETE FROM reports WHERE created_at < ? AND reason <> ? AND held = 0`,
 		unix(before), ReasonCSAM)
 	if err != nil {
 		return 0, err

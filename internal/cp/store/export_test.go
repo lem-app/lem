@@ -6,6 +6,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"time"
 )
 
 // For TestConcurrentConfirm's "index alone" run.
@@ -60,4 +61,19 @@ func Migrations() []Migration {
 		out[i] = Migration{Version: m.version, Name: m.name, SQL: m.sql, Shipped: m.shipped}
 	}
 	return out
+}
+
+func SlowLockAfter(d time.Duration) (restore func()) {
+	saved := slowLock
+	slowLock = d
+	return func() { slowLock = saved }
+}
+
+// A write transaction that keeps the lock for d before it commits.
+func (d *DB) HoldWriteLock(ctx context.Context, hold time.Duration) error {
+	return d.tx(ctx, func(tx *sql.Tx) error {
+		time.Sleep(hold)
+		_, err := tx.ExecContext(ctx, `UPDATE machines SET last_seen_at = last_seen_at WHERE 0`)
+		return err
+	})
 }

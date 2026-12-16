@@ -204,7 +204,7 @@ func (d *DB) OpenTab(ctx context.Context, t TabSession, now time.Time, e audit.E
 }
 
 func (d *DB) TouchTab(ctx context.Context, id string, now time.Time) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE tab_sessions SET last_used_at = ? WHERE id = ? AND ended_at IS NULL`,
+	_, err := d.exec(ctx, `UPDATE tab_sessions SET last_used_at = ? WHERE id = ? AND ended_at IS NULL`,
 		unix(now), id)
 	return err
 }
@@ -213,14 +213,14 @@ func (d *DB) EndTabs(ctx context.Context, ids []string, reason string, now time.
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	return d.endTabsWhere(ctx, d.db, `id IN (`+placeholders(len(ids))+`)`, reason, now, anys(ids)...)
+	return d.endTabs(ctx, `id IN (`+placeholders(len(ids))+`)`, reason, now, anys(ids)...)
 }
 
 func (d *DB) EndTabsOfShares(ctx context.Context, shareIDs []string, now time.Time) ([]TabSession, error) {
 	var out []TabSession
 	for len(shareIDs) > 0 {
 		n := min(len(shareIDs), MaxIDsPerCall) // within SQLite's variable limit
-		ts, err := d.endTabsWhere(ctx, d.db, `share_id IN (`+placeholders(n)+`)`, TabShareEnded, now,
+		ts, err := d.endTabs(ctx, `share_id IN (`+placeholders(n)+`)`, TabShareEnded, now,
 			anys(shareIDs[:n])...)
 		out = append(out, ts...)
 		if err != nil {
@@ -232,7 +232,20 @@ func (d *DB) EndTabsOfShares(ctx context.Context, shareIDs []string, now time.Ti
 }
 
 func (d *DB) EndTabsOfMachine(ctx context.Context, machineID string, now time.Time) ([]TabSession, error) {
-	return d.endTabsWhere(ctx, d.db, `machine_id = ?`, TabGone, now, machineID)
+	return d.endTabs(ctx, `machine_id = ?`, TabGone, now, machineID)
+}
+
+func (d *DB) endTabs(ctx context.Context, where, reason string, now time.Time, args ...any) ([]TabSession, error) {
+	var out []TabSession
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = d.endTabsWhere(ctx, tx, where, reason, now, args...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 type queryExecer interface {
@@ -284,26 +297,32 @@ func (d *DB) LowerTabCopy(ctx context.Context, parentSID, machineID, copy string
 	if !ok || copy == "allow" {
 		return nil, errors.New("store: tab copy only lowers, to ask or off")
 	}
-	rows, err := d.db.QueryContext(ctx, `UPDATE tab_sessions SET copy = ?
+	var out []string
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `UPDATE tab_sessions SET copy = ?
 		WHERE parent_sid = ? AND machine_id = ? AND ended_at IS NULL AND share_id IS NULL
 		AND (CASE copy WHEN 'allow' THEN 2 WHEN 'ask' THEN 1 ELSE 0 END) > ? RETURNING id`, copy, parentSID, machineID, r)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			out = append(out, id)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (d *DB) PruneTabs(ctx context.Context, before time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM tab_sessions WHERE ended_at IS NOT NULL AND ended_at < ?`, unix(before))
+	res, err := d.exec(ctx, `DELETE FROM tab_sessions WHERE ended_at IS NOT NULL AND ended_at < ?`, unix(before))
 	if err != nil {
 		return 0, err
 	}

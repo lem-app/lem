@@ -13,7 +13,7 @@ import (
 // A handle already recorded keeps its user and pool: two (user, pool) pairs share one only
 // by an 80-bit collision.
 func (d *DB) PutRelayHandle(ctx context.Context, handle, userID, pool string) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO relay_handles (handle, user_id, pool) VALUES (?, ?, ?)
+	_, err := d.exec(ctx, `INSERT INTO relay_handles (handle, user_id, pool) VALUES (?, ?, ?)
 		ON CONFLICT (handle) DO NOTHING`, handle, userID, pool)
 	return err
 }
