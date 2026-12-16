@@ -251,6 +251,9 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		return
 	}
 	if payload[0] == wire.TagHistory {
+		if s.framesHistory(id, payload) {
+			return
+		}
 		s.historyRequest(id, st, payload)
 		return
 	}

@@ -1780,6 +1780,11 @@ function main() {
     const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
         term, el, send: (tag, bytes) => send(tag, bytes),
         hooks: {
+            history: (a) => onHistory(a),
+            // A frame is output: an open history view says so, or goes live at its bottom.
+            output: () => {
+                if (hist !== null) newOutput();
+            },
             title: (t) => tellTitle(titleText(t)),
             status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
             say: (t) => say(t),
@@ -2218,7 +2223,7 @@ function main() {
     }
     const step = (steps, x, y) => {
         if (steps === 0) return;
-        if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) === 'tmux') {
+        if (histRoute() === 'tmux') {
             if (canScroll === null) return;
             if (!canScroll) {
                 if (!viewMode && stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
@@ -2596,7 +2601,14 @@ function main() {
     liveButton.hidden = true;
     document.body.append(hv, liveButton);
     const useHistory = () => canHistory && stream !== null && performance.now() >= histSkipUntil;
-    const histSend = (op, snap, from, lines) => send(TAG_HISTORY, historyRequest(op, snap, from, lines).subarray(1));
+    // Where a drag or a wheel goes: the history ('tmux') or the program. tmux keeps its shell on
+    // the alternate screen; on a stream of frames the shell's history is the primary screen's,
+    // and a program on the alternate screen has none.
+    const histRoute = () => (stream?.frames ? (term.modes.mouseTrackingMode === 'none' && term.buffer.active.type === 'normal' ? 'tmux' : 'wheel')
+        : dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()));
+    // On a stream of frames the rows ask the machine in their own form (term-rows.js).
+    const histSend = (op, snap, from, lines) => (stream?.frames && rowsView?.on ? rowsView.historyAsk(op, snap, from, lines)
+        : send(TAG_HISTORY, historyRequest(op, snap, from, lines).subarray(1)));
     // The grid's box and type, so its last rows are the screen's and nothing moves as it opens.
     const layoutHistory = () => {
         const r = screenBox();
@@ -2830,7 +2842,7 @@ function main() {
             return;
         }
         if (hist === null && (e.deltaY >= 0 || !useHistory()
-            || dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) !== 'tmux')) {
+            || histRoute() !== 'tmux')) {
             if (hist === null && canHistory && performance.now() < histSkipUntil) histSkipUntil = performance.now() + 1000;
             return;
         }
@@ -3012,7 +3024,7 @@ function main() {
             clearTimeout(gesture.timer);
             gesture.kind = axis === 'y' ? 'drag' : 'ignore';
             gesture.history = hist !== null || (useHistory()
-                && dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) === 'tmux');
+                && histRoute() === 'tmux');
             // A scroll would leave the selection naming other text.
             if (gesture.kind === 'drag' && menuOpen()) closeMenu();
         }
@@ -3479,7 +3491,7 @@ function main() {
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
-                    canHistory = !stream.snapshot && synHistory(f.payload, viewMode);
+                    canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
                     if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
                     if (viewMode) {
                         const z = synSize(f.payload);

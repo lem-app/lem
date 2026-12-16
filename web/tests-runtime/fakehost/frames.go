@@ -108,3 +108,30 @@ func (s *session) framesSend(id uint32, f *frameScreen) {
 		s.send(id, 0, wire.EncodeFramesPiece(end == len(fr), fr[off:end]))
 	}
 }
+
+// framesHistory answers a page of history asked on a stream of frames, from its screen; false
+// when the stream is not one. Find is not answered by the fake.
+func (s *session) framesHistory(id uint32, payload []byte) bool {
+	f := s.frames(id)
+	if f == nil {
+		return false
+	}
+	a, err := screen.DecodeAsk(payload[1:])
+	if err != nil || a.Kind != screen.AskPage {
+		return true
+	}
+	ans, err := f.s.Page(a)
+	if err != nil {
+		return true
+	}
+	b := screen.EncodeAnswer(ans)
+	for off := 0; off < len(b) || off == 0; off += framePieceMax {
+		end := min(off+framePieceMax, len(b))
+		last := byte(0)
+		if end == len(b) {
+			last = 1
+		}
+		s.send(id, 0, append([]byte{wire.TagHistory, last}, b[off:end]...))
+	}
+	return true
+}

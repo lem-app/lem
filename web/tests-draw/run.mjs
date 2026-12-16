@@ -889,7 +889,7 @@ const [cmd, ...args] = process.argv.slice(2);
 const srv = await serve(8080);
 let good = true;
 if (cmd === 'unit') {
-    const r = spawnSync('node', ['--test', `${WEB}/test/draw-cells.test.mjs`, `${WEB}/test/rows.test.mjs`], { stdio: 'inherit' });
+    const r = spawnSync('node', ['--test', `${WEB}/test/draw-cells.test.mjs`, `${WEB}/test/rows.test.mjs`, `${WEB}/test/rows-history.test.mjs`], { stdio: 'inherit' });
     good = r.status === 0;
 } else if (cmd === 'cells') {
     good = await cells();

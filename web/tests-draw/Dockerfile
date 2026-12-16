@@ -39,7 +39,7 @@ FROM playwright-deps AS box
 COPY --from=corpus /corpus /d/corpus
 COPY --from=record /rec /d/rec
 COPY --from=record /fidelity /d/fidelity
-COPY protocol/vectors/rows-v1.json /lem/protocol/vectors/rows-v1.json
+COPY protocol/vectors/rows-v1.json protocol/vectors/rows-history-v1.json /lem/protocol/vectors/
 COPY internal/control/web /lem/internal/control/web
 COPY web/tests-draw /d/src
 RUN ln -s /rt/tests/node_modules /d/src/node_modules

@@ -5,7 +5,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { GRID } from '../lib/screen.ts';
+import { GRID, ROWS_ON } from '../lib/screen.ts';
 import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -28,8 +28,12 @@ async function prompt(page: Page): Promise<{ f: Frame; t0: number }> {
   await expect(f.locator('.lem-test-rows')).toContainText('$');
   await activateFrame(page, f);
   await f.locator('.xterm').click();
-  await page.keyboard.type('alt\r');
-  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  // tmux keeps the shell on the alternate screen; with the rows on, the shell's history is the
+  // primary screen's own, and the shell stays there.
+  if (!ROWS_ON) {
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  }
   return { f, t0: Date.now() };
 }
 

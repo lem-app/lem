@@ -15,7 +15,7 @@
 // keys as it does for the byte stream. The mouse, when a program reads it,
 // is reported from here (draw-input.js), as xterm.js would report it.
 
-import { encodeAck, FrameAssembler, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK } from './rows.js';
+import { Ask, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY } from './rows.js';
 import { RowRenderer } from './draw.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
 import { linkAt } from './draw-text.js';
@@ -98,6 +98,35 @@ function rowsBuffer(r) {
         },
     };
     return { active, normal: active, alternate: active };
+}
+
+// lineSgr is a row as text with SGR, as tmux's history pages are: each line from the default
+// attributes, ended by a newline.
+function lineSgr(line) {
+    const dec = new TextDecoder();
+    let out = '';
+    for (const run of line.runs) {
+        const st = run.style, p = ['0'];
+        const a = st.attrs;
+        if (a & 1) p.push('1');
+        if (a & 4) p.push('2');
+        if (a & 2) p.push('3');
+        if ((a >> 8) & 7) p.push('4');
+        if (a & 16) p.push('7');
+        if (a & 32) p.push('8');
+        if (a & 64) p.push('9');
+        const col = (c, base, bright, ext) => {
+            if (c === null) return;
+            if (c.tag === 1) p.push(c.r < 8 ? String(base + c.r) : c.r < 16 ? String(bright + c.r - 8) : `${ext};5;${c.r}`);
+            else p.push(`${ext};2;${c.r};${c.g};${c.b}`);
+        };
+        col(st.fg, 30, 90, 38);
+        col(st.bg, 40, 100, 48);
+        // The cells' marks: an empty cell is a blank; the others mark characters already in place.
+        const b = run.text.filter((c) => c > 3 || c === 0).map((c) => (c === 0 ? 0x20 : c));
+        out += `\x1b[${p.join(';')}m${dec.decode(b)}`;
+    }
+    return `${out}\x1b[0m\n`;
 }
 
 export class RowsView {
@@ -243,6 +272,7 @@ export class RowsView {
     data(dat) {
         if (this.r === null || dat.length === 0) return false;
         if (dat[0] === TAG_COPY) return this.copy(dat);
+        if (dat[0] === TAG_HISTORY) return this.answer(dat);
         if (dat[0] === TAG_BELL) {
             // The bell takes today's path: xterm.js's, which term.js listens to.
             this.term.write('\x07');
@@ -266,6 +296,7 @@ export class RowsView {
             return true;
         }
         const v = r.view;
+        this.hooks.output?.();
         if (v.mouse !== this.mouse) {
             // term.js decides by xterm.js's mouse mode whether a drag scrolls or goes to the
             // program; the reports themselves are made here (mouse()), not by xterm.js.
@@ -306,6 +337,80 @@ export class RowsView {
         const st = this.r.root.style;
         st.width = `${scr.offsetWidth}px`;
         st.height = `${scr.offsetHeight}px`;
+    }
+
+    // History: term.js's history view asks as it does of tmux (an open from the newest line, then
+    // pages back, counted in lines read), and is answered in that form, from pages of the rows
+    // asked by address. The addresses are the ones the open saw: output that comes while the
+    // view is open moves nothing in it. A page is at most 256 rows; the view lets go of none.
+    historyAsk(op, snap, from, lines) {
+        if (op === 3) {
+            this.hist = null;
+            return;
+        }
+        const id = (this.histId = ((this.histId ?? 0) + 1) >>> 0) || (this.histId = 1);
+        if (op === 1) {
+            this.hist = { snap: (this.histSnap = (this.histSnap ?? 0) + 1), state: 'probe', lines };
+            this.asked = { id, op, from: 0, lines, probe: true };
+            this.send(TAG_HISTORY, encodeAsk({ kind: Ask.page, id, layout: 0, from: 0, count: 1 }));
+            return;
+        }
+        const h = this.hist;
+        if (h === null || h === undefined || h.state !== 'open' || snap !== h.snap) return;
+        this.page(id, op, from, lines);
+    }
+
+    page(id, op, from, lines) {
+        const h = this.hist;
+        const end = h.newest - from;
+        const count = Math.max(0, Math.min(256, lines, end - h.oldest + 1));
+        this.asked = { id, op, from, lines: count, first: end - count + 1 };
+        if (count === 0) {
+            this.hooks.history?.({ op, snap: h.snap, total: h.newest - h.oldest + 1, from, count: 0, flags: 0, text: new Uint8Array(0) });
+            return;
+        }
+        this.send(TAG_HISTORY, encodeAsk({ kind: Ask.page, id, layout: h.layout, from: end - count + 1, count }));
+    }
+
+    answer(dat) {
+        if (dat.length < 2 || dat[1] > 1) return true;
+        this.histParts ??= [];
+        this.histParts.push(dat.subarray(2));
+        if (dat[1] !== 1) return true;
+        const parts = this.histParts;
+        this.histParts = null;
+        const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+        let o = 0;
+        for (const p of parts) {
+            b.set(p, o);
+            o += p.length;
+        }
+        let a;
+        try {
+            a = decodeAnswer(b);
+        } catch (e) {
+            if (e instanceof RowsError) return true;
+            throw e;
+        }
+        const q = this.asked, h = this.hist;
+        if (!q || a.id !== q.id || a.kind !== Ask.page || !h) return true;
+        this.asked = null;
+        const none = (flags) => this.hooks.history?.({ op: q.op, snap: flags & 4 ? h.snap : 0, total: 0, from: 0, count: 0, flags, text: new Uint8Array(0) });
+        if (q.probe) {
+            if (a.status === HistoryStatus.unavailable) return none(1), true;
+            Object.assign(h, { state: 'open', newest: a.newest, oldest: a.oldest, layout: a.layout, screen: a.screen });
+            const id = (this.histId = (this.histId + 1) >>> 0) || (this.histId = 1);
+            this.page(id, 1, 0, h.lines);
+            return true;
+        }
+        // Laid out again, another screen, or rows that left: what the view holds is gone.
+        if (a.status === HistoryStatus.reflowed || a.screen !== h.screen || a.gone > 0 || a.first !== q.first) return none(4), true;
+        const text = a.lines.map((l) => lineSgr(l)).join('');
+        this.hooks.history?.({
+            op: q.op, snap: h.snap, total: h.newest - h.oldest + 1, from: q.from, count: a.lines.length,
+            flags: a.status === HistoryStatus.cut ? 8 : 0, text: new TextEncoder().encode(text),
+        });
+        return true;
     }
 
     // copy takes a piece of a program's copy; the whole goes to term.js's own handler of OSC 52,
