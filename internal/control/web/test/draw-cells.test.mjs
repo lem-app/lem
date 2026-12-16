@@ -128,7 +128,7 @@ test('links: the one a program gave, and an address in the text, over a wrapped 
     assert.equal(linkAt(c, 9, 2), null);
 });
 
-test('a selection goes with a scroll, and is gone when its rows are written', () => {
+test('a selection goes with a scroll, stays over its rows written in place, and is gone when they move away', () => {
     const { c, read } = reader();
     read(screen(4, 4, ['aa', 'bb', 'cc', 'dd']));
     const s = new Selection();
@@ -137,6 +137,9 @@ test('a selection goes with a scroll, and is gone when its rows are written', ()
     assert.equal(s.moved(c), true);
     assert.equal(s.text(c), 'cc');
     read(frame({ key: false, seq: 3, base: 2, cols: 4, rows: 4, lines: [{ y: 1, runs: [{ text: 'zz' }] }] }));
+    assert.equal(s.moved(c), false);
+    assert.equal(s.text(c), 'zz');
+    read(frame({ key: false, seq: 4, base: 3, cols: 4, rows: 4, moves: [[2, 0, 2]], lines: [{ y: 2, runs: [{ text: 'ff' }] }, { y: 3, runs: [{ text: 'gg' }] }] }));
     s.moved(c);
     assert.equal(s.empty, true);
 });

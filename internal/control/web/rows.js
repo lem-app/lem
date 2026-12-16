@@ -377,6 +377,21 @@ export class RowView {
     }
 }
 
+// frameHead is a frame's epoch and number, as the engine's FrameHead reads them, or null where
+// the head is not well formed (apply then says why).
+export function frameHead(frame) {
+    try {
+        const r = new Reader(frame);
+        if (r.u8() !== VERSION) return null;
+        r.u8();
+        const epoch = r.u64hex();
+        return { epoch, seq: r.uv(SEQ_MAX, 'seq') };
+    } catch (e) {
+        if (e instanceof RowsError) return null;
+        throw e;
+    }
+}
+
 // toks is a line's cells: where each is, how wide, its style and link, and
 // its bytes with the characters joined to it.
 function toks(line) {

@@ -23,8 +23,12 @@ import { linkAt } from './draw-text.js';
 export const ROWS_KEY = 'lem.term.rows.v1';
 // On a Mac, Option over a program that reads the mouse selects, as xterm.js's option says.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+// As xterm.js tells Linux: by the platform, Android's among them.
+const LINUX = typeof navigator !== 'undefined' && navigator.platform.indexOf('Linux') >= 0;
 // A program's copy and the bell, on a stream of frames.
 const TAG_COPY = 12, TAG_BELL = 13;
+// How long a copy or a bell waits for the frame of its output, at most.
+const HOLD_MS = 50;
 // A copy one byte past what term.js takes, in base64: what it says no to with its own word.
 const TOO_LONG_B64 = Math.ceil((100 * 1024 + 1) / 3) * 4;
 
@@ -105,10 +109,11 @@ function rowsBuffer(r) {
 }
 
 // lineSgr is a row as text with SGR, as tmux's history pages are: each line from the default
-// attributes, ended by a newline.
+// attributes, its blanks at the end left out, ended by a newline unless the row goes on in the
+// next (wrapped): a line the program wrote is one line of the history, however long.
 function lineSgr(line) {
     const dec = new TextDecoder();
-    let out = '';
+    const runs = [];
     for (const run of line.runs) {
         const st = run.style, p = ['0'];
         const a = st.attrs;
@@ -128,9 +133,20 @@ function lineSgr(line) {
         col(st.bg, 40, 100, 48);
         // The cells' marks: an empty cell is a blank; the others mark characters already in place.
         const b = run.text.filter((c) => c > 3 || c === 0).map((c) => (c === 0 ? 0x20 : c));
-        out += `\x1b[${p.join(';')}m${dec.decode(b)}`;
+        runs.push([`\x1b[${p.join(';')}m`, dec.decode(b)]);
     }
-    return `${out}\x1b[0m\n`;
+    const wrapped = (line.flags & 1) !== 0;
+    // Blanks at the end of a line that ends here are no part of it, as in tmux's pages; those of
+    // a styled run (a coloured background) are.
+    while (!wrapped && runs.length > 0 && runs.at(-1)[0] === '\x1b[0m') {
+        const t = runs.at(-1)[1].replace(/ +$/, '');
+        if (t !== '') {
+            runs.at(-1)[1] = t;
+            break;
+        }
+        runs.pop();
+    }
+    return `${runs.map(([sgr, t]) => sgr + t).join('')}\x1b[0m${wrapped ? '' : '\n'}`;
 }
 
 export class RowsView {
@@ -170,6 +186,10 @@ export class RowsView {
         // A stream opened again goes on from the rows held: the engine builds on them.
         if (this.r !== null && this.view === view) {
             this.asm = new FrameAssembler();
+            // The page forgot the title and the state while the connection was down: the next
+            // frame tells them again, whether or not they changed.
+            this.title = null;
+            this.status = null;
             return;
         }
         this.stop();
@@ -180,6 +200,7 @@ export class RowsView {
             fontFamily: term.options.fontFamily,
             fontSize: term.options.fontSize,
             onDrawn: (seq) => this.drawn(seq),
+            onSelect: (text) => this.selected(text),
             links: this.hooks.links,
             copy: false,
             // xterm.js's cell, so the grid is the one its fit gives: tabs that share a terminal's
@@ -211,6 +232,27 @@ export class RowsView {
                 if (!this.view && (r.view.mouse & 7) !== 0 && !e.shiftKey && !(MAC && e.altKey)) e.stopPropagation();
             }, true);
         }
+        // xterm.js's right-click puts its own selection in its field, under the pointer, for the
+        // browser's menu to copy: after it (its listener came first), the rows' selection.
+        // The field stays under the pointer after it (xterm.js leaves it there), and would take the
+        // presses on its square that are the rows': it takes the pointer only for the menu, whose
+        // target the browser finds once the event is over.
+        const ta = term.textarea;
+        if (ta) {
+            this.taPointer = ta.style.pointerEvents;
+            ta.style.pointerEvents = 'none';
+        }
+        term.element?.addEventListener('contextmenu', this.onMenu = () => {
+            if (!ta) return;
+            if (r.hasSelection()) {
+                ta.value = r.getSelection();
+                ta.select();
+            }
+            ta.style.pointerEvents = 'auto';
+            setTimeout(() => {
+                if (this.r === r) ta.style.pointerEvents = 'none';
+            }, 0);
+        });
         term.textarea?.addEventListener('focus', this.onFocus = () => r.setFocused(true));
         term.textarea?.addEventListener('blur', this.onBlur = () => r.setFocused(false));
         r.setFocused(document.activeElement === term.textarea);
@@ -261,12 +303,15 @@ export class RowsView {
     stop() {
         const term = this.term;
         if (this.r === null) return;
+        this.flush();
         this.r.dispose();
         this.r = null;
         this.boxed?.dispose();
         this.boxed = null;
         this.cellWatch?.dispose();
         this.cellWatch = null;
+        term.element?.removeEventListener('contextmenu', this.onMenu);
+        if (term.textarea) term.textarea.style.pointerEvents = this.taPointer ?? '';
         term.textarea?.removeEventListener('focus', this.onFocus);
         term.textarea?.removeEventListener('blur', this.onBlur);
         for (const [c, v] of this.hidden ?? []) c.style.visibility = v;
@@ -291,7 +336,7 @@ export class RowsView {
         if (dat[0] === TAG_HISTORY) return this.answer(dat);
         if (dat[0] === TAG_BELL) {
             // The bell takes today's path: xterm.js's, which term.js listens to.
-            this.term.write('\x07');
+            this.hold('\x07');
             return true;
         }
         if (dat[0] !== TAG_FRAMES) return false;
@@ -305,6 +350,8 @@ export class RowsView {
             return true;
         }
         if (f === null) return true;
+        // The copies and bells that came ahead of this frame are of the output it shows.
+        this.flush();
         const r = this.r;
         const cols = r.view.cols, rows = r.view.rows;
         if (!r.apply(f)) {
@@ -363,6 +410,10 @@ export class RowsView {
         }
         const id = (this.histId = ((this.histId ?? 0) + 1) >>> 0) || (this.histId = 1);
         if (op === 1) {
+            // term.js counts its opens, and takes only the answer to the last: an open still
+            // unanswered is answered now, as unavailable, and its late answer is not waited for.
+            if (this.opening) this.told({ op: 1, snap: 0, total: 0, from: 0, count: 0, flags: 1, text: new Uint8Array(0) });
+            this.opening = true;
             this.hist = { snap: (this.histSnap = (this.histSnap ?? 0) + 1), state: 'probe', lines };
             this.asked = { id, op, from: 0, lines, probe: true };
             this.send(TAG_HISTORY, encodeAsk({ kind: Ask.page, id, layout: 0, from: 0, count: 1 }));
@@ -373,13 +424,19 @@ export class RowsView {
         this.page(id, op, from, lines);
     }
 
+    // told gives term.js's history view an answer; one to an open is the open's only one.
+    told(a) {
+        if (a.op === 1) this.opening = false;
+        this.hooks.history?.(a);
+    }
+
     page(id, op, from, lines) {
         const h = this.hist;
         const end = h.newest - from;
         const count = Math.max(0, Math.min(256, lines, end - h.oldest + 1));
         this.asked = { id, op, from, lines: count, first: end - count + 1 };
         if (count === 0) {
-            this.hooks.history?.({ op, snap: h.snap, total: h.newest - h.oldest + 1, from, count: 0, flags: 0, text: new Uint8Array(0) });
+            this.told({ op, snap: h.snap, total: h.newest - h.oldest + 1, from, count: 0, flags: 0, text: new Uint8Array(0) });
             return;
         }
         this.send(TAG_HISTORY, encodeAsk({ kind: Ask.page, id, layout: h.layout, from: end - count + 1, count }));
@@ -409,7 +466,7 @@ export class RowsView {
         const q = this.asked, h = this.hist;
         if (!q || a.id !== q.id || a.kind !== Ask.page || !h) return true;
         this.asked = null;
-        const none = (flags) => this.hooks.history?.({ op: q.op, snap: flags & 4 ? h.snap : 0, total: 0, from: 0, count: 0, flags, text: new Uint8Array(0) });
+        const none = (flags) => this.told({ op: q.op, snap: flags & 4 ? h.snap : 0, total: 0, from: 0, count: 0, flags, text: new Uint8Array(0) });
         if (q.probe) {
             if (a.status === HistoryStatus.unavailable) return none(1), true;
             Object.assign(h, { state: 'open', newest: a.newest, oldest: a.oldest, layout: a.layout, screen: a.screen });
@@ -419,9 +476,16 @@ export class RowsView {
         }
         // Laid out again, another screen, or rows that left: what the view holds is gone.
         if (a.status === HistoryStatus.reflowed || a.screen !== h.screen || a.gone > 0 || a.first !== q.first) return none(4), true;
-        const text = a.lines.map((l) => lineSgr(l)).join('');
-        this.hooks.history?.({
-            op: q.op, snap: h.snap, total: h.newest - h.oldest + 1, from: q.from, count: a.lines.length,
+        // The oldest rows of a page that go on a line begun in an older row are left to the older
+        // page, which then has the whole line: the next ask begins where this one's rows end.
+        let k = 0;
+        if (a.first > h.oldest) while (k < a.lines.length && (a.lines[k].flags & 2) !== 0) k++;
+        if (k === a.lines.length) k = 0;
+        // The newest row of a page asked for older lines never goes on: its next row began a line.
+        const lines = a.lines.slice(k);
+        const text = lines.map((l, i) => (i === lines.length - 1 && (l.flags & 1) !== 0 ? `${lineSgr(l)}\n` : lineSgr(l))).join('');
+        this.told({
+            op: q.op, snap: h.snap, total: h.newest - h.oldest + 1, from: q.from, count: lines.length,
             flags: a.status === HistoryStatus.cut ? 8 : 0, text: new TextEncoder().encode(text),
         });
         return true;
@@ -514,14 +578,42 @@ export class RowsView {
         }
         if (c === null) return true;
         if (c.tooLong) {
-            this.term.write(`\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
+            this.hold(`\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
             return true;
         }
         const bytes = new TextEncoder().encode(c.text);
         let bin = '';
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        this.term.write(`\x1b]52;c;${btoa(bin)}\x07`);
+        this.hold(`\x1b]52;c;${btoa(bin)}\x07`);
         return true;
+    }
+
+    // hold keeps a copy or a bell until the frame of the output it came in, and xterm.js reads
+    // them in one write, as it reads them in the byte stream: the rate and the question then
+    // see a burst as one, and a decision that comes between them falls where it would there.
+    // Output that changed nothing on the screen has no frame: they go a moment later.
+    hold(s) {
+        (this.held ??= []).push(s);
+        clearTimeout(this.heldTimer);
+        this.heldTimer = setTimeout(() => this.flush(), HOLD_MS);
+    }
+
+    flush() {
+        if (!this.held?.length) return;
+        clearTimeout(this.heldTimer);
+        const s = this.held.join('');
+        this.held = [];
+        this.term.write(s);
+    }
+
+    // selected takes a selection made with the mouse. On Linux xterm.js puts it in its field,
+    // selected, as the primary selection a middle click pastes; so do the rows.
+    selected(text) {
+        const t = this.term.textarea;
+        if (!LINUX || !t || text === '') return;
+        t.value = text;
+        t.focus();
+        t.select();
     }
 
     // refused gives the terminal back to the byte stream: a frame past a bound, or not well
@@ -564,7 +656,12 @@ export class RowsView {
         const { x, y } = r.cellAt(e.clientX, e.clientY);
         const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
         e.stopPropagation();
-        if (kind === 'down') e.preventDefault();
+        if (kind === 'down') {
+            e.preventDefault();
+            // The release and the drag are the program's too, wherever they end: a right press
+            // moves xterm.js's field under the pointer, over the rows.
+            r.root.setPointerCapture?.(e.pointerId);
+        }
         if (b !== null) this.send(0, b);
     }
 

@@ -2291,8 +2291,11 @@ function main() {
         send(TAG_SCROLL, scrollPayload(0));
     }
     let carry = 0;
+    // The grid as drawn: the rows where they draw it (their cell is whole device pixels, and may
+    // be a little smaller than xterm.js's), else xterm.js's screen.
+    const gridEl = () => (rowsView?.on ? rowsView.r.root : term.element?.querySelector('.xterm-screen'));
     const rowHeight = () => {
-        const screen = term.element?.querySelector('.xterm-screen');
+        const screen = gridEl();
         return screen && term.rows > 0 ? screen.clientHeight / term.rows : 0;
     };
     const travel = (dy, x, y) => {
@@ -2316,7 +2319,7 @@ function main() {
     // Copy copies nothing if the program has since drawn other text into those cells.
     let selText = '';
     let barOn = false;
-    const screenBox = () => term.element.querySelector('.xterm-screen').getBoundingClientRect();
+    const screenBox = () => gridEl().getBoundingClientRect();
     const cellAt = (x, y) => {
         const r = screenBox();
         const col = Math.min(term.cols - 1, Math.max(0, Math.floor((x - r.left) * term.cols / r.width)));

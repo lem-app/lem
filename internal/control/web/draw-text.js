@@ -67,7 +67,10 @@ export class Selection {
     }
 
     // moved follows a frame's moves: a selection whose rows all moved by
-    // one distance goes with them; one a frame wrote into is gone.
+    // one distance goes with them. One a frame wrote into in place stays where
+    // it is, over what is there now, as xterm.js's does: a copy key pressed
+    // then still copies, and is not sent to the program as its own key. One
+    // whose rows moved elsewhere or left is gone.
     moved(cells) {
         if (this.a === null) return false;
         const [s, e] = this.range(cells);
@@ -78,7 +81,11 @@ export class Selection {
         if (!touched) return false;
         let d = null;
         for (let t = 0; t < rows && d === null; t++) if (cells.change[t] === 2 && cells.src[t] === y0) d = t - y0;
-        if (d === null) return this.drop();
+        if (d === null) {
+            let moves = false;
+            for (let t = 0; t < rows && !moves; t++) moves = cells.change[t] === 2;
+            return moves ? this.drop() : false;
+        }
         for (let y = y0; y <= y1; y++) {
             const t = y + d;
             if (t < 0 || t >= rows || cells.change[t] !== 2 || cells.src[t] !== y) return this.drop();

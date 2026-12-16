@@ -17,7 +17,7 @@
 // gives it, else a 2D canvas, else the page's own text, and moves down that
 // list when a context is refused or lost.
 
-import { CursorFlags, Modes, RowsError, RowView } from './rows.js';
+import { CursorFlags, frameHead, Modes, RowsError, RowView } from './rows.js';
 import { Cells, F } from './draw-cells.js';
 import { measure } from './draw-glyphs.js';
 import { GLBackend } from './draw-gl.js';
@@ -264,6 +264,12 @@ export class RowRenderer {
     apply(frame) {
         let changed;
         try {
+            // Every frame of a screen has a number of its own, past the last: one that is not
+            // was made for another reader or replayed, and is refused as any frame not well formed.
+            const h = frameHead(frame);
+            if (h !== null && this.view.seq !== 0 && h.epoch === this.view.epoch && h.seq <= this.view.seq) {
+                throw new RowsError(`rows: frame ${h.seq} after ${this.view.seq}`);
+            }
             changed = this.view.apply(frame);
         } catch (e) {
             if (e instanceof RowsError) {
@@ -403,7 +409,9 @@ export class RowRenderer {
         this.all = false;
         this.stats.draws++;
         this.stats.lastMs = performance.now() - t0;
-        if (ok) {
+        // A frame is acked once: a cursor's blink or a selection draws again, and the machine
+        // counts an ack that names no frame on its way against the stream.
+        if (ok && this.acked !== this.view.seq) {
             this.acked = this.view.seq;
             this.opts.onDrawn?.(this.view.seq);
         }
@@ -535,6 +543,8 @@ export class RowRenderer {
             const link = linkAt(this.cells, x, y);
             if (link) this.opts.links?.activate?.(e, link.uri);
         }
+        // A selection the mouse made is told when the button is let go.
+        if (this.dragging === 'mouse' && !this.sel.empty) this.opts.onSelect?.(this.getSelection());
         this.dragging = null;
         this.anchor = null;
         this.root.releasePointerCapture?.(e.pointerId);
