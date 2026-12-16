@@ -53,6 +53,8 @@ type testConfig struct {
 	UserName string
 	// The protocol version the holder speaks, when not the build's.
 	Version int
+	// The holder answers as one from before guests' snapshots were kept apart.
+	MixedGuests bool
 	// The most file descriptors the holder may have.
 	NoFile uint64
 	// While this file is there, no screen is made: a create waits.
@@ -103,7 +105,9 @@ func holderMain(js string) int {
 		}
 	}
 	acct := hostuser.Account{UID: uint32(os.Getuid()), Home: tc.Home, Shell: tc.Shell}
-	adjust := func(cfg *Config) { cfg.Limits, cfg.peerUID, cfg.version = tc.Limits, tc.PeerUID, tc.Version }
+	adjust := func(cfg *Config) {
+		cfg.Limits, cfg.peerUID, cfg.version, cfg.mixedGuests = tc.Limits, tc.PeerUID, tc.Version, tc.MixedGuests
+	}
 	if tc.ViaMain {
 		return mainWith([]string{tc.Socket}, os.Stderr, newScreen,
 			func(context.Context) (hostuser.Account, string, error) { return acct, tc.UserName, nil }, adjust)

@@ -81,6 +81,11 @@ type helloMsg struct {
 	V    int    `json:"v"`
 	Role string `json:"role"`
 	ID   string `json:"id,omitempty"`
+	// On a subscription: the engine attaches it for a guest, not for the owner. The snapshots
+	// it holds are counted against the guests' bound. An engine that does not say so has every
+	// subscription counted as the owner's, and a holder that does not read it counts them as
+	// it always did.
+	Guest bool `json:"guest,omitempty"`
 }
 
 // Info identifies one run of the holder: a terminal recorded under another is lost.
@@ -90,6 +95,9 @@ type Info struct {
 	Start int64 `json:"start"`
 	// False in a build without an emulator: the holder answers and creates nothing.
 	Emulator bool `json:"emulator"`
+	// The holder counts the snapshots guests' subscriptions hold apart from the owner's
+	// (helloMsg.Guest). A holder that does not say so counts them all as one.
+	Guests bool `json:"guests,omitempty"`
 }
 
 type createMsg struct {

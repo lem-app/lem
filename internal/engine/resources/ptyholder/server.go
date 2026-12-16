@@ -50,6 +50,8 @@ type Config struct {
 	peerUID *int
 	// The protocol version spoken; the build's own unless a test says otherwise.
 	version int
+	// Answers as a holder from before guests' snapshots were kept apart, for a test.
+	mixedGuests bool
 	// The host's processes and the terminal's size; the kernel's unless a test says otherwise.
 	procs   *procTable
 	setsize func(*os.File, *pty.Winsize) error
@@ -95,8 +97,10 @@ type Server struct {
 	// The emulator cannot make a screen for any terminal, and said why once.
 	noEmulator atomic.Bool
 
-	snapMu                       sync.Mutex
-	snapView, snapType, snapPeak int64
+	snapMu sync.Mutex
+	// Bytes of snapshots held by the owner's subscribers, and by guests'.
+	snapAll  [2]int64
+	snapPeak int64
 }
 
 // making is a terminal on its way: done closes when it is there, has failed, or was ended
@@ -141,38 +145,47 @@ func (s *Server) reserve(n int64, view bool) bool {
 
 func (s *Server) notePeakOfTerm(n int64) { noteMax(&s.peakOfTerm, n) }
 
-// chargeSnap counts n bytes of a snapshot on its way to a subscriber, whatever the bound.
-func (s *Server) chargeSnap(n int64, view bool) {
+// admit counts n more bytes of terminal t's snapshots held by subscribers of class c, unless
+// that class's bound would be passed, with t.mu held. The owner's are counted against
+// Snapshots and guests' against GuestSnapshots, and a snapshot that both hold is counted in
+// both: what guests hold never takes the owner's room, and the owner never waits for a guest.
+//
+// A guest who can type decides how large a shared terminal's snapshots are (a screen of 1000
+// by 1000 cells whose colours alternate is described in some 58 MiB), and a snapshot is held
+// until the slowest subscriber it was given to has it. So within a class each terminal's first
+// is let through past the bound, up to twice it in all: one terminal's, however large, does
+// not keep another's waiting, and every terminal can be drawn. Past its first, a terminal has
+// at most half the bound, and all terminals together the bound. last is a terminal's last
+// snapshot, at its shell's exit, which is taken as its first.
+func (s *Server) admit(t *term, c class, n int64, last bool) bool {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
-	if view {
-		s.snapView += n
-	} else {
-		s.snapType += n
+	bound := s.lim.Snapshots
+	if c == guests {
+		bound = s.lim.GuestSnapshots
 	}
-	s.snapPeak = max(s.snapPeak, s.snapView+s.snapType)
+	all := s.snapAll[c]
+	if last && c == owners {
+		// The owner is never sent an exit in place of the screen.
+	} else if last || t.shots[c] == 0 {
+		if all+n > 2*bound {
+			return false
+		}
+	} else if all+n > bound || t.shots[c]+n > bound/2 {
+		return false
+	}
+	s.snapAll[c] += n
+	t.shots[c] += n
+	s.snapPeak = max(s.snapPeak, s.snapAll[owners]+s.snapAll[guests])
+	return true
 }
 
-// reserveSnap counts n bytes of a snapshot unless the bound would be passed. A quarter of the
-// bound is the typists' alone, and one typist's snapshot goes whatever its size when no other
-// typist's is on its way: a bound that one snapshot exceeds must not keep every typist out.
-func (s *Server) reserveSnap(n int64, view bool) bool {
+// unadmit gives back n bytes of t's snapshots of class c, with t.mu held.
+func (s *Server) unadmit(t *term, c class, n int64) {
 	s.snapMu.Lock()
 	defer s.snapMu.Unlock()
-	all, bound := s.snapView+s.snapType, s.lim.Snapshots
-	if view {
-		if all+n > bound-bound/4 {
-			return false
-		}
-		s.snapView += n
-	} else {
-		if all+n > bound && s.snapType > 0 {
-			return false
-		}
-		s.snapType += n
-	}
-	s.snapPeak = max(s.snapPeak, s.snapView+s.snapType)
-	return true
+	s.snapAll[c] -= n
+	t.shots[c] -= n
 }
 
 func (s *Server) logf(format string, args ...any) {
@@ -237,7 +250,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -385,8 +398,8 @@ type backend interface {
 	status(id string) (TermInfo, bool)
 	stats() Stats
 	// subscribe attaches c to a terminal. A viewer's subscription is never asked for anything
-	// but to leave.
-	subscribe(c io.ReadWriter, id string, view bool) (subscription, *Error)
+	// but to leave. guest: the engine said the attachment is a guest's.
+	subscribe(c io.ReadWriter, id string, view, guest bool) (subscription, *Error)
 }
 
 // subscription is what a typist's messages reach.
@@ -443,7 +456,7 @@ func converse(c io.ReadWriter, version int, b backend, logf func(string, ...any)
 	case roleControl:
 		control(c, b)
 	case roleType, roleView:
-		attach(c, b, h.ID, h.Role == roleView, logf)
+		attach(c, b, h.ID, h.Role == roleView, h.Guest, logf)
 	default:
 		refuse(c, errf(CodeInvalid, "no such role"))
 	}
@@ -555,7 +568,7 @@ func (s *Server) screens() (n int, bytes uint64) {
 func (s *Server) stats() Stats {
 	n, screens := s.screens()
 	s.snapMu.Lock()
-	snaps, snapPeak := s.snapView+s.snapType, s.snapPeak
+	snaps, snapPeak := s.snapAll[owners]+s.snapAll[guests], s.snapPeak
 	s.snapMu.Unlock()
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
 		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), Pauses: s.pauses.Load(),
@@ -736,7 +749,7 @@ func (y typing) resize(cols, rows uint16) { y.t.resize(cols, rows, y.s) }
 func (y typing) signal(name string)       { _ = y.t.signalTo(name) }
 func (y typing) leave()                   { y.s.close() }
 
-func (s *Server) subscribe(c io.ReadWriter, id string, view bool) (subscription, *Error) {
+func (s *Server) subscribe(c io.ReadWriter, id string, view, guest bool) (subscription, *Error) {
 	conn, ok := c.(net.Conn)
 	if !ok {
 		return nil, errf(CodeInternal, "not a connection")
@@ -745,7 +758,7 @@ func (s *Server) subscribe(c io.ReadWriter, id string, view bool) (subscription,
 	if t == nil {
 		return nil, errf(CodeNotFound, "no such terminal")
 	}
-	sb, e := t.subscribe(conn, view)
+	sb, e := t.subscribe(conn, view, guest)
 	if e != nil {
 		return nil, e
 	}
@@ -764,12 +777,12 @@ func (v viewing) resize(uint16, uint16) {}
 func (v viewing) signal(string)         {}
 func (v viewing) leave()                { v.s.close() }
 
-func attach(c io.ReadWriter, b backend, id string, view bool, logf func(string, ...any)) {
+func attach(c io.ReadWriter, b backend, id string, view, guest bool, logf func(string, ...any)) {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
 		refuse(c, errf(CodeInvalid, "bad terminal id"))
 		return
 	}
-	sb, e := b.subscribe(c, id, view)
+	sb, e := b.subscribe(c, id, view, guest)
 	if e != nil {
 		refuse(c, e)
 		return

@@ -215,6 +215,9 @@ const (
 	// A typist's subscription only: a text the program asked to put on the clipboard. It is
 	// no part of the output and of no snapshot, and is passed on once.
 	EventCopy
+	// On a view that hands snapshots on in pieces (Pieces): the next piece of the snapshot's
+	// text, Size of it in all, in order and with nothing else between them.
+	EventSnapshotPiece
 )
 
 type Event struct {
@@ -230,6 +233,9 @@ type Event struct {
 	Held bool
 	// EventSnapshot and EventSize.
 	Cols, Rows uint16
+	// EventSnapshot: how many bytes its text has; on a view that hands it on in pieces, Data
+	// is empty and the text follows as that many bytes of EventSnapshotPiece.
+	Size int
 	// EventExit.
 	ExitCode *int
 	Signal   string
@@ -240,9 +246,14 @@ type Event struct {
 type View struct {
 	conn net.Conn
 	r    io.Reader
-	// A snapshot being put together.
-	snap *Event
-	want int
+	// A snapshot being put together, or on a view that hands it on in pieces, one being
+	// passed on.
+	snap   *Event
+	want   int
+	pieces bool
+	// A guest's on a holder that does not keep guests apart: the largest snapshot it takes,
+	// gathered whole.
+	whole int
 	// A typist's.
 	win *window
 }
@@ -307,8 +318,8 @@ func (w *window) end(err error) {
 	w.cond.Broadcast()
 }
 
-func (c *Client) attach(ctx context.Context, id, role string) (net.Conn, error) {
-	conn, err := c.dial(ctx, helloMsg{Role: role, ID: id})
+func (c *Client) attach(ctx context.Context, id, role string, guest bool) (net.Conn, error) {
+	conn, err := c.dial(ctx, helloMsg{Role: role, ID: id, Guest: guest})
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +330,13 @@ func (c *Client) attach(ctx context.Context, id, role string) (net.Conn, error) 
 // View subscribes without a way to write. The first Next is the snapshot, or the holder's
 // refusal.
 func (c *Client) View(ctx context.Context, id string) (*View, error) {
-	conn, err := c.attach(ctx, id, roleView)
+	return c.ViewAs(ctx, id, false)
+}
+
+// ViewAs is View for the owner's attachment or, with guest, for a guest's: the holder counts
+// the snapshots a guest's subscription holds apart from the owner's.
+func (c *Client) ViewAs(ctx context.Context, id string, guest bool) (*View, error) {
+	conn, err := c.attach(ctx, id, roleView, guest)
 	if err != nil {
 		return nil, err
 	}
@@ -327,12 +344,35 @@ func (c *Client) View(ctx context.Context, id string) (*View, error) {
 }
 
 func (c *Client) Type(ctx context.Context, id string) (*Typist, error) {
-	conn, err := c.attach(ctx, id, roleType)
+	return c.TypeAs(ctx, id, false)
+}
+
+// TypeAs is Type for the owner's attachment or, with guest, for a guest's.
+func (c *Client) TypeAs(ctx context.Context, id string, guest bool) (*Typist, error) {
+	conn, err := c.attach(ctx, id, roleType, guest)
 	if err != nil {
 		return nil, err
 	}
 	return &Typist{View: View{conn: conn, r: conn, win: newWindow()}}, nil
 }
+
+// GuestWhole is the largest snapshot a guest's subscription takes from a holder that does
+// not keep guests' snapshots apart from the owner's. There a snapshot a guest takes slowly
+// would be the owner's to wait for, so a guest's is read whole, at the reader's pace, and one
+// larger than this ends the subscription (ErrGuestWhole).
+const GuestWhole = 4 << 20
+
+// ErrGuestWhole is a guest's subscription, on a holder that does not keep guests apart, that
+// was ended for a snapshot larger than GuestWhole. The terminal is there all the same.
+var ErrGuestWhole = errors.New("a guest's snapshot too large to be read whole")
+
+// Pieces has every snapshot from here on handed on as it comes, piece by piece, and not
+// gathered whole first: whoever passes it on holds no more of it than a piece at a time. Not
+// on a guest's subscription to a holder that does not keep guests apart: those are gathered.
+func (v *View) Pieces() { v.pieces = v.whole == 0 }
+
+// Streams says whether snapshots are handed on in pieces (Pieces).
+func (v *View) Streams() bool { return v.pieces }
 
 // Next waits for the next event. After an error, or an EventExit, there are no more.
 func (v *View) Next() (Event, error) {
@@ -353,21 +393,38 @@ func (v *View) next() (Event, error) {
 		if err != nil {
 			return Event{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 		}
+		// Pieces already handed on cannot be taken back: nothing but the rest of the snapshot,
+		// and a typist's account of its input, may come before its end.
+		if v.pieces && v.snap != nil && typ != msgSnapData && typ != msgTaken {
+			return Event{}, fmt.Errorf("%w: a message of type %d inside a snapshot", ErrUnreachable, typ)
+		}
 		switch typ {
 		case msgSnap:
 			var m snapMsg
 			if json.Unmarshal(body, &m) != nil || m.Bytes < 0 || m.Bytes > maxSnapshot {
 				return Event{}, fmt.Errorf("%w: a snapshot that is not understood", ErrUnreachable)
 			}
-			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows, Held: m.Held}
+			if v.whole > 0 && m.Bytes > v.whole {
+				return Event{}, fmt.Errorf("%w: %w of %d bytes", ErrUnreachable, ErrGuestWhole, m.Bytes)
+			}
+			ev := Event{Kind: EventSnapshot, Offset: m.Offset, Title: m.Title, Status: m.Status, Cols: m.Cols, Rows: m.Rows, Held: m.Held, Size: m.Bytes}
 			if m.Bytes == 0 {
 				v.snap = nil
 				return ev, nil
 			}
 			v.snap, v.want = &ev, m.Bytes
+			if v.pieces {
+				return ev, nil
+			}
 		case msgSnapData:
 			if v.snap == nil || len(body) > v.want {
 				return Event{}, fmt.Errorf("%w: snapshot data out of place", ErrUnreachable)
+			}
+			if v.pieces {
+				if v.want -= len(body); v.want == 0 {
+					v.snap = nil
+				}
+				return Event{Kind: EventSnapshotPiece, Data: body}, nil
 			}
 			v.snap.Data = append(v.snap.Data, body...)
 			if v.want -= len(body); v.want == 0 {

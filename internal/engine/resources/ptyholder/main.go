@@ -108,7 +108,9 @@ func (s sanitized) Write(p []byte) (int, error) {
 const heapAllowance = 128 << 20
 
 // heapLimit is where the collector is told to keep its memory: what the
-// limits let wait for subscribers, and the allowance. The screens are not
+// limits let wait for subscribers, the snapshots on their way at the most
+// their bounds let them reach (twice each, see Limits.Snapshots), and the
+// allowance. The screens are not
 // in it. Their memory is the emulator's own, outside the collector's, and
 // is bounded by the emulator's limits. The collector works harder as its
 // memory nears this, and nothing is refused at it.
@@ -119,5 +121,5 @@ const heapAllowance = 128 << 20
 // has the collector working harder than this limit means it to.
 func heapLimit(l Limits) int64 {
 	l = l.withDefaults()
-	return l.MachineQueue + l.Snapshots + heapAllowance
+	return l.MachineQueue + 2*l.Snapshots + 2*l.GuestSnapshots + heapAllowance
 }

@@ -76,7 +76,7 @@ func (r *reached) status(id string) (TermInfo, bool) {
 	return TermInfo{ID: id}, len(id)%2 == 0
 }
 func (r *reached) stats() Stats { r.control++; return Stats{} }
-func (r *reached) subscribe(_ io.ReadWriter, _ string, view bool) (subscription, *Error) {
+func (r *reached) subscribe(_ io.ReadWriter, _ string, view, _ bool) (subscription, *Error) {
 	r.subscribed++
 	r.view = view
 	return r, nil
@@ -170,37 +170,52 @@ func FuzzViewNext(f *testing.F) {
 	f.Add(frames(snap(2), frame(msgCopy, []byte("copied")), frame(msgSnapData, []byte("ab"))), 10)
 	f.Fuzz(func(t *testing.T, data []byte, sent int) {
 		defer noPanic(t, data)
-		v := &View{r: bytes.NewReader(data)}
-		if sent > 0 {
-			v.win = newWindow()
-			v.win.out = min(sent, InputWindow)
-		}
-		given := 0
-		for {
-			ev, err := v.Next()
-			if err != nil {
-				break
+		// Once gathered whole, once handed on in pieces: the pieces of a snapshot are no more
+		// than its header said, and nothing comes between them.
+		for _, pieces := range []bool{false, true} {
+			v := &View{r: bytes.NewReader(data), pieces: pieces}
+			if sent > 0 {
+				v.win = newWindow()
+				v.win.out = min(sent, InputWindow)
 			}
-			given += len(ev.Data)
-			if given > len(data) || cap(ev.Data) > 2*len(data)+64 {
-				t.Fatalf("%d bytes given on, in room for %d, of %d sent; input: %q", given, cap(ev.Data), len(data), data)
+			given, owed := 0, 0
+			for {
+				ev, err := v.Next()
+				if err != nil {
+					break
+				}
+				given += len(ev.Data)
+				if given > len(data) || cap(ev.Data) > 2*len(data)+64 {
+					t.Fatalf("%d bytes given on, in room for %d, of %d sent; input: %q", given, cap(ev.Data), len(data), data)
+				}
+				if ev.Kind < EventSnapshot || ev.Kind > EventSnapshotPiece || (ev.Kind == EventSnapshotPiece) != (owed > 0) {
+					t.Fatalf("an event of kind %d with %d bytes of a snapshot owed; input: %q", ev.Kind, owed, data)
+				}
+				switch {
+				case ev.Kind == EventSnapshotPiece:
+					if owed -= len(ev.Data); owed < 0 {
+						t.Fatalf("pieces past the snapshot's size; input: %q", data)
+					}
+				case ev.Kind == EventSnapshot && pieces:
+					owed = ev.Size
+				}
+				if !pieces && ev.Kind == EventSnapshot && len(ev.Data) != ev.Size {
+					t.Fatalf("a snapshot of %d bytes said to be %d; input: %q", len(ev.Data), ev.Size, data)
+				}
+				if ev.Kind == EventCopy && sent <= 0 {
+					t.Fatalf("a view was given a copy; input: %q", data)
+				}
+				if ev.Kind == EventExit {
+					break
+				}
 			}
-			if ev.Kind < EventSnapshot || ev.Kind > EventCopy {
-				t.Fatalf("an event of kind %d; input: %q", ev.Kind, data)
-			}
-			if ev.Kind == EventCopy && sent <= 0 {
-				t.Fatalf("a view was given a copy; input: %q", data)
-			}
-			if ev.Kind == EventExit {
-				break
-			}
-		}
-		if v.win != nil {
-			if v.win.out < 0 || v.win.out > min(sent, InputWindow) {
-				t.Fatalf("%d bytes of input counted as waiting, of %d sent; input: %q", v.win.out, sent, data)
-			}
-			if v.win.take(1) == nil {
-				t.Fatalf("a typist whose subscription ended was let send more; input: %q", data)
+			if v.win != nil {
+				if v.win.out < 0 || v.win.out > min(sent, InputWindow) {
+					t.Fatalf("%d bytes of input counted as waiting, of %d sent; input: %q", v.win.out, sent, data)
+				}
+				if v.win.take(1) == nil {
+					t.Fatalf("a typist whose subscription ended was let send more; input: %q", data)
+				}
 			}
 		}
 	})

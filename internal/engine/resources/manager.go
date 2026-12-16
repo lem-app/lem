@@ -102,10 +102,6 @@ type Manager struct {
 	tsMu     sync.Mutex
 	tstreams map[string]map[*TermStream]struct{}
 	sizing   map[string]sizeTurn
-	// Bytes of snapshots being fed to browsers: the owner's, and guests'.
-	snapHeld, snapHeldGuests int64
-	// The owner's that wait for room, first come first.
-	snapWait []*snapTurn
 
 	cpMu     sync.Mutex
 	typists  map[string]int
@@ -160,12 +156,11 @@ type hooks struct {
 	// A shorter wait between two sizes forced on one terminal.
 	reassertGap time.Duration
 	// Shorter waits and smaller bounds, for the tests of them.
-	noticeEvery    time.Duration
-	snapshotStall  time.Duration
-	snapshotBudget int64
-	snapshotFirst  time.Duration // both, or neither
-	snapshotRate   int64
-	copyWindow     time.Duration
+	noticeEvery   time.Duration
+	snapshotStall time.Duration
+	snapshotFirst time.Duration // both, or neither
+	snapshotRate  int64
+	copyWindow    time.Duration
 
 	resolveProgram func(t loopback.Tables, root string, uid uint32, rows []loopback.Socket) ([32]byte, error)
 	onePool        bool
