@@ -385,7 +385,7 @@ test('a WebSocket whose closing FIN alone the channel would not take: the same',
 // after a delay, and a page that parses so many bytes a millisecond, a millisecond at a time.
 // What comes out: what the page parsed in the last second, and how far behind the sender it was
 // on average over that second, in milliseconds of its own rate.
-function flow({ adaptive = true, link, delay, parse, ms, stall = null, frame = 0 }) {
+function flow({ adaptive = true, link, delay, parse, ms, stall = null, frame = 0, linkAt = null, linkStall = null }) {
     let t = 0;
     const c = new StreamCredit(adaptive, () => t);
     let sendLimit = 1 << 20;
@@ -397,7 +397,11 @@ function flow({ adaptive = true, link, delay, parse, ms, stall = null, frame = 0
     const late = [];
     // With frame, the sender sends whole frames only, and stops at the first that does not fit.
     let linkBudget = 0;
+    let rttMost = 0;
     for (t = 0; t < ms; t++) {
+        // The link's rate now, and a stall of the link (a retransmission) during which what is
+        // sent waits and arrives at its end.
+        if (linkAt !== null) link = linkAt(t);
         while (grants.length > 0 && grants[0].at <= t) sendLimit = Math.max(sendLimit, grants.shift().max);
         if (frame > 0) {
             linkBudget = Math.min(linkBudget + link, Math.max(link, frame));
@@ -410,7 +414,7 @@ function flow({ adaptive = true, link, delay, parse, ms, stall = null, frame = 0
             const n = Math.min(link, sendLimit - sent);
             if (n > 0) {
                 sent += n;
-                wire.push({ at: t + delay, bytes: n });
+                wire.push({ at: linkStall !== null && t >= linkStall[0] && t < linkStall[1] ? linkStall[1] + delay : t + delay, bytes: n });
             }
         }
         while (wire.length > 0 && wire[0].at <= t) {
@@ -426,10 +430,11 @@ function flow({ adaptive = true, link, delay, parse, ms, stall = null, frame = 0
             if (max) grants.push({ at: t + delay, max });
         }
         if (t >= ms - 1000) late.push({ parsed, behind: sent - parsed });
+        if (t > 3000) rttMost = Math.max(rttMost, c.rtt);
     }
     const rate = (late[late.length - 1].parsed - late[0].parsed) / 1000;
     const behind = late.reduce((a, x) => a + x.behind, 0) / late.length;
-    return { rate, behindMs: behind / Math.min(link, parse), window: c.window };
+    return { rate, behindMs: behind / Math.min(link, parse), window: c.window, rtt: c.rtt, rttMost };
 }
 
 test('an adaptive window: a page slower than its link is kept at its own pace, about one lag behind, not a megabyte', () => {
@@ -448,6 +453,46 @@ for (const rtt of [80, 150]) {
         assert.ok(r.rate >= 0.95 * 2100, `parsed ${r.rate} bytes a ms of 2100`);
         assert.ok(r.behindMs <= 3 * rtt, `${r.behindMs} ms behind at a round trip of ${rtt} ms`);
         assert.ok(r.window < ADAPT.max, `the window stood at its most (${r.window})`);
+    });
+}
+
+test('a round trip that waited on a stall of the link is not the link\'s: the window is not opened by it', () => {
+    // 80 ms, a megabyte a second; the link stalls for 900 ms, as a retransmission does, while a
+    // round trip is being timed.
+    for (let at = 500; at < 12000; at += 250) {
+        // Two seconds after the stall.
+        const r = flow({ link: 1000, delay: 40, parse: 50000, ms: at + 2900, linkStall: [at, at + 900] });
+        assert.ok(r.rtt < 120, `stalled at ${at} ms: two seconds after it the round trip is ${r.rtt} ms`);
+        assert.ok(r.window < 400 << 10, `stalled at ${at} ms: two seconds after it the window is ${r.window}`);
+    }
+});
+
+test('a round trip timed while the first window is still queued on the link is not taken', () => {
+    // 80 ms, 300 KB a second: the SYN's megabyte takes three seconds to cross.
+    const r = flow({ link: 300, delay: 40, parse: 50000, ms: 12000 });
+    // The window's own least is queued in every sample on so slow a link: some 200 ms of it.
+    assert.ok(r.rttMost < 400, `a round trip of ${r.rttMost} ms was taken`);
+    assert.ok(r.rate >= 0.95 * 300, `parsed ${r.rate} bytes a ms of 300`);
+});
+
+test('a link that gets faster again is used again within seconds', () => {
+    // 150 ms; 200 KB a second for five seconds, then 12 MB a second.
+    const r = flow({ link: 0, delay: 75, parse: 50000, ms: 12000, linkAt: (t) => (t < 5000 ? 200 : 12000) });
+    assert.ok(r.rate >= 0.9 * 12000, `parsed ${r.rate} bytes a ms of 12000 after the link got faster`);
+});
+
+test('a link that gets slower is not left a window of what it took before', () => {
+    // 80 ms; 12 MB a second, then 300 KB a second.
+    const r = flow({ link: 0, delay: 40, parse: 50000, ms: 12000, linkAt: (t) => (t < 4000 ? 12000 : 300) });
+    assert.ok(r.rate >= 0.95 * 300, `parsed ${r.rate} bytes a ms of 300`);
+    assert.ok(r.behindMs <= 4 * 80, `${r.behindMs} ms behind after the link got slower`);
+});
+
+for (const rtt of [80, 150]) {
+    test(`an adaptive window over ${rtt} ms keeps a fast link full: it may pass the protocol's megabyte`, () => {
+        // 12 MB a second.
+        const r = flow({ link: 12000, delay: rtt / 2, parse: 50000, ms: 10000 });
+        assert.ok(r.rate >= 0.95 * 12000, `parsed ${r.rate} bytes a ms of 12000 at ${rtt} ms`);
     });
 }
 

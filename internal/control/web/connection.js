@@ -21,12 +21,16 @@ const MAX_FRAME_PAYLOAD = MAX_MESSAGE - FRAME_HEADER;
 // An adaptive window (a terminal's output) grants what the stream is taking now for lagMs, or for
 // twice the link's round trip, whichever is longer: enough that the link never waits for a grant,
 // and little more, because whatever is granted and not yet drawn is how far the screen is behind
-// the program. The rate is measured over spans of rateMs. A round trip timed while bytes are
-// queued ahead is the queue's as much as the link's, so every probeMs one grant waits until all
-// that was granted has arrived, and the round trip after it, with nothing in flight, is the
-// link's own: a pause of one round trip in ten seconds. A window shrinks by at most a tenth a
-// span, so a pause in the output does not leave the next burst a small one.
-export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 50, rateMs: 100, probeMs: 10000, rttMax: 1000, shrink: 0.9 });
+// the program. The rate is measured over spans of rateMs, or of a round trip when that is longer.
+// A round trip timed while bytes are queued ahead is the queue's as much as the link's, so every
+// probeMs one grant waits until all that was granted has arrived, and the round trip after it,
+// with nothing in flight, is the link's own: a pause of one round trip in ten seconds. Any grant
+// to a sender that has used all it was granted is timed the same way, at no cost. A sample is the
+// queue's too when it waited on a retransmission, or was taken while the SYN's window was still on
+// its way: the round trip is the least of the last rttKeep, and none is taken before that window
+// has arrived. A window of max is what a link of some 13 MiB/s at 150 ms takes. A window shrinks
+// by at most a tenth a span, so a pause in the output does not leave the next burst a small one.
+export const ADAPT = Object.freeze({ min: 64 << 10, max: 4 << 20, lagMs: 50, rateMs: 100, probeMs: 10000, rttMax: 1000, rttKeep: 5, shrink: 0.9 });
 // How soon a window update the channel would not take is offered again: at first, and at most.
 const WINDOW_UPDATE_RETRY_MS = 250;
 const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
@@ -201,6 +205,7 @@ export class StreamCredit {
         // The link's round trip, 0 before it was timed; when the grant being timed went out, and
         // when the next is to be.
         this.rtt = 0;
+        this.rtts = [];
         this.probeAt = -1;
         this.probeFrom = 0;
         this.probeDue = 0;
@@ -247,12 +252,18 @@ export class StreamCredit {
 
     // An overrun is logged and kept, not dropped: dropping would corrupt the stream.
     arrived(bytes, streamId) {
+        // None while the SYN's window is still arriving: what it queued is in the sample.
+        const first = this.received < STREAM_WINDOW;
         this.received += bytes;
         // The first byte past what was granted before the probe is the first the probe's grant
         // let through. A sample longer than rttMax is a sender that had nothing to send.
         if (this.probeAt >= 0 && this.received > this.probeFrom) {
             const rtt = this.now() - this.probeAt;
-            if (rtt <= ADAPT.rttMax) this.rtt = rtt;
+            if (rtt <= ADAPT.rttMax && !first) {
+                this.rtts.push(rtt);
+                if (this.rtts.length > ADAPT.rttKeep) this.rtts.shift();
+                this.rtt = Math.min(...this.rtts);
+            }
             this.probeAt = -1;
         }
         if (this.received > this.receiveLimit && !this.overrun) {
@@ -284,11 +295,11 @@ export class StreamCredit {
         // Whole bytes: the engine refuses a grant that is not.
         const limit = Math.max(this.receiveLimit, Math.floor(this.consumed + this.window));
         if (limit === this.receiveLimit) return 0;
-        if (probe) {
+        if ((probe || drained) && this.probeAt < 0) {
             this.probeFrom = this.receiveLimit;
             this.probeAt = t;
-            this.probeDue = t + ADAPT.probeMs;
         }
+        if (probe) this.probeDue = t + ADAPT.probeMs;
         this.lastUpdate = this.consumed;
         this.receiveLimit = limit;
         return limit;
@@ -301,7 +312,8 @@ export class StreamCredit {
             return;
         }
         const span = t - this.rateAt;
-        if (span < ADAPT.rateMs) return;
+        // Over a round trip at least: a link's bytes arrive a round trip's worth at a time.
+        if (span < Math.max(ADAPT.rateMs, this.rtt)) return;
         const rate = (this.consumed - this.rateFrom) / span;
         this.rateAt = t;
         this.rateFrom = this.consumed;
