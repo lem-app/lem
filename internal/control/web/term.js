@@ -1670,8 +1670,10 @@ function main() {
     let follows = false;
     let followed = null;
     let asked = null;
-    // The frame's own font while it draws at a smaller one.
+    // The frame's own font while it draws at a smaller one, and the size its window last had at
+    // its own font: what a new stream asks for, though the window is hidden then.
     let ownFont = null;
+    let ownSize = null;
     const askSize = (cols, rows) => {
         if (asked !== null && asked.cols === cols && asked.rows === rows) return;
         asked = { cols, rows };
@@ -1679,7 +1681,10 @@ function main() {
     };
     const followLayout = () => {
         const own = fit.proposeDimensions();
-        if (own !== undefined) askSize(own.cols, own.rows);
+        if (own !== undefined) {
+            ownSize = { cols: own.cols, rows: own.rows };
+            askSize(own.cols, own.rows);
+        }
         if (followed === null) return;
         const mine = own !== undefined && own.cols === followed.cols && own.rows === followed.rows;
         document.body.classList.toggle('lem-follow', !mine);
@@ -1722,6 +1727,7 @@ function main() {
             return;
         }
         fit.fit();
+        ownSize = { cols: term.cols, rows: term.rows };
     };
     refit();
     term.write('Connecting…\r\n');
@@ -2968,7 +2974,9 @@ function main() {
     const spread = (ts) => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
     const endPinch = () => {
         const size = term.options.fontSize;
-        if (size !== gesture.s0) {
+        // Drawn at another window's size, the font is the layout's, not this window's: kept, it
+        // would leave this window a font it never chose and ask for a grid to match.
+        if (size !== gesture.s0 && ownFont === null) {
             chosen = size;
             try {
                 localStorage.setItem(FONT_KEY, String(size));
@@ -3178,11 +3186,13 @@ function main() {
     });
     const dropSize = () => sizeHold.drop();
     const applySize = (s, z, n) => {
-        if (stream !== s || n !== sizeSeq) return;
+        if (stream !== s) return;
+        // Each size where xterm reaches it, laid out or not: the output after it is drawn at it.
+        // Only the layout waits for the last.
+        if ((viewMode || follows) && (term.cols !== z.cols || term.rows !== z.rows)) term.resize(z.cols, z.rows);
+        if (n !== sizeSeq) return;
         if (follows && !viewMode) {
             followed = z;
-            // At once, laid out or not: what follows in the output is drawn at it.
-            if (term.cols !== z.cols || term.rows !== z.rows) term.resize(z.cols, z.rows);
             refit();
             return;
         }
@@ -3469,7 +3479,9 @@ function main() {
                     return;
                 }
                 sessionWaits = null;
-                // Whatever the last stream was, this one opens at the window's own size.
+                // Whatever the last stream was, this one opens at the window's own size, which a
+                // hidden window cannot measure now.
+                if (follows && ownSize !== null && (term.cols !== ownSize.cols || term.rows !== ownSize.rows)) term.resize(ownSize.cols, ownSize.rows);
                 follows = false;
                 followed = null;
                 document.body.classList.remove('lem-follow');

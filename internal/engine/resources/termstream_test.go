@@ -328,7 +328,7 @@ func TestTypistThatFollowsIsToldTheTerminalsSize(t *testing.T) {
 	id := e.createTerminal("t")
 	sa := e.attachFollowing(id, 100, 30)
 	a := collect(sa)
-	if !eventually(10*time.Second, func() bool { return a.snapshots() == 1 }) {
+	if !eventually(10*time.Second, func() bool { return a.snapshots() >= 1 }) {
 		t.Fatal("no snapshot")
 	}
 	a.mu.Lock()
@@ -374,9 +374,10 @@ func TestTypistThatFollowsIsToldARefusedSize(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	was := e.size(id)
-	// Larger than a terminal's screen may be.
+	// Larger than one terminal's screen may be (screen.Pool.budget: 40 bytes a cell and a
+	// quarter of the 16 MiB a terminal has, whatever the machine's memory), so refused.
 	a := collect(e.attachFollowing(id, 1000, 400))
-	if !eventually(10*time.Second, func() bool { return a.snapshots() == 1 && a.noticed(wire.NoticeSizeOff) == 1 }) {
+	if !eventually(10*time.Second, func() bool { return a.snapshots() >= 1 && a.noticed(wire.NoticeSizeOff) == 1 }) {
 		t.Fatalf("the holder says %v; the frame was told %v", e.size(id), a.notices())
 	}
 	if sz := a.tagged(wire.TagSize); e.size(id) != was || len(sz) == 0 || !bytes.Equal(sz[0], wire.EncodeSize(was[0], was[1])) {

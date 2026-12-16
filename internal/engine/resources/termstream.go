@@ -187,10 +187,12 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 		// then one of the terminal at the size that holds, whichever that is.
 		// A frame just opened is the window in use, as one typed in is.
 		if m.maySize(s, true) {
+			was := [2]uint16{first.Cols, first.Rows}
 			s.presize(cols, rows, deadline)
 			_ = s.sub.Close()
 			first, err = s.subscribe(ctx, subs, deadline)
-			if err == nil && s.follow && (first.Cols != cols || first.Rows != rows) {
+			// Refused: the terminal kept the size it had, not another typist's taken meanwhile.
+			if err == nil && s.follow && was == [2]uint16{first.Cols, first.Rows} {
 				s.tell(nil, wire.NoticeSizeOff)
 			}
 		}
@@ -812,6 +814,7 @@ func (s *TermStream) Resize(cols, rows uint16) {
 func (s *TermStream) reassert(typing bool) {
 	s.mu.Lock()
 	t, asked, misdrawn := s.typ, s.asked, s.misdrawn && s.next == nil && s.asked != s.refused
+	was := [2]uint16{s.cols, s.rows}
 	s.mu.Unlock()
 	subs, ok := s.m.terminals.(subscriber)
 	if !misdrawn || t == nil || !ok || !s.m.maySize(s, typing) {
@@ -822,8 +825,10 @@ func (s *TermStream) reassert(typing bool) {
 	refuse := func() {
 		s.mu.Lock()
 		s.refused = asked
+		kept := was == [2]uint16{s.cols, s.rows}
 		s.mu.Unlock()
-		if s.follow {
+		// Refused: the terminal kept the size it had, not another typist's taken meanwhile.
+		if s.follow && kept {
 			s.tell(nil, wire.NoticeSizeOff)
 		}
 	}

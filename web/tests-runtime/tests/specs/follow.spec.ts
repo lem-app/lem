@@ -7,7 +7,8 @@
 
 import type { Browser, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { HOST_API, RES, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, hostLog, open, reconnect, resourceFrame, signIn } from '../lib/rt.ts';
+import { Finger, grid as touchGrid } from '../lib/touch.ts';
 import { clickText, hookContext, type Renderer } from '../lib/term-hook.ts';
 
 const T = RES.termA;
@@ -17,6 +18,8 @@ const DESKTOP = { width: 1920, height: 1080 };
 const PHONE = { width: 390, height: 544 };
 /** term.js FONT.desktop: the desktop's font at its own size. */
 const FONT = 14;
+/** term.js FONT_KEY: a font chosen with a pinch. */
+const FONT_KEY = 'lem.term.font.v1';
 /** Failures here do not stop the test: the screenshot after them is still taken. */
 const soft = expect.configure({ soft: true });
 
@@ -155,13 +158,33 @@ test('two windows typing in one terminal: the one not in use draws the terminal 
     await soft.poll(() => pf.evaluate(() => (window as unknown as { __lemT: { term: { getSelection(): string } } }).__lemT.term.getSelection()),
       { message: 'a double click on the scaled grid selects the word under it' }).toBe('screen');
 
-    // Each window asked to follow, and never for the size it drew at.
+    // A pinch on the phone while it draws the desktop's terminal leaves the phone its own font:
+    // the font it draws at is the layout's.
+    const finger = await Finger.on(phone, pf, browserName);
+    const g = await touchGrid(pf);
+    await finger.pinch({ x: g.left + g.width / 2, y: g.top + g.height / 2 }, 80, 200);
+    await phone.waitForTimeout(500);
+    expect(await pf.evaluate((k) => localStorage.getItem(k), FONT_KEY), 'a pinch while following chose a font').toBeNull();
+
+    // Typed in, the phone takes its size back; the desktop follows it, hidden, and connects again:
+    // its new stream asks for the desktop's own size, not the phone's it drew at.
+    await phone.keyboard.press('y');
+    await expect(desk.locator('.lem-test-rows')).toContainText(`screen ${p.cols}x${p.rows}`);
+    await desk.evaluate(() => { (document.getElementById('terminal') as HTMLElement).style.display = 'none'; });
+    const tAgain = Date.now();
+    await reconnect(page, T);
+    await expect.poll(async () => (await hostLog('syn')).filter((l) => l.at >= tAgain && l.resource === T.id && l.mode === 'control').map((l) => [l.cols, l.rows]),
+      { message: 'the hidden desktop\'s new stream asks for its own size' }).toEqual([[d.cols, d.rows]]);
+    await desk.evaluate(() => { (document.getElementById('terminal') as HTMLElement).style.display = ''; });
+
+    // Every window asked to follow, every time, and none asked for a size it drew at.
     const syns = (await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === T.id && l.mode === 'control');
-    expect(syns.map((l) => l.follow), 'each window asked to follow').toEqual([true, true]);
-    const deskCid = syns[0]?.cid;
-    const asked = (await hostLog('resize')).filter((l) => l.at >= tPhone && l.terminal === T.id).map((l) => ({ desk: l.cid === deskCid, cols: l.cols, rows: l.rows }));
-    expect(asked.filter((l) => (l.desk && l.cols === p.cols && l.rows === p.rows) || (!l.desk && l.cols === d.cols && l.rows === d.rows)),
-      'a window asked for the size it followed').toEqual([]);
+    expect(syns.length, 'the SYNs').toBeGreaterThanOrEqual(3);
+    expect(syns.filter((l) => l.follow !== true), 'a window did not ask to follow').toEqual([]);
+    const deskCids = new Set(syns.filter((l) => l.at < tPhone || l.at >= tAgain).map((l) => l.cid));
+    const asked = (await hostLog('resize')).filter((l) => l.at >= tPhone && l.terminal === T.id).map((l) => ({ desk: deskCids.has(l.cid), cols: l.cols, rows: l.rows }));
+    expect(asked.filter((l) => (l.desk && l.cols === p.cols && l.rows === p.rows) || (!l.desk && (l.cols !== p.cols || l.rows !== p.rows))),
+      'a window asked for the size it followed, or the phone for one not its own').toEqual([]);
   } finally {
     await phone.context().close();
   }
