@@ -73,7 +73,10 @@ type flown struct {
 // rowPump is one subscription's frames: what it was sent and what of that was drawn. Its
 // fields are the subscription's writer's, and its acks' and keys' under the term's mu.
 type rowPump struct {
-	mu    sync.Mutex
+	// making is held while a frame is made, which may wait for the screen; mu only for
+	// what keys and acks change, never while the screen is asked.
+	making sync.Mutex
+	mu     sync.Mutex
 	guest bool
 	// The frame the browser holds when the subscription began, and the last one sent, of
 	// the screen numbered epoch.
@@ -209,29 +212,43 @@ func (p *rowPump) due(now time.Time) (bool, time.Duration) {
 // next is the next msgRows frame for the subscription, or nil and how long to wait for one:
 // 0 is until something wakes it.
 func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Duration) {
+	p.making.Lock()
+	defer p.making.Unlock()
+	return p.nextMaking(scr, now, force)
+}
+
+// nextMaking is next, with making held.
+func (p *rowPump) nextMaking(scr framer, now time.Time, force bool) ([]byte, time.Duration) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if len(p.pieces) > 0 {
 		f := p.pieces[0]
 		p.pieces = p.pieces[1:]
+		p.mu.Unlock()
 		return f, 0
 	}
 	if scr == nil || p.ended && !force {
+		p.mu.Unlock()
 		return nil, 0
 	}
 	if !force {
 		if ok, wait := p.due(now); !ok {
+			p.mu.Unlock()
 			return nil, wait
 		}
 	}
-	since := p.sent
-	if p.whole {
+	since, epoch, sent, wholeAsked, first, echo := p.sent, p.epoch, p.sent, p.whole, p.first, p.echo
+	if wholeAsked {
 		since = 0
 	}
+	digest := now.Sub(p.digestAt) >= rowsDigestEvery
+	p.mu.Unlock()
+	// The screen is asked with mu let go: a typist's key, or an ack, never waits for a frame
+	// being made. making keeps one frame made at a time.
 	// A guest's whole frames are counted before one is made: the cap holds off the work
 	// as well as the bytes.
-	whole := scr.Whole(p.epoch, since)
+	whole := scr.Whole(epoch, since)
 	if whole && p.guest && !force {
+		p.mu.Lock()
 		keep := p.keys[:0]
 		for _, k := range p.keys {
 			if now.Sub(k) < time.Second {
@@ -240,18 +257,20 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 		}
 		p.keys = keep
 		if len(p.keys) >= rowsGuestKeys {
-			return nil, time.Second - now.Sub(p.keys[0])
+			wait := time.Second - now.Sub(p.keys[0])
+			p.mu.Unlock()
+			return nil, wait
 		}
+		p.mu.Unlock()
 	}
-	digest := now.Sub(p.digestAt) >= rowsDigestEvery
 	var f []byte
 	var seq uint64
 	var err error
-	if p.whole {
+	if wholeAsked {
 		// Under a number of its own: its ack names it alone.
-		f, seq, err = scr.FrameWhole(p.epoch, p.sent, digest)
+		f, seq, err = scr.FrameWhole(epoch, sent, digest)
 	} else {
-		f, seq, err = scr.FrameWith(p.epoch, since, p.first || force, digest)
+		f, seq, err = scr.FrameWith(epoch, since, first || force, digest)
 	}
 	if err != nil {
 		return nil, 0
@@ -261,13 +280,22 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 		// to come that would wake the subscription.
 		return nil, scr.Again()
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if f[1]&8 != 0 {
 		p.digestAt = now
 	}
 	if whole && p.guest && !force {
 		p.keys = append(p.keys, now)
 	}
-	p.epoch, p.sent, p.last, p.echo, p.first, p.whole = scr.Epoch(), seq, now, time.Time{}, false, false
+	p.epoch, p.sent, p.last, p.first = scr.Epoch(), seq, now, false
+	if p.echo.Equal(echo) {
+		// A key typed while the frame was made is echoed by the next.
+		p.echo = time.Time{}
+	}
+	if wholeAsked {
+		p.whole = false
+	}
 	p.flight = append(p.flight, flown{seq: seq, bytes: len(f), at: now})
 	p.inFlight += len(f)
 	for len(f) > 0 {
@@ -279,9 +307,9 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 		p.pieces = append(p.pieces, frame(msgRows, append([]byte{last}, f[:n]...)))
 		f = f[n:]
 	}
-	first := p.pieces[0]
+	first0 := p.pieces[0]
 	p.pieces = p.pieces[1:]
-	return first, 0
+	return first0, 0
 }
 
 // rowsAck reads an ack's body; false for one that is not.
@@ -489,11 +517,13 @@ func (t *term) sendLast(s *sub, pieces [][]byte) {
 // final is what is left of the frame being written, then one frame made now, whatever the
 // window: one, and no more, since a frame forced on a live screen is made anew at every ask.
 func (p *rowPump) final(scr framer, now time.Time) [][]byte {
+	p.making.Lock()
+	defer p.making.Unlock()
 	p.mu.Lock()
 	out := p.pieces
 	p.pieces, p.ended = nil, true
 	p.mu.Unlock()
-	f, _ := p.next(scr, now, true)
+	f, _ := p.nextMaking(scr, now, true)
 	if f == nil {
 		return out
 	}
