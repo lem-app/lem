@@ -117,3 +117,4 @@ jobs:
           # The holder's launchd job as it is written; the rest of that package's tests stand in
           # for systemd.
           go test -count=1 -v -run 'Launchd' ./internal/engine/resources/ptyholder/
+          go test -count=1 -v -run 'TestInstanceMemoryGrowsInPlace|TestNoMappingIsNoRoom|TestCloseInTheMiddleOfUse|TestClosedMachineIsNotRead|TestNoMoreMemoryToOpen' ./internal/engine/resources/screen/

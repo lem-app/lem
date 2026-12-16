@@ -302,20 +302,49 @@ func (t *term) state(lead, extras uint32, dst []byte) []byte {
 // scrollbackBytes is the library's own account of the memory the primary
 // screen's pages hold.
 func (t *term) scrollbackBytes() uint64 {
+	primary, _ := t.usage()
+	return primary
+}
+
+// pageBytes is that account for both screens together.
+func (t *term) pageBytes() uint64 {
+	primary, alternate := t.usage()
+	return primary + alternate
+}
+
+func (t *term) usage() (primary, alternate uint64) {
 	// GhosttyTerminalMemoryUsage: size_t size, bool, padding to 8, then
 	// twelve uint64, six a screen; resident bytes is the third of each six.
 	const size = 8 + 12*8
 	clear(t.m.view(t.tmp, size))
 	t.m.put32(t.tmp, size)
 	t.m.ok("ghostty_terminal_get", t.h, dataMemoryUsage, t.tmp)
-	return binary.LittleEndian.Uint64(t.m.view(t.tmp+8+2*8, 8))
+	return binary.LittleEndian.Uint64(t.m.view(t.tmp+8+2*8, 8)), binary.LittleEndian.Uint64(t.m.view(t.tmp+8+8*8, 8))
 }
 
 // copyTo makes a copy of the terminal in another machine, through the
 // library's binary form of one. It reports false when the library cannot
 // give that form, which is when it stands inside a sequence.
+//
+// The binary form is held in the collector's memory until the other machine
+// has read it, so only so many copies are made at once in a pool. The turn
+// is waited for with the terminal's lock held, and a snapshot's turn with
+// it when the copy is for one; whoever has the turn takes no lock of a
+// terminal's and waits for no other turn, it only runs the two instances
+// and gives the turn up, so no wait for a lock or for a snapshot's turn can
+// stand behind it in a ring. A cut has the turn from before it takes its
+// room until it is done, and copies with copyInTurn: a second turn taken
+// under the first could wait for ever.
 func (t *term) copyTo(to *machine) (*term, bool) {
+	defer t.m.e.copyTurn()()
+	return t.copyInTurn(to)
+}
+
+// copyInTurn is copyTo for a caller that has the turn.
+func (t *term) copyInTurn(to *machine) (*term, bool) {
 	m := t.m
+	m.e.p.plant("copying", t)
+	defer m.e.p.plant("copied", t)
 	var b []byte
 	m.sink = func(p []byte) bool { b = append(b, p...); return true }
 	defer func() { m.sink = nil }()
