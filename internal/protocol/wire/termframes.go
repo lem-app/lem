@@ -20,6 +20,9 @@ const (
 	// (FramesAckWhole: the frame's rows are not the screen's, and it asks for a whole frame).
 	FramesAckLen   = 12
 	FramesAckWhole = 1
+	// FramesAskMax bounds an ask of history or find (TagHistory on a stream of frames), its
+	// tag included.
+	FramesAskMax = 1 + 16 + 5 + 256
 )
 
 var ErrFrames = errors.New("wire: not a terminal frames message")

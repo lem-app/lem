@@ -192,6 +192,25 @@ class Reader {
         this.fail(`${what} colour of kind ${tag}`);
     }
 
+    // tables reads the styles and links, no more of either than there are cells.
+    tables(cells) {
+        const nstyles = this.uv(Math.min(STYLES_MAX, cells), 'styles');
+        const styles = [];
+        for (let i = 0; i < nstyles; i++) {
+            const attrs = this.uv(ATTRS_KNOWN, 'attributes');
+            const fg = this.color('fg'), bg = this.color('bg'), ul = this.color('underline');
+            styles.push(Object.freeze({ attrs, fg, bg, ul }));
+        }
+        const nlinks = this.uv(Math.min(LINKS_MAX, cells), 'links');
+        const links = [];
+        for (let i = 0; i < nlinks; i++) {
+            const l = this.text(LINK_MAX, 'link');
+            if (l === '') this.fail('an empty link');
+            links.push(l);
+        }
+        return [styles, links];
+    }
+
     // line reads a row's flags and runs, which must fit the row from column col.
     line(col, cols, styles, links) {
         const flags = this.u8();
@@ -302,21 +321,7 @@ export class RowView {
         let title = key ? '' : this.title, status = key ? '' : this.status;
         if (flags & FLAG_TITLE) title = r.text(TITLE_MAX, 'title');
         if (flags & FLAG_STATUS) status = r.text(STATUS_MAX, 'status');
-        const cells = cols * rows;
-        const nstyles = r.uv(Math.min(STYLES_MAX, cells), 'styles');
-        const styles = [];
-        for (let i = 0; i < nstyles; i++) {
-            const attrs = r.uv(ATTRS_KNOWN, 'attributes');
-            const fg = r.color('fg'), bg = r.color('bg'), ul = r.color('underline');
-            styles.push(Object.freeze({ attrs, fg, bg, ul }));
-        }
-        const nlinks = r.uv(Math.min(LINKS_MAX, cells), 'links');
-        const links = [];
-        for (let i = 0; i < nlinks; i++) {
-            const l = r.text(LINK_MAX, 'link');
-            if (l === '') r.fail('an empty link');
-            links.push(l);
-        }
+        const [styles, links] = r.tables(cols * rows);
         const nops = r.uv(2 * rows, 'ops');
         const lines = key ? new Array(rows).fill(EMPTY_LINE) : this.lines.slice();
         const taken = new Uint8Array(rows);
@@ -520,6 +525,9 @@ export function canon(v) {
 // ack a frame sends for each frame drawn. Other DATs of the stream may come between the pieces
 // of a frame: only tag 10 goes to the assembler.
 export const TAG_FRAMES = 10, TAG_FRAMES_ACK = 11;
+// On a stream of frames, history and find go on tag 6: an ask whole in one DAT, tag first; an
+// answer in pieces as a frame's are (FrameAssembler with TAG_HISTORY).
+export const TAG_HISTORY = 6;
 // No frame of a screen of 1000x1000 cells comes near this.
 const FRAME_MAX = 192 << 20;
 
@@ -527,13 +535,15 @@ const FRAME_MAX = 192 << 20;
 // it returns the frame once its last piece is in, else null. Throws RowsError on a DAT that is
 // not a piece, or a frame past the bound.
 export class FrameAssembler {
-    constructor() {
+    // tag is TAG_FRAMES for frames, TAG_HISTORY for answers of history and find.
+    constructor(tag = TAG_FRAMES) {
+        this.tag = tag;
         this.parts = [];
         this.size = 0;
     }
 
     push(dat) {
-        if (dat.length < 2 || dat[0] !== TAG_FRAMES || dat[1] > 1) throw new RowsError('rows: not a piece of a frame');
+        if (dat.length < 2 || dat[0] !== this.tag || dat[1] > 1) throw new RowsError('rows: not a piece of a frame');
         const piece = dat.subarray(2);
         this.size += piece.length;
         if (this.size > FRAME_MAX) throw new RowsError('rows: a frame past the bound');
@@ -558,4 +568,108 @@ export function encodeAck(seq, drawMs, whole = false) {
     dv.setUint16(9, Math.min(Math.max(Math.round(drawMs), 0), 65535), true);
     b[11] = whole ? 1 : 0;
     return b;
+}
+
+// History and find on a stream of frames, version 1 (rowwire.go's sibling historywire.go has
+// the form): asks the frame sends, answers it is sent. An address is a row of the primary
+// screen and its scrollback counted from the first row the terminal had; it stays the row's
+// while output comes. layout counts the times rows were laid out again at another width:
+// after one, a row keeps its distance from the screen's bottom row, and the bottom row its
+// address.
+const HISTORY_VERSION = 1;
+export const Ask = Object.freeze({ page: 1, find: 2, stop: 3 });
+export const HistoryStatus = Object.freeze({ ok: 0, reflowed: 1, unavailable: 2, busy: 3, cut: 4 });
+const PAGE_MAX = 256, NEEDLE_MAX = 256, HITS_MAX = 512, HIT_ROWS = 64, ADDR_MAX = 2 ** 35 - 1;
+const U32_MAX = 2 ** 32 - 1;
+
+class Writer {
+    constructor() { this.b = []; }
+    u8(c) { this.b.push(c); }
+    uv(x) {
+        if (!Number.isInteger(x) || x < 0 || x > ADDR_MAX) throw new RowsError(`rows: ${x} is not a number to send`);
+        while (x >= 0x80) { this.b.push((x % 0x80) | 0x80); x = Math.floor(x / 0x80); }
+        this.b.push(x);
+    }
+    bytes() { return Uint8Array.from(this.b); }
+}
+
+// encodeAsk writes an ask, as the DAT that carries it with dat: {kind, id, layout, from, count} for a page (count 1..256), {kind,
+// id, layout, needle} for a find (1..256 bytes of UTF-8, no control), {kind, id, layout} to stop
+// the find id.
+export function encodeAsk(a, dat = false) {
+    const w = new Writer();
+    if (dat) w.u8(TAG_HISTORY);
+    w.u8(HISTORY_VERSION);
+    w.u8(a.kind);
+    if (a.id > U32_MAX || a.layout > U32_MAX) throw new RowsError('rows: an id or layout past 32 bits');
+    w.uv(a.id);
+    w.uv(a.layout);
+    if (a.kind === Ask.page) {
+        if (a.count < 1 || a.count > PAGE_MAX) throw new RowsError(`rows: a page of ${a.count} rows`);
+        w.uv(a.from);
+        w.uv(a.count);
+    } else if (a.kind === Ask.find) {
+        const n = encoder.encode(a.needle);
+        if (n.length < 1 || n.length > NEEDLE_MAX || [...a.needle].some((c) => control(c.codePointAt(0)))) throw new RowsError('rows: a needle that cannot be sent');
+        w.uv(n.length);
+        for (const c of n) w.u8(c);
+    } else if (a.kind !== Ask.stop) {
+        throw new RowsError(`rows: ask kind ${a.kind}`);
+    }
+    return w.bytes();
+}
+
+// decodeAnswer reads an answer, trusting nothing of it: {kind, id, screen (16 hexadecimal
+// digits), layout, status, oldest, newest}, and for a page {cols, first, gone, lines} whose
+// lines are as a RowView's, the first at address first; for a find {more, hits}, each
+// {addr, x, endAddr, endX}, newest first.
+export function decodeAnswer(b) {
+    const r = new Reader(b);
+    const ver = r.u8();
+    if (ver !== HISTORY_VERSION) r.fail(`answer version ${ver}`);
+    const a = { kind: r.u8() };
+    a.id = r.uv(U32_MAX, 'id');
+    a.screen = r.u64hex();
+    a.layout = r.uv(U32_MAX, 'layout');
+    a.status = r.u8();
+    if (a.status > HistoryStatus.cut) r.fail(`status ${a.status}`);
+    a.oldest = r.uv(ADDR_MAX, 'oldest');
+    a.newest = r.uv(ADDR_MAX, 'newest');
+    if (a.oldest > a.newest + 1) r.fail(`oldest ${a.oldest} after newest ${a.newest}`);
+    if (a.kind === Ask.page) {
+        a.cols = r.uv(SIDE_MAX, 'cols');
+        a.first = r.uv(ADDR_MAX, 'first');
+        a.gone = r.uv(PAGE_MAX, 'gone');
+        if (a.cols === 0) r.fail('a page of no columns');
+        const [styles, links] = r.tables(a.cols * PAGE_MAX);
+        const n = r.uv(PAGE_MAX, 'rows');
+        if (n > 0 && (a.first < a.oldest || a.first + n - 1 > a.newest)) r.fail(`rows ${a.first} to ${a.first + n - 1} outside ${a.oldest} to ${a.newest}`);
+        a.lines = [];
+        for (let i = 0; i < n; i++) a.lines.push(r.line(0, a.cols, styles, links));
+    } else if (a.kind === Ask.find) {
+        const m = r.u8();
+        if (m > 1) r.fail(`more ${m}`);
+        a.more = m === 1;
+        const n = r.uv(HITS_MAX, 'hits');
+        a.hits = [];
+        for (let i = 0; i < n; i++) {
+            const h = { addr: r.uv(ADDR_MAX, 'hit'), x: r.uv(SIDE_MAX - 1, 'hit column'), endAddr: r.uv(ADDR_MAX, 'hit end'), endX: r.uv(SIDE_MAX - 1, 'hit end column') };
+            if (h.endAddr < h.addr || h.endAddr - h.addr > HIT_ROWS || (h.endAddr === h.addr && h.endX < h.x)) r.fail('a hit that ends before it begins or goes on too long');
+            a.hits.push(h);
+        }
+    } else {
+        r.fail(`answer kind ${a.kind}`);
+    }
+    if (r.at !== b.length) r.fail(`${b.length - r.at} bytes after the answer`);
+    return a;
+}
+
+// answerCanon is an answer as one string, the same as the engine's tests' answerCanon.
+export function answerCanon(a) {
+    const head = `${a.kind} ${a.id} ${a.screen} ${a.layout} ${a.status} ${a.oldest} ${a.newest}`;
+    if (a.kind === Ask.page) {
+        const lines = a.lines.map((l) => `${l.flags}:${cells(l, a.cols).map((c) => [c.text, c.wide, c.style.attrs, color(c.style.fg), color(c.style.bg), color(c.style.ul), c.link].join('\x1f')).join('\x1e')}`);
+        return [head, `${a.cols} ${a.first} ${a.gone}`, ...lines].join('\n');
+    }
+    return [head, `${a.more ? 1 : 0}`, ...a.hits.map((h) => `${h.addr}:${h.x}-${h.endAddr}:${h.endX}`)].join('\n');
 }

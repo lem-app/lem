@@ -535,6 +535,11 @@ its last round trip. A view's stream passes no ack: the engine acks a view's fra
 connection sends them. An ack of a frame not on its way is counted, and many end the stream; a
 whole frame asked for is sent no more often than every two seconds.
 
+On a stream of frames tag 6 carries history and find (`protocol/vectors/rows-history-v1.json`):
+frame→engine an ask whole in one DAT, at most 278 bytes with its tag; engine→frame an answer in
+pieces, each last u8 then bytes, as a frame's. Views send asks too: tag 6 is the one a view's
+stream passes. A page is at most 256 rows and an answer of a find at most 512 hits.
+
 ## App discovery's sealed answer (not readable by the control plane)
 
 `app.discover` travels through the CP as every operation does, but the machine's listening ports,
