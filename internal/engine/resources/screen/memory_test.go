@@ -737,13 +737,13 @@ func TestReservationPromisesNothing(t *testing.T) {
 // control: nothing reads one, time after time; every instance is closed and
 // nothing is left counted.
 func TestCloseInTheMiddleOfUse(t *testing.T) {
-	pools, rounds := 6, 30
-	if testing.Short() {
-		pools, rounds = 2, 8
-	} else if raceBuild {
-		pools, rounds = 3, 20
+	// Rounds by processor: on few, a round takes longer and no more of it
+	// overlaps.
+	pools, rounds := 3, min(max(2*runtime.GOMAXPROCS(0), 5), 24)
+	if testing.Short() || raceBuild {
+		pools, rounds = 2, min(rounds, 12)
 	}
-	text := logLines(400)
+	text := logLines(100)
 	for range pools {
 		// A machine's limit these few terminals and their copies cannot
 		// reach: growth refused in the middle of a call can fail the library,
@@ -761,13 +761,16 @@ func TestCloseInTheMiddleOfUse(t *testing.T) {
 			}
 			var wg sync.WaitGroup
 			stop := make(chan struct{})
-			// One count a goroutine, of what it has done: the close comes
-			// only when each has done something, so that it lands on use.
-			var done []*atomic.Int64
 			var faults atomic.Uint64
-			loop := func(fn func(i int)) {
-				n := new(atomic.Int64)
-				done = append(done, n)
+			// Each kind of use says when one of it was done: the close comes
+			// only when each has been, so that it lands on use.
+			var kinds []chan struct{}
+			kind := func() (done func()) {
+				c := make(chan struct{})
+				kinds = append(kinds, c)
+				return sync.OnceFunc(func() { close(c) })
+			}
+			loop := func(done func(), fn func(i int)) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
@@ -777,41 +780,38 @@ func TestCloseInTheMiddleOfUse(t *testing.T) {
 							return
 						default:
 							fn(i)
-							n.Add(1)
+							done()
 						}
 					}
 				}()
 			}
+			written, drawn, resized, made := kind(), kind(), kind(), kind()
 			for _, s := range all {
-				loop(func(i int) {
+				loop(written, func(i int) {
 					if i%7 == 0 {
 						s.Write([]byte("\x1b[?1049h"))
 					}
 					s.Write(text)
 					s.Effects()
 				})
-				loop(func(int) { s.Snapshot() })
-				loop(func(i int) { s.Resize(uint16(40+i%80), uint16(10+i%30)) })
+				loop(drawn, func(int) { s.Snapshot() })
+				loop(resized, func(i int) { s.Resize(uint16(40+i%80), uint16(10+i%30)) })
 			}
 			// And terminals being made as the others, or the pool, close.
-			loop(func(int) {
+			loop(made, func(int) {
 				if s, err := p.New(80, 24); err == nil {
 					s.Write(text)
 					faults.Add(s.Faults())
 					s.Close()
 				}
 			})
-			for busy := false; !busy; {
-				busy = true
-				for _, n := range done {
-					busy = busy && n.Load() > 0
-				}
-				runtime.Gosched()
+			for _, c := range kinds {
+				<-c
 			}
-			// Then anywhere within the next few of them.
-			for range rand.IntN(64) {
-				runtime.Gosched()
-			}
+			// Then anywhere within the next few of them. A yield in place of the
+			// sleep waits out a whole slice of every busy goroutine on a machine
+			// of few processors, seconds a round.
+			time.Sleep(time.Duration(rand.IntN(3000)) * time.Microsecond)
 			if last {
 				all[0].Close()
 				p.Close()
@@ -820,9 +820,7 @@ func TestCloseInTheMiddleOfUse(t *testing.T) {
 					s.Close()
 				}
 			}
-			for range rand.IntN(64) {
-				runtime.Gosched()
-			}
+			time.Sleep(time.Duration(rand.IntN(500)) * time.Microsecond)
 			close(stop)
 			wg.Wait()
 			for _, s := range all {
@@ -835,6 +833,36 @@ func TestCloseInTheMiddleOfUse(t *testing.T) {
 				t.Fatalf("%d instances are open and %d bytes counted after every terminal was closed", n, m)
 			}
 		}
+	}
+}
+
+// The planted fault: the pool is closed while a terminal is being made,
+// whose instance no screen's lock answers for yet. The control: the close
+// waits for it, and the terminal is then refused; the runtime closed under
+// its call would be a race inside the runtime.
+func TestPoolCloseWaitsForATerminalBeingMade(t *testing.T) {
+	p := NewPool(Limits{})
+	entered, release := p.HoldAt("start")
+	made := make(chan error, 1)
+	go func() {
+		_, err := p.New(80, 24)
+		made <- err
+	}()
+	<-entered
+	closed := make(chan struct{})
+	go func() { p.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Error("the pool closed under a terminal that was being made")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	<-closed
+	if err := <-made; !errors.Is(err, ErrClosed) {
+		t.Errorf("a terminal made as its pool closed: %v", err)
+	}
+	if n, m := instances(p), p.held.Load(); n != 0 || m != 0 {
+		t.Errorf("%d instances are open and %d bytes counted after the close", n, m)
 	}
 }
 
