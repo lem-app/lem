@@ -77,6 +77,10 @@ func (s *Screen) Composed() (out []byte) {
 				i = 1
 			}
 			out = s.compose(s.t, &s.saved[i], false, out)
+			// Writing the terminal out for the copy may have grown its
+			// instance past its share.
+			s.settle()
+			s.account()
 			drawn = true
 		})
 	}
@@ -96,8 +100,11 @@ func (s *Screen) Composed() (out []byte) {
 // program will. The copy lives in an instance of its own, for as long as
 // this takes: the terminal's own has no room for two.
 //
-// Should making or reading the copy fail, the snapshot goes on without the
-// primary screen, which a browser then shows empty once the full-screen
+// Writing the terminal out and reading the copy in take working memory past
+// the terminal's share (settle), so a terminal that has filled its share is
+// copied whole. Should the copy fail all the same, the library failing or
+// the machine's limit leaving no room for it, the snapshot goes on without
+// the primary screen, which a browser then shows empty once the full-screen
 // program leaves; the terminal itself is as it was, and so is the next
 // snapshot's chance.
 func (s *Screen) under(out []byte) (res []byte) {
@@ -120,7 +127,7 @@ func (s *Screen) under(out []byte) (res []byte) {
 			res = out[:head]
 		}
 	}()
-	c, ok := s.t.copyTo(m)
+	c, ok := s.t.copyTo(m, nil)
 	if !ok {
 		return out
 	}
