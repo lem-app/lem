@@ -171,6 +171,17 @@ func (s *seen) has(text string) bool {
 	return bytes.Contains(g.snap, []byte(text)) || bytes.Contains(g.out, []byte(text))
 }
 
+// subscribed waits until the terminal has n subscribers. An attach returns
+// once it has been asked for, not once the holder has taken it: what a test
+// does next would otherwise reach the terminal before the subscriber does.
+func (h *holder) subscribed(id string, n int) {
+	h.t.Helper()
+	h.soon(fmt.Sprintf("the terminal to have %d subscribers", n), func() bool {
+		ti, err := h.status(id)
+		return err == nil && ti.Subscribers == n
+	})
+}
+
 func (h *holder) viewer(id string) *seen {
 	h.t.Helper()
 	v, err := h.c.View(context.Background(), id)
@@ -418,7 +429,7 @@ func TestSnapshotWaitingItsTurnHoldsNothing(t *testing.T) {
 	var once sync.Once
 	defer once.Do(release)
 	waiting := h.viewer(t1)
-	time.Sleep(300 * time.Millisecond)
+	h.subscribed(t1, 2)
 	if waiting.get().snaps != 0 {
 		t.Fatal("the viewer was sent a snapshot with no turn free: the test shows nothing")
 	}
@@ -428,7 +439,7 @@ func TestSnapshotWaitingItsTurnHoldsNothing(t *testing.T) {
 	if err := ty.Resize(100, 30); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		g := f.get()
 		if bytes.Contains(g.out, []byte("out3")) && g.cols == 100 && g.rows == 30 {
 			break
@@ -473,18 +484,23 @@ func TestTerminalThatCannotBeHadKeepsNoTurn(t *testing.T) {
 		t.Fatal("the resize never came to the screen: the test shows nothing")
 	}
 	owed := []*seen{h.viewer(t1), h.viewer(t1)}
-	time.Sleep(300 * time.Millisecond)
+	h.subscribed(t1, 3)
 	for _, s := range owed {
 		if s.get().snaps != 0 {
 			t.Fatal("a snapshot was made of the terminal that is kept in its screen: the test shows nothing")
 		}
 	}
 	attached := h.viewer(t2)
-	h.within(5*time.Second, "another terminal's snapshot while the first is kept in its screen", func() bool { return attached.has("up2") })
+	h.soon("another terminal's snapshot while the first is kept in its screen", func() bool { return attached.has("up2") })
 	if err := other.Input([]byte("exit\n")); err != nil {
 		t.Fatal(err)
 	}
-	h.within(5*time.Second, "another terminal's exit while the first is kept in its screen", func() bool { return fo.get().exited && attached.get().exited })
+	h.soon("another terminal's exit while the first is kept in its screen", func() bool { return fo.get().exited && attached.get().exited })
+	for _, s := range owed {
+		if s.get().snaps != 0 {
+			t.Error("a snapshot was made of the terminal while it was kept in its screen")
+		}
+	}
 	once.Do(release)
 	for _, s := range owed {
 		h.soon("the snapshots owed once the terminal can be had", func() bool { return s.get().snaps == 1 })
@@ -508,14 +524,19 @@ func TestExitWaitingItsTurnHoldsNothing(t *testing.T) {
 	var once sync.Once
 	defer once.Do(release)
 	owed := h.viewer(t1)
+	// The viewer is the terminal's before the shell is told to exit: one that came after
+	// the exit would be owed nothing, and the exit would wait for no turn.
+	h.subscribed(t1, 2)
 	if err := ty.Input([]byte("exit 3\n")); err != nil {
 		t.Fatal(err)
 	}
-	h.within(10*time.Second, "the status to say the shell has exited", func() bool { ti, err := h.status(t1); return err == nil && !ti.Running })
+	h.soon("the status to say the shell has exited", func() bool { ti, err := h.status(t1); return err == nil && !ti.Running })
 	later := h.viewer(t1)
-	time.Sleep(300 * time.Millisecond)
-	if g := owed.get(); g.snaps != 0 || g.exited || f.get().exited {
-		t.Fatalf("with no turn free the viewer was sent %d snapshots and the exit %v: the test shows nothing", g.snaps, g.exited)
+	// Taken while the exit waits: the terminal is still there to attach to.
+	h.subscribed(t1, 3)
+	if g, l, ft := owed.get(), later.get(), f.get(); g.snaps != 0 || g.exited || g.err != nil || l.snaps != 0 || l.exited || l.err != nil || ft.exited {
+		t.Fatalf("with no turn free the viewer was sent %d snapshots and the exit %v (%v), the later viewer %d and %v (%v), the typist the exit %v: the test shows nothing",
+			g.snaps, g.exited, g.err, l.snaps, l.exited, l.err, ft.exited)
 	}
 	if ti, err := h.status(t1); err != nil || ti.Running || ti.Lost {
 		t.Errorf("the status while the exit waits its turn: %+v, %v", ti, err)
