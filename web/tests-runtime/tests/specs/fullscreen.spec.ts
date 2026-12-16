@@ -28,7 +28,7 @@ async function measure(page: Page, f: Frame | null) {
     f === null
       ? null
       : await f.evaluate(() => {
-          const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+          const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
           const rows = document.querySelectorAll('.lem-test-rows > div');
           const cell = s && rows.length > 0 ? s.height / rows.length : 0;
           return { vh: innerHeight, bottom: s?.bottom ?? -1, rows: rows.length, cell };

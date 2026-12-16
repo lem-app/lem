@@ -94,7 +94,7 @@ export class RowRenderer {
     metrics() {
         const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
         const { fontFamily, fontSize } = this.opts;
-        let m = measure(fontFamily, fontSize, dpr);
+        let m = this.sized(measure(fontFamily, fontSize, dpr));
         this.m0 = m;
         const cols = Math.max(1, this.view.cols), rows = Math.max(1, this.view.rows);
         const over = (m) => Math.min(1, SIDE_MAX / (cols * m.cw), SIDE_MAX / (rows * m.ch), Math.sqrt(AREA_MAX / (cols * m.cw * rows * m.ch)));
@@ -102,11 +102,24 @@ export class RowRenderer {
         // that is still too large: smaller again until it is not.
         for (let k = over(m), scale = dpr; k < 1 && scale > 0.05;) {
             scale = Math.max(0.05, scale * Math.min(k, 0.95));
-            m = measure(fontFamily, fontSize, scale);
+            m = this.sized(measure(fontFamily, fontSize, scale));
             k = over(m);
         }
         this.m = m;
         this.dpr = dpr;
+    }
+
+    // sized takes the cell from opts.cell (CSS pixels), where another terminal of the same
+    // element and font must have the same grid: whole device pixels, never larger, the font's
+    // box in the middle of it.
+    sized(m) {
+        const c = this.opts.cell?.();
+        if (!c || !(c.width > 0) || !(c.height > 0)) return m;
+        const cw = Math.max(1, Math.floor(c.width * m.scale + 1e-6)), ch = Math.max(1, Math.floor(c.height * m.scale + 1e-6));
+        const box = m.ch, shift = Math.round((ch - box) / 2);
+        const baseline = m.baseline + shift;
+        const line = Math.max(1, Math.round(ch / 17));
+        return { ...m, cw, ch, baseline, line, ulTop: Math.min(ch - 2 * line, baseline + line), strikeTop: Math.max(0, m.strikeTop + shift) };
     }
 
     // layout sizes the surface to the grid, choosing a way to draw first.

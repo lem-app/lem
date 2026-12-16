@@ -6,6 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID, shown } from '../lib/screen.ts';
 import { RES, activateFrame, hostLog, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { selected } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -71,7 +72,7 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
 test('find in tmux\'s screen (the alternate screen): it says it searches what is on screen, and that the history closes it', async ({ page }) => {
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
-  await expect.poll(() => f.evaluate(() => (window as unknown as { __lemT: { term: { buffer: { active: { type: string } } } } }).__lemT.term.buffer.active.type)).toBe('alternate');
+  await expect.poll(async () => (await shown(f)).screen).toBe('alternate');
   await page.keyboard.press('Control+Shift+F');
   await expect(bar(f)).toBeVisible();
   await expect(f.locator('.lem-find-hint')).toBeVisible();
@@ -117,7 +118,7 @@ test('the history view opened under find (a wheel at tmux\'s prompt) closes find
   await expect(bar(f)).toBeVisible();
   const t0 = Date.now();
   await page.keyboard.type('hist');
-  const s = await f.locator('.xterm-screen').boundingBox();
+  const s = await f.locator(GRID).boundingBox();
   if (s === null) throw new Error('no screen');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
@@ -145,7 +146,7 @@ test('a wheel under find that opens no history view (a full-screen program: the 
   await expect(bar(f)).toBeVisible();
   const t0 = Date.now();
   await page.keyboard.type('hist');
-  const s = await f.locator('.xterm-screen').boundingBox();
+  const s = await f.locator(GRID).boundingBox();
   if (s === null) throw new Error('no screen');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
@@ -171,7 +172,7 @@ test('the history view opened under find, then wheeled back down: find comes bac
   await expect(bar(f)).toBeVisible();
   const t0 = Date.now();
   await page.keyboard.type('hist');
-  const s = await f.locator('.xterm-screen').boundingBox();
+  const s = await f.locator(GRID).boundingBox();
   if (s === null) throw new Error('no screen');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);

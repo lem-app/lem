@@ -3,6 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID, ROWS_ON } from '../lib/screen.ts';
 import { createHash } from 'node:crypto';
 import { D, RES, activateFrame, hostLog, hostSink, open, pressChrome, resourceFrame, signIn, since } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
@@ -325,7 +326,7 @@ test.describe('copy keys', () => {
       await page.keyboard.type('mouse\r');
       await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
       const at = await textPoint(f, 'mouse on', 'last');
-      const cell = await f.locator('.xterm-screen').boundingBox();
+      const cell = await f.locator(GRID).boundingBox();
       if (cell === null) throw new Error('no xterm screen');
       const { cols } = await termStats(f);
       const w = ('mouse on'.length * cell.width) / cols;
@@ -380,7 +381,7 @@ test.describe('right-click', () => {
       }
       w.__menus.length = 0;
     });
-    await f.locator('.xterm-screen').click({ button: 'right', modifiers: shift ? ['Shift'] : [], position: { x: 60, y: 30 } });
+    await f.locator(GRID).click({ button: 'right', modifiers: shift ? ['Shift'] : [], position: { x: 60, y: 30 } });
     const menus = () => f.evaluate(() => (window as unknown as { __menus: boolean[] }).__menus);
     if (shift) await page.waitForTimeout(500);
     else await expect.poll(async () => (await menus()).length).toBe(1);
@@ -429,7 +430,7 @@ async function layout(page: Page, f: Frame) {
     return { vh: innerHeight, vw: innerWidth, scrollH: se.scrollHeight, scrollW: se.scrollWidth, frameBottom: r?.bottom ?? -1, frameRight: r?.right ?? -1 };
   });
   const grid = await f.evaluate(() => {
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
     const rows = document.querySelectorAll('.lem-test-rows > div');
     const cell = s && rows.length > 0 ? s.height / rows.length : 0;
     return { vh: innerHeight, vw: innerWidth, bottom: s?.bottom ?? -1, right: s?.right ?? -1, rows: rows.length, cell };
@@ -657,6 +658,7 @@ const WIDTHS: [string, string, number][] = [
 ];
 
 test('wide characters and emoji sequences take the cells tmux 3.8 gives them', async ({ page }) => {
+  test.skip(ROWS_ON, 'with the rows drawn the widths are the engine\'s, held to the library in its own tests; this writes into xterm.js');
   const f = await shell(page);
   const got = await f.evaluate(async (cases) => {
     const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void; buffer: { active: { cursorX: number } } } } }).__lemT.term;
@@ -677,6 +679,7 @@ test('wide characters and emoji sequences take the cells tmux 3.8 gives them', a
 // and so a copy, keeps cell order. Known, not fixed; this spec says when
 // that changes. The WebGL renderer draws cell by cell.
 test("bidi controls in the output: the DOM renderer draws a row in cell order, except after an override (RLO), which it reverses to the row's end", async ({ page }) => {
+  test.skip(ROWS_ON, 'xterm.js\'s DOM renderer, which does not draw with the rows on');
   const f = await shell(page);
   expect((await termStats(f)).renderer).toBe('dom');
   const cases: [string, string][] = [

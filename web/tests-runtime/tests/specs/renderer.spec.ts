@@ -9,6 +9,9 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { hookContext, termStats } from '../lib/term-hook.ts';
+import { ROWS_ON } from '../lib/screen.ts';
+
+test.skip(ROWS_ON, 'how xterm.js chooses its renderer: with the rows on it draws nothing');
 
 async function terminal(page: Page): Promise<Frame> {
   await signIn(page);

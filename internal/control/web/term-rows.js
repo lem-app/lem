@@ -99,6 +99,9 @@ export class RowsView {
             onDrawn: (seq) => this.drawn(seq),
             links: this.hooks.links,
             copy: false,
+            // xterm.js's cell, so the grid is the one its fit gives: tabs that share a terminal's
+            // size may draw it either way. Its dimensions are not public; without them, our own.
+            cell: () => term._core?._renderService?.dimensions?.css?.cell ?? null,
         });
         const s = r.root.style;
         s.position = 'absolute';
@@ -195,6 +198,13 @@ export class RowsView {
             this.hooks.status?.(v.status);
         }
         if (v.cols !== cols || v.rows !== rows) this.hooks.sized?.(v.cols, v.rows);
+        // What a reader of the page may ask beside the text (the mirror has that): the grid,
+        // the cursor, which screen. Written only as they change.
+        const d = r.root.dataset;
+        const grid = `${v.cols}x${v.rows}`, cur = `${v.cursor.x},${v.cursor.y}`, alt = (v.modes & Modes.altScreen) !== 0 ? 'alternate' : 'normal';
+        if (d.grid !== grid) d.grid = grid;
+        if (d.cursor !== cur) d.cursor = cur;
+        if (d.screen !== alt) d.screen = alt;
         return true;
     }
 

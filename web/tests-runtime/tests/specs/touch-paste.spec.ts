@@ -84,7 +84,7 @@ const under = (f: Frame, p: Pt) =>
     if (!(e instanceof HTMLElement)) return null;
     const cs = getComputedStyle(e);
     const r = e.getBoundingClientRect();
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
     return {
       layer: e.classList.contains('lem-paste-layer'),
       tag: e.tagName,

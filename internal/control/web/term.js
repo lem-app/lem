@@ -1657,12 +1657,8 @@ function main() {
             term.options.fontSize = FONT.desktop;
         }
         fit.fit();
-        if (rowsView?.on) {
-            // The rows' own cell: the grid asked for is the one drawn.
-            rowsView.setFont(term.options.fontFamily, term.options.fontSize);
-            const g = rowsView.fit();
-            if (g !== null && (g.cols !== term.cols || g.rows !== term.rows)) term.resize(g.cols, g.rows);
-        }
+        // The rows draw xterm.js's grid in xterm.js's cell (term-rows.js).
+        rowsView?.setFont(term.options.fontFamily, term.options.fontSize);
     };
     refit();
     term.write('Connecting…\r\n');

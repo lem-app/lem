@@ -8,6 +8,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID } from '../lib/screen.ts';
 import { D, RES, activateFrame, go, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 
 interface Spy {
@@ -441,7 +442,7 @@ test('on a Mac, Option-drag over a program that tracks the mouse selects lines, 
   const rows = await f.evaluate(() => [...document.querySelectorAll('.lem-test-rows > div')].map((r) => (r.textContent ?? '').trimEnd()));
   const a = rows.findIndex((r) => r.includes('an 80-column program'));
   expect(a).toBeGreaterThanOrEqual(0);
-  const box = await f.locator('.xterm-screen').boundingBox();
+  const box = await f.locator(GRID).boundingBox();
   if (box === null) throw new Error('no grid');
   const ch = box.height / rows.length;
   const t0 = Date.now();

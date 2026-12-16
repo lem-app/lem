@@ -51,6 +51,27 @@ export function termHook(renderer: Renderer = RENDERER): string {
   }
   const T = { term: null, pending: 0, maxPending: 0, written: 0, parsed: 0, stall: false, held: [] };
   Object.defineProperty(window, '__lemT', { value: T });
+  // screen() is what the terminal shows, whoever draws it: xterm.js, or the rows of the row
+  // stream (.lem-rows, whose text is its screen-reader mirror). box is the grid's on the page;
+  // lines are the rows' text, a wide character's second cell left out, as xterm.js's
+  // translateToString leaves it.
+  T.screen = () => {
+    const rows = document.querySelector('.lem-rows');
+    if (rows !== null) {
+      const d = rows.dataset;
+      const [cols, n] = (d.grid ?? '0x0').split('x').map(Number);
+      const [cx, cy] = (d.cursor ?? '0,0').split(',').map(Number);
+      const lines = [...(rows.querySelector('[role=document]')?.children ?? [])].map((e) => e.textContent ?? '');
+      const r = rows.getBoundingClientRect();
+      return { by: 'rows', box: { left: r.left, top: r.top, width: r.width, height: r.height }, cols, rows: n, lines, cursor: { x: cx, y: cy }, screen: d.screen ?? 'normal' };
+    }
+    const term = T.term;
+    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const b = term?.buffer.active;
+    const lines = [];
+    for (let i = 0; term && i < term.rows; i++) lines.push(b.getLine(b.viewportY + i)?.translateToString(false) ?? '');
+    return { by: 'xterm', box: { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0 }, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, cursor: { x: b?.cursorX ?? 0, y: b?.cursorY ?? 0 }, screen: b?.type ?? 'normal' };
+  };
   const mirror = (term) => {
     const box = document.createElement('div');
     box.className = 'lem-test-rows';

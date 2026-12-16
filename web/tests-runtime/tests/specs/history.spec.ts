@@ -5,6 +5,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID } from '../lib/screen.ts';
 import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
@@ -34,7 +35,7 @@ async function prompt(page: Page): Promise<{ f: Frame; t0: number }> {
 
 async function middle(f: Frame): Promise<{ x: number; y: number }> {
   const frame = await (await f.frameElement()).boundingBox();
-  const s = await f.locator('.xterm-screen').boundingBox();
+  const s = await f.locator(GRID).boundingBox();
   if (frame === null || s === null) throw new Error('no box');
   return { x: s.x + s.width / 2, y: s.y + s.height / 2 };
 }
@@ -387,7 +388,7 @@ test('a resize while the view is open lays it out again over the grid', async ({
   await page.setViewportSize({ width: size.width - 300, height: size.height - 100 });
   await expect
     .poll(async () => {
-      const [g, v] = await Promise.all([f.locator('.xterm-screen').boundingBox(), view(f).boundingBox()]);
+      const [g, v] = await Promise.all([f.locator(GRID).boundingBox(), view(f).boundingBox()]);
       return g !== null && v !== null && Math.abs(g.width - v.width) < 1 && Math.abs(g.height - v.height) < 1;
     })
     .toBe(true);

@@ -160,7 +160,7 @@ test.describe('key bar, touch', () => {
     await expect(page.getByTestId('phone-bar')).toHaveCount(0);
     await expect(toolbar(f)).toBeVisible();
     await expect.poll(() => f.evaluate(() => {
-      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
       const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
       return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5;
     })).toBe(true);
@@ -173,7 +173,7 @@ test.describe('key bar, touch', () => {
       return {
         bar: r(document.querySelector('.lem-keybar')),
         row: r(document.querySelector('.lem-keys')),
-        screen: r(document.querySelector('.xterm-screen')),
+        screen: r(document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')),
         term: r(document.getElementById('terminal')),
         vvBottom: vv ? vv.offsetTop + vv.height : innerHeight,
         width: innerWidth,
@@ -260,7 +260,7 @@ test.describe('key bar, touch', () => {
     await expect(bar).toHaveCount(0);
     await expect(workspace(page).getByTestId('pane-head')).toBeVisible();
     await expect.poll(() => fA.evaluate(() => {
-      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
       const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
       return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5 && b.bottom <= innerHeight + 0.5;
     })).toBe(true);
@@ -609,7 +609,7 @@ test.describe('key bar, touch', () => {
     }, PHONE.kb);
     await expect(toolbar(f)).toBeVisible();
     await expect.poll(() => f.evaluate(() => {
-      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
       const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
       return s !== undefined && b !== undefined && s.bottom <= b.top + 0.5;
     })).toBe(true);
@@ -823,7 +823,7 @@ test.describe('key bar, a view', () => {
     await expect(toolbar(f)).toBeVisible();
     const box = () =>
       f.evaluate(() => {
-        const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+        const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
         const p = document.getElementById('terminal')?.getBoundingClientRect();
         const b = document.querySelector('.lem-keybar')?.getBoundingClientRect();
         const x = document.querySelector<HTMLElement>('.xterm');
