@@ -1069,6 +1069,8 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	v := h.viewer(id)
 	want := flood(t, ty, 300000)
 	h.settled(id, want, f, v)
+	// Either may have skipped ahead in the flood: what counts is what the resize costs.
+	fs, vs := f.snapshots(), v.snapshots()
 	if err := ty.Resize(132, 50); err != nil {
 		t.Fatal(err)
 	}
@@ -1085,8 +1087,8 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	if n, hsh := fresh.state(); n != total || hsh != fh || !f.saw("size=50 132") {
 		t.Errorf("after the resize a fresh snapshot stands at %d of %d, hash %x for %x; the program says %q", n, total, hsh, fh, f.shown()[max(0, len(f.shown())-60):])
 	}
-	if f.snapshots() != 1 || v.snapshots() != 1 {
-		t.Errorf("the resize cost the subscribers a snapshot: %d, %d", f.snapshots(), v.snapshots())
+	if f.snapshots() != fs || v.snapshots() != vs {
+		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d", f.snapshots(), v.snapshots(), fs, vs)
 	}
 	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 0 {
 		t.Errorf("the screen failed in the resize: %+v", st)

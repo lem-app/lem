@@ -268,6 +268,36 @@ test('scrolled up, a fresh snapshot waits with what follows it until the bottom;
   await expect(rows(f)).not.toContainText('[session ended]');
 });
 
+test('scrolled up while a fresh snapshot is gathered: it waits for the bottom as one that came while scrolled up', async ({ page }) => {
+  const f = await attached(page);
+  await dats(BEGIN, chunk('gathered-1\r\n'), chunk('gathered-2\r\n'));
+  await page.waitForTimeout(300);
+  expect((await buffer(f)).lines).not.toContain('gathered-1');
+  await toStart(page, f);
+  await dats(END, out('after the gathered one\r\n$ '));
+  await host('do=output&text=marker');
+  // What comes after the snapshot waits with it: the marker is held too.
+  await page.waitForTimeout(500);
+  const b = await buffer(f);
+  expect(b.viewportY, 'the place of the person reading moved').toBe(0);
+  expect(b.lines[0]).toBe('snap-1 of 600');
+  expect(b.lines).not.toContain('gathered-1');
+  await f.evaluate(() => (window as unknown as { __lemT: { term: { scrollToBottom(): void } } }).__lemT.term.scrollToBottom());
+  await expect.poll(async () => (await buffer(f)).lines).toEqual(['gathered-1', 'gathered-2', 'after the gathered one', '$ marker', '$ ']);
+  expect(await syncOn(f)).toBe(false);
+});
+
+test('scrolled up, what waits for the bottom is bounded: past HOLD.max it is drawn', async ({ page }) => {
+  test.slow();
+  const f = await attached(page);
+  await toStart(page, f);
+  await host('do=fresh&lines=40');
+  // Sent whatever the window: past the bound it cannot wait.
+  await host('do=flood&kb=6144');
+  await expect.poll(async () => (await buffer(f)).lines.includes('flood done'), { timeout: 60_000 }).toBe(true);
+  await expect(rows(f)).not.toContainText('[session ended]');
+});
+
 test('a snapshot larger than the stream\'s window arrives under its flow control', async ({ page }) => {
   test.slow();
   const f = await attached(page);

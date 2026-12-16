@@ -468,6 +468,40 @@ test('an adaptive window grows back after the page stalled', () => {
     assert.ok(r.window >= ADAPT.min && r.window <= ADAPT.max);
 });
 
+test('a grant is whole bytes, whatever was consumed: the engine refuses one that is not', () => {
+    let t = 0;
+    const c = new StreamCredit(true, () => t);
+    c.arrived(1 << 20, 1);
+    for (t = 0; t < 3000; t += 7) {
+        c.arrived(13107, 1);
+        const max = c.consume(13107.2);
+        if (max) assert.ok(Number.isInteger(max), `granted ${max}`);
+    }
+});
+
+test('a probe whose grant finds the sender with nothing to send is no round trip', () => {
+    let t = 0;
+    const c = new StreamCredit(true, () => t);
+    // Everything granted has come and is parsed: the probe's grant goes out.
+    c.arrived(1 << 20, 1);
+    assert.ok(c.consume(1 << 20) > 0);
+    // Some seconds later a keystroke's echo comes.
+    t = 5000;
+    c.arrived(10, 1);
+    assert.equal(c.rtt, 0, `an idle sender was taken for a round trip of ${c.rtt} ms`);
+    // Bytes the old grant let through are no answer to the probe either.
+    const d = new StreamCredit(true, () => t);
+    d.arrived((1 << 20) - 100, 1);
+    t += 1;
+    assert.ok(d.consume((1 << 20) - 100) > 0);
+    t += 2;
+    d.arrived(100, 1);
+    assert.equal(d.rtt, 0, `bytes of the old grant were taken for a round trip of ${d.rtt} ms`);
+    t += 150;
+    d.arrived(1000, 1);
+    assert.equal(d.rtt, 152);
+});
+
 test('a window that is not adaptive is the protocol\'s: a megabyte, granted again each half of it', () => {
     const c = new StreamCredit();
     assert.equal(c.consume((1 << 19) - 1), 0);

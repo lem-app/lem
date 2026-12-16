@@ -147,8 +147,9 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 	_, late := h.typist(id)
 	v := h.viewer(id)
 	total := h.settled(id, want, late, v)
-	// A subscriber that falls behind is given a snapshot no more often than the gap allows.
-	most := 2 * (int64(time.Since(began)/lim.ResyncGap) + 1)
+	// A subscriber that falls behind is given a snapshot no more often than the gap allows,
+	// and once more when the output stops.
+	most := 2 * (int64(time.Since(began)/lim.ResyncGap) + 2)
 	st, err := h.c.Stats(ctx(t))
 	if err != nil {
 		t.Fatal(err)

@@ -139,8 +139,11 @@ const (
 	killGrace = 2 * time.Second
 	// A subscriber that takes nothing for this long is dropped; the engine attaches again.
 	writeTimeout = 30 * time.Second
-	// How often a subscriber owed a snapshot looks again whether it may have one.
+	// How often a subscriber owed a snapshot looks again whether it may have one; one that has
+	// the screen as it stood before a string the program has not ended, less often: it waits
+	// on the program, not on output stopping.
 	staleRetry = 5 * time.Millisecond
+	heldRetry  = 50 * time.Millisecond
 	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
 	dryWait = 10 * time.Millisecond
 	// The send buffer of a subscriber's connection: what the kernel holds ahead of the engine
@@ -982,14 +985,16 @@ func (s *sub) run() {
 			s.queued -= int64(len(f))
 			s.writing, s.writingSnap = int64(len(f)), false
 		default:
-			last, stale := s.last, s.stale
+			last, stale, held := s.last, s.stale, s.held
 			t.mu.Unlock()
 			if last {
 				return
 			}
 			// Memory another terminal frees, and time passing, wake nobody here.
 			var retry <-chan time.Time
-			if stale {
+			if stale && held {
+				retry = time.After(heldRetry)
+			} else if stale {
 				retry = time.After(staleRetry)
 			}
 			select {

@@ -26,7 +26,7 @@ const MAX_FRAME_PAYLOAD = MAX_MESSAGE - FRAME_HEADER;
 // that was granted has arrived, and the round trip after it, with nothing in flight, is the
 // link's own: a pause of one round trip in ten seconds. A window shrinks by at most a tenth a
 // span, so a pause in the output does not leave the next burst a small one.
-export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 50, rateMs: 100, probeMs: 10000, shrink: 0.9 });
+export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 50, rateMs: 100, probeMs: 10000, rttMax: 1000, shrink: 0.9 });
 // How soon a window update the channel would not take is offered again: at first, and at most.
 const WINDOW_UPDATE_RETRY_MS = 250;
 const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
@@ -202,6 +202,7 @@ export class StreamCredit {
         // when the next is to be.
         this.rtt = 0;
         this.probeAt = -1;
+        this.probeFrom = 0;
         this.probeDue = 0;
         this.sendLimit = STREAM_WINDOW;  // the SYN opens both directions
         this.sent = 0;
@@ -246,11 +247,14 @@ export class StreamCredit {
 
     // An overrun is logged and kept, not dropped: dropping would corrupt the stream.
     arrived(bytes, streamId) {
-        if (this.probeAt >= 0) {
-            this.rtt = this.now() - this.probeAt;
+        this.received += bytes;
+        // The first byte past what was granted before the probe is the first the probe's grant
+        // let through. A sample longer than rttMax is a sender that had nothing to send.
+        if (this.probeAt >= 0 && this.received > this.probeFrom) {
+            const rtt = this.now() - this.probeAt;
+            if (rtt <= ADAPT.rttMax) this.rtt = rtt;
             this.probeAt = -1;
         }
-        this.received += bytes;
         if (this.received > this.receiveLimit && !this.overrun) {
             this.overrun = true;
             console.warn(`[Connection] stream ${streamId}: peer sent past its window ` +
@@ -277,9 +281,11 @@ export class StreamCredit {
         // Waits for what was granted to arrive; a sender with no more to send needs no grant.
         if (probe && !drained) return 0;
         // Never lower than granted already: a grant cannot be taken back.
-        const limit = Math.max(this.receiveLimit, this.consumed + this.window);
+        // Whole bytes: the engine refuses a grant that is not.
+        const limit = Math.max(this.receiveLimit, Math.floor(this.consumed + this.window));
         if (limit === this.receiveLimit) return 0;
         if (probe) {
+            this.probeFrom = this.receiveLimit;
             this.probeAt = t;
             this.probeDue = t + ADAPT.probeMs;
         }

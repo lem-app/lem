@@ -433,8 +433,9 @@ export const RESYNC = Object.freeze({ gatherMax: 960 << 10, syncOn: '\x1b[?2026h
 // everything after it, until they are back at the bottom: their place and selection stay. What
 // waits is credited at this pace, so the engine keeps sending, the stream is never taken for one
 // that stopped, and the engine, finding the frame slow, sends a newer snapshot that replaces what
-// waits rather than every byte.
-export const HOLD = Object.freeze({ rate: 128 << 10, tick: 100 });
+// waits rather than every byte. What waits is bounded by max: past it, it is drawn, and the place
+// is lost. Output that large has as a rule pushed the place out of xterm's 5000 rows anyway.
+export const HOLD = Object.freeze({ rate: 128 << 10, tick: 100, max: 4 << 20 });
 
 // Every piece of a snapshot stream that xterm is handed something for is counted against the
 // stream's window until xterm has parsed it: a begin and an end are two bytes each, and each
@@ -3120,7 +3121,8 @@ function main() {
             unhold(s);
             return;
         }
-        const n = Math.min(s.heldOwed, HOLD.rate * HOLD.tick / 1000);
+        // Whole bytes: a grant is a count of them, and the engine refuses one that is not.
+        const n = Math.min(s.heldOwed, Math.floor(HOLD.rate * HOLD.tick / 1000));
         if (n > 0) {
             s.heldOwed -= n;
             s.swsp.onConsumed(s.id, n);
@@ -3128,6 +3130,7 @@ function main() {
     };
     const hold = (s) => {
         s.held = [];
+        s.heldBytes = 0;
         s.heldOwed = 0;
         s.holdTimer = setInterval(() => holdTick(s), HOLD.tick);
     };
@@ -3150,9 +3153,14 @@ function main() {
             return;
         }
         // A newer screen: whatever waited before it is past.
-        if (v.byteLength >= SNAPSHOT.head && v[0] === TAG_SNAPSHOT && v[1] === SNAPSHOT.begin) s.held = [];
+        if (v.byteLength >= SNAPSHOT.head && v[0] === TAG_SNAPSHOT && v[1] === SNAPSHOT.begin) {
+            s.held = [];
+            s.heldBytes = 0;
+        }
         s.held.push(f);
+        s.heldBytes += v.byteLength;
         s.heldOwed += outputCredit(v).bytes;
+        if (s.heldBytes > HOLD.max) unhold(s);
     };
     // A snapshot that replaces what is drawn, drawn at once inside synchronized output.
     const resyncDraw = (parts, parsed) => {
@@ -3195,21 +3203,40 @@ function main() {
         const g = stream.gather;
         if (piece === 'begin' && stream.drawn) {
             stream.loading = true;
-            stream.gather = { parts: [], bytes: 0 };
+            stream.gather = { parts: [], bytes: 0, frames: [f] };
             parsed();
             return;
         }
+        // Scrolled up while it was gathered: it waits as one that came while scrolled up does,
+        // already credited.
+        const toHold = () => {
+            stream.gather = null;
+            stream.loading = false;
+            hold(stream);
+            stream.held = g.frames;
+            for (const h of g.frames) stream.heldBytes += h.payload.byteLength;
+        };
         if (piece === 'chunk' && g !== null) {
             outputCame(text.byteLength);
             g.parts.push(text);
+            g.frames.push(f);
             g.bytes += text.byteLength;
             parsed();
-            if (g.bytes > RESYNC.gatherMax) {
+            if (g.bytes > RESYNC.gatherMax && scrolledUp() && !credited) {
+                toHold();
+            } else if (g.bytes > RESYNC.gatherMax) {
                 // Too large to draw at once: drawn as it comes, as a first snapshot is.
                 stream.gather = null;
                 snapshotBegin(null);
                 for (const p of g.parts) term.write(p);
             }
+            return;
+        }
+        // What waited and is drawn now is drawn: past HOLD.max, scrolled up or not.
+        if (piece === 'end' && g !== null && scrolledUp() && !credited) {
+            g.frames.push(f);
+            toHold();
+            stream.heldOwed += credit.bytes;
             return;
         }
         if (piece === 'end' && g !== null) {
@@ -3353,7 +3380,7 @@ function main() {
                 snapshotEnd(false);
                 dropNotice();
                 // cid from the dashboard's own offer, never the engine's.
-                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldOwed: 0, holdTimer: 0 };
+                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
                 canScroll = null;
                 closeHistory();
                 canHistory = false;
