@@ -80,6 +80,7 @@ func (s *Screen) Composed() (out []byte) {
 			// Writing the terminal out for the copy may have grown its
 			// instance past its share.
 			s.settle()
+			s.account()
 			drawn = true
 		})
 	}

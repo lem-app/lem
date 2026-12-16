@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // Output that fills a terminal's memory with what each cell of a page keeps
@@ -306,5 +308,278 @@ func TestCuttingAFullTerminalGainsRoom(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// copies counts the terminals the pool writes out for a copy.
+func copies(p *Pool) *int {
+	n := 0
+	p.planted = func(at string, _ *term) {
+		if at == "copying" {
+			n++
+		}
+	}
+	return &n
+}
+
+// A full terminal is written out with room past its share, and a cut whose
+// copy then fails has grown it. The planted fault: the library fails in the
+// new instance, once and then every time. The control: a terminal is back
+// under its share when the cut is done, if the move can be made at all;
+// when it cannot, it is tried again no more than the backoff allows, and is
+// back under once it can be.
+func TestFailedCutLeavesNoTerminalOverItsShare(t *testing.T) {
+	if testing.Short() || raceBuild {
+		t.Skip("writes hundreds of megabytes")
+	}
+	p := livePool(t, Limits{})
+	clock := time.Now()
+	p.now = func() time.Time { return clock }
+	for _, k := range fullKinds {
+		t.Run(k.name, func(t *testing.T) {
+			s, err := p.New(80, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			fill(t, s, k.pattern(), s.rows)
+			own := p.own()
+
+			plantAt(p, "rebuild", 1)
+			s.mu.Lock()
+			s.shrink()
+			once := s.m.memBytes()
+			s.mu.Unlock()
+			if once > own {
+				t.Errorf("after a cut whose copy failed once the instance holds %d bytes, over its share of %d", once, own)
+			}
+
+			// Every move fails: the terminal may stay over, and is not
+			// copied again and again for it.
+			s.Write([]byte("more\r\n"))
+			plantAt(p, "rebuild", 1000)
+			s.mu.Lock()
+			start := time.Now()
+			s.shrink()
+			took := time.Since(start)
+			over := s.m.memBytes()
+			s.mu.Unlock()
+			n := new(int)
+			hits := plantAt(p, "rebuild", 1000)
+			p.planted = func(at string, c *term) {
+				if at == "copying" {
+					*n++
+				}
+				if at == "rebuild" && *hits < 1000 {
+					*hits++
+					trapIn(c)
+				}
+			}
+			for range 5 {
+				s.Snapshot()
+				s.Resize(80, 25)
+				s.Resize(80, 24)
+				s.mu.Lock()
+				s.shrink()
+				s.mu.Unlock()
+			}
+			t.Logf("a cut with every move failing: %v, %d bytes held after it; then %d copies in 5 rounds of a snapshot, two resizes and a cut", took, over, *n)
+			if over > own && *n > 5*2*(resizeTries+1) {
+				t.Errorf("a terminal that could not be moved was copied %d times", *n)
+			}
+
+			// The fault is gone and the backoff over: the next cut moves it.
+			p.planted = nil
+			clock = clock.Add(2 * time.Minute)
+			s.mu.Lock()
+			start = time.Now()
+			s.shrink()
+			took = time.Since(start)
+			after := s.m.memBytes()
+			s.mu.Unlock()
+			t.Logf("then the cut that moved it: %v, %d bytes held", took, after)
+			if after > own {
+				t.Errorf("with the fault gone the instance holds %d bytes, over its share of %d", after, own)
+			}
+			if m := s.Memory(); m > p.lim.Terminal {
+				t.Errorf("the terminal holds %d bytes, over its limit", m)
+			}
+		})
+	}
+}
+
+// The planted case: the pool is full when a full terminal is cut. The
+// control: the cut does not grow the terminal; it gives memory back or
+// leaves it as it was.
+func TestCutInAFullPoolDoesNotGrowTheTerminal(t *testing.T) {
+	if testing.Short() || raceBuild {
+		t.Skip("writes hundreds of megabytes")
+	}
+	lim := Limits{Terminal: 16 << 20, Machine: 64 << 20}
+	p := livePool(t, lim)
+	for _, k := range fullKinds {
+		t.Run(k.name, func(t *testing.T) {
+			s, err := p.New(80, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			fill(t, s, k.pattern(), s.rows)
+			// All but room for a small copy is taken.
+			held := lim.Machine - p.Memory() - lim.Terminal/4
+			if !p.take(held) {
+				t.Fatal("the pool could not be taken")
+			}
+			s.mu.Lock()
+			before := s.m.memBytes()
+			s.shrink()
+			after := s.m.memBytes()
+			s.mu.Unlock()
+			p.give(held)
+			t.Logf("%d bytes held before the cut, %d after", before, after)
+			if after > max(before, p.own()) {
+				t.Errorf("a cut in a full pool grew the terminal from %d to %d bytes", before, after)
+			}
+		})
+	}
+}
+
+// A copy that holds more than the terminal's share is made again with less
+// of the scrollback. The planted case: a terminal that keeps three times its
+// share of scrollback, its limit then lowered. The control: it is moved
+// under its share with the newest of its scrollback, its screen cell for
+// cell as it was.
+func TestMoveRetriesWithLessScrollback(t *testing.T) {
+	if testing.Short() || raceBuild {
+		t.Skip("writes hundreds of megabytes")
+	}
+	p := livePool(t, Limits{Terminal: 64 << 20, Machine: 1 << 30})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.mu.Lock()
+	s.t.setScrollback(40 << 20)
+	s.mu.Unlock()
+	flood(t, s, floods[0].pattern(), 64<<20, p.lim.Terminal, nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	screen, text := format(s.t, true), format(s.t, false)
+	// From here the terminal's share is 15 MiB.
+	p.lim.Terminal = 16 << 20
+	p.eng.share = p.own()
+	was := s.m.memBytes()
+	n := copies(p)
+	s.guard(s.rebuild)
+	t.Logf("%d bytes held, then %d, in %d copies", was, s.m.memBytes(), *n)
+	if *n != 2 || s.m.memBytes() > p.own() {
+		t.Fatalf("%d copies, %d bytes held after the move, the share %d", *n, s.m.memBytes(), p.own())
+	}
+	if got := format(s.t, true); !bytes.Equal(got, screen) {
+		t.Error("the screen changed in the move")
+	}
+	if got := format(s.t, false); !newest(got, text) || len(got) >= len(text) {
+		t.Errorf("the text kept, %d bytes, is not the newest part of the %d there were", len(got), len(text))
+	}
+}
+
+// Terminals copied at once, as when a window with many of them is resized
+// while viewers attach and the pool cuts for room. The control: every one
+// ends under its limit and the pool under its own, with no instance left
+// over and no copy waiting for ever.
+func TestFullTerminalsCopiedAtOnce(t *testing.T) {
+	if testing.Short() || raceBuild {
+		t.Skip("writes hundreds of megabytes")
+	}
+	lim := Limits{Terminal: 16 << 20, Machine: 160 << 20}
+	p := livePool(t, lim)
+	var all []*Screen
+	for _, k := range fullKinds {
+		s, err := p.New(80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		fill(t, s, k.pattern(), s.rows)
+		s.Write([]byte("\x1b[?1049hfull screen\r"))
+		all = append(all, s)
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, s := range all {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for range 3 {
+				s.Snapshot()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for r := range 3 {
+				s.Resize(uint16(80+10*r), uint16(24+i))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 3 {
+				p.fit(nil, lim.Machine)
+			}
+		}()
+	}
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Minute):
+		t.Fatal("the copies did not end")
+	}
+	for i, s := range all {
+		if m := s.Memory(); m > lim.Terminal || s.Fault() != nil {
+			t.Errorf("terminal %d holds %d bytes, fault %v", i, m, s.Fault())
+		}
+	}
+	if m := p.Memory(); m > lim.Machine {
+		t.Errorf("the pool holds %d bytes, over its limit of %d", m, lim.Machine)
+	}
+	if n := instances(p); n != int64(len(all)) {
+		t.Errorf("%d instances are open for %d terminals", n, len(all))
+	}
+}
+
+// A cut drops the oldest rows of a full terminal. The control: the cursor
+// the program saved on the primary screen and its scroll region are where
+// they were on the screen, to the library and in the snapshot.
+func TestSavedCursorAndRegionAfterACut(t *testing.T) {
+	if testing.Short() || raceBuild {
+		t.Skip("writes hundreds of megabytes")
+	}
+	p := livePool(t, Limits{})
+	for _, k := range fullKinds {
+		t.Run(k.name, func(t *testing.T) {
+			s, err := p.New(80, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			fill(t, s, k.pattern(), s.rows)
+			s.Write([]byte("\x1b[7;5H\x1b7\x1b[5;20r\x1b[24;1H"))
+			s.Effects()
+			s.mu.Lock()
+			rows := s.t.scrollbackRows()
+			cut := s.shrink()
+			after := s.t.scrollbackRows()
+			s.mu.Unlock()
+			if !cut || after >= rows {
+				t.Skipf("no rows were dropped: %d then %d", rows, after)
+			}
+			if snap := s.Snapshot(); !bytes.Contains(snap, []byte("\x1b[7;5H"+plainPen)) {
+				t.Errorf("the snapshot does not save the cursor at row 7, column 5")
+			}
+			s.Write([]byte("\x1bP$qr\x1b\\\x1b8\x1b[6n"))
+			if got := string(s.Effects().Reply); got != "\x1bP1$r5;20r\x1b\\\x1b[7;5R" {
+				t.Errorf("after the cut the region and the restored cursor are %q", got)
+			}
+		})
 	}
 }

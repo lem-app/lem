@@ -425,8 +425,12 @@ type Screen struct {
 	closed    bool
 	// A cut gave nothing back, and nothing was written since.
 	spent bool
-	fault error
-	dead  bool
+	// Tries to bring the instance back under its share that failed in a
+	// row, and when the next may be made.
+	settleFails uint
+	settleAt    time.Time
+	fault       error
+	dead        bool
 	// When the library last failed, the latest last.
 	recent []time.Time
 
@@ -852,6 +856,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 		if s.dead {
 			return s.fault
 		}
+		s.account()
 		if s.p.Memory()+s.m.memBytes() > s.p.lim.Machine {
 			return ErrFull
 		}
@@ -982,28 +987,34 @@ func (s *Screen) Close() {
 // shrink drops the older half of the scrollback and reports whether
 // anything was given back.
 func (s *Screen) shrink() (cut bool) {
-	if s.closed || s.dead || s.t == nil || s.spent {
+	if s.closed || s.dead || s.t == nil {
 		return false
 	}
 	before := s.used.Load()
-	refused := false
+	refused, tried := false, false
 	s.guard(func() {
-		if s.t.scrollbackRows() == 0 && s.m.memBytes() <= s.p.base.Load()+cells(s.cols, s.rows)+s.p.lim.Terminal/8 {
+		// One that a copy left over its share has that much to give first.
+		s.settle()
+		if s.spent || s.t.scrollbackRows() == 0 && s.m.memBytes() <= s.p.base.Load()+cells(s.cols, s.rows)+s.p.lim.Terminal/8 {
 			return
 		}
+		tried = true
 		refused = !s.cutIfRoom()
+		// A cut whose copy failed after it was written out.
+		s.settle()
 	})
 	s.account()
-	if refused {
+	gave := s.used.Load() < before
+	if !tried || refused {
 		// The pool had no room for the copy just now, with others being
 		// cut or copied. The terminal has as much to give as it had, and is
 		// asked again when room is next looked for.
-		return false
+		return gave
 	}
 	// The library drops whole pages of rows; a terminal down to its last
 	// has no more to give until it is written to again.
-	s.spent = s.used.Load() >= before
-	return !s.spent
+	s.spent = !gave
+	return gave
 }
 
 // cut moves the terminal to an instance that holds the newer half of its
@@ -1040,7 +1051,12 @@ func (s *Screen) cutIfRoom() bool {
 	mine = false
 	// Nothing is dropped from the terminal itself: the copy is given the
 	// newer half, and the terminal moves only to a copy that holds less.
-	s.move(room, func(c *term) bool { return c.scrollbackBytes() < half })
+	// The terminal's instance grows past its share to be written out only
+	// when the pool has room for that as well: a cut is how room is made,
+	// and one that fails would otherwise leave the terminal larger than it
+	// found it.
+	grow := s.p.Memory()+s.p.lim.Terminal/2 <= s.p.lim.Machine
+	s.move(room, func(c *term) bool { return c.scrollbackBytes() < half }, grow)
 	return true
 }
 
@@ -1080,13 +1096,30 @@ func (s *Screen) copyRoom(drop uint64) uint64 {
 // share for that (linear.open), and a terminal that stays where it is after
 // the copy is moved back under it here: an instance never gives memory
 // back, a new one holds what the terminal needs and no more.
+//
+// The move needs a copy itself, and fails when the pool has no room for
+// one or the library fails in it. It is then tried again no sooner than a
+// second later, two, four and so on up to a minute, at the next snapshot,
+// resize or cut of the terminal; a cut is what the pool asks of every
+// terminal when it needs room, so an idle one is not left over its share.
 func (s *Screen) settle() {
 	own := s.p.own()
 	if s.t == nil || s.m.memBytes() <= own {
 		return
 	}
+	now := s.p.now()
+	if now.Before(s.settleAt) {
+		return
+	}
 	defer s.m.e.copyTurn()()
-	s.move(0, nil)
+	if s.move(0, nil, true); s.m.memBytes() <= own {
+		s.settleFails = 0
+		return
+	}
+	// Each try costs up to two copies of the whole terminal under its lock
+	// and a turn to copy; one that failed is not tried again at once.
+	s.settleFails = min(s.settleFails+1, 6)
+	s.settleAt = now.Add(time.Second << s.settleFails)
 }
 
 // rebuild moves the terminal to a new instance of the module, which is the
@@ -1095,7 +1128,7 @@ func (s *Screen) settle() {
 // instance it has, and the new one is closed.
 func (s *Screen) rebuild() {
 	defer s.m.e.copyTurn()()
-	s.move(0, nil)
+	s.move(0, nil, true)
 }
 
 // move is rebuild for a caller that has a turn to copy, with room, which
@@ -1109,19 +1142,19 @@ func (s *Screen) rebuild() {
 // it is made again with only as much of the newest scrollback as leaves a
 // quarter of the share free. Only a terminal that filled its share with
 // pages of many clusters, links or colours goes without the oldest of it.
-func (s *Screen) move(room uint64, more func(c *term) bool) (moved bool) {
-	moved, over := s.moveIn(room, more)
+func (s *Screen) move(room uint64, more func(c *term) bool, grow bool) (moved bool) {
+	moved, over := s.moveIn(room, more, grow)
 	if moved || !over {
 		return moved
 	}
 	most := s.p.own() / 4 * 3
-	moved, _ = s.moveIn(0, func(c *term) bool { return c.m.memBytes() <= most && (more == nil || more(c)) })
+	moved, _ = s.moveIn(0, func(c *term) bool { return c.m.memBytes() <= most && (more == nil || more(c)) }, grow)
 	return moved
 }
 
 // moveIn is one try of move. over reports a copy that was made and held
 // more than the terminal's share.
-func (s *Screen) moveIn(room uint64, more func(c *term) bool) (moved, over bool) {
+func (s *Screen) moveIn(room uint64, more func(c *term) bool, grow bool) (moved, over bool) {
 	eng, err := s.p.engine()
 	if err != nil {
 		s.p.give(room)
@@ -1142,7 +1175,7 @@ func (s *Screen) moveIn(room uint64, more func(c *term) bool) (moved, over bool)
 		}
 	}()
 	alt, rows := s.t.alternate(), s.t.scrollbackRows()
-	t, ok := s.t.copyInTurn(m, more)
+	t, ok := s.t.copyInTurn(m, more, grow)
 	if !ok {
 		return false, false
 	}

@@ -337,14 +337,16 @@ func (t *term) usage() (primary, alternate uint64) {
 // under the first could wait for ever.
 func (t *term) copyTo(to *machine, more func(c *term) bool) (*term, bool) {
 	defer t.m.e.copyTurn()()
-	return t.copyInTurn(to, more)
+	return t.copyInTurn(to, more, true)
 }
 
 // copyInTurn is copyTo for a caller that has the turn. With more set, the
 // copy is given both screens whole and then its scrollback a page at a time,
 // newest first, for as long as more says: the oldest is what it goes
-// without.
-func (t *term) copyInTurn(to *machine, more func(c *term) bool) (*term, bool) {
+// without. With grow, the terminal's own instance may grow past its share
+// while it is written out; without, a terminal that has filled its share
+// may not be copied.
+func (t *term) copyInTurn(to *machine, more func(c *term) bool, grow bool) (*term, bool) {
 	m := t.m
 	m.e.p.plant("copying", t)
 	defer m.e.p.plant("copied", t)
@@ -356,7 +358,7 @@ func (t *term) copyInTurn(to *machine, more func(c *term) bool) (*term, bool) {
 	m.put32(t.tmp+4, 0)
 	// The working memory this takes is past the terminal's share when the
 	// terminal fills it (Screen.settle).
-	m.mem.open = true
+	m.mem.open = grow
 	defer func() { m.mem.open = false }()
 	if r := int32(m.call("ghostty_snapshot_encode", t.h, t.tmp)); r != 0 {
 		return nil, false
