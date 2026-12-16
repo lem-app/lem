@@ -166,10 +166,10 @@ test('a fresh snapshot mid-stream replaces the screen, the scrollback, the title
 
   // The alternate screen on top of the primary one and its scrollback.
   await host('do=fresh&lines=200&alt=1&status=working');
-  await expect(rows(f)).toContainText('live after fresh');
+  // Not the live line alone: the screen before this one ends with the same.
+  await expect.poll(async () => (await buffer(f)).lines.slice(0, 2)).toEqual(['fresh full screen', 'fresh $ live after fresh']);
   b = await buffer(f);
   expect(b.type).toBe('alternate');
-  expect(b.lines.slice(0, 2)).toEqual(['fresh full screen', 'fresh $ live after fresh']);
   expect(b.primary[0]).toBe('fresh-1 of 200');
   expect(b.primary[199]).toBe('fresh-200 of 200');
   await expect(stateOf(page)).toHaveAttribute('data-state', 'working');

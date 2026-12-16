@@ -636,7 +636,7 @@ func emailHolders(ctx context.Context, q rowsQueryer, email string, holds func(U
 }
 
 func (d *DB) DismissShareNotice(ctx context.Context, id, owner string) error {
-	res, err := d.db.ExecContext(ctx, `UPDATE shares SET owner_notice_at = NULL
+	res, err := d.exec(ctx, `UPDATE shares SET owner_notice_at = NULL
 		WHERE id = ? AND owner_user_id = ? AND owner_notice_at IS NOT NULL`, id, owner)
 	if err != nil {
 		return err
@@ -740,7 +740,7 @@ func (d *DB) Sweep(ctx context.Context, now time.Time) ([]Share, error) {
 }
 
 func (d *DB) ScrubInviteEmails(ctx context.Context, now time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL
+	res, err := d.exec(ctx, `UPDATE shares SET invite_email = NULL, invite_sid = NULL
 		WHERE invite_email IS NOT NULL AND ended_at IS NOT NULL AND ended_at <= ?`, unix(now.Add(-InviteEmailRetention)))
 	if err != nil {
 		return 0, err
@@ -804,7 +804,7 @@ func (d *DB) ClearRevokePending(ctx context.Context, machineID string, ids []str
 	if err != nil {
 		return 0, err
 	}
-	res, err := d.db.ExecContext(ctx, `UPDATE shares SET revoke_pending = 0 WHERE machine_id = ? AND revoke_pending = 1
+	res, err := d.exec(ctx, `UPDATE shares SET revoke_pending = 0 WHERE machine_id = ? AND revoke_pending = 1
 		AND id IN (`+ph+`)`, append([]any{machineID}, args...)...)
 	if err != nil {
 		return 0, err
@@ -842,7 +842,7 @@ func (d *DB) SetShareHeld(ctx context.Context, machineID, id, held string) (bool
 	if held != "" && held != HeldListenerChanged {
 		return false, fmt.Errorf("%w: held %q", ErrBadShare, held)
 	}
-	res, err := d.db.ExecContext(ctx, `UPDATE shares SET held = ? WHERE id = ? AND machine_id = ? AND state = 'active'
+	res, err := d.exec(ctx, `UPDATE shares SET held = ? WHERE id = ? AND machine_id = ? AND state = 'active'
 		AND resource_kind = 'app' AND held IS NOT ?`, nullStr(held), id, machineID, nullStr(held))
 	if err != nil {
 		return false, err

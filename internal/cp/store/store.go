@@ -9,9 +9,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -91,6 +93,8 @@ const (
 	openRetryEvery = 100 * time.Millisecond
 )
 
+var slowLock = time.Second
+
 func isBusy(err error) bool {
 	var se *sqlite.Error
 	if !errors.As(err, &se) {
@@ -114,8 +118,18 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (d *DB) tx(ctx context.Context, f func(*sql.Tx) error) error {
+// Every write goes through here: BEGIN is immediate, so the time to BEGIN is the wait for the
+// write lock, and the rest is the time it is held, the commit's sync included.
+func (d *DB) tx(ctx context.Context, f func(*sql.Tx) error) (err error) {
+	start := time.Now()
 	tx, err := d.db.BeginTx(ctx, nil)
+	got := time.Now()
+	defer func() {
+		if waited, held := got.Sub(start), time.Since(got); waited >= slowLock || held >= slowLock {
+			slog.Warn("store: write lock slow", "op", writeOp(), "waited_ms", waited.Milliseconds(),
+				"held_ms", held.Milliseconds(), "ok", err == nil)
+		}
+	}()
 	if err != nil {
 		return err
 	}
@@ -124,6 +138,32 @@ func (d *DB) tx(ctx context.Context, f func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// A single statement that writes, in its own transaction so that it is timed like the rest.
+func (d *DB) exec(ctx context.Context, query string, args ...any) (res sql.Result, err error) {
+	err = d.tx(ctx, func(tx *sql.Tx) error {
+		res, err = tx.ExecContext(ctx, query, args...)
+		return err
+	})
+	return res, err
+}
+
+// The exported method of DB the write was asked through: a name from the code, never data.
+func writeOp() string {
+	pc := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(3, pc)])
+	for {
+		f, more := frames.Next()
+		if _, name, ok := strings.Cut(f.Function, "/store.(*DB)."); ok && name != "" &&
+			name[0] >= 'A' && name[0] <= 'Z' {
+			name, _, _ = strings.Cut(name, ".")
+			return name
+		}
+		if !more {
+			return "unknown"
+		}
+	}
 }
 
 func isUniqueViolation(err error) bool {
@@ -150,7 +190,7 @@ func nullUnix(n sql.NullInt64) *time.Time {
 func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
 
 func (d *DB) Record(ctx context.Context, e audit.Event) error {
-	return insertAudit(ctx, d.db, d.now(), e)
+	return d.tx(ctx, func(tx *sql.Tx) error { return insertAudit(ctx, tx, d.now(), e) })
 }
 
 func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) error {
@@ -397,10 +437,12 @@ func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now tim
 	var a LoginAttempt
 	var created, expires int64
 	var stepUp sql.NullString
-	err := d.db.QueryRowContext(ctx, `DELETE FROM login_attempts WHERE cookie_hash = ?
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `DELETE FROM login_attempts WHERE cookie_hash = ?
 		RETURNING cookie_hash, state_hash, nonce_hash, pkce_verifier, issuer_slug, return_to, step_up_sid, client_net, created_at, expires_at`,
-		cookieHash).Scan(&a.CookieHash, &a.StateHash, &a.NonceHash, &a.PKCEVerifier, &a.IssuerSlug,
-		&a.ReturnTo, &stepUp, &a.ClientNet, &created, &expires)
+			cookieHash).Scan(&a.CookieHash, &a.StateHash, &a.NonceHash, &a.PKCEVerifier, &a.IssuerSlug,
+			&a.ReturnTo, &stepUp, &a.ClientNet, &created, &expires)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return LoginAttempt{}, ErrNotFound
 	}
@@ -480,7 +522,7 @@ func (d *DB) LiveSessionBySID(ctx context.Context, sid string, now time.Time) (S
 }
 
 func (d *DB) TouchSession(ctx context.Context, sid string, now time.Time, idle time.Duration) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?,
+	_, err := d.exec(ctx, `UPDATE sessions SET last_seen_at = ?,
 		idle_expires_at = min(?, absolute_expires_at) WHERE sid = ? AND revoked_at IS NULL`,
 		unix(now), unix(now.Add(idle)), sid)
 	return err
@@ -968,7 +1010,7 @@ func (d *DB) EnrollmentByDeviceCode(ctx context.Context, deviceCodeHash []byte) 
 const EnrollmentRetention = 24 * time.Hour
 
 func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error) {
-	res, err := d.db.ExecContext(ctx, `DELETE FROM enrollments WHERE expires_at < ?
+	res, err := d.exec(ctx, `DELETE FROM enrollments WHERE expires_at < ?
 		AND id NOT IN (SELECT enrollment_id FROM machines)`, unix(now.Add(-EnrollmentRetention)))
 	if err != nil {
 		return 0, err
@@ -977,7 +1019,7 @@ func (d *DB) PruneEnrollments(ctx context.Context, now time.Time) (int64, error)
 }
 
 func (d *DB) RecordPoll(ctx context.Context, id string, now time.Time, interval time.Duration) error {
-	_, err := d.db.ExecContext(ctx, `UPDATE enrollments SET last_poll_at = ?, poll_interval = ? WHERE id = ?`,
+	_, err := d.exec(ctx, `UPDATE enrollments SET last_poll_at = ?, poll_interval = ? WHERE id = ?`,
 		unix(now), int64(interval/time.Second), id)
 	return err
 }
