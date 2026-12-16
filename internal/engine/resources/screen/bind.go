@@ -335,13 +335,16 @@ func (t *term) usage() (primary, alternate uint64) {
 // stand behind it in a ring. A cut has the turn from before it takes its
 // room until it is done, and copies with copyInTurn: a second turn taken
 // under the first could wait for ever.
-func (t *term) copyTo(to *machine) (*term, bool) {
+func (t *term) copyTo(to *machine, more func(c *term) bool) (*term, bool) {
 	defer t.m.e.copyTurn()()
-	return t.copyInTurn(to)
+	return t.copyInTurn(to, more)
 }
 
-// copyInTurn is copyTo for a caller that has the turn.
-func (t *term) copyInTurn(to *machine) (*term, bool) {
+// copyInTurn is copyTo for a caller that has the turn. With more set, the
+// copy is given both screens whole and then its scrollback a page at a time,
+// newest first, for as long as more says: the oldest is what it goes
+// without.
+func (t *term) copyInTurn(to *machine, more func(c *term) bool) (*term, bool) {
 	m := t.m
 	m.e.p.plant("copying", t)
 	defer m.e.p.plant("copied", t)
@@ -351,9 +354,16 @@ func (t *term) copyInTurn(to *machine) (*term, bool) {
 	// GhosttyWriter and GhosttyReader: the function and its userdata.
 	m.put32(t.tmp, m.fnWrite)
 	m.put32(t.tmp+4, 0)
+	// The working memory this takes is past the terminal's share when the
+	// terminal fills it (Screen.settle).
+	m.mem.open = true
+	defer func() { m.mem.open = false }()
 	if r := int32(m.call("ghostty_snapshot_encode", t.h, t.tmp)); r != 0 {
 		return nil, false
 	}
+	// And reading it in takes working memory of the same size in the copy.
+	to.mem.open = true
+	defer func() { to.mem.open = false }()
 	to.src = func(p []byte) int {
 		n := copy(p, b)
 		b = b[n:]
@@ -366,5 +376,22 @@ func (t *term) copyInTurn(to *machine) (*term, bool) {
 	to.put32(tmp+4, 0)
 	dec := to.handle(func(slot uint32) { to.ok("ghostty_snapshot_decoder_new", 0, slot, tmp) })
 	defer to.call("ghostty_snapshot_decoder_free", dec)
-	return to.adopt(to.handle(func(slot uint32) { to.ok("ghostty_snapshot_decoder_decode", dec, slot) })), true
+	if more == nil {
+		return to.adopt(to.handle(func(slot uint32) { to.ok("ghostty_snapshot_decoder_decode", dec, slot) })), true
+	}
+	c := to.adopt(to.handle(func(slot uint32) { to.ok("ghostty_snapshot_decoder_ready", dec, slot) }))
+	for more(c) {
+		switch r := int32(to.call("ghostty_snapshot_decoder_next", dec)); r {
+		case 0:
+		case resultNoValue:
+			return c, true
+		default:
+			panic(trap(fmt.Sprintf("ghostty_snapshot_decoder_next returned %d", r)))
+		}
+	}
+	// A decoder left before its end leaves the terminal as far as it came.
+	return c, true
 }
+
+// GHOSTTY_NO_VALUE: the decoder has come to the snapshot's end.
+const resultNoValue = -4

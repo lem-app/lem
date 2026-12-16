@@ -67,6 +67,9 @@ type engine struct {
 	p *Pool
 	// The most one instance's memory may hold.
 	max uint64
+	// The most it may hold but while the library writes a terminal out
+	// (linear.open); none when it is max.
+	share uint64
 	// Instances made and not closed.
 	live atomic.Int64
 	// For the tests: instances are made without this package's memory.
@@ -154,6 +157,10 @@ func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 type linear struct {
 	p   *Pool
 	max uint64
+	// The most the instance grows to but while open, when not zero; while
+	// open, up to max.
+	share uint64
+	open  bool
 	// The reservation, where mapped: len is what was opened of it.
 	buf  []byte
 	held atomic.Uint64
@@ -167,8 +174,16 @@ type linear struct {
 	dry      uint64
 }
 
+// limit is the most the instance may grow to now.
+func (l *linear) limit() uint64 {
+	if l.open || l.share == 0 {
+		return l.max
+	}
+	return min(l.share, l.max)
+}
+
 func (l *linear) Reallocate(size uint64) []byte {
-	if l.released || size > l.max {
+	if l.released || size > l.limit() {
 		return nil
 	}
 	held := l.held.Load()
@@ -180,7 +195,7 @@ func (l *linear) Reallocate(size uint64) []byte {
 	if !mapped {
 		// Room ahead, so that not every page more is a copy of the whole;
 		// and none ahead when the machine has no more than what is asked.
-		want = min(max(size, held+held/4), l.max)
+		want = min(max(size, held+held/4), l.limit())
 	}
 	if !l.draw(want - held) {
 		if want = size; !l.draw(want - held) {
@@ -344,7 +359,7 @@ func (e *engine) machine() (*machine, error) { return e.machineWith(0) }
 func (e *engine) machineWith(ahead uint64) (m *machine, err error) {
 	n := e.seq.Add(1)
 	name := fmt.Sprintf("vt%d", n)
-	mem := &linear{p: e.p, max: e.max, starved: e.starved, dry: e.dry, ahead: ahead}
+	mem := &linear{p: e.p, max: e.max, share: e.share, starved: e.starved, dry: e.dry, ahead: ahead}
 	defer func() {
 		if r := recover(); r != nil {
 			// Also when the instance could not be given its first memory.
