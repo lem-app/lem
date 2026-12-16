@@ -195,7 +195,9 @@ export class StreamCredit {
     constructor(adaptive = false, now = () => performance.now()) {
         this.adaptive = adaptive;
         this.now = now;
-        this.window = STREAM_WINDOW;
+        // An adaptive window begins small and grows with what the stream takes: a large one on a
+        // slow path is a burst the path drops, and a retransmission that stalls it for a second.
+        this.window = adaptive ? ADAPT.min : STREAM_WINDOW;
         this.rateAt = -1;
         this.rateFrom = 0;
         // The link's round trip, 0 before it was timed; when the grant being timed went out, and
@@ -291,10 +293,12 @@ export class StreamCredit {
         // Whole bytes: the engine refuses a grant that is not.
         const limit = Math.max(this.receiveLimit, Math.floor(this.consumed + this.window));
         if (limit === this.receiveLimit) return 0;
-        if (probe) {
+        // A grant to a sender that has used all it was granted times the round trip as well
+        // as a probe does, and costs nothing.
+        if ((probe || drained) && this.probeAt < 0) {
             this.probeFrom = this.receiveLimit;
             this.probeAt = t;
-            this.probeDue = t + ADAPT.probeMs;
+            if (probe) this.probeDue = t + ADAPT.probeMs;
         }
         this.lastUpdate = this.consumed;
         this.receiveLimit = limit;
