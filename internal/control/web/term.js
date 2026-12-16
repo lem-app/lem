@@ -16,6 +16,7 @@ import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-con
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
 import { sanitizeText } from './lem-wire.js';
+import { RowsView, rowsWanted, synFrames } from './term-rows.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -1313,6 +1314,13 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    // The row stream drawn in place of xterm.js's screen: a developers' switch, off by default
+    // (term-rows.js).
+    let rowsOn = false;
+    try {
+        rowsOn = rowsWanted(localStorage);
+    } catch (e) {
+    }
     // Until armed, every key, paste and IME text is dropped here, in the window's capture phase,
     // before anything
     // else sees it. Key releases go on: the key bar and xterm keep their state by them.
@@ -1646,6 +1654,12 @@ function main() {
             term.options.fontSize = FONT.desktop;
         }
         fit.fit();
+        if (rowsView.on) {
+            // The rows' own cell: the grid asked for is the one drawn.
+            rowsView.setFont(term.options.fontFamily, term.options.fontSize);
+            const g = rowsView.fit();
+            if (g !== null && (g.cols !== term.cols || g.rows !== term.rows)) term.resize(g.cols, g.rows);
+        }
     };
     refit();
     term.write('Connecting…\r\n');
@@ -1758,6 +1772,23 @@ function main() {
 
     let stream = null;
     const snapshot = () => stream !== null && stream.snapshot;
+    const rowsView = new RowsView({
+        term, el, send: (tag, bytes) => send(tag, bytes),
+        hooks: {
+            title: (t) => tellTitle(titleText(t)),
+            status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
+            say: (t) => say(t),
+            links: {
+                activate: (e, uri) => {
+                    const act = linkAction(e, { mac, touch: coarse(), view: viewMode });
+                    openLink(e, uri);
+                    return act !== null;
+                },
+                hover: (uri) => linkHover(uri),
+                leave: () => linkLeave(),
+            },
+        },
+    });
     // The one gate every DAT passes: a view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
@@ -3211,6 +3242,7 @@ function main() {
         const text = piece === null ? (credit.onParse ? view.subarray(1) : null)
             : piece === 'output' ? view.subarray(1) : piece === 'chunk' ? view.subarray(SNAPSHOT.head) : null;
         const parsed = credited ? () => {} : () => swsp.onConsumed(f.streamId, credit.bytes);
+        if (stream.frames) rowsView.data(view);
         if (piece === null ? text === null : !snapshotCredit(piece)) parsed();
         const g = stream.gather;
         if (piece === 'begin' && stream.drawn) {
@@ -3409,6 +3441,7 @@ function main() {
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
+                    ...(rowsOn ? { frames: true } : {}),
                 }));
                 dropMarkers(term);
                 term.reset();
@@ -3428,6 +3461,12 @@ function main() {
                     // What a stream is, its first reply says once: a later one that changed it
                     // mid-snapshot would leave the grid hidden with nothing to end it.
                     if (!stream.opened) {
+                        // Frames where the engine offers them; xterm.js's own screen at once where not.
+                        stream.frames = rowsOn && synFrames(f.payload);
+                        if (stream.frames) {
+                            rowsView.start(viewMode);
+                            refit();
+                        } else rowsView.stop();
                         stream.snapshot = synSnapshot(f.payload);
                         if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
                     }

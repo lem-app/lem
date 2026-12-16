@@ -581,6 +581,17 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			s.openSnapshot(id, `{"snapshot":true,"copy":true}`)
 			return
 		}
+		// A frame that asks for frames gets them, as an engine with the row stream sends them.
+		if on, _ := st.syn["frames"].(bool); on {
+			cols, _ := st.syn["cols"].(float64)
+			rows, _ := st.syn["rows"].(float64)
+			if s.openFrames(id, int(cols), int(rows)) {
+				s.send(id, flagSYN, []byte(`{"frames":true,"copy":true}`))
+				termOpened(s, id, res)
+				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
+				return
+			}
+		}
 		// beta's SYN reply is empty, as v0.1.3's and v0.1.4's are, so the frame goes by the engine's version.
 		var reply []byte
 		if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {

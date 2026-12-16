@@ -152,6 +152,9 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 
 func (s *session) termWrite(id uint32, text string) {
 	s.historyWrote(id, text)
+	if s.framesWrite(id, text) {
+		return
+	}
 	// At most 16 KiB per DAT, as the engine sends them: a frame drops one over the SWSP chunk size.
 	for off := 0; off < len(text) || off == 0; off += 16384 {
 		end := min(off+16384, len(text))
@@ -243,6 +246,7 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		logbook.add("resize", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"cols": int(payload[1]) | int(payload[2])<<8, "rows": int(payload[3]) | int(payload[4])<<8})
 		historyResized(st, int(payload[3])|int(payload[4])<<8)
+		s.framesResize(id, int(payload[1])|int(payload[2])<<8, int(payload[3])|int(payload[4])<<8)
 		return
 	}
 	if payload[0] == wire.TagHistory {

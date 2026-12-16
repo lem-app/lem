@@ -17,11 +17,17 @@ export type Renderer = 'auto' | 'dom' | 'webgl';
 const asked = process.env.RT_TERM_RENDERER || process.env.E2E_TERM_RENDERER || 'auto';
 if (asked !== 'auto' && asked !== 'dom' && asked !== 'webgl') throw new Error(`RT_TERM_RENDERER: auto, dom or webgl, not ${asked}`);
 export const RENDERER: Renderer = asked;
+// RT_TERM_ROWS=on: term.js's developers' switch on, so a terminal draws the row stream where
+// the engine offers it; the mirror then reads the rows' own text.
+const ROWS = (process.env.RT_TERM_ROWS || process.env.E2E_TERM_ROWS || '') === 'on';
 
 /** Runs in every frame of the context and acts only in a terminal frame. */
 export function termHook(renderer: Renderer = RENDERER): string {
   return `(() => {
   if (location.pathname !== '/__bb/term') return;
+  if (${JSON.stringify(ROWS)}) {
+    try { localStorage.setItem('lem.term.rows.v1', 'on'); } catch (e) {}
+  }
   if (${JSON.stringify(renderer)} === 'dom') {
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
@@ -54,6 +60,17 @@ export function termHook(renderer: Renderer = RENDERER): string {
     let queued = false;
     const draw = () => {
       queued = false;
+      const rows = document.querySelector('.lem-rows [role=document]');
+      if (rows !== null) {
+        const n = rows.children.length;
+        while (box.children.length < n) box.append(document.createElement('div'));
+        while (box.children.length > n) box.lastChild.remove();
+        for (let i = 0; i < n; i++) {
+          const t = rows.children[i].textContent;
+          if (box.children[i].textContent !== t) box.children[i].textContent = t;
+        }
+        return;
+      }
       const b = term.buffer.active;
       while (box.children.length < term.rows) box.append(document.createElement('div'));
       while (box.children.length > term.rows) box.lastChild.remove();
@@ -72,6 +89,8 @@ export function termHook(renderer: Renderer = RENDERER): string {
     term.onRender(soon);
     term.onScroll(soon);
     term.onResize(soon);
+    // The rows say nothing to xterm.js's events: their text is read a few times a second.
+    if (${JSON.stringify(ROWS)}) setInterval(soon, 100);
     draw();
   };
   let Base;

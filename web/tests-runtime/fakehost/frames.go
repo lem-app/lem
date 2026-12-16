@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package main
+
+// Frames of the screen (the row stream), for a terminal stream whose SYN asks for them: the
+// output a stream would carry is written to the engine's own screen package instead, and a
+// frame of it sent after each write, in pieces, as the engine sends them. The fake keeps every
+// frame building on the one before; it reads no acks.
+
+import (
+	"sync"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+var (
+	framePool     = sync.OnceValue(func() *screen.Pool { return screen.NewPool(screen.Limits{}) })
+	frameMu       sync.Mutex
+	frameScreens  = map[*session]map[uint32]*frameScreen{}
+	frameCols     = 80
+	frameRows     = 24
+	framePieceMax = wire.MaxSnapshotChunk - wire.FramesHead
+)
+
+type frameScreen struct {
+	mu  sync.Mutex
+	s   *screen.Screen
+	seq uint64
+}
+
+// openFrames makes a stream's screen; false when none could be made.
+func (s *session) openFrames(id uint32, cols, rows int) bool {
+	if cols <= 0 || rows <= 0 {
+		cols, rows = frameCols, frameRows
+	}
+	sc, err := framePool().New(uint16(cols), uint16(rows))
+	if err != nil {
+		return false
+	}
+	frameMu.Lock()
+	if frameScreens[s] == nil {
+		frameScreens[s] = map[uint32]*frameScreen{}
+	}
+	frameScreens[s][id] = &frameScreen{s: sc}
+	frameMu.Unlock()
+	return true
+}
+
+func (s *session) frames(id uint32) *frameScreen {
+	frameMu.Lock()
+	defer frameMu.Unlock()
+	return frameScreens[s][id]
+}
+
+// framesWrite takes output for a stream of frames; false when the stream is not one.
+func (s *session) framesWrite(id uint32, text string) bool {
+	f := s.frames(id)
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.s.Write([]byte(text))
+	s.framesSend(id, f)
+	return true
+}
+
+func (s *session) framesResize(id uint32, cols, rows int) bool {
+	f := s.frames(id)
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if cols > 0 && rows > 0 {
+		_ = f.s.Resize(uint16(cols), uint16(rows))
+	}
+	s.framesSend(id, f)
+	return true
+}
+
+func (s *session) framesSend(id uint32, f *frameScreen) {
+	fr, seq, err := f.s.Frame(f.seq)
+	if err != nil || fr == nil {
+		return
+	}
+	f.seq = seq
+	for off := 0; off < len(fr) || off == 0; off += framePieceMax {
+		end := min(off+framePieceMax, len(fr))
+		s.send(id, 0, wire.EncodeFramesPiece(end == len(fr), fr[off:end]))
+	}
+}

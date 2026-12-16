@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The terminal frame drawing the row stream (rows.js, draw.js) in place of
+// xterm.js's screen, behind a switch for developers that nothing shows: in a
+// browser where localStorage holds lem.term.rows.v1 = on, the frame's SYN
+// asks for frames, and where the engine answers that it sends them, the rows
+// are drawn here. Anywhere else, and for a stream whose engine does not offer
+// them, the terminal is xterm.js's as it was.
+//
+// Keys still go through xterm.js: its hidden text field, with every rule
+// term.js has for phones, the key bar, IME and paste, and the focus guard's
+// gate before it all. The modes a program set, which change what a key
+// sends, arrive in each frame and are set on xterm.js here, so it encodes
+// keys as it does for the byte stream. The mouse, when a program reads it,
+// is reported from here (draw-input.js), as xterm.js would report it.
+
+import { encodeAck, FrameAssembler, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK } from './rows.js';
+import { RowRenderer } from './draw.js';
+import { mouseReport, wheelKeys } from './draw-input.js';
+
+export const ROWS_KEY = 'lem.term.rows.v1';
+
+export function rowsWanted(storage) {
+    try {
+        return storage?.getItem(ROWS_KEY) === 'on';
+    } catch (e) {
+        return false;
+    }
+}
+
+// synFrames says whether a terminal stream's SYN reply says it carries frames.
+export function synFrames(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.frames === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+export { TAG_FRAMES, TAG_FRAMES_ACK };
+
+// The sequences that set on xterm.js each mode a frame carries and its keys
+// depend on.
+const MODE_SEQ = [
+    [Modes.cursorKeys, '\x1b[?1h', '\x1b[?1l'],
+    [Modes.keypad, '\x1b=', '\x1b>'],
+    [Modes.bracketedPaste, '\x1b[?2004h', '\x1b[?2004l'],
+    [Modes.focusReports, '\x1b[?1004h', '\x1b[?1004l'],
+];
+
+export class RowsView {
+    // term: the xterm.js Terminal; el: its element; send(tag, bytes): the
+    // stream's gate; hooks: title(s), status(s), links {hover, leave,
+    // activate}, sized(cols, rows) for a view, say(text).
+    constructor({ term, el, send, hooks }) {
+        this.term = term;
+        this.el = el;
+        this.send = send;
+        this.hooks = hooks;
+        this.asm = new FrameAssembler();
+        this.r = null;
+        this.modes = -1;
+        this.title = null;
+        this.status = null;
+        this.view = false;
+        this.saved = null;
+        this.lastDraw = 0;
+        this.drawMs = 16;
+    }
+
+    get on() {
+        return this.r !== null;
+    }
+
+    // start draws the rows over xterm.js's screen, for a stream of frames.
+    start(view) {
+        this.stop();
+        this.view = view;
+        const term = this.term;
+        const r = new RowRenderer(this.el, {
+            fontFamily: term.options.fontFamily,
+            fontSize: term.options.fontSize,
+            onDrawn: (seq) => this.drawn(seq),
+            links: this.hooks.links,
+            copy: false,
+        });
+        const s = r.root.style;
+        s.position = 'absolute';
+        s.left = '0';
+        s.top = '0';
+        s.zIndex = '3';
+        // The keys stay in xterm.js's field: a click on the rows gives it the focus.
+        r.root.tabIndex = -1;
+        r.root.addEventListener('pointerdown', () => term.focus(), true);
+        r.root.addEventListener('pointerdown', (e) => this.mouse(e, 'down'), true);
+        r.root.addEventListener('pointerup', (e) => this.mouse(e, 'up'), true);
+        r.root.addEventListener('pointermove', (e) => this.mouse(e, 'move'), true);
+        r.root.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+        term.textarea?.addEventListener('focus', this.onFocus = () => r.setFocused(true));
+        term.textarea?.addEventListener('blur', this.onBlur = () => r.setFocused(false));
+        r.setFocused(document.activeElement === term.textarea);
+        const screen = term.element?.querySelector('.xterm-screen');
+        if (screen) screen.style.visibility = 'hidden';
+        // Selection and copying are the rows' own: term.js asks xterm.js's methods.
+        this.saved = { hasSelection: term.hasSelection, getSelection: term.getSelection, clearSelection: term.clearSelection, selectAll: term.selectAll };
+        term.hasSelection = () => r.hasSelection();
+        term.getSelection = () => r.getSelection();
+        term.clearSelection = () => r.clearSelection();
+        term.selectAll = () => r.selectAll();
+        this.r = r;
+        this.asm = new FrameAssembler();
+        this.modes = -1;
+        this.title = null;
+        this.status = null;
+    }
+
+    stop() {
+        const term = this.term;
+        if (this.r === null) return;
+        this.r.dispose();
+        this.r = null;
+        term.textarea?.removeEventListener('focus', this.onFocus);
+        term.textarea?.removeEventListener('blur', this.onBlur);
+        const screen = term.element?.querySelector('.xterm-screen');
+        if (screen) screen.style.visibility = '';
+        if (this.saved) {
+            for (const k of Object.keys(this.saved)) delete term[k];
+            this.saved = null;
+        }
+        // Modes set for the rows' keys go: the next stream sets its own.
+        if (this.modes > 0) term.write(MODE_SEQ.map(([, , off]) => off).join(''));
+        this.modes = -1;
+    }
+
+    // data takes a DAT of the stream; false when it is not one of frames.
+    data(dat) {
+        if (this.r === null || dat.length === 0 || dat[0] !== TAG_FRAMES) return false;
+        let f;
+        try {
+            f = this.asm.push(dat);
+        } catch (e) {
+            if (!(e instanceof RowsError)) throw e;
+            this.asm = new FrameAssembler();
+            this.hooks.say?.('The terminal sent what it could not draw: reload this page.');
+            return true;
+        }
+        if (f === null) return true;
+        const r = this.r;
+        const cols = r.view.cols, rows = r.view.rows;
+        if (!r.apply(f)) {
+            this.hooks.say?.('The terminal sent what it could not draw: reload this page.');
+            return true;
+        }
+        const v = r.view;
+        if (v.modes !== this.modes) {
+            let s = '';
+            for (const [bit, on, off] of MODE_SEQ) if ((v.modes & bit) !== (this.modes < 0 ? -1 : this.modes & bit)) s += v.modes & bit ? on : off;
+            this.modes = v.modes;
+            if (s) this.term.write(s);
+        }
+        if (v.title !== this.title) {
+            this.title = v.title;
+            this.hooks.title?.(v.title);
+        }
+        if (v.status !== this.status) {
+            this.status = v.status;
+            this.hooks.status?.(v.status);
+        }
+        if (v.cols !== cols || v.rows !== rows) this.hooks.sized?.(v.cols, v.rows);
+        return true;
+    }
+
+    drawn(seq) {
+        const now = performance.now();
+        if (this.lastDraw > 0) this.drawMs = Math.min(1000, now - this.lastDraw);
+        this.lastDraw = now;
+        // A view acks nothing: the engine acks a view's frames as it sends them.
+        if (!this.view) this.send(TAG_FRAMES_ACK, encodeAck(seq, this.drawMs).subarray(1));
+    }
+
+    // fit is the grid the element has room for, in the rows' own cell.
+    fit() {
+        return this.r?.fit(this.el.clientWidth, this.el.clientHeight) ?? null;
+    }
+
+    setFont(family, size) {
+        this.r?.setFont(family, size);
+    }
+
+    // A program that reads the mouse gets its reports, as xterm.js makes
+    // them; with Shift held the mouse selects instead.
+    mouse(e, kind) {
+        const r = this.r;
+        if (r === null || this.view || (r.view.mouse & 7) === 0 || e.shiftKey) return;
+        const { x, y } = r.cellAt(e.clientX, e.clientY);
+        const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
+        e.stopPropagation();
+        if (kind === 'down') e.preventDefault();
+        if (b !== null) this.send(0, b);
+    }
+
+    wheel(e) {
+        const r = this.r;
+        if (r === null || this.view) return;
+        const v = r.view;
+        const lines = Math.trunc(e.deltaY / Math.max(1, r.m.ch / r.m.scale)) || Math.sign(e.deltaY);
+        let b = null;
+        if ((v.mouse & 7) !== 0 && !e.shiftKey) {
+            const { x, y } = r.cellAt(e.clientX, e.clientY);
+            b = mouseReport(v.mouse, 'wheel', lines < 0 ? 64 : 65, 0, x, y, e);
+        } else if ((v.modes & Modes.altScreen) !== 0 && (v.modes & Modes.altScroll) !== 0) {
+            b = wheelKeys(lines, (v.modes & Modes.cursorKeys) !== 0);
+        }
+        if (b === null) return;
+        e.preventDefault();
+        this.send(0, b);
+    }
+}

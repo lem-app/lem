@@ -519,6 +519,82 @@ t('the fidelity recordings draw', ['webgl', 'canvas'], async ({ p, kind, bname }
     }
 });
 
+// What a key and the mouse send, with the switch on, held to what xterm.js
+// sends for the same events under the same modes, the modes told one by the
+// frames and the other by the byte stream.
+t('keys and the mouse send what xterm.js sends, mode by mode', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const MODES = [
+        [0, ''], [1, '\x1b[?1h'], [2, '\x1b='], [3, '\x1b[?1h\x1b='], [4, '\x1b[?2004h'],
+    ];
+    const KEYS = [];
+    const add = (key, code, keyCode) => KEYS.push({ key, code, keyCode });
+    for (let c = 65; c <= 90; c++) add(String.fromCharCode(c + 32), `Key${String.fromCharCode(c)}`, c);
+    for (let c = 48; c <= 57; c++) add(String.fromCharCode(c), `Digit${String.fromCharCode(c)}`, c);
+    for (const [k, code, kc] of [['Enter', 'Enter', 13], ['Tab', 'Tab', 9], ['Backspace', 'Backspace', 8], ['Escape', 'Escape', 27], [' ', 'Space', 32],
+        ['ArrowUp', 'ArrowUp', 38], ['ArrowDown', 'ArrowDown', 40], ['ArrowLeft', 'ArrowLeft', 37], ['ArrowRight', 'ArrowRight', 39],
+        ['Home', 'Home', 36], ['End', 'End', 35], ['PageUp', 'PageUp', 33], ['PageDown', 'PageDown', 34], ['Insert', 'Insert', 45], ['Delete', 'Delete', 46],
+        ['-', 'Minus', 189], ['=', 'Equal', 187], ['[', 'BracketLeft', 219], [']', 'BracketRight', 221], ['\\', 'Backslash', 220], [';', 'Semicolon', 186],
+        ["'", 'Quote', 222], [',', 'Comma', 188], ['.', 'Period', 190], ['/', 'Slash', 191], ['`', 'Backquote', 192]]) add(k, code, kc);
+    for (let i = 1; i <= 12; i++) add(`F${i}`, `F${i}`, 111 + i);
+    const MODS = [{}, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { ctrlKey: true, shiftKey: true }, { altKey: true, shiftKey: true }, { ctrlKey: true, altKey: true }];
+    let cases = 0;
+    const diffs = [];
+    for (const [modes, seqs] of MODES) {
+        await p.evaluate(([m, s]) => window.__I.set(m, 0, s), [modes, '\x1b[?1l\x1b>\x1b[?2004l' + seqs]);
+        const r = await p.evaluate(([keys, mods]) => {
+            const out = [];
+            for (const k of keys) {
+                for (const m of mods) {
+                    const key = m.shiftKey && k.key.length === 1 ? k.key.toUpperCase() : k.key;
+                    window.__I.key({ ...k, key, ...m });
+                    out.push([`${JSON.stringify(m)} ${k.code}`, window.__I.take()]);
+                }
+            }
+            return out;
+        }, [KEYS, MODS]);
+        for (const [what, o] of r) {
+            cases++;
+            if (JSON.stringify(o.ref) !== JSON.stringify(o.rows)) diffs.push(`modes ${modes} ${what}: xterm ${JSON.stringify(o.ref)}, rows ${JSON.stringify(o.rows)}`);
+        }
+    }
+    // The mouse: every tracking and format, presses, releases, drags, the wheel, with modifiers.
+    const TRACK = [[1, '\x1b[?9h'], [2, '\x1b[?1000h'], [3, '\x1b[?1002h'], [4, '\x1b[?1003h']];
+    const FORMAT = [[0, ''], [1, '\x1b[?1005h'], [2, '\x1b[?1015h'], [3, '\x1b[?1006h']];
+    const OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1015l\x1b[?1006l';
+    for (const [tr, ts] of TRACK) {
+        for (const [fm, fs] of FORMAT) {
+            await p.evaluate(([m, s]) => window.__I.set(0, m, s), [tr | (fm << 3), OFF + ts + fs]);
+            const r = await p.evaluate(() => {
+                const I = window.__I, out = [];
+                const ev = (name, f) => {
+                    f();
+                    out.push([name, I.take()]);
+                };
+                for (const [b, buttons] of [[0, 1], [1, 4], [2, 2]]) {
+                    for (const mods of [{}, { ctrlKey: true }, { altKey: true }]) {
+                        ev(`down ${b} ${JSON.stringify(mods)}`, () => I.mouse('mousedown', 3, 4, { button: b, buttons, ...mods }));
+                        ev(`drag ${b}`, () => I.mouse('mousemove', 7, 5, { button: b, buttons, ...mods }));
+                        ev(`up ${b}`, () => I.mouse('mouseup', 7, 5, { button: b, buttons: 0, ...mods }));
+                    }
+                }
+                ev('move', () => I.mouse('mousemove', 10, 10, { buttons: 0 }));
+                ev('wheel up', () => I.mouse('wheel', 2, 2, { deltaY: -100 }));
+                ev('wheel down', () => I.mouse('wheel', 2, 2, { deltaY: 100 }));
+                return out;
+            });
+            for (const [what, o] of r) {
+                cases++;
+                if (JSON.stringify(o.ref) !== JSON.stringify(o.rows)) diffs.push(`mouse ${tr}/${fm} ${what}: xterm ${JSON.stringify(o.ref)}, rows ${JSON.stringify(o.rows)}`);
+            }
+        }
+    }
+    note(`${cases} cases, ${diffs.length} differ`);
+    if (diffs.length) writeFileSync(`${OUT}/input-diffs.txt`, diffs.join('\n'));
+    ok(diffs.length === 0, diffs.slice(0, 6).join('\n     '));
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {
@@ -537,7 +613,7 @@ async function runTests(browsers, filter) {
                             test.fn({ p, kind, bname, dpr, note: (s) => notes.push(s) }),
                             new Promise((_, rej) => setTimeout(() => rej(new Error('timed out after 90 s')), 90000)),
                         ]);
-                        const st = await p.evaluate(() => ({ errors: window.__T.errors, csp: window.__T.csp }));
+                        const st = await p.evaluate(() => (window.__T ? { errors: window.__T.errors, csp: window.__T.csp } : { errors: window.__I?.errors ?? [], csp: [] }));
                         ok(st.errors.length === 0, `page errors: ${st.errors.join('; ')}`);
                         ok(st.csp.length === 0, `policy violations: ${st.csp.join('; ')}`);
                     } catch (e) {
