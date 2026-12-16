@@ -2245,7 +2245,8 @@ function main() {
             return;
         }
         // At the screen, from which it reaches xterm's listener on its element.
-        const screen = term.element.querySelector('.xterm-screen') ?? term.element;
+        // With the rows drawn, at the rows: the cell under the finger is the rows' cell.
+        const screen = rowsView?.on ? rowsView.r.root : term.element.querySelector('.xterm-screen') ?? term.element;
         for (let i = 0; i < Math.abs(steps); i++) {
             screen.dispatchEvent(new WheelEvent('wheel', {
                 deltaY: steps > 0 ? -1 : 1, deltaMode: WheelEvent.DOM_DELTA_LINE,

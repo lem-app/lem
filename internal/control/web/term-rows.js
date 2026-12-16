@@ -336,11 +336,8 @@ export class RowsView {
     }
 
     box() {
-        const scr = this.term.element?.querySelector('.xterm-screen');
-        if (!this.r || !scr || scr.offsetWidth === 0) return;
-        const st = this.r.root.style;
-        st.width = `${scr.offsetWidth}px`;
-        st.height = `${scr.offsetHeight}px`;
+        // The box is the grid drawn: the rows' own cells, whole device pixels, so that a point of
+        // the page and a cell agree.
     }
 
     // History: term.js's history view asks as it does of tmux (an open from the newest line, then
