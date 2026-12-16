@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package ptyholder
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
+)
+
+// answered runs a line that asks the terminal for its background colour and prints what came
+// back, its escapes as \033: the program's own count of the answers it was sent.
+func answered(t *testing.T, ty *Typist, f *follower, mark string) string {
+	t.Helper()
+	run(t, ty, f, `stty -echo -icanon min 0 time 10; printf '\033]11;?\033\\'; dd bs=1 count=200 2>/dev/null | od -An -c | tr -d ' \n'; echo; stty sane; echo `+mark+`$((6*7))`, mark+"42")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return string(f.text)
+}
+
+// The planted attack: a program asks the terminal's colours. The control: it is answered once,
+// from the colours of the window in use (the last to type), however many are attached; with
+// none given, it is answered nothing; and a view, which may not type, gives none.
+func TestColourQueriesAreAnsweredFromTheWindowInUse(t *testing.T) {
+	h := realHolder(t, nil)
+	if info, err := h.c.Hello(ctx(t)); err != nil || !info.Colours {
+		t.Fatalf("the holder does not say it takes colours: %+v %v", info, err)
+	}
+	id := termID()
+	h.create(id)
+	a, fa := h.typist(id)
+	b, fb := h.typist(id)
+	a.colours, b.colours = true, true
+	if got := answered(t, a, fa, "none"); bytes.Contains([]byte(got), []byte("rgb:")) {
+		t.Fatalf("answered with no colours given: %q", got)
+	}
+	dark := screen.PageColours{{0xe0, 0xe0, 0xe0}, {0x10, 0x20, 0x30}, {0xff, 0, 0}}
+	light := screen.PageColours{{0x20, 0x20, 0x20}, {0xfa, 0xfb, 0xfc}, {0, 0, 0xff}}
+	if err := a.Colours(dark); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Colours(light); err != nil {
+		t.Fatal(err)
+	}
+	got := answered(t, a, fa, "dark")
+	if n := bytes.Count([]byte(got), []byte("rgb:1010/2020/3030")); n != 1 || bytes.Contains([]byte(got), []byte("rgb:fafa")) {
+		t.Fatalf("typed in the dark window: %q", got[max(0, len(got)-400):])
+	}
+	got = answered(t, b, fb, "light")
+	if n := bytes.Count([]byte(got), []byte("rgb:fafa/fbfb/fcfc")); n != 1 {
+		t.Fatalf("typed in the light window: %q", got)
+	}
+	// A view may not say colours: the holder refuses it.
+	v, err := h.c.View(ctx(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	vt := &Typist{View: *v, colours: true}
+	_ = vt.Colours(dark)
+	if _, err := v.Next(); err == nil {
+		if _, err = v.Next(); err == nil {
+			t.Fatal("a view that said colours was not refused")
+		}
+	}
+}
+
+// The tests' counted screen takes colours as the emulator's does.
+func (c *counted) SetColours(pc *screen.PageColours) { c.Screen.(colourer).SetColours(pc) }

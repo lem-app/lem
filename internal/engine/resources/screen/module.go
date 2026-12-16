@@ -351,6 +351,8 @@ type machine struct {
 	fnReply, fnWrite, fnRead uint32
 
 	reply []byte              // what the library wrote for the program
+	// The library has the page's colours: without them it answers no colour query.
+	coloured bool
 	sink  func(p []byte) bool // where a writer's bytes go
 	src   func(p []byte) int  // where a reader's bytes come from
 }
@@ -497,7 +499,8 @@ func hostReply(ctx context.Context, _ api.Module, stack []uint64) {
 	if m == nil {
 		return
 	}
-	if b, ok := m.mod.Memory().Read(uint32(stack[2]), uint32(stack[3])); ok && len(m.reply)+len(b) <= replyMax && fixedReply.Match(b) {
+	if b, ok := m.mod.Memory().Read(uint32(stack[2]), uint32(stack[3])); ok && len(m.reply)+len(b) <= replyMax && fixedReply.Match(b) &&
+		!kittyReply.Match(b) && (m.coloured || !colourReply.Match(b)) {
 		m.reply = append(m.reply, b...)
 	}
 }
@@ -508,14 +511,23 @@ func hostReply(ctx context.Context, _ api.Module, stack []uint64) {
 // name) would let output type a command. These carry numbers and fixed
 // letters alone, and no line end: a control sequence with numeric
 // parameters; the answer to a setting request (DECRQSS), numeric as well;
-// the terminal's name and version; a colour, as rgb: and hex digits. The
+// a colour, as rgb: and hex digits. The
 // library has more answers than these; none of the others is passed on.
 var fixedReply = regexp.MustCompile(`^(?:` +
 	`\x1b\[[<=>?]?[0-9;:]*[ $]?[@-Z\\^-~]` +
 	`|\x1bP[01]\$r[0-9;:]*[ "$]?[a-zA-Z]?\x1b\\` +
-	`|\x1bP>\|[A-Za-z0-9 ._()-]{1,48}\x1b\\` +
 	`|\x1b\][0-9]{1,4};(?:[0-9]{1,3};)?rgb:[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}(?:\x07|\x1b\\)` +
 	`)+$`)
+
+// kittyReply is the answer to the kitty keyboard query, which is never given: the page
+// encodes keys the older way alone, and an answer would have a program send what it cannot.
+// The terminal's name and version (XTVERSION) is not passed on either: it names the library,
+// which invites a program to use what the page lacks.
+var kittyReply = regexp.MustCompile(`^\x1b\[\?[0-9]*u$`)
+
+// colourReply is an answer of a colour (OSC 4, 10, 11, 12): given only once the page has said
+// its own, as the library's defaults are not what the page shows.
+var colourReply = regexp.MustCompile(`^\x1b\]`)
 
 // bool write(userdata, data, len)
 func hostWrite(ctx context.Context, _ api.Module, stack []uint64) {

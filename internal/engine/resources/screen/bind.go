@@ -16,6 +16,10 @@ import (
 const (
 	optUserdata           = 1
 	optWritePty           = 2
+	optColourFg           = 12
+	optColourBg           = 13
+	optColourCursor       = 14
+	optColourPalette      = 15
 	optKittyImageLimit    = 16
 	optAPCMaxBytes        = 20
 	optScrollbackMaxBytes = 28
@@ -158,6 +162,28 @@ func (t *term) configure(scrollback uint32, replies bool) {
 }
 
 func (t *term) setScrollback(bytes uint32) { t.set32(optScrollbackMaxBytes, bytes) }
+
+// setColours makes the page's colours the library's defaults, which it answers a program's
+// colour queries from (a colour the program set wins), or clears them.
+func (t *term) setColours(c *PageColours) {
+	m := t.m
+	m.coloured = c != nil
+	if c == nil {
+		for _, o := range []uint32{optColourFg, optColourBg, optColourCursor, optColourPalette} {
+			m.ok("ghostty_terminal_set", t.h, o, 0)
+		}
+		return
+	}
+	buf := m.alloc(256 * 3)
+	defer m.call("ghostty_wasm_free", buf, 256*3)
+	for i, o := range []uint32{optColourFg, optColourBg, optColourCursor} {
+		copy(m.view(buf, 3), c[i][:])
+		m.ok("ghostty_terminal_set", t.h, o, buf)
+	}
+	pal := c.Palette()
+	copy(m.view(buf, 256*3), pal[:])
+	m.ok("ghostty_terminal_set", t.h, optColourPalette, buf)
+}
 
 // putMode writes a GhosttyTerminalModeConfig, a uint16 mode and a bool, to
 // the scratch space.

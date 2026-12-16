@@ -18,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
 	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -88,6 +89,11 @@ const (
 // snapshot stream. A view attachment holds a subscription that cannot type, size or signal,
 // so nothing sent on it can reach the terminal whatever passes the layers above.
 type TermStream struct {
+	// The page's colours (termcolours.go): the latest said, the last passed on, and the wait
+	// before the next may be.
+	colours, coloursSent *screen.PageColours
+	coloursWait          *time.Timer
+
 	m    *Manager
 	id   string
 	view bool
@@ -317,10 +323,16 @@ func (s *TermStream) run(first ptyholder.Event) {
 			// reader goes on with that one, whose first word is a snapshot.
 			s.mu.Lock()
 			next := s.next
+			var colours *screen.PageColours
 			if next != nil {
 				s.typ, s.sub, s.next = next, &next.View, nil
+				colours = s.colours
 			}
 			s.mu.Unlock()
+			if colours != nil {
+				// The page's colours go with it: the holder knows them by subscription.
+				_ = next.Colours(*colours)
+			}
 			if next != nil {
 				if ev, err = s.sub.Next(); err == nil {
 					continue
@@ -659,6 +671,9 @@ func (s *TermStream) finish() {
 	s.next = nil
 	if s.settle != nil {
 		s.settle.Stop()
+	}
+	if s.coloursWait != nil {
+		s.coloursWait.Stop()
 	}
 	if s.noteTimer != nil {
 		s.noteTimer.Stop()
