@@ -102,6 +102,23 @@ func (c *counted) Composed() []byte {
 	return fmt.Appendf(snap, "\x1b_account %d %d\x1b\\", c.ground, c.hash)
 }
 
+// ComposedScreen is the emulator's screen alone, marked so that a follower can tell it from
+// a whole snapshot.
+func (c *counted) ComposedScreen() []byte {
+	q, ok := c.Screen.(screenAlone)
+	if !ok {
+		return c.Composed()
+	}
+	snap := q.ComposedScreen()
+	if snap == nil {
+		return nil
+	}
+	return fmt.Appendf(snap, "%s\x1b_account %d %d\x1b\\", screenMark, c.ground, c.hash)
+}
+
+// screenMark is in a counted screen's snapshot of the screen alone.
+const screenMark = "\x1b_screen\x1b\\"
+
 var accountRe = regexp.MustCompile(`\x1b_account (\d+) (\d+)\x1b\\$`)
 
 // snapAccount is the offset a snapshot stands at and the hash of the output before it, as
@@ -1093,4 +1110,82 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 0 {
 		t.Errorf("the screen failed in the resize: %+v", st)
 	}
+}
+
+// A typist sent the screen alone while it was behind is sent the scrollback it skipped once it
+// has kept up, though the program never stops writing for long: a program that prints a line
+// every millisecond or two, as a busy log does, leaves it no pause.
+func TestAReaderThatKeptUpIsSentTheScrollbackThoughTheProgramNeverPauses(t *testing.T) {
+	h, _ := pooled(t, screen.Limits{}, Limits{SubQueue: 64 << 10, Lag: 64 << 10})
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	// Slow while the program floods, so that it falls behind; the program then goes straight
+	// on to a line every millisecond or so.
+	f.rest.Store(int64(2 * time.Millisecond))
+	line := strings.Repeat("0123456789abcdef", 4)
+	if err := ty.Input([]byte(h.script("steady.sh", "yes "+line+" | head -n 20000; i=0; while [ $i -lt 4000 ]; do echo \"steady $i\"; i=$((i+1)); sleep 0.001; done; echo steady-$((1))-done") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the screen alone", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.screens > 0 })
+	f.rest.Store(0)
+	waitFor(t, "the steady lines", func() bool { return f.saw("steady 10") })
+	began := time.Now()
+	waitFor(t, "a whole snapshot while the program goes on", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return bytes.Contains(f.lastWhole, []byte(line)) || bytes.Contains(f.text, []byte("steady-1-done"))
+	})
+	f.mu.Lock()
+	whole, done := bytes.Contains(f.lastWhole, []byte(line)), bytes.Contains(f.text, []byte("steady-1-done"))
+	f.mu.Unlock()
+	if !whole || done {
+		t.Fatalf("the reader kept up and had no scrollback until the program ended")
+	}
+	if d := time.Since(began); d > 2*time.Second {
+		t.Errorf("the scrollback came %v after the reader caught up", d)
+	}
+}
+
+// At the end of a slow link, a program that writes in bursts is sent as output first: the
+// whole snapshots that bring back the scrollback take no more than a part of what the link
+// takes, though every burst ends in a pause.
+func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
+	h, _ := pooled(t, screen.Limits{}, Limits{})
+	id := termID()
+	h.create(id)
+	ty, f := h.typist(id)
+	// A scrollback worth sending.
+	want := flood(t, ty, 8000)
+	h.settled(id, want, f)
+	f.mu.Lock()
+	o0, s0, w0 := f.output, f.screenBytes, f.wholeBytes
+	f.mu.Unlock()
+	// About 200 KB a second.
+	f.rest.Store(int64(5 * time.Millisecond))
+	if err := ty.Input([]byte(h.script("bursts.sh", `n=0; while [ $n -lt 40 ]; do yes "burst line $n, as long as a line of a build log that names a file and what was done to it" | head -n 300; sleep 0.05; n=$((n+1)); done; echo bursts-$((1))-done`) + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	// The end may come as output or in a snapshot.
+	waitFor(t, "the bursts to end", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return bytes.Contains(f.text, []byte("bursts-1-done")) || bytes.Contains(f.lastSnap, []byte("bursts-1-done"))
+	})
+	f.mu.Lock()
+	out, screens, wholes := f.output-o0, f.screenBytes-s0, f.wholeBytes-w0
+	f.mu.Unlock()
+	t.Logf("output %d bytes, screens alone %d, whole snapshots %d", out, screens, wholes)
+	if screens == 0 {
+		t.Fatal("the reader never fell behind: the test shows nothing")
+	}
+	if wholes > (int(out)+screens+wholes)/3 {
+		t.Errorf("whole snapshots took %d of the %d bytes sent: the scrollback is in the way of the output", wholes, int(out)+screens+wholes)
+	}
+	// Once the program has stopped, the link has the time: the scrollback comes.
+	waitFor(t, "the scrollback once the program stopped", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return bytes.Contains(f.lastWhole, []byte("bursts-1-done")) && bytes.Contains(f.lastWhole, []byte("burst line 30,"))
+	})
 }

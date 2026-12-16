@@ -480,8 +480,8 @@ func skipped(t *testing.T, c context.Context, client *ptyholder.Client, home str
 		defer mu.Unlock()
 		return failed != nil || at == uint64(len(want))
 	})
-	// One sent the screen alone while the program wrote is sent the whole once it stops: the
-	// last snapshot is the one after which nothing more comes.
+	// One sent the screen alone while the program wrote is sent the whole once the program has
+	// stopped for a second: the last snapshot is the one after which nothing more comes.
 	for n := -1; ; {
 		mu.Lock()
 		now := len(snaps)
@@ -490,7 +490,7 @@ func skipped(t *testing.T, c context.Context, client *ptyholder.Client, home str
 			break
 		}
 		n = now
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(1500 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()

@@ -49,10 +49,11 @@ func (s *Screen) TryTurn() (done func(), ok bool) {
 // Composed is Snapshot for a caller that has the turn.
 func (s *Screen) Composed() []byte { return s.composed(false) }
 
-// ComposedScreen is Composed without the scrollback, and without the
-// primary screen under a full-screen program's: the screen as it shows,
-// for a reader that already has a screen drawn and is to be drawn this one
-// at once. What it leaves out comes in a whole snapshot after it.
+// ComposedScreen is Composed without the scrollback: the screen as it
+// shows, and under a full-screen program's the primary screen without its
+// scrollback, for a reader that already has a screen drawn and is to be
+// drawn this one at once. What it leaves out comes in a whole snapshot
+// after it.
 func (s *Screen) ComposedScreen() []byte { return s.composed(true) }
 
 func (s *Screen) composed(only bool) (out []byte) {
@@ -81,9 +82,7 @@ func (s *Screen) composed(only bool) (out []byte) {
 			s.p.plant("snapshot", s.t)
 			i := 0
 			if s.t.alternate() {
-				if !only {
-					out = s.under(out)
-				}
+				out = s.under(out, only)
 				i = 1
 			}
 			if only {
@@ -121,7 +120,7 @@ func (s *Screen) composed(only bool) (out []byte) {
 // the primary screen, which a browser then shows empty once the full-screen
 // program leaves; the terminal itself is as it was, and so is the next
 // snapshot's chance.
-func (s *Screen) under(out []byte) (res []byte) {
+func (s *Screen) under(out []byte, only bool) (res []byte) {
 	head := len(out)
 	eng, err := s.p.engine()
 	if err != nil {
@@ -157,7 +156,7 @@ func (s *Screen) under(out []byte) (res []byte) {
 	if c.alternate() {
 		return out
 	}
-	return s.compose(c, &s.saved[0], true, out)
+	return s.composeRows(c, &s.saved[0], true, only, out)
 }
 
 // compose appends t's active screen.
@@ -187,7 +186,9 @@ func (s *Screen) composeRows(t *term, saved *savedCursor, under, only bool, out 
 	if !wrap {
 		t.setMode(modeWraparound, true)
 	}
-	if only {
+	if only && under {
+		out = append(t.activeScreen(s.cols, s.rows, extrasScreen&^extraRegion, out), s.region...)
+	} else if only {
 		out = t.activeScreen(s.cols, s.rows, extrasScreen, out)
 	} else if under {
 		// The library's one scroll region is the alternate screen's

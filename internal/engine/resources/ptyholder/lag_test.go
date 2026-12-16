@@ -102,7 +102,7 @@ func TestASlowConnectionLagsByTimeNotBytes(t *testing.T) {
 		t.Errorf("30 KiB waiting for a subscriber at 400 KB a second did not make it fall behind")
 	}
 	// Writes the kernel takes at once: no measure of a pace, and the whole lag again.
-	for range 100 {
+	for range fastBytes*lag/4000 + 1 {
 		s.drained(4000, 0)
 	}
 	if s.lag() != lag {

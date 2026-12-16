@@ -15,7 +15,7 @@ const T = RES.termA;
 /** Must match connection.js's STREAM_WINDOW. */
 const WINDOW = 1 << 20;
 /** Must match term.js's RESYNC.gatherMax: a resync gathered up to this before it is drawn as it comes. */
-const GATHER = 960 << 10;
+const GATHER = 8 << 20;
 
 async function host(q: string): Promise<number> {
   const r = await fetch(`${HOST_API}/snapshot?${q}`);
@@ -298,11 +298,18 @@ test('scrolled up, what waits for the bottom is bounded: past HOLD.max it is dra
   await expect(rows(f)).not.toContainText('[session ended]');
 });
 
-test('a snapshot larger than the stream\'s window arrives under its flow control', async ({ page }) => {
+test('a snapshot larger than the stream\'s window arrives under its flow control, and over a drawn screen never puts it in the loading state', async ({ page }) => {
   test.slow();
   const f = await attached(page);
+  await f.evaluate(() => {
+    const el = document.getElementById('terminal');
+    const w = window as unknown as { __loading: boolean };
+    w.__loading = false;
+    if (el) new MutationObserver(() => { if (el.classList.contains('lem-loading')) w.__loading = true; }).observe(el, { attributes: true });
+  });
   await host('do=fresh&lines=60000');
   await expect(rows(f)).toContainText('live after fresh', { timeout: 60_000 });
+  expect(await f.evaluate(() => (window as unknown as { __loading: boolean }).__loading), 'a terminal that showed its screen was put in the loading state').toBe(false);
   const s = await termStats(f);
   expect(s.written, 'the snapshot was under a window: nothing proven').toBeGreaterThan(WINDOW);
   // A resync too large to draw at once hands xterm what was gathered of it, and then a window.

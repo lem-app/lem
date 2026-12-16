@@ -423,11 +423,12 @@ export const SNAPSHOT_END = '\x18';
 // A snapshot that replaces a screen already drawn (the engine skipped output a slow browser
 // could not keep up with) is gathered whole and drawn at once inside synchronized output, so
 // the old screen stays until the new one is complete: nothing flickers, and on a slow link no
-// half-drawn screen shows while the rest arrives. One larger than this is drawn as a first
-// snapshot is, with the grid hidden: xterm would hold more than a window unparsed, and xterm
-// ends synchronized output by itself a second after it began, which parsing more can take. The
-// frame turns synchronized output on only for this: a program's own is never honoured.
-export const RESYNC = Object.freeze({ gatherMax: 960 << 10, syncOn: '\x1b[?2026h', syncOff: '\x1b[?2026l' });
+// half-drawn screen shows while the rest arrives, and a terminal that shows its screen is never
+// put in the loading state. gatherMax bounds what is gathered: a whole snapshot of a full
+// scrollback is far under it. Only one larger is drawn as a first snapshot is, with the grid
+// hidden. The frame turns synchronized output on only for this: a program's own is never
+// honoured.
+export const RESYNC = Object.freeze({ gatherMax: 8 << 20, syncOn: '\x1b[?2026h', syncOff: '\x1b[?2026l' });
 
 // While the person has scrolled up in the history, a snapshot that would replace it waits, with
 // everything after it, until they are back at the bottom: their place and selection stay. What

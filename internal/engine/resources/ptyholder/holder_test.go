@@ -396,6 +396,11 @@ type follower struct {
 	exit  *Event
 	err   error
 	done  chan struct{}
+	// Snapshots of the screen alone and whole ones, and the bytes of each, from a counted
+	// screen; the last whole one's text.
+	screens, wholes         int
+	screenBytes, wholeBytes int
+	lastWhole, lastSnap     []byte
 }
 
 func follow(v *View) *follower {
@@ -424,6 +429,15 @@ func follow(v *View) *follower {
 				f.count, f.hash, f.text = g, hsh, nil
 				f.cols, f.rows, f.title, f.held = ev.Cols, ev.Rows, ev.Title, ev.Held
 				f.snaps++
+				f.lastSnap = ev.Data
+				if bytes.Contains(ev.Data, []byte(screenMark)) {
+					f.screens++
+					f.screenBytes += len(ev.Data)
+				} else {
+					f.wholes++
+					f.wholeBytes += len(ev.Data)
+					f.lastWhole = ev.Data
+				}
 			case EventOutput:
 				f.hash = fnv(f.hash, ev.Data)
 				f.count += uint64(len(ev.Data))
