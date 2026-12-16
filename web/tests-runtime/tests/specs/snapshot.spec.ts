@@ -300,6 +300,16 @@ test('with something selected at the bottom, a fresh snapshot waits until the se
   expect((await buffer(f)).lines).not.toContain('fresh $ live after fresh');
   await f.evaluate(() => (window as unknown as T).__lemT.term.clearSelection());
   await expect.poll(async () => (await buffer(f)).lines.slice(-2), { timeout: 10_000 }).toEqual(['fresh $ live after fresh', '$ ']);
+  // A key typed ends the wait, though the selection survives it, as it does a Shift.
+  await f.evaluate(() => {
+    const term = (window as unknown as T).__lemT.term;
+    term.select(0, term.buffer.active.baseY, 4);
+  });
+  await host('do=fresh&lines=30');
+  await page.waitForTimeout(300);
+  expect((await buffer(f)).lines).not.toContain('fresh-30 of 30');
+  await page.keyboard.press('Shift');
+  await expect.poll(async () => (await buffer(f)).lines.includes('fresh-30 of 30'), { timeout: 2_000 }).toBe(true);
 });
 
 test('scrolled up, what waits for the bottom is bounded: past HOLD.max it is drawn', async ({ page }) => {

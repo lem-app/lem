@@ -152,20 +152,16 @@ const (
 	paceSpan = 100 * time.Millisecond
 	// A connection that takes this many lags of bytes with hardly a wait takes all it is given.
 	fastBytes = 8
-	// A pace measured longer ago than this, while the connection has kept up since, says
-	// nothing of it now.
-	paceKept = time.Second
 	// A write that waited this long waited for the link; a shorter one found room.
 	blocked = 100 * time.Microsecond
-	// Whatever is measured, scrollback owed to a subscriber that keeps up comes within this.
-	wholeMost = 5 * time.Second
-	// A subscriber sent the screen alone is owed the whole once it has kept up this long; a
-	// whole one goes no sooner than wholeGap after the last, and takes no more than one part
-	// in wholeShare of what the subscriber's connection takes (see wholeDue).
-	keptUp     = 100 * time.Millisecond
-	wholeGuess = 1 << 20
-	wholeGap   = time.Second
-	wholeShare = 4
+	// A subscriber sent the screen alone is owed the whole once it has kept up this long. One
+	// that falls behind again after a whole one waits wholeTimes as long as that one took to
+	// be taken, twice that the next time, up to wholeWaitMost; once it has kept up wholeReset
+	// after a whole one, it starts again (see wholeDue).
+	keptUp        = 100 * time.Millisecond
+	wholeTimes    = 3
+	wholeWaitMost = time.Minute
+	wholeReset    = 30 * time.Second
 	// A guest is given a snapshot no more often than this while the program writes.
 	guestResyncGap = time.Second
 	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
@@ -304,13 +300,15 @@ type sub struct {
 	pace      float64
 	paceBytes int64
 	paceTook  time.Duration
-	// Bytes it took at once, and when its pace was last measured.
+	// Bytes it took at once.
 	freeBytes int64
-	paceAt    time.Time
 	// Its last snapshot was the screen alone, and it is owed the whole (whole): the scrollback
-	// it skipped. Since when it has been owed it, and when the last whole one was written.
-	screenOnly, whole    bool
-	owedSince, wholeDone time.Time
+	// it skipped. When the last whole one began to be written and when it was, how long it
+	// took to be taken, and how many times it fell behind again soon after one.
+	screenOnly, whole     bool
+	wholeBegan, wholeDone time.Time
+	wholeTook             time.Duration
+	backoff               int
 	// Nothing follows what is queued.
 	last bool
 	gone bool
@@ -372,37 +370,28 @@ func (s *sub) drained(n int, took time.Duration) {
 	s.paceBytes += int64(n)
 	s.paceTook += took
 	if s.paceTook >= paceSpan {
-		s.pace, s.paceAt = float64(s.paceBytes)/s.paceTook.Seconds(), time.Now()
+		s.pace = float64(s.paceBytes) / s.paceTook.Seconds()
 		s.paceBytes, s.paceTook, s.freeBytes = 0, 0, 0
 	}
 }
 
 // wholeDue says whether s, sent the screen alone, may be sent the whole now. It has kept up
-// for keptUp, it is wholeGap since the last whole one, and the whole one is no more than one
-// part in wholeShare of what its connection has taken since it was first owed it. Live output
-// comes first: the scrollback is paid for when the link can afford it, and within wholeMost
-// whatever its pace was measured at.
+// for keptUp. The first whole one after it fell behind comes then. One that falls behind again
+// soon after a whole one waits wholeTimes as long as that one took to be taken, and twice as
+// long for each time more, up to wholeWaitMost: history is paid for, and what is live comes
+// first, at whatever pace the link takes it.
 func (s *sub) wholeDue(now time.Time) bool {
 	if !s.screenOnly || s.stale || s.last || now.Sub(s.lastSnap) < keptUp {
 		return false
 	}
-	if !s.wholeDone.IsZero() && now.Sub(s.wholeDone) < wholeGap {
-		return false
-	}
-	if now.Sub(s.t.lastFeed) >= wholeGap || now.Sub(s.owedSince) >= wholeMost {
-		// The program has stopped, and the link has nothing else to do; or it has been owed
-		// long enough that no estimate holds it back further.
+	if s.backoff == 0 || s.wholeDone.IsZero() {
 		return true
 	}
-	if s.pace <= 0 || now.Sub(s.paceAt) >= paceKept {
-		// Its pace is not known, or was measured while it was behind and not since: it is
-		// owed the whole a while, the time a pace takes to be measured.
-		return now.Sub(s.owedSince) >= wholeGap
+	wait := wholeWaitMost
+	if s.backoff < 20 {
+		wait = min(wait, wholeTimes*s.wholeTook<<(s.backoff-1))
 	}
-	// As large as the terminal's last whole one; before one is known, as large as the output,
-	// up to wholeGuess.
-	size := max(s.t.snapSize, min(int64(s.t.total), wholeGuess))
-	return now.Sub(s.owedSince).Seconds()*s.pace/wholeShare >= float64(size)
+	return now.Sub(s.wholeDone) >= wait
 }
 
 // wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
@@ -918,7 +907,12 @@ func (t *term) give(s *sub, sh *shot, now time.Time, last bool) bool {
 		}
 		to.synced, to.lastSnap = true, now
 		if sh.screen && !to.screenOnly {
-			to.owedSince = now
+			// Behind again: soon after a whole one, it waits longer for the next.
+			if !to.wholeDone.IsZero() && now.Sub(to.wholeDone) < wholeReset {
+				to.backoff++
+			} else {
+				to.backoff = 0
+			}
 		}
 		to.screenOnly = sh.screen
 		if !sh.screen {
@@ -1104,6 +1098,9 @@ func (s *sub) run() {
 			f = jsonFrame(msgTaken, takenMsg{Bytes: s.taken})
 			s.taken = 0
 		case s.shot != nil:
+			if s.shotAt == 0 && !s.shot.screen {
+				s.wholeBegan = time.Now()
+			}
 			f = s.shot.frames[s.shotAt]
 			s.shotAt++
 			s.snapBytes -= int64(len(f))
@@ -1153,7 +1150,12 @@ func (s *sub) run() {
 		if s.release() {
 			s.lastSnap = time.Now()
 			if sh != nil && !sh.screen {
-				s.wholeDone = s.lastSnap
+				// How long it took to be taken: what the writes waited, or, where buffers
+				// ahead took it at once, what it takes at the pace output is taken at.
+				s.wholeDone, s.wholeTook = s.lastSnap, s.lastSnap.Sub(s.wholeBegan)
+				if s.pace > 0 {
+					s.wholeTook = max(s.wholeTook, time.Duration(float64(sh.size)/s.pace*float64(time.Second)))
+				}
 			}
 		}
 		t.mu.Unlock()

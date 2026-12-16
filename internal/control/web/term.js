@@ -3113,8 +3113,13 @@ function main() {
         return b.type === 'normal' && b.viewportY < b.baseY;
     };
     // A resync waits while the person is scrolled up, or has something selected: their place
-    // and their selection stay. A selection holds it for HOLD.selectionMs at the most.
-    const keepsPlace = (s) => scrolledUp() || (term.hasSelection() && (s.heldAt === 0 || performance.now() - s.heldAt < HOLD.selectionMs));
+    // and their selection stay. A selection holds it for HOLD.selectionMs at the most, and a key
+    // typed ends the wait: what is typed is echoed at once.
+    let lastKey = -Infinity;
+    window.addEventListener('keydown', (e) => {
+        if (e.isTrusted) lastKey = performance.now();
+    }, { capture: true, passive: true });
+    const keepsPlace = (s) => scrolledUp() || (term.hasSelection() && lastKey < (s.heldAt || performance.now()) && (s.heldAt === 0 || performance.now() - s.heldAt < HOLD.selectionMs));
     // What waits for a person scrolled up (HOLD) is credited a little at a time, and handed to
     // the stream again, already credited, once they are back at the bottom.
     const holdTick = (s) => {

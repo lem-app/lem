@@ -1149,53 +1149,91 @@ func TestAReaderThatKeptUpIsSentTheScrollbackThoughTheProgramNeverPauses(t *test
 	}
 }
 
-// At the end of a slow link, a program that writes in bursts is sent as output first: the
-// whole snapshots that bring back the scrollback take no more than a part of what the link
-// takes, though every burst ends in a pause.
+// At the end of a slow link, a program that writes in bursts is sent as output first: after
+// the first whole snapshot, those that bring back the scrollback take no more than a third of
+// the bytes, or of the time, whether the bursts are a twentieth of a second apart, half a
+// second or two seconds, and every pause is one.
 func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
-	h, _ := pooled(t, screen.Limits{}, Limits{})
-	id := termID()
-	h.create(id)
-	ty, f := h.typist(id)
-	// A scrollback worth sending.
-	want := flood(t, ty, 8000)
-	h.settled(id, want, f)
-	f.mu.Lock()
-	o0, s0, w0 := f.output, f.screenBytes, f.wholeBytes
-	f.mu.Unlock()
-	// About 200 KB a second.
-	f.rest.Store(int64(5 * time.Millisecond))
-	if err := ty.Input([]byte(h.script("bursts.sh", `n=0; while [ $n -lt 40 ]; do yes "burst line $n, as long as a line of a build log that names a file and what was done to it" | head -n 300; sleep 0.05; n=$((n+1)); done; echo bursts-$((1))-done`) + "\n")); err != nil {
-		t.Fatal(err)
+	for _, gap := range []string{"0.05", "0.5", "2"} {
+		t.Run(gap, func(t *testing.T) {
+			h, _ := pooled(t, screen.Limits{}, Limits{})
+			id := termID()
+			h.create(id)
+			ty, f := h.typist(id)
+			// A scrollback worth sending.
+			want := flood(t, ty, 8000)
+			h.settled(id, want, f)
+			// About 200 KB a second: it rests 5 ms for every KiB.
+			const rate = 1024 / 0.005
+			f.rest.Store(int64(5 * time.Millisecond))
+			g, _ := strconv.ParseFloat(gap, 64)
+			// 1500 lines are some 140 KB, more than may wait for a reader: it falls behind.
+			bursts := int(20/(g+0.05)) + 1
+			began := time.Now()
+			if err := ty.Input([]byte(h.script("bursts.sh", fmt.Sprintf(`n=0; while [ $n -lt %d ]; do yes "burst line $n, as long as a line of a build log that names a file and what was done to it" | head -n 1500; sleep %s; n=$((n+1)); done; echo bursts-$((1))-done`, bursts, gap)) + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			// The end may come as output or in a snapshot.
+			waitFor(t, "the bursts to end", func() bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return bytes.Contains(f.text, []byte("bursts-1-done")) || bytes.Contains(f.lastSnap, []byte("bursts-1-done"))
+			})
+			end := time.Now()
+			f.mu.Lock()
+			var first time.Time
+			var out uint64
+			wholes := 0
+			for _, w := range f.wholeLog {
+				if w.at.Before(began) {
+					continue
+				}
+				if first.IsZero() {
+					first, out = w.at, w.output
+					continue
+				}
+				wholes += w.n
+			}
+			out = f.output - out
+			screens := f.screens
+			f.mu.Unlock()
+			if screens == 0 {
+				t.Fatal("the reader never fell behind: the test shows nothing")
+			}
+			if first.IsZero() {
+				t.Logf("no whole snapshot while the program wrote; %d bytes of output", out)
+			} else {
+				took := time.Duration(float64(wholes) / rate * float64(time.Second))
+				after := end.Sub(first)
+				t.Logf("after the first whole snapshot: %d bytes of output, %d of whole snapshots taking %v of %v", out, wholes, took, after)
+				if wholes*3 > (int(out)+wholes)*1 && took*3 > after {
+					t.Errorf("whole snapshots took %d of %d bytes and %v of %v: the scrollback is in the way of the output", wholes, int(out)+wholes, took, after)
+				}
+			}
+			if !first.IsZero() {
+				// It came while the program wrote; the next may wait up to a minute.
+				return
+			}
+			// None came while the program wrote: it comes once the program has stopped.
+			waitFor(t, "the scrollback after the program stopped", func() bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return bytes.Contains(f.lastWhole, []byte("bursts-1-done"))
+			})
+		})
 	}
-	// The end may come as output or in a snapshot.
-	waitFor(t, "the bursts to end", func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return bytes.Contains(f.text, []byte("bursts-1-done")) || bytes.Contains(f.lastSnap, []byte("bursts-1-done"))
-	})
-	f.mu.Lock()
-	out, screens, wholes := f.output-o0, f.screenBytes-s0, f.wholeBytes-w0
-	f.mu.Unlock()
-	t.Logf("output %d bytes, screens alone %d, whole snapshots %d", out, screens, wholes)
-	if screens == 0 {
-		t.Fatal("the reader never fell behind: the test shows nothing")
-	}
-	if wholes > (int(out)+screens+wholes)/3 {
-		t.Errorf("whole snapshots took %d of the %d bytes sent: the scrollback is in the way of the output", wholes, int(out)+screens+wholes)
-	}
-	// Once the program has stopped, the link has the time: the scrollback comes.
-	waitFor(t, "the scrollback once the program stopped", func() bool {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return bytes.Contains(f.lastWhole, []byte("bursts-1-done")) && bytes.Contains(f.lastWhole, []byte("burst line 30,"))
-	})
 }
 
 // A typist that fell behind once, in a burst, and then keeps up with a program that writes a
 // little at a time, faster than a millisecond apart, is sent its scrollback within a few
-// seconds: the program's trickle is not taken for the pace of its link.
+// seconds, whether it reads fast or slowly: the program's trickle is no measure of its link.
 func TestATrickleIsNotTakenForTheLinksPace(t *testing.T) {
+	for _, after := range []time.Duration{0, 2 * time.Millisecond} {
+		t.Run(fmt.Sprintf("reading at %v a KiB", after), func(t *testing.T) { trickle(t, after) })
+	}
+}
+
+func trickle(t *testing.T, after time.Duration) {
 	h, _ := pooled(t, screen.Limits{}, Limits{})
 	id := termID()
 	h.create(id)
@@ -1207,7 +1245,7 @@ func TestATrickleIsNotTakenForTheLinksPace(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the screen alone", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.screens > 0 })
-	f.rest.Store(0)
+	f.rest.Store(int64(after))
 	waitFor(t, "the ticks", func() bool { return f.saw("tick ") })
 	began := time.Now()
 	for {

@@ -401,6 +401,14 @@ type follower struct {
 	screens, wholes         int
 	screenBytes, wholeBytes int
 	lastWhole, lastSnap     []byte
+	// Each whole snapshot as it came: when, its size, and the output before it.
+	wholeLog []wholeSeen
+}
+
+type wholeSeen struct {
+	at     time.Time
+	n      int
+	output uint64
 }
 
 func follow(v *View) *follower {
@@ -437,6 +445,7 @@ func follow(v *View) *follower {
 					f.wholes++
 					f.wholeBytes += len(ev.Data)
 					f.lastWhole = ev.Data
+					f.wholeLog = append(f.wholeLog, wholeSeen{at: time.Now(), n: len(ev.Data), output: f.output})
 				}
 			case EventOutput:
 				f.hash = fnv(f.hash, ev.Data)
