@@ -586,7 +586,12 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			cols, _ := st.syn["cols"].(float64)
 			rows, _ := st.syn["rows"].(float64)
 			if s.openFrames(id, int(cols), int(rows)) {
-				s.send(id, flagSYN, []byte(`{"frames":{"v":1},"copy":true}`))
+				// Program copy as the same engine's byte stream says it (beta's reply has none).
+				reply := `{"frames":{"v":1}}`
+				if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
+					reply = `{"frames":{"v":1},"copy":true}`
+				}
+				s.send(id, flagSYN, []byte(reply))
 				termOpened(s, id, res)
 				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 				return

@@ -163,6 +163,7 @@ test('a drag over a program that tracks the mouse sends it wheel reports at the 
 });
 
 test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback, and types nothing', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'a drag at a shell scrolls xterm.js\'s own scrollback; with the rows it opens the history ("rows: a drag at a shell prompt")');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'lines', 'line-200');
   const g = await grid(f);
@@ -182,6 +183,7 @@ test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback,
 // text on every redraw: from a node out of the document they reach no
 // ancestor, so the frame listens on that node too.
 test('a drag that starts on text, which the first redraw replaces, scrolls all the way', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'xterm.js\'s own scrollback, as above');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'lines', 'line-200');
   const g = await grid(f);
@@ -510,6 +512,7 @@ const viewLineY = (f: Frame, text: string) =>
   }, text);
 
 test('a drag at tmux\'s shell prompt opens the history view with the text under the finger staying under it; no keys, no tag 5', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'tmux keeps its shell on the alternate screen; with the rows the history is the primary screen\'s ("rows: a drag at a shell prompt")');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   const g = await grid(f);
@@ -544,6 +547,7 @@ test('a drag at tmux\'s shell prompt opens the history view with the text under 
 });
 
 test('a flick at tmux\'s shell prompt coasts on in the history view, and typing goes live with the key', async ({ page, browserName }) => {
+  test.skip(ROWS_ON, 'tmux\'s shell on the alternate screen, as above');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   const g = await grid(f);
@@ -583,4 +587,38 @@ test('screens: the terminal on a phone, at 14 px and at the default', async ({ p
   await run(page, g, 'ruler', 'ruler done');
   await page.screenshot({ path: './results/screens/mobile-terminal-14px.png' });
   await g.evaluate(() => localStorage.removeItem('lem.term.font.v1'));
+});
+
+// With the rows on there is no tmux: these say once, for the rows, what a thumb does that the
+// tag 5 specs above say for tmux's pane.
+test('rows: a drag at a shell prompt opens the history view; nothing typed, no tag 5', async ({ page, browserName }) => {
+  test.skip(!ROWS_ON, 'the rows\' own; with xterm.js the specs above say it');
+  const { f, finger } = await phoneShell(page, browserName);
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const t = Date.now();
+  await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 9.5 * ch });
+  await expect(f.locator('.lem-history')).toBeVisible();
+  expect(JSON.stringify(await typedSince(t)), 'the drag typed into the shell').toBe('""');
+  expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
+});
+
+test('rows: a fast drag over a full-screen program goes to it as cursor keys, a few, never the history', async ({ page, browserName }) => {
+  test.skip(!ROWS_ON, 'the rows\' own; with xterm.js the specs above say it');
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  await run(page, f, 'fullscreen', 'full screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  const rows = Math.min(20, g.rows - 6);
+  const t = Date.now();
+  await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + (2.5 + rows) * ch }, { steps: rows, stepMs: 2, pauseMs: 100 });
+  await expect.poll(async () => ((await typedSince(t)).match(/\x1b[[O]A/g) ?? []).length, { message: 'no cursor keys reached the program' }).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  const keys = ((await typedSince(t)).match(/\x1b[[O][AB]/g) ?? []).length;
+  expect(keys, 'more keys than rows dragged: the drag flooded the program').toBeLessThanOrEqual(rows);
+  await expect(f.locator('.lem-history')).toBeHidden();
+  expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
 });

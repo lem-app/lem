@@ -21,6 +21,8 @@ import { mouseReport, wheelKeys } from './draw-input.js';
 import { linkAt } from './draw-text.js';
 
 export const ROWS_KEY = 'lem.term.rows.v1';
+// On a Mac, Option over a program that reads the mouse selects, as xterm.js's option says.
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 // A program's copy and the bell, on a stream of frames.
 const TAG_COPY = 12, TAG_BELL = 13;
 // A copy one byte past what term.js takes, in base64: what it says no to with its own word.
@@ -54,6 +56,8 @@ const MODE_SEQ = [
     [Modes.keypad, '\x1b=', '\x1b>'],
     [Modes.bracketedPaste, '\x1b[?2004h', '\x1b[?2004l'],
     [Modes.focusReports, '\x1b[?1004h', '\x1b[?1004l'],
+    // Which screen shows: xterm.js turns a wheel or a drag on the alternate one into cursor keys.
+    [Modes.altScreen, '\x1b[?1049h', '\x1b[?1049l'],
 ];
 
 const MOUSE_OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l';
@@ -204,7 +208,7 @@ export class RowsView {
         // mouse too: its own events stop at the rows while the program has the mouse.
         for (const t of ['mousedown', 'mousemove', 'mouseup']) {
             r.root.addEventListener(t, (e) => {
-                if (!this.view && (r.view.mouse & 7) !== 0 && !e.shiftKey) e.stopPropagation();
+                if (!this.view && (r.view.mouse & 7) !== 0 && !e.shiftKey && !(MAC && e.altKey)) e.stopPropagation();
             }, true);
         }
         term.textarea?.addEventListener('focus', this.onFocus = () => r.setFocused(true));
@@ -466,7 +470,7 @@ export class RowsView {
     // them; with Shift held the mouse selects instead.
     mouse(e, kind) {
         const r = this.r;
-        if (r === null || this.view || (r.view.mouse & 7) === 0 || e.shiftKey) return;
+        if (r === null || this.view || (r.view.mouse & 7) === 0 || e.shiftKey || (MAC && e.altKey)) return;
         const { x, y } = r.cellAt(e.clientX, e.clientY);
         const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
         e.stopPropagation();

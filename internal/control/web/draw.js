@@ -35,6 +35,8 @@ const SIDE_MAX = 8192, AREA_MAX = 16 << 20;
 const PRESS_MS = 350;
 const BLINK_MS = 600;
 const CLICK_MS = 500;
+// On a Mac Option selects over a program that reads the mouse, as Shift does elsewhere.
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
 // markRows marks the rows of cells a to b (not included) as drawn over.
 function markRows(d, cols, a, b) {
@@ -272,6 +274,8 @@ export class RowRenderer {
         }
         this.stats.frames++;
         if (changed === null) this.keyFrame = true;
+        // Out of sight nothing is drawn, but the cells and the screen reader's text keep up.
+        if (!this.visible || document.visibilityState === 'hidden') this.sync();
         this.request();
         return true;
     }
@@ -462,7 +466,7 @@ export class RowRenderer {
 
     // A program that reads the mouse has it; Shift takes it back for selecting.
     mouseTaken(e) {
-        return (this.view.mouse & 7) !== 0 && !e.shiftKey;
+        return (this.view.mouse & 7) !== 0 && !e.shiftKey && !(MAC && e.altKey);
     }
 
     down(e) {
