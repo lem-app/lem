@@ -7,6 +7,8 @@
 // own reading of it, so that the two cannot be made to disagree.
 package vtparse
 
+import "encoding/binary"
+
 // State is a state of xterm.js's escape-sequence parser.
 type State uint8
 
@@ -215,7 +217,52 @@ type Tracker struct {
 // sequence and any character.
 func (t *Tracker) Ground() bool { return t.st == Ground && !t.dec.Pending() }
 
+// Feed follows p. Between sequences, with no character begun, every ASCII
+// byte but ESC leaves the parser where it is, so a run of them is passed over
+// eight bytes at a time; the rest is read a code point at a time.
 func (t *Tracker) Feed(p []byte) {
+	for i := 0; i < len(p); i++ {
+		if t.st == Ground && t.dec.need == 0 {
+			i += quiet(p[i:])
+			if i == len(p) {
+				return
+			}
+		}
+		c, ok, again := t.dec.Byte(p[i])
+		if again {
+			i--
+			continue
+		}
+		if ok {
+			t.st = Step(t.st, c)
+		}
+	}
+}
+
+// quiet is how many bytes at the start of p are ASCII and not ESC.
+func quiet(p []byte) int {
+	const (
+		ones = 0x0101010101010101
+		high = 0x8080808080808080
+		escs = 0x1b1b1b1b1b1b1b1b
+	)
+	i := 0
+	for ; i+8 <= len(p); i += 8 {
+		v := binary.LittleEndian.Uint64(p[i:])
+		// A byte past ASCII, or a byte that is ESC: a zero byte of v^escs.
+		x := v ^ escs
+		if (v|((x-ones)&^x))&high != 0 {
+			break
+		}
+	}
+	for ; i < len(p) && p[i] < 0x80 && p[i] != 0x1b; i++ {
+	}
+	return i
+}
+
+// feedSlow is Feed a code point at a time: what the run over quiet bytes is
+// held to.
+func (t *Tracker) feedSlow(p []byte) {
 	for i := 0; i < len(p); i++ {
 		c, ok, again := t.dec.Byte(p[i])
 		if again {
