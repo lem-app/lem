@@ -299,9 +299,25 @@ func (t *term) rowsScreen() framer {
 }
 
 // rowsNext is the subscription's next frame, for its writer. mu is not held.
-func (s *sub) rowsNext(force bool) ([]byte, time.Duration) {
+func (s *sub) rowsNext(force bool) (p []byte, wait time.Duration) {
 	scr := s.t.rowsScreen()
+	defer s.t.contain()
 	return s.rows.next(scr, time.Now(), force)
+}
+
+// contain is deferred where the screen is asked for frames, pages and finds outside the
+// terminal's reader: a screen that panics there ends its own terminal and no other, as one
+// that panics with output does (call).
+func (t *term) contain() {
+	if recover() == nil {
+		return
+	}
+	t.scrMu.Lock()
+	t.mu.Lock()
+	after := t.fail()
+	t.mu.Unlock()
+	t.scrMu.Unlock()
+	after()
 }
 
 // rowsBackend is a backend that sends frames.
@@ -450,7 +466,11 @@ func (t *term) lastFrames() map[*sub][][]byte {
 	out := map[*sub][][]byte{}
 	now := time.Now()
 	for _, s := range subs {
-		out[s] = s.rows.final(scr, now)
+		func() {
+			// The terminal is ending: a screen that panics now has no last frame to give.
+			defer func() { _ = recover() }()
+			out[s] = s.rows.final(scr, now)
+		}()
 	}
 	return out
 }

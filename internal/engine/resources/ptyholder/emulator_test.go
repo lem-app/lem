@@ -44,7 +44,17 @@ type counted struct {
 	hash   uint64
 	// What was handed on after ground.
 	after []byte
+	// The output held screenPanicsFrames or screenPanicsPages: making a frame, or a page,
+	// panics.
+	panics, pagePanics atomic.Bool
 }
+
+// The output at which a counted screen's frames, or its pages, panic.
+const (
+	screenPanicsFrames = "PANIC1FRAMES"
+	screenPanicsPages  = "PANIC1PAGES"
+)
+
 
 func countedScreens(emulator NewScreen) NewScreen {
 	return func(cols, rows uint16) (Screen, error) {
@@ -57,6 +67,12 @@ func countedScreens(emulator NewScreen) NewScreen {
 }
 
 func (c *counted) Write(p []byte) ([]byte, uint64) {
+	if bytes.Contains(p, []byte(screenPanicsFrames)) {
+		c.panics.Store(true)
+	}
+	if bytes.Contains(p, []byte(screenPanicsPages)) {
+		c.pagePanics.Store(true)
+	}
 	out, g := c.Screen.Write(p)
 	c.after = append(c.after, out...)
 	if d := g - c.ground; g > c.ground && d <= uint64(len(c.after)) {

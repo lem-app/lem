@@ -73,6 +73,17 @@ func readAnswers(t *testing.T, v *View, ack bool) *answers {
 	return a
 }
 
+func (a *answers) ended() bool { return a.failure() != "" }
+
+func (a *answers) failure() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.err == nil {
+		return ""
+	}
+	return a.err.Error()
+}
+
 func (a *answers) of(id uint32) []screen.Answer {
 	a.mu.Lock()
 	defer a.mu.Unlock()

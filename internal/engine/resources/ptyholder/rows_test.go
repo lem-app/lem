@@ -202,6 +202,9 @@ func TestRowsWithoutAcksStopAtTheBound(t *testing.T) {
 
 // The tests' counted screen makes frames as the emulator's does.
 func (c *counted) FrameWith(epoch, since uint64, fresh, digest bool) ([]byte, uint64, error) {
+	if c.panics.Load() {
+		panic("planted in the frames")
+	}
 	return c.Screen.(framer).FrameWith(epoch, since, fresh, digest)
 }
 
@@ -374,7 +377,12 @@ func TestRowsPiecesWithOtherMessagesBetween(t *testing.T) {
 }
 
 // And it answers history and find as the emulator's does.
-func (c *counted) Page(a screen.Ask) (screen.Answer, error) { return c.Screen.(historyScreen).Page(a) }
+func (c *counted) Page(a screen.Ask) (screen.Answer, error) {
+	if c.pagePanics.Load() {
+		panic("planted in a page")
+	}
+	return c.Screen.(historyScreen).Page(a)
+}
 func (c *counted) NewFind(needle string) *screen.Find {
 	return c.Screen.(historyScreen).NewFind(needle)
 }

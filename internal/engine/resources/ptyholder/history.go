@@ -121,12 +121,15 @@ func (a *asker) run() {
 			if scr == nil {
 				continue
 			}
-			switch q.Kind {
-			case screen.AskPage:
-				a.page(scr, q)
-			case screen.AskFind:
-				a.find(scr, q)
-			}
+			func() {
+				defer a.s.t.contain()
+				switch q.Kind {
+				case screen.AskPage:
+					a.page(scr, q)
+				case screen.AskFind:
+					a.find(scr, q)
+				}
+			}()
 		}
 	}
 }
