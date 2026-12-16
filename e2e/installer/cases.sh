@@ -325,7 +325,7 @@ check "fresh: ~/.tmux.conf was not read: the server runs Lem's config" bash -c \
 # `lem install` started the engine, and the engine its user's holder: a
 # transient unit of the user manager, asked for from lem-engine.service,
 # which runs with NoNewPrivileges. The shell is made through the holder's own
-# client (the fixture), since the engine's terminals are not on it yet.
+# client (the fixture): the cases have no control plane to ask the engine through.
 echo "==> holder: started by the engine, a transient unit of its own"
 HSOCK="$RUN/lem-holder/holder.sock"
 holder_pid() { show lem-pty-holder.service MainPID; }
@@ -346,8 +346,8 @@ else
   dump
   su -l "$U" -c 'systemctl --user status lem-engine.service lem-pty-holder.service --no-pager -n 20' </dev/null 2>&1 | sed 's/^/       | /'
 fi
-check "holder: it is this release's lem, run as the holder on the socket in the runtime directory" bash -c \
-  "test \"$(exe_of "${hpid:-0}")\" = $LIB/0.1.0/lem && tr '\0' ' ' </proc/${hpid:-0}/cmdline | grep -q ' pty-holder $HSOCK \$'"
+check "holder: it is this release's lem, run as the holder with the terminals' memory bounds, on the socket in the runtime directory" bash -c \
+  "test \"$(exe_of "${hpid:-0}")\" = $LIB/0.1.0/lem && tr '\0' ' ' </proc/${hpid:-0}/cmdline | grep -q ' pty-holder --terminal-memory=16777216 --machine-memory=536870912 $HSOCK \$'"
 check "holder: its control group is its own unit's, not the engine's" bash -c \
   "grep -q '/lem-pty-holder\.service\$' /proc/${hpid:-0}/cgroup && ! grep -q 'lem-engine' /proc/${hpid:-0}/cgroup"
 check "holder: it is not the engine's child or in its process group" bash -c \
