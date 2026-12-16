@@ -120,15 +120,6 @@ readonly -a BITBANG_DERIVED=(
   'internal/engine/session/session.go'
   'internal/engine/session/session_test.go'
   'internal/engine/session/video.go'
-  'internal/engine/streamtype/shell.go'
-  'internal/engine/streamtype/shell_lifecycle_test.go'
-  'internal/engine/streamtype/shell_mirror_test.go'
-  'internal/engine/streamtype/shell_platform_other.go'
-  'internal/engine/streamtype/shell_platform_unix.go'
-  'internal/engine/streamtype/shell_platform_windows.go'
-  'internal/engine/streamtype/shell_pty_drain_unix_test.go'
-  'internal/engine/streamtype/shell_restricted_test.go'
-  'internal/engine/streamtype/shell_windows_test.go'
   'internal/engine/streamtype/streamtype.go'
 )
 declare -A IMPORTED=()

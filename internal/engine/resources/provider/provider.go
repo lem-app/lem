@@ -6,7 +6,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"sort"
 
@@ -49,20 +48,6 @@ const (
 	AttachView    AttachMode = "view"
 )
 
-type AttachCommand struct {
-	Argv []string
-	Env  []string
-	// The window's own size, so a viewer never resizes it: tmux sizes a window by an ignore-size
-	// client when no other is attached.
-	Cols, Rows uint16
-	// tmux's attach client makes its terminal raw itself; until it runs, a cooked PTY turns an
-	// early ^C, ^Z, ^\ or ^D into a signal or end of file.
-	Raw bool
-	// tmux before 3.3 flushes its terminal's unread input (tcflush TCIOFLUSH) as it goes raw,
-	// so keys sent before its first output were lost.
-	HoldInput bool
-}
-
 type TerminalProvider interface {
 	Capabilities(ctx context.Context) Capabilities
 	// Idempotent on id: an existing lem-<id> returns its status.
@@ -70,50 +55,7 @@ type TerminalProvider interface {
 	Observe(ctx context.Context, recorded map[string]resource.TerminalLocal) (map[string]resource.TerminalStatus, []string, error)
 	// Idempotent: an absent session returns nil.
 	Stop(ctx context.Context, id string) error
-	Attach(ctx context.Context, id string, mode AttachMode) (AttachCommand, error)
 	Adopt(ctx context.Context, id string) (resource.TerminalStatus, error)
-}
-
-// The provider escapes whatever its multiplexer would interpret.
-type TerminalNotifier interface {
-	Notify(ctx context.Context, id, text string) error
-}
-
-// An error, or not being able to tell, ends every view attachment.
-type ViewerGuard interface {
-	CheckViewers(ctx context.Context) error
-}
-
-type ViewSizer interface {
-	ViewSize(ctx context.Context, id string) (cols, rows uint16, err error)
-}
-
-type TerminalScroller interface {
-	Scroll(ctx context.Context, id string, lines int) error
-}
-
-type TerminalHistory interface {
-	History(ctx context.Context, id string) (History, error)
-}
-
-// tmux does not pass on OSC 52, so the panes are watched. A query is never emitted and nothing
-// is kept; emit's slice is valid only during the call.
-type TerminalCopies interface {
-	CopiesSupported(ctx context.Context) bool
-	WatchCopies(ctx context.Context, id string, started func(CopyInput), emit func(pane string, b64 []byte)) error
-	PaneVisible(ctx context.Context, id, pane string) (bool, error)
-}
-
-type CopyInput interface {
-	Input()
-}
-
-var ErrCopiesUnsupported = errors.New("program copy is not supported by this tmux")
-
-type History struct {
-	Text []byte
-	Alt  bool
-	Cut  bool
 }
 
 type Target struct {

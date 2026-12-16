@@ -59,9 +59,6 @@ func TestProviderLifecycle(t *testing.T) {
 	if cols, rows, err := p.ViewSize(c, id); err != nil || cols != 90 || rows != 20 {
 		t.Errorf("view size: %d %d %v", cols, rows, err)
 	}
-	if _, err := p.Attach(c, id, provider.AttachView); resource.CodeOf(err) != resource.ErrUnsupported {
-		t.Errorf("attach by command: %v", err)
-	}
 
 	// A terminal the engine has no record of is an orphan, and can be adopted.
 	stray := termID()

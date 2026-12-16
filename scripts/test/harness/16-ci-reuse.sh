@@ -58,7 +58,7 @@ cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its refer
   fx "repos/$CR_REPO/actions/runs/$id" "{\"id\":$id,\"conclusion\":\"$c\",\"referenced_workflows\":[$(IFS=,; echo "${w[*]}")]}"
 }
 cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artifacts\":[$(for t in "${@:2}"; do printf '{"name":"gate-tested-tree-%s"},' "$t"; done | sed 's/,$//')]}"; }
-CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go (harness tests);go-full / go (tmux 3.8);go-full / go (tmux 3.2a);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
+CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go (harness tests);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
 CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
   local green="$2" j c
@@ -224,7 +224,7 @@ check "ci-reuse: the newest by time decides, whatever the list's order" proven g
 gate_red() { cr_jobs 101 "${CR_FULL/;gate;/;}"; }
 secure "the run's gate job not green" gate gate_red
 
-shard_red() { cr_conclude 'go-full / go (tmux 3.8)' failure; }
+shard_red() { cr_conclude 'go-full / go (harness tests)' failure; }
 secure "a shard of the suite failed beside its verdict green" suite-jobs shard_red
 gate_only() { cr_jobs 101 "$CR_GATEONLY"; }
 secure "the queue ran the gate only" suite gate_only
@@ -244,7 +244,7 @@ cr_jobs 101 "$CR_FULL"
 cr_conclude 'bundle / bundle verdict' failure
 check "ci-reuse: the suite's verdict failed, its shards green: runs" unproven bundle
 cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
-cr_conclude 'go-full / go (tmux 3.8)' failure
+cr_conclude 'go-full / go (harness tests)' failure
 check "ci-reuse: a shard failed and no verdict (a run from before them): runs" unproven go
 cr_jobs 101 "$CR_FULL"
 cr_conclude 'runtime (chromium 7/8)' failure
@@ -303,7 +303,7 @@ fg_id() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w {p
 fg_suite_of() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 == w && $2 != "-" {print $2}'; }
 fg_shards() { # workflow: the jobs its run holds beside the ones the table names
   case "$1" in
-    go.yml) printf '%s\n' go 'go (tmux 3.8)' 'go (tmux 3.2a)' ;;
+    go.yml) printf '%s\n' go 'go (harness tests)' 'go -race (engine, installer)' ;;
     e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
     runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
@@ -365,10 +365,10 @@ fg_base
 fg_suite go.yml skipped skipped
 check "full-green: go's verdict skipped with its shards (a proven reuse): refused, though proven" not green_full
 fg_base
-{ fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (tmux 3\.8)${FT}success\$/go (tmux 3.8)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
+{ fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (harness tests)${FT}success\$/go (harness tests)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
 check "full-green: a shard of go failed and no verdict (a run from before them): refused" not green_full
 fg_base
-{ fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (tmux 3\.8)${FT}success\$/go (tmux 3.8)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
+{ fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}success/; s/^go (harness tests)${FT}success\$/go (harness tests)${FT}failure/"; printf 'reuse / tested on its pull request? (go)\tsuccess\n'; } | fg_rows "$(fg_id go.yml)"
 check "full-green: a shard of go failed beside its verdict green: refused" not green_full
 # A schedule run: its reuse caller job skipped, recorded as one job `reuse`.
 fg_sched() { # [shards' conclusion] [verdict's conclusion]: go.yml's run a schedule's

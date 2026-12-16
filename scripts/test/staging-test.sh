@@ -237,7 +237,7 @@ export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="
 # shards_of WORKFLOW: the jobs its run holds beside the ones lem-green names.
 shards_of() {
   case "$1" in
-    go.yml) printf '%s\n' go 'go (tmux 3.8)' 'go (tmux 3.2a)' ;;
+    go.yml) printf '%s\n' go 'go (harness tests)' 'go -race (engine, installer)' ;;
     e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
     runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
@@ -258,7 +258,7 @@ api() {
     mapfile -t -O "${#js[@]}" js < <(shards_of "$wf")
     for j in "${js[@]}"; do
       c=success
-      [ "$st" = jobred ] && [ "$j" = "go (tmux 3.2a)" ] && c=failure
+      [ "$st" = jobred ] && [ "$j" = "go -race (engine, installer)" ] && c=failure
       CHECK=$((CHECK + 1))
       printf '%s\t%s\t%s\t%s\n' "$SUITE" "$j" "$c" "$CHECK" >>"$checks"
     done
@@ -349,25 +349,25 @@ skip() {
     awk -F'\t' -v OFS='\t' -v k="$k" -v j="$j" '$1 == k && $2 == j {$3 = "skipped"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
   done
 }
-skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
+skip "$GO" go "go (harness tests)" "go -race (engine, installer)"
 check "reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$E2E" "e2e (chromium:1/6)"
 check "reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$DASH" dashboard
 check "reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-skip "$GO" go "go (tmux 3.8)" "go (tmux 3.2a)"
+skip "$GO" go "go (harness tests)" "go -race (engine, installer)"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$8 = 2} {print}' "$T/runs.tsv" >"$T/runs.a2"
 check "reused suite: skipped in run attempt 2 is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a2"
 awk -F'\t' -v OFS='\t' -v k="$GO" '$2 == k {$8 = "-"} {print}' "$T/runs.tsv" >"$T/runs.a0"
 check "reused suite: skipped in a run of unknown attempt is not green" fails_with lgx "$T/jobs.skip" "$T/runs.a0"
-skip "$GO" "go (tmux 3.8)" "go (tmux 3.2a)"
+skip "$GO" "go (harness tests)" "go -race (engine, installer)"
 printf '%s\tgo\tfailure\t4000\n' "$GO" >>"$T/jobs.skip"
 check "reused suite: skipped beside a job with an attempt that failed (its latest green) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-skip "$GO" "go (tmux 3.8)"
-awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.2a)" {$3 = "cancelled"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+skip "$GO" "go (harness tests)"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go -race (engine, installer)" {$3 = "cancelled"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
 check "reused suite: skipped beside a cancelled job is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
-skip "$GO" "go (tmux 3.8)"
-awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
+skip "$GO" "go (harness tests)"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (harness tests)" {$3 = "neutral"} {print}' "$T/jobs.skip" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.skip"
 check "reused suite: a job of an unknown conclusion is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 # GitHub never expands a matrix skipped whole: it lists one job under the
 # unexpanded name.
@@ -437,10 +437,10 @@ check "verdicts: go.yml's verdict failed, every shard green, is not green" fails
 verdict "$GO" cancelled
 check "verdicts: go.yml's verdict cancelled is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 verdict "$GO" -
-awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (harness tests)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
 check "verdicts: a shard of go.yml failed and no verdict (a run from before them) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 verdict "$GO" success
-awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (tmux 3.8)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
+awk -F'\t' -v OFS='\t' -v k="$GO" '$1 == k && $2 == "go (harness tests)" {$3 = "failure"} {print}' "$T/jobs.v" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.v"
 check "verdicts: a shard of go.yml failed beside its verdict green is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
 verdict "$E2E" success skipped
 check "verdicts: e2e.yml's shards skipped beside its verdict green (suite -) is not green" fails_with lgx "$T/jobs.v" "$T/runs.tsv"
@@ -455,14 +455,14 @@ sched() {
 }
 sched
 check "schedule: go.yml's run with \`reuse\` skipped, every shard and its verdict green, is green" lgx "$T/jobs.s" "$T/runs.s"
-sched "go (tmux 3.8)" skipped
+sched "go (harness tests)" skipped
 check "schedule: ... with a shard skipped is not green" fails_with lgx "$T/jobs.s" "$T/runs.s"
 sched "go verdict" skipped
 check "schedule: ... with its verdict skipped is not green" fails_with lgx "$T/jobs.s" "$T/runs.s"
 cp "$T/jobs.tsv" "$T/jobs.rerun"
-printf '%s\tgo (tmux 3.8)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
+printf '%s\tgo (harness tests)\tfailure\t3999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose older attempt failed and newest (highest id) passed is green" lgx "$T/jobs.rerun" "$T/runs.tsv"
-printf '%s\tgo (tmux 3.2a)\tfailure\t9999\n' "$GO" >>"$T/jobs.rerun"
+printf '%s\tgo -race (engine, installer)\tfailure\t9999\n' "$GO" >>"$T/jobs.rerun"
 check "green rule: a job whose newest attempt failed is not green" fails_with lgx "$T/jobs.rerun" "$T/runs.tsv"
 grep -v $'\tgo verdict\t' "$T/jobs.tsv" >"$T/jobs.x" && mv "$T/jobs.x" "$T/jobs.tsv"
 check "green rule: a run green without its verdict is not green" fails_with lg "${C[2]}"

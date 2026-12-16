@@ -24,7 +24,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/units"
 )
 
 type unit struct {
@@ -72,7 +72,7 @@ func main() {
 		if err := userManager(rt); err != nil {
 			log.Fatal(err)
 		}
-		conf, err := resources.Units.ReadFile("units/tmux.conf")
+		conf, err := units.FS.ReadFile("tmux.conf")
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func main() {
 }
 
 func load(name, rt, cfg string) (*unit, error) {
-	b, err := resources.Units.ReadFile("units/" + name)
+	b, err := units.FS.ReadFile(name)
 	if err != nil {
 		return nil, err
 	}

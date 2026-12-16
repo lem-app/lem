@@ -30,7 +30,7 @@
 # The inner loop (a test selection) keeps the Go build cache in a volume of
 # this checkout's, lem-go-cache-<checkout id>. A run's tests can write anything
 # into it and a later run would link it, so its result is never evidence: the
-# full run, the race and tmux modes, CI and release builds mount no such volume.
+# full run, the race modes, CI and release builds mount no such volume.
 #
 # Only RACE_CP and RACE_ENGINE run under -race: the rest of the module,
 # imported upstream code, is not race-clean.
@@ -46,8 +46,6 @@
 #   LEM_GO_TEST_RACE=0 scripts/go-test.sh     # without the race pass
 #   LEM_GO_TEST_DARWIN=0 scripts/go-test.sh   # without the darwin cross-build
 #   LEM_GO_TEST_RACE=cp scripts/go-test.sh    # only the race pass over RACE_CP (=engine: RACE_ENGINE)
-#   LEM_GO_TEST_TMUX=3.8a scripts/go-test.sh  # only the tmux and terminal-sharing tests, on that
-#                                             # tmux release (docker/go.Dockerfile TMUX); 3.2a the oldest
 #   LEM_GO_TEST_CPUS=64 LEM_GO_TEST_MEMORY=96g scripts/go-test.sh
 #                                             # a larger share of the machine for one run
 
@@ -60,18 +58,13 @@ cd "$REPO_ROOT"
 
 # The run uses the image by the ID just built: a build elsewhere moving the tag
 # cannot change what runs.
-TMUX_RELEASE="${LEM_GO_TEST_TMUX:-}"
 RACE="${LEM_GO_TEST_RACE:-1}"
 case "$RACE" in 0 | 1 | cp | engine) ;; *) echo "LEM_GO_TEST_RACE is 0, 1, cp or engine, not $RACE" >&2; exit 2 ;; esac
 RACE_CP="./internal/protocol/... ./internal/cp/..."
 RACE_ENGINE="./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
 DARWIN="${LEM_GO_TEST_DARWIN:-1}"
 case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
-case "$TMUX_RELEASE" in
-  "") IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}" ;;
-  3.2a|3.7a|3.8|3.8a) IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID-tmux$TMUX_RELEASE}" ;;
-  *) echo "LEM_GO_TEST_TMUX: no pinned tarball for tmux $TMUX_RELEASE (docker/go.Dockerfile)" >&2; exit 2 ;;
-esac
+IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}"
 NETWORK="lem-go-test-$$"
 CONTAINER="lem-go-test-$$"
 SCRATCH=(--tmpfs /tmp:rw,exec,nosuid,nodev,size=4g)
@@ -122,7 +115,7 @@ CACHE=()
 CACHE_VOLUME=
 CACHE_MAX_MB="${LEM_GO_CACHE_MAX_MB:-8192}"
 case "$CACHE_MAX_MB" in '' | *[!0-9]*) echo "LEM_GO_CACHE_MAX_MB is a number of MB, not $CACHE_MAX_MB" >&2; exit 2 ;; esac
-if [ "$SELECT" = 1 ] && [ -z "$TMUX_RELEASE" ] && [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+if [ "$SELECT" = 1 ] && [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
   CACHE_VOLUME="lem-go-cache-$LEM_CHECKOUT_ID"
   docker volume create --label "$LEM_LABEL=go-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     "$CACHE_VOLUME" >/dev/null
@@ -142,10 +135,10 @@ PRELUDE='if [ -n "$CACHE_VOLUME" ]; then s="$(du -sm "$GOCACHE" | cut -f1)"
 IIDFILE="$(mktemp)"
 
 lem_builder
-mapfile -t DEPS < <(lem_deps_contexts docker/go.Dockerfile "TMUX=$TMUX_RELEASE")
+mapfile -t DEPS < <(lem_deps_contexts docker/go.Dockerfile)
 lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --iidfile "$IIDFILE" \
-  --build-arg TMUX="$TMUX_RELEASE" "${DEPS[@]}" \
+  "${DEPS[@]}" \
   --file docker/go.Dockerfile --tag "$IMAGE" .
 IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
@@ -252,24 +245,6 @@ trap 'exit 143' INT TERM HUP
 sweep_networks
 create_network
 echo "==> network $NETWORK $SUBNET"
-
-if [ -n "$TMUX_RELEASE" ]; then
-  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
-    --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
-    --network "$NETWORK" \
-    --security-opt no-new-privileges \
-    "${SCRATCH[@]}" "${LIMITS[@]}" \
-    "$IMAGE_ID" \
-    sh -c 'set -e
-      echo "==> $(tmux -V)"
-      echo "==> go vet ./internal/engine/resources/..."; go vet ./internal/engine/resources/...
-      echo "==> go test -race ./internal/engine/resources/internal/tmux/..."
-      go test -race -count=1 "$@" ./internal/engine/resources/internal/tmux/...
-      echo "==> go test -race ./internal/engine/resources/ (terminals, views, sharing)"
-      go test -race -count=1 -run "Terminal|View|Guest|Typist|Share|Presence|Scroll|Follow|Copies|ProgramCopy" "$@" ./internal/engine/resources/' \
-    go-test "$@"
-  exit 0
-fi
 
 if [ "$RACE" = cp ] || [ "$RACE" = engine ]; then
   if [ "$RACE" = cp ]; then RACE_PKGS="$RACE_CP"; else RACE_PKGS="$RACE_ENGINE"; fi

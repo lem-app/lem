@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-package tmux
+package hostuser
 
 import (
 	"context"
@@ -11,11 +11,11 @@ import (
 )
 
 func TestParseMasterPasswd(t *testing.T) {
-	a, err := parseMasterPasswd([]byte("runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash\n"), 501)
+	a, err := ParseMasterPasswd([]byte("runner:********:501:20::0:0:Anka:/Users/runner:/bin/bash\n"), 501)
 	if err != nil || a != (Account{UID: 501, Home: "/Users/runner", Shell: "/bin/bash"}) {
 		t.Fatalf("%+v %v", a, err)
 	}
-	a, err = parseMasterPasswd([]byte("lemspike2:********:502:20::0:0:Lem Spike Two:/Users/lemspike2:/bin/zsh\n"), 502)
+	a, err = ParseMasterPasswd([]byte("lemspike2:********:502:20::0:0:Lem Spike Two:/Users/lemspike2:/bin/zsh\n"), 502)
 	if err != nil || a.Home != "/Users/lemspike2" || a.Shell != "/bin/zsh" {
 		t.Fatalf("%+v %v", a, err)
 	}
@@ -27,7 +27,7 @@ func TestParseMasterPasswd(t *testing.T) {
 		"alice:********:501:20::0:0::/Users/alice:/bin/zsh\n",
 		"alice:********:501:20::0:0:::/Users/alice:/bin/zsh\n",
 	} {
-		a, err := parseMasterPasswd([]byte(line), 501)
+		a, err := ParseMasterPasswd([]byte(line), 501)
 		if err != nil || a != (Account{UID: 501, Home: "/Users/alice", Shell: "/bin/zsh"}) {
 			t.Errorf("%q: %+v %v", line, a, err)
 		}
@@ -55,7 +55,7 @@ func TestParseMasterPasswd(t *testing.T) {
 		"runner:********:501:20::0:x:Anka:/Users/runner:/bin/bash\n",        // expire not a number
 		"501:********:502:20::0:0:a user named 501:/Users/501:/bin/zsh\n",   // id -P 501 found a user named 501
 	} {
-		if a, err := parseMasterPasswd([]byte(bad), 501); err == nil {
+		if a, err := ParseMasterPasswd([]byte(bad), 501); err == nil {
 			t.Errorf("accepted %q: %+v", bad, a)
 		}
 	}
@@ -71,16 +71,16 @@ func TestLookupAccountBSD(t *testing.T) {
 	}
 	noHome := home("", 0, errors.New("must not be asked"))
 	ctx := context.Background()
-	if a, err := lookupAccountBSD(ctx, 501, idOut(good, nil), noHome); err != nil || a.Shell != "/bin/bash" {
+	if a, err := LookupAccountBSD(ctx, 501, idOut(good, nil), noHome); err != nil || a.Shell != "/bin/bash" {
 		t.Fatalf("id -P: %+v %v", a, err)
 	}
-	fallback := Account{UID: 501, Home: "/Users/runner", Shell: fallbackShell}
+	fallback := Account{UID: 501, Home: "/Users/runner", Shell: FallbackShell}
 	for name, idP := range map[string]func(context.Context) ([]byte, error){
 		"id -P fails (directory offline)": idOut("", errors.New("exit status 1")),
 		"a user named 501":                idOut("501:********:502:20::0:0:x:/Users/501:/bin/zsh\n", nil),
 		"garbage":                         idOut("garbage\n", nil),
 	} {
-		a, err := lookupAccountBSD(ctx, 501, idP, home("/Users/runner", 501, nil))
+		a, err := LookupAccountBSD(ctx, 501, idP, home("/Users/runner", 501, nil))
 		if err != nil || a != fallback {
 			t.Errorf("%s: %+v %v", name, a, err)
 		}
@@ -92,7 +92,7 @@ func TestLookupAccountBSD(t *testing.T) {
 		"database: relative":  home("Users/runner", 501, nil),
 		"database: empty":     home("", 501, nil),
 	} {
-		if a, err := lookupAccountBSD(ctx, 501, bad, h); err == nil {
+		if a, err := LookupAccountBSD(ctx, 501, bad, h); err == nil {
 			t.Errorf("%s: accepted %+v", name, a)
 		}
 	}
@@ -101,7 +101,7 @@ func TestLookupAccountBSD(t *testing.T) {
 	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := lookupAccountBSD(short, 501, bad, func(uint32) (string, uint32, error) { <-hang; return "/Users/runner", 501, nil })
+	_, err := LookupAccountBSD(short, 501, bad, func(uint32) (string, uint32, error) { <-hang; return "/Users/runner", 501, nil })
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
 		t.Fatalf("hung directory: %v after %v", err, time.Since(start))
 	}
@@ -109,14 +109,14 @@ func TestLookupAccountBSD(t *testing.T) {
 
 func TestParseBootSessionUUID(t *testing.T) {
 	const s1 = "0D2444FC-8BAB-4C97-B82E-60A3CDC37283"
-	if got, err := parseBootSessionUUID(s1); err != nil || got != s1 {
+	if got, err := ParseBootSessionUUID(s1); err != nil || got != s1 {
 		t.Fatalf("%q %v", got, err)
 	}
-	if _, err := parseBootSessionUUID("0d2444fc-8bab-4c97-b82e-60a3cdc37283"); err != nil {
+	if _, err := ParseBootSessionUUID("0d2444fc-8bab-4c97-b82e-60a3cdc37283"); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"", "0D2444FC8BAB4C97B82E60A3CDC37283", "0D2444FC-8BAB-4C97-B82E-60A3CDC3728", "0D2444FC-8BAB-4C97-B82E-60A3CDC37283\n", "0D2444FC-8BAB-4C97-B82E-60A3CDC3728G", "0D2444FC+8BAB-4C97-B82E-60A3CDC37283"} {
-		if _, err := parseBootSessionUUID(bad); err == nil {
+		if _, err := ParseBootSessionUUID(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}

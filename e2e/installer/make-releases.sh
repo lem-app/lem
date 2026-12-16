@@ -72,7 +72,7 @@ echo "==> test releases (lem_testkeys, signed by test key A)"
 release 0.1.0 v0.1.0
 release 0.2.0 v0.2.0
 release 0.3.0 v0.3.0 \
-  'printf "%s\n" "# Installer harness: this release changed its engine unit." >>internal/engine/resources/internal/tmux/units/lem-engine.service'
+  'printf "%s\n" "# Installer harness: this release changed its engine unit." >>internal/units/lem-engine.service'
 
 # variant NAME VERSION MODE FORMAT-STATE FORMATS: a release whose lem is
 # fakelem (mode MODE, writing state.json in schema FORMAT-STATE), packed
@@ -95,7 +95,7 @@ variant() {
   cp "$base/install.sh" "$d/install.sh"
   printf '%s\n' "$formats" >"$W/formats-$name"
   "$W/lem-release" manifest -version "$v" -commit "$(printf '%040d' 4)" -date "$DATE" \
-    -formats "$W/formats-$name" -units "$SRC/internal/engine/resources/internal/tmux/units" \
+    -formats "$W/formats-$name" -units "$SRC/internal/units" \
     -dir "$d" -o "$d/lem-release.txt" install.sh "lem_${v}_linux_amd64.tar.gz" "lem_${v}_linux_arm64.tar.gz"
   sign "$d" "$v"
 }

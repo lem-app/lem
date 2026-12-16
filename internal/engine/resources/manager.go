@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
-	"github.com/lem-app/lem/internal/engine/resources/internal/tmux"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -27,8 +26,6 @@ import (
 )
 
 type AppUpstream = loopback.Upstream
-
-var Units = tmux.Units
 
 type Config struct {
 	MachineID string
@@ -292,9 +289,6 @@ func (noHolder) Observe(context.Context, map[string]resource.TerminalLocal) (map
 	return nil, nil, errNoHolder
 }
 func (noHolder) Stop(context.Context, string) error { return errNoHolder }
-func (noHolder) Attach(context.Context, string, provider.AttachMode) (provider.AttachCommand, error) {
-	return provider.AttachCommand{}, errNoHolder
-}
 func (noHolder) Adopt(context.Context, string) (resource.TerminalStatus, error) {
 	return resource.TerminalStatus{}, errNoHolder
 }

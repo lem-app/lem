@@ -19,27 +19,17 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 )
 
-// The terminal server receives the resolved string, never the input. refuse names a path the
-// server could not take literally; nil refuses none.
-func ResolveCwd(in string, uid uint32, home string, refuse func(string) bool) (string, error) {
-	if refuse == nil {
-		refuse = func(string) bool { return false }
-	}
+// The terminal server receives the resolved string, never the input.
+func ResolveCwd(in string, uid uint32, home string) (string, error) {
 	if in == "" {
 		in = home
 	}
 	if !filepath.IsAbs(in) {
 		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd must be an absolute path", in)
 	}
-	if refuse(in) {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd contains a character that is not allowed", in)
-	}
 	resolved, err := filepath.EvalSymlinks(in)
 	if err != nil {
 		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd does not exist", err.Error())
-	}
-	if refuse(resolved) {
-		return "", resource.Errorf(resource.ErrInvalidArgument, "cwd contains a character that is not allowed", resolved)
 	}
 	fi, err := os.Stat(resolved)
 	if err != nil || !fi.IsDir() {

@@ -78,12 +78,12 @@ check "skip guard: \`if: false\` on macos.yml's job fails" \
   skip_plant macos.yml "s/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/    if: false/"
 check "skip guard: an added \`&& vars.X == 'true'\` on installer.yml's job fails" \
   skip_plant installer.yml "0,/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/s//    if: \${{ !cancelled() \&\& needs.reuse.outputs.proven != 'true' \&\& vars.X == 'true' }}/"
-check "skip guard: the condition removed from go.yml's \`go (tmux 3.8)\` fails" \
-  skip_plant go.yml '/^  go-tmux:$/,/^    if:/{/^    if:/d}'
+check "skip guard: the condition removed from go.yml's \`go (harness tests)\` fails" \
+  skip_plant go.yml '/^  go-harness:$/,/^    if:/{/^    if:/d}'
 check "skip guard: a second job condition in bundle.yml fails" \
   skip_plant bundle.yml "/^    if: \${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}\$/a\\    if: false"
-check "skip guard: \`if: false\` before the reuse condition of go.yml's \`go (tmux 3.8)\` fails" \
-  skip_plant go.yml '/^  go-tmux:$/,/^    if:/{/^    if:/s/^/    if: false\n/}'
+check "skip guard: \`if: false\` before the reuse condition of go.yml's \`go (harness tests)\` fails" \
+  skip_plant go.yml '/^  go-harness:$/,/^    if:/{/^    if:/s/^/    if: false\n/}'
 check "skip guard: a chained job in macos-installer.yml on an added condition fails" \
   skip_plant macos-installer.yml "0,/needs.release.result == 'success' }}\$/s//needs.release.result == 'success' \&\& vars.X == 'true' }}/"
 check "skip guard: a reuse job asking for another suite (go.yml) fails" \
