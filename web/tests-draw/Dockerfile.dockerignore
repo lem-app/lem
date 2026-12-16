@@ -5,6 +5,7 @@
 !internal/
 !protocol/vectors/rows-v1.json
 !protocol/vectors/rows-history-v1.json
+!protocol/vectors/wire/terminal-frames-copy.json
 !web/tests-draw/
 !web/tests-runtime/tests/package.json
 !web/tests-runtime/tests/pnpm-lock.yaml
