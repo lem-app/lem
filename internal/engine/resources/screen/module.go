@@ -94,7 +94,12 @@ func newEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 // compileEngine is newEngine after the checksum.
 func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	ctx := context.Background()
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(uint32(maxBytes/pageSize)))
+	// The runtime refuses growth past its own limit without asking the
+	// instance's memory (linear), which would then not know it was refused,
+	// and a screen would go wrong unseen. So the runtime's limit is all a
+	// wasm32 memory can address, and linear refuses, and knows, past
+	// maxBytes.
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(1<<16))
 	fail := func(err error) (*engine, error) {
 		rt.Close(ctx)
 		return nil, err
@@ -161,6 +166,9 @@ type linear struct {
 	// open, up to max.
 	share uint64
 	open  bool
+	// The instance was refused memory it asked for since this was last
+	// cleared: the library may have gone on without what it wanted it for.
+	denied bool
 	// The reservation, where mapped: len is what was opened of it.
 	buf  []byte
 	held atomic.Uint64
@@ -184,6 +192,7 @@ func (l *linear) limit() uint64 {
 
 func (l *linear) Reallocate(size uint64) []byte {
 	if l.released || size > l.limit() {
+		l.denied = true
 		return nil
 	}
 	held := l.held.Load()
@@ -199,13 +208,13 @@ func (l *linear) Reallocate(size uint64) []byte {
 	}
 	if !l.draw(want - held) {
 		if want = size; !l.draw(want - held) {
-			l.full = true
+			l.full, l.denied = true, true
 			return nil
 		}
 	}
 	if !l.grow(size, want) {
 		l.p.give(want - held)
-		l.full = true
+		l.full, l.denied = true, true
 		return nil
 	}
 	l.held.Store(want)
