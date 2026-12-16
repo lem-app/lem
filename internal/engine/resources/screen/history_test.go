@@ -394,7 +394,7 @@ func TestPagesBetweenFrames(t *testing.T) {
 		s.Write(fmt.Appendf(nil, "row %d\r\n", i))
 	}
 	var v View
-	take := func() {
+	take := func() int {
 		f, _, err := s.Frame(v.Epoch, v.Seq)
 		if err != nil {
 			t.Fatal(err)
@@ -407,20 +407,23 @@ func TestPagesBetweenFrames(t *testing.T) {
 		if d := differs(t, s, &v); d != "" {
 			t.Fatal(d)
 		}
+		return len(f)
 	}
 	take()
-	// Output, then a page, then the frame: the change is in it.
+	s.Write([]byte("y\x1b[m"))
+	alone := take()
+	// Output, then a page of the scrollback and of the screen's rows, then the frame.
 	s.Write([]byte("\x1b[3;1Hchanged under a page\x1b[m"))
 	page(t, s, Ask{Kind: AskPage, From: 100, Count: 50})
+	page(t, s, Ask{Kind: AskPage, From: 470, Count: 50})
 	take()
-	// A page alone: the frames' reader reads no row again.
-	page(t, s, Ask{Kind: AskPage, From: 200, Count: 50})
+	// A page alone: the frame of one key that follows is no larger for it.
+	page(t, s, Ask{Kind: AskPage, From: 480, Count: 30})
 	s.Write([]byte("x\x1b[m"))
-	take()
-	r := s.frames.Load()
-	t.Logf("rows read for a frame of one key after a page: %d of 20", r.lastRead)
-	if r.lastRead > 2 {
-		t.Errorf("a page had the frames' reader read %d rows again", r.lastRead)
+	after := take()
+	t.Logf("a frame of one key: %d bytes, %d after a page", alone, after)
+	if after > alone+8 {
+		t.Errorf("a frame of one key after a page: %d bytes, %d without", after, alone)
 	}
 }
 

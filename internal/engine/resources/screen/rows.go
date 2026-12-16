@@ -313,9 +313,12 @@ type rowState struct {
 	tokA, tokB, tokC []tok
 	// The styles looked up in this read, by page and number (stylesHold).
 	styleNow map[[2]uint32]Style
-	// The rows the last read read, for the tests.
-	lastRead int
 	raw      []uint64
+
+	// The screen's count of other render states brought up to the terminal, at this one's
+	// last update; and a read of every row asked for, for a whole frame or a digest.
+	rendersAt uint64
+	fresh     atomic.Bool
 
 	// The functions called for every row, found once.
 	fnMulti, fnGridRef, fnNextDirty, fnRowSet api.Function
@@ -358,6 +361,12 @@ func (s *Screen) FrameWith(epoch, since uint64, fresh, digest bool) (frame []byt
 	return s.frame(epoch, since, false, fresh, digest)
 }
 
+// FrameWhole is the whole screen for a reader that asked for it, under a number past have,
+// the last it was sent: every frame sent has its own, so that its ack names it alone.
+func (s *Screen) FrameWhole(epoch, have uint64, digest bool) (frame []byte, seq uint64, err error) {
+	return s.frameFrom(epoch, 0, have, false, false, digest)
+}
+
 // FrameNow is Frame that always makes a frame: for a reader at the last frame already, one
 // that changes nothing, under a new number. A subscription's first frame is one, so that a
 // reader that resumes on an idle screen is told it is where it was.
@@ -378,6 +387,14 @@ func (s *Screen) Whole(epoch, since uint64) bool {
 }
 
 func (s *Screen) frame(epoch, since uint64, now, fresh, digest bool) (frame []byte, seq uint64, err error) {
+	return s.frameFrom(epoch, since, 0, now, fresh, digest)
+}
+
+// frameFrom is frame; a frame whose number would be have or less is made anew past it.
+func (s *Screen) frameFrom(epoch, since, have uint64, now, fresh, digest bool) (frame []byte, seq uint64, err error) {
+	if r := s.frames.Load(); r != nil && (digest || s.Whole(epoch, since)) {
+		r.fresh.Store(true)
+	}
 	if err := s.readFor(now); err != nil {
 		return nil, 0, err
 	}
@@ -398,6 +415,8 @@ func (s *Screen) frame(epoch, since uint64, now, fresh, digest bool) (frame []by
 		if !fresh {
 			return nil, r.seq, nil
 		}
+		r.mint()
+	} else if have != 0 && epoch == r.epoch && r.seq <= have {
 		r.mint()
 	}
 	digest = digest || digestEvery == 0
@@ -521,7 +540,7 @@ func (s *Screen) readRows(now bool) {
 		default:
 		}
 	}()
-	if !s.releaseHeld() && r.m == s.m && r.off == s.off && r.read {
+	if !s.releaseHeld() && r.m == s.m && r.off == s.off && r.read && r.rendersAt == s.renders && !r.fresh.Load() {
 		return
 	}
 	t := s.t
@@ -548,6 +567,14 @@ func (s *Screen) readRows(now bool) {
 	} else {
 		r.heldSince = time.Time{}
 	}
+	// The library tells what changed to one render state only: once another has been
+	// brought up to the terminal (a page's), or a whole frame or a digest is to be made, this
+	// one is made again and reads every row, so that no change is missed, and nothing
+	// rests on what the library said changed.
+	if fresh := r.fresh.Swap(false); (fresh || r.rendersAt != s.renders) && r.rs != 0 && !moved {
+		m.call("ghostty_render_state_free", r.rs)
+		r.rs = 0
+	}
 	// A render state made again reads every row, as one of a new instance does.
 	if s.renderState(&r.rs) {
 		moved = true
@@ -557,6 +584,7 @@ func (s *Screen) readRows(now bool) {
 		r.read = false
 		return
 	}
+	r.rendersAt = s.renders
 	r.off = s.off
 	r.read = true
 	// at is only ever written here, so it is read here without mu.
@@ -618,7 +646,6 @@ func (s *Screen) readRows(now bool) {
 		}
 	}
 	r.at = at
-	r.lastRead = len(read)
 	for _, y := range read {
 		r.dirty[y] = true
 	}

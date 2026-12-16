@@ -246,6 +246,12 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 		h.reader = r
 	}
 	r := h.reader
+	// A render state of the page's own, made for it: the library would show one kept from
+	// the last page only what changed since in rows another reader has not read.
+	if r.rs != 0 {
+		m.call("ghostty_render_state_free", r.rs)
+		r.rs = 0
+	}
 	sb := int(t.scrollbackRows())
 	scroll := r.tmp + 224
 	defer func() {
@@ -260,6 +266,9 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 		m.put32(scroll+scrollValue, uint32(y0))
 		m.ok("ghostty_terminal_scroll_viewport", t.h, scroll)
 		s.renderState(&r.rs)
+		// What changed is told to one render state only: the frames' reader reads every row
+		// at its next read.
+		s.renders++
 		if !s.renderUpdate(&r.rs) {
 			// Refused memory: asked again later, the page is read then.
 			ans.Status, ans.Lines = HistoryBusy, nil

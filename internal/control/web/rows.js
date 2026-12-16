@@ -25,7 +25,7 @@ const CELL_EMPTY = 0, CELL_WIDE = 1, CELL_HEAD = 2, CELL_JOIN = 3;
 const CURSOR_KNOWN = 15;
 const MODES_KNOWN = 0xff;
 const SIDE_MAX = 1000, TITLE_MAX = 4096, STATUS_MAX = 4096, LINK_MAX = 2048;
-const STYLES_MAX = 4096, LINKS_MAX = 256, JOIN_MAX = 31, SHAPE_MAX = 3;
+const JOIN_MAX = 31, SHAPE_MAX = 3;
 const MOUSE_KNOWN = 0x3f, KITTY_KNOWN = 0x1f, ATTRS_KNOWN = 0x7ff;
 const RUN_TEXT_MAX = 4 + (JOIN_MAX + 1) * 4;
 const SEQ_MAX = 2 ** 35 - 1;
@@ -194,16 +194,17 @@ class Reader {
         this.fail(`${what} colour of kind ${tag}`);
     }
 
-    // tables reads the styles and links, no more of either than there are cells.
+    // tables reads the styles and links, no more of either than there are cells: each is used by
+    // a cell at least. What is kept of them is no more than the frame's bytes.
     tables(cells) {
-        const nstyles = this.uv(Math.min(STYLES_MAX, cells), 'styles');
+        const nstyles = this.uv(cells, 'styles');
         const styles = [];
         for (let i = 0; i < nstyles; i++) {
             const attrs = this.uv(ATTRS_KNOWN, 'attributes');
             const fg = this.color('fg'), bg = this.color('bg'), ul = this.color('underline');
             styles.push(Object.freeze({ attrs, fg, bg, ul }));
         }
-        const nlinks = this.uv(Math.min(LINKS_MAX, cells), 'links');
+        const nlinks = this.uv(cells, 'links');
         const links = [];
         for (let i = 0; i < nlinks; i++) {
             const l = this.text(LINK_MAX, 'link');

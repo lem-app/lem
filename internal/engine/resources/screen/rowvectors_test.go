@@ -104,6 +104,7 @@ func makeVectors(t *testing.T) rowVectors {
 		scenario(t, "keys patch their row", 30, 3, "$ echo hello", " world", "\b\b\b\b\b\x1b[K", "\x1b[1;3H\x1b[1mE", "\x1b[2;20Hfar out"),
 		scenario(t, "wide characters patched in half", 10, 2, "漢字漢字ab", "\x1b[1;2Hx", "\x1b[1;5H字", "\x1b[1;9H漢"),
 		scenario(t, "colours the program set", 12, 3, "\x1b]4;1;rgb:12/34/56\x1b\\\x1b[31mred", "\x1b]10;rgb:ff/ff/00\x1b\\\x1b]11;rgb:00/00/40\x1b\\", "\x1b]12;rgb:ff/00/ff\x1b\\", "\x1b]104;1\x1b\\\x1b]110\x1b\\"),
+		scenario(t, "every cell its own style, and many links", 80, 60, manyStyles(80, 60, 300)),
 		scenario(t, "a scroll and a status line", 16, 5, "1 one\r\n2 two\r\n3 three\r\n4 four\r\n\x1b[7m-- INSERT --\x1b[m",
 			"\x1b[1;4r\x1b[4;1H\n5 five\x1b[r\x1b[5;1H\x1b[7m-- INSERT -- 5\x1b[m"),
 	}
@@ -325,4 +326,25 @@ func TestRowVectors(t *testing.T) {
 		fmt.Printf("<<<VECTORS\n%s>>>VECTORS\n", out)
 		t.Fatalf("%s is not what this package makes; it is printed between <<<VECTORS and >>>VECTORS", vectorsFile)
 	}
+}
+
+// manyStyles paints every cell of a screen of cols by rows in a colour of its own, as a picture
+// in half blocks does, and gives links cells of their own.
+func manyStyles(cols, rows, links int) string {
+	var b strings.Builder
+	n := 0
+	for y := range rows {
+		fmt.Fprintf(&b, "\x1b[%d;1H", y+1)
+		for x := range cols {
+			if n < links {
+				fmt.Fprintf(&b, "\x1b]8;;l%d\x1b\\", n)
+			}
+			fmt.Fprintf(&b, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm\u2580", n&255, n>>8, x&255, y&255, x>>8, 7)
+			if n < links {
+				b.WriteString("\x1b]8;;\x1b\\")
+			}
+			n++
+		}
+	}
+	return b.String()
 }

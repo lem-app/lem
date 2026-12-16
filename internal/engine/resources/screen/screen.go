@@ -472,6 +472,8 @@ type Screen struct {
 	// before is not there after.
 	hist     *histState
 	restarts uint64
+	// Render states other than the frames' brought up to the terminal (rows.go).
+	renders uint64
 
 	used   atomic.Uint64
 	last   atomic.Uint64

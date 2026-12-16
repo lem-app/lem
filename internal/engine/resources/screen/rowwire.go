@@ -106,8 +106,6 @@ const (
 	wireTitleMax    = titleMax
 	wireStatusMax   = statusMax
 	wireLinkMax     = 2048
-	wireStylesMax   = 4096
-	wireLinksMax    = 256
 	wireJoinMax     = 31 // more characters of one cell
 	wireShapeMax    = 3
 	wireMouseKnown  = 0x3f
@@ -593,16 +591,18 @@ func digestOf(lines []Line, cols int) uint32 {
 	return h
 }
 
-// tables reads a frame's styles and links, no more of either than there are cells.
+// tables reads a frame's styles and links, no more of either than there are cells: each is
+// used by a cell at least, so that is the most any screen has. What is kept of them is no
+// more than the frame's bytes.
 func (r *frameReader) tables(cells uint64) ([]Style, []string) {
-	nstyles := int(r.uv(min(wireStylesMax, cells), "styles"))
+	nstyles := int(r.uv(cells, "styles"))
 	styles := make([]Style, 0, min(nstyles, len(r.b)))
 	for i := 0; i < nstyles && r.err == nil; i++ {
 		s := Style{Attrs: uint16(r.uv(wireStyleAttrsK, "attributes"))}
 		s.Fg, s.Bg, s.Underl = r.color("fg"), r.color("bg"), r.color("underline")
 		styles = append(styles, s)
 	}
-	nlinks := int(r.uv(min(wireLinksMax, cells), "links"))
+	nlinks := int(r.uv(cells, "links"))
 	links := make([]string, 0, min(nlinks, len(r.b)))
 	for i := 0; i < nlinks && r.err == nil; i++ {
 		l := r.text(wireLinkMax, "link")

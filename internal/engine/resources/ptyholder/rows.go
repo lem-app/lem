@@ -37,6 +37,7 @@ import (
 // from any goroutine, at the same time as it takes output.
 type framer interface {
 	FrameWith(epoch, since uint64, fresh, digest bool) (frame []byte, seq uint64, err error)
+	FrameWhole(epoch, have uint64, digest bool) (frame []byte, seq uint64, err error)
 	Whole(epoch, since uint64) bool
 	Epoch() uint64
 }
@@ -241,7 +242,16 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 			return nil, time.Second - now.Sub(p.keys[0])
 		}
 	}
-	f, seq, err := scr.FrameWith(p.epoch, since, p.first || force, now.Sub(p.digestAt) >= rowsDigestEvery)
+	digest := now.Sub(p.digestAt) >= rowsDigestEvery
+	var f []byte
+	var seq uint64
+	var err error
+	if p.whole {
+		// Under a number of its own: its ack names it alone.
+		f, seq, err = scr.FrameWhole(p.epoch, p.sent, digest)
+	} else {
+		f, seq, err = scr.FrameWith(p.epoch, since, p.first || force, digest)
+	}
 	if err != nil || f == nil {
 		return nil, 0
 	}
@@ -414,3 +424,4 @@ func (s *sub) ring() {
 	s.t.srv.charge(int64(len(f)))
 	s.enqueue(f)
 }
+
