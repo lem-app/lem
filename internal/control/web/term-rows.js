@@ -139,6 +139,10 @@ export class RowsView {
         term.clearSelection = () => r.clearSelection();
         term.selectAll = () => r.selectAll();
         this.r = r;
+        // The grid's box is xterm.js's screen's at once, before the frame of a new size comes:
+        // the page lays out by it, and the rows are drawn into it.
+        this.boxed = term.onResize(() => this.box());
+        this.box();
         this.asm = new FrameAssembler();
         this.modes = -1;
         this.title = null;
@@ -150,6 +154,8 @@ export class RowsView {
         if (this.r === null) return;
         this.r.dispose();
         this.r = null;
+        this.boxed?.dispose();
+        this.boxed = null;
         term.textarea?.removeEventListener('focus', this.onFocus);
         term.textarea?.removeEventListener('blur', this.onBlur);
         for (const [c, v] of this.hidden ?? []) c.style.visibility = v;
@@ -197,7 +203,10 @@ export class RowsView {
             this.status = v.status;
             this.hooks.status?.(v.status);
         }
-        if (v.cols !== cols || v.rows !== rows) this.hooks.sized?.(v.cols, v.rows);
+        if (v.cols !== cols || v.rows !== rows) {
+            this.hooks.sized?.(v.cols, v.rows);
+            this.box();
+        }
         // What a reader of the page may ask beside the text (the mirror has that): the grid,
         // the cursor, which screen. Written only as they change.
         const d = r.root.dataset;
@@ -206,6 +215,14 @@ export class RowsView {
         if (d.cursor !== cur) d.cursor = cur;
         if (d.screen !== alt) d.screen = alt;
         return true;
+    }
+
+    box() {
+        const scr = this.term.element?.querySelector('.xterm-screen');
+        if (!this.r || !scr || scr.offsetWidth === 0) return;
+        const st = this.r.root.style;
+        st.width = `${scr.offsetWidth}px`;
+        st.height = `${scr.offsetHeight}px`;
     }
 
     drawn(seq) {
