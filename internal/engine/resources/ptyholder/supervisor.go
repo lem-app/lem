@@ -81,9 +81,10 @@ type Supervisor struct {
 	answering time.Time
 	lastRun   Info
 	onRun     []func(Info)
-	// Run is watching; when the last look it finished began; what that holder of another
-	// version said.
+	// Run is watching, or has ended; when the last look it finished began; what that holder
+	// of another version said.
 	running  bool
+	ended    bool
 	looked   time.Time
 	otherErr error
 	wake     chan struct{}
@@ -149,12 +150,16 @@ func (s *Supervisor) Run(ctx context.Context) {
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		s.running = false
+		s.running, s.ended = false, true
 		s.mu.Unlock()
 	}()
 	for ctx.Err() == nil {
 		began := time.Now()
 		_ = s.step(ctx, false)
+		if ctx.Err() != nil {
+			// A look cut short found nothing out: nobody is to take it for an answer.
+			return
+		}
 		s.mu.Lock()
 		s.looked = began
 		st := s.st
@@ -183,11 +188,14 @@ func (s *Supervisor) Run(ctx context.Context) {
 // look, no longer than EnsureWait, so that a holder that is there and does not answer, or a
 // start that takes its time, holds a terminal's creation for a bounded time and no other
 // caller behind it. A start that failed a moment ago is not tried again for every terminal
-// that is asked for.
+// that is asked for. Once Run has ended the engine is ending, and none is started.
 func (s *Supervisor) Ensure(ctx context.Context) error {
 	s.mu.Lock()
-	running := s.running
+	running, ended := s.running, s.ended
 	s.mu.Unlock()
+	if ended {
+		return errEnded
+	}
 	if !running {
 		return s.step(ctx, true)
 	}
@@ -203,8 +211,11 @@ func (s *Supervisor) Ensure(ctx context.Context) error {
 		default:
 		}
 		s.mu.Lock()
-		st, looked := s.st, s.looked
+		st, looked, ended := s.st, s.looked, s.ended
 		s.mu.Unlock()
+		if ended {
+			return errEnded
+		}
 		if !looked.Before(asked) {
 			if st.Phase == PhaseAnswers {
 				return nil
@@ -221,8 +232,13 @@ func (s *Supervisor) Ensure(ctx context.Context) error {
 	}
 }
 
+var errEnded = fmt.Errorf("%w: the engine is ending and starts no terminal holder", ErrUnreachable)
+
 func (s *Supervisor) why(st State) error {
 	switch st.Phase {
+	case PhaseAnswers:
+		// The look that will say so is still waiting for it.
+		return fmt.Errorf("%w: the terminal holder (pid %d) answered before and is not answering now", ErrUnreachable, st.Info.PID)
 	case PhaseOtherVersion:
 		s.mu.Lock()
 		defer s.mu.Unlock()

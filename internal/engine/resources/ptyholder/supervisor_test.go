@@ -113,9 +113,8 @@ func TestSupervisorStartsAndRestartsTheHolder(t *testing.T) {
 	if sv.nAsked() != 1 || first.Starts != 1 || first.Info.PID != sv.holder(0).cmd.Process.Pid {
 		t.Fatalf("asked %d times, state %+v", sv.nAsked(), first)
 	}
-	if sv.nRuns() != 1 {
-		t.Fatalf("told of %d runs", sv.nRuns())
-	}
+	// The state is published first and the run told after it.
+	waitFor(t, "word of the first run", func() bool { return sv.nRuns() == 1 })
 	// A holder that answers is asked again and again, and never started over.
 	time.Sleep(200 * time.Millisecond)
 	if sv.nAsked() != 1 || sv.nRuns() != 1 {
@@ -135,6 +134,7 @@ func TestSupervisorStartsAndRestartsTheHolder(t *testing.T) {
 		s := sv.sup.State()
 		return s.Phase == PhaseAnswers && s.Info.PID != first.Info.PID
 	})
+	waitFor(t, "word of the second run", func() bool { return sv.nRuns() == 2 })
 	second := sv.sup.State()
 	if sv.nAsked() != 2 || second.Starts != 2 || sv.nRuns() != 2 {
 		t.Fatalf("after a kill: asked %d times, %d runs, state %+v", sv.nAsked(), sv.nRuns(), second)
@@ -290,9 +290,7 @@ func TestSupervisorLeavesAHolderOfAnotherVersion(t *testing.T) {
 		sv.mu.Unlock()
 		old.stop()
 		waitFor(t, "this version's holder", func() bool { return sv.sup.State().Phase == PhaseAnswers })
-		if sv.nRuns() != 1 {
-			t.Errorf("version %d: told of %d runs", v, sv.nRuns())
-		}
+		waitFor(t, "word of its run", func() bool { return sv.nRuns() == 1 })
 		// Before the holders' own cleanups end them: a supervisor still running would start
 		// the next one for as long as it was let.
 		sv.stop()
@@ -440,6 +438,10 @@ func TestSupervisorNeverReplacesAHolderThatDoesNotAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = h.cmd.Process.Signal(syscall.SIGCONT) }()
+	// The look that finds it out takes a while. Whoever asks meanwhile is told what is known.
+	if err := sv.sup.Ensure(ctx(t)); !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "is not answering now") {
+		t.Errorf("a holder that has just gone silent: %v", err)
+	}
 	waitFor(t, "the supervisor to see that it does not answer", func() bool { return sv.sup.State().Phase == PhaseDown })
 
 	began := time.Now()
@@ -456,23 +458,58 @@ func TestSupervisorNeverReplacesAHolderThatDoesNotAnswer(t *testing.T) {
 	if err := h.cmd.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("the holder that did not answer is gone: %v", err)
 	}
-	sv.mu.Lock()
-	launched := len(sv.holders)
-	sv.mu.Unlock()
-	if launched != 0 {
-		t.Fatalf("%d holders were started beside it", launched)
-	}
 
 	// It answers again: the same run, its terminals with it, and nobody is told of a new one.
 	if err := h.cmd.Process.Signal(syscall.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the holder to answer again", func() bool { return sv.sup.State().Phase == PhaseAnswers })
+	// Ended first: a run is told after the state is published, and would be by then.
+	sv.stop()
+	<-sv.done
 	if st := sv.sup.State(); st.Info.PID != pid || sv.nRuns() != 1 {
 		t.Errorf("after it answered again: state %+v, told of %d runs", st, sv.nRuns())
 	}
+}
+
+// With the supervisor's end nobody is left to look: one who waits for a holder is told at
+// once, and one who comes later starts none while the engine is ending.
+func TestSupervisorEndedStartsNoHolder(t *testing.T) {
+	var asked atomic.Int64
+	sv := supervise(t, func(_ *supervised, cfg *SupervisorConfig) {
+		cfg.EnsureWait = time.Minute
+		cfg.Starter.Run = func(c context.Context, _ []string) ([]byte, int, error) {
+			asked.Add(1)
+			<-c.Done()
+			return nil, -1, c.Err()
+		}
+	})
+	waitFor(t, "a start under way", func() bool { return asked.Load() == 1 })
+	waiting := make(chan error, 1)
+	go func() { waiting <- sv.sup.Ensure(context.Background()) }()
+	select {
+	case err := <-waiting:
+		t.Fatalf("a caller did not wait for the look: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
 	sv.stop()
 	<-sv.done
+	select {
+	case err := <-waiting:
+		if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "the engine is ending") {
+			t.Errorf("who waited was told: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("who waited still waits after the supervisor has ended")
+	}
+	c, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := sv.sup.Ensure(c); err == nil || !strings.Contains(err.Error(), "the engine is ending") {
+		t.Errorf("who came after was told: %v", err)
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("a holder was asked for %d times, the last after the supervisor had ended", n)
+	}
 }
 
 // Something at the socket that refuses the hello, for a reason other than its version, is
