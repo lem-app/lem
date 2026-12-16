@@ -19,8 +19,8 @@ type endless func(r *rand.Rand, cols int) []byte
 var longKinds = []struct {
 	name string
 	next endless
-	// Its screens alone may need more than a terminal's share: the
-	// terminal may be begun again, and says so.
+	// Pages that hold all the links a page may, which a terminal is not
+	// moved with (linked): the terminal may be begun again, and says so.
 	beyond bool
 }{
 	{"a plain log", func(r *rand.Rand, cols int) []byte {
@@ -83,12 +83,9 @@ var longKinds = []struct {
 }
 
 // hostile is output chosen to make each cell and each operation cost the
-// library the most: a style and a cluster of marks of its own for every
-// cell, the alternate screen, scroll regions, lines inserted and deleted
-// inside them. Links are left to their own kind: a terminal the library
-// has written out and read back with thousands of long links in it does
-// not take lines inserted and deleted among them as the original does,
-// and at times fails outright, with memory to spare (an upstream defect).
+// library the most: a style, a link and a cluster of marks of its own for
+// every cell, the alternate screen, scroll regions, lines inserted and
+// deleted inside them.
 func hostile(r *rand.Rand, cols int) []byte {
 	var b strings.Builder
 	for range 300 {
@@ -108,11 +105,12 @@ func hostile(r *rand.Rand, cols int) []byte {
 			fmt.Fprintf(&b, "\x1b[%d;%dH", 1+r.IntN(60), 1+r.IntN(cols))
 		default:
 			for range 1 + r.IntN(cols) {
-				fmt.Fprintf(&b, "\x1b[%d;%d;58;2;%d;%d;%d;38;2;%d;%d;%dm%c%s",
+				n := r.Uint32()
+				fmt.Fprintf(&b, "\x1b[%d;%d;58;2;%d;%d;%d;38;2;%d;%d;%dm\x1b]8;id=%d;https://x.test/%d%s\x1b\\%c%s",
 					1+r.IntN(9), 21+r.IntN(9), r.IntN(256), r.IntN(256), r.IntN(256), r.IntN(256), r.IntN(256), r.IntN(256),
-					'a'+rune(r.IntN(26)), strings.Repeat("\u0301\u0308", r.IntN(4)))
+					n, n, strings.Repeat("q", r.IntN(120)), 'a'+rune(r.IntN(26)), strings.Repeat("\u0301\u0308", r.IntN(4)))
 			}
-			b.WriteString("\x1b[0m\r\n")
+			b.WriteString("\x1b[0m\x1b]8;;\x1b\\\r\n")
 		}
 	}
 	return []byte(b.String())
@@ -190,7 +188,7 @@ func TestAFullTerminalKeepsPrinting(t *testing.T) {
 				}
 				r := ampleTwin()
 				defer func() { r.Close() }()
-				restarts, resync := uint64(0), false
+				restarts, resync, ampleFailures := uint64(0), false, 0
 				rng := rand.New(rand.NewPCG(uint64(size[0]), uint64(len(k.name))))
 				const total = 48 << 20
 				next, kept := 4<<20+rng.IntN(4<<20), 1.0
@@ -217,7 +215,15 @@ func TestAFullTerminalKeepsPrinting(t *testing.T) {
 						t.Fatalf("after %d bytes the terminal holds %d bytes, over its limit of %d", n, m, p.lim.Terminal)
 					}
 					if r.Faults() != 0 {
-						t.Fatalf("after %d bytes the library failed in the ample terminal too: %v", n, r.Fault())
+						// The library fails in the original terminal too,
+						// with memory to spare, on lines inserted and
+						// deleted among a page's worth of links (upstream):
+						// both begin again.
+						t.Logf("after %d bytes the library failed in the ample terminal: %v", n, r.Fault())
+						ampleFailures++
+						restarts = s.Faults()
+						resync = true
+						continue
 					}
 					if f := s.Faults(); f != restarts {
 						if !k.beyond {
@@ -251,9 +257,38 @@ func TestAFullTerminalKeepsPrinting(t *testing.T) {
 						next = n + 2<<20 + rng.IntN(6<<20)
 					}
 				}
-				t.Logf("kept at least %.0f%% of the text the ample terminal kept; %d bytes held; moved %d times by output, begun again %d times",
-					kept*100, s.Memory(), s.compactions, restarts)
+				t.Logf("kept at least %.0f%% of the text the ample terminal kept; %d bytes held; moved %d times by output, begun again %d times; the ample terminal failed %d times",
+					kept*100, s.Memory(), s.compactions, restarts, ampleFailures)
 			})
 		}
+	}
+}
+
+// The planted attack: links among lines inserted and deleted, without end,
+// which once had a terminal begun again until it ended. The control: the
+// terminal never ends, hands on every byte, and is not moved by output; the
+// library may still fail on such output now and then, in the original as
+// in a copy (upstream), and the terminal begins again when it does.
+func TestLinksNeverEndATerminal(t *testing.T) {
+	if testing.Short() || raceBuild {
+		t.Skip("writes hundreds of megabytes")
+	}
+	p := livePool(t, Limits{})
+	for seed := range uint64(2) {
+		s, err := p.New(80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rng := rand.New(rand.NewPCG(seed, 7))
+		n := 0
+		for n < 64<<20 {
+			b := hostile(rng, 80)
+			if out, _ := s.Write(b); len(out) == 0 || errors.Is(s.Fault(), ErrEnded) {
+				t.Fatalf("seed %d: after %d bytes: %v", seed, n, s.Fault())
+			}
+			n += len(b)
+		}
+		t.Logf("seed %d: %d MiB, begun again %d times", seed, n>>20, s.Faults())
+		s.Close()
 	}
 }

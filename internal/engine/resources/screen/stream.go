@@ -99,6 +99,9 @@ type mark struct {
 }
 
 type stream struct {
+	// Links the program sent (OSC 8), counted.
+	links uint64
+
 	st  vtparse.State
 	dec vtparse.Decoder
 	// The bytes of a character that has begun.
@@ -642,6 +645,9 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 	done := c == bel || c == esc || c == c1ST
 	phase := o.phase
 	o.phase = oscNone
+	if o.num == 8 && o.digits > 0 {
+		s.links++
+	}
 	switch phase {
 	case oscNumber:
 		if o.num == 52 && o.digits > 0 {

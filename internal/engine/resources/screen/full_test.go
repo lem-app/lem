@@ -5,6 +5,7 @@ package screen
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -563,7 +564,8 @@ func TestFullTerminalsCopiedAtOnce(t *testing.T) {
 		t.Fatal("the copies did not end")
 	}
 	for i, s := range all {
-		if m := s.Memory(); m > lim.Terminal || s.Fault() != nil {
+		// A terminal of links may have begun again (linked); none ends.
+		if m := s.Memory(); m > lim.Terminal || s.Fault() != nil && (fullKinds[i].name != floods[3].name || !errors.Is(s.Fault(), ErrRestarted)) {
 			t.Errorf("terminal %d holds %d bytes, fault %v", i, m, s.Fault())
 		}
 	}
@@ -661,5 +663,87 @@ func TestASmallFullTerminalAtOnce(t *testing.T) {
 	}
 	if n := instances(p); n != int64(len(all)) {
 		t.Errorf("%d instances are open for %d terminals", n, len(all))
+	}
+}
+
+// neverWrong compares s with r, written the same with memory to spare:
+// unless s says it was begun again, its screen is r's, cell by cell.
+func neverWrong(t *testing.T, s, r *Screen, when string) {
+	t.Helper()
+	s.Write([]byte{can})
+	r.Write([]byte{can})
+	if errors.Is(s.Fault(), ErrRestarted) {
+		return
+	}
+	s.mu.Lock()
+	sv := format(s.t, true)
+	s.mu.Unlock()
+	r.mu.Lock()
+	rv := format(r.t, true)
+	r.mu.Unlock()
+	if !bytes.Equal(sv, rv) {
+		t.Fatalf("%s: the library was refused memory, and the screen kept is not the one drawn, with no word of it:\n%q\n%q", when, tail(sv), tail(rv))
+	}
+}
+
+// The planted fault: the system opens no more of a terminal's instance in
+// the middle of its output. The control: the screen kept is never one the
+// program did not draw; the terminal begins again and says so.
+func TestARefusalIsNeverAWrongScreen(t *testing.T) {
+	if !mapped {
+		t.Skip("instances' memory is the collector's on this system")
+	}
+	p, big := livePool(t, Limits{}), ample(t)
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r, err := big.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.mu.Lock()
+	r.t.setScrollback(s.budget)
+	r.mu.Unlock()
+	text := logLines(200)
+	s.Write(text)
+	r.Write(text)
+	s.mu.Lock()
+	s.m.mem.dry = s.m.memBytes() + 64<<10
+	s.mu.Unlock()
+	for i := range 60 {
+		s.Write(text)
+		r.Write(text)
+		neverWrong(t, s, r, fmt.Sprintf("after %d writes", i))
+	}
+	if !errors.Is(s.Fault(), ErrRestarted) {
+		t.Fatal("the instance was never refused: the test shows nothing")
+	}
+}
+
+// The runtime refuses growth past its own page limit without asking the
+// instance's memory. The planted case: the library asks for more than an
+// instance may ever hold, at once. The control: the refusal is seen.
+func TestGrowthPastTheRuntimesLimitIsSeen(t *testing.T) {
+	p := livePool(t, Limits{Terminal: leastTerminal})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mem := s.m.mem
+	mem.open, mem.denied = true, false
+	for _, n := range []uint64{mem.max, mem.max - mem.held.Load() + pageSize, 64 << 20} {
+		mem.denied = false
+		if ptr := s.m.call("ghostty_wasm_alloc", uint32(n)); ptr != 0 {
+			t.Fatalf("%d bytes were given an instance that may hold %d", n, mem.max)
+		}
+		if !mem.denied {
+			t.Errorf("an allocation of %d bytes was refused and the instance's memory was not told", n)
+		}
 	}
 }

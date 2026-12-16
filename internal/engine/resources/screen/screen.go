@@ -80,9 +80,11 @@ const (
 	// resizes every terminal in it at the same moment.
 	copyTurns = 4
 	// A terminal whose library fails more often than this within
-	// restartWindow ends instead of beginning again.
+	// restartWindow rests: its screen is not kept for a while (rest).
 	restartsMax   = 3
 	restartWindow = time.Minute
+	// The longest a terminal rests.
+	restMax = 5 * time.Minute
 	// A side of a screen is at most this many cells.
 	sideMax = 1000
 	// No string the library buffers may be longer.
@@ -437,6 +439,10 @@ type Screen struct {
 	// The library keeps no more scrollback than it had while the pool has
 	// no room (roomFor).
 	capped bool
+	// The stream's count of links when the screen was last begun (linked).
+	linksAt uint64
+	// A move is made for output (moveFor).
+	forOutput bool
 	// Tries to bring the instance back under its share that failed in a
 	// row, and when the next may be made.
 	settleFails uint
@@ -446,6 +452,10 @@ type Screen struct {
 	dead        bool
 	// When the library last failed, the latest last.
 	recent []time.Time
+	// The screen is not kept until restUntil (rest), after rests in a row.
+	resting   bool
+	restUntil time.Time
+	rests     uint
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -471,7 +481,7 @@ func (s *Screen) start(eng *engine, budget uint32) (err error) {
 	t := m.newTerm(s.cols, s.rows)
 	t.configure(s.limit(budget), true)
 	s.p.plant("start", t)
-	s.m, s.t, s.budget, s.capped = m, t, budget, false
+	s.m, s.t, s.budget, s.capped, s.linksAt = m, t, budget, false, s.st.links
 	return nil
 }
 
@@ -514,24 +524,30 @@ type short string
 // terminal is begun again in a new instance (restart).
 func (s *Screen) clearFor(r any) {
 	s.faults.Add(1)
-	s.saved, s.region = [2]savedCursor{}, s.region[:0]
-	s.title, s.titleSet = "", s.title != ""
+	s.saved = [2]savedCursor{}
 	s.skip()
 	faults := s.faults.Load()
 	s.guard(func() {
+		// What the program set and will not set again goes over the
+		// reset: its modes, among them the alternate screen, its scroll
+		// region, its keyboard and character sets, its colours.
+		modes := s.t.settings(extraModes | extraRegion | extraKittyKeys | extraCharsets | extraPalette)
 		s.t.write([]byte{can})
 		s.t.write([]byte("\x1bc\x1b[3J"))
 		s.t.configure(s.limit(s.budget), true)
-		s.capped = false
+		s.t.write(modes)
+		// The cell they came with, and the cursor home.
+		s.t.write([]byte("\x1b[2J\x1b[H"))
+		s.capped, s.linksAt = false, s.st.links
 	})
 	if s.dead || s.faults.Load() != faults {
 		return
 	}
 	s.fault = fmt.Errorf("%w: %v", ErrRestarted, r)
-	// An instance that grew past its share keeps what it grew: the empty
-	// terminal is moved to a new one, which takes little, or else begun
-	// again in one.
-	if s.m.memBytes() > s.p.own() {
+	// An instance never gives back what it grew to, and one at its share
+	// would be refused again within a little output: the empty terminal is
+	// moved to a new one, which takes little, or else begun again in one.
+	if s.m.memBytes() > s.p.own()/2 {
 		s.guard(func() { s.moveTurn(nil) })
 		if !s.dead && s.t != nil && s.m.memBytes() > s.p.own() {
 			s.restartFor(r, false)
@@ -565,23 +581,67 @@ func (s *Screen) restartFor(r any, counted bool) {
 		recent = append(recent, now)
 	}
 	s.recent = recent
-	// Output that fails the library every time would otherwise cost an
-	// instance and a screen at each failure, without end.
-	if len(s.recent) > restartsMax {
-		s.end(fmt.Errorf("%w: the emulator failed %d times within %v, last: %v", ErrEnded, len(s.recent), restartWindow, r))
+	eng, err := s.p.engine()
+	if err == nil {
+		err = s.start(eng, s.budget)
+	}
+	switch {
+	case err != nil:
+		// With no instance there is no screen to describe, and a snapshot
+		// of nothing would pass for one of an empty terminal: there is
+		// none until one can be begun.
+		s.rest(fmt.Sprintf("%v, and no screen could be begun again: %v", r, err))
+	case len(s.recent) > restartsMax:
+		// Output that fails the library every time would otherwise cost
+		// an instance and a copy at each failure, without end.
+		s.rest(fmt.Sprintf("it failed %d times within %v, last: %v", len(s.recent), restartWindow, r))
+	default:
+		s.fault = fmt.Errorf("%w: %v", ErrRestarted, r)
+	}
+}
+
+// rest stops keeping the terminal's screen for a while, after the library
+// failed too often or no instance could be had for it. What the program
+// writes is still handed on to every reader, as always; the library is not
+// given it. The screen stays as it was begun again, empty, at the offset
+// the rest began, and a reader that attaches is sent that and what follows.
+// The rest ends at the first write after a second, then two, four and so on
+// up to restMax, the more rests there were without a quiet restartWindow
+// between them; the screen is then begun again, and said to be (Fault).
+// Output never ends a terminal: only a failure of this package's own does.
+func (s *Screen) rest(why string) {
+	now := s.p.now()
+	if len(s.recent) == 0 || now.Sub(s.recent[len(s.recent)-1]) >= restartWindow {
+		s.rests = 0
+	}
+	s.resting, s.restUntil = true, now.Add(min(time.Second<<min(s.rests, 16), restMax))
+	s.rests++
+	s.fault = fmt.Errorf("%w: %s; its screen is not kept until %v", ErrRestarted, why, s.restUntil.Format(time.TimeOnly))
+}
+
+// unrest ends a rest that is over: the screen is begun again, empty, and
+// kept from here.
+func (s *Screen) unrest() {
+	if !s.resting || s.p.now().Before(s.restUntil) {
 		return
 	}
+	if s.m != nil {
+		s.m.close()
+		s.m, s.t = nil, nil
+	}
+	s.recent = s.recent[:0]
+	s.saved, s.region = [2]savedCursor{}, s.region[:0]
 	eng, err := s.p.engine()
 	if err == nil {
 		err = s.start(eng, s.budget)
 	}
 	if err != nil {
-		// With no instance there is no screen to describe, and a snapshot
-		// of nothing would pass for one of an empty terminal.
-		s.end(fmt.Errorf("%w: the emulator failed (%v) and could not be begun again: %v", ErrEnded, r, err))
+		s.rest(fmt.Sprintf("no screen could be begun again: %v", err))
 		return
 	}
-	s.fault = fmt.Errorf("%w: %v", ErrRestarted, r)
+	s.resting = false
+	s.faults.Add(1)
+	s.fault = fmt.Errorf("%w: its screen is kept again", ErrRestarted)
 }
 
 func (s *Screen) end(err error) {
@@ -699,10 +759,15 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 	}
 	// A piece at a time, so that what waits for the library is bounded
 	// whatever the caller's read is.
+	s.unrest()
 	for len(p) > 0 && !s.dead {
 		n := min(len(p), ioChunk)
 		s.st.feed(p[:n])
 		p = p[n:]
+		if s.resting {
+			s.skip()
+			continue
+		}
 		s.guard(s.roomFor)
 		s.guard(s.flushRoomy)
 	}
@@ -737,7 +802,20 @@ func (s *Screen) roomFor() {
 		// done, not for each piece of it.
 		s.p.fit(nil, 0)
 	}
-	switch tight := s.p.Memory() > s.p.high(); {
+	tight := s.p.Memory() > s.p.high()
+	// A terminal that cannot be moved for output (linked), or that output
+	// leaves in pieces where the pool has no room past its share, gives up
+	// its history before the library is refused memory and the screen is
+	// begun again: the library takes the pages for new rows from what that
+	// frees. Once it has a quarter of its share in pages again, it gives
+	// them up again.
+	own, mem, pages := s.p.own(), s.m.memBytes(), s.t.pageBytes()
+	if (s.linked() && mem > own-own/8 || tight && mem > pages+own/4) && pages > own/4 {
+		s.t.setScrollback(0)
+		s.t.setScrollback(s.limit(s.budget))
+		s.capped = false
+	}
+	switch {
 	case tight && !s.capped:
 		s.capped = true
 		s.t.setScrollback(uint32(min(s.t.scrollbackBytes(), uint64(s.limit(s.budget)))))
@@ -761,7 +839,7 @@ func (s *Screen) roomFor() {
 // reached, the terminal is begun again rather than kept wrong.
 func (s *Screen) flushRoomy() {
 	mem := s.m.mem
-	mem.open, mem.denied = s.p.roomToGrow(), false
+	mem.open, mem.denied = s.p.roomToGrow() && !s.linked(), false
 	defer func() { mem.open = false }()
 	s.flush()
 	if mem.denied {
@@ -778,7 +856,7 @@ func (s *Screen) flushRoomy() {
 // reached or its screens alone over the share, it is begun again.
 func (s *Screen) compact() {
 	own := s.p.own()
-	if s.t == nil || s.m.memBytes() <= own {
+	if s.t == nil || s.m.memBytes() <= own || s.linked() {
 		return
 	}
 	s.compactions++
@@ -791,12 +869,12 @@ func (s *Screen) compact() {
 	more := func(c *term) bool {
 		return c.m.memBytes() <= most && (half == 0 || c.scrollbackBytes() < half)
 	}
-	if !s.moveTurn(more) && s.m.memBytes() > own {
+	if !s.moveFor(more, true) && s.m.memBytes() > own && !s.linked() {
 		// Room is made the way it is for any terminal: others' scrollback
 		// is cut, and this one's.
 		s.p.fit(s, s.m.memBytes())
 		if s.m.memBytes() > own {
-			s.moveTurn(more)
+			s.moveFor(more, true)
 		}
 	}
 	if s.m.memBytes() > own {
@@ -804,8 +882,32 @@ func (s *Screen) compact() {
 	}
 }
 
+// linked reports whether the terminal holds a page with all the links a
+// page may, which is not copied (copyInTurn). Such a terminal is not moved
+// for output: it gives up its history instead (roomFor), and takes no room
+// past its share. It is asked again once the program has sent a megabyte
+// more of links, which may have pushed the full page out.
+func (s *Screen) linked() bool {
+	if s.t == nil || !s.t.fullLinks {
+		return false
+	}
+	if s.st.links-s.linksAt > 1<<20/64 {
+		s.t.fullLinks, s.linksAt = false, s.st.links
+		return false
+	}
+	return true
+}
+
 // moveTurn is move with a turn to copy of its own.
 func (s *Screen) moveTurn(more func(c *term) bool) bool {
+	return s.moveFor(more, false)
+}
+
+// moveFor is moveTurn; for output, a terminal with a page full of links is
+// not moved (linked).
+func (s *Screen) moveFor(more func(c *term) bool, output bool) bool {
+	s.forOutput = output
+	defer func() { s.forOutput = false }()
 	defer s.m.e.copyTurn()()
 	return s.move(0, more, true)
 }
@@ -1031,7 +1133,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 			return s.fault
 		}
 		s.account()
-		if s.p.Memory()+s.m.memBytes() > s.p.lim.Machine {
+		if s.m != nil && s.p.Memory()+s.m.memBytes() > s.p.lim.Machine {
 			return ErrFull
 		}
 		return ErrSize
@@ -1417,8 +1519,11 @@ func (s *Screen) moveIn(room uint64, more func(c *term) bool, grow bool) (moved,
 		}
 	}()
 	alt, rows := s.t.alternate(), s.t.scrollbackRows()
-	t, ok := s.t.copyInTurn(m, more, grow)
+	t, ok := s.t.copyInTurn(m, more, grow, s.forOutput)
 	if !ok {
+		if s.t.fullLinks {
+			s.linksAt = s.st.links
+		}
 		return false, false
 	}
 	if m.memBytes() > s.p.own() {

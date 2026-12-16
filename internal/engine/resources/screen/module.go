@@ -94,7 +94,12 @@ func newEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 // compileEngine is newEngine after the checksum.
 func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	ctx := context.Background()
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(uint32(maxBytes/pageSize)))
+	// The runtime refuses growth past its own limit without asking the
+	// instance's memory (linear), which would then not know it was refused,
+	// and a screen would go wrong unseen. So the runtime's limit is all a
+	// wasm32 memory can address, and linear refuses, and knows, past
+	// maxBytes.
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(1<<16))
 	fail := func(err error) (*engine, error) {
 		rt.Close(ctx)
 		return nil, err

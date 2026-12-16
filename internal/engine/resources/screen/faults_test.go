@@ -371,8 +371,9 @@ func TestMachineLimitIsABound(t *testing.T) {
 }
 
 // The planted fault: output that makes the library fail every time. The
-// control: the terminal begins again a few times and then ends, saying so,
-// and hands on nothing more; failures far apart do not add up.
+// control: the terminal begins again a few times and then rests: it hands
+// on all the output, its screen begun again and not kept, and keeps it
+// again after the rest, never ending; failures far apart do not add up.
 func TestRestartsAreBounded(t *testing.T) {
 	p := livePool(t, Limits{})
 	now := time.Unix(1000, 0)
@@ -386,24 +387,39 @@ func TestRestartsAreBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= restartsMax; i++ {
+	for round := range 3 {
+		for i := 1; i <= restartsMax; i++ {
+			fail(s)
+			if !errors.Is(s.Fault(), ErrRestarted) {
+				t.Fatalf("after %d failures: %v", i, s.Fault())
+			}
+			if out, _ := s.Write([]byte("on\r\n")); string(out) != "on\r\n" {
+				t.Fatalf("after %d failures %q was handed on", i, out)
+			}
+		}
 		fail(s)
-		if !errors.Is(s.Fault(), ErrRestarted) {
-			t.Fatalf("after %d failures: %v", i, s.Fault())
+		if err := s.Fault(); errors.Is(err, ErrEnded) || !errors.Is(err, ErrRestarted) || !s.resting {
+			t.Fatalf("round %d: after %d failures in no time the terminal's fault is %v, resting %v", round, restartsMax+1, err, s.resting)
 		}
-		if out, _ := s.Write([]byte("on\r\n")); string(out) != "on\r\n" {
-			t.Fatalf("after %d failures %q was handed on", i, out)
+		if out, _ := s.Write([]byte("while resting\r\n")); string(out) != "while resting\r\n" {
+			t.Fatalf("a resting terminal handed on %q", out)
+		}
+		if snap := s.Snapshot(); snap == nil || bytes.Contains(snap, []byte("while resting")) {
+			t.Fatalf("a resting terminal's snapshot is %q", snap)
+		}
+		// Each rest in a row is longer, and ends at the first write after.
+		wait := s.restUntil.Sub(now)
+		if want := time.Second << round; wait != want {
+			t.Errorf("round %d: a rest of %v, want %v", round, wait, want)
+		}
+		now = s.restUntil
+		s.Write([]byte("kept again\r\n"))
+		if s.resting || !bytes.Contains(s.Snapshot(), []byte("kept again")) || !strings.Contains(s.Fault().Error(), "kept again") {
+			t.Fatalf("after the rest: resting %v, fault %v", s.resting, s.Fault())
 		}
 	}
-	fail(s)
-	if !errors.Is(s.Fault(), ErrEnded) {
-		t.Fatalf("after %d failures in no time the terminal goes on: %v", restartsMax+1, s.Fault())
-	}
-	if out, _ := s.Write([]byte("more")); out != nil || s.Snapshot() != nil {
-		t.Fatalf("an ended terminal handed on %q", out)
-	}
-	if n := instances(p); n != 0 {
-		t.Fatalf("an ended terminal keeps %d instances", n)
+	if n := instances(p); n != 1 {
+		t.Fatalf("%d instances are open", n)
 	}
 	s.Close()
 
@@ -415,16 +431,20 @@ func TestRestartsAreBounded(t *testing.T) {
 		fail(s)
 		now = now.Add(restartWindow)
 	}
-	if !errors.Is(s.Fault(), ErrRestarted) {
-		t.Fatalf("failures a minute apart ended the terminal: %v", s.Fault())
+	if !errors.Is(s.Fault(), ErrRestarted) || s.resting {
+		t.Fatalf("failures a minute apart: %v, resting %v", s.Fault(), s.resting)
 	}
 }
 
 // The planted fault: after the library fails, no new instance can be
-// started. The control: the terminal ends; it does not go on with nothing
-// behind it and a fault that says it began again.
-func TestRestartThatCannotStartEnds(t *testing.T) {
+// started. The control: the terminal goes on handing on its output with
+// nothing kept and no snapshot, and keeps its screen again once an instance
+// can be had: it does not end, and it does not pass off nothing for an
+// empty screen.
+func TestRestartThatCannotStartRests(t *testing.T) {
 	p := livePool(t, Limits{})
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
 	s, err := p.New(80, 24)
 	if err != nil {
 		t.Fatal(err)
@@ -434,10 +454,10 @@ func TestRestartThatCannotStartEnds(t *testing.T) {
 	s.mu.Lock()
 	s.guard(func() { trapIn(s.t) })
 	s.mu.Unlock()
-	if err := s.Fault(); !errors.Is(err, ErrEnded) || errors.Is(err, ErrRestarted) {
-		t.Fatalf("the terminal's fault is %v", err)
+	if err := s.Fault(); errors.Is(err, ErrEnded) || !errors.Is(err, ErrRestarted) || !s.resting {
+		t.Fatalf("the terminal's fault is %v, resting %v", err, s.resting)
 	}
-	if out, _ := s.Write([]byte("more")); out != nil {
+	if out, _ := s.Write([]byte("more\r\n")); string(out) != "more\r\n" {
 		t.Fatalf("handed on %q", out)
 	}
 	if snap := s.Snapshot(); snap != nil {
@@ -445,6 +465,12 @@ func TestRestartThatCannotStartEnds(t *testing.T) {
 	}
 	if n := instances(p); n != 0 {
 		t.Fatalf("%d instances are open", n)
+	}
+	p.planted = nil
+	now = now.Add(restMax)
+	s.Write([]byte("again\r\n"))
+	if !bytes.Contains(s.Snapshot(), []byte("again")) || instances(p) != 1 {
+		t.Fatalf("once an instance could be had: %v, %d instances", s.Fault(), instances(p))
 	}
 }
 
