@@ -294,6 +294,11 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.termWrite(id, echo+"\x1b[?2004hsink on\r\n$ ")
 			return
 		}
+		// A frame no reader takes, on a stream of frames: the page goes back to the byte stream.
+		if cmd == "badframe" && s.frames(id) != nil {
+			s.send(id, 0, []byte{wire.TagFrames, 1, 0xff, 0xff, 0xff})
+			return
+		}
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
 			return

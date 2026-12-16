@@ -301,14 +301,14 @@ export class RowsView {
         } catch (e) {
             if (!(e instanceof RowsError)) throw e;
             this.asm = new FrameAssembler();
-            this.hooks.say?.('The terminal sent what it could not draw: reload this page.');
+            this.refused(e);
             return true;
         }
         if (f === null) return true;
         const r = this.r;
         const cols = r.view.cols, rows = r.view.rows;
         if (!r.apply(f)) {
-            this.hooks.say?.('The terminal sent what it could not draw: reload this page.');
+            this.refused(new RowsError('rows: a frame refused'));
             return true;
         }
         const v = r.view;
@@ -522,6 +522,13 @@ export class RowsView {
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         this.term.write(`\x1b]52;c;${btoa(bin)}\x07`);
         return true;
+    }
+
+    // refused gives the terminal back to the byte stream: a frame past a bound, or not well
+    // formed, must never leave a frozen screen. Said in the console, for whoever looks.
+    refused(e) {
+        console.warn(`lem: the row stream was refused (${e?.message ?? e}); this terminal goes back to the byte stream`);
+        this.hooks.fallback?.();
     }
 
     drawn(seq) {

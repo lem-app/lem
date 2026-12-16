@@ -783,3 +783,18 @@ for (const [name, bytes] of [['70 KiB', 70 * 1024], ['200 KiB', 200 * 1024], ['2
     await expect.poll(async () => (await hostSink(RES.termA)).bytes, { message: 'input after the paste' }).toBe(want.length + 1);
   });
 }
+
+test('rows: a frame refused gives the terminal back to the byte stream, said in the console, never a frozen screen', async ({ page }) => {
+  test.skip(!ROWS_ON, 'the rows\' own');
+  const said: string[] = [];
+  page.on('console', (m) => said.push(m.text()));
+  const f = await shell(page);
+  await expect(f.locator('.lem-rows')).toHaveCount(1);
+  await page.keyboard.type('badframe\r');
+  await expect.poll(() => said.some((t) => t.includes('goes back to the byte stream')), { message: 'nothing said in the console' }).toBe(true);
+  await expect(f.locator('.lem-rows')).toHaveCount(0);
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt shell');
+  await f.locator('.xterm').click();
+  await page.keyboard.type('echo after\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('echo after');
+});

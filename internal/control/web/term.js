@@ -1322,6 +1322,8 @@ function main() {
     } catch (e) {
     }
     let rowsMod = null;
+    // The connection's session, for a stream opened again on the byte stream (rowsView.fallback).
+    let lastSession = null;
     let rowsView = null;
     if (rowsOn) import('./term-rows.js').then((m) => { rowsMod = m; }, () => { rowsOn = false; });
     // Until armed, every key, paste and IME text is dropped here, in the window's capture phase,
@@ -1781,6 +1783,21 @@ function main() {
         term, el, send: (tag, bytes) => send(tag, bytes),
         hooks: {
             history: (a) => onHistory(a),
+            // A stream of frames refused: this terminal goes back to the byte stream, on a new
+            // stream of the same connection.
+            fallback: () => {
+                rowsOn = false;
+                rowsView?.stop();
+                const s = stream;
+                stream = null;
+                if (s !== null) {
+                    try {
+                        s.swsp.resetStream(s.id, 'cancelled', 'frames refused');
+                    } catch (e) {
+                    }
+                }
+                if (lastSession !== null) frame.hooks.onSession(lastSession);
+            },
             findShow: (r) => findShow(r),
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
@@ -3440,6 +3457,7 @@ function main() {
                 keysIn();
             },
             onSession(session) {
+                lastSession = session;
                 if (!parseWatch.done) {
                     sessionWaits = session;
                     return;
