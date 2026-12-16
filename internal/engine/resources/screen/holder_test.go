@@ -556,3 +556,45 @@ func TestExitWaitingItsTurnHoldsNothing(t *testing.T) {
 		t.Errorf("the viewer that was owed a snapshot was sent %d, the last %q", g.snaps, g.snap)
 	}
 }
+
+// The planted fault: the library fails as a viewer attaches, and no
+// instance can be had to begin the terminal again in, as when the machine
+// has no memory left. The control: the terminal is not lost; a viewer that
+// attaches is sent an empty screen and the live output after it, once and
+// not over and over; and once an instance can be had again, the screen is
+// kept again and the readers are sent it.
+func TestARestingTerminalKeepsItsReaders(t *testing.T) {
+	h := serve(t, screen.Limits{})
+	h.create(t1)
+	ty, f := h.typist(t1)
+	h.run(ty, f, `echo beforeREST$((1))`, "beforeREST1")
+	release := h.pool.NoStart()
+	v := h.viewer(t1)
+	h.soon("the viewer's snapshot", func() bool { return v.get().snaps >= 1 })
+	h.run(ty, f, `echo whileRESTING$((1))`, "whileRESTING1")
+	h.soon("the viewer to see the live output", func() bool { return bytes.Contains(v.get().out, []byte("whileRESTING1")) })
+	if g := v.get(); bytes.Contains(g.snap, []byte("beforeREST1")) || g.err != nil {
+		t.Fatalf("while resting the viewer was sent %q, %v", g.snap, g.err)
+	}
+	snaps := v.get().snaps
+	time.Sleep(500 * time.Millisecond)
+	if n := v.get().snaps; n != snaps {
+		t.Errorf("while resting the viewer was sent %d snapshots more in half a second", n-snaps)
+	}
+	if ti, err := h.status(t1); err != nil || ti.Lost || !ti.Running {
+		t.Fatalf("the resting terminal: %+v, %v", ti, err)
+	}
+	// Memory again, and the rest over: attaching ends it.
+	release()
+	time.Sleep(2 * time.Second)
+	again := h.viewer(t1)
+	h.run(ty, f, `echo keptAGAIN$((1))`, "keptAGAIN1")
+	h.soon("a snapshot that keeps the output again", func() bool {
+		fresh := h.viewer(t1)
+		h.soon("its snapshot", func() bool { return fresh.get().snaps >= 1 })
+		return bytes.Contains(fresh.get().snap, []byte("keptAGAIN1"))
+	})
+	if g := again.get(); g.err != nil {
+		t.Errorf("the viewer that ended the rest: %v", g.err)
+	}
+}

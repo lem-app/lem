@@ -58,17 +58,21 @@ func (s *Screen) Composed() (out []byte) {
 			out = nil
 		}
 	}()
+	// A rest that is over ends when somebody looks, not only at the next
+	// write: a terminal that has gone quiet is not left unkept.
+	s.unrest()
+	if s.t == nil && s.resting {
+		// Resting with no instance to be had: the screen is not kept,
+		// and is described as the empty one a reader is to begin from,
+		// with the output after it, rather than not at all, which would
+		// leave the reader waiting for a snapshot until there is memory.
+		return sieve(append(s.heading(nil), plainPen+"\x1b[H\x1b[2J"...))
+	}
 	// Once more after a failure of the library: the terminal has begun
 	// again by then, and is described as the empty one it is.
 	drawn := false
 	for try := 0; try < 2 && s.t != nil && !drawn; try++ {
-		out = out[:0]
-		if s.title != "" {
-			out = append(append(append(out, "\x1b]2;"...), s.title...), "\x1b\\"...)
-		}
-		if s.st.status != "" {
-			out = append(append(append(out, "\x1b]7501;"...), s.st.status...), "\x1b\\"...)
-		}
+		out = s.heading(out[:0])
 		s.guard(func() {
 			s.p.plant("snapshot", s.t)
 			i := 0
@@ -91,6 +95,18 @@ func (s *Screen) Composed() (out []byte) {
 		out = append(strconv.AppendInt(append(out, "\x1b["...), int64(n), 10), " q"...)
 	}
 	return sieve(out)
+}
+
+// heading appends the title and the program's last status record, which
+// the program will not send again.
+func (s *Screen) heading(out []byte) []byte {
+	if s.title != "" {
+		out = append(append(append(out, "\x1b]2;"...), s.title...), "\x1b\\"...)
+	}
+	if s.st.status != "" {
+		out = append(append(append(out, "\x1b]7501;"...), s.st.status...), "\x1b\\"...)
+	}
+	return out
 }
 
 // under appends the primary screen while the alternate one is showing.

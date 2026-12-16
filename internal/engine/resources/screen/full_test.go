@@ -747,3 +747,138 @@ func TestGrowthPastTheRuntimesLimitIsSeen(t *testing.T) {
 		}
 	}
 }
+
+// A rest is a second, then twice as long each time in a row, up to restMax;
+// it ends when somebody writes, attaches or resizes after its time is up.
+func TestARestsLengthAndEnd(t *testing.T) {
+	p := livePool(t, Limits{})
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	fail := func() {
+		s.mu.Lock()
+		s.guard(func() { trapIn(s.t) })
+		s.mu.Unlock()
+	}
+	ends := []func(){
+		func() { s.Write([]byte("x")) },
+		func() { s.Snapshot() },
+		func() { s.Resize(81, 24) },
+		func() { s.Resize(80, 24) },
+	}
+	for round := range 12 {
+		for range restartsMax + 1 {
+			fail()
+		}
+		if !s.resting {
+			t.Fatalf("round %d: not resting after %d failures: %v", round, restartsMax+1, s.Fault())
+		}
+		want := min(time.Second<<round, restMax)
+		if got := s.restUntil.Sub(now); got != want {
+			t.Fatalf("round %d: a rest of %v, want %v", round, got, want)
+		}
+		end := ends[round%len(ends)]
+		now = s.restUntil.Add(-time.Millisecond)
+		end()
+		if !s.resting {
+			t.Fatalf("round %d: the rest ended before its time", round)
+		}
+		now = s.restUntil
+		end()
+		if s.resting || s.t == nil {
+			t.Fatalf("round %d: the rest did not end at its time", round)
+		}
+	}
+	if restMax > 10*time.Minute {
+		t.Errorf("a rest may last %v", restMax)
+	}
+}
+
+// Resting with no instance to be had: a snapshot is an empty screen at the
+// size asked for, made at once each time and never left out; and once there
+// is one, the screen is kept again at that size.
+func TestARestWithNoInstance(t *testing.T) {
+	p := livePool(t, Limits{})
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.Write([]byte("before\r\n"))
+	plantAt(p, "start", 1000)
+	s.mu.Lock()
+	s.guard(func() { trapIn(s.t) })
+	s.mu.Unlock()
+	if !s.resting || s.t != nil {
+		t.Fatalf("resting %v with an instance %v", s.resting, s.t != nil)
+	}
+	for range 3 {
+		snap := s.Snapshot()
+		if snap == nil || bytes.Contains(snap, []byte("before")) || !bytes.Contains(snap, []byte("\x1b[2J")) {
+			t.Fatalf("a resting terminal's snapshot is %q", snap)
+		}
+	}
+	if err := s.Resize(100, 30); err != nil {
+		t.Fatalf("a resting terminal's resize: %v", err)
+	}
+	p.planted = nil
+	now = now.Add(restMax)
+	s.Snapshot()
+	if s.resting || s.t == nil {
+		t.Fatalf("once an instance could be had: %v", s.Fault())
+	}
+	if got := sizeOf(s); got != "\x1b[30;100R" {
+		t.Errorf("the screen kept again is %q", got)
+	}
+}
+
+// linksFull finds a page whose links take all the room a page has for them,
+// and only such a page; a terminal with one is not moved for output.
+func TestAPageFullOfLinks(t *testing.T) {
+	p := livePool(t, Limits{Terminal: 64 << 20, Machine: 1 << 30})
+	for _, c := range []struct {
+		name    string
+		pattern []byte
+		full    bool
+	}{
+		{"lines of a log", logLines(2000), false},
+		{"a link a line", func() []byte {
+			var b bytes.Buffer
+			for i := range 2000 {
+				fmt.Fprintf(&b, "\x1b]8;;https://x.test/%d\x1b\\file-%d\x1b]8;;\x1b\\\r\n", i, i)
+			}
+			return b.Bytes()
+		}(), false},
+		{"a link of its own for every cell", floods[3].pattern(), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := p.New(80, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			s.Write(c.pattern)
+			s.Write([]byte{can})
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			m, err := s.m.e.machine()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.close()
+			_, ok := s.t.copyInTurn(m, nil, true, true)
+			if s.t.fullLinks != c.full || ok == c.full {
+				t.Errorf("a page full of links: %v, copied %v; want %v", s.t.fullLinks, ok, c.full)
+			}
+		})
+	}
+	if linksFull(nil) || linksFull(make([]byte, 9)) || linksFull(append(make([]byte, 10), 3, 0, 0xff, 0xff, 0xff, 0xff)) {
+		t.Error("linksFull read past what it was given")
+	}
+}

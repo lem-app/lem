@@ -71,3 +71,19 @@ func (p *Pool) HoldAt(where string) (entered <-chan struct{}, release func()) {
 	}
 	return in, func() { close(gate) }
 }
+
+// NoStart makes the library fail at the next snapshot and no instance be
+// had for the terminal after, until release: a terminal begun again with
+// nothing to begin in, as when the machine has no memory left.
+func (p *Pool) NoStart() (release func()) {
+	var failed, released atomic.Bool
+	p.planted = func(at string, t *term) {
+		switch {
+		case at == "snapshot" && failed.CompareAndSwap(false, true):
+			trapIn(t)
+		case at == "start" && !released.Load():
+			trapIn(t)
+		}
+	}
+	return func() { released.Store(true) }
+}

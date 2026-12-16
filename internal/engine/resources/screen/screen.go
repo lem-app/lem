@@ -1070,6 +1070,12 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	if err != nil {
 		return err
 	}
+	s.unrest()
+	if s.t == nil {
+		// Resting with no instance: the size is what one is begun at.
+		s.cols, s.rows, s.budget = int(cols), int(rows), budget
+		return nil
+	}
 	if to, from := cells(int(cols), int(rows)), cells(s.cols, s.rows); to > from {
 		if s.p.Memory()+to-from > s.p.high() {
 			s.p.fit(s, to-from)

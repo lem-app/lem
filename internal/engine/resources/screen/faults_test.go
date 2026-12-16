@@ -437,10 +437,9 @@ func TestRestartsAreBounded(t *testing.T) {
 }
 
 // The planted fault: after the library fails, no new instance can be
-// started. The control: the terminal goes on handing on its output with
-// nothing kept and no snapshot, and keeps its screen again once an instance
-// can be had: it does not end, and it does not pass off nothing for an
-// empty screen.
+// started. The control: the terminal goes on handing on its output, its
+// snapshot an empty screen, and keeps its screen again once an instance can
+// be had: it does not end.
 func TestRestartThatCannotStartRests(t *testing.T) {
 	p := livePool(t, Limits{})
 	now := time.Unix(1000, 0)
@@ -460,8 +459,8 @@ func TestRestartThatCannotStartRests(t *testing.T) {
 	if out, _ := s.Write([]byte("more\r\n")); string(out) != "more\r\n" {
 		t.Fatalf("handed on %q", out)
 	}
-	if snap := s.Snapshot(); snap != nil {
-		t.Fatalf("a snapshot of nothing: %q", snap)
+	if snap := s.Snapshot(); !bytes.HasSuffix(snap, []byte("\x1b[2J")) || bytes.Contains(snap, []byte("before")) {
+		t.Fatalf("the snapshot of a terminal with no screen kept: %q", snap)
 	}
 	if n := instances(p); n != 0 {
 		t.Fatalf("%d instances are open", n)
