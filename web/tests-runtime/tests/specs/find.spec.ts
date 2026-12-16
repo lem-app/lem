@@ -70,7 +70,7 @@ test('find: Ctrl+Shift+F opens the bar over the terminal; matches counted, stepp
 });
 
 test('find in tmux\'s screen (the alternate screen): it says it searches what is on screen, and that the history closes it', async ({ page }) => {
-  test.skip(ROWS_ON, 'with the rows the machine\'s find searches the history too: there is nothing to say');
+  test.skip(ROWS_ON, 'tmux\'s alternate screen holds its shell and no history; the rows\' find is "rows: find on the alternate screen"');
   const f = await terminal(page);
   await page.keyboard.type('alt\r');
   await expect.poll(async () => (await shown(f)).screen).toBe('alternate');
@@ -80,6 +80,21 @@ test('find in tmux\'s screen (the alternate screen): it says it searches what is
   await expect(f.locator('.lem-find-hint')).toContainText('on screen');
   await expect(f.locator('.lem-find-hint')).toContainText('closes find');
   await page.keyboard.press('Escape');
+});
+
+test('rows: find on the alternate screen finds what a full-screen program shows, and selects it; no hint is needed', async ({ page }) => {
+  test.skip(!ROWS_ON, 'the rows\' own: the machine finds on whichever screen shows');
+  const f = await terminal(page);
+  await page.keyboard.type('alt\r');
+  await expect.poll(async () => (await shown(f)).screen).toBe('alternate');
+  await page.keyboard.press('Control+Shift+F');
+  await expect(bar(f)).toBeVisible();
+  await expect(f.locator('.lem-find-hint')).toBeHidden();
+  await page.keyboard.type('alt screen');
+  await expect(count(f)).toHaveText(/1 of 1/);
+  expect(await selected(f)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(bar(f)).toBeHidden();
 });
 
 test('find in a view: it opens, finds and selects, and sends nothing upstream', async ({ page }) => {

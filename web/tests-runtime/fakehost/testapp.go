@@ -267,6 +267,20 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		s.framesResize(id, int(payload[1])|int(payload[2])<<8, int(payload[3])|int(payload[4])<<8)
 		return
 	}
+	if payload[0] == wire.TagFramesAck && s.framesAck(id, payload) {
+		return
+	}
+	// The page's default colours and palette on a stream of frames (tag 14: nineteen RGB
+	// triples), which the engine answers OSC 10, 11, 12 and 4 from; logged, so a spec sees what
+	// the page told.
+	if payload[0] == 14 && s.frames(id) != nil {
+		if len(payload) == 58 {
+			logbook.add("colours", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
+				"fg": fmt.Sprintf("%x", payload[1:4]), "bg": fmt.Sprintf("%x", payload[4:7]), "cursor": fmt.Sprintf("%x", payload[7:10]),
+				"palette": fmt.Sprintf("%x", payload[10:58])})
+		}
+		return
+	}
 	if payload[0] == wire.TagHistory {
 		if s.framesHistory(id, payload) {
 			return

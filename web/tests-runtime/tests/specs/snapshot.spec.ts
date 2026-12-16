@@ -676,7 +676,7 @@ test('output queued from a snapshot stream is not answered into the stream that 
 
 // The other way round: tmux's output still queued when the next stream, a snapshot stream, is open.
 test('output queued from tmux\'s stream is not answered into a snapshot stream that follows it', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'answers xterm.js would make to queries in output it parses; with the rows the output is parsed on the machine');
+  test.skip(ROWS_ON, 'xterm.js\'s own answers to output it parses; with the rows on it parses none, and terminal.spec.ts holds the machine\'s answers to the byte stream\'s');
   test.fixme(browserName === 'firefox', 'Firefox: a second connection in one origin gathers no candidates in this harness (web/tests-runtime/README.md, Skips)');
   await host('do=off');
   await signIn(page);

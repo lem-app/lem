@@ -17,6 +17,7 @@
 
 import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY } from './rows.js';
 import { RowRenderer } from './draw.js';
+import { DEFAULT_THEME } from './draw-cells.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
 import { linkAt } from './draw-text.js';
 
@@ -27,6 +28,8 @@ const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navi
 const LINUX = typeof navigator !== 'undefined' && navigator.platform.indexOf('Linux') >= 0;
 // A program's copy and the bell, on a stream of frames.
 const TAG_COPY = 12, TAG_BELL = 13;
+// The page's default colours and palette, for the machine's answers to OSC 10, 11, 12 and 4.
+export const TAG_FRAMES_COLOURS = 14;
 // How long a copy or a bell waits for the frame of its output, at most.
 const HOLD_MS = 50;
 // A copy one byte past what term.js takes, in base64: what it says no to with its own word.
@@ -149,6 +152,35 @@ function lineSgr(line) {
     return `${runs.map(([sgr, t]) => sgr + t).join('')}\x1b[0m${wrapped ? '' : '\n'}`;
 }
 
+// findOnScreen is where needle is on the screen's rows, a line wrapped over rows read as one,
+// newest (lowest) first, as the machine answers: {addr: row, x, endAddr, endX}, ends taken in.
+function findOnScreen(cells, needle) {
+    const hits = [];
+    if (needle === '') return hits;
+    const cols = cells.cols, map = new Array(cols);
+    for (let y0 = 0; y0 < cells.rows;) {
+        let y1 = y0;
+        while (y1 < cells.rows - 1 && (cells.rowFlags[y1] & 1) !== 0) y1++;
+        // The line's text, and for each of its characters the cell it begins in.
+        let text = '';
+        const at = [];
+        for (let y = y0; y <= y1; y++) {
+            const t = cells.rowText(y, 0, cols, map);
+            for (let x = 0; x < cols; x++) {
+                const end = x + 1 < cols ? map[x + 1] : t.length;
+                for (let k = map[x]; k < end; k++) at[text.length + k] = [y, x];
+            }
+            text += t;
+        }
+        for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+            const [ay, ax] = at[i], [by, bx] = at[i + needle.length - 1];
+            hits.push({ addr: ay, x: ax, endAddr: by, endX: bx });
+        }
+        y0 = y1 + 1;
+    }
+    return hits.reverse();
+}
+
 export class RowsView {
     // term: the xterm.js Terminal; el: its element; send(tag, bytes): the
     // stream's gate; hooks: title(s), status(s), links {hover, leave,
@@ -181,6 +213,28 @@ export class RowsView {
         return { v: [1], ...(v && v.seq > 0 ? { from: { epoch: v.epoch, seq: v.seq } } : {}) };
     }
 
+    // tellColours sends the page's default foreground, background and cursor colour and its 16
+    // palette colours (tag 14, nineteen RGB triples): the machine answers a program's OSC 10,
+    // 11, 12 and 4 with them, as xterm.js answers on the byte stream, so a program that picks
+    // light or dark by them picks the same. Sent as a stream of frames opens, and again should
+    // the theme change; a view never sends it, as it types nothing.
+    tellColours() {
+        if (this.view) return;
+        const t = this.term.options.theme ?? {};
+        const rgb = (c, d) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : parseInt(d.slice(1), 16));
+        const names = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
+            'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+        const all = [rgb(t.foreground, DEFAULT_THEME.foreground), rgb(t.background, DEFAULT_THEME.background), rgb(t.cursor, DEFAULT_THEME.cursor),
+            ...names.map((n, i) => rgb(t[n], DEFAULT_THEME.ansi[i]))];
+        const b = new Uint8Array(3 * all.length);
+        all.forEach((c, i) => {
+            b[3 * i] = (c >> 16) & 255;
+            b[3 * i + 1] = (c >> 8) & 255;
+            b[3 * i + 2] = c & 255;
+        });
+        this.send(TAG_FRAMES_COLOURS, b);
+    }
+
     // start draws the rows over xterm.js's screen, for a stream of frames.
     start(view) {
         // A stream opened again goes on from the rows held: the engine builds on them.
@@ -190,6 +244,7 @@ export class RowsView {
             // frame tells them again, whether or not they changed.
             this.title = null;
             this.status = null;
+            this.tellColours();
             return;
         }
         this.stop();
@@ -199,8 +254,11 @@ export class RowsView {
         const r = new RowRenderer(term.element ?? this.el, {
             fontFamily: term.options.fontFamily,
             fontSize: term.options.fontSize,
-            onDrawn: (seq) => this.drawn(seq),
+            onDrawn: (seq, hidden) => this.drawn(seq, hidden),
             onSelect: (text) => this.selected(text),
+            onLayout: () => this.hooks.layout?.(),
+            // A cursor blinks when the program asks, as xterm.js's does.
+            blink: true,
             links: this.hooks.links,
             copy: false,
             // xterm.js's cell, so the grid is the one its fit gives: tabs that share a terminal's
@@ -298,6 +356,7 @@ export class RowsView {
         this.mouseMode = 0;
         this.title = null;
         this.status = null;
+        this.tellColours();
     }
 
     stop() {
@@ -512,6 +571,17 @@ export class RowsView {
             this.findIdx = -1;
             this.findDone = false;
             this.findId = (this.histId = ((this.histId ?? 0) + 1) >>> 0) || (this.histId = 1);
+            // The alternate screen has no history: the machine's find reads the primary one's,
+            // and what a full-screen program shows is here, as xterm.js found it.
+            if ((this.r.view.modes & Modes.altScreen) !== 0) {
+                this.r.sync();
+                this.hits = findOnScreen(this.r.cells, q);
+                this.findSpan = { oldest: 0, newest: this.r.cells.rows - 1 };
+                this.findDone = true;
+                this.findIdx = this.hits.length > 0 ? 0 : -1;
+                this.findSelect();
+                return;
+            }
             try {
                 this.send(TAG_HISTORY, encodeAsk({ kind: Ask.find, id: this.findId, layout: this.hist?.layout ?? 0, needle: q }));
             } catch (e) {
@@ -623,10 +693,13 @@ export class RowsView {
         this.hooks.fallback?.();
     }
 
-    drawn(seq) {
+    drawn(seq, hidden = false) {
         const now = performance.now();
         if (this.lastDraw > 0) this.drawMs = Math.min(1000, now - this.lastDraw);
         this.lastDraw = now;
+        // Out of sight, a frame a second is enough: the machine paces frames to the draws acks
+        // report.
+        if (hidden) this.drawMs = 1000;
         // A view acks nothing: the engine acks a view's frames as it sends them.
         // A view whose rows do not hash to the frame's digest asks for a whole frame.
         if (!this.view) this.send(TAG_FRAMES_ACK, encodeAck(seq, this.drawMs, this.r?.view.wrong === true).subarray(1));

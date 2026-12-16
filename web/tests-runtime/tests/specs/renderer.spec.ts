@@ -11,7 +11,7 @@ import { RES, activateFrame, open, resourceFrame, signIn } from '../lib/rt.ts';
 import { hookContext, termStats } from '../lib/term-hook.ts';
 import { ROWS_ON } from '../lib/screen.ts';
 
-test.skip(ROWS_ON, 'how xterm.js chooses its renderer: with the rows on it draws nothing');
+test.skip(ROWS_ON, 'how xterm.js chooses its renderer: with the rows on it draws nothing, and rows-renderer.spec.ts says it for the rows');
 
 async function terminal(page: Page): Promise<Frame> {
   await signIn(page);

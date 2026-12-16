@@ -12,8 +12,8 @@
 //   r.getSelection(), r.hasSelection(), r.clearSelection(), r.selectAll()
 //   r.setTheme(t), r.setFont(family, size), r.setFocused(on), r.dispose()
 //
-// onDrawn(seq) comes after a draw that shows frame seq: the moment to ask
-// the machine for the next one. Drawing is with WebGL 2 where the browser
+// onDrawn(seq, hidden) comes after a draw that shows frame seq, or as it is
+// read while out of sight (hidden): the moment to ask the machine for the next. Drawing is with WebGL 2 where the browser
 // gives it, else a 2D canvas, else the page's own text, and moves down that
 // list when a context is refused or lost.
 
@@ -35,6 +35,14 @@ const SIDE_MAX = 8192, AREA_MAX = 16 << 20;
 const PRESS_MS = 350;
 const BLINK_MS = 600;
 const CLICK_MS = 500;
+// A hidden terminal gives its WebGL context back after this long: a tab switched away and back
+// keeps it, and a page of many terminals out of sight holds no context for each.
+const RELEASE_MS = 5000;
+// A frame read and not drawn this long after is acked as one read out of sight.
+const STARVE_MS = 250;
+// WebGL that takes longer than drawMs a draw, in script, for windows windows of a second in a
+// row, gives way to the next way to draw for the rest of the page's life.
+const SLOW = Object.freeze({ window: 1000, windows: 3, drawMs: 40 });
 // On a Mac Option selects over a program that reads the mouse, as Shift does elsewhere.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
@@ -86,6 +94,7 @@ export class RowRenderer {
         this.rebuild = false;
         this.keyFrame = false;
         this.frameCb = (t) => this.frame(t);
+        this.starve = 0;
         this.metrics();
         this.layout();
         this.listen();
@@ -127,6 +136,15 @@ export class RowRenderer {
     // layout sizes the surface to the grid, choosing a way to draw first.
     layout() {
         const cols = Math.max(1, this.view.cols || 1), rows = Math.max(1, this.view.rows || 1);
+        if (this.backend === null && this.parked) {
+            // Out of sight with no context: the box keeps the grid's size, and a way to draw is
+            // chosen when it is seen.
+            this.root.style.width = `${(cols * this.m.cw) / this.m.scale}px`;
+            this.root.style.height = `${(rows * this.m.ch) / this.m.scale}px`;
+            this.dirty = new Uint8Array(rows);
+            this.all = true;
+            return;
+        }
         if (this.backend === null) this.choose();
         const m = this.m;
         if (this.surface instanceof HTMLCanvasElement) {
@@ -141,6 +159,8 @@ export class RowRenderer {
         this.dirty = new Uint8Array(rows);
         this.all = true;
         this.request();
+        // What lies over the grid (a history view) follows its box.
+        this.opts.onLayout?.();
     }
 
     // choose takes the first way to draw, in the order asked for, that the
@@ -199,6 +219,54 @@ export class RowRenderer {
         this.layout();
     }
 
+    // parkCheck gives a hidden terminal's WebGL context back after RELEASE_MS, and takes a way
+    // to draw again as it is seen, with every row drawn anew.
+    parkCheck() {
+        const hidden = !this.visible || document.visibilityState === 'hidden';
+        clearTimeout(this.parkTimer);
+        this.parkTimer = 0;
+        if (hidden) {
+            if (this.backend?.kind === 'webgl') this.parkTimer = setTimeout(() => this.park(), RELEASE_MS);
+            return;
+        }
+        if (this.parked) {
+            this.parked = false;
+            this.layout();
+        }
+    }
+
+    park() {
+        this.parkTimer = 0;
+        if (this.visible && document.visibilityState !== 'hidden') return;
+        if (this.backend === null || this.backend.kind !== 'webgl') return;
+        try {
+            this.backend.dispose();
+        } catch (e) {
+        }
+        if (this.surface instanceof HTMLCanvasElement) this.surface.remove();
+        this.backend = null;
+        this.surface = null;
+        this.parked = true;
+        delete this.root.dataset.renderer;
+    }
+
+    // slowCheck counts a WebGL draw that took ms, and gives WebGL up when it is slow for long.
+    slowCheck(ms, now) {
+        if (this.backend?.kind !== 'webgl') return;
+        const w = (this.slow ??= { start: now, ms: 0, n: 0, run: 0 });
+        if (now - w.start >= SLOW.window) {
+            if (w.n > 0) w.run = w.ms / w.n > SLOW.drawMs ? w.run + 1 : 0;
+            Object.assign(w, { start: now, ms: 0, n: 0 });
+            if (w.run >= SLOW.windows) {
+                this.root.dataset.gpu = 'slow';
+                this.lose('webgl');
+                return;
+            }
+        }
+        w.ms += ms;
+        w.n++;
+    }
+
     get kind() {
         return this.backend?.kind ?? null;
     }
@@ -212,12 +280,14 @@ export class RowRenderer {
                 for (const e of es) this.visible = e.isIntersecting;
                 if (this.visible) this.request();
                 this.blink();
+                this.parkCheck();
             });
             this.io.observe(this.root);
         }
         on(document, 'visibilitychange', () => {
             if (document.visibilityState === 'visible') this.request();
             this.blink();
+            this.parkCheck();
         });
         // A new pixel ratio (the page zoomed, the window to another screen)
         // or a font that came in late changes the cell.
@@ -280,8 +350,24 @@ export class RowRenderer {
         }
         this.stats.frames++;
         if (changed === null) this.keyFrame = true;
-        // Out of sight nothing is drawn, but the cells and the screen reader's text keep up.
-        if (!this.visible || document.visibilityState === 'hidden') this.sync();
+        // Out of sight nothing is drawn, but the cells and the screen reader's text keep up, and
+        // the frame is taken: the machine sends no more until it is, and the title, the state
+        // and a program's question for the person come in frames.
+        if (!this.visible || document.visibilityState === 'hidden') {
+            this.sync();
+            this.acked = this.view.seq;
+            this.opts.onDrawn?.(this.view.seq, true);
+        } else if (this.starve === 0) {
+            // A page in a frame set to display: none gets no animation frame and is told of no
+            // change in sight: a frame not drawn soon is taken as out of sight.
+            this.starve = setTimeout(() => {
+                this.starve = 0;
+                if (!this.scheduled || this.acked === this.view.seq) return;
+                this.sync();
+                this.acked = this.view.seq;
+                this.opts.onDrawn?.(this.view.seq, true);
+            }, STARVE_MS);
+        }
         this.request();
         return true;
     }
@@ -385,6 +471,8 @@ export class RowRenderer {
 
     frame() {
         this.scheduled = false;
+        clearTimeout(this.starve);
+        this.starve = 0;
         if (!this.visible || this.view.seq === 0) return;
         const t0 = performance.now();
         this.sync();
@@ -408,7 +496,9 @@ export class RowRenderer {
         this.dirty.fill(0);
         this.all = false;
         this.stats.draws++;
-        this.stats.lastMs = performance.now() - t0;
+        const t1 = performance.now();
+        this.stats.lastMs = t1 - t0;
+        this.slowCheck(t1 - t0, t1);
         // A frame is acked once: a cursor's blink or a selection draws again, and the machine
         // counts an ack that names no frame on its way against the stream.
         if (ok && this.acked !== this.view.seq) {
@@ -604,6 +694,8 @@ export class RowRenderer {
         this.ac.abort();
         this.io?.disconnect();
         clearInterval(this.blinkTimer);
+        clearTimeout(this.parkTimer);
+        clearTimeout(this.starve);
         this.cancelPress();
         this.mirror?.dispose();
         this.backend?.dispose();

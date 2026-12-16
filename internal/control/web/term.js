@@ -1534,6 +1534,12 @@ function main() {
     function pickRenderer() {
         clearTimeout(gpuTimer);
         gpuTimer = 0;
+        // The rows draw the screen, or will once the stream says it carries frames: xterm.js's
+        // drawing is hidden, and takes no WebGL context of its own beside theirs.
+        if (rowsView?.on || (rowsOn && stream?.frames !== false)) {
+            dropWebgl();
+            return;
+        }
         const now = performance.now();
         gpu.shown(shown(), now);
         const want = gpu.want(webgl !== null ? 'webgl' : 'dom', now);
@@ -1788,6 +1794,7 @@ function main() {
             fallback: () => {
                 rowsOn = false;
                 rowsView?.stop();
+                pickRenderer();
                 const s = stream;
                 stream = null;
                 if (s !== null) {
@@ -1799,6 +1806,10 @@ function main() {
                 if (lastSession !== null) frame.hooks.onSession(lastSession);
             },
             findShow: (r) => findShow(r),
+            // The rows took a new size or cell: an open history view lies over them again.
+            layout: () => {
+                if (hist?.state === 'open') layoutHistory();
+            },
             // A frame is output: an open history view says so, or goes live at its bottom.
             output: () => {
                 if (hist !== null) newOutput();
@@ -3517,6 +3528,7 @@ function main() {
                             rowsMake().start(viewMode);
                             refit();
                         } else rowsView?.stop();
+                        pickRenderer();
                         stream.snapshot = synSnapshot(f.payload);
                         if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
                     }

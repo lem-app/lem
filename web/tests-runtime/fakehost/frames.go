@@ -5,10 +5,12 @@ package main
 
 // Frames of the screen (the row stream), for a terminal stream whose SYN asks for them: the
 // output a stream would carry is written to the engine's own screen package instead, and a
-// frame of it sent after each write, in pieces, as the engine sends them. The fake keeps every
-// frame building on the one before; it reads no acks.
+// frame of it sent after each write, in pieces, as the engine sends them. Every frame builds on
+// the one before. As the engine, the fake sends no more while framesWindow frames are on their
+// way unacked: what is written meanwhile goes in the next frame, once an ack comes.
 
 import (
+	"encoding/binary"
 	"fmt"
 	"sync"
 
@@ -30,7 +32,13 @@ type frameScreen struct {
 	s          *screen.Screen
 	epoch, seq uint64
 	owner      *session
+	// Frames sent and not acked, and whether a frame waits for room.
+	flight []uint64
+	due    bool
 }
+
+// Frames on their way at most: few, so a page that stops acking stops the frames soon.
+const framesWindow = 4
 
 // The screen a terminal's last stream of frames drew, for the next to go on with: an engine
 // keeps one screen a terminal, whatever connection reads it.
@@ -62,7 +70,7 @@ func (s *session) openFrames(id uint32, cols, rows int, from string) bool {
 		f.mu.Lock()
 		_ = f.s.Resize(uint16(cols), uint16(rows))
 		// A new stream starts from a whole frame.
-		f.seq, f.owner = 0, s
+		f.seq, f.owner, f.flight, f.due = 0, s, nil, false
 		f.mu.Unlock()
 	} else {
 		sc, err := framePool().New(uint16(cols), uint16(rows))
@@ -154,7 +162,42 @@ func (s *session) framesResize(id uint32, cols, rows int) bool {
 	return true
 }
 
+// framesAck takes a frame's ack (its DAT, tag first); false when the stream is not one of
+// frames. A whole frame asked for is the next one sent.
+func (s *session) framesAck(id uint32, p []byte) bool {
+	f := s.frames(id)
+	if f == nil {
+		return false
+	}
+	if len(p) != wire.FramesAckLen {
+		return true
+	}
+	seq := binary.LittleEndian.Uint64(p[1:9])
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	keep := f.flight[:0]
+	for _, q := range f.flight {
+		if q > seq {
+			keep = append(keep, q)
+		}
+	}
+	f.flight = keep
+	if p[11]&wire.FramesAckWhole != 0 {
+		f.seq = 0
+		f.due = true
+	}
+	if f.due && len(f.flight) < framesWindow {
+		f.due = false
+		s.framesSend(id, f)
+	}
+	return true
+}
+
 func (s *session) framesSend(id uint32, f *frameScreen) {
+	if len(f.flight) >= framesWindow {
+		f.due = true
+		return
+	}
 	fr, seq, err := f.s.Frame(f.epoch, f.seq)
 	if err != nil || fr == nil {
 		return
@@ -163,6 +206,8 @@ func (s *session) framesSend(id uint32, f *frameScreen) {
 		f.epoch = epoch
 	}
 	f.seq = seq
+	f.flight = append(f.flight, seq)
+	logbook.add("frames", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "seq": seq, "bytes": len(fr)})
 	for off := 0; off < len(fr) || off == 0; off += framePieceMax {
 		end := min(off+framePieceMax, len(fr))
 		s.send(id, 0, wire.EncodeFramesPiece(end == len(fr), fr[off:end]))

@@ -6,7 +6,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { ROWS_ON } from '../lib/screen.ts';
-import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, hostPrint, open, pressChrome, resourceFrame, setHooks, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, cellOf, grid } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
 
@@ -163,7 +163,7 @@ test('a drag over a program that tracks the mouse sends it wheel reports at the 
 });
 
 test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback, and types nothing', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'a drag at a shell scrolls xterm.js\'s own scrollback; with the rows it opens the history ("rows: a drag at a shell prompt")');
+  test.skip(ROWS_ON, 'a drag at a shell scrolls xterm.js\'s own scrollback; with the rows it opens the history ("a drag at a shell prompt opens the history view")');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'lines', 'line-200');
   const g = await grid(f);
@@ -183,7 +183,7 @@ test('a drag at a shell prompt in the normal screen scrolls xterm\'s scrollback,
 // text on every redraw: from a node out of the document they reach no
 // ancestor, so the frame listens on that node too.
 test('a drag that starts on text, which the first redraw replaces, scrolls all the way', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'xterm.js\'s own scrollback, as above');
+  test.skip(ROWS_ON, 'xterm.js\'s own scrollback, as above; the rows\' is "rows: a drag that starts on text the next output draws anew"');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'lines', 'line-200');
   const g = await grid(f);
@@ -197,8 +197,40 @@ test('a drag that starts on text, which the first redraw replaces, scrolls all t
   expect(JSON.stringify(await typedSince(t)), 'scrolling typed into the shell').toBe('""');
 });
 
+// The rows' own: a drag that starts on a row's text, which output then draws anew under the
+// finger, still opens the history and carries it the whole way.
+test('rows: a drag that starts on text the next output draws anew opens the history and goes the whole way', async ({ page, browserName }) => {
+  test.skip(!ROWS_ON, 'the rows\' own; with xterm.js the spec above says it');
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'lines', 'line-200');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const from = await cellOf(f, 'line-190', 2);
+  const to = { x: from.x, y: Math.min(from.y + 8 * ch, g.top + g.height - ch) };
+  await watchView(f);
+  const t = Date.now();
+  await finger.fire('start', [from]);
+  // Output that moves every row, as the drag begins: the node under the finger is drawn anew.
+  // Not waited for: a finger held still that long is a long press, which selects.
+  await hostPrint(RES.termA, 'redrawn-under-the-finger\r\n$ ');
+  for (let i = 1; i <= 12; i++) {
+    await finger.fire('move', [{ x: from.x, y: from.y + ((to.y - from.y) * i) / 12 }]);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(250);
+  await finger.fire('end', [to]);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await expect(f.locator('.lem-test-rows')).toContainText('redrawn-under-the-finger');
+  // The line held went down with the finger, and one row up with the output if it came before
+  // the view opened.
+  const y = await viewLineY(f, 'line-190');
+  expect(y, 'the line the finger held is not in the view').not.toBeNull();
+  expect(Math.abs(Number(y) - (to.y - ch / 2)), 'the drag stopped at the redraw (px)').toBeLessThan(1.1 * ch);
+  expect(JSON.stringify(await typedSince(t)), 'the drag typed into the shell').toBe('""');
+});
+
 test('a drag over a full-screen program in tmux\'s pane (no history: the engine answers alt) asks the engine to scroll (tag 5); typing first returns to the live screen', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
+  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane, by the engine\'s version; an engine that sends frames scrolls a full-screen program by cursor keys ("rows: a drag over a full-screen program") and has the history view at a prompt');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   await run(page, f, 'fullscreen', 'full screen');
@@ -349,7 +381,7 @@ for (const c of [
   { name: 'an engine that says so in its SYN reply, whatever its version reads: it scrolls', res: RES.termA, version: 'lem-0.1.3', scrolls: true, fullscreen: true },
 ]) {
   test(`touch scroll at a tmux prompt, ${c.name}`, async ({ page, browserName }) => {
-    test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
+    test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane, by the engine\'s version; an engine that sends frames scrolls a full-screen program by cursor keys ("rows: a drag over a full-screen program") and has the history view at a prompt');
     await signIn(page);
     if (c.version !== null) {
       await setHooks(page, [`engine:${c.res.machine}:${c.version}`]);
@@ -389,7 +421,7 @@ for (const c of [
 // One scroll in flight; the next goes when the engine's output answers, with
 // what came meanwhile summed.
 test('a 20-row drag in tmux\'s screen over a full-screen program: the first scroll leaves once the engine says alt, the rest summed one round trip apart, 20 lines in all', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
+  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane, by the engine\'s version; an engine that sends frames scrolls a full-screen program by cursor keys ("rows: a drag over a full-screen program") and has the history view at a prompt');
   const { f, finger } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   await run(page, f, 'fullscreen', 'full screen');
@@ -409,7 +441,7 @@ test('a 20-row drag in tmux\'s screen over a full-screen program: the first scro
 // Each scroll is a tmux call on the engine. Touches every 2 ms are dispatched
 // in the frame itself, faster than Playwright can send them one by one.
 test('a fast drag against an engine that answers at once: at most one scroll an animation frame', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane; a stream of frames has no tmux, and its history is the rows\'');
+  test.skip(ROWS_ON, 'tag 5 asks tmux to scroll its pane, by the engine\'s version; an engine that sends frames scrolls a full-screen program by cursor keys ("rows: a drag over a full-screen program") and has the history view at a prompt');
   const { f } = await phoneShell(page, browserName);
   await run(page, f, 'alt', 'alt screen');
   await run(page, f, 'fullscreen', 'full screen');
@@ -511,28 +543,39 @@ const viewLineY = (f: Frame, text: string) =>
     return r.top + r.height / 2;
   }, text);
 
-test('a drag at tmux\'s shell prompt opens the history view with the text under the finger staying under it; no keys, no tag 5', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'tmux keeps its shell on the alternate screen; with the rows the history is the primary screen\'s ("rows: a drag at a shell prompt")');
-  const { f, finger } = await phoneShell(page, browserName);
+// tmux keeps its shell on the alternate screen; with the rows on, the shell's history is the
+// primary screen's own scrollback, and the shell prints into it.
+const heldLine = async (page: Page, f: Frame) => {
+  if (ROWS_ON) {
+    await run(page, f, 'lines', 'line-200');
+    return 'line-195';
+  }
   await run(page, f, 'alt', 'alt screen');
+  return 'alt screen';
+};
+// The history's opens: tmux's, or the rows' first ask, of one row, for where the history ends.
+const opensOf = (l: HostLine[]) => (ROWS_ON ? l.filter((x) => x.frames === true && x.count === 1) : l.filter((x) => x.op === 1));
+
+test('a drag at a shell prompt opens the history view with the text under the finger staying under it; no keys, no tag 5', async ({ page, browserName }) => {
+  const { f, finger } = await phoneShell(page, browserName);
+  const held = await heldLine(page, f);
   const g = await grid(f);
   const ch = g.height / g.rows;
   await watchView(f);
-  const from = await cellOf(f, 'alt screen', 2);
+  const from = await cellOf(f, held, 2);
   const to = { x: from.x, y: Math.min(from.y + 6 * ch, g.top + g.height - ch) };
   const t = Date.now();
   await finger.drag(from, to);
   await expect(f.locator('.lem-history')).toBeVisible();
   await expect(f.locator('.lem-live')).toBeVisible();
-  const y = await viewLineY(f, 'alt screen');
+  const y = await viewLineY(f, held);
   expect(y, 'the line the finger held is not in the view').not.toBeNull();
   expect(Math.abs(Number(y) - to.y), 'the text under the finger moved (px)').toBeLessThan(ch);
   const m = await f.evaluate(() => (window as unknown as { __hv: { touch: number; shown: number; frames: number } }).__hv);
   test.info().annotations.push({ type: 'history-first-paint', description: JSON.stringify({ browserName, msFromTouch: Math.round(m.shown - m.touch), frames: m.frames, dragMs: 12 * 16 }) });
   expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
   expect(JSON.stringify(await typedSince(t)), 'the drag typed into the shell').toBe('""');
-  const opens = termA(await hostLog('history'), t).filter((l) => l.op === 1);
-  expect(opens.length).toBe(1);
+  expect(opensOf(termA(await hostLog('history'), t)).length).toBe(1);
   if (process.env.RT_SCREENS === '1' && browserName === 'chromium') await page.screenshot({ path: './results/screens/history-mobile.png' });
 
   // At the bottom, a pull up past it by 72 px goes live.
@@ -542,14 +585,14 @@ test('a drag at tmux\'s shell prompt opens the history view with the text under 
   await finger.drag({ x: from.x, y: g.top + g.height - 2 * ch }, { x: from.x, y: g.top + g.height - 2 * ch - 120 }, { pauseMs: 50 });
   await expect(f.locator('.lem-history')).toBeHidden();
   await expect(f.locator('.lem-live')).toBeHidden();
-  await expect.poll(async () => termA(await hostLog('history'), t).filter((l) => l.op === 3).length).toBe(1);
+  // tmux's view is closed on the machine; the rows' asks hold nothing there.
+  if (!ROWS_ON) await expect.poll(async () => termA(await hostLog('history'), t).filter((l) => l.op === 3).length).toBe(1);
   expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
 });
 
-test('a flick at tmux\'s shell prompt coasts on in the history view, and typing goes live with the key', async ({ page, browserName }) => {
-  test.skip(ROWS_ON, 'tmux\'s shell on the alternate screen, as above');
+test('a flick at a shell prompt coasts on in the history view, and typing goes live with the key', async ({ page, browserName }) => {
   const { f, finger } = await phoneShell(page, browserName);
-  await run(page, f, 'alt', 'alt screen');
+  await heldLine(page, f);
   const g = await grid(f);
   const ch = g.height / g.rows;
   const x = g.left + g.width / 2;
@@ -569,7 +612,8 @@ test('a flick at tmux\'s shell prompt coasts on in the history view, and typing 
   await page.waitForTimeout(300);
   expect(Math.abs((await back()) - a), 'still moving 1.5 s after the flick').toBeLessThan(1);
   expect(termA(await hostLog('scroll'), t)).toEqual([]);
-  expect(termA(await hostLog('history'), t).length, 'history requests for one flick').toBeLessThanOrEqual(3);
+  // The rows' open is two asks (where the history ends, its newest page) before tmux's one.
+  expect(termA(await hostLog('history'), t).length, 'history requests for one flick').toBeLessThanOrEqual(ROWS_ON ? 4 : 3);
   await page.keyboard.type('x');
   await expect(f.locator('.lem-history')).toBeHidden();
   await expect.poll(() => typedSince(t)).toBe('x');
@@ -601,6 +645,26 @@ test('rows: a drag at a shell prompt opens the history view; nothing typed, no t
   await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 9.5 * ch });
   await expect(f.locator('.lem-history')).toBeVisible();
   expect(JSON.stringify(await typedSince(t)), 'the drag typed into the shell').toBe('""');
+  expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
+});
+
+test('rows: a drag over a full-screen program is a cursor key a row, up and down, and no tag 5', async ({ page, browserName }) => {
+  test.skip(!ROWS_ON, 'the rows\' own; the tag 5 spec above says it for tmux\'s pane');
+  const { f, finger } = await phoneShell(page, browserName);
+  await run(page, f, 'alt', 'alt screen');
+  await run(page, f, 'fullscreen', 'full screen');
+  const g = await grid(f);
+  const ch = g.height / g.rows;
+  const x = g.left + g.width / 2;
+  let t = Date.now();
+  await finger.drag({ x, y: g.top + 3.5 * ch }, { x, y: g.top + 3.5 * ch + 6.5 * ch });
+  const keys = async (k: string) => ((await typedSince(t)).match(new RegExp(`\\x1b[[O]${k}`, 'g')) ?? []).length;
+  await expect.poll(() => keys('A'), { message: 'a drag of 6.5 rows down' }).toBe(6);
+  expect(await keys('B')).toBe(0);
+  t = Date.now();
+  await finger.drag({ x, y: g.top + 10.5 * ch }, { x, y: g.top + 8 * ch });
+  await expect.poll(() => keys('B'), { message: 'a drag of 2.5 rows up' }).toBe(2);
+  expect(await keys('A')).toBe(0);
   expect(termA(await hostLog('scroll'), t), 'tag 5 was sent').toEqual([]);
 });
 
