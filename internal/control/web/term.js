@@ -3175,6 +3175,10 @@ function main() {
     // connection's grid,
     // which a control connection would send on.
     let sizeSeq = 0;
+    // DATs other than sizes taken so far, and their count when each size came: a size followed
+    // by none before the next is passed over, so a flood of sizes costs one resize.
+    let dataSeq = 0;
+    const dataAt = new Map();
     const isSize = (f) => {
         const b = new Uint8Array(f.payload);
         return b.byteLength > 0 && b[0] === TAG_SIZE;
@@ -3186,10 +3190,13 @@ function main() {
     });
     const dropSize = () => sizeHold.drop();
     const applySize = (s, z, n) => {
+        const at = dataAt.get(n);
+        const next = dataAt.get(n + 1);
+        dataAt.delete(n);
         if (stream !== s) return;
-        // Each size where xterm reaches it, laid out or not: the output after it is drawn at it.
-        // Only the layout waits for the last.
-        if ((viewMode || follows) && (term.cols !== z.cols || term.rows !== z.rows)) term.resize(z.cols, z.rows);
+        // Each size that output follows, where xterm reaches it, laid out or not: the output
+        // after it is drawn at it. Only the layout waits for the last.
+        if ((viewMode || follows) && (next === undefined || next !== at) && (term.cols !== z.cols || term.rows !== z.rows)) term.resize(z.cols, z.rows);
         if (n !== sizeSeq) return;
         if (follows && !viewMode) {
             followed = z;
@@ -3294,6 +3301,7 @@ function main() {
             return;
         }
         const view = new Uint8Array(f.payload);
+        if (view.byteLength === 0 || view[0] !== TAG_SIZE) dataSeq++;
         const credit = outputCredit(view);
         const swsp = stream.swsp;
         // A snapshot's chunks are output too: drawn in arrival order, and counted once parsed.
@@ -3386,6 +3394,7 @@ function main() {
         if (z !== null) {
             const s = stream;
             const n = ++sizeSeq;
+            dataAt.set(n, dataSeq);
             sizeHold.sized();
             term.write(new Uint8Array(0), () => applySize(s, z, n));
         }
