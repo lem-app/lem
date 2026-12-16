@@ -744,6 +744,9 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 			if !o.long {
 				if text, ok := copyText(o.text); ok {
 					s.copies = append(s.copies, text)
+				} else if copyOver(o.text) {
+					// Kept whole, yet more text than the frame takes: as one too long to keep.
+					s.copies = append(s.copies, []byte{})
 				}
 			} else if _, ok := copyTargets(o.text); ok {
 				// Too long to take: the frame is told nothing was copied.
@@ -784,6 +787,21 @@ func copyText(text []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return osc52.Text(payload)
+}
+
+// copyOver says whether a clipboard write is strict base64 of more text than the frame takes:
+// a payload of up to MaxPayload digits decodes to as much as two bytes past MaxText, which
+// term.js refuses with its word that nothing was copied.
+func copyOver(text []byte) bool {
+	payload, ok := copyTargets(text)
+	if !ok || !osc52.Strict(payload) {
+		return false
+	}
+	n := len(payload) / 4 * 3
+	for i := len(payload) - 1; i >= 0 && payload[i] == '='; i-- {
+		n--
+	}
+	return n > osc52.MaxText
 }
 
 // copyTargets is the payload of a clipboard write whose targets the frame

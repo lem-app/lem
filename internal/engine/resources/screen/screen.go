@@ -96,7 +96,7 @@ const (
 	// What a cell of the screen is reckoned to cost, both screens together
 	// and with room for its styles.
 	cellBytes = 40
-	// Clipboard writes kept until Effects is called; then the oldest go.
+	// Clipboard writes kept until Effects is called; then those after the first go, oldest first.
 	copiesMax = 4
 )
 
@@ -802,8 +802,10 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 	if s.dead {
 		return nil, s.ground
 	}
+	// The first copy and the newest are kept: the frame writes the first at once and the last
+	// of a burst after its pause, and what comes between is written by neither.
 	if n := len(s.st.copies); n > copiesMax {
-		s.st.copies = append(s.st.copies[:0], s.st.copies[n-copiesMax:]...)
+		s.st.copies = append(s.st.copies[:1], s.st.copies[n-copiesMax+1:]...)
 	}
 	s.last.Store(s.p.clock.Add(1))
 	s.account()
