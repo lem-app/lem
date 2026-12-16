@@ -107,6 +107,10 @@ type testHolder struct {
 	boot func() (string, error)
 	lim  ptyholder.Limits
 
+	// One start or stop at a time. A supervisor asks for the next holder as soon as this one
+	// answers nobody, which is before its shells have ended and it has let go of the lock: the
+	// next would find the lock taken and end, and nothing here would start another.
+	turn   sync.Mutex
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	served chan error
@@ -135,6 +139,8 @@ func startTestHolder(t *testing.T, boot func() (string, error), lim ptyholder.Li
 
 func (h *testHolder) start() {
 	h.t.Helper()
+	h.turn.Lock()
+	defer h.turn.Unlock()
 	// A run is known by the second it began in: the next one begins in a later second.
 	for time.Now().Unix() <= h.began {
 		time.Sleep(20 * time.Millisecond)
@@ -170,6 +176,8 @@ func (h *testHolder) start() {
 
 // stop ends the holder, and with it every shell it holds.
 func (h *testHolder) stop() {
+	h.turn.Lock()
+	defer h.turn.Unlock()
 	h.mu.Lock()
 	cancel, served, done := h.cancel, h.served, h.done
 	h.cancel = nil
