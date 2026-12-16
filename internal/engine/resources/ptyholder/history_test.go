@@ -346,3 +346,43 @@ func TestGuestFindsGoAtTheirOwnPace(t *testing.T) {
 		t.Errorf("a common needle: %d hits to the owner, %d to a guest", ownerHits, guestHits)
 	}
 }
+
+// One guest's find at a time a terminal: a second guest's, while the first runs, is answered
+// busy at once, so that guests together cost the owner no more than one.
+func TestOneGuestFindAtATime(t *testing.T) {
+	h := realHolder(t, nil)
+	id := termID()
+	h.create(id)
+	ty, err := h.c.TypeRows(ctx(t), id, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ty.Close()
+	owner := readAnswers(t, &ty.View, true)
+	if err := ty.Input([]byte("i=0; while [ $i -lt 3000 ]; do echo pace row $i; i=$((i+1)); done; echo ready$((6*7))\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the output", func() bool { return owner.shows("ready42") })
+	var guests []*answers
+	var views []*View
+	for range 2 {
+		v, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer v.Close()
+		views = append(views, v)
+		guests = append(guests, readAnswers(t, v, true))
+	}
+	// Hits found early, and the rest of the rows still to read.
+	_ = views[0].Ask(screen.EncodeAsk(screen.Ask{Kind: screen.AskFind, ID: 1, Needle: "pace row 29"}))
+	waitFor(t, "the first find under way", func() bool { return len(guests[0].of(1)) > 0 })
+	_ = views[1].Ask(screen.EncodeAsk(screen.Ask{Kind: screen.AskFind, ID: 2, Needle: "not there either"}))
+	waitFor(t, "the second guest's answer", func() bool { return len(guests[1].of(2)) > 0 })
+	if a := guests[1].of(2)[0]; a.Status != screen.HistoryBusy {
+		t.Errorf("a second guest's find while one ran: status %d", a.Status)
+	}
+	if first := guests[0].of(1); !first[0].More {
+		t.Fatal("the first find had ended: the test asked too late")
+	}
+}

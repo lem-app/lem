@@ -5,8 +5,11 @@ package ptyholder
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // lagTerm is a terminal with no program and no screen, and its subscribers, for what offer
@@ -207,5 +210,30 @@ func TestFallingBehindCutsNoAnswer(t *testing.T) {
 	}
 	if len(s.q) != len(answer) {
 		t.Fatalf("a viewer dropped for room lost an answer: %d wait", len(s.q))
+	}
+}
+
+// Answers waiting for a reader that takes none are bounded: past historyHeld an answer is not
+// queued.
+func TestAnswersWaitingAreBounded(t *testing.T) {
+	tm, subs := lagTerm(Limits{}, true)
+	s := subs[0]
+	s.rows = newRowPump(true, 0, 0)
+	a := &asker{s: s}
+	line := screen.Line{Runs: []screen.Run{{Text: []byte(strings.Repeat("x", 990))}}}
+	ans := screen.Answer{Kind: screen.AskPage, ID: 1, Cols: 1000, Layout: 0, Newest: 300, First: 0}
+	for range 256 {
+		ans.Lines = append(ans.Lines, line)
+	}
+	for range 10 {
+		a.answer(ans)
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if s.queued > historyHeld {
+		t.Errorf("%d bytes of answers wait, past %d", s.queued, historyHeld)
+	}
+	if s.queued == 0 {
+		t.Error("no answer queued")
 	}
 }

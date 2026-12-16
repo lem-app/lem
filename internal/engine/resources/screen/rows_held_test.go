@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,8 @@ func TestRowsHeldCharacters(t *testing.T) {
 		{"e", "́̂z"},
 		{"\x1b[31mred e", "́\x1b[m."},
 		{"wrap at the edge: abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNe", "́ next"},
+		// Past the width it is resized to: laid out again, the character moves to the next row.
+		{"$ " + strings.Repeat("x", 75) + "e", "́ next"},
 	}
 	// And each again with a resize after the frame and before the snapshot, which lays the
 	// characters out again: the snapshot must not print them twice.

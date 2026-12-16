@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // takeFrame brings v up to the screen with a frame that carries the digest, and says how
@@ -205,5 +206,49 @@ func TestFramesForMadeUpNumbersAreBounded(t *testing.T) {
 	s.Write([]byte("x\x1b[m"))
 	if s.Memory() < uint64(held) {
 		t.Errorf("the screen counts %d bytes, and its frames alone hold %d", s.Memory(), held)
+	}
+}
+
+// While the program holds its output (mode 2026) the last frame stands, until the hold ends or
+// for holdMax at most; then the screen is shown, and its reader was told when to ask.
+func TestAHoldKeepsTheLastFrame(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	clock := time.Now()
+	p.now = func() time.Time { return clock }
+	s, _ := p.New(40, 5)
+	s.Write([]byte("before\r\n\x1b[m"))
+	var v View
+	takeFrame(t, s, &v)
+	shows := func(text string) bool {
+		for _, l := range v.Lines {
+			if strings.Contains(lineString(l.Cells(v.Cols)), text) {
+				return true
+			}
+		}
+		return false
+	}
+	s.Write([]byte("\x1b[?2026hHELD\x1b[m"))
+	takeFrame(t, s, &v)
+	if shows("HELD") {
+		t.Fatal("a frame showed output the program holds")
+	}
+	if d := s.Again(); d <= 0 || d > holdMax {
+		t.Fatalf("the reader is to ask again in %v", d)
+	}
+	clock = clock.Add(holdMax)
+	if d := takeFrame(t, s, &v); d != "" || !shows("HELD") {
+		t.Fatalf("after the longest hold: %s", d)
+	}
+	s.Write([]byte("\x1b[?2026l\x1b[m"))
+	takeFrame(t, s, &v)
+	s.Write([]byte("\x1b[?2026hAGAIN\x1b[m"))
+	takeFrame(t, s, &v)
+	if shows("AGAIN") {
+		t.Fatal("a frame showed output held again")
+	}
+	s.Write([]byte("\x1b[?2026l\x1b[m"))
+	if d := takeFrame(t, s, &v); d != "" || !shows("AGAIN") {
+		t.Fatalf("after the hold ended: %s", d)
 	}
 }
