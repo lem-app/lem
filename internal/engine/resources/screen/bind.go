@@ -86,6 +86,9 @@ type term struct {
 	// One formatter for the whole screen, one for the active screen alone
 	// and one for a single cell, kept for the terminal's life.
 	whole, active, cell uint32
+	// A page of it holds all the links a page may: it is not copied
+	// (copyInTurn).
+	fullLinks bool
 }
 
 func (m *machine) ok(name string, args ...uint32) {
@@ -323,6 +326,25 @@ func (t *term) state(lead, extras uint32, dst []byte) []byte {
 	return append(dst[:at], both[head:]...)
 }
 
+// settings is VT text that sets what the given extras cover as the active
+// screen has it, followed by its first cell: what a reset is to be given
+// again (Screen.clearFor), the cell to be cleared after it.
+func (t *term) settings(extras uint32) []byte {
+	m := t.m
+	if t.cell == 0 {
+		t.cell = t.formatter()
+	}
+	const point, ref, sel = 32, 64, 96
+	clear(m.view(t.tmp+point, 24))
+	m.put32(t.tmp+point, pointActive)
+	m.ok("ghostty_terminal_grid_ref", t.h, t.tmp+point, t.tmp+ref)
+	clear(m.view(t.tmp+sel, 20))
+	copy(m.view(t.tmp+sel, 8), m.view(t.tmp+ref, 8))
+	copy(m.view(t.tmp+sel+8, 8), m.view(t.tmp+ref, 8))
+	m.ok("ghostty_formatter_set", t.cell, fmtOptSelection, t.tmp+sel)
+	return t.run(t.cell, extras, nil)
+}
+
 // scrollbackBytes is the library's own account of the memory the primary
 // screen's pages hold.
 func (t *term) scrollbackBytes() uint64 {
@@ -361,7 +383,7 @@ func (t *term) usage() (primary, alternate uint64) {
 // under the first could wait for ever.
 func (t *term) copyTo(to *machine, more func(c *term) bool) (*term, bool) {
 	defer t.m.e.copyTurn()()
-	return t.copyInTurn(to, more, true)
+	return t.copyInTurn(to, more, true, false)
 }
 
 // copyInTurn is copyTo for a caller that has the turn. With more set, the
@@ -370,7 +392,10 @@ func (t *term) copyTo(to *machine, more func(c *term) bool) (*term, bool) {
 // without. With grow, the terminal's own instance may grow past its share
 // while it is written out; without, a terminal that has filled its share
 // may not be copied.
-func (t *term) copyInTurn(to *machine, more func(c *term) bool, grow bool) (*term, bool) {
+//
+// With wary, a terminal with a page that holds all the links a page may is
+// not copied (linksFull).
+func (t *term) copyInTurn(to *machine, more func(c *term) bool, grow, wary bool) (*term, bool) {
 	m := t.m
 	m.e.p.plant("copying", t)
 	defer m.e.p.plant("copied", t)
@@ -386,6 +411,17 @@ func (t *term) copyInTurn(to *machine, more func(c *term) bool, grow bool) (*ter
 	defer func() { m.mem.open = false }()
 	if r := int32(m.call("ghostty_snapshot_encode", t.h, t.tmp)); r != 0 {
 		return nil, false
+	}
+	// The library reads the last page back with room for more rows than
+	// it had, and in a copy whose page held all the links a page may, rows
+	// later moved into it by lines inserted or deleted find no room for
+	// their links: the library fails where the original goes on (an
+	// upstream defect). Output that moved such a terminal every half
+	// megabyte would have it fail as often.
+	if wary {
+		if t.fullLinks = linksFull(b); t.fullLinks {
+			return nil, false
+		}
 	}
 	// And reading it in takes working memory of the same size in the copy.
 	to.mem.open = true
@@ -417,6 +453,28 @@ func (t *term) copyInTurn(to *machine, more func(c *term) bool, grow bool) (*ter
 	}
 	// A decoder left before its end leaves the terminal as far as it came.
 	return c, true
+}
+
+// linksFull reports whether a snapshot holds a page whose links take all
+// the room a page has for them: a PAGE record (tag 3) whose header gives the
+// largest capacity for links there is.
+func linksFull(snap []byte) bool {
+	const envelope, header, page, linkCapacity = 10, 10, 3, 10
+	if len(snap) < envelope {
+		return false
+	}
+	for b := snap[envelope:]; len(b) >= header; {
+		tag, n := binary.LittleEndian.Uint16(b), binary.LittleEndian.Uint32(b[2:])
+		if uint64(n) > uint64(len(b)-header) {
+			return false
+		}
+		if p := b[header : header+n]; tag == page && len(p) >= linkCapacity+2 &&
+			binary.LittleEndian.Uint16(p[linkCapacity:]) == 0xffff {
+			return true
+		}
+		b = b[header+n:]
+	}
+	return false
 }
 
 // GHOSTTY_NO_VALUE: the decoder has come to the snapshot's end.
