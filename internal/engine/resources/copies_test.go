@@ -327,3 +327,17 @@ func TestProgramCopyTooLongIsNothingOnTheOutput(t *testing.T) {
 		t.Fatal("an empty copy was kept for the output")
 	}
 }
+
+// Copies too long to take, as many as copies are allowed at once, then a real one: the real
+// one reaches the frame; the word of one too long costs nothing of what copies are allowed.
+func TestProgramCopiesTooLongCostNothing(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	_, s, c := e.copyTerminal()
+	line := "big=$(head -c 120000 /dev/zero | tr '\\0' a | base64 | tr -d '\\n'); sleep 0.1; for i in 1 2 3 4 5 6; do printf '\\033]52;c;%s\\a' \"$big\"; done; " +
+		"printf '\\033]52;c;" + base64.StdEncoding.EncodeToString([]byte("real copy")) + "\\a'; echo copied-$((6*7))\r"
+	typeLine(t, s, c, line)
+	if !eventually(5*time.Second, func() bool { return c.has(copyOf("real copy")) }) {
+		t.Fatal("a real copy after copies too long to take did not come")
+	}
+}

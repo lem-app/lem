@@ -617,8 +617,11 @@ func (s *TermStream) copied(text []byte) bool {
 			s.tokens = min(CopyBurst, s.tokens+now.Sub(s.lastCopy).Seconds()*CopyRate)
 		}
 		s.lastCopy = now
-		ok := recent && s.tokens >= 1
-		if ok {
+		// Word of a copy too long to take costs nothing of what copies are allowed: the
+		// holder passes on one in a while.
+		tooLong := len(text) == 0
+		ok := recent && (tooLong || s.tokens >= 1)
+		if ok && !tooLong {
 			s.tokens--
 		}
 		s.mu.Unlock()

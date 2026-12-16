@@ -234,8 +234,9 @@ type term struct {
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
-	// The copies passed on since copyAt.
+	// The copies passed on since copyAt, and whether word of one too long was.
 	copies  int
+	tooLong bool
 	copyAt  time.Time
 	running bool
 	lost    bool
@@ -867,10 +868,19 @@ func (t *term) copyFrames(texts [][]byte) [][]byte {
 		return nil
 	}
 	if now := time.Now(); now.Sub(t.copyAt) >= copyWindow {
-		t.copyAt, t.copies = now, 0
+		t.copyAt, t.copies, t.tooLong = now, 0, false
 	}
 	var fs [][]byte
 	for _, text := range texts {
+		if len(text) == 0 {
+			// Word of a copy too long to take: one in a copyWindow, and nothing of what
+			// real copies are allowed.
+			if !t.tooLong {
+				t.tooLong = true
+				fs = append(fs, frame(msgCopy, text))
+			}
+			continue
+		}
 		if t.copies >= copyBurst || len(text) > MaxFrame {
 			continue
 		}
