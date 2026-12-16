@@ -4,8 +4,6 @@
 package screen
 
 import (
-	"encoding/binary"
-	"fmt"
 	"time"
 )
 
@@ -15,8 +13,6 @@ import (
 
 const (
 	// Layouts the library's manifest is held to (checkLayout).
-	selSize     = 20
-	selEnd      = 8
 	scrollValue = 8
 	scrollSize  = 24
 
@@ -26,25 +22,16 @@ const (
 
 	pointScreen = 2
 
-	searchStatus  = 1
-	searchMatches = 6
-	searchNeedle  = 1
-
-	statusRunning = 0
-	statusFeed    = 1
-	statusDone    = 2
-
 	// Addresses are brought up to date at least every this many bytes of output, so that
 	// the rows pushed between two looks are never more than the scrollback holds.
 	histEvery = 64 << 10
-	// A find reports at most this many hits, the newest; past it, it says it was cut. They
-	// are made into addresses in one hold of the screen's lock.
+	// A find reports at most this many hits, the newest; past it, it says it was cut.
 	findHitsMax = 1000
-	// The most matches room is made for to take the newest of: a find with more is cut and
-	// answers none. Some 320 KiB of the instance's memory, for a moment.
-	findMatchesMax = 16384
-	// Feeds in a row with nothing to run, past which a search is starved of memory.
-	findStarved = 8
+	// The cells a find reads in one hold of the screen's lock at most, the rows it reads in
+	// its first, and how long it aims to hold the lock.
+	findCells     = 16384
+	findFirstRows = 4
+	findHold      = time.Millisecond
 )
 
 // histState is a screen's addresses: the address of the screen's top row, and a reference
@@ -56,7 +43,7 @@ type histState struct {
 	layout     uint32
 	cols, rows int
 	off        uint64
-	faults     uint64
+	restarts   uint64
 	started    bool
 	// A render state of its own, for reading pages.
 	reader *rowState
@@ -90,7 +77,7 @@ func (s *Screen) histUpdate() {
 		switch {
 		case !h.started:
 			h.p, h.started = sb, true
-		case s.faults.Load() != h.faults:
+		case s.restarts != h.restarts:
 			// Begun again empty: nothing of the old addresses is there.
 			h.layout++
 			h.p += uint64(h.rows) + sb
@@ -102,7 +89,7 @@ func (s *Screen) histUpdate() {
 			h.p = uint64(max(int64(h.p)+int64(h.rows)-int64(s.rows), 0))
 		}
 		m.checkLayout()
-		h.m, h.reader, h.faults = m, nil, s.faults.Load()
+		h.m, h.reader, h.restarts = m, nil, s.restarts
 		h.tmp = m.alloc(64)
 		pt := h.point(0)
 		h.anchor = m.handle(func(slot uint32) {
@@ -279,196 +266,186 @@ func (s *Screen) page(a Ask, ans Answer) Answer {
 	return ans
 }
 
-// Find is a search of the screen's rows: Step makes it go on, a bounded step at a time.
+// Find is a search of the screen's rows, newest first: Step reads the next rows a page's
+// piece at a time (the screen's lock held for that read alone, whose cost a screen's size
+// bounds) and searches their text here, in linear time, whatever the rows hold and whatever
+// the needle. A match may run across rows that wrap into each other, and not across others.
+// Matching is byte for byte but for ASCII letters, which match in either case.
 type Find struct {
 	s      *Screen
-	needle string
-	m      *machine
-	h      uint32
-	buf    uint32
-	done   bool
-	layout uint32
-	// Feeds since the search last ran, and whether it has the room past the share.
-	starved int
-	open    bool
+	needle []byte
+	fail   []int
+	// The rows not yet read are those below next, down to the oldest.
+	next    uint64
+	started bool
+	layout  uint32
+	// The start of the text of the rows read last, with where each byte is: the end of a
+	// match that begins in the row above them.
+	carry   []byte
+	carryAt []cellAt
+	found   []Hit
+	done    bool
+	// The longest a step held the screen's lock, for the tests, and the rows a step reads.
+	held time.Duration
+	rows int
 }
 
-// NewFind begins a search for needle. Close ends it.
+// cellAt is where a byte of the text is: its row and its cell.
+type cellAt struct {
+	addr uint64
+	x    int
+}
+
+// NewFind begins a search for needle.
 func (s *Screen) NewFind(needle string) *Find {
-	s.mu.Lock()
-	s.finds++
-	s.mu.Unlock()
-	return &Find{s: s, needle: needle}
-}
-
-// Close ends the search and frees what the library holds for it.
-func (f *Find) Close() {
-	s := f.s
-	if s == nil {
-		return
+	n := []byte(needle)
+	for i, c := range n {
+		n[i] = lower(c)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f.m != nil && f.m == s.m && f.h != 0 {
-		s.guard(func() { f.m.call("ghostty_search_free", f.h) })
-	}
-	f.m, f.h, f.s = nil, 0, nil
-	// The working memory a find took past the share is given back when the pool needs it
-	// (shrink, which settles): not here, where finds one after another would each copy
-	// the terminal under its lock.
-	s.finds--
-}
-
-// Step searches for no longer than the screen's lock may be held for, and says whether the
-// search has caught up with the terminal. Once it has, Hits are the matches.
-func (f *Find) Step(hold time.Duration) (done bool, err error) {
-	s := f.s
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return false, ErrClosed
-	}
-	if s.dead {
-		return false, s.fault
-	}
-	defer func() {
-		if s.rescue(recover()) {
-			done, err = false, s.fault
+	f := &Find{s: s, needle: n, fail: make([]int, len(n))}
+	// Knuth, Morris and Pratt: the longest proper border of each prefix.
+	for i, k := 1, 0; i < len(n); i++ {
+		for k > 0 && n[i] != n[k] {
+			k = f.fail[k-1]
 		}
-	}()
-	s.guard(func() { done = f.step(hold) })
-	if s.dead {
-		return false, s.fault
+		if n[i] == n[k] {
+			k++
+		}
+		f.fail[i] = k
 	}
-	return done, nil
+	return f
 }
 
-func (f *Find) step(hold time.Duration) bool {
-	s := f.s
-	m, t := s.m, s.t
-	if f.m != m {
-		// A new instance: the search begins again in it.
-		f.m, f.done = m, false
-		f.h = m.handle(func(slot uint32) { m.ok("ghostty_search_new", 0, slot, t.h) })
-		f.buf = m.alloc(16 + 12 + uint32(findHitsMax)*selSize + uint32(len(f.needle)))
-		n := f.buf + 28 + uint32(findHitsMax)*selSize
-		copy(m.view(n, uint32(len(f.needle))), f.needle)
-		m.put32(f.buf, n)
-		m.put32(f.buf+4, uint32(len(f.needle)))
-		m.ok("ghostty_search_set", f.h, searchNeedle, f.buf)
+func lower(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 'a' - 'A'
 	}
-	// The search's working memory is past the terminal's share when the scrollback fills it,
-	// and the library then feeds the search nothing, without a word: a search that is fed
-	// again and again with nothing to run is given the room past the share.
-	m.mem.open = f.open
-	defer func() { m.mem.open = false }()
-	end := time.Now().Add(hold)
-	for {
-		m.put32(f.buf, 0)
-		m.ok("ghostty_search_get", f.h, searchStatus, f.buf)
-		switch m.u32(f.buf) {
-		case statusFeed:
-			if f.starved++; f.starved > findStarved && !f.open {
-				f.open, m.mem.open = true, true
-			}
-			m.ok("ghostty_search_feed", f.h)
-		case statusRunning:
-			f.starved = 0
-			m.ok("ghostty_search_tick", f.h, 0)
-		default:
+	return c
+}
+
+// Close ends the search. It holds nothing of the screen's.
+func (f *Find) Close() {}
+
+// Layout is the layout the hits are in.
+func (f *Find) Layout() uint32 { return f.layout }
+
+// Take is the hits found since the last take, newest first.
+func (f *Find) Take() []Hit {
+	h := f.found
+	f.found = nil
+	return h
+}
+
+// Step reads the next rows and searches them, and says whether every row has been.
+func (f *Find) Step() (done bool, err error) {
+	if f.done {
+		return true, nil
+	}
+	s := f.s
+	if !f.started {
+		p, err := s.pagePiece(Ask{Kind: AskPage, From: 0, Count: 1})
+		if err != nil {
+			return false, err
+		}
+		if p.Status == HistoryUnavailable {
 			f.done = true
-			return true
+			return true, nil
 		}
-		if time.Now().After(end) {
-			return false
-		}
+		f.started, f.next, f.layout = true, p.Newest+1, p.Layout
 	}
-}
-
-// Hits are the search's matches, newest first, no more than most and findHitsMax: as
-// addresses, in the layout that holds. cut says there were more. They are made in one hold
-// of the screen's lock, which most bounds.
-func (f *Find) Hits(most int) (hits []Hit, cut bool, layout uint32, err error) {
-	s := f.s
+	// As many rows as read in about findHold: a screen's rows of plain text, a few of
+	// clusters and styles in every cell. It begins at a few and doubles while reads are short.
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.dead || f.m != s.m {
-		return nil, false, 0, ErrClosed
+	most := max(1, min(s.rows, findCells/max(s.cols, 1)))
+	s.mu.Unlock()
+	if f.rows == 0 {
+		f.rows = min(findFirstRows, most)
 	}
-	defer func() {
-		if s.rescue(recover()) {
-			hits, err = nil, s.fault
-		}
-	}()
-	s.guard(func() { hits, cut = f.hits(min(most, findHitsMax)) })
-	return hits, cut, s.hist.layout, nil
+	from := f.next - min(uint64(f.rows), f.next)
+	t0 := time.Now()
+	p, err := s.pagePiece(Ask{Kind: AskPage, Layout: f.layout, From: from, Count: int(f.next - from)})
+	took := time.Since(t0)
+	f.held = max(f.held, took)
+	switch {
+	case took > findHold && f.rows > 1:
+		f.rows /= 2
+	case took < findHold/2:
+		f.rows = min(f.rows*2, most)
+	}
+	if err != nil {
+		return false, err
+	}
+	if p.Status == HistoryUnavailable || p.Layout != f.layout {
+		// The alternate screen, or the rows laid out again: what was found stands.
+		f.done = true
+		return true, nil
+	}
+	if len(p.Lines) == 0 {
+		f.done = true
+		return true, nil
+	}
+	f.search(p)
+	f.next = p.First
+	if f.next <= p.Oldest || p.Gone > 0 {
+		f.done = true
+	}
+	return f.done, nil
 }
 
-func (f *Find) hits(most int) ([]Hit, bool) {
-	s := f.s
-	m, t := s.m, s.t
-	s.histUpdate()
-	if t.alternate() {
-		return nil, false
-	}
-	oldest, _ := s.span()
-	buf := f.buf + 16
-	sels := buf + 12
-	clear(m.view(sels, selSize))
-	m.put32(buf, sels)
-	m.put32(buf+4, uint32(most))
-	m.put32(buf+8, 0)
-	res := int32(m.call("ghostty_search_get", f.h, searchMatches, buf))
-	n := int(m.u32(buf + 8))
-	cut := false
-	if res == outOfSpace {
-		// More than the bound: the library writes none unless it has room for all, so
-		// room for all is asked for, up to findMatchesMax, and the newest are taken.
-		cut = true
-		if n > findMatchesMax {
-			return nil, true
+// search finds the needle in a piece's rows, and what wraps into the rows read before.
+func (f *Find) search(p Answer) {
+	var text []byte
+	var at []cellAt
+	for i, l := range p.Lines {
+		addr := p.First + uint64(i)
+		for x, c := range l.Cells(p.Cols) {
+			switch {
+			case c.Wide == 2:
+				continue
+			case c.Text == "":
+				text, at = append(text, ' '), append(at, cellAt{addr, x})
+			default:
+				for j := 0; j < len(c.Text); j++ {
+					text, at = append(text, lower(c.Text[j])), append(at, cellAt{addr, x})
+				}
+			}
 		}
-		size := 12 + uint32(n)*selSize
-		big := m.call("ghostty_wasm_alloc", size)
-		if big == 0 {
-			return nil, true
+		if l.Flags&RowWrapped == 0 {
+			// No match runs on past a row that does not wrap.
+			text, at = append(text, '\n'), append(at, cellAt{addr, p.Cols - 1})
 		}
-		defer m.call("ghostty_wasm_free", big, size)
-		buf, sels = big, big+12
-		m.put32(buf, sels)
-		m.put32(buf+4, uint32(n))
-		m.put32(buf+8, 0)
-		res = int32(m.call("ghostty_search_get", f.h, searchMatches, buf))
-		n = min(int(m.u32(buf+8)), most)
 	}
-	if res != 0 {
-		panic(trap(fmt.Sprintf("ghostty_search_get matches returned %d", res)))
+	own := len(text)
+	last := p.Lines[len(p.Lines)-1]
+	if last.Flags&RowWrapped != 0 {
+		text, at = append(text, f.carry...), append(at, f.carryAt...)
 	}
-	var out []Hit
-	for i := 0; i < min(n, most); i++ {
-		sel := sels + uint32(i)*selSize
-		var at [2][2]int
-		ok := true
-		for e, off := range []uint32{0, selEnd} {
-			if int32(m.call("ghostty_terminal_point_from_grid_ref", t.h, sel+off, pointScreen, f.buf)) != 0 {
-				ok = false
+	var hits []Hit
+	n := f.needle
+	for i, k := 0, 0; i < len(text) && len(n) > 0; i++ {
+		for k > 0 && text[i] != n[k] {
+			k = f.fail[k-1]
+		}
+		if text[i] == n[k] {
+			k++
+		}
+		if k == len(n) {
+			start := i + 1 - len(n)
+			if start >= own {
+				// It begins in the rows read before: found then.
 				break
 			}
-			at[e] = [2]int{int(binary.LittleEndian.Uint16(m.view(f.buf, 2))), int(m.u32(f.buf + 4))}
+			a, b := at[start], at[i]
+			hits = append(hits, Hit{Addr: a.addr, X: a.x, EndAddr: b.addr, EndX: b.x})
+			k = 0
 		}
-		if !ok {
-			continue
-		}
-		h := Hit{Addr: oldest + uint64(at[0][1]), X: at[0][0], EndAddr: oldest + uint64(at[1][1]), EndX: at[1][0]}
-		if h.EndAddr < h.Addr || (h.EndAddr == h.Addr && h.EndX < h.X) {
-			h.Addr, h.X, h.EndAddr, h.EndX = h.EndAddr, h.EndX, h.Addr, h.X
-		}
-		if h.EndAddr-h.Addr > historyHitRows {
-			continue
-		}
-		out = append(out, h)
 	}
-	return out, cut
+	for i := len(hits) - 1; i >= 0; i-- {
+		f.found = append(f.found, hits[i])
+	}
+	keep := min(len(n)-1, own)
+	if keep < 0 {
+		keep = 0
+	}
+	f.carry, f.carryAt = append([]byte(nil), text[:keep]...), append([]cellAt(nil), at[:keep]...)
 }
-
-const outOfSpace = -3

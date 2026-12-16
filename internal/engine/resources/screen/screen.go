@@ -466,10 +466,11 @@ type Screen struct {
 	heldX, heldY int
 	// The bytes at the start of what the stream keeps that the library has.
 	early int
-	// Addresses of the rows, from when history or find is first asked for (history.go).
-	hist *histState
-	// Finds that have begun and not ended.
-	finds int
+	// Addresses of the rows, from when history or find is first asked for (history.go), and
+	// the times the terminal was begun again empty, counted or not: what was at an address
+	// before is not there after.
+	hist     *histState
+	restarts uint64
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -576,6 +577,7 @@ func (s *Screen) restart(r any) { s.restartFor(r, true) }
 // terminal nearer to ending.
 func (s *Screen) restartFor(r any, counted bool) {
 	s.faults.Add(1)
+	s.restarts++
 	// The instance is never used again: whatever state the failure left
 	// in its memory goes with it. The compiled module is code alone and
 	// is shared untouched.
@@ -1425,11 +1427,6 @@ func (s *Screen) copyRoom(drop uint64) uint64 {
 // resize or cut of the terminal; a cut is what the pool asks of every
 // terminal when it needs room, so an idle one is not left over its share.
 func (s *Screen) settle() {
-	if s.finds > 0 {
-		// A find's working memory is past the share while it runs, and moving the terminal
-		// would begin the find again: it is settled when the last find ends.
-		return
-	}
 	own := s.p.own()
 	if s.t == nil || s.m.memBytes() <= own {
 		return

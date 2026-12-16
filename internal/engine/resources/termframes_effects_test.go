@@ -169,3 +169,26 @@ func TestFramesBellIsRatedAndNeverReplayed(t *testing.T) {
 	}
 	t.Logf("fifty bells: %d to the typist, %d to the view", tb, vb)
 }
+
+// A tab of the owner's that declined copies ("copy":false) types the line itself, alone, and
+// is sent no copy: its own choice is the rule, with no guest about to pause copies.
+func TestFramesCopyNotToATabThatDeclinedCopies(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("declined")
+	act := protocol.ActTerminalAttach
+	s, err := e.m.openTerminalCopies(WithFrames(context.Background(), []int{1}, 0, 0), e.lease(trm(id), act), trm(id), provider.AttachControl, 80, 24, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	x := readEffects(t, s)
+	_, _ = s.Write([]byte(copyLine("0.1", "declined")))
+	if !eventually(15*time.Second, func() bool { return x.r.has("copied-42") }) {
+		t.Fatal("the line did not run")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if c, _ := x.state(); len(c) != 0 {
+		t.Fatalf("a tab that declined copies was sent %q", c)
+	}
+}

@@ -191,20 +191,17 @@ func findAll(t *testing.T, s *Screen, needle string) ([]Hit, bool, uint32) {
 	t.Helper()
 	f := s.NewFind(needle)
 	defer f.Close()
+	var hits []Hit
 	for {
-		done, err := f.Step(time.Millisecond)
+		done, err := f.Step()
 		if err != nil {
 			t.Fatal(err)
 		}
+		hits = append(hits, f.Take()...)
 		if done {
-			break
+			return hits, false, f.Layout()
 		}
 	}
-	hits, cut, epoch, err := f.Hits(findHitsMax)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return hits, cut, epoch
 }
 
 // Each hit of a find is the needle, ASCII letters in any case, at its address; and every
@@ -261,137 +258,168 @@ func TestFindMatchesTheRows(t *testing.T) {
 	t.Logf("%d hits, %d of them in the rows kept, %d occurrences there, %d written", len(hits), kept, occ, want)
 }
 
-// A find with more matches than it answers is cut, and answers the newest.
-func TestFindWithTooManyMatchesIsCut(t *testing.T) {
+// Hits come newest first, every one of them, however many: a find stops when its reader
+// has as many as it takes.
+func TestFindAnswersNewestFirst(t *testing.T) {
 	p := NewPool(Limits{})
 	defer p.Close()
 	s, _ := p.New(60, 12)
 	for i := range 3000 {
 		s.Write(fmt.Appendf(nil, "%d needle needle\r\n", i))
 	}
-	hits, cut, _ := findAll(t, s, "needle")
-	if !cut || len(hits) != findHitsMax {
-		t.Fatalf("%d hits, cut %v", len(hits), cut)
-	}
+	hits, _, _ := findAll(t, s, "needle")
 	for i := 1; i < len(hits); i++ {
-		if hits[i].Addr > hits[i-1].Addr {
-			t.Fatalf("hit %d at %d after one at %d: not newest first", i, hits[i].Addr, hits[i-1].Addr)
+		a, b := hits[i-1], hits[i]
+		if b.Addr > a.Addr || b.Addr == a.Addr && b.X >= a.X {
+			t.Fatalf("hit %d at %d:%d after one at %d:%d: not newest first", i, b.Addr, b.X, a.Addr, a.X)
 		}
 	}
 	probe := page(t, s, Ask{Kind: AskPage, From: 0, Count: 1})
-	if hits[0].Addr < probe.Newest-12 {
-		t.Errorf("the newest hit is at %d, the screen ends at %d", hits[0].Addr, probe.Newest)
+	if want := 2 * int(probe.Newest-probe.Oldest-12); len(hits) < want {
+		t.Errorf("%d hits, at least %d rows of two each", len(hits), want/2)
 	}
 }
 
-// TestFindHoldsTheLockBriefly measures, on a terminal whose scrollback is full, how long a
-// find's steps, its hits and a page hold the screen's lock, and what a key's frame waits for
-// while a find runs beside it.
+// TestFindHoldsTheLockBriefly searches full scrollbacks of hostile content with hostile
+// needles: no step holds the screen's lock long, whatever the rows and the needle, and hits come
+// from the first steps.
 func TestFindHoldsTheLockBriefly(t *testing.T) {
 	if !*rowsBench {
 		t.Skip("measures; -args -rows.bench runs it")
 	}
-	p := NewPool(Limits{})
-	defer p.Close()
-	s, _ := p.New(benchCols, benchRows)
 	rng := rand.New(rand.NewPCG(5, 5))
-	// Until the scrollback stops growing: it is full.
-	last, same := -1, 0
-	for i := 0; same < 3; i++ {
+	full := func(write func(s *Screen, i int)) *Screen {
+		p := NewPool(Limits{})
+		t.Cleanup(p.Close)
+		s, _ := p.New(benchCols, benchRows)
+		last, same := -1, 0
+		for i := 0; same < 3; i++ {
+			write(s, i)
+			if i%200 == 0 {
+				s.mu.Lock()
+				n := s.t.scrollbackRows()
+				s.mu.Unlock()
+				if n <= last {
+					same++
+				}
+				last = max(last, n)
+			}
+		}
+		return s
+	}
+	wrapped := full(func(s *Screen, i int) { s.Write([]byte(strings.Repeat("a", 64<<10))) })
+	styled := full(func(s *Screen, i int) {
 		var b strings.Builder
-		for range 64 {
-			fmt.Fprintf(&b, "\x1b[3%dm%08d\x1b[m %s needle%d\r\n", i%8, i, strings.Repeat(string(rune('a'+rng.IntN(26))), 20+rng.IntN(120)), i%997)
-			i++
+		for j := range 64 {
+			fmt.Fprintf(&b, "\x1b[3%dm%08d\x1b[m %s needle%d\r\n", j%8, i, strings.Repeat(string(rune('a'+rng.IntN(26))), 20+rng.IntN(120)), (i+j)%997)
 		}
 		s.Write([]byte(b.String()))
-		if i%(64*200) < 64 {
-			s.mu.Lock()
-			n := s.t.scrollbackRows()
-			s.mu.Unlock()
-			if n <= last {
-				same++
-			}
-			last = max(last, n)
-		}
-	}
-	t.Logf("scrollback full at %d rows, %.1f MB held", last, float64(s.Memory())/1e6)
-	q := func(d []time.Duration, x float64) time.Duration {
-		slices.Sort(d)
-		return d[min(int(x*float64(len(d))), len(d)-1)]
-	}
-	keys := func(find bool) []time.Duration {
-		var lat []time.Duration
-		stop := make(chan struct{})
-		done := make(chan struct{})
-		if find {
-			go func() {
-				defer close(done)
-				for n := 0; ; n++ {
-					f := s.NewFind(fmt.Sprintf("needle%d", n%997))
-					for {
-						select {
-						case <-stop:
-							f.Close()
-							return
-						default:
-						}
-						ok, _ := f.Step(time.Millisecond)
-						if ok {
-							f.Hits(findHitsMax)
-							break
-						}
-					}
-					f.Close()
-				}
-			}()
-		} else {
-			close(done)
-		}
-		_, seq, _ := s.Frame(s.Epoch(), 0)
-		for i := range 300 {
-			s.Write([]byte{byte('a' + i%26)})
-			t0 := time.Now()
-			_, seq, _ = s.FrameNow(s.Epoch(), seq)
-			lat = append(lat, time.Since(t0))
-			time.Sleep(2 * time.Millisecond)
-		}
-		close(stop)
-		<-done
-		return lat
-	}
-	alone := keys(false)
-	beside := keys(true)
-	var steps, hits, pages []time.Duration
-	f := s.NewFind("needle5")
-	for {
+	})
+	wide := full(func(s *Screen, i int) { s.Write([]byte(strings.Repeat("漢👍🏽e\u0301", 4096))) })
+	for _, c := range []struct {
+		name   string
+		s      *Screen
+		needle string
+	}{
+		{"one wrapped line of a", wrapped, strings.Repeat("a", 255) + "b"},
+		{"one wrapped line of a", wrapped, "a"},
+		{"styled lines", styled, "needle5"},
+		{"styled lines", styled, strings.Repeat("zq", 128)},
+		{"wide and joined", wide, "漢👍🏽"},
+	} {
+		f := c.s.NewFind(c.needle)
 		t0 := time.Now()
-		done, err := f.Step(time.Millisecond)
-		steps = append(steps, time.Since(t0))
+		steps, hits, firstHit := 0, 0, -1
+		for hits < 1000 {
+			done, err := f.Step()
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps++
+			if n := len(f.Take()); n > 0 && firstHit < 0 {
+				firstHit = steps
+			}
+			if done {
+				break
+			}
+		}
+		c.s.mu.Lock()
+		rows := c.s.t.scrollbackRows()
+		c.s.mu.Unlock()
+		t.Logf("%s, %d rows, needle of %d bytes: %d steps in %v, the lock held at most %v; the first hit at step %d",
+			c.name, rows, len(c.needle), steps, time.Since(t0), f.held, firstHit)
+		if f.held > 3*time.Millisecond {
+			t.Errorf("%s: a step held the lock %v", c.name, f.held)
+		}
+	}
+}
+
+// A terminal begun again empty keeps no address: what was at one is not there after, and an
+// ask made before is told the rows were laid out again.
+func TestHistoryAfterARestart(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(40, 10)
+	for i := range 100 {
+		s.Write(fmt.Appendf(nil, "before %d\r\n", i))
+	}
+	before := page(t, s, Ask{Kind: AskPage, From: 0, Count: 1})
+	p.FailAt("snapshot", 1, true)
+	s.Snapshot()
+	if s.Faults() != 1 {
+		t.Fatal("no restart")
+	}
+	s.Write([]byte("after\r\n"))
+	after := page(t, s, Ask{Kind: AskPage, Layout: before.Layout, From: before.Oldest, Count: 256})
+	if after.Layout == before.Layout || after.Status != HistoryReflowed {
+		t.Fatalf("layout %d then %d, status %d", before.Layout, after.Layout, after.Status)
+	}
+	if after.Oldest <= before.Newest {
+		t.Fatalf("rows %d to %d after a restart; before it %d to %d", after.Oldest, after.Newest, before.Oldest, before.Newest)
+	}
+	for _, l := range after.Lines {
+		if strings.Contains(lineString(l.Cells(after.Cols)), "before") {
+			t.Fatal("a row of before the restart was answered")
+		}
+	}
+}
+
+// A page read between two frames neither hides a change from the frames' reader nor has it
+// read every row again.
+func TestPagesBetweenFrames(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(60, 20)
+	for i := range 500 {
+		s.Write(fmt.Appendf(nil, "row %d\r\n", i))
+	}
+	var v View
+	take := func() {
+		f, _, err := s.Frame(v.Epoch, v.Seq)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if done {
-			break
+		if f != nil {
+			if err := v.Apply(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if d := differs(t, s, &v); d != "" {
+			t.Fatal(d)
 		}
 	}
-	for range 20 {
-		t0 := time.Now()
-		h, _, _, _ := f.Hits(findHitsMax)
-		hits = append(hits, time.Since(t0))
-		_ = h
+	take()
+	// Output, then a page, then the frame: the change is in it.
+	s.Write([]byte("\x1b[3;1Hchanged under a page\x1b[m"))
+	page(t, s, Ask{Kind: AskPage, From: 100, Count: 50})
+	take()
+	// A page alone: the frames' reader reads no row again.
+	page(t, s, Ask{Kind: AskPage, From: 200, Count: 50})
+	s.Write([]byte("x\x1b[m"))
+	take()
+	r := s.frames.Load()
+	t.Logf("rows read for a frame of one key after a page: %d of 20", r.lastRead)
+	if r.lastRead > 2 {
+		t.Errorf("a page had the frames' reader read %d rows again", r.lastRead)
 	}
-	f.Close()
-	probe := page(t, s, Ask{Kind: AskPage, From: 0, Count: 1})
-	t.Logf("the rows: %d to %d, status %d, fault %v", probe.Oldest, probe.Newest, probe.Status, s.Fault())
-	for range 50 {
-		from := probe.Oldest + uint64(rng.IntN(int(probe.Newest-probe.Oldest)))
-		t0 := time.Now()
-		if _, err := s.Page(Ask{Kind: AskPage, From: from, Count: historyPageMax}); err != nil {
-			t.Fatal(err)
-		}
-		pages = append(pages, time.Since(t0))
-	}
-	t.Logf("a find of needle5 over %d rows: %d steps, each p50 %v p99 %v most %v", last, len(steps), q(steps, .5), q(steps, .99), q(steps, 1))
-	t.Logf("its hits: p50 %v most %v; a page of 256 rows: p50 %v p99 %v", q(hits, .5), q(hits, 1), q(pages, .5), q(pages, .99))
-	t.Logf("a key's frame: alone p50 %v p99 %v; beside finds p50 %v p99 %v", q(alone, .5), q(alone, .99), q(beside, .5), q(beside, .99))
 }

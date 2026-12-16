@@ -105,6 +105,7 @@ func makeHistoryVectors(t *testing.T) historyVectors {
 	}{
 		{"a page", Ask{Kind: AskPage, ID: 1, Layout: 0, From: 0, Count: 40}, map[string]any{"kind": 1, "id": 1, "layout": 0, "from": 0, "count": 40}},
 		{"a page far back, in a later layout", Ask{Kind: AskPage, ID: 4000000000, Layout: 3, From: 1 << 34, Count: 256}, map[string]any{"kind": 1, "id": 4000000000, "layout": 3, "from": 1 << 34, "count": 256}},
+		{"a page at the last address there is", Ask{Kind: AskPage, ID: 5, Layout: 0, From: 1<<53 - 2, Count: 1}, map[string]any{"kind": 1, "id": 5, "layout": 0, "from": 1<<53 - 2, "count": 1}},
 		{"a find", Ask{Kind: AskFind, ID: 7, Layout: 1, Needle: "Needle ünï"}, map[string]any{"kind": 2, "id": 7, "layout": 1, "needle": "Needle ünï"}},
 		{"a stop", Ask{Kind: AskStop, ID: 7, Layout: 1}, map[string]any{"kind": 3, "id": 7, "layout": 1}},
 	}
@@ -144,6 +145,7 @@ func makeHistoryVectors(t *testing.T) historyVectors {
 		{"no history on the alternate screen", Answer{Kind: AskPage, ID: 3, Screen: screen, Status: HistoryUnavailable, Oldest: 0, Newest: 23, Cols: 80, First: 0}},
 		{"hits, more to come", Answer{Kind: AskFind, ID: 7, Screen: screen, Oldest: 0, Newest: 5000, More: true, Hits: []Hit{{Addr: 4990, X: 3, EndAddr: 4990, EndX: 8}, {Addr: 120, X: 78, EndAddr: 121, EndX: 1}}}},
 		{"the last hits, cut", Answer{Kind: AskFind, ID: 7, Screen: screen, Status: HistoryCut, Oldest: 0, Newest: 5000, Hits: []Hit{{Addr: 3, X: 0, EndAddr: 3, EndX: 5}}}},
+		{"hits after years of output", Answer{Kind: AskFind, ID: 9, Screen: screen, Oldest: 1<<53 - 9000, Newest: 1<<53 - 1, Hits: []Hit{{Addr: 1<<53 - 2, X: 0, EndAddr: 1<<53 - 1, EndX: 3}}}},
 		{"a find that is busy", Answer{Kind: AskFind, ID: 8, Screen: screen, Status: HistoryBusy, Oldest: 0, Newest: 5000}},
 	}
 	for _, a := range answers {
@@ -174,7 +176,13 @@ func makeHistoryVectors(t *testing.T) historyVectors {
 	refuseAnswer("a page of no columns", Answer{Kind: AskPage, Screen: screen, Oldest: 0, Newest: 1}, nil)
 	refuseAnswer("a row wider than the page", Answer{Kind: AskPage, Screen: screen, Oldest: 0, Newest: 10, Cols: 3, First: 0, Lines: v.Lines[:1]}, nil)
 	refuseAnswer("a hit that ends before it begins", Answer{Kind: AskFind, Screen: screen, Newest: 9, Hits: []Hit{{Addr: 5, X: 4, EndAddr: 5, EndX: 2}}}, nil)
-	refuseAnswer("a hit of 65 rows", Answer{Kind: AskFind, Screen: screen, Newest: 99, Hits: []Hit{{Addr: 5, EndAddr: 70}}}, nil)
+	refuseAnswer("a hit of 258 rows", Answer{Kind: AskFind, Screen: screen, Newest: 999, Hits: []Hit{{Addr: 5, EndAddr: 262}}}, nil)
+	refuseAnswer("an address past 2^53", Answer{Kind: AskFind, Screen: screen, Newest: 1<<53 - 1}, func(b []byte) []byte {
+		// newest is the last 8-byte varint before more and nhits: make it 2^53.
+		i := len(b) - 2 - 8
+		copy(b[i:], []byte{0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10})
+		return b
+	})
 	refuseAnswer("a hit past the last column", Answer{Kind: AskFind, Screen: screen, Newest: 9, Hits: []Hit{{Addr: 5, X: 1000, EndAddr: 6}}}, nil)
 	refuseAnswer("more 2", Answer{Kind: AskFind, Screen: screen, Newest: 9}, func(b []byte) []byte { b[len(b)-2] = 2; return b })
 	refuseAnswer("a byte after the answer", good, func(b []byte) []byte { return append(b, 0) })

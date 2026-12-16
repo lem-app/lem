@@ -24,6 +24,17 @@
       "hex": "010180d0acf30e0380808080408002"
     },
     {
+      "name": "a page at the last address there is",
+      "ask": {
+        "count": 1,
+        "from": 9007199254740990,
+        "id": 5,
+        "kind": 1,
+        "layout": 0
+      },
+      "hex": "01010500feffffffffffff0f01"
+    },
+    {
       "name": "a find",
       "ask": {
         "id": 7,
@@ -120,6 +131,11 @@
       "digest": "ba148c44a5c48688f0efaa8d8a59bd8ac7971dd1d6ef9dd5f5e6ca363f293643"
     },
     {
+      "name": "hits after years of output",
+      "hex": "010209010001000000ed5e0000d8b9ffffffffff0fffffffffffffff0f0001feffffffffffff0f00ffffffffffffff0f03",
+      "digest": "ab77eedd23d1260a1a8999da18e2d2093e106ed7269952766b407669838bfcd0"
+    },
+    {
       "name": "a find that is busy",
       "hex": "010208010001000000ed5e00030088270000",
       "digest": "dc084aead3fc96ba65dadee39398aa2ad011216850e726314ab2f8a6767adde0"
@@ -163,8 +179,12 @@
       "hex": "010200010001000000ed5e00000009000105040502"
     },
     {
-      "name": "a hit of 65 rows",
-      "hex": "010200010001000000ed5e00000063000105004600"
+      "name": "a hit of 258 rows",
+      "hex": "010200010001000000ed5e000000e70700010500860200"
+    },
+    {
+      "name": "an address past 2^53",
+      "hex": "010200010001000000ed5e00000080808080808080100000"
     },
     {
       "name": "a hit past the last column",

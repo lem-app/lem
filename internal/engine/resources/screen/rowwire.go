@@ -6,6 +6,7 @@ package screen
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"unicode/utf8"
 )
 
@@ -236,10 +237,12 @@ func (r *frameReader) u8() byte {
 	return c
 }
 
-// uv reads a varint no greater than most.
+// uv reads a varint no greater than most, of no more bytes than most needs: at most 5 for
+// a frame's numbers, 8 for an address.
 func (r *frameReader) uv(most uint64, what string) uint64 {
 	var x uint64
-	for i := 0; i < 5; i++ {
+	n := max((bits.Len64(most)+6)/7, 1)
+	for i := 0; i < n; i++ {
 		c := r.u8()
 		if r.err != nil {
 			return 0
@@ -257,7 +260,7 @@ func (r *frameReader) uv(most uint64, what string) uint64 {
 			return x
 		}
 	}
-	r.fail("%s: a varint of more than 5 bytes", what)
+	r.fail("%s: a varint of more than %d bytes", what, n)
 	return 0
 }
 

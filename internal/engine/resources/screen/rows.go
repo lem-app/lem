@@ -205,10 +205,6 @@ func (m *machine) layoutErr() error {
 		{"style bg", st.Fields["bg_color"].Offset, 4},
 		{"style underline", st.Fields["underline_color"].Offset, 8},
 		{"style flags", st.Fields["flags"].Offset, 12},
-		{"selection size", doc.Types["GhosttySelection"].Size, selSize},
-		{"selection end", doc.Types["GhosttySelection"].Fields["end"].Offset, selEnd},
-		{"selection buffer capacity", doc.Types["GhosttySelectionBuffer"].Fields["cap"].Offset, 4},
-		{"selection buffer length", doc.Types["GhosttySelectionBuffer"].Fields["len"].Offset, 8},
 		{"scroll value", doc.Types["GhosttyTerminalScrollViewport"].Fields["value"].Offset, scrollValue},
 		{"scroll size", doc.Types["GhosttyTerminalScrollViewport"].Size, scrollSize},
 	}
@@ -317,6 +313,8 @@ type rowState struct {
 	tokA, tokB, tokC []tok
 	// The styles looked up in this read, by page and number (stylesHold).
 	styleNow map[[2]uint32]Style
+	// The rows the last read read, for the tests.
+	lastRead int
 	raw      []uint64
 
 	// The functions called for every row, found once.
@@ -616,6 +614,7 @@ func (s *Screen) readRows(now bool) {
 		}
 	}
 	r.at = at
+	r.lastRead = len(read)
 	for _, y := range read {
 		r.dirty[y] = true
 	}

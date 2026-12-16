@@ -113,10 +113,12 @@ class Reader {
         return this.b[this.at++];
     }
 
-    // A varint of at most 5 bytes, no greater than most.
+    // A varint no greater than most, of no more bytes than most needs: at most 5 for a
+    // frame's numbers, 8 for an address.
     uv(most, what) {
         let x = 0;
-        for (let i = 0; i < 5; i++) {
+        const n = Math.max(Math.ceil(Math.log2(most + 1) / 7), 1);
+        for (let i = 0; i < n; i++) {
             const c = this.u8();
             x += (c & 0x7f) * 2 ** (7 * i);
             if (c < 0x80) {
@@ -125,7 +127,7 @@ class Reader {
                 return x;
             }
         }
-        this.fail(`${what}: a varint of more than 5 bytes`);
+        this.fail(`${what}: a varint of more than ${n} bytes`);
     }
 
     u32() {
@@ -584,7 +586,7 @@ export function encodeAck(seq, drawMs, whole = false) {
 const HISTORY_VERSION = 1;
 export const Ask = Object.freeze({ page: 1, find: 2, stop: 3 });
 export const HistoryStatus = Object.freeze({ ok: 0, reflowed: 1, unavailable: 2, busy: 3, cut: 4 });
-const PAGE_MAX = 256, NEEDLE_MAX = 256, HITS_MAX = 512, HIT_ROWS = 64, ADDR_MAX = 2 ** 35 - 1;
+const PAGE_MAX = 256, NEEDLE_MAX = 256, HITS_MAX = 512, HIT_ROWS = NEEDLE_MAX, ADDR_MAX = 2 ** 53 - 1;
 const U32_MAX = 2 ** 32 - 1;
 
 class Writer {

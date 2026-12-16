@@ -279,3 +279,59 @@ func TestGuestsFindsDoNotSlowTheOwner(t *testing.T) {
 		t.Errorf("the guests' finds slowed the owner's echo: p95 %v against %v", q(beside, .95), q(alone, .95))
 	}
 }
+
+// A guest's find goes at a guest's pace: over the same rows, a find that finds nothing takes
+// a guest many times what it takes the owner, and a common needle answers a guest no more
+// hits than a guest's bound.
+func TestGuestFindsGoAtTheirOwnPace(t *testing.T) {
+	h := realHolder(t, nil)
+	id := termID()
+	h.create(id)
+	ty, err := h.c.TypeRows(ctx(t), id, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ty.Close()
+	owner := readAnswers(t, &ty.View, true)
+	gv, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gv.Close()
+	guest := readAnswers(t, gv, true)
+	if err := ty.Input([]byte("i=0; while [ $i -lt 3000 ]; do echo pace row $i; i=$((i+1)); done; echo ready$((6*7))\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the output", func() bool { return owner.shows("ready42") })
+	timed := func(v *View, a *answers, id uint32, needle string) (time.Duration, int) {
+		t0 := time.Now()
+		if err := v.Ask(screen.EncodeAsk(screen.Ask{Kind: screen.AskFind, ID: id, Needle: needle})); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the find's last answer", func() bool {
+			for _, x := range a.of(id) {
+				if !x.More {
+					return true
+				}
+			}
+			return false
+		})
+		hits := 0
+		for _, x := range a.of(id) {
+			hits += len(x.Hits)
+		}
+		return time.Since(t0), hits
+	}
+	ownerTook, _ := timed(&ty.View, owner, 1, "not there at all")
+	guestTook, _ := timed(gv, guest, 2, "not there at all")
+	t.Logf("a find of nothing over 3000 rows: the owner's %v, a guest's %v", ownerTook, guestTook)
+	if guestTook < 3*ownerTook {
+		t.Errorf("a guest's find took %v, the owner's %v: not at a guest's pace", guestTook, ownerTook)
+	}
+	_, ownerHits := timed(&ty.View, owner, 3, "pace row")
+	time.Sleep(time.Second) // a guest's next find no sooner than a second after the last
+	_, guestHits := timed(gv, guest, 4, "pace row")
+	if guestHits != guestPace.hits || ownerHits != ownerPace.hits {
+		t.Errorf("a common needle: %d hits to the owner, %d to a guest", ownerHits, guestHits)
+	}
+}

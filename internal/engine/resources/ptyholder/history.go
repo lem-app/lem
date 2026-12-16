@@ -29,17 +29,17 @@ type historyScreen interface {
 type historyPace struct {
 	// The most hits a find answers.
 	hits int
-	// Pages a second, and a find's steps: how long one holds the screen, the rest after
-	// it, and the most time a find runs before it answers what it has, cut.
+	// Pages a second, and a find's steps: the rest after each (a step reads a page's
+	// piece, a screen's height or fewer rows), and the most time a find runs before it
+	// answers that it was cut.
 	pages    int
-	step     time.Duration
 	rest     time.Duration
 	findTime time.Duration
 }
 
 var (
-	ownerPace = historyPace{hits: 1000, pages: 100, step: time.Millisecond, rest: time.Millisecond, findTime: 10 * time.Second}
-	guestPace = historyPace{hits: 200, pages: 20, step: 500 * time.Microsecond, rest: 10 * time.Millisecond, findTime: 3 * time.Second}
+	ownerPace = historyPace{hits: 1000, pages: 100, rest: time.Millisecond, findTime: 10 * time.Second}
+	guestPace = historyPace{hits: 200, pages: 20, rest: 10 * time.Millisecond, findTime: 3 * time.Second}
 )
 
 const (
@@ -187,18 +187,50 @@ func (a *asker) find(scr historyScreen, q screen.Ask) {
 	f := scr.NewFind(q.Needle)
 	defer f.Close()
 	end := time.Now().Add(a.pace.findTime)
-	cut := false
+	sent := 0
+	// Hits go as they are found, newest first, in answers of more; the last says it is.
+	send := func(hits []screen.Hit, status byte, more bool) {
+		ans := screen.Answer{Kind: screen.AskFind, ID: q.ID, Screen: scr.Epoch(), Layout: f.Layout(), Status: status, More: more, Hits: hits}
+		if p, err := scr.Page(screen.Ask{Kind: screen.AskPage, Layout: f.Layout(), Count: 1}); err == nil {
+			ans.Oldest, ans.Newest = p.Oldest, p.Newest
+		}
+		a.answer(ans)
+	}
 	for {
-		done, err := f.Step(a.pace.step)
+		done, err := f.Step()
 		if err != nil {
 			return
 		}
-		if done {
-			break
+		hits := f.Take()
+		cut := false
+		if left := a.pace.hits - sent; len(hits) >= left {
+			hits, cut = hits[:left], true
+		}
+		for len(hits) > 0 {
+			n := min(len(hits), 512)
+			last := (done || cut) && n == len(hits)
+			status := byte(screen.HistoryOK)
+			if cut && last {
+				status = screen.HistoryCut
+			}
+			send(hits[:n], status, !last)
+			sent += n
+			hits = hits[n:]
+			if last {
+				return
+			}
+		}
+		if cut || done {
+			status := byte(screen.HistoryOK)
+			if cut {
+				status = screen.HistoryCut
+			}
+			send(nil, status, false)
+			return
 		}
 		if time.Now().After(end) {
-			cut = true
-			break
+			send(nil, screen.HistoryCut, false)
+			return
 		}
 		select {
 		case <-a.done:
@@ -208,27 +240,6 @@ func (a *asker) find(scr historyScreen, q screen.Ask) {
 				return
 			}
 		case <-time.After(a.pace.rest):
-		}
-	}
-	hits, more, layout, err := f.Hits(a.pace.hits)
-	if err != nil {
-		return
-	}
-	status := byte(screen.HistoryOK)
-	if cut || more {
-		status = screen.HistoryCut
-	}
-	for {
-		n := min(len(hits), 512)
-		ans := screen.Answer{Kind: screen.AskFind, ID: q.ID, Screen: scr.Epoch(), Layout: layout, Status: status, More: n < len(hits), Hits: hits[:n]}
-		// The addresses the hits are in.
-		if p, err := scr.Page(screen.Ask{Kind: screen.AskPage, Layout: layout, Count: 1}); err == nil {
-			ans.Oldest, ans.Newest = p.Oldest, p.Newest
-		}
-		a.answer(ans)
-		hits = hits[n:]
-		if len(hits) == 0 {
-			return
 		}
 	}
 }

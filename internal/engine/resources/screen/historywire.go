@@ -49,8 +49,10 @@ const (
 	historyPageMax   = 256
 	historyNeedleMax = 256
 	historyHitsMax   = 512
-	historyHitRows   = 64
-	historyAddrMax   = 1<<35 - 1
+	// A hit spans no more rows than a needle has bytes.
+	historyHitRows = historyNeedleMax
+	// Addresses last: a number every JavaScript number holds exactly.
+	historyAddrMax   = 1<<53 - 1
 	historyLayoutMax = 1<<32 - 1
 	historyIDMax     = 1<<32 - 1
 	historyStatusMax = HistoryCut
