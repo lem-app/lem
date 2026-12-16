@@ -11,7 +11,7 @@
 # using test key A (internal/release/testdata/minisign). Nothing here is a
 # production key or a real release.
 #
-#   make-releases.sh SRC OUT [LEGACY_SRC]
+#   make-releases.sh SRC OUT [LEGACY_SRC [TMUX_SRC]]
 #
 # OUT/v0.1.0/, OUT/v0.2.0/: the manifest, its signature, install.sh and
 # its signature, the tarballs (Linux ones too: the manifest requires them).
@@ -19,6 +19,9 @@
 # built by its own package.sh as version 0.0.3 (grammar v1, the engine's
 # job under its old label) for e2e/macos/legacy-test.sh; delete after v0.2
 # with internal/install/legacy.go.
+# OUT/tmux-0.0.11/: with TMUX_SRC, v0.1.11's published source tarball, built
+# by its own package.sh as version 0.0.11 (grammar v2, the last release that
+# kept its terminals in tmux) for e2e/macos/tmux-test.sh.
 # OUT/fixture-darwin-arm64: the HTTPS server for them (e2e/installer/fixture).
 # ---------------------------------------------------------------------------
 
@@ -40,7 +43,7 @@ for v in 0.1.0 0.2.0; do
     { cat "$W/$v.log" >&2; exit 1; }
   rm -f "$d/SHA256SUMS" "$d/lem-$v-src.tar.gz"
   grep -q " lem_${v}_darwin_arm64.tar.gz\$" "$d/lem-release.txt" || { echo "no darwin tarball in v$v's manifest" >&2; exit 1; }
-  minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "lem-release v2 $v" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "$(head -n 1 "$d/lem-release.txt") $v" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$d/install.sh" -t "lem install.sh v1 $v" >/dev/null
 done
 # The last release before the rename, as e2e/installer/make-releases.sh
@@ -56,6 +59,19 @@ if [ -n "${3:-}" ]; then
   grep -q " lem_0.0.3_darwin_arm64.tar.gz\$" "$OUT/legacy-0.0.3/lem-release.txt" || { echo "no darwin tarball in the legacy release" >&2; exit 1; }
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
+fi
+# The last release that kept its terminals in tmux, as e2e/installer/make-releases.sh builds it.
+if [ -n "${4:-}" ]; then
+  mkdir "$W/tmuxera" "$OUT/tmux-0.0.11"
+  tar -xzf "$4" -C "$W/tmuxera"
+  tsrc="$(find "$W/tmuxera" -mindepth 1 -maxdepth 1 -type d)"
+  bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
+    >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
+  rm -rf "$OUT/tmux-0.0.11/SHA256SUMS" "$OUT/tmux-0.0.11/lem-0.0.11-src.tar.gz" "$OUT/tmux-0.0.11/unreleased"
+  head -n 1 "$OUT/tmux-0.0.11/lem-release.txt" | grep -qx 'lem-release v2' || { echo "the tmux-era release is not grammar v2" >&2; exit 1; }
+  grep -q " lem_0.0.11_darwin_arm64.tar.gz\$" "$OUT/tmux-0.0.11/lem-release.txt" || { echo "no darwin tarball in the tmux-era release" >&2; exit 1; }
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/tmux-0.0.11/lem-release.txt" -t "lem-release v2 0.0.11" >/dev/null
+  minisign -S -s "$KEYS/test-a.key" -m "$OUT/tmux-0.0.11/install.sh" -t "lem install.sh v1 0.0.11" >/dev/null
 fi
 # The release server (the installer harness's fixture), for darwin/arm64:
 # what serves these releases over HTTPS on 127.0.0.1 in the macOS jobs and

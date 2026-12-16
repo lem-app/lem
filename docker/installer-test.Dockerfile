@@ -20,18 +20,31 @@ ARG LEGACY_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.1.3/lem-0
 ARG LEGACY_SRC_SHA256=4dec3b870b02397af8eaef2ea2a5414ddcce91a811736f53f897b37b8056303c
 RUN curl -fsSL --proto '=https' -o /legacy-src.tar.gz "$LEGACY_SRC_URL" \
  && echo "$LEGACY_SRC_SHA256  /legacy-src.tar.gz" | sha256sum -c - >/dev/null
+# The last release that kept its terminals in tmux, built from its own published source: its own
+# updater and installer are what a machine updating from it runs.
+ARG TMUX_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.1.11/lem-0.1.11-src.tar.gz
+ARG TMUX_SRC_SHA256=fee917fd1bdb1fb5b8e3514f2f7aadb491ae345a884662bff417a0ed5a625e98
+RUN curl -fsSL --proto '=https' -o /tmux-src.tar.gz "$TMUX_SRC_URL" \
+ && echo "$TMUX_SRC_SHA256  /tmux-src.tar.gz" | sha256sum -c - >/dev/null
+# The first release with the terminal holder, which still shipped the tmux unit (lem-release v2).
+ARG RC_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.2.0-rc.1/lem-0.2.0-rc.1-src.tar.gz
+ARG RC_SRC_SHA256=6dbe5d6814493e9053ba2f6c1d2fa005c5c95c64b484920b4323d551645ee6eb
+RUN curl -fsSL --proto '=https' -o /rc-src.tar.gz "$RC_SRC_URL" \
+ && echo "$RC_SRC_SHA256  /rc-src.tar.gz" | sha256sum -c - >/dev/null
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . ./
 RUN go mod vendor
 ENV GOPROXY=off GOFLAGS=-mod=vendor
 RUN --mount=type=cache,id=lem-installer-go-build,target=/root/.cache/go-build \
-    bash e2e/installer/make-releases.sh /src /releases /legacy-src.tar.gz \
+    bash e2e/installer/make-releases.sh /src /releases /legacy-src.tar.gz /tmux-src.tar.gz /rc-src.tar.gz \
  && go build -trimpath -o /fixtures/lem-installer-fixture ./e2e/installer/fixture \
  && mkdir -p /fixtures/tls && /fixtures/lem-installer-fixture gen-cert -dir /fixtures/tls
 
 FROM ${BASE}
 ARG BASE
+# tmux is for the releases from before the terminal holder that the legacy and tmuxera cases
+# install, and for the rollback to one: this tree's releases need none.
 RUN set -e; \
     if command -v apt-get >/dev/null; then \
       export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; \

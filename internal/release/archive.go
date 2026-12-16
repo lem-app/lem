@@ -39,7 +39,9 @@ var (
 	}
 	allowedDirs   = map[string]bool{"units/": true, "licenses/": true}
 	licenseFileRE = regexp.MustCompile(`^licenses/[a-z0-9][a-z0-9._-]{0,127}$`)
-	requiredFiles = []string{"lem", "units/lem-engine.service", "units/lem-tmux.service", "units/tmux.conf"}
+	// What this installer uses. The tmux unit and its tmux.conf stay on the allowlist: a release from before
+	// lem-release v3 holds them, and its directory is read for a rollback and removed by name.
+	requiredFiles = []string{"lem", "units/lem-engine.service"}
 )
 
 // Frozen at v0.1.4, as the Linux set is.
@@ -53,7 +55,7 @@ var (
 		"THIRD_PARTY_NOTICES.md":    true,
 		"SOURCE":                    true,
 	}
-	requiredDarwinFiles = []string{"lem", "units/gg.lem.engine.plist", "units/gg.lem.tmux.plist", "units/tmux.conf"}
+	requiredDarwinFiles = []string{"lem", "units/gg.lem.engine.plist"}
 )
 
 // The uninstaller uses the same rule for what it may delete in a version directory.

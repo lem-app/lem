@@ -104,7 +104,7 @@ body:
       description: |
         The OS version (Linux distribution, or macOS version), the browser and
         its version for anything in the browser, and whichever apply:
-        `tmux -V`, `docker --version`, self-hosted or app.lem.gg.
+        `docker --version`, self-hosted or app.lem.gg.
       render: shell
     validations:
       required: false

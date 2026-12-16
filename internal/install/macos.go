@@ -35,11 +35,7 @@ var ErrNotOnMacOS = errors.New("not on macOS")
 
 const darwinLifetime = "On macOS Lem runs while you are logged in to this Mac: a locked screen or a sleeping display is fine, a logout or a reboot stops the engine and ends every terminal until you log in again (macOS has no linger).\n" +
 	"  A Mac that must come back by itself after a reboot needs automatic login for this user (System Settings > Users & Groups; macOS disables it while FileVault is on), and must not sleep.\n" +
-	"  Reading ~/Documents, ~/Desktop or ~/Downloads from a Lem terminal may need Full Disk Access for tmux (System Settings > Privacy & Security), again after brew upgrade tmux; LAN-direct connections may wait for the Local Network question."
-
-func (in *Installer) darwinTerminalsPending() string {
-	return "terminal server restart pending: gg.lem.tmux.plist or tmux.conf changed. It takes effect at your next login; to apply it now (this ends every terminal): lem update --restart-terminals"
-}
+	"  Reading ~/Documents, ~/Desktop or ~/Downloads from a Lem terminal may need Full Disk Access for the terminal holder, Lem's lem (System Settings > Privacy & Security), again after an update, which installs a new lem; LAN-direct connections may wait for the Local Network question."
 
 // The Login Items toggle leaves nothing launchctl print-disabled shows, and reading BTM needs an
 // administrator, so the plist and the list row decide. A job booted out another way reads as off too.

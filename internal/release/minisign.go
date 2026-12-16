@@ -68,7 +68,7 @@ const (
 	globalSigLineLen  = 88
 	algPrehashed      = "ED"
 	algLegacy         = "Ed"
-	trustedCommentFmt = "lem-release v2 %s"
+	trustedCommentFmt = "lem-release v%d %s"
 )
 
 func parseSignature(b []byte) (*signature, error) {

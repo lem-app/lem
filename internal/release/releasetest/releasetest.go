@@ -185,7 +185,15 @@ type Templates struct {
 	Engine, Tmux, Conf string
 }
 
+// The engine's unit since lem-release v3: no tmux. Tmux and Conf are empty: such a release ships neither.
 func DefaultTemplates() Templates {
+	return Templates{
+		Engine: "[Unit]\nDescription=Lem Engine\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nExecStart=@LEM_BIN@ engine run\nRestart=on-failure\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n",
+	}
+}
+
+// A release from before lem-release v3: its terminals in tmux, which its engine unit names.
+func TmuxTemplates() Templates {
 	return Templates{
 		Engine: "[Unit]\nDescription=Lem Engine\nWants=lem-tmux.service\nAfter=lem-tmux.service\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nExecStart=@LEM_BIN@ engine run\nEnvironment=LEM_TMUX_BIN=@TMUX_BIN@\nRestart=on-failure\nRestartPreventExitStatus=3 4\n\n[Install]\nWantedBy=default.target\n",
 		Tmux:   "[Unit]\nDescription=Lem terminal server (tmux)\n\n[Service]\nExecStart=@TMUX_BIN@ -D -S %t/lem-tmux/tmux.sock -f %E/lem/tmux.conf\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
@@ -193,9 +201,20 @@ func DefaultTemplates() Templates {
 	}
 }
 
+const plistHead = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+	`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n"
+
 func DarwinTemplates() Templates {
-	const head = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
-		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n"
+	return Templates{
+		Engine: plistHead + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.engine</string>\n" +
+			"  <key>ProgramArguments</key>\n  <array><string>@LEM_BIN@</string><string>engine</string><string>run</string></array>\n" +
+			"  <key>EnvironmentVariables</key>\n  <dict>\n    <key>LEM_LOG_FILE</key><string>@ENGINE_LOG@</string>\n  </dict>\n" +
+			"  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n",
+	}
+}
+
+func DarwinTmuxTemplates() Templates {
+	const head = plistHead
 	return Templates{
 		Engine: head + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>gg.lem.engine</string>\n" +
 			"  <key>ProgramArguments</key>\n  <array><string>@LEM_BIN@</string><string>engine</string><string>run</string></array>\n" +
@@ -222,6 +241,8 @@ type Spec struct {
 	Entries        []TarEntry
 	Manifest       []byte
 	TrustedComment string
+	// 0 is release.ManifestGrammar; 2 is a release from before v3, with the tmux templates.
+	Grammar int
 }
 
 type Built struct {
@@ -233,9 +254,19 @@ type Built struct {
 
 func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	darwin := spec.OS == "darwin"
+	if spec.Grammar == 0 {
+		spec.Grammar = release.ManifestGrammar
+	}
+	old := spec.Grammar < release.ManifestGrammar
 	goos, engineName, tmuxName, d := "linux", "units/lem-engine.service", "units/lem-tmux.service", DefaultTemplates()
+	if old {
+		d = TmuxTemplates()
+	}
 	if darwin {
 		goos, engineName, tmuxName, d = "darwin", "units/gg.lem.engine.plist", "units/gg.lem.tmux.plist", DarwinTemplates()
+		if old {
+			d = DarwinTmuxTemplates()
+		}
 		if spec.Arch == "" {
 			spec.Arch = "arm64"
 		}
@@ -272,11 +303,17 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 		entries = []TarEntry{
 			{Name: "lem", Body: spec.Binary},
 			{Name: engineName, Body: []byte(spec.Templates.Engine)},
-			{Name: tmuxName, Body: []byte(spec.Templates.Tmux)},
-			{Name: "units/tmux.conf", Body: []byte(spec.Templates.Conf)},
-			{Name: "LICENSE", Body: []byte("AGPL-3.0-or-later\n")},
-			{Name: "SOURCE", Body: []byte(spec.Commit + "\n")},
 		}
+		if spec.Templates.Tmux != "" {
+			entries = append(entries, TarEntry{Name: tmuxName, Body: []byte(spec.Templates.Tmux)})
+		}
+		if spec.Templates.Conf != "" {
+			entries = append(entries, TarEntry{Name: "units/tmux.conf", Body: []byte(spec.Templates.Conf)})
+		}
+		entries = append(entries,
+			TarEntry{Name: "LICENSE", Body: []byte("AGPL-3.0-or-later\n")},
+			TarEntry{Name: "SOURCE", Body: []byte(spec.Commit + "\n")},
+		)
 		entries = append(entries, spec.Extra...)
 	}
 	tgz := Tarball(entries)
@@ -291,7 +328,7 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	manifest := spec.Manifest
 	if manifest == nil {
 		var b strings.Builder
-		fmt.Fprintf(&b, "lem-release v2\nversion %s\ncommit %s\ndate %s\n", spec.Version, spec.Commit, spec.Date)
+		fmt.Fprintf(&b, "lem-release v%d\nversion %s\ncommit %s\ndate %s\n", spec.Grammar, spec.Version, spec.Commit, spec.Date)
 		for _, f := range spec.Formats {
 			fmt.Fprintf(&b, "format %s %d\n", f.Kind, f.Schema)
 		}
@@ -301,7 +338,7 @@ func Write(dir string, k *Key, spec Spec) (*Built, error) {
 	}
 	tc := spec.TrustedComment
 	if tc == "" {
-		tc = "lem-release v2 " + spec.Version
+		tc = fmt.Sprintf("lem-release v%d %s", spec.Grammar, spec.Version)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err

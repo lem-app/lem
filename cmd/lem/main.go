@@ -26,7 +26,7 @@ const usage = `usage:
   lem install --from DIR [--cp ORIGIN [--ca-file F]] [--expect-issuer URL --expect-account EMAIL] [--enable-linger]
   lem install --from DIR --no-enroll [--enable-linger]
   (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
-  lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] [--restart-terminals] | lem update --rollback
+  lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
   lem version [--keys | --formats]
 `

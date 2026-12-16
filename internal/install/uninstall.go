@@ -36,9 +36,12 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		return refuse(ErrNotOnMacOS, "--disable-linger: macOS has no linger, and Lem never enabled any", "run lem uninstall without it")
 	}
 	inside := in.insideLem(ctx)
-	warning := "This stops and disables lem-engine.service and lem-tmux.service, and stops the terminal holder the engine started (lem-pty-holder.service). Stopping lem-tmux.service ends every terminal, and so does stopping the holder."
+	warning := "This stops and disables lem-engine.service, and stops the terminal holder the engine started (lem-pty-holder.service), which ends every terminal."
 	if in.Layout.darwin() {
-		warning = "This boots out the LaunchAgents gg.lem.engine and gg.lem.tmux, and the terminal holder the engine started (gg.lem.holder). Stopping gg.lem.tmux ends every terminal, and so does stopping the holder."
+		warning = "This boots out the LaunchAgent gg.lem.engine and the terminal holder the engine started (gg.lem.holder), which ends every terminal."
+	}
+	if _, err := os.Lstat(filepath.Join(in.Layout.UnitDir(), in.Layout.tmuxUnit())); err == nil {
+		warning += " It also stops and removes " + in.Layout.tmuxUnit() + ", the terminal server of an earlier version, ending the shells still open in it."
 	}
 	if inside {
 		warning += " You are typing in a Lem terminal: if this machine is reachable only through Lem, this removes that access."
@@ -93,7 +96,10 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	}
 	defer s.close()
 
-	units := []string{in.Layout.engineUnit(), in.Layout.tmuxUnit()}
+	units := []string{in.Layout.engineUnit()}
+	if s.tmuxUnitPlaced() {
+		units = append(units, in.Layout.tmuxUnit())
+	}
 	if s.legacyPresent() {
 		units = append([]string{in.Layout.legacyEngineUnit()}, units...)
 	}
@@ -172,21 +178,9 @@ func (s *session) removeAll() (kept int, err error) {
 			return kept, err
 		}
 	}
-	// tmux made the socket, so it has no recorded hash: removed only if it is a socket.
-	if l.darwin() {
-		if rd, err := s.lib.sub(runDir); err == nil {
-			if st, ok, _ := rd.lstat(tmuxSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
-				if err := rd.unlink(tmuxSock); err != nil {
-					rd.close()
-					return kept, err
-				}
-			}
-			err := s.removeCopyFIFOs(rd)
-			rd.close()
-			if err != nil {
-				return kept, err
-			}
-		}
+	// What an earlier version's terminal server left (tmux.go).
+	if err := s.removeTmuxRun(); err != nil {
+		return kept, err
 	}
 	if err := s.removeHolderDir(); err != nil {
 		return kept, err
@@ -353,7 +347,7 @@ func (s *session) removeHolderDir() error {
 	return nil
 }
 
-// Must stay in step with tmux newCopyToken (TestCopyFIFOShape).
+// The names an engine from before the holder gave its copy FIFOs.
 var copyFIFORE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 // An engine still running (started by hand) holds the directory's flock, and then nothing is
@@ -449,7 +443,7 @@ func (in *Installer) purge(yes bool) error {
 	return nil
 }
 
-// In a transient unit outside lem-tmux and lem-engine, so stopping them does not kill it half-way.
+// In a transient unit outside the engine's and the holder's, so stopping them does not kill it half-way.
 func (in *Installer) reRun(ctx context.Context, warning string, args []string) error {
 	if warning != "" {
 		in.say("%s", warning)

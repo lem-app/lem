@@ -70,8 +70,8 @@ without the browser that asked for it. Only the owner's permits are admitted, ex
 owner shared; shares are kept on the engine. A connection holds a 5-minute lease that the control
 plane renews while your browser stays connected to it. The engine refuses to run as root.
 
-Anything running as your user on the machine has your authority there: it can attach to Lem's tmux
-and read the engine's key and state. That includes a container that mounts your home or runtime
+Anything running as your user on the machine has your authority there: it can connect to Lem's
+terminal holder and read the engine's key and state. That includes a container that mounts your home or runtime
 directory.
 
 ### Browser isolation

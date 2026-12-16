@@ -67,9 +67,9 @@ directory, which `scripts/e2e.sh` empties at each start. The sizes (`TERM_BENCH_
 the others the script's header lists) have bounds, and a size outside them is refused.
 
 The query figure is of the terminal server, not of the path to the browser. The report counts
-the requests the browser's xterm was handed: with tmux there are none, as tmux answers a
-program's cursor position request on the machine itself, so the figure is the same direct and
-relayed. It compares one terminal server with another.
+the requests the browser's xterm was handed: with the terminal holder there are none, as its
+emulator answers a program's cursor position request on the machine itself, so the figure is the
+same direct and relayed. It compares one terminal server with another.
 
 What it does not measure: the time from the frame's paint to light on a display (the browser is
 headless); packet loss; more than one browser on a terminal. The browser, the engine and the
@@ -112,7 +112,7 @@ your own.
   screenshots and the HTML report of failed tests.
 - `e2e/out/<lane>/logs/`: the enrolment transcripts, each engine's log (`*-engine.log`),
   the DNS query logs.
-- `e2e/out/<lane>/compose.log`: control plane (debug), edges, coturn, tmux, apps.
+- `e2e/out/<lane>/compose.log`: control plane (debug), edges, coturn, the machines, apps.
 - Keep a topology up and poke at it (pick any free /24):
 
   ```bash

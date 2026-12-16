@@ -150,9 +150,7 @@ vt_licenses() { # GOOS DIR
 vt_licenses linux "$W/licenses-engine"
 for arch in amd64 arm64; do
   d="$W/engine-$arch"
-  cp internal/units/lem-engine.service \
-    internal/units/lem-tmux.service \
-    internal/units/tmux.conf "$d/units/"
+  cp internal/units/lem-engine.service "$d/units/"
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
   cp "$W"/licenses-engine/* "$d/licenses/"
   printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
@@ -191,9 +189,7 @@ darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS
 # shellcheck disable=SC2086
 "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$dd/licenses" $darwin_mods
 vt_licenses darwin "$dd/licenses"
-cp internal/units/gg.lem.engine.plist \
-  internal/units/gg.lem.tmux.plist \
-  internal/units/tmux.conf "$dd/units/"
+cp internal/units/gg.lem.engine.plist "$dd/units/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$dd/"
 printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$dd/SOURCE"
 normalize "$dd"

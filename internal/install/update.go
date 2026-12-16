@@ -21,34 +21,18 @@ type UpdateOptions struct {
 	Rollback           bool
 	AllowDowngrade     bool
 	AcceptFormatChange bool
-	RestartTerminals   bool
 }
 
 type updateFlags struct {
-	allowDowngrade, acceptFormat, restartTerminals, force bool
-	ca                                                    []byte
+	allowDowngrade, acceptFormat, force bool
+	ca                                  []byte
 }
 
 func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Rollback {
 		return in.rollbackCmd(ctx)
 	}
-	fetched := opt.From == ""
-	if fetched && opt.RestartTerminals && !opt.Check && in.insideLem(ctx) {
-		// The re-run fetches for itself: a download made here would be removed before it reads it.
-		if opt.AllowDowngrade {
-			return refuse(ErrDowngrade, "a downgrade needs an interactive yes, which a re-run outside this terminal cannot give", "run the downgrade without --restart-terminals")
-		}
-		args := []string{"update", "--restart-terminals"}
-		if opt.Version != "" {
-			args = append(args, "--version", opt.Version)
-		}
-		if opt.AcceptFormatChange {
-			args = append(args, "--accept-format-change")
-		}
-		return in.reRun(ctx, "Restarting the terminal server ends every terminal, this one included.", args)
-	}
-	if fetched {
+	if opt.From == "" {
 		// Preflight and the lock before the fetch: no download for a machine preflight refuses, and
 		// no other run's cleanStaging can remove this staging directory while it downloads.
 		f, err := in.preflight(ctx, "")
@@ -88,16 +72,6 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Check {
 		return in.check(rel)
 	}
-	if opt.RestartTerminals && in.insideLem(ctx) {
-		if opt.AllowDowngrade {
-			return refuse(ErrDowngrade, "a downgrade needs an interactive yes, which a re-run outside this terminal cannot give", "run the downgrade without --restart-terminals")
-		}
-		args := []string{"update", "--from", absPath(opt.From), "--restart-terminals"}
-		if opt.AcceptFormatChange {
-			args = append(args, "--accept-format-change")
-		}
-		return in.reRun(ctx, "Restarting the terminal server ends every terminal, this one included.", args)
-	}
 	f, err := in.preflight(ctx, "")
 	if err != nil {
 		return err
@@ -120,16 +94,8 @@ func (s *session) finishFromDir(rel *release.Release, opt UpdateOptions, f *fact
 	if err := s.resume(f); err != nil {
 		return err
 	}
-	return s.update(rel, opt.From, f, updateFlags{
-		allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, restartTerminals: opt.RestartTerminals,
-	})
-}
-
-func absPath(p string) string {
-	if a, err := filepath.Abs(p); err == nil {
-		return a
-	}
-	return p
+	s.tmuxNotice()
+	return s.update(rel, opt.From, f, updateFlags{allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange})
 }
 
 func (in *Installer) check(rel *release.Release) error {
@@ -192,10 +158,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		if err := s.clearSettledLegacyResult(); err != nil {
 			return err
 		}
-		if fl.restartTerminals {
-			return s.restartTerminals(true)
-		}
-		return nil
+		return s.retireTmux(v, false)
 	case c == 0:
 		return refuse(ErrSameVersion, fmt.Sprintf("version %s is installed, and this release %s has different contents", cur, v),
 			"this is not the release that was installed; check where it came from")
@@ -236,6 +199,9 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 			}
 		}
 	}
+	if err := s.tmuxForRollback(cur, "the rollback a failed update makes"); err != nil {
+		return err
+	}
 	engine, err := in.Systemd.Show(s.ctx, in.Layout.engineUnit())
 	if err != nil {
 		return err
@@ -271,7 +237,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	}
 	err = s.buildVersion(rel, st)
 	if err == nil {
-		err = s.verifyUnits(st, v, f.tmux)
+		err = s.verifyUnits(st, v)
 	}
 	st.remove()
 	if err != nil {
@@ -308,14 +274,13 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	if err := in.step("switched"); err != nil {
 		return err
 	}
-	return s.finishUpdate(f, fl.restartTerminals, fl.force)
+	return s.finishUpdate(f, fl.force)
 }
 
-func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
+func (s *session) finishUpdate(f *facts, force bool) error {
 	in := s.in
 	p := s.rec.Pending
-	pl, err := s.placeUnits(p.To, f.tmux, p.From, force)
-	if err != nil {
+	if _, err := s.placeUnits(p.To, p.From, force); err != nil {
 		return err
 	}
 	if err := in.Systemd.DaemonReload(s.ctx); err != nil {
@@ -330,7 +295,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		return err
 	}
 	if legacyOn && in.Layout.darwin() {
-		if _, err := s.placeEnginePlist(p.To, f.tmux); err != nil {
+		if _, err := s.placeEnginePlist(p.To); err != nil {
 			return err
 		}
 		if err := in.step("legacy engine plist placed"); err != nil {
@@ -349,6 +314,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		enabled = s.enginePlistPlaced()
 	}
 	off := enabled && p.EngineOff
+	healthy := false
 	if enabled && !off {
 		// Start limits apply to manual starts too: an old engine that hit its limit would make the
 		// restart onto the fix fail.
@@ -379,6 +345,7 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 			}
 			return s.rollback(f, reasonOf(err), false)
 		}
+		healthy = true
 	}
 	s.forgetLegacyOn()
 	if p.PrevBefore != "" && p.PrevBefore != p.From && p.PrevBefore != p.To && !s.rec.failed(p.PrevBefore) {
@@ -399,8 +366,11 @@ func (s *session) finishUpdate(f *facts, restartTerminals, force bool) error {
 		// Off in Login Items: the user's choice stands.
 		s.darwinEngineOff(p.To)
 	}
-	if pl.terminalsPending() {
-		return s.restartTerminals(restartTerminals)
+	if healthy {
+		return s.retireTmux(p.To, true)
+	}
+	if s.tmuxUnitPlaced() {
+		in.say("%s is left running until version %s's engine has run healthy: the next lem install or lem update retires it.", in.Layout.tmuxUnit(), p.To)
 	}
 	return nil
 }
@@ -421,25 +391,6 @@ func (s *session) holderKept(target string) {
 func (s *session) enginePlistPlaced() bool {
 	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistEngine))
 	return err == nil
-}
-
-func (s *session) restartTerminals(flag bool) error {
-	in := s.in
-	if !flag {
-		if in.Layout.darwin() {
-			in.say("%s", in.darwinTerminalsPending())
-			return nil
-		}
-		in.say("terminal server restart pending: lem-tmux.service or tmux.conf changed; restarting it ends every terminal. When convenient: lem update --from DIR --restart-terminals")
-		return nil
-	}
-	if in.Prompt.Interactive() {
-		ok, err := in.Prompt.Confirm("Restart the terminal server now? It ends every terminal.")
-		if err != nil || !ok {
-			return err
-		}
-	}
-	return in.Systemd.Restart(s.ctx, in.Layout.tmuxUnit())
 }
 
 func (s *session) pruneUnits() {
@@ -487,6 +438,9 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		what := ""
 		fix := fmt.Sprintf("the data is safe and %s stays current. If it cannot connect and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
 		s.rec.Result = fmt.Sprintf("update to %s failed (%s); cannot roll back across a format change; the fix is a newer release", failed, reason)
+		if errors.Is(err, ErrTmux) {
+			s.rec.Result = fmt.Sprintf("update to %s failed (%s); version %s needs tmux to run, and it is not installed", failed, reason, target)
+		}
 		if s.legacyVersion(target) {
 			// Still an error: the installer cannot tell a control plane without /v1/engine/control from a
 			// release that cannot connect, and 0 would tell a script the machine is healthy.
@@ -542,11 +496,21 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		return err
 	}
 	s.holderKept(target)
-	if _, err := s.placeUnits(target, f.tmux, failed, false); err != nil {
+	if _, err := s.placeUnits(target, failed, false); err != nil {
 		return err
 	}
 	if err := in.Systemd.DaemonReload(s.ctx); err != nil {
 		return err
+	}
+	if s.tmuxVersion(target) {
+		// Its engine keeps its terminals in tmux: the server a newer version retired starts again, and
+		// one still running is left as it is.
+		if err := in.Systemd.EnableNow(s.ctx, in.Layout.tmuxUnit()); err != nil {
+			return err
+		}
+		if err := in.step("tmux started"); err != nil {
+			return err
+		}
 	}
 	var herr error
 	if (!in.Layout.darwin() || s.enginePlistPlaced()) && !p.EngineOff {
@@ -598,6 +562,10 @@ func (s *session) floor(target string) error {
 	}
 	m, _, err := s.storedRelease(target)
 	if err != nil {
+		return err
+	}
+	// Checked before the update and the --rollback too; this is for a rollback resumed after tmux went.
+	if err := s.tmuxForRollback(target, "the rollback"); err != nil {
 		return err
 	}
 	return s.readsDisk(ErrRollbackFloor, m, "the rollback")
@@ -654,6 +622,9 @@ func (in *Installer) rollbackCmd(ctx context.Context) error {
 		return legacyNoRollback(ErrNoRollbackTarget, prev)
 	}
 	if err := s.checkVersion(prev); err != nil {
+		return err
+	}
+	if err := s.tmuxForRollback(prev, "rolling back to it"); err != nil {
 		return err
 	}
 	engine, err := in.Systemd.Show(ctx, in.Layout.engineUnit())

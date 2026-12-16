@@ -15,7 +15,8 @@ import (
 )
 
 // Frozen: any binary renders any release's plists. A placeholder is only ever the whole text
-// of a <string>; anywhere else, or any other @NAME@, refuses the template.
+// of a <string>; anywhere else, or any other @NAME@, refuses the template. The tmux ones are a
+// release's from before lem-release v3 (tmux.go): rendered only with a tmux given.
 
 const (
 	phTmuxSock  = "@TMUX_SOCK@"
@@ -34,11 +35,11 @@ func (v plistValues) lookup(token string) (string, bool) {
 	case phLem:
 		return v.LemBin, true
 	case phTmux:
-		return v.TmuxBin, true
+		return v.TmuxBin, v.TmuxBin != ""
 	case phTmuxSock:
-		return v.TmuxSock, true
+		return v.TmuxSock, v.TmuxBin != ""
 	case phTmuxConf:
-		return v.TmuxConf, true
+		return v.TmuxConf, v.TmuxBin != ""
 	case phEngineLog:
 		return v.EngineLog, true
 	}
@@ -63,7 +64,11 @@ func checkPlistValue(p string) error {
 var xmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func renderPlist(name string, tmpl []byte, v plistValues) ([]byte, error) {
-	for _, p := range []string{v.LemBin, v.TmuxBin, v.TmuxSock, v.TmuxConf, v.EngineLog} {
+	vals := []string{v.LemBin, v.EngineLog}
+	if v.TmuxBin != "" {
+		vals = append(vals, v.TmuxBin, v.TmuxSock, v.TmuxConf)
+	}
+	for _, p := range vals {
 		if err := checkPlistValue(p); err != nil {
 			return nil, refuse(ErrTemplate, "cannot render the LaunchAgents: "+err.Error(), "install lem and tmux under paths without control characters")
 		}

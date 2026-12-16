@@ -50,9 +50,9 @@ x-net: &net
 
 # This container owns the machine's namespaces and runs the terminal holder, so
 # restarting the engine's container leaves the shells (and the app) running.
-x-machine-tmux: &machine-tmux
+x-machine-host: &machine-host
   <<: *common
-  # Built by a-tmux alone: two services building one tag would leave it
+  # Built by a-machine alone: two services building one tag would leave it
   # naming whichever build loaded last, not the ID the build recorded.
   image: lem-e2e/machine:${E2E_TAG:?}
   dns: [ "${E2E_NET}.3" ]
@@ -184,37 +184,37 @@ services:
     depends_on: { idp: { condition: service_started } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.15" } }
 
-  a-tmux:
-    <<: *machine-tmux
+  a-machine:
+    <<: *machine-host
     build: { <<: *image, target: machine }
     hostname: machine-a
     volumes: [ "a-run:/run/user/10001" ]
     networks: { e2e: { ipv4_address: "${E2E_NET}.21" } }
   a-engine:
     <<: *machine-side
-    network_mode: service:a-tmux
-    pid: service:a-tmux
+    network_mode: service:a-machine
+    pid: service:a-machine
     command: [ "machine-engine.sh" ]
     environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
     volumes: [ "a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
-    depends_on: { a-tmux: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
+    depends_on: { a-machine: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   a-app:
     <<: *machine-side
-    network_mode: service:a-tmux
-    pid: service:a-tmux
+    network_mode: service:a-machine
+    pid: service:a-machine
     command: [ "testapp" ]
     environment: { PORTS: "8080,8081", LISTEN_HOST: "127.0.0.1" }
-    depends_on: { a-tmux: { condition: service_started } }
+    depends_on: { a-machine: { condition: service_started } }
 
-  b-tmux:
-    <<: *machine-tmux
+  b-machine:
+    <<: *machine-host
     hostname: machine-b
     volumes: [ "b-run:/run/user/10001" ]
     networks: { e2e: { ipv4_address: "${E2E_NET}.22" } }
   b-engine:
     <<: *machine-side
-    network_mode: service:b-tmux
-    pid: service:b-tmux
+    network_mode: service:b-machine
+    pid: service:b-machine
     command: [ "machine-engine.sh" ]
     environment:
       MACHINE: b
@@ -223,15 +223,15 @@ services:
       EXPECT_ISSUER: https://idp.lem.test
       EXPECT_ACCOUNT: alice@lem.test
     volumes: [ "b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
-    depends_on: { b-tmux: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
+    depends_on: { b-machine: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   b-app:
     <<: *machine-side
-    network_mode: service:b-tmux
-    pid: service:b-tmux
+    network_mode: service:b-machine
+    pid: service:b-machine
     command: [ "testapp" ]
     # 8082: a port no spec types, for app discovery's spec to pick.
     environment: { PORTS: "8080,8082", LISTEN_HOST: "127.0.0.1" }
-    depends_on: { b-tmux: { condition: service_started } }
+    depends_on: { b-machine: { condition: service_started } }
 
   # Machine c is behind NAT and out of the browsers' reach, so every
   # connection to it is relayed. nat and c-route are the only containers
@@ -246,8 +246,8 @@ services:
     networks:
       e2e: { ipv4_address: "${E2E_NET}.4" }
       lan: { ipv4_address: "${E2E_LAN}.4" }
-  c-tmux:
-    <<: *machine-tmux
+  c-machine:
+    <<: *machine-host
     hostname: machine-c
     volumes: [ "c-run:/run/user/10001" ]
     networks: { lan: { ipv4_address: "${E2E_LAN}.23" } }
@@ -260,14 +260,14 @@ services:
     init: true
     security_opt: [ "no-new-privileges:true" ]
     cap_add: [ NET_ADMIN ]
-    network_mode: service:c-tmux
+    network_mode: service:c-machine
     environment: { <<: *net, LAN: "${E2E_LAN}" }
     command: [ "route" ]
-    depends_on: { c-tmux: { condition: service_started } }
+    depends_on: { c-machine: { condition: service_started } }
   c-engine:
     <<: *machine-side
-    network_mode: service:c-tmux
-    pid: service:c-tmux
+    network_mode: service:c-machine
+    pid: service:c-machine
     command: [ "machine-engine.sh" ]
     environment:
       MACHINE: c
@@ -279,11 +279,11 @@ services:
     depends_on: { c-route: { condition: service_completed_successfully }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   c-app:
     <<: *machine-side
-    network_mode: service:c-tmux
-    pid: service:c-tmux
+    network_mode: service:c-machine
+    pid: service:c-machine
     command: [ "testapp" ]
     environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
-    depends_on: { c-tmux: { condition: service_started } }
+    depends_on: { c-machine: { condition: service_started } }
 
   playwright:
     <<: *common

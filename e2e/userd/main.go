@@ -42,7 +42,7 @@ func main() {
 		os.Exit(systemdRun(os.Args[1:], os.Stdout))
 	}
 	if len(os.Args) != 2 {
-		log.Fatal("usage: lem-e2e-userd manager|lem-tmux.service|lem-engine.service")
+		log.Fatal("usage: lem-e2e-userd manager|lem-engine.service")
 	}
 	name := os.Args[1]
 	rt, cfg := os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("XDG_CONFIG_HOME")
@@ -68,21 +68,6 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	if name == "lem-tmux.service" {
-		if err := userManager(rt); err != nil {
-			log.Fatal(err)
-		}
-		conf, err := units.FS.ReadFile("tmux.conf")
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(cfg, "lem"), 0o700); err != nil {
-			log.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(cfg, "lem", "tmux.conf"), conf, 0o600); err != nil {
-			log.Fatal(err)
-		}
-	}
 	run(name, u)
 }
 
@@ -91,7 +76,7 @@ func load(name, rt, cfg string) (*unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	repl := strings.NewReplacer("@TMUX_BIN@", bin("TMUX_BIN", "tmux"), "@LEM_BIN@", bin("LEM_BIN", "lem"),
+	repl := strings.NewReplacer("@LEM_BIN@", bin("LEM_BIN", "lem"),
 		"%t", rt, "%E", cfg)
 	u := &unit{restartSec: 100 * time.Millisecond, preventExit: map[int]bool{}}
 	section := ""

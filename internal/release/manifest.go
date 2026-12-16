@@ -13,8 +13,11 @@ import (
 	"time"
 )
 
-// Grammar v2, frozen at v0.1.4: any other line type is v3, which this parser refuses. A binary applies the
-// rollback floor only to kinds it knows.
+// Grammar v2's lines, frozen at v0.1.4; a binary applies the rollback floor only to kinds it knows. v3 has
+// v2's lines exactly: the header changed because the releases did. A v3 release ships no tmux unit, which
+// an updater of v2 requires, so that updater refuses the release at its header, before it changes anything,
+// with ErrManifestVersion's words; the installer (install.sh) runs the new release's own lem. Any other line
+// type would be v4, which this parser refuses.
 
 const MaxManifest = 16 << 10
 
@@ -22,9 +25,12 @@ var (
 	ErrManifest        = errors.New("release: the release manifest is malformed")
 	ErrManifestVersion = errors.New("release: this release uses a newer manifest format than this lem can read; install it by hand as its release notes say")
 	ErrManifestOld     = errors.New("release: this release predates v0.1.4 (lem-release v1); this lem installs v0.1.4 and later only")
+	// A v2 release keeps its terminals in tmux, or ships its unit; this lem places no tmux unit. Read back from
+	// a version directory, a v2 manifest still parses: that version is a rollback target.
+	ErrManifestTmux = errors.New("release: this release is from before Lem's terminals left tmux (lem-release v2); this lem installs only releases without it")
 )
 
-const ManifestGrammar = 2
+const ManifestGrammar = 3
 
 type File struct {
 	Name   string
@@ -76,7 +82,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	lines := strings.Split(string(b[:len(b)-1]), "\n")
 	if m := headerRE.FindStringSubmatch(lines[0]); m == nil {
 		return nil, manifestErr(1, "not a lem-release header")
-	} else if m[1] != "1" && m[1] != "2" {
+	} else if m[1] != "1" && m[1] != "2" && m[1] != "3" {
 		return nil, fmt.Errorf("%w (lem-release v%s)", ErrManifestVersion, m[1])
 	}
 	if len(lines) < 5 {

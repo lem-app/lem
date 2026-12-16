@@ -28,8 +28,8 @@ The installer signs the machine in to your account at [app.lem.gg](https://app.l
 starts it. Then open the dashboard from any browser.
 
 Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs with macOS 15 or later (see
-[macOS](#macos)). On Linux it needs a `systemd --user` session, tmux 3.2 or later, and OpenSSL 3 or
-`minisign` for the installer's check; a home directory on a network file system is refused. Without
+[macOS](#macos)). On Linux it needs a `systemd --user` session, and OpenSSL 3 or `minisign` for the
+installer's check; a home directory on a network file system is refused. Without
 linger (the installer asks), Lem and its shells stop when you log out. To use your own control plane
 instead of the hosted one, add `-s -- --cp https://your.host` and see
 [self-hosting](./docs/operations/self-host.md).
@@ -42,7 +42,7 @@ peer to peer, where the network allows it, and through a TURN relay that sees on
 bytes where it does not. The data plane is a fork of
 [BitBang](https://github.com/richlegrand/bitbang-cli) (MIT, Go, Pion), hardened for Lem.
 
-- **Persistent terminals** (tmux) that survive a closed tab and an engine restart.
+- **Persistent terminals** that survive a closed tab and an engine restart.
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
   other. Cookies,
   WebSocket, SSE and large transfers work, direct or relayed.
@@ -80,29 +80,29 @@ machines.
 ## macOS
 
 Lem runs on **Apple-silicon Macs with macOS 15 or later** (not Intel Macs, not under Rosetta),
-installed per user like on Linux. Install the two
-prerequisites with [Homebrew](https://brew.sh), then the same command:
+installed per user like on Linux. Install the
+prerequisite with [Homebrew](https://brew.sh), then the same command:
 
 ```sh
-brew install tmux minisign
+brew install minisign
 curl -fsSL https://lem.gg/install.sh | sh
 ```
 
 What is different on a Mac:
 
-- **Lem runs while you are logged in.** Its two LaunchAgents (`gg.lem.tmux`, `gg.lem.engine`) live
-  in your login session: a locked screen or fast user switching keeps them running, logging out
+- **Lem runs while you are logged in.** Its LaunchAgent (`gg.lem.engine`) and the terminal holder
+  it starts live in your login session: a locked screen or fast user switching keeps them running, logging out
   stops them, and after a reboot they start when you log in. macOS has no linger. A Mac that must
   stay reachable after a reboot needs automatic login, which needs FileVault off.
-- **Background Items Added** (on macOS 26, "App Background Activity"): macOS lists the two
-  LaunchAgents under System Settings > General > Login Items as `tmux` and `lem`. Turning them off
-  there stops Lem. The notice comes again after each `lem update` and each rollback.
+- **Background Items Added** (on macOS 26, "App Background Activity"): macOS lists the
+  LaunchAgent under System Settings > General > Login Items as `lem`. Turning it off there stops
+  Lem. The notice comes again after each `lem update` and each rollback.
 - **Local Network:** the first connection from a device on your LAN may make macOS ask whether
   Lem may use the local network; until you allow it, such connections go over the Internet
   instead. macOS may ask again after an update.
 - **Files and Folders:** reading `~/Documents`, `~/Desktop` or `~/Downloads` from a Lem terminal
-  may need Full Disk Access for `tmux` (System Settings > Privacy & Security), again after
-  `brew upgrade tmux`.
+  may need Full Disk Access for the terminal holder, Lem's `lem` (System Settings > Privacy &
+  Security), again after an update, which installs a new `lem`.
 - **The binary is signed ad hoc, not by an Apple developer.** `curl | sh` and `lem update` mark
   nothing as downloaded, so Gatekeeper does not get involved. A tarball downloaded in a browser is
   marked, and its `lem` is blocked; clear the mark with `xattr -d com.apple.quarantine lem` after

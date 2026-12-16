@@ -134,6 +134,29 @@ SQLite client on `/var/lib/lem/control/control.db`:
 Release notes say whether a release migrates. Delete the pre-upgrade snapshot a week after a
 successful upgrade.
 
+## Machines that keep their terminals in tmux (v0.1.11, v0.2.0-rc.1 and older)
+
+The first release without tmux has a newer manifest format (`lem-release v3`) and ships no
+`lem-tmux.service`. On a machine still on v0.1.11, v0.2.0-rc.1 or older:
+
+- **`lem update` refuses it** before it changes anything: "this release uses a newer manifest format
+  than this lem can read; install it by hand as its release notes say". The dashboard shows such
+  machines the install line instead of `lem update`.
+- **Run the install line** on the machine, outside a Lem terminal:
+  `curl -fsSL https://lem.gg/install.sh | sh` (self-hosted: the same line you installed with; a
+  machine already enrolled stays enrolled). It says first what follows: once the new engine has passed
+  its health check, `lem-tmux.service` (macOS: `gg.lem.tmux`) is stopped, disabled and its files
+  removed, which ends the shells still open in the old terminal server. Lem cannot reach them after
+  the update anyway: its terminals now live in the terminal holder. Run from a terminal of the old
+  server, the install leaves that server running and says so; a `lem update` from a terminal of the
+  holder retires it later.
+- **A failed health check** rolls back to the old version with its terminal server untouched.
+- **`lem update --rollback` to the old version** places that version's own units again from its
+  stored release and starts its terminal server; it needs tmux 3.2 or later installed, and without
+  it the rollback is refused before anything changes. Once the machine runs the new release, tmux
+  itself can be removed from it, with that one consequence.
+- `lem uninstall` removes an old terminal server and its socket, if one is left.
+
 ## Upgrading to v0.1.4
 
 v0.1.4 renames the software on each machine to Lem Engine: the command, the service, the macOS

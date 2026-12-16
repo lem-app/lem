@@ -25,8 +25,6 @@ func base(arch string) []TarEntry {
 	return []TarEntry{
 		{Name: "lem", Body: ELF(arch, "lem")},
 		{Name: "units/lem-engine.service", Body: []byte(t.Engine)},
-		{Name: "units/lem-tmux.service", Body: []byte(t.Tmux)},
-		{Name: "units/tmux.conf", Body: []byte(t.Conf)},
 	}
 }
 
@@ -81,7 +79,7 @@ func TestArchiveAllowlist(t *testing.T) {
 		"world writable":      one(TarEntry{Name: "LICENSE", Body: []byte("x"), Mode: 0o777}),
 		"duplicate":           one(TarEntry{Name: "lem", Body: ELF("amd64", "second")}),
 		"no lem":              base("amd64")[1:],
-		"no tmux.conf":        base("amd64")[:3],
+		"no engine unit":      base("amd64")[:1],
 		"lem not ELF":         append([]TarEntry{{Name: "lem", Body: []byte("#!/bin/sh\nrm -rf ~\n")}}, base("amd64")[1:]...),
 		"amd64 lem for arm64": nil, // below
 	} {
@@ -273,5 +271,30 @@ func TestArchiveStreamLimit(t *testing.T) {
 	_, err = release.OpenArchive(f, "amd64")
 	if !errors.Is(err, release.ErrArchive) || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A release from before v3 ships the tmux unit and tmux.conf: its directory is read and removed by the
+// same allowlist, so they stay on it, and its archive still opens.
+func TestArchiveOfAReleaseBeforeV3(t *testing.T) {
+	old := TmuxTemplates()
+	entries := append(base("amd64"),
+		TarEntry{Name: "units/lem-tmux.service", Body: []byte(old.Tmux)},
+		TarEntry{Name: "units/tmux.conf", Body: []byte(old.Conf)},
+	)
+	if _, err := openArchive(t, Tarball(entries), "amd64"); err != nil {
+		t.Fatalf("an archive with the tmux unit: %v", err)
+	}
+	for _, n := range []string{"units/lem-tmux.service", "units/tmux.conf"} {
+		if !release.Allowed(n) {
+			t.Errorf("%s is off the allowlist", n)
+		}
+	}
+	d := append(darwinBase(),
+		TarEntry{Name: "units/gg.lem.tmux.plist", Body: []byte("<plist/>")},
+		TarEntry{Name: "units/tmux.conf", Body: []byte("set -g x\n")},
+	)
+	if _, err := openDarwin(t, Tarball(d)); err != nil {
+		t.Fatalf("a darwin archive with the tmux plist: %v", err)
 	}
 }

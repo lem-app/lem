@@ -139,7 +139,7 @@ services:
     networks: { world: { ipv4_address: "${BUNDLE_NET}.14" } }
 
   # ---- two machines, as e2e/compose.yaml's (a interactive, b unattended) ----
-  a-tmux:
+  a-machine:
     <<: *common
     build: { <<: *e2e-image, target: machine }
     image: lem-e2e/bmachine:${BUNDLE_TAG:?}
@@ -150,20 +150,20 @@ services:
     networks: { world: { ipv4_address: "${BUNDLE_NET}.41" } }
   a-engine:
     <<: *machine-side
-    network_mode: service:a-tmux
-    pid: service:a-tmux
+    network_mode: service:a-machine
+    pid: service:a-machine
     command: ["machine-engine.sh"]
     environment: { MACHINE: a, ENROLL: interactive, CP: "https://app.lem.test" }
     volumes: ["a-run:/run/user/10001", "certs:/certs:ro", "logs:/logs"]
-    depends_on: { a-tmux: { condition: service_started } }
+    depends_on: { a-machine: { condition: service_started } }
   a-app:
     <<: *machine-side
-    network_mode: service:a-tmux
-    pid: service:a-tmux
+    network_mode: service:a-machine
+    pid: service:a-machine
     command: ["testapp"]
     environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
-    depends_on: { a-tmux: { condition: service_started } }
-  b-tmux:
+    depends_on: { a-machine: { condition: service_started } }
+  b-machine:
     <<: *common
     image: lem-e2e/bmachine:${BUNDLE_TAG:?}
     profiles: [machines]
@@ -173,8 +173,8 @@ services:
     networks: { world: { ipv4_address: "${BUNDLE_NET}.42" } }
   b-engine:
     <<: *machine-side
-    network_mode: service:b-tmux
-    pid: service:b-tmux
+    network_mode: service:b-machine
+    pid: service:b-machine
     command: ["machine-engine.sh"]
     environment:
       MACHINE: b
@@ -183,14 +183,14 @@ services:
       EXPECT_ISSUER: https://idp.lem.test
       EXPECT_ACCOUNT: alice@lem.test
     volumes: ["b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs"]
-    depends_on: { b-tmux: { condition: service_started } }
+    depends_on: { b-machine: { condition: service_started } }
   b-app:
     <<: *machine-side
-    network_mode: service:b-tmux
-    pid: service:b-tmux
+    network_mode: service:b-machine
+    pid: service:b-machine
     command: ["testapp"]
     environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
-    depends_on: { b-tmux: { condition: service_started } }
+    depends_on: { b-machine: { condition: service_started } }
 
   probe:
     <<: *common

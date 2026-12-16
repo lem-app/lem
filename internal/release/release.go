@@ -47,10 +47,14 @@ func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.Grammar != ManifestGrammar {
+	switch m.Grammar {
+	case ManifestGrammar:
+	case 2:
+		return nil, ErrManifestTmux
+	default:
 		return nil, ErrManifestOld
 	}
-	if tc != fmt.Sprintf(trustedCommentFmt, m.Version) {
+	if tc != ManifestComment(m.Version) {
 		return nil, fmt.Errorf("%w (it says %q)", ErrTrustedComment, tc)
 	}
 	return &Release{

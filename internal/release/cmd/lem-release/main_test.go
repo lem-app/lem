@@ -102,15 +102,15 @@ func TestVerifyRefusesWhatMustNotBePublished(t *testing.T) {
 		"unsigned": {func(d string) { _ = os.Remove(filepath.Join(d, release.SignatureName)) }, nil},
 		"signed by another key": {func(d string) {
 			b, _ := os.ReadFile(filepath.Join(d, release.ManifestName))
-			write(t, d, release.SignatureName, other.Sign(b, "lem-release v2 0.1.0"))
+			write(t, d, release.SignatureName, other.Sign(b, "lem-release v3 0.1.0"))
 		}, release.ErrUnknownKey},
 		"legacy signature": {func(d string) {
 			b, _ := os.ReadFile(filepath.Join(d, release.ManifestName))
-			write(t, d, release.SignatureName, k.SignLegacy(b, "lem-release v2 0.1.0"))
+			write(t, d, release.SignatureName, k.SignLegacy(b, "lem-release v3 0.1.0"))
 		}, release.ErrLegacySignature},
 		"another version's comment": {func(d string) {
 			b, _ := os.ReadFile(filepath.Join(d, release.ManifestName))
-			write(t, d, release.SignatureName, k.Sign(b, "lem-release v2 0.0.9"))
+			write(t, d, release.SignatureName, k.Sign(b, "lem-release v3 0.0.9"))
 		}, release.ErrTrustedComment},
 		"a tarball changed after signing": {func(d string) {
 			write(t, d, "lem_0.1.0_linux_arm64.tar.gz", engineTarball("arm64", "x"))
@@ -186,25 +186,24 @@ func TestTestKeyALiteral(t *testing.T) {
 func TestManifestChecksTheTarballs(t *testing.T) {
 	units := t.TempDir()
 	tmpl := releasetest.DefaultTemplates()
+	old := releasetest.TmuxTemplates()
 	write(t, units, "lem-engine.service", []byte(tmpl.Engine))
-	write(t, units, "lem-tmux.service", []byte(tmpl.Tmux))
-	write(t, units, "tmux.conf", []byte(tmpl.Conf))
+	// A tree that still held the tmux unit: a tarball carrying it matches the template, and is refused.
+	write(t, units, "lem-tmux.service", []byte(old.Tmux))
 	formats := filepath.Join(t.TempDir(), "formats")
 	write(t, filepath.Dir(formats), "formats", []byte("format enrollment 1\nformat install 1\nformat state 1\n"))
-	build := func(engine string, arm64Binary []byte) (string, error) {
+	build := func(engine string, arm64Binary []byte, extra ...releasetest.TarEntry) (string, error) {
 		dir := t.TempDir()
 		for _, arch := range []string{"amd64", "arm64"} {
 			bin := releasetest.ELF(arch, "lem")
 			if arch == "arm64" && arm64Binary != nil {
 				bin = arm64Binary
 			}
-			tgz := releasetest.Tarball([]releasetest.TarEntry{
+			tgz := releasetest.Tarball(append([]releasetest.TarEntry{
 				{Name: "lem", Body: bin},
 				{Name: "units/lem-engine.service", Body: []byte(engine)},
-				{Name: "units/lem-tmux.service", Body: []byte(tmpl.Tmux)},
-				{Name: "units/tmux.conf", Body: []byte(tmpl.Conf)},
 				{Name: "LICENSE", Body: []byte("x")},
-			})
+			}, extra...))
 			write(t, dir, "lem_0.1.0_linux_"+arch+".tar.gz", tgz)
 		}
 		out := filepath.Join(dir, release.ManifestName)
@@ -222,6 +221,10 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 	}
 	if _, err := build(tmpl.Engine+"# changed\n", nil); err == nil || !strings.Contains(err.Error(), "differs from the source tree's template") {
 		t.Errorf("a unit differing from the template: %v", err)
+	}
+	if _, err := build(tmpl.Engine, nil, releasetest.TarEntry{Name: "units/lem-tmux.service", Body: []byte(old.Tmux)}); err == nil ||
+		!strings.Contains(err.Error(), "2 unit files, want 1") {
+		t.Errorf("a tarball with the tmux unit: %v", err)
 	}
 	if _, err := build(tmpl.Engine, releasetest.ELF("amd64", "lem")); !errors.Is(err, release.ErrArchive) {
 		t.Errorf("an amd64 binary in the arm64 tarball: %v", err)

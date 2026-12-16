@@ -5,7 +5,7 @@
 # two TEST keys and signatures over manifest.txt. Nothing
 # here is a production key. Regenerate deliberately, never to make a red
 # test green. To re-sign with the committed keys (v0.1.4 did, for the
-# grammar v2 manifest), copy test-{a,b}.{key,pub} beside gen.sh first and
+# grammar v2 manifest, and again for v3), copy test-{a,b}.{key,pub} beside gen.sh first and
 # delete them after. The result is exported as files; no image is kept:
 #
 #   docker buildx build --builder lem --no-cache \
