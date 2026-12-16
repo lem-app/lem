@@ -26,7 +26,7 @@ const MAX_FRAME_PAYLOAD = MAX_MESSAGE - FRAME_HEADER;
 // that was granted has arrived, and the round trip after it, with nothing in flight, is the
 // link's own: a pause of one round trip in ten seconds. A window shrinks by at most a tenth a
 // span, so a pause in the output does not leave the next burst a small one.
-export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 50, rateMs: 100, probeMs: 10000, rttMax: 1000, shrink: 0.9 });
+export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 50, rateMs: 100, probeMs: 10000, rttMax: 1000, rttKeep: 5, shrink: 0.7 });
 // How soon a window update the channel would not take is offered again: at first, and at most.
 const WINDOW_UPDATE_RETRY_MS = 250;
 const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
@@ -201,6 +201,7 @@ export class StreamCredit {
         // The link's round trip, 0 before it was timed; when the grant being timed went out, and
         // when the next is to be.
         this.rtt = 0;
+        this.rtts = [];
         this.probeAt = -1;
         this.probeFrom = 0;
         this.probeDue = 0;
@@ -252,7 +253,13 @@ export class StreamCredit {
         // let through. A sample longer than rttMax is a sender that had nothing to send.
         if (this.probeAt >= 0 && this.received > this.probeFrom) {
             const rtt = this.now() - this.probeAt;
-            if (rtt <= ADAPT.rttMax) this.rtt = rtt;
+            if (rtt <= ADAPT.rttMax) {
+                // The least of the last few: a sample that waited on a retransmission, or behind
+                // the link's own queue, is the queue's and not the link's.
+                this.rtts.push(rtt);
+                if (this.rtts.length > ADAPT.rttKeep) this.rtts.shift();
+                this.rtt = Math.min(...this.rtts);
+            }
             this.probeAt = -1;
         }
         if (this.received > this.receiveLimit && !this.overrun) {
