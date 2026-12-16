@@ -16,8 +16,10 @@ const (
 	TagFramesAck byte = 11
 	// A piece's head: the tag and a flag, 1 on a frame's last piece.
 	FramesHead = 2
-	// FramesAckLen is an ack's exact length: tag, seq u64, draw u16 (milliseconds).
-	FramesAckLen = 11
+	// FramesAckLen is an ack's exact length: tag, seq u64, draw u16 (milliseconds), flags u8
+	// (FramesAckWhole: the frame's rows are not the screen's, and it asks for a whole frame).
+	FramesAckLen   = 12
+	FramesAckWhole = 1
 )
 
 var ErrFrames = errors.New("wire: not a terminal frames message")
@@ -33,18 +35,19 @@ func EncodeFramesPiece(last bool, b []byte) []byte {
 }
 
 // EncodeFramesAck is a frame's ack: the frame drawn, and how often the frame draws.
-func EncodeFramesAck(seq uint64, drawMs uint16) []byte {
+func EncodeFramesAck(seq uint64, drawMs uint16, flags byte) []byte {
 	p := make([]byte, FramesAckLen)
 	p[0] = TagFramesAck
 	binary.LittleEndian.PutUint64(p[1:], seq)
 	binary.LittleEndian.PutUint16(p[9:], drawMs)
+	p[11] = flags
 	return p
 }
 
 // DecodeFramesAck reads an ack, exactly FramesAckLen bytes.
-func DecodeFramesAck(p []byte) (seq uint64, drawMs uint16, err error) {
-	if len(p) != FramesAckLen || p[0] != TagFramesAck {
-		return 0, 0, ErrFrames
+func DecodeFramesAck(p []byte) (seq uint64, drawMs uint16, flags byte, err error) {
+	if len(p) != FramesAckLen || p[0] != TagFramesAck || p[11]&^FramesAckWhole != 0 {
+		return 0, 0, 0, ErrFrames
 	}
-	return binary.LittleEndian.Uint64(p[1:]), binary.LittleEndian.Uint16(p[9:]), nil
+	return binary.LittleEndian.Uint64(p[1:]), binary.LittleEndian.Uint16(p[9:]), p[11], nil
 }

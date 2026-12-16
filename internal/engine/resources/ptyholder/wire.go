@@ -102,14 +102,23 @@ type helloMsg struct {
 	// snapshot and the output after it. RowsFrom is the frame its browser holds, which the
 	// first frame may build on; 0 for none. A holder that does not say Rows in its Info has
 	// no frames, and is not asked for them.
-	Rows     bool   `json:"rows,omitempty"`
-	RowsFrom uint64 `json:"rows_from,omitempty"`
+	// The version of the frames asked for, of those the holder's Info lists, and the frame the
+	// browser holds: its screen's epoch and its number.
+	Rows      int    `json:"rows,omitempty"`
+	RowsEpoch uint64 `json:"rows_epoch,omitempty"`
+	RowsFrom  uint64 `json:"rows_from,omitempty"`
 }
+
+// RowsVersion is the version of the frames this holder makes.
+const RowsVersion = 1
 
 type rowsAckMsg struct {
 	Seq uint64 `json:"seq"`
 	// How often the browser draws, in milliseconds.
 	Draw int `json:"draw_ms,omitempty"`
+	// The browser's rows are not the screen's (a frame's digest said so): it asks for a
+	// whole frame, which is sent no more often than every two seconds.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // Info identifies one run of the holder: a terminal recorded under another is lost.
@@ -122,8 +131,9 @@ type Info struct {
 	// The holder counts the snapshots guests' subscriptions hold apart from the owner's
 	// (helloMsg.Guest). A holder that does not say so counts them all as one.
 	Guests bool `json:"guests,omitempty"`
-	// The holder sends frames of the screen on a subscription that asks (helloMsg.Rows).
-	Rows bool `json:"rows,omitempty"`
+	// The versions of frames of the screen the holder sends, on a subscription that asks for
+	// one (helloMsg.Rows): bit v for version v.
+	Rows uint32 `json:"rows,omitempty"`
 }
 
 type createMsg struct {

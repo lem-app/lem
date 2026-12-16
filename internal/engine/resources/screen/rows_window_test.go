@@ -43,6 +43,8 @@ type inflight struct {
 	seq    uint64
 	bytes  int
 	sentAt float64
+	// When its last byte leaves for the link.
+	gone float64
 }
 
 type arrival struct {
@@ -56,6 +58,9 @@ type windowPolicy int
 const (
 	oneInFlight windowPolicy = iota
 	window
+	// A view: the browser sends nothing, and the engine acks a frame once the connection
+	// has sent it and has less than 64 KiB left to send.
+	viewAcked
 )
 
 type simResult struct {
@@ -64,6 +69,8 @@ type simResult struct {
 	bytes     int
 	maxQueued float64 // ms of the oldest frame unacked, at most
 	keys      int
+	// The most bytes waiting to go on the link.
+	maxBytes float64
 }
 
 const (
@@ -124,7 +131,7 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 		}
 		for nextKey < len(keys) && keyArrive[nextKey] <= now {
 			s.Write([]byte("x"))
-			_, seq, _ := s.frame(sent, true)
+			_, seq, _ := s.frame(s.Epoch(), sent, true, false)
 			echoSeq[nextKey] = seq
 			if seq == sent {
 				echoSeq[nextKey] = seq + 1
@@ -146,14 +153,27 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 				}{now, f.bytes})
 			}
 		}
+		// A view's acks: the engine's, as the link takes the frames.
+		if pol == viewAcked {
+			for len(flight) > 0 && flight[0].gone <= now && down.queued(now) <= 64<<10 {
+				f := flight[0]
+				flight = flight[1:]
+				rttMin = min(rttMin, now-f.sentAt+rtt)
+				ackedBytes = append(ackedBytes, struct {
+					at float64
+					n  int
+				}{now, f.bytes})
+			}
+		}
+		res.maxBytes = max(res.maxBytes, down.queued(now))
 		// The pump.
-		f, seq, _ := s.frame(sent, true)
+		f, seq, _ := s.frame(s.Epoch(), sent, true, false)
 		if f != nil {
 			ok := false
 			switch pol {
 			case oneInFlight:
 				ok = len(flight) == 0
-			case window:
+			case window, viewAcked:
 				inBytes := 0
 				for _, x := range flight {
 					inBytes += x.bytes
@@ -170,11 +190,11 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 				limit := max(16<<10, rate*5/4)
 				old := len(flight) > 0 && now-flight[0].sentAt > rttMin+vsync+50
 				paced := now-lastSend >= vsync-0.01
-				ok = echoPending || (paced && inBytes+len(f) <= limit && !old)
+				ok = (echoPending && pol == window) || (paced && inBytes+len(f) <= limit && !old)
 			}
 			if ok {
 				at := down.send(now, len(f)+8)
-				flight = append(flight, inflight{seq, len(f), now})
+				flight = append(flight, inflight{seq, len(f), now, at - down.oneWay})
 				arrivals = append(arrivals, arrival{at, seq})
 				sent, lastSend, echoPending = seq, now, false
 				res.bytes += len(f)
@@ -191,7 +211,9 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 			if arrivedSeq > drawnSeq {
 				drawnSeq = arrivedSeq
 				res.drawn++
-				acks = append(acks, arrival{now + rtt/2, drawnSeq})
+				if pol != viewAcked {
+					acks = append(acks, arrival{now + rtt/2, drawnSeq})
+				}
 				for k, es := range echoSeq {
 					if es <= drawnSeq {
 						res.echoes = append(res.echoes, now-keys[k])
@@ -240,6 +262,7 @@ func simBytes(rtt, bw float64, flooding bool) simResult {
 			arrivals = arrivals[1:]
 		}
 		res.maxQueued = max(res.maxQueued, down.queued(now)/max(bw, 1e-9))
+		res.maxBytes = max(res.maxBytes, down.queued(now))
 		if now >= nextVsync {
 			if arrived {
 				res.drawn++
@@ -269,7 +292,7 @@ func TestRowsWindow(t *testing.T) {
 		t.Skip("measures; -args -rows.bench runs it")
 	}
 	var b strings.Builder
-	b.WriteString("\n| link | load | stream | frames drawn/s | echo p50 ms | echo p95 ms | KB/s down | oldest unacked ms |\n|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n| link | load | stream | frames drawn/s | echo p50 ms | echo p95 ms | KB/s down | oldest unacked ms | most queued KB |\n|---|---|---|---|---|---|---|---|---|\n")
 	links := []struct {
 		name string
 		rtt  float64
@@ -296,11 +319,12 @@ func TestRowsWindow(t *testing.T) {
 					}
 					return "never"
 				}
-				fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %.0f | %.0f |\n", l.name, load, name,
-					float64(r.drawn)/(simMs/1000), echo(0.5), echo(0.95), float64(r.bytes)/simMs, r.maxQueued)
+				fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %.0f | %.0f | %.0f |\n", l.name, load, name,
+					float64(r.drawn)/(simMs/1000), echo(0.5), echo(0.95), float64(r.bytes)/simMs, r.maxQueued, r.maxBytes/1024)
 			}
 			row("rows, window", simRows(t, l.rtt, l.bw, flooding, window))
 			row("rows, one in flight", simRows(t, l.rtt, l.bw, flooding, oneInFlight))
+			row("rows, a view", simRows(t, l.rtt, l.bw, flooding, viewAcked))
 			row("bytes", simBytes(l.rtt, l.bw, flooding))
 		}
 	}

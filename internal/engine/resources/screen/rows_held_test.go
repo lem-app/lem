@@ -33,8 +33,13 @@ func TestRowsHeldCharacters(t *testing.T) {
 		{"\x1b[31mred e", "́\x1b[m."},
 		{"wrap at the edge: abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNe", "́ next"},
 	}
+	// And each again with a resize after the frame and before the snapshot, which lays the
+	// characters out again: the snapshot must not print them twice.
 	var cases []heldCase
-	for _, w := range writes {
+	var named [][2]string
+	for i := range 2 * len(writes) {
+		w, resized := writes[i%len(writes)], i >= len(writes)
+		named = append(named, w)
 		p := NewPool(Limits{})
 		s, err := p.New(80, 6)
 		if err != nil {
@@ -47,7 +52,7 @@ func TestRowsHeldCharacters(t *testing.T) {
 		}
 		readers := []*View{{}, {}}
 		take := func(v *View) {
-			f, _, err := s.Frame(v.Seq)
+			f, _, err := s.Frame(v.Epoch, v.Seq)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,6 +67,13 @@ func TestRowsHeldCharacters(t *testing.T) {
 		if d := differs(t, s, readers[0]); d != "" {
 			t.Fatalf("%q: %s", w[0], d)
 		}
+		cols := 80
+		if resized {
+			cols = 76
+			if err := s.Resize(uint16(cols), 6); err != nil {
+				t.Fatal(err)
+			}
+		}
 		snap := s.Snapshot()
 		s.mu.Lock()
 		at := s.ground
@@ -75,7 +87,7 @@ func TestRowsHeldCharacters(t *testing.T) {
 		}
 		// Every byte handed on, once more, so that the library has all of it.
 		write("\x1b[m")
-		cases = append(cases, heldCase{Cols: 80, Rows: 6, Snapshot: hex.EncodeToString(snap),
+		cases = append(cases, heldCase{Cols: cols, Rows: 6, Snapshot: hex.EncodeToString(snap),
 			Live: hex.EncodeToString(handed[at:]), Whole: hex.EncodeToString(handed)})
 		p.Close()
 	}
@@ -109,7 +121,7 @@ func TestRowsHeldCharacters(t *testing.T) {
 		if !reflect.DeepEqual(r.Whole, r.Attached) {
 			for y := range r.Whole {
 				if !reflect.DeepEqual(r.Whole[y], r.Attached[y]) {
-					t.Errorf("%q then %q: row %d attached by the snapshot is %v, fed every byte %v", writes[i][0], writes[i][1], y, r.Attached[y], r.Whole[y])
+					t.Errorf("%q then %q: row %d attached by the snapshot is %v, fed every byte %v", named[i][0], named[i][1], y, r.Attached[y], r.Whole[y])
 				}
 			}
 		}

@@ -59,7 +59,7 @@ func scenario(t *testing.T, name string, cols, rows uint16, steps ...string) acc
 			// The end of a character or a string is known at the next byte.
 			s.Write([]byte(step + "\x1b[m"))
 		}
-		f, _, err := s.frame(v.Seq, true)
+		f, _, err := s.frame(v.Epoch, v.Seq, true, false)
 		if err != nil || f == nil {
 			t.Fatalf("%s: no frame after %q: %v", name, step, err)
 		}
@@ -76,6 +76,15 @@ func scenario(t *testing.T, name string, cols, rows uint16, steps ...string) acc
 }
 
 func makeVectors(t *testing.T) rowVectors {
+	// The screens' epochs, the same at each run.
+	was := newEpoch
+	defer func() { newEpoch = was }()
+	n := uint64(0x5eed_0000_0000_0000)
+	newEpoch = func() uint64 { n += 0x1_0001; return n }
+	// Every change carries its digest.
+	every := digestEvery
+	defer func() { digestEvery = every }()
+	digestEvery = 0
 	vs := rowVectors{About: "Frames of the row stream, version 1 (internal/engine/resources/screen/rowwire.go): " +
 		"each accepted case is frames read in order, with the SHA-256 of the view's canon after each; " +
 		"each refused frame is refused by a reader that read the frames before it, and leaves its view as it was."}
@@ -94,6 +103,7 @@ func makeVectors(t *testing.T) rowVectors {
 		scenario(t, "a resize sends the whole screen", 10, 3, "abc\r\ndef", "resize 12x4", "g"),
 		scenario(t, "keys patch their row", 30, 3, "$ echo hello", " world", "\b\b\b\b\b\x1b[K", "\x1b[1;3H\x1b[1mE", "\x1b[2;20Hfar out"),
 		scenario(t, "wide characters patched in half", 10, 2, "漢字漢字ab", "\x1b[1;2Hx", "\x1b[1;5H字", "\x1b[1;9H漢"),
+		scenario(t, "colours the program set", 12, 3, "\x1b]4;1;rgb:12/34/56\x1b\\\x1b[31mred", "\x1b]10;rgb:ff/ff/00\x1b\\\x1b]11;rgb:00/00/40\x1b\\", "\x1b]12;rgb:ff/00/ff\x1b\\", "\x1b]104;1\x1b\\\x1b]110\x1b\\"),
 		scenario(t, "a scroll and a status line", 16, 5, "1 one\r\n2 two\r\n3 three\r\n4 four\r\n\x1b[7m-- INSERT --\x1b[m",
 			"\x1b[1;4r\x1b[4;1H\n5 five\x1b[r\x1b[5;1H\x1b[7m-- INSERT -- 5\x1b[m"),
 	}
@@ -108,7 +118,7 @@ func makeVectors(t *testing.T) rowVectors {
 	one := base.Frames[:1]
 	refuse("empty", none, nil)
 	refuse("version 2", none, edit(key, func(b []byte) []byte { b[0] = 2; return b }))
-	refuse("an unknown flag", none, edit(key, func(b []byte) []byte { b[1] |= 8; return b }))
+	refuse("an unknown flag", none, edit(key, func(b []byte) []byte { b[1] |= 32; return b }))
 	refuse("cut short", none, key[:len(key)-1])
 	refuse("a byte after the frame", none, append(bytes.Clone(key), 0))
 	refuse("a change with no frame before it", none, next)
@@ -119,10 +129,11 @@ func makeVectors(t *testing.T) rowVectors {
 	text := func(s string) Run { return Run{Text: []byte(s)} }
 	good := encodeFrame(nil, h, nil, []sentRow{{y: 0, line: line(text("ok"))}})
 	refuse("a varint longer than it needs to be", none, edit(good, func(b []byte) []byte {
-		return append(append(b[:2:2], 0x81, 0x00), b[3:]...)
+		// seq, after the version, the flags and the epoch.
+		return append(append(b[:10:10], 0x81, 0x00), b[11:]...)
 	}))
 	refuse("a varint of six bytes", none, edit(good, func(b []byte) []byte {
-		return append(append(b[:2:2], 0x81, 0x80, 0x80, 0x80, 0x80, 0x00), b[3:]...)
+		return append(append(b[:10:10], 0x81, 0x80, 0x80, 0x80, 0x80, 0x00), b[11:]...)
 	}))
 	hd := func(fn func(*frameHead)) frameHead { c := h; fn(&c); return c }
 	refuse("frame 0", none, encodeFrame(nil, hd(func(h *frameHead) { h.seq = 0 }), nil, nil))
@@ -166,12 +177,21 @@ func makeVectors(t *testing.T) rowVectors {
 	refuse("a row past the last", none, encodeFrame(nil, h, nil, []sentRow{{y: 3, line: line(text("b"))}}))
 	refuse("an unknown row flag", none, encodeFrame(nil, h, nil, []sentRow{{y: 0, line: &Line{Flags: 4}}}))
 	refuse("a move in a key frame", none, encodeFrame(nil, h, []move{{0, 1, 1}}, nil))
-	delta := frameHead{seq: 2, base: 1, cols: base.cols(t), rows: base.rows(t)}
+	delta := frameHead{epoch: base.view(t).Epoch, seq: 2, base: 1, cols: base.cols(t), rows: base.rows(t)}
 	refuse("a move past the last row", one, encodeFrame(nil, delta, []move{{2, 3, 2}}, nil))
 	refuse("a move of no rows", one, encodeFrame(nil, delta, []move{{0, 1, 0}}, nil))
 	refuse("two moves to one row", one, encodeFrame(nil, delta, []move{{0, 1, 1}, {2, 1, 1}}, nil))
 	refuse("a row moved to and sent", one, encodeFrame(nil, delta, []move{{0, 1, 1}}, []sentRow{{y: 1, line: line(text("x"))}}))
-	refuse("a change of another size", one, encodeFrame(nil, frameHead{seq: 2, base: 1, cols: 21, rows: 4}, nil, nil))
+	refuse("a change of another size", one, encodeFrame(nil, frameHead{epoch: delta.epoch, seq: 2, base: 1, cols: 21, rows: 4}, nil, nil))
+	refuse("a change to a frame of another screen", one, encodeFrame(nil, frameHead{epoch: delta.epoch + 2, seq: 2, base: 1, cols: 20, rows: 4}, nil, nil))
+	refuse("colours of an unknown kind", none, edit(encodeFrame(nil, frameHead{key: true, seq: 1, cols: 10, rows: 3, colours: &Colours{}}, nil, nil), func(b []byte) []byte {
+		b[len(b)-5] = 8 // the set byte, before n, the tables and the ops
+		return b
+	}))
+	refuse("palette entries out of order", none, edit(encodeFrame(nil, frameHead{key: true, seq: 1, cols: 10, rows: 3, colours: &Colours{Palette: map[byte]RGB{1: {}, 2: {}}}}, nil, nil), func(b []byte) []byte {
+		b[len(b)-11], b[len(b)-7] = 2, 1
+		return b
+	}))
 	refuse("a patch in a key frame", none, encodeFrame(nil, h, nil, []sentRow{{y: 0, line: line(text("x")), x: 1, patch: true}}))
 	refuse("a patch past the last column", one, encodeFrame(nil, delta, nil, []sentRow{{y: 0, line: line(text("x")), x: 20, patch: true}}))
 	refuse("a patch wider than the row", one, encodeFrame(nil, delta, nil, []sentRow{{y: 0, line: line(text("xyz")), x: 18, patch: true}}))
@@ -184,10 +204,10 @@ func makeVectors(t *testing.T) rowVectors {
 			wide = a
 		}
 	}
-	wh := frameHead{seq: 2, base: 1, cols: 10, rows: 3}
+	wh := frameHead{epoch: wide.view(t).Epoch, seq: 2, base: 1, cols: 10, rows: 3}
 	refuse("a patch that starts inside a wide character", wide.Frames[:1], encodeFrame(nil, wh, nil, []sentRow{{y: 0, line: line(text("x")), x: 2, patch: true}}))
 	refuse("a patch that ends inside a wide character", wide.Frames[:1], encodeFrame(nil, wh, nil, []sentRow{{y: 0, line: line(text("xx")), x: 0, patch: true}}))
-	refuse("a change to a later frame", one, encodeFrame(nil, frameHead{seq: 1, base: 1, cols: 20, rows: 4}, nil, nil))
+	refuse("a change to a later frame", one, encodeFrame(nil, frameHead{epoch: delta.epoch, seq: 1, base: 1, cols: 20, rows: 4}, nil, nil))
 	return vs
 }
 
@@ -207,6 +227,22 @@ func (a acceptedVector) view(t *testing.T) View {
 // reads.
 func TestRowVectors(t *testing.T) {
 	vs := makeVectors(t)
+	for _, a := range vs.Accepted {
+		if a.Name != "colours the program set" {
+			continue
+		}
+		var v View
+		want := []string{"- - - 1:18,52,86", "255,255,0 0,0,64 - 1:18,52,86", "255,255,0 0,0,64 255,0,255 1:18,52,86", "- 0,0,64 255,0,255 "}
+		for i, f := range a.Frames {
+			b, _ := hex.DecodeString(f)
+			if err := v.Apply(b); err != nil {
+				t.Fatal(err)
+			}
+			if got := colourCanon(v.Colours); got != want[i] {
+				t.Errorf("colours after step %d: %q, want %q", i, got, want[i])
+			}
+		}
+	}
 	for _, a := range vs.Accepted {
 		var v View
 		for i, f := range a.Frames {

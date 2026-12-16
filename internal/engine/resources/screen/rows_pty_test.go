@@ -102,7 +102,7 @@ func ptyFlood(t *testing.T, cmd *exec.Cmd, readers int) (mbs, rps, per, fps, p50
 			for !stop.Load() {
 				<-tick.C
 				t0 := time.Now()
-				fr, n, err := s.Frame(seq)
+				fr, n, err := s.Frame(s.Epoch(), seq)
 				d := time.Since(t0)
 				if err != nil {
 					return

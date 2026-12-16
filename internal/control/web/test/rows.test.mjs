@@ -41,7 +41,8 @@ test('a scroll is sent as a move, not as the rows again', () => {
     const changed = v.apply(hex(a.frames[1]));
     // Four rows changed and one of them was sent: the frame is a move and a row.
     assert.deepEqual(changed, [0, 1, 2, 3]);
-    assert.ok(hex(a.frames[1]).length < 40, `${hex(a.frames[1]).length} bytes`);
+    // A move and a row, the epoch (8 bytes) and the digest every change carries in the vectors (4).
+    assert.ok(hex(a.frames[1]).length < 52, `${hex(a.frames[1]).length} bytes`);
     assert.equal(cells(v.lines[3], v.cols).map((c) => c.text).join(''), 'five');
 });
 
@@ -95,7 +96,7 @@ test('nothing a sender writes gets past the bounds', () => {
     assert.ok(taken > 0);
 });
 
-test('a frame comes together from its pieces, and an ack is eleven bytes', async () => {
+test('a frame comes together from its pieces, and an ack is twelve bytes', async () => {
     const { FrameAssembler, encodeAck, TAG_FRAMES } = await import('../rows.js');
     const a = vectors.accepted[0];
     const f = hex(a.frames[0]);
@@ -105,8 +106,9 @@ test('a frame comes together from its pieces, and an ack is eleven bytes', async
     const whole = asm.push(Uint8Array.from([TAG_FRAMES, 1, ...f.subarray(cut)]));
     assert.deepEqual(whole, f);
     assert.throws(() => asm.push(Uint8Array.of(9, 1)), RowsError);
-    const ack = encodeAck(2 ** 33 + 5, 16.6);
-    assert.equal(ack.length, 11);
+    const ack = encodeAck(2 ** 33 + 5, 16.6, true);
+    assert.equal(ack.length, 12);
+    assert.equal(ack[11], 1);
     assert.equal(ack[0], 11);
     assert.equal(new DataView(ack.buffer).getBigUint64(1, true), BigInt(2 ** 33 + 5));
     assert.equal(new DataView(ack.buffer).getUint16(9, true), 17);

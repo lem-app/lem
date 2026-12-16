@@ -63,8 +63,8 @@ func loadCorpus(t testing.TB) []corpusRec {
 // canon is the view as one string, the same as rows.js's canon.
 func (v *View) canon() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d %d %d\n%d %d %d %d\n%d %d %d\n%s\x1f%s", v.Seq, v.Cols, v.Rows,
-		v.Cursor.X, v.Cursor.Y, v.Cursor.Flags, v.Cursor.Shape, v.Modes, v.Mouse, v.Kitty, v.Title, v.Status)
+	fmt.Fprintf(&b, "%016x %d %d %d\n%d %d %d %d\n%d %d %d\n%s\x1f%s\n%s", v.Epoch, v.Seq, v.Cols, v.Rows,
+		v.Cursor.X, v.Cursor.Y, v.Cursor.Flags, v.Cursor.Shape, v.Modes, v.Mouse, v.Kitty, v.Title, v.Status, colourCanon(v.Colours))
 	color := func(c Color) string {
 		if c.Tag == 0 {
 			return "0"
@@ -96,6 +96,14 @@ func libraryScreen(t *testing.T, s *Screen) (lines [][]Cell, flags []byte, cx, c
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	lines, flags = libraryLines(s, pointActive, 0, s.rows)
+	cx, cy = s.t.cursor()
+	return lines, flags, cx, cy, s.t.alternate()
+}
+
+// libraryLines is n rows from row y0 of the given kind of point, as the library reports
+// them. The screen's lock is held.
+func libraryLines(s *Screen, tag uint32, y0, n int) (lines [][]Cell, flags []byte) {
 	tm, m := s.t, s.m
 	tmp := m.alloc(4096)
 	defer m.call("ghostty_wasm_free", tmp, 4096)
@@ -110,12 +118,12 @@ func libraryScreen(t *testing.T, s *Screen) (lines [][]Cell, flags []byte, cx, c
 		}
 		return Color{}
 	}
-	for y := 0; y < s.rows; y++ {
+	for y := y0; y < y0+n; y++ {
 		row := make([]Cell, s.cols)
 		var f byte
 		for x := 0; x < s.cols; x++ {
 			clear(m.view(pt, 24))
-			m.put32(pt, pointActive)
+			m.put32(pt, tag)
 			binary.LittleEndian.PutUint16(m.view(pt+8, 2), uint16(x))
 			m.put32(pt+12, uint32(y))
 			m.ok("ghostty_terminal_grid_ref", tm.h, pt, ref)
@@ -190,8 +198,7 @@ func libraryScreen(t *testing.T, s *Screen) (lines [][]Cell, flags []byte, cx, c
 		lines = append(lines, row)
 		flags = append(flags, f)
 	}
-	cx, cy = tm.cursor()
-	return lines, flags, cx, cy, tm.alternate()
+	return lines, flags
 }
 
 // differs says where a view is not the library's screen.
@@ -303,7 +310,7 @@ func rowsAgainstLibrary(t *testing.T, rng *rand.Rand, rec corpusRec) streamCase 
 				since = 0
 				vw.v = View{}
 			}
-			f, seq, err := s.frame(since, true)
+			f, seq, err := s.frame(vw.v.Epoch, since, true, false)
 			if err != nil {
 				t.Fatalf("%s: frame: %v", rec.Name, err)
 			}
@@ -315,6 +322,9 @@ func rowsAgainstLibrary(t *testing.T, rng *rand.Rand, rec corpusRec) streamCase 
 			}
 			if err := vw.v.Apply(f); err != nil {
 				t.Fatalf("%s at %d, reader %d: its own frame refused: %v", rec.Name, at, k, err)
+			}
+			if vw.v.Wrong {
+				t.Fatalf("%s at %d, reader %d: the frame's digest is not the view's", rec.Name, at, k)
 			}
 			vw.frames++
 			vw.bytes += len(f)
@@ -402,7 +412,10 @@ func mutated(t *testing.T, rng *rand.Rand, streams []streamCase) []mutatedCase {
 
 // keyFrameOf is the whole of a view as one frame.
 func keyFrameOf(v *View) []byte {
-	h := frameHead{key: true, seq: v.Seq, cols: v.Cols, rows: v.Rows, cursor: v.Cursor, modes: v.Modes, mouse: v.Mouse, kitty: v.Kitty}
+	h := frameHead{key: true, epoch: v.Epoch, seq: v.Seq, cols: v.Cols, rows: v.Rows, cursor: v.Cursor, modes: v.Modes, mouse: v.Mouse, kitty: v.Kitty}
+	if !sameColours(v.Colours, Colours{}) {
+		h.colours = &v.Colours
+	}
 	if v.Title != "" {
 		h.title = &v.Title
 	}
@@ -470,4 +483,79 @@ func agreeJS(t *testing.T, streams []streamCase, cases []mutatedCase) {
 		}
 	}
 	t.Logf("Go and JS agree on %d streams and %d mutated frames, %d of them refused: %s", len(streams), len(cases), refused, strings.TrimSpace(stderr.String()))
+}
+
+func colourCanon(c Colours) string {
+	rgb := func(x *RGB) string {
+		if x == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%d,%d,%d", x.R, x.G, x.B)
+	}
+	parts := []string{}
+	for i := 0; i < 256; i++ {
+		if x, ok := c.Palette[byte(i)]; ok {
+			parts = append(parts, fmt.Sprintf("%d:%s", i, rgb(&x)))
+		}
+	}
+	return rgb(c.Fg) + " " + rgb(c.Bg) + " " + rgb(c.Cursor) + " " + strings.Join(parts, " ")
+}
+
+// nodeOf is the page row y of the screen is in, as the library's grid reference names it.
+func nodeOf(s *Screen, y int) uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.m
+	tmp := m.alloc(64)
+	defer m.call("ghostty_wasm_free", tmp, 64)
+	clear(m.view(tmp, pointSize))
+	m.put32(tmp, pointActive)
+	m.put32(tmp+pointY, uint32(y))
+	m.ok("ghostty_terminal_grid_ref", s.t.h, tmp, tmp+32)
+	return m.u32(tmp + 32)
+}
+
+// A style's number means something only in its page: two rows of the same characters and the
+// same style number in two pages are not the same row. The planted case: a red row in one
+// page is read, then a blue one of the same characters in the next, whose style has the same
+// number there.
+func TestRowsInTwoPagesAreNotTakenForEachOther(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(20, 10)
+	boundary := -1
+	for i := 0; i < 200000 && boundary < 0; i++ {
+		s.Write(fmt.Appendf(nil, "plain %d\r\n", i))
+		if i%10 == 9 && nodeOf(s, 0) != nodeOf(s, 9) {
+			for y := 1; y < 10; y++ {
+				if nodeOf(s, y) != nodeOf(s, 0) {
+					boundary = y
+					break
+				}
+			}
+		}
+	}
+	if boundary < 0 {
+		t.Fatal("the screen never spanned two pages")
+	}
+	var v View
+	take := func() {
+		f, _, err := s.Frame(v.Epoch, v.Seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f != nil {
+			if err := v.Apply(f); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if d := differs(t, s, &v); d != "" {
+			t.Fatal(d)
+		}
+	}
+	s.Write([]byte("\x1b[1;1H\x1b[2K\x1b[31mXX\x1b[m"))
+	take()
+	s.Write(fmt.Appendf(nil, "\x1b[%d;1H\x1b[2K\x1b[34mXX\x1b[m", boundary+1))
+	take()
+	t.Logf("pages meet at row %d", boundary)
 }

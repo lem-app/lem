@@ -250,7 +250,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: cfg.NewScreen != nil}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil)}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}

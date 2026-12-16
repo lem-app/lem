@@ -55,7 +55,11 @@ func readFrames(t *testing.T, s *TermStream, ack bool) *frameReader {
 			r.mu.Unlock()
 			buf = nil
 			if ack && err == nil {
-				s.AckFrame(seq, 16*time.Millisecond)
+				s.AckFrame(seq, 16*time.Millisecond, false)
+			}
+			if s.view {
+				// As the host does once the connection has written it.
+				s.ViewFrameWritten()
 			}
 		}
 	}()
@@ -80,7 +84,7 @@ func (r *frameReader) has(text string) bool {
 func (e *env) attachFrames(id string, mode provider.AttachMode) *TermStream {
 	e.t.Helper()
 	act := protocol.ActTerminalAttach
-	s, err := e.m.openTerminal(WithFrames(context.Background(), 0), e.lease(trm(id), act), trm(id), mode, 80, 24)
+	s, err := e.m.openTerminal(WithFrames(context.Background(), []int{1}, 0, 0), e.lease(trm(id), act), trm(id), mode, 80, 24)
 	if err != nil {
 		e.t.Fatalf("attach %s: %v", id, err)
 	}

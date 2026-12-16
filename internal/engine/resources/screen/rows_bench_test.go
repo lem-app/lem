@@ -75,7 +75,7 @@ func framesOf(t *testing.T, cols, rows int, out []byte, places []int, k *kindSta
 		k.stream += bz.add(out[fed:at])
 		fed = at
 		t0 := time.Now()
-		f, _, err := s.Frame(v.Seq)
+		f, _, err := s.Frame(v.Epoch, v.Seq)
 		d := time.Since(t0)
 		if err != nil {
 			t.Fatal(err)
@@ -157,11 +157,11 @@ func TestRowsBench(t *testing.T) {
 			p := NewPool(Limits{})
 			s, _ := p.New(benchCols, benchRows)
 			s.Write([]byte("$ "))
-			_, seq, _ := s.Frame(0)
+			_, seq, _ := s.Frame(0, 0)
 			k := &kindStats{}
 			for i := 0; i < 1000; i++ {
 				t0 := time.Now()
-				f, _, _ := s.Frame(seq)
+				f, _, _ := s.Frame(s.Epoch(), seq)
 				k.enc = append(k.enc, time.Since(t0))
 				k.raw += len(f)
 				k.frames++
@@ -181,7 +181,7 @@ func TestRowsBench(t *testing.T) {
 				b.WriteString(codeLine(rng, i))
 			}
 			s.Write([]byte(b.String()))
-			s.Frame(0)
+			s.Frame(0, 0)
 			k := &kindStats{}
 			for i := 0; i < 200; i++ {
 				// A new reader each time: the frame is made again, not kept.
@@ -190,7 +190,7 @@ func TestRowsBench(t *testing.T) {
 				clear(r.built)
 				r.mu.Unlock()
 				t0 := time.Now()
-				f, _, _ := s.Frame(0)
+				f, _, _ := s.Frame(0, 0)
 				k.enc = append(k.enc, time.Since(t0))
 				k.raw += len(f)
 				k.zip += newDeflater().add(f)
@@ -297,7 +297,7 @@ func floodRows(t *testing.T, out []byte, readers int) (mbs, fps, kbs, p50, p99 f
 			for !stop.Load() {
 				<-tick.C
 				t0 := time.Now()
-				f, n, err := s.Frame(seq)
+				f, n, err := s.Frame(s.Epoch(), seq)
 				d := time.Since(t0)
 				if err != nil {
 					t.Error(err)

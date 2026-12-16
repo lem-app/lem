@@ -4,7 +4,9 @@
 package ptyholder
 
 import (
+	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -53,7 +55,7 @@ func readRows(t *testing.T, v *View, ack bool) *rowsReader {
 				prev = append(prev[:0], buf...)
 				buf = buf[:0]
 				if ack {
-					_ = v.Ack(seq, 16*time.Millisecond)
+					_ = v.Ack(seq, 16*time.Millisecond, false)
 				}
 			case EventExit:
 				r.mu.Lock()
@@ -94,18 +96,18 @@ func (r *rowsReader) state() (frames int, exited bool, err error) {
 func TestRowsSubscriptions(t *testing.T) {
 	h := realHolder(t, nil)
 	info, err := h.c.Hello(ctx(t))
-	if err != nil || !info.Rows {
+	if err != nil || info.Rows&(1<<RowsVersion) == 0 {
 		t.Fatalf("the holder does not say it sends frames: %+v %v", info, err)
 	}
 	id := termID()
 	h.create(id)
-	ty, err := h.c.TypeRows(ctx(t), id, false, 0)
+	ty, err := h.c.TypeRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ty.Close()
 	owner := readRows(t, &ty.View, true)
-	gv, err := h.c.ViewRows(ctx(t), id, true, 0)
+	gv, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +143,7 @@ func TestRowsBogusAcksEndTheSubscription(t *testing.T) {
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
-	v, err := h.c.ViewRows(ctx(t), id, true, 0)
+	v, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +151,7 @@ func TestRowsBogusAcksEndTheSubscription(t *testing.T) {
 	r := readRows(t, v, false)
 	waitFor(t, "a first frame", func() bool { n, _, _ := r.state(); return n > 0 })
 	for i := 0; i < rowsBadAcks+10; i++ {
-		if v.Ack(1<<30+uint64(i), 0) != nil {
+		if v.Ack(1<<30+uint64(i), 0, false) != nil {
 			break
 		}
 	}
@@ -159,7 +161,7 @@ func TestRowsBogusAcksEndTheSubscription(t *testing.T) {
 		t.Errorf("ended with %v", err)
 	}
 	// And a view's other messages are still refused.
-	v2, err := h.c.ViewRows(ctx(t), id, true, 0)
+	v2, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +179,7 @@ func TestRowsWithoutAcksStopAtTheBound(t *testing.T) {
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
-	ty, err := h.c.TypeRows(ctx(t), id, true, 0)
+	ty, err := h.c.TypeRows(ctx(t), id, true, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +201,171 @@ func TestRowsWithoutAcksStopAtTheBound(t *testing.T) {
 }
 
 // The tests' counted screen makes frames as the emulator's does.
-func (c *counted) Frame(since uint64) ([]byte, uint64, error) {
-	if f, ok := c.Screen.(framer); ok {
-		return f.Frame(since)
+func (c *counted) Frame(epoch, since uint64) ([]byte, uint64, error) {
+	return c.Screen.(framer).Frame(epoch, since)
+}
+
+func (c *counted) FrameNow(epoch, since uint64) ([]byte, uint64, error) {
+	return c.Screen.(framer).FrameNow(epoch, since)
+}
+
+func (c *counted) Whole(epoch, since uint64) bool { return c.Screen.(framer).Whole(epoch, since) }
+func (c *counted) Epoch() uint64                  { return c.Screen.(framer).Epoch() }
+
+// fakeFramer makes a frame of the given size on every ask, and counts them.
+type fakeFramer struct {
+	seq   uint64
+	size  int
+	whole bool
+	made  int
+}
+
+func (f *fakeFramer) Frame(epoch, since uint64) ([]byte, uint64, error) {
+	f.seq++
+	f.made++
+	return make([]byte, f.size), f.seq, nil
+}
+func (f *fakeFramer) FrameNow(epoch, since uint64) ([]byte, uint64, error) {
+	return f.Frame(epoch, since)
+}
+func (f *fakeFramer) Whole(epoch, since uint64) bool { return f.whole }
+func (f *fakeFramer) Epoch() uint64                  { return 7 }
+
+// drainPump takes every piece of the frame being written.
+func drainPump(p *rowPump, scr framer, now time.Time) (sent bool) {
+	f, _ := p.next(scr, now, false)
+	for f != nil {
+		sent = true
+		if len(p.pieces) == 0 {
+			break
+		}
+		f, _ = p.next(scr, now, false)
 	}
-	return nil, 0, nil
+	return sent
+}
+
+// The planted attack: acks of frames not yet sent, which would empty what is in flight and let
+// more go than the link took. The control: such an ack is counted and changes nothing.
+func TestRowsAckOfAFrameNotSent(t *testing.T) {
+	scr := &fakeFramer{size: 1000}
+	p := newRowPump(false, 0, 0)
+	now := time.Now()
+	for range 3 {
+		drainPump(p, scr, now)
+		now = now.Add(time.Second)
+	}
+	flying := len(p.flight)
+	if p.ack(rowsAckMsg{Seq: p.sent + 5}, now); len(p.flight) != flying || p.bad != 1 {
+		t.Fatalf("an ack of a frame not sent took %d frames off the flight, bad %d", flying-len(p.flight), p.bad)
+	}
+	if !p.ack(rowsAckMsg{Seq: p.sent}, now) || len(p.flight) != 0 {
+		t.Fatal("an ack of the last frame sent did not empty the flight")
+	}
+}
+
+// The planted attack: a guest that types and never acks, each key's echo past the bounds.
+// The control: what is in flight stops at rowsFlightFrames, echo or not.
+func TestRowsEchoesWithoutAcksAreBounded(t *testing.T) {
+	scr := &fakeFramer{size: 100}
+	p := newRowPump(true, 0, 0)
+	now := time.Now()
+	for range 10 * rowsFlightFrames {
+		p.typed(now)
+		drainPump(p, scr, now)
+		now = now.Add(time.Millisecond)
+	}
+	if len(p.flight) > rowsFlightFrames {
+		t.Fatalf("%d frames in flight", len(p.flight))
+	}
+}
+
+// A guest's whole frames are capped before one is made: a guest far behind costs the screen
+// no more than the cap's worth of work.
+func TestRowsGuestWholeFramesAreNotMadePastTheCap(t *testing.T) {
+	scr := &fakeFramer{size: 100, whole: true}
+	p := newRowPump(true, 0, 0)
+	now := time.Now()
+	for i := range 100 {
+		drainPump(p, scr, now)
+		if ack := p.sent; ack > 0 && len(p.flight) > 0 {
+			p.ack(rowsAckMsg{Seq: ack}, now)
+		}
+		now = now.Add(5 * time.Millisecond)
+		_ = i
+	}
+	// Half a second: the first frame, and the cap of two whole frames a second.
+	if scr.made > 1+rowsGuestKeys {
+		t.Fatalf("%d whole frames made in half a second", scr.made)
+	}
+}
+
+// A subscriber that resumes at the frame it holds, on a screen where nothing has changed since,
+// is sent a frame all the same: one that changes nothing, building on the one it holds.
+func TestRowsResumeOnAnIdleScreen(t *testing.T) {
+	h := realHolder(t, nil)
+	id := termID()
+	h.create(id)
+	v, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := readRows(t, v, true)
+	waitFor(t, "a first frame", func() bool { n, _, _ := r.state(); return n > 0 })
+	time.Sleep(300 * time.Millisecond)
+	r.mu.Lock()
+	epoch, seq := r.v.Epoch, r.v.Seq
+	held := r.v
+	r.mu.Unlock()
+	v.Close()
+	v2, err := h.c.ViewRows(ctx(t), id, false, epoch, seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v2.Close()
+	_ = v2.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var buf []byte
+	for {
+		ev, err := v2.Next()
+		if err != nil {
+			t.Fatalf("no frame on resuming at %d: %v", seq, err)
+		}
+		if ev.Kind != EventRows {
+			continue
+		}
+		buf = append(buf, ev.Data...)
+		if ev.Last {
+			break
+		}
+	}
+	if err := held.Apply(buf); err != nil {
+		t.Fatalf("the first frame on resuming does not build on the one held: %v", err)
+	}
+}
+
+// Other messages may come between the pieces of a frame: the reader gives them in order, and
+// the frame's pieces still make the frame.
+func TestRowsPiecesWithOtherMessagesBetween(t *testing.T) {
+	var b bytes.Buffer
+	b.Write(frame(msgRows, []byte{0, 'a', 'b'}))
+	b.Write(jsonFrame(msgTaken, takenMsg{Bytes: 1}))
+	b.Write(jsonFrame(msgSize, sizeMsg{Cols: 80, Rows: 24}))
+	b.Write(frame(msgRows, []byte{1, 'c'}))
+	w := newWindow()
+	if err := w.take(1); err != nil {
+		t.Fatal(err)
+	}
+	v := &View{r: &b, win: w}
+	var kinds []EventKind
+	var data []byte
+	for range 3 {
+		ev, err := v.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, ev.Kind)
+		data = append(data, ev.Data...)
+	}
+	if !slices.Equal(kinds, []EventKind{EventRows, EventSize, EventRows}) || string(data) != "abc" {
+		t.Fatalf("%v %q", kinds, data)
+	}
 }

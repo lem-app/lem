@@ -14,9 +14,10 @@ import (
 // its sender reads it. internal/control/web/rows.js is the browser's reader of
 // the same form; protocol/vectors/rows-v1.json holds the cases both are held to.
 //
-//	frame   = version:u8 flags:u8 seq base cols rows
+//	frame   = version:u8 flags:u8 epoch:u64 seq base cols rows
 //	          cx cy cflags:u8 shape:u8 modes mouse:u8 kitty:u8
-//	          [title] [status] nstyles style* nlinks link* nops op*
+//	          [digest:u32] [colours] [title] [status] nstyles style* nlinks link* nops op*
+//	colours = set:u8 [fg:rgb] [bg:rgb] [cursor:rgb] n (index:u8 rgb)*   (set: 1 fg, 2 bg, 4 cursor)
 //	style   = attrs color color color        (fg, bg, underline)
 //	color   = 0 | 1 index:u8 | 2 r:u8 g:u8 b:u8
 //	link    = len bytes
@@ -25,7 +26,26 @@ import (
 //	        | 3 y x rflags:u8 nruns run*     (the row's cells from column x)
 //	run     = style link len text            (style and link: 0 none, else 1-based)
 //
-// Every number not marked u8 is an unsigned LEB128 varint of at most 5 bytes.
+// Every number not marked u8, u32 or u64 is an unsigned LEB128 varint of at most 5 bytes; the
+// u32 and u64 are little-endian.
+//
+// epoch names the screen the frames are of: a reader refuses a change to a frame of another
+// epoch, so that no frame number kept across a new screen or holder is applied to the wrong
+// one. A key frame sets it.
+//
+// A frame with a digest (flag 8) says what the reader's rows hash to once it is applied: an
+// FNV-1a of 32 bits over each row's flags and each cell's characters, width, style and link
+// (digestOf). A reader whose rows differ marks its view wrong, and asks for a whole frame.
+// The engine sends one about once a second.
+//
+// colours (flag 16) are what the program set of the colours: the default foreground and
+// background, the cursor's, and the palette entries it changed, in ascending order. They
+// replace what the reader had; a key frame without them is none. The reader's theme gives
+// every colour the program did not set.
+//
+// Other messages of the stream may come between the pieces that carry a frame (a typist's
+// account of its input, a size, a copy): a frame's pieces are in order, and nothing of
+// another frame comes between them.
 //
 // A run's text is its cells, left to right: a UTF-8 character that is not a
 // control is a cell one column wide; 0x00 an empty cell; 0x01 and a character
@@ -48,10 +68,12 @@ import (
 const (
 	rowsVersion = 1
 
-	flagKey    = 1
-	flagTitle  = 2
-	flagStatus = 4
-	flagsKnown = flagKey | flagTitle | flagStatus
+	flagKey     = 1
+	flagTitle   = 2
+	flagStatus  = 4
+	flagDigest  = 8
+	flagColours = 16
+	flagsKnown  = flagKey | flagTitle | flagStatus | flagDigest | flagColours
 
 	opMove  = 1
 	opRow   = 2
@@ -154,8 +176,18 @@ type Cursor struct {
 	Shape byte
 }
 
+// An RGB is a colour of the program's.
+type RGB struct{ R, G, B byte }
+
+// Colours are the colours the program set; nil and absent ones are the reader's theme's.
+type Colours struct {
+	Fg, Bg, Cursor *RGB
+	Palette        map[byte]RGB
+}
+
 // View is a reader's screen: what the frames read so far make of it.
 type View struct {
+	Epoch      uint64
 	Seq        uint64
 	Cols, Rows int
 	Cursor     Cursor
@@ -164,7 +196,11 @@ type View struct {
 	Kitty      byte
 	Title      string
 	Status     string
+	Colours    Colours
 	Lines      []Line
+	// The last frame had a digest that these rows do not hash to: the view is wrong, and the
+	// reader asks for a whole frame.
+	Wrong bool
 }
 
 // ErrFrame is wrapped by every reason a frame is refused.
@@ -291,6 +327,7 @@ func (v *View) Apply(frame []byte) error {
 		r.fail("unknown flags %#x", flags)
 	}
 	key := flags&flagKey != 0
+	epoch := r.u64()
 	seq := r.uv(1<<35-1, "seq")
 	base := r.uv(1<<35-1, "base")
 	cols := int(r.uv(wireSideMax, "cols"))
@@ -308,6 +345,9 @@ func (v *View) Apply(frame []byte) error {
 		return refuse("a key frame with a base")
 	}
 	if !key {
+		if v.Seq != 0 && epoch != v.Epoch {
+			return refuse("a change to a frame of screen %x, and the view is of %x", epoch, v.Epoch)
+		}
 		if v.Seq == 0 || base != v.Seq {
 			return refuse("a change to frame %d, and the view is at %d", base, v.Seq)
 		}
@@ -338,6 +378,17 @@ func (v *View) Apply(frame []byte) error {
 	if kitty&^wireKittyKnown != 0 {
 		r.fail("keyboard flags %#x", kitty)
 	}
+	var digest uint32
+	if flags&flagDigest != 0 {
+		digest = r.u32()
+	}
+	colours := v.Colours
+	if key {
+		colours = Colours{}
+	}
+	if flags&flagColours != 0 {
+		colours = r.colours()
+	}
 	title, status := v.Title, v.Status
 	if key {
 		title, status = "", ""
@@ -348,23 +399,7 @@ func (v *View) Apply(frame []byte) error {
 	if flags&flagStatus != 0 {
 		status = r.text(wireStatusMax, "status")
 	}
-	cells := uint64(cols) * uint64(rows)
-	nstyles := int(r.uv(min(wireStylesMax, cells), "styles"))
-	styles := make([]Style, 0, min(nstyles, len(frame)))
-	for i := 0; i < nstyles && r.err == nil; i++ {
-		s := Style{Attrs: uint16(r.uv(wireStyleAttrsK, "attributes"))}
-		s.Fg, s.Bg, s.Underl = r.color("fg"), r.color("bg"), r.color("underline")
-		styles = append(styles, s)
-	}
-	nlinks := int(r.uv(min(wireLinksMax, cells), "links"))
-	links := make([]string, 0, min(nlinks, len(frame)))
-	for i := 0; i < nlinks && r.err == nil; i++ {
-		l := r.text(wireLinkMax, "link")
-		if l == "" && r.err == nil {
-			r.fail("an empty link")
-		}
-		links = append(links, l)
-	}
+	styles, links := r.tables(uint64(cols) * uint64(rows))
 	nops := int(r.uv(2*uint64(rows), "ops"))
 	if r.err != nil {
 		return r.err
@@ -456,8 +491,121 @@ func (v *View) Apply(frame []byte) error {
 	if r.at != len(frame) {
 		return refuse("%d bytes after the frame", len(frame)-r.at)
 	}
-	*v = View{Seq: seq, Cols: cols, Rows: rows, Cursor: cur, Modes: modes, Mouse: mouse, Kitty: kitty, Title: title, Status: status, Lines: lines}
+	*v = View{Epoch: epoch, Seq: seq, Cols: cols, Rows: rows, Cursor: cur, Modes: modes, Mouse: mouse, Kitty: kitty, Title: title, Status: status, Colours: colours, Lines: lines}
+	v.Wrong = flags&flagDigest != 0 && digestOf(lines, cols) != digest
 	return nil
+}
+
+func (r *frameReader) u32() uint32 {
+	b := r.bytes(4)
+	if r.err != nil {
+		return 0
+	}
+	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
+}
+
+func (r *frameReader) u64() uint64 {
+	lo := uint64(r.u32())
+	return lo | uint64(r.u32())<<32
+}
+
+func (r *frameReader) rgb() RGB {
+	b := r.bytes(3)
+	if r.err != nil {
+		return RGB{}
+	}
+	return RGB{b[0], b[1], b[2]}
+}
+
+// colours reads the colours the program set.
+func (r *frameReader) colours() Colours {
+	var c Colours
+	set := r.u8()
+	if set&^7 != 0 {
+		r.fail("colours %#x", set)
+	}
+	for i, dst := range []**RGB{&c.Fg, &c.Bg, &c.Cursor} {
+		if set&(1<<i) != 0 {
+			x := r.rgb()
+			*dst = &x
+		}
+	}
+	n := int(r.uv(256, "palette entries"))
+	last := -1
+	for i := 0; i < n && r.err == nil; i++ {
+		idx := int(r.u8())
+		x := r.rgb()
+		if idx <= last {
+			r.fail("palette entries out of order")
+			break
+		}
+		last = idx
+		if c.Palette == nil {
+			c.Palette = map[byte]RGB{}
+		}
+		c.Palette[byte(idx)] = x
+	}
+	return c
+}
+
+// digestOf is what a reader's rows hash to (FNV-1a, 32 bits): for each row its flags, and for
+// each cell its characters, 0x1f, its width, its style's attributes (2 bytes, little-endian),
+// its three colours (a tag and three bytes each), its link and 0x1e; 0x1d after each row.
+func digestOf(lines []Line, cols int) uint32 {
+	h := uint32(2166136261)
+	b1 := func(c byte) {
+		h ^= uint32(c)
+		h *= 16777619
+	}
+	bs := func(s string) {
+		for i := 0; i < len(s); i++ {
+			b1(s[i])
+		}
+	}
+	col := func(c Color) {
+		b1(c.Tag)
+		b1(c.R)
+		b1(c.G)
+		b1(c.B)
+	}
+	for _, l := range lines {
+		b1(l.Flags)
+		for _, c := range l.Cells(cols) {
+			bs(c.Text)
+			b1(0x1f)
+			b1(c.Wide)
+			b1(byte(c.Style.Attrs))
+			b1(byte(c.Style.Attrs >> 8))
+			col(c.Style.Fg)
+			col(c.Style.Bg)
+			col(c.Style.Underl)
+			bs(c.Link)
+			b1(0x1e)
+		}
+		b1(0x1d)
+	}
+	return h
+}
+
+// tables reads a frame's styles and links, no more of either than there are cells.
+func (r *frameReader) tables(cells uint64) ([]Style, []string) {
+	nstyles := int(r.uv(min(wireStylesMax, cells), "styles"))
+	styles := make([]Style, 0, min(nstyles, len(r.b)))
+	for i := 0; i < nstyles && r.err == nil; i++ {
+		s := Style{Attrs: uint16(r.uv(wireStyleAttrsK, "attributes"))}
+		s.Fg, s.Bg, s.Underl = r.color("fg"), r.color("bg"), r.color("underline")
+		styles = append(styles, s)
+	}
+	nlinks := int(r.uv(min(wireLinksMax, cells), "links"))
+	links := make([]string, 0, min(nlinks, len(r.b)))
+	for i := 0; i < nlinks && r.err == nil; i++ {
+		l := r.text(wireLinkMax, "link")
+		if l == "" && r.err == nil {
+			r.fail("an empty link")
+		}
+		links = append(links, l)
+	}
+	return styles, links
 }
 
 // line reads a row's flags and runs, and checks that its cells fit the row
@@ -699,6 +847,31 @@ func (l Line) Cells(cols int) []Cell {
 type frameWriter struct{ b []byte }
 
 func (w *frameWriter) u8(c byte) { w.b = append(w.b, c) }
+func (w *frameWriter) u32(x uint32) {
+	w.b = append(w.b, byte(x), byte(x>>8), byte(x>>16), byte(x>>24))
+}
+func (w *frameWriter) u64(x uint64) { w.u32(uint32(x)); w.u32(uint32(x >> 32)) }
+
+func (w *frameWriter) colours(c Colours) {
+	set := byte(0)
+	for i, x := range []*RGB{c.Fg, c.Bg, c.Cursor} {
+		if x != nil {
+			set |= 1 << i
+		}
+	}
+	w.u8(set)
+	for _, x := range []*RGB{c.Fg, c.Bg, c.Cursor} {
+		if x != nil {
+			w.b = append(w.b, x.R, x.G, x.B)
+		}
+	}
+	w.uv(uint64(len(c.Palette)))
+	for i := 0; i < 256; i++ {
+		if x, ok := c.Palette[byte(i)]; ok {
+			w.b = append(w.b, byte(i), x.R, x.G, x.B)
+		}
+	}
+}
 func (w *frameWriter) uv(x uint64) {
 	for x >= 0x80 {
 		w.b = append(w.b, byte(x)|0x80)
@@ -721,6 +894,9 @@ func (w *frameWriter) color(c Color) {
 // frameHead is what a frame says besides its rows.
 type frameHead struct {
 	key           bool
+	epoch         uint64
+	digest        *uint32
+	colours       *Colours
 	seq, base     uint64
 	cols, rows    int
 	cursor        Cursor
@@ -754,8 +930,15 @@ func encodeFrame(dst []byte, h frameHead, moves []move, rows []sentRow) []byte {
 	if h.status != nil {
 		flags |= flagStatus
 	}
+	if h.digest != nil {
+		flags |= flagDigest
+	}
+	if h.colours != nil {
+		flags |= flagColours
+	}
 	w.u8(rowsVersion)
 	w.u8(flags)
+	w.u64(h.epoch)
 	w.uv(h.seq)
 	w.uv(h.base)
 	w.uv(uint64(h.cols))
@@ -767,19 +950,53 @@ func encodeFrame(dst []byte, h frameHead, moves []move, rows []sentRow) []byte {
 	w.uv(uint64(h.modes))
 	w.u8(h.mouse)
 	w.u8(h.kitty)
+	if h.digest != nil {
+		w.u32(*h.digest)
+	}
+	if h.colours != nil {
+		w.colours(*h.colours)
+	}
 	if h.title != nil {
 		w.str(*h.title)
 	}
 	if h.status != nil {
 		w.str(*h.status)
 	}
-	// The tables of styles and links the rows use, in the order first used.
+	lines := make([]*Line, len(rows))
+	for i, r := range rows {
+		lines[i] = r.line
+	}
+	si, li := w.tables(lines)
+	w.uv(uint64(len(moves) + len(rows)))
+	for _, m := range moves {
+		w.u8(opMove)
+		w.uv(uint64(m.src))
+		w.uv(uint64(m.dst))
+		w.uv(uint64(m.n))
+	}
+	for _, r := range rows {
+		if r.patch {
+			w.u8(opPatch)
+			w.uv(uint64(r.y))
+			w.uv(uint64(r.x))
+		} else {
+			w.u8(opRow)
+			w.uv(uint64(r.y))
+		}
+		w.line(r.line, si, li)
+	}
+	return w.b
+}
+
+// tables writes the styles and links the lines use, in the order first used, and returns
+// each one's number.
+func (w *frameWriter) tables(lines []*Line) (map[Style]int, map[string]int) {
 	var styles []Style
 	var links []string
 	si := map[Style]int{}
 	li := map[string]int{}
-	for _, r := range rows {
-		for _, run := range r.line.Runs {
+	for _, l := range lines {
+		for _, run := range l.Runs {
 			if run.Style != (Style{}) {
 				if _, ok := si[run.Style]; !ok {
 					styles = append(styles, run.Style)
@@ -805,46 +1022,34 @@ func encodeFrame(dst []byte, h frameHead, moves []move, rows []sentRow) []byte {
 	for _, l := range links {
 		w.str(l)
 	}
-	w.uv(uint64(len(moves) + len(rows)))
-	for _, m := range moves {
-		w.u8(opMove)
-		w.uv(uint64(m.src))
-		w.uv(uint64(m.dst))
-		w.uv(uint64(m.n))
-	}
-	for _, r := range rows {
-		if r.patch {
-			w.u8(opPatch)
-			w.uv(uint64(r.y))
-			w.uv(uint64(r.x))
-		} else {
-			w.u8(opRow)
-			w.uv(uint64(r.y))
-		}
-		w.u8(r.line.Flags)
-		w.uv(uint64(len(r.line.Runs)))
-		for _, run := range r.line.Runs {
-			w.uv(uint64(si[run.Style]))
-			w.uv(uint64(li[run.Link]))
-			w.uv(uint64(len(run.Text)))
-			w.b = append(w.b, run.Text...)
-		}
-	}
-	return w.b
+	return si, li
 }
 
-// FrameHead reads what a frame says of itself before its rows: its number, the frame it
+// line writes a line's flags and runs.
+func (w *frameWriter) line(l *Line, si map[Style]int, li map[string]int) {
+	w.u8(l.Flags)
+	w.uv(uint64(len(l.Runs)))
+	for _, run := range l.Runs {
+		w.uv(uint64(si[run.Style]))
+		w.uv(uint64(li[run.Link]))
+		w.uv(uint64(len(run.Text)))
+		w.b = append(w.b, run.Text...)
+	}
+}
+
+// FrameHead reads what a frame says of itself before its rows: its screen's epoch, its number, the frame it
 // changes (0 for a key frame), and the screen's size. False when the bytes do not begin a
 // frame of this version.
-func FrameHead(frame []byte) (seq, base uint64, cols, rows int, ok bool) {
+func FrameHead(frame []byte) (epoch, seq, base uint64, cols, rows int, ok bool) {
 	r := &frameReader{b: frame}
 	if r.u8() != rowsVersion {
-		return 0, 0, 0, 0, false
+		return 0, 0, 0, 0, 0, false
 	}
 	r.u8()
+	epoch = r.u64()
 	seq = r.uv(1<<35-1, "seq")
 	base = r.uv(1<<35-1, "base")
 	cols = int(r.uv(wireSideMax, "cols"))
 	rows = int(r.uv(wireSideMax, "rows"))
-	return seq, base, cols, rows, r.err == nil && cols > 0 && rows > 0 && seq > 0
+	return epoch, seq, base, cols, rows, r.err == nil && cols > 0 && rows > 0 && seq > 0
 }

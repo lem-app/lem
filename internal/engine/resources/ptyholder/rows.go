@@ -36,7 +36,10 @@ import (
 // framer is a screen that makes frames: screen.Screen is one. Its frames may be asked for
 // from any goroutine, at the same time as it takes output.
 type framer interface {
-	Frame(since uint64) (frame []byte, seq uint64, err error)
+	Frame(epoch, since uint64) (frame []byte, seq uint64, err error)
+	FrameNow(epoch, since uint64) (frame []byte, seq uint64, err error)
+	Whole(epoch, since uint64) bool
+	Epoch() uint64
 }
 
 const (
@@ -51,6 +54,11 @@ const (
 	rowsEchoFor     = time.Second
 	rowsGuestKeys   = 2
 	rowsBadAcks     = 64
+	// Frames on their way past which not even an echo goes: one that types and never acks
+	// is sent no more.
+	rowsFlightFrames = 64
+	// A whole frame asked for (rowsAckMsg.Whole) is sent no more often than this.
+	rowsWholeEvery = 2 * time.Second
 )
 
 type flown struct {
@@ -64,8 +72,14 @@ type flown struct {
 type rowPump struct {
 	mu    sync.Mutex
 	guest bool
-	// The frame the browser holds when the subscription began, and the last one sent.
-	sent uint64
+	// The frame the browser holds when the subscription began, and the last one sent, of
+	// the screen numbered epoch.
+	epoch, sent uint64
+	// Nothing is sent yet: the first frame goes even when nothing changed.
+	first bool
+	// The browser asked for a whole frame, and when one was last sent for that.
+	whole   bool
+	wholeAt time.Time
 	// On its way, oldest first.
 	flight   []flown
 	inFlight int
@@ -85,8 +99,8 @@ type rowPump struct {
 	lastAck uint64
 }
 
-func newRowPump(guest bool, from uint64) *rowPump {
-	p := &rowPump{guest: guest, sent: from, draw: time.Second / 60, rttMin: time.Hour}
+func newRowPump(guest bool, epoch, from uint64) *rowPump {
+	p := &rowPump{guest: guest, epoch: epoch, sent: from, first: true, draw: time.Second / 60, rttMin: time.Hour}
 	if guest {
 		p.draw = rowsDrawGuest
 	}
@@ -110,6 +124,9 @@ func (p *rowPump) ack(m rowsAckMsg, now time.Time) bool {
 		return p.bad <= rowsBadAcks
 	}
 	p.lastAck = m.Seq
+	if m.Whole && now.Sub(p.wholeAt) >= rowsWholeEvery {
+		p.whole, p.wholeAt = true, now
+	}
 	for len(p.flight) > 0 && p.flight[0].seq <= m.Seq {
 		f := p.flight[0]
 		p.flight = p.flight[1:]
@@ -152,6 +169,17 @@ func (p *rowPump) limit(now time.Time) int {
 // due says whether a frame may go now, and if not, how long until one may: 0 is when an ack
 // or output comes.
 func (p *rowPump) due(now time.Time) (bool, time.Duration) {
+	if p.first {
+		return true, 0
+	}
+	most := rowsFlightMost
+	if p.guest {
+		most = rowsGuestMost
+	}
+	if len(p.flight) >= rowsFlightFrames || p.inFlight >= most {
+		// Nothing goes, an echo neither, until an ack comes.
+		return false, 0
+	}
 	if !p.echo.IsZero() {
 		if now.Sub(p.echo) < rowsEchoFor {
 			return true, 0
@@ -192,7 +220,13 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 		}
 	}
 	since := p.sent
-	if p.guest && !force {
+	if p.whole {
+		since = 0
+	}
+	// A guest's whole frames are counted before one is made: the cap holds off the work
+	// as well as the bytes.
+	whole := scr.Whole(p.epoch, since)
+	if whole && p.guest && !force {
 		keep := p.keys[:0]
 		for _, k := range p.keys {
 			if now.Sub(k) < time.Second {
@@ -200,18 +234,25 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 			}
 		}
 		p.keys = keep
-	}
-	f, seq, err := scr.Frame(since)
-	if err != nil || f == nil {
-		return nil, 0
-	}
-	if f[1]&1 != 0 && p.guest && !force {
 		if len(p.keys) >= rowsGuestKeys {
 			return nil, time.Second - now.Sub(p.keys[0])
 		}
+	}
+	var f []byte
+	var seq uint64
+	var err error
+	if p.first || force {
+		f, seq, err = scr.FrameNow(p.epoch, since)
+	} else {
+		f, seq, err = scr.Frame(p.epoch, since)
+	}
+	if err != nil || f == nil {
+		return nil, 0
+	}
+	if whole && p.guest && !force {
 		p.keys = append(p.keys, now)
 	}
-	p.sent, p.last, p.echo = seq, now, time.Time{}
+	p.epoch, p.sent, p.last, p.echo, p.first, p.whole = scr.Epoch(), seq, now, time.Time{}, false, false
 	p.flight = append(p.flight, flown{seq: seq, bytes: len(f), at: now})
 	p.inFlight += len(f)
 	for len(f) > 0 {
@@ -250,7 +291,7 @@ func (s *sub) rowsNext(force bool) ([]byte, time.Duration) {
 
 // rowsBackend is a backend that sends frames.
 type rowsBackend interface {
-	subscribeRows(c io.ReadWriter, id string, view, guest bool, from uint64) (subscription, *Error)
+	subscribeRows(c io.ReadWriter, id string, view, guest bool, epoch, from uint64) (subscription, *Error)
 }
 
 // rowsSub is a subscription of frames: it takes acks, and a typist's input arms the echo.
@@ -284,7 +325,7 @@ func ackOn(s *sub, body []byte) bool {
 	return true
 }
 
-func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, from uint64) (subscription, *Error) {
+func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, epoch, from uint64) (subscription, *Error) {
 	conn, ok := c.(net.Conn)
 	if !ok {
 		return nil, errf(CodeInternal, "not a connection")
@@ -301,7 +342,7 @@ func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, fro
 		return nil, e
 	}
 	t.mu.Lock()
-	sb.rows = newRowPump(guest, from)
+	sb.rows = newRowPump(guest, epoch, from)
 	// Owed no snapshot: it is sent frames.
 	sb.stale, sb.synced = false, true
 	t.mu.Unlock()
@@ -315,12 +356,21 @@ func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, fro
 // subscribeAs subscribes as the hello asks: to frames, or to a snapshot and the output after.
 func subscribeAs(c io.ReadWriter, b backend, h helloMsg) (subscription, *Error) {
 	view := h.Role == roleView
-	if !h.Rows {
+	if h.Rows == 0 {
 		return b.subscribe(c, h.ID, view, h.Guest)
 	}
 	rb, ok := b.(rowsBackend)
-	if !ok {
-		return nil, errf(CodeUnsupported, "no frames")
+	if !ok || h.Rows != RowsVersion {
+		return nil, errf(CodeUnsupported, "no frames of version %d", h.Rows)
 	}
-	return rb.subscribeRows(c, h.ID, view, h.Guest, h.RowsFrom)
+	return rb.subscribeRows(c, h.ID, view, h.Guest, h.RowsEpoch, h.RowsFrom)
+}
+
+// rowsVersions is what the holder's Info says of frames: the versions it makes, none without
+// an emulator.
+func rowsVersions(emulator bool) uint32 {
+	if !emulator {
+		return 0
+	}
+	return 1 << RowsVersion
 }

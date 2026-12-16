@@ -18,7 +18,7 @@ export class RowsError extends Error {
 }
 
 const VERSION = 1;
-const FLAG_KEY = 1, FLAG_TITLE = 2, FLAG_STATUS = 4, FLAGS_KNOWN = 7;
+const FLAG_KEY = 1, FLAG_TITLE = 2, FLAG_STATUS = 4, FLAG_DIGEST = 8, FLAG_COLOURS = 16, FLAGS_KNOWN = 31;
 const OP_MOVE = 1, OP_ROW = 2, OP_PATCH = 3;
 const ROW_FLAGS_KNOWN = 3;
 const CELL_EMPTY = 0, CELL_WIDE = 1, CELL_HEAD = 2, CELL_JOIN = 3;
@@ -38,6 +38,35 @@ export const Modes = Object.freeze({
 });
 
 const NO_STYLE = Object.freeze({ attrs: 0, fg: null, bg: null, ul: null });
+const NO_COLOURS = Object.freeze({ fg: null, bg: null, cursor: null, palette: new Map() });
+const encoder = new TextEncoder();
+
+// digestOf is what rows hash to, as the engine's digestOf: FNV-1a of 32 bits over each row's
+// flags, then each cell's characters, 0x1f, width, attributes (2 bytes, little-endian), three
+// colours (a tag and three bytes each), link and 0x1e; 0x1d after each row.
+export function digestOf(lines, cols) {
+    let h = 0x811c9dc5;
+    const b1 = (c) => { h = Math.imul(h ^ c, 16777619) >>> 0; };
+    const bs = (s) => { for (const c of encoder.encode(s)) b1(c); };
+    const col = (c) => { if (c) { b1(c.tag); b1(c.r); b1(c.g); b1(c.b); } else { b1(0); b1(0); b1(0); b1(0); } };
+    for (const line of lines) {
+        b1(line.flags);
+        for (const c of cells(line, cols)) {
+            bs(c.text);
+            b1(0x1f);
+            b1(c.wide);
+            b1(c.style.attrs & 0xff);
+            b1(c.style.attrs >> 8);
+            col(c.style.fg);
+            col(c.style.bg);
+            col(c.style.ul);
+            bs(c.link);
+            b1(0x1e);
+        }
+        b1(0x1d);
+    }
+    return h >>> 0;
+}
 const utf8 = new TextDecoder();
 
 // rune is the character at b[i] and its length in bytes, or [-1, 1] where
@@ -97,6 +126,41 @@ class Reader {
             }
         }
         this.fail(`${what}: a varint of more than 5 bytes`);
+    }
+
+    u32() {
+        const b = this.bytes(4);
+        return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
+    }
+
+    // A u64 as 16 hexadecimal digits: an epoch is compared, never added.
+    u64hex() {
+        const lo = this.u32(), hi = this.u32();
+        return hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0');
+    }
+
+    rgb() {
+        const b = this.bytes(3);
+        return { r: b[0], g: b[1], b: b[2] };
+    }
+
+    colours() {
+        const set = this.u8();
+        if (set & ~7) this.fail(`colours ${set}`);
+        const c = { fg: null, bg: null, cursor: null, palette: new Map() };
+        if (set & 1) c.fg = this.rgb();
+        if (set & 2) c.bg = this.rgb();
+        if (set & 4) c.cursor = this.rgb();
+        const n = this.uv(256, 'palette entries');
+        let last = -1;
+        for (let i = 0; i < n; i++) {
+            const idx = this.u8();
+            const x = this.rgb();
+            if (idx <= last) this.fail('palette entries out of order');
+            last = idx;
+            c.palette.set(idx, x);
+        }
+        return c;
     }
 
     bytes(n) {
@@ -185,7 +249,12 @@ const EMPTY_LINE = Object.freeze({ flags: 0, runs: Object.freeze([]) });
 // A RowView is a reader's screen: what the frames read so far make of it.
 export class RowView {
     constructor() {
+        // The screen's epoch, as 16 hexadecimal digits.
+        this.epoch = '';
         this.seq = 0;
+        this.colours = NO_COLOURS;
+        // The last frame's digest is not what these rows hash to: ask for a whole frame.
+        this.wrong = false;
         this.cols = 0;
         this.rows = 0;
         this.cursor = { x: 0, y: 0, flags: 0, shape: 0 };
@@ -206,6 +275,7 @@ export class RowView {
         const flags = r.u8();
         if (flags & ~FLAGS_KNOWN) r.fail(`unknown flags ${flags}`);
         const key = (flags & FLAG_KEY) !== 0;
+        const epoch = r.u64hex();
         const seq = r.uv(SEQ_MAX, 'seq');
         const base = r.uv(SEQ_MAX, 'base');
         const cols = r.uv(SIDE_MAX, 'cols');
@@ -214,7 +284,7 @@ export class RowView {
         if (seq === 0) r.fail('frame 0');
         if (key && base !== 0) r.fail('a key frame with a base');
         if (!key) {
-            if (this.seq === 0 || base !== this.seq) r.fail(`a change to frame ${base}, and the view is at ${this.seq}`);
+            if (this.seq === 0 || base !== this.seq || epoch !== this.epoch) r.fail(`a change to frame ${base}, and the view is at ${this.seq}`);
             if (cols !== this.cols || rows !== this.rows) r.fail(`a change at ${cols}x${rows} to a view of ${this.cols}x${this.rows}`);
         }
         if (seq <= base) r.fail(`frame ${seq} after ${base}`);
@@ -226,6 +296,9 @@ export class RowView {
         const kitty = r.u8();
         if (mouse & ~MOUSE_KNOWN || (mouse & 7) > 4 || mouse >> 3 > 4) r.fail(`mouse ${mouse}`);
         if (kitty & ~KITTY_KNOWN) r.fail(`keyboard flags ${kitty}`);
+        const digest = flags & FLAG_DIGEST ? r.u32() : null;
+        let colours = key ? NO_COLOURS : this.colours;
+        if (flags & FLAG_COLOURS) colours = r.colours();
         let title = key ? '' : this.title, status = key ? '' : this.status;
         if (flags & FLAG_TITLE) title = r.text(TITLE_MAX, 'title');
         if (flags & FLAG_STATUS) status = r.text(STATUS_MAX, 'status');
@@ -289,7 +362,8 @@ export class RowView {
             }
         }
         if (r.at !== frame.length) r.fail(`${frame.length - r.at} bytes after the frame`);
-        Object.assign(this, { seq, cols, rows, cursor, modes, mouse, kitty, title, status, lines });
+        const wrong = digest !== null && digestOf(lines, cols) !== digest;
+        Object.assign(this, { epoch, seq, cols, rows, cursor, modes, mouse, kitty, title, status, colours, lines, wrong });
         return key ? null : changed;
     }
 }
@@ -417,15 +491,22 @@ export function cells(line, cols) {
 }
 
 const color = (c) => (c ? `${c.tag},${c.r},${c.g},${c.b}` : '0');
+const rgbCanon = (c) => (c ? `${c.r},${c.g},${c.b}` : '-');
+
+function colourCanon(c) {
+    const idx = [...c.palette.keys()].sort((a, b) => a - b).map((i) => `${i}:${rgbCanon(c.palette.get(i))}`);
+    return `${rgbCanon(c.fg)} ${rgbCanon(c.bg)} ${rgbCanon(c.cursor)} ${idx.join(' ')}`;
+}
 
 // canon is the view as one string, the same as the Go tests' canon: what
 // the two readers are compared by.
 export function canon(v) {
     const parts = [
-        `${v.seq} ${v.cols} ${v.rows}`,
+        `${v.epoch} ${v.seq} ${v.cols} ${v.rows}`,
         `${v.cursor.x} ${v.cursor.y} ${v.cursor.flags} ${v.cursor.shape}`,
         `${v.modes} ${v.mouse} ${v.kitty}`,
         `${v.title}\x1f${v.status}`,
+        colourCanon(v.colours),
     ];
     for (const line of v.lines) {
         const cs = cells(line, v.cols).map((c) => [c.text, c.wide, c.style.attrs, color(c.style.fg), color(c.style.bg), color(c.style.ul), c.link].join('\x1f'));
@@ -434,8 +515,10 @@ export function canon(v) {
     return parts.join('\n');
 }
 
-// The DATs that carry frames on a terminal stream whose SYN reply said "frames":true: tag 10,
-// a flag (1 on a frame's last piece), a piece; and the ack a frame sends for each frame drawn.
+// The DATs that carry frames on a terminal stream whose SYN asked "frames":{"v":[1]} and whose
+// reply said "frames":{"v":1}: tag 10, a flag (1 on a frame's last piece), a piece; and the
+// ack a frame sends for each frame drawn. Other DATs of the stream may come between the pieces
+// of a frame: only tag 10 goes to the assembler.
 export const TAG_FRAMES = 10, TAG_FRAMES_ACK = 11;
 // No frame of a screen of 1000x1000 cells comes near this.
 const FRAME_MAX = 192 << 20;
@@ -465,12 +548,14 @@ export class FrameAssembler {
     }
 }
 
-// encodeAck is the DAT that says frame seq was drawn, and how often the frame draws.
-export function encodeAck(seq, drawMs) {
-    const b = new Uint8Array(11);
+// encodeAck is the DAT that says frame seq was drawn, and how often the frame draws; whole
+// asks for a whole frame, when the view is wrong (RowView.wrong).
+export function encodeAck(seq, drawMs, whole = false) {
+    const b = new Uint8Array(12);
     const dv = new DataView(b.buffer);
     b[0] = TAG_FRAMES_ACK;
     dv.setBigUint64(1, BigInt(seq), true);
     dv.setUint16(9, Math.min(Math.max(Math.round(drawMs), 0), 65535), true);
+    b[11] = whole ? 1 : 0;
     return b;
 }

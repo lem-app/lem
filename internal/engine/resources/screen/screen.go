@@ -1116,7 +1116,6 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	// Before the library is asked: should the terminal's own instance fail,
 	// the terminal begins again at the size it is now meant to have.
 	wasCols, wasRows, was := s.cols, s.rows, s.budget
-	s.held = nil
 	s.cols, s.rows, s.budget = int(cols), int(rows), budget
 	faults := s.faults.Load()
 	taken := false
@@ -1178,6 +1177,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	if s.dead {
 		return s.fault
 	}
+	s.guard(s.relocateHeld)
 	s.spent = false
 	s.account()
 	return nil

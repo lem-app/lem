@@ -54,7 +54,7 @@ type synReply struct {
 	Snapshot bool `json:"snapshot,omitempty"`
 	// The engine sends frames of the screen (wire.TagFrames) in place of snapshots: the SYN
 	// asked for them and the holder makes them.
-	Frames bool `json:"frames,omitempty"`
+	Frames *framesReply `json:"frames,omitempty"`
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -143,11 +143,11 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return uint16(n)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	if from, ok, bad := framesAsked(m); bad {
+	if versions, epoch, from, ok, bad := framesAsked(m); bad {
 		cancel()
 		return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 	} else if ok {
-		ctx = resources.WithFrames(ctx, from)
+		ctx = resources.WithFrames(ctx, versions, epoch, from)
 	}
 	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, h.mode, clamp(syn.Cols), clamp(syn.Rows), copies)
 	cancel()
@@ -171,7 +171,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		reply.Copy = true
 	}
 	if f, ok := ts.(terminalFrames); ok && f.CarriesFrames() {
-		reply.Frames = true
+		reply.Frames = &framesReply{V: f.FramesVersion()}
 	}
 	// Tag 7 only after the reply (synSent).
 	synSent := make(chan struct{})
@@ -212,6 +212,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 				_ = ts.Close()
 				return
 			}
+			viewFrameWritten(s, ts, p)
 		}
 		h.closeHistory()
 		_ = s.WriteFIN(ts.Exit())

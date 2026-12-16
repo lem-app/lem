@@ -517,19 +517,23 @@ left. Vectors: `protocol/vectors/wire/terminal-snapshot.json`, `terminal-notice.
 ### Terminal stream: frames
 
 A frame may ask for the screen as frames of its rows, ready to draw, in place of snapshots and
-output: `"frames":true` in the SYN, or the number of the frame it holds, which the first frame may
-build on. An engine whose terminal service makes them says `"frames":true` in its reply, and the
-stream is then one of frames; otherwise it is as above. Off unless both ask.
+output: `"frames":{"v":[1],"from":{"epoch":E,"seq":N}}` in the SYN, the versions it reads and the
+frame it holds (E its screen's epoch, 16 hexadecimal digits; `from` may be left out), which the
+first frame may build on. An engine whose terminal service makes one of those versions says
+`"frames":{"v":1}` in its reply, and the stream is then one of frames; otherwise it is as above.
+Off unless both ask. The first frame comes whether or not anything changed.
 
 | Tag | Direction | Payload |
 |---|---|---|
 | 10 frames | engine→frame | last u8 (1 on a frame's last piece), then a piece of a frame of the row stream (`protocol/vectors/rows-v1.json`); at most 32 KiB with its head |
-| 11 frames ack | frame→engine | exactly 11 bytes: seq u64, the frame drawn; draw u16, how often the frame draws, in milliseconds |
+| 11 frames ack | frame→engine | exactly 12 bytes: seq u64, the frame drawn; draw u16, how often the frame draws, in milliseconds; flags u8 (1: the frame's rows are not the screen's, send a whole frame) |
 
-A frame builds on the frame before it, in order; several may be on their way. The engine sends one
-at once after the frame's typing, one a draw otherwise, and holds back while what is unacked passes
-what the link took in its last round trip. A view's stream passes no ack: the engine acks a view's
-frames as it sends them. An ack of a frame not on its way is counted, and many end the stream.
+A frame builds on the frame before it, in order; several may be on their way, and other DATs of
+the stream may come between the pieces of one. The engine sends one at once after the frame's
+typing, one a draw otherwise, and holds back while what is unacked passes what the link took in
+its last round trip. A view's stream passes no ack: the engine acks a view's frames as its
+connection sends them. An ack of a frame not on its way is counted, and many end the stream; a
+whole frame asked for is sent no more often than every two seconds.
 
 ## App discovery's sealed answer (not readable by the control plane)
 

@@ -72,7 +72,7 @@ func TestRowsScrollCost(t *testing.T) {
 				t0 := time.Now()
 				s.readFor(false)
 				t1 := time.Now()
-				f, _, _ := s.Frame(v.Seq)
+				f, _, _ := s.Frame(v.Epoch, v.Seq)
 				t2 := time.Now()
 				lock = append(lock, t1.Sub(t0))
 				all = append(all, t2.Sub(t0))

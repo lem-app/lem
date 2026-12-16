@@ -9,11 +9,12 @@ import (
 	"time"
 )
 
-// ViewRows subscribes to frames of the screen (EventRows) in place of a snapshot and the
-// output after it, on a holder whose Info says Rows. from is the frame the browser holds, which
-// the first frame may build on; 0 for none.
-func (c *Client) ViewRows(ctx context.Context, id string, guest bool, from uint64) (*View, error) {
-	conn, err := c.dial(ctx, helloMsg{Role: roleView, ID: id, Guest: guest, Rows: true, RowsFrom: from})
+// ViewRows subscribes to frames of the screen (EventRows), version RowsVersion, in place of a
+// snapshot and the output after it, on a holder whose Info lists it. epoch and from are the
+// frame the browser holds, which the first frame may build on; 0 for none. The first frame
+// comes whether or not anything changed.
+func (c *Client) ViewRows(ctx context.Context, id string, guest bool, epoch, from uint64) (*View, error) {
+	conn, err := c.dial(ctx, helloMsg{Role: roleView, ID: id, Guest: guest, Rows: RowsVersion, RowsEpoch: epoch, RowsFrom: from})
 	if err != nil {
 		return nil, err
 	}
@@ -22,8 +23,8 @@ func (c *Client) ViewRows(ctx context.Context, id string, guest bool, from uint6
 }
 
 // TypeRows is ViewRows for a subscription that may also type, size and signal.
-func (c *Client) TypeRows(ctx context.Context, id string, guest bool, from uint64) (*Typist, error) {
-	conn, err := c.dial(ctx, helloMsg{Role: roleType, ID: id, Guest: guest, Rows: true, RowsFrom: from})
+func (c *Client) TypeRows(ctx context.Context, id string, guest bool, epoch, from uint64) (*Typist, error) {
+	conn, err := c.dial(ctx, helloMsg{Role: roleType, ID: id, Guest: guest, Rows: RowsVersion, RowsEpoch: epoch, RowsFrom: from})
 	if err != nil {
 		return nil, err
 	}
@@ -31,10 +32,11 @@ func (c *Client) TypeRows(ctx context.Context, id string, guest bool, from uint6
 	return &Typist{View: View{conn: conn, r: conn, win: newWindow()}}, nil
 }
 
-// Ack tells the holder that the browser drew frame seq, and how often it draws. A connection
+// Ack tells the holder that the browser drew frame seq, and how often it draws; whole asks for
+// a whole frame, when the browser's rows are not the screen's. A connection
 // writes each frame whole, so an ack never lands inside a typist's input.
-func (v *View) Ack(seq uint64, draw time.Duration) error {
-	f := jsonFrame(msgRowsAck, rowsAckMsg{Seq: seq, Draw: int(draw / time.Millisecond)})
+func (v *View) Ack(seq uint64, draw time.Duration, whole bool) error {
+	f := jsonFrame(msgRowsAck, rowsAckMsg{Seq: seq, Draw: int(draw / time.Millisecond), Whole: whole})
 	if _, err := v.conn.Write(f); err != nil {
 		return fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}

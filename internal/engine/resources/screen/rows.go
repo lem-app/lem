@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -294,11 +295,21 @@ type rowState struct {
 	head               frameHead
 	title, status      string
 	titleAt, statusAt  uint64
-	kept               []capture
-	built              map[uint64][]byte
-	canon              []byte
-	tokA, tokB, tokC   []tok
-	raw                []uint64
+	// The screen's own number: no reader of another's frames builds on these.
+	epoch uint64
+	// The colours the program set, as last read and as last framed, and the frame they
+	// changed at.
+	nextColours, colours Colours
+	coloursAt            uint64
+	// When a frame last carried a digest, and the digest of the last frame.
+	digestAt         time.Time
+	digestSeq        uint64
+	digest           uint32
+	kept             []capture
+	built            map[uint64][]byte
+	canon            []byte
+	tokA, tokB, tokC []tok
+	raw              []uint64
 
 	// The functions called for every row, found once.
 	fnMulti, fnGridRef, fnNextDirty, fnRowSet api.Function
@@ -327,11 +338,33 @@ type styleAt struct {
 //
 // While the program holds its output (mode 2026) the last frame stands, for
 // at most a second.
-func (s *Screen) Frame(since uint64) (frame []byte, seq uint64, err error) {
-	return s.frame(since, false)
+//
+// epoch is the screen's, as the reader's frames said it: a reader of another screen's frames
+// is sent the whole of this one.
+func (s *Screen) Frame(epoch, since uint64) (frame []byte, seq uint64, err error) {
+	return s.frame(epoch, since, false, false)
 }
 
-func (s *Screen) frame(since uint64, now bool) (frame []byte, seq uint64, err error) {
+// FrameNow is Frame that always makes a frame: for a reader at the last frame already, one
+// that changes nothing, under a new number. A subscription's first frame is one, so that a
+// reader that resumes on an idle screen is told it is where it was.
+func (s *Screen) FrameNow(epoch, since uint64) (frame []byte, seq uint64, err error) {
+	return s.frame(epoch, since, false, true)
+}
+
+// Whole says whether the frame from since would be the whole screen: a reader of another
+// epoch, at no frame, or at one too old or of another size. Nothing is read or made.
+func (s *Screen) Whole(epoch, since uint64) bool {
+	r := s.frames.Load()
+	if r == nil {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.base(epoch, since) == nil
+}
+
+func (s *Screen) frame(epoch, since uint64, now, fresh bool) (frame []byte, seq uint64, err error) {
 	if err := s.readFor(now); err != nil {
 		return nil, 0, err
 	}
@@ -345,8 +378,14 @@ func (s *Screen) frame(since uint64, now bool) (frame []byte, seq uint64, err er
 	if r.seq == 0 {
 		return nil, 0, nil
 	}
+	if epoch != r.epoch {
+		since = 0
+	}
 	if since == r.seq {
-		return nil, r.seq, nil
+		if !fresh {
+			return nil, r.seq, nil
+		}
+		r.mint()
 	}
 	if f, ok := r.built[since]; ok {
 		return f, r.seq, nil
@@ -354,6 +393,38 @@ func (s *Screen) frame(since uint64, now bool) (frame []byte, seq uint64, err er
 	f := r.build(since)
 	r.built[since] = f
 	return f, r.seq, nil
+}
+
+// mint makes a frame that changes nothing. mu is held.
+func (r *rowState) mint() {
+	r.seq++
+	clear(r.built)
+	r.keep()
+}
+
+// keep keeps the frame just made, for readers that will build on it.
+func (r *rowState) keep() {
+	if len(r.kept) == framesKept {
+		copy(r.kept, r.kept[1:])
+		r.kept = r.kept[:framesKept-1]
+	}
+	if n := len(r.kept); n >= linesKept {
+		r.kept[n-linesKept].lines = nil
+	}
+	r.kept = append(r.kept, capture{seq: r.seq, cols: r.cols, rows: r.rows, hashes: slices.Clone(r.hashes), lines: slices.Clone(r.lines)})
+}
+
+// base is the frame a reader at since of epoch has, or nil when it has none that is kept.
+func (r *rowState) base(epoch, since uint64) *capture {
+	if epoch != r.epoch || since == 0 {
+		return nil
+	}
+	for i := range r.kept {
+		if c := &r.kept[i]; c.seq == since && c.cols == r.cols && c.rows == r.rows {
+			return c
+		}
+	}
+	return nil
 }
 
 // readFor reads the library for a frame: under the screen's lock, or by
@@ -413,7 +484,7 @@ func (s *Screen) serveFrames() {
 func (s *Screen) readRows(now bool) {
 	r := s.frames.Load()
 	if r == nil {
-		r = &rowState{built: map[uint64][]byte{}, wake: make(chan struct{}, 1)}
+		r = &rowState{built: map[uint64][]byte{}, wake: make(chan struct{}, 1), epoch: newEpoch()}
 		s.frames.Store(r)
 	}
 	defer func() {
@@ -429,7 +500,8 @@ func (s *Screen) readRows(now bool) {
 	}
 	t := s.t
 	m := s.m
-	if r.m != m {
+	moved := r.m != m
+	if moved {
 		// A new instance: the library failed, or the terminal was resized,
 		// cut or moved. The render state is made again and reads every row.
 		m.checkLayout()
@@ -456,6 +528,11 @@ func (s *Screen) readRows(now bool) {
 	// at is only ever written here, so it is read here without mu.
 	prev := r.at
 	at := slices.Clone(prev)
+	if moved {
+		// Another instance's pages: a row of the same packed cells may be another row with
+		// other styles. Nothing of the last read is taken again.
+		prev = nil
+	}
 	if r.readCols != s.cols || r.readRows != s.rows {
 		prev, at = nil, make([]*rowRead, s.rows)
 		for y := range at {
@@ -495,6 +572,7 @@ func (s *Screen) readRows(now bool) {
 		m.ok("ghostty_render_state_set", r.rs, rsOptDirty, r.tmp)
 	}
 	head := r.state(s)
+	colours := r.coloursOf(t)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.readCols != s.cols || r.readRows != s.rows {
@@ -509,6 +587,7 @@ func (s *Screen) readRows(now bool) {
 		r.dirty[y] = true
 	}
 	r.next, r.nextTitle, r.nextStatus = head, s.title, s.st.status
+	r.nextColours = colours
 	r.pending = true
 }
 
@@ -547,6 +626,64 @@ func (s *Screen) releaseHeld() bool {
 	s.early = len(st.lib)
 	s.held, s.heldX, s.heldY = st.lib[:s.early:s.early], x, y
 	return true
+}
+
+// settleEarly moves the snapshot's offset past characters given to the library early,
+// before the terminal is laid out again: where they then stand is not where they were
+// printed, and a snapshot could not put the cursor back to print them again. A snapshot
+// made after it is cut after them, which loses only a character that joins them in the very
+// next write.
+func (s *Screen) settleEarly() {
+	if s.early == 0 {
+		return
+	}
+	st := &s.st
+	st.ground = max(st.ground, s.early)
+	s.flush()
+}
+
+// relocateHeld finds, after a resize, where characters given to the library early now
+// stand: the cells just before the cursor, when they hold them. Otherwise the snapshot's
+// offset moves past them (settleEarly).
+func (s *Screen) relocateHeld() {
+	if s.early == 0 {
+		return
+	}
+	if s.held == nil || s.t == nil {
+		s.settleEarly()
+		return
+	}
+	want := string(s.st.lib[:s.early])
+	m, t := s.m, s.t
+	x, y := t.cursor()
+	tmp := m.alloc(64 + 4*16)
+	defer m.call("ghostty_wasm_free", tmp, 64+4*16)
+	pt, ref, n, buf := tmp, tmp+32, tmp+40, tmp+64
+	got := ""
+	for k := 1; k <= x && k <= 64; k++ {
+		clear(m.view(pt, pointSize))
+		m.put32(pt, pointActive)
+		binary.LittleEndian.PutUint16(m.view(pt+pointX, 2), uint16(x-k))
+		m.put32(pt+pointY, uint32(y))
+		if int32(m.call("ghostty_terminal_grid_ref", t.h, pt, ref)) != 0 ||
+			int32(m.call("ghostty_grid_ref_graphemes", ref, buf, 16, n)) != 0 {
+			break
+		}
+		cell := ""
+		for i := uint32(0); i < min(m.u32(n), 16); i++ {
+			cell += string(rune(m.u32(buf + 4*i)))
+		}
+		got = cell + got
+		if got == want {
+			s.heldX, s.heldY = x-k, y
+			return
+		}
+		if len(got) > len(want) {
+			break
+		}
+	}
+	s.held = nil
+	s.settleEarly()
 }
 
 // reprintHeld appends to a snapshot, when the library has characters the
@@ -603,19 +740,16 @@ func (r *rowState) settle() {
 	if r.next != r.head {
 		r.head, changed = r.next, true
 	}
+	if !sameColours(r.nextColours, r.colours) {
+		r.colours, changed = r.nextColours, true
+		r.coloursAt = r.seq + 1
+	}
 	if !changed && r.seq > 0 {
 		return
 	}
 	r.seq++
 	clear(r.built)
-	if len(r.kept) == framesKept {
-		copy(r.kept, r.kept[1:])
-		r.kept = r.kept[:framesKept-1]
-	}
-	if n := len(r.kept); n >= linesKept {
-		r.kept[n-linesKept].lines = nil
-	}
-	r.kept = append(r.kept, capture{seq: r.seq, cols: r.cols, rows: r.rows, hashes: slices.Clone(r.hashes), lines: slices.Clone(r.lines)})
+	r.keep()
 }
 
 func (r *rowState) get32(data uint32) uint32 {
@@ -712,12 +846,11 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint
 		panic(trap(fmt.Sprintf("a row of %d cells on a screen of %d columns", n, cols)))
 	}
 	// The cells are hashed and copied out before the next call into the
-	// module, which may move its memory.
+	// module, which may move its memory. The row's value is not: it says where
+	// in its page the row's cells are, which a row moved by copying its cells
+	// does not keep. Its flags are hashed instead.
 	var h maphash.Hash
 	h.SetSeed(seed)
-	var w [8]byte
-	binary.LittleEndian.PutUint64(w[:], row)
-	h.Write(w[:])
 	raw := r.raw[:0]
 	styled := false
 	if n > 0 {
@@ -729,6 +862,16 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint
 			styled = styled || uint16(c>>cellStyleBits) != 0
 		}
 	}
+	var flags byte
+	m.ok64("ghostty_row_get", row, rowDataWrap, uint64(r.tmp))
+	if m.view(r.tmp, 1)[0] != 0 {
+		flags |= RowWrapped
+	}
+	m.ok64("ghostty_row_get", row, rowDataContinuation, uint64(r.tmp))
+	if m.view(r.tmp, 1)[0] != 0 {
+		flags |= RowContinuation
+	}
+	h.WriteByte(flags)
 	sum := h.Sum64()
 	// A style id means something only in its page: a styled row is the
 	// same only in the same page.
@@ -757,15 +900,7 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint
 			}
 		}
 	}
-	rr := &rowRead{sum: sum, node: node, raw: slices.Clone(raw)}
-	m.ok64("ghostty_row_get", row, rowDataWrap, uint64(r.tmp))
-	if m.view(r.tmp, 1)[0] != 0 {
-		rr.flags |= RowWrapped
-	}
-	m.ok64("ghostty_row_get", row, rowDataContinuation, uint64(r.tmp))
-	if m.view(r.tmp, 1)[0] != 0 {
-		rr.flags |= RowContinuation
-	}
+	rr := &rowRead{sum: sum, node: node, raw: slices.Clone(raw), flags: flags}
 	cellsReady := false
 	at := func(x int) {
 		if !cellsReady {
@@ -972,15 +1107,13 @@ func (m *machine) ok64(name string, args ...uint64) {
 // build makes the frame from since to the last one.
 func (r *rowState) build(since uint64) []byte {
 	h := r.head
-	h.seq, h.cols, h.rows = r.seq, r.cols, r.rows
-	var base *capture
-	for i := range r.kept {
-		if c := &r.kept[i]; c.seq == since && c.cols == r.cols && c.rows == r.rows {
-			base = c
-		}
-	}
+	h.seq, h.cols, h.rows, h.epoch = r.seq, r.cols, r.rows, r.epoch
+	base := r.base(r.epoch, since)
 	if base == nil {
 		h.key = true
+		if !sameColours(r.colours, Colours{}) {
+			h.colours = &r.colours
+		}
 		if r.title != "" {
 			h.title = &r.title
 		}
@@ -998,6 +1131,22 @@ func (r *rowState) build(since uint64) []byte {
 	h.base = since
 	if r.titleAt > since {
 		h.title = &r.title
+	}
+	if r.coloursAt > since {
+		h.colours = &r.colours
+	}
+	// About once a second, what the reader's rows hash to once the frame is applied.
+	if now := time.Now(); now.Sub(r.digestAt) >= digestEvery {
+		if r.digestSeq != r.seq {
+			lines := make([]Line, len(r.lines))
+			for i, l := range r.lines {
+				lines[i] = *l
+			}
+			r.digest, r.digestSeq = digestOf(lines, r.cols), r.seq
+		}
+		r.digestAt = now
+		d := r.digest
+		h.digest = &d
 	}
 	if r.statusAt > since {
 		h.status = &r.status
@@ -1172,3 +1321,71 @@ func (r *rowState) fast(f api.Function, args ...uint32) uint32 {
 	}
 	return uint32(stack[0])
 }
+
+// How often a frame carries the digest of the reader's rows.
+var digestEvery = time.Second
+
+// sameColours says whether two sets of the program's colours are one.
+func sameColours(a, b Colours) bool {
+	eq := func(x, y *RGB) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	if !eq(a.Fg, b.Fg) || !eq(a.Bg, b.Bg) || !eq(a.Cursor, b.Cursor) || len(a.Palette) != len(b.Palette) {
+		return false
+	}
+	for i, x := range a.Palette {
+		if y, ok := b.Palette[i]; !ok || x != y {
+			return false
+		}
+	}
+	return true
+}
+
+// The terminal's colours, as ghostty_terminal_get has them.
+const (
+	dataColourFg             = 18
+	dataColourBg             = 19
+	dataColourCursor         = 20
+	dataColourPalette        = 21
+	dataColourPaletteDefault = 25
+)
+
+// coloursOf reads the colours the program set: the default foreground, background and
+// cursor colour, which the terminal has none of until the program sets them, and the palette
+// entries that are not the library's defaults.
+func (r *rowState) coloursOf(t *term) Colours {
+	m := r.m
+	var c Colours
+	for _, x := range []struct {
+		data uint32
+		dst  **RGB
+	}{{dataColourFg, &c.Fg}, {dataColourBg, &c.Bg}, {dataColourCursor, &c.Cursor}} {
+		clear(m.view(r.tmp, 4))
+		if int32(m.call("ghostty_terminal_get", t.h, x.data, r.tmp)) == 0 {
+			b := m.view(r.tmp, 3)
+			*x.dst = &RGB{b[0], b[1], b[2]}
+		}
+	}
+	cur, def := r.tmp+rowTmp+rowText, r.tmp+rowTmp+rowText+768
+	m.ok("ghostty_terminal_get", t.h, dataColourPalette, cur)
+	m.ok("ghostty_terminal_get", t.h, dataColourPaletteDefault, def)
+	a, b := m.view(cur, 768), m.view(def, 768)
+	for i := 0; i < 256; i++ {
+		if a[3*i] != b[3*i] || a[3*i+1] != b[3*i+1] || a[3*i+2] != b[3*i+2] {
+			if c.Palette == nil {
+				c.Palette = map[byte]RGB{}
+			}
+			c.Palette[byte(i)] = RGB{a[3*i], a[3*i+1], a[3*i+2]}
+		}
+	}
+	return c
+}
+
+// Epoch is the screen's number for its frames, 0 before any frame was asked for.
+func (s *Screen) Epoch() uint64 {
+	if r := s.frames.Load(); r != nil {
+		return r.epoch
+	}
+	return 0
+}
+
+// newEpoch numbers a new screen's frames.
+var newEpoch = func() uint64 { return rand.Uint64() | 1 }
