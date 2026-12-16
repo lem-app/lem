@@ -21,6 +21,7 @@ COPY --chown=10001:10001 e2e/compose.yaml /work/carriers/e2e/compose.yaml
 COPY --chown=10001:10001 e2e/tests/playwright.config.ts /work/carriers/e2e/tests/playwright.config.ts
 COPY --chown=10001:10001 e2e/tests/lib/retry-reporter.ts /work/carriers/e2e/tests/lib/retry-reporter.ts
 COPY --chown=10001:10001 deploy/bin /work/repo/deploy/bin
+COPY --chown=10001:10001 e2e/installer/cases.sh /work/repo/e2e/installer/cases.sh
 COPY --chown=10001:10001 web/dashboard/scripts/check-rules.mjs /work/repo/web/dashboard/scripts/check-rules.mjs
 COPY --chown=10001:10001 .claude/settings.json /work/repo/.claude/settings.json
 # Outside the repository's tree.

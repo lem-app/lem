@@ -8,10 +8,16 @@
 # user, through lem-installer-test-entry, which carries the guard
 # (e2e/installer/entry.sh). Each phase first checks that the guard refuses.
 #   bootstrap   PID 1 is lem-installer-test-init, not systemd; runs wherever Docker runs
-#   lifecycle   systemd as PID 1: install, update, rollback, uninstall, upgrade
+#   lifecycle   systemd as PID 1: install, update, rollback, uninstall, upgrade, in
+#               four sections (lifecycle, legacy, tmuxera, rc), each in a container of its own
+#
+# Every container of a run, each distribution's bootstrap and its four
+# sections, runs at the same time, LEM_INSTALLER_PARALLEL (6) at most: they
+# mostly wait on systemd and the installer's own timers, not on the CPU.
 #
 #   scripts/installer-test.sh [DISTRO...]                  # both phases
 #   scripts/installer-test.sh --bootstrap-only [DISTRO...] # the first only
+#   scripts/installer-test.sh --systemd-only [DISTRO...]   # the second only
 #   scripts/installer-test.sh --shipped DIR [DISTRO...]    # a downloaded release, its own
 #       install.sh (pinning the production key), in bootstrap mode
 #
@@ -33,10 +39,20 @@ declare -A BASES=(
   [alma9]="almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047"
 )
 phases=(bootstrap lifecycle)
+# The lifecycle phase's sections (e2e/installer/cases.sh): each starts its
+# own login session, enrolls and installs from nothing, so each is whole in
+# a fresh container and throwaway user.
+SECTIONS=(lifecycle legacy tmuxera rc)
 SHIPPED=""
+PARALLEL="${LEM_INSTALLER_PARALLEL:-6}"
+case "$PARALLEL" in '' | 0 | *[!0-9]*) echo "installer-test: LEM_INSTALLER_PARALLEL is a number of containers, 1 or more, not $PARALLEL" >&2; exit 2 ;; esac
 case "${1:-}" in
   --bootstrap-only)
     phases=(bootstrap)
+    shift
+    ;;
+  --systemd-only)
+    phases=(lifecycle)
     shift
     ;;
   --shipped)
@@ -218,36 +234,42 @@ g1() {
   docker rm -f "$c" >/dev/null
 }
 
-run_distro() {
-  local phase="$1" d="$2" c="lem-installer-test-$LEM_CHECKOUT_ID-$2-$1" log="$OUT/$2-$1.log" rc=0
+run_unit() { # phase distro section: one container, its log, and its status in a file
+  local phase="$1" d="$2" sec="$3" c="lem-installer-test-$LEM_CHECKOUT_ID-$2-$3" log="$OUT/$2-$3.log" rc=0
   {
-    echo "==> $d, $phase (${BASES[$d]})"
+    echo "==> $d, $sec (${BASES[$d]})"
     case "$phase" in
       bootstrap)
-        boot_init "$c" "${IMAGE_IDS[$d]}" || return 1
-        docker exec "$c" lem-installer-test-entry --bootstrap-only || rc=$?
+        boot_init "$c" "${IMAGE_IDS[$d]}" || rc=1
+        [ "$rc" != 0 ] || docker exec "$c" lem-installer-test-entry --bootstrap-only || rc=$?
         ;;
       shipped)
-        boot_init "$c" "${IMAGE_IDS[$d]}" || return 1
-        docker exec "$c" mkdir -p /srv/releases/shipped
-        tar -C "$SHIPPED" -cf - . | docker exec -i "$c" tar -C /srv/releases/shipped -xf - || return 1
-        docker exec "$c" chmod -R a+rX /srv/releases/shipped
-        docker exec "$c" lem-installer-test-entry --shipped || rc=$?
+        boot_init "$c" "${IMAGE_IDS[$d]}" || rc=1
+        if [ "$rc" = 0 ]; then
+          docker exec "$c" mkdir -p /srv/releases/shipped
+          tar -C "$SHIPPED" -cf - . | docker exec -i "$c" tar -C /srv/releases/shipped -xf - || rc=1
+          docker exec "$c" chmod -R a+rX /srv/releases/shipped
+          [ "$rc" != 0 ] || docker exec "$c" lem-installer-test-entry --shipped || rc=$?
+        fi
         ;;
       lifecycle)
-        boot "$c" "${IMAGE_IDS[$d]}" || return 1
-        docker exec "$c" lem-installer-test-entry lifecycle legacy tmuxera rc || rc=$?
-        if [ "$rc" != 0 ]; then
-          echo "==> $d: the container's journal (last 200 lines)"
-          docker exec "$c" journalctl --no-pager -n 200 2>&1 || true
+        boot "$c" "${IMAGE_IDS[$d]}" || rc=1
+        if [ "$rc" = 0 ]; then
+          docker exec "$c" lem-installer-test-entry "$sec" || rc=$?
+          if [ "$rc" != 0 ]; then
+            echo "==> $d, $sec: the container's journal (last 200 lines)"
+            docker exec "$c" journalctl --no-pager -n 200 2>&1 || true
+          fi
         fi
         ;;
     esac
-    return "$rc"
+    docker rm -f "$c" >/dev/null 2>&1 || true
   } >"$log" 2>&1
+  echo "$rc" >"$OUT/$d-$sec.rc"
 }
 
 rc=0
+units=()
 for phase in "${phases[@]}"; do
   if [ "$phase" = lifecycle ] && ! cgroup_writable "${IMAGE_IDS[$d0]}"; then
     echo "FAIL lifecycle: this host cannot give systemd a writable cgroup; nothing of the lifecycle phase ran" >&2
@@ -255,25 +277,32 @@ for phase in "${phases[@]}"; do
     continue
   fi
   [ "$phase" = shipped ] || g1 "$phase"
-  pids=()
   for d in "${distros[@]}"; do
-    containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d-$phase")
-    run_distro "$phase" "$d" &
-    pids+=("$!")
+    case "$phase" in
+      lifecycle) for sec in "${SECTIONS[@]}"; do units+=("$phase $d $sec"); done ;;
+      *) units+=("$phase $d $phase") ;;
+    esac
   done
-  for i in "${!distros[@]}"; do
-    d="${distros[$i]}"
-    if wait "${pids[$i]}"; then
-      echo "==> $d, $phase: $(grep -E '^installer-test:' "$OUT/$d-$phase.log" | tail -n 1)"
-    else
-      rc=1
-      echo "==> $d, $phase FAILED ($OUT/$d-$phase.log):" >&2
-      grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$phase.log" >&2 || tail -n 20 "$OUT/$d-$phase.log" >&2
-      # The whole log in the job's output too: a CI log is all a reader may have.
-      echo "==> $d, $phase: the full log" >&2
-      sed "s/^/  [$d] /" "$OUT/$d-$phase.log" | tail -n 1500 >&2
-    fi
-  done
+done
+for u in "${units[@]}"; do
+  read -r phase d sec <<<"$u"
+  while [ "$(jobs -rp | wc -l)" -ge "$PARALLEL" ]; do sleep 1; done
+  containers+=("lem-installer-test-$LEM_CHECKOUT_ID-$d-$sec")
+  run_unit "$phase" "$d" "$sec" &
+done
+wait
+for u in "${units[@]}"; do
+  read -r phase d sec <<<"$u"
+  if [ "$(cat "$OUT/$d-$sec.rc" 2>/dev/null)" = 0 ]; then
+    echo "==> $d, $sec: $(grep -E '^installer-test:' "$OUT/$d-$sec.log" | tail -n 1)"
+  else
+    rc=1
+    echo "==> $d, $sec FAILED ($OUT/$d-$sec.log):" >&2
+    grep -E '^(FAIL|installer-test|lem-installer-test-entry)' "$OUT/$d-$sec.log" >&2 || tail -n 20 "$OUT/$d-$sec.log" >&2
+    # The whole log in the job's output too: a CI log is all a reader may have.
+    echo "==> $d, $sec: the full log" >&2
+    sed "s/^/  [$d] /" "$OUT/$d-$sec.log" | tail -n 1500 >&2
+  fi
 done
 [ "$g" = 0 ] || rc=1
 exit "$rc"

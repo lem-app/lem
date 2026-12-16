@@ -167,6 +167,8 @@ while IFS= read -r f; do
   done
   # The harness tests compare its test-only pattern with DASH_TEST_ONLY.
   if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
+  # The harness tests compare its sections with the installer launcher's.
+  if [ "$f" = e2e/installer/cases.sh ]; then hit[HARNESS]=1; fi
   if [ "$claimed" = 0 ]; then all=1; fi
 done <<<"$files"
 
