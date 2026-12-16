@@ -274,7 +274,7 @@ if [ "$runtime" = yes ]; then
   check "the engine started gg.lem.holder in gui/$uid, and it runs [pid ${hpid:-none}]" \
     bash -c '[ "$1" = 0 ] && [ "$2" -gt 0 ] 2>/dev/null' _ "$(print_rc gg.lem.holder)" "$hpid"
   check "it is this release's lem, run as the holder on the socket in run/holder" \
-    bash -c 'ps -o args= -p "$1" | grep -q -- "$2/0.1.0/lem pty-holder $3/holder.sock"' _ "$hpid" "$LIB" "$HDIR"
+    bash -c 'ps -o args= -p "$1" | grep -q -- "$2/0.1.0/lem pty-holder --terminal-memory=16777216 --machine-memory=536870912 $3/holder.sock"' _ "$hpid" "$LIB" "$HDIR"
   check "launchd is its parent, it is in no process group of the engine's, and it runs as this user" bash -c '
     [ "$(ps -o ppid= -p "$1" | tr -d " ")" = 1 ] && [ "$(ps -o pgid= -p "$1" | tr -d " ")" != "$(ps -o pgid= -p "$2" | tr -d " ")" ] &&
     [ "$(ps -o user= -p "$1" | tr -d " ")" = "$(id -un)" ]' _ "$hpid" "$(epid)"
