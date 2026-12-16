@@ -5,7 +5,7 @@
 ARG COTURN_IMAGE
 
 # The digest docker/go.Dockerfile pins.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-deps
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-deps
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -38,7 +38,7 @@ COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
 
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-deps
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS dash-deps
 RUN npm install -g --silent pnpm@10.34.9
 WORKDIR /src/web/dashboard
 COPY web/dashboard/package.json web/dashboard/pnpm-lock.yaml ./
@@ -120,7 +120,7 @@ COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
 # @playwright/test in e2e/tests/package.json must match this version.
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright-deps
+FROM mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe AS playwright-deps
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
