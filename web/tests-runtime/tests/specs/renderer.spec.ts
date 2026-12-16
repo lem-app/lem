@@ -271,3 +271,23 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     await expect(f.locator('.xterm-rows')).toContainText('more-output-2');
   });
 });
+
+// The DOM renderer blinks a cursor with an animation that never ends. While one runs the
+// browser makes a frame every 16.7 ms, and what arrives after a key is handled only after the
+// next of them: in this harness a key's echo was then handed to xterm 11.7 ms after the key at
+// the median, and 1.7 ms after it with no animation running.
+test('a focused terminal at rest runs no animation: its cursor is steady, and blinks only while a program asks for it', async ({ page }) => {
+  const f = await terminal(page);
+  expect(await renderer(f)).toBe('dom');
+  await expect(f.locator('.xterm-focus .xterm-cursor')).toHaveCount(1);
+  const running = () => f.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length);
+  const write = (text: string) => f.evaluate((t) => (window as unknown as { __lemT: { term: { write(s: string): void } } }).__lemT.term.write(t), text);
+  await page.waitForTimeout(300);
+  expect(await running(), 'animations running in an idle, focused terminal').toBe(0);
+  // The program's choice is kept, and the same count sees a cursor that blinks: none above is
+  // not a count of nothing.
+  await write('\x1b[?12h');
+  await expect.poll(running).toBe(1);
+  await write('\x1b[?12l');
+  await expect.poll(running).toBe(0);
+});

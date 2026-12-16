@@ -17,7 +17,7 @@ cd "$REPO_ROOT"
 IMAGE="lem-harness-test:local-$LEM_CHECKOUT_ID"
 IIDFILE="$(mktemp)"
 lem_builder
-docker buildx build --builder "$LEM_BUILDER" --load --progress quiet \
+lem_build_retry docker buildx build --builder "$LEM_BUILDER" --load --progress quiet \
   --label "$LEM_LABEL=harness-test" --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --iidfile "$IIDFILE" --file docker/harness-test.Dockerfile --tag "$IMAGE" . >/dev/null
 IMAGE_ID="$(cat "$IIDFILE")"
