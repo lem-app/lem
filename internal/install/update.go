@@ -114,9 +114,10 @@ func (in *Installer) check(rel *release.Release) error {
 	return nil
 }
 
-// The latest release can be a v2 one this lem does not install, while the machine runs a newer
-// version, a candidate before the next stable release: there is nothing to install, as when the latest
-// is older, and nothing failed. Only a signed v2 manifest, its trusted comment naming its version, says so.
+// The latest stable release can be a v2 one, which this lem does not install, while the machine runs
+// a candidate newer than it: there is nothing to install, and nothing failed. Only a signed v2
+// manifest whose trusted comment names its version says so. Never on a stable version: the latest is
+// then at least that one, and an older v2 release in its place is an old one served again.
 func (s *session) olderTmuxLatest(err error) bool {
 	var old *release.TmuxReleaseError
 	if !errors.As(err, &old) || old.Manifest.Version.RC != 0 {
@@ -127,7 +128,7 @@ func (s *session) olderTmuxLatest(err error) bool {
 		return false
 	}
 	v, perr := release.ParseVersion(cur)
-	if perr != nil || old.Manifest.Version.Compare(v) >= 0 {
+	if perr != nil || v.RC == 0 || old.Manifest.Version.Compare(v) >= 0 {
 		return false
 	}
 	s.in.say("the latest release, %s (%s), is older than this machine's version, so there is nothing to install; installed: %s",

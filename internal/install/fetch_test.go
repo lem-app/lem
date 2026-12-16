@@ -225,7 +225,7 @@ func TestUpdateWhenTheLatestIsAnOlderV2Release(t *testing.T) {
 }
 
 // Only a v2 manifest that passes the signature and names its version in the trusted comment, a
-// stable release older than the installed one, and only when no version was asked for.
+// stable release older than the installed candidate, and only when no version was asked for.
 func TestUpdateWhenTheLatestIsAV2ReleaseStillRefuses(t *testing.T) {
 	other := releasetest.NewKey()
 	for name, c := range map[string]struct {
@@ -280,6 +280,9 @@ func TestUpdateWhenTheLatestIsAV2ReleaseStillRefuses(t *testing.T) {
 		}, install.UpdateOptions{}, release.ErrManifestTmux},
 		"an older candidate": {"0.2.0-rc.2", func(m *installtest.Machine) string {
 			return m.Release(v2Spec("0.1.11-rc.1"))
+		}, install.UpdateOptions{}, release.ErrManifestTmux},
+		"on a stable version": {"0.2.0", func(m *installtest.Machine) string {
+			return m.Release(v2Spec("0.1.11"))
 		}, install.UpdateOptions{}, release.ErrManifestTmux},
 		"asked for by version": {"0.2.0-rc.2", func(m *installtest.Machine) string {
 			return m.Release(v2Spec("0.1.11"))
