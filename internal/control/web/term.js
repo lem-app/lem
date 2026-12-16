@@ -3441,7 +3441,7 @@ function main() {
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
-                    ...(rowsOn ? { frames: true } : {}),
+                    ...(rowsOn ? { frames: rowsView.ask() } : {}),
                 }));
                 dropMarkers(term);
                 term.reset();

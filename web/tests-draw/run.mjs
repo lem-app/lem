@@ -56,7 +56,12 @@ async function cells() {
         let k = 0;
         for (const { frame } of rec(name)) {
             v.apply(frame);
-            c.update(v);
+            const nc = v.colours !== c.from;
+            if (nc) {
+                c.setTheme({}, v.colours);
+                c.from = v.colours;
+            }
+            c.update(v, nc);
             const d = checkCells(v, c);
             frames++;
             if (d !== null) {
@@ -73,7 +78,12 @@ async function cells() {
         for (const { frame } of rec(name)) {
             v2.apply(frame);
             if (++j % 5 !== 0) continue;
-            c2.update(v2);
+            const nc = v2.colours !== c2.from;
+            if (nc) {
+                c2.setTheme({}, v2.colours);
+                c2.from = v2.colours;
+            }
+            c2.update(v2, nc);
             const d = checkCells(v2, c2);
             if (d !== null) {
                 bad++;

@@ -29,11 +29,12 @@ export function rowsWanted(storage) {
     }
 }
 
-// synFrames says whether a terminal stream's SYN reply says it carries frames.
+// synFrames says whether a terminal stream's SYN reply says it carries frames, of a version
+// this reads.
 export function synFrames(payload) {
     try {
         const v = JSON.parse(new TextDecoder().decode(payload));
-        return v !== null && typeof v === 'object' && v.frames === true;
+        return v !== null && typeof v === 'object' && v.frames !== null && typeof v.frames === 'object' && v.frames.v === 1;
     } catch (e) {
         return false;
     }
@@ -74,8 +75,20 @@ export class RowsView {
         return this.r !== null;
     }
 
+    // ask is the SYN's member asking for frames: from the frame held, so that a stream
+    // opened again builds on it.
+    ask() {
+        const v = this.r?.view;
+        return { v: [1], ...(v && v.seq > 0 ? { from: { epoch: v.epoch, seq: v.seq } } : {}) };
+    }
+
     // start draws the rows over xterm.js's screen, for a stream of frames.
     start(view) {
+        // A stream opened again goes on from the rows held: the engine builds on them.
+        if (this.r !== null && this.view === view) {
+            this.asm = new FrameAssembler();
+            return;
+        }
         this.stop();
         this.view = view;
         const term = this.term;
@@ -177,7 +190,8 @@ export class RowsView {
         if (this.lastDraw > 0) this.drawMs = Math.min(1000, now - this.lastDraw);
         this.lastDraw = now;
         // A view acks nothing: the engine acks a view's frames as it sends them.
-        if (!this.view) this.send(TAG_FRAMES_ACK, encodeAck(seq, this.drawMs).subarray(1));
+        // A view whose rows do not hash to the frame's digest asks for a whole frame.
+        if (!this.view) this.send(TAG_FRAMES_ACK, encodeAck(seq, this.drawMs, this.r?.view.wrong === true).subarray(1));
     }
 
     // fit is the grid the element has room for, in the rows' own cell.

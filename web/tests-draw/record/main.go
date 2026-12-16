@@ -104,7 +104,7 @@ func record(p *screen.Pool, it item, out []byte, path string) (frames, size int)
 				check(s.Resize(uint16(r.Cols), uint16(r.Rows)))
 			}
 		}
-		fr, _, err := s.Frame(v.Seq)
+		fr, _, err := s.Frame(v.Epoch, v.Seq)
 		check(err)
 		if fr == nil {
 			continue

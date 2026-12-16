@@ -9,7 +9,7 @@
 const enc = new TextEncoder();
 
 export function frame({
-    key = true, seq = 1, base = 0, cols, rows, cursor = { x: 0, y: 0, flags: 5, shape: 1 }, modes = 0, mouse = 0, kitty = 0,
+    key = true, epoch = 1, seq = 1, base = 0, cols, rows, cursor = { x: 0, y: 0, flags: 5, shape: 1 }, modes = 0, mouse = 0, kitty = 0,
     title = null, status = null, styles = [], links = [], moves = [], lines = [],
 }) {
     const b = [];
@@ -37,6 +37,7 @@ export function frame({
     };
     u8(1);
     u8((key ? 1 : 0) | (title !== null ? 2 : 0) | (status !== null ? 4 : 0));
+    for (let i = 0, e = epoch; i < 8; i++, e = Math.floor(e / 256)) u8(e % 256);
     uv(seq);
     uv(base);
     uv(cols);

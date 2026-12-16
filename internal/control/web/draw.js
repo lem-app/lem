@@ -80,6 +80,7 @@ export class RowRenderer {
         this.stats = { frames: 0, draws: 0, refused: 0, fallbacks: 0, lastMs: 0 };
         this.mirror = this.opts.mirror ? new Mirror(root) : null;
         this.acked = 0;
+        this.colours = null;
         this.rebuild = false;
         this.keyFrame = false;
         this.frameCb = (t) => this.frame(t);
@@ -259,6 +260,12 @@ export class RowRenderer {
     // sync brings the cells to the view and marks the rows that changed.
     sync() {
         const v = this.view, cells = this.cells;
+        // Colours a program set go over the theme, and every row is built again in them.
+        if (v.colours !== undefined && v.colours !== this.colours) {
+            this.colours = v.colours;
+            cells.setTheme(this.opts.theme, v.colours);
+            this.rebuild = true;
+        }
         const resized = v.cols !== cells.cols || v.rows !== cells.rows;
         const all = cells.update(v, this.rebuild);
         this.rebuild = false;
@@ -409,7 +416,7 @@ export class RowRenderer {
 
     setTheme(theme) {
         this.opts.theme = theme;
-        this.cells.setTheme(theme);
+        this.cells.setTheme(theme, this.colours);
         this.rebuild = true;
         this.request();
     }

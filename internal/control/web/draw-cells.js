@@ -69,8 +69,9 @@ const mix = (a, b, t) => {
 };
 
 // resolveTheme is a theme with every colour a number and the 256 colours of
-// the palette worked out; what it lacks comes from the default.
-export function resolveTheme(t = {}) {
+// the palette worked out; what it lacks comes from the default. colours are
+// those a program set (a RowView's colours: OSC 4, 10, 11, 12), over it.
+export function resolveTheme(t = {}, colours = null) {
     const d = DEFAULT_THEME;
     const pick = (k) => rgb(t[k]) ?? rgb(d[k]);
     const palette = new Uint32Array(256);
@@ -84,10 +85,12 @@ export function resolveTheme(t = {}) {
         palette[232 + i] = (v << 16) | (v << 8) | v;
     }
     const alpha = Number(t.selectionAlpha ?? d.selectionAlpha);
+    const n = (c) => (c ? (c.r << 16) | (c.g << 8) | c.b : null);
+    if (colours) for (const [i, c] of colours.palette) if (i >= 0 && i < 256) palette[i] = n(c);
     return {
-        fg: pick('foreground'),
-        bg: pick('background'),
-        cursor: pick('cursor'),
+        fg: n(colours?.fg) ?? pick('foreground'),
+        bg: n(colours?.bg) ?? pick('background'),
+        cursor: n(colours?.cursor) ?? pick('cursor'),
         cursorAccent: pick('cursorAccent'),
         selection: pick('selection'),
         selectionAlpha: Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : d.selectionAlpha,
@@ -139,8 +142,8 @@ export class Cells {
         this.built = null;
     }
 
-    setTheme(theme) {
-        this.theme = resolveTheme(theme);
+    setTheme(theme, colours = null) {
+        this.theme = resolveTheme(theme, colours);
     }
 
     // update brings the cells to the view: rows whose line is the one they

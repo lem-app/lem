@@ -582,11 +582,11 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			return
 		}
 		// A frame that asks for frames gets them, as an engine with the row stream sends them.
-		if on, _ := st.syn["frames"].(bool); on {
+		if ask, _ := st.syn["frames"].(map[string]any); ask != nil {
 			cols, _ := st.syn["cols"].(float64)
 			rows, _ := st.syn["rows"].(float64)
 			if s.openFrames(id, int(cols), int(rows)) {
-				s.send(id, flagSYN, []byte(`{"frames":true,"copy":true}`))
+				s.send(id, flagSYN, []byte(`{"frames":{"v":1},"copy":true}`))
 				termOpened(s, id, res)
 				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 				return

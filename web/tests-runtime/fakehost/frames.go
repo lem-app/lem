@@ -25,9 +25,9 @@ var (
 )
 
 type frameScreen struct {
-	mu  sync.Mutex
-	s   *screen.Screen
-	seq uint64
+	mu         sync.Mutex
+	s          *screen.Screen
+	epoch, seq uint64
 }
 
 // openFrames makes a stream's screen; false when none could be made.
@@ -82,9 +82,12 @@ func (s *session) framesResize(id uint32, cols, rows int) bool {
 }
 
 func (s *session) framesSend(id uint32, f *frameScreen) {
-	fr, seq, err := f.s.Frame(f.seq)
+	fr, seq, err := f.s.Frame(f.epoch, f.seq)
 	if err != nil || fr == nil {
 		return
+	}
+	if epoch, _, _, _, _, ok := screen.FrameHead(fr); ok {
+		f.epoch = epoch
 	}
 	f.seq = seq
 	for off := 0; off < len(fr) || off == 0; off += framePieceMax {
