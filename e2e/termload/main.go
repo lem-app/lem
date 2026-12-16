@@ -90,10 +90,6 @@ func env() map[string]any {
 			e["engine_go"] = bi.GoVersion
 		}
 	}
-	// Whatever keeps the terminals says its own version; none of these need exist.
-	if o, err := exec.Command("tmux", "-V").Output(); err == nil {
-		e["tmux"] = strings.TrimSpace(string(o))
-	}
 	e["cpu_max"] = read("/sys/fs/cgroup/cpu.max")
 	e["memory_max"] = read("/sys/fs/cgroup/memory.max")
 	if ws, err := unix.IoctlGetWinsize(1, unix.TIOCGWINSZ); err == nil {

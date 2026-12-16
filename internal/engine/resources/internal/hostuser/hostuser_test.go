@@ -49,18 +49,14 @@ func TestResolveCwdRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	uid := uint32(os.Getuid())
-	// A server that takes the path literally refuses no character; one that would read it as
-	// more than a path says which.
-	if got, err := ResolveCwd(odd, uid, home, nil); err != nil || filepath.Base(got) != "a#b;c" {
-		t.Errorf("with nothing refused: %q, %v", got, err)
+	// The holder takes the path literally: no character is refused.
+	if got, err := ResolveCwd(odd, uid, home); err != nil || filepath.Base(got) != "a#b;c" {
+		t.Errorf("a path with # and ;: %q, %v", got, err)
 	}
-	if _, err := ResolveCwd(odd, uid, home, func(s string) bool { return strings.Contains(s, "#") }); resource.CodeOf(err) != resource.ErrInvalidArgument {
-		t.Errorf("with # refused: %v", err)
-	}
-	if got, err := ResolveCwd("", uid, home, nil); err != nil || got == "" {
+	if got, err := ResolveCwd("", uid, home); err != nil || got == "" {
 		t.Errorf("the home directory by default: %q, %v", got, err)
 	}
-	if _, err := ResolveCwd(home, uid+1, home, nil); resource.CodeOf(err) != resource.ErrInvalidArgument {
+	if _, err := ResolveCwd(home, uid+1, home); resource.CodeOf(err) != resource.ErrInvalidArgument {
 		t.Errorf("a directory that is not the user's: %v", err)
 	}
 }

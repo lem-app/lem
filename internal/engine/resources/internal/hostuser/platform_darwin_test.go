@@ -3,14 +3,13 @@
 
 //go:build darwin
 
-package tmux
+package hostuser
 
 import (
 	"context"
 	"os"
 	"os/exec"
 	"os/user"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -84,76 +83,4 @@ func TestDarwinReadBootID(t *testing.T) {
 		t.Fatalf("ReadBootID %q, sysctl -n %q", id, want)
 	}
 	t.Logf("ReadBootID: kern.bootsessionuuid %s", id)
-}
-
-func TestDarwinDefaultSocket(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", "/run/user/501") // not consulted on darwin
-	run := filepath.Join(t.TempDir(), "run")
-	if err := os.Mkdir(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(run, "tmux.sock")
-	// The path is used resolved: t.TempDir is under /var, a symlink
-	// to /private/var.
-	real, err := filepath.EvalSymlinks(run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(real, "tmux.sock")
-	t.Setenv("LEM_TMUX_SOCK", sock)
-	if s := DefaultSocket(); s != want {
-		t.Fatalf("LEM_TMUX_SOCK in the user's own 0700 run/: %q, want %q", s, want)
-	}
-	link := filepath.Join(filepath.Dir(run), "link")
-	if err := os.Symlink(run, link); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("LEM_TMUX_SOCK", filepath.Join(link, "tmux.sock"))
-	if s := DefaultSocket(); s != want {
-		t.Fatalf("through a symlink: %q, want the resolved %q", s, want)
-	}
-	t.Logf("LEM_TMUX_SOCK %s used as %s", filepath.Join(link, "tmux.sock"), want)
-	// a shared directory is refused: /tmp is a symlink to
-	// /private/tmp, which is world-writable.
-	for _, p := range []string{"/tmp/tmux.sock", "/private/tmp/tmux.sock", "/Users/Shared/tmux.sock"} {
-		t.Setenv("LEM_TMUX_SOCK", p)
-		if s := DefaultSocket(); s != "" {
-			t.Errorf("LEM_TMUX_SOCK %s accepted", p)
-		}
-	}
-	if err := os.Chmod(run, 0o770); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("LEM_TMUX_SOCK", sock)
-	if s := DefaultSocket(); s != "" {
-		t.Errorf("a group-writable run/ accepted")
-	}
-	t.Setenv("LEM_TMUX_SOCK", "run/tmux.sock")
-	if s := DefaultSocket(); s != "" {
-		t.Fatalf("relative LEM_TMUX_SOCK: %q", s)
-	}
-	t.Setenv("LEM_TMUX_SOCK", "")
-	if s := DefaultSocket(); s != "" {
-		t.Fatalf("LEM_TMUX_SOCK empty: %q", s)
-	}
-}
-
-func TestDarwinSupervisor(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", "")
-	p := New(Config{Runner: fakeVersion("tmux 3.8")})
-	if c := p.Capabilities(context.Background()); !c.Available || c.Reason != "" {
-		t.Fatalf("capabilities %+v", c)
-	}
-}
-
-// lem uninstall removes the copy FIFOs there (install.copyFIFODir): a change
-// here must change that too.
-func TestDarwinDefaultCopyDir(t *testing.T) {
-	sock := "/Users/u/.local/lib/lem/run/tmux.sock"
-	if got, want := DefaultCopyDir(sock), filepath.Join(filepath.Dir(sock), "copy"); got != want {
-		t.Fatalf("DefaultCopyDir(%q) = %q, want %q (install.copyFIFODir)", sock, got, want)
-	}
-	if got := DefaultCopyDir(""); got != "" {
-		t.Fatalf("DefaultCopyDir(\"\") = %q, want \"\"", got)
-	}
 }

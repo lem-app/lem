@@ -580,7 +580,7 @@ func (s *Server) create(m createMsg) (TermInfo, *Error) {
 	if s.noEmulator.Load() {
 		return TermInfo{}, errf(CodeUnsupported, "the terminal emulator cannot run in this holder")
 	}
-	cwd, err := hostuser.ResolveCwd(m.Cwd, s.cfg.User.UID, s.cfg.User.Home, nil)
+	cwd, err := hostuser.ResolveCwd(m.Cwd, s.cfg.User.UID, s.cfg.User.Home)
 	if err != nil {
 		var re *resource.Error
 		if errors.As(err, &re) {

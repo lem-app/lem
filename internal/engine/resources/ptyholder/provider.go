@@ -15,7 +15,7 @@ import (
 const SessionPrefix = "lem-"
 
 // Provider is the holder as the resource manager sees a terminal provider. A terminal is
-// reached by a subscription (View, Type), never by a command to run: Attach refuses.
+// reached by a subscription (View, Type), never by a command to run.
 type Provider struct {
 	Client *Client
 	// nil reads the machine's.
@@ -26,7 +26,6 @@ type Provider struct {
 }
 
 var _ provider.TerminalProvider = (*Provider)(nil)
-var _ provider.ViewSizer = (*Provider)(nil)
 
 func (p *Provider) boot() string {
 	f := p.BootID
@@ -181,10 +180,6 @@ func (p *Provider) Stop(ctx context.Context, id string) error {
 		return mapErr(err, "terminal could not be stopped")
 	}
 	return nil
-}
-
-func (p *Provider) Attach(context.Context, string, provider.AttachMode) (provider.AttachCommand, error) {
-	return provider.AttachCommand{}, resource.Errorf(resource.ErrUnsupported, "this terminal service attaches by subscription", "")
 }
 
 func (p *Provider) Adopt(ctx context.Context, id string) (resource.TerminalStatus, error) {

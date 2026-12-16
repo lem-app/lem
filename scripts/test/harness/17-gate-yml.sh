@@ -75,7 +75,7 @@ qplant() { # file, sed script
   rm -rf "$QL" && cp -r .github/workflows "$QL" && sed -i "$2" "$QL/$1"
   ! cmp -s ".github/workflows/$1" "$QL/$1" && ! queue_live_ok "$QL"
 }
-check "queue: a called job without the check fails" qplant go.yml '/^  go-tmux-32a:$/,${/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d}'
+check "queue: a called job without the check fails" qplant go.yml '/^  go-harness:$/,${/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d}'
 check "queue: the check after the checkout fails" qplant e2e.yml '/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d;/^      - name: Run the end-to-end harness/i\      - run: true'
 check "queue: a new job without the check fails" qplant bundle.yml '$a\  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true'
 check "queue: a gate.yml job without the check fails" qplant gate.yml '/^  harness:$/,/^  go-race-cp:$/{/^      # A replaced queue group/,/^          rc=0; GIT_TERMINAL_PROMPT=0 git /d}'

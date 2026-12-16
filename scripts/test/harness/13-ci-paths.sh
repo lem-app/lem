@@ -38,6 +38,7 @@ check "ci-paths: THIRD_PARTY_NOTICES.md runs the macOS installer" has macos_inst
 check "ci-paths: LICENSE runs the installers" has installer LICENSE
 check "ci-paths: a release script runs the installers and the release pipeline" has installer scripts/release-build.sh
 check "ci-paths: scripts/release/ runs the macOS installer" has macos_installer scripts/release/package.sh
+check "ci-paths: the unit templates run the macOS installer" has macos_installer internal/units/gg.lem.engine.plist
 check "ci-paths: docker/release* runs the installers" has installer docker/release-test.Dockerfile
 check "ci-paths: the control plane gets its e2e set" has e2e_cp internal/cp/auth/auth.go
 check "ci-paths: the control plane gets -race on its packages" has go_race_cp cmd/lem-control/main.go
@@ -54,7 +55,7 @@ for k in go_full e2e_full installer macos bundle; do
 done
 check "ci-paths: an engine change is not 'full'" lacks full cmd/lem/main.go
 check "ci-paths: an engine change: go_full's job, not the gate's go job too" lacks go cmd/lem/main.go
-check "ci-paths: tmux code (go_full's own): no gate go job" lacks go internal/engine/resources/internal/tmux/tmux.go
+check "ci-paths: the Go test image (go_full's own): no gate go job" lacks go docker/go.Dockerfile
 check "ci-paths: an engine change runs no harness job of its own (go_full's job has them)" lacks harness cmd/lem/main.go scripts/check-terms.sh
 check "ci-paths: everything runs go_full, not the gate's go job" bash -c '[[ " $1 " == *" go_full "* && " $1 " != *" go "* ]]' _ "$EVERYTHING"
 check "ci-paths: the control plane alone still gets the gate's go job" has go internal/cp/store/store.go

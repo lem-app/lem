@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/units"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
@@ -446,7 +446,7 @@ func TestSwapAfterHashUsesTheStagedCopy(t *testing.T) {
 
 func TestTemplateRefusalsChangeNothing(t *testing.T) {
 	for _, n := range []string{"lem-engine.service", "lem-tmux.service", "tmux.conf"} {
-		b, err := resources.Units.ReadFile("units/" + n)
+		b, err := units.FS.ReadFile(n)
 		if err != nil {
 			t.Fatal(err)
 		}

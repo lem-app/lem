@@ -65,7 +65,7 @@ func ValidRef(ref Ref) bool {
 
 const MaxLabelBytes = 64
 
-// Labels are display-only and never reach tmux or a shell.
+// Labels are display-only and never reach a shell.
 func ValidateLabel(s string) error {
 	if s == "" || len(s) > MaxLabelBytes {
 		return Errorf(ErrInvalidArgument, "label must be 1 to 64 bytes", fmt.Sprintf("%d bytes", len(s)))

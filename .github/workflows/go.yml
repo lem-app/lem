@@ -129,61 +129,12 @@ jobs:
       - name: Harness script tests (scripts/harness-test.sh)
         run: ./scripts/harness-test.sh
 
-  # Debian's 3.3a read-only clients cannot use copy mode, so only here do the
-  # view guard's copy-mode rewraps and refusals meet a server that needs them.
-  go-tmux:
-    name: go (tmux 3.8)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: tmux provider and sharing tests on tmux 3.8a (scripts/go-test.sh)
-        run: LEM_GO_TEST_TMUX=3.8a ./scripts/go-test.sh
-
-  # The oldest tmux supported (Ubuntu 22.04's), beside the newest above.
-  go-tmux-32a:
-    name: go (tmux 3.2a)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: tmux provider and sharing tests on tmux 3.2a (scripts/go-test.sh)
-        run: LEM_GO_TEST_TMUX=3.2a ./scripts/go-test.sh
-
   # Under a name no re-shard changes. A proven reuse counts on the first
   # attempt only, as lem-green counts one.
   verdict:
     name: go verdict
     if: always()
-    needs: [reuse, go, go-race-cp, go-race-engine, go-harness, go-tmux, go-tmux-32a]
+    needs: [reuse, go, go-race-cp, go-race-engine, go-harness]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

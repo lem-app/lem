@@ -109,11 +109,8 @@ jobs:
           set -eu
           go version
           go test -count=1 -v ./internal/engine/resources/internal/loopback/
-          # macOS drains a session leader's tty at its exit; Linux does not.
-          go test -count=1 -v ./internal/engine/resources/internal/attach/
-          go test -count=1 -v -run 'PTY' ./internal/engine/streamtype/
-          go test -count=1 -v -run 'Darwin|CopyCommandNeverWaits|CopyLockDir|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
-            ./internal/engine/resources/internal/tmux/ ./internal/engine/resources/ ./cmd/lem/
+          go test -count=1 -v -run 'Darwin|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
+            ./internal/engine/resources/internal/hostuser/ ./internal/engine/resources/ ./cmd/lem/
           # The holder's launchd job as it is written; the rest of that package's tests stand in
           # for systemd.
           go test -count=1 -v -run 'Launchd' ./internal/engine/resources/ptyholder/
