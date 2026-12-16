@@ -6,6 +6,7 @@
 //
 //   node run.mjs unit                       # node's tests of the cells, selection and links
 //   node run.mjs cells                      # the cells against the decoder, every frame of every recording
+//   node run.mjs decode [rows module]       # the decoder's time and bytes made a frame, every recording
 //   node run.mjs test [browsers] [filter]   # pictures, pixels, input, hostile frames
 //   node run.mjs bench <browser> <renderers> [sections]
 import { chromium, firefox, webkit } from '@playwright/test';
@@ -41,6 +42,41 @@ function rec(name) {
         o += 8 + len;
     }
     return out;
+}
+
+// ---- node: what decoding a frame costs ----
+
+// decodeBench reads every frame of each recording into a view, five times over, and says the
+// median time a frame and the bytes made a frame. With a young generation larger than what a
+// pass makes, nothing is collected inside a pass and the heap's growth is what it made.
+async function decodeBench(mod = `${WEB}/rows.js`) {
+    const { RowView } = await import(mod);
+    const out = {};
+    for (const f of readdirSync('/d/rec').filter((n) => n.endsWith('.rows')).sort()) {
+        const name = f.slice(0, -5);
+        const frames = rec(name).map((r) => r.frame);
+        if (frames.length < 3) continue;
+        const times = [], made = [];
+        for (let pass = 0; pass < 6; pass++) {
+            globalThis.gc?.();
+            const h0 = process.memoryUsage().heapUsed;
+            const v = new RowView();
+            const t0 = process.hrtime.bigint();
+            for (const fr of frames) v.apply(fr);
+            const t1 = process.hrtime.bigint();
+            const h1 = process.memoryUsage().heapUsed;
+            // The first pass warms the code up.
+            if (pass === 0) continue;
+            times.push(Number(t1 - t0) / 1000 / frames.length);
+            made.push((h1 - h0) / frames.length);
+        }
+        const med = (a) => a.sort((x, y) => x - y)[a.length >> 1];
+        const bytes = frames.reduce((n, fr) => n + fr.length, 0) / frames.length;
+        out[name] = { frames: frames.length, frameBytes: Math.round(bytes), usPerFrame: +med(times).toFixed(1), madePerFrame: Math.round(med(made)) };
+        console.log(`${name.padEnd(16)} ${String(frames.length).padStart(5)} frames of ${String(Math.round(bytes)).padStart(6)} B: ${med(times).toFixed(1).padStart(7)} µs, ${String(Math.round(med(made))).padStart(8)} B made a frame`);
+    }
+    writeFileSync(`${OUT}/decode.json`, JSON.stringify(out, null, 1));
+    return true;
 }
 
 // ---- node: the cells against the decoder ----
@@ -886,13 +922,20 @@ async function benchAll(runs, only, onlyBrowsers, onlyRenderers, onlySections) {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-const srv = await serve(8080);
+// The child that measures decoding serves nothing: its parent holds the port.
+const srv = cmd === 'decode-in' ? null : await serve(8080);
 let good = true;
 if (cmd === 'unit') {
     const r = spawnSync('node', ['--test', `${WEB}/test/draw-cells.test.mjs`, `${WEB}/test/rows.test.mjs`, `${WEB}/test/rows-history.test.mjs`], { stdio: 'inherit' });
     good = r.status === 0;
 } else if (cmd === 'cells') {
     good = await cells();
+} else if (cmd === 'decode') {
+    // In a node of its own, whose collector can be asked to run and whose young generation holds a pass.
+    const r = spawnSync(process.execPath, ['--expose-gc', '--max-semi-space-size=512', 'run.mjs', 'decode-in', ...args], { stdio: 'inherit' });
+    good = r.status === 0;
+} else if (cmd === 'decode-in') {
+    good = await decodeBench(args[0]);
 } else if (cmd === 'test') {
     good = await runTests((args[0] ?? 'chromium,webkit,firefox').split(','), args[1]);
 } else if (cmd === 'bench') {
@@ -913,5 +956,5 @@ if (cmd === 'unit') {
     console.error('usage: run.mjs unit | cells | test [browsers] [filter] | bench <browser> <renderers> [sections]');
     good = false;
 }
-srv.close();
+srv?.close();
 process.exit(good ? 0 : 1);

@@ -7,7 +7,7 @@
 // and a row a frame moved is copied, not rebuilt. Nothing here touches the
 // page, so it runs under node's tests as it does in a browser.
 
-import { Modes, RowFlags } from './rows.js';
+import { Modes, RowFlags, Runs } from './rows.js';
 
 // Per-cell flags.
 export const F = Object.freeze({
@@ -276,9 +276,8 @@ export class Cells {
         const base = y * cols;
         let x = 0;
         this.rowFlags[y] = line.flags & (RowFlags.wrapped | RowFlags.continuation);
-        const runs = line.runs;
-        for (let r = 0; r < runs.length; r++) {
-            const run = runs[r];
+        const b = line.bytes;
+        for (const run = RUNS.of(line); run.next();) {
             const st = run.style;
             const a = st.attrs;
             let fg = dfg, bg = dbg;
@@ -311,9 +310,8 @@ export class Cells {
                 lk = this.linkId(run.link);
                 fl |= F.link;
             }
-            const b = run.text;
-            const n = b.length;
-            for (let i = 0; i < n;) {
+            const n = run.end;
+            for (let i = run.start; i < n;) {
                 const m = b[i];
                 let c, size;
                 if (m >= 0x20 && m < 0x80) {
@@ -385,6 +383,9 @@ export class Cells {
         return s;
     }
 }
+
+// One walker of runs for every row built: building a row makes nothing a run.
+const RUNS = new Runs();
 
 const utf8Len = (c) => (c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4);
 

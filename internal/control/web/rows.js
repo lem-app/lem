@@ -43,58 +43,157 @@ const encoder = new TextEncoder();
 
 // digestOf is what rows hash to, as the engine's digestOf: FNV-1a of 32 bits over each row's
 // flags, then each cell's characters, 0x1f, width, attributes (2 bytes, little-endian), three
-// colours (a tag and three bytes each), link and 0x1e; 0x1d after each row.
+// colours (a tag and three bytes each), link and 0x1e; 0x1d after each row. It reads the
+// rows' bytes as they came, and makes nothing a cell or a run.
 export function digestOf(lines, cols) {
     let h = 0x811c9dc5;
-    const b1 = (c) => { h = Math.imul(h ^ c, 16777619) >>> 0; };
-    const bs = (s) => { for (const c of encoder.encode(s)) b1(c); };
-    const col = (c) => { if (c) { b1(c.tag); b1(c.r); b1(c.g); b1(c.b); } else { b1(0); b1(0); b1(0); b1(0); } };
+    const c = DIGEST_RUNS;
     for (const line of lines) {
-        b1(line.flags);
-        for (const c of cells(line, cols)) {
-            bs(c.text);
-            b1(0x1f);
-            b1(c.wide);
-            b1(c.style.attrs & 0xff);
-            b1(c.style.attrs >> 8);
-            col(c.style.fg);
-            col(c.style.bg);
-            col(c.style.ul);
-            bs(c.link);
-            b1(0x1e);
+        h = Math.imul(h ^ line.flags, FNV) >>> 0;
+        const b = line.bytes;
+        let x = 0;
+        for (c.of(line); c.next();) {
+            const end = c.end;
+            for (let i = c.start; i < end;) {
+                const m = b[i];
+                let wide = 0, ts = i + 1, te = i + 1;
+                if (m === CELL_HEAD) wide = 3;
+                else if (m === CELL_WIDE) {
+                    wide = 1;
+                    te = ts + utf8Len(b[ts]);
+                } else if (m !== CELL_EMPTY) {
+                    ts = i;
+                    te = i + utf8Len(m);
+                }
+                for (let k = ts; k < te; k++) h = Math.imul(h ^ b[k], FNV) >>> 0;
+                i = te;
+                // The characters joined to the cell follow it.
+                while (i < end && b[i] === CELL_JOIN) {
+                    const l = utf8Len(b[i + 1]);
+                    for (let k = i + 1; k < i + 1 + l; k++) h = Math.imul(h ^ b[k], FNV) >>> 0;
+                    i += 1 + l;
+                }
+                h = cellTail(h, wide, c.style, c.link);
+                x++;
+                if (wide === 1) {
+                    h = cellTail(h, 2, c.style, c.link);
+                    x++;
+                }
+            }
         }
-        b1(0x1d);
+        for (; x < cols; x++) h = cellTail(h, 0, NO_STYLE, '');
+        h = Math.imul(h ^ 0x1d, FNV) >>> 0;
     }
     return h >>> 0;
 }
+
+const FNV = 16777619;
+
+// cellTail hashes what follows a cell's characters: 0x1f, its width, its style, its link, 0x1e.
+function cellTail(h, wide, st, link) {
+    h = Math.imul(h ^ 0x1f, FNV) >>> 0;
+    h = Math.imul(h ^ wide, FNV) >>> 0;
+    h = Math.imul(h ^ (st.attrs & 0xff), FNV) >>> 0;
+    h = Math.imul(h ^ (st.attrs >> 8), FNV) >>> 0;
+    h = colourHash(h, st.fg);
+    h = colourHash(h, st.bg);
+    h = colourHash(h, st.ul);
+    // The link's UTF-8, from its code points.
+    for (let i = 0; i < link.length; i++) {
+        const cp = link.codePointAt(i);
+        if (cp > 0xffff) i++;
+        if (cp < 0x80) h = Math.imul(h ^ cp, FNV) >>> 0;
+        else if (cp < 0x800) {
+            h = Math.imul(h ^ (0xc0 | (cp >> 6)), FNV) >>> 0;
+            h = Math.imul(h ^ (0x80 | (cp & 0x3f)), FNV) >>> 0;
+        } else if (cp < 0x10000) {
+            h = Math.imul(h ^ (0xe0 | (cp >> 12)), FNV) >>> 0;
+            h = Math.imul(h ^ (0x80 | ((cp >> 6) & 0x3f)), FNV) >>> 0;
+            h = Math.imul(h ^ (0x80 | (cp & 0x3f)), FNV) >>> 0;
+        } else {
+            h = Math.imul(h ^ (0xf0 | (cp >> 18)), FNV) >>> 0;
+            h = Math.imul(h ^ (0x80 | ((cp >> 12) & 0x3f)), FNV) >>> 0;
+            h = Math.imul(h ^ (0x80 | ((cp >> 6) & 0x3f)), FNV) >>> 0;
+            h = Math.imul(h ^ (0x80 | (cp & 0x3f)), FNV) >>> 0;
+        }
+    }
+    return Math.imul(h ^ 0x1e, FNV) >>> 0;
+}
+
+function colourHash(h, c) {
+    if (c === null) {
+        for (let k = 0; k < 4; k++) h = Math.imul(h, FNV) >>> 0;
+        return h;
+    }
+    h = Math.imul(h ^ c.tag, FNV) >>> 0;
+    h = Math.imul(h ^ c.r, FNV) >>> 0;
+    h = Math.imul(h ^ c.g, FNV) >>> 0;
+    return Math.imul(h ^ c.b, FNV) >>> 0;
+}
+
+const utf8Len = (c) => (c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4);
+
+// styleOf is the style of these attributes and colours (Reader.color's numbers). Frames name
+// the same few styles over and over: the last one seen at each of a few thousand places is
+// kept, so a frame of styles seen before makes none.
+const STYLE_SLOTS = 4096;
+const styleKeys = new Float64Array(STYLE_SLOTS * 2);
+const styleSeen = new Array(STYLE_SLOTS).fill(null);
+function styleOf(attrs, fg, bg, ul) {
+    const k1 = attrs * 0x4000000 + fg, k2 = bg * 0x4000000 + ul;
+    const h = Math.imul(attrs ^ Math.imul(fg, 0x9e3779b1) ^ Math.imul(bg, 0x85ebca6b) ^ Math.imul(ul, 0xc2b2ae35), 0x27d4eb2f) >>> 20;
+    const o = styleSeen[h];
+    if (o !== null && styleKeys[2 * h] === k1 && styleKeys[2 * h + 1] === k2) return o;
+    const st = Object.freeze({ attrs, fg: colourOf(fg), bg: colourOf(bg), ul: colourOf(ul) });
+    styleSeen[h] = st;
+    styleKeys[2 * h] = k1;
+    styleKeys[2 * h + 1] = k2;
+    return st;
+}
+
+function colourOf(c) {
+    if (c === 0) return null;
+    const tag = c >>> 24;
+    return tag === 1 ? Object.freeze({ tag, r: c & 0xff, g: 0, b: 0 }) : Object.freeze({ tag, r: (c >> 16) & 0xff, g: (c >> 8) & 0xff, b: c & 0xff });
+}
 const utf8 = new TextDecoder();
 
-// rune is the character at b[i] and its length in bytes, or [-1, 1] where
-// the bytes are not UTF-8: as Go's utf8.DecodeRune reads them.
-function rune(b, i) {
+// rune is the character at b[i], read no further than end, or -1 where the bytes are not
+// UTF-8, as Go's utf8.DecodeRune reads them; runeLen is then its length in bytes (1 for -1).
+// Returned apart, so that reading text makes nothing a character.
+let runeLen = 1;
+function rune(b, i, end = b.length) {
     const c0 = b[i];
-    if (c0 < 0x80) return [c0, 1];
-    const n = b.length - i;
+    runeLen = 1;
+    if (c0 < 0x80) return c0;
+    const n = end - i;
     if (c0 >= 0xc2 && c0 <= 0xdf) {
-        if (n < 2 || (b[i + 1] & 0xc0) !== 0x80) return [-1, 1];
-        return [((c0 & 0x1f) << 6) | (b[i + 1] & 0x3f), 2];
+        if (n < 2 || (b[i + 1] & 0xc0) !== 0x80) return -1;
+        runeLen = 2;
+        return ((c0 & 0x1f) << 6) | (b[i + 1] & 0x3f);
     }
     if (c0 >= 0xe0 && c0 <= 0xef) {
-        if (n < 3) return [-1, 1];
+        if (n < 3) return -1;
         const c1 = b[i + 1], c2 = b[i + 2];
         const lo = c0 === 0xe0 ? 0xa0 : 0x80, hi = c0 === 0xed ? 0x9f : 0xbf;
-        if (c1 < lo || c1 > hi || (c2 & 0xc0) !== 0x80) return [-1, 1];
-        return [((c0 & 0x0f) << 12) | ((c1 & 0x3f) << 6) | (c2 & 0x3f), 3];
+        if (c1 < lo || c1 > hi || (c2 & 0xc0) !== 0x80) return -1;
+        runeLen = 3;
+        return ((c0 & 0x0f) << 12) | ((c1 & 0x3f) << 6) | (c2 & 0x3f);
     }
     if (c0 >= 0xf0 && c0 <= 0xf4) {
-        if (n < 4) return [-1, 1];
+        if (n < 4) return -1;
         const c1 = b[i + 1], c2 = b[i + 2], c3 = b[i + 3];
         const lo = c0 === 0xf0 ? 0x90 : 0x80, hi = c0 === 0xf4 ? 0x8f : 0xbf;
-        if (c1 < lo || c1 > hi || (c2 & 0xc0) !== 0x80 || (c3 & 0xc0) !== 0x80) return [-1, 1];
-        return [((c0 & 0x07) << 18) | ((c1 & 0x3f) << 12) | ((c2 & 0x3f) << 6) | (c3 & 0x3f), 4];
+        if (c1 < lo || c1 > hi || (c2 & 0xc0) !== 0x80 || (c3 & 0xc0) !== 0x80) return -1;
+        runeLen = 4;
+        return ((c0 & 0x07) << 18) | ((c1 & 0x3f) << 12) | ((c2 & 0x3f) << 6) | (c3 & 0x3f);
     }
-    return [-1, 1];
+    return -1;
 }
+
+// varintMost is the most bytes a minimal varint of a number no greater than most takes.
+const varintMost = (most) => (most < 0x80 ? 1 : most < 0x4000 ? 2 : most < 0x200000 ? 3 : most < 0x10000000 ? 4 : most < 2 ** 35 ? 5
+    : Math.ceil(Math.log2(most + 1) / 7));
 
 const control = (c) => c < 0x20 || (c >= 0x7f && c <= 0x9f);
 
@@ -117,7 +216,7 @@ class Reader {
     // frame's numbers, 8 for an address.
     uv(most, what) {
         let x = 0;
-        const n = Math.max(Math.ceil(Math.log2(most + 1) / 7), 1);
+        const n = varintMost(most);
         for (let i = 0; i < n; i++) {
             const c = this.u8();
             x += (c & 0x7f) * 2 ** (7 * i);
@@ -166,30 +265,37 @@ class Reader {
     }
 
     bytes(n) {
+        const at = this.skip(n);
+        return this.b.subarray(at, this.at);
+    }
+
+    // skip passes n bytes and says where they began.
+    skip(n) {
         if (this.b.length - this.at < n) this.fail('ends early');
-        const s = this.b.subarray(this.at, this.at + n);
+        const at = this.at;
         this.at += n;
-        return s;
+        return at;
     }
 
     text(most, what) {
         const b = this.bytes(this.uv(most, `${what} length`));
         for (let i = 0; i < b.length;) {
-            const [c, size] = rune(b, i);
+            const c = rune(b, i);
             if (c < 0) this.fail(`${what} is not UTF-8`);
             if (control(c)) this.fail(`${what} holds a control character`);
-            i += size;
+            i += runeLen;
         }
         return utf8.decode(b);
     }
 
+    // color reads a colour as a number: 0 none, 1 << 24 and a palette index, 2 << 24 and RGB.
     color(what) {
         const tag = this.u8();
-        if (tag === 0) return null;
-        if (tag === 1) return { tag: 1, r: this.u8(), g: 0, b: 0 };
+        if (tag === 0) return 0;
+        if (tag === 1) return 0x1000000 | this.u8();
         if (tag === 2) {
-            const b = this.bytes(3);
-            return { tag: 2, r: b[0], g: b[1], b: b[2] };
+            const at = this.skip(3), b = this.b;
+            return 0x2000000 | (b[at] << 16) | (b[at + 1] << 8) | b[at + 2];
         }
         this.fail(`${what} colour of kind ${tag}`);
     }
@@ -202,7 +308,7 @@ class Reader {
         for (let i = 0; i < nstyles; i++) {
             const attrs = this.uv(ATTRS_KNOWN, 'attributes');
             const fg = this.color('fg'), bg = this.color('bg'), ul = this.color('underline');
-            styles.push(Object.freeze({ attrs, fg, bg, ul }));
+            styles.push(styleOf(attrs, fg, bg, ul));
         }
         const nlinks = this.uv(cells, 'links');
         const links = [];
@@ -214,42 +320,43 @@ class Reader {
         return [styles, links];
     }
 
-    // line reads a row's flags and runs, which must fit the row from column col.
+    // line reads a row's flags and runs, which must fit the row from column col. The row keeps
+    // its runs as the frame's own bytes: nothing is made for a run or a character.
     line(col, cols, styles, links) {
         const flags = this.u8();
         if (flags & ~ROW_FLAGS_KNOWN) this.fail(`unknown row flags ${flags}`);
         const nruns = this.uv(cols, 'runs');
-        const runs = [];
+        const begin = this.at;
         for (let i = 0; i < nruns; i++) {
-            const si = this.uv(styles.length, 'style');
-            const li = this.uv(links.length, 'link');
+            this.uv(styles.length, 'style');
+            this.uv(links.length, 'link');
             const n = this.uv((cols - col) * RUN_TEXT_MAX, 'run length');
-            const text = this.bytes(n);
+            const at = this.skip(n);
             if (n === 0) this.fail('an empty run');
-            const w = runWidth(text);
+            const w = runWidth(this.b, at, this.at);
             if (w < 0) this.fail("a run's cells are not well formed");
             if (col + w > cols) this.fail(`a row of more than ${cols} columns`);
             col += w;
-            runs.push({ style: si ? styles[si - 1] : NO_STYLE, link: li ? links[li - 1] : '', text });
         }
-        return { flags, runs };
+        return new Line(flags, nruns, this.b.subarray(begin, this.at), styles, links);
     }
 }
 
-// runWidth is the columns of a run's cells, or -1 when they are not well formed.
-function runWidth(b) {
+// runWidth is the columns of the cells in b from start to end, or -1 when they are not well
+// formed.
+function runWidth(b, start, end) {
     let w = 0, joinable = false, joined = 0;
-    for (let i = 0; i < b.length;) {
+    for (let i = start; i < end;) {
         const m = b[i];
         if (m === CELL_EMPTY || m === CELL_HEAD) {
             i++; w++; joinable = false;
             continue;
         }
         if (m === CELL_WIDE || m === CELL_JOIN) {
-            if (i + 1 >= b.length) return -1;
-            const [c, size] = rune(b, i + 1);
+            if (i + 1 >= end) return -1;
+            const c = rune(b, i + 1, end);
             if (c < 0 || control(c)) return -1;
-            i += 1 + size;
+            i += 1 + runeLen;
             if (m === CELL_WIDE) {
                 w += 2; joinable = true; joined = 0;
                 continue;
@@ -259,14 +366,81 @@ function runWidth(b) {
             continue;
         }
         if (m < 0x20) return -1;
-        const [c, size] = rune(b, i);
+        const c = rune(b, i, end);
         if (c < 0 || control(c)) return -1;
-        i += size; w++; joinable = true; joined = 0;
+        i += runeLen; w++; joinable = true; joined = 0;
     }
     return w;
 }
 
-const EMPTY_LINE = Object.freeze({ flags: 0, runs: Object.freeze([]) });
+// A Line is a row: its flags, and its runs as the frame sent them, n of them in bytes: for
+// each, the style's and the link's number in the frame's tables (0 none), the length of its
+// cells' bytes, and those. Runs reads them in turn.
+export class Line {
+    constructor(flags, n, bytes, styles, links) {
+        this.flags = flags;
+        this.n = n;
+        this.bytes = bytes;
+        this.styles = styles;
+        this.links = links;
+    }
+
+    // runs is the runs as {style, link, text}, made when asked: for readers that are not hot.
+    get runs() {
+        const out = [];
+        for (const c = new Runs().of(this); c.next();) out.push({ style: c.style, link: c.link, text: this.bytes.subarray(c.start, c.end) });
+        return out;
+    }
+}
+
+// Runs walks a line's runs, one object for any number of lines: of(line), then while next(),
+// style, link and the run's cells in line.bytes from start to end.
+export class Runs {
+    constructor() {
+        this.line = null;
+        this.b = null;
+        this.at = 0;
+        this.left = 0;
+        this.style = NO_STYLE;
+        this.link = '';
+        this.start = 0;
+        this.end = 0;
+    }
+
+    of(line) {
+        this.line = line;
+        this.b = line.bytes;
+        this.at = 0;
+        this.left = line.n;
+        return this;
+    }
+
+    next() {
+        if (this.left === 0) return false;
+        this.left--;
+        const si = this.uv(), li = this.uv(), n = this.uv();
+        this.style = si ? this.line.styles[si - 1] : NO_STYLE;
+        this.link = li ? this.line.links[li - 1] : '';
+        this.start = this.at;
+        this.at += n;
+        this.end = this.at;
+        return true;
+    }
+
+    // A varint the reader has already held to its bounds.
+    uv() {
+        let x = 0, s = 1, c;
+        do {
+            c = this.b[this.at++];
+            x += (c & 0x7f) * s;
+            s *= 128;
+        } while (c >= 0x80);
+        return x;
+    }
+}
+
+const DIGEST_RUNS = new Runs();
+const EMPTY_LINE = Object.freeze(new Line(0, 0, new Uint8Array(0), [], []));
 
 // A RowView is a reader's screen: what the frames read so far make of it.
 export class RowView {
@@ -359,7 +533,7 @@ export class RowView {
                 if (y <= last) r.fail(`row ${y} out of order or twice`);
                 last = y;
                 const p = r.line(x, cols, styles, links);
-                if (p.runs.length === 0) r.fail('an empty patch');
+                if (p.n === 0) r.fail('an empty patch');
                 const l = splice(lines[y], x, p);
                 if (!l) r.fail(`a patch of row ${y} at column ${x} inside a wide character`);
                 lines[y] = l;
@@ -392,82 +566,173 @@ export function frameHead(frame) {
     }
 }
 
-// toks is a line's cells: where each is, how wide, its style and link, and
-// its bytes with the characters joined to it.
-function toks(line) {
-    const out = [];
-    let x = 0;
-    for (const run of line.runs) {
-        const b = run.text;
-        for (let i = 0; i < b.length;) {
-            const m = b[i];
-            if (m === CELL_JOIN) {
-                const [, size] = rune(b, i + 1);
-                const t = out[out.length - 1];
-                t.b = b.subarray(t.start, i + 1 + size);
-                i += 1 + size;
-                continue;
-            }
-            let n = 1, w = 1;
-            if (m === CELL_WIDE) {
-                n = 1 + rune(b, i + 1)[1];
-                w = 2;
-            } else if (m !== CELL_EMPTY && m !== CELL_HEAD) {
-                n = rune(b, i)[1];
-            }
-            out.push({ col: x, w, style: run.style, link: run.link, start: i, b: b.subarray(i, i + n) });
-            i += n;
-            x += w;
-        }
+// Tokens is a line's cells in reused arrays: for each, where its bytes start and end (the
+// characters joined to it among them), its column, its width and its run; and each run's style
+// and link. Patches read lines into two of them, so that a patch makes nothing a cell.
+class Tokens {
+    constructor() {
+        this.n = 0;
+        this.start = new Int32Array(64);
+        this.end = new Int32Array(64);
+        this.col = new Int32Array(64);
+        this.w = new Uint8Array(64);
+        this.run = new Int32Array(64);
+        this.style = [];
+        this.link = [];
+        this.cursor = new Runs();
     }
-    return out;
+
+    read(line) {
+        this.n = 0;
+        let x = 0, r = 0;
+        const b = line.bytes;
+        for (const c = this.cursor.of(line); c.next(); r++) {
+            this.style[r] = c.style;
+            this.link[r] = c.link;
+            for (let i = c.start; i < c.end;) {
+                const m = b[i];
+                let w = 1, size = 1;
+                if (m === CELL_WIDE) {
+                    w = 2;
+                    size = 1 + utf8Len(b[i + 1]);
+                } else if (m !== CELL_EMPTY && m !== CELL_HEAD) {
+                    size = utf8Len(m);
+                }
+                let e = i + size;
+                while (e < c.end && b[e] === CELL_JOIN) e += 1 + utf8Len(b[e + 1]);
+                this.push(i, e, x, w, r);
+                x += w;
+                i = e;
+            }
+        }
+        return this;
+    }
+
+    push(start, end, col, w, run) {
+        const k = this.n++;
+        if (k === this.start.length) {
+            const grow = (a) => {
+                const b = new a.constructor(a.length * 2);
+                b.set(a);
+                return b;
+            };
+            this.start = grow(this.start); this.end = grow(this.end); this.col = grow(this.col); this.w = grow(this.w); this.run = grow(this.run);
+        }
+        this.start[k] = start; this.end[k] = end; this.col[k] = col; this.w[k] = w; this.run[k] = run;
+    }
+
+    // boundary says whether no cell lies across column x.
+    boundary(x) {
+        for (let k = 0; k < this.n; k++) if (this.col[k] < x && x < this.col[k] + this.w[k]) return false;
+        return true;
+    }
 }
 
-const boundary = (ts, x) => ts.every((t) => !(t.col < x && x < t.col + t.w));
-const EMPTY_CELL = Uint8Array.of(CELL_EMPTY);
+const OLD = new Tokens(), PATCH = new Tokens();
+
+// LineWriter writes the runs of a new line into one growing buffer, and the styles and links
+// they use into the line's own tables.
+class LineWriter {
+    constructor() {
+        this.b = new Uint8Array(1024);
+        this.len = 0;
+        this.n = 0;
+        this.styles = null;
+        this.links = null;
+    }
+
+    begin() {
+        this.len = 0;
+        this.n = 0;
+        this.styles = [];
+        this.links = [];
+    }
+
+    room(k) {
+        if (this.len + k <= this.b.length) return;
+        const b = new Uint8Array(Math.max(this.b.length * 2, this.len + k));
+        b.set(this.b.subarray(0, this.len));
+        this.b = b;
+    }
+
+    uv(x) {
+        this.room(8);
+        while (x >= 0x80) {
+            this.b[this.len++] = (x % 0x80) | 0x80;
+            x = Math.floor(x / 0x80);
+        }
+        this.b[this.len++] = x;
+    }
+
+    // run writes a run of style st and link lk whose cells are src from start to end.
+    run(st, lk, src, start, end) {
+        if (end <= start) return;
+        let si = 0, li = 0;
+        if (st !== NO_STYLE) {
+            si = this.styles.indexOf(st) + 1;
+            if (si === 0) si = this.styles.push(st);
+        }
+        if (lk !== '') {
+            li = this.links.indexOf(lk) + 1;
+            if (li === 0) li = this.links.push(lk);
+        }
+        this.uv(si);
+        this.uv(li);
+        this.uv(end - start);
+        this.room(end - start);
+        this.b.set(src.subarray(start, end), this.len);
+        this.len += end - start;
+        this.n++;
+    }
+
+    // blanks writes a run of n empty cells of no style.
+    blanks(n) {
+        if (n <= 0) return;
+        this.uv(0);
+        this.uv(0);
+        this.uv(n);
+        this.room(n);
+        this.b.fill(CELL_EMPTY, this.len, this.len + n);
+        this.len += n;
+        this.n++;
+    }
+
+    end(flags) {
+        return new Line(flags, this.n, this.b.slice(0, this.len), this.styles, this.links);
+    }
+}
+
+const WRITER = new LineWriter();
+
+// runsOf writes the cells of t from k to j (not included), a run at a time.
+function runsOf(w, t, src, k, j) {
+    while (k < j) {
+        const r = t.run[k];
+        let e = k;
+        while (e < j && t.run[e] === r) e++;
+        w.run(t.style[r], t.link[r], src, t.start[k], t.end[e - 1]);
+        k = e;
+    }
+}
 
 // splice is old with p's cells from column x, and p's flags; null when an end
 // of p falls inside a wide character of old.
 function splice(old, x, p) {
-    const ot = toks(old), pt = toks(p);
-    const last = pt[pt.length - 1];
-    const end = x + last.col + last.w;
-    if (!boundary(ot, x) || !boundary(ot, end)) return null;
-    const out = [];
-    let at = 0;
-    for (const t of ot) {
-        if (t.col < x) {
-            out.push(t);
-            at = t.col + t.w;
-        }
-    }
-    for (; at < x; at++) out.push({ style: NO_STYLE, link: '', b: EMPTY_CELL });
-    for (const t of pt) out.push(t);
-    for (const t of ot) if (t.col >= end) out.push(t);
-    const runs = [];
-    let cur = null, parts = [];
-    const close = () => {
-        if (!cur) return;
-        const n = parts.reduce((a, q) => a + q.length, 0);
-        const text = new Uint8Array(n);
-        let o = 0;
-        for (const q of parts) { text.set(q, o); o += q.length; }
-        runs.push({ style: cur.style, link: cur.link, text });
-    };
-    for (const t of out) {
-        if (!cur || !sameStyle(cur.style, t.style) || cur.link !== t.link) {
-            close();
-            cur = { style: t.style, link: t.link };
-            parts = [];
-        }
-        parts.push(t.b);
-    }
-    close();
-    return { flags: p.flags, runs };
+    const ot = OLD.read(old), pt = PATCH.read(p);
+    const end = x + pt.col[pt.n - 1] + pt.w[pt.n - 1];
+    if (!ot.boundary(x) || !ot.boundary(end)) return null;
+    const w = WRITER;
+    w.begin();
+    let k = 0, at = 0;
+    while (k < ot.n && ot.col[k] < x) k++;
+    runsOf(w, ot, old.bytes, 0, k);
+    if (k > 0) at = ot.col[k - 1] + ot.w[k - 1];
+    w.blanks(x - at);
+    runsOf(w, pt, p.bytes, 0, pt.n);
+    while (k < ot.n && ot.col[k] < end) k++;
+    runsOf(w, ot, old.bytes, k, ot.n);
+    return w.end(p.flags);
 }
-
-const sameColor = (a, b) => (a === b) || (a !== null && b !== null && a.tag === b.tag && a.r === b.r && a.g === b.g && a.b === b.b);
-const sameStyle = (a, b) => a === b || (a.attrs === b.attrs && sameColor(a.fg, b.fg) && sameColor(a.bg, b.bg) && sameColor(a.ul, b.ul));
 
 // cells is a line as cols cells: {text, wide, style, link}, wide being 0 a
 // narrow cell, 1 the first column of a wide one, 2 its second, 3 the empty
@@ -476,13 +741,13 @@ export function cells(line, cols) {
     const out = [];
     for (let x = 0; x < cols; x++) out.push({ text: '', wide: 0, style: NO_STYLE, link: '' });
     let x = 0;
-    for (const run of line.runs) {
-        const b = run.text;
+    const b = line.bytes;
+    for (const run = new Runs().of(line); run.next();) {
         // A run fits its row (apply saw to it), and a character joined to the
         // row's last cell comes after the column past it.
-        for (let i = 0; i < b.length;) {
+        for (let i = run.start; i < run.end;) {
             if (b[i] === CELL_JOIN) {
-                const [, size] = rune(b, i + 1);
+                const size = utf8Len(b[i + 1]);
                 let p = out[x - 1];
                 if (p.wide === 2) p = out[x - 2];
                 p.text += utf8.decode(b.subarray(i + 1, i + 1 + size));
@@ -498,14 +763,14 @@ export function cells(line, cols) {
             } else if (m === CELL_HEAD) {
                 c.wide = 3; i++; x++;
             } else if (m === CELL_WIDE) {
-                const [, size] = rune(b, i + 1);
+                const size = utf8Len(b[i + 1]);
                 c.text = utf8.decode(b.subarray(i + 1, i + 1 + size));
                 i += 1 + size;
                 c.wide = 1;
                 if (x + 1 < cols) Object.assign(out[x + 1], { wide: 2, style: run.style, link: run.link });
                 x += 2;
             } else {
-                const [, size] = rune(b, i);
+                const size = utf8Len(m);
                 c.text = utf8.decode(b.subarray(i, i + size));
                 i += size; x++;
             }
