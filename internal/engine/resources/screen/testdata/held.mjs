@@ -7,6 +7,8 @@
 // { whole, attached }, each the visible rows as lists of [chars, width].
 //
 //   node held.mjs CASES.json
+//
+// Each row starts with its wrap flag.
 import { readFileSync } from 'node:fs';
 import { SNAPSHOT_END, SNAPSHOT_RESET } from '../../../../control/web/term.js';
 import { frameTerminal, write } from '../../../../vtfidelity/frame.mjs';
@@ -19,7 +21,8 @@ function screen(term) {
     const rows = [];
     for (let y = 0; y < term.rows; y++) {
         const line = buf.getLine(buf.baseY + y);
-        const cells = [];
+        // The row's wrap flag first, as a cell of its own.
+        const cells = [[line.isWrapped ? 'wrapped' : '', 0]];
         for (let x = 0; x < term.cols; x++) {
             const c = line.getCell(x);
             cells.push([c.getChars(), c.getWidth()]);

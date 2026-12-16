@@ -130,3 +130,62 @@ func TestFramesAttachments(t *testing.T) {
 	}
 	plain.mu.Unlock()
 }
+
+// History through the engine: an ask on a stream of frames goes to the holder, and its answer
+// comes back on tag 6 in pieces, a view's as well.
+func TestFramesHistoryThroughTheEngine(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("history")
+	ty := e.attachFrames(id, provider.AttachControl)
+	vw := e.attachFrames(id, provider.AttachView)
+	var mu sync.Mutex
+	got := map[*TermStream][]screen.Answer{}
+	read := func(s *TermStream) {
+		var buf []byte
+		for {
+			p, err := s.NextDAT()
+			if err != nil {
+				return
+			}
+			if p[0] == wire.TagFrames && s.view && p[1] == 1 {
+				s.ViewFrameWritten()
+			}
+			if p[0] != wire.TagHistory {
+				continue
+			}
+			buf = append(buf, p[2:]...)
+			if p[1] != 1 {
+				continue
+			}
+			a, err := screen.DecodeAnswer(buf)
+			buf = nil
+			if err != nil {
+				t.Errorf("an answer refused: %v", err)
+				return
+			}
+			mu.Lock()
+			got[s] = append(got[s], a)
+			mu.Unlock()
+		}
+	}
+	go read(ty)
+	go read(vw)
+	_, _ = ty.Write([]byte("for i in $(seq 1 500); do echo engine history $i; done\r"))
+	for _, s := range []*TermStream{ty, vw} {
+		if !eventually(15*time.Second, func() bool {
+			s.FramesAsk(screen.EncodeAsk(screen.Ask{Kind: screen.AskFind, ID: 9, Needle: "engine history 250"}))
+			time.Sleep(200 * time.Millisecond)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, a := range got[s] {
+				if a.ID == 9 && len(a.Hits) > 0 {
+					return true
+				}
+			}
+			return false
+		}) {
+			t.Fatalf("no hit for the view %v", s.view)
+		}
+	}
+}

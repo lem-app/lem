@@ -201,12 +201,8 @@ func TestRowsWithoutAcksStopAtTheBound(t *testing.T) {
 }
 
 // The tests' counted screen makes frames as the emulator's does.
-func (c *counted) Frame(epoch, since uint64) ([]byte, uint64, error) {
-	return c.Screen.(framer).Frame(epoch, since)
-}
-
-func (c *counted) FrameNow(epoch, since uint64) ([]byte, uint64, error) {
-	return c.Screen.(framer).FrameNow(epoch, since)
+func (c *counted) FrameWith(epoch, since uint64, fresh, digest bool) ([]byte, uint64, error) {
+	return c.Screen.(framer).FrameWith(epoch, since, fresh, digest)
 }
 
 func (c *counted) Whole(epoch, since uint64) bool { return c.Screen.(framer).Whole(epoch, since) }
@@ -220,13 +216,10 @@ type fakeFramer struct {
 	made  int
 }
 
-func (f *fakeFramer) Frame(epoch, since uint64) ([]byte, uint64, error) {
+func (f *fakeFramer) FrameWith(epoch, since uint64, fresh, digest bool) ([]byte, uint64, error) {
 	f.seq++
 	f.made++
 	return make([]byte, f.size), f.seq, nil
-}
-func (f *fakeFramer) FrameNow(epoch, since uint64) ([]byte, uint64, error) {
-	return f.Frame(epoch, since)
 }
 func (f *fakeFramer) Whole(epoch, since uint64) bool { return f.whole }
 func (f *fakeFramer) Epoch() uint64                  { return 7 }
@@ -368,4 +361,10 @@ func TestRowsPiecesWithOtherMessagesBetween(t *testing.T) {
 	if !slices.Equal(kinds, []EventKind{EventRows, EventSize, EventRows}) || string(data) != "abc" {
 		t.Fatalf("%v %q", kinds, data)
 	}
+}
+
+// And it answers history and find as the emulator's does.
+func (c *counted) Page(a screen.Ask) (screen.Answer, error) { return c.Screen.(historyScreen).Page(a) }
+func (c *counted) NewFind(needle string) *screen.Find {
+	return c.Screen.(historyScreen).NewFind(needle)
 }

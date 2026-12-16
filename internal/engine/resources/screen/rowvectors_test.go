@@ -59,7 +59,7 @@ func scenario(t *testing.T, name string, cols, rows uint16, steps ...string) acc
 			// The end of a character or a string is known at the next byte.
 			s.Write([]byte(step + "\x1b[m"))
 		}
-		f, _, err := s.frame(v.Epoch, v.Seq, true, false)
+		f, _, err := s.frame(v.Epoch, v.Seq, true, false, false)
 		if err != nil || f == nil {
 			t.Fatalf("%s: no frame after %q: %v", name, step, err)
 		}
@@ -116,6 +116,51 @@ func makeVectors(t *testing.T) rowVectors {
 	edit := func(f []byte, fn func([]byte) []byte) []byte { return fn(bytes.Clone(f)) }
 	none := []string{}
 	one := base.Frames[:1]
+	// A change whose digest is not what the rows hash to: taken, and the view marked wrong,
+	// and wrong it stays until a whole frame. Readers hold this case to each other by the
+	// views' canons, which carry wrong.
+	{
+		bad := edit(next, func(b []byte) []byte {
+			// The digest comes after the head: version, flags, epoch, seq, base, cols, rows,
+			// cursor x, y, flags, shape, modes, mouse, kitty.
+			if b[1]&flagDigest == 0 {
+				t.Fatal("the vectors' change has no digest")
+			}
+			r := &frameReader{b: b}
+			r.u8()
+			r.u8()
+			r.u64()
+			for range 6 {
+				r.uv(1<<35-1, "")
+			}
+			r.u8()
+			r.u8()
+			r.uv(modesKnown, "")
+			r.u8()
+			r.u8()
+			b[r.at] ^= 0xff
+			return b
+		})
+		var v View
+		for i, f := range append([]string{base.Frames[0], hex.EncodeToString(bad)}, base.Frames[2:]...) {
+			b, _ := hex.DecodeString(f)
+			if err := v.Apply(b); err != nil {
+				t.Fatalf("a wrong digest: frame %d refused: %v", i, err)
+			}
+		}
+		if !v.Wrong {
+			t.Fatal("a wrong digest left the view right")
+		}
+		frames := append([]string{base.Frames[0], hex.EncodeToString(bad)}, base.Frames[2:]...)
+		var w View
+		var digests []string
+		for _, f := range frames {
+			b, _ := hex.DecodeString(f)
+			_ = w.Apply(b)
+			digests = append(digests, w.digest())
+		}
+		vs.Accepted = append(vs.Accepted, acceptedVector{Name: "a change whose digest is wrong", Frames: frames, Digests: digests})
+	}
 	refuse("empty", none, nil)
 	refuse("version 2", none, edit(key, func(b []byte) []byte { b[0] = 2; return b }))
 	refuse("an unknown flag", none, edit(key, func(b []byte) []byte { b[1] |= 32; return b }))

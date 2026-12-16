@@ -221,6 +221,11 @@ const (
 	// On a subscription of frames (ViewRows, TypeRows), in place of snapshots and output: a
 	// piece of a frame of the row stream, Last on its last.
 	EventRows
+	// On a subscription of frames: a piece of an answer of history or find (View.Ask), Last
+	// on its last.
+	EventRowsAnswer
+	// On a subscription of frames: the program rang the bell.
+	EventBell
 )
 
 type Event struct {
@@ -447,6 +452,16 @@ func (v *View) next() (Event, error) {
 				return Event{}, fmt.Errorf("%w: a frame that is not understood", ErrUnreachable)
 			}
 			return Event{Kind: EventRows, Data: body[1:], Last: body[0] == 1}, nil
+		case msgBell:
+			if len(body) != 0 || v.snap != nil {
+				return Event{}, fmt.Errorf("%w: a bell that is not understood", ErrUnreachable)
+			}
+			return Event{Kind: EventBell}, nil
+		case msgRowsAnswer:
+			if len(body) < 1 || body[0] > 1 || v.snap != nil {
+				return Event{}, fmt.Errorf("%w: an answer that is not understood", ErrUnreachable)
+			}
+			return Event{Kind: EventRowsAnswer, Data: body[1:], Last: body[0] == 1}, nil
 		case msgOutput:
 			if v.snap != nil {
 				return Event{}, fmt.Errorf("%w: output inside a snapshot", ErrUnreachable)

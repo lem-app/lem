@@ -35,8 +35,9 @@ import (
 //
 // A frame with a digest (flag 8) says what the reader's rows hash to once it is applied: an
 // FNV-1a of 32 bits over each row's flags and each cell's characters, width, style and link
-// (digestOf). A reader whose rows differ marks its view wrong, and asks for a whole frame.
-// The engine sends one about once a second.
+// (digestOf). It leaves out the cursor, the modes, the title, the status and the colours. A
+// reader whose rows differ marks its view wrong until a whole frame comes, and asks for one.
+// Each reader is sent one at least every second while frames come.
 //
 // colours (flag 16) are what the program set of the colours: the default foreground and
 // background, the cursor's, and the palette entries it changed, in ascending order. They
@@ -491,8 +492,10 @@ func (v *View) Apply(frame []byte) error {
 	if r.at != len(frame) {
 		return refuse("%d bytes after the frame", len(frame)-r.at)
 	}
+	// Wrong until a whole frame comes: a frame without a digest says nothing either way.
+	wrong := v.Wrong && !key
 	*v = View{Epoch: epoch, Seq: seq, Cols: cols, Rows: rows, Cursor: cur, Modes: modes, Mouse: mouse, Kitty: kitty, Title: title, Status: status, Colours: colours, Lines: lines}
-	v.Wrong = flags&flagDigest != 0 && digestOf(lines, cols) != digest
+	v.Wrong = wrong || flags&flagDigest != 0 && digestOf(lines, cols) != digest
 	return nil
 }
 

@@ -50,7 +50,10 @@ func FuzzRowFrame(f *testing.F) {
 				t.Fatalf("a view of %dx%d with %d lines", v.Cols, v.Rows, len(v.Lines))
 			}
 			var again View
-			if err := again.Apply(keyFrameOf(v)); err != nil || again.canon() != v.canon() {
+			// A whole frame makes a view right: wrong is the only thing it may change.
+			err := again.Apply(keyFrameOf(v))
+			again.Wrong = v.Wrong
+			if err != nil || again.canon() != v.canon() {
 				t.Fatalf("a view sent whole is not itself: %v", err)
 			}
 		}

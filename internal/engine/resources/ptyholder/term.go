@@ -235,12 +235,17 @@ type term struct {
 	sizeAsk *sizeAsk
 	sizing  bool
 	// The copies passed on since copyAt.
-	copies   int
-	copyAt   time.Time
-	running  bool
-	lost     bool
-	exitCode *int
-	signal   string
+	copies  int
+	copyAt  time.Time
+	running bool
+	lost    bool
+	// When a bell last went to subscribers of frames (rows.go).
+	bellAt time.Time
+	// A guest's find runs (history.go): one at a time a terminal, and when the last began.
+	guestFind   bool
+	guestFindAt time.Time
+	exitCode    *int
+	signal      string
 
 	// life orders the collecting of the shell against every signal sent by number. The shell
 	// is collected only with life held, so while life is held and reaped is false the shell,
@@ -276,8 +281,10 @@ type sub struct {
 	view bool
 	// The engine attached it for a guest.
 	guest bool
-	// Sent frames of the screen in place of snapshots and output (rows.go); set before run.
-	rows *rowPump
+	// Sent frames of the screen in place of snapshots and output (rows.go), and answers of
+	// history and find (history.go); set before run.
+	rows  *rowPump
+	asker *asker
 
 	// All under t.mu.
 	// A snapshot on its way: sent before anything in q, and never dropped for it. shotAt is
@@ -817,6 +824,7 @@ func (t *term) feed(p []byte) {
 	}
 	fs := outFrames(out)
 	copies := t.copyFrames(e.Clipboard)
+	bell := t.rang(e.Bells)
 	// Typists first: what they need, viewers make room for.
 	for _, view := range []bool{false, true} {
 		for s := range t.subs {
@@ -826,6 +834,9 @@ func (t *term) feed(p []byte) {
 			if s.rows != nil {
 				// A frame may be due: the screen has the output.
 				s.poke()
+				if bell {
+					s.ring()
+				}
 			} else if s.stale {
 				s.poke() // a snapshot may be possible now
 				continue

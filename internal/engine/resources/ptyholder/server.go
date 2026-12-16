@@ -805,6 +805,13 @@ func attach(c io.ReadWriter, b backend, h helloMsg, logf func(string, ...any)) {
 			}
 			continue
 		}
+		if rs, ok := sb.(rowsSub); ok && typ == msgRowsAsk {
+			if !rs.ask(body) {
+				refuse(c, errf(CodeInvalid, "not an ask of history or find"))
+				return
+			}
+			continue
+		}
 		// A viewer's connection carries nothing towards the terminal: there is no message it
 		// may send, so whatever arrives is refused before it is looked at.
 		if view {

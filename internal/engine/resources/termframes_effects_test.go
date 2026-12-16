@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package resources
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// effects reads a stream of frames for its copies and bells, and keeps its frames applied.
+type effects struct {
+	mu     sync.Mutex
+	r      *frameReader
+	copies []string
+	bells  int
+}
+
+func readEffects(t *testing.T, s *TermStream) *effects {
+	e := &effects{r: &frameReader{}}
+	go func() {
+		var fb, cb []byte
+		for {
+			p, err := s.NextDAT()
+			if err != nil {
+				return
+			}
+			switch p[0] {
+			case wire.TagFrames:
+				fb = append(fb, p[2:]...)
+				if p[1] != 1 {
+					continue
+				}
+				e.r.mu.Lock()
+				err := e.r.v.Apply(fb)
+				seq := e.r.v.Seq
+				e.r.mu.Unlock()
+				fb = nil
+				if err != nil {
+					t.Errorf("a frame refused: %v", err)
+					return
+				}
+				if s.view {
+					s.ViewFrameWritten()
+				} else {
+					s.AckFrame(seq, 16*time.Millisecond, false)
+				}
+			case wire.TagFramesCopy:
+				cb = append(cb, p[2:]...)
+				if p[1] == 1 {
+					e.mu.Lock()
+					e.copies = append(e.copies, string(cb))
+					e.mu.Unlock()
+					cb = nil
+				}
+			case wire.TagFramesBell:
+				e.mu.Lock()
+				e.bells++
+				e.mu.Unlock()
+			}
+		}
+	}()
+	return e
+}
+
+func (e *effects) state() ([]string, int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.copies...), e.bells
+}
+
+func (e *env) guestAttachFrames(id, share string, p protocol.Principal, mode provider.AttachMode) *TermStream {
+	e.t.Helper()
+	act := protocol.ActTerminalAttach
+	if mode == provider.AttachView {
+		act = protocol.ActTerminalView
+	}
+	s, err := e.m.openTerminal(WithFrames(context.Background(), []int{1}, 0, 0), e.guestLease(p, share, trm(id), act), trm(id), mode, 80, 24)
+	if err != nil {
+		e.t.Fatalf("guest attach %s: %v", id, err)
+	}
+	e.t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+// A program's copy on streams of frames, under the byte stream's rule. The planted attacks,
+// each with a copy the program makes a moment after a key: a view, a second tab of the owner's
+// that nobody typed in, a guest that can type and typed the command itself, and a tab that
+// attaches again after the copy. The controls: only the owner's tab that typed gets it.
+func TestFramesCopyGoesOnlyToTheOwnersTabThatTyped(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("copies")
+	mine := e.attachFrames(id, provider.AttachControl)
+	other := e.attachFrames(id, provider.AttachControl)
+	view := e.attachFrames(id, provider.AttachView)
+	me, oe, ve := readEffects(t, mine), readEffects(t, other), readEffects(t, view)
+	_, _ = mine.Write([]byte(copyLine("0.1", "mine")))
+	if !eventually(15*time.Second, func() bool { c, _ := me.state(); return len(c) == 1 }) {
+		t.Fatal("the tab that typed got no copy")
+	}
+	if c, _ := me.state(); c[0] != "mine" {
+		t.Fatalf("the copy is %q", c[0])
+	}
+	time.Sleep(500 * time.Millisecond)
+	for name, x := range map[string]*effects{"a second tab": oe, "a view": ve} {
+		if c, _ := x.state(); len(c) != 0 {
+			t.Errorf("%s was sent the copy", name)
+		}
+	}
+	// A tab that attaches again, from the frame it held, is sent no copy made before.
+	again := e.attachFrames(id, provider.AttachControl)
+	ae := readEffects(t, again)
+	time.Sleep(500 * time.Millisecond)
+	if c, _ := ae.state(); len(c) != 0 {
+		t.Error("a tab that attached after the copy was sent it")
+	}
+	// A guest who can type, and typed the line itself.
+	guest := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}
+	if e.grantShare(shrB, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	g := e.guestAttachFrames(id, shrB, guest, provider.AttachControl)
+	ge := readEffects(t, g)
+	_, _ = g.Write([]byte(copyLine("0.1", "theirs")))
+	if !eventually(15*time.Second, func() bool { return ge.r.has("copied-42") }) {
+		t.Fatal("the guest's line did not run")
+	}
+	time.Sleep(500 * time.Millisecond)
+	for name, x := range map[string]*effects{"the guest": ge, "the owner's tab": me, "a second tab": oe} {
+		if c, _ := x.state(); len(c) > 0 && strings.Contains(strings.Join(c, ","), "theirs") {
+			t.Errorf("%s was sent a copy made after a guest typed", name)
+		}
+	}
+}
+
+// The bell on streams of frames: at most one in 200 ms, to typists and views alike, and none to
+// a tab that attaches after it.
+func TestFramesBellIsRatedAndNeverReplayed(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("bells")
+	ty := e.attachFrames(id, provider.AttachControl)
+	vw := e.attachFrames(id, provider.AttachView)
+	te, ve := readEffects(t, ty), readEffects(t, vw)
+	_, _ = ty.Write([]byte("for i in $(seq 1 50); do printf '\\a'; sleep 0.01; done; echo rung$((6*7))\r"))
+	if !eventually(15*time.Second, func() bool { return te.r.has("rung42") }) {
+		t.Fatal("the bells did not ring")
+	}
+	time.Sleep(300 * time.Millisecond)
+	_, tb := te.state()
+	_, vb := ve.state()
+	// Fifty bells over at least half a second: at most one in 200 ms.
+	if tb == 0 || vb == 0 || tb > 8 || vb > 8 {
+		t.Fatalf("bells: %d to the typist, %d to the view", tb, vb)
+	}
+	late := readEffects(t, e.attachFrames(id, provider.AttachView))
+	time.Sleep(500 * time.Millisecond)
+	if _, b := late.state(); b != 0 {
+		t.Fatalf("a tab attached after the bells was sent %d", b)
+	}
+	t.Logf("fifty bells: %d to the typist, %d to the view", tb, vb)
+}

@@ -42,3 +42,12 @@ func (v *View) Ack(seq uint64, draw time.Duration, whole bool) error {
 	}
 	return nil
 }
+
+// Ask passes an ask of history or find (screen.Ask's form) to the holder; its answer comes
+// as EventRowsAnswer.
+func (v *View) Ask(body []byte) error {
+	if _, err := v.conn.Write(frame(msgRowsAsk, body)); err != nil {
+		return fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	return nil
+}

@@ -527,6 +527,15 @@ Off unless both ask. The first frame comes whether or not anything changed.
 |---|---|---|
 | 10 frames | engine→frame | last u8 (1 on a frame's last piece), then a piece of a frame of the row stream (`protocol/vectors/rows-v1.json`); at most 32 KiB with its head |
 | 11 frames ack | frame→engine | exactly 12 bytes: seq u64, the frame drawn; draw u16, how often the frame draws, in milliseconds; flags u8 (1: the frame's rows are not the screen's, send a whole frame) |
+| 12 copy | engine→frame | last u8, then a piece of a program's copy (OSC 52): its text, UTF-8, at most 100 KiB in all |
+| 13 bell | engine→frame | nothing |
+
+A program's copy goes only to the owner's frame that typed a moment ago, under the same rule,
+limits and rate as on a stream of output: never to a view or a guest's, never at an attach or with
+a whole frame, and no query is ever answered. It comes before the frame that shows the output it
+came in. The frame asks before it puts the text on the clipboard as it does today. The bell goes
+to every stream of frames, at most one in 200 ms, dropped rather than kept waiting, never at an
+attach.
 
 A frame builds on the frame before it, in order; several may be on their way, and other DATs of
 the stream may come between the pieces of one. The engine sends one at once after the frame's

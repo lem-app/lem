@@ -381,6 +381,8 @@ type Effects struct {
 	// Set when the program's reported state changed: idle, working,
 	// blocked, done or error, or empty when it took its report back.
 	Status *string
+	// The bells the program rang.
+	Bells int
 }
 
 // A savedCursor is what DECSC saved on one of the two screens, as the
@@ -464,6 +466,10 @@ type Screen struct {
 	heldX, heldY int
 	// The bytes at the start of what the stream keeps that the library has.
 	early int
+	// Addresses of the rows, from when history or find is first asked for (history.go).
+	hist *histState
+	// Finds that have begun and not ended.
+	finds int
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -1261,6 +1267,9 @@ func (s *Screen) Effects() Effects {
 		e.Reply = slices.Clone(s.m.reply)
 		s.m.reply = s.m.reply[:0]
 	}
+	if s.m != nil {
+		e.Bells, s.m.bells = s.m.bells, 0
+	}
 	if len(s.st.copies) > 0 {
 		e.Clipboard, s.st.copies = s.st.copies, nil
 	}
@@ -1416,6 +1425,11 @@ func (s *Screen) copyRoom(drop uint64) uint64 {
 // resize or cut of the terminal; a cut is what the pool asks of every
 // terminal when it needs room, so an idle one is not left over its share.
 func (s *Screen) settle() {
+	if s.finds > 0 {
+		// A find's working memory is past the share while it runs, and moving the terminal
+		// would begin the find again: it is settled when the last find ends.
+		return
+	}
 	own := s.p.own()
 	if s.t == nil || s.m.memBytes() <= own {
 		return

@@ -291,6 +291,10 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	case wire.TagFramesAck:
 		ackFrame(ts, p)
 	case wire.TagHistory:
+		// On a stream of frames, history and find of the row stream (frames.go).
+		if askFrames(ts, p) {
+			break
+		}
 		// Only on a stream whose SYN reply offered history, so only for its admitted terminal.
 		if r, err := wire.DecodeHistoryRequest(p); err == nil {
 			if hs := h.history(); hs != nil {

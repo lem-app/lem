@@ -131,7 +131,7 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 		}
 		for nextKey < len(keys) && keyArrive[nextKey] <= now {
 			s.Write([]byte("x"))
-			_, seq, _ := s.frame(s.Epoch(), sent, true, false)
+			_, seq, _ := s.frame(s.Epoch(), sent, true, false, false)
 			echoSeq[nextKey] = seq
 			if seq == sent {
 				echoSeq[nextKey] = seq + 1
@@ -167,7 +167,7 @@ func simRows(t *testing.T, rtt, bw float64, flooding bool, pol windowPolicy) sim
 		}
 		res.maxBytes = max(res.maxBytes, down.queued(now))
 		// The pump.
-		f, seq, _ := s.frame(s.Epoch(), sent, true, false)
+		f, seq, _ := s.frame(s.Epoch(), sent, true, false, false)
 		if f != nil {
 			ok := false
 			switch pol {

@@ -109,6 +109,7 @@ func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(hostReply), []api.ValueType{i32, i32, i32, i32}, nil).Export("reply").
 		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(hostWrite), []api.ValueType{i32, i32, i32}, []api.ValueType{i32}).Export("write").
 		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(hostRead), []api.ValueType{i32, i32, i32, i32}, []api.ValueType{i32}).Export("read").
+		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(hostBell), []api.ValueType{i32, i32}, nil).Export("bell").
 		Instantiate(ctx)
 	if err != nil {
 		return fail(err)
@@ -348,9 +349,10 @@ type machine struct {
 	args   [8]uint64
 
 	// Indices in the module's function table.
-	fnReply, fnWrite, fnRead uint32
+	fnReply, fnWrite, fnRead, fnBell uint32
 
 	reply []byte              // what the library wrote for the program
+	bells int                 // bells the program rang since they were last asked for
 	sink  func(p []byte) bool // where a writer's bytes go
 	src   func(p []byte) int  // where a reader's bytes come from
 }
@@ -416,7 +418,7 @@ func (e *engine) machineWith(ahead uint64) (m *machine, err error) {
 		return nil, err
 	}
 	base := uint32(out[0])
-	m.fnReply, m.fnWrite, m.fnRead = base, base+1, base+2
+	m.fnReply, m.fnWrite, m.fnRead, m.fnBell = base, base+1, base+2, base+3
 	return m, nil
 }
 
@@ -492,6 +494,16 @@ func hostMachine(ctx context.Context) *machine {
 }
 
 // void reply(terminal, userdata, data, len)
+// hostBell counts a bell the program rang (BEL), up to bellsMax until they are asked for.
+func hostBell(ctx context.Context, _ api.Module, _ []uint64) {
+	if m := hostMachine(ctx); m != nil && m.bells < bellsMax {
+		m.bells++
+	}
+}
+
+// The most bells counted between two asks: past it a ring changes nothing.
+const bellsMax = 1 << 16
+
 func hostReply(ctx context.Context, _ api.Module, stack []uint64) {
 	m := hostMachine(ctx)
 	if m == nil {
@@ -565,26 +577,28 @@ func bridgeModule(vt string) []byte {
 		return out
 	}
 	section := func(id byte, body []byte) []byte { return cat([]byte{id, byte(len(body))}, body) }
-	types := []byte{4,
+	types := []byte{5,
 		0x60, 4, i32, i32, i32, i32, 0, // reply
 		0x60, 3, i32, i32, i32, 1, i32, // write
 		0x60, 4, i32, i32, i32, i32, 1, i32, // read
 		0x60, 0, 1, i32, // install
+		0x60, 2, i32, i32, 0, // bell
 	}
-	imports := cat([]byte{4},
+	imports := cat([]byte{5},
 		name(hostName), name("reply"), []byte{0x00, 0},
 		name(hostName), name("write"), []byte{0x00, 1},
 		name(hostName), name("read"), []byte{0x00, 2},
+		name(hostName), name("bell"), []byte{0x00, 4},
 		name(vt), name("__indirect_function_table"), []byte{0x01, funcref, 0x00, 0},
 	)
 	body := []byte{
 		1, 1, i32, // one local: the table's size before it grew
 		0xd0, funcref, // ref.null func
-		0x41, 3, // i32.const 3
+		0x41, 4, // i32.const 4
 		0xfc, 0x0f, 0x00, // table.grow 0
 		0x22, 0x00, // local.tee 0
 		0x41, 0, // i32.const 0
-		0x41, 3, // i32.const 3
+		0x41, 4, // i32.const 4
 		0xfc, 0x0c, 0x00, 0x00, // table.init 0 0: traps when the grow failed
 		0x20, 0x00, // local.get 0
 		0x0b,
@@ -594,8 +608,8 @@ func bridgeModule(vt string) []byte {
 		section(1, types),
 		section(2, imports),
 		section(3, []byte{1, 3}),
-		section(7, cat([]byte{1}, name("install"), []byte{0x00, 3})),
-		section(9, []byte{1, 0x01, 0x00, 3, 0, 1, 2}), // a passive segment of the three imports
+		section(7, cat([]byte{1}, name("install"), []byte{0x00, 4})),
+		section(9, []byte{1, 0x01, 0x00, 4, 0, 1, 2, 3}), // a passive segment of the four imports
 		section(10, cat([]byte{1, byte(len(body))}, body)),
 	)
 }

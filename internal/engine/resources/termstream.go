@@ -286,6 +286,12 @@ func (s *TermStream) run(first ptyholder.Event) {
 			if !s.frame(ev) {
 				return
 			}
+		case ptyholder.EventRowsAnswer:
+			if !s.answer(ev) {
+				return
+			}
+		case ptyholder.EventBell:
+			s.bell()
 		case ptyholder.EventSize:
 			if !s.sized(ev.Cols, ev.Rows) {
 				return
@@ -622,6 +628,9 @@ func (s *TermStream) copied(text []byte) bool {
 	}
 	if len(text) == 0 || len(text) > osc52.MaxText || !utf8.Valid(text) {
 		return true
+	}
+	if s.fr.on {
+		return s.copyFrames(text)
 	}
 	s.copyHeld, s.copyAt = osc52.Set(base64.StdEncoding.AppendEncode(nil, text)), now
 	return s.spliceCopy()

@@ -14,6 +14,11 @@ import (
 const (
 	TagFrames    byte = 10
 	TagFramesAck byte = 11
+	// engine→frame on a stream of frames: a program's copy (OSC 52), its text in pieces as a
+	// frame's (last u8, then bytes), only to the owner's frame that typed a moment ago; and
+	// the bell, no payload, at most one in 200 ms and none that would wait.
+	TagFramesCopy byte = 12
+	TagFramesBell byte = 13
 	// A piece's head: the tag and a flag, 1 on a frame's last piece.
 	FramesHead = 2
 	// FramesAckLen is an ack's exact length: tag, seq u64, draw u16 (milliseconds), flags u8
@@ -53,4 +58,11 @@ func DecodeFramesAck(p []byte) (seq uint64, drawMs uint16, flags byte, err error
 		return 0, 0, 0, ErrFrames
 	}
 	return binary.LittleEndian.Uint64(p[1:]), binary.LittleEndian.Uint16(p[9:]), p[11], nil
+}
+
+// EncodeFramesCopy is one piece of a program's copy.
+func EncodeFramesCopy(last bool, b []byte) []byte {
+	p := EncodeFramesPiece(last, b)
+	p[0] = TagFramesCopy
+	return p
 }

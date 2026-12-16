@@ -63,7 +63,11 @@ func loadCorpus(t testing.TB) []corpusRec {
 // canon is the view as one string, the same as rows.js's canon.
 func (v *View) canon() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%016x %d %d %d\n%d %d %d %d\n%d %d %d\n%s\x1f%s\n%s", v.Epoch, v.Seq, v.Cols, v.Rows,
+	wrong := 0
+	if v.Wrong {
+		wrong = 1
+	}
+	fmt.Fprintf(&b, "%016x %d %d %d %d\n%d %d %d %d\n%d %d %d\n%s\x1f%s\n%s", v.Epoch, v.Seq, v.Cols, v.Rows, wrong,
 		v.Cursor.X, v.Cursor.Y, v.Cursor.Flags, v.Cursor.Shape, v.Modes, v.Mouse, v.Kitty, v.Title, v.Status, colourCanon(v.Colours))
 	color := func(c Color) string {
 		if c.Tag == 0 {
@@ -310,7 +314,7 @@ func rowsAgainstLibrary(t *testing.T, rng *rand.Rand, rec corpusRec) streamCase 
 				since = 0
 				vw.v = View{}
 			}
-			f, seq, err := s.frame(vw.v.Epoch, since, true, false)
+			f, seq, err := s.frame(vw.v.Epoch, since, true, false, false)
 			if err != nil {
 				t.Fatalf("%s: frame: %v", rec.Name, err)
 			}
@@ -399,7 +403,9 @@ func mutated(t *testing.T, rng *rand.Rand, streams []streamCase) []mutatedCase {
 			c.digest = v.digest()
 			// What a reader holds is a screen: sent whole, it is the same.
 			again := View{}
-			if err := again.Apply(keyFrameOf(&v)); err != nil || again.digest() != c.digest {
+			err := again.Apply(keyFrameOf(&v))
+			again.Wrong = v.Wrong
+			if err != nil || again.digest() != c.digest {
 				t.Fatalf("a view sent whole is not itself: %v", err)
 			}
 		} else if v.digest() != was {
@@ -558,4 +564,34 @@ func TestRowsInTwoPagesAreNotTakenForEachOther(t *testing.T) {
 	s.Write(fmt.Appendf(nil, "\x1b[%d;1H\x1b[2K\x1b[34mXX\x1b[m", boundary+1))
 	take()
 	t.Logf("pages meet at row %d", boundary)
+}
+
+// Frames that change nothing, made for subscribers that come again and again, push no
+// reader's base out of the frames kept.
+func TestMintedFramesKeepEveryBase(t *testing.T) {
+	p := NewPool(Limits{})
+	defer p.Close()
+	s, _ := p.New(20, 5)
+	s.Write([]byte("one\r\n\x1b[m"))
+	var old View
+	f, _, _ := s.Frame(0, 0)
+	if err := old.Apply(f); err != nil {
+		t.Fatal(err)
+	}
+	s.Write([]byte("two\r\n\x1b[m"))
+	_, seq, _ := s.Frame(s.Epoch(), 0)
+	for range 4 * framesKept {
+		_, seq, _ = s.FrameNow(s.Epoch(), seq)
+	}
+	s.Write([]byte("three\x1b[m"))
+	if s.Whole(old.Epoch, old.Seq) {
+		t.Fatal("a reader's base was pushed out by frames that change nothing")
+	}
+	f, _, _ = s.Frame(old.Epoch, old.Seq)
+	if err := old.Apply(f); err != nil || f[1]&flagKey != 0 {
+		t.Fatalf("not a change: %v", err)
+	}
+	if d := differs(t, s, &old); d != "" {
+		t.Fatal(d)
+	}
 }

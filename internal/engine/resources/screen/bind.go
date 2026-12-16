@@ -16,6 +16,7 @@ import (
 const (
 	optUserdata           = 1
 	optWritePty           = 2
+	optBell               = 3
 	optKittyImageLimit    = 16
 	optAPCMaxBytes        = 20
 	optScrollbackMaxBytes = 28
@@ -154,6 +155,7 @@ func (t *term) configure(scrollback uint32, replies bool) {
 	if replies {
 		// A callback is passed as the pointer itself, not through one.
 		t.m.ok("ghostty_terminal_set", t.h, optWritePty, t.m.fnReply)
+		t.m.ok("ghostty_terminal_set", t.h, optBell, t.m.fnBell)
 	}
 }
 

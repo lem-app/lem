@@ -36,8 +36,7 @@ import (
 // framer is a screen that makes frames: screen.Screen is one. Its frames may be asked for
 // from any goroutine, at the same time as it takes output.
 type framer interface {
-	Frame(epoch, since uint64) (frame []byte, seq uint64, err error)
-	FrameNow(epoch, since uint64) (frame []byte, seq uint64, err error)
+	FrameWith(epoch, since uint64, fresh, digest bool) (frame []byte, seq uint64, err error)
 	Whole(epoch, since uint64) bool
 	Epoch() uint64
 }
@@ -59,6 +58,8 @@ const (
 	rowsFlightFrames = 64
 	// A whole frame asked for (rowsAckMsg.Whole) is sent no more often than this.
 	rowsWholeEvery = 2 * time.Second
+	// Each subscriber is sent the digest of its rows at least this often while frames go.
+	rowsDigestEvery = time.Second
 )
 
 type flown struct {
@@ -80,6 +81,8 @@ type rowPump struct {
 	// The browser asked for a whole frame, and when one was last sent for that.
 	whole   bool
 	wholeAt time.Time
+	// When a frame last carried the digest of the subscriber's rows.
+	digestAt time.Time
 	// On its way, oldest first.
 	flight   []flown
 	inFlight int
@@ -238,16 +241,12 @@ func (p *rowPump) next(scr framer, now time.Time, force bool) ([]byte, time.Dura
 			return nil, time.Second - now.Sub(p.keys[0])
 		}
 	}
-	var f []byte
-	var seq uint64
-	var err error
-	if p.first || force {
-		f, seq, err = scr.FrameNow(p.epoch, since)
-	} else {
-		f, seq, err = scr.Frame(p.epoch, since)
-	}
+	f, seq, err := scr.FrameWith(p.epoch, since, p.first || force, now.Sub(p.digestAt) >= rowsDigestEvery)
 	if err != nil || f == nil {
 		return nil, 0
+	}
+	if f[1]&8 != 0 {
+		p.digestAt = now
 	}
 	if whole && p.guest && !force {
 		p.keys = append(p.keys, now)
@@ -298,9 +297,21 @@ type rowsBackend interface {
 type rowsSub interface {
 	subscription
 	ack(body []byte) bool
+	ask(body []byte) bool
 }
 
 type rowsTyping struct{ typing }
+
+func (y rowsTyping) ask(body []byte) bool { return y.s.asker.ask(body) }
+func (y rowsTyping) leave() {
+	y.s.asker.close()
+	y.typing.leave()
+}
+func (v rowsViewing) ask(body []byte) bool { return v.s.asker.ask(body) }
+func (v rowsViewing) leave() {
+	v.s.asker.close()
+	v.viewing.leave()
+}
 
 func (y rowsTyping) typed(p []byte) bool {
 	y.s.rows.typed(time.Now())
@@ -343,6 +354,7 @@ func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, epo
 	}
 	t.mu.Lock()
 	sb.rows = newRowPump(guest, epoch, from)
+	sb.asker = newAsker(sb)
 	// Owed no snapshot: it is sent frames.
 	sb.stale, sb.synced = false, true
 	t.mu.Unlock()
@@ -373,4 +385,32 @@ func rowsVersions(emulator bool) uint32 {
 		return 0
 	}
 	return 1 << RowsVersion
+}
+
+const (
+	// The least time between two bells a terminal sends; one rung sooner is dropped.
+	bellEvery = 200 * time.Millisecond
+	// A bell goes only to a subscriber with less than this waiting for it.
+	bellRoom = 4 << 10
+)
+
+// rang says whether bells the program rang go to subscribers of frames: some were rung, and
+// the last went long enough ago. t.mu is held.
+func (t *term) rang(bells int) bool {
+	if bells == 0 || time.Since(t.bellAt) < bellEvery {
+		return false
+	}
+	t.bellAt = time.Now()
+	return true
+}
+
+// ring sends a bell, unless the subscriber has anything much waiting: a bell is never queued.
+// t.mu is held.
+func (s *sub) ring() {
+	if s.gone || s.last || s.queued >= bellRoom {
+		return
+	}
+	f := frame(msgBell, nil)
+	s.t.srv.charge(int64(len(f)))
+	s.enqueue(f)
 }

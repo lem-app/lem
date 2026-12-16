@@ -205,6 +205,12 @@ func (m *machine) layoutErr() error {
 		{"style bg", st.Fields["bg_color"].Offset, 4},
 		{"style underline", st.Fields["underline_color"].Offset, 8},
 		{"style flags", st.Fields["flags"].Offset, 12},
+		{"selection size", doc.Types["GhosttySelection"].Size, selSize},
+		{"selection end", doc.Types["GhosttySelection"].Fields["end"].Offset, selEnd},
+		{"selection buffer capacity", doc.Types["GhosttySelectionBuffer"].Fields["cap"].Offset, 4},
+		{"selection buffer length", doc.Types["GhosttySelectionBuffer"].Fields["len"].Offset, 8},
+		{"scroll value", doc.Types["GhosttyTerminalScrollViewport"].Fields["value"].Offset, scrollValue},
+		{"scroll size", doc.Types["GhosttyTerminalScrollViewport"].Size, scrollSize},
 	}
 	for _, w := range want {
 		if w.got != w.want {
@@ -238,7 +244,8 @@ func (m *machine) call64(name string, args ...uint64) uint32 {
 // hashes, and for the last few frames the rows themselves, which a change
 // to one of them is made against.
 type capture struct {
-	seq        uint64
+	// The frame, and the last of the frames made after it that change nothing (mint).
+	seq, to    uint64
 	cols, rows int
 	hashes     []uint64
 	lines      []*Line
@@ -301,15 +308,16 @@ type rowState struct {
 	// changed at.
 	nextColours, colours Colours
 	coloursAt            uint64
-	// When a frame last carried a digest, and the digest of the last frame.
-	digestAt         time.Time
+	// The digest of the last frame, once one was asked for.
 	digestSeq        uint64
 	digest           uint32
 	kept             []capture
 	built            map[uint64][]byte
 	canon            []byte
 	tokA, tokB, tokC []tok
-	raw              []uint64
+	// The styles looked up in this read, by page and number (stylesHold).
+	styleNow map[[2]uint32]Style
+	raw      []uint64
 
 	// The functions called for every row, found once.
 	fnMulti, fnGridRef, fnNextDirty, fnRowSet api.Function
@@ -342,14 +350,21 @@ type styleAt struct {
 // epoch is the screen's, as the reader's frames said it: a reader of another screen's frames
 // is sent the whole of this one.
 func (s *Screen) Frame(epoch, since uint64) (frame []byte, seq uint64, err error) {
-	return s.frame(epoch, since, false, false)
+	return s.frame(epoch, since, false, false, false)
+}
+
+// FrameWith is Frame, made anew when fresh as FrameNow is, and carrying the digest of the
+// reader's rows when digest: a reader is promised one now and then (rowsDigestEvery in the
+// holder), whoever else asks for frames.
+func (s *Screen) FrameWith(epoch, since uint64, fresh, digest bool) (frame []byte, seq uint64, err error) {
+	return s.frame(epoch, since, false, fresh, digest)
 }
 
 // FrameNow is Frame that always makes a frame: for a reader at the last frame already, one
 // that changes nothing, under a new number. A subscription's first frame is one, so that a
 // reader that resumes on an idle screen is told it is where it was.
 func (s *Screen) FrameNow(epoch, since uint64) (frame []byte, seq uint64, err error) {
-	return s.frame(epoch, since, false, true)
+	return s.frame(epoch, since, false, true, false)
 }
 
 // Whole says whether the frame from since would be the whole screen: a reader of another
@@ -364,7 +379,7 @@ func (s *Screen) Whole(epoch, since uint64) bool {
 	return r.base(epoch, since) == nil
 }
 
-func (s *Screen) frame(epoch, since uint64, now, fresh bool) (frame []byte, seq uint64, err error) {
+func (s *Screen) frame(epoch, since uint64, now, fresh, digest bool) (frame []byte, seq uint64, err error) {
 	if err := s.readFor(now); err != nil {
 		return nil, 0, err
 	}
@@ -387,18 +402,30 @@ func (s *Screen) frame(epoch, since uint64, now, fresh bool) (frame []byte, seq 
 		}
 		r.mint()
 	}
-	if f, ok := r.built[since]; ok {
+	digest = digest || digestEvery == 0
+	memo := since << 1
+	if digest {
+		memo |= 1
+	}
+	if f, ok := r.built[memo]; ok {
 		return f, r.seq, nil
 	}
-	f := r.build(since)
-	r.built[since] = f
+	f := r.build(since, digest)
+	r.built[memo] = f
 	return f, r.seq, nil
 }
 
 // mint makes a frame that changes nothing. mu is held.
+//
+// It takes no place among the frames kept: the last one kept stands for it as well, so a
+// subscriber that comes again and again pushes nobody's base out.
 func (r *rowState) mint() {
 	r.seq++
 	clear(r.built)
+	if n := len(r.kept); n > 0 {
+		r.kept[n-1].to = r.seq
+		return
+	}
 	r.keep()
 }
 
@@ -411,7 +438,7 @@ func (r *rowState) keep() {
 	if n := len(r.kept); n >= linesKept {
 		r.kept[n-linesKept].lines = nil
 	}
-	r.kept = append(r.kept, capture{seq: r.seq, cols: r.cols, rows: r.rows, hashes: slices.Clone(r.hashes), lines: slices.Clone(r.lines)})
+	r.kept = append(r.kept, capture{seq: r.seq, to: r.seq, cols: r.cols, rows: r.rows, hashes: slices.Clone(r.hashes), lines: slices.Clone(r.lines)})
 }
 
 // base is the frame a reader at since of epoch has, or nil when it has none that is kept.
@@ -420,7 +447,7 @@ func (r *rowState) base(epoch, since uint64) *capture {
 		return nil
 	}
 	for i := range r.kept {
-		if c := &r.kept[i]; c.seq == since && c.cols == r.cols && c.rows == r.rows {
+		if c := &r.kept[i]; c.seq <= since && since <= c.to && c.cols == r.cols && c.rows == r.rows {
 			return c
 		}
 	}
@@ -476,6 +503,7 @@ func (s *Screen) serveFrames() {
 	if r := s.frames.Load(); r != nil && r.want.Load() {
 		s.guard(func() { s.readRows(false) })
 	}
+	s.histTrack()
 }
 
 // readRows reads what changed in the library since the last read: the rows
@@ -524,6 +552,10 @@ func (s *Screen) readRows(now bool) {
 	}
 	r.off = s.off
 	r.read = true
+	// A render state is a reader's working memory, past the terminal's share when the
+	// scrollback fills it, as a copy's is: refused, it would end the terminal.
+	m.mem.open = true
+	defer func() { m.mem.open = false }()
 	m.ok("ghostty_render_state_update", r.rs, t.h)
 	// at is only ever written here, so it is read here without mu.
 	prev := r.at
@@ -540,6 +572,7 @@ func (s *Screen) readRows(now bool) {
 		}
 	}
 	var read []int
+	clear(r.styleNow)
 	if r.get32(rsDataDirty) != 0 {
 		// Where each row of the last read was, by its cells: a row that only
 		// moved is not read again.
@@ -660,7 +693,12 @@ func (s *Screen) relocateHeld() {
 	defer m.call("ghostty_wasm_free", tmp, 64+4*16)
 	pt, ref, n, buf := tmp, tmp+32, tmp+40, tmp+64
 	got := ""
-	for k := 1; k <= x && k <= 64; k++ {
+	// A cursor waiting to wrap stands on the last character printed, not after it.
+	k0 := 1
+	if t.get32(dataPendingWrap)&0xff != 0 {
+		k0 = 0
+	}
+	for k := k0; k <= x && k <= 64; k++ {
 		clear(m.view(pt, pointSize))
 		m.put32(pt, pointActive)
 		binary.LittleEndian.PutUint16(m.view(pt+pointX, 2), uint16(x-k))
@@ -887,20 +925,6 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint
 		node = m.u32(ref)
 	}
 	r.raw = raw
-	i, ok := 0, bySum == nil
-	if !ok {
-		i, ok = bySum[sum]
-	}
-	if ok {
-		// The first row of the last read with these cells, or failing that
-		// any other, rarely.
-		for ; i < len(prev); i++ {
-			if q := prev[i]; q.sum == sum && !q.rich && q.node == node {
-				return q
-			}
-		}
-	}
-	rr := &rowRead{sum: sum, node: node, raw: slices.Clone(raw), flags: flags}
 	cellsReady := false
 	at := func(x int) {
 		if !cellsReady {
@@ -910,6 +934,20 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint
 		}
 		m.ok("ghostty_render_state_row_cells_select", r.cells, uint32(x))
 	}
+	i, ok := 0, bySum == nil
+	if !ok {
+		i, ok = bySum[sum]
+	}
+	if ok {
+		// The first row of the last read with these cells, or failing that
+		// any other, rarely.
+		for ; i < len(prev); i++ {
+			if q := prev[i]; q.sum == sum && !q.rich && q.node == node && r.stylesHold(q, raw, node, at) {
+				return q
+			}
+		}
+	}
+	rr := &rowRead{sum: sum, node: node, raw: slices.Clone(raw), flags: flags}
 	for x, c := range rr.raw {
 		if id := uint16(c >> cellStyleBits); id != 0 && !slices.ContainsFunc(rr.styles, func(s styleAt) bool { return s.id == id }) {
 			rr.styles = append(rr.styles, styleAt{id, r.style(x, at)})
@@ -930,6 +968,32 @@ func (r *rowState) readRow(t *term, y, cols int, prev []*rowRead, bySum map[uint
 		}
 	}
 	return rr
+}
+
+// stylesHold says whether the styles a row of the last read had are what its style numbers
+// mean now, in this row's page. A page's memory may be freed and made a page again, under the
+// same name, with other styles behind the same numbers: so each number a reused row has is
+// looked up once a read in each page, and compared.
+func (r *rowState) stylesHold(q *rowRead, raw []uint64, node uint32, at func(int)) bool {
+	for _, st := range q.styles {
+		key := [2]uint32{node, uint32(st.id)}
+		now, ok := r.styleNow[key]
+		if !ok {
+			x := slices.IndexFunc(raw, func(c uint64) bool { return uint16(c>>cellStyleBits) == st.id })
+			if x < 0 {
+				return false
+			}
+			now = r.style(x, at)
+			if r.styleNow == nil {
+				r.styleNow = map[[2]uint32]Style{}
+			}
+			r.styleNow[key] = now
+		}
+		if now != st.s {
+			return false
+		}
+	}
+	return true
 }
 
 // make makes a row read into a line, out of the screen's lock. The runs'
@@ -1105,7 +1169,7 @@ func (m *machine) ok64(name string, args ...uint64) {
 }
 
 // build makes the frame from since to the last one.
-func (r *rowState) build(since uint64) []byte {
+func (r *rowState) build(since uint64, digest bool) []byte {
 	h := r.head
 	h.seq, h.cols, h.rows, h.epoch = r.seq, r.cols, r.rows, r.epoch
 	base := r.base(r.epoch, since)
@@ -1135,8 +1199,8 @@ func (r *rowState) build(since uint64) []byte {
 	if r.coloursAt > since {
 		h.colours = &r.colours
 	}
-	// About once a second, what the reader's rows hash to once the frame is applied.
-	if now := time.Now(); now.Sub(r.digestAt) >= digestEvery {
+	// What the reader's rows hash to once the frame is applied, when it is due.
+	if digest {
 		if r.digestSeq != r.seq {
 			lines := make([]Line, len(r.lines))
 			for i, l := range r.lines {
@@ -1144,7 +1208,6 @@ func (r *rowState) build(since uint64) []byte {
 			}
 			r.digest, r.digestSeq = digestOf(lines, r.cols), r.seq
 		}
-		r.digestAt = now
 		d := r.digest
 		h.digest = &d
 	}
@@ -1322,7 +1385,8 @@ func (r *rowState) fast(f api.Function, args ...uint32) uint32 {
 	return uint32(stack[0])
 }
 
-// How often a frame carries the digest of the reader's rows.
+// digestEvery 0 has every change carry the digest of the reader's rows: for the tests. A
+// reader is otherwise promised one by whoever asks frames for it (FrameWith).
 var digestEvery = time.Second
 
 // sameColours says whether two sets of the program's colours are one.

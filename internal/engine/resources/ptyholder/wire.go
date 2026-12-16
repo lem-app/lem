@@ -52,6 +52,9 @@ const (
 	// browser has drawn the frame named, and how often it draws (rowsAckMsg). Nothing else
 	// may come on a viewer's.
 	msgRowsAck byte = 19
+	// Engine to holder, on a subscription of frames, a viewer's too: an ask of history or
+	// find (screen.Ask's form), answered by msgRowsAnswer.
+	msgRowsAsk byte = 20
 
 	// Holder to engine.
 	msgOK  byte = 32
@@ -76,6 +79,12 @@ const (
 	// On a subscription of frames, in place of msgSnap, msgSnapData and msgOutput: a piece of a
 	// frame of the row stream (screen.Frame), a flag byte first, 1 on its last piece.
 	msgRows byte = 41
+	// An answer of history or find (screen.Answer's form), in pieces as msgRows: a flag byte
+	// first, 1 on its last.
+	msgRowsAnswer byte = 42
+	// On a subscription of frames: the program rang the bell. No more than one in bellEvery,
+	// the rest dropped, and none that would wait behind anything.
+	msgBell byte = 43
 )
 
 // RowsPiece is the most of a frame one msgRows carries.

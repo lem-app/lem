@@ -109,3 +109,19 @@ func ackFrame(ts TerminalStream, p []byte) {
 type framesReply struct {
 	V int `json:"v"`
 }
+
+type terminalFramesAsk interface {
+	CarriesFrames() bool
+	FramesAsk(body []byte)
+}
+
+// askFrames passes an ask of history or find on, on a stream of frames; false on any other
+// stream, whose tag 6 is the tmux history's.
+func askFrames(ts TerminalStream, p []byte) bool {
+	f, ok := ts.(terminalFramesAsk)
+	if !ok || !f.CarriesFrames() {
+		return false
+	}
+	f.FramesAsk(p[1:])
+	return true
+}

@@ -367,7 +367,8 @@ export class RowView {
             }
         }
         if (r.at !== frame.length) r.fail(`${frame.length - r.at} bytes after the frame`);
-        const wrong = digest !== null && digestOf(lines, cols) !== digest;
+        // Wrong until a whole frame comes: a frame without a digest says nothing either way.
+        const wrong = (this.wrong && !key) || (digest !== null && digestOf(lines, cols) !== digest);
         Object.assign(this, { epoch, seq, cols, rows, cursor, modes, mouse, kitty, title, status, colours, lines, wrong });
         return key ? null : changed;
     }
@@ -507,7 +508,7 @@ function colourCanon(c) {
 // the two readers are compared by.
 export function canon(v) {
     const parts = [
-        `${v.epoch} ${v.seq} ${v.cols} ${v.rows}`,
+        `${v.epoch} ${v.seq} ${v.cols} ${v.rows} ${v.wrong ? 1 : 0}`,
         `${v.cursor.x} ${v.cursor.y} ${v.cursor.flags} ${v.cursor.shape}`,
         `${v.modes} ${v.mouse} ${v.kitty}`,
         `${v.title}\x1f${v.status}`,
@@ -525,6 +526,10 @@ export function canon(v) {
 // ack a frame sends for each frame drawn. Other DATs of the stream may come between the pieces
 // of a frame: only tag 10 goes to the assembler.
 export const TAG_FRAMES = 10, TAG_FRAMES_ACK = 11;
+// A program's copy, in pieces as a frame's (FrameAssembler with TAG_FRAMES_COPY): its text, to
+// the owner's tab that typed, which asks before putting it on the clipboard; and the bell,
+// no payload.
+export const TAG_FRAMES_COPY = 12, TAG_FRAMES_BELL = 13;
 // On a stream of frames, history and find go on tag 6: an ask whole in one DAT, tag first; an
 // answer in pieces as a frame's are (FrameAssembler with TAG_HISTORY).
 export const TAG_HISTORY = 6;

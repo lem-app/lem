@@ -175,3 +175,55 @@ func (s *TermStream) AckFrame(seq uint64, draw time.Duration, whole bool) {
 		_ = sub.Ack(seq, draw, whole)
 	}
 }
+
+// FramesAsk passes a browser's ask of history or find (TagHistory on a stream of frames, the
+// tag taken off) to the holder; the answer comes back in pieces on the same tag. One longer
+// than wire.FramesAskMax is dropped.
+func (s *TermStream) FramesAsk(body []byte) {
+	if !s.fr.on || len(body)+1 > wire.FramesAskMax {
+		return
+	}
+	s.mu.Lock()
+	sub := s.sub
+	s.mu.Unlock()
+	if sub != nil {
+		_ = sub.Ask(body)
+	}
+}
+
+// answer passes a piece of an answer of history or find on; false when the attachment has
+// ended.
+func (s *TermStream) answer(ev ptyholder.Event) bool {
+	p := make([]byte, 2, 2+len(ev.Data))
+	p[0] = wire.TagHistory
+	if ev.Last {
+		p[1] = 1
+	}
+	return s.push(append(p, ev.Data...))
+}
+
+// bell passes a bell on, or drops it when the connection has DATs waiting: a bell is never
+// queued.
+func (s *TermStream) bell() {
+	select {
+	case s.out <- []byte{wire.TagFramesBell}:
+	default:
+	}
+}
+
+// copyFrames passes a program's copy on, on a stream of frames, in pieces of tag
+// wire.TagFramesCopy: the text itself, which the frame puts on the clipboard as it does a
+// copy that comes in the output, asking first where it asks. The rule for who gets one is
+// copied's, before this.
+func (s *TermStream) copyFrames(text []byte) bool {
+	for {
+		n := min(len(text), wire.MaxSnapshotChunk-wire.FramesHead)
+		if !s.push(wire.EncodeFramesCopy(n == len(text), text[:n])) {
+			return false
+		}
+		text = text[n:]
+		if len(text) == 0 {
+			return true
+		}
+	}
+}
