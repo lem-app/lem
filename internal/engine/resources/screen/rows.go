@@ -81,9 +81,9 @@ const (
 
 	// Scratch in the module's memory: out-parameters, a cell's characters
 	// and a link.
-	rowTmp    = 256
-	rowText   = 512
-	rowLink   = 4096
+	rowTmp     = 256
+	rowText    = 512
+	rowLink    = 4096
 	rowScratch = rowTmp + rowText + rowLink
 )
 
@@ -135,9 +135,9 @@ func (m *machine) layoutErr() error {
 		b = append(b, c)
 	}
 	type field struct {
-		Offset int `json:"offset"`
-		Lsb    int `json:"lsb"`
-		Width  int `json:"width"`
+		Offset int                        `json:"offset"`
+		Lsb    int                        `json:"lsb"`
+		Width  int                        `json:"width"`
 		Arms   map[string]json.RawMessage `json:"arms"`
 	}
 	var doc struct {
@@ -234,23 +234,23 @@ type capture struct {
 // rowState is a screen's row stream: the render state in the terminal's
 // instance, and the frames made from it.
 type rowState struct {
-	m                *machine
-	rs, iter, cells  uint32
-	tmp              uint32
-	off              uint64
-	cols, rows       int
-	lines            []Line
-	hashes           []uint64
-	seq              uint64
-	head             frameHead
-	title, status    string
+	m                 *machine
+	rs, iter, cells   uint32
+	tmp               uint32
+	off               uint64
+	cols, rows        int
+	lines             []Line
+	hashes            []uint64
+	seq               uint64
+	head              frameHead
+	title, status     string
 	titleAt, statusAt uint64
-	kept             []capture
-	built            map[uint64][]byte
-	heldSince        time.Time
-	raw              []uint64
-	styles           []styleAt
-	canon            []byte
+	kept              []capture
+	built             map[uint64][]byte
+	heldSince         time.Time
+	raw               []uint64
+	styles            []styleAt
+	canon             []byte
 }
 
 type styleAt struct {

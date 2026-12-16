@@ -579,13 +579,13 @@ func (w *frameWriter) color(c Color) {
 
 // frameHead is what a frame says besides its rows.
 type frameHead struct {
-	key            bool
-	seq, base      uint64
-	cols, rows     int
-	cursor         Cursor
-	modes          uint32
-	mouse, kitty   byte
-	title, status  *string
+	key           bool
+	seq, base     uint64
+	cols, rows    int
+	cursor        Cursor
+	modes         uint32
+	mouse, kitty  byte
+	title, status *string
 }
 
 // A move is n rows of the base frame from src to dst.
