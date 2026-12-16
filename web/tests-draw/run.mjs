@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The row renderer's tests and bench, in Playwright's Chromium, WebKit and
+// Firefox. Runs in the box (Dockerfile), with no network.
+//
+//   node run.mjs unit                       # node's tests of the cells, selection and links
+//   node run.mjs cells                      # the cells against the decoder, every frame of every recording
+//   node run.mjs test [browsers] [filter]   # pictures, pixels, input, hostile frames
+//   node run.mjs bench <browser> <renderers> [sections]
+import { chromium, firefox, webkit } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { serve } from './server.mjs';
+import { decode, encode } from './png.mjs';
+
+const ENGINES = { chromium, webkit, firefox };
+const BASE = 'http://127.0.0.1:8080';
+const OUT = process.env.OUT ?? '/out';
+const WEB = '/lem/internal/control/web';
+const loadavg = () => readFileSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3).map(Number);
+mkdirSync(`${OUT}/shots`, { recursive: true });
+
+function launchOpts(name) {
+    if (name === 'chromium') {
+        return { args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--js-flags=--expose-gc'] };
+    }
+    // Headless Firefox in a box without a GPU turns WebGL off; these ask for
+    // its software path, as a machine without a usable GPU has.
+    if (name === 'firefox') return { firefoxUserPrefs: { 'webgl.force-enabled': true, 'webgl.disabled': false } };
+    return {};
+}
+
+// rec is a recording's frames: [{cut, frame}].
+function rec(name) {
+    const b = readFileSync(`/d/rec/${name}.rows`);
+    const out = [];
+    for (let o = 0; o < b.length;) {
+        const cut = b.readUInt32LE(o), len = b.readUInt32LE(o + 4);
+        out.push({ cut, frame: b.subarray(o + 8, o + 8 + len) });
+        o += 8 + len;
+    }
+    return out;
+}
+
+// ---- node: the cells against the decoder ----
+
+async function cells() {
+    const { RowView } = await import(`${WEB}/rows.js`);
+    const { Cells } = await import(`${WEB}/draw-cells.js`);
+    const { checkCells } = await import(`${WEB}/test/draw-check.mjs`);
+    let frames = 0, bad = 0;
+    for (const f of readdirSync('/d/rec').filter((n) => n.endsWith('.rows')).sort()) {
+        const name = f.slice(0, -5);
+        const v = new RowView(), c = new Cells();
+        let k = 0;
+        for (const { frame } of rec(name)) {
+            c.update(v, v.apply(frame));
+            const d = checkCells(v, c);
+            frames++;
+            if (d !== null) {
+                bad++;
+                console.log(`FAIL ${name} frame ${k}: ${d}`);
+                break;
+            }
+            k++;
+        }
+        console.log(`${name}: ${k} frames`);
+    }
+    console.log(`${frames} frames, ${bad} recordings differ`);
+    return bad === 0;
+}
+
+// ---- browser tests ----
+
+async function newPage(browser, { dpr = 1, csp = 'strict', viewport = { width: 1400, height: 900 }, touch = false } = {}) {
+    const ctx = await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: touch });
+    const p = await ctx.newPage();
+    const logs = [];
+    p.on('console', (m) => {
+        if (m.type() === 'error' || m.type() === 'warning') logs.push(`${m.type()}: ${m.text()}`);
+    });
+    p.on('pageerror', (e) => logs.push(`pageerror: ${e.message}`));
+    await p.goto(`${BASE}/www/test.html?csp=${csp}`);
+    await p.waitForFunction(() => window.__T?.ready, null, { timeout: 30000 });
+    return { ctx, p, logs };
+}
+
+const b64 = (frames) => frames.map((f) => Buffer.from(f).toString('base64'));
+const mount = (p, opts = {}) => p.evaluate((o) => window.__T.mount(o), opts);
+const feed = (p, id, frames) => p.evaluate(([id, fs]) => window.__T.apply(id, fs), [id, b64(frames)]);
+const settle = (p, id) => p.evaluate((id) => window.__T.settled(id), id);
+const geometry = (p, id) => p.evaluate((id) => window.__T.geometry(id), id);
+const find = (p, id, y, s) => p.evaluate(([id, y, s]) => window.__T.find(id, y, s), [id, y, s]);
+
+async function shot(p, id, name) {
+    const g = await geometry(p, id);
+    const buf = await p.screenshot({ clip: { x: g.left, y: g.top, width: g.width, height: g.height } });
+    if (name) writeFileSync(`${OUT}/shots/${name}.png`, buf);
+    const img = decode(buf);
+    const at = (x, y) => {
+        x = Math.min(img.width - 1, Math.max(0, Math.floor(x)));
+        y = Math.min(img.height - 1, Math.max(0, Math.floor(y)));
+        const i = (y * img.width + x) * 4;
+        return [img.data[i], img.data[i + 1], img.data[i + 2]];
+    };
+    const cw = g.cw * g.dpr, ch = g.ch * g.dpr;
+    return {
+        g, img, buf, cw, ch, at,
+        cell: (cx, cy, fx = 0.5, fy = 0.5) => at((cx + fx) * cw, (cy + fy) * ch),
+        // Each pixel of a cell's box.
+        box(cx, cy, w = 1, h = 1, fn) {
+            for (let y = Math.round(cy * ch); y < Math.round((cy + h) * ch); y++) {
+                for (let x = Math.round(cx * cw); x < Math.round((cx + w) * cw); x++) fn(at(x, y), x, y);
+            }
+        },
+    };
+}
+
+const hex = (c) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+const near = (a, b, tol = 2) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+const bright = (c) => Math.max(...c) > 128;
+
+class Fail extends Error {}
+const ok = (cond, msg) => {
+    if (!cond) throw new Fail(msg);
+};
+
+// compare holds a picture to the known one kept for it, if any: at most
+// 0.2% of its pixels may differ by more than a little.
+function compare(name, buf) {
+    const known = `/d/src/golden/${name}.png`;
+    if (!existsSync(known)) {
+        mkdirSync(`${OUT}/golden-new`, { recursive: true });
+        writeFileSync(`${OUT}/golden-new/${name}.png`, buf);
+        return 'no known picture: written to golden-new';
+    }
+    const a = decode(readFileSync(known)), b = decode(buf);
+    ok(a.width === b.width && a.height === b.height, `${name}: ${b.width}x${b.height}, the known picture is ${a.width}x${a.height}`);
+    let off = 0;
+    const d = new Uint8Array(a.data.length);
+    for (let i = 0; i < a.data.length; i += 4) {
+        const m = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2]));
+        if (m > 48) {
+            off++;
+            d[i] = 255;
+        }
+        d[i + 3] = 255;
+    }
+    if (off > 0) writeFileSync(`${OUT}/shots/${name}-diff.png`, encode({ width: a.width, height: a.height, data: d }));
+    ok(off / (a.width * a.height) < 0.002, `${name}: ${off} pixels differ from the known picture`);
+    return `${off} pixels differ`;
+}
+
+const KINDS = ['webgl', 'canvas', 'dom'];
+const TESTS = [];
+const t = (name, kinds, fn) => TESTS.push({ name, kinds, fn });
+
+t('the sample is drawn as its known picture', KINDS, async ({ p, kind, bname, note }) => {
+    const id = await mount(p, { renderer: kind });
+    ok((await feed(p, id, rec('sample').map((r) => r.frame))).every(Boolean), 'a frame refused');
+    await settle(p, id);
+    const s = await shot(p, id, `${bname}-${kind}-sample`);
+    note(`drawn with ${s.g.kind}`);
+    note(compare(`${bname}-${s.g.kind}-sample`, s.buf));
+});
+
+t('colours are the theme\'s, to the pixel', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const s = await shot(p, id);
+    const x = await find(p, id, 1, ' bg 24 ');
+    ok(x > 0, 'no " bg 24 " in row 1');
+    ok(near(s.cell(x, 1), [0x00, 0x5f, 0x87], 1), `a cell of colour 24 is ${hex(s.cell(x, 1))}`);
+    ok(near(s.cell(99, 23), [0, 0, 0], 0), `the background is ${hex(s.cell(99, 23))}`);
+    let red = false;
+    s.box(0, 1, 3, 1, (c) => (red ||= c[0] > 150 && c[1] < 40 && c[2] < 40));
+    ok(red, 'no red pixel in "red"');
+    // Inverse: the cells of "inverse" have the text's colour behind them.
+    const inv = await find(p, id, 0, 'inverse');
+    ok(near(s.cell(inv, 0, 0.05, 0.05), [255, 255, 255], 1), `inverse's background is ${hex(s.cell(inv, 0, 0.05, 0.05))}`);
+});
+
+t('box drawing and blocks join without seams', ['webgl', 'canvas', 'dom'], async ({ p, kind, bname, note, dpr }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('seams').map((r) => r.frame));
+    await settle(p, id);
+    const s = await shot(p, id, `${bname}-${kind}-seams${dpr > 1 ? '-dpr2' : ''}`);
+    // The pixel row of ┼'s horizontal line, and the pixel column of its vertical one.
+    const rowOf = () => {
+        let best = 0, by = 0;
+        for (let y = 0; y < Math.round(s.ch); y++) {
+            let n = 0;
+            for (let x = 0; x < Math.round(s.cw); x++) n += bright(s.at(x, y)) ? 1 : 0;
+            if (n > best) [best, by] = [n, y];
+        }
+        return by;
+    };
+    const colOf = () => {
+        let best = 0, bx = 0;
+        for (let x = 0; x < Math.round(s.cw); x++) {
+            let n = 0;
+            for (let y = 0; y < Math.round(s.ch); y++) n += bright(s.at(x, y)) ? 1 : 0;
+            if (n > best) [best, bx] = [n, x];
+        }
+        return bx;
+    };
+    const hy = rowOf(), vx = colOf();
+    const gaps = [];
+    for (let x = 0; x < Math.round(20 * s.cw); x++) if (!bright(s.at(x, hy))) gaps.push(`x ${x}`);
+    for (let y = 0; y < Math.round(10 * s.ch); y++) if (!bright(s.at(vx, y))) gaps.push(`y ${y}`);
+    let dark = 0;
+    s.box(21, 0, 20, 10, (c) => (dark += c[0] < 250 ? 1 : 0));
+    const msg = `${gaps.length} gaps in ┼ lines (${gaps.slice(0, 4).join(', ')}), ${dark} pixels of █ not white`;
+    if (kind === 'dom') {
+        // The page's text draws these with the font: reported, not held to.
+        note(`with the font: ${msg}`);
+        return;
+    }
+    ok(gaps.length === 0 && dark === 0, msg);
+});
+
+t('the cursor: a block with the focus, hollow without', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    let s = await shot(p, id);
+    // After "$ " on the last row written.
+    ok(near(s.cell(2, 7), [0, 0, 0], 8), `unfocused, the middle of the cursor is ${hex(s.cell(2, 7))}`);
+    ok(bright(s.cell(2, 7, 0.02, 0.5)), `unfocused, the cursor's left side is ${hex(s.cell(2, 7, 0.02, 0.5))}`);
+    await p.evaluate((id) => window.__T.r[id].root.focus(), id);
+    await settle(p, id);
+    await p.waitForTimeout(50);
+    s = await shot(p, id);
+    ok(near(s.cell(2, 7), [255, 255, 255], 8), `focused, the cursor is ${hex(s.cell(2, 7))}`);
+});
+
+t('wide characters take two cells and emoji keep their colours', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const s = await shot(p, id);
+    const x = await find(p, id, 2, '漢');
+    ok(x === 0, `漢 at ${x}`);
+    let right = 0;
+    s.box(1, 2, 1, 1, (c) => (right += bright(c) ? 1 : 0));
+    ok(right > 3, `the second cell of 漢 has ${right} bright pixels`);
+    const e = await find(p, id, 2, '😀');
+    let chroma = 0;
+    s.box(e, 2, 2, 1, (c) => (chroma = Math.max(chroma, Math.max(...c) - Math.min(...c))));
+    ok(chroma > 80, `😀 has no colour (${chroma})`);
+});
+
+t('selecting: a drag, a double click, a triple click over wrapped rows', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('select').map((r) => r.frame));
+    await settle(p, id);
+    const g = await geometry(p, id);
+    const at = (cx, cy) => [g.left + (cx + 0.5) * g.cw, g.top + (cy + 0.5) * g.ch];
+    const sel = () => p.evaluate((id) => window.__T.r[id].getSelection(), id);
+    await p.mouse.move(...at(0, 1));
+    await p.mouse.down();
+    await p.mouse.move(...at(30, 2), { steps: 4 });
+    await p.mouse.move(...at(9, 3), { steps: 4 });
+    await p.mouse.up();
+    const line = 'wrapped:' + 'abcdefghij'.repeat(15);
+    ok((await sel()) === line.slice(0, 130), `a drag selected ${JSON.stringify(await sel())}`);
+    await settle(p, id);
+    const s = await shot(p, id);
+    ok(near(s.cell(5, 2, 0.5, 0.05), [77, 77, 77], 3), `a selected cell is ${hex(s.cell(5, 2, 0.5, 0.05))}`);
+    ok(near(s.cell(20, 3, 0.5, 0.05), [0, 0, 0], 0), `a cell after the selection is ${hex(s.cell(20, 3, 0.5, 0.05))}`);
+    await p.mouse.click(...at(22, 4), { clickCount: 2 });
+    ok((await sel()) === 'here', `a double click selected ${JSON.stringify(await sel())}`);
+    await p.mouse.click(...at(3, 2), { clickCount: 3 });
+    ok((await sel()) === line, `a triple click selected ${JSON.stringify(await sel())}`);
+});
+
+t('copying writes the selection, and a program\'s copies write nothing', ['webgl'], async ({ p }) => {
+    const id = await mount(p, { renderer: 'webgl' });
+    const spy = () => p.evaluate(() => {
+        window.__copies = [];
+        const w = navigator.clipboard?.writeText;
+        if (navigator.clipboard) navigator.clipboard.writeText = (t) => (window.__copies.push(['writeText', t]), w?.call(navigator.clipboard, t));
+        const ex = document.execCommand.bind(document);
+        document.execCommand = (c, ...a) => (window.__copies.push(['execCommand', c]), ex(c, ...a));
+        window.addEventListener('copy', (e) => window.__copies.push(['copy', e.clipboardData?.getData('text/plain') ?? null]));
+    });
+    await spy();
+    // A session that writes to the clipboard and asks for it (OSC 52), in a title and in text.
+    await feed(p, id, rec('effects').map((r) => r.frame));
+    await settle(p, id);
+    await p.waitForTimeout(300);
+    ok((await p.evaluate(() => window.__copies.length)) === 0, `the program's output reached the clipboard: ${JSON.stringify(await p.evaluate(() => window.__copies))}`);
+    await p.evaluate((id) => {
+        const r = window.__T.r[id];
+        r.root.focus();
+        r.selectAll();
+        document.execCommand('copy');
+    }, id);
+    const copies = await p.evaluate(() => window.__copies);
+    const want = await p.evaluate((id) => window.__T.r[id].getSelection(), id);
+    const got = copies.find((c) => c[0] === 'copy');
+    ok(got && got[1] === want && want.length > 0, `copied ${JSON.stringify(got)}, selected ${JSON.stringify(want.slice(0, 40))}`);
+});
+
+t('links: hovering finds them, a plain click opens nothing, Ctrl+click opens', ['webgl', 'dom'], async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const g = await geometry(p, id);
+    const at = (cx, cy) => [g.left + (cx + 0.5) * g.cw, g.top + (cy + 0.5) * g.ch];
+    const log = () => p.evaluate((id) => window.__T.r[id].linkLog, id);
+    await p.mouse.move(...at(2, 3));
+    ok((await log()).hovered.includes('https://example.com/docs'), `hovered ${JSON.stringify((await log()).hovered)}`);
+    const bare = await find(p, id, 3, 'https://lem');
+    await p.mouse.move(...at(bare + 5, 3));
+    ok((await log()).hovered.includes('https://lem.example/path?q=1'), `hovered ${JSON.stringify((await log()).hovered)}`);
+    await p.mouse.click(...at(bare + 5, 3), { modifiers: ['Control'] });
+    ok((await log()).activated.includes('https://lem.example/path?q=1'), `activated ${JSON.stringify((await log()).activated)}`);
+    await p.mouse.move(...at(50, 10));
+    ok((await log()).left > 0, 'no leave');
+});
+
+t('a screen reader is given the screen\'s text', ['webgl'], async ({ p }) => {
+    const id = await mount(p, { renderer: 'webgl' });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await p.waitForTimeout(500);
+    const text = await p.evaluate((id) => window.__T.r[id].root.querySelector('[role=document]').textContent, id);
+    ok(text.includes('bold italic under'), `the mirror holds ${JSON.stringify(text.slice(0, 60))}`);
+    const live = await p.evaluate((id) => window.__T.r[id].root.querySelector('[aria-live]').textContent, id);
+    ok(live.length > 0, 'nothing read out');
+});
+
+t('hostile frames are refused or drawn, and never break the page', KINDS, async ({ p, kind, note }) => {
+    const id = await mount(p, { renderer: kind });
+    const res = await p.evaluate(async ([id]) => {
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const r = window.__T.r[id];
+        let seed = 7;
+        const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+        const out = { refused: 0, taken: 0 };
+        const take = (f) => (r.apply(f) ? out.taken++ : out.refused++);
+        // Random bytes.
+        for (let i = 0; i < 300; i++) take(Uint8Array.from({ length: (rnd() * 200) | 0 }, () => (rnd() * 256) | 0));
+        // A good frame, then that frame broken a byte at a time.
+        const good = frame({ cols: 40, rows: 10, lines: [{ y: 0, runs: [{ text: 'hello \x01漢 e\x03́' }] }] });
+        for (let i = 0; i < 300; i++) {
+            const f = good.slice();
+            f[(rnd() * f.length) | 0] = (rnd() * 256) | 0;
+            take(f);
+        }
+        // A screen as large as a frame may name.
+        const big = 'X'.repeat(1000);
+        take(frame({ seq: 9, cols: 1000, rows: 1000, cursor: { x: 999, y: 999, flags: 5, shape: 1 }, lines: Array.from({ length: 1000 }, (_, y) => ({ y, runs: [{ text: big }] })) }));
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        out.big = { w: r.surface.width ?? null, h: r.surface.height ?? null, kind: r.kind };
+        // Every cell a cluster of 32 characters; then thousands of glyphs, past the atlas.
+        const marks = Array.from({ length: 31 }, (_, i) => String.fromCodePoint(0x300 + i)).join('\x03');
+        take(frame({ seq: 10, cols: 80, rows: 24, lines: Array.from({ length: 24 }, (_, y) => ({ y, runs: [{ text: `a\x03${marks}`.repeat(80) }] })) }));
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        let k = 0x4e00;
+        for (let n = 0; n < 6; n++) {
+            const lines = Array.from({ length: 50 }, (_, y) => ({ y, runs: [{ text: Array.from({ length: 100 }, () => `\x01${String.fromCodePoint(k++)}`).join('') }] }));
+            take(frame({ seq: 11 + n, cols: 200, rows: 50, lines }));
+            await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        }
+        // A title and links of the most bytes, odd text.
+        take(frame({ seq: 20, cols: 20, rows: 2, title: '‮'.repeat(1000), links: ['javascript:alert(1)'], lines: [{ y: 0, runs: [{ link: 1, text: 'click me' }] }] }));
+        out.kind = r.kind;
+        return out;
+    }, [id]);
+    note(`${res.taken} taken, ${res.refused} refused; 1000x1000 drawn on ${res.big.w}x${res.big.h} by ${res.big.kind}`);
+    ok(res.refused > 500, `only ${res.refused} refused`);
+    if (res.big.w !== null) ok(res.big.w <= 8192 && res.big.h <= 8192 && res.big.w * res.big.h <= 16 << 20, `a canvas of ${res.big.w}x${res.big.h}`);
+    // And the page still draws what it is given.
+    ok((await feed(p, id, rec('sample').map((r) => r.frame))).every(Boolean), 'the sample refused after');
+    await settle(p, id);
+    const s = await shot(p, id);
+    ok(near(s.cell(99, 23), [0, 0, 0], 0) && s.g.cols === 100, `after: ${s.g.cols} columns, ${hex(s.cell(99, 23))}`);
+});
+
+t('a lost WebGL context gives way to the 2D canvas', ['webgl'], async ({ p, note }) => {
+    const id = await mount(p, { renderer: 'webgl' });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const before = (await geometry(p, id)).kind;
+    if (before !== 'webgl') return note(`no WebGL here: ${before}`);
+    await p.evaluate((id) => window.__T.r[id].backend.gl.getExtension('WEBGL_lose_context').loseContext(), id);
+    await p.waitForTimeout(100);
+    await settle(p, id);
+    const s = await shot(p, id);
+    ok(s.g.kind === 'canvas', `after the loss: ${s.g.kind}`);
+    ok(near(s.cell(await find(p, id, 1, ' bg 24 '), 1), [0x00, 0x5f, 0x87], 1), 'not drawn again');
+});
+
+t('more terminals than a page has contexts all draw', ['webgl'], async ({ p, note }) => {
+    const ids = [];
+    for (let i = 0; i < 20; i++) ids.push(await mount(p, { renderer: 'webgl', fontSize: 6 }));
+    for (const id of ids) {
+        await feed(p, id, rec('first').map((r) => r.frame));
+        await settle(p, id);
+    }
+    await p.waitForTimeout(200);
+    for (const id of ids) await settle(p, id);
+    const kinds = await p.evaluate((ids) => ids.map((id) => window.__T.r[id].kind), ids);
+    const counts = kinds.reduce((m, k) => ({ ...m, [k]: (m[k] ?? 0) + 1 }), {});
+    note(JSON.stringify(counts));
+    for (const id of ids) {
+        const s = await shot(p, id);
+        let lit = 0;
+        s.box(0, 0, 10, 2, (c) => (lit += bright(c) ? 1 : 0));
+        ok(lit > 10, `terminal ${id} (${s.g.kind}) shows nothing`);
+    }
+});
+
+t('idle, nothing is drawn; hidden, nothing is drawn until shown', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('echo').slice(0, 1).map((r) => r.frame));
+    await settle(p, id);
+    const draws = () => p.evaluate((id) => window.__T.r[id].stats.draws, id);
+    const d0 = await draws();
+    await p.waitForTimeout(1000);
+    ok((await draws()) === d0, `idle: ${(await draws()) - d0} draws`);
+    await p.evaluate((id) => (window.__T.r[id].box.style.display = 'none'), id);
+    await p.waitForTimeout(200);
+    await feed(p, id, rec('echo').slice(1, 20).map((r) => r.frame));
+    await p.waitForTimeout(300);
+    ok((await draws()) === d0, `hidden: ${(await draws()) - d0} draws`);
+    await p.evaluate((id) => (window.__T.r[id].box.style.display = ''), id);
+    await settle(p, id);
+    ok((await draws()) === d0 + 1, `shown: ${(await draws()) - d0} draws`);
+});
+
+t('a key is drawn in the next frame', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    const frames = rec('echo').map((r) => r.frame);
+    await feed(p, id, frames.slice(0, 1));
+    await settle(p, id);
+    const late = await p.evaluate(async ([id, fs]) => {
+        const r = window.__T.r[id];
+        const late = [];
+        for (const f of fs) {
+            await new Promise((res) => setTimeout(res, 20));
+            r.apply(Uint8Array.from(atob(f), (c) => c.charCodeAt(0)));
+            const seq = r.view.seq;
+            // Asked for after the renderer's: runs after it, in the same frame.
+            await new Promise((res) => requestAnimationFrame(res));
+            if (window.__T.drawn[id] !== seq) late.push(seq);
+        }
+        return late;
+    }, [id, b64(frames.slice(1, 30))]);
+    ok(late.length === 0, `frames not drawn in the next frame: ${late.join(', ')}`);
+});
+
+t('a theme of its own, and the device pixel ratio', ['webgl', 'canvas'], async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind, theme: { background: '#102030', foreground: '#e0e0e0' } });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const s = await shot(p, id);
+    ok(near(s.cell(99, 23), [0x10, 0x20, 0x30], 0), `the background is ${hex(s.cell(99, 23))}`);
+    await p.evaluate((id) => window.__T.r[id].setTheme({ background: '#300000' }), id);
+    await settle(p, id);
+    const s2 = await shot(p, id);
+    ok(near(s2.cell(99, 23), [0x30, 0, 0], 0), `after setTheme: ${hex(s2.cell(99, 23))}`);
+    const size = await p.evaluate((id) => {
+        const r = window.__T.r[id];
+        return [r.surface.width, r.view.cols * r.m.cw, devicePixelRatio];
+    }, id);
+    ok(size[0] === size[1], `canvas ${size[0]} px for ${size[1]}`);
+});
+
+t('the fidelity recordings draw', ['webgl', 'canvas'], async ({ p, kind, bname }) => {
+    for (const name of ['shell', 'vim', 'htop', 'styles', 'wide', 'modes', 'resize']) {
+        const id = await mount(p, { renderer: kind });
+        const res = await feed(p, id, rec(name).map((r) => r.frame));
+        ok(res.every(Boolean), `${name}: a frame refused`);
+        await settle(p, id);
+        await shot(p, id, `${bname}-${kind}-${name}`);
+        await p.evaluate((id) => {
+            window.__T.r[id].dispose();
+            window.__T.r[id].box.remove();
+        }, id);
+    }
+});
+
+async function runTests(browsers, filter) {
+    const results = [];
+    for (const bname of browsers) {
+        const browser = await ENGINES[bname].launch(launchOpts(bname));
+        for (const test of TESTS) {
+            if (filter && !test.name.includes(filter)) continue;
+            for (const kind of test.kinds) {
+                for (const dpr of test.name.startsWith('box drawing') ? [1, 2] : [1]) {
+                    const label = `${bname} ${kind}${dpr > 1 ? ' dpr2' : ''}: ${test.name}`;
+                    const notes = [];
+                    const { ctx, p, logs } = await newPage(browser, { dpr });
+                    const t0 = Date.now();
+                    let err = null;
+                    try {
+                        await Promise.race([
+                            test.fn({ p, kind, bname, dpr, note: (s) => notes.push(s) }),
+                            new Promise((_, rej) => setTimeout(() => rej(new Error('timed out after 90 s')), 90000)),
+                        ]);
+                        const st = await p.evaluate(() => ({ errors: window.__T.errors, csp: window.__T.csp }));
+                        ok(st.errors.length === 0, `page errors: ${st.errors.join('; ')}`);
+                        ok(st.csp.length === 0, `policy violations: ${st.csp.join('; ')}`);
+                    } catch (e) {
+                        err = String(e?.message ?? e).slice(0, 600);
+                    }
+                    await ctx.close();
+                    results.push({ label, ok: err === null, err, notes, ms: Date.now() - t0, logs: logs.slice(0, 5) });
+                    console.log(`${err === null ? 'ok  ' : 'FAIL'} ${label}${notes.length ? ` [${notes.join('; ')}]` : ''}${err ? `\n     ${err}${logs.length ? `\n     ${logs.slice(0, 3).join(' | ')}` : ''}` : ''}`);
+                }
+            }
+        }
+        await browser.close();
+    }
+    writeFileSync(`${OUT}/test-results.json`, JSON.stringify(results, null, 1));
+    const failed = results.filter((r) => !r.ok).length;
+    console.log(`${results.length - failed} passed, ${failed} failed`);
+    return failed === 0;
+}
+
+// ---- bench ----
+
+// Proportional set size of every process under this one (the browser's).
+function pssKiB() {
+    const kids = new Map();
+    for (const d of readdirSync('/proc')) {
+        if (!/^\d+$/.test(d)) continue;
+        try {
+            const st = readFileSync(`/proc/${d}/stat`, 'utf8');
+            const ppid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
+            if (!kids.has(ppid)) kids.set(ppid, []);
+            kids.get(ppid).push(Number(d));
+        } catch {}
+    }
+    let sum = 0;
+    const walk = (pid) => {
+        for (const c of kids.get(pid) ?? []) {
+            try {
+                const m = /Pss:\s+(\d+) kB/.exec(readFileSync(`/proc/${c}/smaps_rollup`, 'utf8'));
+                if (m) sum += Number(m[1]);
+            } catch {}
+            walk(c);
+        }
+    };
+    walk(process.pid);
+    return sum;
+}
+
+async function benchPage(browser, r, extra = '') {
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    const logs = [];
+    page.on('pageerror', (e) => logs.push(`pageerror: ${e.message}`));
+    await page.goto(`${BASE}/www/bench.html?csp=bench&r=${r}${extra}`);
+    await page.waitForFunction(() => window.__H?.ready || window.__H?.failed, null, { timeout: 60000 });
+    const failed = await page.evaluate(() => (window.__H.failed ? window.__H.errors : null));
+    if (failed) throw new Error(`${r}: ${failed.join('; ')} ${logs.join(' | ')}`);
+    return { ctx, page };
+}
+
+async function cdp(page, bname) {
+    if (bname !== 'chromium') return null;
+    const s = await page.context().newCDPSession(page);
+    await s.send('Performance.enable');
+    return async () => {
+        const { metrics } = await s.send('Performance.getMetrics');
+        return Object.fromEntries(metrics.filter((m) => /Duration|LayoutCount|JSHeapUsedSize/.test(m.name)).map((m) => [m.name, m.value]));
+    };
+}
+const mdiff = (a, b) => (a && b ? Object.fromEntries(Object.keys(b).map((k) => [k, +(b[k] - (a[k] ?? 0)).toFixed(4)])) : null);
+
+async function section(out, name, fn) {
+    const la = loadavg();
+    const t0 = Date.now();
+    try {
+        out[name] = await Promise.race([fn(), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out after 180 s')), 180000))]);
+    } catch (e) {
+        out[name] = { error: String(e?.message ?? e).slice(0, 1000) };
+    }
+    if (out[name] && typeof out[name] === 'object') out[name].load = [la, loadavg()];
+    process.stderr.write(`  ${name} ${Date.now() - t0} ms\n`);
+}
+
+async function bench(bname, r, sections) {
+    const engine = ENGINES[bname];
+    const out = { renderer: r, browser: bname };
+    const want = (s) => sections.includes(s);
+    let browser = await engine.launch(launchOpts(bname));
+    out.version = browser.version();
+    if (want('throughput')) {
+        for (const c of ['flood', 'mixed', 'styled', 'cjk']) {
+            await section(out, `tp_${c}`, async () => {
+                const { ctx, page } = await benchPage(browser, r);
+                const get = await cdp(page, bname);
+                await page.evaluate((c) => window.__B.preload(c), c);
+                const m0 = await get?.();
+                const res = await page.evaluate((c) => window.__B.throughput(c), c);
+                res.cdp = mdiff(m0, await get?.());
+                res.kind = await page.evaluate(() => window.__B.kind());
+                await ctx.close();
+                return res;
+            });
+        }
+    }
+    if (want('echo')) {
+        await section(out, 'echo', async () => {
+            const { ctx, page } = await benchPage(browser, r);
+            await page.evaluate(() => window.__B.preload('echo'));
+            const res = await page.evaluate(() => window.__B.echo(60));
+            await ctx.close();
+            return { samples: res };
+        });
+    }
+    if (want('redraw')) {
+        await section(out, 'redraw', async () => {
+            const { ctx, page } = await benchPage(browser, r);
+            const get = await cdp(page, bname);
+            await page.evaluate(() => window.__B.preload('redraw'));
+            const m0 = await get?.();
+            const res = await page.evaluate(() => window.__B.redraw(3));
+            res.cdp = mdiff(m0, await get?.());
+            res.kind = await page.evaluate(() => window.__B.kind());
+            await ctx.close();
+            return res;
+        });
+    }
+    if (want('idle')) {
+        await section(out, 'idle', async () => {
+            const { ctx, page } = await benchPage(browser, r, '&first&count');
+            const visible = await page.evaluate(() => window.__B.idle(3000, false));
+            const hidden = await page.evaluate(() => window.__B.idle(3000, true));
+            await ctx.close();
+            return { visible, hidden };
+        });
+    }
+    await browser.close();
+    if (want('memory')) {
+        for (const n of [1, 8]) {
+            await section(out, `memory_${n}`, async () => {
+                browser = await engine.launch(launchOpts(bname));
+                const base = pssKiB();
+                const { ctx, page } = await benchPage(browser, r, `&n=${n}`);
+                const gc = async () => {
+                    await page.evaluate(() => window.gc?.());
+                    await new Promise((res) => setTimeout(res, 500));
+                };
+                await gc();
+                const empty = { pss: pssKiB(), page: await page.evaluate(() => window.__B.memory()) };
+                await page.evaluate(() => window.__B.load('lines10k'));
+                await page.evaluate(() => window.__B.dropCache());
+                await gc();
+                await new Promise((res) => setTimeout(res, 1000));
+                const full = { pss: pssKiB(), page: await page.evaluate(() => window.__B.memory()) };
+                await ctx.close();
+                await browser.close();
+                return { browserOnlyPssKiB: base, emptyPssKiB: empty.pss, fullPssKiB: full.pss, deltaPssKiB: full.pss - empty.pss, jsHeap: [empty.page.jsHeap, full.page.jsHeap], ua: [empty.page.uaBytes, full.page.uaBytes], info: full.page.info };
+            });
+        }
+    }
+    return out;
+}
+
+const [cmd, ...args] = process.argv.slice(2);
+const srv = await serve(8080);
+let good = true;
+if (cmd === 'unit') {
+    const r = spawnSync('node', ['--test', `${WEB}/test/draw-cells.test.mjs`, `${WEB}/test/rows.test.mjs`], { stdio: 'inherit' });
+    good = r.status === 0;
+} else if (cmd === 'cells') {
+    good = await cells();
+} else if (cmd === 'test') {
+    good = await runTests((args[0] ?? 'chromium,webkit,firefox').split(','), args[1]);
+} else if (cmd === 'bench') {
+    const [bname, rs, secs] = args;
+    const sections = (secs ?? 'throughput,echo,redraw,idle,memory').split(',');
+    const result = { load: loadavg(), cores: readFileSync('/proc/cpuinfo', 'utf8').split('\n').filter((l) => l.startsWith('processor')).length, runs: [] };
+    for (const r of rs.split(',')) {
+        process.stderr.write(`${bname} ${r}\n`);
+        result.runs.push(await bench(bname, r, sections));
+    }
+    result.loadEnd = loadavg();
+    process.stdout.write(JSON.stringify(result) + '\n');
+} else {
+    console.error('usage: run.mjs unit | cells | test [browsers] [filter] | bench <browser> <renderers> [sections]');
+    good = false;
+}
+srv.close();
+process.exit(good ? 0 : 1);

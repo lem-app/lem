@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Lem's terminal renderer: it draws the finished rows the machine sends in
+// the row stream (rows.js) and parses no terminal output. A frame read marks
+// the rows it changed; the next animation frame draws them, and nothing is
+// drawn while nothing changes or while the terminal is out of sight.
+//
+//   const r = new RowRenderer(el, { fontFamily, fontSize, theme, onDrawn });
+//   if (!r.apply(frameBytes)) askForAKeyFrame();   // refused: the view is as it was
+//   r.fit()                                         // the columns and rows el has room for
+//   r.getSelection(), r.hasSelection(), r.clearSelection(), r.selectAll()
+//   r.setTheme(t), r.setFont(family, size), r.setFocused(on), r.dispose()
+//
+// onDrawn(seq) comes after a draw that shows frame seq: the moment to ask
+// the machine for the next one. Drawing is with WebGL 2 where the browser
+// gives it, else a 2D canvas, else the page's own text, and moves down that
+// list when a context is refused or lost.
+
+import { CursorFlags, Modes, RowsError, RowView } from './rows.js';
+import { Cells, F } from './draw-cells.js';
+import { measure } from './draw-glyphs.js';
+import { GLBackend } from './draw-gl.js';
+import { Canvas2DBackend } from './draw-2d.js';
+import { DOMBackend } from './draw-dom.js';
+import { lineAt, linkAt, Mirror, Selection, wordAt } from './draw-text.js';
+
+export const FONT_FAMILY = 'Menlo, Monaco, "DejaVu Sans Mono", monospace';
+const ORDER = Object.freeze({ auto: ['webgl', 'canvas', 'dom'], webgl: ['webgl', 'canvas', 'dom'], canvas: ['canvas', 'dom'], dom: ['dom'] });
+// The largest canvas drawn at full sharpness: past it a terminal is drawn
+// at a lower scale, so a frame naming a huge screen cannot make one that
+// fails or takes the device's memory.
+const SIDE_MAX = 8192, AREA_MAX = 16 << 20;
+// Shorter than iOS's and Android's own long press, so the selection comes first.
+const PRESS_MS = 350;
+const BLINK_MS = 600;
+
+export class RowRenderer {
+    constructor(el, opts = {}) {
+        this.opts = {
+            fontFamily: FONT_FAMILY, fontSize: 14, theme: {}, renderer: 'auto', preserve: false, caveat: false,
+            blink: false, mirror: true, copy: true, onDrawn: null, links: null, ...opts,
+        };
+        this.el = el;
+        this.view = new RowView();
+        this.cells = new Cells(this.opts.theme);
+        const root = document.createElement('div');
+        root.className = 'lem-rows';
+        root.tabIndex = 0;
+        const s = root.style;
+        s.position = 'relative';
+        s.outline = 'none';
+        s.overflow = 'hidden';
+        s.touchAction = 'none';
+        s.userSelect = 'none';
+        s.webkitUserSelect = 'none';
+        el.append(root);
+        this.root = root;
+        this.surface = null; // the canvas, or the DOM rows' box
+        this.backend = null;
+        this.failed = new Set();
+        this.dirty = new Uint8Array(0);
+        this.all = true;
+        this.scheduled = false;
+        this.visible = true;
+        this.focused = false;
+        this.blinkOn = true;
+        this.blinkTimer = 0;
+        this.sel = new Selection();
+        this.hover = null;
+        this.drawnOv = { curY: -1, sel0: -1, sel1: -1, hover0: -1, hover1: -1 };
+        this.ov = { cursor: { x: 0, y: 0, shape: -1, w: 1 }, cursorColor: 0, cursorText: 0, sel0: -1, sel1: -1, selColor: 0, selAlpha: 0, hover0: -1, hover1: -1 };
+        this.stats = { frames: 0, draws: 0, refused: 0, fallbacks: 0, lastMs: 0 };
+        this.mirror = this.opts.mirror ? new Mirror(root) : null;
+        this.acked = 0;
+        this.frameCb = (t) => this.frame(t);
+        this.metrics();
+        this.layout();
+        this.listen();
+    }
+
+    // metrics measures the font at the device's pixel ratio, or below it
+    // when the grid would make too large a canvas.
+    metrics() {
+        const dpr = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
+        const { fontFamily, fontSize } = this.opts;
+        let m = measure(fontFamily, fontSize, dpr);
+        this.m0 = m;
+        const cols = Math.max(1, this.view.cols), rows = Math.max(1, this.view.rows);
+        const k = Math.min(1, SIDE_MAX / (cols * m.cw), SIDE_MAX / (rows * m.ch), Math.sqrt(AREA_MAX / (cols * m.cw * rows * m.ch)));
+        if (k < 1) m = measure(fontFamily, fontSize, Math.max(0.05, dpr * k * 0.98));
+        this.m = m;
+        this.dpr = dpr;
+    }
+
+    // layout sizes the surface to the grid, choosing a way to draw first.
+    layout() {
+        const cols = Math.max(1, this.view.cols || 1), rows = Math.max(1, this.view.rows || 1);
+        if (this.backend === null) this.choose();
+        const m = this.m;
+        if (this.surface instanceof HTMLCanvasElement) {
+            this.surface.width = cols * m.cw;
+            this.surface.height = rows * m.ch;
+            this.surface.style.width = `${(cols * m.cw) / m.scale}px`;
+            this.surface.style.height = `${(rows * m.ch) / m.scale}px`;
+        }
+        this.root.style.width = `${(cols * m.cw) / m.scale}px`;
+        this.root.style.height = `${(rows * m.ch) / m.scale}px`;
+        this.backend.layout(cols, rows, m);
+        this.dirty = new Uint8Array(rows);
+        this.all = true;
+        this.request();
+    }
+
+    // choose takes the first way to draw, in the order asked for, that the
+    // browser gives and that has not failed here.
+    choose() {
+        for (const kind of ORDER[this.opts.renderer] ?? ORDER.auto) {
+            if (this.failed.has(kind)) continue;
+            try {
+                let b;
+                if (kind === 'dom') {
+                    b = new DOMBackend(this.root);
+                    this.surface = b.box;
+                } else {
+                    const c = document.createElement('canvas');
+                    c.style.display = 'block';
+                    c.setAttribute('aria-hidden', 'true');
+                    b = kind === 'webgl' ? new GLBackend(c, { preserve: this.opts.preserve, caveat: this.opts.caveat }) : new Canvas2DBackend(c);
+                    c.addEventListener('webglcontextlost', (e) => {
+                        e.preventDefault();
+                        this.lose(kind);
+                    });
+                    this.root.prepend(c);
+                    this.surface = c;
+                }
+                this.backend = b;
+                this.root.dataset.renderer = kind;
+                return;
+            } catch (e) {
+                this.failed.add(kind);
+            }
+        }
+        throw new Error('draw: no way to draw');
+    }
+
+    // lose drops a way to draw that failed for the next one, and draws again.
+    lose(kind) {
+        if (this.backend === null || this.backend.kind !== kind) return;
+        this.failed.add(kind);
+        this.stats.fallbacks++;
+        try {
+            this.backend.dispose();
+        } catch (e) {
+        }
+        if (this.surface instanceof HTMLCanvasElement) this.surface.remove();
+        this.backend = null;
+        this.surface = null;
+        this.layout();
+    }
+
+    get kind() {
+        return this.backend?.kind ?? null;
+    }
+
+    listen() {
+        const ac = new AbortController();
+        this.ac = ac;
+        const on = (t, type, fn, o = {}) => t.addEventListener(type, fn, { signal: ac.signal, ...o });
+        if (typeof IntersectionObserver === 'function') {
+            this.io = new IntersectionObserver((es) => {
+                for (const e of es) this.visible = e.isIntersecting;
+                if (this.visible) this.request();
+                this.blink();
+            });
+            this.io.observe(this.root);
+        }
+        on(document, 'visibilitychange', () => {
+            if (document.visibilityState === 'visible') this.request();
+            this.blink();
+        });
+        // A new pixel ratio (the page zoomed, the window to another screen)
+        // or a font that came in late changes the cell.
+        const watchRatio = () => {
+            const q = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+            on(q, 'change', () => {
+                this.refit();
+                watchRatio();
+            }, { once: true });
+        };
+        watchRatio();
+        if (document.fonts) {
+            on(document.fonts, 'loadingdone', () => this.refit());
+            document.fonts.load(`${this.opts.fontSize}px ${this.opts.fontFamily}`).then(() => this.refit(), () => {});
+        }
+        on(this.root, 'focus', () => this.setFocused(true));
+        on(this.root, 'blur', () => this.setFocused(false));
+        on(this.root, 'pointerdown', (e) => this.down(e));
+        on(this.root, 'pointermove', (e) => this.move(e));
+        on(this.root, 'pointerup', (e) => this.up(e));
+        on(this.root, 'pointercancel', () => this.cancelPress());
+        on(this.root, 'pointerleave', () => this.setHover(null));
+        if (this.opts.copy) {
+            on(document, 'copy', (e) => {
+                if (!this.hasSelection() || !e.clipboardData || !this.root.contains(document.activeElement)) return;
+                e.clipboardData.setData('text/plain', this.getSelection());
+                e.preventDefault();
+            });
+        }
+    }
+
+    // refit measures again and, if the cell changed, lays out and draws anew.
+    refit() {
+        const was = this.m;
+        this.metrics();
+        if (was && was.cw === this.m.cw && was.ch === this.m.ch && was.px === this.m.px && was.baseline === this.m.baseline) return;
+        this.layout();
+    }
+
+    // apply reads one frame of the row stream. False: the frame was refused
+    // and the view is as it was; the connection asks for a key frame.
+    apply(frame) {
+        const v = this.view;
+        const cols = v.cols, rows = v.rows;
+        let changed;
+        try {
+            changed = v.apply(frame);
+        } catch (e) {
+            if (e instanceof RowsError) {
+                this.stats.refused++;
+                return false;
+            }
+            throw e;
+        }
+        this.stats.frames++;
+        const all = this.cells.update(v, changed);
+        if (v.cols !== cols || v.rows !== rows) {
+            this.sel.clear();
+            this.hover = null;
+            this.metrics();
+            this.layout();
+        }
+        const d = this.dirty, change = this.cells.change;
+        if (all) this.all = true;
+        else for (let y = 0; y < d.length; y++) if (change[y] !== 0) d[y] |= 1;
+        // A selection goes with the rows a frame moved, and is gone with the
+        // ones it wrote; a key frame (a new size, a new start) ends it.
+        if (!all) this.sel.moved(this.cells);
+        else this.sel.clear();
+        if (this.hover !== null && (all || this.hoverTouched())) this.hover = null;
+        this.mirror?.mark(this.cells, all);
+        this.blink();
+        this.request();
+        return true;
+    }
+
+    hoverTouched() {
+        const cols = this.cells.cols;
+        for (let y = Math.floor(this.hover.start / cols); y <= Math.floor((this.hover.end - 1) / cols); y++) {
+            if (this.cells.change[y] !== 0) return true;
+        }
+        return false;
+    }
+
+    request() {
+        if (this.scheduled || !this.visible || document.visibilityState === 'hidden' || this.backend === null) return;
+        this.scheduled = true;
+        requestAnimationFrame(this.frameCb);
+    }
+
+    // overlay works out what is drawn over the cells now, and marks the rows
+    // where that differs from what was drawn.
+    overlay() {
+        const v = this.view, ov = this.ov, c = ov.cursor, cells = this.cells, th = cells.theme;
+        const cf = v.cursor.flags;
+        const show = (cf & CursorFlags.visible) !== 0 && (cf & CursorFlags.inView) !== 0 && v.rows > 0 && (this.blinkOn || !this.blinking());
+        c.shape = -1;
+        if (show) {
+            let x = v.cursor.x, w = 1;
+            if ((cf & CursorFlags.wideTail) !== 0 && x > 0) x--;
+            if (cells.flags[v.cursor.y * cells.cols + x] & F.wide) w = 2;
+            c.x = x;
+            c.y = v.cursor.y;
+            c.w = Math.min(w, cells.cols - x);
+            // The library's shapes: 0 bar, 1 block, 2 underline, 3 hollow. Unfocused, a block is hollow.
+            c.shape = v.cursor.shape === 1 && !this.focused ? 3 : v.cursor.shape;
+        }
+        const reverse = (v.modes & Modes.reverse) !== 0;
+        ov.cursorColor = reverse ? th.bg : th.cursor;
+        ov.cursorText = reverse ? th.fg : th.cursorAccent;
+        const [s0, s1] = this.sel.range(cells);
+        ov.sel0 = s0;
+        ov.sel1 = s1;
+        ov.selColor = th.selection;
+        ov.selAlpha = th.selectionAlpha;
+        ov.hover0 = this.hover ? this.hover.start : -1;
+        ov.hover1 = this.hover ? this.hover.end : -1;
+        const was = this.drawnOv, d = this.dirty, cols = cells.cols;
+        const mark = (a, b) => {
+            if (a < 0 || b <= a) return;
+            for (let y = Math.floor(a / cols); y <= Math.floor((b - 1) / cols) && y < d.length; y++) d[y] |= 2;
+        };
+        const curY = c.shape >= 0 ? c.y : -1;
+        if (curY !== was.curY || c.shape !== was.shape || c.x !== was.curX) {
+            if (was.curY >= 0 && was.curY < d.length) d[was.curY] |= 2;
+            if (curY >= 0) d[curY] |= 2;
+        }
+        if (s0 !== was.sel0 || s1 !== was.sel1) {
+            mark(was.sel0, was.sel1);
+            mark(s0, s1);
+        }
+        if (ov.hover0 !== was.hover0 || ov.hover1 !== was.hover1) {
+            mark(was.hover0, was.hover1);
+            mark(ov.hover0, ov.hover1);
+        }
+        was.curY = curY;
+        was.curX = c.x;
+        was.shape = c.shape;
+        was.sel0 = s0;
+        was.sel1 = s1;
+        was.hover0 = ov.hover0;
+        was.hover1 = ov.hover1;
+    }
+
+    frame() {
+        this.scheduled = false;
+        if (!this.visible || this.view.seq === 0) return;
+        const t0 = performance.now();
+        this.overlay();
+        let any = this.all;
+        for (let y = 0; y < this.dirty.length && !any; y++) any = this.dirty[y] !== 0;
+        if (!any) {
+            // Nothing to draw (a new title, say): the frame is still shown.
+            if (this.acked !== this.view.seq) {
+                this.acked = this.view.seq;
+                this.opts.onDrawn?.(this.view.seq);
+            }
+            return;
+        }
+        let ok = this.backend.draw(this.cells, this.dirty, this.all, this.ov);
+        if (!ok || this.backend.lost) {
+            this.lose(this.backend.kind);
+            this.overlay();
+            ok = this.backend.draw(this.cells, this.dirty, true, this.ov);
+        }
+        this.dirty.fill(0);
+        this.all = false;
+        this.stats.draws++;
+        this.stats.lastMs = performance.now() - t0;
+        if (ok) {
+            this.acked = this.view.seq;
+            this.opts.onDrawn?.(this.view.seq);
+        }
+    }
+
+    blinking() {
+        return this.opts.blink && (this.view.cursor.flags & CursorFlags.blinking) !== 0;
+    }
+
+    // blink runs the cursor's blink only while it can be seen and has the focus.
+    blink() {
+        const want = this.blinking() && this.focused && this.visible && document.visibilityState === 'visible';
+        if (want && this.blinkTimer === 0) {
+            this.blinkTimer = setInterval(() => {
+                this.blinkOn = !this.blinkOn;
+                this.request();
+            }, BLINK_MS);
+        } else if (!want && this.blinkTimer !== 0) {
+            clearInterval(this.blinkTimer);
+            this.blinkTimer = 0;
+            this.blinkOn = true;
+            this.request();
+        }
+    }
+
+    setFocused(on) {
+        if (this.focused === on) return;
+        this.focused = on;
+        this.blinkOn = true;
+        this.blink();
+        this.request();
+    }
+
+    setTheme(theme) {
+        this.opts.theme = theme;
+        this.cells.setTheme(theme);
+        this.cells.prevLines = null;
+        if (this.view.seq !== 0) this.cells.update(this.view, null);
+        this.all = true;
+        this.request();
+    }
+
+    setFont(family, size) {
+        if (family) this.opts.fontFamily = family;
+        if (size) this.opts.fontSize = size;
+        this.refit();
+    }
+
+    // fit is the columns and rows the element has room for at this font.
+    fit(width = this.el.clientWidth, height = this.el.clientHeight) {
+        const m = this.m0;
+        return { cols: Math.max(1, Math.floor((width * m.scale) / m.cw)), rows: Math.max(1, Math.floor((height * m.scale) / m.ch)) };
+    }
+
+    // cellAt is the cell under a point of the page, kept to the grid.
+    cellAt(clientX, clientY) {
+        const r = this.root.getBoundingClientRect();
+        const cols = this.cells.cols, rows = this.cells.rows;
+        const x = Math.floor(((clientX - r.left) / r.width) * cols), y = Math.floor(((clientY - r.top) / r.height) * rows);
+        return { x: Math.min(cols - 1, Math.max(0, x)), y: Math.min(rows - 1, Math.max(0, y)) };
+    }
+
+    // A program that reads the mouse has it; Shift takes it back for selecting.
+    mouseTaken(e) {
+        return (this.view.mouse & 7) !== 0 && !e.shiftKey;
+    }
+
+    down(e) {
+        if (this.view.seq === 0 || e.button !== 0) return;
+        const { x, y } = this.cellAt(e.clientX, e.clientY);
+        if (e.pointerType === 'touch') {
+            // A long press selects the word; a tap on a link offers it.
+            this.cancelPress();
+            this.press = { x, y, id: e.pointerId, t: setTimeout(() => {
+                const [x0, x1] = wordAt(this.cells, x, y);
+                this.sel.set(x0, y, x1, y);
+                this.dragging = 'touch';
+                this.press = null;
+                this.request();
+            }, PRESS_MS) };
+            return;
+        }
+        if (this.mouseTaken(e)) return;
+        const link = linkAt(this.cells, x, y);
+        if (link && this.opts.links?.activate && this.opts.links.activate(e, link.uri) === true) return;
+        this.root.setPointerCapture?.(e.pointerId);
+        if (e.detail === 2) {
+            const [x0, x1] = wordAt(this.cells, x, y);
+            this.sel.set(x0, y, x1, y);
+        } else if (e.detail >= 3) {
+            const [y0, y1] = lineAt(this.cells, y);
+            this.sel.set(0, y0, this.cells.cols - 1, y1);
+        } else if (e.shiftKey && !this.sel.empty) {
+            this.sel.b = { x, y };
+        } else {
+            this.sel.clear();
+            this.anchor = { x, y };
+        }
+        this.dragging = 'mouse';
+        this.request();
+    }
+
+    move(e) {
+        if (this.view.seq === 0) return;
+        const { x, y } = this.cellAt(e.clientX, e.clientY);
+        if (this.press && e.pointerId === this.press.id && (x !== this.press.x || y !== this.press.y)) this.cancelPress();
+        if (this.dragging) {
+            if (this.anchor) {
+                this.sel.set(this.anchor.x, this.anchor.y, x, y);
+                this.anchor = null;
+            } else if (!this.sel.empty) this.sel.b = { x, y };
+            this.request();
+            return;
+        }
+        if (e.pointerType !== 'touch') this.setHover(linkAt(this.cells, x, y));
+    }
+
+    up(e) {
+        if (this.press && e.pointerId === this.press.id) {
+            // A tap: a link under it is offered.
+            const { x, y } = this.press;
+            this.cancelPress();
+            const link = linkAt(this.cells, x, y);
+            if (link) this.opts.links?.activate?.(e, link.uri);
+        }
+        this.dragging = null;
+        this.anchor = null;
+        this.root.releasePointerCapture?.(e.pointerId);
+    }
+
+    cancelPress() {
+        if (this.press) clearTimeout(this.press.t);
+        this.press = null;
+    }
+
+    setHover(link) {
+        const h = this.hover;
+        if (link === null && h === null) return;
+        if (link !== null && h !== null && link.start === h.start && link.end === h.end && link.uri === h.uri) return;
+        this.hover = link;
+        if (link) this.opts.links?.hover?.(link.uri);
+        else this.opts.links?.leave?.();
+        this.request();
+    }
+
+    hasSelection() {
+        return !this.sel.empty;
+    }
+
+    // getSelection is the selected text, wrapped rows joined; '' for none.
+    getSelection() {
+        return this.sel.text(this.cells);
+    }
+
+    clearSelection() {
+        if (this.sel.empty) return;
+        this.sel.clear();
+        this.request();
+    }
+
+    selectAll() {
+        if (this.view.seq === 0) return;
+        this.sel.set(0, 0, this.cells.cols - 1, this.cells.rows - 1);
+        this.request();
+    }
+
+    // memory is about how many bytes this terminal holds beyond its script.
+    memory() {
+        const c = this.cells;
+        return { cells: c.cols * c.rows * 22, surface: this.backend?.bytes() ?? 0 };
+    }
+
+    dispose() {
+        this.ac.abort();
+        this.io?.disconnect();
+        clearInterval(this.blinkTimer);
+        this.cancelPress();
+        this.mirror?.dispose();
+        this.backend?.dispose();
+        this.root.remove();
+        this.backend = null;
+    }
+}

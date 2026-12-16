@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Drawing with the page's own text: a line of spans a row. The last way,
+// for a browser that gives neither canvas, or whose canvases keep failing;
+// it needs no context, so any number of terminals can have it.
+
+import { CLUSTER, F } from './draw-cells.js';
+
+export class DOMBackend {
+    constructor(host) {
+        this.kind = 'dom';
+        this.host = host;
+        const box = document.createElement('div');
+        const s = box.style;
+        s.position = 'absolute';
+        s.left = '0';
+        s.top = '0';
+        s.overflow = 'hidden';
+        s.whiteSpace = 'pre';
+        s.userSelect = 'none';
+        s.webkitUserSelect = 'none';
+        s.fontKerning = 'none';
+        s.fontVariantLigatures = 'none';
+        this.box = box;
+        this.lines = [];
+        this.cursor = this.overlay('cursor');
+        this.sel = [this.overlay('sel'), this.overlay('sel'), this.overlay('sel')];
+        this.hover = this.overlay('hover');
+        host.append(box);
+        this.cols = 0;
+        this.rows = 0;
+        this.m = null;
+        this.drawn = false;
+    }
+
+    get lost() {
+        return false;
+    }
+
+    overlay() {
+        const d = document.createElement('div');
+        d.style.position = 'absolute';
+        d.style.pointerEvents = 'none';
+        d.hidden = true;
+        return d;
+    }
+
+    layout(cols, rows, m) {
+        this.cols = cols;
+        this.rows = rows;
+        this.m = m;
+        const s = this.box.style, k = 1 / m.scale;
+        s.width = `${cols * m.cw * k}px`;
+        s.height = `${rows * m.ch * k}px`;
+        s.font = `${m.px * k}px ${m.family}`;
+        s.lineHeight = `${m.ch * k}px`;
+        s.letterSpacing = `${(m.cw - m.advance) * k}px`;
+        this.lines = [];
+        const kids = [];
+        for (let y = 0; y < rows; y++) {
+            const l = document.createElement('div');
+            l.style.position = 'absolute';
+            l.style.left = '0';
+            l.style.top = `${y * m.ch * k}px`;
+            l.style.height = `${m.ch * k}px`;
+            l.style.width = '100%';
+            this.lines.push(l);
+            kids.push(l);
+        }
+        this.box.replaceChildren(...kids, this.cursor, ...this.sel, this.hover);
+        this.drawn = false;
+    }
+
+    draw(cells, dirty, all, ov) {
+        if (!this.drawn) all = true;
+        const m = this.m, k = 1 / m.scale;
+        if (!all) {
+            // Moved rows: their elements go where the rows went.
+            const was = this.lines.slice(), used = new Set();
+            for (let y = 0; y < this.rows; y++) {
+                if (cells.change[y] !== 2) continue;
+                let l = was[cells.src[y]];
+                if (used.has(l)) l = l.cloneNode(true);
+                used.add(l);
+                l.style.top = `${y * m.ch * k}px`;
+                this.lines[y] = l;
+                if (dirty[y] === 1) dirty[y] = 0;
+            }
+            for (let y = 0; y < this.rows; y++) {
+                if (cells.change[y] === 2 || !used.has(this.lines[y])) continue;
+                // A row whose element went elsewhere gets one of its own.
+                const l = this.lines[y].cloneNode(false);
+                l.style.top = `${y * m.ch * k}px`;
+                this.lines[y] = l;
+                dirty[y] = 1;
+            }
+            if (used.size > 0) this.box.replaceChildren(...this.lines, this.cursor, ...this.sel, this.hover);
+        }
+        for (let y = 0; y < this.rows; y++) if (all || (dirty[y] & 1) !== 0 || dirty[y] === 4) this.paintRow(cells, y);
+        this.overlays(ov, cells);
+        this.drawn = true;
+        return true;
+    }
+
+    paintRow(cells, y) {
+        const cols = this.cols, base = y * cols, m = this.m, k = 1 / m.scale;
+        const G = cells.glyph, FG = cells.fg, BG = cells.bg, FL = cells.flags, UL = cells.ul;
+        const out = [];
+        const dbg = cells.reverse ? cells.theme.fg : cells.theme.bg;
+        for (let x = 0; x < cols;) {
+            const i = base + x, f = FL[i];
+            const wide = (f & F.wide) !== 0;
+            let e = x + (wide ? 2 : 1);
+            if (!wide) {
+                while (e < cols && FG[base + e] === FG[i] && BG[base + e] === BG[i] && UL[base + e] === UL[i] &&
+                    (FL[base + e] & ~F.custom) === (f & ~F.custom) && G[base + e] < CLUSTER && (FL[base + e] & (F.wide | F.tail)) === 0) e++;
+            }
+            let text = '';
+            for (let j = x; j < e; j++) {
+                if ((FL[base + j] & F.tail) !== 0) continue;
+                const g = G[base + j];
+                text += g === 0 || (FL[base + j] & F.invisible) !== 0 ? ' ' : g >= CLUSTER ? cells.clusters[g - CLUSTER] : String.fromCodePoint(g);
+            }
+            const s = document.createElement('span');
+            s.textContent = text;
+            const st = s.style;
+            st.color = hex(FG[i]);
+            if (BG[i] !== dbg) st.backgroundColor = hex(BG[i]);
+            if (f & F.bold) st.fontWeight = 'bold';
+            if (f & F.italic) st.fontStyle = 'italic';
+            const deco = [];
+            const u = (f & F.ulMask) >> F.ulShift;
+            if (u) deco.push('underline');
+            if (f & F.strike) deco.push('line-through');
+            if (f & F.over) deco.push('overline');
+            if (deco.length) {
+                st.textDecorationLine = deco.join(' ');
+                if (u) {
+                    st.textDecorationStyle = ['solid', 'solid', 'double', 'wavy', 'dotted', 'dashed'][u];
+                    st.textDecorationColor = hex(UL[i]);
+                }
+            }
+            if (wide) {
+                st.display = 'inline-block';
+                st.width = `${2 * m.cw * k}px`;
+                st.letterSpacing = '0';
+                st.overflow = 'hidden';
+                st.verticalAlign = 'top';
+                st.textAlign = 'center';
+            }
+            out.push(s);
+            x = e;
+        }
+        this.lines[y].replaceChildren(...out);
+    }
+
+    overlays(ov, cells) {
+        const m = this.m, k = 1 / m.scale, cols = this.cols;
+        const c = ov.cursor, cs = this.cursor.style;
+        this.cursor.hidden = c.shape < 0;
+        if (c.shape >= 0) {
+            const t = Math.max(m.line, Math.floor(m.cw / 8)) * k;
+            cs.left = `${c.x * m.cw * k}px`;
+            cs.top = `${c.y * m.ch * k}px`;
+            cs.width = c.shape === 0 ? `${t}px` : `${c.w * m.cw * k}px`;
+            cs.height = c.shape === 2 ? `${t}px` : `${m.ch * k}px`;
+            if (c.shape === 2) cs.top = `${((c.y + 1) * m.ch) * k - t}px`;
+            cs.boxSizing = 'border-box';
+            cs.background = c.shape === 1 ? hex(ov.cursorColor) : c.shape === 3 ? 'transparent' : hex(ov.cursorColor);
+            cs.border = c.shape === 3 ? `${m.line * k}px solid ${hex(ov.cursorColor)}` : '0';
+            cs.mixBlendMode = c.shape === 1 ? 'difference' : 'normal';
+        }
+        // A selection is at most three rectangles: its first row, the rows
+        // between, its last row.
+        const rects = [];
+        if (ov.sel1 > ov.sel0) {
+            const y0 = Math.floor(ov.sel0 / cols), x0 = ov.sel0 % cols, y1 = Math.floor((ov.sel1 - 1) / cols), x1 = ((ov.sel1 - 1) % cols) + 1;
+            if (y0 === y1) rects.push([x0, y0, x1 - x0, 1]);
+            else {
+                rects.push([x0, y0, cols - x0, 1]);
+                if (y1 > y0 + 1) rects.push([0, y0 + 1, cols, y1 - y0 - 1]);
+                rects.push([0, y1, x1, 1]);
+            }
+        }
+        for (let i = 0; i < 3; i++) {
+            const d = this.sel[i], r = rects[i];
+            d.hidden = !r;
+            if (!r) continue;
+            Object.assign(d.style, {
+                left: `${r[0] * m.cw * k}px`, top: `${r[1] * m.ch * k}px`, width: `${r[2] * m.cw * k}px`, height: `${r[3] * m.ch * k}px`,
+                background: hex(ov.selColor), opacity: String(ov.selAlpha),
+            });
+        }
+        this.hover.hidden = !(ov.hover1 > ov.hover0);
+        if (ov.hover1 > ov.hover0) {
+            const y = Math.floor(ov.hover0 / cols), x0 = ov.hover0 % cols, x1 = Math.min(cols, x0 + ov.hover1 - ov.hover0);
+            Object.assign(this.hover.style, {
+                left: `${x0 * m.cw * k}px`, top: `${(y * m.ch + m.ulTop) * k}px`, width: `${(x1 - x0) * m.cw * k}px`,
+                height: `${m.line * k}px`, background: hex(cells.fg[ov.hover0]),
+            });
+        }
+    }
+
+    bytes() {
+        return 0;
+    }
+
+    dispose() {
+        this.box.remove();
+    }
+}
+
+const hex = (c) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
