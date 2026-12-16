@@ -388,6 +388,8 @@ type follower struct {
 	// How long it rests for each KiB it is sent, in nanoseconds: a subscriber that reads
 	// slowly, at so many bytes a second whatever the size of what arrives at once.
 	rest atomic.Int64
+	// It takes a snapshot whole at once, and rests only for output.
+	snapAtOnce atomic.Bool
 	// The bytes it was sent as output, whatever snapshots came between.
 	output uint64
 	// The offset its first snapshot stood at: what the shell had printed before the
@@ -403,8 +405,7 @@ type follower struct {
 	lastWhole, lastSnap     []byte
 	// Each whole snapshot as it came: when, its size, and the output before it.
 	wholeLog []wholeSeen
-	// Whole snapshots that paid for history skipped: each came after the screen alone.
-	paid       int
+	// Its last snapshot was the screen alone: history is owed to it.
 	lastScreen bool
 }
 
@@ -446,9 +447,6 @@ func follow(v *View) *follower {
 					f.screenBytes += len(ev.Data)
 					f.lastScreen = true
 				} else {
-					if f.lastScreen {
-						f.paid++
-					}
 					f.lastScreen = false
 					f.wholes++
 					f.wholeBytes += len(ev.Data)
@@ -474,7 +472,7 @@ func follow(v *View) *follower {
 				return
 			}
 			f.mu.Unlock()
-			if d := f.rest.Load(); d > 0 {
+			if d := f.rest.Load(); d > 0 && !(ev.Kind == EventSnapshot && f.snapAtOnce.Load()) {
 				time.Sleep(time.Duration(d) * time.Duration(len(ev.Data)) / 1024)
 			}
 		}
@@ -494,13 +492,11 @@ func (f *follower) saw(s string) bool {
 	return bytes.Contains(f.text, []byte(s))
 }
 
-// unasked is how many snapshots it was sent that are neither the screen alone, sent when it
-// fell behind, nor the whole one after that, which pays for the history skipped: those a
-// subscriber that keeps up is never sent.
-func (f *follower) unasked() int {
+// owesNothing says that its last snapshot was a whole one: it is owed no history.
+func (f *follower) owesNothing() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.snaps - f.screens - f.paid
+	return !f.lastScreen
 }
 
 func (f *follower) sawInSnapshot(s string) bool {

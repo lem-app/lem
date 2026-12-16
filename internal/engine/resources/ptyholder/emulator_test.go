@@ -1088,9 +1088,10 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	v := h.viewer(id)
 	want := flood(t, ty, 300000)
 	h.settled(id, want, f, v)
-	// Either may have skipped ahead in the flood, and be sent its history later: what counts is
-	// what the resize costs, a snapshot that is neither.
-	fs, vs := f.unasked(), v.unasked()
+	// Either may have skipped ahead in the flood: nothing is owed to either before the resize,
+	// the history it skipped sent, so that every snapshot after it is the resize's.
+	waitFor(t, "every subscriber's history", func() bool { return f.owesNothing() && v.owesNothing() })
+	fs, vs := f.snapshots(), v.snapshots()
 	if err := ty.Resize(132, 50); err != nil {
 		t.Fatal(err)
 	}
@@ -1107,8 +1108,8 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 	if n, hsh := fresh.state(); n != total || hsh != fh || !f.saw("size=50 132") {
 		t.Errorf("after the resize a fresh snapshot stands at %d of %d, hash %x for %x; the program says %q", n, total, hsh, fh, f.shown()[max(0, len(f.shown())-60):])
 	}
-	if f.unasked() != fs || v.unasked() != vs {
-		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d of their %d, %d", f.unasked(), v.unasked(), fs, vs, f.snapshots(), v.snapshots())
+	if f.snapshots() != fs || v.snapshots() != vs {
+		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d", f.snapshots(), v.snapshots(), fs, vs)
 	}
 	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 0 {
 		t.Errorf("the screen failed in the resize: %+v", st)
@@ -1155,8 +1156,20 @@ func TestAReaderThatKeptUpIsSentTheScrollbackThoughTheProgramNeverPauses(t *test
 // the bytes, or of the time, whether the bursts are a twentieth of a second apart, half a
 // second or two seconds, and every pause is one.
 func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
-	for _, gap := range []string{"0.05", "0.5", "2"} {
-		t.Run(gap, func(t *testing.T) {
+	for _, c := range []struct {
+		gap    string
+		atOnce bool
+	}{{"0.05", false}, {"0.5", false}, {"2", false}, {"0.05", true}, {"0.5", true}, {"2", true}} {
+		gap := c.gap
+		name := gap
+		if c.atOnce {
+			// A reader that takes a snapshot whole at once, and then output at its pace: the
+			// writes after a whole one wait only once buffers ahead have filled.
+			name += " snapshots at once"
+		}
+		t.Run(name, func(t *testing.T) {
+			// Each is some twenty seconds of a program's time, and they share nothing.
+			t.Parallel()
 			h, _ := pooled(t, screen.Limits{}, Limits{})
 			id := termID()
 			h.create(id)
@@ -1167,6 +1180,7 @@ func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
 			// About 200 KB a second: it rests 5 ms for every KiB.
 			const rate = 1024 / 0.005
 			f.rest.Store(int64(5 * time.Millisecond))
+			f.snapAtOnce.Store(c.atOnce)
 			g, _ := strconv.ParseFloat(gap, 64)
 			// 1500 lines are some 140 KB, more than may wait for a reader: it falls behind.
 			bursts := int(20/(g+0.05)) + 1

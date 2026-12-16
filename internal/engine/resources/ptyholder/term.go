@@ -314,6 +314,7 @@ type sub struct {
 	screenOnly, whole     bool
 	wholeBegan, wholeDone time.Time
 	wholeTook             time.Duration
+	wholeSize             int64
 	wholeOpen             bool
 	backoff               int
 	// Nothing follows what is queued.
@@ -407,6 +408,17 @@ func (s *sub) wholeDue(now time.Time) bool {
 		wait = min(wait, wholeTimes*s.wholeTook<<(s.backoff-1))
 	}
 	return now.Sub(s.wholeDone) >= wait
+}
+
+// took is how long the last whole snapshot took to be taken, measured to have taken measured:
+// no less than its size at the pace output is taken at, since buffers ahead may take it at
+// once and the first write that waits after it come only when they have filled, and no more
+// than a write may wait before the subscriber is dropped.
+func (s *sub) took(measured time.Duration) time.Duration {
+	if s.pace > 0 {
+		measured = max(measured, time.Duration(float64(s.wholeSize)/s.pace*float64(time.Second)))
+	}
+	return min(measured, writeTimeout)
 }
 
 // wantsScreen says whether s, owed a snapshot, is to be sent the screen alone: it has a screen
@@ -1160,12 +1172,17 @@ func (s *sub) run() {
 		_, err := s.conn.Write(f)
 		took := time.Since(began)
 		t.mu.Lock()
-		s.drained(len(f), took)
+		if !s.writingSnap {
+			// Output alone measures the pace: a snapshot may be taken by buffers ahead, or by a
+			// reader that takes it whole at once, faster than what is live.
+			s.drained(len(f), took)
+		}
 		sh := s.writingShot
 		if s.release() {
 			s.lastSnap = time.Now()
 			if sh != nil && !sh.screen {
-				s.wholeDone, s.wholeTook, s.wholeOpen = s.lastSnap, s.lastSnap.Sub(s.wholeBegan), true
+				s.wholeDone, s.wholeSize, s.wholeOpen = s.lastSnap, sh.size, true
+				s.wholeTook = s.took(s.lastSnap.Sub(s.wholeBegan))
 			}
 		} else if s.wholeOpen {
 			// How long the whole one took to be taken: until the connection had room again
@@ -1174,7 +1191,8 @@ func (s *sub) run() {
 			if now := time.Now(); now.Sub(s.wholeDone) > wholeOpenFor {
 				s.wholeOpen = false
 			} else if took >= blocked {
-				s.wholeDone, s.wholeTook, s.wholeOpen = now, now.Sub(s.wholeBegan), false
+				s.wholeDone, s.wholeOpen = now, false
+				s.wholeTook = s.took(now.Sub(s.wholeBegan))
 			}
 		}
 		t.mu.Unlock()
