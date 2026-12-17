@@ -284,12 +284,23 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
         exec go test -race -count=1 -timeout "$RACE_TIMEOUT" "$@" $pkgs
       fi
       # Each package in two processes at once, every other test of its list
-      # in each: every test runs once. A test reads nothing another process
-      # writes (each holder and screen is its own, under its own directory).
+      # in each: every test runs once. Each holder and screen is its own,
+      # under its own directory; the one test that reads a machine-wide
+      # account (TestReservationPromisesNothing, Committed_AS) allows half of
+      # its 64 GiB of reservations for the rest of the machine, far more than
+      # the terminals of the other half take.
       out="$(mktemp -d)" pids="" k=0
       for p in $RACE_PKGS; do
+        # A line that is neither a test, fuzz target, example or benchmark
+        # nor the closing ok line fails the run: no test is left out unseen.
         names="$(go test -race -list . "$p")"
-        names="$(printf "%s\n" "$names" | grep -E "^(Test|Fuzz|Example)[A-Za-z0-9_]*\$" || true)"
+        names="$(printf "%s\n" "$names" | grep -v "^ok " || true)"
+        if printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" | grep -q .; then
+          echo "go-test: $p lists what is no test name:" >&2
+          printf "%s\n" "$names" | grep -Ev "^(Test|Fuzz|Example|Benchmark)[^[:space:]]*\$" >&2
+          exit 1
+        fi
+        names="$(printf "%s\n" "$names" | grep -v "^Benchmark" || true)"
         [ -n "$names" ] || { echo "go-test: $p lists no test" >&2; exit 1; }
         for half in 0 1; do
           re="$(printf "%s\n" "$names" | awk -v h="$half" "NR % 2 == h" | paste -sd "|" -)"

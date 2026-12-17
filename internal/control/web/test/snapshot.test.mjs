@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import {
     NOTICE, NOTICE_SHORT, ParseWatch, SNAPSHOT, SNAPSHOT_END, SNAPSHOT_RESET, dragRoute, dropMarkers, noticeDelay, noticeMessage, noticeName,
-    noticeParts, noticeSummary, noticeText, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synSnapshot, viewSends,
+    noticeParts, noticeSummary, noticeText, resizePayload, sizeMessage, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synFollow,
+    synSnapshot, viewSends,
 } from '../term.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
@@ -39,6 +40,20 @@ test('synSnapshot: a snapshot stream only when the reply says so, whatever else 
         '{"snapshot":false}', '{"snapshot":1}', '{"snapshot":"true"}', 'null', '[true]', '{"snapshot":true']) {
         assert.equal(synSnapshot(text(old)), false, old);
     }
+});
+
+test('synFollow: a typing frame follows the terminal\'s size only when the reply says so', () => {
+    assert.equal(synFollow(text('{"snapshot":true,"copy":true,"follow":true}')), true);
+    // Engines from before it, and anything else.
+    for (const old of ['', '{}', '{"snapshot":true,"copy":true}', '{"follow":false}', '{"follow":1}', '{"follow":"true"}', 'null', '[true]', '{"follow":true']) {
+        assert.equal(synFollow(text(old)), false, old);
+    }
+});
+
+test('a resize carries cols and rows as tag 7 does', () => {
+    const p = resizePayload(132, 50);
+    assert.deepEqual([...p], [132, 0, 50, 0]);
+    assert.deepEqual(sizeMessage(Uint8Array.of(7, ...p)), { cols: 132, rows: 50 });
 });
 
 test('a snapshot stream sends what is typed and its size, never a scroll or a history request; a view nothing', () => {

@@ -27,6 +27,12 @@ var (
 	ErrHash            = errors.New("release: a release file does not match the signed manifest")
 )
 
+// A v2 release whose signature and trusted comment passed; it is still refused.
+type TmuxReleaseError struct{ Manifest *Manifest }
+
+func (e *TmuxReleaseError) Error() string { return ErrManifestTmux.Error() }
+func (e *TmuxReleaseError) Unwrap() error { return ErrManifestTmux }
+
 type Release struct {
 	Manifest  *Manifest
 	Raw       []byte
@@ -50,6 +56,11 @@ func Verify(ks KeySet, manifest, sig []byte) (*Release, error) {
 	switch m.Grammar {
 	case ManifestGrammar:
 	case 2:
+		// Its version is named only when the trusted comment binds it, as a v2 release was signed: an
+		// updater that finds such a release older than its own installs nothing and fails nothing.
+		if tc == fmt.Sprintf("lem-release v2 %s", m.Version) {
+			return nil, &TmuxReleaseError{Manifest: m}
+		}
 		return nil, ErrManifestTmux
 	default:
 		return nil, ErrManifestOld

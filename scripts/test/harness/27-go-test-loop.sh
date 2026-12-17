@@ -98,7 +98,7 @@ case "$1 ${2:-}" in
     done ;;
   "test -race")
     case "$*" in
-      *" -list "*) [ -n "${GO_NO_TESTS:-}" ] || printf '%s\n' TestA TestB TestC FuzzD ExampleE BenchmarkF; printf 'ok  \t%s\t0.1s\n' "${!#}" ;;
+      *" -list "*) [ -n "${GO_NO_TESTS:-}" ] || printf '%s\n' TestA TestB TestC FuzzD ExampleE BenchmarkF ${GO_EXTRA_NAME:-}; printf 'ok  \t%s\t0.1s\n' "${!#}" ;;
       *" -run "*) [ -z "${GO_SHARD_FAIL:-}" ] || case "$*" in *"$GO_SHARD_FAIL"*) echo "--- FAIL: $GO_SHARD_FAIL"; exit 1 ;; esac
         echo "ok  ${!#} half" ;;
     esac ;;
@@ -164,6 +164,15 @@ half_fails() {
 check "go-test: a failing half fails the holder's run, and the other half's output is still shown" half_fails
 no_tests() { local rc=0; gofull LEM_GO_TEST_RACE=holder GO_NO_TESTS=1 || rc=$?; [ "$rc" != 0 ] && grep -q "lists no test" /tmp/gorun.out; }
 check "go-test: a holder package that lists no test fails the run" no_tests
+# A test whose name is past ASCII runs in a half like any other; a listed
+# line that is no test name fails the run rather than be left out.
+odd_name() {
+  gofull LEM_GO_TEST_RACE=holder GO_EXTRA_NAME=TestÄrger || return 1
+  [ "$(grep -F "go test -race -count=1 -timeout 15m -run " /tmp/gocalls | grep -c 'TestÄrger')" = 2 ]
+}
+check "go-test: a test named past ASCII runs in the holder's halves" odd_name
+odd_line() { local rc=0; gofull LEM_GO_TEST_RACE=holder GO_EXTRA_NAME=not-a-test || rc=$?; [ "$rc" != 0 ] && grep -q "lists what is no test name" /tmp/gorun.out; }
+check "go-test: a listed line that is no test name fails the holder's run" odd_line
 # go test's own limit fails a stuck binary with its stacks before the job's
 # limit kills it with none: below the race jobs' 20 minutes, with room for
 # the build before it.

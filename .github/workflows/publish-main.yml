@@ -60,7 +60,11 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
-        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+        # Docker Hub refuses the account the runner comes signed in with.
+        run: |
+          set -euo pipefail
+          docker logout
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
       - name: Already published?
         id: exists
@@ -165,7 +169,11 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
-        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+        # Docker Hub refuses the account the runner comes signed in with.
+        run: |
+          set -euo pipefail
+          docker logout
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
 
       - name: Build, push and sign what is not published yet
         run: |
