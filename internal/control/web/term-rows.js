@@ -256,6 +256,12 @@ export class RowsView {
             // frame tells them again, whether or not they changed.
             this.title = null;
             this.status = null;
+            // term.js reset xterm.js as the stream opened: the program's modes, which change what
+            // a key, a paste and the mouse send, are set on it again from the rows held, now and
+            // not at the next frame.
+            this.modes = -1;
+            this.mouseMode = -1;
+            if (this.r.view.seq > 0) this.setModes(this.r.view);
             this.tellColours();
             return;
         }
@@ -440,18 +446,7 @@ export class RowsView {
         }
         const v = r.view;
         this.hooks.output?.();
-        if (v.mouse !== this.mouseMode) {
-            // term.js decides by xterm.js's mouse mode whether a drag scrolls or goes to the
-            // program; the reports themselves are made here (mouse()), not by xterm.js.
-            this.mouseMode = v.mouse;
-            this.term.write(MOUSE_OFF + (MOUSE_TRACK[v.mouse & 7] ?? '') + (MOUSE_FORMAT[(v.mouse >> 3) & 7] ?? ''));
-        }
-        if (v.modes !== this.modes) {
-            let s = '';
-            for (const [bit, on, off] of MODE_SEQ) if ((v.modes & bit) !== (this.modes < 0 ? -1 : this.modes & bit)) s += v.modes & bit ? on : off;
-            this.modes = v.modes;
-            if (s) this.term.write(s);
-        }
+        this.setModes(v);
         if (v.title !== this.title) {
             this.title = v.title;
             this.hooks.title?.(v.title);
@@ -472,6 +467,23 @@ export class RowsView {
         if (d.cursor !== cur) d.cursor = cur;
         if (d.screen !== alt) d.screen = alt;
         return true;
+    }
+
+    // setModes sets on xterm.js the modes of the view that changed since it was told: -1, it
+    // was told none.
+    setModes(v) {
+        if (v.mouse !== this.mouseMode) {
+            // term.js decides by xterm.js's mouse mode whether a drag scrolls or goes to the
+            // program; the reports themselves are made here (mouse()), not by xterm.js.
+            this.mouseMode = v.mouse;
+            this.term.write(MOUSE_OFF + (MOUSE_TRACK[v.mouse & 7] ?? '') + (MOUSE_FORMAT[(v.mouse >> 3) & 7] ?? ''));
+        }
+        if (v.modes !== this.modes) {
+            let s = '';
+            for (const [bit, on, off] of MODE_SEQ) if ((v.modes & bit) !== (this.modes < 0 ? -1 : this.modes & bit)) s += v.modes & bit ? on : off;
+            this.modes = v.modes;
+            if (s) this.term.write(s);
+        }
     }
 
     box() {

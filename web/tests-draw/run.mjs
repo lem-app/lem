@@ -844,6 +844,48 @@ t('a screen of a link or a cluster a cell is drawn at once', ['dom', 'webgl'], a
     ok(res.clusters.last.length === 32, `the last cell holds ${res.clusters.last.length} characters`);
 });
 
+// A stream opened again (a reconnect) goes on from the rows held, while term.js has reset
+// xterm.js: the program's modes, which change what keys and a paste send, are set on it again.
+t('a stream opened again sets the program\'s modes on xterm.js again', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const res = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const dat = (f) => {
+            const d = new Uint8Array(f.length + 2);
+            d.set([10, 1]);
+            d.set(f, 2);
+            return d;
+        };
+        const box = document.createElement('div');
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5 });
+        term.open(box);
+        const rv = new RowsView({ term, el: box, send: () => {}, hooks: {} });
+        const w = () => new Promise((r) => term.write('', r));
+        const modes = () => ({ cursorKeys: term.modes.applicationCursorKeysMode, paste: term.modes.bracketedPasteMode, mouse: term.modes.mouseTrackingMode });
+        rv.start(false, true);
+        // Cursor keys and bracketed paste on, the mouse's presses in SGR.
+        rv.data(dat(frame({ seq: 1, cols: 40, rows: 5, modes: 5, mouse: 2 | (3 << 3), lines: [{ y: 0, runs: [{ text: 'hello world' }] }] })));
+        await w();
+        const before = modes();
+        // As term.js does as a stream of the same terminal opens again.
+        term.reset();
+        rv.start(false, true);
+        await w();
+        const reopened = modes();
+        rv.data(dat(frame({ key: false, seq: 2, base: 1, cols: 40, rows: 5, modes: 5, mouse: 2 | (3 << 3), lines: [{ y: 1, runs: [{ text: 'again' }] }] })));
+        await w();
+        return { before, reopened, after: modes() };
+    });
+    note(JSON.stringify(res));
+    const want = JSON.stringify({ cursorKeys: true, paste: true, mouse: 'vt200' });
+    ok(JSON.stringify(res.before) === want, `before: ${JSON.stringify(res.before)}`);
+    ok(JSON.stringify(res.reopened) === want, `opened again: ${JSON.stringify(res.reopened)}`);
+    ok(JSON.stringify(res.after) === want, `after a frame: ${JSON.stringify(res.after)}`);
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {
