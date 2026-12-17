@@ -543,6 +543,43 @@ t('a screen of more glyphs than the atlases hold is drawn right, at ratio 3', ['
     }
 });
 
+// Left to choose, a grid under 1,600 cells draws with the page's rows and a larger one with
+// WebGL; a resize across the bound changes the way at once, never showing an empty grid.
+t('left to choose, a small grid draws with the page\'s rows and a large one with WebGL, switching with no empty frame', ['webgl'], async ({ p, bname, note, dpr }) => {
+    if (bname === 'firefox') return note('no WebGL in Firefox here');
+    const id = await mount(p, { renderer: 'auto', caveat: false });
+    const kinds = await p.evaluate(async (id) => {
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const r = window.__T.r[id];
+        const out = [];
+        const blank = [];
+        // Every animation frame: the grid shows a way to draw and its surface.
+        let watching = true;
+        const watch = () => {
+            if (!watching) return;
+            if (r.backend === null || !r.root.contains(r.surface)) blank.push(r.view.cols);
+            requestAnimationFrame(watch);
+        };
+        requestAnimationFrame(watch);
+        const show = async (seq, cols, rows) => {
+            r.apply(frame({ seq, cols, rows, lines: [{ y: 0, runs: [{ text: `grid ${cols}x${rows}` }] }] }));
+            await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+            out.push([`${cols}x${rows}`, r.kind]);
+        };
+        await show(1, 40, 20);
+        await show(2, 100, 30);
+        await show(3, 45, 30);
+        await show(4, 30, 30);
+        watching = false;
+        return { out, blank };
+    }, id);
+    note(JSON.stringify(kinds.out));
+    // WebKit at 2 pixels to the CSS pixel takes the page's rows at every size (draw.js).
+    const big = bname === 'webkit' && dpr === 2 ? 'dom' : 'webgl';
+    ok(JSON.stringify(kinds.out) === JSON.stringify([['40x20', 'dom'], ['100x30', big], ['45x30', big], ['30x30', 'dom']]), JSON.stringify(kinds.out));
+    ok(kinds.blank.length === 0, `an empty grid at ${kinds.blank.join(', ')}`);
+});
+
 t('a lost WebGL context gives way to the 2D canvas', ['webgl'], async ({ p, note }) => {
     const id = await mount(p, { renderer: 'webgl' });
     await feed(p, id, rec('sample').map((r) => r.frame));
@@ -884,26 +921,33 @@ async function bench(bname, r, sections) {
         });
     }
     await browser.close();
-    if (want('memory')) {
-        for (const n of [1, 8]) {
+    // memory, or memory@1,10,50: the terminals of a page to measure with.
+    const memAt = sections.find((x) => x.startsWith('memory@'));
+    if (want('memory') || memAt) {
+        for (const n of memAt ? memAt.slice(7).split('+').map(Number) : [1, 8]) {
             await section(out, `memory_${n}`, async () => {
                 browser = await engine.launch(launchOpts(bname));
                 const base = pssKiB();
+                const tOpen = Date.now();
                 const { ctx, page } = await benchPage(browser, r, `&n=${n}`);
+                const openMs = Date.now() - tOpen;
                 const gc = async () => {
                     await page.evaluate(() => window.gc?.());
                     await new Promise((res) => setTimeout(res, 500));
                 };
                 await gc();
                 const empty = { pss: pssKiB(), page: await page.evaluate(() => window.__B.memory()) };
+                const tLoad = Date.now();
                 await page.evaluate(() => window.__B.load('lines10k'));
+                const loadMs = Date.now() - tLoad;
                 await page.evaluate(() => window.__B.dropCache());
                 await gc();
                 await new Promise((res) => setTimeout(res, 1000));
                 const full = { pss: pssKiB(), page: await page.evaluate(() => window.__B.memory()) };
                 await ctx.close();
                 await browser.close();
-                return { browserOnlyPssKiB: base, emptyPssKiB: empty.pss, fullPssKiB: full.pss, deltaPssKiB: full.pss - empty.pss, jsHeap: [empty.page.jsHeap, full.page.jsHeap], ua: [empty.page.uaBytes, full.page.uaBytes], info: full.page.info };
+                const kinds = (full.page.info ?? []).reduce((m, x) => ({ ...m, [x.kind ?? 'xterm']: (m[x.kind ?? 'xterm'] ?? 0) + 1 }), {});
+                return { openMs, loadMs, kinds, browserOnlyPssKiB: base, emptyPssKiB: empty.pss, fullPssKiB: full.pss, deltaPssKiB: full.pss - empty.pss, jsHeap: [empty.page.jsHeap, full.page.jsHeap], ua: [empty.page.uaBytes, full.page.uaBytes], info: full.page.info };
             });
         }
     }

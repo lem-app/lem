@@ -43,6 +43,9 @@ const STARVE_MS = 250;
 // WebGL that takes longer than drawMs a draw, in script, for windows windows of a second in a
 // row, gives way to the next way to draw for the rest of the page's life.
 const SLOW = Object.freeze({ window: 1000, windows: 3, drawMs: 40 });
+// Grids of fewer cells than take draw with the page's rows; one drawn with WebGL keeps it down
+// to leave. 80x24 is 1920 cells.
+const SMALL = Object.freeze({ take: 1600, leave: 1200 });
 // On a Mac Option selects over a program that reads the mouse, as Shift does elsewhere.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
@@ -172,6 +175,11 @@ export class RowRenderer {
         const webkit = typeof navigator !== 'undefined' && navigator.vendor === 'Apple Computer, Inc.';
         const dpr = window.devicePixelRatio || 1;
         if (this.opts.renderer === 'auto' && webkit && dpr >= 2 && dpr < 3 && (this.el.clientWidth || window.innerWidth) <= 600) order = ['dom', 'webgl', 'canvas'];
+        // A small grid draws with the page's rows: they cost a few MB where a WebGL context costs
+        // tens, and a page of many terminals would pass the browser's bound of contexts (16 in
+        // Chromium) and lose the oldest. A frame decides by its own size alone: frames share
+        // nothing. Past the bound a lost context still gives way to the rows.
+        if (this.opts.renderer === 'auto' && this.small()) order = ['dom', 'canvas'];
         for (const kind of order) {
             if (this.failed.has(kind)) continue;
             try {
@@ -202,6 +210,35 @@ export class RowRenderer {
             }
         }
         throw new Error('draw: no way to draw');
+    }
+
+    // small says whether the grid is too small for WebGL to pay; between the two bounds, what
+    // it draws with now stays, so a resize back and forth does not switch each time.
+    small() {
+        const cells = Math.max(1, this.view.cols) * Math.max(1, this.view.rows);
+        if (this.view.seq === 0) return false;
+        return this.backend?.kind === 'webgl' ? cells < SMALL.leave : cells < SMALL.take;
+    }
+
+    // resize changes the way to draw when the grid crossed a bound: the new one draws at once,
+    // before the page is painted, so no frame shows an empty grid.
+    restyle() {
+        if (this.opts.renderer !== 'auto' || this.backend === null) return false;
+        const want = this.small() ? 'dom' : 'webgl';
+        if (this.backend.kind === want || (want === 'webgl' && this.failed.has('webgl'))) return false;
+        if (want === 'dom' && this.backend.kind !== 'webgl') return false;
+        const old = this.backend, surface = this.surface;
+        this.backend = null;
+        this.surface = null;
+        this.layout();
+        try {
+            old.dispose();
+        } catch (e) {
+        }
+        if (surface instanceof HTMLCanvasElement) surface.remove();
+        this.scheduled = false;
+        this.frame();
+        return true;
     }
 
     // lose drops a way to draw that failed for the next one, and draws again.
@@ -393,7 +430,7 @@ export class RowRenderer {
             this.sel.clear();
             this.hover = null;
             this.metrics();
-            this.layout();
+            if (!this.restyle()) this.layout();
         }
         const d = this.dirty, change = cells.change;
         if (all) this.all = true;
