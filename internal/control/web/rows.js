@@ -885,7 +885,11 @@ export class CopyAssembler {
         for (const p of this.parts) { out.set(p, o); o += p.length; }
         this.parts = [];
         this.size = 0;
-        return { text: new TextDecoder('utf-8', { fatal: true }).decode(out) };
+        try {
+            return { text: new TextDecoder('utf-8', { fatal: true }).decode(out) };
+        } catch (e) {
+            throw new RowsError('rows: a copy that is not UTF-8');
+        }
     }
 }
 

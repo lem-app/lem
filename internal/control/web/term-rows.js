@@ -34,6 +34,12 @@ export const TAG_FRAMES_COLOURS = 14;
 const HOLD_MS = 50;
 // A copy one byte past what term.js takes, in base64: what it says no to with its own word.
 const TOO_LONG_B64 = Math.ceil((100 * 1024 + 1) / 3) * 4;
+let tooLongCopy = null;
+// What is held for xterm.js at most, in characters: a few of the longest copies. Past it, what
+// is held goes at once.
+const HELD_MAX = 4 * (TOO_LONG_B64 + 16);
+// The hits of a find kept at most: what an engine reports at most (screen.findHitsMax).
+const FIND_HITS_MAX = 1000;
 
 export function rowsWanted(storage) {
     try {
@@ -409,9 +415,39 @@ export class RowsView {
         this.modes = -1;
     }
 
-    // data takes a DAT of the stream; false when it is not one of frames.
+    // data takes a DAT of the stream; false when it is not one of frames. It never throws:
+    // term.js returns the DAT's credit after it, and whatever a machine sent, the stream must
+    // go on. A DAT not taken is refuse's.
     data(dat) {
         if (this.r === null || dat.length === 0) return false;
+        const tag = dat[0];
+        if (tag !== TAG_FRAMES && tag !== TAG_COPY && tag !== TAG_HISTORY && tag !== TAG_BELL) return false;
+        try {
+            this.take(dat);
+        } catch (e) {
+            this.refuse(tag, e);
+        }
+        return true;
+    }
+
+    // refuse is the one place that says what becomes of a DAT not taken, for whatever reason:
+    // a frame, or a piece of one, gives the terminal back to the byte stream, as a frozen
+    // screen must never be left; a copy, an answer of history or find, or a bell is dropped
+    // with what was gathered of it, and the rows go on. Said in the console once a kind.
+    refuse(tag, e) {
+        if (tag === TAG_FRAMES) {
+            this.asm = new FrameAssembler();
+            this.refused(e);
+            return;
+        }
+        if (tag === TAG_COPY) this.copies = null;
+        if (tag === TAG_HISTORY) this.answers = null;
+        if ((this.warned ??= new Set()).has(tag)) return;
+        this.warned.add(tag);
+        console.warn(`lem: a message of the row stream was dropped (${e?.message ?? e})`);
+    }
+
+    take(dat) {
         if (dat[0] === TAG_COPY) return this.copy(dat);
         if (dat[0] === TAG_HISTORY) return this.answer(dat);
         if (dat[0] === TAG_BELL) {
@@ -419,25 +455,13 @@ export class RowsView {
             this.hold('\x07');
             return true;
         }
-        if (dat[0] !== TAG_FRAMES) return false;
-        let f;
-        try {
-            f = this.asm.push(dat);
-        } catch (e) {
-            if (!(e instanceof RowsError)) throw e;
-            this.asm = new FrameAssembler();
-            this.refused(e);
-            return true;
-        }
+        const f = this.asm.push(dat);
         if (f === null) return true;
         // The copies and bells that came ahead of this frame are of the output it shows.
         this.flush();
         const r = this.r;
         const cols = r.view.cols, rows = r.view.rows;
-        if (!r.apply(f)) {
-            this.refused(new RowsError('rows: a frame refused'));
-            return true;
-        }
+        if (!r.apply(f)) throw new RowsError('rows: a frame refused');
         const v = r.view;
         this.hooks.output?.();
         if (v.mouse !== this.mouseMode) {
@@ -523,25 +547,13 @@ export class RowsView {
     }
 
     answer(dat) {
-        if (dat.length < 2 || dat[1] > 1) return true;
-        this.histParts ??= [];
-        this.histParts.push(dat.subarray(2));
-        if (dat[1] !== 1) return true;
-        const parts = this.histParts;
-        this.histParts = null;
-        const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-        let o = 0;
-        for (const p of parts) {
-            b.set(p, o);
-            o += p.length;
-        }
-        let a;
-        try {
-            a = decodeAnswer(b);
-        } catch (e) {
-            if (e instanceof RowsError) return true;
-            throw e;
-        }
+        // Gathered only while a question is out (a page asked for, or a find not done), and to
+        // a frame's bound: pieces nobody asked for are dropped as they come.
+        const finding = this.findQ !== null && this.findQ !== undefined && !this.findDone;
+        if (!this.asked && !finding) throw new RowsError('rows: an answer nobody asked for');
+        const b = (this.answers ??= new FrameAssembler(TAG_HISTORY)).push(dat);
+        if (b === null) return true;
+        const a = decodeAnswer(b);
         if (a.kind === Ask.find) return this.found(a), true;
         const q = this.asked, h = this.hist;
         if (!q || a.id !== q.id || a.kind !== Ask.page || !h) return true;
@@ -618,9 +630,12 @@ export class RowsView {
 
     found(a) {
         if (a.id !== this.findId || this.findQ === null) return;
-        this.hits.push(...a.hits);
+        // As many hits as an engine reports at most, the newest; past them the find is over
+        // and the machine told to stop, whatever it says.
+        this.hits.push(...a.hits.slice(0, Math.max(0, FIND_HITS_MAX - this.hits.length)));
         this.findSpan = { oldest: a.oldest, newest: a.newest };
-        if (a.more) return;
+        if (a.more && this.hits.length < FIND_HITS_MAX) return;
+        if (a.more) this.send(TAG_HISTORY, encodeAsk({ kind: Ask.stop, id: this.findId, layout: this.hist?.layout ?? 0 }));
         this.findDone = true;
         this.findIdx = this.hits.length > 0 ? 0 : -1;
         this.findSelect();
@@ -660,16 +675,13 @@ export class RowsView {
     // focus, the rate, the bound. A copy the machine found too long comes as one past the bound,
     // so the handler says so as it does today. Nothing is answered.
     copy(dat) {
-        let c;
-        try {
-            c = (this.copies ??= new CopyAssembler()).push(dat);
-        } catch (e) {
-            if (e instanceof RowsError) return true;
-            throw e;
-        }
+        const c = (this.copies ??= new CopyAssembler()).push(dat);
         if (c === null) return true;
         if (c.tooLong) {
-            this.hold(`\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
+            // One is enough for what is held: term.js says it once, whatever the number.
+            if (this.heldTooLong) return true;
+            this.hold(tooLongCopy ??= `\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
+            this.heldTooLong = true;
             return true;
         }
         const bytes = new TextEncoder().encode(c.text);
@@ -682,18 +694,23 @@ export class RowsView {
     // hold keeps a copy or a bell until the frame of the output it came in, and xterm.js reads
     // them in one write, as it reads them in the byte stream: the rate and the question then
     // see a burst as one, and a decision that comes between them falls where it would there.
-    // Output that changed nothing on the screen has no frame: they go a moment later.
+    // Output that changed nothing on the screen has no frame: they go a moment after the
+    // first was held, however many follow it, and at once past HELD_MAX.
     hold(s) {
+        if ((this.heldChars ?? 0) + s.length > HELD_MAX) this.flush();
         (this.held ??= []).push(s);
-        clearTimeout(this.heldTimer);
-        this.heldTimer = setTimeout(() => this.flush(), HOLD_MS);
+        this.heldChars = (this.heldChars ?? 0) + s.length;
+        this.heldTimer ||= setTimeout(() => this.flush(), HOLD_MS);
     }
 
     flush() {
-        if (!this.held?.length) return;
         clearTimeout(this.heldTimer);
+        this.heldTimer = 0;
+        this.heldTooLong = false;
+        if (!this.held?.length) return;
         const s = this.held.join('');
         this.held = [];
+        this.heldChars = 0;
         this.term.write(s);
     }
 
