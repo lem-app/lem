@@ -53,7 +53,7 @@ function Loading({ label }: { label: string }) {
 }
 
 export function SettingsPage() {
-  const { api, session, signOut, signOutEverywhere } = useLem();
+  const { api, cfg, session, signOut, signOutEverywhere } = useLem();
   const [list] = useLoad(() => api.sessions(), 'sessions');
   const relay = useRelayUsage();
   const [asking, setAsking] = useState(false);
@@ -156,11 +156,13 @@ export function SettingsPage() {
         )}
       </Section>
 
-      <Section title="This device">
-        <Card className="p-5">
-          <NewRenderer />
-        </Card>
-      </Section>
+      {cfg.staging && (
+        <Section title="This device">
+          <Card className="p-5">
+            <NewRenderer />
+          </Card>
+        </Section>
+      )}
 
       <SharingSection />
 
@@ -191,10 +193,10 @@ export function SettingsPage() {
   );
 }
 
-// Kept in this browser; a terminal opened after the change draws by it.
+// Kept in this browser; a terminal opened after the change draws by it. On staging only.
 function NewRenderer() {
   const id = useId();
-  const [on, setOn] = useState(() => newRendererOn());
+  const [on, setOn] = useState(() => newRendererOn(true));
   return (
     <div className="flex items-center justify-between gap-3">
       <label htmlFor={id} className="text-sm font-medium">
@@ -205,7 +207,7 @@ function NewRenderer() {
         checked={on}
         onCheckedChange={(v) => {
           setNewRenderer(v);
-          setOn(newRendererOn());
+          setOn(newRendererOn(true));
         }}
       />
     </div>
