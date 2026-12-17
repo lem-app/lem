@@ -923,7 +923,28 @@ type FrameInit struct {
 	Copy       *bool          `json:"copy,omitempty"`
 	CopyOff    *bool          `json:"copy_off,omitempty"`
 	Rows       *bool          `json:"rows,omitempty"`
+	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
+}
+
+// TermLook is how this browser draws a terminal (schema type term_look).
+type TermLook struct {
+	BG     string   `json:"bg"`
+	FG     string   `json:"fg"`
+	Cursor string   `json:"cursor"`
+	Sel    string   `json:"sel"`
+	ANSI   []string `json:"ansi"`
+	Font   string   `json:"font,omitempty"`
+	Size   *int     `json:"size,omitempty"`
+	LH     int      `json:"lh"`
+	Weight int      `json:"weight"`
+	Pad    int      `json:"pad"`
+	Shape  string   `json:"shape"`
+}
+
+type FrameLook struct {
+	FrameEnvelope
+	Look TermLook `json:"look"`
 }
 
 type FrameCopy struct {

@@ -611,6 +611,7 @@ export type FrameInit =
       copy?: boolean;
       copy_off?: boolean;
       rows?: boolean;
+      look?: TermLook;
     }
   | {
       v: 1;
@@ -623,8 +624,24 @@ export type FrameInit =
       path?: string;
     };
 
+// How this browser draws terminals (schema type term_look).
+export interface TermLook {
+  bg: string;
+  fg: string;
+  cursor: string;
+  sel: string;
+  ansi: string[];
+  font?: string;
+  size?: number;
+  lh: number;
+  weight: number;
+  pad: number;
+  shape: 'block' | 'bar' | 'underline';
+}
+
 export type FrameOut =
   | FrameInit
+  | { v: 1; t: 'look'; look: TermLook }
   | { v: 1; t: 'prepare' }
   | {
       v: 1;

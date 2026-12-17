@@ -90,6 +90,12 @@
       "ok": true
     },
     {
+      "id": "init-terminal-look",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"}}",
+      "ok": true
+    },
+    {
       "id": "init-app",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"}}",
@@ -576,6 +582,57 @@
       "id": "timings_ask-reset",
       "name": "timings_ask",
       "json": "{\"v\":1,\"t\":\"timings_ask\",\"reset\":true}",
+      "ok": true
+    },
+    {
+      "id": "look-ok",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"}}",
+      "ok": true
+    },
+    {
+      "id": "look-unknown-member",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "look-missing-v",
+      "name": "look",
+      "json": "{\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"}}",
+      "ok": false
+    },
+    {
+      "id": "look-missing-t",
+      "name": "look",
+      "json": "{\"v\":1,\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"}}",
+      "ok": false
+    },
+    {
+      "id": "look-missing-look",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\"}",
+      "ok": false
+    },
+    {
+      "id": "look-case-folded-duplicate",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"},\"Look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "look-other-version",
+      "name": "look",
+      "json": "{\"v\":2,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"Fira Code\",\"size\":14,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"bar\"}}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "look-font",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#ffffff4d\",\"ansi\":[\"#2e3436\",\"#cc0000\",\"#4e9a06\",\"#c4a000\",\"#3465a4\",\"#75507b\",\"#06989a\",\"#d3d7cf\",\"#555753\",\"#ef2929\",\"#8ae234\",\"#fce94f\",\"#729fcf\",\"#ad7fa8\",\"#34e2e2\",\"#eeeeec\"],\"font\":\"JetBrainsMono Nerd Font\",\"size\":28,\"lh\":120,\"weight\":400,\"pad\":8,\"shape\":\"underline\"}}",
       "ok": true
     },
     {
@@ -2259,6 +2316,97 @@
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"title\":\"x\"}",
       "ok": false,
       "note": "figures carry numbers only, never what was typed or shown"
+    },
+    {
+      "id": "look-font-quote",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\",\"font\":\"x\\\\\\\" } body { color: red\"}}",
+      "ok": false,
+      "note": "a font name cannot end its quotes"
+    },
+    {
+      "id": "look-font-semicolon",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\",\"font\":\"Menlo; background: url(x)\"}}",
+      "ok": false,
+      "note": "a font name is no CSS"
+    },
+    {
+      "id": "look-font-paren",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\",\"font\":\"x)\"}}",
+      "ok": false,
+      "note": "a font name is no CSS"
+    },
+    {
+      "id": "look-font-long",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\",\"font\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+      "ok": false,
+      "note": "a font name is at most 64 bytes"
+    },
+    {
+      "id": "look-colour-name",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"red\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\"}}",
+      "ok": false,
+      "note": "a colour is #rrggbb"
+    },
+    {
+      "id": "look-colour-upper",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#FFFFFF\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\"}}",
+      "ok": false,
+      "note": "a colour is lower case"
+    },
+    {
+      "id": "look-colour-css",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#fff;}\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\"}}",
+      "ok": false,
+      "note": "a colour is #rrggbb"
+    },
+    {
+      "id": "look-ansi-15",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\"}}",
+      "ok": false,
+      "note": "the palette is 16 colours"
+    },
+    {
+      "id": "look-size-big",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\",\"size\":29}}",
+      "ok": false,
+      "note": "a size the page can draw"
+    },
+    {
+      "id": "look-lh-low",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":99,\"weight\":400,\"pad\":4,\"shape\":\"block\"}}",
+      "ok": false,
+      "note": "a line height of one row at least"
+    },
+    {
+      "id": "look-pad-negative",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":-1,\"shape\":\"block\"}}",
+      "ok": false,
+      "note": "integers are never negative"
+    },
+    {
+      "id": "look-shape-other",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"blink\"}}",
+      "ok": false,
+      "note": "a cursor is block, bar or underline"
+    },
+    {
+      "id": "look-extra",
+      "name": "look",
+      "json": "{\"v\":1,\"t\":\"look\",\"look\":{\"bg\":\"#000000\",\"fg\":\"#ffffff\",\"cursor\":\"#ffffff\",\"sel\":\"#44475a\",\"ansi\":[\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\",\"#000000\"],\"lh\":100,\"weight\":400,\"pad\":4,\"shape\":\"block\",\"css\":\"x\"}}",
+      "ok": false,
+      "note": "a look carries its members only"
     },
     {
       "id": "wheel-fraction",

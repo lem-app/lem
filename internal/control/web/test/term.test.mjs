@@ -13,6 +13,7 @@ import {
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes,
+    LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
 } from '../term.js';
 import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
 import { validateFrameMessage } from '../lem-wire.js';
@@ -1175,4 +1176,57 @@ test('TripTimes: opening once if shown from the start; back from shown again and
     assert.deepEqual([t.back.summary().n, t.open.summary().n], [0, 1], "a renderer's figures are its own");
     t.reset();
     assert.deepEqual(t.figures(), { r: 'rows', key: { n: 0, p50: 0, p95: 0 }, open: { n: 0, p50: 0, p95: 0 }, back: { n: 0, p50: 0, p95: 0 } });
+});
+
+test('lookOf: the page\'s own look is what the page drew before looks', () => {
+    const l = lookOf(PAGE_LOOK);
+    assert.equal(l.fontFamily, LOOK_FONTS);
+    assert.equal(l.theme.background, '#000000');
+    assert.equal(l.theme.foreground, '#ffffff');
+    assert.equal(l.theme.brightWhite, '#eeeeec');
+    assert.deepEqual(l.colours, XTERM_COLOURS.map((c) => [...c]));
+    assert.equal(l.size, null);
+    assert.equal(l.pad, 4);
+    assert.equal(l.lineHeight, 1);
+});
+
+test('lookOf: a font goes in quotes before the page\'s own, its size, weight and height as numbers', () => {
+    const l = lookOf({ ...PAGE_LOOK, font: 'JetBrainsMono Nerd Font', size: 16, weight: 350, lh: 120, shape: 'bar' });
+    assert.equal(l.fontFamily, `"JetBrainsMono Nerd Font", ${LOOK_FONTS}`);
+    assert.equal(l.size, 16);
+    assert.equal(l.fontWeight, 400);
+    assert.equal(l.lineHeight, 1.2);
+    assert.equal(l.cursorStyle, 'bar');
+});
+
+test('lookOf: nothing that could leave a font name or a colour reaches xterm.js or a style property', () => {
+    const bad = [
+        { font: 'x", monospace; } .xterm { display: none } *{ font-family: "' },
+        { font: 'x\\" } body { color: red' },
+        { font: 'Menlo;background:url(//evil.test)' },
+        { font: 'a)' },
+        { font: '' },
+        { font: 'a'.repeat(65) },
+        { font: 7 },
+        { bg: 'red' },
+        { bg: '#fff' },
+        { fg: '#ffffff; color: red' },
+        { cursor: 'var(--x)' },
+        { sel: '#ffffff4d0' },
+        { ansi: PAGE_LOOK.ansi.slice(1) },
+        { ansi: [...PAGE_LOOK.ansi.slice(1), 'red'] },
+        { size: 5 }, { size: 29 }, { size: 14.5 },
+        { lh: 99 }, { weight: 1000 }, { pad: -1 }, { pad: '4px' },
+        { shape: 'blink' },
+    ];
+    for (const b of bad) assert.equal(lookOf({ ...PAGE_LOOK, ...b }), null, JSON.stringify(b));
+    assert.equal(lookOf(null), null);
+    assert.equal(lookOf('look'), null);
+});
+
+test('the look message: the schema takes a look and refuses a font name that is CSS', () => {
+    const look = { ...PAGE_LOOK, ansi: [...PAGE_LOOK.ansi], font: 'Fira Code', size: 15 };
+    assert.equal(validateFrameMessage({ v: 1, t: 'look', look }), 'look');
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...look, font: 'x"; } * { color: red' } }));
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...look, bg: 'red' } }));
 });

@@ -16,6 +16,7 @@ export type DialogRequest =
   // dialog closes, unless it was struck since.
   | { kind: 'connection'; tabId: string; keys?: { struck: number } }
   | { kind: 'terminal-details'; tabId: string }
+  | { kind: 'appearance' }
   | { kind: 'search' }
   | { kind: 'activity' }
   | {
