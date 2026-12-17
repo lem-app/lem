@@ -188,9 +188,16 @@ const (
 )
 
 type term struct {
-	srv *Server
-	id  string
-	pid int
+	// The window in use, whose colours the screen answers from, and whether any typed yet;
+	// the colours the screen is to take next, and whether a goroutine gives them (colours.go).
+	using        *sub
+	typedAny     bool
+	coloursNext  *screen.PageColours
+	coloursAsked bool
+	colouring    bool
+	srv          *Server
+	id           string
+	pid          int
 
 	// scrMu is held for everything asked of the screen, and by the reader from the moment it
 	// gives the screen output until the subscribers have been offered it: whoever holds it
@@ -271,9 +278,11 @@ type input struct {
 }
 
 type sub struct {
-	t    *term
-	conn net.Conn
-	view bool
+	// The page's colours, when its frame said them.
+	colours *screen.PageColours
+	t       *term
+	conn    net.Conn
+	view    bool
 	// The engine attached it for a guest.
 	guest bool
 

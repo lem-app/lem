@@ -5,6 +5,7 @@ package ptyholder
 
 import (
 	"bytes"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"io"
 	"testing"
 
@@ -56,12 +57,12 @@ func FuzzReadFrame(f *testing.F) {
 
 // reached records what a connection's messages came to.
 type reached struct {
-	control        int
-	subscribed     int
-	view           bool
-	keys, resized  int
-	signalled      int
-	left           int
+	control       int
+	subscribed    int
+	view          bool
+	keys, resized int
+	signalled     int
+	left          int
 }
 
 func (r *reached) info() Info { return Info{V: Version, PID: 1, Start: 1, Emulator: true} }
@@ -69,7 +70,10 @@ func (r *reached) create(m createMsg) (TermInfo, *Error) {
 	r.control++
 	return TermInfo{ID: m.ID, Running: true, Cols: m.Cols, Rows: m.Rows}, nil
 }
-func (r *reached) list() listMsg { r.control++; return listMsg{Info: r.info(), Terminals: []TermInfo{}} }
+func (r *reached) list() listMsg {
+	r.control++
+	return listMsg{Info: r.info(), Terminals: []TermInfo{}}
+}
 func (r *reached) closeTerm(string) { r.control++ }
 func (r *reached) status(id string) (TermInfo, bool) {
 	r.control++
@@ -81,10 +85,11 @@ func (r *reached) subscribe(_ io.ReadWriter, _ string, view, _ bool) (subscripti
 	r.view = view
 	return r, nil
 }
-func (r *reached) typed(p []byte) bool    { r.keys++; return len(p)%7 != 6 }
-func (r *reached) resize(uint16, uint16) { r.resized++ }
-func (r *reached) signal(string)         { r.signalled++ }
-func (r *reached) leave()                { r.left++ }
+func (r *reached) typed(p []byte) bool        { r.keys++; return len(p)%7 != 6 }
+func (r *reached) resize(uint16, uint16)      { r.resized++ }
+func (r *reached) signal(string)              { r.signalled++ }
+func (r *reached) colours(screen.PageColours) {}
+func (r *reached) leave()                     { r.left++ }
 
 type duplex struct {
 	io.Reader

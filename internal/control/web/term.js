@@ -26,6 +26,7 @@ const TAG_HISTORY = 6;
 const TAG_SIZE = 7;
 const TAG_SNAPSHOT = 8;
 const TAG_NOTICE = 9;
+const TAG_COLOURS = 14;
 
 // No user name or password: https://bank.example@evil.example/ reads as the bank.
 export function safeLink(uri) {
@@ -380,6 +381,35 @@ export function synFollow(payload) {
     }
 }
 
+// The engine answers a program's colour queries from this page's colours (tag 14), which the
+// frame sends when the stream opens: never on a view.
+export function synColours(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.colours === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// xterm.js's own colours, as this page draws with no theme of its own: the default foreground,
+// background and cursor, then the 16 of the palette.
+export const XTERM_COLOURS = Object.freeze([
+    [0xff, 0xff, 0xff], [0x00, 0x00, 0x00], [0xff, 0xff, 0xff],
+    [0x2e, 0x34, 0x36], [0xcc, 0x00, 0x00], [0x4e, 0x9a, 0x06], [0xc4, 0xa0, 0x00],
+    [0x34, 0x65, 0xa4], [0x75, 0x50, 0x7b], [0x06, 0x98, 0x9a], [0xd3, 0xd7, 0xcf],
+    [0x55, 0x57, 0x53], [0xef, 0x29, 0x29], [0x8a, 0xe2, 0x34], [0xfc, 0xe9, 0x4f],
+    [0x72, 0x9f, 0xcf], [0xad, 0x7f, 0xa8], [0x34, 0xe2, 0xe2], [0xee, 0xee, 0xec],
+]);
+
+// coloursPayload is tag 14's payload, the tag left out: 19 RGB triples
+// (protocol/vectors/wire/terminal-colours.json).
+export function coloursPayload(colours) {
+    const b = new Uint8Array(19 * 3);
+    colours.forEach((c, i) => b.set(c, 3 * i));
+    return b;
+}
+
 // The engine keeps the terminal's screen and history itself and sends them as snapshots: the
 // history is then xterm's own scrollback, and tmux's extras (tags 5 and 6) are not used.
 export function synSnapshot(payload) {
@@ -392,7 +422,7 @@ export function synSnapshot(payload) {
 }
 
 export function snapshotSends(tag) {
-    return tag === TAG_STDIN || tag === TAG_RESIZE;
+    return tag === TAG_STDIN || tag === TAG_RESIZE || tag === TAG_COLOURS;
 }
 
 // Must match wire/termsnapshot.go and protocol/vectors/wire/terminal-snapshot.json.
@@ -3551,6 +3581,7 @@ function main() {
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
                     canHistory = !stream.snapshot && synHistory(f.payload, viewMode);
                     if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
+                    if (!viewMode && synColours(f.payload)) send(TAG_COLOURS, coloursPayload(XTERM_COLOURS));
                     if (viewMode) {
                         const z = synSize(f.payload);
                         if (z !== null) {
