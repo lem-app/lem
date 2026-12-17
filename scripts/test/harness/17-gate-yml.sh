@@ -301,11 +301,14 @@ go_yml_ok() {
   grep -qxF 'go-harness: ./scripts/harness-test.sh' <<<"$r" &&
     grep -qxF 'go: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh' <<<"$r" &&
     grep -qxF 'go-race-cp: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh' <<<"$r" &&
-    grep -qxF 'go-race-engine: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh' <<<"$r"
+    grep -qxF 'go-race-engine: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh' <<<"$r" &&
+    grep -qxF 'go-race-holder: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh' <<<"$r"
 }
-check "go.yml: the harness tests, the Go job without -race, and the race pass's two halves, each a job" go_yml_ok .github/workflows/go.yml
+check "go.yml: the harness tests, the Go job without -race, and the race pass's three parts, each a job" go_yml_ok .github/workflows/go.yml
 sed '/^  go-race-engine:$/,/^  go-harness:$/{/LEM_GO_TEST_RACE=engine/d}' .github/workflows/go.yml >"$GP/go_race.yml"
 check "go.yml guard: the engine's race pass dropped fails" not go_yml_ok "$GP/go_race.yml"
+sed '/^  go-race-holder:$/,/^  go-harness:$/{/LEM_GO_TEST_RACE=holder/d}' .github/workflows/go.yml >"$GP/go_race_holder.yml"
+check "go.yml guard: the holder's race pass dropped fails" not go_yml_ok "$GP/go_race_holder.yml"
 check "go.yml: its go job sets no darwin skip" not grep -q LEM_GO_TEST_DARWIN .github/workflows/go.yml
 check "go-test.sh: the darwin cross-build runs unless LEM_GO_TEST_DARWIN=0" grep -qxF 'DARWIN="${LEM_GO_TEST_DARWIN:-1}"' scripts/go-test.sh
 check "gate.sh: the local gate keeps the darwin cross-build" not grep -q LEM_GO_TEST_DARWIN scripts/gate.sh
