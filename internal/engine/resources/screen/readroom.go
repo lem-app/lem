@@ -5,13 +5,13 @@ package screen
 
 // readRoom gives a reader of the screen (frames, pages and finds) the room past the
 // terminal's share that output is given (flushRoomy): a render state of a full scrollback is
-// working memory the library makes beside the pages. Near where cutting begins, what it may
-// need is taken ahead, as for a piece of output (roomFor). The function it returns ends the
+// working memory the library makes beside the pages. What it may need is taken ahead, as for
+// a piece of output (roomFor). The function it returns ends the
 // read, gives back what was taken and not grown into, and reports whether the library was
 // refused memory meanwhile.
 func (s *Screen) readRoom() func() (denied bool) {
 	mem := s.m.mem
-	if s.p.Memory() > s.p.high()-s.p.lim.Machine/16 && s.p.take(pieceRoom) {
+	if s.p.take(pieceRoom) {
 		mem.ahead += pieceRoom
 	}
 	mem.open, mem.denied = s.p.roomToGrow() && !s.linked(), false
