@@ -47,15 +47,18 @@ function renderWith({
   signOut = () => {},
   signOutEverywhere = async () => {},
   email = 'ada@example.com' as string | null,
+  staging = false,
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
   signOut?: () => void;
   signOutEverywhere?: () => Promise<void>;
   email?: string | null;
+  staging?: boolean;
 } = {}) {
   const lem = {
     api: { sessions, relayUsage } as unknown as Api,
+    cfg: { staging },
     session: {
       user: {
         id: 'u_1',
@@ -111,20 +114,28 @@ describe('Settings & security', () => {
 describe('the new terminal renderer', () => {
   it('is off unless chosen, a switch of this device kept in its storage, and off again when turned off', async () => {
     localStorage.clear();
-    renderWith();
+    renderWith({ staging: true });
     const sw = screen.getByRole('switch', { name: 'New terminal renderer' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
-    expect(newRendererOn()).toBe(false);
+    expect(newRendererOn(true)).toBe(false);
     fireEvent.click(sw);
     expect(sw.getAttribute('aria-checked')).toBe('true');
     expect(localStorage.getItem(RENDERER_KEY)).toBe('rows');
-    expect(newRendererOn()).toBe(true);
+    expect(newRendererOn(true)).toBe(true);
     fireEvent.click(sw);
-    expect(newRendererOn()).toBe(false);
+    expect(newRendererOn(true)).toBe(false);
     expect(localStorage.getItem(RENDERER_KEY)).toBeNull();
     // Anything but the one word stored is off.
     localStorage.setItem(RENDERER_KEY, 'true');
-    expect(newRendererOn()).toBe(false);
+    expect(newRendererOn(true)).toBe(false);
+    localStorage.clear();
+  });
+
+  it('is not offered outside staging, and is off there whatever this browser has stored', () => {
+    localStorage.setItem(RENDERER_KEY, 'rows');
+    renderWith();
+    expect(screen.queryByRole('switch', { name: 'New terminal renderer' })).toBeNull();
+    expect(newRendererOn(false)).toBe(false);
     localStorage.clear();
   });
 });
