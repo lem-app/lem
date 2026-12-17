@@ -592,11 +592,20 @@ export interface Timing {
   p95: number;
 }
 
+// The frame's own opening, a duration a step; a step not yet known is absent.
+export interface Opening {
+  files?: number;
+  signal?: number;
+  connect?: number;
+  screen?: number;
+}
+
 export interface TerminalTimings {
   r: 'xterm' | 'rows';
   key: Timing;
   open: Timing;
   back: Timing;
+  opening?: Opening;
 }
 
 export type FrameInit =

@@ -15,7 +15,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { pathWord, useConn } from '@/components/workspace/conn';
-import { RENDERER_NAME, TIMING_ROWS, TIMINGS_ASK_MS, ms, timingsOk, timingsText } from '@/runtime/timings';
+import {
+  OPENING_STEPS,
+  RENDERER_NAME,
+  TIMING_ROWS,
+  TIMINGS_ASK_MS,
+  ms,
+  timingsOk,
+  timingsText,
+} from '@/runtime/timings';
 import type { DialogProps } from './controller';
 
 export interface TimingsHost {
@@ -112,6 +120,27 @@ export function TerminalDetails({
                   <td className="py-1 text-right">{none ? '—' : ms(f.p50)}</td>
                   <td className="py-1 text-right">{none ? '—' : ms(f.p95)}</td>
                   <td className="py-1 text-right">{f?.n ?? 0}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <table className="w-full text-sm tabular-nums" data-testid="opening">
+          <thead>
+            <tr className="text-muted-foreground">
+              <th className="py-1 text-left font-normal">Last opening</th>
+              <th className="py-1 text-right font-normal" />
+            </tr>
+          </thead>
+          <tbody>
+            {OPENING_STEPS.map(([k, name]) => {
+              const v = t?.opening?.[k];
+              return (
+                <tr key={k} data-testid={`opening-${k}`}>
+                  <th scope="row" className="py-1 pr-2 text-left font-normal">
+                    {name}
+                  </th>
+                  <td className="py-1 text-right">{v === undefined ? '—' : ms(v)}</td>
                 </tr>
               );
             })}

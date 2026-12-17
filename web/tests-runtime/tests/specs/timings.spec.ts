@@ -20,6 +20,7 @@ interface Timings {
   key: Timing;
   open: Timing;
   back: Timing;
+  opening?: Partial<Record<'files' | 'signal' | 'connect' | 'screen', number>>;
 }
 
 const RENDERER = ROWS_ON ? 'rows' : 'xterm';
@@ -60,8 +61,13 @@ async function figures(page: Page, f: Frame, reset = false): Promise<Timings> {
   const got = await ask(page, f, [reset ? { v: 1, t: 'timings_ask', reset: true } : { v: 1, t: 'timings_ask' }], 700);
   expect(got, 'one answer to one ask').toHaveLength(1);
   const t = got[0] as Timings & Record<string, unknown>;
-  expect(Object.keys(t).sort(), 'the answer carries more than its members').toEqual(['back', 'key', 'open', 'r', 't', 'v']);
+  const members = ['back', 'key', 'open', 'r', 't', 'v', ...(t.opening === undefined ? [] : ['opening'])];
+  expect(Object.keys(t).sort(), 'the answer carries more than its members').toEqual(members.sort());
   for (const k of ['key', 'open', 'back'] as const) expect(Object.keys(t[k]).sort()).toEqual(['n', 'p50', 'p95']);
+  for (const [k, v] of Object.entries(t.opening ?? {})) {
+    expect(['files', 'signal', 'connect', 'screen'], 'a step of the opening').toContain(k);
+    expect(Number.isInteger(v) && v >= 0).toBe(true);
+  }
   return t;
 }
 
@@ -91,9 +97,14 @@ test('a key typed at rest gives a plausible figure, the page its opening, and th
   expect(t.open.n, 'the page was shown from its start: its first screen is timed once').toBe(1);
   expect(t.open.p50).toBeGreaterThan(0);
   expect(t.open.p50).toBeLessThan(60_000);
+  // The opening's four steps add up to it, each rounded on its own.
+  const o = t.opening ?? {};
+  expect(Object.keys(o).sort(), 'every step of a page shown from its start').toEqual(['connect', 'files', 'screen', 'signal']);
+  const sum = (o.files ?? 0) + (o.signal ?? 0) + (o.connect ?? 0) + (o.screen ?? 0);
+  expect(Math.abs(sum - t.open.p50)).toBeLessThanOrEqual(3);
   test.info().annotations.push({
     type: `figures (${RENDERER})`,
-    description: `key p50 ${t.key.p50} ms p95 ${t.key.p95} ms n ${t.key.n}; open ${t.open.p50} ms`,
+    description: `key p50 ${t.key.p50} ms p95 ${t.key.p95} ms n ${t.key.n}; open ${t.open.p50} ms (${JSON.stringify(o)})`,
   });
   const fresh = await figures(page, f, true);
   expect([fresh.key, fresh.open, fresh.back], 'start over drops every figure').toEqual([

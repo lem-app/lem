@@ -1488,6 +1488,18 @@
       "ok": true
     },
     {
+      "id": "timings-opening",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"files\":310,\"signal\":220,\"connect\":260,\"screen\":50}}",
+      "ok": true
+    },
+    {
+      "id": "timings-opening-partial",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"rows\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"files\":310,\"signal\":0}}",
+      "ok": true
+    },
+    {
       "id": "timings-largest",
       "name": "timings",
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"rows\",\"key\":{\"n\":256,\"p50\":600000,\"p95\":600000},\"open\":{\"n\":256,\"p50\":600000,\"p95\":600000},\"back\":{\"n\":256,\"p50\":600000,\"p95\":600000}}",
@@ -2294,6 +2306,27 @@
       "json": "{\"v\":1,\"t\":\"wheel\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":100,\"unit\":0,\"key\":\"a\"}",
       "ok": false,
       "note": "a wheel carries no key"
+    },
+    {
+      "id": "timings-opening-negative",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"files\":-1}}",
+      "ok": false,
+      "note": "a step is 0 or more"
+    },
+    {
+      "id": "timings-opening-past-bound",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"screen\":600001}}",
+      "ok": false,
+      "note": "a step is at most 600000 ms"
+    },
+    {
+      "id": "timings-opening-text",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"files\":5,\"host\":\"x\"}}",
+      "ok": false,
+      "note": "the opening carries its four steps' numbers only, never what was typed or shown"
     },
     {
       "id": "timings-ask-number",

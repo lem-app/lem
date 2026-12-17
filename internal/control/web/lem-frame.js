@@ -195,6 +195,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onCopy(msg)             a terminal: D's program-copy decision
  *   onFocus()               D gives this frame the keys
  *   onPrepare()             D decided to connect
+ *   onOffer()               the host's offer came, for the certificate reported
  *   onWheel(msg)            a terminal: the wheel was turned over its cover
  *   onTimings(reset)        a terminal: D asks for its speed figures; returns
  *                           the timings message's members, or null
@@ -405,6 +406,7 @@ export class ResourceFrame {
     // again here so the SDP this frame applies has exactly one fingerprint.
     async onOffer(msg) {
         if (this.cert === null || this.pc !== null) return;
+        this.hooks.onOffer?.();
         // A view is a terminal's (the schema admits only "view"): an app
         // frame told to view makes no connection at all.
         const mode = offerMode(msg);

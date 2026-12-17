@@ -313,6 +313,7 @@ export const FRAME_CONTRACT = Object.freeze({
             "back": "timing",
             "key": "timing",
             "open": "timing",
+            "opening": "opening",
             "r": {
               "enum": [
                 "xterm",
@@ -321,7 +322,10 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it"
+          "optional": [
+            "opening"
+          ],
+          "when": "answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. opening: the page's own opening in steps, once any is known. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it"
         },
         "timings_ask": {
           "dir": "D→frame",
@@ -494,6 +498,38 @@ export const FRAME_CONTRACT = Object.freeze({
       "doc": "16 random bytes in base64url (jti, cid, sid, state_id)",
       "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$",
       "type": "string"
+    },
+    "opening": {
+      "doc": "a terminal frame's own opening, in whole milliseconds a step: files, the document's start to its ready (the page and its files); signal, to the host's offer, the last before the session (the permit and the signalling); connect, to the session's handshake (the connection); screen, to the first animation frame after the first screen was drawn, only when the page stayed shown. A step is present once both its ends were",
+      "fields": {
+        "connect": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "files": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "screen": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "signal": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        }
+      },
+      "optional": [
+        "files",
+        "signal",
+        "connect",
+        "screen"
+      ],
+      "type": "object"
     },
     "port": {
       "max": 65535,
