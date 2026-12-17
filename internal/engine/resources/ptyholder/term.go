@@ -188,9 +188,16 @@ const (
 )
 
 type term struct {
-	srv *Server
-	id  string
-	pid int
+	// The window in use, whose colours the screen answers from, and whether any typed yet;
+	// the colours the screen is to take next, and whether a goroutine gives them (colours.go).
+	using        *sub
+	typedAny     bool
+	coloursNext  *screen.PageColours
+	coloursAsked bool
+	colouring    bool
+	srv          *Server
+	id           string
+	pid          int
 
 	// scrMu is held for everything asked of the screen, and by the reader from the moment it
 	// gives the screen output until the subscribers have been offered it: whoever holds it
@@ -277,9 +284,11 @@ type input struct {
 }
 
 type sub struct {
-	t    *term
-	conn net.Conn
-	view bool
+	// The page's colours, when its frame said them.
+	colours *screen.PageColours
+	t       *term
+	conn    net.Conn
+	view    bool
 	// The engine attached it for a guest.
 	guest bool
 	// Sent frames of the screen in place of snapshots and output (rows.go), and answers of
@@ -1285,6 +1294,7 @@ func (s *sub) close() {
 			s.letGo()
 		}
 		delete(t.subs, s)
+		t.leftUse(s)
 	}
 	t.mu.Unlock()
 	_ = s.conn.Close()
@@ -1292,8 +1302,7 @@ func (s *sub) close() {
 }
 
 // subscribe adds a subscriber. as, when not nil, makes it what it is before any other can
-// see it: one of
-// frames is never owed a snapshot, not even by an exit that comes at once.
+// see it: one of frames is never owed a snapshot, not even by an exit that comes at once.
 func (t *term) subscribe(conn net.Conn, view, guest bool, as func(*sub)) (*sub, *Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

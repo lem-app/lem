@@ -229,6 +229,7 @@ func (p *Provider) Type(ctx context.Context, id string, guest bool) (*Typist, er
 		return nil, mapErr(err, "terminal could not be attached")
 	}
 	t.whole = p.guestWhole(ctx, guest)
+	t.colours = p.Client.takesColours(ctx)
 	return t, nil
 }
 

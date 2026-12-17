@@ -448,6 +448,7 @@ type stream struct {
 	rx       []byte
 	view     bool
 	sink     bool
+	shared   bool
 }
 
 func (s *session) frame(b []byte) {
@@ -520,6 +521,12 @@ func (s *session) frame(b []byte) {
 			}
 			return
 		}
+		if st.shared {
+			if flags&flagFIN == 0 {
+				s.followData(id, payload)
+			}
+			return
+		}
 		s.termData(id, st, flags, payload)
 	}
 }
@@ -540,6 +547,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	}
 	if v, ok := st.syn["frames"]; ok {
 		line["frames"] = v
+	}
+	if v, ok := st.syn["follow"]; ok {
+		line["follow"] = v
 	}
 	logbook.add("syn", line)
 	ok := res == s.claims.Res
@@ -577,6 +587,13 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			st.view = true
 			s.mu.Unlock()
 			s.openView(id, st)
+			return
+		}
+		if followOn.Load() {
+			s.mu.Lock()
+			st.shared = true
+			s.mu.Unlock()
+			s.openFollow(id, st)
 			return
 		}
 		if snapshotOn.Load() {

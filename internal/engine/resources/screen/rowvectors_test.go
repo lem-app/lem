@@ -98,7 +98,7 @@ func makeVectors(t *testing.T) rowVectors {
 			"\x1b[2;3r\x1b[2H\x1bM", "\x1b[r\x1b[2J"),
 		scenario(t, "a link", 30, 2, "see \x1b]8;;https://example.com/a\x1b\\here\x1b]8;;\x1b\\ now"),
 		scenario(t, "title, status and modes", 20, 3, "\x1b]2;a title\x1b\\", "\x1b]7501;state=working\x1b\\",
-			"\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h", "\x1b[?1002h\x1b[?1006h\x1b[?25l\x1b[5 q", "\x1b[>5u",
+			"\x1b[?1h\x1b=\x1b[?2004h\x1b[?1004h", "\x1b[?1002h\x1b[?1006h\x1b[?25l\x1b[5 q",
 			"\x1b[?1049hfull screen", "\x1b[?1049l"),
 		scenario(t, "a resize sends the whole screen", 10, 3, "abc\r\ndef", "resize 12x4", "g"),
 		scenario(t, "keys patch their row", 30, 3, "$ echo hello", " world", "\b\b\b\b\b\x1b[K", "\x1b[1;3H\x1b[1mE", "\x1b[2;20Hfar out"),

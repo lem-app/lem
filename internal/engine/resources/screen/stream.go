@@ -91,6 +91,7 @@ const (
 	markSoftReset                 // after it
 	markReset                     // after it
 	markTitle                     // after the byte that ends a title string
+	markKeys                      // after a sequence that would change how keys are encoded
 )
 
 // A mark is a place in lib where the screen has to look at the library.
@@ -562,6 +563,12 @@ func (s *stream) escFinal(f byte, at int) {
 }
 
 func (s *stream) csiFinal(f byte, at int) {
+	if f == 'u' && (s.prefix == '>' || s.prefix == '=' || s.prefix == '<') {
+		// The kitty keyboard protocol, however long its parameters: the library reads a
+		// sequence this stream no longer keeps, and the page encodes keys the older way alone.
+		s.mark(len(s.lib), markKeys)
+		return
+	}
 	if s.over || s.ninter > len(s.inter) {
 		return
 	}

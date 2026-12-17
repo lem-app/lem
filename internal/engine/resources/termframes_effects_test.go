@@ -191,7 +191,7 @@ func TestFramesCopyNotToATabThatDeclinedCopies(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("declined")
 	act := protocol.ActTerminalAttach
-	s, err := e.m.openTerminalCopies(WithFrames(context.Background(), []int{1}, 0, 0), e.lease(trm(id), act), trm(id), provider.AttachControl, 80, 24, false)
+	s, err := e.m.openTerminalCopies(WithFrames(context.Background(), []int{1}, 0, 0), e.lease(trm(id), act), trm(id), provider.AttachControl, 80, 24, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,5 +263,45 @@ func TestFramesEmptyCopyIsNotTooLong(t *testing.T) {
 	shownTo(t, "copied-42", me)
 	if c, _ := me.state(); len(c) != 0 {
 		t.Fatalf("an empty clipboard write was sent as %q", c)
+	}
+}
+
+// A stream of frames that may type takes the page's colours, and the terminal answers a
+// colour query from them; a view's stream takes none.
+func TestFramesColours(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("colours")
+	mine := e.attachFrames(id, provider.AttachControl)
+	view := e.attachFrames(id, provider.AttachView)
+	me := readEffects(t, mine)
+	readEffects(t, view)
+	if !mine.CarriesColours() || view.CarriesColours() {
+		t.Fatalf("colours taken: typist %v, view %v", mine.CarriesColours(), view.CarriesColours())
+	}
+	var c [19][3]byte
+	c[1] = [3]byte{0x10, 0x20, 0x30}
+	mine.Colours(wire.EncodeColours(c))
+	_, _ = mine.Write([]byte(`stty -echo -icanon min 0 time 10; printf '\033]11;?\033\\'; dd bs=1 count=200 2>/dev/null | od -An -c | tr -d ' \n'; echo; stty sane; echo asked-$((6*7))` + "\r"))
+	shownTo(t, "asked-42", me)
+	if !me.r.has("rgb:1010/2020/3030") {
+		t.Fatal("the colour query was not answered from the page's colours")
+	}
+}
+
+// The planted attack: a view's attachment is given colours, the host's filter passed. The
+// control: a view's attachment keeps none and passes none on.
+func TestAViewKeepsNoColours(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("view-colours")
+	view := e.attachFrames(id, provider.AttachView)
+	var c [19][3]byte
+	view.Colours(wire.EncodeColours(c))
+	view.mu.Lock()
+	kept := view.colours
+	view.mu.Unlock()
+	if kept != nil {
+		t.Fatal("a view's attachment kept the page's colours")
 	}
 }

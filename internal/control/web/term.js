@@ -26,6 +26,7 @@ const TAG_HISTORY = 6;
 const TAG_SIZE = 7;
 const TAG_SNAPSHOT = 8;
 const TAG_NOTICE = 9;
+const TAG_COLOURS = 14;
 
 // No user name or password: https://bank.example@evil.example/ reads as the bank.
 export function safeLink(uri) {
@@ -370,6 +371,45 @@ export function synHistory(payload, view = false) {
     }
 }
 
+// The engine tells this typing frame the terminal's size (tag 7), and the frame draws at it.
+export function synFollow(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.follow === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// The engine answers a program's colour queries from this page's colours (tag 14), which the
+// frame sends when the stream opens: never on a view.
+export function synColours(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.colours === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// xterm.js's own colours, as this page draws with no theme of its own: the default foreground,
+// background and cursor, then the 16 of the palette.
+export const XTERM_COLOURS = Object.freeze([
+    [0xff, 0xff, 0xff], [0x00, 0x00, 0x00], [0xff, 0xff, 0xff],
+    [0x2e, 0x34, 0x36], [0xcc, 0x00, 0x00], [0x4e, 0x9a, 0x06], [0xc4, 0xa0, 0x00],
+    [0x34, 0x65, 0xa4], [0x75, 0x50, 0x7b], [0x06, 0x98, 0x9a], [0xd3, 0xd7, 0xcf],
+    [0x55, 0x57, 0x53], [0xef, 0x29, 0x29], [0x8a, 0xe2, 0x34], [0xfc, 0xe9, 0x4f],
+    [0x72, 0x9f, 0xcf], [0xad, 0x7f, 0xa8], [0x34, 0xe2, 0xe2], [0xee, 0xee, 0xec],
+]);
+
+// coloursPayload is tag 14's payload, the tag left out: 19 RGB triples
+// (protocol/vectors/wire/terminal-colours.json).
+export function coloursPayload(colours) {
+    const b = new Uint8Array(19 * 3);
+    colours.forEach((c, i) => b.set(c, 3 * i));
+    return b;
+}
+
 // The engine keeps the terminal's screen and history itself and sends them as snapshots: the
 // history is then xterm's own scrollback, and tmux's extras (tags 5 and 6) are not used.
 export function synSnapshot(payload) {
@@ -382,7 +422,7 @@ export function synSnapshot(payload) {
 }
 
 export function snapshotSends(tag) {
-    return tag === TAG_STDIN || tag === TAG_RESIZE;
+    return tag === TAG_STDIN || tag === TAG_RESIZE || tag === TAG_COLOURS;
 }
 
 // Must match wire/termsnapshot.go and protocol/vectors/wire/terminal-snapshot.json.
@@ -701,6 +741,14 @@ export function taggedFrames(tag, bytes) {
         frames.push([FLAG_DAT, buf]);
     }
     return frames;
+}
+
+// Tag 4's payload: cols u16, rows u16.
+export function resizePayload(cols, rows) {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint16(0, cols, true);
+    new DataView(b.buffer).setUint16(2, rows, true);
+    return b;
 }
 
 export function viewSends(tag) {
@@ -1632,26 +1680,81 @@ function main() {
     });
     let viewMode = false;
     let viewSize = null;
-    // Past VIEW_FONT_MIN it is scaled, so xterm's own mouse selection is off by the scale; touch
-    // selection reads the drawn box.
-    const layoutView = () => {
-        if (el.clientWidth <= 0 || el.clientHeight <= 0 || viewSize === null) return;
-        const { cols, rows } = viewSize;
+    // The grid drawn smaller than xterm lays it out, past VIEW_FONT_MIN: 1, or the scale.
+    let gridScale = 1;
+    const scaleGrid = (k) => {
+        gridScale = k < 1 ? k : 1;
+        term.element.style.transform = gridScale < 1 ? `scale(${gridScale})` : '';
+    };
+    // xterm finds the cell under a point by its own cell size, which a scale does not change:
+    // the point is moved to where it lies in the grid as laid out. First of all listeners, so
+    // xterm's selection, links and mouse reports, and the wheel steps dispatched here, all read it.
+    const unscale = (e) => {
+        if (gridScale === 1 || !(e.target instanceof Node) || !(el.contains(e.target) || e.buttons !== 0)) return;
+        const screen = term.element?.querySelector('.xterm-screen');
+        if (!screen) return;
+        const r = screen.getBoundingClientRect();
+        Object.defineProperty(e, 'clientX', { value: r.left + (e.clientX - r.left) / gridScale });
+        Object.defineProperty(e, 'clientY', { value: r.top + (e.clientY - r.top) / gridScale });
+    };
+    for (const type of ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'wheel']) {
+        window.addEventListener(type, unscale, { capture: true, passive: true });
+    }
+    // A terminal of another size than the window's, drawn whole at the largest font up to hi
+    // that fits it, and past VIEW_FONT_MIN scaled. The cells a point is read against are the
+    // drawn ones (unscale, cellAt).
+    const layoutGrid = ({ cols, rows }, hi) => {
+        if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
         if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
         const size = fitFont((s) => {
             term.options.fontSize = s;
             const p = fit.proposeDimensions();
             return p !== undefined && p.cols >= cols && p.rows >= rows;
-        }, VIEW_FONT_MIN, Math.max(VIEW_FONT_MIN, chosen ?? FONT.desktop));
+        }, VIEW_FONT_MIN, Math.max(VIEW_FONT_MIN, hi));
         term.options.fontSize = size ?? VIEW_FONT_MIN;
-        term.element.style.transform = '';
+        scaleGrid(1);
         if (size !== null) return;
         requestAnimationFrame(() => {
             const screen = term.element?.querySelector('.xterm-screen');
             if (!screen || screen.offsetWidth <= 0 || screen.offsetHeight <= 0) return;
-            const k = Math.min(1, el.clientWidth / screen.offsetWidth, el.clientHeight / screen.offsetHeight);
-            term.element.style.transform = k < 1 ? `scale(${k})` : '';
+            scaleGrid(Math.min(1, el.clientWidth / screen.offsetWidth, el.clientHeight / screen.offsetHeight));
         });
+    };
+    const layoutView = () => {
+        if (viewSize !== null) layoutGrid(viewSize, chosen ?? FONT.desktop);
+    };
+    // A typing frame whose SYN reply said follow draws the terminal at the size the engine
+    // gives (followed), as a view does, and asks with tag 4 only for its own: the size its
+    // window has at its own font. Asking for the size it draws at would hold the terminal
+    // there for good, and two such windows would pull each other to the wrong size.
+    let follows = false;
+    let followed = null;
+    let asked = null;
+    // The frame's own font while it draws at a smaller one, and the size its window last had at
+    // its own font: what a new stream asks for, though the window is hidden then.
+    let ownFont = null;
+    let ownSize = null;
+    const askSize = (cols, rows) => {
+        if (asked !== null && asked.cols === cols && asked.rows === rows) return;
+        asked = { cols, rows };
+        send(TAG_RESIZE, resizePayload(cols, rows));
+    };
+    const followLayout = () => {
+        const own = fit.proposeDimensions();
+        if (own !== undefined) {
+            ownSize = { cols: own.cols, rows: own.rows };
+            askSize(own.cols, own.rows);
+        }
+        if (followed === null) return;
+        const mine = own !== undefined && own.cols === followed.cols && own.rows === followed.rows;
+        document.body.classList.toggle('lem-follow', !mine);
+        if (!mine) {
+            ownFont = term.options.fontSize;
+            layoutGrid(followed, ownFont);
+            return;
+        }
+        scaleGrid(1);
+        if (term.cols !== followed.cols || term.rows !== followed.rows) term.resize(followed.cols, followed.rows);
     };
     // Follows the width (rotation), not the height (a keyboard opening).
     let autoWidth = -1;
@@ -1660,6 +1763,10 @@ function main() {
         if (viewMode) {
             layoutView();
             return;
+        }
+        if (ownFont !== null) {
+            term.options.fontSize = chosen ?? ownFont;
+            ownFont = null;
         }
         if (chosen === null && coarse()) {
             if (el.clientWidth !== autoWidth) {
@@ -1675,9 +1782,14 @@ function main() {
             autoWidth = -1;
             term.options.fontSize = FONT.desktop;
         }
+        if (follows) {
+            followLayout();
+            return;
+        }
         fit.fit();
         // The rows draw xterm.js's grid in xterm.js's cell (term-rows.js).
         rowsView?.setFont(term.options.fontFamily, term.options.fontSize);
+        ownSize = { cols: term.cols, rows: term.rows };
     };
     refit();
     term.write('Connecting…\r\n');
@@ -1882,11 +1994,9 @@ function main() {
         live();
         send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
     });
+    // A frame that follows resizes its grid to the terminal's size, which it never asks for.
     term.onResize(({ cols, rows }) => {
-        const b = new Uint8Array(4);
-        new DataView(b.buffer).setUint16(0, cols, true);
-        new DataView(b.buffer).setUint16(2, rows, true);
-        send(TAG_RESIZE, b);
+        if (!follows) send(TAG_RESIZE, resizePayload(cols, rows));
     });
 
     const note = document.createElement('div');
@@ -2314,8 +2424,10 @@ function main() {
         const screen = gridEl();
         return screen && term.rows > 0 ? screen.clientHeight / term.rows : 0;
     };
+    // A row as drawn, scaled or not: what a finger travels over.
+    const drawnRow = () => rowHeight() * gridScale;
     const travel = (dy, x, y) => {
-        const r = dragSteps(carry, dy, rowHeight());
+        const r = dragSteps(carry, dy, drawnRow());
         carry = r.carry;
         step(r.steps, x, y);
     };
@@ -2424,7 +2536,7 @@ function main() {
         bar.hidden = false;
         const bw = bar.offsetWidth;
         const bh = bar.offsetHeight;
-        const ch = rowHeight();
+        const ch = drawnRow();
         const above = y - ch / 2 - bh - 8;
         bar.style.left = `${Math.max(4, Math.min(innerWidth - bw - 4, x - bw / 2))}px`;
         bar.style.top = `${Math.max(4, above >= 4 ? above : Math.min(y + ch / 2 + 8, innerHeight - bh - 4))}px`;
@@ -2592,7 +2704,7 @@ function main() {
             if (sel === null || fixed === null) return;
             // The handle hangs under its cell, so the finger is a row low.
             const t = e.touches[0];
-            select(fixed, cellAt(t.clientX, t.clientY - rowHeight()));
+            select(fixed, cellAt(t.clientX, t.clientY - drawnRow()));
             showSel(false);
         }, { passive: false });
         const end = (e) => {
@@ -2988,7 +3100,9 @@ function main() {
     const spread = (ts) => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
     const endPinch = () => {
         const size = term.options.fontSize;
-        if (size !== gesture.s0) {
+        // Drawn at another window's size, the font is the layout's, not this window's: kept, it
+        // would leave this window a font it never chose and ask for a grid to match.
+        if (size !== gesture.s0 && ownFont === null) {
             chosen = size;
             try {
                 localStorage.setItem(FONT_KEY, String(size));
@@ -3187,6 +3301,10 @@ function main() {
     // connection's grid,
     // which a control connection would send on.
     let sizeSeq = 0;
+    // DATs other than sizes taken so far, and their count when each size came: a size followed
+    // by none before the next is passed over, so a flood of sizes costs one resize.
+    let dataSeq = 0;
+    const dataAt = new Map();
     const isSize = (f) => {
         const b = new Uint8Array(f.payload);
         return b.byteLength > 0 && b[0] === TAG_SIZE;
@@ -3198,7 +3316,20 @@ function main() {
     });
     const dropSize = () => sizeHold.drop();
     const applySize = (s, z, n) => {
-        if (!viewMode || stream !== s || n !== sizeSeq) return;
+        const at = dataAt.get(n);
+        const next = dataAt.get(n + 1);
+        dataAt.delete(n);
+        if (stream !== s) return;
+        // Each size that output follows, where xterm reaches it, laid out or not: the output
+        // after it is drawn at it. Only the layout waits for the last.
+        if ((viewMode || follows) && (next === undefined || next !== at) && (term.cols !== z.cols || term.rows !== z.rows)) term.resize(z.cols, z.rows);
+        if (n !== sizeSeq) return;
+        if (follows && !viewMode) {
+            followed = z;
+            refit();
+            return;
+        }
+        if (!viewMode) return;
         if (viewSize !== null && viewSize.cols === z.cols && viewSize.rows === z.rows) return;
         viewSize = z;
         layoutView();
@@ -3260,10 +3391,11 @@ function main() {
             streamData(f);
             return;
         }
-        // A newer screen: whatever waited before it is past.
+        // A newer screen: whatever waited before it is past, but for the last size, which the
+        // screen is drawn at.
         if (v.byteLength >= SNAPSHOT.head && v[0] === TAG_SNAPSHOT && v[1] === SNAPSHOT.begin) {
-            s.held = [];
-            s.heldBytes = 0;
+            s.held = s.held.filter(isSize).slice(-1);
+            s.heldBytes = s.held.reduce((n, g) => n + g.payload.byteLength, 0);
         }
         s.held.push(f);
         s.heldBytes += v.byteLength;
@@ -3295,6 +3427,7 @@ function main() {
             return;
         }
         const view = new Uint8Array(f.payload);
+        if (view.byteLength === 0 || view[0] !== TAG_SIZE) dataSeq++;
         const credit = outputCredit(view);
         const swsp = stream.swsp;
         // A snapshot's chunks are output too: drawn in arrival order, and counted once parsed.
@@ -3384,10 +3517,11 @@ function main() {
             const items = noticeMessage(view);
             if (items !== null) showNotice(items);
         }
-        const z = viewMode && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
+        const z = (viewMode || follows) && view.byteLength > 0 && view[0] === TAG_SIZE ? sizeMessage(view) : null;
         if (z !== null) {
             const s = stream;
             const n = ++sizeSeq;
+            dataAt.set(n, dataSeq);
             sizeHold.sized();
             term.write(new Uint8Array(0), () => applySize(s, z, n));
         }
@@ -3425,7 +3559,7 @@ function main() {
         pasteLayer.hidden = on;
         document.body.classList.toggle('lem-view', on);
         keybar.update();
-        if (!on) term.element.style.transform = '';
+        if (!on) scaleGrid(1);
         if (was && !on) {
             term.options.fontSize = chosen ?? FONT.desktop;
             autoWidth = -1;
@@ -3499,6 +3633,12 @@ function main() {
                     });
                     return;
                 }
+                // Whatever the last stream was, this one opens at the window's own size, which a
+                // hidden window cannot measure now.
+                if (follows && ownSize !== null && (term.cols !== ownSize.cols || term.rows !== ownSize.rows)) term.resize(ownSize.cols, ownSize.rows);
+                follows = false;
+                followed = null;
+                document.body.classList.remove('lem-follow');
                 setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();
@@ -3520,11 +3660,13 @@ function main() {
                 scrolledBack = 0;
                 // The window follows what the link and this page take (connection.js).
                 swsp.openCredit(id, { adaptive: true });
+                asked = { cols: term.cols, rows: term.rows };
                 const sent = swsp.send(id, FLAG_SYN, JSON.stringify({
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
                     ...(rowsOn && rowsMod !== null ? { frames: rowsMake().ask() } : {}),
+                    ...(viewMode ? {} : { follow: true }),
                 }));
                 dropMarkers(term);
                 term.reset();
@@ -3553,11 +3695,17 @@ function main() {
                         pickRenderer();
                         stream.snapshot = synSnapshot(f.payload);
                         if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
+                        // An engine from before follow keeps sending this window's size: it is
+                        // drawn at its own, as before.
+                        follows = !viewMode && synFollow(f.payload);
+                        if (follows) refit();
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
                     canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
                     if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
+                    // On a stream of frames the rows send it (term-rows.js).
+                    if (!viewMode && !stream.frames && synColours(f.payload)) send(TAG_COLOURS, coloursPayload(XTERM_COLOURS));
                     if (viewMode) {
                         const z = synSize(f.payload);
                         if (z !== null) {
@@ -3568,7 +3716,7 @@ function main() {
                     }
                     return;
                 }
-                sizeHold.take(f, viewMode && isSize(f));
+                sizeHold.take(f, (viewMode || follows) && isSize(f));
             },
             // The engine's words go nowhere.
             onStreamReset(id) {

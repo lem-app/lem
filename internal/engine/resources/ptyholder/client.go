@@ -12,14 +12,29 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // Client is the engine's end. Each call is its own connection, so a holder that was restarted
 // is simply found again; a subscription holds one for as long as it lasts.
 type Client struct {
 	Socket string
+	// What the holder said of itself at the last call that reached it.
+	last atomic.Pointer[Info]
+}
+
+// takesColours says whether the holder takes a typist's page colours, by what it said at the last
+// call that reached it, and asks it only when none has.
+func (c *Client) takesColours(ctx context.Context) bool {
+	if i := c.last.Load(); i != nil {
+		return i.Colours
+	}
+	info, err := c.Hello(ctx)
+	return err == nil && info.Colours
 }
 
 // How long a holder may take to answer a hello.
@@ -154,6 +169,7 @@ func (c *Client) call(ctx context.Context, typ byte, in, out any) (Info, error) 
 	if err := reply(conn, &info); err != nil {
 		return Info{}, err
 	}
+	c.last.Store(&info)
 	if typ == msgHello {
 		return info, nil
 	}
@@ -278,6 +294,8 @@ type Typist struct {
 	wmu sync.Mutex
 	// One Input at a time: its pieces are not mixed with another's.
 	imu sync.Mutex
+	// The holder takes the page's colours (Info.Colours).
+	colours bool
 }
 
 // window counts a typist's input that the holder has not yet said the terminal took.
@@ -536,6 +554,23 @@ func (t *Typist) Input(p []byte) error {
 		p = p[n:]
 	}
 	return nil
+}
+
+// TakesColours says whether the holder takes this typist's page colours.
+func (t *Typist) TakesColours() bool { return t.colours }
+
+// Colours gives the holder the colours the typist's page draws in, which the terminal answers
+// a program's colour queries from while this typist is the window in use. Nothing is sent to a
+// holder that does not take them.
+func (t *Typist) Colours(c screen.PageColours) error {
+	if !t.colours {
+		return nil
+	}
+	b := make([]byte, 0, ColoursLen)
+	for _, x := range c {
+		b = append(b, x[:]...)
+	}
+	return t.send(frame(msgColours, b))
 }
 
 // Resize sizes the terminal for everyone; the holder keeps each side within 2 to 1000.

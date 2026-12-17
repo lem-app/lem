@@ -412,11 +412,16 @@ byte limit resets its stream the same way: the reset names no limit.
 
 ### Terminal stream
 
-SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control"|"view","cols","rows"[,"copy":false]}`.
+SYN `{"type":"terminal","resource":<trm_ id>,"mode":"control"|"view","cols","rows"[,"copy":false][,"follow":true]}`.
 `"copy":false` declines the program's copies (OSC 52): the engine starts no watch and hands this
-attachment none; absent or true takes them, any other value is `invalid_argument`. The engine's SYN
-reply says what it takes beyond tags 0 to 4: `"scroll":true` tag 5 (never on a view),
-`"history":true` tag 6, `"copy":true` it carries program copies; empty, none of them.
+attachment none; absent or true takes them, any other value is `invalid_argument`. `"follow":true`
+asks that a control stream be told the terminal's size (tag 7) as a view is: the frame draws at that
+size and asks with tag 4 only for its own; absent or false, it is sent no size; any other value is
+`invalid_argument`. The engine's SYN
+reply says what it takes beyond tags 0 to 4: `"scroll":true` tag 5 (never on a view), `"follow":true`
+a control stream it sends tag 7 (never on a view, which is sent it in any case),
+`"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
+on a view); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -430,7 +435,8 @@ integers are little-endian.
 | 5 scroll | frame→engine | lines i16: > 0 back into the pane's history, < 0 forward, 0 the live screen |
 | 6 history | frame→engine | exactly 12 bytes: op u8 (1 open, 2 page, 3 close), snap u32, from u32, lines u16 (1..1000; 0 for close) |
 | 6 history | engine→frame | op u8, snap u32, total u32, from u32, count u16, flags u8 (1 alternate screen, 2 unavailable, 4 gone, 8 cut), then count lines ended by `\n`; at most 32 KiB in all |
-| 7 size | engine→frame | view streams only: exactly 5 bytes, cols u16, rows u16 (each 2..1000) |
+| 7 size | engine→frame | view streams, and control streams whose reply said follow: exactly 5 bytes, cols u16, rows u16 (each 2..1000) |
+| 14 colours | frame→engine | streams whose reply said colours: exactly 58 bytes, RGB u8 triples of the page's default foreground, background and cursor, then its palette's colours 0 to 15 |
 
 Tag 6: open snapshots the active pane's history and screen, page reads it from the newest line
 back (from counts the lines already read), close drops it. Text is SGR and characters only, each
@@ -449,8 +455,21 @@ attributes, status and cursor reports, mode and setting requests, version, colou
 queries): the engine answers those from its own terminal state, once, however many frames are
 attached. That goes with the bytes: output of a snapshot stream is never answered, into whatever
 stream is open when the frame's terminal reaches it, and tmux's output is answered only into the
-stream it came on. Tags 0 to 4 and 7 are as above;
-the engine also sends:
+stream it came on. Tags 0 to 4, 7 and 14 are as above.
+
+Tag 14 is sent when the stream opens and again when the page's colours change; one of any other
+length is dropped, a view's is dropped, and the engine passes on the latest no more often than four
+times a second. The engine answers OSC 10, 11, 12 and 4 (colours 16 to 255 the standard cube and
+greys) from the colours of the window in use, the attachment that typed last, or before any
+typed the last to send them; a colour the program set itself wins; with none given, no colour
+query is answered. It answers device attributes (`ESC[?62;22c`, `ESC[>1;0;0c`), status
+(`ESC[0n`), the cursor (`ESC[r;cR`; `CSI ? 6 n` with the page, `ESC[?r;c;1R`), modes (DECRQM, their
+real state) and settings (DECRQSS), and nothing else: not the terminal's name and version, the
+kitty keyboard flags, capabilities, the unit id, the answerback, the colour scheme, the window,
+the title, or the clipboard, ever. `CSI > u`, `CSI = u` and `CSI < u` change nothing: the frame
+encodes keys the older way alone.
+
+The engine also sends:
 
 | Tag | Direction | Payload |
 |---|---|---|
@@ -470,7 +489,8 @@ the program's output from the byte the snapshot was cut at. The engine may send 
 any time (a frame that fell behind): at each begin the frame empties its terminal, scrollback,
 program state and the colours a program set (OSC 4, 10, 11, 12) included, and draws nothing until
 the end, or until the stream ends. On a view the engine sends tag 7 before a begin whose size
-differs from the last it gave.
+differs from the last it gave; on a control stream that follows, before its first begin too. Output
+after a tag 7 is drawn at its size.
 
 Tag 9. One notice is one line of a fixed height, shown for 5 seconds outside the terminal's grid
 and under the frame's own bars, in the frame's own words, which are never cut: where the line is too
@@ -501,7 +521,8 @@ screen as it stood before a string the program has not ended, with no output unt
 another snapshot. 10 is the last DAT of a stream whose terminal is gone (its holder ended, or its screen
 failed). 11 says the terminal is not the size this frame asked for: the size was refused, or another
 attachment that can type set its own; the engine asks for this frame's size again when it next sends
-input or a resize, and then sends a snapshot. A frame older than these kinds takes a notice that holds
+input or a resize, and then sends a snapshot. A stream that follows, which shows the terminal's size,
+is sent it only for a size of its own the engine refused. A frame older than these kinds takes a notice that holds
 one for no notice, as it does any unknown kind.
 
 A name is 1 to 160 bytes of UTF-8 with no C0 control or DEL. The frame shows it as text, never as
