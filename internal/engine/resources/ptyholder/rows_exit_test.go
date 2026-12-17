@@ -22,7 +22,7 @@ func TestTheLastOutputBeforeAnExit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		gv, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+		gv, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
