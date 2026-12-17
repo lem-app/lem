@@ -101,9 +101,11 @@ export function resolveTheme(t = {}, colours = null) {
 }
 
 // custom says whether a character is drawn from shapes (draw-glyphs.js):
-// box drawing, block elements, braille and the powerline arrows, so that
-// they join their neighbours whatever the font.
-export const custom = (c) => (c >= 0x2500 && c <= 0x259f) || (c >= 0x2800 && c <= 0x28ff) || (c >= 0xe0b0 && c <= 0xe0b3);
+// box drawing, block elements, braille, powerline's shapes and sextants, so
+// that they join their neighbours whatever the font, and show where the font
+// has none (Menlo has no powerline).
+export const custom = (c) => (c >= 0x2500 && c <= 0x259f) || (c >= 0x2800 && c <= 0x28ff) || (c >= 0xe0b0 && c <= 0xe0bf) ||
+    c === 0xe0d2 || c === 0xe0d4 || (c >= 0x1fb00 && c <= 0x1fb3b);
 
 // A Cells is the screen of one renderer, at the view's size.
 export class Cells {

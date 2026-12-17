@@ -61,8 +61,45 @@ export function shape(ctx, c, x, y, w, h) {
     if (c >= 0x2500 && c <= 0x257f) return box(ctx, c, x, y, w, h, t);
     if (c >= 0x2580 && c <= 0x259f) return block(ctx, c, x, y, w, h);
     if (c >= 0x2800 && c <= 0x28ff) return braille(ctx, c - 0x2800, x, y, w, h);
-    if (c >= 0xe0b0 && c <= 0xe0b3) return powerline(ctx, c, x, y, w, h, t);
+    if (c >= 0xe0b0 && c <= 0xe0bf) return powerline(ctx, c, x, y, w, h, t);
+    if (c === 0xe0d2 || c === 0xe0d4) return trapezoid(ctx, c, x, y, w, h);
+    if (c >= 0x1fb00 && c <= 0x1fb3b) return sextant(ctx, c - 0x1fb00, x, y, w, h);
     return false;
+}
+
+// Sextants, U+1FB00 to U+1FB3B: a cell in two columns of three, each part of the 64 there but
+// none, all, and the left or the right column (which have characters of their own): bits from
+// the top left, across then down.
+function sextant(ctx, i, x, y, w, h) {
+    let n = i + 1;
+    if (n >= 21) n++;
+    if (n >= 42) n++;
+    const xs = [x, x + Math.round(w / 2), x + w], ys = [y, y + Math.round(h / 3), y + Math.round((2 * h) / 3), y + h];
+    for (let k = 0; k < 6; k++) {
+        if (!(n & (1 << k))) continue;
+        const cx = k & 1, cy = k >> 1;
+        ctx.fillRect(xs[cx], ys[cy], xs[cx + 1] - xs[cx], ys[cy + 1] - ys[cy]);
+    }
+    return true;
+}
+
+// The powerline extra's trapezoids: U+E0D2 its left half, U+E0D4 its right, filled.
+function trapezoid(ctx, c, x, y, w, h) {
+    ctx.beginPath();
+    if (c === 0xe0d2) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w / 2, y + h);
+        ctx.lineTo(x, y + h);
+    } else {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w, y + h);
+        ctx.lineTo(x + w / 2, y + h);
+    }
+    ctx.closePath();
+    ctx.fill();
+    return true;
 }
 
 function box(ctx, c, x, y, w, h, t) {
@@ -215,24 +252,51 @@ function braille(ctx, bits, x, y, w, h) {
     return true;
 }
 
+// Powerline, U+E0B0 to U+E0BF: arrows (B0 to B3), half circles (B4 to B7) and the corner
+// triangles and slants (B8 to BF), each filled to its cell's edges, or a line where the font has
+// one (the odd ones), so that they meet the background of the cell beside them without a gap.
 function powerline(ctx, c, x, y, w, h, t) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(x, y, w, h);
     ctx.clip();
     ctx.beginPath();
-    const right = c === 0xe0b0 || c === 0xe0b1;
-    const tip = right ? x + w : x, back = right ? x : x + w;
-    ctx.moveTo(back, y);
-    ctx.lineTo(tip, y + h / 2);
-    ctx.lineTo(back, y + h);
-    if (c === 0xe0b0 || c === 0xe0b2) {
-        ctx.closePath();
-        ctx.fill();
+    const line = (c & 1) === 1;
+    if (c <= 0xe0b3) {
+        const right = c === 0xe0b0 || c === 0xe0b1;
+        const tip = right ? x + w : x, back = right ? x : x + w;
+        ctx.moveTo(back, y);
+        ctx.lineTo(tip, y + h / 2);
+        ctx.lineTo(back, y + h);
+        if (!line) ctx.closePath();
+    } else if (c <= 0xe0b7) {
+        // A half ellipse from the cell's straight edge to its far one.
+        const right = c <= 0xe0b5;
+        const cx = right ? x : x + w;
+        ctx.ellipse(cx, y + h / 2, w, h / 2, 0, right ? -Math.PI / 2 : Math.PI / 2, right ? Math.PI / 2 : (3 * Math.PI) / 2);
+        if (!line) ctx.closePath();
     } else {
+        // B8 lower left, BA lower right, BC upper left, BE upper right; their lines the slant.
+        const k = (c - 0xe0b8) >> 1;
+        const corners = [[[x, y], [x + w, y + h], [x, y + h]], [[x + w, y], [x + w, y + h], [x, y + h]],
+            [[x, y], [x + w, y], [x, y + h]], [[x, y], [x + w, y], [x + w, y + h]]][k];
+        if (line) {
+            const a = k === 0 || k === 3 ? [[x, y], [x + w, y + h]] : [[x + w, y], [x, y + h]];
+            ctx.moveTo(...a[0]);
+            ctx.lineTo(...a[1]);
+        } else {
+            ctx.moveTo(...corners[0]);
+            ctx.lineTo(...corners[1]);
+            ctx.lineTo(...corners[2]);
+            ctx.closePath();
+        }
+    }
+    if (line) {
         ctx.lineWidth = t;
         ctx.strokeStyle = ctx.fillStyle;
         ctx.stroke();
+    } else {
+        ctx.fill();
     }
     ctx.restore();
     return true;

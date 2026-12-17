@@ -302,5 +302,41 @@ for (const [suffix, cols, rows] of [['', COLS, ROWS], ['-phone', 45, 40]]) {
     put('select', enc.encode(s), { cols: 60, rows: 10 });
 }
 
+// Pictures to look at against xterm.js's (borders, blocks, powerline): what a status bar, a
+// prompt and a monitor draw with shapes, each next to backgrounds it must meet without a gap.
+{
+    const E = '\x1b[';
+    const pl = (a, b, ch) => `${E}${a};${b}m${String.fromCodePoint(ch)}`;
+    put('pic-borders', enc.encode([
+        `${E}H${E}0m`,
+        '┌─────────────┬──────────────┐ ╔══════════╦═════════╗ ┏━━━━━━┳━━━━━┓ ╭──────╮\r\n',
+        '│ single      │ box          │ ║ double   ║ box     ║ ┃ heavy┃ box ┃ │round │\r\n',
+        '├─────────────┼──────────────┤ ╠══════════╬═════════╣ ┣━━━━━━╋━━━━━┫ │      │\r\n',
+        `│ ${E}44m blue bg   ${E}0m│ ${E}41m red bg      ${E}0m│ ║          ║         ║ ┃      ┃     ┃ │      │\r\n`,
+        '└─────────────┴──────────────┘ ╚══════════╩═════════╝ ┗━━━━━━┻━━━━━┛ ╰──────╯\r\n',
+        'left pane                       │ right pane\r\n',
+        '────────────────────────────────┼────────────────────────────────────\r\n',
+    ].join('')), { cols: 80, rows: 10 });
+    put('pic-blocks', enc.encode([
+        `${E}H${E}0m`,
+        `full  ${E}32m████████████████████████████████${E}0m\r\n`,
+        `eighth${E}32m█▉▊▋▌▍▎▏${E}0m |${E}33;44m█▉▊▋▌▍▎▏${E}0m|\r\n`,
+        `shade ${E}36m░░░░░░▒▒▒▒▒▒▓▓▓▓▓▓██████${E}0m\r\n`,
+        `half  ${E}31;44m▀▀▀▀▀▀▀▀${E}0m ${E}31;44m▄▄▄▄▄▄▄▄${E}0m ${E}35m▌▐▌▐▌▐▌▐${E}0m\r\n`,
+        `tall  ${E}32m█${E}0m\r\n      ${E}32m█${E}0m\r\n      ${E}32m█${E}0m\r\n`,
+        `quad  ▁▂▃▄▅▆▇█ ▖▗▘▙▚▛▜▝▞▟\r\n`,
+        `sext  ${E}33m${Array.from({ length: 60 }, (_, i) => String.fromCodePoint(0x1fb00 + i)).join('')}${E}0m\r\n`,
+    ].join('')), { cols: 80, rows: 12 });
+    put('pic-powerline', enc.encode([
+        `${E}H${E}0m`,
+        `${E}30;44m user ${pl(34, 42, 0xe0b0)}${E}30;42m ~/dev/lem ${pl(32, 43, 0xe0b0)}${E}30;43m main ${pl(33, 49, 0xe0b0)}${E}0m\r\n`,
+        `${pl(35, 49, 0xe0b2)}${E}30;45m left ${E}0m ${E}30;45m thin ${pl(30, 45, 0xe0b1)} a ${pl(30, 45, 0xe0b3)} b ${E}0m\r\n`,
+        `${pl(36, 49, 0xe0b6)}${E}30;46m round ${pl(36, 49, 0xe0b4)}${E}0m ${E}30;46m ${pl(30, 46, 0xe0b5)} ${pl(30, 46, 0xe0b7)} ${E}0m\r\n`,
+        `${E}30;42m slant ${pl(32, 49, 0xe0bc)}${E}0m ${pl(32, 49, 0xe0ba)}${E}30;42m back ${pl(32, 49, 0xe0b8)}${E}0m ${pl(32, 49, 0xe0be)}${E}30;42m up ${E}0m\r\n`,
+        `${E}30;43m lines ${pl(30, 43, 0xe0b9)}${pl(30, 43, 0xe0bb)}${pl(30, 43, 0xe0bd)}${pl(30, 43, 0xe0bf)} ${E}0m ${pl(34, 49, 0xe0d2)}${E}30;44m trap ${pl(34, 49, 0xe0d4)}${E}0m\r\n`,
+        `\r\nall: ${Array.from({ length: 16 }, (_, i) => String.fromCodePoint(0xe0b0 + i)).join(' ')} ${String.fromCodePoint(0xe0d2)} ${String.fromCodePoint(0xe0d4)}\r\n`,
+    ].join('')), { cols: 80, rows: 10 });
+}
+
 writeFileSync(`${out}/manifest.json`, JSON.stringify({ items }, null, 1));
 console.log(`corpus: ${items.length} items in ${out}`);

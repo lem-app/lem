@@ -581,6 +581,36 @@ t('left to choose, a small grid draws with the page\'s rows and a large one with
     ok(kinds.blank.length === 0, `an empty grid at ${kinds.blank.join(', ')}`);
 });
 
+// The pictures of borders, blocks and powerline at ratios 1, 2 and 3, written to shots/ to set
+// beside xterm.js's; and the powerline arrows meet the background they point from without a
+// gap: the column of an arrow's back edge is its colour from top to bottom.
+t('pictures: borders, blocks and powerline, and arrows that meet their backgrounds', KINDS, async ({ p, kind, bname, note }) => {
+    for (const dpr of [1, 2, 3]) {
+        const ctx = await p.context().browser().newContext({ viewport: { width: 900, height: 400 }, deviceScaleFactor: dpr });
+        const q = await ctx.newPage();
+        await q.goto(`${BASE}/www/test.html?csp=strict`);
+        await q.waitForFunction(() => window.__T?.ready, null, { timeout: 30000 });
+        for (const name of ['pic-borders', 'pic-blocks', 'pic-powerline']) {
+            const id = await mount(q, { renderer: kind });
+            await feed(q, id, rec(name).map((r) => r.frame));
+            await settle(q, id);
+            const s = await shot(q, id, `${name}-${bname}-${kind}-x${dpr}`);
+            if (name === 'pic-powerline') {
+                // Row 0: " user " is 6 cells, then the arrow at column 6, blue on green.
+                let gaps = 0;
+                for (let py = Math.ceil(0.1 * s.ch); py < Math.floor(0.9 * s.ch); py++) {
+                    const c = s.at(6 * s.cw, py);
+                    if (!(c[2] > c[1] && c[2] > 100)) gaps++;
+                }
+                ok(gaps === 0, `x${dpr}: the arrow's back edge misses its colour on ${gaps} rows of pixels`);
+            }
+            await q.evaluate((id) => { const r = window.__T.r[id]; r.dispose(); r.box.remove(); }, id);
+        }
+        await ctx.close();
+    }
+    note('shots/pic-*.png');
+});
+
 t('a lost WebGL context gives way to the 2D canvas', ['webgl'], async ({ p, note }) => {
     const id = await mount(p, { renderer: 'webgl' });
     await feed(p, id, rec('sample').map((r) => r.frame));
