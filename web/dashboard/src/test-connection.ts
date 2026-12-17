@@ -78,6 +78,7 @@ export function setup(
     note,
     engineVersion,
     copy,
+    rows,
     guest,
     mode,
     kind = 'terminal',
@@ -91,6 +92,8 @@ export function setup(
     note?: 'exhausted' | 'unavailable';
     engineVersion?: string;
     copy?: ProgramCopy;
+    /** Whether this device has the new terminal renderer on. */
+    rows?: () => boolean;
     /** A guest connection, through this share. */
     guest?: string;
     /** The stream mode the CP answers a guest connection with. */
@@ -220,6 +223,7 @@ export function setup(
     host,
     limiter,
     copy,
+    ...(rows !== undefined ? { rows } : {}),
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
     ...(liveness ? { liveness: true as const } : {}),
   };

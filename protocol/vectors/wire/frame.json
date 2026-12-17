@@ -84,6 +84,12 @@
       "ok": true
     },
     {
+      "id": "init-terminal-rows",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"rows\":true}",
+      "ok": true
+    },
+    {
       "id": "init-app",
       "name": "init",
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"}}",
@@ -1841,6 +1847,20 @@
       "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"copy_off\":\"true\"}",
       "ok": false,
       "note": "copy_off is a boolean"
+    },
+    {
+      "id": "init-app-rows",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":80,\"family\":\"v4\"},\"rows\":true}",
+      "ok": false,
+      "note": "rows is a terminal's only"
+    },
+    {
+      "id": "init-rows-string",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"rows\":\"on\"}",
+      "ok": false,
+      "note": "rows is a boolean"
     },
     {
       "id": "copy-off-string",

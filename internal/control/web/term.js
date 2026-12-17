@@ -1313,9 +1313,10 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
-    // The row stream drawn in place of xterm.js's screen: a developers' switch, off by default
-    // (term-rows.js).
-    // Loaded only with the switch on: with it off the frame loads what it always did.
+    // The row stream drawn in place of xterm.js's screen (term-rows.js): the dashboard's setting
+    // "New terminal renderer", which init carries as rows: true, or a developers' switch in this
+    // origin's storage. Off by default; loaded only when on, so with it off the frame loads what
+    // it always did.
     let rowsOn = false;
     try {
         rowsOn = localStorage.getItem('lem.term.rows.v1') === 'on';
@@ -1325,7 +1326,11 @@ function main() {
     // The connection's session, for a stream opened again on the byte stream (rowsView.fallback).
     let lastSession = null;
     let rowsView = null;
-    if (rowsOn) import('./term-rows.js').then((m) => { rowsMod = m; }, () => { rowsOn = false; });
+    let rowsLoading = null;
+    const rowsLoad = () => {
+        rowsLoading = import('./term-rows.js').then((m) => { rowsMod = m; }, () => { rowsOn = false; });
+    };
+    if (rowsOn) rowsLoad();
     // Until armed, every key, paste and IME text is dropped here, in the window's capture phase,
     // before anything
     // else sees it. Key releases go on: the key bar and xterm keep their state by them.
@@ -3436,6 +3441,11 @@ function main() {
             // A wrong word only chooses between sending scrolls the engine may drop and showing a
             // note.
             onInit(init) {
+                // A boolean true and nothing else turns it on; it applies from the next stream.
+                if (init.rows === true && !rowsOn) {
+                    rowsOn = true;
+                    rowsLoad();
+                }
                 byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
                 dCopyAllowed = init.copy === true;
                 dCopyOff = init.copy_off === true;
@@ -3477,6 +3487,18 @@ function main() {
                     return;
                 }
                 sessionWaits = null;
+                // The rows' module still on its way (the setting came with init): the stream is
+                // opened once it is here, or has failed, so that it asks for frames.
+                if (rowsOn && rowsMod === null && rowsLoading !== null) {
+                    const here = rowsLoading;
+                    rowsLoading.then(() => {
+                        if (lastSession === session && here === rowsLoading) {
+                            rowsLoading = null;
+                            frame.hooks.onSession(session);
+                        }
+                    });
+                    return;
+                }
                 setView(sessionMode(session) === 'view');
                 const swsp = session.swsp;
                 const id = swsp.newStreamId();

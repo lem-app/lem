@@ -73,6 +73,7 @@ import {
 } from './persist';
 import { StartQueue } from './pacing';
 import { ProgramCopy } from './program-copy';
+import { newRendererOn } from './renderer-pref';
 import { MAX_TABS, newTabId, sanitize, type WorkspaceDoc } from './workspace-doc';
 import { V2 } from './workspace-format';
 import type { SyncedDoc } from './workspace-sync';
@@ -1096,6 +1097,7 @@ export class Workspaces {
         revive: () => this.revive(tabId),
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
+        rows: () => newRendererOn(),
       });
       return { conn, host };
     } finally {

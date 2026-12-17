@@ -538,6 +538,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	if v, ok := st.syn["copy"]; ok {
 		line["copy"] = v
 	}
+	if v, ok := st.syn["frames"]; ok {
+		line["frames"] = v
+	}
 	logbook.add("syn", line)
 	ok := res == s.claims.Res
 	switch st.kind {

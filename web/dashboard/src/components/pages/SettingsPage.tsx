@@ -12,6 +12,8 @@ import { initials } from '@/components/shell/AccountMenu';
 import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
+import { Switch } from '@/components/ui/switch';
+import { newRendererOn, setNewRenderer } from '@/runtime/renderer-pref';
 
 function Section({
   title,
@@ -154,6 +156,12 @@ export function SettingsPage() {
         )}
       </Section>
 
+      <Section title="This device">
+        <Card className="p-5">
+          <NewRenderer />
+        </Card>
+      </Section>
+
       <SharingSection />
 
       <Section title="Machine changes" description="Machines added or re-keyed in the last 90 days.">
@@ -179,6 +187,27 @@ export function SettingsPage() {
           </Card>
         </Section>
       )}
+    </div>
+  );
+}
+
+// Kept in this browser; a terminal opened after the change draws by it.
+function NewRenderer() {
+  const id = useId();
+  const [on, setOn] = useState(() => newRendererOn());
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor={id} className="text-sm font-medium">
+        New terminal renderer
+      </label>
+      <Switch
+        id={id}
+        checked={on}
+        onCheckedChange={(v) => {
+          setNewRenderer(v);
+          setOn(newRendererOn());
+        }}
+      />
     </div>
   );
 }
