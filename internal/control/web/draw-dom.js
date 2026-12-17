@@ -169,6 +169,9 @@ export class DOMBackend {
             out.push(s);
             x = e;
         }
+        // A canvas of shapes the row drops gives its pixels back now: Safari counts a canvas's
+        // memory against the page until it is collected, and kills a page past its bound.
+        for (const c of this.lines[y].querySelectorAll('canvas')) c.width = c.height = 0;
         this.lines[y].replaceChildren(...out);
     }
 
@@ -249,6 +252,7 @@ export class DOMBackend {
     }
 
     dispose() {
+        for (const c of this.box.querySelectorAll('canvas')) c.width = c.height = 0;
         this.box.remove();
     }
 }

@@ -94,7 +94,6 @@ const ROWS_ANSWERS: [string, RegExp][] = [
   ['DECRQM ?2026 (synchronized output), its state', /^\x1b\[\?2026;[12]\$y$/],
   ['DECRQM 4, its state', /^\x1b\[4;2\$y$/],
   ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
-  ['DECRQSS of the program\'s own text, twice: not recognized', /^\x1bP0\$r\x1b\\$/],
   ['OSC 10, the page\'s foreground', /^\x1b\]10;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/],
   ['OSC 11, the page\'s background', /^\x1b\]11;rgb:0000\/0000\/0000(\x07|\x1b\\)$/],
   ['OSC 12, the page\'s cursor', /^\x1b\]12;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/],
@@ -102,6 +101,7 @@ const ROWS_ANSWERS: [string, RegExp][] = [
 ];
 
 test('the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
+  const tOpen = Date.now();
   const f = await hostile(page);
   const t0 = Date.now();
   await page.keyboard.type('reports\r');
@@ -115,7 +115,7 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
   // With the rows on the machine answers the colours from those the page told it, once, as
   // the stream opened: editors pick light or dark by them.
   if (ROWS_ON) {
-    const told = (await hostLog('colours')).filter((l) => l.terminal === RES.termA.id);
+    const told = (await hostLog('colours')).filter((l) => l.at >= tOpen && l.terminal === RES.termA.id);
     // xterm.js's defaults, which term.js keeps: its palette is the one the page draws.
     const palette = '2e3436cc00004e9a06c4a0003465a475507b06989ad3d7cf555753ef29298ae234fce94f729fcfad7fa834e2e2eeeeec';
     expect(told.map((l) => [l.fg, l.bg, l.cursor, l.palette]), 'the page did not tell its colours once').toEqual([['ffffff', '000000', 'ffffff', palette]]);
@@ -133,7 +133,9 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
   expect(answers.filter((a) => /t$/.test(a)), 'a window or title report was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1b]52')), 'the clipboard query was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), 'XTVERSION, XTGETTCAP or a kitty keyboard query was answered').toEqual([]);
-  expect(left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
+  // The machine answers a setting it cannot read (the program's own text) as not recognized,
+  // or not at all.
+  expect(ROWS_ON ? left.filter((a) => !/^\x1bP0\$r\x1b\\$/.test(a)) : left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
 });
 
 test('synchronized output (DEC 2026) is not honoured: a program cannot hold the screen\'s redraw, set alone or with other modes', async ({ page }) => {

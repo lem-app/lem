@@ -655,9 +655,15 @@ export class GLBackend {
             this.colour?.dispose();
             gl.deleteProgram(this.prog.p);
             gl.deleteVertexArray(this.vao);
-            // Now, not when collected: a page has few contexts.
+            // Now, not when collected: a page has few contexts, and Safari kills a page whose
+            // canvases pass its bound of memory.
             gl.getExtension('WEBGL_lose_context')?.loseContext();
         } catch (e) {
         }
+        this.canvas.width = this.canvas.height = 0;
+        this.scratch.canvas.width = this.scratch.canvas.height = 0;
+        this.mono = this.colour = null;
+        this.data = new Uint32Array(0);
+        this.passData = null;
     }
 }

@@ -228,7 +228,10 @@ export class Canvas2DBackend {
         return this.canvas.width * this.canvas.height * 4 * (this.back ? 2 : 1);
     }
 
+    // Its pixels go now, not when collected: Safari kills a page whose canvases pass its bound.
     dispose() {
+        if (this.back) this.back.width = this.back.height = 0;
         this.back = null;
+        this.canvas.width = this.canvas.height = 0;
     }
 }

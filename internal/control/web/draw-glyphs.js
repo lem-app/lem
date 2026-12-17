@@ -6,8 +6,16 @@
 
 // measure is the cell of a font in device pixels: whole pixels, so that
 // every row and column starts on a pixel and backgrounds meet without seams.
+// One context to measure with, of one pixel: a canvas made at each measure would hold its
+// pixels until collected.
+let measurer = null;
 export function measure(family, size, scale) {
-    const c = document.createElement('canvas').getContext('2d');
+    if (measurer === null) {
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 1;
+        measurer = cv.getContext('2d');
+    }
+    const c = measurer;
     const px = size * scale;
     c.font = `${px}px ${family}`;
     const m = c.measureText('M');

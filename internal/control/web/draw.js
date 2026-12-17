@@ -513,6 +513,7 @@ export class RowRenderer {
 
     frame() {
         this.scheduled = false;
+        if (this.backend === null) return;
         clearTimeout(this.starve);
         this.starve = 0;
         if (!this.visible || this.view.seq === 0) return;
