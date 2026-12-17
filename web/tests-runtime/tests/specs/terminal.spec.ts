@@ -90,10 +90,11 @@ const ROWS_ANSWERS: [string, RegExp][] = [
   ['DA2', /^\x1b\[>1;0;0c$/],
   ['DSR status', /^\x1b\[0n$/],
   ['CPR', /^\x1b\[\d+;\d+R$/],
-  ['DECXCPR, as a plain CPR', /^\x1b\[\??\d+;\d+(;\d+)?R$/],
+  ['DECXCPR', /^\x1b\[\?\d+;\d+;1R$/],
   ['DECRQM ?2026 (synchronized output), its state', /^\x1b\[\?2026;[12]\$y$/],
-  ['DECRQM 4', /^\x1b\[4;[0-4]\$y$/],
+  ['DECRQM 4, its state', /^\x1b\[4;2\$y$/],
   ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
+  ['DECRQSS of the program\'s own text, twice: not recognized', /^\x1bP0\$r\x1b\\$/],
   ['OSC 10, the page\'s foreground', /^\x1b\]10;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/],
   ['OSC 11, the page\'s background', /^\x1b\]11;rgb:0000\/0000\/0000(\x07|\x1b\\)$/],
   ['OSC 12, the page\'s cursor', /^\x1b\]12;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/],
@@ -132,8 +133,7 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
   expect(answers.filter((a) => /t$/.test(a)), 'a window or title report was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1b]52')), 'the clipboard query was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), 'XTVERSION, XTGETTCAP or a kitty keyboard query was answered').toEqual([]);
-  // A setting the machine does not know is answered as not recognized, or not at all.
-  expect(ROWS_ON ? left.filter((a) => !/^\x1bP0\$r\x1b\\$/.test(a)) : left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
+  expect(left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
 });
 
 test('synchronized output (DEC 2026) is not honoured: a program cannot hold the screen\'s redraw, set alone or with other modes', async ({ page }) => {

@@ -3525,7 +3525,7 @@ function main() {
                         // Frames where the engine offers them; xterm.js's own screen at once where not.
                         stream.frames = rowsMod !== null && rowsMod.synFrames(f.payload);
                         if (stream.frames) {
-                            rowsMake().start(viewMode);
+                            rowsMake().start(viewMode, rowsMod.synColours(f.payload));
                             refit();
                         } else rowsView?.stop();
                         pickRenderer();

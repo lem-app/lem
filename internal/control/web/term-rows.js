@@ -54,6 +54,17 @@ export function synFrames(payload) {
     }
 }
 
+// synColours says whether a stream's SYN reply asks for the page's colours (tag 14): an
+// owner's stream on an engine that answers colour queries from them; a view's never does.
+export function synColours(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.colours === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 export { TAG_FRAMES, TAG_FRAMES_ACK };
 
 // The sequences that set on xterm.js each mode a frame carries and its keys
@@ -219,7 +230,7 @@ export class RowsView {
     // light or dark by them picks the same. Sent as a stream of frames opens, and again should
     // the theme change; a view never sends it, as it types nothing.
     tellColours() {
-        if (this.view) return;
+        if (this.view || !this.wantsColours) return;
         const t = this.term.options.theme ?? {};
         const rgb = (c, d) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : parseInt(d.slice(1), 16));
         const names = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
@@ -236,7 +247,8 @@ export class RowsView {
     }
 
     // start draws the rows over xterm.js's screen, for a stream of frames.
-    start(view) {
+    start(view, colours = false) {
+        this.wantsColours = colours && !view;
         // A stream opened again goes on from the rows held: the engine builds on them.
         if (this.r !== null && this.view === view) {
             this.asm = new FrameAssembler();

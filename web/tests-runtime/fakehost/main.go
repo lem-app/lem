@@ -589,9 +589,10 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			epoch, _ := from["epoch"].(string)
 			if s.openFrames(id, int(cols), int(rows), epoch) {
 				// Program copy as the same engine's byte stream says it (beta's reply has none).
-				reply := `{"frames":{"v":1}}`
+				// The page's colours asked for, as the engine asks an owner's stream.
+				reply := `{"frames":{"v":1},"colours":true}`
 				if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
-					reply = `{"frames":{"v":1},"copy":true}`
+					reply = `{"frames":{"v":1},"colours":true,"copy":true}`
 				}
 				s.send(id, flagSYN, []byte(reply))
 				termOpened(s, id, res)

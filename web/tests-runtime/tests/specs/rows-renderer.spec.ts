@@ -61,15 +61,18 @@ async function typeMore(page: Page, f: Frame): Promise<void> {
 test.describe('as it is', () => {
   test.use({ termRenderer: 'auto' });
 
-  test('rows: a software GL (this container\'s) is refused, the page\'s own rows draw, and no context is kept', async ({ page }) => {
+  test('rows: a software GL that names itself so (Chromium\'s here) is refused, the page\'s own rows draw, and no context is kept', async ({ page, browserName }) => {
     const f = await terminal(page);
-    expect(await renderer(f), 'WebGL on a software GL').toBe('dom');
-    expect(await hasContext(f), 'the software GL\'s context was kept').toBe(false);
+    // WebKit's GL here calls itself "Apple GPU" and is not refused: the rows' WebGL drew whole
+    // screens faster there than the page's rows (the draw box's bench), unlike xterm.js's.
+    const want = browserName === 'webkit' ? 'webgl' : 'dom';
+    expect(await renderer(f), 'the way to draw left to choose').toBe(want);
+    expect(await hasContext(f), 'a context kept, or none taken').toBe(want === 'webgl');
     await hideFrame(f, true);
     await page.waitForTimeout(1500);
     await hideFrame(f, false);
     await page.waitForTimeout(500);
-    expect(await renderer(f)).toBe('dom');
+    expect(await renderer(f)).toBe(want);
     await typeMore(page, f);
   });
 });
