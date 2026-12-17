@@ -172,6 +172,8 @@ const (
 	guestResyncGap = time.Second
 	// Output that has stopped for this long has stopped: a subscriber behind is due the screen.
 	dryWait = 10 * time.Millisecond
+	// How long what a typist that has gone had sent may take to be read: it is all there already.
+	lastKeysWait = 5 * time.Second
 	// The send buffer of a subscriber's connection: what the kernel holds ahead of the engine
 	// is lag the holder cannot see, so it is small.
 	subBuffer = 32 << 10
@@ -1137,8 +1139,16 @@ func pieceOf(text []byte) int {
 	return n
 }
 
+// run writes to s until it goes. A peer that has gone ends the subscription, but not what it
+// had already sent: the keys typed right before a tab is closed are read to their end by the
+// connection's reader, which then closes it.
 func (s *sub) run() {
-	defer s.close()
+	read := false
+	defer func() {
+		if !read {
+			s.close()
+		}
+	}()
 	t := s.t
 	for {
 		t.mu.Lock()
@@ -1262,6 +1272,10 @@ func (s *sub) run() {
 		}
 		t.mu.Unlock()
 		if err != nil {
+			if !s.view && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
+				read = s.conn.SetReadDeadline(time.Now().Add(lastKeysWait)) == nil
+				s.detach()
+			}
 			return
 		}
 	}
@@ -1285,6 +1299,13 @@ func (s *sub) release() (ended bool) {
 }
 
 func (s *sub) close() {
+	s.detach()
+	_ = s.conn.Close()
+	s.poke()
+}
+
+// detach takes s from the terminal's subscribers: it is owed nothing more.
+func (s *sub) detach() {
 	t := s.t
 	t.mu.Lock()
 	if !s.gone {
@@ -1297,8 +1318,6 @@ func (s *sub) close() {
 		t.leftUse(s)
 	}
 	t.mu.Unlock()
-	_ = s.conn.Close()
-	s.poke()
 }
 
 // subscribe adds a subscriber. as, when not nil, makes it what it is before any other can

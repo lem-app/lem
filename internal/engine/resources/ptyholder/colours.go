@@ -30,7 +30,7 @@ type colourer interface {
 func (t *term) coloursOf(s *sub, c screen.PageColours) {
 	t.mu.Lock()
 	s.colours = &c
-	if t.using == nil || t.using == s || !t.typedAny {
+	if !s.gone && (t.using == nil || t.using == s || !t.typedAny) {
 		t.using = s
 		t.wantColours(&c)
 	}
@@ -42,7 +42,8 @@ func (t *term) coloursOf(s *sub, c screen.PageColours) {
 func (t *term) inUse(s *sub) {
 	t.mu.Lock()
 	t.typedAny = true
-	if t.using != s {
+	// The last keys of one that has gone do not make it the window in use.
+	if t.using != s && !s.gone {
 		t.using = s
 		t.wantColours(s.colours)
 	}
