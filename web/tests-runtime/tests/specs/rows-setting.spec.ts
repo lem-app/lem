@@ -39,3 +39,19 @@ test('the setting off, or anything but its word: no frames asked for, xterm.js d
     await page.reload();
   }
 });
+
+test('screens: the setting on the settings page, on a phone and a desktop', async ({ page }) => {
+  test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
+  await signIn(page);
+  for (const [name, width] of [['phone', 360], ['desktop', 1280]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(new URL('/settings', page.url()).toString());
+    const sw = page.getByRole('switch', { name: 'New terminal renderer' });
+    await sw.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `./results/screens/renderer-setting-${name}.png` });
+    await sw.click();
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await page.screenshot({ path: `./results/screens/renderer-setting-${name}-on.png` });
+    await sw.click();
+  }
+});
