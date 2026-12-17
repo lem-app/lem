@@ -46,6 +46,35 @@ const F_TO_D = new Set([
   'pong',
 ]);
 
+// Null past the frame's edge, or for an event that moves nothing.
+export function wheelMessage(
+  e: WheelEvent,
+  at: { left: number; top: number; width: number; height: number },
+): Extract<FrameOut, { t: 'wheel' }> | null {
+  const x = Math.floor(e.clientX - at.left);
+  const y = Math.floor(e.clientY - at.top);
+  if (x < 0 || y < 0 || x >= at.width || y >= at.height) return null;
+  const whole = (n: number, most: number) => Math.min(most, Math.round(Math.abs(n)));
+  const dx = whole(e.deltaX * 100, 1e7);
+  const dy = whole(e.deltaY * 100, 1e7);
+  if (dx === 0 && dy === 0) return null;
+  const { wheelDeltaX: wx, wheelDeltaY: wy } = e as { wheelDeltaX?: number; wheelDeltaY?: number };
+  return {
+    v: 1,
+    t: 'wheel',
+    x,
+    y,
+    dx,
+    dy,
+    unit: e.deltaMode,
+    ...(wx === undefined || wy === undefined ? {} : { wx: whole(wx, 1e6), wy: whole(wy, 1e6) }),
+    ...(e.deltaX < 0 ? { left: true } : {}),
+    ...(e.deltaY < 0 ? { up: true } : {}),
+    ...(e.shiftKey ? { shift: true } : {}),
+    ...(e.altKey ? { alt: true } : {}),
+  };
+}
+
 export interface FrameHostLike {
   mount(parent: HTMLElement): void;
   post(msg: FrameOut): void;
@@ -196,6 +225,14 @@ export class FrameHost implements FrameHostLike {
 
   rearm(): void {
     if (this.inited) this.post({ v: 1, t: 'focus' });
+  }
+
+  /** The wheel turned over this terminal's cover. It moves no keys. */
+  wheel(e: WheelEvent): void {
+    // Ctrl is the browser's zoom, and a pinch on a trackpad.
+    if (!this.inited || !e.isTrusted || e.ctrlKey) return;
+    const m = wheelMessage(e, this.el.getBoundingClientRect());
+    if (m !== null) this.post(m);
   }
 
   private give(andMessage = true): void {

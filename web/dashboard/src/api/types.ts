@@ -642,7 +642,22 @@ export type FrameOut =
   | { v: 1; t: 'clear' }
   | { v: 1; t: 'focus' }
   | { v: 1; t: 'ping' }
-  | { v: 1; t: 'timings_ask'; reset?: boolean };
+  | { v: 1; t: 'timings_ask'; reset?: boolean }
+  | {
+      v: 1;
+      t: 'wheel';
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      unit: number;
+      wx?: number;
+      wy?: number;
+      left?: boolean;
+      up?: boolean;
+      shift?: boolean;
+      alt?: boolean;
+    };
 
 export type OperationDoc =
   | {

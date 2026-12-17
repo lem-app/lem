@@ -362,6 +362,67 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "when": "a terminal's view stream (offer mode view): the size the frame draws the owner's window at, sent on the view SYN reply and on each terminal tag 7. Display only: D may say the view is sized to the owner's window. Numbers only, each 2..1000; the frame sends none for a size outside them"
+        },
+        "wheel": {
+          "dir": "D→frame",
+          "fields": {
+            "alt": {
+              "type": "boolean"
+            },
+            "dx": {
+              "max": 10000000,
+              "min": 0,
+              "type": "integer"
+            },
+            "dy": {
+              "max": 10000000,
+              "min": 0,
+              "type": "integer"
+            },
+            "left": {
+              "type": "boolean"
+            },
+            "shift": {
+              "type": "boolean"
+            },
+            "unit": {
+              "max": 2,
+              "min": 0,
+              "type": "integer"
+            },
+            "up": {
+              "type": "boolean"
+            },
+            "wx": {
+              "max": 1000000,
+              "min": 0,
+              "type": "integer"
+            },
+            "wy": {
+              "max": 1000000,
+              "min": 0,
+              "type": "integer"
+            },
+            "x": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            },
+            "y": {
+              "max": 100000,
+              "min": 0,
+              "type": "integer"
+            }
+          },
+          "optional": [
+            "wx",
+            "wy",
+            "left",
+            "up",
+            "shift",
+            "alt"
+          ],
+          "when": "a terminal's: the user turned the wheel over the pane's cover, which is over a frame without the keys: the frame turns it at that point as if it had been turned there. It gives no keys: typing stays where it is. x and y are in the frame, dx and dy how far, in hundredths of the event's own unit, towards the right and the end, or with left and up the other way; unit its deltaMode; wx and wy how much its wheelDelta is, where the browser has one. D sends it for a trusted event only, and none with Ctrl (the browser's zoom)"
         }
       },
       "title": "Dashboard (D) ↔ resource frame postMessage",

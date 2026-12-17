@@ -182,6 +182,10 @@ function Cover({ tab, onPress, onGive }: { tab: FramedTab; onPress: () => void; 
       aria-hidden="true"
       className="absolute inset-0"
       data-testid={`cover-${tab.ref.id}`}
+      // An app's content is of another origin than its frame: it cannot be turned from outside.
+      onWheel={(e) => {
+        if (tab.ref.kind === 'terminal') tab.host.wheel(e.nativeEvent);
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         // No mouse events: a tap's come after pointerup, when the cover is gone, and its mousedown
