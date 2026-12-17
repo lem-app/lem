@@ -177,6 +177,67 @@ for (const [suffix, cols, rows] of [['', COLS, ROWS], ['-phone', 45, 40]]) {
     put(`redraw${suffix}`, enc.encode(screens.join('')), { cols, rows, cuts: cutsOf(screens) });
 }
 
+// "apps": full-screen repaints as ordinary programs make them (a monitor, a file manager): the
+// 16 colours and a few of the 256, a title bar, borders, bars that move, a status line, most
+// cells written each update, by cursor moves. "edit": what an editor does, a line changed and
+// the cursor moved a key at a time, the status line, and a page scrolled now and then. A frame
+// each update, 240 of them, at a desktop's size and at a phone's.
+for (const [suffix, cols, rows] of [['', COLS, ROWS], ['-phone', 45, 40]]) {
+    const r = rng(21);
+    const e = '\x1b[';
+    const screens = [];
+    for (let k = 0; k < 240; k++) {
+        let s = `${e}?25l${e}H${e}1;37;44m` + ` top - ${String(k).padStart(5, '0')} up 3 days, load ${(r() * 4).toFixed(2)}`.padEnd(cols).slice(0, cols) + `${e}0m`;
+        for (let y = 2; y < rows; y++) {
+            s += `${e}${y};1H${e}36m│${e}0m`;
+            const w = cols - 2;
+            if (y < 6) {
+                // Bars: a label and a filled part in green, yellow or red.
+                const v = (Math.sin((k + y * 7) / 9) + 1) / 2, n = Math.max(0, Math.round((w - 12) * v));
+                const col = v < 0.5 ? 32 : v < 0.8 ? 33 : 31;
+                s += `${e}1mcpu${y - 2}${e}0m [${e}${col}m${'|'.repeat(n)}${e}0m${' '.repeat(Math.max(0, w - 12 - n))}] `.padEnd(w);
+            } else {
+                const pid = 1000 + ((y * 37 + k) % 900);
+                const cpu = (r() * 99).toFixed(1);
+                const sel = y === 6 + (k % (rows - 8));
+                const line = ` ${String(pid).padStart(6)} ${word(r).padEnd(8)} ${cpu.padStart(5)} ${(r() * 9).toFixed(1).padStart(4)} ${word(r)} ${word(r)}`;
+                s += sel ? `${e}30;46m${line.padEnd(w).slice(0, w)}${e}0m` : `${e}${y % 2 ? 37 : 38}${y % 2 ? '' : ';5;250'}m${line.padEnd(w).slice(0, w)}${e}0m`;
+            }
+            s += `${e}36m│${e}0m`;
+        }
+        s += `${e}${rows};1H${e}30;47m` + ' F1 Help  F2 Setup  F3 Search  F9 Kill  F10 Quit'.padEnd(cols).slice(0, cols) + `${e}0m`;
+        screens.push(s);
+    }
+    put(`apps${suffix}`, enc.encode(screens.join('')), { cols, rows, cuts: cutsOf(screens) });
+
+    // An editor: a page of text, then keys that change the line under the cursor, the status
+    // line after each, and every 40 updates a scroll of a page.
+    const text = Array.from({ length: 400 }, (_, i) => `${e}33m${String(i + 1).padStart(4)}${e}0m ${Array.from({ length: 12 }, () => word(r)).join(' ')}`.slice(0, cols + 9));
+    let top = 0, cy = 5, cx = 10;
+    const page = () => {
+        let s = `${e}?25l${e}H`;
+        for (let y = 0; y < rows - 1; y++) s += `${e}${y + 1};1H${e}2K${text[top + y]}`;
+        return s;
+    };
+    const status = (k) => `${e}${rows};1H${e}7m` + ` main.go  ${top + cy + 1}:${cx + 1}  [${k % 7 ? '+' : ' '}]  utf-8  go`.padEnd(cols).slice(0, cols) + `${e}0m${e}${cy + 1};${cx + 6}H${e}?25h`;
+    const edits = [page() + status(0)];
+    for (let k = 1; k < 240; k++) {
+        if (k % 40 === 0) {
+            top = Math.min(top + rows - 2, text.length - rows);
+            edits.push(page() + status(k));
+            continue;
+        }
+        const ch = String.fromCharCode(97 + (k % 26));
+        cx = Math.min(cols - 8, cx + 1);
+        if (cx >= cols - 8) {
+            cx = 2;
+            cy = (cy + 1) % (rows - 2);
+        }
+        edits.push(`${e}${cy + 1};${cx + 5}H${e}1;37m${ch}${e}0m${e}K${word(r)}` + status(k));
+    }
+    put(`edit${suffix}`, enc.encode(edits.join('')), { cols, rows, cuts: cutsOf(edits) });
+}
+
 // One line at a time at the bottom of a full screen: the screen scrolls by one line a frame.
 {
     const r = rng(11);

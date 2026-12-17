@@ -43,9 +43,12 @@ const STARVE_MS = 250;
 // WebGL that takes longer than drawMs a draw, in script, for windows windows of a second in a
 // row, gives way to the next way to draw for the rest of the page's life.
 const SLOW = Object.freeze({ window: 1000, windows: 3, drawMs: 40 });
-// Grids of fewer cells than take draw with the page's rows; one drawn with WebGL keeps it down
-// to leave. 80x24 is 1920 cells.
-const SMALL = Object.freeze({ take: 1600, leave: 1200 });
+// A grid that takes less of the device's screen than take draws with the page's rows; one
+// drawn with WebGL keeps it down to leave. By its share of the screen, which every frame can
+// read alone: a page shows few terminals so large, so few contexts (the browser's bound is 16),
+// and a terminal alone on a phone is on WebGL, which drew 8 to 10 ms sooner to the screen there;
+// the keyboard opening halves its height at most, and does not switch it.
+const SMALL = Object.freeze({ take: 1 / 6, leave: 1 / 12 });
 // On a Mac Option selects over a program that reads the mouse, as Shift does elsewhere.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
@@ -194,7 +197,7 @@ export class RowRenderer {
                     // Left to choose, WebGL only where the browser does not call it slow:
                     // software GL in Chromium draws fast and shows the frame late.
                     const caveat = this.opts.caveat ?? this.opts.renderer === 'auto';
-                    b = kind === 'webgl' ? new GLBackend(c, { preserve: this.opts.preserve, caveat }) : new Canvas2DBackend(c);
+                    b = kind === 'webgl' ? new GLBackend(c, { preserve: this.opts.preserve, caveat, desynchronized: this.opts.desynchronized === true }) : new Canvas2DBackend(c);
                     c.addEventListener('webglcontextlost', (e) => {
                         e.preventDefault();
                         this.lose(kind);
@@ -215,9 +218,12 @@ export class RowRenderer {
     // small says whether the grid is too small for WebGL to pay; between the two bounds, what
     // it draws with now stays, so a resize back and forth does not switch each time.
     small() {
-        const cells = Math.max(1, this.view.cols) * Math.max(1, this.view.rows);
         if (this.view.seq === 0) return false;
-        return this.backend?.kind === 'webgl' ? cells < SMALL.leave : cells < SMALL.take;
+        const m = this.m, sw = screen?.width || window.innerWidth, sh = screen?.height || window.innerHeight;
+        const area = ((Math.max(1, this.view.cols) * m.cw) / m.scale) * ((Math.max(1, this.view.rows) * m.ch) / m.scale);
+        const share = area / Math.max(1, sw * sh);
+        // The way chosen before the first frame said a size is no way kept.
+        return this.backend?.kind === 'webgl' && this.stats.draws > 0 ? share < SMALL.leave : share < SMALL.take;
     }
 
     // resize changes the way to draw when the grid crossed a bound: the new one draws at once,

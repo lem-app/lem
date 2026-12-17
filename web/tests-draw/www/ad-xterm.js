@@ -55,6 +55,21 @@ export async function create(el, { cols, rows, fontSize, fontFamily, renderer })
             });
         },
         info: () => ({ cols: term.cols, rows: term.rows }),
+        // The screen as cells: [characters, width] each, a wide cell's second left out.
+        // As the device page reads it: each row's text, its blanks at the end left out.
+        text: () => { const b = term.buffer.active, out = []; for (let y = 0; y < term.rows; y++) out.push((b.getLine(b.viewportY + y)?.translateToString(true) ?? '').replace(/\s+$/, '')); return out; },
+        screen: () => {
+            const b = term.buffer.active, out = [];
+            for (let y = 0; y < term.rows; y++) {
+                const l = b.getLine(b.viewportY + y), row = [];
+                for (let x = 0; x < term.cols; x++) {
+                    const c = l?.getCell(x);
+                    if (c && c.getWidth() !== 0) row.push([c.getChars(), c.getWidth()]);
+                }
+                out.push(row);
+            }
+            return out;
+        },
         dispose: () => term.dispose(),
     };
 }

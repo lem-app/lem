@@ -241,14 +241,17 @@ function powerline(ctx, c, x, y, w, h, t) {
 const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 
 // raster draws one glyph white on a clear scratch canvas of two cells, for
-// the atlas: the character's own shape, or the font's glyph clipped to its
-// cells and, when wider than them, scaled to fit. It says whether the glyph
-// has colours of its own (an emoji), which are then drawn as they are.
+// the atlas, from its top left corner: the character's own shape, or the
+// font's glyph clipped to its cells and, when wider than them, scaled to fit.
+// It says how much of the canvas it took and whether the glyph has colours
+// of its own (an emoji), which are then drawn as they are. Nothing is read
+// back from the canvas: on a GPU a read waits for the drawing, a glyph at a
+// time, and the atlas takes the canvas itself.
 export function raster(sc, m, text, cp, bold, italic, wide) {
     const w = m.cw * (wide ? 2 : 1), h = m.ch;
     sc.clearRect(0, 0, sc.canvas.width, sc.canvas.height);
     sc.fillStyle = '#ffffff';
-    if (cp > 0 && shape(sc, cp, 0, 0, w, h)) return { data: sc.getImageData(0, 0, w, h), color: false };
+    if (cp > 0 && shape(sc, cp, 0, 0, w, h)) return { w, h, color: false };
     sc.save();
     sc.beginPath();
     sc.rect(0, 0, w, h);
@@ -266,16 +269,6 @@ export function raster(sc, m, text, cp, bold, italic, wide) {
         sc.fillText(text, wide && tw < w ? Math.floor((w - tw) / 2) : 0, m.baseline);
     }
     sc.restore();
-    const data = sc.getImageData(0, 0, w, h);
-    let color = false;
-    if (!(cp > 0 && cp < 0x80) && (wide || EMOJI.test(text))) {
-        const d = data.data;
-        for (let i = 0; i < d.length; i += 4) {
-            if (d[i + 3] > 32 && (d[i] !== d[i + 1] || d[i + 1] !== d[i + 2])) {
-                color = true;
-                break;
-            }
-        }
-    }
-    return { data, color };
+    // By the text, not its pixels: a pictograph or a flag has colours of its own.
+    return { w, h, color: !(cp > 0 && cp < 0x80) && EMOJI.test(text) };
 }

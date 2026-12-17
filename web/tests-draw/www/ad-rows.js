@@ -24,6 +24,21 @@ export async function create(el, { fontSize, fontFamily, renderer, preserve }) {
             H.parsed = Math.max(H.parsed, pending);
         },
         info: () => ({ cols: r.view.cols, rows: r.view.rows, kind: r.kind, stats: r.stats, memory: r.memory() }),
+        text: () => { r.sync(); const out = []; for (let y = 0; y < r.cells.rows; y++) out.push(r.cells.rowText(y).replace(/\s+$/, '')); return out; },
+        screen: () => {
+            r.sync();
+            const c = r.cells, out = [];
+            for (let y = 0; y < c.rows; y++) {
+                const row = [];
+                for (let x = 0; x < c.cols; x++) {
+                    const i = y * c.cols + x, f = c.flags[i];
+                    if (f & 2) continue;
+                    row.push([c.glyph[i] === 0 ? '' : c.text(i), f & 1 ? 2 : 1]);
+                }
+                out.push(row);
+            }
+            return out;
+        },
         dispose: () => r.dispose(),
     };
 }

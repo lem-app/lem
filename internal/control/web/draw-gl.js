@@ -274,14 +274,18 @@ class Atlas {
         }
     }
 
-    upload(s, w, h, data) {
+    // upload takes a glyph from the top left w by h of a canvas. White on clear, premultiplied,
+    // its red is its coverage: the atlas of one colour keeps that. One of its own colours keeps
+    // them, not premultiplied, as the shader mixes them.
+    upload(s, w, h, canvas) {
         const gl = this.gl;
         gl.activeTexture(this.unit);
         gl.bindTexture(gl.TEXTURE_2D, this.tex);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !this.colour);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, (s % this.slotsX) * this.cw, Math.floor(s / this.slotsX) * this.ch, w, h,
-            this.colour ? gl.RGBA : gl.RED, gl.UNSIGNED_BYTE, data);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+            this.colour ? gl.RGBA : gl.RED, gl.UNSIGNED_BYTE, canvas);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     }
 
     // clear forgets every glyph; the texture stays, to be drawn over.
@@ -318,16 +322,20 @@ function glName(gl) {
 const FAST = 4 * 128 * 2;
 // What a glyph is waiting for when the atlases have no room in this draw.
 const PENDING = -1;
+// Flags that keep a cell off the plain ASCII path: another style, wide, a shape, hidden, a tail.
+const PLAIN_NOT = F.custom | F.bold | F.italic | F.wide | F.invisible | F.tail;
 
 export class GLBackend {
     // Throws when the browser gives no WebGL 2, or refuses it.
-    constructor(canvas, { preserve = false, caveat = false } = {}) {
+    // desynchronized asks for a canvas shown as soon as drawn, past the page's compositing: a
+    // frame sooner where the browser gives it, torn where it does; off unless asked, to measure.
+    constructor(canvas, { preserve = false, caveat = false, desynchronized = false } = {}) {
         this.kind = 'webgl';
         this.canvas = canvas;
         this.preserve = preserve;
         const gl = canvas.getContext('webgl2', {
             alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false,
-            preserveDrawingBuffer: preserve, failIfMajorPerformanceCaveat: caveat,
+            preserveDrawingBuffer: preserve, failIfMajorPerformanceCaveat: caveat, desynchronized,
         });
         if (!gl) throw new Error('draw-gl: no WebGL 2');
         // Asked to refuse a slow GL, refuse one that names itself software,
@@ -347,8 +355,7 @@ export class GLBackend {
         this.m = null;
         this.data = new Uint32Array(0);
         this.passData = null;
-        this.scratch = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-        this.alpha = new Uint8Array(0);
+        this.scratch = document.createElement('canvas').getContext('2d');
         this.glyphs = 0; // rasterised since start
         this.passes = 0; // draws that took more than one pass, since start
         this.epoch = -1;
@@ -402,7 +409,6 @@ export class GLBackend {
             sc.width = m.cw * 2;
             sc.height = m.ch;
         }
-        if (this.alpha.length < m.cw * 2 * m.ch) this.alpha = new Uint8Array(m.cw * 2 * m.ch);
     }
 
     // slot is where a glyph is, drawn into an atlas first if need be, with 1 << 16 for a glyph
@@ -420,18 +426,11 @@ export class GLBackend {
             return v;
         }
         const text = g >= CLUSTER ? cells.clusters[g - CLUSTER] : String.fromCodePoint(g);
-        const { data, color } = raster(this.scratch, this.m, text, g >= CLUSTER ? 0 : g, style & 1, style & 2, wide);
+        const { w, h, color } = raster(this.scratch, this.m, text, g >= CLUSTER ? 0 : g, style & 1, style & 2, wide);
         const a = color ? this.colour : this.mono;
         const s = a.alloc(wide, this.now);
         if (s < 0) return PENDING;
-        const w = data.width, h = data.height;
-        if (color) a.upload(s, w, h, data.data);
-        else {
-            // One colour: its coverage alone.
-            const px = data.data, al = this.alpha;
-            for (let i = 0, n = w * h; i < n; i++) al[i] = px[4 * i + 3];
-            a.upload(s, w, h, al.subarray(0, w * h));
-        }
+        a.upload(s, w, h, this.scratch.canvas);
         a.set(key, s, wide, this.now);
         this.glyphs++;
         v = s | (color ? 1 << 16 : 0);
@@ -477,7 +476,11 @@ export class GLBackend {
             const f = FL[i];
             const g = G[i];
             let sv = 0;
-            if (g !== 0 && (f & (F.invisible | F.tail)) === 0) {
+            if (g < 128 && g !== 0 && (f & PLAIN_NOT) === 0 && this.fast[g * 8] !== 0) {
+                // Most cells: a plain ASCII glyph the atlas has, looked up and marked here.
+                sv = this.fast[g * 8] - 1;
+                this.mono.stamp[sv & 0xffff] = this.now;
+            } else if (g !== 0 && (f & (F.invisible | F.tail)) === 0) {
                 sv = this.slot(cells, g, f);
                 // Drawn in a pass of its own, after this one.
                 if (sv === PENDING) this.pend.push(i, x);

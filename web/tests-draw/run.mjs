@@ -543,8 +543,9 @@ t('a screen of more glyphs than the atlases hold is drawn right, at ratio 3', ['
     }
 });
 
-// Left to choose, a grid under 1,600 cells draws with the page's rows and a larger one with
-// WebGL; a resize across the bound changes the way at once, never showing an empty grid.
+// Left to choose, a grid that takes under a sixth of the screen draws with the page's rows and
+// a larger one with WebGL, which keeps it down to a twelfth; a resize across the bound changes
+// the way at once, never showing an empty grid.
 t('left to choose, a small grid draws with the page\'s rows and a large one with WebGL, switching with no empty frame', ['webgl'], async ({ p, bname, note, dpr }) => {
     if (bname === 'firefox') return note('no WebGL in Firefox here');
     const id = await mount(p, { renderer: 'auto', caveat: false });
@@ -569,14 +570,14 @@ t('left to choose, a small grid draws with the page\'s rows and a large one with
         await show(1, 40, 20);
         await show(2, 100, 30);
         await show(3, 45, 30);
-        await show(4, 30, 30);
+        await show(4, 20, 20);
         watching = false;
         return { out, blank };
     }, id);
     note(JSON.stringify(kinds.out));
     // WebKit at 2 pixels to the CSS pixel takes the page's rows at every size (draw.js).
     const big = bname === 'webkit' && dpr === 2 ? 'dom' : 'webgl';
-    ok(JSON.stringify(kinds.out) === JSON.stringify([['40x20', 'dom'], ['100x30', big], ['45x30', big], ['30x30', 'dom']]), JSON.stringify(kinds.out));
+    ok(JSON.stringify(kinds.out) === JSON.stringify([['40x20', 'dom'], ['100x30', big], ['45x30', big], ['20x20', 'dom']]), JSON.stringify(kinds.out));
     ok(kinds.blank.length === 0, `an empty grid at ${kinds.blank.join(', ')}`);
 });
 
@@ -1055,6 +1056,46 @@ if (cmd === 'unit') {
     good = r.status === 0;
 } else if (cmd === 'cells') {
     good = await cells();
+} else if (cmd === 'compare') {
+    // compare <browser> <recording>: the last screen of the rows and of xterm.js, cell by cell.
+    const [bname, name] = args;
+    const browser = await ENGINES[bname].launch(launchOpts(bname));
+    const screens = {};
+    for (const r of ['xterm-dom', 'rows-dom']) {
+        const { ctx, page } = await benchPage(browser, r, '');
+        await page.evaluate((n) => window.__B.load(n), name);
+        screens[r] = await page.evaluate(() => window.__B.screen());
+        screens[`${r} text`] = await page.evaluate(() => window.__B.text());
+        await ctx.close();
+    }
+    await browser.close();
+    // A blank is a blank, written or not.
+    const norm = (sc) => sc.map((row) => row.map(([t, w]) => [t === ' ' ? '' : t, w]));
+    const a = norm(screens['xterm-dom']), b = norm(screens['rows-dom']);
+    let rowsDiffer = 0;
+    for (let y = 0; y < Math.max(a.length, b.length); y++) {
+        const ra = a[y] ?? [], rb = b[y] ?? [];
+        const sa = JSON.stringify(ra), sb = JSON.stringify(rb);
+        if (sa === sb) continue;
+        rowsDiffer++;
+        // The first cell that differs, and those around it.
+        let i = 0;
+        while (i < Math.min(ra.length, rb.length) && JSON.stringify(ra[i]) === JSON.stringify(rb[i])) i++;
+        const cp = (s) => [...(s ?? '')].map((ch) => ch.codePointAt(0).toString(16)).join('+');
+        console.log(`row ${y}: cell ${i}: xterm ${JSON.stringify(ra.slice(i, i + 3).map(([t, w]) => [cp(t), w]))} rows ${JSON.stringify(rb.slice(i, i + 3).map(([t, w]) => [cp(t), w]))}; cells ${ra.length} / ${rb.length}`);
+    }
+    console.log(`${rowsDiffer} rows differ`);
+    const ta = screens['xterm-dom text'], tb = screens['rows-dom text'];
+    const cps = (s) => [...s].map((ch) => ch.codePointAt(0).toString(16)).join(' ');
+    let textDiffer = 0;
+    for (let y = 0; y < Math.max(ta.length, tb.length); y++) {
+        if (ta[y] === tb[y]) continue;
+        textDiffer++;
+        let i = 0;
+        while (i < Math.min(ta[y].length, tb[y].length) && ta[y][i] === tb[y][i]) i++;
+        console.log(`text row ${y} at ${i}: xterm [${cps(ta[y].slice(i, i + 6))}] rows [${cps(tb[y].slice(i, i + 6))}]; lengths ${ta[y].length} / ${tb[y].length}`);
+    }
+    console.log(`${textDiffer} rows' text differ`);
 } else if (cmd === 'decode') {
     // In a node of its own, whose collector can be asked to run and whose young generation holds a pass.
     const r = spawnSync(process.execPath, ['--expose-gc', '--max-semi-space-size=512', 'run.mjs', 'decode-in', ...args], { stdio: 'inherit' });

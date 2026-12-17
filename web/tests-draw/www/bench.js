@@ -110,6 +110,8 @@ const B = (window.__B = {
     R,
     OPTS,
     info: () => T.map((t) => t.info()),
+    screen: () => T[0].screen(),
+    text: () => T[0].text(),
     kind: () => T[0]?.kind,
     preload: async (name) => (await msgs(name)).list.length,
     dropCache: () => cache.clear(),

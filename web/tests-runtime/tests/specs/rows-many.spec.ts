@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Lem
 
 // Many terminals on one page, drawn by the rows: every one shows its screen and what is printed
-// to it, none blank; a small pane draws with the page's rows and a large one with WebGL, each
-// frame by its own size (frames share nothing), so a workspace of many panes stays far below
+// to it, none blank; a pane under a sixth of the screen draws with the page's rows and a larger
+// one with WebGL, each frame by its own share (frames share nothing), so a page stays far below
 // the browser's bound of WebGL contexts. The 'webgl' hook passes the software GL off as a GPU.
 
 import type { Frame, Page } from '@playwright/test';
@@ -76,11 +76,8 @@ for (const [count, per, size] of [[10, 5, WIDE], [20, 4, WIDE]] as const) {
     await expect.poll(async () => (await states(page)).filter((x) => x.text).length, { timeout: 30_000 }).toBe(shown.length);
     const s = await states(page);
     const by = s.reduce<Record<string, number>>((m, x) => ({ ...m, [x.kind]: (m[x.kind] ?? 0) + 1 }), {});
-    // Each draws by its size: WebGL only from 1,600 cells.
-    for (const x of s) {
-      const [c, r] = x.grid.split('x').map(Number);
-      if (x.kind === 'webgl') expect((c ?? 0) * (r ?? 0), `a ${x.grid} grid on WebGL`).toBeGreaterThanOrEqual(1200);
-    }
+    // Each draws by its share of the screen: WebGL from a sixth, so a page shows six at most.
+    expect(by['webgl'] ?? 0, 'more WebGL than a sixth of the screen each allows').toBeLessThanOrEqual(6);
     // All shown print at once; each shows it.
     const t1 = Date.now();
     await Promise.all(shown.map((t, i) => hostPrint(t, `printed-to-${i}\r\n$ `)));
