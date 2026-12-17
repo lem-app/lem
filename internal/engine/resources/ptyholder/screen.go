@@ -71,9 +71,11 @@ type turns interface {
 type NewScreen func(cols, rows uint16) (Screen, error)
 
 // Emulator is the emulator of a holder process: every terminal's screen is made in one pool,
-// which bounds what each holds and what all hold together. done frees them all.
+// which bounds what each holds and what all hold together. done frees them all. The emulator
+// is compiled from now on, not when the first terminal opens, which would wait for it.
 func Emulator(lim screen.Limits) (make NewScreen, done func()) {
 	pool := screen.NewPool(lim)
+	go pool.Warm()
 	return func(cols, rows uint16) (Screen, error) {
 		s, err := pool.New(cols, rows)
 		if err != nil {
