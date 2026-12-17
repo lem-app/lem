@@ -333,9 +333,13 @@ type sub struct {
 	screenOnly, whole     bool
 	wholeBegan, wholeDone time.Time
 	wholeTook             time.Duration
-	wholeSize             int64
-	wholeOpen             bool
-	backoff               int
+	// How long nothing was there to be written since the last whole snapshot, and when the last
+	// write ended.
+	wholeIdle time.Duration
+	wroteLast time.Time
+	wholeSize int64
+	wholeOpen bool
+	backoff   int
 	// Nothing follows what is queued.
 	last bool
 	gone bool
@@ -1237,6 +1241,8 @@ func (s *sub) run() {
 		_, err := s.conn.Write(f)
 		took := time.Since(began)
 		t.mu.Lock()
+		s.wholeIdle += began.Sub(s.wroteLast)
+		s.wroteLast = began.Add(took)
 		if !s.writingSnap {
 			// Output alone measures the pace: a snapshot may be taken by buffers ahead, or by a
 			// reader that takes it whole at once, faster than what is live.
@@ -1248,16 +1254,18 @@ func (s *sub) run() {
 			if sh != nil && !sh.screen {
 				s.wholeDone, s.wholeSize, s.wholeOpen = s.lastSnap, sh.size, true
 				s.wholeTook = s.took(s.lastSnap.Sub(s.wholeBegan))
+				s.wholeIdle = 0
 			}
 		} else if s.wholeOpen {
 			// How long the whole one took to be taken: until the connection had room again
 			// after it. Buffers ahead may take it at once, and the first write after it that
-			// waits, waits for it to be taken. One that waits long after says nothing of it.
+			// waits, waits for it to be taken. One that waits long after says nothing of it,
+			// and nor does the time in which there was nothing to write.
 			if now := time.Now(); now.Sub(s.wholeDone) > wholeOpenFor {
 				s.wholeOpen = false
 			} else if took >= blocked {
 				s.wholeDone, s.wholeOpen = now, false
-				s.wholeTook = s.took(now.Sub(s.wholeBegan))
+				s.wholeTook = s.took(now.Sub(s.wholeBegan) - s.wholeIdle)
 			}
 		}
 		t.mu.Unlock()
