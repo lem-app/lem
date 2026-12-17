@@ -912,6 +912,63 @@ t('a move after a frame read and not drawn shows the rows as read', KINDS, async
     ok(lit > 10, `row 1 shows the row drawn before, not the one read (${lit} pixels lit)`);
 });
 
+// The selection goes where xterm.js lets its own go: a key typed, a paste, the other screen
+// shown; output over it keeps it, as there.
+t('typing, a paste and the other screen end the selection, as in xterm.js', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const res = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const dat = (f) => {
+            const d = new Uint8Array(f.length + 2);
+            d.set([10, 1]);
+            d.set(f, 2);
+            return d;
+        };
+        const box = document.createElement('div');
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5 });
+        term.open(box);
+        const rv = new RowsView({ term, el: box, send: () => {}, hooks: {} });
+        rv.start(false, false);
+        let seq = 1;
+        rv.data(dat(frame({ seq, cols: 40, rows: 5, lines: [{ y: 0, runs: [{ text: 'hello world' }] }] })));
+        const sel = () => {
+            rv.r.select(0, 0, 4, 0);
+            return term.hasSelection();
+        };
+        const out = {};
+        out.selected = sel();
+        term.input('abc');
+        out.typed = term.hasSelection();
+        sel();
+        term.paste('pasted');
+        out.pasted = term.hasSelection();
+        sel();
+        seq++;
+        rv.data(dat(frame({ key: false, seq, base: seq - 1, cols: 40, rows: 5, lines: [{ y: 0, runs: [{ text: 'hello there' }] }] })));
+        out.output = term.hasSelection();
+        seq++;
+        rv.data(dat(frame({ key: false, seq, base: seq - 1, cols: 40, rows: 5, modes: 64, lines: [{ y: 0, runs: [{ text: 'other screen' }] }] })));
+        out.alternate = term.hasSelection();
+        // xterm.js, the same.
+        const t2 = new window.Terminal({ cols: 40, rows: 5 });
+        t2.open(box);
+        await new Promise((r) => t2.write('hello world', r));
+        t2.select(0, 0, 5);
+        t2.input('abc');
+        out.xtermTyped = t2.hasSelection();
+        return out;
+    });
+    note(JSON.stringify(res));
+    ok(res.selected, 'nothing selected');
+    ok(res.typed === res.xtermTyped && !res.typed, `typing kept the selection: ${JSON.stringify(res)}`);
+    ok(!res.pasted, 'a paste kept the selection');
+    ok(res.output, 'output over the row ended the selection');
+    ok(!res.alternate, 'the other screen kept the selection');
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {

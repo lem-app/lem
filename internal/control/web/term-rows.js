@@ -365,6 +365,11 @@ export class RowsView {
         // The grid's box is xterm.js's screen's at once, before the frame of a new size comes:
         // the page lays out by it, and the rows are drawn into it.
         this.boxed = term.onResize(() => this.box());
+        // xterm.js lets its selection go at what a person types or pastes (its user input, not
+        // what it answers by itself): the rows' goes there too, so Ctrl+C after typing
+        // interrupts and does not copy. Its event is not public; data typed is.
+        const user = term._core?.coreService?.onUserInput;
+        this.typed = typeof user === 'function' ? user.call(term._core.coreService, () => r.clearSelection()) : term.onData(() => r.clearSelection());
         // The rows draw in xterm.js's cell: when term.js changes its font (its own size, a pinch,
         // a view or another window's size drawn smaller), xterm.js lays out again and renders,
         // and the rows take the new cell.
@@ -392,6 +397,8 @@ export class RowsView {
         this.r = null;
         this.boxed?.dispose();
         this.boxed = null;
+        this.typed?.dispose();
+        this.typed = null;
         this.cellWatch?.dispose();
         this.cellWatch = null;
         term.element?.removeEventListener('contextmenu', this.onMenu);
@@ -446,6 +453,8 @@ export class RowsView {
         }
         const v = r.view;
         this.hooks.output?.();
+        // The other screen shown ends a selection, as xterm.js's buffer switch does.
+        if (this.modes >= 0 && ((v.modes ^ this.modes) & Modes.altScreen) !== 0) r.clearSelection();
         this.setModes(v);
         if (v.title !== this.title) {
             this.title = v.title;
