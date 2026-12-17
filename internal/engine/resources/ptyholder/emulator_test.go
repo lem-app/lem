@@ -1274,15 +1274,23 @@ func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
 // seconds, whether it reads fast or slowly: the program's trickle is no measure of its link.
 func TestATrickleIsNotTakenForTheLinksPace(t *testing.T) {
 	for _, after := range []time.Duration{0, 2 * time.Millisecond} {
-		t.Run(fmt.Sprintf("reading at %v a KiB", after), func(t *testing.T) { trickle(t, after) })
+		t.Run(fmt.Sprintf("reading at %v a KiB", after), func(t *testing.T) { trickle(t, after, 0) })
 	}
 }
 
-func trickle(t *testing.T, after time.Duration) {
+// A terminal that is opened and left alone for some seconds before its program writes is no
+// slower for it: the time nothing was written is not time the first snapshot took to be taken,
+// which the wait for the next one is reckoned from.
+func TestATerminalLeftAloneIsNotTakenForASlowLink(t *testing.T) {
+	trickle(t, 0, 4*time.Second)
+}
+
+func trickle(t *testing.T, after, alone time.Duration) {
 	h, _ := pooled(t, screen.Limits{}, Limits{})
 	id := termID()
 	h.create(id)
 	ty, f := h.typist(id)
+	time.Sleep(alone)
 	f.rest.Store(int64(2 * time.Millisecond))
 	line := strings.Repeat("0123456789abcdef", 4)
 	tick := `perl -MTime::HiRes=usleep -e '$|=1; for (1..15000) { print "tick $_\n"; usleep(700) } print "ticks-", 1, "-done\n"'`
