@@ -8,12 +8,19 @@ import "sync/atomic"
 // What the tests of this package's users need of its insides: the pool's
 // planted faults, from outside the package.
 
+// plantNow sets the planted fault, also while terminals run.
+func (p *Pool) plantNow(f func(where string, t *term)) {
+	p.planting.Lock()
+	defer p.planting.Unlock()
+	p.planted = f
+}
+
 // FailAt makes the pool's next times at the named place fail: in the
 // library, which begins the terminal again, or in the package itself, which
 // ends it. hits says how often it has.
 func (p *Pool) FailAt(where string, times int, library bool) (hits func() int) {
 	var hit atomic.Int64
-	p.planted = func(at string, t *term) {
+	p.plantNow(func(at string, t *term) {
 		if at != where || hit.Add(1) > int64(times) {
 			return
 		}
@@ -22,7 +29,7 @@ func (p *Pool) FailAt(where string, times int, library bool) (hits func() int) {
 			return
 		}
 		panic("planted in the package")
-	}
+	})
 	return func() int { return int(min(hit.Load(), int64(times))) }
 }
 
@@ -31,7 +38,7 @@ func (p *Pool) FailAt(where string, times int, library bool) (hits func() int) {
 // it has.
 func (p *Pool) ForgeAnswers(answers ...string) (forged func() int) {
 	var n atomic.Int64
-	p.planted = func(at string, t *term) {
+	p.plantNow(func(at string, t *term) {
 		if at != "start" {
 			return
 		}
@@ -41,7 +48,7 @@ func (p *Pool) ForgeAnswers(answers ...string) (forged func() int) {
 			hostReply(t.m.ctx, nil, []uint64{0, 0, uint64(q), uint64(len(b))})
 			n.Add(1)
 		}
-	}
+	})
 	return func() int { return int(n.Load()) }
 }
 
@@ -63,11 +70,11 @@ func (p *Pool) HoldTurns() (release func()) {
 func (p *Pool) HoldAt(where string) (entered <-chan struct{}, release func()) {
 	in, gate := make(chan struct{}), make(chan struct{})
 	var first atomic.Bool
-	p.planted = func(at string, _ *term) {
+	p.plantNow(func(at string, _ *term) {
 		if at == where && first.CompareAndSwap(false, true) {
 			close(in)
 			<-gate
 		}
-	}
+	})
 	return in, func() { close(gate) }
 }
