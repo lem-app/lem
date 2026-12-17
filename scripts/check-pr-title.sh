@@ -23,7 +23,7 @@ set -euo pipefail
 t="$1"
 # The title is the merge commit's message: one that tells GitHub to skip CI
 # starts none of main's runs. Its forms, and near ones, in any case.
-if grep -qiE '\[[[:space:]]*((skip|no)[[:space:]_-]*(ci|actions)|(ci|actions)[[:space:]_-]*skip)[[:space:]]*\]' <<<"$1"; then
+if grep -qiE '\[[[:space:]]*((skip|no)[[:space:]_-]*(ci|actions)|(ci|actions)[[:space:]_-]*skip)[[:space:]]*\]|skip-checks[[:space:]]*:[[:space:]]*true' <<<"$1"; then
   echo "check-pr-title: \"$1\" tells GitHub to skip CI: main would run none of its checks on the merge. Edit the title: the edit runs the gate again." >&2
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error title=Pull request title::no [skip ci] (scripts/check-pr-title.sh)"
   exit 1

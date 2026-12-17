@@ -221,6 +221,11 @@ check "candidate: ... and without that check it would pass" cg_fg_without 's/^.*
 cg_base
 cgdrop "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100"
 check "candidate: the jobs of main's e2e.yml run unreadable: refused" not fg
+for body in '' '{"total_count":0}' '{"jobs":null}'; do
+  cg_base
+  cgx "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100" "$body"
+  check "candidate: the jobs of main's e2e.yml run answered with no jobs list ('$body'): refused" not fg
+done
 # A merge whose message skips CI starts none of main's runs; the queue's run
 # of it stands.
 cg_base

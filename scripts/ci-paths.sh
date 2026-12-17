@@ -121,21 +121,24 @@ OWN_MACOS_INSTALLER='^(e2e/macos/|docker/macos-test-release\.Dockerfile|scripts/
 
 # What gets an independent review, and so the whole full tier in the queue:
 #   the wire format   internal/protocol/, protocol/ (and ENGINE)
-#   permits           internal/cp/live/, internal/cp/signing/ (minted and checked there)
+#   permits, sign-in  the control plane whole: internal/cp/, cmd/lem-control/, and what
+#                     deploys it (deploy/control/, deploy/nginx/, deploy/bin/), so that a
+#                     new package there is covered; only its admin pages, test helpers
+#                     and test identity provider (QUEUE_FULL_EXCEPT) keep the path rules
 #   frame isolation   BROWSER
 #   the engine        ENGINE
-#   sign-in           internal/cp/auth/, internal/cp/token/
 #   CI                CI_SELF (everything on every tier)
 #   releases          install.sh, lem-release.pub, internal/release/, internal/install/,
 #                     internal/units/, scripts/release/, the release scripts,
 #                     docker/installer* and docker/release*, e2e/installer/, e2e/macos/
 # Layout, copy and documents keep the path rules.
-QUEUE_FULL='^(internal/protocol/|protocol/|internal/cp/(live|signing|auth|token)/|install\.sh$|lem-release\.pub$|internal/(release|install|units)/|scripts/release/|scripts/(release-build|release-publish|installer-plant)\.sh$|docker/(installer|release|macos-test-release)|e2e/(installer|macos)/)'
+QUEUE_FULL='^(internal/protocol/|protocol/|internal/cp/|cmd/lem-control/|deploy/(control|nginx|bin)/|install\.sh$|lem-release\.pub$|internal/(release|install|units)/|scripts/release/|scripts/(release-build|release-publish|installer-plant)\.sh$|docker/(installer|release|macos-test-release)|e2e/(installer|macos)/)'
 
 SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
-CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER QUEUE_FULL"
+QUEUE_FULL_EXCEPT='^internal/cp/(adminweb|cptest|oidctest)/'
+CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -179,6 +182,7 @@ while IFS= read -r f; do
   for v in $CLASSES; do
     if [[ $f =~ ${!v} ]]; then hit[$v]=1; fi
   done
+  if [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; then hit[QUEUE_FULL]=1; fi
   # The harness tests compare its test-only pattern with DASH_TEST_ONLY.
   if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
   # The harness tests compare its sections with the installer launcher's.
