@@ -72,14 +72,18 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # One macOS runner for both parts, one after the other: first
+  # release-verify's steps on a Mac with nothing but minisign added, as a
+  # user's (no Go, no tmux yet), then the installer's own cases. Each part
+  # its own steps and logs; the second runs whatever the first's verdict.
   macos:
-    name: install, both LaunchAgents, uninstall (macos-15 arm64)
+    name: curl | sh, then install, both LaunchAgents, uninstall (macos-15 arm64)
     needs: release
     # Explicit: a skipped `reuse` (gate.yml's call) would otherwise
     # skip this job too, though `release` ran and passed.
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
@@ -120,7 +124,81 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: minisign from Homebrew (what the README asks a Mac user for)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install minisign
+
+      - name: Download the test releases
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-test-releases-${{ github.run_id }}
+          path: ${{ runner.temp }}/releases
+
+      - name: Serve them over HTTPS on 127.0.0.1:8443; trust the test CA (System keychain, this VM only)
+        run: |
+          set -eu
+          # No Go on this VM, as on a user's Mac; artifacts lose the
+          # executable bit.
+          install -m 0755 "$RUNNER_TEMP/releases/fixture-darwin-arm64" "$RUNNER_TEMP/shipped-fixture"
+          mkdir -p "$RUNNER_TEMP/shipped-tls"
+          "$RUNNER_TEMP/shipped-fixture" gen-cert -dir "$RUNNER_TEMP/shipped-tls"
+          nohup "$RUNNER_TEMP/shipped-fixture" serve -root "$RUNNER_TEMP/releases" -addr 127.0.0.1:8443 \
+            -cert "$RUNNER_TEMP/shipped-tls/server.crt" -key "$RUNNER_TEMP/shipped-tls/server.key" -http 127.0.0.1:8080 \
+            -log "$RUNNER_TEMP/shipped-server.log" >"$RUNNER_TEMP/shipped-server.out" 2>&1 &
+          for _ in $(seq 1 50); do
+            curl -fsS --cacert "$RUNNER_TEMP/shipped-tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt && break
+            sleep 0.2
+          done
+          curl -fsS --cacert "$RUNNER_TEMP/shipped-tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt
+          # lem update fetches with Go, which on darwin asks the system's
+          # trust store (SSL_CERT_FILE does nothing there).
+          sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/shipped-tls/ca.crt"
+          security verify-cert -c "$RUNNER_TEMP/shipped-tls/server.crt" -p ssl -s 127.0.0.1
+
+      - name: curl | sh of v0.1.0, lem update to v0.2.0 over HTTPS, --rollback, uninstall (e2e/macos/shipped-test.sh)
+        env:
+          CURL_CA_BUNDLE: ${{ runner.temp }}/shipped-tls/ca.crt
+          LEM_MACOS_OUT: ${{ runner.temp }}/shipped-out
+        run: |
+          set -eu
+          keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
+          bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
+            --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build \
+            --update-mirror https://127.0.0.1:8443/v0.2.0 --update-version 0.2.0
+
+      - name: curl | sh of v0.1.0, lem update --check and --version v0.1.0, uninstall (release-verify's path)
+        env:
+          CURL_CA_BUNDLE: ${{ runner.temp }}/shipped-tls/ca.crt
+          LEM_MACOS_OUT: ${{ runner.temp }}/shipped-out/no-update
+        run: |
+          set -eu
+          keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
+          bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
+            --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build
+
+      - name: Upload the shipped part's logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-shipped-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shipped-out
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The shipped part's server and trust end here: the install part
+      # serves its own releases on the same port with a CA of its own.
+      - name: The shipped part's release server stopped, its test CA no longer trusted
+        if: always()
+        run: |
+          pkill -f "$RUNNER_TEMP/shipped-fixture serve" || true
+          sudo -n security remove-trusted-cert -d "$RUNNER_TEMP/shipped-tls/ca.crt" 2>/dev/null || true
+          for _ in $(seq 1 50); do nc -z 127.0.0.1 8443 2>/dev/null || break; sleep 0.2; done
+          ! nc -z 127.0.0.1 8443 2>/dev/null || { echo "::error::the shipped part's server still holds 8443"; exit 1; }
+
       - name: Set up Go
+        if: '!cancelled()'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
@@ -129,6 +207,7 @@ jobs:
       # minisign is the macOS prerequisite; tmux is for the releases from before the terminal
       # holder that the legacy and tmuxera cases install and roll back to.
       - name: minisign and tmux from Homebrew
+        if: '!cancelled()'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -140,6 +219,7 @@ jobs:
           echo "openssl on PATH: $(command -v openssl): $(openssl version)"
 
       - name: The installer's darwin tests, native (CGO_ENABLED=0)
+        if: '!cancelled()'
         env:
           CGO_ENABLED: '0'
           GOTOOLCHAIN: local
@@ -151,13 +231,8 @@ jobs:
           go test -count=1 -v -run 'DarwinHost|Launchd|Plist|Procargs|DarwinMounts|Mac|ParseLaunchctlList' ./internal/install/
           go test -count=1 -run 'Darwin|Tarball' ./internal/release/...
 
-      - name: Download the test releases
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-test-releases-${{ github.run_id }}
-          path: ${{ runner.temp }}/releases
-
       - name: Serve them over HTTPS on 127.0.0.1:8443 (the installer harness's fixture, native)
+        if: '!cancelled()'
         env:
           CGO_ENABLED: '0'
         run: |
@@ -175,6 +250,7 @@ jobs:
           curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" https://127.0.0.1:8443/v0.1.0/lem-release.txt
 
       - name: install.sh -> lem install, the engine's LaunchAgent, update, rollback, status, uninstall, from v0.1.11 (e2e/macos/install-test.sh)
+        if: '!cancelled()'
         env:
           CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
           LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
@@ -183,6 +259,7 @@ jobs:
 
       # Delete after v0.2, with internal/install/legacy.go.
       - name: a v0.1.3 Mac upgraded by install.sh (e2e/macos/legacy-test.sh)
+        if: '!cancelled()'
         env:
           CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
           LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
@@ -210,117 +287,12 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # release-verify.yml's macOS steps against the test releases, so every
-  # one of them has run before a real release needs it.
-  shipped:
-    name: curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)
-    needs: release
-    # Explicit: a skipped `reuse` (gate.yml's call) would otherwise
-    # skip this job too, though `release` ran and passed.
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: The job runs in the console user's gui/<uid> session
-        run: |
-          set -eu
-          fail() { echo "::error::$*"; exit 1; }
-          [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${GITHUB_ACTIONS:-}" = true ] ||
-            fail "not a GitHub-hosted runner: this job uses sudo, changes the System keychain and drives launchd"
-          [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || fail "not darwin/arm64: $(uname -s)/$(uname -m)"
-          [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0 ] || fail "running under Rosetta"
-          uid="$(id -u)"
-          [ "$(launchctl managername)" = Aqua ] || fail "launchctl managername is not Aqua"
-          [ "$(stat -f %Su /dev/console)" = "$(id -un)" ] || fail "the console user is not $(id -un)"
-          asid="$(launchctl print "gui/$uid" | awk '$1 == "asid" && $2 == "=" { print $3; exit }')"
-          sid="$(sudo -n launchctl procinfo "$$" | awk '$1 == "session" && $2 == "id" && $3 == "=" { print $4; exit }')"
-          [ -n "$asid" ] && [ "$asid" = "$sid" ] || fail "this shell is not in gui/$uid's audit session ($sid vs $asid)"
-          printf 'boot %s\nrun %s\n' "$(sysctl -n kern.bootsessionuuid)" "$GITHUB_RUN_ID" |
-            sudo -n tee /etc/lem-installer-test >/dev/null
-          sudo -n chmod 0644 /etc/lem-installer-test
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: minisign from Homebrew (what the README asks a Mac user for)
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: brew install minisign
-
-      - name: Download the test releases
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-test-releases-${{ github.run_id }}
-          path: ${{ runner.temp }}/releases
-
-      - name: Serve them over HTTPS on 127.0.0.1:8443; trust the test CA (System keychain, this VM only)
-        run: |
-          set -eu
-          # No Go on this VM, as on a user's Mac; artifacts lose the
-          # executable bit.
-          install -m 0755 "$RUNNER_TEMP/releases/fixture-darwin-arm64" "$RUNNER_TEMP/fixture"
-          mkdir -p "$RUNNER_TEMP/tls"
-          "$RUNNER_TEMP/fixture" gen-cert -dir "$RUNNER_TEMP/tls"
-          nohup "$RUNNER_TEMP/fixture" serve -root "$RUNNER_TEMP/releases" -addr 127.0.0.1:8443 \
-            -cert "$RUNNER_TEMP/tls/server.crt" -key "$RUNNER_TEMP/tls/server.key" -http 127.0.0.1:8080 \
-            -log "$RUNNER_TEMP/release-server.log" >"$RUNNER_TEMP/release-server.out" 2>&1 &
-          for _ in $(seq 1 50); do
-            curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt && break
-            sleep 0.2
-          done
-          curl -fsS --cacert "$RUNNER_TEMP/tls/ca.crt" -o /dev/null https://127.0.0.1:8443/v0.1.0/lem-release.txt
-          # lem update fetches with Go, which on darwin asks the system's
-          # trust store (SSL_CERT_FILE does nothing there).
-          sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/tls/ca.crt"
-          security verify-cert -c "$RUNNER_TEMP/tls/server.crt" -p ssl -s 127.0.0.1
-
-      - name: curl | sh of v0.1.0, lem update to v0.2.0 over HTTPS, --rollback, uninstall (e2e/macos/shipped-test.sh)
-        env:
-          CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
-          LEM_MACOS_OUT: ${{ runner.temp }}/macos-out
-        run: |
-          set -eu
-          keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
-          bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
-            --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build \
-            --update-mirror https://127.0.0.1:8443/v0.2.0 --update-version 0.2.0
-
-      - name: curl | sh of v0.1.0, lem update --check and --version v0.1.0, uninstall (release-verify's path)
-        env:
-          CURL_CA_BUNDLE: ${{ runner.temp }}/tls/ca.crt
-          LEM_MACOS_OUT: ${{ runner.temp }}/macos-out/no-update
-        run: |
-          set -eu
-          keys="$(printf '%16s' "$(sed -n 1p internal/release/testdata/minisign/test-a.pub | awk '{print $NF}')" | tr ' ' 0)"
-          bash e2e/macos/shipped-test.sh --install-sh https://127.0.0.1:8443/v0.1.0/install.sh \
-            --version 0.1.0 --mirror https://127.0.0.1:8443/v0.1.0 --keys "$keys" --test-build
-
-      - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-shipped-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/macos-out
-          retention-days: 14
-          if-no-files-found: warn
-
   # Under a name no re-shard changes. A proven reuse counts on the first
   # attempt only, as lem-green counts one.
   verdict:
     name: macos-installer verdict
     if: always()
-    needs: [reuse, release, macos, shipped]
+    needs: [reuse, release, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

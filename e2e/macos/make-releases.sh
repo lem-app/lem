@@ -35,6 +35,10 @@ DATE=2025-11-29
 export LEM_BUILD_TAGS=lem_testkeys LEM_TEST_INSTALL_KEY="$KEY_A" LEM_TEST_DARWIN=1
 W="$(mktemp -d)"
 mkdir -p "$OUT"
+# Three builds of three source trees at once: the tree's own releases (one
+# after the other, sharing the build cache), v0.1.3's and v0.1.11's. Each
+# writes its own directory of OUT and its own logs.
+current() {
 for v in 0.1.0 0.2.0; do
   d="$OUT/v$v"
   mkdir "$d"
@@ -46,11 +50,13 @@ for v in 0.1.0 0.2.0; do
   minisign -S -s "$KEYS/test-a.key" -m "$d/lem-release.txt" -t "$(head -n 1 "$d/lem-release.txt") $v" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$d/install.sh" -t "lem install.sh v1 $v" >/dev/null
 done
+}
 # The last release before the rename, as e2e/installer/make-releases.sh
 # builds it (delete after v0.2).
-if [ -n "${3:-}" ]; then
+legacy() {
+if [ -n "${1:-}" ]; then
   mkdir "$W/legacy" "$OUT/legacy-0.0.3"
-  tar -xzf "$3" -C "$W/legacy"
+  tar -xzf "$1" -C "$W/legacy"
   lsrc="$(find "$W/legacy" -mindepth 1 -maxdepth 1 -type d)"
   bash "$lsrc/scripts/release/package.sh" "$lsrc" "$OUT/legacy-0.0.3" 0.0.3 "$(printf '%040x' 3)" "$DATE" "$EPOCH" \
     >"$W/legacy.log" 2>&1 || { cat "$W/legacy.log" >&2; exit 1; }
@@ -60,10 +66,12 @@ if [ -n "${3:-}" ]; then
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/lem-release.txt" -t "lem-release v1 0.0.3" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/legacy-0.0.3/install.sh" -t "lem install.sh v1 0.0.3" >/dev/null
 fi
+}
 # The last release that kept its terminals in tmux, as e2e/installer/make-releases.sh builds it.
-if [ -n "${4:-}" ]; then
+tmuxera() {
+if [ -n "${1:-}" ]; then
   mkdir "$W/tmuxera" "$OUT/tmux-0.0.11"
-  tar -xzf "$4" -C "$W/tmuxera"
+  tar -xzf "$1" -C "$W/tmuxera"
   tsrc="$(find "$W/tmuxera" -mindepth 1 -maxdepth 1 -type d)"
   bash "$tsrc/scripts/release/package.sh" "$tsrc" "$OUT/tmux-0.0.11" 0.0.11 "$(printf '%040x' 11)" "$DATE" "$EPOCH" \
     >"$W/tmuxera.log" 2>&1 || { cat "$W/tmuxera.log" >&2; exit 1; }
@@ -73,6 +81,18 @@ if [ -n "${4:-}" ]; then
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/tmux-0.0.11/lem-release.txt" -t "lem-release v2 0.0.11" >/dev/null
   minisign -S -s "$KEYS/test-a.key" -m "$OUT/tmux-0.0.11/install.sh" -t "lem install.sh v1 0.0.11" >/dev/null
 fi
+}
+current &
+pc=$!
+legacy "${3:-}" &
+pl=$!
+tmuxera "${4:-}" &
+pt=$!
+fail=0
+wait "$pc" || { echo "the tree's own test releases failed" >&2; fail=1; }
+wait "$pl" || { echo "the legacy release failed" >&2; fail=1; }
+wait "$pt" || { echo "the tmux-era release failed" >&2; fail=1; }
+[ "$fail" = 0 ] || exit 1
 # The release server (the installer harness's fixture), for darwin/arm64:
 # what serves these releases over HTTPS on 127.0.0.1 in the macOS jobs and
 # in checks on a real Mac.
