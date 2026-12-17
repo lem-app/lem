@@ -1082,6 +1082,12 @@ func (s *Screen) event(kind markKind) {
 	case markReset:
 		s.saved = [2]savedCursor{}
 		s.region = s.region[:0]
+	case markStatusAsked:
+		// Bounded with the library's own answers, which a program that floods queries and
+		// reads none loses past replyMax.
+		if len(s.m.reply)+len(statusAnswer) <= replyMax {
+			s.m.reply = append(s.m.reply, statusAnswer...)
+		}
 	case markTitle:
 		if title := cleanTitle(s.t.title()); title != s.title {
 			s.title, s.titleSet = title, true
