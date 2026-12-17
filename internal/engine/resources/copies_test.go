@@ -310,3 +310,34 @@ func TestUserInput(t *testing.T) {
 		}
 	}
 }
+
+// A copy too long to take reaches a stream of output as nothing at all: no copy, and no empty
+// one, which would empty the clipboard. An engine that knows nothing of the word for one too
+// long, as before it, takes the same branch: an empty copy is dropped.
+func TestProgramCopyTooLongIsNothingOnTheOutput(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	_, s, c := e.copyTerminal()
+	typeLine(t, s, c, tooLongLine("0.1", "copied"))
+	if strings.Contains(c.text(), "\x1b]52") {
+		t.Fatal("a copy too long to take put a clipboard write in the output")
+	}
+	ts := &TermStream{m: e.m, copies: true, userInputAt: time.Now()}
+	if !ts.copied(nil) || ts.copyHeld != nil {
+		t.Fatal("an empty copy was kept for the output")
+	}
+}
+
+// Copies too long to take, as many as copies are allowed at once, then a real one: the real
+// one reaches the frame; the word of one too long costs nothing of what copies are allowed.
+func TestProgramCopiesTooLongCostNothing(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	_, s, c := e.copyTerminal()
+	line := "big=$(head -c 120000 /dev/zero | tr '\\0' a | base64 | tr -d '\\n'); sleep 0.1; for i in 1 2 3 4 5 6; do printf '\\033]52;c;%s\\a' \"$big\"; done; " +
+		"printf '\\033]52;c;" + base64.StdEncoding.EncodeToString([]byte("real copy")) + "\\a'; echo copied-$((6*7))\r"
+	typeLine(t, s, c, line)
+	if !eventually(5*time.Second, func() bool { return c.has(copyOf("real copy")) }) {
+		t.Fatal("a real copy after copies too long to take did not come")
+	}
+}

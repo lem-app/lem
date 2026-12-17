@@ -545,6 +545,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	if v, ok := st.syn["copy"]; ok {
 		line["copy"] = v
 	}
+	if v, ok := st.syn["frames"]; ok {
+		line["frames"] = v
+	}
 	if v, ok := st.syn["follow"]; ok {
 		line["follow"] = v
 	}
@@ -597,6 +600,25 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 			termOpened(s, id, res)
 			s.openSnapshot(id, `{"snapshot":true,"copy":true}`)
 			return
+		}
+		// A frame that asks for frames gets them, as an engine with the row stream sends them.
+		if ask, _ := st.syn["frames"].(map[string]any); ask != nil {
+			cols, _ := st.syn["cols"].(float64)
+			rows, _ := st.syn["rows"].(float64)
+			from, _ := ask["from"].(map[string]any)
+			epoch, _ := from["epoch"].(string)
+			if s.openFrames(id, int(cols), int(rows), epoch) {
+				// Program copy as the same engine's byte stream says it (beta's reply has none).
+				// The page's colours asked for, as the engine asks an owner's stream.
+				reply := `{"frames":{"v":1},"colours":true}`
+				if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
+					reply = `{"frames":{"v":1},"colours":true,"copy":true}`
+				}
+				s.send(id, flagSYN, []byte(reply))
+				termOpened(s, id, res)
+				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
+				return
+			}
 		}
 		// beta's SYN reply is empty, as v0.1.3's and v0.1.4's are, so the frame goes by the engine's version.
 		var reply []byte

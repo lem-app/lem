@@ -48,6 +48,13 @@ const (
 	msgInput  byte = 16
 	msgResize byte = 17
 	msgSignal byte = 18
+	// Engine to holder, on a subscription of frames (helloMsg.Rows), a viewer's too: the
+	// browser has drawn the frame named, and how often it draws (rowsAckMsg). Nothing else
+	// may come on a viewer's.
+	msgRowsAck byte = 19
+	// Engine to holder, on a subscription of frames, a viewer's too: an ask of history or
+	// find (screen.Ask's form), answered by msgRowsAnswer.
+	msgRowsAsk byte = 20
 	// A typist's page colours: exactly ColoursLen bytes (colours.go).
 	msgColours byte = 21
 
@@ -71,7 +78,21 @@ const (
 	// screen read it out of the output. The holder passes it on and decides nothing: whether
 	// it reaches anyone's clipboard is the engine's to say.
 	msgCopy byte = 40
+	// On a subscription of frames, in place of msgSnap, msgSnapData and msgOutput: a piece of a
+	// frame of the row stream (screen.Frame), a flag byte first, 1 on its last piece.
+	msgRows byte = 41
+	// An answer of history or find (screen.Answer's form), in pieces as msgRows: a flag byte
+	// first, 1 on its last.
+	msgRowsAnswer byte = 42
+	// On a subscription of frames: the program rang the bell. No more than one in bellEvery,
+	// the rest dropped, and none that would wait behind anything.
+	msgBell byte = 43
 )
+
+// RowsPiece is the most of a frame one msgRows carries.
+// The DAT that carries a piece on to the browser adds a head of two bytes to it, and
+// is at most 32768 bytes (wire.MaxSnapshotChunk).
+const RowsPiece = 32766
 
 const (
 	roleControl = "control"
@@ -88,6 +109,27 @@ type helloMsg struct {
 	// subscription counted as the owner's, and a holder that does not read it counts them as
 	// it always did.
 	Guest bool `json:"guest,omitempty"`
+	// On a subscription: the engine takes frames of the screen, ready to draw, in place of a
+	// snapshot and the output after it. RowsFrom is the frame its browser holds, which the
+	// first frame may build on; 0 for none. A holder that does not say Rows in its Info has
+	// no frames, and is not asked for them.
+	// The version of the frames asked for, of those the holder's Info lists, and the frame the
+	// browser holds: its screen's epoch and its number.
+	Rows      int    `json:"rows,omitempty"`
+	RowsEpoch uint64 `json:"rows_epoch,omitempty"`
+	RowsFrom  uint64 `json:"rows_from,omitempty"`
+}
+
+// RowsVersion is the version of the frames this holder makes.
+const RowsVersion = 1
+
+type rowsAckMsg struct {
+	Seq uint64 `json:"seq"`
+	// How often the browser draws, in milliseconds.
+	Draw int `json:"draw_ms,omitempty"`
+	// The browser's rows are not the screen's (a frame's digest said so): it asks for a
+	// whole frame, which is sent no more often than every two seconds.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // Info identifies one run of the holder: a terminal recorded under another is lost.
@@ -100,6 +142,9 @@ type Info struct {
 	// The holder counts the snapshots guests' subscriptions hold apart from the owner's
 	// (helloMsg.Guest). A holder that does not say so counts them all as one.
 	Guests bool `json:"guests,omitempty"`
+	// The versions of frames of the screen the holder sends, on a subscription that asks for
+	// one (helloMsg.Rows): bit v for version v.
+	Rows uint32 `json:"rows,omitempty"`
 	// The holder takes a typist's page colours (msgColours) and answers colour queries from
 	// them. One that does not say so is sent none.
 	Colours bool `json:"colours,omitempty"`

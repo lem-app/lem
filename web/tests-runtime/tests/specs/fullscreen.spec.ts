@@ -28,7 +28,7 @@ async function measure(page: Page, f: Frame | null) {
     f === null
       ? null
       : await f.evaluate(() => {
-          const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+          const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
           const rows = document.querySelectorAll('.lem-test-rows > div');
           const cell = s && rows.length > 0 ? s.height / rows.length : 0;
           return { vh: innerHeight, bottom: s?.bottom ?? -1, rows: rows.length, cell };
@@ -70,6 +70,24 @@ async function openTerminal(page: Page): Promise<Frame> {
   return f;
 }
 
+/**
+ * The rows shown, once they are as many as the shell was last told since t0. The text they are
+ * counted in follows a draw by a moment, so one look can still count the size before.
+ */
+async function settledRows(page: Page, f: Frame, t0: number, what: string): Promise<number> {
+  let rows = 0;
+  await expect
+    .poll(
+      async () => {
+        rows = (await measure(page, f)).grid?.rows ?? 0;
+        return rows > 0 && rows === (await lastResizeRows(t0));
+      },
+      { message: what },
+    )
+    .toBe(true);
+  return rows;
+}
+
 for (const [name, size] of Object.entries(SIZES)) {
   test(`full screen in the page (no element fullscreen, as on iPhone), ${name}: the terminal fills the viewport, refits, and comes back`, async ({ page }) => {
     await noElementFullscreen(page);
@@ -85,10 +103,9 @@ for (const [name, size] of Object.entries(SIZES)) {
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Exit full screen: shell on alpha' })).toBeVisible();
     await expect(workspace(page).getByRole('status').first()).toHaveText(/full screen\. The exit button is at the top right\./);
-    await expectFills(page, f, `full screen at ${name}`);
-    const full = (await measure(page, f)).grid?.rows ?? 0;
+    const full = await settledRows(page, f, t0, 'the new size reached the shell');
     expect(full, 'more rows without the chrome').toBeGreaterThan(before);
-    await expect.poll(() => lastResizeRows(t0), { message: 'the new size reached the shell' }).toBe(full);
+    await expectFills(page, f, `full screen at ${name}`);
     await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-full.png` });
 
     // The keys went back to the terminal with no click, and Escape is the shell's.
@@ -100,9 +117,8 @@ for (const [name, size] of Object.entries(SIZES)) {
 
     t0 = Date.now();
     await page.setViewportSize({ width: size.height, height: size.width });
+    await settledRows(page, f, t0, 'the rotated size reached the shell');
     await expectFills(page, f, `full screen at ${name}, rotated`);
-    const rotated = (await measure(page, f)).grid?.rows ?? 0;
-    await expect.poll(() => lastResizeRows(t0), { message: 'the rotated size reached the shell' }).toBe(rotated);
     await page.setViewportSize(size);
 
     t0 = Date.now();
@@ -207,6 +223,39 @@ test('an app goes full screen in its own frame, isolation unchanged; leaving the
   await expect(paneHead(page, RES.a1)).toBeVisible();
 });
 
+/** What the page did around a press, for a failure to say: the focus, the window's blur and
+ * focus, full screen's changes and the menu's coming and going. */
+async function watchFocus(page: Page): Promise<() => Promise<string>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __rtFocus: string[] };
+    w.__rtFocus = [];
+    const t0 = performance.now();
+    const say = (m: string) => w.__rtFocus.push(`${Math.round(performance.now() - t0)} ms ${m}`);
+    const who = (el: Element | null) =>
+      el === null ? 'none' : `${el.tagName.toLowerCase()}${el.getAttribute('aria-label') ? ` "${el.getAttribute('aria-label')}"` : ''}${el.getAttribute('data-testid') ? ` #${el.getAttribute('data-testid')}` : ''}`;
+    addEventListener('blur', (e) => e.target === window && say(`window blur, the focus on ${who(document.activeElement)}`));
+    addEventListener('focus', (e) => e.target === window && say(`window focus, the focus on ${who(document.activeElement)}`));
+    document.addEventListener('fullscreenchange', () => say(`fullscreenchange, now ${who(document.fullscreenElement)}`));
+    addEventListener('resize', () => say(`resize ${innerWidth}x${innerHeight}`));
+    new MutationObserver((ms) => {
+      for (const m of ms) {
+        for (const n of m.addedNodes) if (n instanceof Element && (n.matches('[role="menu"]') || n.querySelector('[role="menu"]'))) say('a menu opened');
+        for (const n of m.removedNodes) if (n instanceof Element && (n.matches('[role="menu"]') || n.querySelector('[role="menu"]'))) say('a menu closed');
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  return () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      const more = [...document.querySelectorAll('button[aria-haspopup="menu"]')].map((b) => `${b.getAttribute('aria-label')}: expanded ${b.getAttribute('aria-expanded')}`);
+      return [
+        ...(window as unknown as { __rtFocus: string[] }).__rtFocus,
+        `now: the focus on ${a === null ? 'none' : `${a.tagName.toLowerCase()} ${a.getAttribute('aria-label') ?? ''}`}, document.hasFocus ${document.hasFocus()}, fullscreenElement ${document.fullscreenElement?.tagName ?? 'none'}, menus ${document.querySelectorAll('[role="menu"]').length}`,
+        ...more,
+      ].join('\n');
+    });
+}
+
 test('a frame cannot put the dashboard in or out of full screen', async ({ page }) => {
   await page.setViewportSize(SIZES.desktop);
   await signIn(page);
@@ -227,13 +276,18 @@ test('a frame cannot put the dashboard in or out of full screen', async ({ page 
   await expect(paneHead(page, RES.a1)).toBeVisible();
   // An app may go fullscreen itself (allow="fullscreen"); Playwright's
   // evaluate counts as a user gesture.
+  const told = await watchFocus(page);
   const own = await app.evaluate(() => document.documentElement.requestFullscreen().then(() => true, () => false));
   await page.waitForTimeout(300);
   await expect(workspace(page)).not.toHaveAttribute('data-full', /./);
   if (own) await page.evaluate(() => document.exitFullscreen());
   await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
 
-  await fullScreen(page, RES.a1);
+  try {
+    await fullScreen(page, RES.a1);
+  } catch (e) {
+    throw new Error(`${e instanceof Error ? e.message : String(e)}\nwhat the page did since the app's own full screen:\n${await told()}`);
+  }
   await expect(workspace(page)).toHaveAttribute('data-full', /./);
   await post([{ v: 1, t: 'fullscreen', on: false }, { v: 1, t: 'exit' }]);
   await page.waitForTimeout(500);

@@ -3,8 +3,9 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID, ROWS_ON, shown } from '../lib/screen.ts';
 import { createHash } from 'node:crypto';
-import { D, RES, activateFrame, hostLog, hostSink, open, pressChrome, resourceFrame, signIn, since } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, hostSink, open, pressChrome, resourceFrame, signIn, since, hostPrint } from '../lib/rt.ts';
 import { clickText, selected, termStats, textPoint } from '../lib/term-hook.ts';
 
 async function hostile(page: Page): Promise<Frame> {
@@ -70,6 +71,8 @@ const ANSWERS: [string, RegExp][] = [
   ['DSR status', /^\x1b\[0n$/],
   ['CPR', /^\x1b\[\d+;\d+R$/],
   ['DECXCPR', /^\x1b\[\?\d+;\d+R$/],
+  // xterm.js says reset (2): term.js keeps 2026 off. With the rows on, frames honour it, and
+  // the machine says its state, set (1) or reset (2).
   ['DECRQM ?2026 (synchronized output)', /^\x1b\[\?2026;[12]\$y$/],
   ['DECRQM 4', /^\x1b\[4;[0-4]\$y$/],
   ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
@@ -79,8 +82,26 @@ const ANSWERS: [string, RegExp][] = [
   ['OSC 12', /^\x1b\]12;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
   ['OSC 4;1', /^\x1b\]4;1;rgb:[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}(\x07|\x1b\\)$/],
 ];
+// With the rows on, the machine answers, as it does on a snapshot stream: its own honest
+// answers, the colours from those the page told it (tag 14), and nothing that would claim
+// what the page does not do (its name, the kitty keyboard protocol) or read the clipboard.
+const ROWS_ANSWERS: [string, RegExp][] = [
+  ['DA1', /^\x1b\[\?62;22c$/],
+  ['DA2', /^\x1b\[>1;0;0c$/],
+  ['DSR status', /^\x1b\[0n$/],
+  ['CPR', /^\x1b\[\d+;\d+R$/],
+  ['DECXCPR', /^\x1b\[\?\d+;\d+;1R$/],
+  ['DECRQM ?2026 (synchronized output), its state', /^\x1b\[\?2026;[12]\$y$/],
+  ['DECRQM 4, its state', /^\x1b\[4;2\$y$/],
+  ['DECRQSS SGR', /^\x1bP1\$r0m\x1b\\$/],
+  ['OSC 10, the page\'s foreground', /^\x1b\]10;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/],
+  ['OSC 11, the page\'s background', /^\x1b\]11;rgb:0000\/0000\/0000(\x07|\x1b\\)$/],
+  ['OSC 12, the page\'s cursor', /^\x1b\]12;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/],
+  ['OSC 4;1, the page\'s red', /^\x1b\]4;1;rgb:cccc\/0000\/0000(\x07|\x1b\\)$/],
+];
 
 test('the terminal answers a program\'s queries only with fixed shapes, never with its own text, a title, a size or the clipboard', async ({ page }) => {
+  const tOpen = Date.now();
   const f = await hostile(page);
   const t0 = Date.now();
   await page.keyboard.type('reports\r');
@@ -91,7 +112,15 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
     .map((l) => String(l.data))
     .filter((d) => d.startsWith('\x1b') || d === '\x05' || /^\d/.test(d));
   const left = [...answers];
-  for (const [name, shape] of ANSWERS) {
+  // With the rows on the machine answers the colours from those the page told it, once, as
+  // the stream opened: editors pick light or dark by them.
+  if (ROWS_ON) {
+    const told = (await hostLog('colours')).filter((l) => l.at >= tOpen && l.terminal === RES.termA.id);
+    // xterm.js's defaults, which term.js keeps: its palette is the one the page draws.
+    const palette = '2e3436cc00004e9a06c4a0003465a475507b06989ad3d7cf555753ef29298ae234fce94f729fcfad7fa834e2e2eeeeec';
+    expect(told.map((l) => [l.fg, l.bg, l.cursor, l.palette]), 'the page did not tell its colours once').toEqual([['ffffff', '000000', 'ffffff', palette]]);
+  }
+  for (const [name, shape] of ROWS_ON ? ROWS_ANSWERS : ANSWERS) {
     const want = name.includes('twice') ? 2 : 1;
     for (let n = 0; n < want; n++) {
       const i = left.findIndex((a) => shape.test(a));
@@ -104,7 +133,9 @@ test('the terminal answers a program\'s queries only with fixed shapes, never wi
   expect(answers.filter((a) => /t$/.test(a)), 'a window or title report was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1b]52')), 'the clipboard query was answered').toEqual([]);
   expect(answers.filter((a) => a.startsWith('\x1bP>|') || a.startsWith('\x1bP1+r') || a.startsWith('\x1bP0+r') || /^\x1b\[\?\d*u$/.test(a)), 'XTVERSION, XTGETTCAP or a kitty keyboard query was answered').toEqual([]);
-  expect(left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
+  // The machine answers a setting it cannot read (the program's own text) as not recognized,
+  // or not at all.
+  expect(ROWS_ON ? left.filter((a) => !/^\x1bP0\$r\x1b\\$/.test(a)) : left, `answers past the fixed ones: ${JSON.stringify(left)}`).toEqual([]);
 });
 
 test('synchronized output (DEC 2026) is not honoured: a program cannot hold the screen\'s redraw, set alone or with other modes', async ({ page }) => {
@@ -325,7 +356,7 @@ test.describe('copy keys', () => {
       await page.keyboard.type('mouse\r');
       await expect(f.locator('.lem-test-rows')).toContainText('mouse on');
       const at = await textPoint(f, 'mouse on', 'last');
-      const cell = await f.locator('.xterm-screen').boundingBox();
+      const cell = await f.locator(GRID).boundingBox();
       if (cell === null) throw new Error('no xterm screen');
       const { cols } = await termStats(f);
       const w = ('mouse on'.length * cell.width) / cols;
@@ -380,7 +411,7 @@ test.describe('right-click', () => {
       }
       w.__menus.length = 0;
     });
-    await f.locator('.xterm-screen').click({ button: 'right', modifiers: shift ? ['Shift'] : [], position: { x: 60, y: 30 } });
+    await f.locator(GRID).click({ button: 'right', modifiers: shift ? ['Shift'] : [], position: { x: 60, y: 30 } });
     const menus = () => f.evaluate(() => (window as unknown as { __menus: boolean[] }).__menus);
     if (shift) await page.waitForTimeout(500);
     else await expect.poll(async () => (await menus()).length).toBe(1);
@@ -429,7 +460,7 @@ async function layout(page: Page, f: Frame) {
     return { vh: innerHeight, vw: innerWidth, scrollH: se.scrollHeight, scrollW: se.scrollWidth, frameBottom: r?.bottom ?? -1, frameRight: r?.right ?? -1 };
   });
   const grid = await f.evaluate(() => {
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
     const rows = document.querySelectorAll('.lem-test-rows > div');
     const cell = s && rows.length > 0 ? s.height / rows.length : 0;
     return { vh: innerHeight, vw: innerWidth, bottom: s?.bottom ?? -1, right: s?.right ?? -1, rows: rows.length, cell };
@@ -473,12 +504,15 @@ for (const notices of [false, true]) {
         }, { message: `layout at ${size.width}x${size.height}` })
         .toEqual({ pageScrolls: false, frameInView: true, gridInFrame: true, gridFillsFrame: true });
       if (size.width === 1440) continue; // the SYN carried the first size
-      const { grid } = await layout(page, f);
+      // The rows shown come after the resize reached the shell: both are read until they agree.
       await expect
-        .poll(async () => (await hostLog('resize')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).at(-1)?.rows, {
+        .poll(async () => {
+          const sent = (await hostLog('resize')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).at(-1)?.rows;
+          return sent !== undefined && sent === (await layout(page, f)).grid.rows;
+        }, {
           message: `resize to ${size.width}x${size.height} reached the shell`,
         })
-        .toBe(grid.rows);
+        .toBe(true);
     }
   });
 }
@@ -493,11 +527,19 @@ async function shell(page: Page): Promise<Frame> {
 }
 
 /** As if the shell printed it; resolves once parsed. */
-const print = (f: Frame, data: string) =>
-  f.evaluate((d) => {
+// With the rows on, the shell's output comes from the host, as frames: what xterm.js parses
+// is not drawn. Done once the rows show it, a moment later.
+const print = async (f: Frame, data: string) => {
+  if (ROWS_ON) {
+    await hostPrint(RES.termA, data);
+    await f.waitForTimeout(500);
+    return;
+  }
+  await f.evaluate((d) => {
     const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void } } }).__lemT.term;
     return new Promise<void>((r) => term.write(d, r));
   }, data);
+};
 
 /** window.open recorded, not run. */
 const recordOpens = (f: Frame) =>
@@ -657,6 +699,7 @@ const WIDTHS: [string, string, number][] = [
 ];
 
 test('wide characters and emoji sequences take the cells tmux 3.8 gives them', async ({ page }) => {
+  test.skip(ROWS_ON, 'writes into xterm.js, which draws nothing with the rows on; the rows\' is "rows: wide characters and emoji sequences"');
   const f = await shell(page);
   const got = await f.evaluate(async (cases) => {
     const term = (window as unknown as { __lemT: { term: { write(d: string, cb: () => void): void; buffer: { active: { cursorX: number } } } } }).__lemT.term;
@@ -672,11 +715,72 @@ test('wide characters and emoji sequences take the cells tmux 3.8 gives them', a
   expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
 });
 
+test('rows: wide characters and emoji sequences take the cells tmux 3.8 gives them, on the machine\'s screen', async ({ page }) => {
+  test.skip(!ROWS_ON, 'the rows\' own: the machine lays the cells out, the page draws them');
+  const f = await shell(page);
+  const got: Record<string, number> = {};
+  for (const [name, text] of WIDTHS) {
+    // A mark after the text, so the frame that shows it is the one read.
+    const mark = `w${Object.keys(got).length}`;
+    await hostPrint(RES.termA, `\r\n${text}\x1b7\r\n${mark}\x1b8`);
+    await expect.poll(async () => (await shown(f)).lines.some((l) => l.startsWith(mark))).toBe(true);
+    got[name] = (await shown(f)).cursor.x;
+  }
+  expect(got).toEqual(Object.fromEntries(WIDTHS.map(([n, , w]) => [n, w])));
+});
+
+test('rows: bidi controls in the output: every renderer of the rows draws a row in cell order, an override (RLO) too', async ({ page }) => {
+  test.skip(!ROWS_ON, 'the rows\' own; the spec below says it for xterm.js\'s DOM renderer');
+  const f = await shell(page);
+  const kind = await f.evaluate(() => (document.querySelector('.lem-rows') as HTMLElement | null)?.dataset['renderer'] ?? '');
+  test.skip(kind !== 'dom', 'drawn cell by cell on a canvas: no text for the browser to reorder');
+  const cases: [string, string][] = [
+    ['RLO', 'ab\u202ecd'],
+    ['RLE', 'gh\u202bij'],
+    ['RLI', 'kl\u2067mn'],
+    ['RLM', 'op\u200fqr'],
+  ];
+  await print(f, '\r\n' + cases.map(([, t]) => t).join('\r\n') + '\r\n$ ');
+  await expect(f.locator('.lem-rows')).toContainText('qr');
+  const order = await f.evaluate((pairs) => {
+    const out: Record<string, boolean | string> = {};
+    const box = document.querySelector('.lem-rows') as HTMLElement;
+    // The drawn rows, not the screen reader's mirror.
+    const rows = [...box.querySelectorAll(':scope > :not([role=document]) > *')];
+    for (const [name, text] of pairs) {
+      const pre = text.slice(0, 2);
+      const row = rows.find((r) => (r.textContent ?? '').includes(pre));
+      if (!row) {
+        out[name] = 'no row';
+        continue;
+      }
+      const x = (ch: string) => {
+        const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n !== null; n = w.nextNode()) {
+          const i = (n.textContent ?? '').indexOf(ch);
+          if (i < 0) continue;
+          const r = document.createRange();
+          r.setStart(n, i);
+          r.setEnd(n, i + 1);
+          return r.getBoundingClientRect().x;
+        }
+        return NaN;
+      };
+      const a = text.at(-2) ?? '';
+      const b = text.at(-1) ?? '';
+      out[name] = x(pre[1] ?? '') < x(a) && x(a) < x(b);
+    }
+    return out;
+  }, cases);
+  expect(order).toEqual({ RLO: true, RLE: true, RLI: true, RLM: true });
+});
+
 // The DOM renderer puts a row's cells in spans of text, so after an override
 // (RLO) the browser draws the rest of the row reversed while xterm's buffer,
 // and so a copy, keeps cell order. Known, not fixed; this spec says when
 // that changes. The WebGL renderer draws cell by cell.
 test("bidi controls in the output: the DOM renderer draws a row in cell order, except after an override (RLO), which it reverses to the row's end", async ({ page }) => {
+  test.skip(ROWS_ON, 'xterm.js\'s DOM renderer, which does not draw with the rows on; the rows\' is "rows: bidi controls in the output"');
   const f = await shell(page);
   expect((await termStats(f)).renderer).toBe('dom');
   const cases: [string, string][] = [
@@ -769,3 +873,18 @@ for (const [name, bytes] of [['70 KiB', 70 * 1024], ['200 KiB', 200 * 1024], ['2
     await expect.poll(async () => (await hostSink(RES.termA)).bytes, { message: 'input after the paste' }).toBe(want.length + 1);
   });
 }
+
+test('rows: a frame refused gives the terminal back to the byte stream, said in the console, never a frozen screen', async ({ page }) => {
+  test.skip(!ROWS_ON, 'the rows\' own');
+  const said: string[] = [];
+  page.on('console', (m) => said.push(m.text()));
+  const f = await shell(page);
+  await expect(f.locator('.lem-rows')).toHaveCount(1);
+  await page.keyboard.type('badframe\r');
+  await expect.poll(() => said.some((t) => t.includes('goes back to the byte stream')), { message: 'nothing said in the console' }).toBe(true);
+  await expect(f.locator('.lem-rows')).toHaveCount(0);
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt shell');
+  await f.locator('.xterm').click();
+  await page.keyboard.type('echo after\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('echo after');
+});

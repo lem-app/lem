@@ -1,0 +1,8 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (c) 2025 Lem
+ */
+html, body { margin: 0; background: #000; }
+#t { position: absolute; left: 0; top: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; }
+#t > div { position: relative; }
+#t.hidden { display: none; }

@@ -10,6 +10,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, hostLog, open, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, cellOf, grid, type Pt } from '../lib/touch.ts';
 import { selected } from '../lib/term-hook.ts';
+import { ROWS_ON } from '../lib/screen.ts';
 
 const termA = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
 const typedSince = async (t0: number) => termA(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
@@ -84,7 +85,7 @@ const under = (f: Frame, p: Pt) =>
     if (!(e instanceof HTMLElement)) return null;
     const cs = getComputedStyle(e);
     const r = e.getBoundingClientRect();
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
     return {
       layer: e.classList.contains('lem-paste-layer'),
       tag: e.tagName,
@@ -330,7 +331,9 @@ for (const [name, device] of [
       const x = g.left + g.width / 2;
       await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 2.5 * ch + 15.5 * ch }, { steps: 20 });
       expect(await focusIs(f), 'a drag left the system\'s menu open').toBe('none');
-      await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
+      // xterm.js scrolls its own scrollback; the rows open the history view over the screen.
+      if (ROWS_ON) await expect(f.locator('.lem-history')).toBeVisible();
+      else await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
       await page.waitForTimeout(300);
       expect(JSON.stringify(await typedSince(t)), 'a tap, the menu or the drag typed something').toBe('""');
     });
@@ -501,7 +504,9 @@ for (const [name, device] of [
       const x = g.left + g.width / 2;
       await finger.drag({ x, y: g.top + 2.5 * ch }, { x, y: g.top + 2.5 * ch + 15.5 * ch }, { steps: 20 });
       await expect(bar(f)).toBeHidden();
-      await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
+      // xterm.js scrolls its own scrollback; the rows open the history view over the screen.
+      if (ROWS_ON) await expect(f.locator('.lem-history')).toBeVisible();
+      else await expect(f.locator('.lem-test-rows')).not.toContainText('line-200');
       expect(JSON.stringify(await typedSince(t)), 'the drag typed something').toBe('""');
     });
 
@@ -538,7 +543,8 @@ for (const [name, device] of [
 
     for (const [where, field] of [['the bar\'s field', BAR_FIELD], ['the field over the grid', LAYER]] as const) test(`a paste at ${where} while the history view is stale reaches nothing`, async ({ page, browserName }) => {
       const { f, finger } = await shell(page, browserName);
-      await run(page, f, 'alt', 'alt screen');
+      // tmux keeps its shell on the alternate screen; the rows' history is the primary screen's.
+      if (!ROWS_ON) await run(page, f, 'alt', 'alt screen');
       const g = await grid(f);
       const ch = g.height / g.rows;
       const x = g.left + g.width / 2;

@@ -140,6 +140,8 @@ export interface ConnectionDeps {
   transport?: Transport;
   copy?: ProgramCopy;
   guest?: { shareId: string };
+  // Whether this device chose the new terminal renderer, read as each frame starts.
+  rows?: () => boolean;
   path?: string;
   // The frame is asked whether it still runs, and loaded again when it is silent. For a pane of
   // the dashboard: a resource's own tab has no words for it.
@@ -482,6 +484,7 @@ export class ResourceConnection {
       ...(this.d.copy?.off(this.d.machineId) === true || this.d.guest !== undefined
         ? { copy_off: true }
         : {}),
+      ...(this.d.rows?.() === true ? { rows: true } : {}),
     };
   }
 

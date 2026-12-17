@@ -23,6 +23,21 @@ describe('ResourceConnection', () => {
     expect(s.sent).toEqual([{ type: 'connection.open', cid: base.cid }]);
   });
 
+  it("a terminal's init says rows: true only while this device has the new terminal renderer on, read as the frame starts", async () => {
+    const init = async (rows?: () => boolean) => {
+      const s = setup(base, rows === undefined ? {} : { rows });
+      void s.conn.start(document.createElement('div'));
+      s.frame({ v: 1, t: 'ready', build: BUILD });
+      await flush();
+      const m = s.posted.find((x) => x.t === 'init');
+      s.conn.close();
+      return m;
+    };
+    expect(await init(() => true)).toMatchObject({ kind: 'terminal', rows: true });
+    expect(await init(() => false)).not.toHaveProperty('rows');
+    expect(await init()).not.toHaveProperty('rows');
+  });
+
   it("a terminal's init says whether its engine takes touch scroll, by the engine's version", async () => {
     const init = async (engineVersion?: string) => {
       const s = setup(base, engineVersion === undefined ? {} : { engineVersion });

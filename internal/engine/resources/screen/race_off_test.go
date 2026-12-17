@@ -6,3 +6,6 @@
 package screen
 
 const raceBuild = false
+
+// raceShare is how many of n random cases a test takes in this build.
+func raceShare(n int) int { return n }

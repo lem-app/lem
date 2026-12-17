@@ -8,6 +8,7 @@
 
 import type { CDPSession, Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID } from '../lib/screen.ts';
 import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn } from '../lib/rt.ts';
 import { clickText, selected } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
@@ -244,7 +245,7 @@ test('a view takes no capital, and its keypress is left to the browser', async (
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);
   await activateFrame(page, f);
-  await f.locator('.xterm-screen').click();
+  await f.locator(GRID).click();
   await presses(f);
   await page.keyboard.type('A B');
   expect(await presses(f)).toEqual(['A kept', '  kept', 'B kept']);

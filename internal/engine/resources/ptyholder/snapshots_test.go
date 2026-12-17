@@ -156,7 +156,12 @@ func TestASnapshotOnItsWayAtTheShellsExitIsLetGo(t *testing.T) {
 	}
 	// More output than may wait for one subscriber: the viewer falls behind, its snapshot
 	// still on its way.
-	run(t, ty, f, `head -c 3000000 /dev/zero | tr '\0' x; echo; echo flooded$((2))`, "flooded2")
+	// The stand-in's snapshot carries no text: what came by snapshot is known by its count.
+	from, _ := f.state()
+	if err := ty.Input([]byte("head -c 3000000 /dev/zero | tr '\\0' x; echo; echo flooded$((2))\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the flood", func() bool { n, _ := f.state(); return n >= from+3000000 })
 	if err := ty.Input([]byte("exit\n")); err != nil {
 		t.Fatal(err)
 	}

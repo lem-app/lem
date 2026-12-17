@@ -27,25 +27,42 @@ test('a link to an app path waits for an armed click; nothing reaches the app be
   const card = p.getByTestId('own-tab-confirm');
   await expect(card).toBeVisible({ timeout: 30_000 });
   const go = card.getByRole('button', { name: 'Open', exact: true });
+  // A press that was taken asks for the land page; one the confirm page refused asks nothing.
+  let landAsked = false;
+  context.on('request', (r) => {
+    if (r.isNavigationRequest() && new URL(r.url()).pathname === '/__lem/tab/land') landAsked = true;
+  });
   for (let i = 0; ; i++) {
     await expect(go).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
     // Pausing ahead runs only the dashboard's timers: the shell is not loaded yet.
     await context.clock.pauseAt((await p.evaluate(() => Date.now())) + 1000);
-    await go.click();
+    // Not waiting for the bounce the press starts: WebKit may never commit it, and the waits
+    // below tell that stall from a refused press.
+    await go.click({ noWaitAfter: true });
     // A focus the engine delivers as the page activates can restart the arm's
     // wait and refuse the press; then it arms again on a running clock.
     if (await card.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true, () => false)) break;
+    // The bounce went and has not committed: the card stays up over a stall, below.
+    if (landAsked) break;
     if (i === 2) throw new Error('the confirm page refused three armed presses');
     await context.clock.resume();
   }
   // A bounce WebKit never finishes is retried on the dashboard's clock (at 6,
-  // 18 and 42 s), which is paused: run it past each retry.
+  // 18 and 42 s), which is paused: run it past each retry. Not with
+  // context.clock: Playwright moves the clock only in frames with no
+  // navigation pending, and the stalled page has one that never ends, so its
+  // timers never ran. The page's own clock is moved from inside it; the ask
+  // again then leaves the page, which ends the evaluation.
   for (let i = 0; i < 4; i++) {
     try {
       await p.waitForURL((u) => !u.pathname.startsWith('/tab/'), { timeout: 8_000 });
       break;
     } catch {
-      if (new URL(p.url()).pathname.startsWith('/tab/')) await context.clock.runFor(12_000);
+      if (new URL(p.url()).pathname.startsWith('/tab/')) {
+        await p
+          .evaluate((ms) => (globalThis as unknown as { __pwClock: { controller: { runFor(ms: number): Promise<void> } } }).__pwClock.controller.runFor(ms), 12_000)
+          .catch(() => undefined);
+      }
     }
   }
   // A bounce that never commits is a WebKit stall, not a path gone on without

@@ -1,0 +1,13 @@
+# Build context for web/tests-draw/Dockerfile.
+*
+!go.mod
+!go.sum
+!internal/
+!protocol/vectors/rows-v1.json
+!protocol/vectors/rows-history-v1.json
+!protocol/vectors/wire/terminal-frames-copy.json
+!web/tests-draw/
+!web/tests-runtime/tests/package.json
+!web/tests-runtime/tests/pnpm-lock.yaml
+**/node_modules
+web/tests-draw/out

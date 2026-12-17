@@ -241,13 +241,19 @@ type term struct {
 	// The size last asked for and not yet looked at, and whether a goroutine is at it.
 	sizeAsk *sizeAsk
 	sizing  bool
-	// The copies passed on since copyAt.
-	copies   int
-	copyAt   time.Time
-	running  bool
-	lost     bool
-	exitCode *int
-	signal   string
+	// The copies passed on since copyAt, and whether word of one too long was.
+	copies  int
+	tooLong bool
+	copyAt  time.Time
+	running bool
+	lost    bool
+	// When a bell last went to subscribers of frames (rows.go).
+	bellAt time.Time
+	// A guest's find runs (history.go): one at a time a terminal, and when the last began.
+	guestFind   bool
+	guestFindAt time.Time
+	exitCode    *int
+	signal      string
 
 	// life orders the collecting of the shell against every signal sent by number. The shell
 	// is collected only with life held, so while life is held and reaped is false the shell,
@@ -285,6 +291,10 @@ type sub struct {
 	view    bool
 	// The engine attached it for a guest.
 	guest bool
+	// Sent frames of the screen in place of snapshots and output (rows.go), and answers of
+	// history and find (history.go); set before run.
+	rows  *rowPump
+	asker *asker
 
 	// All under t.mu.
 	// A snapshot on its way: sent before anything in q, and never dropped for it. shotAt is
@@ -525,9 +535,10 @@ func (s *sub) poke() {
 
 // drop frees the output that waits for s. A snapshot on its way stays.
 func (s *sub) drop() {
-	s.count(-s.queued)
-	s.t.srv.charge(-s.queued)
-	s.q, s.queued = nil, 0
+	keep, kept := s.answers()
+	s.count(-(s.queued - kept))
+	s.t.srv.charge(-(s.queued - kept))
+	s.q, s.queued = keep, kept
 }
 
 // A subscriber that cannot be given what comes next loses what waits for it and is owed a
@@ -535,6 +546,10 @@ func (s *sub) drop() {
 // has it.
 func (s *sub) fallBehind() {
 	s.drop()
+	if s.rows != nil {
+		// Frames are made of the screen as it stands: nothing is owed.
+		return
+	}
 	s.stale, s.staleSince, s.held = true, time.Now(), false
 	s.poke()
 }
@@ -543,7 +558,7 @@ func (s *sub) fallBehind() {
 func (t *term) dropViewer() bool {
 	var most *sub
 	for s := range t.subs {
-		if s.view && !s.gone && s.queued > 0 && (most == nil || s.queued > most.queued) {
+		if s.view && !s.gone && s.droppable() > 0 && (most == nil || s.droppable() > most.droppable()) {
 			most = s
 		}
 	}
@@ -820,17 +835,27 @@ func (t *term) feed(p []byte) {
 	}
 	fs := outFrames(out)
 	copies := t.copyFrames(e.Clipboard)
+	bell := t.rang(e.Bells)
 	// Typists first: what they need, viewers make room for.
 	for _, view := range []bool{false, true} {
 		for s := range t.subs {
 			if s.view != view {
 				continue
 			}
-			if s.stale {
+			if s.rows != nil {
+				// A frame may be due: the screen has the output.
+				s.poke()
+				if bell {
+					s.ring()
+				}
+			} else if s.stale {
 				s.poke() // a snapshot may be possible now
 				continue
 			}
 			for _, f := range fs {
+				if s.rows != nil {
+					break
+				}
 				t.offer(s, f, false)
 			}
 			if view {
@@ -853,10 +878,19 @@ func (t *term) copyFrames(texts [][]byte) [][]byte {
 		return nil
 	}
 	if now := time.Now(); now.Sub(t.copyAt) >= copyWindow {
-		t.copyAt, t.copies = now, 0
+		t.copyAt, t.copies, t.tooLong = now, 0, false
 	}
 	var fs [][]byte
 	for _, text := range texts {
+		if len(text) == 0 {
+			// Word of a copy too long to take: one in a copyWindow, and nothing of what
+			// real copies are allowed.
+			if !t.tooLong {
+				t.tooLong = true
+				fs = append(fs, frame(msgCopy, text))
+			}
+			continue
+		}
 		if t.copies >= copyBurst || len(text) > MaxFrame {
 			continue
 		}
@@ -1149,6 +1183,25 @@ func (s *sub) run() {
 			s.q = s.q[1:]
 			s.queued -= int64(len(f))
 			s.writing, s.writingSnap = int64(len(f)), false
+		case s.rows != nil && !s.last:
+			t.mu.Unlock()
+			p, wait := s.rowsNext(false)
+			if p != nil {
+				_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+				if _, err := s.conn.Write(p); err != nil {
+					return
+				}
+				continue
+			}
+			var retry <-chan time.Time
+			if wait > 0 {
+				retry = time.After(wait)
+			}
+			select {
+			case <-s.wake:
+			case <-retry:
+			}
+			continue
 		default:
 			if s.wholeDue(time.Now()) {
 				// Sent the screen alone while it was behind, it has kept up since: what it
@@ -1241,13 +1294,16 @@ func (s *sub) close() {
 			s.letGo()
 		}
 		delete(t.subs, s)
+		t.leftUse(s)
 	}
 	t.mu.Unlock()
 	_ = s.conn.Close()
 	s.poke()
 }
 
-func (t *term) subscribe(conn net.Conn, view, guest bool) (*sub, *Error) {
+// subscribe adds a subscriber. as, when not nil, makes it what it is before any other can
+// see it: one of frames is never owed a snapshot, not even by an exit that comes at once.
+func (t *term) subscribe(conn net.Conn, view, guest bool, as func(*sub)) (*sub, *Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.scr == nil {
@@ -1264,6 +1320,9 @@ func (t *term) subscribe(conn net.Conn, view, guest bool) (*sub, *Error) {
 		return nil, errf(CodeExhausted, "the terminal has %d subscribers", len(t.subs))
 	}
 	s := &sub{t: t, conn: conn, view: view, guest: guest, stale: true, staleSince: time.Now(), wake: make(chan struct{}, 1)}
+	if as != nil {
+		as(s)
+	}
 	t.subs[s] = struct{}{}
 	return s, nil
 }
@@ -1351,10 +1410,18 @@ type sizeAsk struct {
 func (t *term) resize(cols, rows uint16, from *sub) {
 	cols, rows = clampSize(cols), clampSize(rows)
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.scr == nil || !t.running {
+		// Nobody is told of a size not taken here, so the log is where it is seen; the terminal
+		// does not wait for whoever reads it.
+		why := "it has no screen"
+		if !t.running {
+			why = "it is not running"
+		}
+		t.mu.Unlock()
+		t.srv.logf("holder: %s: a resize to %dx%d is not taken: %s", t.id, cols, rows, why)
 		return
 	}
+	defer t.mu.Unlock()
 	if t.sizeAsk == nil {
 		t.sizeAsk = &sizeAsk{}
 	}
@@ -1443,6 +1510,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 		}
 	}
 	if err != nil {
+		t.srv.logf("holder: %s: a resize to %dx%d is refused, %dx%d kept: %v", t.id, a.cols, a.rows, wasCols, wasRows, err)
 		kept()
 		return
 	}
@@ -1715,10 +1783,12 @@ func (t *term) wait() {
 		done()
 	}
 	bye := jsonFrame(msgExit, exitMsg{ExitCode: t.exitCode, Signal: t.signal})
+	finals := t.lastFrames()
 	for s := range t.subs {
 		if s.last {
 			continue // the screen failed in a snapshot, and said so to every subscriber
 		}
+		t.sendLast(s, finals[s])
 		if s.stale {
 			// Still owed the screen: a guest that had no room for it, or one the screen had
 			// none to give. It is never told of the exit in place of the screen: what it has

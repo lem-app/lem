@@ -7,6 +7,7 @@ import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
 import { noticeText } from '@/components/MachineNotices';
+import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { SettingsPage } from './SettingsPage';
 
 const NOW = Date.now();
@@ -104,6 +105,27 @@ describe('Settings & security', () => {
     expect(items[1]?.textContent).toMatch(/^Machine laptop approved /);
     expect(screen.getByText('The 2 most recent.')).toBeTruthy();
     expect(screen.getByText(/^Not you\? Remove the machine, sign out everywhere/)).toBeTruthy();
+  });
+});
+
+describe('the new terminal renderer', () => {
+  it('is off unless chosen, a switch of this device kept in its storage, and off again when turned off', async () => {
+    localStorage.clear();
+    renderWith();
+    const sw = screen.getByRole('switch', { name: 'New terminal renderer' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(newRendererOn()).toBe(false);
+    fireEvent.click(sw);
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(localStorage.getItem(RENDERER_KEY)).toBe('rows');
+    expect(newRendererOn()).toBe(true);
+    fireEvent.click(sw);
+    expect(newRendererOn()).toBe(false);
+    expect(localStorage.getItem(RENDERER_KEY)).toBeNull();
+    // Anything but the one word stored is off.
+    localStorage.setItem(RENDERER_KEY, 'true');
+    expect(newRendererOn()).toBe(false);
+    localStorage.clear();
   });
 });
 

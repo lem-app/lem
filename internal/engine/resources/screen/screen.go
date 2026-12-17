@@ -96,7 +96,7 @@ const (
 	// What a cell of the screen is reckoned to cost, both screens together
 	// and with room for its styles.
 	cellBytes = 40
-	// Clipboard writes kept until Effects is called; then the oldest go.
+	// Clipboard writes kept until Effects is called; then those after the first go, oldest first.
 	copiesMax = 4
 )
 
@@ -147,6 +147,8 @@ type Pool struct {
 	now     func() time.Time
 	// For the tests: called with a terminal at the named place, to fail there.
 	planted func(where string, t *term)
+	// Guards planted: a test plants while terminals' own goroutines run.
+	planting sync.RWMutex
 }
 
 // take counts n more bytes against the machine's limit, unless that would
@@ -166,8 +168,11 @@ func (p *Pool) take(n uint64) bool {
 func (p *Pool) give(n uint64) { p.held.Add(-int64(n)) }
 
 func (p *Pool) plant(where string, t *term) {
-	if p.planted != nil {
-		p.planted(where, t)
+	p.planting.RLock()
+	planted := p.planted
+	p.planting.RUnlock()
+	if planted != nil {
+		planted(where, t)
 	}
 }
 
@@ -373,14 +378,17 @@ type Effects struct {
 	// chose: device attributes, status and cursor position, a mode's or a
 	// setting's value, the terminal's name, a colour.
 	Reply []byte
-	// Each text the program asked to put on the clipboard. A request to
-	// read the clipboard is never an effect, and is never answered.
+	// Each text the program asked to put on the clipboard; an empty one is a
+	// write too long to take, of which only the fact is passed on. A request
+	// to read the clipboard is never an effect, and is never answered.
 	Clipboard [][]byte
 	// Set when the title changed; it may point at an empty string.
 	Title *string
 	// Set when the program's reported state changed: idle, working,
 	// blocked, done or error, or empty when it took its report back.
 	Status *string
+	// The bells the program rang.
+	Bells int
 }
 
 // A savedCursor is what DECSC saved on one of the two screens, as the
@@ -458,6 +466,21 @@ type Screen struct {
 	resting   bool
 	restUntil time.Time
 	rests     uint
+	// The row stream, from when a reader first asks for a frame.
+	frames atomic.Pointer[rowState]
+	// Characters given to the library for a frame before the stream would
+	// have, and where the cursor was before them (releaseHeld).
+	held         []byte
+	heldX, heldY int
+	// The bytes at the start of what the stream keeps that the library has.
+	early int
+	// Addresses of the rows, from when history or find is first asked for (history.go), and
+	// the times the terminal was begun again empty, counted or not: what was at an address
+	// before is not there after.
+	hist     *histState
+	restarts uint64
+	// Render states other than the frames' brought up to the terminal (rows.go).
+	renders uint64
 
 	used   atomic.Uint64
 	last   atomic.Uint64
@@ -526,6 +549,7 @@ type short string
 // terminal is begun again in a new instance (restart).
 func (s *Screen) clearFor(r any) {
 	s.faults.Add(1)
+	s.restarts++
 	s.saved = [2]savedCursor{}
 	s.skip()
 	faults := s.faults.Load()
@@ -564,12 +588,14 @@ func (s *Screen) restart(r any) { s.restartFor(r, true) }
 // terminal nearer to ending.
 func (s *Screen) restartFor(r any, counted bool) {
 	s.faults.Add(1)
+	s.restarts++
 	// The instance is never used again: whatever state the failure left
 	// in its memory goes with it. The compiled module is code alone and
 	// is shared untouched.
 	s.m.close()
 	s.m, s.t = nil, nil
 	s.saved, s.region = [2]savedCursor{}, s.region[:0]
+	s.held = nil
 	s.title, s.titleSet = "", s.title != ""
 	s.skip()
 	now := s.p.now()
@@ -695,6 +721,7 @@ func (s *Screen) skip() {
 	at := st.ground == len(st.lib)
 	s.off += uint64(len(st.lib))
 	st.lib, st.marks, st.seqAt, st.ground = st.lib[:0], st.marks[:0], 0, -1
+	s.early = 0
 	if at {
 		st.ground = 0
 	}
@@ -716,6 +743,9 @@ func (s *Screen) account() {
 	n += uint64(cap(s.st.out) + cap(s.st.lib) + cap(s.st.osc.text) + cap(s.st.osc.held) + len(s.title) + len(s.st.status))
 	for _, c := range s.st.copies {
 		n += uint64(cap(c))
+	}
+	if r := s.frames.Load(); r != nil {
+		n += uint64(r.builtBytes.Load())
 	}
 	s.used.Store(n)
 	over := s.m != nil && s.m.memBytes() > s.p.own()
@@ -773,13 +803,16 @@ func (s *Screen) Write(p []byte) (out []byte, ground uint64) {
 		s.guard(s.roomFor)
 		s.p.plant("piece", s.t)
 		s.guard(s.flushRoomy)
+		s.serveFrames()
 	}
 	s.guard(s.compact)
 	if s.dead {
 		return nil, s.ground
 	}
+	// The first copy and the newest are kept: the frame writes the first at once and the last
+	// of a burst after its pause, and what comes between is written by neither.
 	if n := len(s.st.copies); n > copiesMax {
-		s.st.copies = append(s.st.copies[:0], s.st.copies[n-copiesMax:]...)
+		s.st.copies = append(s.st.copies[:1], s.st.copies[n-copiesMax+1:]...)
 	}
 	s.last.Store(s.p.clock.Add(1))
 	s.account()
@@ -955,7 +988,10 @@ func (s *Screen) flush() {
 	if upto < 0 || (upto == 0 && !passed) {
 		return
 	}
-	fed := 0
+	// What a frame gave the library early is not given again.
+	fed := min(s.early, upto)
+	s.early -= fed
+	s.held = nil
 	later := st.marks[:0]
 	for _, mk := range st.marks {
 		if mk.at > upto {
@@ -1105,6 +1141,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 			return ErrFull
 		}
 	}
+	s.guard(s.histMoved)
 	// Before the library is asked: should the terminal's own instance fail,
 	// the terminal begins again at the size it is now meant to have.
 	wasCols, wasRows, was := s.cols, s.rows, s.budget
@@ -1128,6 +1165,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 		s.m.close()
 		s.m, s.t = m, t
 		taken = true
+		s.histMoved()
 		// xterm.js puts both screens' regions back to the whole screen.
 		s.region = s.region[:0]
 		_, y1 := s.t.cursor()
@@ -1169,6 +1207,7 @@ func (s *Screen) Resize(cols, rows uint16) (err error) {
 	if s.dead {
 		return s.fault
 	}
+	s.guard(s.relocateHeld)
 	s.spent = false
 	s.account()
 	return nil
@@ -1252,6 +1291,9 @@ func (s *Screen) Effects() Effects {
 		e.Reply = slices.Clone(s.m.reply)
 		s.m.reply = s.m.reply[:0]
 	}
+	if s.m != nil {
+		e.Bells, s.m.bells = s.m.bells, 0
+	}
 	if len(s.st.copies) > 0 {
 		e.Clipboard, s.st.copies = s.st.copies, nil
 	}
@@ -1278,6 +1320,7 @@ func (s *Screen) Close() {
 			s.m, s.t = nil, nil
 		}
 		s.st = stream{}
+		s.frames.Store(nil)
 		s.used.Store(0)
 		s.notOver()
 		s.p.give(besideMax)
@@ -1562,11 +1605,13 @@ func (s *Screen) moveIn(room uint64, more func(c *term) bool, grow bool) (moved,
 	s.configure(t, s.limit(s.budget))
 	s.capped = false
 	s.p.plant("rebuild", t)
+	s.histMoved()
 	// Answers the old instance still held go with the terminal.
 	m.reply = append(m.reply, s.m.reply...)
 	s.m.close()
 	s.m, s.t = m, t
 	moved = true
+	s.histMoved()
 	// The primary screen's saved row is counted from the top of the
 	// scrollback, which is now nearer: it moves by the rows that went, and
 	// one that was on a row that went is on the first there is. While the

@@ -5,9 +5,15 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID, ROWS_ON } from '../lib/screen.ts';
 import { D, RES, activateFrame, hostLog, open, pressChrome, resourceFrame, signIn, type HostLine } from '../lib/rt.ts';
 
 const mine = (l: HostLine[], t0: number) => l.filter((x) => x.at >= t0 && x.terminal === RES.termA.id);
+// With the rows on, history is the screen's own scrollback, asked for by address in pages (the
+// fake logs each ask with frames set); with them off, it is tmux's, opened, paged and closed.
+const asks = async (t0: number) => mine(await hostLog('history'), t0).filter((l) => l.frames === true);
+// An open: tmux's, or the rows' first ask, of one row, for where the history ends.
+const opened = async (t0: number) => (ROWS_ON ? (await asks(t0)).filter((l) => l.count === 1).length : mine(await hostLog('history'), t0).filter((l) => l.op === 1).length);
 const typedSince = async (t0: number) => mine(await hostLog('stdin'), t0).map((l) => String(l.data)).join('');
 
 /** termA at tmux's shell prompt (the alternate screen, no mouse tracking). */
@@ -27,14 +33,22 @@ async function prompt(page: Page): Promise<{ f: Frame; t0: number }> {
   await expect(f.locator('.lem-test-rows')).toContainText('$');
   await activateFrame(page, f);
   await f.locator('.xterm').click();
-  await page.keyboard.type('alt\r');
-  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  // tmux keeps the shell on the alternate screen; with the rows on, the shell's history is the
+  // primary screen's own scrollback, and the shell stays there: the fake prints its history
+  // lines into it.
+  if (!ROWS_ON) {
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  } else {
+    await page.keyboard.type('scrollback\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('history-1500');
+  }
   return { f, t0: Date.now() };
 }
 
 async function middle(f: Frame): Promise<{ x: number; y: number }> {
   const frame = await (await f.frameElement()).boundingBox();
-  const s = await f.locator('.xterm-screen').boundingBox();
+  const s = await f.locator(GRID).boundingBox();
   if (frame === null || s === null) throw new Error('no box');
   return { x: s.x + s.width / 2, y: s.y + s.height / 2 };
 }
@@ -66,8 +80,7 @@ test('a wheel at a shell prompt opens the history view: no keys to the shell, na
   // tmux's screen with no tracking: xterm would have sent Up (shell history).
   expect(JSON.stringify(await typedSince(t0)), 'the wheel typed into the shell').toBe('""');
   expect(mine(await hostLog('scroll'), t0), 'tag 5 was sent').toEqual([]);
-  const opens = mine(await hostLog('history'), t0).filter((l) => l.op === 1);
-  expect(opens.length).toBe(1);
+  await expect.poll(() => opened(t0)).toBe(1);
 
   const before = mine(await hostLog('history'), t0).length;
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -60);
@@ -76,8 +89,10 @@ test('a wheel at a shell prompt opens the history view: no keys to the shell, na
 
   await toStart(f);
   await expect(view(f).locator('.lem-hl').first()).toHaveText('history-1');
+  // tmux answers pages of any size; the rows' are at most 256 rows.
   const reqs = mine(await hostLog('history'), t0);
-  expect(reqs.filter((l) => l.op === 2).length, 'pages for 1500 lines').toBeLessThanOrEqual(4);
+  if (ROWS_ON) expect((await asks(t0)).length - 2, 'pages for 1500 lines').toBeLessThanOrEqual(Math.ceil(1500 / 256));
+  else expect(reqs.filter((l) => l.op === 2).length, 'pages for 1500 lines').toBeLessThanOrEqual(4);
   if (process.env.RT_SCREENS === '1' && test.info().project.name === 'chromium') {
     await view(f).locator('.lem-hl', { hasText: /^history-100$/ }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: './results/screens/history-desktop.png' });
@@ -91,7 +106,8 @@ test('a wheel at a shell prompt opens the history view: no keys to the shell, na
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 120);
   await expect(view(f)).toBeHidden();
   await expect(f.locator('.lem-live')).toBeHidden();
-  await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 3).length).toBe(1);
+  // tmux's view is closed on the machine; the rows' asks hold nothing there.
+  if (!ROWS_ON) await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 3).length).toBe(1);
   expect(JSON.stringify(await typedSince(t0))).toBe('""');
 });
 
@@ -148,7 +164,7 @@ test('what the history holds is text: no clipboard write, title, link, report or
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { pwned?: number }).pwned), 'a link in the history ran').toBeUndefined();
   expect(await typedSince(t0), 'a report reached the shell').not.toContain('title');
-  expect(await f.evaluate(() => document.querySelector('.lem-test-rows')?.textContent), 'the history drew on the live screen').toContain('alt screen');
+  expect(await f.evaluate(() => document.querySelector('.lem-test-rows')?.textContent), 'the history drew on the live screen').toContain(ROWS_ON ? 'history-1500' : 'alt screen');
 });
 
 test('mouse selection across a page boundary, then the copy key: the lines as shown; then a key goes live, to the shell', async ({ page }) => {
@@ -158,10 +174,17 @@ test('mouse selection across a page boundary, then the copy key: the lines as sh
   await page.mouse.wheel(0, -120);
   await expect(view(f)).toBeVisible();
   // The first page is the newest max(100, 3 rows) lines, the screen's rows among them.
-  const open = mine(await hostLog('history'), t0).find((l) => l.op === 1);
-  const rows = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
-  const edge = 1500 - (Number(open?.lines) - rows); // the oldest history line of the first page
-  await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 2).length).toBeGreaterThan(0);
+  let edge: number;
+  if (ROWS_ON) {
+    // Of the rows: history-1500 and the prompt are the newest two.
+    await expect.poll(async () => (await asks(t0)).length).toBeGreaterThan(2);
+    edge = 1502 - Number((await asks(t0))[1]?.count);
+  } else {
+    const open = mine(await hostLog('history'), t0).find((l) => l.op === 1);
+    const rows = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
+    edge = 1500 - (Number(open?.lines) - rows); // the oldest history line of the first page
+    await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 2).length).toBeGreaterThan(0);
+  }
   const a = view(f).locator('.lem-hl', { hasText: new RegExp(`^history-${edge - 2}$`) });
   const b = view(f).locator('.lem-hl', { hasText: new RegExp(`^history-${edge + 2}$`) });
   await a.scrollIntoViewIfNeeded();
@@ -296,8 +319,9 @@ test('an open answered out of order (unavailable first, the one queued before it
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -120);
-  await expect.poll(async () => mine(await hostLog('history'), t0).filter((l) => l.op === 1).length).toBe(1);
-  // Closed while that open is in flight (its answer is held), then opened again.
+  await expect.poll(() => opened(t0)).toBe(1);
+  // Closed while that open is in flight (its answer is held), then opened again. With the rows
+  // on, the held answer comes after the next open's: it names an ask no longer waited for.
   await page.keyboard.press('x');
   await expect.poll(() => typedSince(t0)).toBe('histlate\rx');
   await page.mouse.wheel(0, -120);
@@ -329,7 +353,7 @@ test('an answer outside the rules is refused; an open left unanswered scrolls th
   const m = await middle(f);
   await page.mouse.move(m.x, m.y);
   await page.mouse.wheel(0, -120);
-  await expect.poll(async () => mine(await hostLog('history'), t1).filter((l) => l.op === 1).length).toBe(1);
+  await expect.poll(() => opened(t1)).toBe(1);
   await page.waitForTimeout(1000);
   await expect(view(f), 'the frame took an answer outside the rules').toBeHidden();
   expect(await f.evaluate(() => document.body.textContent), 'the frame showed an answer outside the rules').not.toContain('malformed-answer');
@@ -387,7 +411,7 @@ test('a resize while the view is open lays it out again over the grid', async ({
   await page.setViewportSize({ width: size.width - 300, height: size.height - 100 });
   await expect
     .poll(async () => {
-      const [g, v] = await Promise.all([f.locator('.xterm-screen').boundingBox(), view(f).boundingBox()]);
+      const [g, v] = await Promise.all([f.locator(GRID).boundingBox(), view(f).boundingBox()]);
       return g !== null && v !== null && Math.abs(g.width - v.width) < 1 && Math.abs(g.height - v.height) < 1;
     })
     .toBe(true);

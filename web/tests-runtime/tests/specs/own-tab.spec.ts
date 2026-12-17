@@ -62,6 +62,13 @@ async function rendered(p: Page, src: string, marker: string): Promise<boolean> 
   ]);
 }
 
+/** The page's module scripts have run (they run before the load ends), so a message posted now
+ * finds its listener: the clear page has no word of its own that it is ready. */
+async function scriptsRan(p: Page, src: string): Promise<boolean> {
+  const f = p.frames().find((x) => x.url() === src);
+  return f === undefined ? false : f.evaluate(() => document.readyState === 'complete').catch(() => false);
+}
+
 async function initAndPrepare(p: Page, target: string, init: Record<string, unknown>, ms = 3000): Promise<string[]> {
   await p.evaluate(({ target, init }) => {
     window.__rt.post(init, target);
@@ -199,6 +206,7 @@ test('the clear page answers only the origin its clear came from, and only an ad
   const src = `${a1}/__bb/clear`;
   const x = await shellWith(context, `https://x${await coreOf(RES.a1)}.u.lem.test`, src, 'app');
   await expect.poll(() => rendered(x, src, 'clear.js')).toBe(true);
+  await expect.poll(() => scriptsRan(x, src)).toBe(true);
   await x.evaluate((o) => window.__rt.post({ v: 1, t: 'clear' }, o), a1);
   await x.waitForTimeout(3000);
   expect(await types(x), 'the clear page answered a parent it does not admit').toEqual([]);
@@ -206,6 +214,7 @@ test('the clear page answers only the origin its clear came from, and only an ad
   await x.close();
   const t = await shellWith(context, await tabOf(RES.a1), src, 'app');
   await expect.poll(() => rendered(t, src, 'clear.js')).toBe(true);
+  await expect.poll(() => scriptsRan(t, src)).toBe(true);
   await t.evaluate((o) => window.__rt.post({ v: 1, t: 'clear' }, o), a1);
   await expect.poll(() => types(t), { timeout: 10_000 }).toEqual(['cleared']);
   expect((await seen(t))[0]?.origin).toBe(a1);

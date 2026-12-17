@@ -712,6 +712,9 @@ func TestBundlePageLoad(t *testing.T) {
 			s.Close()
 		}
 	}()
+	// The discovery above asked for each file once already, which no browser does beside its own
+	// page load: the rate limit's bucket is given the time to forget it, at 30 requests a second.
+	time.Sleep(time.Duration(len(files)/30+2) * time.Second)
 	var inflight, peak atomic.Int64
 	for round := 1; round <= 2; round++ {
 		statuses := map[int]int{}

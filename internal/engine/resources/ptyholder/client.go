@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,6 +23,18 @@ import (
 // is simply found again; a subscription holds one for as long as it lasts.
 type Client struct {
 	Socket string
+	// What the holder said of itself at the last call that reached it.
+	last atomic.Pointer[Info]
+}
+
+// takesColours says whether the holder takes a typist's page colours, by what it said at the last
+// call that reached it, and asks it only when none has.
+func (c *Client) takesColours(ctx context.Context) bool {
+	if i := c.last.Load(); i != nil {
+		return i.Colours
+	}
+	info, err := c.Hello(ctx)
+	return err == nil && info.Colours
 }
 
 // How long a holder may take to answer a hello.
@@ -156,6 +169,7 @@ func (c *Client) call(ctx context.Context, typ byte, in, out any) (Info, error) 
 	if err := reply(conn, &info); err != nil {
 		return Info{}, err
 	}
+	c.last.Store(&info)
 	if typ == msgHello {
 		return info, nil
 	}
@@ -220,6 +234,14 @@ const (
 	// On a view that hands snapshots on in pieces (Pieces): the next piece of the snapshot's
 	// text, Size of it in all, in order and with nothing else between them.
 	EventSnapshotPiece
+	// On a subscription of frames (ViewRows, TypeRows), in place of snapshots and output: a
+	// piece of a frame of the row stream, Last on its last.
+	EventRows
+	// On a subscription of frames: a piece of an answer of history or find (View.Ask), Last
+	// on its last.
+	EventRowsAnswer
+	// On a subscription of frames: the program rang the bell.
+	EventBell
 )
 
 type Event struct {
@@ -238,6 +260,8 @@ type Event struct {
 	// EventSnapshot: how many bytes its text has; on a view that hands it on in pieces, Data
 	// is empty and the text follows as that many bytes of EventSnapshotPiece.
 	Size int
+	// EventRows: the frame's last piece.
+	Last bool
 	// EventExit.
 	ExitCode *int
 	Signal   string
@@ -441,6 +465,21 @@ func (v *View) next() (Event, error) {
 			if v.win == nil || json.Unmarshal(body, &m) != nil || !v.win.taken(m.Bytes) {
 				return Event{}, fmt.Errorf("%w: an account of input that was not sent", ErrUnreachable)
 			}
+		case msgRows:
+			if len(body) < 1 || body[0] > 1 || v.snap != nil {
+				return Event{}, fmt.Errorf("%w: a frame that is not understood", ErrUnreachable)
+			}
+			return Event{Kind: EventRows, Data: body[1:], Last: body[0] == 1}, nil
+		case msgBell:
+			if len(body) != 0 || v.snap != nil {
+				return Event{}, fmt.Errorf("%w: a bell that is not understood", ErrUnreachable)
+			}
+			return Event{Kind: EventBell}, nil
+		case msgRowsAnswer:
+			if len(body) < 1 || body[0] > 1 || v.snap != nil {
+				return Event{}, fmt.Errorf("%w: an answer that is not understood", ErrUnreachable)
+			}
+			return Event{Kind: EventRowsAnswer, Data: body[1:], Last: body[0] == 1}, nil
 		case msgOutput:
 			if v.snap != nil {
 				return Event{}, fmt.Errorf("%w: output inside a snapshot", ErrUnreachable)

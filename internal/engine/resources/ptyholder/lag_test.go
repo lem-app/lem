@@ -5,8 +5,11 @@ package ptyholder
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // lagTerm is a terminal with no program and no screen, and its subscribers, for what offer
@@ -137,5 +140,100 @@ func TestASilentProgramHasTheScrollbackSent(t *testing.T) {
 	tm.lastFeed = now.Add(-1900 * time.Millisecond)
 	if s.wholeDue(now) {
 		t.Errorf("silent for less than the last whole took: sent, though the wait is not over")
+	}
+}
+
+// A subscriber of frames is one from the moment any other can see it: an exit that comes at
+// once never finds it owed a snapshot.
+func TestAFramesSubscriberIsNeverOwedASnapshot(t *testing.T) {
+	tm, _ := lagTerm(Limits{})
+	tm.scr = &standIn{cols: 80, rows: 24}
+	seen := make(chan bool, 1)
+	stop := make(chan struct{})
+	go func() {
+		bad := false
+		for {
+			select {
+			case <-stop:
+				seen <- bad
+				return
+			default:
+			}
+			tm.mu.Lock()
+			for s := range tm.subs {
+				if s.stale {
+					bad = true
+				}
+			}
+			tm.mu.Unlock()
+		}
+	}()
+	for range 2000 {
+		s, e := tm.subscribe(nil, false, false, func(s *sub) { s.stale, s.synced = false, true })
+		if e != nil {
+			t.Fatal(e)
+		}
+		tm.mu.Lock()
+		delete(tm.subs, s)
+		tm.mu.Unlock()
+	}
+	close(stop)
+	if <-seen {
+		t.Error("a subscriber of frames was seen owed a snapshot")
+	}
+}
+
+// An answer of history or find is sent whole or not begun: a subscriber of frames that falls
+// behind, or a viewer dropped for others' room, keeps the answers it has waiting, whose
+// pieces may already be on their way, and loses only the rest.
+func TestFallingBehindCutsNoAnswer(t *testing.T) {
+	tm, subs := lagTerm(Limits{}, true)
+	s := subs[0]
+	s.rows = newRowPump(true, 0, 0)
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	answer := [][]byte{frame(msgRowsAnswer, []byte{0, 1, 2}), frame(msgRowsAnswer, []byte{1, 3})}
+	s.enqueue(frame(msgCopy, []byte("a copy")))
+	for _, f := range answer {
+		s.enqueue(f)
+	}
+	s.fallBehind()
+	if len(s.q) != len(answer) || s.queued != int64(len(answer[0])+len(answer[1])) {
+		t.Fatalf("after falling behind %d waits, %d bytes", len(s.q), s.queued)
+	}
+	if tm.dropViewer() {
+		t.Fatal("a viewer with nothing but answers was dropped")
+	}
+	s.enqueue(frame(msgCopy, []byte("a copy")))
+	if !tm.dropViewer() {
+		t.Fatal("no viewer to drop")
+	}
+	if len(s.q) != len(answer) {
+		t.Fatalf("a viewer dropped for room lost an answer: %d wait", len(s.q))
+	}
+}
+
+// Answers waiting for a reader that takes none are bounded: past historyHeld an answer is not
+// queued.
+func TestAnswersWaitingAreBounded(t *testing.T) {
+	tm, subs := lagTerm(Limits{}, true)
+	s := subs[0]
+	s.rows = newRowPump(true, 0, 0)
+	a := &asker{s: s}
+	line := screen.Line{Runs: []screen.Run{{Text: []byte(strings.Repeat("x", 990))}}}
+	ans := screen.Answer{Kind: screen.AskPage, ID: 1, Cols: 1000, Layout: 0, Newest: 300, First: 0}
+	for range 256 {
+		ans.Lines = append(ans.Lines, line)
+	}
+	for range 10 {
+		a.answer(ans)
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if s.queued > historyHeld {
+		t.Errorf("%d bytes of answers wait, past %d", s.queued, historyHeld)
+	}
+	if s.queued == 0 {
+		t.Error("no answer queued")
 	}
 }

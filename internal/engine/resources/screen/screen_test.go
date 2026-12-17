@@ -283,14 +283,14 @@ func TestClipboardWriteRules(t *testing.T) {
 	}{
 		{"\x1b]52;c;aGVsbG8=\x07", []string{"hello"}},
 		{"\x1b]52;pc;aGVsbG8=\x07", []string{"hello"}},
-		{"\x1b]52;p;aGVsbG8=\x07", nil},        // the primary selection alone
-		{"\x1b]52;x;aGVsbG8=\x07", nil},        // no target there is
-		{"\x1b]52;c;aGVsbG8\x07", nil},         // not whole base64
-		{"\x1b]52;c;/w==\x07", nil},            // not UTF-8
-		{"\x1b]52;c;\x07", nil},                // nothing
-		{"\x1b]52;c;aGVsbG8=\x18", nil},        // cancelled
-		{"\x1b]52;c;" + big + "\x07", nil},     // more than the frame takes
-		{"\x1b]000000052;c;aGVsbG8=\x07", nil}, // no number a program writes
+		{"\x1b]52;p;aGVsbG8=\x07", nil},             // the primary selection alone
+		{"\x1b]52;x;aGVsbG8=\x07", nil},             // no target there is
+		{"\x1b]52;c;aGVsbG8\x07", nil},              // not whole base64
+		{"\x1b]52;c;/w==\x07", nil},                 // not UTF-8
+		{"\x1b]52;c;\x07", nil},                     // nothing
+		{"\x1b]52;c;aGVsbG8=\x18", nil},             // cancelled
+		{"\x1b]52;c;" + big + "\x07", []string{""}}, // more than the frame takes: said, not copied
+		{"\x1b]000000052;c;aGVsbG8=\x07", nil},      // no number a program writes
 	} {
 		s := newScreen(t, 80, 24)
 		out, _ := s.Write([]byte(c.in))

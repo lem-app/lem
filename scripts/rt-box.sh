@@ -124,7 +124,7 @@ lem_after_build
 say "image $IMAGE $IMAGE_ID ($((SECONDS - started)) s)"
 
 envs=(-e "CI=${CI:-}" -e "RT_DEBUG=${RT_DEBUG:-}" -e "RT_ALL_ENGINES=$all_engines"
-  -e "RT_TERM_RENDERER=${RT_TERM_RENDERER:-}")
+  -e "RT_TERM_RENDERER=${RT_TERM_RENDERER:-}" -e "RT_TERM_ROWS=${RT_TERM_ROWS:-}")
 pw=(--project="$project" "${grep_args[@]}" "${extra[@]}" "${filters[@]}")
 
 # The boxes must run every test Playwright lists between them.

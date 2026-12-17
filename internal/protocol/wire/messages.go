@@ -922,6 +922,7 @@ type FrameInit struct {
 	Scroll     *bool          `json:"scroll,omitempty"`
 	Copy       *bool          `json:"copy,omitempty"`
 	CopyOff    *bool          `json:"copy_off,omitempty"`
+	Rows       *bool          `json:"rows,omitempty"`
 	Path       string         `json:"path,omitempty"`
 }
 

@@ -55,6 +55,9 @@ type synReply struct {
 	// The engine keeps the screen and sends it as snapshots: the frame takes that path, and
 	// neither scrolls nor reads history through the engine.
 	Snapshot bool `json:"snapshot,omitempty"`
+	// The engine sends frames of the screen (wire.TagFrames) in place of snapshots: the SYN
+	// asked for them and the holder makes them.
+	Frames *framesReply `json:"frames,omitempty"`
 	// A typing attachment whose frame asked to follow the terminal's size: it is sent tag 7
 	// before its first snapshot and whenever the size changes, as a view is.
 	Follow bool `json:"follow,omitempty"`
@@ -170,6 +173,12 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return uint16(n)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
+	if versions, epoch, from, ok, bad := framesAsked(m); bad {
+		cancel()
+		return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
+	} else if ok {
+		ctx = resources.WithFrames(ctx, versions, epoch, from)
+	}
 	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, h.mode, clamp(syn.Cols), clamp(syn.Rows), copies, follow)
 	cancel()
 	if err != nil {
@@ -190,6 +199,9 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
 		reply.Copy = true
+	}
+	if f, ok := ts.(terminalFrames); ok && f.CarriesFrames() {
+		reply.Frames = &framesReply{V: f.FramesVersion()}
 	}
 	if c, ok := ts.(terminalColours); ok && h.mode != AttachView && c.CarriesColours() {
 		reply.Colours = true
@@ -236,6 +248,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 				_ = ts.Close()
 				return
 			}
+			viewFrameWritten(s, ts, p)
 		}
 		h.closeHistory()
 		_ = s.WriteFIN(ts.Exit())
@@ -311,12 +324,18 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		if sc, ok := ts.(terminalScroller); ok && len(p) == 3 {
 			sc.Scroll(int(int16(binary.LittleEndian.Uint16(p[1:3]))))
 		}
+	case wire.TagFramesAck:
+		ackFrame(ts, p)
 	case wire.TagColours:
 		// The engine drops anything not exactly tag 14, and passes on no view's.
 		if c, ok := ts.(terminalColours); ok && h.mode != AttachView {
 			c.Colours(p)
 		}
 	case wire.TagHistory:
+		// On a stream of frames, history and find of the row stream (frames.go).
+		if askFrames(ts, p) {
+			break
+		}
 		// Only on a stream whose SYN reply offered history, so only for its admitted terminal.
 		if r, err := wire.DecodeHistoryRequest(p); err == nil {
 			if hs := h.history(); hs != nil {

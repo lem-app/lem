@@ -595,6 +595,7 @@ export type FrameInit =
       scroll?: boolean;
       copy?: boolean;
       copy_off?: boolean;
+      rows?: boolean;
     }
   | {
       v: 1;

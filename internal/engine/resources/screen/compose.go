@@ -103,7 +103,7 @@ func (s *Screen) composed(only bool) (out []byte) {
 	if n := s.st.cursorStyle; n >= 0 {
 		out = append(strconv.AppendInt(append(out, "\x1b["...), int64(n), 10), " q"...)
 	}
-	return sieve(out)
+	return sieve(s.reprintHeld(out))
 }
 
 // under appends the primary screen while the alternate one is showing.

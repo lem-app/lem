@@ -343,10 +343,16 @@ func ctx(t *testing.T) context.Context {
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
+	waitForTold(t, what, ok, func() string { return "" })
+}
+
+// waitForTold is waitFor whose failure also says what told() finds then.
+func waitForTold(t *testing.T, what string, ok func() bool, told func() string) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for !ok() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			t.Fatalf("timed out waiting for %s%s", what, told())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

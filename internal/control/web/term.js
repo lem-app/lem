@@ -1361,6 +1361,24 @@ function main() {
     term.loadAddon(fit);
     const el = document.getElementById('terminal');
     term.open(el);
+    // The row stream drawn in place of xterm.js's screen (term-rows.js): the dashboard's setting
+    // "New terminal renderer", which init carries as rows: true, or a developers' switch in this
+    // origin's storage. Off by default; loaded only when on, so with it off the frame loads what
+    // it always did.
+    let rowsOn = false;
+    try {
+        rowsOn = localStorage.getItem('lem.term.rows.v1') === 'on';
+    } catch (e) {
+    }
+    let rowsMod = null;
+    // The connection's session, for a stream opened again on the byte stream (rowsView.fallback).
+    let lastSession = null;
+    let rowsView = null;
+    let rowsLoading = null;
+    const rowsLoad = () => {
+        rowsLoading = import('./term-rows.js').then((m) => { rowsMod = m; }, () => { rowsOn = false; });
+    };
+    if (rowsOn) rowsLoad();
     // Until armed, every key, paste and IME text is dropped here, in the window's capture phase,
     // before anything
     // else sees it. Key releases go on: the key bar and xterm keep their state by them.
@@ -1418,6 +1436,12 @@ function main() {
     let touchedAt = -Infinity;
     let tapping = false;
     function tapLink(x, y) {
+        if (rowsView?.on) {
+            // The rows find their own links: a tap on one asks.
+            const href = safeLink(rowsView.linkAt(x, y) ?? '');
+            if (href !== null) offerLink(href);
+            return;
+        }
         if (screenEl === null) return;
         const move = (cy) => screenEl.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: cy }));
         const r = screenEl.getBoundingClientRect();
@@ -1563,6 +1587,12 @@ function main() {
     function pickRenderer() {
         clearTimeout(gpuTimer);
         gpuTimer = 0;
+        // The rows draw the screen, or will once the stream says it carries frames: xterm.js's
+        // drawing is hidden, and takes no WebGL context of its own beside theirs.
+        if (rowsView?.on || (rowsOn && stream?.frames !== false)) {
+            dropWebgl();
+            return;
+        }
         const now = performance.now();
         gpu.shown(shown(), now);
         const want = gpu.want(webgl !== null ? 'webgl' : 'dom', now);
@@ -1757,6 +1787,8 @@ function main() {
             return;
         }
         fit.fit();
+        // The rows draw xterm.js's grid in xterm.js's cell (term-rows.js).
+        rowsView?.setFont(term.options.fontFamily, term.options.fontSize);
         ownSize = { cols: term.cols, rows: term.rows };
     };
     refit();
@@ -1870,6 +1902,51 @@ function main() {
 
     let stream = null;
     const snapshot = () => stream !== null && stream.snapshot;
+    const rowsMake = () => (rowsView ??= new rowsMod.RowsView({
+        term, el, send: (tag, bytes) => send(tag, bytes),
+        hooks: {
+            history: (a) => onHistory(a),
+            // A stream of frames refused: this terminal goes back to the byte stream, on a new
+            // stream of the same connection.
+            fallback: () => {
+                rowsOn = false;
+                rowsView?.stop();
+                pickRenderer();
+                const s = stream;
+                stream = null;
+                if (s !== null) {
+                    try {
+                        s.swsp.resetStream(s.id, 'cancelled', 'frames refused');
+                    } catch (e) {
+                    }
+                }
+                if (lastSession !== null) frame.hooks.onSession(lastSession);
+            },
+            findShow: (r) => findShow(r),
+            // The rows took a new size or cell: an open history view lies over them again.
+            layout: () => {
+                if (hist?.state === 'open') layoutHistory();
+            },
+            // A frame is output: an open history view says so, or goes live at its bottom.
+            output: () => {
+                if (hist !== null) newOutput();
+            },
+            title: (t) => tellTitle(titleText(t)),
+            status: (st) => tellStatus(st === '' ? 'none' : programStatus(st) ?? 'none'),
+            say: (t) => say(t),
+            links: {
+                activate: (e, uri) => {
+                    // A tap is tapLink's, as on xterm.js's links.
+                    if (e.pointerType === 'touch') return true;
+                    const act = linkAction(e, { mac, touch: coarse(), view: viewMode });
+                    openLink(e, uri);
+                    return act !== null;
+                },
+                hover: (uri) => linkHover(uri),
+                leave: () => linkLeave(),
+            },
+        },
+    }));
     // The one gate every DAT passes: a view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
@@ -2145,22 +2222,24 @@ function main() {
         findCount.textContent = findInput.value === '' ? '' : findCountText(r.resultIndex, r.resultCount);
     };
     searcher?.onDidChangeResults(findShow);
+    // With the rows drawn, find is the machine's (term-rows.js); else xterm.js's search addon.
+    const finder = () => (rowsView?.on ? rowsView.searcher : searcher);
     const findGo = (back) => {
         const q = findInput.value;
         if (q === '') {
-            searcher?.clearDecorations();
+            finder()?.clearDecorations();
             findCount.textContent = '';
             return;
         }
-        if (back) searcher?.findPrevious(q, findOpts);
-        else searcher?.findNext(q, findOpts);
+        if (back) finder()?.findPrevious(q, findOpts);
+        else finder()?.findNext(q, findOpts);
     };
     const findOpen = (text = '') => {
         if (searcher === null) return;
         // The history view would cover the matches.
         closeHistory(false);
         findBar.hidden = false;
-        findHint.hidden = snapshot() || term.buffer.active.type !== 'alternate';
+        findHint.hidden = snapshot() || rowsView?.on || term.buffer.active.type !== 'alternate';
         if (text !== '') findInput.value = text;
         findInput.focus();
         findInput.select();
@@ -2170,13 +2249,13 @@ function main() {
         if (findBar.hidden) return;
         if (document.activeElement === findInput) findInput.blur();
         findBar.hidden = true;
-        searcher?.clearDecorations();
+        finder()?.clearDecorations();
         findCount.textContent = '';
         if (focus) term.focus();
     };
     findInput.addEventListener('input', () => {
         if (findInput.value === '') findGo(false);
-        else searcher?.findNext(findInput.value, { ...findOpts, incremental: true });
+        else finder()?.findNext(findInput.value, { ...findOpts, incremental: true });
     });
     findInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -2290,7 +2369,7 @@ function main() {
     }
     const step = (steps, x, y) => {
         if (steps === 0) return;
-        if (dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) === 'tmux') {
+        if (histRoute() === 'tmux') {
             if (canScroll === null) return;
             if (!canScroll) {
                 if (!viewMode && stream !== null && note.hidden) say('Scrolling back here needs Lem Engine v0.1.4 or newer: run the Lem installer again on this machine, then reopen this terminal.');
@@ -2300,13 +2379,20 @@ function main() {
             flushTmux();
             return;
         }
+        // A program on the rows' alternate screen that reads no mouse: the drag is its cursor keys,
+        // a key a row, as a wheel there is.
+        if (rowsView?.on && term.modes.mouseTrackingMode === 'none' && term.buffer.active.type === 'alternate') {
+            rowsView.dragKeys(steps);
+            return;
+        }
         // Not a wheel event: xterm 6 scrolls a wheel line by its own sensitivity, several rows.
         if (term.modes.mouseTrackingMode === 'none') {
             term.scrollLines(-steps);
             return;
         }
         // At the screen, from which it reaches xterm's listener on its element.
-        const screen = term.element.querySelector('.xterm-screen') ?? term.element;
+        // With the rows drawn, at the rows: the cell under the finger is the rows' cell.
+        const screen = rowsView?.on ? rowsView.r.root : term.element.querySelector('.xterm-screen') ?? term.element;
         for (let i = 0; i < Math.abs(steps); i++) {
             screen.dispatchEvent(new WheelEvent('wheel', {
                 deltaY: steps > 0 ? -1 : 1, deltaMode: WheelEvent.DOM_DELTA_LINE,
@@ -2331,8 +2417,11 @@ function main() {
         send(TAG_SCROLL, scrollPayload(0));
     }
     let carry = 0;
+    // The grid as drawn: the rows where they draw it (their cell is whole device pixels, and may
+    // be a little smaller than xterm.js's), else xterm.js's screen.
+    const gridEl = () => (rowsView?.on ? rowsView.r.root : term.element?.querySelector('.xterm-screen'));
     const rowHeight = () => {
-        const screen = term.element?.querySelector('.xterm-screen');
+        const screen = gridEl();
         return screen && term.rows > 0 ? screen.clientHeight / term.rows : 0;
     };
     // A row as drawn, scaled or not: what a finger travels over.
@@ -2358,7 +2447,7 @@ function main() {
     // Copy copies nothing if the program has since drawn other text into those cells.
     let selText = '';
     let barOn = false;
-    const screenBox = () => term.element.querySelector('.xterm-screen').getBoundingClientRect();
+    const screenBox = () => gridEl().getBoundingClientRect();
     const cellAt = (x, y) => {
         const r = screenBox();
         const col = Math.min(term.cols - 1, Math.max(0, Math.floor((x - r.left) * term.cols / r.width)));
@@ -2670,7 +2759,14 @@ function main() {
     liveButton.hidden = true;
     document.body.append(hv, liveButton);
     const useHistory = () => canHistory && stream !== null && performance.now() >= histSkipUntil;
-    const histSend = (op, snap, from, lines) => send(TAG_HISTORY, historyRequest(op, snap, from, lines).subarray(1));
+    // Where a drag or a wheel goes: the history ('tmux') or the program. tmux keeps its shell on
+    // the alternate screen; on a stream of frames the shell's history is the primary screen's,
+    // and a program on the alternate screen has none.
+    const histRoute = () => (stream?.frames ? (term.modes.mouseTrackingMode === 'none' && term.buffer.active.type === 'normal' ? 'tmux' : 'wheel')
+        : dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()));
+    // On a stream of frames the rows ask the machine in their own form (term-rows.js).
+    const histSend = (op, snap, from, lines) => (stream?.frames && rowsView?.on ? rowsView.historyAsk(op, snap, from, lines)
+        : send(TAG_HISTORY, historyRequest(op, snap, from, lines).subarray(1)));
     // The grid's box and type, so its last rows are the screen's and nothing moves as it opens.
     const layoutHistory = () => {
         const r = screenBox();
@@ -2904,7 +3000,7 @@ function main() {
             return;
         }
         if (hist === null && (e.deltaY >= 0 || !useHistory()
-            || dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) !== 'tmux')) {
+            || histRoute() !== 'tmux')) {
             if (hist === null && canHistory && performance.now() < histSkipUntil) histSkipUntil = performance.now() + 1000;
             return;
         }
@@ -3088,7 +3184,7 @@ function main() {
             clearTimeout(gesture.timer);
             gesture.kind = axis === 'y' ? 'drag' : 'ignore';
             gesture.history = hist !== null || (useHistory()
-                && dragRoute(term.modes.mouseTrackingMode, term.buffer.active.type, snapshot()) === 'tmux');
+                && histRoute() === 'tmux');
             // A scroll would leave the selection naming other text.
             if (gesture.kind === 'drag' && menuOpen()) closeMenu();
         }
@@ -3325,6 +3421,12 @@ function main() {
             tellStatus(d.status);
         });
     };
+    // The page's own words as a stream ends, where the person sees them: over the rows when
+    // they are drawn, as xterm.js's screen is hidden under them.
+    const ended = (text) => {
+        term.write(text);
+        rowsView?.note(text);
+    };
     const streamData = (f, credited = false) => {
         if (stream.held !== null) {
             holdFrame(stream, f);
@@ -3344,6 +3446,7 @@ function main() {
         const text = piece === null ? (credit.onParse ? view.subarray(1) : null)
             : piece === 'output' ? view.subarray(1) : piece === 'chunk' ? view.subarray(SNAPSHOT.head) : null;
         const parsed = credited ? () => {} : () => swsp.onConsumed(f.streamId, credit.bytes);
+        if (stream.frames) rowsView.data(view);
         if (piece === null ? text === null : !snapshotCredit(piece)) parsed();
         const g = stream.gather;
         if (piece === 'begin' && stream.drawn) {
@@ -3434,7 +3537,7 @@ function main() {
             if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
             snapshotEnd(false);
             stream = null;
-            term.write('\r\n[session ended]\r\n');
+            ended('\r\n[session ended]\r\n');
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -3478,6 +3581,11 @@ function main() {
             // A wrong word only chooses between sending scrolls the engine may drop and showing a
             // note.
             onInit(init) {
+                // A boolean true and nothing else turns it on; it applies from the next stream.
+                if (init.rows === true && !rowsOn) {
+                    rowsOn = true;
+                    rowsLoad();
+                }
                 byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
                 dCopyAllowed = init.copy === true;
                 dCopyOff = init.copy_off === true;
@@ -3513,11 +3621,24 @@ function main() {
                 keysIn();
             },
             onSession(session) {
+                lastSession = session;
                 if (!parseWatch.done) {
                     sessionWaits = session;
                     return;
                 }
                 sessionWaits = null;
+                // The rows' module still on its way (the setting came with init): the stream is
+                // opened once it is here, or has failed, so that it asks for frames.
+                if (rowsOn && rowsMod === null && rowsLoading !== null) {
+                    const here = rowsLoading;
+                    rowsLoading.then(() => {
+                        if (lastSession === session && here === rowsLoading) {
+                            rowsLoading = null;
+                            frame.hooks.onSession(session);
+                        }
+                    });
+                    return;
+                }
                 // Whatever the last stream was, this one opens at the window's own size, which a
                 // hidden window cannot measure now.
                 if (follows && ownSize !== null && (term.cols !== ownSize.cols || term.rows !== ownSize.rows)) term.resize(ownSize.cols, ownSize.rows);
@@ -3550,6 +3671,7 @@ function main() {
                     type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
                     cols: term.cols, rows: term.rows,
                     ...synCopyMember(copyAllowed, copyOff),
+                    ...(rowsOn && rowsMod !== null ? { frames: rowsMake().ask() } : {}),
                     ...(viewMode ? {} : { follow: true }),
                 }));
                 dropMarkers(term);
@@ -3570,6 +3692,13 @@ function main() {
                     // What a stream is, its first reply says once: a later one that changed it
                     // mid-snapshot would leave the grid hidden with nothing to end it.
                     if (!stream.opened) {
+                        // Frames where the engine offers them; xterm.js's own screen at once where not.
+                        stream.frames = rowsMod !== null && rowsMod.synFrames(f.payload);
+                        if (stream.frames) {
+                            rowsMake().start(viewMode, rowsMod.synColours(f.payload));
+                            refit();
+                        } else rowsView?.stop();
+                        pickRenderer();
                         stream.snapshot = synSnapshot(f.payload);
                         if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
                         // An engine from before follow keeps sending this window's size: it is
@@ -3579,9 +3708,10 @@ function main() {
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
-                    canHistory = !stream.snapshot && synHistory(f.payload, viewMode);
+                    canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
                     if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
-                    if (!viewMode && synColours(f.payload)) send(TAG_COLOURS, coloursPayload(XTERM_COLOURS));
+                    // On a stream of frames the rows send it (term-rows.js).
+                    if (!viewMode && !stream.frames && synColours(f.payload)) send(TAG_COLOURS, coloursPayload(XTERM_COLOURS));
                     if (viewMode) {
                         const z = synSize(f.payload);
                         if (z !== null) {
@@ -3602,7 +3732,7 @@ function main() {
                     if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
                     snapshotEnd(false);
                     stream = null;
-                    term.write('\r\n[session ended]\r\n');
+                    ended('\r\n[session ended]\r\n');
                 }
             },
             onSessionEnd() {
@@ -3611,7 +3741,7 @@ function main() {
                 closeHistory();
                 askAt = null;
                 snapshotEnd(false);
-                if (stream !== null) term.write('\r\n[disconnected]\r\n');
+                if (stream !== null) ended('\r\n[disconnected]\r\n');
                 stream = null;
             },
         },

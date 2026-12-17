@@ -9,7 +9,8 @@ package main
 // cursor moves and never by clearing, as such programs do: whatever a frame keeps of an older
 // grid stays beside what it draws. A frame whose SYN asked to follow (and the reply said so) is
 // sent tag 7 before its first snapshot and at every size after; any other is sent none, as an
-// engine sends an older page.
+// engine sends an older page. A frame that asked for frames is sent frames of one screen
+// shared by all, at the terminal's size, as the engine's one screen a terminal.
 
 import (
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -31,6 +33,8 @@ type followRef struct {
 }
 
 var (
+	// The screen every frame that asked for frames reads, while following.
+	followScr  *screen.Screen
 	followMu   sync.Mutex
 	followAll  []*followRef
 	followSize [2]int
@@ -87,6 +91,9 @@ func (v *followRef) tell() {
 // With followMu held: the terminal takes a size, and the program draws again at it.
 func followResize(size [2]int, by *followRef) {
 	followSize, followBy = size, by
+	if followScr != nil && size[0] > 0 && size[1] > 0 {
+		_ = followScr.Resize(uint16(size[0]), uint16(size[1]))
+	}
 	for _, v := range liveFollowers() {
 		if v == by {
 			continue
@@ -99,6 +106,13 @@ func followResize(size [2]int, by *followRef) {
 // With followMu held: the frame is drawn afresh, as the engine draws one whose size came back.
 func (v *followRef) fresh() {
 	v.tell()
+	if f := v.s.frames(v.id); f != nil {
+		f.mu.Lock()
+		f.seq = 0
+		f.mu.Unlock()
+		v.s.framesWrite(v.id, "\x1b[?1049h"+followScreen(followSize[0], followSize[1]))
+		return
+	}
 	v.s.sendSnapshot(v.id, "\x1b[?1049h"+followScreen(followSize[0], followSize[1]))
 }
 
@@ -108,12 +122,29 @@ func (s *session) openFollow(id uint32, st *stream) {
 	asks, _ := st.syn["follow"].(bool)
 	v := &followRef{s: s, id: id, follow: asks, asked: [2]int{int(cols), int(rows)}}
 	reply := `{"snapshot":true,"copy":true}`
-	if asks {
-		reply = `{"snapshot":true,"copy":true,"follow":true}`
-	}
-	s.send(id, flagSYN, []byte(reply))
 	followMu.Lock()
 	defer followMu.Unlock()
+	if ask, _ := st.syn["frames"].(map[string]any); ask != nil {
+		if followScr == nil {
+			sc, err := framePool().New(uint16(max(1, int(cols))), uint16(max(1, int(rows))))
+			if err == nil {
+				followScr = sc
+			}
+		}
+		if followScr != nil {
+			frameMu.Lock()
+			if frameScreens[s] == nil {
+				frameScreens[s] = map[uint32]*frameScreen{}
+			}
+			frameScreens[s][id] = &frameScreen{s: followScr, owner: s}
+			frameMu.Unlock()
+			reply = `{"frames":{"v":1},"colours":true,"copy":true}`
+		}
+	}
+	if asks {
+		reply = reply[:len(reply)-1] + `,"follow":true}`
+	}
+	s.send(id, flagSYN, []byte(reply))
 	// A frame just opened is the window in use.
 	followResize(v.asked, v)
 	followAll = append(followAll, v)
@@ -122,6 +153,9 @@ func (s *session) openFollow(id uint32, st *stream) {
 
 func (s *session) followData(id uint32, payload []byte) {
 	if len(payload) < 1 {
+		return
+	}
+	if payload[0] == wire.TagFramesAck && s.framesAck(id, payload) {
 		return
 	}
 	followMu.Lock()
@@ -163,7 +197,7 @@ func followAPI(w http.ResponseWriter, r *http.Request) {
 	case "off":
 		followOn.Store(false)
 		followMu.Lock()
-		followAll, followBy, followSize = nil, nil, [2]int{}
+		followAll, followBy, followSize, followScr = nil, nil, [2]int{}, nil
 		followMu.Unlock()
 	default:
 		http.Error(w, "unknown", http.StatusBadRequest)

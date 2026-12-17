@@ -154,6 +154,8 @@ type TermStream struct {
 	lastCopy     time.Time
 	userInputAt  time.Time
 	streamClosed bool
+	// Frames of the screen in place of snapshots and output (termframes.go).
+	fr frames
 }
 
 // TerminalStream is what the host is handed for a terminal attachment.
@@ -182,12 +184,23 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 	}
 	s := &TermStream{m: m, id: id, view: view, guest: guest, copies: copies, follow: follow && !view, out: make(chan []byte, streamQueue), notes: make(chan []byte, noticeQueue),
 		done: make(chan struct{}), sizeCh: make(chan struct{}, 1), release: release, asked: [2]uint16{cols, rows}, tokens: CopyBurst}
+	// Only the owner's attachments are sent frames for now: reading frames of a very large or
+	// very colourful screen can use up the terminal library's memory, and a guest must not be
+	// able to make the owner's terminal start again empty. A guest's is answered as an engine
+	// without frames answers, and the browser falls back to the byte stream by itself.
+	if !guest {
+		s.fr.ask(ctx, m)
+	}
 	deadline := time.Now().Add(firstSnapshot)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	first, err := s.subscribe(ctx, subs, deadline)
-	if err == nil && !view && !m.hooks.viewAsTypist && (first.Cols != cols || first.Rows != rows) {
+	if err == nil && s.fr.on && !view && (first.Cols != cols || first.Rows != rows) && m.maySize(s, true) {
+		// Frames say their size: the frame's is asked for, and the frames that follow are
+		// of the size that holds.
+		_ = s.typ.Resize(cols, rows)
+	} else if err == nil && !s.fr.on && !view && !m.hooks.viewAsTypist && (first.Cols != cols || first.Rows != rows) {
 		// The terminal is at another size than this frame. The frame's is asked for, the
 		// holder's word on it waited for, and the attachment begun again: its snapshot is
 		// then one of the terminal at the size that holds, whichever that is.
@@ -228,6 +241,9 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 
 // subscribe makes the subscription and takes its first snapshot.
 func (s *TermStream) subscribe(ctx context.Context, subs subscriber, deadline time.Time) (ptyholder.Event, error) {
+	if s.fr.on {
+		return s.subscribeFrames(ctx, deadline)
+	}
 	var err error
 	if s.view && !s.m.hooks.viewAsTypist {
 		s.sub, err = subs.View(ctx, s.id, s.guest)
@@ -291,6 +307,16 @@ func (s *TermStream) run(first ptyholder.Event) {
 			if !s.output(ev.Data) {
 				return
 			}
+		case ptyholder.EventRows:
+			if !s.frame(ev) {
+				return
+			}
+		case ptyholder.EventRowsAnswer:
+			if !s.answer(ev) {
+				return
+			}
+		case ptyholder.EventBell:
+			s.bell()
 		case ptyholder.EventSize:
 			if !s.sized(ev.Cols, ev.Rows) {
 				return
@@ -629,8 +655,11 @@ func (s *TermStream) copied(text []byte) bool {
 			s.tokens = min(CopyBurst, s.tokens+now.Sub(s.lastCopy).Seconds()*CopyRate)
 		}
 		s.lastCopy = now
-		ok := recent && s.tokens >= 1
-		if ok {
+		// Word of a copy too long to take costs nothing of what copies are allowed: the
+		// holder passes on one in a while.
+		tooLong := len(text) == 0
+		ok := recent && (tooLong || s.tokens >= 1)
+		if ok && !tooLong {
 			s.tokens--
 		}
 		s.mu.Unlock()
@@ -638,8 +667,15 @@ func (s *TermStream) copied(text []byte) bool {
 			return true
 		}
 	}
-	if len(text) == 0 || len(text) > osc52.MaxText || !utf8.Valid(text) {
+	if len(text) == 0 {
+		// A copy too long to take: a stream of frames says so, the output has no way to.
+		return !s.fr.on || s.push(wire.EncodeFramesCopyTooLong())
+	}
+	if len(text) > osc52.MaxText || !utf8.Valid(text) {
 		return true
+	}
+	if s.fr.on {
+		return s.copyFrames(text)
 	}
 	s.copyHeld, s.copyAt = osc52.Set(base64.StdEncoding.AppendEncode(nil, text)), now
 	return s.spliceCopy()
@@ -781,12 +817,14 @@ func (s *TermStream) Write(p []byte) (int, error) {
 // Resize asks the holder for a size and assumes nothing: the size that holds comes back as an
 // event. The host has clamped it; one out of range is dropped here all the same.
 func (s *TermStream) Resize(cols, rows uint16) {
-	t := s.typist()
-	if t == nil || s.closed() || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
+	if s.typist() == nil || s.closed() || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
 		return
 	}
 	s.imu.Lock()
 	defer s.imu.Unlock()
+	// The typist is taken with imu held: a reassert that held it meanwhile may have closed the
+	// one there was, and a size sent on that would be lost while counting as sent.
+	t := s.typist()
 	s.mu.Lock()
 	s.asked, s.refused = [2]uint16{cols, rows}, [2]uint16{}
 	misdrawn := s.misdrawn
@@ -827,6 +865,10 @@ func (s *TermStream) Resize(cols, rows uint16) {
 // draws the frame afresh at that size. Bounded for each terminal (reassertGap): until the
 // next turn the frame stays as it is, and what is typed goes through all the same.
 func (s *TermStream) reassert(typing bool) {
+	if s.fr.on {
+		// Frames are always of the terminal's own size: nothing is drawn wrongly.
+		return
+	}
 	s.mu.Lock()
 	t, asked, misdrawn := s.typ, s.asked, s.misdrawn && s.next == nil && s.asked != s.refused
 	was := [2]uint16{s.cols, s.rows}
@@ -972,7 +1014,9 @@ func (m *Manager) maySize(s *TermStream, typing bool) bool {
 	now := time.Now()
 	others, inUse := false, false
 	for t := range m.tstreams[s.id] {
-		if t == s || t.view {
+		// An attachment that has ended, and is not yet dropped, types no more: its turn is
+		// over, and the terminal is not to wait out its gap.
+		if t == s || t.view || t.closed() {
 			continue
 		}
 		others = true
@@ -983,6 +1027,9 @@ func (m *Manager) maySize(s *TermStream, typing bool) bool {
 		t.mu.Unlock()
 	}
 	turn, had := m.sizing[s.id]
+	if had && turn.s != s && turn.s.closed() {
+		had = false
+	}
 	if !others || (had && turn.s == s) {
 		if !had || turn.s != s {
 			m.sizing[s.id] = sizeTurn{s: s, at: turn.at}

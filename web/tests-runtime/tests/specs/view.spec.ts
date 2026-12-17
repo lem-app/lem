@@ -7,6 +7,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
+import { GRID } from '../lib/screen.ts';
 import { HOST_API, RES, hostLog, reconnect, resourceFrame, tab, workspace } from '../lib/rt.ts';
 import { Finger, blankAfterPrompt, grid, type Pt } from '../lib/touch.ts';
 import { clickText } from '../lib/term-hook.ts';
@@ -49,7 +50,7 @@ async function sentSince(t0: number): Promise<number[]> {
 
 async function box(f: Frame) {
   return f.evaluate(() => {
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
     const p = document.getElementById('terminal')?.getBoundingClientRect();
     return {
       rows: document.querySelectorAll('.lem-test-rows > div').length,
@@ -65,7 +66,7 @@ async function box(f: Frame) {
 test('a view frame sends no input: keys, paste, clicks, drags, the wheel; and shows no keyboard', async ({ page, browserName }) => {
   const t0 = Date.now();
   const f = await viewer(page);
-  const grid = f.locator('.xterm-screen');
+  const grid = f.locator(GRID);
   await grid.click();
   await page.keyboard.type('echo typed\r');
   for (const k of ['Enter', 'ArrowUp', 'Tab', 'Escape', 'Backspace', 'Control+C', 'Control+D', 'Control+V', 'Shift+Insert', 'F1', 'Alt+B']) {
@@ -101,7 +102,7 @@ test('a view frame sends no input: keys, paste, clicks, drags, the wheel; and sh
 test('a view frame sends no answers to a program: device attributes, cursor report, focus and mouse reports', async ({ page }) => {
   const t0 = Date.now();
   const f = await viewer(page);
-  const grid = f.locator('.xterm-screen');
+  const grid = f.locator(GRID);
   await grid.click();
   await owner('do=probe');
   await expect(f.locator('.lem-test-rows')).toContainText('probe done');
@@ -147,7 +148,7 @@ test('a view frame opens a view stream, declines copies, and takes no program co
   const f = await viewer(page);
   // A click just before the program's OSC 52 copy: what a terminal of their
   // own would ask about.
-  await f.locator('.xterm-screen').click();
+  await f.locator(GRID).click();
   await owner('do=probe');
   await expect(f.locator('.lem-test-rows')).toContainText('probe done');
   await page.waitForTimeout(800);
@@ -176,7 +177,7 @@ test('a view keeps its own selection and copy, and the history view', async ({ p
   // On the alternate screen the wheel opens the history view instead of scrolling.
   await owner('do=alt');
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
-  const s = await f.locator('.xterm-screen').boundingBox();
+  const s = await f.locator(GRID).boundingBox();
   if (s === null) throw new Error('no grid');
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2);
   await page.mouse.wheel(0, -120);
@@ -315,7 +316,7 @@ test('a link in a view shows its target and opens only when asked', async ({ pag
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(ask).toBeHidden();
   // xterm finds the link only as the pointer moves, so move off and back.
-  await f.locator('.xterm-screen').hover({ position: { x: 2, y: 2 } });
+  await f.locator(GRID).hover({ position: { x: 2, y: 2 } });
   await link.hover();
   await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/landing\nCtrl+click to open');
   await link.click();
@@ -364,7 +365,7 @@ test.describe('a view on a touch screen', () => {
   const layerAt = (f: Frame, p: Pt) =>
     f.evaluate(({ x, y }) => {
       const l = document.querySelector('.lem-paste-layer');
-      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+      const s = document.querySelector('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen')?.getBoundingClientRect();
       const r = l?.getBoundingClientRect();
       return {
         shown: l !== null && getComputedStyle(l).display !== 'none',

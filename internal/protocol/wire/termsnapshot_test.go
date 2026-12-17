@@ -110,3 +110,35 @@ func TestEncodeNoticeRefusesWhatTheFrameWould(t *testing.T) {
 		}
 	}
 }
+
+// The frame (internal/control/web/test/rows.test.mjs) checks the same file.
+func TestFramesCopyVectors(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, "protocol", "vectors", "wire", "terminal-frames-copy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Cases []struct {
+			ID, Hex, Text string
+			OK, Last      bool
+			TooLong       bool `json:"too_long"`
+		}
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Cases) < 12 {
+		t.Fatal("too few vectors")
+	}
+	for _, c := range f.Cases {
+		p, _ := hex.DecodeString(c.Hex)
+		last, tooLong, text, err := DecodeFramesCopy(p)
+		if (err == nil) != c.OK {
+			t.Errorf("%s: ok %v, decoder %v", c.ID, c.OK, err)
+			continue
+		}
+		if c.OK && (last != c.Last || tooLong != c.TooLong || string(text) != c.Text) {
+			t.Errorf("%s: last %v too long %v text %q", c.ID, last, tooLong, text)
+		}
+	}
+}

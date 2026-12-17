@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 	"github.com/pion/turn/v4"
@@ -152,6 +154,9 @@ func (s *session) wsData(id uint32, st *stream, flags uint16, payload []byte) {
 
 func (s *session) termWrite(id uint32, text string) {
 	s.historyWrote(id, text)
+	if s.framesWrite(id, text) {
+		return
+	}
 	// At most 16 KiB per DAT, as the engine sends them: a frame drops one over the SWSP chunk size.
 	for off := 0; off < len(text) || off == 0; off += 16384 {
 		end := min(off+16384, len(text))
@@ -227,6 +232,23 @@ func rulerOutput() string {
 	return b.String()
 }
 
+// scrollbackOutput prints the fake history as output, for a stream of frames, whose history is
+// the screen's own scrollback. The hostile line keeps what a cell can hold (a link, markup as
+// text); what would act on the live screen as it is printed (a copy, a title, a clear, a
+// report, controls that move the cursor) is no part of a row.
+func scrollbackOutput() string {
+	var b strings.Builder
+	// From a clear screen and no scrollback: the history starts at its first line.
+	b.WriteString("\x1b[H\x1b[2J\x1b[3J")
+	for i, l := range fakeHistory() {
+		if i+1 == 1400 {
+			l = "\x1b]8;;javascript:window.top.pwned=1\x07js-link\x1b]8;;\x07<img src=x onerror=window.top.pwned=2>hostile-history"
+		}
+		b.WriteString(l + "\r\n")
+	}
+	return b.String() + "$ "
+}
+
 func linesOutput() string {
 	var b strings.Builder
 	for i := 1; i <= 200; i++ {
@@ -243,9 +265,35 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		logbook.add("resize", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 			"cols": int(payload[1]) | int(payload[2])<<8, "rows": int(payload[3]) | int(payload[4])<<8})
 		historyResized(st, int(payload[3])|int(payload[4])<<8)
+		s.framesResize(id, int(payload[1])|int(payload[2])<<8, int(payload[3])|int(payload[4])<<8)
+		return
+	}
+	if payload[0] == wire.TagFramesAck && s.framesAck(id, payload) {
+		return
+	}
+	// The page's default colours and palette on a stream of frames (tag 14: nineteen RGB
+	// triples), which the engine answers OSC 10, 11, 12 and 4 from; logged, so a spec sees what
+	// the page told.
+	if f := s.frames(id); payload[0] == 14 && f != nil {
+		if len(payload) == 58 {
+			// The screen answers colour queries from them, as the engine's holder does.
+			var pc screen.PageColours
+			for i := range pc {
+				copy(pc[i][:], payload[1+3*i:4+3*i])
+			}
+			f.mu.Lock()
+			f.s.SetColours(&pc)
+			f.mu.Unlock()
+			logbook.add("colours", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
+				"fg": fmt.Sprintf("%x", payload[1:4]), "bg": fmt.Sprintf("%x", payload[4:7]), "cursor": fmt.Sprintf("%x", payload[7:10]),
+				"palette": fmt.Sprintf("%x", payload[10:58])})
+		}
 		return
 	}
 	if payload[0] == wire.TagHistory {
+		if s.framesHistory(id, payload) {
+			return
+		}
 		s.historyRequest(id, st, payload)
 		return
 	}
@@ -286,6 +334,18 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.termWrite(id, echo+"\x1b[?2004hsink on\r\n$ ")
 			return
 		}
+		// A frame no reader takes, on a stream of frames: the page goes back to the byte stream.
+		if cmd == "badframe" && s.frames(id) != nil {
+			s.send(id, 0, []byte{wire.TagFrames, 1, 0xff, 0xff, 0xff})
+			return
+		}
+		// The shell exits: its last words, then the stream's end.
+		if cmd == "exit" {
+			s.termWrite(id, echo+"logout\r\n")
+			s.framesLast(id)
+			s.send(id, flagFIN, nil)
+			return
+		}
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
 			return
@@ -296,6 +356,10 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 		}
 		if cmd == "lines" {
 			s.termWrite(id, echo+linesOutput())
+			return
+		}
+		if cmd == "scrollback" {
+			s.termWrite(id, echo+scrollbackOutput())
 			return
 		}
 		if cmd == "ruler" {
@@ -445,6 +509,20 @@ func main() {
 	})
 	mux.HandleFunc("/view", viewAPI)
 	mux.HandleFunc("/stream", streamAPI)
+	// /print?terminal=…: the body written to that terminal's open streams as its program's
+	// output, for specs that print as if a program did.
+	mux.HandleFunc("/print", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		terms := liveTerms(r.URL.Query().Get("terminal"))
+		if len(terms) == 0 {
+			http.Error(w, "no open stream for that terminal", http.StatusNotFound)
+			return
+		}
+		for _, t := range terms {
+			t.s.termWrite(t.id, string(body))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)
@@ -456,6 +534,7 @@ func main() {
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		neverImage.Store(false)
 		snapshotOn.Store(false)
+		viewFrames.Store(false)
 		ignorePong.Store(false)
 		otherFp.Store(false)
 		lateICE.Store(false)

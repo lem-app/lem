@@ -92,8 +92,8 @@ func (s *unitStream) response(t *testing.T) (int, map[string]any, string) {
 
 type unitResources struct {
 	Resources
-	app    AppUpstream
-	term   TerminalStream
+	app     AppUpstream
+	term    TerminalStream
 	copies  []bool // each terminal open's copies
 	follows []bool // and whether it asked to follow
 }

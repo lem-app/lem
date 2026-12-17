@@ -44,7 +44,17 @@ type counted struct {
 	hash   uint64
 	// What was handed on after ground.
 	after []byte
+	// The output held screenPanicsFrames or screenPanicsPages: making a frame, or a page,
+	// panics.
+	panics, pagePanics atomic.Bool
 }
+
+// The output at which a counted screen's frames, or its pages, panic.
+const (
+	screenPanicsFrames = "PANIC1FRAMES"
+	screenPanicsPages  = "PANIC1PAGES"
+)
+
 
 func countedScreens(emulator NewScreen) NewScreen {
 	return func(cols, rows uint16) (Screen, error) {
@@ -57,6 +67,12 @@ func countedScreens(emulator NewScreen) NewScreen {
 }
 
 func (c *counted) Write(p []byte) ([]byte, uint64) {
+	if bytes.Contains(p, []byte(screenPanicsFrames)) {
+		c.panics.Store(true)
+	}
+	if bytes.Contains(p, []byte(screenPanicsPages)) {
+		c.pagePanics.Store(true)
+	}
 	out, g := c.Screen.Write(p)
 	c.after = append(c.after, out...)
 	if d := g - c.ground; g > c.ground && d <= uint64(len(c.after)) {
@@ -1104,7 +1120,8 @@ func TestResizeNearTheLimitIsTaken(t *testing.T) {
 		t.Errorf("after the resize a fresh snapshot stands at %d of %d, hash %x for %x; the program says %q", n, total, hsh, fh, f.shown()[max(0, len(f.shown())-60):])
 	}
 	if f.snapshots() != fs || v.snapshots() != vs {
-		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d", f.snapshots(), v.snapshots(), fs, vs)
+		st, _ := h.c.Stats(ctx(t))
+		t.Errorf("the resize cost the subscribers a snapshot: %d, %d after %d, %d; owed nothing now: %v, %v; %+v", f.snapshots(), v.snapshots(), fs, vs, f.owesNothing(), v.owesNothing(), st)
 	}
 	if st, _ := h.c.Stats(ctx(t)); st.ScreenRestarts != 0 {
 		t.Errorf("the screen failed in the resize: %+v", st)

@@ -6,6 +6,7 @@
 // (Playwright's WebKit), which is all term.js reads. They prove nothing about
 // the engine's own touch dispatch, page zoom or long press.
 
+import { shown } from './screen.ts';
 import type { CDPSession, Frame, Page } from '@playwright/test';
 
 export interface Pt {
@@ -131,35 +132,20 @@ export class Finger {
   }
 }
 
-// Reads xterm through the terminal hook (lib/term-hook.ts).
+// Reads the terminal through the terminal hook (lib/term-hook.ts), whoever draws it.
 export async function grid(f: Frame) {
-  return f.evaluate(() => {
-    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-    const term = (window as unknown as { __lemT?: { term: { rows: number; options: { fontSize?: number } } | null } }).__lemT?.term ?? null;
-    const rows = term?.rows ?? 0;
-    const font = term?.options.fontSize ?? 0;
-    return { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0, rows, font, vw: innerWidth };
-  });
+  const [g, font] = await Promise.all([shown(f), f.evaluate(() => (window as unknown as { __lemT?: { term: { options: { fontSize?: number } } | null } }).__lemT?.term?.options.fontSize ?? 0)]);
+  return { ...g.box, rows: g.rows, font, vw: await f.evaluate(() => innerWidth) };
 }
 
-// From xterm's buffer and the screen's box, so it works with either renderer.
+// From what the screen shows and the grid's box, so it works with any renderer.
 export async function cellOf(f: Frame, text: string, at = 0): Promise<Pt> {
-  const p = await f.evaluate(
-    ({ t, at }) => {
-      type Line = { translateToString(trim: boolean): string };
-      const term = (window as unknown as { __lemT?: { term: { cols: number; rows: number; buffer: { active: { viewportY: number; getLine(y: number): Line | undefined } } } | null } }).__lemT?.term ?? null;
-      const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
-      if (term === null || s === undefined) return null;
-      const b = term.buffer.active;
-      for (let i = term.rows - 1; i >= 0; i--) {
-        const c = (b.getLine(b.viewportY + i)?.translateToString(false) ?? '').indexOf(t);
-        if (c < 0) continue;
-        return { x: s.left + ((c + at + 0.5) * s.width) / term.cols, y: s.top + ((i + 0.5) * s.height) / term.rows };
-      }
-      return null;
-    },
-    { t: text, at },
-  );
+  const g = await shown(f);
+  let p: Pt | null = null;
+  for (let i = g.rows - 1; i >= 0 && p === null; i--) {
+    const c = (g.lines[i] ?? '').indexOf(text);
+    if (c >= 0) p = { x: g.box.left + ((c + at + 0.5) * g.box.width) / g.cols, y: g.box.top + ((i + 0.5) * g.box.height) / g.rows };
+  }
   if (p === null) throw new Error(`no ${text} on the screen`);
   return p;
 }

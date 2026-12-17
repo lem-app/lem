@@ -17,11 +17,17 @@ export type Renderer = 'auto' | 'dom' | 'webgl';
 const asked = process.env.RT_TERM_RENDERER || process.env.E2E_TERM_RENDERER || 'auto';
 if (asked !== 'auto' && asked !== 'dom' && asked !== 'webgl') throw new Error(`RT_TERM_RENDERER: auto, dom or webgl, not ${asked}`);
 export const RENDERER: Renderer = asked;
+// RT_TERM_ROWS=on: term.js's developers' switch on, so a terminal draws the row stream where
+// the engine offers it; the mirror then reads the rows' own text.
+const ROWS = (process.env.RT_TERM_ROWS || process.env.E2E_TERM_ROWS || '') === 'on';
 
 /** Runs in every frame of the context and acts only in a terminal frame. */
 export function termHook(renderer: Renderer = RENDERER): string {
   return `(() => {
   if (location.pathname !== '/__bb/term') return;
+  if (${JSON.stringify(ROWS)}) {
+    try { localStorage.setItem('lem.term.rows.v1', 'on'); } catch (e) {}
+  }
   if (${JSON.stringify(renderer)} === 'dom') {
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
@@ -45,6 +51,28 @@ export function termHook(renderer: Renderer = RENDERER): string {
   }
   const T = { term: null, pending: 0, maxPending: 0, written: 0, parsed: 0, stall: false, held: [] };
   Object.defineProperty(window, '__lemT', { value: T });
+  // screen() is what the terminal shows, whoever draws it: xterm.js, or the rows of the row
+  // stream (.lem-rows, whose text is its screen-reader mirror). box is the grid's on the page;
+  // lines are the rows' text, a wide character's second cell left out, as xterm.js's
+  // translateToString leaves it.
+  T.screen = () => {
+    const rows = document.querySelector('.lem-rows');
+    if (rows !== null) {
+      const d = rows.dataset;
+      const [cols, n] = (d.grid ?? '0x0').split('x').map(Number);
+      const [cx, cy] = (d.cursor ?? '0,0').split(',').map(Number);
+      // The mirror drops the blanks at a row's end; xterm.js's translateToString(false) keeps them.
+      const lines = [...(rows.querySelector('[role=document]')?.children ?? [])].map((e) => (e.textContent ?? '').padEnd(cols, ' '));
+      const r = rows.getBoundingClientRect();
+      return { by: 'rows', box: { left: r.left, top: r.top, width: r.width, height: r.height }, cols, rows: n, lines, cursor: { x: cx, y: cy }, screen: d.screen ?? 'normal' };
+    }
+    const term = T.term;
+    const s = document.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const b = term?.buffer.active;
+    const lines = [];
+    for (let i = 0; term && i < term.rows; i++) lines.push(b.getLine(b.viewportY + i)?.translateToString(false) ?? '');
+    return { by: 'xterm', box: { left: s?.left ?? 0, top: s?.top ?? 0, width: s?.width ?? 0, height: s?.height ?? 0 }, cols: term?.cols ?? 0, rows: term?.rows ?? 0, lines, cursor: { x: b?.cursorX ?? 0, y: b?.cursorY ?? 0 }, screen: b?.type ?? 'normal' };
+  };
   const mirror = (term) => {
     const box = document.createElement('div');
     box.className = 'lem-test-rows';
@@ -54,6 +82,17 @@ export function termHook(renderer: Renderer = RENDERER): string {
     let queued = false;
     const draw = () => {
       queued = false;
+      const rows = document.querySelector('.lem-rows [role=document]');
+      if (rows !== null) {
+        const n = rows.children.length;
+        while (box.children.length < n) box.append(document.createElement('div'));
+        while (box.children.length > n) box.lastChild.remove();
+        for (let i = 0; i < n; i++) {
+          const t = rows.children[i].textContent;
+          if (box.children[i].textContent !== t) box.children[i].textContent = t;
+        }
+        return;
+      }
       const b = term.buffer.active;
       while (box.children.length < term.rows) box.append(document.createElement('div'));
       while (box.children.length > term.rows) box.lastChild.remove();
@@ -72,6 +111,8 @@ export function termHook(renderer: Renderer = RENDERER): string {
     term.onRender(soon);
     term.onScroll(soon);
     term.onResize(soon);
+    // The rows say nothing to xterm.js's events: their text is read a few times a second.
+    if (${JSON.stringify(ROWS)}) setInterval(soon, 100);
     draw();
   };
   let Base;
@@ -185,7 +226,8 @@ export async function textPoint(f: Frame, text: string, which: 'first' | 'last' 
     [text, which] as const,
   );
   if (at === null) throw new Error(`"${text}" is not on the terminal's screen`);
-  const box = await f.locator('.xterm-screen').boundingBox();
-  if (box === null) throw new Error('no xterm screen');
+  // The grid drawn: the rows where they draw it (their cell is whole device pixels), else xterm.js's screen.
+  const box = await f.locator('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen').boundingBox();
+  if (box === null) throw new Error('no grid');
   return { x: box.x + ((at.col + text.length / 2) * box.width) / at.cols, y: box.y + ((at.row + 0.5) * box.height) / at.rows };
 }

@@ -449,7 +449,9 @@ test('pausedCopy: a tab\'s switch off writes nothing; on gives back the mode hel
 
 test('no resource-frame file reads the clipboard: no read or readText, no execCommand paste', () => {
     const files = ['term.js', 'keybar.js', 'lem-frame.js', 'app-frame.js', 'connection.js', 'clear.js', 'ws-shim.js',
-        'device-shim.js', 'label-sw.js', 'runtime-common.js', 'lem-label.js', 'lem-wire.js', 'lem-protocol.js'];
+        'device-shim.js', 'label-sw.js', 'runtime-common.js', 'lem-label.js', 'lem-wire.js', 'lem-protocol.js',
+        'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js', 'draw-2d.js', 'draw-dom.js', 'draw-text.js',
+        'draw-input.js', 'term-rows.js'];
     for (const f of files) {
         // Comments may name what is not done; the code may not do it.
         const code = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')

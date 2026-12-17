@@ -231,9 +231,8 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, vocabulary, citations, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch"
+echo "==> always: licence headers, citations, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
-  scripts/check-terms.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-citations.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&

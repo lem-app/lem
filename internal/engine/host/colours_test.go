@@ -57,3 +57,31 @@ func TestTheEngineAnswersColoursFromThePage(t *testing.T) {
 		t.Fatalf("%d answers from the page's colours: %q", n, fmt.Sprint(seen.out.String()))
 	}
 }
+
+type colourTerminal struct {
+	echoTerminal
+	got int
+}
+
+func (c *colourTerminal) CarriesColours() bool { return true }
+func (c *colourTerminal) Colours([]byte)       { c.got++ }
+
+// The planted attack: a view's frame sends tag 14, the view filter taken out. The control: the
+// host passes no view's colours on, whatever else lets them through.
+func TestAViewsColoursGoNowhere(t *testing.T) {
+	parallel(t)
+	var c [19][3]byte
+	p := wire.EncodeColours(c)
+	for _, mode := range []AttachMode{AttachView, AttachControl} {
+		ts := &colourTerminal{}
+		hc := unitConn(nil)
+		hc.a.cfg.hooks.noViewFilter = true
+		h := &terminalHandler{hc: hc, ts: ts, mode: mode}
+		if err := h.OnDAT(nil, p); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[AttachMode]int{AttachView: 0, AttachControl: 1}[mode]; ts.got != want {
+			t.Errorf("mode %v: passed on %d times", mode, ts.got)
+		}
+	}
+}
