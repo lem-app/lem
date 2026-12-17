@@ -89,8 +89,12 @@ running_red() {
   local id bad
   for id in $(awk -F'\t' -v w=".github/workflows/$1" '$1 == w && $3 != "completed" {print $2}' <<<"$runs"); do
     bad="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" |
-      jq -rs '[.[].jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | .name + " (" + .conclusion + ")"] | first // empty')" ||
+      jq -rs 'if length > 0 and all(.[]; (.jobs | type) == "array")
+        then [.[].jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | .name + " (" + .conclusion + ")"] | first // empty
+        else "no jobs list" end')" ||
       { echo "$id (its jobs cannot be read)"; return; }
+    # An answer with no page, or a page with no jobs list, says nothing.
+    [ "$bad" != "no jobs list" ] || { echo "$id (no jobs list in the answer)"; return; }
     [ -z "$bad" ] || { echo "$id, still going: $bad"; return; }
   done
 }
