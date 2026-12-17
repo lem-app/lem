@@ -269,6 +269,8 @@ export class RowsView {
             onDrawn: (seq, hidden) => this.drawn(seq, hidden),
             onSelect: (text) => this.selected(text),
             onLayout: () => this.hooks.layout?.(),
+            // term.js lays its paste layer over the grid: a mouse on it is on the rows.
+            events: term.element ?? undefined,
             // A cursor blinks when the program asks, as xterm.js's does.
             blink: true,
             links: this.hooks.links,
@@ -291,16 +293,21 @@ export class RowsView {
             e.preventDefault();
             term.focus();
         });
-        r.root.addEventListener('pointerdown', (e) => this.mouse(e, 'down'), true);
-        r.root.addEventListener('pointerup', (e) => this.mouse(e, 'up'), true);
-        r.root.addEventListener('pointermove', (e) => this.mouse(e, 'move'), true);
+        // On xterm.js's element, which holds the rows and term.js's paste layer over them: what
+        // is pressed on either is pressed on the terminal. Gone with the rows.
+        const pt = term.element ?? r.root;
+        this.ac = new AbortController();
+        const opt = { capture: true, signal: this.ac.signal };
+        pt.addEventListener('pointerdown', (e) => this.mouse(e, 'down'), opt);
+        pt.addEventListener('pointerup', (e) => this.mouse(e, 'up'), opt);
+        pt.addEventListener('pointermove', (e) => this.mouse(e, 'move'), opt);
         r.root.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
         // xterm.js knows the program's mouse mode (term.js reads it there) and would report the
         // mouse too: its own events stop at the rows while the program has the mouse.
         for (const t of ['mousedown', 'mousemove', 'mouseup']) {
-            r.root.addEventListener(t, (e) => {
+            pt.addEventListener(t, (e) => {
                 if (!this.view && (r.view.mouse & 7) !== 0 && !e.shiftKey && !(MAC && e.altKey)) e.stopPropagation();
-            }, true);
+            }, opt);
         }
         // xterm.js's right-click puts its own selection in its field, under the pointer, for the
         // browser's menu to copy: after it (its listener came first), the rows' selection.
@@ -382,6 +389,8 @@ export class RowsView {
         this.cellWatch?.dispose();
         this.cellWatch = null;
         term.element?.removeEventListener('contextmenu', this.onMenu);
+        this.ac?.abort();
+        this.ac = null;
         if (term.textarea) term.textarea.style.pointerEvents = this.taPointer ?? '';
         term.textarea?.removeEventListener('focus', this.onFocus);
         term.textarea?.removeEventListener('blur', this.onBlur);
@@ -738,6 +747,8 @@ export class RowsView {
     mouse(e, kind) {
         const r = this.r;
         if (r === null || this.view || (r.view.mouse & 7) === 0 || e.shiftKey || (MAC && e.altKey)) return;
+        // A finger on a layer over the rows is the layer's.
+        if (e.pointerType === 'touch' && !r.root.contains(e.target)) return;
         const { x, y } = r.cellAt(e.clientX, e.clientY);
         const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
         e.stopPropagation();

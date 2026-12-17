@@ -305,11 +305,16 @@ export class RowRenderer {
         }
         on(this.root, 'focus', () => this.setFocused(true));
         on(this.root, 'blur', () => this.setFocused(false));
-        on(this.root, 'pointerdown', (e) => this.down(e));
-        on(this.root, 'pointermove', (e) => this.move(e));
-        on(this.root, 'pointerup', (e) => this.up(e));
-        on(this.root, 'pointercancel', () => this.cancelPress());
-        on(this.root, 'pointerleave', () => this.setHover(null));
+        // The pointer, on the rows or on what a page lays over them (opts.events, an element
+        // holding both): a mouse there is the rows'; a finger only on the rows themselves, as a
+        // layer over them has its own touch.
+        const pt = this.opts.events ?? this.root;
+        const mine = (e) => e.pointerType !== 'touch' || this.root.contains(e.target);
+        on(pt, 'pointerdown', (e) => mine(e) && this.down(e));
+        on(pt, 'pointermove', (e) => mine(e) && this.move(e));
+        on(pt, 'pointerup', (e) => mine(e) && this.up(e));
+        on(pt, 'pointercancel', () => this.cancelPress());
+        on(pt, 'pointerleave', () => this.setHover(null));
         if (this.opts.copy) {
             on(document, 'copy', (e) => {
                 if (!this.hasSelection() || !e.clipboardData || !this.root.contains(document.activeElement)) return;
@@ -393,9 +398,9 @@ export class RowRenderer {
         const d = this.dirty, change = cells.change;
         if (all) this.all = true;
         else for (let y = 0; y < d.length; y++) if (change[y] !== 0) d[y] |= 1;
-        // A selection goes with the rows a frame moved, and is gone with the
-        // ones it wrote; a key frame (a new size, a new start) ends it.
-        if (this.keyFrame || all) this.sel.clear();
+        // A selection goes with the rows a frame moved, and stays over rows written in place
+        // (a whole frame of the same size is such); a new size ends it.
+        if (resized) this.sel.clear();
         else this.sel.moved(cells);
         this.keyFrame = false;
         if (this.hover !== null && (all || this.hoverTouched())) this.hover = null;

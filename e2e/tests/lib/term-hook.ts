@@ -226,7 +226,8 @@ export async function textPoint(f: Frame, text: string, which: 'first' | 'last' 
     [text, which] as const,
   );
   if (at === null) throw new Error(`"${text}" is not on the terminal's screen`);
-  const box = await f.locator('.xterm-screen').boundingBox();
-  if (box === null) throw new Error('no xterm screen');
+  // The grid drawn: the rows where they draw it (their cell is whole device pixels), else xterm.js's screen.
+  const box = await f.locator('.lem-rows, .xterm:not(:has(.lem-rows)) .xterm-screen').boundingBox();
+  if (box === null) throw new Error('no grid');
   return { x: box.x + ((at.col + text.length / 2) * box.width) / at.cols, y: box.y + ((at.row + 0.5) * box.height) / at.rows };
 }
