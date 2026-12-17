@@ -46,9 +46,9 @@ for f in internal/units/lem-engine.service internal/units/gg.lem.engine.plist; d
 done
 check "ci-paths: docker/release* runs the installers" has installer docker/release-test.Dockerfile
 check "ci-paths: the control plane gets its e2e set" has e2e_cp internal/cp/auth/auth.go
-check "ci-paths: the control plane gets -race on its packages" has go_race_cp cmd/lem-control/main.go
-check "ci-paths: the control plane alone: no WebKit/Firefox e2e" lacks e2e_full internal/cp/store/store.go
-check "ci-paths: the control plane alone: no smoke lane (its set is bigger)" lacks e2e internal/cp/store/store.go
+check "ci-paths: the control plane gets -race on its packages" has go_race_cp internal/cp/cptest/cp.go
+check "ci-paths: the control plane alone: no WebKit/Firefox e2e" lacks e2e_full internal/cp/adminweb/page.go
+check "ci-paths: the control plane alone: no smoke lane (its set is bigger)" lacks e2e internal/cp/adminweb/page.go
 check "ci-paths: a dashboard page: the smoke lane, not the full tier" bash -c '[ "$1" = "dashboard e2e plan_ok runtime " ]' _ "$(plan web/dashboard/src/components/MachineView.tsx)"
 for f in web/dashboard/package.json web/dashboard/pnpm-lock.yaml web/dashboard/tab.html web/dashboard/index.html \
   web/dashboard/vite.tab.config.ts web/dashboard/src/lib/root-lock.ts web/dashboard/src/lib/open-resource.ts \
@@ -58,23 +58,23 @@ done
 for k in go_full e2e_full installer macos bundle; do
   check "ci-paths: the engine runs $k" has "$k" cmd/lem/main.go
 done
-check "ci-paths: an engine change is not 'full'" lacks full cmd/lem/main.go
+check "ci-paths: an engine change in the queue is the whole full tier (40-queue-full.sh)" has full cmd/lem/main.go
 check "ci-paths: an engine change: go_full's job, not the gate's go job too" lacks go cmd/lem/main.go
 check "ci-paths: the Go test image (go_full's own): no gate go job" lacks go docker/go.Dockerfile
 check "ci-paths: an engine change runs no harness job of its own (go_full's job has them)" lacks harness cmd/lem/main.go scripts/check-terms.sh
 check "ci-paths: everything runs go_full, not the gate's go job" bash -c '[[ " $1 " == *" go_full "* && " $1 " != *" go "* ]]' _ "$EVERYTHING"
-check "ci-paths: the control plane alone still gets the gate's go job" has go internal/cp/store/store.go
+check "ci-paths: the control plane alone still gets the gate's go job" has go internal/cp/adminweb/page.go
 for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-license-headers.sh scripts/check-migration-pins.sh \
   scripts/check-terms.sh; do
   check "ci-paths: $f runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(plan "$f")"
 done
 check "ci-paths: a check script beside Go code: go, and the harness tests' job beside it" \
-  bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan scripts/check-terms.sh internal/cp/auth/auth.go)"
-for f in internal/cp/store/store.go cmd/lem-control/main.go README.md deploy/bin/lem-green; do
+  bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan scripts/check-terms.sh internal/cp/adminweb/page.go)"
+for f in internal/cp/adminweb/page.go internal/cp/cptest/cp.go README.md; do
   check "ci-paths: $f: the harness tests' job wherever the gate's go job runs" bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan "$f")"
 done
 check "ci-paths: a check script beside an unknown path still runs everything" is_all scripts/check-terms.sh newdir/x
-for k in go installer; do
+for k in go_full installer; do
   check "ci-paths: lem-release.pub runs $k (and so the release pipeline)" has "$k" lem-release.pub
 done
 for f in web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/admin/App.tsx \
@@ -85,8 +85,9 @@ check "ci-paths: the dashboard's sharing code needs no -race pass" lacks go_race
 check "ci-paths: the frame runtime needs no -race pass" lacks go_race_cp internal/control/web/term.js
 # The deploy scripts staging and lem-promote run are tested here
 # (scripts/test/staging-test.sh): go runs these tests, and the bundle.
+# In the queue deploy/bin is the control plane's, so go_full's job runs them.
 for f in deploy/bin/lem-staging-pull deploy/bin/lem-promote deploy/bin/lem-deploy.sh deploy/bin/lem-green; do
-  check "ci-paths: $f runs the harness tests (in go)" has go "$f"
+  check "ci-paths: $f runs the harness tests (in go_full)" has go_full "$f"
   check "ci-paths: $f runs the bundle" has bundle "$f"
 done
 check "ci-paths: the staging tests run everything" is_all scripts/test/staging-test.sh
@@ -103,7 +104,7 @@ gitr mv internal/cp/x/x.go docs/x.md
 gitr commit -q -m 'move out of internal/'
 rename_plan() { (cd "$G" && PATH=/usr/bin:/bin bash /work/repo/scripts/ci-paths.sh HEAD^ HEAD) | sed -n 's/=true$//p' | sort | tr '\n' ' '; }
 check "ci-paths: a rename out of internal/ (into an inert path) still runs Go and the control plane's set" \
-  bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go "* ]]' _ "$(rename_plan)"
+  bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_full "* ]]' _ "$(rename_plan)"
 gitr mv docs/notes.md attic.txt
 gitr commit -q -m 'rename to an unknown path'
 check "ci-paths: a rename to an unknown path runs everything" bash -c '[ "$1" = "$2" ]' _ "$(rename_plan)" "$EVERYTHING"
@@ -140,8 +141,11 @@ check "ci-paths fast: the frame runtime: the smoke lane comes back" bash -c '[[ 
 # Chromium shards, no race pass. The queue's plan for the same change keeps
 # the race pass (or go_full's whole one) and e2e_cp, whose call there runs
 # every lane but Firefox and WebKit.
-for f in internal/cp/auth/auth.go cmd/lem-control/main.go internal/cp/store/store.go; do
+for f in internal/cp/auth/auth.go cmd/lem-control/main.go internal/cp/store/store.go internal/cp/adminweb/page.go; do
   check "ci-paths fast: $f: e2e_cp and the smoke lane, no race pass" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" e2e "* && " $1 " != *" go_race_cp "* ]]' _ "$(fplan "$f")"
+  # The control plane is the whole full tier in the queue, but its admin
+  # pages, test helpers and test identity provider (40-queue-full.sh).
+  [ "$f" = internal/cp/adminweb/page.go ] || continue
   check "ci-paths queue: $f: e2e_cp and the race pass still" bash -c '[[ " $1 " == *" e2e_cp "* && " $1 " == *" go_race_cp "* && " $1 " != *" go_full "* ]]' _ "$(plan "$f")"
 done
 for f in web/dashboard/src/components/sharing/ShareDialog.tsx web/dashboard/src/admin/App.tsx internal/control/web/term.js; do
