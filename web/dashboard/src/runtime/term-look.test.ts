@@ -13,6 +13,7 @@ import {
   lookOf,
   withColour,
   withGhostty,
+  type LookPrefs,
 } from './term-look';
 
 const store = (v: string | null): Storage =>
@@ -58,6 +59,17 @@ describe('term look', () => {
     expect(lookOf(p, true).fg).toBe('#f8f8f2');
     const f = withColour({ ...DEFAULT_PREFS, follow: true }, false, { fg: '#222222' });
     expect([f.light, f.dark]).toEqual([CUSTOM, 'lem-dark']);
+  });
+
+  it("following the device, a colour changed in one mode leaves the other mode's own", () => {
+    let p: LookPrefs = { ...DEFAULT_PREFS, follow: true, light: 'solarized-light', dark: 'nord' };
+    p = withColour(p, false, { fg: '#111111' });
+    p = withColour(p, true, { cursor: '#ff0000' });
+    expect([p.light, p.dark]).toEqual([CUSTOM, CUSTOM]);
+    expect(lookOf(p, false)).toMatchObject({ bg: '#fdf6e3', fg: '#111111' });
+    expect(lookOf(p, true)).toMatchObject({ bg: '#2e3440', cursor: '#ff0000' });
+    // Kept and read back the same.
+    expect(cleanPrefs(JSON.parse(JSON.stringify(p)))).toEqual(p);
   });
 
   it('a Ghostty file over the theme in use: its colours, font, size and cursor', () => {

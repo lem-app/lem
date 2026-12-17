@@ -4,7 +4,7 @@
 // The terminal's appearance: in Settings, kept as it changes; and over a live terminal, from its
 // More menu, drawn in every terminal as it changes and kept only on Save.
 
-import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, Input, Label, Select, Textarea } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -16,13 +16,13 @@ import {
   BOUNDS,
   CUSTOM,
   DEFAULT_PREFS,
-  coloursOf,
+  coloursIn,
+  customOf,
   deviceDark,
   onLookChange,
   previewPrefs,
   savedPrefs,
   savePrefs,
-  themeIn,
   withColour,
   withGhostty,
   type LookPrefs,
@@ -118,6 +118,7 @@ function Range({
         max={bounds[1]}
         step={step}
         value={value}
+        aria-valuetext={show(value)}
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </div>
@@ -225,8 +226,7 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
   const known = value.font === null || fonts.includes(value.font);
   const [otherOpen, setOtherOpen] = useState(!known);
   const [other, setOther] = useState(known ? '' : (value.font ?? ''));
-  const colours = coloursOf(value, themeIn(value, dark));
-  const custom = value.custom !== null;
+  const colours = coloursIn(value, dark);
   const hard = contrast(colours.fg, colours.bg) < 3;
   const set = (p: Partial<LookPrefs>) => onChange({ ...value, ...p });
   const fontChoice = otherOpen ? OTHER : (value.font ?? '');
@@ -244,7 +244,7 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
             <ThemeSelect
               id={ids.light}
               value={value.light}
-              custom={custom}
+              custom={customOf(value, 'light') !== null}
               onChange={(light) => set({ light })}
             />
           </Row>
@@ -252,7 +252,7 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
             <ThemeSelect
               id={ids.dark}
               value={value.dark}
-              custom={custom}
+              custom={customOf(value, 'dark') !== null}
               onChange={(d) => set({ dark: d })}
             />
           </Row>
@@ -262,7 +262,7 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
           <ThemeSelect
             id={ids.theme}
             value={value.theme}
-            custom={custom}
+            custom={customOf(value, 'theme') !== null}
             onChange={(theme) => set({ theme })}
           />
         </Row>
@@ -406,25 +406,44 @@ export function AppearanceSettings() {
 export function AppearancePanel({ close }: { close: () => void }) {
   const [draft, setDraft] = useState(savedPrefs);
   const titleId = useId();
-  useEffect(() => () => previewPrefs(null), []);
+  const title = useRef<HTMLHeadingElement>(null);
+  // Where the keys were as it opened (the More button, which its menu gives them back to): they
+  // go back there as it closes.
+  const [opener] = useState(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+    title.current?.focus();
+    return () => {
+      previewPrefs(null);
+      if (opener?.isConnected === true) opener.focus();
     };
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [close]);
+  }, [opener]);
   return (
     <aside
       role="dialog"
       aria-labelledby={titleId}
       data-testid="appearance-panel"
+      // Escape on the panel only, and not in a field that takes typing: what was chosen elsewhere
+      // in it is not thrown away by a key meant for the field.
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        const t = e.target;
+        if (t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && t.type === 'text')) return;
+        e.preventDefault();
+        close();
+      }}
       className={cn(
         'fixed inset-x-0 bottom-0 z-40 flex max-h-[55dvh] flex-col border-t border-border bg-surface shadow-lg',
         'md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-96 md:border-l md:border-t-0',
       )}
     >
-      <h2 id={titleId} className="px-4 pb-2 pt-3 text-base font-semibold tracking-tight">
+      <h2
+        id={titleId}
+        ref={title}
+        tabIndex={-1}
+        className="px-4 pb-2 pt-3 text-base font-semibold tracking-tight outline-none"
+      >
         Appearance
       </h2>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">

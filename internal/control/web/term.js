@@ -3961,7 +3961,17 @@ function main() {
             },
             onLook(l) {
                 const v = lookOf(l);
-                if (v !== null) useLook(v, true);
+                if (v === null) return;
+                // A size chosen in the settings goes before one pinched earlier; any other change
+                // of look keeps the pinched one.
+                if (v.size !== look.size && chosen !== null) {
+                    chosen = null;
+                    try {
+                        localStorage.removeItem(FONT_KEY);
+                    } catch (e) {
+                    }
+                }
+                useLook(v, true);
             },
             onCopy(m) {
                 const d = frame.viaTab ? tabCopy({ allow: dCopyAllowed, off: dCopyOff }, m, askAnswered(askAt, performance.now()))

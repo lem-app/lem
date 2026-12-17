@@ -198,3 +198,35 @@ test('from the dashboard, a bad value changes nothing and a font name gets into 
   await expect.poll(async () => (await seen(f)).bg).toBe('#102030');
   expect(await seen(f)).toMatchObject({ font: `"Fira Code", ${PAGE_FONTS}`, cursor: 'bar' });
 });
+
+test('a size set in the look goes before one pinched earlier; any other change keeps the pinched one', async ({ page, context }) => {
+  // A size pinched before, as term.js keeps it in the terminal's own origin.
+  await context.addInitScript(() => {
+    if (location.pathname !== '/__bb/term' || sessionStorage.getItem('pinched') !== null) return;
+    sessionStorage.setItem('pinched', '1');
+    localStorage.setItem('lem.term.font.v1', '20');
+  });
+  const f = await terminal(page);
+  const size = () => f.evaluate(() => (window as unknown as { __lemT: { term: { options: { fontSize: number } } } }).__lemT.term.options.fontSize);
+  const kept = () => f.evaluate(() => localStorage.getItem('lem.term.font.v1'));
+  expect(await size()).toBe(20);
+  const look = {
+    bg: '#102030',
+    fg: '#ffffff',
+    cursor: '#ffffff',
+    sel: '#ffffff4d',
+    ansi: Array.from({ length: 16 }, () => '#808080'),
+    lh: 100,
+    weight: 400,
+    pad: 4,
+    shape: 'block',
+  };
+  await post(f, [{ v: 1, t: 'look', look }]);
+  await expect.poll(async () => (await seen(f)).bg).toBe('#102030');
+  await page.waitForTimeout(600);
+  expect(await size(), 'a change of colours dropped the pinched size').toBe(20);
+  expect(await kept()).toBe('20');
+  await post(f, [{ v: 1, t: 'look', look: { ...look, size: 12 } }]);
+  await expect.poll(size, { message: 'the size set did not go before the pinched one' }).toBe(12);
+  expect(await kept(), 'the pinched size was kept for the next opening').toBeNull();
+});

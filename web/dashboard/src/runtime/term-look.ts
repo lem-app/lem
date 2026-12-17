@@ -22,8 +22,11 @@ export interface LookPrefs {
   follow: boolean;
   light: string;
   dark: string;
-  // The colours changed from a theme, which CUSTOM names.
+  // The colours changed from a theme, which CUSTOM names: one for each of theme, light and dark,
+  // so a change made in one never touches another.
   custom: Colours | null;
+  customLight: Colours | null;
+  customDark: Colours | null;
   // Null: the page's own.
   font: string | null;
   size: number | null;
@@ -39,6 +42,8 @@ export const DEFAULT_PREFS: LookPrefs = Object.freeze({
   light: 'lem-light',
   dark: 'lem-dark',
   custom: null,
+  customLight: null,
+  customDark: null,
   font: null,
   size: null,
   lh: 100,
@@ -78,16 +83,20 @@ export function cleanPrefs(v: unknown): LookPrefs {
   const p = v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {};
   const d = DEFAULT_PREFS;
   const custom = cleanColours(p.custom);
-  const theme = (x: unknown, dflt: string) =>
-    typeof x === 'string' && (themeById(x) !== undefined || (x === CUSTOM && custom !== null)) ? x : dflt;
+  const customLight = cleanColours(p.customLight);
+  const customDark = cleanColours(p.customDark);
+  const theme = (x: unknown, dflt: string, own: Colours | null) =>
+    typeof x === 'string' && (themeById(x) !== undefined || (x === CUSTOM && own !== null)) ? x : dflt;
   const int = (x: unknown, [lo, hi]: readonly [number, number], dflt: number) =>
     Number.isInteger(x) && (x as number) >= lo && (x as number) <= hi ? (x as number) : dflt;
   return {
-    theme: theme(p.theme, d.theme),
+    theme: theme(p.theme, d.theme, custom),
     follow: p.follow === true,
-    light: theme(p.light, d.light),
-    dark: theme(p.dark, d.dark),
+    light: theme(p.light, d.light, customLight),
+    dark: theme(p.dark, d.dark, customDark),
     custom,
+    customLight,
+    customDark,
     font: typeof p.font === 'string' && FONT_NAME.test(p.font) ? p.font : null,
     size: p.size === null ? null : Number.isInteger(p.size) ? int(p.size, BOUNDS.size, 0) || null : null,
     lh: int(p.lh, BOUNDS.lh, d.lh),
@@ -97,17 +106,31 @@ export function cleanPrefs(v: unknown): LookPrefs {
   };
 }
 
-export function themeIn(p: LookPrefs, dark: boolean): string {
-  return p.follow ? (dark ? p.dark : p.light) : p.theme;
+export type Slot = 'theme' | 'light' | 'dark';
+const CUSTOM_OF = { theme: 'custom', light: 'customLight', dark: 'customDark' } as const;
+
+// Which choice is in use: the one theme, or the light or dark one by the device.
+export function slotIn(p: LookPrefs, dark: boolean): Slot {
+  return p.follow ? (dark ? 'dark' : 'light') : 'theme';
 }
 
-export function coloursOf(p: LookPrefs, id: string): Colours {
-  if (id === CUSTOM && p.custom !== null) return p.custom;
+export function customOf(p: LookPrefs, slot: Slot): Colours | null {
+  return p[CUSTOM_OF[slot]];
+}
+
+export function coloursOf(p: LookPrefs, slot: Slot): Colours {
+  const id = p[slot];
+  const own = customOf(p, slot);
+  if (id === CUSTOM && own !== null) return own;
   return (themeById(id) ?? LEM_DARK).colours;
 }
 
+export function coloursIn(p: LookPrefs, dark: boolean): Colours {
+  return coloursOf(p, slotIn(p, dark));
+}
+
 export function lookOf(p: LookPrefs, dark: boolean): TermLook {
-  const c = coloursOf(p, themeIn(p, dark));
+  const c = coloursIn(p, dark);
   return {
     bg: c.bg,
     fg: c.fg,
@@ -125,20 +148,15 @@ export function lookOf(p: LookPrefs, dark: boolean): TermLook {
 
 // One colour changed: the theme in use becomes Custom, from its colours.
 export function withColour(p: LookPrefs, dark: boolean, change: Partial<Colours>): LookPrefs {
-  const id = themeIn(p, dark);
-  const custom = { ...coloursOf(p, id), ...change };
+  const slot = slotIn(p, dark);
+  const custom = { ...coloursOf(p, slot), ...change };
   custom.ansi = [...(change.ansi ?? custom.ansi)];
-  const slot: Partial<LookPrefs> = p.follow
-    ? dark
-      ? { dark: CUSTOM }
-      : { light: CUSTOM }
-    : { theme: CUSTOM };
-  return { ...p, ...slot, custom };
+  return { ...p, [slot]: CUSTOM, [CUSTOM_OF[slot]]: custom };
 }
 
 // What a Ghostty file said, over the theme in use.
 export function withGhostty(p: LookPrefs, dark: boolean, r: GhosttyRead): LookPrefs {
-  const base = coloursOf(p, themeIn(p, dark));
+  const base = coloursIn(p, dark);
   const ansi = base.ansi.map((c, i) => r.ansi.get(i) ?? c);
   const change: Partial<Colours> = {
     ...(r.bg === undefined ? {} : { bg: r.bg }),
