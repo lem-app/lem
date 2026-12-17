@@ -245,9 +245,9 @@ e2e_lanes() { # file tier event all_engines: the lanes that run, one a line; fai
 }
 E2E_EVERY="$(e2e_matrix "$E2Y")"
 E2E_QUEUE_CP="$(grep -v '^firefox' <<<"$E2E_EVERY")"
-E2E_FAST="$(printf 'chromium:%s/6\n' 1 2 3 4 5 6)"
-check "e2e.yml: the queue's control-plane set has 13 lanes, the probe, samesite, allowance and cut lanes in it" \
-  bash -c '[ "$(wc -l <<<"$1")" = 13 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1"' _ "$E2E_QUEUE_CP"
+E2E_FAST="$(printf 'chromium:%s/6 chromium:%s/6\n' 1 2 3 4 5 6)"
+check "e2e.yml: the queue's control-plane set has 10 jobs, the probe, samesite, allowance and cut lanes in them" \
+  bash -c '[ "$(wc -l <<<"$1")" = 10 ] && grep -q "^probe:1/4$" <<<"$1" && grep -q "^samesite:2/3 allowance$" <<<"$1" && grep -qx cut <<<"$1"' _ "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's control-plane call: every lane but Firefox and WebKit" test "$(e2e_lanes "$E2Y" queue merge_group false)" = "$E2E_QUEUE_CP"
 check "e2e.yml: the queue's call with all engines: every lane" test "$(e2e_lanes "$E2Y" queue merge_group true)" = "$E2E_EVERY"
 check "e2e.yml: the full-ci label's call: every lane" test "$(e2e_lanes "$E2Y" queue pull_request true)" = "$E2E_EVERY"
@@ -257,7 +257,7 @@ check "e2e.yml: a call naming no tier is the queue's" test "$(e2e_lanes "$E2Y" "
 check "e2e.yml: a pull request's call (tier fast): the Chromium shards alone" test "$(e2e_lanes "$E2Y" fast pull_request false)" = "$E2E_FAST"
 # One user's relay credentials cover a sixth of the suite, not half of it.
 check "gate.sh: a pull request's Chromium shards are e2e.yml's" \
-  test "$(sed -n 's/^E2E_CP_LANES_FAST="\(.*\)"$/\1/p' scripts/gate.sh | tr ' ' '\n')" = "$E2E_FAST"
+  test "$(sed -n 's/^E2E_CP_LANES_FAST="\(.*\)"$/\1/p' scripts/gate.sh | tr ' ' '\n')" = "$(tr ' ' '\n' <<<"$E2E_FAST")"
 check "gate.sh: the queue's set starts with the same Chromium shards" grep -q '^E2E_CP_LANES_QUEUE="\$E2E_CP_LANES_FAST ' scripts/gate.sh
 check "e2e.yml: the tier input defaults to the queue's" bash -c 'grep -A3 "^      tier:$" "$1" | grep -qx "        default: queue"' _ "$E2Y"
 check "e2e.yml: the harness guards run on a lane the queue runs" bash -c '[ "$(grep -c "^        if: matrix.lanes == '"'"'samesite:2/3 allowance'"'"'$" "$1")" = 2 ]' _ "$E2Y"
@@ -300,11 +300,12 @@ go_yml_ok() {
   r="$(go_yml_jobs "$1")"
   grep -qxF 'go-harness: ./scripts/harness-test.sh' <<<"$r" &&
     grep -qxF 'go: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh' <<<"$r" &&
-    grep -qxF 'go-race-cp: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh' <<<"$r" &&
+    grep -qxF 'go-harness: (LEM_GO_TEST_RACE=cp ./scripts/go-test.sh >"$RUNNER_TEMP/race-cp.log" 2>&1; echo "$?" >"$RUNNER_TEMP/race-cp.rc") &' <<<"$r" &&
+    grep -qxF '          exit "$(cat "$RUNNER_TEMP/race-cp.rc")"' "$1" &&
     grep -qxF 'go-race-engine: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh' <<<"$r" &&
     grep -qxF 'go-race-holder: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh' <<<"$r"
 }
-check "go.yml: the harness tests, the Go job without -race, and the race pass's three parts, each a job" go_yml_ok .github/workflows/go.yml
+check "go.yml: the harness tests beside the control plane's race pass, the Go job without -race, and the engine's race pass in two jobs" go_yml_ok .github/workflows/go.yml
 sed '/^  go-race-engine:$/,/^  go-harness:$/{/LEM_GO_TEST_RACE=engine/d}' .github/workflows/go.yml >"$GP/go_race.yml"
 check "go.yml guard: the engine's race pass dropped fails" not go_yml_ok "$GP/go_race.yml"
 sed '/^  go-race-holder:$/,/^  go-harness:$/{/LEM_GO_TEST_RACE=holder/d}' .github/workflows/go.yml >"$GP/go_race_holder.yml"

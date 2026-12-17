@@ -313,14 +313,14 @@ jobs:
         run: ./scripts/go-test.sh
 
   runtime:
-    name: runtime (chromium ${{ matrix.shard }}/8)
+    name: runtime (chromium ${{ matrix.shard }}/4)
     needs: plan
     if: needs.plan.outputs.runtime == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4]
     timeout-minutes: 20
     steps:
       # A replaced queue group's ref is deleted: its run stops here. Only
@@ -339,18 +339,20 @@ jobs:
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           RT_PROJECT: chromium
-          RT_SHARD: ${{ matrix.shard }}/8
+          RT_SHARD: ${{ matrix.shard }}/4
           # Split by test, not by file: the largest spec files would
           # otherwise set the wall time. Safe because each test empties the
-          # workspaces and undoes the hooks it set.
-          RT_SPLIT: "2"
+          # workspaces and undoes the hooks it set. Four topologies a runner:
+          # each waits on its browser more than on the CPU, and four set-ups
+          # fewer leave room for a pull request beside a queue group.
+          RT_SPLIT: "4"
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: ./scripts/runtime-e2e.sh --fully-parallel
       - name: Retried tests to the job summary
         if: always()
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
-          WHAT: chromium ${{ matrix.shard }}/8
+          WHAT: chromium ${{ matrix.shard }}/4
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: |
           f="$RT_OUT/playwright/retried.txt"

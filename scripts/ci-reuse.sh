@@ -30,7 +30,7 @@ GH="${GH:-gh}"
 jobs_of() {
   case "$1" in
     runtime)
-      printf 'runtime (chromium %s/8)\n' 1 2 3 4 5 6 7 8
+      printf 'runtime (chromium %s/4)\n' 1 2 3 4
       printf '%s\n' 'runtime-full / runtime-e2e verdict' ;;
     go) printf '%s\n' 'go-full / go verdict' ;;
     bundle) printf '%s\n' 'bundle / bundle verdict' ;;

@@ -58,8 +58,8 @@ cr_refs() { # id conclusion, then "ref sha" pairs: the run object with its refer
   fx "repos/$CR_REPO/actions/runs/$id" "{\"id\":$id,\"conclusion\":\"$c\",\"referenced_workflows\":[$(IFS=,; echo "${w[*]}")]}"
 }
 cr_tree() { fx "repos/$CR_REPO/actions/runs/$1/artifacts?per_page=100" "{\"artifacts\":[$(for t in "${@:2}"; do printf '{"name":"gate-tested-tree-%s"},' "$t"; done | sed 's/,$//')]}"; }
-CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/4);runtime-full / runtime-e2e (firefox 2/4);runtime-full / runtime-e2e (firefox 3/4);runtime-full / runtime-e2e (firefox 4/4);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go (harness tests);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
-CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8)'
+CR_FULL='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e (webkit 2/6);runtime-full / runtime-e2e (webkit 3/6);runtime-full / runtime-e2e (webkit 4/6);runtime-full / runtime-e2e (webkit 5/6);runtime-full / runtime-e2e (webkit 6/6);runtime-full / runtime-e2e (firefox 1/2);runtime-full / runtime-e2e (firefox 2/2);go-full / go;go-full / go -race (control plane, protocol);go-full / go -race (engine, installer);go-full / go (harness tests);bundle / bundle (part 1);bundle / bundle (part 2);bundle / bundle (part 3);bundle / bundle (part 4);bundle / bundle (part 5);installer / installer (debian12);installer / installer (ubuntu2204);installer / installer (alma9);installer / release pipeline;runtime-full / runtime-e2e verdict;go-full / go verdict;bundle / bundle verdict;installer / installer verdict;macos-installer / macos-installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / test releases with the darwin tarball (ubuntu);macos-installer / install, both LaunchAgents, uninstall (macos-15 arm64);'"macos-installer / curl | sh, update over HTTPS, rollback, uninstall (macos-15 arm64, release-verify's steps)"
+CR_GATEONLY='plan;license-headers;go (gate);gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4)'
 cr_jobs() { # id, the green job names joined by ';' (the others skipped), [all job names]
   local green="$2" j c
   fx "repos/$CR_REPO/actions/runs/$1/jobs?filter=latest&per_page=100" "$(
@@ -257,7 +257,7 @@ cr_jobs 101 "$CR_FULL" "${CR_FULL/;go-full \/ go verdict/}"
 cr_conclude 'go-full / go (harness tests)' failure
 check "ci-reuse: a shard failed and no verdict (a run from before them): runs" unproven go
 cr_jobs 101 "$CR_FULL"
-cr_conclude 'runtime (chromium 7/8)' failure
+cr_conclude 'runtime (chromium 3/4)' failure
 check "ci-reuse: one of gate.yml's own Chromium shards failed beside runtime's verdict green: runs" unproven runtime
 cr_base
 # Past 100 jobs: --paginate's second page holds the suite.
@@ -314,8 +314,8 @@ fg_suite_of() { bash scripts/ci-full-green.sh --want | awk -F'|' -v w="$1" '$1 =
 fg_shards() { # workflow: the jobs its run holds beside the ones the table names
   case "$1" in
     go.yml) printf '%s\n' go 'go (harness tests)' 'go -race (engine, installer)' ;;
-    e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
-    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/6 chromium:2/6)' 'e2e (cut)' ;;
+    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/2)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
   esac
 }
@@ -496,9 +496,9 @@ plant installer.yml '    steps:' "    if: github.event_name == 'push'"
 check "reused suites: a second event \`if\` in installer.yml fails the guard" not event_free "$WFT"
 plant go.yml '    steps:' '    env: { E2E_FULL: "${{ github.ref == '"'"'refs/heads/main'"'"' }}" }'
 check "reused suites: a value from github.ref in go.yml fails the guard" not event_free "$WFT"
-plant gate.yml '          RT_SPLIT: "2"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
+plant gate.yml '          RT_SPLIT: "4"' '          RT_ALL_ENGINES: ${{ github.event_name }}'
 check "reused suites: an event-dependent env in gate.yml's runtime job fails the guard" not event_free "$WFT"
-plant runtime-e2e.yml '          RT_SPLIT: "2"' '          EVENT: ${{ github.event_name }}'
+plant runtime-e2e.yml '          RT_SPLIT: ${{ steps.part.outputs.split }}' '          EVENT: ${{ github.event_name }}'
 check "reused suites: runtime-e2e's run step reading the event, as the decision step does, fails the guard" not event_free "$WFT"
 plant runtime-e2e.yml '          WHAT: ${{ matrix.part }}' '          REF: ${{ github.ref }}'
 check "reused suites: another step reading the ref fails the guard" not event_free "$WFT"

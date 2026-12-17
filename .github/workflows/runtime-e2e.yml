@@ -49,10 +49,8 @@ jobs:
           - "webkit 4/6"
           - "webkit 5/6"
           - "webkit 6/6"
-          - "firefox 1/4"
-          - "firefox 2/4"
-          - "firefox 3/4"
-          - "firefox 4/4"
+          - "firefox 1/2"
+          - "firefox 2/2"
           - "chromium 1/5"
           - "chromium 2/5"
           - "chromium 3/5"
@@ -91,7 +89,14 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           [[ "$PART" =~ ^(chromium|firefox|webkit)\ ([1-9][0-9]*/[1-9][0-9]*)$ ]]
-          printf 'engine=%s\nshard=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" | tee -a "$GITHUB_OUTPUT"
+          # Topologies a runner: Firefox's tests wait on the browser more
+          # than on the CPU, so four share a runner, and two set-ups fewer
+          # leave room for a pull request beside a queue group.
+          case "${BASH_REMATCH[1]}" in
+            firefox) split=4 ;;
+            *) split=2 ;;
+          esac
+          printf 'engine=%s\nshard=%s\nsplit=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$split" | tee -a "$GITHUB_OUTPUT"
 
       - name: Run the runtime harness (scripts/runtime-e2e.sh)
         env:
@@ -99,7 +104,7 @@ jobs:
           RT_ALL_ENGINES: "1"
           RT_PROJECT: ${{ steps.part.outputs.engine }}
           RT_SHARD: ${{ steps.part.outputs.shard }}
-          RT_SPLIT: "2"
+          RT_SPLIT: ${{ steps.part.outputs.split }}
           LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
         # By test, not by file (gate.yml's runtime job says why).
         run: ./scripts/runtime-e2e.sh --fully-parallel

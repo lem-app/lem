@@ -51,7 +51,7 @@ cg_concl() { # the queue run's conclusion
 }
 # The job names of a real queue run that ran every suite; the called
 # workflows' reuse jobs skipped, as they are in the queue.
-CG_JOBLIST='plan;license-headers;dashboard;gate;runtime (chromium 1/8);runtime (chromium 2/8);runtime (chromium 3/8);runtime (chromium 4/8);runtime (chromium 5/8);runtime (chromium 6/8);runtime (chromium 7/8);runtime (chromium 8/8);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e verdict;e2e / e2e (chromium:1/6);e2e / e2e (cut);e2e / e2e verdict;go-full / go;go-full / go -race (engine, installer);go-full / go verdict;bundle / bundle (part 1);bundle / bundle verdict;installer / installer (debian12);installer / installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / macos-installer verdict;e2e (smoke);go (gate);harness tests'
+CG_JOBLIST='plan;license-headers;dashboard;gate;runtime (chromium 1/4);runtime (chromium 2/4);runtime (chromium 3/4);runtime (chromium 4/4);runtime-full / runtime-e2e (webkit 1/6);runtime-full / runtime-e2e verdict;e2e / e2e (chromium:1/6);e2e / e2e (cut);e2e / e2e verdict;go-full / go;go-full / go -race (engine, installer);go-full / go verdict;bundle / bundle (part 1);bundle / bundle verdict;installer / installer (debian12);installer / installer verdict;macos / darwin unit tests (macos-15 arm64);macos-installer / macos-installer verdict;e2e (smoke);go (gate);harness tests'
 CG_SKIPPED=';e2e (smoke);go (gate);harness tests;'
 cg_jobs() {
   local j c

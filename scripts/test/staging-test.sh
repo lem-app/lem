@@ -238,8 +238,8 @@ export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="
 shards_of() {
   case "$1" in
     go.yml) printf '%s\n' go 'go (harness tests)' 'go -race (engine, installer)' ;;
-    e2e.yml) printf '%s\n' 'e2e (chromium:1/6)' 'e2e (cut)' ;;
-    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/4)' ;;
+    e2e.yml) printf '%s\n' 'e2e (chromium:1/6 chromium:2/6)' 'e2e (cut)' ;;
+    runtime-e2e.yml) printf '%s\n' 'runtime-e2e (webkit 1/6)' 'runtime-e2e (firefox 1/2)' ;;
     bundle.yml) printf '%s\n' 'bundle (part 1)' 'bundle (part 2)' ;;
   esac
 }
@@ -351,7 +351,7 @@ skip() {
 }
 skip "$GO" go "go (harness tests)" "go -race (engine, installer)"
 check "reused suite: go.yml skipped on main's first attempt, every other attempt green, is green" lgx "$T/jobs.skip" "$T/runs.tsv"
-skip "$E2E" "e2e (chromium:1/6)"
+skip "$E2E" "e2e (chromium:1/6 chromium:2/6)"
 check "reused suite: a skipped job of e2e.yml (suite -: never reused) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
 skip "$DASH" dashboard
 check "reused suite: dashboard.yml skipped (suite -) is not green" fails_with lgx "$T/jobs.skip" "$T/runs.tsv"
