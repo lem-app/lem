@@ -2176,14 +2176,14 @@
       "name": "timings",
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20,\"keys\":\"ls\"},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
       "ok": false,
-      "note": "SECURE: figures carry numbers only, never what was typed or shown"
+      "note": "figures carry numbers only, never what was typed or shown"
     },
     {
       "id": "timings-extra",
       "name": "timings",
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"title\":\"x\"}",
       "ok": false,
-      "note": "SECURE: figures carry numbers only, never what was typed or shown"
+      "note": "figures carry numbers only, never what was typed or shown"
     },
     {
       "id": "timings-ask-number",
