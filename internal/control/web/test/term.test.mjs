@@ -13,6 +13,7 @@ import {
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes,
+    LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
 } from '../term.js';
 import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
 import { validateFrameMessage } from '../lem-wire.js';
@@ -1137,6 +1138,35 @@ test('TripTimes: out of sight, an opening and a reconnect are not timed; laid ou
     assert.equal(laid.back.summary().n, 0);
 });
 
+test('TripTimes: the opening in steps, once, the last offer before the session, nothing out of sight', () => {
+    const t = new TripTimes(true);
+    assert.equal(t.figures().opening, undefined);
+    t.reached('ready', 300.4);
+    t.reached('offer', 400);
+    // A second attempt before any session: its offer is the one the connection came from.
+    t.reached('offer', 520);
+    assert.deepEqual(t.figures().opening, { files: 300, signal: 220 });
+    t.reached('session', 780);
+    t.output(800);
+    t.drawn(830);
+    assert.deepEqual(t.figures().opening, { files: 300, signal: 220, connect: 260, screen: 50 });
+    // A reconnect is no opening, and starting over keeps it.
+    t.reached('ready', 2000);
+    t.reached('offer', 5000);
+    t.reached('session', 5100);
+    t.reset();
+    assert.deepEqual(t.figures().opening, { files: 300, signal: 220, connect: 260, screen: 50 });
+    // A first screen out of sight is no measure of the opening.
+    const away = new TripTimes(true);
+    away.reached('ready', 100);
+    away.reached('offer', 200);
+    away.reached('session', 300);
+    away.hidden();
+    away.output(400, false);
+    away.drawn(9000);
+    assert.deepEqual(away.figures().opening, { files: 100, signal: 100, connect: 100 });
+});
+
 test('TripTimes: a key that got no echo in its time does not cost the next one its figure', () => {
     const t = new TripTimes(false);
     t.drawn(0);
@@ -1175,4 +1205,57 @@ test('TripTimes: opening once if shown from the start; back from shown again and
     assert.deepEqual([t.back.summary().n, t.open.summary().n], [0, 1], "a renderer's figures are its own");
     t.reset();
     assert.deepEqual(t.figures(), { r: 'rows', key: { n: 0, p50: 0, p95: 0 }, open: { n: 0, p50: 0, p95: 0 }, back: { n: 0, p50: 0, p95: 0 } });
+});
+
+test('lookOf: the page\'s own look is what the page drew before looks', () => {
+    const l = lookOf(PAGE_LOOK);
+    assert.equal(l.fontFamily, LOOK_FONTS);
+    assert.equal(l.theme.background, '#000000');
+    assert.equal(l.theme.foreground, '#ffffff');
+    assert.equal(l.theme.brightWhite, '#eeeeec');
+    assert.deepEqual(l.colours, XTERM_COLOURS.map((c) => [...c]));
+    assert.equal(l.size, null);
+    assert.equal(l.pad, 4);
+    assert.equal(l.lineHeight, 1);
+});
+
+test('lookOf: a font goes in quotes before the page\'s own, its size, weight and height as numbers', () => {
+    const l = lookOf({ ...PAGE_LOOK, font: 'JetBrainsMono Nerd Font', size: 16, weight: 350, lh: 120, shape: 'bar' });
+    assert.equal(l.fontFamily, `"JetBrainsMono Nerd Font", ${LOOK_FONTS}`);
+    assert.equal(l.size, 16);
+    assert.equal(l.fontWeight, 400);
+    assert.equal(l.lineHeight, 1.2);
+    assert.equal(l.cursorStyle, 'bar');
+});
+
+test('lookOf: nothing that could leave a font name or a colour reaches xterm.js or a style property', () => {
+    const bad = [
+        { font: 'x", monospace; } .xterm { display: none } *{ font-family: "' },
+        { font: 'x\\" } body { color: red' },
+        { font: 'Menlo;background:url(//evil.test)' },
+        { font: 'a)' },
+        { font: '' },
+        { font: 'a'.repeat(65) },
+        { font: 7 },
+        { bg: 'red' },
+        { bg: '#fff' },
+        { fg: '#ffffff; color: red' },
+        { cursor: 'var(--x)' },
+        { sel: '#ffffff4d0' },
+        { ansi: PAGE_LOOK.ansi.slice(1) },
+        { ansi: [...PAGE_LOOK.ansi.slice(1), 'red'] },
+        { size: 5 }, { size: 29 }, { size: 14.5 },
+        { lh: 99 }, { weight: 1000 }, { pad: -1 }, { pad: '4px' },
+        { shape: 'blink' },
+    ];
+    for (const b of bad) assert.equal(lookOf({ ...PAGE_LOOK, ...b }), null, JSON.stringify(b));
+    assert.equal(lookOf(null), null);
+    assert.equal(lookOf('look'), null);
+});
+
+test('the look message: the schema takes a look and refuses a font name that is CSS', () => {
+    const look = { ...PAGE_LOOK, ansi: [...PAGE_LOOK.ansi], font: 'Fira Code', size: 15 };
+    assert.equal(validateFrameMessage({ v: 1, t: 'look', look }), 'look');
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...look, font: 'x"; } * { color: red' } }));
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...look, bg: 'red' } }));
 });

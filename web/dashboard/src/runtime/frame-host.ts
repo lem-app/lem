@@ -10,6 +10,7 @@ import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
 import type { FrameIn, FrameOut, TerminalTimings } from '@/api/types';
 import { markGiven } from './focus-guard';
 import { SIGNAL_TYPES, resetSignals, takeSignal, type SignalMessage } from './terminal-signals';
+import { currentLook, onLookChange } from './term-look';
 
 export type FrameKind = 'terminal' | 'app';
 
@@ -74,6 +75,21 @@ export function wheelMessage(
     ...(e.altKey ? { alt: true } : {}),
   };
 }
+
+// Every terminal frame mounted, so a change of the look reaches each: its element's colour at
+// once, the frame by message once its init has gone (init carries the look itself).
+const terminals = new Set<FrameHost>();
+let lookSent = '';
+onLookChange(() => {
+  const look = currentLook();
+  const text = JSON.stringify(look);
+  const again = text !== lookSent;
+  lookSent = text;
+  for (const h of terminals) {
+    h.el.style.backgroundColor = look.bg;
+    if (again && h.isInited) h.post({ v: 1, t: 'look', look });
+  }
+});
 
 export interface FrameHostLike {
   mount(parent: HTMLElement): void;
@@ -149,6 +165,10 @@ export class FrameHost implements FrameHostLike {
     return this.frameEl;
   }
 
+  get isInited(): boolean {
+    return this.inited;
+  }
+
   private make(title: string): HTMLIFrameElement {
     const el = document.createElement('iframe');
     el.setAttribute('sandbox', SANDBOX[this.kind]);
@@ -159,12 +179,16 @@ export class FrameHost implements FrameHostLike {
     // taking them.
     el.tabIndex = -1;
     el.className = 'h-full w-full border-0 bg-white';
+    // A property, not style text. Until the frame draws, its element's colour is what shows: the
+    // look's, so a terminal opens in it.
+    if (this.kind === 'terminal') el.style.backgroundColor = currentLook().bg;
     return el;
   }
 
   mount(parent: HTMLElement): void {
     if (this.el.parentElement === parent) return;
     window.addEventListener('message', this.listener);
+    if (this.kind === 'terminal') terminals.add(this);
     this.el.src = this.origin + ENTRY[this.kind];
     parent.appendChild(this.el);
   }
@@ -244,6 +268,7 @@ export class FrameHost implements FrameHostLike {
   unmount(): void {
     if (waiting?.host === this) waiting = null;
     window.removeEventListener('message', this.listener);
+    terminals.delete(this);
     // about:blank first so the frame's PC and app script stop at once.
     this.el.src = 'about:blank';
     this.el.remove();

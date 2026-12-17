@@ -314,12 +314,24 @@ test('a frame left inert by its init answers no ping', async () => {
 });
 
 test('offer before prepare is ignored', async () => {
-    const s = setup();
+    let offers = 0;
+    const s = setup({ hooks: { onOffer: () => { offers++; } } });
     s.send(initFor('terminal'));
     await settle();
     s.send(offer());
     await settle();
     assert.equal(FakePC.instances.length, 0);
+    assert.equal(offers, 0, 'an offer ignored is no step of the opening');
+});
+
+test('the offer taken is told to the page once, a second one not', async () => {
+    let offers = 0;
+    const s = await ready({ hooks: { onOffer: () => { offers++; } } });
+    s.send(offer());
+    await settle();
+    s.send(offer());
+    await settle();
+    assert.equal(offers, 1);
 });
 
 test('an offer whose fingerprint breaks the grammar never reaches setRemoteDescription', async () => {

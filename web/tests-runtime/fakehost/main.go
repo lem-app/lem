@@ -598,7 +598,8 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		}
 		if snapshotOn.Load() {
 			termOpened(s, id, res)
-			s.openSnapshot(id, `{"snapshot":true,"copy":true}`)
+			// The page's colours asked for, as the engine asks an owner's snapshot stream.
+			s.openSnapshot(id, `{"snapshot":true,"copy":true,"colours":true}`)
 			return
 		}
 		// A frame that asks for frames gets them, as an engine with the row stream sends them.

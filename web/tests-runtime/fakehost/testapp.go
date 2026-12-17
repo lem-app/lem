@@ -274,16 +274,20 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 	// The page's default colours and palette on a stream of frames (tag 14: nineteen RGB
 	// triples), which the engine answers OSC 10, 11, 12 and 4 from; logged, so a spec sees what
 	// the page told.
-	if f := s.frames(id); payload[0] == 14 && f != nil {
+	// A snapshot stream's too: logged, as the engine's holder would answer from them.
+	if payload[0] == 14 {
+		f := s.frames(id)
 		if len(payload) == 58 {
 			// The screen answers colour queries from them, as the engine's holder does.
-			var pc screen.PageColours
-			for i := range pc {
-				copy(pc[i][:], payload[1+3*i:4+3*i])
+			if f != nil {
+				var pc screen.PageColours
+				for i := range pc {
+					copy(pc[i][:], payload[1+3*i:4+3*i])
+				}
+				f.mu.Lock()
+				f.s.SetColours(&pc)
+				f.mu.Unlock()
 			}
-			f.mu.Lock()
-			f.s.SetColours(&pc)
-			f.mu.Unlock()
 			logbook.add("colours", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res,
 				"fg": fmt.Sprintf("%x", payload[1:4]), "bg": fmt.Sprintf("%x", payload[4:7]), "cursor": fmt.Sprintf("%x", payload[7:10]),
 				"palette": fmt.Sprintf("%x", payload[10:58])})

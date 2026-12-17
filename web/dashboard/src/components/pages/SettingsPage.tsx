@@ -7,6 +7,7 @@ import type { MachineNotice } from '@/api/types';
 import { useLem, useLoad } from '@/app-context';
 import { PageHeader } from '@/components/brand';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
+import { AppearanceSettings } from '@/components/TerminalAppearance';
 import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
 import { initials } from '@/components/shell/AccountMenu';
 import { SharingSection } from '@/components/sharing/OwnerSharing';
@@ -154,6 +155,12 @@ export function SettingsPage() {
             <SessionList sessions={list.value.sessions} label="Sessions" />
           </Card>
         )}
+      </Section>
+
+      <Section title="Terminal">
+        <Card className="p-5">
+          <AppearanceSettings />
+        </Card>
       </Section>
 
       {cfg.staging && (

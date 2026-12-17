@@ -404,6 +404,52 @@ export const XTERM_COLOURS = Object.freeze([
     [0x72, 0x9f, 0xcf], [0xad, 0x7f, 0xa8], [0x34, 0xe2, 0xe2], [0xee, 0xee, 0xec],
 ]);
 
+// The look the dashboard sends (init's look, the look message): checked here again, whatever
+// the schema let through, and turned into xterm.js's options and style properties. A font's name
+// goes between double quotes in a font list, which xterm.js also writes into its own style rule:
+// letters, digits, spaces and . _ + - cannot end the quotes. Null for anything else.
+export const LOOK_FONTS = 'Menlo, Monaco, "DejaVu Sans Mono", monospace';
+const LOOK_COLOUR = /^#[0-9a-f]{6}$/;
+const LOOK_SEL = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/;
+const LOOK_FONT = /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$/;
+const LOOK_SHAPES = ['block', 'bar', 'underline'];
+const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed',
+    'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+const hexColour = (c) => `#${c.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+// The page's own: what it drew before looks, and draws for a dashboard that sends none.
+export const PAGE_LOOK = Object.freeze({
+    bg: hexColour(XTERM_COLOURS[1]), fg: hexColour(XTERM_COLOURS[0]), cursor: hexColour(XTERM_COLOURS[2]), sel: '#ffffff4d',
+    ansi: XTERM_COLOURS.slice(3).map(hexColour), lh: 100, weight: 400, pad: 4, shape: 'block',
+});
+export function lookOf(look) {
+    if (look === null || typeof look !== 'object') return null;
+    const { bg, fg, cursor, sel, ansi, font, size, lh, weight, pad, shape } = look;
+    const colour = (c) => typeof c === 'string' && LOOK_COLOUR.test(c);
+    const int = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
+    if (![bg, fg, cursor].every(colour) || typeof sel !== 'string' || !LOOK_SEL.test(sel)) return null;
+    if (!Array.isArray(ansi) || ansi.length !== 16 || !ansi.every(colour)) return null;
+    if (font !== undefined && (typeof font !== 'string' || !LOOK_FONT.test(font))) return null;
+    if (size !== undefined && !int(size, FONT.min, FONT.max)) return null;
+    if (!int(lh, 100, 200) || !int(weight, 100, 900) || !int(pad, 0, 32) || !LOOK_SHAPES.includes(shape)) return null;
+    return {
+        theme: {
+            background: bg, foreground: fg, cursor, cursorAccent: bg, selectionBackground: sel,
+            ...Object.fromEntries(ANSI_NAMES.map((n, i) => [n, ansi[i]])),
+        },
+        fontFamily: font === undefined ? LOOK_FONTS : `"${font}", ${LOOK_FONTS}`,
+        fontWeight: Math.round(weight / 100) * 100,
+        lineHeight: lh / 100,
+        cursorStyle: shape,
+        size: size ?? null,
+        pad,
+        colours: [fg, bg, cursor, ...ansi].map(rgbOf),
+    };
+}
+// A change of the grid's measure (font, size, line height, weight, padding) is laid out once the
+// look stops changing: a slider dragged would tell the program a size at every step.
+export const LOOK_SETTLE_MS = 250;
+
 // coloursPayload is tag 14's payload, the tag left out: 19 RGB triples
 // (protocol/vectors/wire/terminal-colours.json).
 export function coloursPayload(colours) {
@@ -946,9 +992,9 @@ export function storedFont(raw) {
     return clampFont(n) === n ? n : null;
 }
 
-export function autoFont(colsAt) {
+export function autoFont(colsAt, most = FONT.desktop) {
     let lo = 0;
-    let hi = (FONT.desktop - FONT.autoMin) * 2;
+    let hi = (Math.max(most, FONT.autoMin) - FONT.autoMin) * 2;
     if (colsAt(FONT.autoMin) < FONT.cols) return FONT.autoMin;
     while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
@@ -1346,6 +1392,10 @@ export function outputCredit(payload) {
 //         TRIP.shownQuiet, the first animation frame after it was shown. From a reconnect's
 //         start (D's prepare) to the first animation frame after the new stream's first output
 //         was drawn.
+// And the page's own opening, once, in four steps that add up to it: page and files (the
+// document's start to its ready), permit and signalling (to the host's offer, the last one before
+// the session), connection (to the session's handshake), first screen (to the first animation
+// frame after its first screen was drawn, only if the page stayed shown).
 export const TRIP = Object.freeze({ keep: 256, rest: 150, keyEvent: 100, keyGive: 2000, backGive: 60000, shownQuiet: 500, max: 600000 });
 
 // The last `keep` durations, as whole milliseconds; their median and 95th percentile by rank.
@@ -1397,6 +1447,14 @@ export class TripTimes {
         // The page's first screen: from its start, only if it was shown from its start.
         this.o = shownAtStart ? { t0: 0, out: false, until: Infinity } : null;
         this.everDrawn = false;
+        // When the opening reached each step, from the document's start.
+        this.at = { ready: null, offer: null, session: null, screen: null };
+    }
+
+    // The opening reached a step: ready and the session once, the offer until the session.
+    reached(step, now) {
+        if (this.at.session !== null || (step === 'ready' && this.at.ready !== null)) return;
+        this.at[step] = now;
     }
 
     input(ts) {
@@ -1479,6 +1537,7 @@ export class TripTimes {
         if (o !== null && o.out) {
             this.open.add(t - o.t0);
             this.o = null;
+            if (this.at.session !== null) this.at.screen = t;
         }
     }
 
@@ -1502,7 +1561,18 @@ export class TripTimes {
     }
 
     figures() {
-        return { r: this.renderer ?? 'xterm', key: this.key.summary(), open: this.open.summary(), back: this.back.summary() };
+        const f = { r: this.renderer ?? 'xterm', key: this.key.summary(), open: this.open.summary(), back: this.back.summary() };
+        const { ready, offer, session, screen } = this.at;
+        const opening = {};
+        const step = (k, from, to) => {
+            if (from !== null && to !== null) opening[k] = Math.min(TRIP.max, Math.max(0, Math.round(to - from)));
+        };
+        step('files', 0, ready);
+        step('signal', ready, offer);
+        step('connect', offer, session);
+        step('screen', session, screen);
+        if (Object.keys(opening).length > 0) f.opening = opening;
+        return f;
     }
 }
 
@@ -1521,7 +1591,7 @@ function main() {
         // animation that never ends, and while one runs the browser makes a frame every 16.7 ms
         // and handles what arrives after a key only after the next of them.
         cursorBlink: false,
-        fontFamily: 'Menlo, Monaco, "DejaVu Sans Mono", monospace',
+        fontFamily: LOOK_FONTS,
         fontSize: chosen ?? FONT.desktop,
         scrollback: 5000,
         convertEol: false,
@@ -1978,7 +2048,7 @@ function main() {
         });
     };
     const layoutView = () => {
-        if (viewSize !== null) layoutGrid(viewSize, chosen ?? FONT.desktop);
+        if (viewSize !== null) layoutGrid(viewSize, chosen ?? lookFont());
     };
     // A typing frame whose SYN reply said follow draws the terminal at the size the engine
     // gives (followed), as a view does, and asks with tag 4 only for its own: the size its
@@ -2015,8 +2085,12 @@ function main() {
     };
     // Follows the width (rotation), not the height (a keyboard opening).
     let autoWidth = -1;
+    // The look's size, which a pinched one (chosen) goes before.
+    let look = lookOf(PAGE_LOOK);
+    let lookWait = 0;
+    const lookFont = () => look.size ?? FONT.desktop;
     const refit = () => {
-        if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
+        if (lookWait !== 0 || el.clientWidth <= 0 || el.clientHeight <= 0) return;
         if (viewMode) {
             layoutView();
             return;
@@ -2033,11 +2107,11 @@ function main() {
                 term.options.fontSize = autoFont((size) => {
                     term.options.fontSize = size;
                     return fit.proposeDimensions()?.cols ?? 0;
-                });
+                }, lookFont());
             }
-        } else if (chosen === null && term.options.fontSize !== FONT.desktop) {
+        } else if (chosen === null && term.options.fontSize !== lookFont()) {
             autoWidth = -1;
-            term.options.fontSize = FONT.desktop;
+            term.options.fontSize = lookFont();
         }
         if (follows) {
             followLayout();
@@ -3851,10 +3925,40 @@ function main() {
         keybar.update();
         if (!on) scaleGrid(1);
         if (was && !on) {
-            term.options.fontSize = chosen ?? FONT.desktop;
+            term.options.fontSize = chosen ?? lookFont();
             autoWidth = -1;
         }
         refit();
+    };
+    // Every value through xterm.js's options or a style property, none into style text. The
+    // machine is told the colours again, for the programs that ask it.
+    const tellColours = () => {
+        if (stream !== null && stream.colours === true) send(TAG_COLOURS, coloursPayload(look.colours));
+    };
+    const useLook = (l, settle) => {
+        const was = look;
+        look = l;
+        term.options.theme = l.theme;
+        term.options.cursorStyle = l.cursorStyle;
+        document.documentElement.style.backgroundColor = l.theme.background;
+        document.body.style.backgroundColor = l.theme.background;
+        document.body.classList.add('lem-looked');
+        if (String(was.colours) !== String(l.colours)) tellColours();
+        if (settle && was.fontFamily === l.fontFamily && was.fontWeight === l.fontWeight && was.lineHeight === l.lineHeight
+            && was.size === l.size && was.pad === l.pad) return;
+        term.options.fontFamily = l.fontFamily;
+        term.options.fontWeight = l.fontWeight;
+        term.options.lineHeight = l.lineHeight;
+        el.style.inset = `${l.pad}px`;
+        clearTimeout(lookWait);
+        lookWait = 0;
+        const lay = () => {
+            lookWait = 0;
+            autoWidth = -1;
+            refit();
+        };
+        if (settle) lookWait = setTimeout(lay, LOOK_SETTLE_MS);
+        else lay();
     };
     const frame = new ResourceFrame({
         kind: 'terminal',
@@ -3876,6 +3980,22 @@ function main() {
                 copyPaused = false;
                 copyAllowed = dCopyAllowed;
                 copyOff = dCopyOff;
+                // Before anything is shown: the first frame is drawn in it.
+                useLook(lookOf(init.look) ?? lookOf(PAGE_LOOK), false);
+            },
+            onLook(l) {
+                const v = lookOf(l);
+                if (v === null) return;
+                // A size chosen in the settings goes before one pinched earlier; any other change
+                // of look keeps the pinched one.
+                if (v.size !== look.size && chosen !== null) {
+                    chosen = null;
+                    try {
+                        localStorage.removeItem(FONT_KEY);
+                    } catch (e) {
+                    }
+                }
+                useLook(v, true);
             },
             onCopy(m) {
                 const d = frame.viaTab ? tabCopy({ allow: dCopyAllowed, off: dCopyOff }, m, askAnswered(askAt, performance.now()))
@@ -3907,6 +4027,9 @@ function main() {
             onPrepare() {
                 trip.reconnect(performance.now(), tripSeen());
             },
+            onOffer() {
+                trip.reached('offer', performance.now());
+            },
             onWheel(msg) {
                 turnWheel(msg);
             },
@@ -3916,6 +4039,7 @@ function main() {
                 return trip.figures();
             },
             onSession(session) {
+                trip.reached('session', performance.now());
                 lastSession = session;
                 if (!parseWatch.done) {
                     sessionWaits = session;
@@ -4006,7 +4130,8 @@ function main() {
                     canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
                     if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
                     // On a stream of frames the rows send it (term-rows.js).
-                    if (!viewMode && !stream.frames && synColours(f.payload)) send(TAG_COLOURS, coloursPayload(XTERM_COLOURS));
+                    stream.colours = !viewMode && !stream.frames && synColours(f.payload);
+                    tellColours();
                     if (viewMode) {
                         const z = synSize(f.payload);
                         if (z !== null) {
@@ -4094,6 +4219,7 @@ function main() {
         lastBellPost = now;
         frame.post({ v: 1, t: 'bell' });
     });
+    trip.reached('ready', performance.now());
     frame.start();
 }
 

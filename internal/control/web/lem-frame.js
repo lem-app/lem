@@ -177,7 +177,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'wheel']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'wheel', 'look']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -195,7 +195,9 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onCopy(msg)             a terminal: D's program-copy decision
  *   onFocus()               D gives this frame the keys
  *   onPrepare()             D decided to connect
+ *   onOffer()               the host's offer came, for the certificate reported
  *   onWheel(msg)            a terminal: the wheel was turned over its cover
+ *   onLook(look)            a terminal: this browser's appearance changed
  *   onTimings(reset)        a terminal: D asks for its speed figures; returns
  *                           the timings message's members, or null
  */
@@ -321,6 +323,7 @@ export class ResourceFrame {
         else if (t === 'focus') this.hooks.onFocus?.();
         else if (t === 'ping') this.post({ v: 1, t: 'pong' });
         else if (t === 'wheel' && this.kind === 'terminal') this.hooks.onWheel?.(msg);
+        else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
         else if (t === 'timings_ask' && this.kind === 'terminal') {
             const f = this.hooks.onTimings?.(msg.reset === true) ?? null;
             if (f !== null) this.post({ v: 1, t: 'timings', ...f });
@@ -405,6 +408,7 @@ export class ResourceFrame {
     // again here so the SDP this frame applies has exactly one fingerprint.
     async onOffer(msg) {
         if (this.cert === null || this.pc !== null) return;
+        this.hooks.onOffer?.();
         // A view is a terminal's (the schema admits only "view"): an app
         // frame told to view makes no connection at all.
         const mode = offerMode(msg);

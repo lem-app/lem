@@ -150,6 +150,7 @@ export const FRAME_CONTRACT = Object.freeze({
                 "kind": {
                   "const": "terminal"
                 },
+                "look": "term_look",
                 "resource_id": "terminal_id",
                 "rows": {
                   "type": "boolean"
@@ -162,7 +163,8 @@ export const FRAME_CONTRACT = Object.freeze({
                 "scroll",
                 "copy",
                 "copy_off",
-                "rows"
+                "rows",
+                "look"
               ]
             },
             {
@@ -189,7 +191,7 @@ export const FRAME_CONTRACT = Object.freeze({
               ]
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
         },
         "keys": {
           "dir": "frame→D",
@@ -199,6 +201,13 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "when": "a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it. On false D reads where the keys went at once. It grants nothing"
+        },
+        "look": {
+          "dir": "D→frame",
+          "fields": {
+            "look": "term_look"
+          },
+          "when": "a terminal's: this browser's terminal appearance changed (a setting, the device turning light or dark, a preview while the user chooses): the frame draws by it at once, and tells the machine its new colours where the stream takes them. A change of font, size, line height, weight or padding measures the grid again once the changes stop, so the program is told one size, not one at every step. init carries the same, so the first frame is drawn in it"
         },
         "offer": {
           "dir": "D→frame",
@@ -313,6 +322,7 @@ export const FRAME_CONTRACT = Object.freeze({
             "back": "timing",
             "key": "timing",
             "open": "timing",
+            "opening": "opening",
             "r": {
               "enum": [
                 "xterm",
@@ -321,7 +331,10 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it"
+          "optional": [
+            "opening"
+          ],
+          "when": "answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. opening: the page's own opening in steps, once any is known. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it"
         },
         "timings_ask": {
           "dir": "D→frame",
@@ -451,6 +464,11 @@ export const FRAME_CONTRACT = Object.freeze({
       "pattern": "^(candidate:[\\x20-\\x7e]+)?$",
       "type": "string"
     },
+    "colour": {
+      "doc": "a colour, #rrggbb in lower case",
+      "pattern": "^#[0-9a-f]{6}$",
+      "type": "string"
+    },
     "family": {
       "enum": [
         "v4",
@@ -495,6 +513,38 @@ export const FRAME_CONTRACT = Object.freeze({
       "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$",
       "type": "string"
     },
+    "opening": {
+      "doc": "a terminal frame's own opening, in whole milliseconds a step: files, the document's start to its ready (the page and its files); signal, to the host's offer, the last before the session (the permit and the signalling); connect, to the session's handshake (the connection); screen, to the first animation frame after the first screen was drawn, only when the page stayed shown. A step is present once both its ends were",
+      "fields": {
+        "connect": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "files": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "screen": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "signal": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        }
+      },
+      "optional": [
+        "files",
+        "signal",
+        "connect",
+        "screen"
+      ],
+      "type": "object"
+    },
     "port": {
       "max": 65535,
       "min": 1,
@@ -510,6 +560,61 @@ export const FRAME_CONTRACT = Object.freeze({
       "doc": "1-255 printable ASCII, the str16 grammar (machine, user, tenant, enrollment IDs, kid, opk)",
       "pattern": "^[\\x21-\\x7e]{1,255}$",
       "type": "string"
+    },
+    "term_look": {
+      "doc": "how a terminal is drawn, as this browser keeps it: the background, text, cursor and selection colours (the selection's with an alpha where it lets the text show through) and the 16 of the palette; a font's name, tried before the page's own monospace fonts, letters, digits, spaces and . _ + - only, so that it never ends the quotes it is put in; the size in pixels (absent: the page's own, which a phone fits to its width), the line height in hundredths, the weight, the padding round the grid in pixels, and the cursor's shape. The frame sets each through xterm.js's options and the style properties of its own elements, never into style text",
+      "fields": {
+        "ansi": {
+          "items": "colour",
+          "max_items": 16,
+          "min_items": 16,
+          "type": "array"
+        },
+        "bg": "colour",
+        "cursor": "colour",
+        "fg": "colour",
+        "font": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$",
+          "type": "string"
+        },
+        "lh": {
+          "max": 200,
+          "min": 100,
+          "type": "integer"
+        },
+        "pad": {
+          "max": 32,
+          "min": 0,
+          "type": "integer"
+        },
+        "sel": {
+          "pattern": "^#[0-9a-f]{6}(?:[0-9a-f]{2})?$",
+          "type": "string"
+        },
+        "shape": {
+          "enum": [
+            "block",
+            "bar",
+            "underline"
+          ],
+          "type": "string"
+        },
+        "size": {
+          "max": 28,
+          "min": 6,
+          "type": "integer"
+        },
+        "weight": {
+          "max": 900,
+          "min": 100,
+          "type": "integer"
+        }
+      },
+      "optional": [
+        "font",
+        "size"
+      ],
+      "type": "object"
     },
     "terminal_id": {
       "pattern": "^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$",

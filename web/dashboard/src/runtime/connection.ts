@@ -36,6 +36,7 @@ import { Liveness } from './liveness';
 import type { StartQueue, Turn } from './pacing';
 import type { ProgramCopy } from './program-copy';
 import { resourceKey, type ReconnectLimiter } from './reconnect';
+import { currentLook } from './term-look';
 
 export const MAX_ICE = 100;
 const FP_TIMEOUT_MS = 10_000;
@@ -485,6 +486,8 @@ export class ResourceConnection {
         ? { copy_off: true }
         : {}),
       ...(this.d.rows?.() === true ? { rows: true } : {}),
+      // This browser's, for a guest too: a shared terminal is drawn in the viewer's own look.
+      look: currentLook(),
     };
   }
 

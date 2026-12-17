@@ -12,6 +12,7 @@ const FIGS: TerminalTimings = {
   key: { n: 40, p50: 12, p95: 31 },
   open: { n: 1, p50: 840, p95: 840 },
   back: { n: 0, p50: 0, p95: 0 },
+  opening: { files: 310, signal: 220, connect: 260 },
 };
 
 function host() {
@@ -26,6 +27,8 @@ const cells = (k: string) => {
   return all.map((c) => c.textContent);
 };
 
+const step = (k: string) => within(screen.getByTestId(`opening-${k}`)).getByRole('cell').textContent;
+
 const view = (h: TimingsHost) =>
   render(<TerminalDetails host={h} label="shell" machineAlias="alpha" path="Direct" close={() => {}} />);
 
@@ -35,6 +38,11 @@ const TEXT = [
   'Key to screen: median 12 ms, 95th 31 ms, count 40',
   'Opening: median 840 ms, 95th 840 ms, count 1',
   'Coming back: none',
+  'Last opening:',
+  '  Page and files: 310 ms',
+  '  Permit and signalling: 220 ms',
+  '  Connection: 260 ms',
+  '  First screen: none',
   '',
 ].join('\n');
 
@@ -57,6 +65,9 @@ describe('Terminal details', () => {
     expect(cells('key')).toEqual(['12 ms', '31 ms', '40']);
     expect(cells('open')).toEqual(['840 ms', '840 ms', '1']);
     expect(cells('back')).toEqual(['—', '—', '0']);
+    expect(step('files')).toBe('310 ms');
+    expect(step('connect')).toBe('260 ms');
+    expect(step('screen')).toBe('—');
     act(() => vi.advanceTimersByTime(TIMINGS_ASK_MS));
     expect(sent).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
@@ -79,6 +90,12 @@ describe('Terminal details', () => {
       { ...FIGS, key: { n: 0, p50: 3, p95: 3 } },
       { ...FIGS, key: { n: 5, p50: 1, p95: 600001 } },
       { ...FIGS, back: null },
+      { ...FIGS, opening: { files: -1 } },
+      { ...FIGS, opening: { files: 1.5 } },
+      { ...FIGS, opening: { screen: 600001 } },
+      { ...FIGS, opening: { files: '5' } },
+      { ...FIGS, opening: { files: 5, host: 'x' } },
+      { ...FIGS, opening: null },
     ];
     for (const m of bad) {
       act(() => vi.advanceTimersByTime(TIMINGS_ASK_MS));

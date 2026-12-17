@@ -592,11 +592,20 @@ export interface Timing {
   p95: number;
 }
 
+// The frame's own opening, a duration a step; a step not yet known is absent.
+export interface Opening {
+  files?: number;
+  signal?: number;
+  connect?: number;
+  screen?: number;
+}
+
 export interface TerminalTimings {
   r: 'xterm' | 'rows';
   key: Timing;
   open: Timing;
   back: Timing;
+  opening?: Opening;
 }
 
 export type FrameInit =
@@ -611,6 +620,7 @@ export type FrameInit =
       copy?: boolean;
       copy_off?: boolean;
       rows?: boolean;
+      look?: TermLook;
     }
   | {
       v: 1;
@@ -623,8 +633,24 @@ export type FrameInit =
       path?: string;
     };
 
+// How this browser draws terminals (schema type term_look).
+export interface TermLook {
+  bg: string;
+  fg: string;
+  cursor: string;
+  sel: string;
+  ansi: string[];
+  font?: string;
+  size?: number;
+  lh: number;
+  weight: number;
+  pad: number;
+  shape: 'block' | 'bar' | 'underline';
+}
+
 export type FrameOut =
   | FrameInit
+  | { v: 1; t: 'look'; look: TermLook }
   | { v: 1; t: 'prepare' }
   | {
       v: 1;

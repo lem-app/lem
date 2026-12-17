@@ -520,3 +520,50 @@ source, its tarball held to a pinned SHA-256 and to the minisign signature
 of the Zig project's key; and
 [wasm2go](https://github.com/ncruces/wasm2go) v0.4.25 (MIT), held to the
 checksum the Go checksum database gives that version.
+
+## 7. Terminal colour themes
+
+The terminal's themes (`web/dashboard/src/lib/term-themes.ts`) are colour values only: a
+background, text, cursor and selection colour and a palette of 16 each. Lem Dark is xterm.js's
+own colours (section 3), Lem Light is Lem's own. The others are their authors' published
+colours, taken on 2026-12-17 from the sources below; each is under the licence named, whose
+notice is reproduced here. Where the values came from the iTerm2-Color-Schemes collection (MIT,
+Copyright (c) 2011 to Present Mark Badolato), the theme's own project is named as well. Lem
+changed no value, but for Nord's selection, which is Nord's own `nord2` (#434c5e) rather than
+the collection's, and Solarized's bright black, which is Solarized's own `base03`.
+
+| Theme | Source of the values | Theme's project | Licence | Copyright notice |
+|---|---|---|---|---|
+| Catppuccin Latte, Catppuccin Mocha | `catppuccin/ghostty` (`themes/catppuccin-latte.conf`, `themes/catppuccin-mocha.conf`) | catppuccin/catppuccin | MIT | Copyright (c) 2021 Catppuccin |
+| Dracula | iTerm2-Color-Schemes `ghostty/Dracula` | dracula/dracula-theme | MIT | Copyright (c) 2023 Dracula Theme |
+| Gruvbox Dark | iTerm2-Color-Schemes `ghostty/Gruvbox Dark` | morhetz/gruvbox | MIT/X11, as its README states | its author, morhetz |
+| Nord | iTerm2-Color-Schemes `ghostty/Nord` | nordtheme/nord | MIT | Copyright (c) 2016-present Sven Greb |
+| One Dark | iTerm2-Color-Schemes `ghostty/Atom One Dark` | atom/one-dark-syntax | MIT | Copyright (c) 2016 GitHub Inc. |
+| Rosé Pine | `rose-pine/ghostty` (`dist/rose-pine`) | rose-pine | MIT | Copyright (c) Rosé Pine |
+| Solarized Dark, Solarized Light | iTerm2-Color-Schemes `ghostty/iTerm2 Solarized Dark` and `Light` | altercation/solarized | MIT | Copyright (c) 2011 Ethan Schoonover |
+| Tokyo Night | `folke/tokyonight.nvim` (`extras/ghostty/tokyonight_night`) | folke/tokyonight.nvim | Apache-2.0 | its authors (the licence file carries no notice of its own) |
+
+The MIT licence, as each of the projects above under it grants it:
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Tokyo Night's values are used under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).

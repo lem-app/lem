@@ -1484,6 +1484,7 @@ func examples() map[string][]example {
 			ex("terminal-copy", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Copy: ptr(true)}),
 			ex("terminal-copy-off", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Copy: ptr(false), CopyOff: ptr(true)}),
 			ex("terminal-rows", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Rows: ptr(true)}),
+			ex("terminal-look", wire.FrameInit{FrameEnvelope: fenv(), Kind: "terminal", UserID: userID, MachineID: machineID, ResourceID: termID, Look: lookExample()}),
 			ex("app", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}}),
 			ex("app-path", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/d/abc/grafana?orgId=1&from=now-6h"}),
 			ex("app-path-encoded", wire.FrameInit{FrameEnvelope: fenv(), Kind: "app", UserID: userID, MachineID: machineID, ResourceID: appID, Upstream: &wire.FrameUpstream{Port: 5173, Family: "v4"}, Path: "/%E2%9C%93/__bb/..x/.y/_z/__lex?a=/../__bb"}),
@@ -1516,11 +1517,19 @@ func examples() map[string][]example {
 		"frame/bell":           {ex("ok", wire.FrameBell{FrameEnvelope: fenv()})},
 		"frame/ping":           {ex("ok", wire.FramePing{FrameEnvelope: fenv()})},
 		"frame/pong":           {ex("ok", wire.FramePong{FrameEnvelope: fenv()})},
+		"frame/look": {ex("ok", wire.FrameLook{FrameEnvelope: fenv(), Look: *lookExample()}),
+			ex("font", wire.FrameLook{FrameEnvelope: fenv(), Look: func() wire.TermLook {
+				l := *lookExample()
+				l.Font, l.Size, l.Sel, l.Shape = "JetBrainsMono Nerd Font", ptr(28), "#ffffff4d", "underline"
+				return l
+			}()})},
 		"frame/wheel": {ex("ok", wire.FrameWheel{FrameEnvelope: fenv(), X: 320, Y: 200, DY: 12000, WX: ptr(0), WY: ptr(120)}),
 			ex("lines", wire.FrameWheel{FrameEnvelope: fenv(), DX: 150, DY: 300, Unit: 1, Left: ptr(true), Up: ptr(true), Shift: ptr(true), Alt: ptr(true)})},
 		"frame/timings_ask": {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
 		"frame/timings": {ex("xterm", wire.FrameTimings{FrameEnvelope: fenv(), R: "xterm", Key: wire.Timing{N: 40, P50: 12, P95: 31}, Open: wire.Timing{N: 1, P50: 840, P95: 840}, Back: wire.Timing{N: 3, P50: 95, P95: 410}}),
 			ex("none", wire.FrameTimings{FrameEnvelope: fenv(), R: "rows"}),
+			ex("opening", wire.FrameTimings{FrameEnvelope: fenv(), R: "xterm", Open: wire.Timing{N: 1, P50: 840, P95: 840}, Opening: &wire.Opening{Files: ptr(310), Signal: ptr(220), Connect: ptr(260), Screen: ptr(50)}}),
+			ex("opening-partial", wire.FrameTimings{FrameEnvelope: fenv(), R: "rows", Opening: &wire.Opening{Files: ptr(310), Signal: ptr(0)}}),
 			ex("largest", wire.FrameTimings{FrameEnvelope: fenv(), R: "rows", Key: wire.Timing{N: 256, P50: 600000, P95: 600000}, Open: wire.Timing{N: 256, P50: 600000, P95: 600000}, Back: wire.Timing{N: 256, P50: 600000, P95: 600000}})},
 		"frame/status":  {ex("none", wire.FrameStatus{FrameEnvelope: fenv(), S: "none"}), ex("idle", wire.FrameStatus{FrameEnvelope: fenv(), S: "idle"}), ex("working", wire.FrameStatus{FrameEnvelope: fenv(), S: "working"}), ex("blocked", wire.FrameStatus{FrameEnvelope: fenv(), S: "blocked"}), ex("done", wire.FrameStatus{FrameEnvelope: fenv(), S: "done"}), ex("error", wire.FrameStatus{FrameEnvelope: fenv(), S: "error"})},
 		"frame/content": {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
@@ -1589,6 +1598,13 @@ func rjV(version int, id, name, text, note string) Case {
 	c := rj(id, name, text, note)
 	c.Version = version
 	return c
+}
+
+func lookExample() *wire.TermLook {
+	return &wire.TermLook{BG: "#000000", FG: "#ffffff", Cursor: "#ffffff", Sel: "#44475a",
+		ANSI: []string{"#2e3436", "#cc0000", "#4e9a06", "#c4a000", "#3465a4", "#75507b", "#06989a", "#d3d7cf",
+			"#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec"},
+		Font: "Fira Code", Size: ptr(14), LH: 120, Weight: 400, Pad: 8, Shape: "bar"}
 }
 
 func handRejects(channel string) []Case {
@@ -1885,11 +1901,27 @@ func handRejects(channel string) []Case {
 			rj("timings-string", "timings", `{"v":1,"t":"timings","r":"xterm","key":{"n":5,"p50":"10","p95":20},"open":{"n":0,"p50":0,"p95":0},"back":{"n":0,"p50":0,"p95":0}}`, "a duration is a number"),
 			rj("timings-text", "timings", `{"v":1,"t":"timings","r":"xterm","key":{"n":5,"p50":10,"p95":20,"keys":"ls"},"open":{"n":0,"p50":0,"p95":0},"back":{"n":0,"p50":0,"p95":0}}`, "figures carry numbers only, never what was typed or shown"),
 			rj("timings-extra", "timings", `{"v":1,"t":"timings","r":"xterm","key":{"n":5,"p50":10,"p95":20},"open":{"n":0,"p50":0,"p95":0},"back":{"n":0,"p50":0,"p95":0},"title":"x"}`, "figures carry numbers only, never what was typed or shown"),
+			rj("look-font-quote", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","font":"x\\\" } body { color: red"}}`, "a font name cannot end its quotes"),
+			rj("look-font-semicolon", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","font":"Menlo; background: url(x)"}}`, "a font name is no CSS"),
+			rj("look-font-paren", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","font":"x)"}}`, "a font name is no CSS"),
+			rj("look-font-long", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","font":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}`, "a font name is at most 64 bytes"),
+			rj("look-colour-name", "look", `{"v":1,"t":"look","look":{"bg":"red","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block"}}`, "a colour is #rrggbb"),
+			rj("look-colour-upper", "look", `{"v":1,"t":"look","look":{"bg":"#FFFFFF","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block"}}`, "a colour is lower case"),
+			rj("look-colour-css", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#fff;}","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block"}}`, "a colour is #rrggbb"),
+			rj("look-ansi-15", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block"}}`, "the palette is 16 colours"),
+			rj("look-size-big", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","size":29}}`, "a size the page can draw"),
+			rj("look-lh-low", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":99,"weight":400,"pad":4,"shape":"block"}}`, "a line height of one row at least"),
+			rj("look-pad-negative", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":-1,"shape":"block"}}`, "integers are never negative"),
+			rj("look-shape-other", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"blink"}}`, "a cursor is block, bar or underline"),
+			rj("look-extra", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","css":"x"}}`, "a look carries its members only"),
 			rj("wheel-fraction", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":1.5,"unit":0}`, "whole numbers only"),
 			rj("wheel-negative", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":-100,"unit":0}`, "the way back is up"),
 			rj("wheel-unit-3", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":100,"unit":3}`, "unit is a deltaMode"),
 			rj("wheel-outside", "wheel", `{"v":1,"t":"wheel","x":-1,"y":1,"dx":0,"dy":100,"unit":0}`, "a point in the frame"),
 			rj("wheel-key", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":100,"unit":0,"key":"a"}`, "a wheel carries no key"),
+			rj("timings-opening-negative", "timings", `{"v":1,"t":"timings","r":"xterm","key":{"n":0,"p50":0,"p95":0},"open":{"n":0,"p50":0,"p95":0},"back":{"n":0,"p50":0,"p95":0},"opening":{"files":-1}}`, "a step is 0 or more"),
+			rj("timings-opening-past-bound", "timings", `{"v":1,"t":"timings","r":"xterm","key":{"n":0,"p50":0,"p95":0},"open":{"n":0,"p50":0,"p95":0},"back":{"n":0,"p50":0,"p95":0},"opening":{"screen":600001}}`, "a step is at most 600000 ms"),
+			rj("timings-opening-text", "timings", `{"v":1,"t":"timings","r":"xterm","key":{"n":0,"p50":0,"p95":0},"open":{"n":0,"p50":0,"p95":0},"back":{"n":0,"p50":0,"p95":0},"opening":{"files":5,"host":"x"}}`, "the opening carries its four steps' numbers only, never what was typed or shown"),
 			rj("timings-ask-number", "timings_ask", `{"v":1,"t":"timings_ask","reset":1}`, "reset is a boolean"),
 			rj("timings-ask-extra", "timings_ask", `{"v":1,"t":"timings_ask","n":1000}`, "an ask carries reset only"),
 			rj("status-other", "status", `{"v":1,"t":"status","s":"urgent"}`, "s is one of the six states"),

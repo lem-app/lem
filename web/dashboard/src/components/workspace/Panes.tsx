@@ -15,6 +15,7 @@ import {
   HourglassIcon,
   InfoIcon,
   KeyIcon,
+  PaletteIcon,
   PencilSimpleIcon,
   PlugsIcon,
   ProhibitIcon,
@@ -113,8 +114,19 @@ export function usePaneMenu(tab: Tab): {
             run: () => openOwn?.(),
           }
         : null;
+  // A guest's too: a shared terminal is drawn in the viewer's own appearance.
+  const look: MenuItem[] =
+    tab.ref.kind === 'terminal'
+      ? [
+          {
+            label: 'Appearance',
+            icon: <PaletteIcon aria-hidden="true" />,
+            onSelect: () => dialogs.open({ kind: 'appearance' }),
+          },
+        ]
+      : [];
   const more: MenuItem[] = guest
-    ? []
+    ? look
     : [
         {
           label: 'Rename…',
@@ -154,6 +166,7 @@ export function usePaneMenu(tab: Tab): {
               ...stops,
             ]
           : []),
+        ...look,
       ];
   return { more, ownTab, sharing, moved };
 }
