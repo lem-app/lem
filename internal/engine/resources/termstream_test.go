@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -277,6 +278,117 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	_, _ = sa.Write([]byte("echo alone-$((6*7))\n"))
 	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{100, 30} && a.has("alone-42") }) {
 		t.Fatalf("typed in alone, the first frame's terminal is %v", e.size(id))
+	}
+}
+
+// endedNotDropped ends s and puts it back in the manager's list, as it is between its end and
+// its drop, once its run has dropped it and left the live ones.
+func (e *env) endedNotDropped(id string, s *TermStream, live int) {
+	e.t.Helper()
+	_ = s.Close()
+	if !eventually(10*time.Second, func() bool { return len(e.m.streamsOf(id)) == live }) {
+		e.t.Fatal("the ended attachment was never dropped")
+	}
+	e.m.addStream(s)
+}
+
+func (e *env) giveTurn(id string, s *TermStream, at time.Time) {
+	e.m.tsMu.Lock()
+	defer e.m.tsMu.Unlock()
+	e.m.sizing[id] = sizeTurn{s: s, at: at}
+}
+
+// An attachment that has ended and is not yet dropped is no other typist: typed in a moment
+// ago, it does not keep a frame that only resizes from sizing the terminal.
+func TestAnEndedAttachmentIsNoTypistInUse(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.reassertGap = time.Hour
+	id := e.createTerminal("t")
+	sa := e.attachAt(id, provider.AttachControl, 100, 30)
+	sb := e.attachAt(id, provider.AttachControl, 90, 25)
+	if e.size(id) != [2]uint16{90, 25} {
+		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
+	}
+	e.endedNotDropped(id, sb, 1)
+	// Its turn long past, so only its typing could hold the size.
+	e.giveTurn(id, sb, time.Now().Add(-2*time.Hour))
+	sb.mu.Lock()
+	sb.userInputAt = time.Now()
+	sb.mu.Unlock()
+	sa.Resize(120, 40)
+	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
+		t.Fatalf("resized to 120x40 with the other attachment ended: the holder says %v", e.size(id))
+	}
+}
+
+// The turn of an attachment that has ended is over: with a third frame attached and not
+// typing, a resize is not held for the rest of the ended one's gap.
+func TestAnEndedAttachmentHoldsNoTurnToSize(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.reassertGap = time.Hour
+	id := e.createTerminal("t")
+	sa := e.attachAt(id, provider.AttachControl, 100, 30)
+	sb := e.attachAt(id, provider.AttachControl, 90, 25)
+	// Attached within the second's gap: the terminal keeps the second's size.
+	e.attachAt(id, provider.AttachControl, 80, 24)
+	if e.size(id) != [2]uint16{90, 25} {
+		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
+	}
+	e.endedNotDropped(id, sb, 2)
+	e.giveTurn(id, sb, time.Now())
+	sa.Resize(120, 40)
+	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
+		t.Fatalf("resized to 120x40 with the turn's holder ended: the holder says %v", e.size(id))
+	}
+}
+
+// A resize that waits while a reassert gives the attachment a new subscription is sent on the
+// new one, not on the one the reassert closed. Not parallel: it finds its resize waiting by
+// the goroutines' stacks.
+func TestResizeBehindAReassertGoesOnTheNewSubscription(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s := e.attachAt(id, provider.AttachControl, 100, 30)
+	subs := e.m.terminals.(subscriber)
+	s.imu.Lock()
+	resized := make(chan struct{})
+	go func() {
+		defer close(resized)
+		s.Resize(120, 40)
+	}()
+	waiting := func() bool {
+		buf := make([]byte, 1<<20)
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "(*TermStream).Resize") && strings.Contains(g, "sync.(*Mutex).Lock") {
+				return true
+			}
+		}
+		return false
+	}
+	if !eventually(10*time.Second, waiting) {
+		s.imu.Unlock()
+		t.Fatal("the resize never waited on the input lock")
+	}
+	// What a reassert does with imu held: a new subscription, and the old one closed.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	nt, err := subs.Type(ctx, s.id, s.guest)
+	if err != nil {
+		s.imu.Unlock()
+		t.Fatal(err)
+	}
+	nt.Pieces()
+	s.mu.Lock()
+	old := s.typ
+	s.next = nt
+	s.mu.Unlock()
+	_ = old.Close()
+	s.imu.Unlock()
+	<-resized
+	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
+		t.Fatalf("resized to 120x40 behind a reassert: the holder says %v", e.size(id))
 	}
 }
 

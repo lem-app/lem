@@ -817,12 +817,14 @@ func (s *TermStream) Write(p []byte) (int, error) {
 // Resize asks the holder for a size and assumes nothing: the size that holds comes back as an
 // event. The host has clamped it; one out of range is dropped here all the same.
 func (s *TermStream) Resize(cols, rows uint16) {
-	t := s.typist()
-	if t == nil || s.closed() || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
+	if s.typist() == nil || s.closed() || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
 		return
 	}
 	s.imu.Lock()
 	defer s.imu.Unlock()
+	// The typist is taken with imu held: a reassert that held it meanwhile may have closed the
+	// one there was, and a size sent on that would be lost while counting as sent.
+	t := s.typist()
 	s.mu.Lock()
 	s.asked, s.refused = [2]uint16{cols, rows}, [2]uint16{}
 	misdrawn := s.misdrawn
@@ -1012,7 +1014,9 @@ func (m *Manager) maySize(s *TermStream, typing bool) bool {
 	now := time.Now()
 	others, inUse := false, false
 	for t := range m.tstreams[s.id] {
-		if t == s || t.view {
+		// An attachment that has ended, and is not yet dropped, types no more: its turn is
+		// over, and the terminal is not to wait out its gap.
+		if t == s || t.view || t.closed() {
 			continue
 		}
 		others = true
@@ -1023,6 +1027,9 @@ func (m *Manager) maySize(s *TermStream, typing bool) bool {
 		t.mu.Unlock()
 	}
 	turn, had := m.sizing[s.id]
+	if had && turn.s != s && turn.s.closed() {
+		had = false
+	}
 	if !others || (had && turn.s == s) {
 		if !had || turn.s != s {
 			m.sizing[s.id] = sizeTurn{s: s, at: turn.at}

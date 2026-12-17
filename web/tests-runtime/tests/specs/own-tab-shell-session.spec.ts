@@ -3,7 +3,7 @@
 
 import { expect, test, type Frame, type Page, type Request } from '@playwright/test';
 import { D, RES, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
-import { confirm, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
+import { confirm, gotoTab, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
@@ -34,7 +34,7 @@ test('a code that lands where no open started is burnt at once, and opens nothin
   const { code } = (await (await rt('mint', { host, binding: b64(32), open_id: b64(16) })).json()) as { code: string };
   const reqs = watchRequests(context);
   const p = await context.newPage();
-  await p.goto(`https://${host}/__lem/tab/land#i=${b64(16)}&c=${code}`);
+  await gotoTab(p, `https://${host}/__lem/tab/land#i=${b64(16)}&c=${code}`);
   await expect(p.getByTestId('tab-used')).toBeVisible();
   expect(new URL(p.url()).hash).toBe('');
   const st = await tabState();
@@ -61,13 +61,13 @@ test("a code bound to another open, under this window's open ID, is refused; a d
   expect(i).toMatch(/^[A-Za-z0-9_-]{22}$/);
   // The attacker's code, bound to the attacker's own open and key, under the victim's i.
   const { code } = (await (await rt('mint', { host, binding: b64(32), open_id: i })).json()) as { code: string };
-  await p.goto(`https://${host}/__lem/tab/land#i=${i}&c=${code}`);
+  await gotoTab(p, `https://${host}/__lem/tab/land#i=${i}&c=${code}`);
   await expect(p.getByTestId('tab-used')).toBeVisible();
   let st = await tabState();
   expect(st.exchanges.at(-1), 'a code bound to another open was taken').toEqual(expect.objectContaining({ proof: true, ok: false, why: 'binding' }));
   expect(st.rows, "a tab session was made from another open's code").toEqual([]);
   const second = (await (await rt('mint', { host, binding: b64(32), open_id: b64(16) })).json()) as { code: string };
-  await p.goto(`https://${host}/__lem/tab/land#i=${b64(16)}&i=${b64(16)}&c=${second.code}`);
+  await gotoTab(p, `https://${host}/__lem/tab/land#i=${b64(16)}&i=${b64(16)}&c=${second.code}`);
   await expect(p.getByTestId('tab-used')).toBeVisible();
   st = await tabState();
   expect(st.exchanges.at(-1), 'a malformed landing was not burnt').toEqual(expect.objectContaining({ proof: false, why: 'no_record' }));

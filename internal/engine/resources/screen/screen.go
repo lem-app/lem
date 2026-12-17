@@ -147,6 +147,8 @@ type Pool struct {
 	now     func() time.Time
 	// For the tests: called with a terminal at the named place, to fail there.
 	planted func(where string, t *term)
+	// Guards planted: a test plants while terminals' own goroutines run.
+	planting sync.RWMutex
 }
 
 // take counts n more bytes against the machine's limit, unless that would
@@ -166,8 +168,11 @@ func (p *Pool) take(n uint64) bool {
 func (p *Pool) give(n uint64) { p.held.Add(-int64(n)) }
 
 func (p *Pool) plant(where string, t *term) {
-	if p.planted != nil {
-		p.planted(where, t)
+	p.planting.RLock()
+	planted := p.planted
+	p.planting.RUnlock()
+	if planted != nil {
+		planted(where, t)
 	}
 }
 

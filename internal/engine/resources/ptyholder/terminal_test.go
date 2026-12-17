@@ -142,8 +142,12 @@ func TestSnapshotLargerThanAQueueArrivesWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := flood(t, first, 400000)
+	pending := first.Pending()
 	_ = first.Close()
-	waitFor(t, "the flood to start", func() bool { return h.status(id).Output > 1<<20 })
+	waitForTold(t, "the flood to start", func() bool { return h.status(id).Output > 1<<20 }, func() string {
+		st, _ := h.c.Stats(ctx(t))
+		return fmt.Sprintf(": the terminal %+v; %d bytes of the command not yet taken at the typist's close; %+v\n%s", h.status(id), pending, st, h.logText())
+	})
 	// The typist comes back in the middle of it, as after a page reload, with a viewer.
 	began := time.Now()
 	_, late := h.typist(id)
