@@ -119,7 +119,7 @@ func lineText(l screen.Line, cols int) string {
 	return b.String()
 }
 
-// History and find through the holder, for the owner's typist and a guest's viewer: a page
+// History and find through the holder, for the owner's typist and viewer: a page
 // of rows that left the screen, and a find's hits, which are those rows.
 func TestHistoryAndFindThroughTheHolder(t *testing.T) {
 	h := realHolder(t, nil)
@@ -131,7 +131,7 @@ func TestHistoryAndFindThroughTheHolder(t *testing.T) {
 	}
 	defer ty.Close()
 	owner := readAnswers(t, &ty.View, true)
-	gv, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+	gv, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestHistoryAndFindThroughTheHolder(t *testing.T) {
 		name string
 		v    *View
 		a    *answers
-	}{{"owner", &ty.View, owner}, {"guest", gv, guest}} {
+	}{{"owner", &ty.View, owner}, {"view", gv, guest}} {
 		if err := c.v.Ask(screen.EncodeAsk(screen.Ask{Kind: screen.AskPage, ID: 1, From: 0, Count: 1})); err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +189,7 @@ func TestHostileAsks(t *testing.T) {
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
-	v, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+	v, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +228,7 @@ func TestHostileAsks(t *testing.T) {
 // Guests' finds, running without end on a long scrollback, do not slow what the owner's
 // typing shows.
 func TestGuestsFindsDoNotSlowTheOwner(t *testing.T) {
+	skipGuestFrames(t)
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
@@ -295,6 +296,7 @@ func TestGuestsFindsDoNotSlowTheOwner(t *testing.T) {
 // a guest many times what it takes the owner, and a common needle answers a guest no more
 // hits than a guest's bound.
 func TestGuestFindsGoAtTheirOwnPace(t *testing.T) {
+	skipGuestFrames(t)
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
@@ -350,6 +352,7 @@ func TestGuestFindsGoAtTheirOwnPace(t *testing.T) {
 // One guest's find at a time a terminal: a second guest's, while the first runs, is answered
 // busy at once, so that guests together cost the owner no more than one.
 func TestOneGuestFindAtATime(t *testing.T) {
+	skipGuestFrames(t)
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
@@ -385,4 +388,12 @@ func TestOneGuestFindAtATime(t *testing.T) {
 	if first := guests[0].of(1); !first[0].More {
 		t.Fatal("the first find had ended: the test asked too late")
 	}
+}
+
+// skipGuestFrames skips a test of how the holder paces a guest's frames: the holder refuses
+// guests frames until reading them cannot use up the terminal library's memory, and the
+// pacing holds again once they are let back.
+func skipGuestFrames(t *testing.T) {
+	t.Helper()
+	t.Skip("the holder sends a guest no frames")
 }

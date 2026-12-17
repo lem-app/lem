@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -107,7 +108,7 @@ func TestRowsSubscriptions(t *testing.T) {
 	}
 	defer ty.Close()
 	owner := readRows(t, &ty.View, true)
-	gv, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+	gv, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestRowsSubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the owner's frames to show the output", func() bool { return strings.Contains(owner.text(), "rows42") })
-	waitFor(t, "the guest's frames to show the output", func() bool { return strings.Contains(guest.text(), "rows42") })
+	waitFor(t, "the view's frames to show the output", func() bool { return strings.Contains(guest.text(), "rows42") })
 	// A key typed at rest: its echo is in a frame within moments.
 	before, _, _ := owner.state()
 	at := time.Now()
@@ -137,13 +138,53 @@ func TestRowsSubscriptions(t *testing.T) {
 	}
 }
 
+// The planted attack: a guest's subscription to frames, typing or viewing, asked of the holder
+// directly. The control: the holder refuses it whatever the engine allows, and the terminal
+// is there for the owner all the same.
+func TestRowsAreRefusedToAGuest(t *testing.T) {
+	h := realHolder(t, nil)
+	id := termID()
+	h.create(id)
+	// The holder answers the subscription's first read with the refusal.
+	first := func(v *View, err error) error {
+		if err != nil {
+			return err
+		}
+		defer v.Close()
+		_ = v.SetReadDeadline(time.Now().Add(10 * time.Second))
+		ev, err := v.Next()
+		if err == nil {
+			return fmt.Errorf("sent event %d", ev.Kind)
+		}
+		return err
+	}
+	gt, err := h.c.TypeRows(ctx(t), id, true, 0, 0)
+	var gtv *View
+	if gt != nil {
+		gtv = &gt.View
+	}
+	if err := first(gtv, err); CodeOf(err) != CodeRefused {
+		t.Errorf("a guest's typing subscription to frames: %v", err)
+	}
+	if err := first(h.c.ViewRows(ctx(t), id, true, 0, 0)); CodeOf(err) != CodeRefused {
+		t.Errorf("a guest's view of frames: %v", err)
+	}
+	ty, err := h.c.TypeRows(ctx(t), id, false, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ty.Close()
+	r := readRows(t, &ty.View, true)
+	waitFor(t, "the owner's first frame", func() bool { n, _, _ := r.state(); return n > 0 })
+}
+
 // The planted attack: a viewer that sends acks of frames it was never sent, again and again.
 // The control: the holder ends that subscription, and takes no other message from a viewer.
 func TestRowsBogusAcksEndTheSubscription(t *testing.T) {
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
-	v, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+	v, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +202,7 @@ func TestRowsBogusAcksEndTheSubscription(t *testing.T) {
 		t.Errorf("ended with %v", err)
 	}
 	// And a view's other messages are still refused.
-	v2, err := h.c.ViewRows(ctx(t), id, true, 0, 0)
+	v2, err := h.c.ViewRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +220,7 @@ func TestRowsWithoutAcksStopAtTheBound(t *testing.T) {
 	h := realHolder(t, nil)
 	id := termID()
 	h.create(id)
-	ty, err := h.c.TypeRows(ctx(t), id, true, 0, 0)
+	ty, err := h.c.TypeRows(ctx(t), id, false, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,10 +231,9 @@ func TestRowsWithoutAcksStopAtTheBound(t *testing.T) {
 	}
 	time.Sleep(3 * time.Second)
 	n, _, _ := r.state()
-	// A guest with no acks: the first frames fill the least bound, and the age bound stops the
-	// rest.
+	// No acks: the first frames fill the least bound, and the age bound stops the rest.
 	if n > 40 {
-		t.Errorf("a guest that acks nothing was sent %d frames in 3 s", n)
+		t.Errorf("a typist that acks nothing was sent %d frames in 3 s", n)
 	}
 	if n == 0 {
 		t.Errorf("no frame at all")
@@ -233,7 +273,7 @@ func (f *fakeFramer) FrameWith(epoch, since uint64, fresh, digest bool) ([]byte,
 func (f *fakeFramer) FrameWhole(epoch, have uint64, digest bool) ([]byte, uint64, error) {
 	return f.FrameWith(epoch, 0, true, digest)
 }
-func (f *fakeFramer) Again() time.Duration          { return 0 }
+func (f *fakeFramer) Again() time.Duration           { return 0 }
 func (f *fakeFramer) Whole(epoch, since uint64) bool { return f.whole }
 func (f *fakeFramer) Epoch() uint64                  { return 7 }
 
