@@ -957,7 +957,9 @@ func (m *Manager) maySize(s *TermStream, typing bool) bool {
 	now := time.Now()
 	others, inUse := false, false
 	for t := range m.tstreams[s.id] {
-		if t == s || t.view {
+		// An attachment that has ended, and is not yet dropped, types no more: its turn is
+		// over, and the terminal is not to wait out its gap.
+		if t == s || t.view || t.closed() {
 			continue
 		}
 		others = true
@@ -968,6 +970,9 @@ func (m *Manager) maySize(s *TermStream, typing bool) bool {
 		t.mu.Unlock()
 	}
 	turn, had := m.sizing[s.id]
+	if had && turn.s != s && turn.s.closed() {
+		had = false
+	}
 	if !others || (had && turn.s == s) {
 		if !had || turn.s != s {
 			m.sizing[s.id] = sizeTurn{s: s, at: turn.at}

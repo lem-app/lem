@@ -280,6 +280,30 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	}
 }
 
+// An attachment that has ended and is not yet dropped types no more: a resize of the one still
+// attached is taken at once, however recent the ended one's turn was.
+func TestAnEndedAttachmentHoldsNoTurnToSize(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.reassertGap = time.Hour
+	id := e.createTerminal("t")
+	sa := e.attachAt(id, provider.AttachControl, 100, 30)
+	sb := e.attachAt(id, provider.AttachControl, 90, 25)
+	if e.size(id) != [2]uint16{90, 25} {
+		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
+	}
+	_ = sb.Close()
+	if !eventually(10*time.Second, func() bool { return len(e.m.streamsOf(id)) == 1 }) {
+		t.Fatal("the ended attachment was never dropped")
+	}
+	// As it is between its end and its drop.
+	e.m.addStream(sb)
+	sa.Resize(120, 40)
+	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
+		t.Fatalf("resized to 120x40 with the other attachment ended: the holder says %v", e.size(id))
+	}
+}
+
 func (e *env) attachFollowing(id string, cols, rows uint16) *TermStream {
 	e.t.Helper()
 	s, err := e.m.openTerminalCopies(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachControl, cols, rows, true, true)
