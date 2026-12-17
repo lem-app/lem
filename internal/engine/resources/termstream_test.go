@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -301,6 +302,54 @@ func TestAnEndedAttachmentHoldsNoTurnToSize(t *testing.T) {
 	sa.Resize(120, 40)
 	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
 		t.Fatalf("resized to 120x40 with the other attachment ended: the holder says %v", e.size(id))
+	}
+}
+
+// A resize that waits while a reassert gives the attachment a new subscription is sent on the
+// new one, not on the one the reassert closed. Not parallel: it finds its resize waiting by
+// the goroutines' stacks.
+func TestResizeBehindAReassertGoesOnTheNewSubscription(t *testing.T) {
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	s := e.attachAt(id, provider.AttachControl, 100, 30)
+	subs := e.m.terminals.(subscriber)
+	s.imu.Lock()
+	resized := make(chan struct{})
+	go func() {
+		defer close(resized)
+		s.Resize(120, 40)
+	}()
+	waiting := func() bool {
+		buf := make([]byte, 1<<20)
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(g, "(*TermStream).Resize") && strings.Contains(g, "sync.(*Mutex).Lock") {
+				return true
+			}
+		}
+		return false
+	}
+	if !eventually(10*time.Second, waiting) {
+		s.imu.Unlock()
+		t.Fatal("the resize never waited on the input lock")
+	}
+	// What a reassert does with imu held: a new subscription, and the old one closed.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	nt, err := subs.Type(ctx, s.id, s.guest)
+	if err != nil {
+		s.imu.Unlock()
+		t.Fatal(err)
+	}
+	nt.Pieces()
+	s.mu.Lock()
+	old := s.typ
+	s.next = nt
+	s.mu.Unlock()
+	_ = old.Close()
+	s.imu.Unlock()
+	<-resized
+	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
+		t.Fatalf("resized to 120x40 behind a reassert: the holder says %v", e.size(id))
 	}
 }
 

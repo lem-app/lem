@@ -766,12 +766,14 @@ func (s *TermStream) Write(p []byte) (int, error) {
 // Resize asks the holder for a size and assumes nothing: the size that holds comes back as an
 // event. The host has clamped it; one out of range is dropped here all the same.
 func (s *TermStream) Resize(cols, rows uint16) {
-	t := s.typist()
-	if t == nil || s.closed() || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
+	if s.typist() == nil || s.closed() || cols < 2 || cols > 1000 || rows < 2 || rows > 1000 {
 		return
 	}
 	s.imu.Lock()
 	defer s.imu.Unlock()
+	// The typist is taken with imu held: a reassert that held it meanwhile may have closed the
+	// one there was, and a size sent on that would be lost while counting as sent.
+	t := s.typist()
 	s.mu.Lock()
 	s.asked, s.refused = [2]uint16{cols, rows}, [2]uint16{}
 	misdrawn := s.misdrawn
