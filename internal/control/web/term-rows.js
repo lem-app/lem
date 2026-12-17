@@ -365,11 +365,22 @@ export class RowsView {
         // The grid's box is xterm.js's screen's at once, before the frame of a new size comes:
         // the page lays out by it, and the rows are drawn into it.
         this.boxed = term.onResize(() => this.box());
-        // xterm.js lets its selection go at what a person types or pastes (its user input, not
-        // what it answers by itself): the rows' goes there too, so Ctrl+C after typing
-        // interrupts and does not copy. Its event is not public; data typed is.
-        const user = term._core?.coreService?.onUserInput;
-        this.typed = typeof user === 'function' ? user.call(term._core.coreService, () => r.clearSelection()) : term.onData(() => r.clearSelection());
+        // xterm.js lets its selection go at what a person types or pastes: the rows' goes there
+        // too, so Ctrl+C after typing interrupts and does not copy. Not at all xterm.js counts
+        // as typed: the mouse's reports and its Option-click's cursor keys it makes from the
+        // pointer, which is the rows' here, and would end the selection the pointer makes.
+        this.typed = term.onKey(() => r.clearSelection());
+        for (const t of ['paste', 'input', 'compositionend']) term.textarea?.addEventListener(t, () => r.clearSelection(), { signal: this.ac.signal });
+        const input = term.input;
+        term.input = (data, user = true) => {
+            if (user) r.clearSelection();
+            return input.call(term, data, user);
+        };
+        const paste = term.paste;
+        term.paste = (data) => {
+            r.clearSelection();
+            return paste.call(term, data);
+        };
         // The rows draw in xterm.js's cell: when term.js changes its font (its own size, a pinch,
         // a view or another window's size drawn smaller), xterm.js lays out again and renders,
         // and the rows take the new cell.
@@ -413,6 +424,8 @@ export class RowsView {
             for (const k of Object.keys(this.saved)) delete term[k];
             delete term.select;
             delete term.buffer;
+            delete term.input;
+            delete term.paste;
             this.saved = null;
         }
         // Modes set for the rows' keys go: the next stream sets its own.
