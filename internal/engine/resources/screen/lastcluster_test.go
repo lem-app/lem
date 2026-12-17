@@ -28,9 +28,12 @@ func TestTheLastCharacterIsShownAtOnce(t *testing.T) {
 		{"a wide character", []string{"漢"}, "漢"},
 		{"text that ends inside a character", []string{"ab\xe6\xbc"}, "ab"},
 	}
+	// One pool for every case: compiling the library is most of a case's time, many seconds
+	// under the race detector, and each case has a terminal of its own all the same.
+	p := NewPool(Limits{})
+	defer p.Close()
 	for _, col := range []int{1, 40, 76, 78, 79} {
 		for _, c := range cases {
-			p := NewPool(Limits{})
 			s, _ := p.New(80, 4)
 			var v View
 			take := func() {
@@ -58,7 +61,7 @@ func TestTheLastCharacterIsShownAtOnce(t *testing.T) {
 			if !strings.Contains(row.String(), want) {
 				t.Errorf("column %d, %s: the frame after the last write shows %q", col, c.name, row.String())
 			}
-			p.Close()
+			s.Close()
 		}
 	}
 }

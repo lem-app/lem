@@ -85,11 +85,14 @@ func TestHistoryMatchesTheLibrary(t *testing.T) {
 	t.Logf("seed %d (LEM_ROWS_SEED)", seed)
 	rng := rand.New(rand.NewPCG(seed, 7))
 	checked := 0
+	// One pool for every recording: compiling the library is most of a recording's time, many seconds
+	// under the race detector, and each recording has a terminal of its own all the same.
+	p := NewPool(Limits{})
+	defer p.Close()
 	for _, rec := range loadCorpus(t) {
 		if !slices.Contains([]string{"shell", "scrollback", "vim", "resize", "wide", "styles"}, rec.Name) {
 			continue
 		}
-		p := NewPool(Limits{})
 		s, err := p.New(uint16(rec.Cols), uint16(rec.Rows))
 		if err != nil {
 			t.Fatal(err)
@@ -98,8 +101,9 @@ func TestHistoryMatchesTheLibrary(t *testing.T) {
 		seen := map[uint64]string{}
 		seenLayout := uint32(0)
 		fed, ri := 0, 0
+		// Under the race detector, fewer random places; every one of them without it.
 		places := []int{len(rec.data)}
-		for range 30 {
+		for range max(6, raceShare(30)) {
 			places = append(places, rng.IntN(len(rec.data)+1))
 		}
 		slices.Sort(places)
@@ -147,7 +151,7 @@ func TestHistoryMatchesTheLibrary(t *testing.T) {
 				}
 			}
 		}
-		p.Close()
+		s.Close()
 	}
 	t.Logf("%d rows of the scrollback held to their address", checked)
 }

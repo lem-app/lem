@@ -138,7 +138,13 @@ func TestTheWorstScreenIsRead(t *testing.T) {
 	}
 	p := NewPool(Limits{Terminal: 1 << 30, Machine: 4 << 30})
 	defer p.Close()
-	for _, sz := range [][3]int{{167, 46, 600}, {sideMax, sideMax, 20000}} {
+	sizes := [][3]int{{167, 46, 600}, {sideMax, sideMax, 20000}}
+	if raceBuild {
+		// A million cells take over a minute under the race detector, where what is sought is a
+		// race, not a size: the largest screen is read whole in the run without it.
+		sizes = sizes[:1]
+	}
+	for _, sz := range sizes {
 		s, err := p.New(uint16(sz[0]), uint16(sz[1]))
 		if err != nil {
 			t.Fatalf("%dx%d: %v", sz[0], sz[1], err)
