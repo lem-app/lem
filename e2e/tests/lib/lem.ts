@@ -249,6 +249,17 @@ export type Person = 'alice' | 'bob' | 'dave' | 'erin';
 
 export const accountMenu = (page: Page): Locator => page.getByRole('button', { name: /^Account menu/ });
 
+/** The Activity dialog, from the account menu; what the owner is told of shares waits there. */
+export async function openActivity(page: Page): Promise<Locator> {
+  const dialog = page.getByRole('dialog', { name: 'Activity' });
+  if ((await dialog.count()) === 0) {
+    await accountMenu(page).click();
+    await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: /^Activity/ }).click();
+  }
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 export async function signOut(page: Page, opts: { noWaitAfter?: boolean } = {}): Promise<void> {
   await accountMenu(page).click();
   await page.getByRole('menu', { name: 'Account' }).getByRole('menuitem', { name: 'Sign out' }).click(opts);

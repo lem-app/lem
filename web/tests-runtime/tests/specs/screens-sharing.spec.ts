@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, U1, U2, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -297,11 +297,19 @@ test('sharing: confirming an account with no verified email, made today', async 
   await dialogShot(page, '17-confirm-risky');
 });
 
-test('sharing: Home, Settings, and the note when someone accepts', async ({ page }) => {
+test('sharing: Home, Activity, Settings, and the note when someone accepts', async ({ page }) => {
   await owner(page);
   await signIn(page);
-  await expect(page.getByTestId('accepted-notice')).toBeVisible();
+  // An acceptance waits in Activity, behind the avatar's dot; Home has no notice of its own.
+  await expect(accountMenu(page)).toHaveAccessibleName(/^Account menu, [^,]+, \d+ new$/);
+  await expect(page.getByRole('main')).not.toContainText('accepted your invitation');
   await shot(page, '20-home-accepted');
+  const needs = (await activityDialog(page)).getByRole('list', { name: 'Needs you' });
+  await expect(needs).toContainText('accepted your invitation');
+  await dialogShot(page, '20a-activity-accepted');
+  await needs.getByRole('button', { name: 'Review' }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Give access?' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await go(page, '/settings');
   await expect(page.getByRole('heading', { name: 'Sharing' })).toBeVisible();
   await shot(page, '21-settings-sharing');

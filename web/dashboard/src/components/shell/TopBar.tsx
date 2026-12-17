@@ -22,7 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/card';
 import { Kbd, modShortcut } from '@/components/ui/kbd';
 import { useInventory } from '@/lib/inventory';
-import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
+import { sharedBadge, useSharing } from '@/lib/share-store';
 import { navigate, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
@@ -123,15 +123,7 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
       className="-mt-1 flex h-11 items-center gap-1 overflow-x-auto px-2 pr-8 pb-1 [mask-image:linear-gradient(to_right,#000_calc(100%_-_2rem),transparent)] md:hidden"
       aria-label="Main"
     >
-      {item(
-        '/',
-        route.name === 'home',
-        HouseIcon,
-        <>
-          Home
-          {sharing && <NewCount n={waitingBadge(snap)} what="waiting for you" />}
-        </>,
-      )}
+      {item('/', route.name === 'home', HouseIcon, 'Home')}
       {item('/apps', route.name === 'apps', AppWindowIcon, 'Apps')}
       {item('/terminals', route.name === 'terminals', TerminalWindowIcon, 'Terminals')}
       {item(

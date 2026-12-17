@@ -10,6 +10,7 @@ import {
   createTerminal,
   go,
   machineId,
+  openActivity,
   permitRequests,
   resourceFrame,
   sleep,
@@ -94,11 +95,18 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const made = shares.find((s) => s.resource === r.id);
   expect(made, 'the owner\'s share of the terminal').toMatchObject({ state: 'active', grantee_name: 'Bob', grantee_email: 'bob@lem.test' });
   await go(owner, '/');
-  const joined = owner.getByTestId('joined-notice').getByRole('status').filter({ hasText: r.label });
-  await expect(joined).toContainText(`Bob joined ${r.label}`, { timeout: 30_000 });
-  await expect(joined).toContainText('(Can view)');
-  await joined.getByRole('button', { name: 'Dismiss' }).click();
-  await expect(joined).toBeHidden({ timeout: 30_000 });
+  // Home has no notice of its own: the join is in Activity, and Stop sharing one menu from it.
+  const joined = (await openActivity(owner))
+    .getByRole('list', { name: 'Recent' })
+    .getByRole('button')
+    .filter({ hasText: `Bob now has access to ${r.label}` });
+  await joined.click({ timeout: 30_000 });
+  const access = owner.getByRole('dialog', { name: `Share "${r.label}"` });
+  await access.getByRole('button', { name: 'More: Bob' }).click();
+  await expect(owner.getByRole('menuitem', { name: 'Stop sharing' })).toBeVisible();
+  await owner.keyboard.press('Escape');
+  await owner.keyboard.press('Escape');
+  await expect(access).toBeHidden();
   await go(owner, '/workspace');
   await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   const mine = await resourceFrame(owner, r);
@@ -167,7 +175,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   await expect(end).toBeVisible();
 });
 
-test('a link invitation still waits for the owner: accept, then Review and Give access on Home, with a sign-in', async ({ people }) => {
+test('a link invitation still waits for the owner: accept, then Review in Activity and Give access, with a sign-in', async ({ people }) => {
   test.setTimeout(240_000);
   const { owner, grantee } = people;
   const a = await machineId(owner, 'a');
@@ -194,9 +202,11 @@ test('a link invitation still waits for the owner: accept, then Review and Give 
 
   // A sign-in, if the CP asks for one, brings the confirmation back.
   await go(owner, '/');
-  const waiting = owner.getByTestId('accepted-notice').getByRole('status').filter({ hasText: r.label });
-  await expect(waiting).toContainText(`Bob accepted your invitation to ${r.label}`, { timeout: 30_000 });
-  await waiting.getByRole('button', { name: 'Review' }).click();
+  const waiting = (await openActivity(owner))
+    .getByRole('list', { name: 'Needs you' })
+    .getByRole('listitem')
+    .filter({ hasText: `Bob accepted your invitation to ${r.label}` });
+  await waiting.getByRole('button', { name: 'Review' }).click({ timeout: 30_000 });
   const confirm = owner.getByRole('dialog', { name: 'Give access?' });
   await expect(confirm).toBeVisible();
   await expect(confirm).toContainText('bob@lem.test');

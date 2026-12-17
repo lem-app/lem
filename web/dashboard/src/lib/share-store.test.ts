@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import { share } from '@/test-sharing';
-import { sharedBadge, sharingEvents, SharingStore, waitingBadge, type SharingEvent } from './share-store';
+import { sharedBadge, sharingEvents, SharingStore, type SharingEvent } from './share-store';
 import { SHARE_POLL_MS } from './sharing';
 
 const notFound = () =>
@@ -93,7 +93,6 @@ describe('SharingStore', () => {
     api.shares.mockImplementation(async () => ({ shares: [{ ...inv, state: 'accepted' as const }] }));
     await s.refresh('owned');
     expect(seen.map((e) => e.kind)).toEqual(['accepted']);
-    expect(waitingBadge(s.getSnapshot())).toBe(1);
   });
 
   it('the Shared with me count: open invitations, and shares given since the user last looked', async () => {

@@ -53,12 +53,6 @@ export function sharedBadge(snap: Pick<SharingSnapshot, 'shared' | 'sharedMore' 
   return invited + given;
 }
 
-export function waitingBadge(snap: Pick<SharingSnapshot, 'owned'>): number {
-  return snap.owned.state === 'ok'
-    ? snap.owned.value.filter((s) => s.state === 'accepted' || joined(s)).length
-    : 0;
-}
-
 export function joined(s: ShareItem): boolean {
   return s.state === 'active' && s.joined_notice === true;
 }

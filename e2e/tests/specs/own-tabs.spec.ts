@@ -606,7 +606,15 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const a = await machineId(owner, 'a');
     const r = await connectApp(owner, a, uniq('third'));
     await share(owner, grantee, r, /Can use/);
+    // The second page must read a workspace that already holds the first page's pane. Read
+    // sooner, it opens a pane of its own; the merge on its write keeps the stored pane and
+    // remounts it, and the new frame's requests can go out over the first page's connection
+    // (the label worker picks any connected frame of the origin), so the engine sees one place.
+    const written = grantee.waitForResponse(
+      (res) => res.url().endsWith('/v1/workspace') && res.request().method() === 'PUT' && res.ok(),
+    );
     await openShared(grantee, r);
+    await written;
     const second = await grantee.context().newPage();
     await openShared(second, r);
     // The third page is another browser's: in the same browser, a pane put in
