@@ -94,7 +94,7 @@ allow scripts/e2e.sh
 allow E2E_LANES=chromium scripts/e2e.sh
 allow bash scripts/harness-test.sh
 allow scripts/e2e-clean.sh --mine --yes
-allow scripts/check-terms.sh && scripts/check-license-headers.sh
+allow scripts/check-citations.sh && scripts/check-license-headers.sh
 allow deploy/bin/lem-up
 allow id="$(docker build -q --label org.lem.harness=dashboard -f web/dashboard/Dockerfile -t lem-dashboard:local .)" && docker run --rm --network none "$id"
 allow docker run --rm --network none lem-dashboard:local pnpm exec vitest run

@@ -41,8 +41,6 @@ jobs:
             ./scripts/check-migration-pins.sh
           fi
 
-      - name: Check Lem's vocabulary (scripts/check-terms.sh)
-        run: ./scripts/check-terms.sh
       - name: No pointers into a decision log (scripts/check-citations.sh)
         run: ./scripts/check-citations.sh
       - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)

@@ -248,10 +248,17 @@ func TestFramesCopyTooLongIsToldOnlyToTheOwnersTabThatTyped(t *testing.T) {
 		t.Fatal("share.grant")
 	}
 	g := e.guestAttachFrames(id, shrB, guest, provider.AttachControl)
-	ge := readEffects(t, g)
+	// A guest is served the byte stream, which never carries a copy to a guest.
+	gc := collect(g)
 	_, _ = g.Write([]byte(tooLongLine("0.1", "theirs")))
-	shownTo(t, "theirs-42", ge, me, oe, ve)
-	for name, x := range map[string]*effects{"the guest": ge, "the owner's tab": me, "a second tab": oe, "a view": ve} {
+	shownTo(t, "theirs-42", me, oe, ve)
+	if !eventually(15*time.Second, func() bool { return gc.has("theirs-42") }) {
+		t.Fatal("the guest's output never shown to the guest")
+	}
+	if strings.Contains(gc.text(), "\x1b]52;") {
+		t.Error("the guest was sent a copy")
+	}
+	for name, x := range map[string]*effects{"the owner's tab": me, "a second tab": oe, "a view": ve} {
 		if c, _ := x.state(); len(c) > 1 || name != "the owner's tab" && len(c) > 0 {
 			t.Errorf("%s was told of a copy a guest's line made", name)
 		}
