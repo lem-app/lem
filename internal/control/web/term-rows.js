@@ -15,7 +15,7 @@
 // keys as it does for the byte stream. The mouse, when a program reads it,
 // is reported from here (draw-input.js), as xterm.js would report it.
 
-import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY } from './rows.js';
+import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Line, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY, writeText } from './rows.js';
 import { RowRenderer } from './draw.js';
 import { DEFAULT_THEME } from './draw-cells.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
@@ -40,6 +40,8 @@ let tooLongCopy = null;
 const HELD_MAX = 4 * (TOO_LONG_B64 + 16);
 // The hits of a find kept at most: what an engine reports at most (screen.findHitsMax).
 const FIND_HITS_MAX = 1000;
+// A row of nothing, for the page's own words (note).
+const BLANK = new Line(0, 0, new Uint8Array(0), [], []);
 
 export function rowsWanted(storage) {
     try {
@@ -459,6 +461,7 @@ export class RowsView {
         if (f === null) return true;
         // The copies and bells that came ahead of this frame are of the output it shows.
         this.flush();
+        this.unnote();
         const r = this.r;
         const cols = r.view.cols, rows = r.view.rows;
         if (!r.apply(f)) throw new RowsError('rows: a frame refused');
@@ -729,6 +732,68 @@ export class RowsView {
     refused(e) {
         console.warn(`lem: the row stream was refused (${e?.message ?? e}); this terminal goes back to the byte stream`);
         this.hooks.fallback?.();
+    }
+
+    // note writes the page's own words over the rows as term.js writes them into xterm.js when
+    // a stream ends ('\r\n[session ended]\r\n'): at the cursor, a carriage return to the row's
+    // start, a line feed to the next row, scrolled up one at the bottom, a row that fills
+    // going on in the next. The machine's rows are kept aside: a stream opened again builds
+    // on them (ask), and its first frame is read onto them (unnote).
+    note(text) {
+        const r = this.r;
+        if (r === null) return;
+        const v = r.view, term = this.term;
+        this.noted ??= { epoch: v.epoch, seq: v.seq, cols: v.cols, rows: v.rows, lines: v.lines, cursor: v.cursor };
+        // Before any frame the screen is the terminal's size, empty.
+        if (v.seq === 0) {
+            Object.assign(v, { seq: 1, cols: term.cols, rows: term.rows, lines: new Array(term.rows).fill(BLANK) });
+            // Nothing of the machine's to ack.
+            r.acked = 1;
+        }
+        const cols = v.cols, rows = v.rows;
+        const lines = v.lines.slice();
+        let x = Math.min(v.cursor.x, cols - 1), y = Math.min(v.cursor.y, rows - 1);
+        const down = () => {
+            if (y < rows - 1) y++;
+            else {
+                lines.shift();
+                lines.push(BLANK);
+            }
+        };
+        for (let i = 0; i < text.length;) {
+            const c = text[i];
+            if (c === '\r') {
+                x = 0;
+                i++;
+            } else if (c === '\n') {
+                down();
+                i++;
+            } else {
+                let j = i;
+                while (j < text.length && text[j] !== '\r' && text[j] !== '\n') j++;
+                const part = text.slice(i, Math.min(j, i + cols - x));
+                const wraps = x + part.length >= cols && i + part.length < j;
+                lines[y] = writeText(lines[y], x, part, wraps ? 1 : lines[y].flags & ~1) ?? writeText(BLANK, x, part, wraps ? 1 : 0);
+                x += part.length;
+                i += part.length;
+                if (wraps) {
+                    down();
+                    x = 0;
+                }
+            }
+        }
+        v.lines = lines;
+        v.cursor = { ...v.cursor, x: Math.min(x, cols - 1), y };
+        r.request();
+    }
+
+    // unnote gives the view back the machine's rows, under the page's words, before a frame is
+    // read onto them: the words go with the frame's draw, as xterm.js's go as a new session
+    // resets it.
+    unnote() {
+        if (!this.noted || this.r === null) return;
+        Object.assign(this.r.view, this.noted);
+        this.noted = null;
     }
 
     drawn(seq, hidden = false) {
