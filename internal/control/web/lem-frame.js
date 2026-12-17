@@ -25,6 +25,8 @@
  *           close    end the connection
  *           copy     a terminal: the machine's program-copy decision (term.js)
  *           ping     D asks whether this document still runs
+ *           timings_ask  a terminal: D asks for its speed figures (term.js),
+ *                    reset drops them first
  *   F -> D  ready    on load, with the build stamp
  *           fp       answer to prepare
  *           answer   the answer made with that certificate
@@ -43,6 +45,7 @@
  *           title, status, bell  a terminal (term.js, Status): its
  *                    program's title (cleaned text), OSC 7501 state (an
  *                    enum) and bell, for its tab; display only
+ *           timings  a terminal: answer to timings_ask, durations only
  *           pong     answer to ping, one each; it says only that this
  *                    document's event loop turns, and app script can send
  *                    or withhold it
@@ -174,7 +177,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -191,6 +194,9 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onSessionEnd()          the session's channel is gone
  *   onCopy(msg)             a terminal: D's program-copy decision
  *   onFocus()               D gives this frame the keys
+ *   onPrepare()             D decided to connect
+ *   onTimings(reset)        a terminal: D asks for its speed figures; returns
+ *                           the timings message's members, or null
  */
 export class ResourceFrame {
     constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS, retireGraceMs = RETIRE_GRACE_MS }) {
@@ -303,14 +309,20 @@ export class ResourceFrame {
     async dispatch(t, msg, origin) {
         if (t === 'init') return this.onInit(msg, origin);
         if (this.state !== 'ready' || origin !== this.parentOrigin) return undefined;
-        if (t === 'prepare') void this.onPrepare().catch((e) => console.error('[lem-frame] prepare failed:', e));
-        else if (t === 'offer') void this.onOffer(msg);
+        if (t === 'prepare') {
+            this.hooks.onPrepare?.();
+            void this.onPrepare().catch((e) => console.error('[lem-frame] prepare failed:', e));
+        } else if (t === 'offer') void this.onOffer(msg);
         else if (t === 'restart') void this.onRestart(msg);
         else if (t === 'ice') this.onRemoteIce(msg);
         else if (t === 'close') this.onClose(msg);
         else if (t === 'copy' && this.kind === 'terminal') this.hooks.onCopy?.(msg);
         else if (t === 'focus') this.hooks.onFocus?.();
         else if (t === 'ping') this.post({ v: 1, t: 'pong' });
+        else if (t === 'timings_ask' && this.kind === 'terminal') {
+            const f = this.hooks.onTimings?.(msg.reset === true) ?? null;
+            if (f !== null) this.post({ v: 1, t: 'timings', ...f });
+        }
         return undefined;
     }
 

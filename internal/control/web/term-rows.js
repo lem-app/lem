@@ -203,7 +203,8 @@ function findOnScreen(cells, needle) {
 export class RowsView {
     // term: the xterm.js Terminal; el: its element; send(tag, bytes): the
     // stream's gate; hooks: title(s), status(s), links {hover, leave,
-    // activate}, sized(cols, rows) for a view, say(text).
+    // activate}, sized(cols, rows) for a view, say(text), drawn(hidden)
+    // after a frame is drawn, while term.js times one.
     constructor({ term, el, send, hooks }) {
         this.term = term;
         this.el = el;
@@ -847,6 +848,8 @@ export class RowsView {
         // A view acks nothing: the engine acks a view's frames as it sends them.
         // A view whose rows do not hash to the frame's digest asks for a whole frame.
         if (!this.view) this.send(TAG_FRAMES_ACK, encodeAck(seq, this.drawMs, this.r?.view.wrong === true).subarray(1));
+        // Set only while term.js waits to time a draw: otherwise nothing is called here.
+        this.hooks.drawn?.(hidden);
     }
 
     // linkAt is the link under a point of the page, or null.

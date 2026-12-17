@@ -15,6 +15,7 @@ export type DialogRequest =
   // keys: its frame had the keys by D's give when the press opened it; they go back to it as the
   // dialog closes, unless it was struck since.
   | { kind: 'connection'; tabId: string; keys?: { struck: number } }
+  | { kind: 'terminal-details'; tabId: string }
   | { kind: 'search' }
   | { kind: 'activity' }
   | {

@@ -418,3 +418,42 @@ describe('FrameHost: reload, the element', () => {
     expect(told).not.toHaveBeenCalled();
   });
 });
+
+describe("FrameHost: a terminal's timings", () => {
+  const T = {
+    v: 1,
+    t: 'timings',
+    r: 'xterm',
+    key: { n: 3, p50: 12, p95: 20 },
+    open: { n: 1, p50: 900, p95: 900 },
+    back: { n: 0, p50: 0, p95: 0 },
+  };
+
+  it('go to onTimings only, numbers and the renderer only, from a terminal frame in the schema', () => {
+    const f = frame();
+    const took: unknown[] = [];
+    f.host.onTimings = (t) => took.push(t);
+    f.deliver(T);
+    for (const bad of [
+      { ...T, title: 'x' },
+      { ...T, key: { n: 3, p50: 12, p95: 20, text: 'ls' } },
+      { ...T, key: { n: 3, p50: 12.5, p95: 20 } },
+      { ...T, key: { n: 257, p50: 12, p95: 20 } },
+      { ...T, open: { n: 1, p50: 600001, p95: 600001 } },
+      { ...T, r: 'canvas' },
+      { ...T, v: 2 },
+    ])
+      f.deliver(bad);
+    f.deliver(T, { origin: 'https://evil.test' });
+    expect(took).toEqual([{ r: 'xterm', key: T.key, open: T.open, back: T.back }]);
+    expect(f.got).toEqual([]);
+  });
+
+  it("are dropped from an app frame, whose realm is app script's", () => {
+    const f = frame('app');
+    const took: unknown[] = [];
+    f.host.onTimings = (t) => took.push(t);
+    f.deliver(T);
+    expect([took, f.got]).toEqual([[], []]);
+  });
+});
