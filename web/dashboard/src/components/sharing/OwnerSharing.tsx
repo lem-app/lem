@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { UserCheckIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { useDialogs } from '@/components/dialogs/controller';
-import { Button } from '@/components/ui/button';
 import { Alert, Skeleton } from '@/components/ui/card';
 import { navigate } from '@/lib/router';
-import { joined, usePoll, useSharing, useSharingStore } from '@/lib/share-store';
+import { usePoll, useSharing, useSharingStore } from '@/lib/share-store';
 import {
-  failText,
-  granteeName,
   granteeQuoted,
   isHeld,
   isOver,
@@ -26,8 +22,7 @@ import {
   toastName,
 } from '@/lib/sharing';
 import { useToast } from '@/lib/toasts';
-import { useStopSharing } from './actions';
-import { Group, Text } from './bits';
+import { Group } from './bits';
 import { OwnerShareRow } from './OwnerShares';
 import { canOpenShared, openShared } from './SharedPage';
 
@@ -92,117 +87,6 @@ export function SharingSignals() {
     });
   }, [store, toast, dialogs, workspace]);
   return null;
-}
-
-export function AcceptedNotice() {
-  return (
-    <>
-      <JoinedNotice />
-      <WaitingNotice />
-    </>
-  );
-}
-
-function WaitingNotice() {
-  const { owned } = useSharing();
-  const review = useReview();
-  if (owned.state !== 'ok') return null;
-  const waiting = owned.value.filter((s) => s.state === 'accepted');
-  if (waiting.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-2" data-testid="accepted-notice">
-      {waiting.slice(0, 3).map((s) => (
-        <Alert key={s.id} icon={UserCheckIcon} className="py-2" aria-label="Waiting for you to give access">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <p className="min-w-0 flex-1">
-              <Text value={granteeName(s)} className="max-w-64 font-medium" /> accepted your invitation to{' '}
-              <Text value={resourceName(s)} className="max-w-40 font-medium" /> on{' '}
-              <Text value={machineName(s)} className="max-w-40" /> ({ROLE_LABEL[s.role]}).
-            </p>
-            <Button size="xs" className="max-md:h-11 max-md:px-4" onClick={() => review(s)}>
-              Review
-            </Button>
-          </div>
-        </Alert>
-      ))}
-      {waiting.length > 3 && (
-        <p className="text-xs text-muted-foreground">
-          And {waiting.length - 3} more under Settings &amp; security, Sharing.
-        </p>
-      )}
-    </div>
-  );
-}
-
-function JoinedNotice() {
-  const { api } = useLem();
-  const { owned } = useSharing();
-  const store = useSharingStore();
-  const stop = useStopSharing();
-  const toast = useToast();
-  const [busy, setBusy] = useState<string | null>(null);
-  if (owned.state !== 'ok') return null;
-  const given = owned.value.filter(joined);
-  if (given.length === 0) return null;
-  const dismiss = async (s: ShareItem) => {
-    setBusy(s.id);
-    try {
-      await api.dismissShareNotice(s.id);
-    } catch (e) {
-      toast({ text: `Couldn't dismiss the notice. ${failText(e)}`, tone: 'warning' });
-    } finally {
-      setBusy(null);
-    }
-    void store?.refresh('owned');
-  };
-  const stopSharing = async (s: ShareItem) => {
-    setBusy(s.id);
-    try {
-      await stop(s);
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <div className="flex flex-col gap-2" data-testid="joined-notice">
-      {given.slice(0, 3).map((s) => (
-        <Alert key={s.id} icon={UserCheckIcon} className="py-2" aria-label="Given access on acceptance">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <p className="min-w-0 flex-1">
-              <Text value={granteeName(s)} className="max-w-64 font-medium" /> joined{' '}
-              <Text value={resourceName(s)} className="max-w-40 font-medium" /> on{' '}
-              <Text value={machineName(s)} className="max-w-40" /> ({ROLE_LABEL[s.role]}).
-            </p>
-            <div className="flex gap-2">
-              <Button
-                size="xs"
-                variant="outline"
-                className="max-md:h-11 max-md:px-4"
-                disabled={busy === s.id}
-                onClick={() => void stopSharing(s)}
-              >
-                Stop sharing
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost"
-                className="max-md:h-11 max-md:px-4"
-                disabled={busy === s.id}
-                onClick={() => void dismiss(s)}
-              >
-                Dismiss
-              </Button>
-            </div>
-          </div>
-        </Alert>
-      ))}
-      {given.length > 3 && (
-        <p className="text-xs text-muted-foreground">
-          And {given.length - 3} more under Settings &amp; security, Sharing.
-        </p>
-      )}
-    </div>
-  );
 }
 
 export function SharingSection() {

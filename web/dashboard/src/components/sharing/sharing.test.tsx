@@ -5,10 +5,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { PresenceResponse, ProblemCode, ShareItem } from '@/api/types';
+import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import type { DialogRequest } from '@/components/dialogs/controller';
+import { HomePage } from '@/components/pages/HomePage';
+import { AccountMenu } from '@/components/shell/AccountMenu';
 import { PaneState } from '@/components/workspace/Panes';
 import { PresenceStore } from '@/lib/presence-store';
-import { sharedBadge, SharingStore, waitingBadge } from '@/lib/share-store';
+import { sharedBadge, SharingStore } from '@/lib/share-store';
 import { ToastStore } from '@/lib/toasts';
 import { leavePage, toastName } from '@/lib/sharing';
 import { COMPACT_QUERY } from '@/lib/viewport';
@@ -25,7 +28,7 @@ import {
 } from '@/test-utils';
 import { HOSTILE, SHR, share, shareN, TOKEN, TRM } from '@/test-sharing';
 import { InvitationPage } from './Invitation';
-import { AcceptedNotice, ShareResume, SharingSection } from './OwnerSharing';
+import { ShareResume, SharingSection } from './OwnerSharing';
 import { PresenceAnnouncer, SharedLine, ViewSize } from './Presence';
 import { SharedPage } from './SharedPage';
 
@@ -853,34 +856,115 @@ describe('presence on a shared tab', () => {
   });
 });
 
-describe("the owner's notes and lists", () => {
-  it('the Home notice of a share given on acceptance: who joined what, Stop sharing and Dismiss, and the count', async () => {
-    const given = share({
-      state: 'active',
+describe('what the owner is told: Activity and the avatar, never a notice on Home', () => {
+  let users = 0;
+  const as = () => ({
+    session: { user: { id: `u_owner_${++users}`, issuer: 'https://id.example', name: 'Ada' }, notices: [] },
+  });
+  const shell = (
+    <>
+      <HomePage />
+      <ActivitySources />
+      <AccountMenu />
+    </>
+  );
+  const openActivity = () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Account menu/ }));
+    fireEvent.click(
+      within(screen.getByRole('menu', { name: 'Account' })).getByRole('menuitem', { name: /^Activity/ }),
+    );
+    return screen.getByRole('dialog', { name: 'Activity' });
+  };
+  const sessions = vi.fn(async () => ({ provider: 'GitHub', sessions: [] }));
+
+  beforeEach(() => localStorage.clear());
+
+  it('an acceptance and a join: none on Home; in Activity, Review gives or declines, and Stop sharing is one menu away', async () => {
+    const waiting = share({
+      state: 'accepted',
       grantee_id: 'u_2',
       grantee_name: 'Bob Smith',
-      role: 'terminal.typist',
-      joined_notice: true,
-      not_after: Date.now() + 86400_000,
+      created_at: Date.now(),
     });
-    const confirmed = shareN(2, { state: 'active', grantee_id: 'u_3', grantee_name: 'Carol' });
-    const api = fakeApi({ owned: [given, confirmed] });
-    const { sharing } = await render(<AcceptedNotice />, api);
-    const notice = await screen.findByTestId('joined-notice');
-    expect(notice.textContent).toContain('Bob Smith joined build on laptop (Can type).');
-    expect(notice.textContent).not.toContain('Carol');
-    expect(waitingBadge(sharing.getSnapshot())).toBe(1);
-    // Read again, as on a reload: the server keeps it.
+    const given = shareN(2, {
+      state: 'active',
+      grantee_id: 'u_3',
+      grantee_name: 'Carol',
+      joined_notice: true,
+      lifetime: 86400,
+      not_after: Date.now() + 86400_000 - 60_000,
+    });
+    const api = fakeApi({ owned: [waiting, given], sessions });
+    await render(shell, api, as());
+    await screen.findByRole('heading', { name: 'Your environment' });
+    expect(document.body.textContent).not.toContain('accepted your invitation');
+    expect(document.body.textContent).not.toContain('Carol');
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(screen.getByTestId('account-dot')).toBeTruthy();
+
+    let d = openActivity();
+    const needs = within(d).getByRole('list', { name: 'Needs you' });
+    expect(needs.textContent).toContain('Bob Smith accepted your invitation to build');
+    fireEvent.click(within(needs).getByRole('button', { name: 'Review' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Give access?' });
+    expect(within(confirm).getByRole('button', { name: 'Give access' })).toBeTruthy();
+    expect(within(confirm).getByRole('button', { name: 'Decline' })).toBeTruthy();
+    fireEvent.click(within(confirm).getAllByRole('button', { name: 'Close' })[0] as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Give access?' })).toBeNull());
+
+    d = openActivity();
+    const recent = await within(d).findByRole('list', { name: 'Recent' });
+    fireEvent.click(within(recent).getByRole('button', { name: /Carol now has access to build on laptop/ }));
+    const people = await screen.findByRole('dialog', { name: 'Share "build"' });
+    fireEvent.click(await within(people).findByRole('button', { name: 'More: Carol' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop sharing' }));
+    await waitFor(() => expect(api.revokeShare).toHaveBeenCalledWith(given.id));
+  });
+
+  it('a join is new until Activity is opened, and stays seen after a reload', async () => {
+    const invited = share({ state: 'invited', email: 'bob@example.com' });
+    const api = fakeApi({ owned: [invited], sessions });
+    const keep = { on: true, storage: localStorage, key: 'lem-shared-seen:owner' };
+    const sharing = new SharingStore(api as unknown as Api, keep);
+    await sharing.refresh('owned');
+    const lem = as();
+    renderSignedIn(shell, { api: api as unknown as Partial<Api>, sharing, lem: lem as never });
+    await screen.findByRole('heading', { name: 'Your environment' });
+    expect(screen.queryByTestId('account-dot')).toBeNull();
+    // It joins after this page loaded.
+    await new Promise((r) => setTimeout(r, 20));
+    const joinedNow = {
+      ...invited,
+      state: 'active' as const,
+      grantee_id: 'u_2',
+      grantee_name: 'Bob Smith',
+      joined_notice: true,
+      not_after: Date.now() - 5 + invited.lifetime * 1000,
+    };
+    api.shares.mockImplementation(async () => ({ shares: [joinedNow] }));
     await act(async () => {
       await sharing.refresh('owned');
     });
-    expect(screen.getByTestId('joined-notice').textContent).toContain('Bob Smith joined');
-    api.shares.mockImplementation(async () => ({ shares: [{ ...given, joined_notice: false }, confirmed] }));
-    fireEvent.click(within(notice).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(screen.queryByTestId('joined-notice')).toBeNull());
-    expect(api.dismissShareNotice).toHaveBeenCalledWith(given.id);
-    expect(api.revokeShare).not.toHaveBeenCalled();
-    expect(waitingBadge(sharing.getSnapshot())).toBe(0);
+    await waitFor(() => expect(screen.getByTestId('account-dot')).toBeTruthy());
+    expect(document.body.textContent).not.toContain('Bob Smith');
+
+    const d = openActivity();
+    expect(within(d).getByRole('list', { name: 'Recent' }).textContent).toContain('Bob Smith now has access');
+    fireEvent.click(within(d).getAllByRole('button', { name: 'Close' })[0] as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Activity' })).toBeNull());
+    expect(screen.queryByTestId('account-dot')).toBeNull();
+
+    // A reload: a new page, the same browser.
+    cleanup();
+    const again = new SharingStore(api as unknown as Api, keep);
+    await again.refresh('owned');
+    renderSignedIn(shell, { api: api as unknown as Partial<Api>, sharing: again, lem: as() as never });
+    await screen.findByRole('heading', { name: 'Your environment' });
+    expect(screen.queryByTestId('account-dot')).toBeNull();
+    const after = within(openActivity()).getByRole('list', { name: 'Recent' });
+    expect(after.textContent).toContain('Bob Smith now has access');
+    expect(after.querySelectorAll('[data-fresh="true"]')).toHaveLength(0);
+    expect(api.dismissShareNotice).not.toHaveBeenCalled();
   });
 });
 

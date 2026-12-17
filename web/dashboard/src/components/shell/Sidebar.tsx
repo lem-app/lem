@@ -26,7 +26,7 @@ import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { WorkspaceList } from '@/components/workspace/WorkspaceList';
 import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
 import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
-import { sharedBadge, useSharing, waitingBadge } from '@/lib/share-store';
+import { sharedBadge, useSharing } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 import { NavLink, NewCount, RailLink, WorkspaceCount } from './nav';
@@ -81,9 +81,7 @@ export function SidebarRail({
         className="flex min-h-0 flex-1 flex-col items-center gap-1 self-stretch overflow-y-auto pt-2"
         aria-label="Main"
       >
-        <RailLink path="/" current={route.name === 'home'} icon={HouseIcon} label="Home">
-          {n.sharing ? <NewCount n={waitingBadge(n.snap)} what="waiting for you" /> : undefined}
-        </RailLink>
+        <RailLink path="/" current={route.name === 'home'} icon={HouseIcon} label="Home" />
         <RailLink path="/apps" current={route.name === 'apps'} icon={AppWindowIcon} label="Apps" />
         <RailLink
           path="/terminals"
@@ -193,7 +191,6 @@ export function Sidebar({
       >
         <NavLink variant="side" path="/" current={route.name === 'home'} icon={HouseIcon}>
           Home
-          {sharing && <NewCount n={waitingBadge(snap)} what="waiting for you" className="ml-auto" />}
         </NavLink>
         <NavLink variant="side" path="/apps" current={route.name === 'apps'} icon={AppWindowIcon}>
           Apps

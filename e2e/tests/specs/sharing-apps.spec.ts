@@ -21,6 +21,7 @@ import {
   probeOrigin,
   probeTopLevel,
   reconnect,
+  openActivity,
   resourceFrame,
   seen,
   signIn,
@@ -402,7 +403,10 @@ test('a link share waits for Give access; a changed program pauses the guest unt
 // confirmation says so.
 async function giveAccess(owner: Page, r: Res, given: string | null): Promise<void> {
   await go(owner, '/');
-  const waiting = owner.getByTestId('accepted-notice').getByRole('status').filter({ hasText: r.label });
+  const waiting = (await openActivity(owner))
+    .getByRole('list', { name: 'Needs you' })
+    .getByRole('listitem')
+    .filter({ hasText: `accepted your invitation to ${r.label}` });
   await waiting.first().getByRole('button', { name: 'Review' }).click({ timeout: 30_000 });
   let confirm = owner.getByRole('dialog', { name: 'Give access?' });
   await expect(confirm.getByTestId('confirm-app-line')).toContainText('The app sees their visits as yours.');
