@@ -1392,6 +1392,10 @@ export function outputCredit(payload) {
 //         TRIP.shownQuiet, the first animation frame after it was shown. From a reconnect's
 //         start (D's prepare) to the first animation frame after the new stream's first output
 //         was drawn.
+// And the page's own opening, once, in four steps that add up to it: page and files (the
+// document's start to its ready), permit and signalling (to the host's offer, the last one before
+// the session), connection (to the session's handshake), first screen (to the first animation
+// frame after its first screen was drawn, only if the page stayed shown).
 export const TRIP = Object.freeze({ keep: 256, rest: 150, keyEvent: 100, keyGive: 2000, backGive: 60000, shownQuiet: 500, max: 600000 });
 
 // The last `keep` durations, as whole milliseconds; their median and 95th percentile by rank.
@@ -1443,6 +1447,14 @@ export class TripTimes {
         // The page's first screen: from its start, only if it was shown from its start.
         this.o = shownAtStart ? { t0: 0, out: false, until: Infinity } : null;
         this.everDrawn = false;
+        // When the opening reached each step, from the document's start.
+        this.at = { ready: null, offer: null, session: null, screen: null };
+    }
+
+    // The opening reached a step: ready and the session once, the offer until the session.
+    reached(step, now) {
+        if (this.at.session !== null || (step === 'ready' && this.at.ready !== null)) return;
+        this.at[step] = now;
     }
 
     input(ts) {
@@ -1525,6 +1537,7 @@ export class TripTimes {
         if (o !== null && o.out) {
             this.open.add(t - o.t0);
             this.o = null;
+            if (this.at.session !== null) this.at.screen = t;
         }
     }
 
@@ -1548,7 +1561,18 @@ export class TripTimes {
     }
 
     figures() {
-        return { r: this.renderer ?? 'xterm', key: this.key.summary(), open: this.open.summary(), back: this.back.summary() };
+        const f = { r: this.renderer ?? 'xterm', key: this.key.summary(), open: this.open.summary(), back: this.back.summary() };
+        const { ready, offer, session, screen } = this.at;
+        const opening = {};
+        const step = (k, from, to) => {
+            if (from !== null && to !== null) opening[k] = Math.min(TRIP.max, Math.max(0, Math.round(to - from)));
+        };
+        step('files', 0, ready);
+        step('signal', ready, offer);
+        step('connect', offer, session);
+        step('screen', session, screen);
+        if (Object.keys(opening).length > 0) f.opening = opening;
+        return f;
     }
 }
 
@@ -4003,6 +4027,9 @@ function main() {
             onPrepare() {
                 trip.reconnect(performance.now(), tripSeen());
             },
+            onOffer() {
+                trip.reached('offer', performance.now());
+            },
             onWheel(msg) {
                 turnWheel(msg);
             },
@@ -4012,6 +4039,7 @@ function main() {
                 return trip.figures();
             },
             onSession(session) {
+                trip.reached('session', performance.now());
                 lastSession = session;
                 if (!parseWatch.done) {
                     sessionWaits = session;
@@ -4191,6 +4219,7 @@ function main() {
         lastBellPost = now;
         frame.post({ v: 1, t: 'bell' });
     });
+    trip.reached('ready', performance.now());
     frame.start();
 }
 

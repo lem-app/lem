@@ -84,14 +84,15 @@ const (
 type markKind uint8
 
 const (
-	markSave      markKind = iota // before the sequence's last byte: what it saves is the state then
-	markSwitch                    // before the last byte of one that may switch between the two screens
-	markSwitched                  // after it
-	markRestore                   // after it
-	markSoftReset                 // after it
-	markReset                     // after it
-	markTitle                     // after the byte that ends a title string
-	markKeys                      // after a sequence that would change how keys are encoded
+	markSave        markKind = iota // before the sequence's last byte: what it saves is the state then
+	markSwitch                      // before the last byte of one that may switch between the two screens
+	markSwitched                    // after it
+	markRestore                     // after it
+	markSoftReset                   // after it
+	markReset                       // after it
+	markTitle                       // after the byte that ends a title string
+	markKeys                        // after a sequence that would change how keys are encoded
+	markStatusAsked                 // where a program asked whether status reports are taken
 )
 
 // A mark is a place in lib where the screen has to look at the library.
@@ -762,6 +763,11 @@ func (s *stream) oscEnd(c rune) (taken bool) {
 		}
 	case oscStatus:
 		s.printed, s.ascii = false, false
+		if done && string(o.text) == "?" {
+			// Marked rather than answered here, so that the answer goes out in its place
+			// among the library's answers to the queries around it.
+			s.mark(len(s.lib), markStatusAsked)
+		}
 		if done && !o.long {
 			if state, ok := statusState(o.text); ok {
 				s.status = string(o.text)
@@ -834,6 +840,12 @@ func copyTargets(text []byte) ([]byte, bool) {
 	}
 	return payload, true
 }
+
+// statusAnswer is the answer to OSC 7501's query: coding agents report their state only to a
+// terminal that answers it. It is fixed, and holds nothing of the query or of any report. It
+// claims the states the frame takes (statusStates) and the three kinds, which the frame
+// accepts as a blocked state of any kind.
+const statusAnswer = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
 
 // The states a program can report (term.js PROGRAM_STATES), and the caps a
 // record is held to (STATUS_CAPS).

@@ -63,8 +63,12 @@ const runtimeFiles = walk(RUNTIME).filter((f) => !f.startsWith('test/')).sort();
 const BUILD = createHash('sha256').update(runtimeFiles.map((f) => readFileSync(join(RUNTIME, f))).reduce(
     (a, b) => Buffer.concat([a, b]), Buffer.alloc(0))).digest('hex').slice(0, 12);
 
+// The path the terminal frame's files are served under, immutable (serve.go files): it changes
+// with whatever changes them, here the build and the own-tab switch.
+const filesStamp = () => `${BUILD.slice(0, 11)}${ownTab() ? 't' : 'n'}`;
+
 function splice(text) {
-    return text.replaceAll('__BB_BUILD__', BUILD).replaceAll('__LEM_PUBLIC_ORIGIN__', CP)
+    return text.replaceAll('__BB_BUILD__', BUILD).replaceAll('__BB_FILES__', filesStamp()).replaceAll('__LEM_PUBLIC_ORIGIN__', CP)
         .replaceAll('__LEM_OWN_TAB__', ownTab() ? 'on' : '')
         .replaceAll('__LEM_ORIGIN_SUFFIX__', SUFFIX).replaceAll('__LEM_ORIGIN_PORT__', '')
         .replaceAll('__LEM_INSTALL__', 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test')
@@ -591,8 +595,11 @@ function serveLabel(req, res, url, host) {
     if (process.env.RT_DEBUG) console.log('label', host.slice(0, 6), req.method, url.pathname + url.search, 'dest=' + req.headers['sec-fetch-dest'], 'mode=' + req.headers['sec-fetch-mode'], 'site=' + req.headers['sec-fetch-site'], 'sw=' + req.headers['service-worker']);
     if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(res);
     if (req.headers['service-worker'] === 'script' && (p !== '/__bitbang__/label-sw.js' || url.search !== '' || kind !== 'app')) return refuse(res);
+    // Another build's files are refused, never served (serve.go Label).
+    const versioned = kind === 'terminal' && p.startsWith('/__bitbang__/b/');
+    if (versioned && p.split('/')[3] !== filesStamp()) return refuse(res);
     if (p.startsWith('/__bitbang__/')) {
-        const name = p.slice('/__bitbang__/'.length);
+        const name = versioned ? p.split('/').slice(4).join('/') : p.slice('/__bitbang__/'.length);
         if (!allowed(kind, name) || (url.search !== '' && name === 'label-sw.js')) return refuse(res);
         if (name === 'label-sw.js' && globalHooks.has('sw-missing')) return refuse(res);
         let body;
@@ -601,7 +608,7 @@ function serveLabel(req, res, url, host) {
         // The switch and the hook change the body, so they change the ETag.
         const etag = `"${BUILD}${ownTab() ? '-t' : ''}${globalHooks.has('sw-late-claim') ? '-c' : ''}"`;
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
-            'Cache-Control': 'no-cache', ETag: etag };
+            'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';
         if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
         return send(res, 200, body, headers);

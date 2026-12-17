@@ -18,4 +18,7 @@ between the program and the frame: the title, the bell and OSC 7501 reach the fr
 printed them, and each snapshot starts with the title and the program's last OSC 7501 root record.
 The frame takes a snapshot's title and state once, as the snapshot ends: a snapshot that sets no
 title clears the title, and one with no record clears the state. It answers no query there, an OSC
-7501 one included.
+7501 one included: the machine's terminal service answers the program, once, whatever windows are
+open, with the fixed `ESC ] 7501 ; ? : states=idle,working,done,blocked,error :
+kinds=permission,question,auth ESC \` (without the spaces). Coding agents report their state only
+to a terminal that answers. The frame accepts each kind and shows them all as blocked.

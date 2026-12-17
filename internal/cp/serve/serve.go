@@ -31,6 +31,7 @@ const (
 	PagePrefix    = "/__bb/"
 	RuntimePrefix = "/__bitbang__/"
 	WorkerPath    = RuntimePrefix + "label-sw.js"
+	FilesPrefix   = RuntimePrefix + "b/"
 )
 
 type Options struct {
@@ -50,8 +51,12 @@ type Provider struct {
 }
 
 type Server struct {
-	o       Options
-	build   string
+	o     Options
+	build string
+	// The terminal frame's files are served under FilesPrefix+files+"/" as well, immutable: files
+	// is a hash of the bytes served, so it changes with the files and with every setting spliced
+	// into them, and a browser never holds two builds' files at one path.
+	files   string
 	runtime map[string][]byte
 	// The runtime's files compressed, where that pays, and the dashboard's as they are asked for.
 	gz      map[string][]byte
@@ -125,11 +130,27 @@ func (s *Server) loadRuntime() error {
 	}
 	s.build = hex.EncodeToString(h.Sum(nil))[:12]
 	s.splice = s.replacer()
-	for n, b := range files {
-		if ext := path.Ext(n); ext == ".js" || ext == ".html" {
+	served := sha256.New()
+	for _, n := range names {
+		b := files[n]
+		if path.Ext(n) == ".js" {
 			b = []byte(s.splice.Replace(string(b)))
 		}
+		if path.Ext(n) != ".html" {
+			fmt.Fprintf(served, "%s\x00%d\x00", n, len(b))
+			served.Write(b)
+		}
 		s.runtime[n] = b
+	}
+	// The pages name the files' path, so they are spliced once it is known; no file served at
+	// it is a page.
+	s.files = hex.EncodeToString(served.Sum(nil))[:12]
+	s.splice = s.replacer()
+	for n, b := range s.runtime {
+		if path.Ext(n) == ".html" {
+			b = []byte(s.splice.Replace(string(b)))
+			s.runtime[n] = b
+		}
 		if z := zipped(n, b); z != nil {
 			s.gz[n] = z
 		}
@@ -147,7 +168,7 @@ func (s *Server) replacer() *strings.Replacer {
 	if s.o.OwnTab {
 		ownTab = "on"
 	}
-	return strings.NewReplacer("__BB_BUILD__", s.build, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
+	return strings.NewReplacer("__BB_BUILD__", s.build, "__BB_FILES__", s.files, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
 		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port, "__LEM_OWN_TAB__", ownTab,
 		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
 		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)),
@@ -232,8 +253,18 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 		return
 	}
 	switch {
+	case prefix == "r" && strings.HasPrefix(p, FilesPrefix):
+		// Another build's files are refused, never served: a page of that build that asks for
+		// one after a deploy fails to load it rather than run another build's code, and nothing
+		// of the refusal is kept.
+		stamp, name, _ := strings.Cut(strings.TrimPrefix(p, FilesPrefix), "/")
+		if s.files == "" || stamp != s.files {
+			Refusal(w)
+			return
+		}
+		s.runtimeFile(w, r, prefix, name, true)
 	case strings.HasPrefix(p, RuntimePrefix):
-		s.runtimeFile(w, r, prefix, strings.TrimPrefix(p, RuntimePrefix))
+		s.runtimeFile(w, r, prefix, strings.TrimPrefix(p, RuntimePrefix), false)
 	case prefix == "a" && p == PagePrefix+"clear":
 		s.page(w, r, "clear.html", "script-src 'self'; frame-ancestors "+ancestors, false)
 	case prefix == "r" && p == PagePrefix+"term":
@@ -328,7 +359,8 @@ func allowed(prefix, name string) bool {
 	return false
 }
 
-func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, name string) {
+// immutable: at the files' path, whose bytes never change.
+func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, name string, immutable bool) {
 	b, ok := s.runtime[name]
 	if !ok || !allowed(prefix, name) || r.URL.RawQuery != "" && name == "label-sw.js" {
 		Refusal(w)
@@ -342,7 +374,11 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 		// The worker lives under /__bitbang__/ but controls the whole label origin: its scope is /.
 		h.Set("Service-Worker-Allowed", "/")
 	}
-	h.Set("Cache-Control", "no-cache")
+	if immutable {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "no-cache")
+	}
 	// Its own validator, so a browser never keeps the other own-tab setting's files.
 	etag := `"` + s.build + `"`
 	if s.o.OwnTab {

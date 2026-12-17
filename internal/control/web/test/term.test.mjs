@@ -1138,6 +1138,35 @@ test('TripTimes: out of sight, an opening and a reconnect are not timed; laid ou
     assert.equal(laid.back.summary().n, 0);
 });
 
+test('TripTimes: the opening in steps, once, the last offer before the session, nothing out of sight', () => {
+    const t = new TripTimes(true);
+    assert.equal(t.figures().opening, undefined);
+    t.reached('ready', 300.4);
+    t.reached('offer', 400);
+    // A second attempt before any session: its offer is the one the connection came from.
+    t.reached('offer', 520);
+    assert.deepEqual(t.figures().opening, { files: 300, signal: 220 });
+    t.reached('session', 780);
+    t.output(800);
+    t.drawn(830);
+    assert.deepEqual(t.figures().opening, { files: 300, signal: 220, connect: 260, screen: 50 });
+    // A reconnect is no opening, and starting over keeps it.
+    t.reached('ready', 2000);
+    t.reached('offer', 5000);
+    t.reached('session', 5100);
+    t.reset();
+    assert.deepEqual(t.figures().opening, { files: 300, signal: 220, connect: 260, screen: 50 });
+    // A first screen out of sight is no measure of the opening.
+    const away = new TripTimes(true);
+    away.reached('ready', 100);
+    away.reached('offer', 200);
+    away.reached('session', 300);
+    away.hidden();
+    away.output(400, false);
+    away.drawn(9000);
+    assert.deepEqual(away.figures().opening, { files: 100, signal: 100, connect: 100 });
+});
+
 test('TripTimes: a key that got no echo in its time does not cost the next one its figure', () => {
     const t = new TripTimes(false);
     t.drawn(0);

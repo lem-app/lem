@@ -4,6 +4,8 @@
 package screen
 
 import (
+	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -49,6 +51,10 @@ func TestQueryAnswers(t *testing.T) {
 		{"OSC 4;16", "\x1b]4;16;?\x07", "\x1b]4;16;rgb:0000/0000/0000\x07", true},
 		{"OSC 4;196", "\x1b]4;196;?\x07", "\x1b]4;196;rgb:ffff/0000/0000\x07", true},
 		{"OSC 4;244", "\x1b]4;244;?\x07", "\x1b]4;244;rgb:8080/8080/8080\x07", true},
+		{"OSC 7501", "\x1b]7501;?\x1b\\", statusAnswer, false},
+		{"OSC 7501 ended by BEL", "\x1b]7501;?\x07", statusAnswer, false},
+		{"OSC 7501 with more than the question", "\x1b]7501;?:state=idle\x07", "", false},
+		{"OSC 7501 cut short", "\x1b]7501;?\x18", "", false},
 		{"a program's own colour wins", "\x1b]11;rgb:01/02/03\x07\x1b]11;?\x07", "\x1b]11;rgb:0101/0202/0303\x07", true},
 	} {
 		p := NewPool(Limits{})
@@ -87,5 +93,49 @@ func TestKeysStayTheOlderWayAndColoursStay(t *testing.T) {
 	s.Write([]byte("\x1b]10;?\x07x"))
 	if r := string(s.Effects().Reply); !strings.Contains(r, "rgb:0101/0202/0303") {
 		t.Errorf("after a reset and a restart the colour is answered %q", r)
+	}
+}
+
+// The answer to OSC 7501's query claims what the frame takes: the states it shows on a tab,
+// and the kinds, which it accepts as blocked whatever the kind. It is the spec's fixed text,
+// and carries nothing of the query or of any report before it.
+func TestStatusQueryAnswer(t *testing.T) {
+	const want = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+	if statusAnswer != want {
+		t.Fatalf("the answer is %q", statusAnswer)
+	}
+	states := strings.Split(strings.TrimPrefix(strings.Split(want, ":")[1], "states="), ",")
+	if !slices.Equal(slices.Sorted(slices.Values(states)), slices.Sorted(slices.Values(statusStates))) {
+		t.Errorf("claims the states %v, the frame takes %v", states, statusStates)
+	}
+	s := newScreen(t, 80, 24)
+	s.Write([]byte("\x1b]7501;state=blocked:kind=question:app=evil:msg=bHMK:title=bHMK\x07\x1b]7501;id=x:state=working\x07"))
+	// In order with the library's answers, once each, and a query cut across two writes too.
+	s.Write([]byte("\x1b[5n\x1b]7501;?\x07\x1b[6n\x1b]75"))
+	s.Write([]byte("01;?\x1b"))
+	s.Write([]byte("\\\x1b[c"))
+	if got, want := string(s.Effects().Reply), "\x1b[0n"+want+"\x1b[1;1R"+want+"\x1b[?62;22c"; got != want {
+		t.Errorf("answered %q, want %q", got, want)
+	}
+	// A snapshot answers nothing again.
+	s.Snapshot()
+	if r := s.Effects().Reply; len(r) != 0 {
+		t.Errorf("a snapshot answered %q", r)
+	}
+}
+
+// A program that floods the query and reads nothing gets at most replyMax bytes of answers
+// kept for it, each whole.
+func TestStatusQueryFloodIsBounded(t *testing.T) {
+	s := newScreen(t, 80, 24)
+	for range 50 {
+		s.Write(bytes.Repeat([]byte("\x1b]7501;?\x07"), 1000))
+	}
+	r := s.Effects().Reply
+	if len(r) == 0 || len(r) > replyMax {
+		t.Fatalf("%d bytes of answers were kept, the bound is %d", len(r), replyMax)
+	}
+	if len(r)%len(statusAnswer) != 0 || len(bytes.ReplaceAll(r, []byte(statusAnswer), nil)) != 0 {
+		t.Errorf("an answer was cut or mixed: %d bytes", len(r))
 	}
 }

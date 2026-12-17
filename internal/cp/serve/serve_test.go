@@ -431,3 +431,113 @@ func TestOwnTabFrameAncestors(t *testing.T) {
 		t.Errorf("own tabs on, port 8443: CSP %q, want %q", got, want)
 	}
 }
+
+// The terminal frame's files are named under a path that carries a hash of them and are served
+// immutable there, so a terminal opened again asks the server for none of them; the page itself
+// is asked for every time. The planted failures: a page of another build, or of the other
+// own-tab setting, asking for its files must be refused and nothing of the refusal kept, never
+// given this build's; an app's host serves none of them.
+func TestTerminalFilesAreImmutableUnderTheirHash(t *testing.T) {
+	app, term := labelHosts(t)
+	rt := t.TempDir()
+	write(t, rt, map[string]string{
+		"label-start.html": "<script src=\"/__bitbang__/app-frame.js\"></script>",
+		"term.html":        "<!-- term __BB_BUILD__ --><script type=\"module\" src=\"/__bitbang__/b/__BB_FILES__/term.js\"></script>",
+		"clear.html":       "clear",
+		"term.js":          "import './lem-config.js';",
+		"lem-config.js":    "export const BUILD='__BB_BUILD__'; export const OWN_TAB='__LEM_OWN_TAB__';",
+		"app-frame.js":     "// app frame",
+	})
+	serveAt := func(ownTab bool) *serve.Server {
+		s, err := serve.New(serve.Options{PublicOrigin: cptest.Origin, Suffix: cptest.Suffix, RuntimeDir: rt, OwnTab: ownTab})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	label := func(s *serve.Server, prefix, host, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "https://"+host+path, nil)
+		r.Host = host
+		r.Header.Set("Sec-Fetch-Dest", "iframe")
+		w := httptest.NewRecorder()
+		s.Label(w, r, prefix)
+		return w
+	}
+	files := regexp.MustCompile(`/__bitbang__/b/([0-9a-f]{12})/term\.js`)
+	stampOf := func(s *serve.Server) string {
+		page := label(s, "r", term, "/__bb/term")
+		if cc := page.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Errorf("the page is served %q: it must be asked for every time", cc)
+		}
+		m := files.FindStringSubmatch(page.Body.String())
+		if m == nil {
+			t.Fatalf("the page names no files' path: %q", page.Body.String())
+		}
+		return m[1]
+	}
+	off := serveAt(false)
+	stamp := stampOf(off)
+	for _, name := range []string{"term.js", "lem-config.js"} {
+		w := label(off, "r", term, "/__bitbang__/b/"+stamp+"/"+name)
+		h := w.Header()
+		if w.Code != http.StatusOK || h.Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+			h.Get("Cross-Origin-Resource-Policy") != "same-origin" || h.Get("X-Content-Type-Options") != "nosniff" ||
+			h.Get("Content-Type") != "text/javascript; charset=utf-8" {
+			t.Errorf("%s at its hash: %d %v", name, w.Code, h)
+		}
+		if strings.Contains(w.Body.String(), "__") {
+			t.Errorf("%s at its hash is not spliced: %q", name, w.Body.String())
+		}
+		// Where every other page finds them, as before.
+		if cc := label(off, "r", term, "/__bitbang__/"+name).Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Errorf("%s at its old path: %q", name, cc)
+		}
+	}
+	refused := func(what string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusForbidden || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "BUILD") {
+			t.Errorf("%s: %d %v %q", what, w.Code, w.Header(), w.Body.String())
+		}
+	}
+	refused("another build's file", label(off, "r", term, "/__bitbang__/b/0123456789ab/term.js"))
+	refused("no hash", label(off, "r", term, "/__bitbang__/b//term.js"))
+	refused("a file on no list at the hash", label(off, "r", term, "/__bitbang__/b/"+stamp+"/app-frame.js"))
+	refused("a page at the hash", label(off, "r", term, "/__bitbang__/b/"+stamp+"/term.html"))
+	refused("the files' path on an app's host", label(off, "a", app, "/__bitbang__/b/"+stamp+"/lem-config.js"))
+	if strings.Contains(label(off, "a", app, "/__bb/start").Body.String(), "/__bitbang__/b/") {
+		t.Error("an app's page was moved to the terminal's files")
+	}
+	// A setting spliced into the files is part of the hash: a browser that cached the files of
+	// one setting never takes them for the other's.
+	on := serveAt(true)
+	if other := stampOf(on); other == stamp {
+		t.Errorf("own tabs off and on share the files' path %q", stamp)
+	} else {
+		refused("the other setting's files", label(on, "r", term, "/__bitbang__/b/"+stamp+"/lem-config.js"))
+		if w := label(on, "r", term, "/__bitbang__/b/"+other+"/lem-config.js"); !strings.Contains(w.Body.String(), "OWN_TAB='on'") {
+			t.Errorf("own tabs on, at its hash: %q", w.Body.String())
+		}
+	}
+	// And so are the files: another build has another path.
+	write(t, rt, map[string]string{"term.js": "import './lem-config.js'; // the next build"})
+	if next := stampOf(serveAt(false)); next == stamp {
+		t.Errorf("a changed file kept the files' path %q", stamp)
+	}
+}
+
+// One file asked for outside the hashed path would come from whichever build answers.
+func TestTheTerminalPageNamesEveryFileUnderItsHash(t *testing.T) {
+	page, err := os.ReadFile("../../control/web/term.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`(?:src|href)="([^"]*)"`).FindAllStringSubmatch(string(page), -1)
+	if len(names) == 0 {
+		t.Fatal("no files named")
+	}
+	for _, n := range names {
+		if !strings.HasPrefix(n[1], "/__bitbang__/b/__BB_FILES__/") {
+			t.Errorf("%s is named outside the hashed path", n[1])
+		}
+	}
+}

@@ -1026,12 +1026,22 @@ type Timing struct {
 	P95 int `json:"p95"`
 }
 
+// Opening is a terminal frame's own opening, in whole milliseconds a step; a step not yet known
+// is absent.
+type Opening struct {
+	Files   *int `json:"files,omitempty"`
+	Signal  *int `json:"signal,omitempty"`
+	Connect *int `json:"connect,omitempty"`
+	Screen  *int `json:"screen,omitempty"`
+}
+
 type FrameTimings struct {
 	FrameEnvelope
-	R    string `json:"r"`
-	Key  Timing `json:"key"`
-	Open Timing `json:"open"`
-	Back Timing `json:"back"`
+	R       string   `json:"r"`
+	Key     Timing   `json:"key"`
+	Open    Timing   `json:"open"`
+	Back    Timing   `json:"back"`
+	Opening *Opening `json:"opening,omitempty"`
 }
 
 type FramePrepare struct{ FrameEnvelope }

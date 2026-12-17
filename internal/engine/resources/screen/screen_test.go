@@ -609,7 +609,9 @@ func TestRepliesCarryNoProgramText(t *testing.T) {
 			continue
 		}
 		answered++
-		if !form.Match(r) || bytes.ContainsAny(r, "\r\n") || bytes.Contains(r, []byte("curl")) || bytes.Contains(r, []byte("6375726c")) {
+		// The answer to OSC 7501's query is fixed text, and only exactly it.
+		rest := bytes.ReplaceAll(r, []byte(statusAnswer), nil)
+		if len(rest) > 0 && !form.Match(rest) || bytes.ContainsAny(r, "\r\n") || bytes.Contains(r, []byte("curl")) || bytes.Contains(r, []byte("6375726c")) {
 			t.Errorf("%q was answered %q", q, r)
 		}
 	}

@@ -387,8 +387,8 @@ func TestCopyOnAViewIsRefusedByTheClient(t *testing.T) {
 
 // The forms of answer the emulator passes on, one after another and no wider than its own
 // gate has them: a control sequence of numbers, a setting's or the terminal's name in a
-// device control string, a colour of three hex parts.
-var answerRe = regexp.MustCompile(`^(?:\x1b\[[<=>?]?[0-9;:]*[ $]?[@-Z\\^-~]|\x1bP[01]\$r[0-9;:]*[ "$]?[a-zA-Z]?\x1b\\|\x1bP>\|[A-Za-z0-9 ._()-]{1,48}\x1b\\|\x1b\][0-9]{1,4};(?:[0-9]{1,3};)?rgb:[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}(?:\x07|\x1b\\))+$`)
+// device control string, a colour of three hex parts, the fixed answer to OSC 7501's query.
+var answerRe = regexp.MustCompile(`^(?:\x1b\]7501;\?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\|\x1b\[[<=>?]?[0-9;:]*[ $]?[@-Z\\^-~]|\x1bP[01]\$r[0-9;:]*[ "$]?[a-zA-Z]?\x1b\\|\x1bP>\|[A-Za-z0-9 ._()-]{1,48}\x1b\\|\x1b\][0-9]{1,4};(?:[0-9]{1,3};)?rgb:[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}/[0-9a-fA-F]{1,4}(?:\x07|\x1b\\))+$`)
 
 // A program that gives the terminal a title, a directory and a status, and then asks every
 // question whose answer could hold them, is typed answers of numbers and fixed names alone,
@@ -424,6 +424,62 @@ echo asked$((1))
 	if bytes.Contains(b, []byte("CANARY")) || !answerRe.Match(b) {
 		t.Errorf("the program was typed more than answers of numbers and fixed names: %q", b)
 	}
+}
+
+// statusAnswer is the screen's answer to OSC 7501's query, as a program reads it.
+const statusAnswer = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+
+// A coding agent asks whether the terminal takes status reports, and reports only to one that
+// answers. It is answered exactly once, in its place among the other answers, however many
+// windows are open: none, a typist, or two typists and a viewer.
+func TestStatusQueryIsAnsweredOnce(t *testing.T) {
+	h := realHolder(t, nil)
+	id := termID()
+	h.create(id)
+	ask := func(name string) string {
+		got := filepath.Join(h.root, "home", name)
+		return h.script(name+".sh", `stty raw -echo min 0 time 20
+sleep 1
+printf '\033[5n\033]7501;?\007\033[6n'
+dd of=`+got+`.part 2>/dev/null
+stty sane
+mv `+got+`.part `+got+`
+`)
+	}
+	answers := func(name string) string {
+		t.Helper()
+		got := filepath.Join(h.root, "home", name)
+		var b []byte
+		waitFor(t, name+"'s answers", func() bool {
+			var err error
+			b, err = os.ReadFile(got)
+			return err == nil
+		})
+		return string(b)
+	}
+	once := func(name, got string) {
+		t.Helper()
+		if !regexp.MustCompile(`^\x1b\[0n` + regexp.QuoteMeta(statusAnswer) + `\x1b\[\d+;\d+R$`).MatchString(got) {
+			t.Errorf("%s: the program was answered %q", name, got)
+		}
+	}
+	// No window: the one that started it has gone before the program asks.
+	ty, _ := h.typist(id)
+	if err := ty.Input([]byte(ask("none") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	_ = ty.Close()
+	once("no window", answers("none"))
+
+	a, fa := h.typist(id)
+	run(t, a, fa, ask("one")+"; echo one$((6*7))", "one42")
+	once("one window", answers("one"))
+
+	h.typist(id)
+	h.viewer(id)
+	run(t, a, fa, ask("three")+"; echo three$((6*7))", "three42")
+	once("three windows", answers("three"))
 }
 
 // A program that asks where the cursor is gets its answer while its output goes on: the
