@@ -9,7 +9,8 @@
 # request's, and a skipped suite counts only if the queue's proof holds
 # again here (scripts/ci-full-green.sh). A tag pushed before main's runs
 # finish fails: re-run the failed jobs once they are green (a v* tag cannot
-# be moved).
+# be moved). A release candidate's tag alone may pass on the merge queue's
+# run of the commit, before main's runs finish; main still runs them.
 
 name: Release check
 
@@ -73,4 +74,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
-        run: scripts/ci-full-green.sh "$SHA"
+          TAG: ${{ github.ref_name }}
+        run: scripts/ci-full-green.sh "$SHA" "$TAG"

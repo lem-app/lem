@@ -148,6 +148,10 @@ ci_change() { cr_files ahead internal/cp/x.go .github/workflows/go.yml; }
 secure "a push that changes .github/" not-ci ci_change
 script_change() { cr_files ahead scripts/go-test.sh; }
 secure "a push that changes scripts/" not-ci script_change
+# A move out of scripts/ changes it as much as an edit: the compare API
+# names the old path in previous_filename only.
+moved_out() { fx "repos/$CR_REPO/compare/$CR_B...$CR_SHA" '{"status":"ahead","files":[{"filename":"tools/x.sh","previous_filename":"scripts/x.sh","status":"renamed"}]}'; }
+secure "a push that moves a file out of scripts/" not-ci moved_out
 # A group of two: the first pull request changed scripts/, the last (whose
 # merge is the commit) did not. The diff against the commit's first parent
 # would miss it; the push's diff from B holds it.
@@ -226,6 +230,12 @@ secure "the run's gate job not green" gate gate_red
 
 shard_red() { cr_conclude 'go-full / go (harness tests)' failure; }
 secure "a shard of the suite failed beside its verdict green" suite-jobs shard_red
+reused_inside() { # go.yml's own reuse job ran in the queue: its jobs skipped, its verdict green
+  local f="$CRF/$(fxp "repos/$CR_REPO/actions/runs/101/jobs?filter=latest&per_page=100")"
+  jq -c '.jobs |= (map(if (.name | startswith("go-full / go")) and .name != "go-full / go verdict" then .conclusion = "skipped" else . end)
+    + [{name: "go-full / reuse / tested on its pull request? (go)", conclusion: "success"}])' "$f" >"$f.x" && mv "$f.x" "$f"
+}
+secure "the queue's suite took its own reuse job's word and ran nothing" not-reused reused_inside
 gate_only() { cr_jobs 101 "$CR_GATEONLY"; }
 secure "the queue ran the gate only" suite gate_only
 cr_base

@@ -4,7 +4,8 @@
 #
 # Which checks a change needs, for gate.yml's plan job and scripts/gate.sh.
 # Fails closed: a path no suite claims, or any change to CI itself, runs
-# everything.
+# everything. In the queue tier a change to what gets an independent review
+# runs everything too (QUEUE_FULL below): the full tier runs once, there.
 #
 #   scripts/ci-paths.sh                 # this checkout vs origin/main, untracked included
 #   scripts/ci-paths.sh <base> <head>
@@ -118,10 +119,26 @@ OWN_INSTALLER='^(install\.sh$|lem-release\.pub$|e2e/installer/|docker/(installer
 OWN_MACOS='_darwin(_test)?\.go$'
 OWN_MACOS_INSTALLER='^(e2e/macos/|docker/macos-test-release\.Dockerfile|scripts/release/|LICENSE$)'
 
+# What gets an independent review, and so the whole full tier in the queue:
+#   the wire format   internal/protocol/, protocol/ (and ENGINE)
+#   permits, sign-in  the control plane whole: internal/cp/, cmd/lem-control/, and what
+#                     deploys it (deploy/control/, deploy/nginx/, deploy/bin/), so that a
+#                     new package there is covered; only its admin pages, test helpers
+#                     and test identity provider (QUEUE_FULL_EXCEPT) keep the path rules
+#   frame isolation   BROWSER
+#   the engine        ENGINE
+#   CI                CI_SELF (everything on every tier)
+#   releases          install.sh, lem-release.pub, internal/release/, internal/install/,
+#                     internal/units/, scripts/release/, the release scripts,
+#                     docker/installer* and docker/release*, e2e/installer/, e2e/macos/
+# Layout, copy and documents keep the path rules.
+QUEUE_FULL='^(internal/protocol/|protocol/|internal/cp/|cmd/lem-control/|deploy/(control|nginx|bin)/|install\.sh$|lem-release\.pub$|internal/(release|install|units)/|scripts/release/|scripts/(release-build|release-publish|installer-plant)\.sh$|docker/(installer|release|macos-test-release)|e2e/(installer|macos)/)'
+
 SUITES="GO DASH RUNTIME E2E BUNDLE INSTALLER MACOS MACOS_INSTALLER"
+QUEUE_FULL_EXCEPT='^internal/cp/(adminweb|cptest|oidctest)/'
 CLASSES="ENGINE BROWSER CP CP_GO OWN_RUNTIME OWN_E2E OWN_GO OWN_BUNDLE OWN_INSTALLER OWN_MACOS OWN_MACOS_INSTALLER"
 
-for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY $SUITES $CLASSES; do
+for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY QUEUE_FULL QUEUE_FULL_EXCEPT $SUITES $CLASSES; do
   rc=0
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
@@ -165,12 +182,17 @@ while IFS= read -r f; do
   for v in $CLASSES; do
     if [[ $f =~ ${!v} ]]; then hit[$v]=1; fi
   done
+  if [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; then hit[QUEUE_FULL]=1; fi
   # The harness tests compare its test-only pattern with DASH_TEST_ONLY.
   if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
   if [ "$claimed" = 0 ]; then all=1; fi
 done <<<"$files"
 
 if [ "$all" = 1 ]; then
+  everything
+  exit 0
+fi
+if [ "$TIER" = queue ] && { [ -n "${hit[QUEUE_FULL]:-}" ] || [ -n "${hit[ENGINE]:-}" ] || [ -n "${hit[BROWSER]:-}" ]; }; then
   everything
   exit 0
 fi

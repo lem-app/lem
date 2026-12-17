@@ -85,10 +85,16 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    The push runs `release-check.yml`, which refuses unless `SHA` is on main and CI's full tier is
    green on it (`scripts/ci-full-green.sh`). A suite main skipped because the merge queue had passed
    it counts only while the queue's run exists, which GitHub deletes after 90 days: for an older
-   commit, run each skipped workflow by hand (`gh workflow run <file> --ref vX.Y.Z`). A merge pushed
-   with `[skip ci]` has no main run at all, so a tag on it cannot be released. If you
-   tagged before main's runs finished, re-run the failed jobs once they are green (the tag cannot
-   be moved). Wait for it to finish, then fetch its hashes:
+   commit, run each skipped workflow by hand (`gh workflow run <file> --ref vX.Y.Z`). A commit
+   whose message skips CI (`[skip ci]` and its other forms, which the gate refuses in a pull
+   request's title) starts none of main's runs, so a tag on it is refused, a candidate's too. If
+   you tagged before main's runs finished, re-run the failed jobs once they are green (the tag
+   cannot be moved). A release candidate's tag (exactly `vX.Y.Z-rc.N`) need not wait for them to
+   finish: a suite counts once the merge queue's run of `SHA` itself ran it green, unless the
+   queue's push changed `.github/` or `scripts/`, provided main's push started each workflow's run
+   of `SHA` and none has failed so far, finished or not. Main still runs Firefox and WebKit end to
+   end and the full-size transfers after that. Wait for the check to finish, then fetch its
+   hashes:
 
    ```sh
    gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z
@@ -104,7 +110,11 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    On a mismatch: stop, do not sign. The build needs about 10 GB of free disk; `scripts/e2e-clean.sh --mine` afterwards removes
    nothing it needs (it keeps no image).
 
-3. **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
+3. **Before signing, look at main's runs of `SHA`** (`gh run list --repo lem-app/lem --commit SHA`):
+   for a candidate they may still have been going when the check passed, and a failure there
+   stops the release here.
+
+   **Sign, in a separate session** (a new terminal with nothing else running; the key is decrypted
    only here). These are the exact commands; the trusted comments are checked by the installer and
    the gate, so they must be exactly these strings (for a new key, step 5 of [The release key](#1-the-release-key) has proved the key
    pair before step 1):

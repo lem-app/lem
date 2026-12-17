@@ -6,6 +6,8 @@
 # main's run of the very commit the queue put on main.
 #
 #   scripts/ci-reuse.sh <suite> <sha>     # REPO=<owner/name>, GH_TOKEN for gh
+#   scripts/ci-reuse.sh --candidate <suite> <sha>
+#                                         # for a release candidate (ci-full-green.sh)
 #
 # Prints proven=true|false and reason= for $GITHUB_OUTPUT. Fails closed:
 # anything it cannot prove, an API error included, is proven=false and main
@@ -17,6 +19,8 @@
 
 set -uo pipefail
 
+CANDIDATE=0
+[ "${1:-}" != --candidate ] || { CANDIDATE=1; shift; }
 SUITE="${1:-}"
 SHA="${2:-}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
@@ -33,12 +37,19 @@ jobs_of() {
     installer) printf '%s\n' 'installer / installer verdict' ;;
     macos) printf '%s\n' 'macos / darwin unit tests (macos-15 arm64)' ;;
     macos_installer) printf '%s\n' 'macos-installer / macos-installer verdict' ;;
+    # Never reused on main: main's own run of these is evidence the queue's
+    # is not (Firefox and WebKit, the full-size transfers). Only a release
+    # candidate takes the queue's run of them.
+    e2e) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' 'e2e / e2e verdict' ;;
+    dashboard) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' dashboard ;;
+    license-headers) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' license-headers ;;
     *) return 1 ;;
   esac
 }
 
 if ! jobs_of "$SUITE" >/dev/null || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "usage: REPO=<owner/name> scripts/ci-reuse.sh <runtime|go|bundle|installer|macos|macos_installer> <40-hex sha>" >&2
+  echo "usage: REPO=<owner/name> scripts/ci-reuse.sh [--candidate] <runtime|go|bundle|installer|macos|macos_installer> <40-hex sha>" >&2
+  echo "       (--candidate also takes e2e, dashboard and license-headers)" >&2
   exit 2
 fi
 
@@ -72,7 +83,8 @@ hex40 "$before" || no "the queue's push of $SHA has no commit before it"  # chec
 # merge; a change to CI itself gets a full run on main.
 d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SHA: $(apierr)"
 [ "$(jq -r '.status' <<<"$d" 2>/dev/null)" = ahead ] || no "$SHA is not ahead of $before, main before the queue's push"  # check:ahead
-mapfile -t files < <(jq -r '.files[]?.filename' <<<"$d" 2>/dev/null)
+# A renamed file under its old name too: a move out of scripts/ changes it.
+mapfile -t files < <(jq -r '.files[]? | .filename, (.previous_filename // empty)' <<<"$d" 2>/dev/null)
 [ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"  # check:file-count
 ! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
@@ -107,6 +119,9 @@ green gate || no "run $run: its gate job is not green"  # check:gate
 mapfile -t want < <(jobs_of "$SUITE")
 for w in "${want[@]}"; do green "$w" || no "run $run: \"$w\" is not green (the plan did not ask for $SUITE, or it failed)"; done  # check:suite
 for w in "${want[@]}"; do [[ "$w" != *" / "* ]] || ! awk -F'\t' -v p="${w%% / *} / " 'index($1, p) == 1 && $2 != "success" && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got" || no "run $run: a job of ${w%% / *} ended neither green nor skipped"; done  # check:suite-jobs
+# A called workflow's own reuse job skips its jobs on a proof from elsewhere:
+# in the queue it never runs, and a run where it did tested nothing itself.
+for w in "${want[@]}"; do [[ "$w" != *" / "* ]] || ! awk -F'\t' -v p="${w%% / *} / reuse" 'index($1, p) == 1 && $2 != "skipped" {f = 1} END {exit !f}' <<<"$got" || no "run $run: ${w%% / *} took its result from a reuse job, not a run of its own"; done  # check:not-reused
 t="$(api --paginate "repos/$REPO/actions/runs/$run/artifacts?per_page=100")" || no "no artifact list for run $run: $(apierr)"
 mapfile -t trees < <(jq -r '.artifacts[].name' <<<"$t" 2>/dev/null | grep '^gate-tested-tree-')
 [ "${#trees[@]}" = 1 ] && [ "${trees[0]}" = "gate-tested-tree-$tree" ] || no "run $run recorded ${trees[*]:-no tested tree}, not gate-tested-tree-$tree alone"  # check:artifact

@@ -103,8 +103,31 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: go test -race over the engine, cmd/lem, the installer and release code (scripts/go-test.sh)
+      - name: go test -race over the engine, cmd/lem, the installer and release code, but the holder's job (scripts/go-test.sh)
         run: LEM_GO_TEST_RACE=engine ./scripts/go-test.sh
+
+  go-race-holder:
+    name: go -race (terminal holder, screen)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
+        run: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh
 
   go-harness:
     name: go (harness tests)
@@ -134,7 +157,7 @@ jobs:
   verdict:
     name: go verdict
     if: always()
-    needs: [reuse, go, go-race-cp, go-race-engine, go-harness]
+    needs: [reuse, go, go-race-cp, go-race-engine, go-race-holder, go-harness]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

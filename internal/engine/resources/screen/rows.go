@@ -716,21 +716,27 @@ func (s *Screen) readRows(now bool) {
 // held.
 func (s *Screen) releaseHeld() bool {
 	st := &s.st
-	if st.ground != 0 || s.early >= len(st.lib) || st.st != vtparse.Ground || st.nmb != 0 || st.osc.phase != oscNone ||
+	if st.ground != 0 || s.early >= len(st.lib) || st.st != vtparse.Ground || st.osc.phase != oscNone ||
 		st.drop || st.gap != 0 || len(st.marks) != 0 {
 		return false
 	}
-	text := st.lib[s.early:]
+	// The bytes of a character not yet whole are not in lib: what comes before them is shown.
+	end := len(st.lib)
+	text := st.lib[s.early:end]
 	x, y := s.t.cursor()
-	if s.early > 0 {
-		if s.held == nil {
-			return false
-		}
+	if s.early > 0 && s.held != nil {
 		x, y = s.heldX, s.heldY
 	}
-	if x+2*utf8.RuneCount(st.lib) >= s.cols || s.t.get32(dataPendingWrap)&0xff != 0 ||
+	if s.early > 0 && s.held == nil || x+2*utf8.RuneCount(st.lib[:end]) >= s.cols || s.t.get32(dataPendingWrap)&0xff != 0 ||
 		s.t.mode(modeInsert) || s.t.mode(modeOrigin) {
-		return false
+		// Printed here they could wrap, scroll, insert or count from a margin, and a snapshot
+		// could not put the cursor back to print them again: they go to the library all the
+		// same, and the snapshot's offset moves past them (settleEarly). A frame shows them
+		// at once; what is lost is only a character that joins them in the very next write,
+		// to a reader that attaches by a snapshot made in between.
+		st.ground = end
+		s.flushRoomy()
+		return true
 	}
 	// Output, given room as output is (flushRoomy).
 	done := s.readRoom()
@@ -738,7 +744,7 @@ func (s *Screen) releaseHeld() bool {
 	if done() {
 		panic(short("the library was refused memory for the output"))
 	}
-	s.early = len(st.lib)
+	s.early = end
 	s.held, s.heldX, s.heldY = st.lib[:s.early:s.early], x, y
 	return true
 }
