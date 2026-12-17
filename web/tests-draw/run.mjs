@@ -986,6 +986,7 @@ t('typing, a paste and the other screen end the selection, as in xterm.js', ['in
     ok(!res.pasted, 'a paste kept the selection');
     ok(res.output, 'output over the row ended the selection');
     ok(!res.alternate, 'the other screen kept the selection');
+});
 
 // The wheel, event by event, held to xterm.js's: a report or a cursor key an event only once
 // the steps gathered come to a line, a trackpad's small steps at a third, nothing sideways or
