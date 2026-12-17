@@ -108,6 +108,34 @@ func TestTheWindowInUseGoesWithIt(t *testing.T) {
 	}
 }
 
+// coloursAtWrite is a screen that notes which colours it had when it was given output.
+type coloursAtWrite struct {
+	Screen
+	has, atWrite *screen.PageColours
+}
+
+func (c *coloursAtWrite) SetColours(pc *screen.PageColours) { c.has = pc }
+func (c *coloursAtWrite) Write(p []byte) ([]byte, uint64)   { c.atWrite = c.has; return p, 0 }
+func (c *coloursAtWrite) Effects() (e screen.Effects)       { return e }
+func (c *coloursAtWrite) Fault() error                      { return nil }
+
+// A window says its colours and runs a program that asks for them. The planted order: the
+// program's output is there before the goroutine that gives the screen its colours has run. The
+// control: the screen has them by then all the same.
+func TestTheColoursAreThereBeforeTheOutputThatAsks(t *testing.T) {
+	scr := &coloursAtWrite{}
+	tm := &term{srv: &Server{lim: Limits{}.withDefaults()}, subs: map[*sub]struct{}{}, scr: scr, running: true}
+	tm.colouring = true // the goroutine is yet to come
+	s := &sub{t: tm}
+	dark := screen.PageColours{{0xe0, 0xe0, 0xe0}, {0x10, 0x20, 0x30}}
+	tm.coloursOf(s, dark)
+	tm.inUse(s)
+	tm.feed([]byte("\x1b]11;?\x1b\\"))
+	if scr.atWrite == nil || *scr.atWrite != dark {
+		t.Fatalf("the screen was given the question with the colours %v", scr.atWrite)
+	}
+}
+
 // An attach asks the holder nothing more to know whether it takes colours: what it said at the
 // last call stands, and it is asked only when it has said nothing yet.
 func TestAttachAsksNoHello(t *testing.T) {

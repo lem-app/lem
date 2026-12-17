@@ -791,6 +791,7 @@ func outFrames(p []byte) [][]byte {
 func (t *term) feed(p []byte) {
 	t.scrMu.Lock()
 	defer t.scrMu.Unlock()
+	t.takeColours()
 	var (
 		e     screen.Effects
 		out   []byte
