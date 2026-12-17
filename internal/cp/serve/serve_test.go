@@ -524,3 +524,20 @@ func TestTerminalFilesAreImmutableUnderTheirHash(t *testing.T) {
 		t.Errorf("a changed file kept the files' path %q", stamp)
 	}
 }
+
+// One file asked for outside the hashed path would come from whichever build answers.
+func TestTheTerminalPageNamesEveryFileUnderItsHash(t *testing.T) {
+	page, err := os.ReadFile("../../control/web/term.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`(?:src|href)="([^"]*)"`).FindAllStringSubmatch(string(page), -1)
+	if len(names) == 0 {
+		t.Fatal("no files named")
+	}
+	for _, n := range names {
+		if !strings.HasPrefix(n[1], "/__bitbang__/b/__BB_FILES__/") {
+			t.Errorf("%s is named outside the hashed path", n[1])
+		}
+	}
+}
