@@ -274,6 +274,35 @@ test('ping is answered with one pong each, only after init, only from its origin
     }
 });
 
+test('timings_ask: a terminal answers each with its figures, after init, from its origin only; an app never', async () => {
+    const figs = { r: 'xterm', key: { n: 2, p50: 10, p95: 12 }, open: { n: 0, p50: 0, p95: 0 }, back: { n: 0, p50: 0, p95: 0 } };
+    for (const kind of ['terminal', 'app']) {
+        const resets = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onTimings: (r) => { resets.push(r); return figs; } } });
+        const answers = () => s.posted.filter((p) => p.msg.t === 'timings');
+        s.send({ v: 1, t: 'timings_ask' });
+        await settle();
+        assert.equal(answers().length, 0, 'before init');
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send({ v: 1, t: 'timings_ask' }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'timings_ask' }, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'timings_ask', reset: 1 });
+        s.send({ v: 1, t: 'timings_ask', n: 1 });
+        await settle();
+        assert.equal(answers().length, 0, 'another origin, another source, or not in the schema');
+        s.send({ v: 1, t: 'timings_ask' });
+        s.send({ v: 1, t: 'timings_ask', reset: true });
+        await settle();
+        if (kind === 'app') {
+            assert.deepEqual([answers(), resets], [[], []], "an app's realm is app script's: it is asked nothing");
+            continue;
+        }
+        assert.deepEqual(resets, [false, true]);
+        assert.deepEqual(answers(), [{ msg: { v: 1, t: 'timings', ...figs }, origin: CP }, { msg: { v: 1, t: 'timings', ...figs }, origin: CP }]);
+    }
+});
+
 test('a frame left inert by its init answers no ping', async () => {
     const s = setup();
     s.send(initFor('other-machine', 'app'));

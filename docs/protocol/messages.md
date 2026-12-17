@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 24 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 27 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 29 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 8 | 16 KiB | the carrying channel's |
-| **total** | **129** | | |
+| **total** | **131** | | |
 
 ## control
 
@@ -162,6 +162,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `copy` | D→frame | a terminal's: this browser's decision for the machine changed (Allow in the dashboard's own chrome, or the machine's page); allow false also drops a write the frame holds. off true: program copy is Off for the machine, which the frame's next terminal SYN says ("copy":false); absent is not Off. The frame takes it only as it takes every D message (source window.parent, origin D). paused true: an own tab's Program copy switch is off: the frame writes and asks nothing, while allow and off still give the mode underneath, so the switch turned on again (paused absent) gives back exactly that mode and never more; absent is not paused | `allow` boolean; `off?` boolean; `paused?` boolean | — |
 | `focus` | D→frame | D gives the frame the keys (a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself | none | — |
 | `ping` | D→frame | D asks whether the frame's document still runs: every 5 s while the frame's connection is open and D's page is shown, none while it is hidden. The frame answers each with one pong, from the accepted init on. It carries nothing and grants nothing | none | — |
+| `timings_ask` | D→frame | a terminal's: D asks for its speed figures, at most one a second while the user has its Terminal details open; reset true drops the figures first. The frame answers each with one timings. It grants nothing | `reset?` boolean | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — |
@@ -177,6 +178,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `bell` | frame→D | a terminal's: its program rang the bell (BEL), at most one a second. D takes it only from a terminal frame, at most 4 a second per frame: a mark on the terminal's tab while the terminal is not the one being looked at, and, with the user's own Notifications on and the page hidden, a notification in D's fixed words. It carries nothing and grants nothing | none | — |
 | `status` | frame→D | a terminal's: its program's state, from OSC 7501's root record (docs/protocol/terminal-status.md); none when there is none (cleared, or the terminal reset). Sent when it changes, at most 4 a second (the frame keeps the last). D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for it on the terminal's tab; nothing of the program's text (msg, title, app) is carried. It grants nothing | `s` `"none"` \| `"idle"` \| `"working"` \| `"blocked"` \| `"done"` \| `"error"` | — |
 | `pong` | frame→D | answer to ping. D counts it only from the frame it pinged (that iframe's window and origin, as every frame message) and only while a ping of its own is unanswered. Its absence, never its presence, makes D act: one ping unanswered for 5 s shows Not responding, and for an app's frame nothing more: its page may only be held, and is never loaded again for its silence. Two in a row make D load a terminal's frame again and connect anew, counted against the resource's reconnect limit (3 in 5 minutes), past which D takes the frame's document down and says the pane stopped. An app's script shares the frame's realm and can send or withhold it: it can cause no more than Not responding. It carries nothing and grants nothing | none | — |
+| `timings` | frame→D | answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it | `r` `"xterm"` \| `"rows"`; `key` `timing`; `open` `timing`; `back` `timing` | — |
 | `clear` | D→clear page | sign-out cleanup; acted on only from window.parent === window.top with origin D | none | — |
 | `cleared` | clear page→D | the origin's storage was cleared: caches and IndexedDB read back empty | none | — |
 | `clear_failed` | clear page→D | a deletion timed out or storage did not read back empty; D keeps the origin pending | none | — |
@@ -247,6 +249,7 @@ Envelope: `kind` (the message name), beside the message's own members.
 | `tab_sig` | string `^[A-Za-z0-9_-]{1,200}$`. a signature by the tab's key, base64url: ECDSA P-256 with SHA-256 in the IEEE P1363 form WebCrypto produces (r ‖ s, 64 bytes). The CP refuses any other length, DER included, only after it has spent the nonce or code the signature was for |
 | `target` | one of {kind: `"terminal"`, id: `terminal_id`} \\| {kind: `"app"`, id: `app_id`} \\| {kind: `"machine"`, id: `str16`}. a resource, or the machine itself for *.create |
 | `terminal_id` | string `^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$` |
+| `timing` | {n: integer 0..256, p50: integer 0..600000, p95: integer 0..600000}. one kind of a terminal frame's speed figures: n durations kept (the last 256 at most), their median and 95th percentile in whole milliseconds, both 0 when n is 0 |
 | `transport` | `"auto"` \\| `"relay"` |
 | `u53` | integer 0..2^53−1 |
 | `ulid` | string `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`. 26-character ULID, canonical upper-case Crockford base32 |

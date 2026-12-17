@@ -12,6 +12,7 @@ import {
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
+    TRIP, Durations, TripTimes,
 } from '../term.js';
 import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
 import { validateFrameMessage } from '../lem-wire.js';
@@ -1046,4 +1047,90 @@ test('taggedFrames: a multi-byte character may end one frame and begin the next;
     assert.notEqual((frames[0][1].byteLength - 1) % 4, 0, 'the first frame ends inside a character');
     const back = Buffer.concat(frames.map(([, p]) => Buffer.from(p.subarray(1))));
     assert.equal(back.toString('utf8'), text);
+});
+
+test('Durations: the last TRIP.keep, whole milliseconds, median and 95th percentile by rank', () => {
+    const d = new Durations(4);
+    assert.deepEqual(d.summary(), { n: 0, p50: 0, p95: 0 });
+    for (const v of [10.4, 30, 20, 40, 50.6]) d.add(v);
+    assert.deepEqual(d.summary(), { n: 4, p50: 30, p95: 51 }, 'the first went; 50.6 rounds');
+    d.add(-5);
+    d.add(TRIP.max + 1);
+    d.add(NaN);
+    assert.deepEqual(d.summary(), { n: 4, p50: 40, p95: TRIP.max }, 'clamped to 0..max; NaN dropped');
+    const big = new Durations();
+    for (let i = 1; i <= 100; i++) big.add(i);
+    assert.deepEqual(big.summary(), { n: 100, p50: 50, p95: 95 });
+});
+
+test('TripTimes: a key typed at rest is timed from its event to the frame after its echo is drawn', () => {
+    const t = new TripTimes(false);
+    t.drawn(0);
+    t.input(1000);
+    t.sent(1002);
+    assert.equal(t.output(1030), true, 'its echo: a draw to watch for');
+    assert.equal(t.output(1031), false, 'more output: already watched');
+    t.drawn(1050);
+    assert.deepEqual(t.key.summary(), { n: 1, p50: 50, p95: 50 });
+});
+
+test('TripTimes: no figure from a flood, a second key outstanding, a key with no event, or a page hidden', () => {
+    const t = new TripTimes(false);
+    t.drawn(0);
+    // Output still arriving when the key goes.
+    t.output(1000);
+    t.input(1100);
+    t.sent(1101);
+    assert.equal(t.output(1110), false);
+    t.drawn(1120);
+    // Two keys, the first unanswered: neither counts.
+    t.input(2000);
+    t.sent(2001);
+    t.input(2050);
+    t.sent(2051);
+    t.output(2060);
+    t.drawn(2070);
+    // Bytes with no key or input event just before (a mouse report, the key bar).
+    t.sent(3000);
+    t.output(3010);
+    t.drawn(3020);
+    // Hidden between the key and its draw.
+    t.input(4000);
+    t.sent(4001);
+    t.output(4010);
+    t.hidden();
+    t.drawn(4020);
+    // An echo that comes past TRIP.keyGive.
+    t.input(5000);
+    t.sent(5001);
+    t.output(5001 + TRIP.keyGive + 10);
+    t.drawn(5001 + TRIP.keyGive + 20);
+    assert.equal(t.key.summary().n, 0);
+});
+
+test('TripTimes: opening once if shown from the start; back from shown again and from a reconnect', () => {
+    const t = new TripTimes(true);
+    assert.equal(t.shown(10), null, 'nothing drawn yet: there is nothing to come back to');
+    t.reconnect(20);
+    assert.equal(t.output(500), true);
+    t.drawn(520);
+    assert.deepEqual(t.open.summary(), { n: 1, p50: 520, p95: 520 });
+    assert.equal(t.back.summary().n, 0);
+    // Shown again, and drawn.
+    t.hidden();
+    assert.notEqual(t.shown(1000), null);
+    t.drawn(1040);
+    // Shown again with nothing to draw: the first animation frame after.
+    const b = t.shown(2000);
+    t.quiet(b, 2016);
+    // A reconnect: from its start to the new stream's first output drawn.
+    t.reconnect(3000);
+    t.drawn(3010);
+    t.output(3200);
+    t.drawn(3230);
+    assert.deepEqual(t.back.summary(), { n: 3, p50: 40, p95: 230 });
+    t.use('rows');
+    assert.deepEqual([t.back.summary().n, t.open.summary().n], [0, 1], "a renderer's figures are its own");
+    t.reset();
+    assert.deepEqual(t.figures(), { r: 'rows', key: { n: 0, p50: 0, p95: 0 }, open: { n: 0, p50: 0, p95: 0 }, back: { n: 0, p50: 0, p95: 0 } });
 });

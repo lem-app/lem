@@ -534,6 +534,51 @@
       "note": "one version per channel"
     },
     {
+      "id": "timings_ask-ok",
+      "name": "timings_ask",
+      "json": "{\"v\":1,\"t\":\"timings_ask\"}",
+      "ok": true
+    },
+    {
+      "id": "timings_ask-unknown-member",
+      "name": "timings_ask",
+      "json": "{\"v\":1,\"t\":\"timings_ask\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "timings_ask-missing-v",
+      "name": "timings_ask",
+      "json": "{\"t\":\"timings_ask\"}",
+      "ok": false
+    },
+    {
+      "id": "timings_ask-missing-t",
+      "name": "timings_ask",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "timings_ask-case-folded-duplicate",
+      "name": "timings_ask",
+      "json": "{\"v\":1,\"t\":\"timings_ask\",\"T\":\"timings_ask\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "timings_ask-other-version",
+      "name": "timings_ask",
+      "json": "{\"v\":2,\"t\":\"timings_ask\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "timings_ask-reset",
+      "name": "timings_ask",
+      "json": "{\"v\":1,\"t\":\"timings_ask\",\"reset\":true}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -1299,6 +1344,81 @@
       "note": "one version per channel"
     },
     {
+      "id": "timings-xterm",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": true
+    },
+    {
+      "id": "timings-unknown-member",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "timings-missing-v",
+      "name": "timings",
+      "json": "{\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false
+    },
+    {
+      "id": "timings-missing-t",
+      "name": "timings",
+      "json": "{\"v\":1,\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false
+    },
+    {
+      "id": "timings-missing-r",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false
+    },
+    {
+      "id": "timings-missing-key",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false
+    },
+    {
+      "id": "timings-missing-open",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false
+    },
+    {
+      "id": "timings-missing-back",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840}}",
+      "ok": false
+    },
+    {
+      "id": "timings-case-folded-duplicate",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410},\"Back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "timings-other-version",
+      "name": "timings",
+      "json": "{\"v\":2,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":40,\"p50\":12,\"p95\":31},\"open\":{\"n\":1,\"p50\":840,\"p95\":840},\"back\":{\"n\":3,\"p50\":95,\"p95\":410}}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "timings-none",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"rows\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": true
+    },
+    {
+      "id": "timings-largest",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"rows\",\"key\":{\"n\":256,\"p50\":600000,\"p95\":600000},\"open\":{\"n\":256,\"p50\":600000,\"p95\":600000},\"back\":{\"n\":256,\"p50\":600000,\"p95\":600000}}",
+      "ok": true
+    },
+    {
       "id": "clear-ok",
       "name": "clear",
       "json": "{\"v\":1,\"t\":\"clear\"}",
@@ -2008,6 +2128,76 @@
       "json": "{\"v\":1,\"t\":\"pong\",\"cid\":\"AAAAAAAAAAAAAAAAAAAAAA\"}",
       "ok": false,
       "note": "a pong names no connection and no frame: whose it is comes from the window that sent it"
+    },
+    {
+      "id": "timings-renderer-other",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"canvas\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "r is xterm or rows"
+    },
+    {
+      "id": "timings-n-257",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":257,\"p50\":10,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "n is 0..256: the frame keeps the last 256"
+    },
+    {
+      "id": "timings-negative",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":-1,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "a duration is 0 or more"
+    },
+    {
+      "id": "timings-past-bound",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":600001},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "a duration is at most 600000 ms"
+    },
+    {
+      "id": "timings-fraction",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10.5,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "durations are whole milliseconds"
+    },
+    {
+      "id": "timings-string",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":\"10\",\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "a duration is a number"
+    },
+    {
+      "id": "timings-text",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20,\"keys\":\"ls\"},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0}}",
+      "ok": false,
+      "note": "SECURE: figures carry numbers only, never what was typed or shown"
+    },
+    {
+      "id": "timings-extra",
+      "name": "timings",
+      "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"title\":\"x\"}",
+      "ok": false,
+      "note": "SECURE: figures carry numbers only, never what was typed or shown"
+    },
+    {
+      "id": "timings-ask-number",
+      "name": "timings_ask",
+      "json": "{\"v\":1,\"t\":\"timings_ask\",\"reset\":1}",
+      "ok": false,
+      "note": "reset is a boolean"
+    },
+    {
+      "id": "timings-ask-extra",
+      "name": "timings_ask",
+      "json": "{\"v\":1,\"t\":\"timings_ask\",\"n\":1000}",
+      "ok": false,
+      "note": "an ask carries reset only"
     },
     {
       "id": "status-other",

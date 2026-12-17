@@ -584,6 +584,21 @@ export type FrameIn =
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
+// A terminal frame's speed figures, in whole milliseconds: durations only, kept in the frame's
+// memory, sent only to answer timings_ask.
+export interface Timing {
+  n: number;
+  p50: number;
+  p95: number;
+}
+
+export interface TerminalTimings {
+  r: 'xterm' | 'rows';
+  key: Timing;
+  open: Timing;
+  back: Timing;
+}
+
 export type FrameInit =
   | {
       v: 1;
@@ -626,7 +641,8 @@ export type FrameOut =
   | { v: 1; t: 'copy'; allow: boolean; off?: boolean; paused?: boolean }
   | { v: 1; t: 'clear' }
   | { v: 1; t: 'focus' }
-  | { v: 1; t: 'ping' };
+  | { v: 1; t: 'ping' }
+  | { v: 1; t: 'timings_ask'; reset?: boolean };
 
 export type OperationDoc =
   | {

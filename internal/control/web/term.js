@@ -27,6 +27,8 @@ const TAG_SIZE = 7;
 const TAG_SNAPSHOT = 8;
 const TAG_NOTICE = 9;
 const TAG_COLOURS = 14;
+// rows.js's, which is loaded only with the rows on.
+const TAG_FRAMES = 10;
 
 // No user name or password: https://bank.example@evil.example/ reads as the bank.
 export function safeLink(uri) {
@@ -1327,6 +1329,173 @@ export function outputCredit(payload) {
     return { bytes: b.byteLength, onParse: b.byteLength > 1 && (b[0] === TAG_STDOUT || b[0] === TAG_STDERR) };
 }
 
+// Whole-trip speed figures, taken in this page and kept in its memory only: durations, never a
+// key or anything shown, and nothing is sent but to the dashboard when it asks (timings_ask).
+// Each ends at the first animation frame after the renderer drew: what the page can see. They
+// cannot see the display's own delay from that frame to light, nor tell an echo from other
+// output: the first output after a key is taken as its echo. So only a key typed at rest counts:
+// no output for TRIP.rest before it, and no other key outstanding, or a flood's next piece would
+// pass for the echo.
+//   key   from the key's keydown or beforeinput event to the first animation frame after the
+//         output that followed it was drawn
+//   open  from the document's start (performance.timeOrigin, a navigation's start) to the
+//         first animation frame after its first screen from the machine was drawn; once a page,
+//         and only if the page stayed shown
+//   back  from the page shown again (visible, or its frame in sight again) to the first
+//         animation frame after it was drawn; or, where nothing needed drawing within
+//         TRIP.shownQuiet, the first animation frame after it was shown. From a reconnect's
+//         start (D's prepare) to the first animation frame after the new stream's first output
+//         was drawn.
+export const TRIP = Object.freeze({ keep: 256, rest: 150, keyEvent: 100, keyGive: 2000, backGive: 60000, shownQuiet: 500, max: 600000 });
+
+// The last `keep` durations, as whole milliseconds; their median and 95th percentile by rank.
+export class Durations {
+    constructor(keep = TRIP.keep) {
+        this.keep = keep;
+        this.d = [];
+        this.next = 0;
+    }
+
+    add(ms) {
+        if (!Number.isFinite(ms)) return;
+        const v = Math.min(TRIP.max, Math.max(0, Math.round(ms)));
+        if (this.d.length < this.keep) this.d.push(v);
+        else {
+            this.d[this.next] = v;
+            this.next = (this.next + 1) % this.keep;
+        }
+    }
+
+    clear() {
+        this.d = [];
+        this.next = 0;
+    }
+
+    summary() {
+        const n = this.d.length;
+        if (n === 0) return { n: 0, p50: 0, p95: 0 };
+        const s = Int32Array.from(this.d).sort();
+        const rank = (q) => s[Math.min(n - 1, Math.ceil(q * n) - 1)];
+        return { n, p50: rank(0.5), p95: rank(0.95) };
+    }
+}
+
+// What is being timed, and when each ends. Times are performance.now()'s and events' own
+// timeStamps (the same clock). The page tells it what happened; it says whether a draw must be
+// watched for (output() true, shown() what it times), and the page then calls drawn() with the
+// first animation frame's time after the renderer drew.
+export class TripTimes {
+    constructor(shownAtStart) {
+        this.key = new Durations();
+        this.open = new Durations();
+        this.back = new Durations();
+        this.renderer = null;
+        this.lastOut = -Infinity;
+        this.lastInput = -Infinity;
+        this.k = null;
+        this.b = null;
+        // The page's first screen: from its start, only if it was shown from its start.
+        this.o = shownAtStart ? { t0: 0, out: false, until: Infinity } : null;
+        this.everDrawn = false;
+    }
+
+    input(ts) {
+        this.lastInput = ts;
+    }
+
+    // Bytes for the program went. A key event just before makes it a key; one already
+    // outstanding, or output still arriving, makes neither count.
+    sent(now) {
+        if (this.k !== null) {
+            this.k = null;
+            return;
+        }
+        if (now - this.lastInput > TRIP.keyEvent || now - this.lastOut < TRIP.rest) return;
+        this.k = { t0: this.lastInput, out: false, until: now + TRIP.keyGive };
+    }
+
+    output(now) {
+        this.lastOut = now;
+        let watch = false;
+        for (const w of [this.k, this.b, this.o]) {
+            if (w === null || w.out) continue;
+            w.out = true;
+            watch = true;
+        }
+        return watch;
+    }
+
+    // A reconnect starts: its screen is the new stream's.
+    reconnect(now) {
+        if (!this.everDrawn) return;
+        this.k = null;
+        this.b = { t0: now, out: false, until: now + TRIP.backGive, shown: false };
+    }
+
+    // Shown again: whatever it draws next is the screen coming back.
+    shown(ts) {
+        if (!this.everDrawn || this.b !== null) return null;
+        this.b = { t0: ts, out: true, until: ts + TRIP.backGive, shown: true };
+        return this.b;
+    }
+
+    // Out of sight, nothing outstanding is timed: what it waits for is not drawn.
+    hidden() {
+        this.k = null;
+        this.o = null;
+        if (this.b?.shown) this.b = null;
+    }
+
+    // The renderer changed: its figures are its own.
+    use(renderer) {
+        if (renderer === this.renderer) return;
+        this.renderer = renderer;
+        this.key.clear();
+        this.back.clear();
+    }
+
+    // t: the first animation frame after the renderer drew.
+    drawn(t) {
+        this.everDrawn = true;
+        const k = this.k, b = this.b, o = this.o;
+        if (k !== null && k.out) {
+            if (t <= k.until) this.key.add(t - k.t0);
+            this.k = null;
+        }
+        if (b !== null && b.out) {
+            if (t <= b.until) this.back.add(t - b.t0);
+            this.b = null;
+        }
+        if (o !== null && o.out) {
+            this.open.add(t - o.t0);
+            this.o = null;
+        }
+    }
+
+    // Shown, and nothing was drawn within TRIP.shownQuiet: the screen it kept was current.
+    quiet(b, firstFrame) {
+        if (this.b !== b) return;
+        this.b = null;
+        if (firstFrame !== null) this.back.add(firstFrame - b.t0);
+    }
+
+    waiting() {
+        return (this.k !== null && this.k.out) || (this.b !== null && this.b.out) || (this.o !== null && this.o.out);
+    }
+
+    reset() {
+        this.key.clear();
+        this.open.clear();
+        this.back.clear();
+        this.k = null;
+        this.b = null;
+    }
+
+    figures() {
+        return { r: this.renderer ?? 'xterm', key: this.key.summary(), open: this.open.summary(), back: this.back.summary() };
+    }
+}
+
 function main() {
     if (location.pathname !== '/__bb/term') return;
     /* global Terminal, FitAddon, WebglAddon, SearchAddon, WebLinksAddon, UnicodeGraphemesAddon */
@@ -1608,12 +1777,76 @@ function main() {
         const wait = gpu.wait(webgl !== null ? 'webgl' : 'dom', now);
         if (wait !== null) gpuTimer = setTimeout(pickRenderer, wait + 1);
     }
+    // Speed figures (TripTimes). Per key: two event times kept and a few comparisons; a draw is
+    // watched for only while something waits for one, and nothing is added to drawing otherwise.
+    const trip = new TripTimes(document.visibilityState === 'visible');
+    const tripRenderer = () => (rowsView?.on ? 'rows' : 'xterm');
+    addEventListener('keydown', (e) => trip.input(e.timeStamp), true);
+    addEventListener('beforeinput', (e) => trip.input(e.timeStamp), true);
+    // The renderer a draw is watched on: a watch on one that stopped (the rows refused) does not
+    // hold up the other's.
+    let tripWatch = null;
+    const tripFrame = (drewAt) => {
+        tripWatch = null;
+        requestAnimationFrame((t) => {
+            trip.use(tripRenderer());
+            trip.drawn(Math.max(t, drewAt));
+            if (trip.waiting()) tripDraw(false);
+        });
+    };
+    // afterParse: xterm.js draws output only once it has parsed it, in a frame after; a draw
+    // before that is not the output's.
+    const tripDraw = (afterParse) => {
+        const on = tripRenderer();
+        if (tripWatch === on) return;
+        tripWatch = on;
+        if (on === 'rows') {
+            rowsView.hooks.drawn = (hidden) => {
+                if (hidden) return;
+                rowsView.hooks.drawn = undefined;
+                tripFrame(performance.now());
+            };
+            return;
+        }
+        const rendered = () => {
+            const r = term.onRender(() => {
+                r.dispose();
+                tripFrame(performance.now());
+            });
+        };
+        if (!afterParse) {
+            rendered();
+            return;
+        }
+        const p = term.onWriteParsed(() => {
+            p.dispose();
+            rendered();
+        });
+    };
+    const tripOutput = () => {
+        if (trip.output(performance.now())) tripDraw(true);
+    };
+    const tripShown = (ts) => {
+        const b = trip.shown(ts);
+        if (b === null) return;
+        let first = null;
+        requestAnimationFrame((t) => { first = Math.max(t, ts); });
+        tripDraw(false);
+        setTimeout(() => trip.quiet(b, first), TRIP.shownQuiet);
+    };
+    document.addEventListener('visibilitychange', (e) => {
+        if (document.visibilityState === 'visible') tripShown(e.timeStamp);
+        else trip.hidden();
+    });
     document.addEventListener('visibilitychange', pickRenderer);
     new IntersectionObserver((entries) => {
         const e = entries[entries.length - 1];
         if (e === undefined) return;
+        const was = onScreen;
         onScreen = e.isIntersecting;
         pickRenderer();
+        if (!e.isIntersecting) trip.hidden();
+        else if (was === false && document.visibilityState === 'visible') tripShown(e.time);
     }).observe(el);
     // A display: none frame may get no rendering steps, so no ResizeObserver callback says so;
     // reading its box does.
@@ -1992,6 +2225,7 @@ function main() {
         closeHistory(false);
         live();
         send(TAG_STDIN, new TextEncoder().encode(data));
+        trip.sent(performance.now());
     });
     term.onBinary((data) => {
         if (viewMode) return;
@@ -2000,6 +2234,7 @@ function main() {
         closeHistory(false);
         live();
         send(TAG_STDIN, Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
+        trip.sent(performance.now());
     });
     // A frame that follows resizes its grid to the terminal's size, which it never asks for.
     term.onResize(({ cols, rows }) => {
@@ -3454,6 +3689,7 @@ function main() {
             : piece === 'output' ? view.subarray(1) : piece === 'chunk' ? view.subarray(SNAPSHOT.head) : null;
         const parsed = credited ? () => {} : () => swsp.onConsumed(f.streamId, credit.bytes);
         if (stream.frames) rowsView.data(view);
+        if (stream.frames ? view[0] === TAG_FRAMES : text !== null) tripOutput();
         if (piece === null ? text === null : !snapshotCredit(piece)) parsed();
         const g = stream.gather;
         if (piece === 'begin' && stream.drawn) {
@@ -3626,6 +3862,14 @@ function main() {
                 gate.give();
                 window.focus();
                 keysIn();
+            },
+            onPrepare() {
+                trip.reconnect(performance.now());
+            },
+            onTimings(reset) {
+                if (reset) trip.reset();
+                trip.use(tripRenderer());
+                return trip.figures();
             },
             onSession(session) {
                 lastSession = session;

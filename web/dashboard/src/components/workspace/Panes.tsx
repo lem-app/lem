@@ -11,6 +11,7 @@ import {
   ArrowsInSimpleIcon,
   CircleNotchIcon,
   EyeSlashIcon,
+  GaugeIcon,
   HourglassIcon,
   InfoIcon,
   KeyIcon,
@@ -125,6 +126,15 @@ export function usePaneMenu(tab: Tab): {
           icon: <InfoIcon aria-hidden="true" />,
           onSelect: () => dialogs.open({ kind: 'resource', machineId: tab.machineId, ref: tab.ref }),
         },
+        ...(tab.ref.kind === 'terminal' && tab.host !== null
+          ? [
+              {
+                label: 'Terminal details',
+                icon: <GaugeIcon aria-hidden="true" />,
+                onSelect: () => dialogs.open({ kind: 'terminal-details', tabId: tab.id }),
+              },
+            ]
+          : []),
         ...(shareable
           ? [
               {

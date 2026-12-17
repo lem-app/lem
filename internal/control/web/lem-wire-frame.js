@@ -307,6 +307,34 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "a terminal's view stream ended: refused, the engine reset it before its SYN reply (an engine from before sharing, a version-1 session, a permit that does not view); ended, the engine ended it after (a FIN or a reset: the view guard, the owner, the terminal gone). Sent once per stream. Display only, and carries none of the engine's words: what the engine printed is in the terminal"
         },
+        "timings": {
+          "dir": "frame→D",
+          "fields": {
+            "back": "timing",
+            "key": "timing",
+            "open": "timing",
+            "r": {
+              "enum": [
+                "xterm",
+                "rows"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it"
+        },
+        "timings_ask": {
+          "dir": "D→frame",
+          "fields": {
+            "reset": {
+              "type": "boolean"
+            }
+          },
+          "optional": [
+            "reset"
+          ],
+          "when": "a terminal's: D asks for its speed figures, at most one a second while the user has its Terminal details open; reset true drops the figures first. The frame answers each with one timings. It grants nothing"
+        },
         "title": {
           "dir": "frame→D",
           "fields": {
@@ -425,6 +453,27 @@ export const FRAME_CONTRACT = Object.freeze({
     "terminal_id": {
       "pattern": "^trm_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
+    },
+    "timing": {
+      "doc": "one kind of a terminal frame's speed figures: n durations kept (the last 256 at most), their median and 95th percentile in whole milliseconds, both 0 when n is 0",
+      "fields": {
+        "n": {
+          "max": 256,
+          "min": 0,
+          "type": "integer"
+        },
+        "p50": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        },
+        "p95": {
+          "max": 600000,
+          "min": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
     },
     "transport": {
       "enum": [

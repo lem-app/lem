@@ -978,6 +978,26 @@ type FramePing struct{ FrameEnvelope }
 
 type FramePong struct{ FrameEnvelope }
 
+type FrameTimingsAsk struct {
+	FrameEnvelope
+	Reset *bool `json:"reset,omitempty"`
+}
+
+// Timing is one kind of a terminal frame's speed figures, in whole milliseconds.
+type Timing struct {
+	N   int `json:"n"`
+	P50 int `json:"p50"`
+	P95 int `json:"p95"`
+}
+
+type FrameTimings struct {
+	FrameEnvelope
+	R    string `json:"r"`
+	Key  Timing `json:"key"`
+	Open Timing `json:"open"`
+	Back Timing `json:"back"`
+}
+
 type FramePrepare struct{ FrameEnvelope }
 
 type FrameOffer struct {

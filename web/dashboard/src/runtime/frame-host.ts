@@ -7,7 +7,7 @@
 // are never read.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
-import type { FrameIn, FrameOut } from '@/api/types';
+import type { FrameIn, FrameOut, TerminalTimings } from '@/api/types';
 import { markGiven } from './focus-guard';
 import { SIGNAL_TYPES, resetSignals, takeSignal, type SignalMessage } from './terminal-signals';
 
@@ -66,6 +66,8 @@ export class FrameHost implements FrameHostLike {
   onMessage: ((m: FrameIn) => void) | null = null;
   onKeys: ((has: boolean) => void) | null = null;
   onFocusOut: (() => void) | null = null;
+  // A terminal's answer to timings_ask; whoever asked decides whether it waits for one.
+  onTimings: ((t: TerminalTimings) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
   private inited = false;
 
@@ -94,6 +96,14 @@ export class FrameHost implements FrameHostLike {
       // An app frame's realm is app script's: its focus_out is dropped whatever it says.
       if (t === 'focus_out') {
         if (this.kind === 'terminal') this.onFocusOut?.();
+        return;
+      }
+      // From terminal frames only, to whoever asked; display only.
+      if (t === 'timings') {
+        if (this.kind === 'terminal') {
+          const { r, key, open, back } = e.data as TerminalTimings;
+          this.onTimings?.({ r, key, open, back });
+        }
         return;
       }
       // From terminal frames only; display only.

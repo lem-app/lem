@@ -91,7 +91,9 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   expect(await styleElements(page), "a style element with the pane's menu open").toEqual([]);
   await escape(await check('Rename terminal', () => page.getByRole('menuitem', { name: 'Rename…' }).click()));
   await more.click();
-  const resource = await check(RES.termA.label, () => page.getByRole('menuitem', { name: 'Details' }).click());
+  await escape(await check('Terminal details', () => page.getByRole('menuitem', { name: 'Terminal details' }).click()));
+  await more.click();
+  const resource = await check(RES.termA.label, () => page.getByRole('menuitem', { name: 'Details', exact: true }).click());
   // Its confirm step, cancelled: nothing is stopped.
   await resource.getByRole('button', { name: 'Stop terminal' }).click();
   await expect(resource.getByRole('alertdialog', { name: `Stop ${RES.termA.label}` })).toBeVisible();
@@ -108,7 +110,7 @@ test('every dialog opens with no CSP violation and no style element in the dashb
   await go(page, `/machines/${RES.termA.machine}`);
   await escape(await check('Remove alpha', () => page.getByRole('button', { name: 'Remove machine' }).click(), 'alertdialog'));
   await escape(await check('Rename machine', () => page.getByRole('button', { name: 'Rename', exact: true }).click()));
-  expect(seen).toHaveLength(10);
+  expect(seen).toHaveLength(11);
   await page.waitForTimeout(500);
   expect(violations, 'CSP violations').toEqual([]);
 });
