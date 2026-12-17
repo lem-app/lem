@@ -184,7 +184,13 @@ func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, ro
 	}
 	s := &TermStream{m: m, id: id, view: view, guest: guest, copies: copies, follow: follow && !view, out: make(chan []byte, streamQueue), notes: make(chan []byte, noticeQueue),
 		done: make(chan struct{}), sizeCh: make(chan struct{}, 1), release: release, asked: [2]uint16{cols, rows}, tokens: CopyBurst}
-	s.fr.ask(ctx, m)
+	// Only the owner's attachments are sent frames for now: reading frames of a very large or
+	// very colourful screen can use up the terminal library's memory, and a guest must not be
+	// able to make the owner's terminal start again empty. A guest's is answered as an engine
+	// without frames answers, and the browser falls back to the byte stream by itself.
+	if !guest {
+		s.fr.ask(ctx, m)
+	}
 	deadline := time.Now().Add(firstSnapshot)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d

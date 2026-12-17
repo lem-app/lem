@@ -5,12 +5,15 @@ package resources
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -187,5 +190,71 @@ func TestFramesHistoryThroughTheEngine(t *testing.T) {
 		}) {
 			t.Fatalf("no hit for the view %v", s.view)
 		}
+	}
+}
+
+// framesOf records, for each subscription to frames the manager asks the holder for, whether
+// it was for a guest's attachment.
+type framesOf struct {
+	*ptyholder.Provider
+	asked whose
+}
+
+func (f *framesOf) ViewRows(ctx context.Context, id string, guest bool, epoch, from uint64) (*ptyholder.View, error) {
+	f.asked.note(guest)
+	return f.Provider.ViewRows(ctx, id, guest, epoch, from)
+}
+
+func (f *framesOf) TypeRows(ctx context.Context, id string, guest bool, epoch, from uint64) (*ptyholder.Typist, error) {
+	f.asked.note(guest)
+	return f.Provider.TypeRows(ctx, id, guest, epoch, from)
+}
+
+// The planted attack: a guest's window, one that types and one that only views, asks for
+// frames. The control: each is served the byte stream, as an engine without frames serves it,
+// and no frame is made for either; the owner's window that asks is still sent frames.
+func TestFramesAreTheOwnersAlone(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	f := &framesOf{Provider: e.hold.Provider()}
+	e.terminals = func() provider.TerminalProvider { return f }
+	e.restart()
+	id := e.createTerminal("guests")
+	typist := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}
+	viewer := protocol.Principal{Issuer: owner.Issuer, Subject: "u_viewer", Tenant: owner.Tenant}
+	if e.grantShare(shrA, id, viewer.Subject, protocol.RoleTerminalViewer, time.Hour, "Ada").State != resource.OpSucceeded ||
+		e.grantShare(shrB, id, typist.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	g := e.guestAttachFrames(id, shrB, typist, provider.AttachControl)
+	v := e.guestAttachFrames(id, shrA, viewer, provider.AttachView)
+	for name, s := range map[string]*TermStream{"typing guest": g, "viewing guest": v} {
+		if s.CarriesFrames() {
+			t.Errorf("the %s's attachment carries frames", name)
+		}
+	}
+	gc, vc := collect(g), collect(v)
+	_, _ = g.Write([]byte("echo bytes$((6*7))\r"))
+	for name, c := range map[string]*collector{"typing guest": gc, "viewing guest": vc} {
+		if !eventually(10*time.Second, func() bool { return c.snapshots() >= 1 && c.has("bytes42") }) {
+			t.Fatalf("the %s was not served the byte stream: %q", name, c.text())
+		}
+		if n := len(c.tagged(wire.TagFrames)); n != 0 {
+			t.Errorf("the %s was sent %d DATs of frames", name, n)
+		}
+	}
+	if said := f.asked.said(); len(said) != 0 {
+		t.Fatalf("frames were asked of the holder for a guest's attachment: %v", said)
+	}
+	own := e.attachFrames(id, provider.AttachControl)
+	if !own.CarriesFrames() {
+		t.Fatal("the owner's attachment does not carry frames")
+	}
+	r := readFrames(t, own, true)
+	if !eventually(10*time.Second, func() bool { return r.has("bytes42") }) {
+		t.Fatal("the owner's frames never showed the output")
+	}
+	if said := f.asked.said(); len(said) == 0 || slices.Contains(said, true) {
+		t.Errorf("the owner's frames were asked of the holder as: %v", said)
 	}
 }

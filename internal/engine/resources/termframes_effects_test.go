@@ -145,11 +145,18 @@ func TestFramesCopyGoesOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	if e.grantShare(shrB, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
 		t.Fatal("share.grant")
 	}
+	// A guest is served the byte stream, which never carries a copy to a guest.
 	g := e.guestAttachFrames(id, shrB, guest, provider.AttachControl)
-	ge := readEffects(t, g)
+	gc := collect(g)
 	_, _ = g.Write([]byte(copyLine("0.1", "theirs") + "echo theirs-$((6*7))\r"))
-	shownTo(t, "theirs-42", ge, me, oe)
-	for name, x := range map[string]*effects{"the guest": ge, "the owner's tab": me, "a second tab": oe} {
+	shownTo(t, "theirs-42", me, oe)
+	if !eventually(15*time.Second, func() bool { return gc.has("theirs-42") }) {
+		t.Fatal("the guest's output never shown to the guest")
+	}
+	if c := gc.text(); strings.Contains(c, "\x1b]52;") {
+		t.Error("the guest was sent a copy")
+	}
+	for name, x := range map[string]*effects{"the owner's tab": me, "a second tab": oe} {
 		if c, _ := x.state(); len(c) > 0 && strings.Contains(strings.Join(c, ","), "theirs") {
 			t.Errorf("%s was sent a copy made after a guest typed", name)
 		}
@@ -240,11 +247,12 @@ func TestFramesCopyTooLongIsToldOnlyToTheOwnersTabThatTyped(t *testing.T) {
 	if e.grantShare(shrB, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
 		t.Fatal("share.grant")
 	}
+	// A guest is served the byte stream, which has no word of a copy too long.
 	g := e.guestAttachFrames(id, shrB, guest, provider.AttachControl)
-	ge := readEffects(t, g)
+	_ = collect(g)
 	_, _ = g.Write([]byte(tooLongLine("0.1", "theirs")))
-	shownTo(t, "theirs-42", ge, me, oe, ve)
-	for name, x := range map[string]*effects{"the guest": ge, "the owner's tab": me, "a second tab": oe, "a view": ve} {
+	shownTo(t, "theirs-42", me, oe, ve)
+	for name, x := range map[string]*effects{"the owner's tab": me, "a second tab": oe, "a view": ve} {
 		if c, _ := x.state(); len(c) > 1 || name != "the owner's tab" && len(c) > 0 {
 			t.Errorf("%s was told of a copy a guest's line made", name)
 		}

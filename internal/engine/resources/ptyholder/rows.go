@@ -77,7 +77,7 @@ type rowPump struct {
 	// what keys and acks change, never while the screen is asked.
 	making sync.Mutex
 	mu     sync.Mutex
-	guest bool
+	guest  bool
 	// The frame the browser holds when the subscription began, and the last one sent, of
 	// the screen numbered epoch.
 	epoch, sent uint64
@@ -103,7 +103,7 @@ type rowPump struct {
 	pieces [][]byte
 	bad    int
 	// The shell exited: no frame is made but the last.
-	ended bool
+	ended   bool
 	lastAck uint64
 }
 
@@ -407,6 +407,12 @@ func (s *Server) subscribeRows(c io.ReadWriter, id string, view, guest bool, epo
 	}
 	if t.rowsScreen() == nil {
 		return nil, errf(CodeUnsupported, "the terminal's screen makes no frames")
+	}
+	// Frames are the owner's alone for now, whatever the engine asks: reading frames of a very
+	// large or very colourful screen can use up the terminal library's memory, and a guest
+	// must not be able to make the owner's terminal start again empty.
+	if guest {
+		return nil, errf(CodeRefused, "frames are not sent to a guest")
 	}
 	sb, e := t.subscribe(conn, view, guest, func(sb *sub) {
 		sb.rows = newRowPump(guest, epoch, from)
