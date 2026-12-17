@@ -209,6 +209,10 @@ func (p *Pool) engine() (*engine, error) {
 	return p.eng, p.err
 }
 
+// Warm compiles the module, which takes most of a second, ahead of the first screen. What
+// fails here fails again for that screen, which says so.
+func (p *Pool) Warm() { _, _ = p.engine() }
+
 // own is the most a terminal's instance holds: the terminal's limit less
 // what is kept beside it. While the library writes a terminal out to be
 // copied, its instance may grow to half the limit more, counted against the
