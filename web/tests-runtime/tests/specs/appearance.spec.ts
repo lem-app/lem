@@ -121,7 +121,8 @@ test('a terminal opens in the look kept, from its first frame', async ({ page, c
       const v = document.querySelector('.xterm .xterm-scrollable-element');
       if (t !== null && document.body !== null) {
         samples.push({
-          shown: getComputedStyle(t).opacity !== '0',
+          // With no grid yet, nothing is drawn: Firefox runs a frame before the stylesheet is there.
+          shown: v !== null && getComputedStyle(t).opacity !== '0',
           grid: v === null ? '' : getComputedStyle(v).backgroundColor,
           body: getComputedStyle(document.body).backgroundColor,
         });
