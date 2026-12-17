@@ -17,7 +17,7 @@ func TestQueryAnswers(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name, query, want string
-		colours            bool
+		colours           bool
 	}{
 		{"DA1", "\x1b[c", "\x1b[?62;22c", false},
 		{"DA2", "\x1b[>c", "\x1b[>1;0;0c", false},

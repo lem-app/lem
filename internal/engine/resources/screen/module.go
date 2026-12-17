@@ -350,11 +350,11 @@ type machine struct {
 	// Indices in the module's function table.
 	fnReply, fnWrite, fnRead uint32
 
-	reply []byte              // what the library wrote for the program
+	reply []byte // what the library wrote for the program
 	// The library has the page's colours: without them it answers no colour query.
 	coloured bool
-	sink  func(p []byte) bool // where a writer's bytes go
-	src   func(p []byte) int  // where a reader's bytes come from
+	sink     func(p []byte) bool // where a writer's bytes go
+	src      func(p []byte) int  // where a reader's bytes come from
 }
 
 // The most of the library's answers kept between two calls for them. A

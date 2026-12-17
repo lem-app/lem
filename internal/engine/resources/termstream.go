@@ -18,8 +18,8 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/internal/osc52"
 	"github.com/lem-app/lem/internal/engine/resources/internal/vtparse"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
-	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -133,10 +133,10 @@ type TermStream struct {
 	cols, rows uint16
 	asked      [2]uint16
 	// The size a view's or a following typist's frame was last told.
-	told       [2]uint16
-	sizeCh     chan struct{}
-	settle     *time.Timer
-	misdrawn   bool
+	told     [2]uint16
+	sizeCh   chan struct{}
+	settle   *time.Timer
+	misdrawn bool
 	// With imu held: when this frame's resize last went to the holder, and the one that waits.
 	lastSized time.Time
 	sizeTimer *time.Timer
