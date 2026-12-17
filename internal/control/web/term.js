@@ -1406,16 +1406,21 @@ export class TripTimes {
     // Bytes for the program went. A key event just before makes it a key; one already
     // outstanding, or output still arriving, makes neither count.
     sent(now) {
-        if (this.k !== null) {
+        // One that got no echo in its time is outstanding no more.
+        if (this.k !== null && now <= this.k.until) {
             this.k = null;
             return;
         }
+        this.k = null;
         if (now - this.lastInput > TRIP.keyEvent || now - this.lastOut < TRIP.rest) return;
         this.k = { t0: this.lastInput, out: false, until: now + TRIP.keyGive };
     }
 
-    output(now) {
+    // seen: the page is in sight. A first screen that comes while it is not is drawn only once it
+    // is, which is no measure of the opening.
+    output(now, seen = true) {
         this.lastOut = now;
+        if (!seen) this.o = null;
         let watch = false;
         for (const w of [this.k, this.b, this.o]) {
             if (w === null || w.out) continue;
@@ -1426,24 +1431,29 @@ export class TripTimes {
     }
 
     // A reconnect starts: its screen is the new stream's.
-    reconnect(now) {
+    reconnect(now, seen = true) {
         if (!this.everDrawn) return;
         this.k = null;
-        this.b = { t0: now, out: false, until: now + TRIP.backGive, shown: false };
+        if (!seen) {
+            this.b = null;
+            return;
+        }
+        this.b = { t0: now, out: false, until: now + TRIP.backGive };
     }
 
     // Shown again: whatever it draws next is the screen coming back.
     shown(ts) {
         if (!this.everDrawn || this.b !== null) return null;
-        this.b = { t0: ts, out: true, until: ts + TRIP.backGive, shown: true };
+        this.b = { t0: ts, out: true, until: ts + TRIP.backGive };
         return this.b;
     }
 
-    // Out of sight, nothing outstanding is timed: what it waits for is not drawn.
-    hidden() {
+    // Out of sight, nothing outstanding is timed: what it waits for is not drawn. A page that was
+    // not in sight yet (was false: the dashboard lays it out while it connects) is still opening.
+    hidden(was = true) {
         this.k = null;
-        this.o = null;
-        if (this.b?.shown) this.b = null;
+        this.b = null;
+        if (was) this.o = null;
     }
 
     // The renderer changed: its figures are its own.
@@ -1823,12 +1833,19 @@ function main() {
             rendered();
         });
     };
+    const tripSeen = () => onScreen !== false && document.visibilityState === 'visible';
     const tripOutput = () => {
-        if (trip.output(performance.now())) tripDraw(true);
+        if (trip.output(performance.now(), tripSeen())) tripDraw(true);
     };
     const tripShown = (ts) => {
         const b = trip.shown(ts);
         if (b === null) return;
+        if (tripRenderer() === 'rows') {
+            // It draws what it kept in the next animation frame, if anything is to be drawn, and
+            // tells only of the machine's frames, the next of which may be long in coming.
+            requestAnimationFrame(() => requestAnimationFrame((t) => trip.quiet(b, Math.max(t, ts))));
+            return;
+        }
         let first = null;
         requestAnimationFrame((t) => { first = Math.max(t, ts); });
         tripDraw(false);
@@ -1845,7 +1862,7 @@ function main() {
         const was = onScreen;
         onScreen = e.isIntersecting;
         pickRenderer();
-        if (!e.isIntersecting) trip.hidden();
+        if (!e.isIntersecting) trip.hidden(was === true);
         else if (was === false && document.visibilityState === 'visible') tripShown(e.time);
     }).observe(el);
     // A display: none frame may get no rendering steps, so no ResizeObserver callback says so;
@@ -3864,7 +3881,7 @@ function main() {
                 keysIn();
             },
             onPrepare() {
-                trip.reconnect(performance.now());
+                trip.reconnect(performance.now(), tripSeen());
             },
             onTimings(reset) {
                 if (reset) trip.reset();

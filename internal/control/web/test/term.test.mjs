@@ -1108,6 +1108,48 @@ test('TripTimes: no figure from a flood, a second key outstanding, a key with no
     assert.equal(t.key.summary().n, 0);
 });
 
+test('TripTimes: out of sight, an opening and a reconnect are not timed; laid out before it is in sight, an opening is', () => {
+    const laid = new TripTimes(true);
+    laid.hidden(false);
+    assert.equal(laid.output(400, true), true);
+    laid.drawn(430);
+    assert.deepEqual(laid.open.summary(), { n: 1, p50: 430, p95: 430 });
+    // Its first screen came out of sight: it is drawn whenever it is shown.
+    const behind = new TripTimes(true);
+    behind.hidden(false);
+    assert.equal(behind.output(400, false), false);
+    behind.drawn(9000);
+    assert.equal(behind.open.summary().n, 0);
+    // Seen, and then put away before its first screen.
+    const away = new TripTimes(true);
+    away.hidden();
+    away.output(400, true);
+    away.drawn(430);
+    assert.equal(away.open.summary().n, 0);
+    // A reconnect out of sight, and one that was going on when it went out of sight.
+    laid.reconnect(1000, false);
+    laid.output(1100, false);
+    laid.drawn(5000);
+    laid.reconnect(6000, true);
+    laid.hidden();
+    laid.output(6100, false);
+    laid.drawn(9000);
+    assert.equal(laid.back.summary().n, 0);
+});
+
+test('TripTimes: a key that got no echo in its time does not cost the next one its figure', () => {
+    const t = new TripTimes(false);
+    t.drawn(0);
+    t.input(1000);
+    t.sent(1001);
+    const later = 1001 + TRIP.keyGive + 500;
+    t.input(later);
+    t.sent(later + 1);
+    t.output(later + 20);
+    t.drawn(later + 30);
+    assert.deepEqual(t.key.summary(), { n: 1, p50: 30, p95: 30 });
+});
+
 test('TripTimes: opening once if shown from the start; back from shown again and from a reconnect', () => {
     const t = new TripTimes(true);
     assert.equal(t.shown(10), null, 'nothing drawn yet: there is nothing to come back to');
