@@ -70,6 +70,24 @@ async function openTerminal(page: Page): Promise<Frame> {
   return f;
 }
 
+/**
+ * The rows shown, once they are as many as the shell was last told since t0. The text they are
+ * counted in follows a draw by a moment, so one look can still count the size before.
+ */
+async function settledRows(page: Page, f: Frame, t0: number, what: string): Promise<number> {
+  let rows = 0;
+  await expect
+    .poll(
+      async () => {
+        rows = (await measure(page, f)).grid?.rows ?? 0;
+        return rows > 0 && rows === (await lastResizeRows(t0));
+      },
+      { message: what },
+    )
+    .toBe(true);
+  return rows;
+}
+
 for (const [name, size] of Object.entries(SIZES)) {
   test(`full screen in the page (no element fullscreen, as on iPhone), ${name}: the terminal fills the viewport, refits, and comes back`, async ({ page }) => {
     await noElementFullscreen(page);
@@ -85,10 +103,9 @@ for (const [name, size] of Object.entries(SIZES)) {
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Exit full screen: shell on alpha' })).toBeVisible();
     await expect(workspace(page).getByRole('status').first()).toHaveText(/full screen\. The exit button is at the top right\./);
-    await expectFills(page, f, `full screen at ${name}`);
-    const full = (await measure(page, f)).grid?.rows ?? 0;
+    const full = await settledRows(page, f, t0, 'the new size reached the shell');
     expect(full, 'more rows without the chrome').toBeGreaterThan(before);
-    await expect.poll(() => lastResizeRows(t0), { message: 'the new size reached the shell' }).toBe(full);
+    await expectFills(page, f, `full screen at ${name}`);
     await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-full.png` });
 
     // The keys went back to the terminal with no click, and Escape is the shell's.
@@ -100,9 +117,8 @@ for (const [name, size] of Object.entries(SIZES)) {
 
     t0 = Date.now();
     await page.setViewportSize({ width: size.height, height: size.width });
+    await settledRows(page, f, t0, 'the rotated size reached the shell');
     await expectFills(page, f, `full screen at ${name}, rotated`);
-    const rotated = (await measure(page, f)).grid?.rows ?? 0;
-    await expect.poll(() => lastResizeRows(t0), { message: 'the rotated size reached the shell' }).toBe(rotated);
     await page.setViewportSize(size);
 
     t0 = Date.now();
