@@ -180,8 +180,12 @@ race_limit_ok() {
   local m job
   m="$(sed -n 's/^RACE_TIMEOUT=\([0-9][0-9]*\)m$/\1/p' scripts/go-test.sh)"
   [ -n "$m" ] || return 1
-  for job in go-race-cp go-race-engine go-race-holder; do
-    [ "$(awk -v j="  $job:" '$0 == j {f = 1; next} f && /^  [a-z]/ {f = 0} f && /timeout-minutes:/ {print $2}' .github/workflows/go.yml)" -ge "$((m + 3))" ] || return 1
+  # The control plane's race pass runs in go-harness, under its result
+  # step's limit as well as the job's.
+  for job in go-harness go-race-engine go-race-holder; do
+    for t in $(awk -v j="  $job:" '$0 == j {f = 1; next} f && /^  [a-z]/ {f = 0} f && /timeout-minutes:/ {print $2}' .github/workflows/go.yml); do
+      [ "$t" -ge "$((m + 3))" ] || return 1
+    done
   done
   [ "$m" -ge 10 ] && grep -c -- '-timeout "$RACE_TIMEOUT"' scripts/go-test.sh | grep -qx 3
 }

@@ -60,29 +60,6 @@ jobs:
       - name: Build, vet and test in Docker, the race pass in the jobs beside it (scripts/go-test.sh)
         run: LEM_GO_TEST_RACE=0 ./scripts/go-test.sh
 
-  go-race-cp:
-    name: go -race (control plane, protocol)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      # A replaced queue group's ref is deleted: its run stops here. Only
-      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
-      - name: This queue group is still live
-        if: github.event_name == 'merge_group'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: |
-          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: go test -race over internal/cp and internal/protocol (scripts/go-test.sh)
-        run: LEM_GO_TEST_RACE=cp ./scripts/go-test.sh
-
   go-race-engine:
     name: go -race (engine, installer)
     needs: reuse
@@ -129,8 +106,11 @@ jobs:
       - name: go test -race over the terminal holder and the screen, each in two halves at once (scripts/go-test.sh)
         run: LEM_GO_TEST_RACE=holder ./scripts/go-test.sh
 
+  # The harness tests wait on Docker and the disk more than on the CPU:
+  # the control plane's race pass runs beside them, each its own step's
+  # verdict, one set-up for both.
   go-harness:
-    name: go (harness tests)
+    name: go (harness tests, -race over the control plane)
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
@@ -149,15 +129,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: go test -race over internal/cp and internal/protocol, started beside the harness tests (scripts/go-test.sh)
+        run: (LEM_GO_TEST_RACE=cp ./scripts/go-test.sh >"$RUNNER_TEMP/race-cp.log" 2>&1; echo "$?" >"$RUNNER_TEMP/race-cp.rc") &
+
       - name: Harness script tests (scripts/harness-test.sh)
         run: ./scripts/harness-test.sh
+
+      # Its own step and verdict: a failure says which half failed.
+      - name: go test -race over internal/cp and internal/protocol, its result (scripts/go-test.sh)
+        if: always()
+        timeout-minutes: 18
+        run: |
+          [ -e "$RUNNER_TEMP/race-cp.log" ] || { echo "::error::the race pass never started"; exit 1; }
+          until [ -s "$RUNNER_TEMP/race-cp.rc" ]; do sleep 5; done
+          cat "$RUNNER_TEMP/race-cp.log"
+          exit "$(cat "$RUNNER_TEMP/race-cp.rc")"
 
   # Under a name no re-shard changes. A proven reuse counts on the first
   # attempt only, as lem-green counts one.
   verdict:
     name: go verdict
     if: always()
-    needs: [reuse, go, go-race-cp, go-race-engine, go-race-holder, go-harness]
+    needs: [reuse, go, go-race-engine, go-race-holder, go-harness]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
