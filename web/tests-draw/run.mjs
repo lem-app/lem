@@ -886,6 +886,32 @@ t('a stream opened again sets the program\'s modes on xterm.js again', ['input']
     ok(JSON.stringify(res.after) === want, `after a frame: ${JSON.stringify(res.after)}`);
 });
 
+// A frame read and not drawn (a selection made from a find, a frame out of sight, a starved
+// page), then one that moves rows: the rows moved are those drawn, not those last read.
+t('a move after a frame read and not drawn shows the rows as read', KINDS, async ({ p, kind, note }) => {
+    const id = await mount(p, { renderer: kind });
+    await p.evaluate(async (id) => {
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const L = (a) => a.map((t, y) => ({ y, runs: [{ text: t }] }));
+        window.__T.r[id].apply(frame({ seq: 1, cols: 20, rows: 5, lines: L(['one', 'two', 'three', 'four', 'five']) }));
+    }, id);
+    await settle(p, id);
+    await p.evaluate(async (id) => {
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const r = window.__T.r[id];
+        r.apply(frame({ key: false, seq: 2, base: 1, cols: 20, rows: 5, lines: [{ y: 2, runs: [{ text: 'XXXXXXXXXXXXXXX' }] }] }));
+        r.sync();
+        r.apply(frame({ key: false, seq: 3, base: 2, cols: 20, rows: 5, moves: [[1, 0, 4]], lines: [{ y: 4, runs: [{ text: 'six' }] }] }));
+    }, id);
+    await settle(p, id);
+    const s = await shot(p, id);
+    // Row 1 is the row of X's now: columns 8 to 14 are lit.
+    let lit = 0;
+    s.box(8, 1, 7, 1, (c) => (lit += bright(c) ? 1 : 0));
+    note(`${s.g.kind}: ${lit} pixels lit`);
+    ok(lit > 10, `row 1 shows the row drawn before, not the one read (${lit} pixels lit)`);
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {

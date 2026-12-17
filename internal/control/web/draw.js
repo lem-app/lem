@@ -83,6 +83,10 @@ export class RowRenderer {
         this.backend = null;
         this.failed = new Set();
         this.dirty = new Uint8Array(0);
+        // How the rows changed since the last draw, over every sync between: the backends hold
+        // what they drew, and a cells' note says only what its own update changed.
+        this.change = new Uint8Array(0);
+        this.src = new Int16Array(0);
         this.all = true;
         this.scheduled = false;
         this.visible = true;
@@ -441,6 +445,7 @@ export class RowRenderer {
         const d = this.dirty, change = cells.change;
         if (all) this.all = true;
         else for (let y = 0; y < d.length; y++) if (change[y] !== 0) d[y] |= 1;
+        this.gather(all);
         // A selection goes with the rows a frame moved, and stays over rows written in place
         // (a whole frame of the same size is such); a new size ends it.
         if (resized) this.sel.clear();
@@ -449,6 +454,44 @@ export class RowRenderer {
         if (this.hover !== null && (all || this.hoverTouched())) this.hover = null;
         this.mirror?.mark(cells, all);
         this.blink();
+    }
+
+    // gather adds the notes of the cells' last update to those since the last draw: a row moved
+    // from one that had moved is moved from where that one was drawn, and one moved from a row
+    // built since is built.
+    gather(all) {
+        const c = this.cells, rows = c.rows;
+        if (this.change.length !== rows) {
+            this.change = new Uint8Array(rows);
+            this.src = new Int16Array(rows);
+            this.wasChange = new Uint8Array(rows);
+            this.wasSrc = new Int16Array(rows);
+            all = true;
+        }
+        const pc = this.change, ps = this.src;
+        if (all) {
+            pc.fill(1);
+            return;
+        }
+        // Read through a copy: every move of the update reads the rows as they were before it.
+        const was = this.wasChange, wasSrc = this.wasSrc;
+        was.set(pc);
+        wasSrc.set(ps);
+        for (let y = 0; y < rows; y++) {
+            const k = c.change[y];
+            if (k === 1) pc[y] = 1;
+            else if (k === 2) {
+                const s = c.src[y];
+                if (was[s] === 1) pc[y] = 1;
+                else if (was[s] === 2) {
+                    pc[y] = 2;
+                    ps[y] = wasSrc[s];
+                } else {
+                    pc[y] = 2;
+                    ps[y] = s;
+                }
+            }
+        }
     }
 
     hoverTouched() {
@@ -536,6 +579,10 @@ export class RowRenderer {
             }
             return;
         }
+        // The backends read the notes since their last draw.
+        this.cells.change.set(this.change);
+        this.cells.src.set(this.src);
+        this.change.fill(0);
         let ok = this.backend.draw(this.cells, this.dirty, this.all, this.ov);
         if (!ok || this.backend.lost) {
             this.lose(this.backend.kind);
