@@ -11,3 +11,4 @@ for t in "ci: a change [skip ci]" "ci: [ci skip] a change" "engine: a change [no
   check "check-pr-title: \"$t\" (skips main's CI) is refused" not title_ok "$t"
 done
 check "check-pr-title: \"docs: skip the ci section\" (no directive) passes" title_ok "docs: skip the ci section"
+check "check-pr-title: a title of any other wording passes" title_ok "Lem's own terminal renderer, off by default"

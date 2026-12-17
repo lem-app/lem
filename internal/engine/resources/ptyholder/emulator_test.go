@@ -1168,6 +1168,11 @@ func TestAReaderThatKeptUpIsSentTheScrollbackThoughTheProgramNeverPauses(t *test
 // the bytes, or of the time, whether the bursts are a twentieth of a second apart, half a
 // second or two seconds, and every pause is one.
 func TestScrollbackOnASlowLinkLeavesRoomForOutput(t *testing.T) {
+	if raceBuild {
+		// All it judges is time, at a link's fixed pace: under the race detector the program and
+		// the holder are the slow part. Other tests take slow readers through the detector.
+		t.Skip("judges time")
+	}
 	for _, c := range []struct {
 		gap    string
 		atOnce bool

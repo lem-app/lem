@@ -1517,9 +1517,39 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.cols, t.rows = a.cols, a.rows
+	for _, d := range resizeChecks {
+		time.AfterFunc(d, func() { t.holdSize(a.cols, a.rows, wasCols, wasRows) })
+	}
 	f := jsonFrame(msgSize, sizeMsg{Cols: a.cols, Rows: a.rows})
 	for s := range t.subs {
 		t.offer(s, f, false)
+	}
+}
+
+// When a size that was set is looked at again: at once for whoever watches, and later for a
+// machine so busy that the shell was stopped between its two calls.
+var resizeChecks = []time.Duration{50 * time.Millisecond, 250 * time.Millisecond, time.Second}
+
+// holdSize sets a size again that the shell has undone. Readline, at every prompt, asks the
+// kernel for the terminal's size and sets what it was told: a size set between the two calls is
+// put back to the one before, and nobody hears of it. Only that is mended: the terminal at
+// exactly the size it had before, while the holder has it at the one asked for. Any other size
+// is the program's own doing.
+func (t *term) holdSize(cols, rows, wasCols, wasRows uint16) {
+	// No other size is set meanwhile.
+	t.scrMu.Lock()
+	defer t.scrMu.Unlock()
+	t.mu.Lock()
+	ours := t.running && t.cols == cols && t.rows == rows
+	t.mu.Unlock()
+	if !ours {
+		return
+	}
+	if ws, err := getWinsize(t.pty); err != nil || ws.Col != wasCols || ws.Row != wasRows {
+		return
+	}
+	if err := t.srv.setsize(t.pty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+		t.srv.logf("holder: %s: the size %dx%d was undone and is refused now: %v", t.id, cols, rows, err)
 	}
 }
 
@@ -1543,6 +1573,19 @@ func setWinsize(f *os.File, ws *pty.Winsize) error {
 		return err
 	}
 	return serr
+}
+
+// getWinsize is the size the program's terminal has in the kernel; by the file, as setWinsize.
+func getWinsize(f *os.File) (ws *unix.Winsize, err error) {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var gerr error
+	if err := rc.Control(func(fd uintptr) { ws, gerr = unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ) }); err != nil {
+		return nil, err
+	}
+	return ws, gerr
 }
 
 // The terminal's foreground job, as the kernel names it; 0 when it does not.

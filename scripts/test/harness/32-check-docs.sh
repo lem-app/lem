@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 # ---------------------------------------------------------------------------
-# Harness tests, section 32: check-docs and check-pr-title.
+# Harness tests, section 32: check-docs.
 # Sourced by scripts/test/harness-test.sh; not run alone.
 # ---------------------------------------------------------------------------
 
@@ -142,13 +142,3 @@ check "check-docs (git): an option, and a script committed without x, fail with 
   bash -c '[ "$1" = 1 ] && grep -qF "README.md:1: scripts/run.sh parses no option --bogus" <<<"$2" &&
     grep -qF "README.md:1: scripts/plain.sh is not executable" <<<"$2"' _ "$rc" "$out"
 rm -rf "$T"
-
-# ---- scripts/check-pr-title.sh: `area: what changed` ----------------------------------
-for t in "engine: a restart keeps the shell" "control plane: one pane" "install, release: plain comments" \
-  "ci: a; dashboard: b" "deps: Bump the go group" 'Revert "engine: a restart"' 'Revert "Revert "ci: a""'; do
-  check "check-pr-title: \"$t\" passes" bash scripts/check-pr-title.sh "$t"
-done
-for t in "Fix the terminal" "Engine: a restart" "engine:a restart" "engine: " "" \
-  "Comments say why in their own words: engine" 'Revert "Fix it"' 'Revert engine: a' $'engine: a\nsecond line'; do
-  check "check-pr-title: \"${t//$'\n'/\\n}\" fails" bash -c '! bash scripts/check-pr-title.sh "$1" 2>/dev/null' _ "$t"
-done
