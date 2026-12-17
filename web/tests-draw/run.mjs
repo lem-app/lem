@@ -666,6 +666,25 @@ t('idle, nothing is drawn; hidden, nothing is drawn until shown', KINDS, async (
     ok((await draws()) === d0 + 1, `shown: ${(await draws()) - d0} draws`);
 });
 
+// The terminal left the screen after a frame came and before it was drawn: the frame is read
+// out of sight and acked, or the machine would send nothing more until it is shown again.
+t('a frame that goes out of sight before its draw is acked as read out of sight', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const r = await p.evaluate(async (id) => {
+        const { screen } = await import('/web/test/rows-enc.mjs');
+        const r = window.__T.r[id];
+        r.apply(screen(100, 24, ['later'], { seq: 9, epoch: 5 }));
+        // What the IntersectionObserver sets as the terminal leaves the screen.
+        r.visible = false;
+        await new Promise((res) => setTimeout(res, 1000));
+        return { acked: window.__T.drawn[id], at: r.view.seq, text: r.cells.rowText(0).trim() };
+    }, id);
+    ok(r.acked === r.at, `frame ${r.at}, acked ${r.acked}`);
+    ok(r.text === 'later', `the cells read ${JSON.stringify(r.text)}`);
+});
+
 t('a key is drawn in the next frame', KINDS, async ({ p, kind }) => {
     const id = await mount(p, { renderer: kind });
     const frames = rec('echo').map((r) => r.frame);
