@@ -743,6 +743,10 @@ export function taggedFrames(tag, bytes) {
     return frames;
 }
 
+// What term-rows.js imports, and what that imports.
+export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-glyphs.js', './draw-gl.js', './draw-2d.js',
+    './draw-dom.js', './draw-text.js', './draw-input.js'];
+
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
     const b = new Uint8Array(4);
@@ -1376,6 +1380,9 @@ function main() {
     let rowsView = null;
     let rowsLoading = null;
     const rowsLoad = () => {
+        // All at once: left to the imports, the browser learns of each file only from the one
+        // before it, a trip to the server a level.
+        for (const f of ROWS_FILES) import(f).catch(() => {});
         rowsLoading = import('./term-rows.js').then((m) => { rowsMod = m; }, () => { rowsOn = false; });
     };
     if (rowsOn) rowsLoad();
