@@ -80,6 +80,8 @@ cg_main() { # [status] [conclusion] [workflow it applies to, else all]: main's p
     rows+=("{\"path\":\".github/workflows/$wf\",\"id\":$((600 + i)),\"event\":\"push\",\"status\":\"$st\",\"conclusion\":$cc,\"created_at\":\"2026-12-16T00:10:00Z\"}")
   done
   cgx "$CG_MAIN_RUNS" "{\"workflow_runs\":[$(IFS=,; echo "${rows[*]}")]}"
+  # Each run's jobs: one still going.
+  for i in $(seq 601 $((600 + i))); do cgx "repos/$CG_R/actions/runs/$i/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"a job","conclusion":null}]}'; done
 }
 cg_base() {
   rm -rf "$CGF" && mkdir -p "$CGF"
@@ -95,89 +97,42 @@ cg_base() {
 }
 CG_FG=scripts/ci-full-green.sh
 CG_REUSE=scripts/ci-reuse.sh
-cand() { # [tag]: the release check passes
+# A stub for ci-reuse.sh where the proof is not what a case is about: the
+# real one runs once a suite, nine times a check, and costs the suite time.
+printf '#!/usr/bin/env bash\necho proven=true\necho reason=stub\n' >"$CG/reuse-stub.sh"
+cand() { # [tag]: the release check passes, the real proof behind it
   PATH="$CG/bin:$PATH" REPO="$CG_R" REUSE="$CG_REUSE" bash "$CG_FG" "$CG_S" "${1-$CG_TAG}" >/dev/null 2>&1
 }
-cg_without() { # check name in ci-reuse.sh: the scenario set up now passes once it is taken out
+fg() { # [tag]: the release check passes, every suite proven in the queue
+  PATH="$CG/bin:$PATH" REPO="$CG_R" REUSE="$CG/reuse-stub.sh" bash "$CG_FG" "$CG_S" "${1-$CG_TAG}" >/dev/null 2>&1
+}
+proof() { # suite: ci-reuse.sh --candidate proves it
+  PATH="$CG/bin:$PATH" REPO="$CG_R" bash "$CG_REUSE" --candidate "$1" "$CG_S" 2>/dev/null | grep -x 'proven=true' >/dev/null
+}
+cg_without() { # check name in ci-reuse.sh, suite: the scenario set up now is proven once it is taken out
   grep -q "# check:$1\$" scripts/ci-reuse.sh || return 1
   sed -E "s/^([[:space:]]*).*# check:$1\$/\1: # check:$1 (taken out)/" scripts/ci-reuse.sh >"$CG/reuse-mutant.sh"
-  ! cmp -s scripts/ci-reuse.sh "$CG/reuse-mutant.sh" && CG_REUSE="$CG/reuse-mutant.sh" cand
+  ! cmp -s scripts/ci-reuse.sh "$CG/reuse-mutant.sh" && CG_REUSE="$CG/reuse-mutant.sh" proof "$2"
 }
-cg_fg_without() { # sed script on ci-full-green.sh: the scenario set up now passes on that copy
+cg_fg_without() { # sed script on ci-full-green.sh, [tag]: the scenario set up now passes on that copy
   sed -E "$1" scripts/ci-full-green.sh >"$CG/fg-mutant.sh"
-  ! cmp -s scripts/ci-full-green.sh "$CG/fg-mutant.sh" && CG_FG="$CG/fg-mutant.sh" cand "${2-$CG_TAG}"
+  ! cmp -s scripts/ci-full-green.sh "$CG/fg-mutant.sh" && CG_FG="$CG/fg-mutant.sh" fg "${2-$CG_TAG}"
 }
-refused() { # name, check in ci-reuse.sh, then the setup: refused, and passes with that check out
-  local name="$1" chk="$2"
-  shift 2
+refused() { # name, check in ci-reuse.sh, suite, then the setup: not proven, and proven with that check out
+  local name="$1" chk="$2" suite="$3"
+  shift 3
   cg_base
   "$@"
-  check "candidate: $name: refused" not cand
-  check "candidate: ... and with check:$chk taken out it would pass" cg_without "$chk"
+  check "candidate: $name: not proven" not proof "$suite"
+  check "candidate: ... and with check:$chk taken out it would be" cg_without "$chk" "$suite"
 }
 
+# End to end, with the real proof.
 cg_base
 check "candidate: the queue's run of this very commit green, main's runs still going: passes" cand
 check "candidate: ... the same with a stable tag: refused (main's runs decide)" not cand v0.2.0
-for t in v0.2.0-rc3 v0.2.0-rc.03 v0.2.0-rc.0 v0.2.0-rc.3x V0.2.0-rc.3 v0.2.0-RC.3 v0.2.0-rc.3+1 v0.2.0-rc.3.1 refs/tags/v0.2.0-rc.3 'v0.2.0-rc.3 ' $'v0.2.0-rc.3\nx' v02.0-rc.3 v0.2-rc.3 ''; do
-  check "candidate: a tag not exactly vX.Y.Z-rc.N ('${t//$'\n'/\\n}') gets main's rule: refused" not cand "$t"
-done
-check "candidate: ... and with the tag's form not checked, a stable tag would pass" cg_fg_without 's/^\[\[ "\$TAG" =~ .*&& candidate=1$/candidate=1/' v0.2.0
-
-pr_run() { cg_run pull_request; }
-refused "the newest gate.yml run on the commit is a pull request's" merge-group pr_run
-dispatch_run() { cg_run workflow_dispatch; }
-refused "the newest gate.yml run on the commit is one by hand" merge-group dispatch_run
-fork_run() { cg_run merge_group octo/lem; }
-refused "the queue run's head repository is a fork" same-repo fork_run
-cancelled() { cg_concl cancelled; }
-refused "the queue's run was cancelled" success cancelled
-failed() { cg_concl failure; }
-refused "the queue's run failed" success failed
-running() { cg_run merge_group "$CG_R" in_progress; }
-refused "the queue's run is still going" running running
-queued() { cg_run merge_group "$CG_R" queued; }
-refused "the queue's run is queued" running queued
-e2e_skipped() { cg_set 'e2e / e2e verdict' skipped; }
-refused "the queue skipped the e2e suite (the plan did not ask for it)" suite e2e_skipped
-dash_skipped() { cg_set dashboard skipped; }
-refused "the queue skipped the dashboard check" suite dash_skipped
-reused() { cg_set 'go-full / reuse / tested on its pull request? (go)' success; cg_set 'go-full / go' skipped; cg_set 'go-full / go -race (engine, installer)' skipped; }
-refused "the queue's go suite took a reuse job's word and ran nothing" not-reused reused
-outside() { cg_push pr_merge; }
-refused "the commit came to main outside the queue" queue-push outside
-ci_change() { cgx "repos/$CG_R/compare/$CG_B...$CG_S" '{"status":"ahead","files":[{"filename":".github/workflows/gate.yml"}]}'; }
-refused "the queue's push changed CI itself (its gate.yml judged its own change)" not-ci ci_change
-
-cg_base
-cg_push merge_queue_merge "$CG_O"
-check "candidate: no queue push of this commit to main (main never pointed at it): refused" not cand
-cg_base
-cg_run merge_group "$CG_R" completed .github/workflows/gate-copy.yml
-check "candidate: the only run on the commit is another workflow (named Gate too): refused" not cand
-# The path filter is no `# check:` line: it is taken out by hand.
-sed 's/select(.path == ".github\/workflows\/gate.yml" and /select(/' scripts/ci-reuse.sh >"$CG/reuse-mutant.sh"
-check "candidate: ... and the workflow's path filter is there to take out" bash -c '! cmp -s "$1" "$2"' _ scripts/ci-reuse.sh "$CG/reuse-mutant.sh"
-path_mutant() { CG_REUSE="$CG/reuse-mutant.sh" cand; }
-check "candidate: ... (the copy without it passes)" path_mutant
-cg_base
-cgx "repos/$CG_R/compare/main...$CG_S" '{"status":"diverged"}'
-check "candidate: a tag on a commit main does not contain: refused" not cand
-check "candidate: ... and without that check it would pass" cg_fg_without 's/^case "\$st" in identical \| behind\) ;;.*$/:/'
-cg_base
-cgx "repos/$CG_R/compare/main...$CG_S" '{"status":"ahead"}'
-check "candidate: a commit ahead of main (pushed, never merged): refused" not cand
-
-# Main's runs: a failure there is seen, and sends the suite back to main's rule.
-cg_base
-cg_main completed failure e2e.yml
-check "candidate: main's e2e.yml run on the commit already failed: refused" not cand
-check "candidate: ... and without that check it would pass" cg_fg_without 's/^    if \[ -n "\$red" \]; then$/    if false; then/'
-cg_base
-cg_main completed cancelled go.yml
-check "candidate: main's go.yml run on the commit cancelled: refused" not cand
-
-# A suite the queue did not run counts by main's rule: green there, it passes.
+cg_run pull_request
+check "candidate: the newest gate.yml run on the commit is a pull request's: refused" not cand
 cg_base
 cg_set dashboard skipped
 cg_main completed success dashboard.yml
@@ -185,24 +140,100 @@ for f in latest all; do cgx "repos/$CG_R/actions/runs/608/jobs?filter=$f&per_pag
 check "candidate: the queue skipped the dashboard, main's dashboard.yml run green: passes" cand
 check "candidate: ... the same with a stable tag: refused (the other suites' main runs still going)" not cand v0.2.0
 
-# The API unreadable: refused.
-for p in "$CG_MAIN_RUNS" "repos/$CG_R/compare/main...$CG_S" "$CG_ACT" "$CG_JOBS" "repos/$CG_R/actions/runs/201" "$CG_GATE_RUNS" "repos/$CG_R/actions/runs/201/artifacts?per_page=100"; do
+# The tag's form.
+cg_base
+check "candidate: the base passes with every suite proven" fg
+for t in v0.2.0 v0.2.0-rc3 v0.2.0-rc.03 v0.2.0-rc.0 v0.2.0-rc.3x V0.2.0-rc.3 v0.2.0-RC.3 v0.2.0-rc.3+1 v0.2.0-rc.3.1 refs/tags/v0.2.0-rc.3 'v0.2.0-rc.3 ' $'v0.2.0-rc.3\nx' v02.0-rc.3 v0.2-rc.3 ''; do
+  check "candidate: a tag not exactly vX.Y.Z-rc.N ('${t//$'\n'/\\n}') gets main's rule: refused" not fg "$t"
+done
+check "candidate: ... and with the tag's form not checked, a stable tag would pass" cg_fg_without 's/^\[\[ "\$TAG" =~ .*&& candidate=1$/candidate=1/' v0.2.0
+
+# The queue's run, read by ci-reuse.sh --candidate.
+pr_run() { cg_run pull_request; }
+refused "the newest gate.yml run on the commit is a pull request's" merge-group e2e pr_run
+dispatch_run() { cg_run workflow_dispatch; }
+refused "the newest gate.yml run on the commit is one by hand" merge-group e2e dispatch_run
+fork_run() { cg_run merge_group octo/lem; }
+refused "the queue run's head repository is a fork" same-repo e2e fork_run
+cancelled() { cg_concl cancelled; }
+refused "the queue's run was cancelled" success e2e cancelled
+failed() { cg_concl failure; }
+refused "the queue's run failed" success e2e failed
+running() { cg_run merge_group "$CG_R" in_progress; }
+refused "the queue's run is still going" running e2e running
+queued() { cg_run merge_group "$CG_R" queued; }
+refused "the queue's run is queued" running e2e queued
+e2e_skipped() { cg_set 'e2e / e2e verdict' skipped; }
+refused "the queue skipped the e2e suite (the plan did not ask for it)" suite e2e e2e_skipped
+dash_skipped() { cg_set dashboard skipped; }
+refused "the queue skipped the dashboard check" suite dashboard dash_skipped
+reused() { cg_set 'go-full / reuse / tested on its pull request? (go)' success; cg_set 'go-full / go' skipped; cg_set 'go-full / go -race (engine, installer)' skipped; }
+refused "the queue's go suite took a reuse job's word and ran nothing" not-reused go reused
+outside() { cg_push pr_merge; }
+refused "the commit came to main outside the queue" queue-push e2e outside
+ci_change() { cgx "repos/$CG_R/compare/$CG_B...$CG_S" '{"status":"ahead","files":[{"filename":".github/workflows/gate.yml"}]}'; }
+refused "the queue's push changed CI itself (its gate.yml judged its own change)" not-ci e2e ci_change
+cg_base
+cg_push merge_queue_merge "$CG_O"
+check "candidate: no queue push of this commit to main (main never pointed at it): not proven" not proof e2e
+cg_base
+cg_run merge_group "$CG_R" completed .github/workflows/gate-copy.yml
+check "candidate: the only run on the commit is another workflow (named Gate too): not proven" not proof e2e
+# The path filter is no `# check:` line: it is taken out by hand.
+sed 's/select(.path == ".github\/workflows\/gate.yml" and /select(/' scripts/ci-reuse.sh >"$CG/reuse-mutant.sh"
+path_mutant() { ! cmp -s scripts/ci-reuse.sh "$CG/reuse-mutant.sh" && CG_REUSE="$CG/reuse-mutant.sh" proof e2e; }
+check "candidate: ... and without the workflow's path filter it would be" path_mutant
+for p in "$CG_ACT" "$CG_JOBS" "repos/$CG_R/actions/runs/201" "$CG_GATE_RUNS" "repos/$CG_R/actions/runs/201/artifacts?per_page=100"; do
   cg_base
   cgdrop "$p"
-  check "candidate: the API unreadable ($p): refused" not cand
+  check "candidate: the API unreadable ($p): not proven" not proof e2e
 done
 cg_base
-check "candidate: the base passes again (the fixtures restored)" cand
-
+for s in runtime e2e go bundle installer macos macos_installer dashboard license-headers; do
+  check "candidate: ci-reuse.sh --candidate proves $s on the queue's run" proof "$s"
+done
 # Main's own reuse never takes the queue's run of a never-reused suite: only
 # --candidate names them.
 cg_usage() { PATH="$CG/bin:$PATH" REPO="$CG_R" bash scripts/ci-reuse.sh "$@" >/dev/null 2>&1; [ $? = 2 ]; }
 for s in e2e dashboard license-headers; do
   check "candidate: ci-reuse.sh without --candidate: $s is a usage error" cg_usage "$s" "$CG_S"
 done
-cg_base
-cg_proven() { PATH="$CG/bin:$PATH" REPO="$CG_R" bash scripts/ci-reuse.sh --candidate "$1" "$CG_S" 2>/dev/null | grep -x 'proven=true' >/dev/null; }
-for s in runtime e2e go bundle installer macos macos_installer dashboard license-headers; do
-  check "candidate: ci-reuse.sh --candidate proves $s on the queue's run" cg_proven "$s"
-done
 check "candidate: ci-reuse.sh --candidate with no suite is a usage error" cg_usage --candidate "$CG_S"
+
+# Main: the commit on it, and its own runs of the commit.
+cg_base
+cgx "repos/$CG_R/compare/main...$CG_S" '{"status":"diverged"}'
+check "candidate: a tag on a commit main does not contain: refused" not fg
+check "candidate: ... and without that check it would pass" cg_fg_without 's/^case "\$st" in identical \| behind\) ;;.*$/:/'
+cgx "repos/$CG_R/compare/main...$CG_S" '{"status":"ahead"}'
+check "candidate: a commit ahead of main (pushed, never merged): refused" not fg
+cg_base
+cg_main completed failure e2e.yml
+check "candidate: main's e2e.yml run on the commit already failed: refused" not fg
+check "candidate: ... and without that check it would pass" cg_fg_without 's/^    if \[ -n "\$red" \]; then$/    if false; then/'
+cg_base
+cg_main completed cancelled go.yml
+check "candidate: main's go.yml run on the commit cancelled: refused" not fg
+cg_base
+cgx "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"e2e (firefox:1/3 webkit:1/3)","conclusion":"failure"},{"name":"e2e (cut)","conclusion":null}]}'
+check "candidate: main's e2e.yml run still going, one of its jobs failed: refused" not fg
+check "candidate: ... and without that check it would pass" cg_fg_without 's/^.*# red-while-running$/:/'
+cg_base
+cgdrop "repos/$CG_R/actions/runs/602/jobs?filter=latest&per_page=100"
+check "candidate: the jobs of main's e2e.yml run unreadable: refused" not fg
+# A merge whose message skips CI starts none of main's runs; the queue's run
+# of it stands.
+cg_base
+cgx "$CG_MAIN_RUNS" '{"workflow_runs":[]}'
+check "candidate: main has no run of the commit (a [skip ci] merge): refused" not fg
+check "candidate: ... and without that check it would pass" cg_fg_without 's/^    if ! awk .*\$6 == "push".*$/    if false; then/; s/^if \[ "\$candidate" = 1 \] && \[ -z "\$runs" \]; then$/if false; then/'
+cg_base
+f="$CGF/$(cgp "$CG_MAIN_RUNS")"
+jq -c '.workflow_runs |= map(select(.path != ".github/workflows/e2e.yml"))' "$f" >"$f.x" && mv "$f.x" "$f"
+check "candidate: main has no e2e.yml run of the commit: refused" not fg
+jq -c '.workflow_runs += [{"path":".github/workflows/e2e.yml","id":690,"event":"schedule","status":"in_progress","conclusion":null,"created_at":"2026-12-16T01:00:00Z"}]' "$f" >"$f.x" && mv "$f.x" "$f"
+cgx "repos/$CG_R/actions/runs/690/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"a job","conclusion":null}]}'
+check "candidate: ... only a scheduled e2e.yml run: refused (main's push starts the runs)" not fg
+cg_base
+cgdrop "$CG_MAIN_RUNS"
+check "candidate: main's run list unreadable: refused" not fg

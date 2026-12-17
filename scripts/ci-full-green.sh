@@ -73,13 +73,36 @@ st="$(api "repos/$REPO/compare/main...$SHA" | jq -r .status)" || { echo "full-gr
 case "$st" in identical | behind) ;; *) echo "full-green: $SHA is not on main ($st)" >&2; exit 1 ;; esac
 runs="$(api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" | jq -r '.workflow_runs[]
   | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
-  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
+  | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event] | @tsv')" || { echo "full-green: no run list" >&2; exit 1; }
 printf '%s\n' "$runs"
 missing=0
 [ "$candidate" = 0 ] || echo "full-green: $TAG is a release candidate: a suite the merge queue ran green on $SHA counts"
+# A merge whose message says to skip CI starts none of main's runs, while
+# the queue's run of it stands: a candidate needs main's runs started.
+if [ "$candidate" = 1 ] && [ -z "$runs" ]; then
+  echo "full-green: main has no run of $SHA at all: a candidate needs main's runs started" >&2
+  exit 1
+fi
+# running_red WORKFLOW: a main run of it still going with a job that has
+# already ended other than green or skipped (or whose jobs cannot be read).
+running_red() {
+  local id bad
+  for id in $(awk -F'\t' -v w=".github/workflows/$1" '$1 == w && $3 != "completed" {print $2}' <<<"$runs"); do
+    bad="$(api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100" |
+      jq -rs '[.[].jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | .name + " (" + .conclusion + ")"] | first // empty')" ||
+      { echo "$id (its jobs cannot be read)"; return; }
+    [ -z "$bad" ] || { echo "$id, still going: $bad"; return; }
+  done
+}
 while IFS='|' read -r wf suite jobs; do
   if [ "$candidate" = 1 ] && cs="$(candidate_suite "$wf")"; then
+    if ! awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $6 == "push" {f = 1} END {exit !f}' <<<"$runs"; then
+      echo "full-green: $wf: main's push started no run of it on $SHA: a candidate needs main's runs started" >&2
+      missing=1
+      continue
+    fi
     red="$(awk -F'\t' -v w=".github/workflows/$wf" '$1 == w && $3 == "completed" && $4 != "success" {print $2 " (" $4 ")"; exit}' <<<"$runs")"
+    [ -n "$red" ] || red="$(running_red "$wf")"  # red-while-running
     proof="$(REPO="$REPO" GH="$GH" bash "$REUSE" --candidate "$cs" "$SHA")" || proof="proven=false"
     if [ -n "$red" ]; then
       echo "full-green: $wf: main's run $red did not pass: main's rule decides"
