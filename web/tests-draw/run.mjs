@@ -1023,6 +1023,8 @@ t('the wheel sends what xterm.js sends, its small steps gathered as xterm.js gat
     let cases = 0;
     for (const [sname, modes, mouse, seqs] of SCREENS) {
         await p.evaluate(([m, mo, s]) => window.__I.set(m, mo, s), [modes, mouse, OFF + seqs]);
+        // The rows' cells, which a report's cell is read from, are the frame's once it is drawn.
+        await p.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
         for (const [wname, evs] of WHEELS) {
             const o = await p.evaluate((evs) => {
                 for (const e of evs) window.__I.mouse('wheel', 2, 2, e);
