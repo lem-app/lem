@@ -92,6 +92,7 @@ test('find, hidden by the history view, takes no keys when a wheel without them 
   const typed = await resourceFrame(page, TYPED);
   const scrolled = await resourceFrame(page, OVER);
   await activateFrame(page, scrolled);
+  await scrolled.locator('.xterm').click();
   await page.keyboard.type('alt\r');
   await expect(scrolled.locator('.lem-test-rows')).toContainText('alt screen');
   await page.keyboard.press('Control+Shift+F');
