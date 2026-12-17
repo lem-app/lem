@@ -50,8 +50,9 @@ func (t *term) inUse(s *sub) {
 	t.mu.Unlock()
 }
 
-// wantColours has the screen take c, the latest asked for, in a goroutine of its own. mu is
-// held.
+// wantColours has the screen take c, the latest asked for: before the next output it is given,
+// so that a program run by a key is answered from the colours of the window that typed it, or
+// in a goroutine of its own, when no output comes. mu is held.
 func (t *term) wantColours(c *screen.PageColours) {
 	t.coloursNext, t.coloursAsked = c, true
 	if t.colouring {
@@ -61,23 +62,33 @@ func (t *term) wantColours(c *screen.PageColours) {
 	go func() {
 		for {
 			t.mu.Lock()
-			c, asked := t.coloursNext, t.coloursAsked
-			t.coloursAsked = false
-			if !asked {
+			if !t.coloursAsked {
 				t.colouring = false
 				t.mu.Unlock()
 				return
 			}
 			t.mu.Unlock()
 			t.scrMu.Lock()
-			t.call(func(scr Screen) {
-				if cs, ok := scr.(colourer); ok {
-					cs.SetColours(c)
-				}
-			})
+			t.takeColours()
 			t.scrMu.Unlock()
 		}
 	}()
+}
+
+// takeColours gives the screen the colours asked for, if any are. scrMu is held.
+func (t *term) takeColours() {
+	t.mu.Lock()
+	c, asked := t.coloursNext, t.coloursAsked
+	t.coloursAsked = false
+	t.mu.Unlock()
+	if !asked {
+		return
+	}
+	t.call(func(scr Screen) {
+		if cs, ok := scr.(colourer); ok {
+			cs.SetColours(c)
+		}
+	})
 }
 
 // leftUse hands the window in use on when s, which was it, goes: to another typist that said
