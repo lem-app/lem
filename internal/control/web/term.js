@@ -3121,7 +3121,8 @@ function main() {
         liveButton.classList.remove('lem-new');
         liveButton.removeAttribute('aria-label');
         hvLines.replaceChildren(hvEdge);
-        if (back) findOpen();
+        // Not from a wheel over a pane without the keys: find's field would take them.
+        if (back && document.hasFocus()) findOpen();
         return back;
     }
     const historyFallback = () => {
@@ -3279,9 +3280,13 @@ function main() {
             bubbles: true, cancelable: true, composed: true, view: window,
             clientX: m.x, clientY: m.y, deltaX: x * m.dx / 100, deltaY: y * m.dy / 100, deltaMode: m.unit,
             shiftKey: m.shift === true, altKey: m.alt === true,
-            // xterm.js counts by these where the browser has them, and a made event's would differ.
-            ...(m.wy === undefined ? {} : { wheelDeltaX: -x * (m.wx ?? 0), wheelDeltaY: -y * m.wy }),
         });
+        // xterm.js counts by these where the browser has them, and a made event's differ: Firefox
+        // takes none from the init.
+        if (m.wy !== undefined) {
+            Object.defineProperty(e, 'wheelDeltaX', { value: -x * (m.wx ?? 0) });
+            Object.defineProperty(e, 'wheelDeltaY', { value: -y * m.wy });
+        }
         const taken = !at.dispatchEvent(e);
         // A made event scrolls nothing by itself.
         if (!taken && hv.contains(at)) hv.scrollTop += wheelPx(e);

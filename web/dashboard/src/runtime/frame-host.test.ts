@@ -484,10 +484,23 @@ describe('the wheel over a cover', () => {
     expect(turned({ clientX: 110, clientY: 60 })).toBeNull();
   });
 
-  it('an event no user made is not passed on', () => {
-    const { host } = mounted();
+  it('only an event the user made is passed on, and none with Ctrl, the browser’s zoom', () => {
+    const { host } = inited();
+    vi.spyOn(host.el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
     const sent = vi.spyOn(host, 'post');
-    host.wheel(new WheelEvent('wheel', { deltaY: 10 }));
+    const e = {
+      isTrusted: true,
+      ctrlKey: false,
+      clientX: 5,
+      clientY: 5,
+      deltaX: 0,
+      deltaY: 10,
+      deltaMode: 0,
+    };
+    host.wheel({ ...e, isTrusted: false } as WheelEvent);
+    host.wheel({ ...e, ctrlKey: true } as WheelEvent);
     expect(sent).not.toHaveBeenCalled();
+    host.wheel(e as WheelEvent);
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 });

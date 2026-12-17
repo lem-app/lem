@@ -82,3 +82,35 @@ test('a program that takes the mouse is told of the wheel in a pane without the 
     .toMatch(/\[<65;\d+;\d+M/);
   expect(await typedInto(TYPED, t0)).toEqual([]);
 });
+
+test('find, hidden by the history view, takes no keys when a wheel without them closes the view', async ({ page }) => {
+  // An engine without snapshots: its history has a view of its own.
+  await snapshots(false);
+  await signIn(page);
+  await open(page, TYPED);
+  await splitOpen(page, TYPED, OVER);
+  const typed = await resourceFrame(page, TYPED);
+  const scrolled = await resourceFrame(page, OVER);
+  await activateFrame(page, scrolled);
+  await page.keyboard.type('alt\r');
+  await expect(scrolled.locator('.lem-test-rows')).toContainText('alt screen');
+  await page.keyboard.press('Control+Shift+F');
+  await expect(scrolled.locator('.lem-find')).toBeVisible();
+  await over(page, scrolled);
+  await page.mouse.wheel(0, -120);
+  await expect(scrolled.locator('.lem-history')).toBeVisible();
+
+  await activateFrame(page, typed);
+  await over(page, scrolled);
+  await expect
+    .poll(async () => {
+      for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 400);
+      return scrolled.locator('.lem-history').isVisible();
+    })
+    .toBe(false);
+  await page.waitForTimeout(300);
+  const t0 = Date.now();
+  await page.keyboard.type('k');
+  await expect.poll(async () => (await typedInto(TYPED, t0)).length, { message: 'the terminal that had the keys lost them' }).toBeGreaterThan(0);
+  await expect(scrolled.locator('.lem-find')).toBeHidden();
+});
