@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -213,7 +214,10 @@ func TestOfferIsTheFirstMessageForItsCID(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{hooks: hooks{beforeOffer: func() { time.Sleep(300 * time.Millisecond) }}})
 	b := h.establish(browserOpts{res: trmA})
-	if got := h.sent(b.cid); len(got) < 2 || got[0] != "offer" || got[1] != "ice" {
+	// The claim is the offer's place alone. The host's candidates gathered while the offer was
+	// held must still come after it; established may come before any of them, as the browser
+	// can reach the host from its own candidates.
+	if got := h.sent(b.cid); len(got) < 2 || got[0] != "offer" || !slices.Contains(got[1:], "ice") {
 		t.Fatalf("messages for the cid: %v", got)
 	}
 }
