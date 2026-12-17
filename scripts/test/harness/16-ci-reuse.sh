@@ -148,6 +148,10 @@ ci_change() { cr_files ahead internal/cp/x.go .github/workflows/go.yml; }
 secure "a push that changes .github/" not-ci ci_change
 script_change() { cr_files ahead scripts/go-test.sh; }
 secure "a push that changes scripts/" not-ci script_change
+# A move out of scripts/ changes it as much as an edit: the compare API
+# names the old path in previous_filename only.
+moved_out() { fx "repos/$CR_REPO/compare/$CR_B...$CR_SHA" '{"status":"ahead","files":[{"filename":"tools/x.sh","previous_filename":"scripts/x.sh","status":"renamed"}]}'; }
+secure "a push that moves a file out of scripts/" not-ci moved_out
 # A group of two: the first pull request changed scripts/, the last (whose
 # merge is the commit) did not. The diff against the commit's first parent
 # would miss it; the push's diff from B holds it.

@@ -83,7 +83,8 @@ hex40 "$before" || no "the queue's push of $SHA has no commit before it"  # chec
 # merge; a change to CI itself gets a full run on main.
 d="$(api "repos/$REPO/compare/$before...$SHA")" || no "no diff for $before...$SHA: $(apierr)"
 [ "$(jq -r '.status' <<<"$d" 2>/dev/null)" = ahead ] || no "$SHA is not ahead of $before, main before the queue's push"  # check:ahead
-mapfile -t files < <(jq -r '.files[]?.filename' <<<"$d" 2>/dev/null)
+# A renamed file under its old name too: a move out of scripts/ changes it.
+mapfile -t files < <(jq -r '.files[]? | .filename, (.previous_filename // empty)' <<<"$d" 2>/dev/null)
 [ "${#files[@]}" -gt 0 ] && [ "${#files[@]}" -lt 300 ] || no "the push's diff lists ${#files[@]} files (none, or perhaps cut short)"  # check:file-count
 ! printf '%s\n' "${files[@]}" | grep -qE '^(\.github|scripts)/' || no "the push changes CI itself (.github/ or scripts/): main runs everything"  # check:not-ci
 
