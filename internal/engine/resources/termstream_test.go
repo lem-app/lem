@@ -280,6 +280,111 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	}
 }
 
+func (e *env) attachFollowing(id string, cols, rows uint16) *TermStream {
+	e.t.Helper()
+	s, err := e.m.openTerminalCopies(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachControl, cols, rows, true, true)
+	if err != nil {
+		e.t.Fatalf("attach %s: %v", id, err)
+	}
+	e.t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+// sizeBefore says whether the frame was told the size before the first DAT that holds text.
+func (c *collector) sizeBefore(cols, rows uint16, text string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	told := false
+	for _, p := range c.dats {
+		switch {
+		case bytes.Equal(p, wire.EncodeSize(cols, rows)):
+			told = true
+		case bytes.Contains(p, []byte(text)):
+			return told
+		}
+	}
+	return false
+}
+
+func (c *collector) lastSize() []byte {
+	sz := c.tagged(wire.TagSize)
+	if len(sz) == 0 {
+		return nil
+	}
+	return sz[len(sz)-1]
+}
+
+// Two typing frames of different sizes, the first of which follows the terminal's size, as a
+// page that asked to does: it is told the size before anything drawn at it, its first snapshot
+// and the output after another frame took the size included, and so draws the terminal whole
+// at its real size. It shows that, so it is not told that its size is not the terminal's.
+// Typed in, it takes its own size back and is drawn afresh. The other, which did not ask, is
+// sent no size and is told as before.
+func TestTypistThatFollowsIsToldTheTerminalsSize(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	const gap = 500 * time.Millisecond
+	e.m.hooks.reassertGap = gap
+	id := e.createTerminal("t")
+	sa := e.attachFollowing(id, 100, 30)
+	a := collect(sa)
+	if !eventually(10*time.Second, func() bool { return a.snapshots() >= 1 }) {
+		t.Fatal("no snapshot")
+	}
+	a.mu.Lock()
+	first := a.dats[0]
+	a.mu.Unlock()
+	if !bytes.Equal(first, wire.EncodeSize(100, 30)) || !sa.Follows() {
+		t.Fatalf("the first DAT of a frame that follows is % x, not its size", first)
+	}
+	sb := e.attachAt(id, provider.AttachControl, 90, 25)
+	b := collect(sb)
+	if e.size(id) != [2]uint16{90, 25} {
+		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
+	}
+	_, _ = sb.Write([]byte("echo second-$((6*7))\n"))
+	if !eventually(10*time.Second, func() bool { return a.has("second-42") }) {
+		t.Fatal("the first frame never saw the second's output")
+	}
+	if !a.sizeBefore(90, 25, "second-42") || !bytes.Equal(a.lastSize(), wire.EncodeSize(90, 25)) {
+		t.Fatalf("the first frame was told % x, not 90x25 before the output at it", a.tagged(wire.TagSize))
+	}
+	time.Sleep(sizeSettle + 500*time.Millisecond)
+	if n := a.noticed(wire.NoticeSizeOff); n != 0 {
+		t.Fatalf("a frame that follows was told %d times that its size is not the terminal's", n)
+	}
+	// Typed in, the terminal takes its size, and it is drawn afresh at it.
+	time.Sleep(gap)
+	_, _ = sa.Write([]byte("echo back-$((6*7))\n"))
+	if !eventually(10*time.Second, func() bool {
+		return e.size(id) == [2]uint16{100, 30} && a.snapshots() >= 2 && a.has("back-42") && bytes.Equal(a.lastSize(), wire.EncodeSize(100, 30))
+	}) {
+		t.Fatalf("typed in, the holder says %v; the frame was drawn %d times and told % x", e.size(id), a.snapshots(), a.tagged(wire.TagSize))
+	}
+	// The frame that did not ask is as before: no size, and told its own is not the terminal's.
+	if !eventually(5*time.Second, func() bool { return b.noticed(wire.NoticeSizeOff) == 1 }) || len(b.tagged(wire.TagSize)) != 0 {
+		t.Fatalf("the frame that does not follow was told %v and sent %d sizes", b.notices(), len(b.tagged(wire.TagSize)))
+	}
+}
+
+// A frame that follows is told that its size is not the terminal's where the holder refused
+// the size it asked for: there is nothing else to tell it why its window shows less.
+func TestTypistThatFollowsIsToldARefusedSize(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	was := e.size(id)
+	// Larger than one terminal's screen may be (screen.Pool.budget: 40 bytes a cell and a
+	// quarter of the 16 MiB a terminal has, whatever the machine's memory), so refused.
+	a := collect(e.attachFollowing(id, 1000, 400))
+	if !eventually(10*time.Second, func() bool { return a.snapshots() >= 1 && a.noticed(wire.NoticeSizeOff) == 1 }) {
+		t.Fatalf("the holder says %v; the frame was told %v", e.size(id), a.notices())
+	}
+	if sz := a.tagged(wire.TagSize); e.size(id) != was || len(sz) == 0 || !bytes.Equal(sz[0], wire.EncodeSize(was[0], was[1])) {
+		t.Fatalf("the holder says %v, was %v; the frame was told % x", e.size(id), was, a.tagged(wire.TagSize))
+	}
+}
+
 // What a program sets as its title and status reaches a frame in the terminal's own bytes,
 // live and in a later frame's snapshot, and goes nowhere else: not into what the control
 // plane is sent of the machine, and not into what the engine keeps on disk.

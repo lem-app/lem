@@ -46,15 +46,17 @@ func (m *Manager) logAdmission(g protocol.Grant, act protocol.Action, ref resour
 		Resource: ref.ID, Action: string(act), Outcome: outcome})
 }
 
-func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*TerminalStream, error) {
-	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, copies)
+// follow says that a typist's frame draws the terminal at the terminal's size, and is to be
+// told it (see TermStream.follow).
+func (m *Manager) OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies, follow bool) (*TerminalStream, error) {
+	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, copies, follow)
 }
 
 func (m *Manager) openTerminal(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16) (*TermStream, error) {
-	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, true)
+	return m.openTerminalCopies(ctx, l, ref, mode, cols, rows, true, false)
 }
 
-func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies bool) (*TermStream, error) {
+func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.Ref, mode provider.AttachMode, cols, rows uint16, copies, follow bool) (*TermStream, error) {
 	g, live := l.Grant()
 	act := protocol.ActTerminalAttach
 	switch mode {
@@ -93,7 +95,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	// that has no way to type, size or signal. A program's copies go to the owner's typing
 	// attachments that asked for them, and to no one else's.
 	s, err := m.openStream(ctx, ref.ID, mode == provider.AttachView, cols, rows, guest,
-		copies && !guest && mode == provider.AttachControl, m.acquire(ref.ID, who))
+		copies && !guest && mode == provider.AttachControl, follow && mode == provider.AttachControl, m.acquire(ref.ID, who))
 	if err != nil {
 		return nil, err
 	}

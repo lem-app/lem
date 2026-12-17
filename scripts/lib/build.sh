@@ -652,7 +652,18 @@ lem_hub_mirror() {
   return 0
 }
 
+# GitHub's runners come signed in to Docker Hub with an account of GitHub's.
+# When Docker Hub refuses that account it refuses every pull, public images and
+# those the cache has included, so they are asked for with no account, for a
+# release's build too: who serves the images is the same. Never on anyone's own
+# machine, whose sign-in is theirs.
+lem_hub_logout() {
+  [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || return 0
+  docker logout >/dev/null 2>&1 || true
+}
+
 lem_builder() {
+  lem_hub_logout
   lem_hub_mirror
   if [ "$LEM_BUILDER_DAEMON" = 1 ]; then
     [ "$(docker buildx inspect "$LEM_BUILDER" 2>/dev/null | awk '/^Driver:/ {print $2; exit}')" = docker ] && return 0

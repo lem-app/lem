@@ -53,6 +53,7 @@ jobs:
           mkdir "$ctx/src" "$ctx/release" "$ctx/out"
           git archive --format=tar HEAD | tar -x -C "$ctx/src"
           cp "$RUNNER_TEMP"/rel/* "$ctx/release/"
+          docker logout # Docker Hub refuses the account the runner comes signed in with
           docker buildx build --output "type=local,dest=$ctx/out" --file docker/release-verify.Dockerfile "$ctx"
           cat "$ctx/out/publish.list"
 

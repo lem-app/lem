@@ -83,3 +83,20 @@ check "hub mirror: no release script asks for it" \
   bash -c '! grep -l LEM_HUB_MIRROR scripts/release-*.sh .github/workflows/*.yml'
 check "hub mirror: a published release is verified without it" \
   grep -qxF '[ -z "$SHIPPED" ] || LEM_HUB_MIRROR=0' scripts/installer-test.sh
+
+# The runner's own Docker Hub account: not used, a release's build included.
+hm_reset
+hm_run
+check "hub login: a hosted runner's pulls use no account" grep -qx "logout" "$FAKE/calls"
+hm_reset
+hm_run LEM_BUILDER_OWN=1
+check "hub login: nor do a release's" grep -qx "logout" "$FAKE/calls"
+for e in GITHUB_ACTIONS= RUNNER_ENVIRONMENT= RUNNER_ENVIRONMENT=self-hosted; do
+  hm_reset
+  hm_run "$e"
+  check "hub login: the sign-in is left alone with $e" bash -c '! grep -q "logout" "$1"' _ "$FAKE/calls"
+done
+# These build without lem_builder.
+check "hub login: both jobs that publish main sign out too" test "$(grep -cx ' *docker logout' .github/workflows/publish-main.yml)" = 2
+check "hub login: the published release's check signs out before it builds" \
+  bash -c 'grep -B1 "^ *docker buildx build" "$1" | grep -q "^ *docker logout "' _ .github/workflows/release-verify.yml

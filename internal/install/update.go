@@ -46,6 +46,9 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 		defer s.close()
 		dir, cleanup, err := in.fetch(ctx, opt.Version, opt.Check)
 		if err != nil {
+			if opt.Version == "" && s.olderTmuxLatest(err) {
+				return nil
+			}
 			return err
 		}
 		defer cleanup() // before the lock is released (defers run in reverse)
@@ -109,6 +112,28 @@ func (in *Installer) check(rel *release.Release) error {
 		in.say("an update is available: lem update")
 	}
 	return nil
+}
+
+// The latest stable release can be a v2 one, which this lem does not install, while the machine runs
+// a candidate newer than it: there is nothing to install, and nothing failed. Only a signed v2
+// manifest whose trusted comment names its version says so. Never on a stable version: the latest is
+// then at least that one, and an older v2 release in its place is an old one served again.
+func (s *session) olderTmuxLatest(err error) bool {
+	var old *release.TmuxReleaseError
+	if !errors.As(err, &old) || old.Manifest.Version.RC != 0 {
+		return false
+	}
+	cur, lerr := s.versionLink(currentLink)
+	if lerr != nil {
+		return false
+	}
+	v, perr := release.ParseVersion(cur)
+	if perr != nil || v.RC == 0 || old.Manifest.Version.Compare(v) >= 0 {
+		return false
+	}
+	s.in.say("the latest release, %s (%s), is older than this machine's version, so there is nothing to install; installed: %s",
+		old.Manifest.Version, old.Manifest.Date, cur)
+	return true
 }
 
 func orNone(s string) string {
