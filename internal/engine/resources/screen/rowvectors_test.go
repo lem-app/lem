@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -37,14 +38,18 @@ type rowVectors struct {
 
 // scenario feeds a terminal the steps' output and takes a frame after each,
 // for one reader.
+// vectorPool is the pool every scenario's terminal is made in: compiling the library is
+// most of a scenario's time, many seconds under the race detector, and the vectors are made
+// by more than one test.
+var vectorPool = sync.OnceValue(func() *Pool { return NewPool(Limits{}) })
+
 func scenario(t *testing.T, name string, cols, rows uint16, steps ...string) acceptedVector {
 	t.Helper()
-	p := NewPool(Limits{})
-	defer p.Close()
-	s, err := p.New(cols, rows)
+	s, err := vectorPool().New(cols, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
 	a := acceptedVector{Name: name}
 	var v View
 	for _, step := range steps {

@@ -40,10 +40,13 @@ func TestRowsHeldCharacters(t *testing.T) {
 	// characters out again: the snapshot must not print them twice.
 	var cases []heldCase
 	var named [][2]string
+	// One pool for every case: compiling the library is most of a case's time, many seconds
+	// under the race detector, and each case has a terminal of its own all the same.
+	p := NewPool(Limits{})
+	defer p.Close()
 	for i := range 2 * len(writes) {
 		w, resized := writes[i%len(writes)], i >= len(writes)
 		named = append(named, w)
-		p := NewPool(Limits{})
 		s, err := p.New(80, 6)
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +95,7 @@ func TestRowsHeldCharacters(t *testing.T) {
 		write("\x1b[m")
 		cases = append(cases, heldCase{Cols: cols, Rows: 6, Snapshot: hex.EncodeToString(snap),
 			Live: hex.EncodeToString(handed[at:]), Whole: hex.EncodeToString(handed)})
-		p.Close()
+		s.Close()
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {

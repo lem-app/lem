@@ -265,22 +265,27 @@ func TestRowsMatchTheLibrary(t *testing.T) {
 	t.Logf("seed %d (LEM_ROWS_SEED)", seed)
 	rng := rand.New(rand.NewPCG(seed, 0))
 	var streams []streamCase
+	// One pool for every recording: compiling the library is most of a recording's time, many seconds
+	// under the race detector, and each recording has a terminal of its own all the same.
+	p := NewPool(Limits{})
+	defer p.Close()
 	for _, rec := range loadCorpus(t) {
-		streams = append(streams, rowsAgainstLibrary(t, rng, rec))
+		streams = append(streams, rowsAgainstLibrary(t, p, rng, rec))
 	}
 	agreeJS(t, streams, mutated(t, rng, streams))
 }
 
-func rowsAgainstLibrary(t *testing.T, rng *rand.Rand, rec corpusRec) streamCase {
-	p := NewPool(Limits{})
-	defer p.Close()
+func rowsAgainstLibrary(t *testing.T, p *Pool, rng *rand.Rand, rec corpusRec) streamCase {
 	s, err := p.New(uint16(rec.Cols), uint16(rec.Rows))
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
 	// Places: random ones, the idle ones, each resize and the end.
+	// Under the race detector, fewer random places: the idle ones, each resize and the end are
+	// all still taken, and the whole run is had without it.
 	places := []int{len(rec.data)}
-	for range 40 {
+	for range max(10, raceShare(40)) {
 		places = append(places, rng.IntN(len(rec.data)+1))
 	}
 	places = append(places, rec.Cuts...)
@@ -364,7 +369,9 @@ type mutatedCase struct {
 // mutated makes frames that are wrong in small ways from the corpus's.
 func mutated(t *testing.T, rng *rand.Rand, streams []streamCase) []mutatedCase {
 	var out []mutatedCase
-	for range 4000 {
+	// Under the race detector, an eighth of the frames: each way of making one wrong is still
+	// tried many times, and every one of them without it.
+	for range raceShare(4000) {
 		sc := streams[rng.IntN(len(streams))]
 		k := rng.IntN(len(sc.Frames))
 		f, _ := hex.DecodeString(sc.Frames[k])
