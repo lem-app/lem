@@ -929,13 +929,17 @@ async function bench(bname, r, sections) {
             return { samples: res };
         });
     }
-    if (want('redraw')) {
-        await section(out, 'redraw', async () => {
-            const { ctx, page } = await benchPage(browser, r);
+    // redraw, apps or edit, each at 60 updates a second; with @n, on n terminals of a page.
+    for (const sec of sections) {
+        const mm = /^(redraw|apps|edit)(?:@(\d+))?$/.exec(sec);
+        if (!mm) continue;
+        const rec = mm[1], n = Number(mm[2] ?? 1);
+        await section(out, sec, async () => {
+            const { ctx, page } = await benchPage(browser, r, n > 1 ? `&n=${n}` : '');
             const get = await cdp(page, bname);
-            await page.evaluate(() => window.__B.preload('redraw'));
+            await page.evaluate((n) => window.__B.preload(n), rec);
             const m0 = await get?.();
-            const res = await page.evaluate(() => window.__B.redraw(3));
+            const res = await page.evaluate((n) => window.__B.redraw(3, n), rec);
             res.cdp = mdiff(m0, await get?.());
             res.kind = await page.evaluate(() => window.__B.kind());
             await ctx.close();

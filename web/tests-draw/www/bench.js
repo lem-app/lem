@@ -149,8 +149,8 @@ const B = (window.__B = {
     },
 
     // A full-screen program: every row new at every update, one each 16.7 ms.
-    async redraw(seconds = 3) {
-        const { list } = await msgs('redraw');
+    async redraw(seconds = 3, name = 'redraw') {
+        const { list } = await msgs(name);
         await H.waitDrawn(H.write(list[0]));
         await H.sleep(200);
         const stopFrames = frameCounter();

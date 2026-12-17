@@ -82,11 +82,17 @@ export class DOMBackend {
             for (let y = 0; y < this.rows; y++) {
                 if (cells.change[y] !== 2) continue;
                 let l = was[cells.src[y]];
-                if (used.has(l)) l = l.cloneNode(true);
+                let copy = false;
+                if (used.has(l)) {
+                    l = l.cloneNode(false);
+                    copy = true;
+                }
                 used.add(l);
                 l.style.top = `${y * m.ch * k}px`;
                 this.lines[y] = l;
-                if (dirty[y] === 1) dirty[y] = 0;
+                // A copy is painted anew: a canvas copied is blank.
+                if (copy) dirty[y] = 1;
+                else if (dirty[y] === 1) dirty[y] = 0;
             }
             for (let y = 0; y < this.rows; y++) {
                 if (cells.change[y] === 2 || !used.has(this.lines[y])) continue;
@@ -108,6 +114,8 @@ export class DOMBackend {
         const cols = this.cols, base = y * cols, m = this.m, k = 1 / m.scale;
         const G = cells.glyph, FG = cells.fg, BG = cells.bg, FL = cells.flags, UL = cells.ul;
         const out = [];
+        const line = this.lines[y];
+        let shaped = 0;
         const dbg = cells.reverse ? cells.theme.fg : cells.theme.bg;
         for (let x = 0; x < cols;) {
             const i = base + x, f = FL[i];
@@ -121,7 +129,7 @@ export class DOMBackend {
                 // on the grid itself, where the text's spacing cannot move it.
                 const gap = document.createElement('span');
                 gap.textContent = ' '.repeat(e - x);
-                out.push(gap, this.shapes(cells, base, x, e));
+                out.push(gap, this.shapes(cells, base, x, e, line, shaped++));
                 x = e;
                 continue;
             }
@@ -169,25 +177,47 @@ export class DOMBackend {
             out.push(s);
             x = e;
         }
-        // A canvas of shapes the row drops gives its pixels back now: Safari counts a canvas's
-        // memory against the page until it is collected, and kills a page past its bound.
-        for (const c of this.lines[y].querySelectorAll('canvas')) c.width = c.height = 0;
-        this.lines[y].replaceChildren(...out);
+        // The row's canvases of shapes it no longer has give their pixels back now: Safari counts
+        // a canvas's memory against the page until it is collected, and kills a page past its
+        // bound.
+        const pool = line._shapes;
+        if (pool) {
+            for (let i = shaped; i < pool.length; i++) pool[i].width = pool[i].height = 0;
+            pool.length = shaped;
+        }
+        line.replaceChildren(...out);
     }
 
-    shapes(cells, base, x0, x1) {
+    // shapes is the canvas of a run of shapes, the row's n-th: a row keeps its canvases, and one
+    // whose run is the same as when it was drawn (a status bar, a border, a bar that did not
+    // move) is not drawn again. A program repainting its whole screen sixty times a second then
+    // costs no canvas made, drawn and let go per run.
+    shapes(cells, base, x0, x1, line, n) {
         const m = this.m, k = 1 / m.scale;
-        const c = document.createElement('canvas');
-        c.width = (x1 - x0) * m.cw;
-        c.height = m.ch;
+        const pool = (line._shapes ??= []);
+        let c = pool[n];
+        if (c === undefined) {
+            c = document.createElement('canvas');
+            c.style.position = 'absolute';
+            c.style.top = '0';
+            pool[n] = c;
+        }
+        let key = `${x0} ${x1} ${m.cw} ${m.ch} ${cells.fg[base + x0]} ${cells.bg[base + x0]}`;
+        for (let x = x0; x < x1; x++) key += ` ${cells.glyph[base + x]}`;
+        if (c._key === key) return c;
+        c._key = key;
+        const w = (x1 - x0) * m.cw;
+        if (c.width !== w || c.height !== m.ch) {
+            c.width = w;
+            c.height = m.ch;
+        }
         const st = c.style;
-        st.position = 'absolute';
-        st.top = '0';
         st.left = `${x0 * m.cw * k}px`;
-        st.width = `${(x1 - x0) * m.cw * k}px`;
+        st.width = `${w * k}px`;
         st.height = `${m.ch * k}px`;
         const g = c.getContext('2d');
         if (g) {
+            g.clearRect(0, 0, c.width, c.height);
             g.fillStyle = hex(cells.bg[base + x0]);
             g.fillRect(0, 0, c.width, c.height);
             g.fillStyle = hex(cells.fg[base + x0]);
