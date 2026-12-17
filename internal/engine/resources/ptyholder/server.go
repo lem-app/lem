@@ -250,7 +250,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil)}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -407,6 +407,7 @@ type subscription interface {
 	typed(p []byte) bool
 	resize(cols, rows uint16)
 	signal(name string)
+	colours(c screen.PageColours)
 	leave()
 }
 
@@ -744,10 +745,16 @@ type typing struct {
 	s *sub
 }
 
-func (y typing) typed(p []byte) bool      { return y.t.typed(p, y.s) }
+func (y typing) typed(p []byte) bool {
+	y.t.inUse(y.s)
+	return y.t.typed(p, y.s)
+}
 func (y typing) resize(cols, rows uint16) { y.t.resize(cols, rows, y.s) }
 func (y typing) signal(name string)       { _ = y.t.signalTo(name) }
 func (y typing) leave()                   { y.s.close() }
+func (y typing) colours(c screen.PageColours) {
+	y.t.coloursOf(y.s, c)
+}
 
 func (s *Server) subscribe(c io.ReadWriter, id string, view, guest bool) (subscription, *Error) {
 	conn, ok := c.(net.Conn)
@@ -775,10 +782,11 @@ func (s *Server) subscribe(c io.ReadWriter, id string, view, guest bool) (subscr
 // viewing is a viewer's subscription. It holds no terminal: there is nothing it could pass on.
 type viewing struct{ s *sub }
 
-func (v viewing) typed([]byte) bool     { return false }
-func (v viewing) resize(uint16, uint16) {}
-func (v viewing) signal(string)         {}
-func (v viewing) leave()                { v.s.close() }
+func (v viewing) typed([]byte) bool          { return false }
+func (v viewing) resize(uint16, uint16)      {}
+func (v viewing) signal(string)              {}
+func (v viewing) colours(screen.PageColours) {}
+func (v viewing) leave()                     { v.s.close() }
 
 func attach(c io.ReadWriter, b backend, h helloMsg, logf func(string, ...any)) {
 	id, view := h.ID, h.Role == roleView
@@ -837,6 +845,13 @@ func attach(c io.ReadWriter, b backend, h helloMsg, logf func(string, ...any)) {
 			if json.Unmarshal(body, &m) == nil {
 				sb.signal(m.Name)
 			}
+		case msgColours:
+			pc, ok := decodeColours(body)
+			if !ok {
+				refuse(c, errf(CodeInvalid, "not the page's colours"))
+				return
+			}
+			sb.colours(pc)
 		default:
 			refuse(c, errf(CodeInvalid, "not a subscription message"))
 			return

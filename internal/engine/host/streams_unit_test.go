@@ -92,17 +92,22 @@ func (s *unitStream) response(t *testing.T) (int, map[string]any, string) {
 
 type unitResources struct {
 	Resources
-	app    AppUpstream
-	term   TerminalStream
-	copies []bool // each terminal open's copies
+	app     AppUpstream
+	term    TerminalStream
+	copies  []bool // each terminal open's copies
+	follows []bool // and whether it asked to follow
 }
 
 func (r *unitResources) OpenAppStream(context.Context, *protocol.ConnectionLease, protocol.Ref) (AppUpstream, error) {
 	return r.app, nil
 }
 
-func (r *unitResources) OpenTerminalStream(_ context.Context, _ *protocol.ConnectionLease, _ protocol.Ref, _ AttachMode, _, _ uint16, copies bool) (TerminalStream, error) {
+func (r *unitResources) OpenTerminalStream(_ context.Context, _ *protocol.ConnectionLease, _ protocol.Ref, _ AttachMode, _, _ uint16, copies, follow bool) (TerminalStream, error) {
 	r.copies = append(r.copies, copies)
+	r.follows = append(r.follows, follow)
+	if f, ok := r.term.(*followTerminal); ok {
+		f.on = follow
+	}
 	return r.term, nil
 }
 
@@ -459,6 +464,64 @@ func TestTerminalSYNCopy(t *testing.T) {
 		s.mu.Unlock()
 		if want := `{"scroll":true,"copy":true}`; len(syns) != 1 || string(syns[0]) != want {
 			t.Fatalf("SYN replies %q, want %q", syns, want)
+		}
+	}
+}
+
+type followTerminal struct {
+	scrollTerminal
+	on bool
+}
+
+func (f *followTerminal) Follows() bool { return f.on }
+
+// "follow":true is a typing frame that draws at the terminal's size and is told it; absent, or
+// false, a frame from before it, sent no size. The reply says "follow":true where the
+// attachment follows, and never on a view, which is told its size in any case.
+func TestTerminalSYNFollow(t *testing.T) {
+	parallel(t)
+	for _, tc := range []struct {
+		mode, member string
+		want         bool
+		refuse       bool
+		reply        string // a typist's; a view's never says follow
+	}{
+		{"control", ``, false, false, `{"scroll":true}`},
+		{"control", `,"follow":false`, false, false, `{"scroll":true}`},
+		{"control", `,"follow":true`, true, false, `{"scroll":true,"follow":true}`},
+		{"view", `,"follow":true`, true, false, ``},
+		{"control", `,"follow":1`, false, true, ``},
+		{"control", `,"follow":"true"`, false, true, ``},
+		{"control", `,"follow":null`, false, true, ``},
+	} {
+		term := &followTerminal{scrollTerminal: scrollTerminal{echoTerminal: echoTerminal{out: make(chan []byte, 1), done: make(chan struct{})}}}
+		r := &unitResources{term: term}
+		s := newUnitStream()
+		mode := AttachControl
+		if tc.mode == "view" {
+			mode = AttachView
+		}
+		h := &terminalHandler{hc: unitConn(r), ref: protocol.Ref{Kind: "terminal", ID: "trm_x"}, mode: mode}
+		err := h.OnSYN(s, []byte(`{"type":"terminal","resource":"trm_x","mode":"`+tc.mode+`","cols":80,"rows":24`+tc.member+`}`), false)
+		if tc.refuse {
+			if err == nil || len(r.follows) != 0 {
+				t.Fatalf("SYN with %s: err %v, opens %v; want a refusal", tc.member, err, r.follows)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = term.Close()
+		s.wait(t)
+		if len(r.follows) != 1 || r.follows[0] != tc.want {
+			t.Fatalf("%s SYN with %q: follow %v, want %v", tc.mode, tc.member, r.follows, tc.want)
+		}
+		s.mu.Lock()
+		syns := s.syns
+		s.mu.Unlock()
+		if len(syns) != 1 || (mode == AttachControl && string(syns[0]) != tc.reply) || strings.Contains(string(syns[0]), "follow") != strings.Contains(tc.reply, "follow") {
+			t.Fatalf("%s SYN with %q: replies %q, want %q", tc.mode, tc.member, syns, tc.reply)
 		}
 	}
 }

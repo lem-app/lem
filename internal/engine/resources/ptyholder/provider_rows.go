@@ -36,5 +36,8 @@ func (p *Provider) TypeRows(ctx context.Context, id string, guest bool, epoch, f
 	if err != nil {
 		return nil, mapErr(err, "terminal could not be attached")
 	}
+	if info, err := p.Client.Hello(ctx); err == nil {
+		t.colours = info.Colours
+	}
 	return t, nil
 }

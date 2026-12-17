@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import {
     NOTICE, NOTICE_SHORT, ParseWatch, SNAPSHOT, SNAPSHOT_END, SNAPSHOT_RESET, dragRoute, dropMarkers, noticeDelay, noticeMessage, noticeName,
-    noticeParts, noticeSummary, noticeText, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synSnapshot, viewSends,
+    noticeParts, noticeSummary, noticeText, resizePayload, sizeMessage, snapshotCredit, snapshotMessage, snapshotSends, snapshotStep, synFollow,
+    synSnapshot, viewSends, XTERM_COLOURS, coloursPayload, synColours,
 } from '../term.js';
 
 const ROOT = new URL('../../../../', import.meta.url);
@@ -41,9 +42,23 @@ test('synSnapshot: a snapshot stream only when the reply says so, whatever else 
     }
 });
 
-test('a snapshot stream sends what is typed and its size, never a scroll or a history request; a view nothing', () => {
+test('synFollow: a typing frame follows the terminal\'s size only when the reply says so', () => {
+    assert.equal(synFollow(text('{"snapshot":true,"copy":true,"follow":true}')), true);
+    // Engines from before it, and anything else.
+    for (const old of ['', '{}', '{"snapshot":true,"copy":true}', '{"follow":false}', '{"follow":1}', '{"follow":"true"}', 'null', '[true]', '{"follow":true']) {
+        assert.equal(synFollow(text(old)), false, old);
+    }
+});
+
+test('a resize carries cols and rows as tag 7 does', () => {
+    const p = resizePayload(132, 50);
+    assert.deepEqual([...p], [132, 0, 50, 0]);
+    assert.deepEqual(sizeMessage(Uint8Array.of(7, ...p)), { cols: 132, rows: 50 });
+});
+
+test('a snapshot stream sends what is typed, its size and its colours, never a scroll or a history request; a view nothing', () => {
     for (let tag = 0; tag < 256; tag++) {
-        assert.equal(snapshotSends(tag), tag === 0 || tag === 4, String(tag));
+        assert.equal(snapshotSends(tag), tag === 0 || tag === 4 || tag === 14, String(tag));
         assert.equal(viewSends(tag) && snapshotSends(tag), false, String(tag));
     }
 });
@@ -450,4 +465,24 @@ test('noticeDelay: a notice has its 5 seconds, and the next comes no sooner than
     assert.equal(noticeDelay(1000, 6000), 5000);
     assert.equal(noticeDelay(1000, 11000), 0);
     assert.equal(noticeDelay(1000, 60000), 0);
+});
+
+test('tag 14: the page\'s colours are the vectors\' bytes, sent only where the reply offered them', () => {
+    const { cases } = vectors('terminal-colours');
+    let ok = 0;
+    for (const c of cases.filter((x) => x.ok)) {
+        ok++;
+        const b = bytes(c.hex);
+        assert.equal(b[0], 14, c.id);
+        assert.deepEqual([...coloursPayload(c.colours)], [...b.subarray(1)], c.id);
+    }
+    assert.ok(ok >= 3);
+    const xterm = cases.find((c) => c.id === 'xterm-defaults');
+    assert.deepEqual(XTERM_COLOURS.map((c) => [...c]), xterm.colours);
+    assert.equal(snapshotSends(14), true);
+    assert.equal(viewSends(14), false);
+    const enc = (o) => new TextEncoder().encode(JSON.stringify(o));
+    assert.equal(synColours(enc({ snapshot: true, colours: true })), true);
+    assert.equal(synColours(enc({ snapshot: true })), false);
+    assert.equal(synColours(enc({ colours: 'yes' })), false);
 });

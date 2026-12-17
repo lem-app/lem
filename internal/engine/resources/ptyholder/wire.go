@@ -55,6 +55,8 @@ const (
 	// Engine to holder, on a subscription of frames, a viewer's too: an ask of history or
 	// find (screen.Ask's form), answered by msgRowsAnswer.
 	msgRowsAsk byte = 20
+	// A typist's page colours: exactly ColoursLen bytes (colours.go).
+	msgColours byte = 21
 
 	// Holder to engine.
 	msgOK  byte = 32
@@ -143,6 +145,9 @@ type Info struct {
 	// The versions of frames of the screen the holder sends, on a subscription that asks for
 	// one (helloMsg.Rows): bit v for version v.
 	Rows uint32 `json:"rows,omitempty"`
+	// The holder takes a typist's page colours (msgColours) and answers colour queries from
+	// them. One that does not say so is sent none.
+	Colours bool `json:"colours,omitempty"`
 }
 
 type createMsg struct {

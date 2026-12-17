@@ -599,7 +599,7 @@ func TestRepliesCarryNoProgramText(t *testing.T) {
 	// Each answer is of one of these forms and no other: a control
 	// sequence of numbers; a setting's value in numbers; the terminal's
 	// name and version; a colour in hex digits.
-	form := regexp.MustCompile(`^(\x1b\[[<=>?]?[0-9;:]*[ $]?[a-zA-Z]|\x1bP[01]\$r[0-9;:]*[ "]?[a-z]?\x1b\\|\x1bP>\|libghostty\x1b\\|\x1b\][0-9;]+;rgb:[0-9a-f/]+(\x07|\x1b\\))+$`)
+	form := regexp.MustCompile(`^(\x1b\[[<=>?]?[0-9;:]*[ $]?[a-zA-Z]|\x1bP[01]\$r[0-9;:]*[ "]?[a-z]?\x1b\\|\x1b\][0-9;]+;rgb:[0-9a-f/]+(\x07|\x1b\\))+$`)
 	answered := 0
 	for _, q := range queries {
 		s.Write([]byte(q))

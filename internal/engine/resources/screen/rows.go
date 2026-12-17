@@ -1500,13 +1500,18 @@ const (
 func (r *rowState) coloursOf(t *term) Colours {
 	m := r.m
 	var c Colours
+	// A colour the program set: one there is that is not the default, which may be the page's
+	// (SetColours).
 	for _, x := range []struct {
-		data uint32
-		dst  **RGB
-	}{{dataColourFg, &c.Fg}, {dataColourBg, &c.Bg}, {dataColourCursor, &c.Cursor}} {
-		clear(m.view(r.tmp, 4))
-		if int32(m.call("ghostty_terminal_get", t.h, x.data, r.tmp)) == 0 {
-			b := m.view(r.tmp, 3)
+		data, def uint32
+		dst       **RGB
+	}{{dataColourFg, dataColourFg + 4, &c.Fg}, {dataColourBg, dataColourBg + 4, &c.Bg}, {dataColourCursor, dataColourCursor + 4, &c.Cursor}} {
+		clear(m.view(r.tmp, 8))
+		if int32(m.call("ghostty_terminal_get", t.h, x.data, r.tmp)) != 0 {
+			continue
+		}
+		hasDef := int32(m.call("ghostty_terminal_get", t.h, x.def, r.tmp+4)) == 0
+		if b := m.view(r.tmp, 7); !hasDef || b[0] != b[4] || b[1] != b[5] || b[2] != b[6] {
 			*x.dst = &RGB{b[0], b[1], b[2]}
 		}
 	}
