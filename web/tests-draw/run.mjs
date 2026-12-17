@@ -1270,6 +1270,74 @@ t('the words as a stream ends are shown over the rows, where xterm.js shows them
     ok(diffs.length === 0, diffs.join('\n     '));
 });
 
+// A stream cut short leaves nothing behind that the next one trips over: the words written
+// before any frame are not taken for the machine's frame, rows kept aside go with their
+// renderer, and half a copy is not put in front of the next.
+t('a stream cut short leaves nothing the next one trips over', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const res = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const dat = (tag, f, flags = 1) => {
+            const d = new Uint8Array(f.length + 2);
+            d.set([tag, flags]);
+            d.set(f, 2);
+            return d;
+        };
+        const first = (epoch) => dat(10, frame({ ...(epoch ? { epoch } : {}), seq: 1, cols: 40, rows: 5, lines: [{ y: 0, runs: [{ text: 'hello' }] }] }));
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:200px;z-index:10;background:#000';
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5 });
+        term.open(box);
+        const copied = [];
+        term.parser.registerOscHandler(52, (s) => {
+            copied.push(atob(s.slice(s.indexOf(';') + 1)));
+            return true;
+        });
+        const sent = [];
+        let refused = 0;
+        const rv = new RowsView({ term, el: box, send: (tag) => sent.push(tag), hooks: { fallback: () => refused++ } });
+        const out = {};
+        rv.start(false);
+        rv.note('\r\n[session ended]\r\n');
+        await wait(300);
+        out.asks = rv.ask();
+        rv.start(false);
+        sent.length = 0;
+        rv.data(first());
+        await wait(300);
+        out.acked = sent.filter((t) => t === 11).length;
+        // Ended again, then a stream without frames, then one with them.
+        rv.note('\r\n[session ended]\r\n');
+        rv.stop();
+        rv.start(false);
+        out.asksAnew = rv.ask();
+        rv.data(first());
+        await wait(300);
+        out.refused = refused;
+        // Half a copy, the stream cut, a whole one.
+        const te = new TextEncoder();
+        rv.data(dat(12, te.encode('cut '), 0));
+        rv.start(false);
+        rv.data(dat(12, te.encode('whole')));
+        await wait(300);
+        out.copied = copied;
+        rv.stop();
+        term.dispose();
+        box.remove();
+        return out;
+    });
+    note(JSON.stringify(res));
+    ok(res.asks.from === undefined, `asks from a frame the machine never sent: ${JSON.stringify(res.asks)}`);
+    ok(res.acked === 1, `the machine's first frame was acked ${res.acked} times`);
+    ok(res.asksAnew.from === undefined, `a new renderer asks from the old one's frame: ${JSON.stringify(res.asksAnew)}`);
+    ok(res.refused === 0, 'the first frame of a later stream was refused');
+    ok(JSON.stringify(res.copied) === '["whole"]', `copied: ${JSON.stringify(res.copied)}`);
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {

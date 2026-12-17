@@ -228,7 +228,8 @@ export class RowsView {
     // ask is the SYN's member asking for frames: from the frame held, so that a stream
     // opened again builds on it.
     ask() {
-        const v = this.r?.view;
+        // Under the page's own words, the machine's frame is the one kept aside.
+        const v = this.noted ?? this.r?.view;
         return { v: [1], ...(v && v.seq > 0 ? { from: { epoch: v.epoch, seq: v.seq } } : {}) };
     }
 
@@ -257,9 +258,12 @@ export class RowsView {
     // start draws the rows over xterm.js's screen, for a stream of frames.
     start(view, colours = false) {
         this.wantsColours = colours && !view;
+        // What the stream before was cut in the middle of never goes on in this one.
+        this.asm = new FrameAssembler();
+        this.copies = null;
+        this.answers = null;
         // A stream opened again goes on from the rows held: the engine builds on them.
         if (this.r !== null && this.view === view) {
-            this.asm = new FrameAssembler();
             // The page forgot the title and the state while the connection was down: the next
             // frame tells them again, whether or not they changed.
             this.title = null;
@@ -400,7 +404,6 @@ export class RowsView {
             r.setFont(term.options.fontFamily, term.options.fontSize);
         });
         this.box();
-        this.asm = new FrameAssembler();
         this.modes = -1;
         this.mouseMode = 0;
         this.title = null;
@@ -414,6 +417,8 @@ export class RowsView {
         this.flush();
         this.r.dispose();
         this.r = null;
+        // The rows kept aside go with the renderer they were drawn by.
+        this.noted = null;
         this.boxed?.dispose();
         this.boxed = null;
         this.typed?.dispose();
@@ -827,6 +832,8 @@ export class RowsView {
     unnote() {
         if (!this.noted || this.r === null) return;
         Object.assign(this.r.view, this.noted);
+        // Nothing was acked yet: the machine's first frame must be.
+        if (this.noted.seq === 0) this.r.acked = 0;
         this.noted = null;
     }
 
