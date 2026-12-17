@@ -288,3 +288,20 @@ func TestFramesColours(t *testing.T) {
 		t.Fatal("the colour query was not answered from the page's colours")
 	}
 }
+
+// The planted attack: a view's attachment is given colours, the host's filter passed. The
+// control: a view's attachment keeps none and passes none on.
+func TestAViewKeepsNoColours(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("view-colours")
+	view := e.attachFrames(id, provider.AttachView)
+	var c [19][3]byte
+	view.Colours(wire.EncodeColours(c))
+	view.mu.Lock()
+	kept := view.colours
+	view.mu.Unlock()
+	if kept != nil {
+		t.Fatal("a view's attachment kept the page's colours")
+	}
+}

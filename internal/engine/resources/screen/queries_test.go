@@ -72,6 +72,9 @@ func TestKeysStayTheOlderWayAndColoursStay(t *testing.T) {
 	s, _ := p.New(80, 24)
 	s.SetColours(&PageColours{{1, 2, 3}})
 	s.Write([]byte("\x1b[>31u\x1b[=15;1u\x1b[<u\x1b[>3ux"))
+	// Past the parameters a sequence's are kept for, as the library reads them all.
+	s.Write([]byte("\x1b[>" + strings.Repeat("0", 80) + "31ux"))
+	s.Write([]byte("\x1b[=" + strings.Repeat("0", 80) + "31;1ux"))
 	s.mu.Lock()
 	flags := s.t.get32(8) & 0xff // the kitty keyboard flags
 	s.mu.Unlock()

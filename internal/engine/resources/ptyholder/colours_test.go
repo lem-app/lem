@@ -5,6 +5,8 @@ package ptyholder
 
 import (
 	"bytes"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lem-app/lem/internal/engine/resources/screen"
@@ -69,3 +71,47 @@ func TestColourQueriesAreAnsweredFromTheWindowInUse(t *testing.T) {
 
 // The tests' counted screen takes colours as the emulator's does.
 func (c *counted) SetColours(pc *screen.PageColours) { c.Screen.(colourer).SetColours(pc) }
+
+// A typist that leaves is no longer the window in use: a guest who typed and went does not go
+// on colouring the answers; the owner's window, still there, does.
+func TestTheWindowInUseGoesWithIt(t *testing.T) {
+	h := realHolder(t, nil)
+	id := termID()
+	h.create(id)
+	a, fa := h.typist(id)
+	b, _ := h.typist(id)
+	a.colours, b.colours = true, true
+	dark := screen.PageColours{{0xe0, 0xe0, 0xe0}, {0x10, 0x20, 0x30}, {0xff, 0, 0}}
+	light := screen.PageColours{{0x20, 0x20, 0x20}, {0xfa, 0xfb, 0xfc}, {0, 0, 0xff}}
+	_ = a.Colours(dark)
+	_ = b.Colours(light)
+	// The owner's line waits, then asks; meanwhile the other window types and goes.
+	if err := a.Input([]byte(`stty -echo -icanon min 0 time 10; read -r go; sleep 0.5; printf '\033]11;?\033\\'; dd bs=1 count=200 2>/dev/null | od -An -c | tr -d ' \n'; echo; stty sane; echo asked$((6*7))` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the line to wait", func() bool { return fa.saw("asked$((6*7))") })
+	if err := b.Input([]byte("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = b.Close()
+	waitFor(t, "the answer", func() bool { return fa.saw("asked42") })
+	fa.mu.Lock()
+	got := string(fa.text)
+	fa.mu.Unlock()
+	if strings.Contains(got, "rgb:fafa") || !strings.Contains(got, "rgb:1010/2020/3030") {
+		t.Fatalf("after the other window went: %q", got[max(0, len(got)-300):])
+	}
+}
+
+// An attach asks the holder nothing more to know whether it takes colours: what it said at the
+// last call stands, and it is asked only when it has said nothing yet.
+func TestAttachAsksNoHello(t *testing.T) {
+	c := &Client{Socket: filepath.Join(t.TempDir(), "none.sock")}
+	if c.takesColours(ctx(t)) {
+		t.Fatal("a holder that cannot be reached takes colours")
+	}
+	c.last.Store(&Info{Colours: true})
+	if !c.takesColours(ctx(t)) {
+		t.Fatal("what the holder said was asked again")
+	}
+}

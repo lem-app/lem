@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// The frame (internal/control/web/test/term.test.mjs) checks the same file.
+// The frame (internal/control/web/test/view.test.mjs) checks the same file.
 func TestSizeVectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "protocol", "vectors", "wire", "terminal-size.json"))
 	if err != nil {
@@ -50,7 +50,7 @@ func TestSizeVectors(t *testing.T) {
 	}
 }
 
-// The frame (internal/control/web/test/term.test.mjs) checks the same file.
+// The frame (internal/control/web/test/snapshot.test.mjs) checks the same file.
 func TestColoursVectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "protocol", "vectors", "wire", "terminal-colours.json"))
 	if err != nil {

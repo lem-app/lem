@@ -78,3 +78,24 @@ func (t *term) wantColours(c *screen.PageColours) {
 		}
 	}()
 }
+
+// leftUse hands the window in use on when s, which was it, goes: to another typist that said
+// its colours, the owner's before a guest's, or to none. One that left colours no answer.
+// mu is held.
+func (t *term) leftUse(s *sub) {
+	if t.using != s {
+		return
+	}
+	var next *sub
+	for o := range t.subs {
+		if o.colours != nil && !o.view && (next == nil || next.guest && !o.guest) {
+			next = o
+		}
+	}
+	t.using = next
+	if next == nil {
+		t.wantColours(nil)
+		return
+	}
+	t.wantColours(next.colours)
+}

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,6 +23,18 @@ import (
 // is simply found again; a subscription holds one for as long as it lasts.
 type Client struct {
 	Socket string
+	// What the holder said of itself at the last call that reached it.
+	last atomic.Pointer[Info]
+}
+
+// takesColours says whether the holder takes a typist's page colours, by what it said at the last
+// call that reached it, and asks it only when none has.
+func (c *Client) takesColours(ctx context.Context) bool {
+	if i := c.last.Load(); i != nil {
+		return i.Colours
+	}
+	info, err := c.Hello(ctx)
+	return err == nil && info.Colours
 }
 
 // How long a holder may take to answer a hello.
@@ -156,6 +169,7 @@ func (c *Client) call(ctx context.Context, typ byte, in, out any) (Info, error) 
 	if err := reply(conn, &info); err != nil {
 		return Info{}, err
 	}
+	c.last.Store(&info)
 	if typ == msgHello {
 		return info, nil
 	}

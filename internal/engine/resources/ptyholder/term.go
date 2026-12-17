@@ -1294,6 +1294,7 @@ func (s *sub) close() {
 			s.letGo()
 		}
 		delete(t.subs, s)
+		t.leftUse(s)
 	}
 	t.mu.Unlock()
 	_ = s.conn.Close()
@@ -1301,8 +1302,7 @@ func (s *sub) close() {
 }
 
 // subscribe adds a subscriber. as, when not nil, makes it what it is before any other can
-// see it: one of
-// frames is never owed a snapshot, not even by an exit that comes at once.
+// see it: one of frames is never owed a snapshot, not even by an exit that comes at once.
 func (t *term) subscribe(conn net.Conn, view, guest bool, as func(*sub)) (*sub, *Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
