@@ -522,7 +522,17 @@ export class RowRenderer {
         if (this.backend === null) return;
         clearTimeout(this.starve);
         this.starve = 0;
-        if (!this.visible || this.view.seq === 0) return;
+        if (this.view.seq === 0) return;
+        // Gone out of sight between the frame's coming and its draw: read out of sight, as one
+        // that came then is, or the machine sends nothing more until the terminal is shown.
+        if (!this.visible || document.visibilityState === 'hidden') {
+            if (this.acked !== this.view.seq) {
+                this.sync();
+                this.acked = this.view.seq;
+                this.opts.onDrawn?.(this.view.seq, true);
+            }
+            return;
+        }
         const t0 = performance.now();
         this.sync();
         this.overlay();
