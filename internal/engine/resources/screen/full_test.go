@@ -755,14 +755,26 @@ func TestGrowthPastTheRuntimesLimitIsSeen(t *testing.T) {
 // never refused, and the terminal is never begun again for it.
 func TestRoomTakenByOthersMeanwhile(t *testing.T) {
 	lim := Limits{Terminal: 16 << 20, Machine: 128 << 20}
+	for _, c := range []struct {
+		name  string
+		under uint64
+	}{
+		{"near where cutting begins", lim.Machine / 32},
+		// Others can take all of this too, before a terminal that waits for a processor goes on.
+		{"with room to spare", lim.Machine / 4},
+	} {
+		t.Run(c.name, func(t *testing.T) { roomTaken(t, lim, c.under) })
+	}
+}
+
+func roomTaken(t *testing.T, lim Limits, under uint64) {
 	p := livePool(t, lim)
 	s, err := p.New(80, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// Near where cutting begins, but not past it.
-	pad := p.high() - p.lim.Machine/32 - p.Memory()
+	pad := p.high() - under - p.Memory()
 	if !p.take(pad) {
 		t.Fatal("the pool could not be taken")
 	}

@@ -843,18 +843,17 @@ func (s *Screen) roomFor() {
 		s.p.fit(nil, 0)
 	}
 	tight := s.p.Memory() > s.p.high()
-	// Near where cutting begins, terminals written to at once can each find
-	// room that the others take before the library asks for it, and the
-	// library refused begins the terminal again: what a piece of output may
-	// need is taken ahead (flushRoomy gives back what it did not use), and
-	// a terminal that cannot have it keeps no more scrollback than it has,
-	// so that the library takes the pages for new rows from its oldest.
-	if s.p.Memory() > s.p.high()-s.p.lim.Machine/16 {
-		if s.p.take(pieceRoom) {
-			s.m.mem.ahead += pieceRoom
-		} else {
-			tight = true
-		}
+	// What a piece of output may need is taken before it is given to the
+	// library (flushRoomy gives back what it did not use), however much room
+	// there seems to be: terminals written to at once each find the same room,
+	// and one that is kept from a processor for a moment finds that the others
+	// have taken all of it. A terminal that cannot have it keeps no more
+	// scrollback than it has, so that the library takes the pages for new rows
+	// from its oldest.
+	if s.p.take(pieceRoom) {
+		s.m.mem.ahead += pieceRoom
+	} else {
+		tight = true
 	}
 	// A terminal that cannot be moved for output (linked), or that output
 	// leaves in pieces where the pool has no room past its share, gives up
