@@ -52,6 +52,43 @@ async function touch(page: Page, browserName: string, phase: 'start' | 'move' | 
   }, { phase, x, y });
 }
 
+/** The pointer events the page saw, the focus and the keys' marks, for a failure to say. */
+async function watchPresses(page: Page): Promise<() => Promise<string>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __rtPresses: string[] };
+    w.__rtPresses = [];
+    const t0 = performance.now();
+    const who = (el: EventTarget | null) => (el instanceof Element ? (el.closest('[data-testid]')?.getAttribute('data-testid') ?? el.tagName.toLowerCase()) : String(el));
+    const say = (m: string) => w.__rtPresses.push(`${Math.round(performance.now() - t0)} ms ${m}`);
+    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'lostpointercapture', 'mousedown', 'click'])
+      addEventListener(
+        type,
+        (e) => {
+          const p = e as PointerEvent;
+          say(`${type} trusted ${e.isTrusted} ${p.pointerType ?? ''} id ${p.pointerId ?? ''} primary ${p.isPrimary ?? ''} at ${p.clientX},${p.clientY} on ${who(e.target)}, the focus on ${who(document.activeElement)}`);
+        },
+        true,
+      );
+    addEventListener('blur', (e) => e.target === window && say(`window blur, the focus on ${who(document.activeElement)}`));
+    new MutationObserver((ms) => {
+      for (const m of ms) say(`${who(m.target)} data-keys=${(m.target as Element).getAttribute('data-keys')}`);
+    }).observe(document.body, { attributes: true, subtree: true, attributeFilter: ['data-keys'] });
+    new MutationObserver((ms) => {
+      for (const m of ms) {
+        for (const n of m.addedNodes) if (n instanceof Element && n.getAttribute('data-testid')?.startsWith('cover-')) say(`${n.getAttribute('data-testid')} added`);
+        for (const n of m.removedNodes) if (n instanceof Element && n.getAttribute('data-testid')?.startsWith('cover-')) say(`${n.getAttribute('data-testid')} removed`);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  return () =>
+    page.evaluate(() =>
+      [
+        ...(window as unknown as { __rtPresses: string[] }).__rtPresses,
+        `now: the focus on ${document.activeElement?.tagName.toLowerCase() ?? 'none'}, document.hasFocus ${document.hasFocus()}, covers ${[...document.querySelectorAll('[data-testid^="cover-"]')].map((c) => c.getAttribute('data-testid')).join(' ')}`,
+      ].join('\n'),
+    );
+}
+
 async function centre(l: Locator): Promise<{ x: number; y: number }> {
   const b = await l.boundingBox();
   if (b === null) throw new Error('no box');
@@ -261,6 +298,7 @@ for (const [device, viewport] of DEVICES) {
       await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
       const a = await centre(coverA);
       const b = await centre(coverB);
+      const told = await watchPresses(page);
       await touch(page, browserName, 'start', a.x, a.y);
       for (let i = 1; i <= 6; i++) await touch(page, browserName, 'move', a.x + ((b.x - a.x) * i) / 6, a.y);
       await touch(page, browserName, 'end', b.x, b.y);
@@ -271,7 +309,12 @@ for (const [device, viewport] of DEVICES) {
       await expect(coverA).toHaveCount(1);
       await expect(coverB).toHaveCount(1);
       await page.touchscreen.tap(b.x, b.y);
-      await expect(page.getByTestId(`slot-${RES.a1.id}`)).toHaveAttribute('data-keys', 'true');
+      try {
+        await expect(page.getByTestId(`slot-${RES.a1.id}`)).toHaveAttribute('data-keys', 'true');
+      } catch (e) {
+        const now = await page.evaluate((id) => document.querySelector(`[data-testid="cover-${id}"]`)?.getBoundingClientRect().toJSON() ?? 'gone', RES.a1.id);
+        throw new Error(`${e instanceof Error ? e.message : String(e)}\ntapped at ${b.x},${b.y}; app one's cover now ${JSON.stringify(now)}\nwhat the page saw since the touch began:\n${await told()}`);
+      }
     });
   });
 }
