@@ -95,7 +95,7 @@ func runEngine(stderr io.Writer) int {
 	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
 	defer journal.Close()
-	m, err := openResources(ctx, logger, dir, resources.Config{
+	m, closeResources, err := openResources(ctx, logger, dir, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
 		CPNow: func() (time.Time, bool) {
@@ -117,7 +117,7 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	}
-	defer m.Close()
+	defer closeResources()
 	a, err := host.New(host.Config{
 		Dir: dir, Key: key, Enrollment: enr,
 		Policy:        store,
@@ -265,15 +265,27 @@ func holderArgs() []string {
 }
 
 // openResources is the machine's resource side with this user's terminal holder under it,
-// started, watched and bounded by this engine for as long as ctx lasts.
-func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, cfg resources.Config) (*resources.Manager, error) {
+// started, watched and bounded by this engine until ctx ends or closing is called. Closing
+// waits for the watch to end before the resource side closes: the watch writes the holder's
+// status into the state directory, and a write still under way when the engine has let go of
+// that directory leaves a temporary file behind.
+func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, cfg resources.Config) (m *resources.Manager, closing func(), err error) {
 	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
 	cfg.Holder = holder
-	m, err := resources.New(ctx, cfg)
+	m, err = resources.New(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Only now: the resource side is to hear of every run of the holder, the first included.
-	go holder.Run(ctx)
-	return m, nil
+	hctx, stop := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		holder.Run(hctx)
+	}()
+	return m, func() {
+		stop()
+		<-watched
+		m.Close()
+	}, nil
 }
