@@ -794,6 +794,56 @@ t('keys and the mouse send what xterm.js sends, mode by mode', ['input'], async 
     ok(diffs.length === 0, diffs.slice(0, 6).join('\n     '));
 });
 
+// The wheel, event by event, held to xterm.js's: a report or a cursor key an event only once
+// the steps gathered come to a line, a trackpad's small steps at a third, nothing sideways or
+// with Shift, lines and pages as they are. The steps left over carry on, as xterm.js's do.
+t('the wheel sends what xterm.js sends, its small steps gathered as xterm.js gathers them', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1015l\x1b[?1006l\x1b[?1049l\x1b[?1l';
+    const SCREENS = [
+        ['mouse read', 0, 2 | (3 << 3), '\x1b[?1000h\x1b[?1006h'],
+        ['mouse read, bytes', 64, 3, '\x1b[?1049h\x1b[?1002h'],
+        ['presses only, alternate screen', 64 | 16, 1, '\x1b[?1049h\x1b[?9h'],
+        ['alternate screen', 64 | 16, 0, '\x1b[?1049h'],
+        ['alternate screen, application keys', 64 | 16 | 1, 0, '\x1b[?1049h\x1b[?1h'],
+        ['primary screen', 0, 0, ''],
+    ];
+    const ev = (n, init) => Array.from({ length: n }, () => ({ deltaY: 0, ...init }));
+    const WHEELS = [
+        ['sideways', ev(10, { deltaX: 20 })],
+        ['trackpad 30 x 2 px', ev(30, { deltaY: 2 })],
+        ['trackpad 30 x -7 px', ev(30, { deltaY: -7 })],
+        ['one notch of 100 px', ev(1, { deltaY: 100 })],
+        ['three notches of -120 px', ev(3, { deltaY: -120 })],
+        ['Shift', ev(5, { deltaY: 100, shiftKey: true })],
+        ['Ctrl, small steps', ev(10, { deltaY: 3, ctrlKey: true })],
+        ['Alt, small steps', ev(10, { deltaY: -3, altKey: true })],
+        ['lines', ev(4, { deltaY: 3, deltaMode: 1 })],
+        ['a third of a line', ev(4, { deltaY: 0.3, deltaMode: 1 })],
+        ['a page', ev(2, { deltaY: -1, deltaMode: 2 })],
+        ['pixels after lines', [...ev(1, { deltaY: 1, deltaMode: 1 }), ...ev(12, { deltaY: 4 })]],
+    ];
+    const keys = (b) => (String.fromCharCode(...b).match(/\x1b/g) ?? []).length;
+    const diffs = [];
+    let cases = 0;
+    for (const [sname, modes, mouse, seqs] of SCREENS) {
+        await p.evaluate(([m, mo, s]) => window.__I.set(m, mo, s), [modes, mouse, OFF + seqs]);
+        // The rows' cells, which a report's cell is read from, are the frame's once it is drawn.
+        await p.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
+        for (const [wname, evs] of WHEELS) {
+            const o = await p.evaluate((evs) => {
+                for (const e of evs) window.__I.mouse('wheel', 2, 2, e);
+                return window.__I.take();
+            }, evs);
+            cases++;
+            if (JSON.stringify(o.ref) !== JSON.stringify(o.rows)) diffs.push(`${sname}, ${wname}: xterm ${keys(o.ref)} ${JSON.stringify(String.fromCharCode(...o.ref).slice(0, 24))}, rows ${keys(o.rows)} ${JSON.stringify(String.fromCharCode(...o.rows).slice(0, 24))}`);
+        }
+    }
+    note(`${cases} cases, ${diffs.length} differ`);
+    ok(diffs.length === 0, diffs.slice(0, 8).join('\n     '));
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {

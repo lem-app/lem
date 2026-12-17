@@ -773,22 +773,56 @@ export class RowsView {
         if (b !== null) this.send(0, b);
     }
 
+    // The wheel, as xterm.js 6 takes it. A program that reads presses and releases gets one
+    // report an event, and on the alternate screen, which has no history to scroll, a program
+    // gets one cursor key an event; either only once the steps gathered (wheelSteps) come to a
+    // line. On the primary screen the wheel is term.js's history view's, which takes it before
+    // this; there is nothing of the program's to scroll.
     wheel(e) {
         const r = this.r;
         if (r === null || this.view) return;
         const v = r.view;
-        const lines = Math.trunc(e.deltaY / Math.max(1, r.m.ch / r.m.scale)) || Math.sign(e.deltaY);
-        let b = null;
-        if ((v.mouse & 7) !== 0 && !e.shiftKey) {
+        // Presses only (X10) take no wheel: xterm.js then treats it as it would with no mouse.
+        if ((v.mouse & 7) >= 2) {
+            // Every wheel event over a program that takes the wheel is the program's, whether
+            // or not it comes to a report: the page under it never scrolls.
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.deltaY === 0 || this.wheelSteps(e) === 0) return;
             // A wheel event's point is moved into the laid-out grid when term.js draws it scaled.
             const { x, y } = r.cellAt(e.clientX, e.clientY, true);
-            b = mouseReport(v.mouse, 'wheel', lines < 0 ? 64 : 65, 0, x, y, e);
-        } else if ((v.modes & Modes.altScreen) !== 0 && (v.modes & Modes.altScroll) !== 0) {
-            b = wheelKeys(lines, (v.modes & Modes.cursorKeys) !== 0);
+            const b = mouseReport(v.mouse, 'wheel', e.deltaY < 0 ? 64 : 65, 0, x, y, e);
+            if (b !== null) this.send(0, b);
+            return;
         }
-        if (b === null) return;
+        if ((v.modes & Modes.altScreen) === 0 || e.deltaY === 0) return;
         e.preventDefault();
         e.stopPropagation();
-        this.send(0, b);
+        if (this.wheelSteps(e) === 0) return;
+        this.send(0, wheelKeys(e.deltaY < 0 ? -1 : 1, (v.modes & Modes.cursorKeys) !== 0));
+    }
+
+    // wheelSteps is the lines an event of the wheel comes to, as xterm.js counts them: none
+    // sideways or with Shift; pixels in xterm.js's cell, a trackpad's small steps at a third,
+    // the rest kept for the next event; lines as they are; a page the screen's rows. Alt and
+    // Ctrl scroll faster by the terminal's own option.
+    wheelSteps(e) {
+        if (e.deltaY === 0 || e.shiftKey) return 0;
+        const o = this.term.options;
+        const sens = o.scrollSensitivity ?? 1;
+        let n = e.deltaY * (e.altKey || e.ctrlKey ? (o.fastScrollSensitivity ?? 5) * sens : sens);
+        if (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+            const core = this.term._core;
+            const dev = core?._renderService?.dimensions?.device?.cell?.height;
+            const cell = dev ? dev / (core?._coreBrowserService?.dpr ?? (window.devicePixelRatio || 1)) : this.r.m.ch / this.r.m.scale;
+            n /= cell;
+            if (Math.abs(e.deltaY) < 50) n *= 0.3;
+            this.wheelPart = (this.wheelPart ?? 0) + n;
+            n = Math.trunc(this.wheelPart);
+            this.wheelPart %= 1;
+        } else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+            n *= this.r.view.rows;
+        }
+        return n;
     }
 }
