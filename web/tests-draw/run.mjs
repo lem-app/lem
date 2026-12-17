@@ -907,6 +907,98 @@ t('a link opens on its release over the same link, and over a program that reads
     }
 });
 
+// What a machine sends the page holds only as asked and to a bound, and the page never throws
+// on it (term.js returns a DAT's credit after the rows took it).
+t('what a machine sends is held only as asked and to a bound, and never throws', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const r = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const box = document.createElement('div');
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5 });
+        term.open(box);
+        const writes = [];
+        const write = term.write.bind(term);
+        term.write = (s, cb) => (writes.push(typeof s === 'string' ? s.length : s.byteLength), write(s, cb));
+        const shown = [], sent = [];
+        const rv = new RowsView({ term, el: box, send: (tag, b) => sent.push([tag, ...b]), hooks: { findShow: (s) => shown.push(s) } });
+        rv.start(false);
+        const out = { threw: [] };
+        const take = (what, d) => {
+            try {
+                if (rv.data(d) !== true) out.threw.push(`${what}: not taken`);
+            } catch (e) {
+                out.threw.push(`${what}: ${e.name}: ${e.message}`);
+            }
+        };
+        const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+        // Copies too long to take, ten every 20 ms for two seconds: never 50 ms without one.
+        for (let i = 0; i < 100; i++) {
+            for (let k = 0; k < 10; k++) take('a copy too long', Uint8Array.of(12, 3));
+            await sleep(20);
+        }
+        out.writesDuring = writes.length;
+        out.longestWrite = Math.max(0, ...writes);
+        // A copy whose bytes are not UTF-8, then one that is.
+        take('a copy not UTF-8', Uint8Array.of(12, 1, 0xff, 0xfe));
+        take('a copy', Uint8Array.of(12, 1, 0x68, 0x69));
+        await sleep(100);
+        out.copyWritten = writes.length > out.writesDuring;
+        // An answer's pieces nobody asked for, 64 MiB of them, never a last one; then a find,
+        // and its answer of one hit.
+        const uv = (o, x) => {
+            for (; x >= 0x80; x = Math.floor(x / 0x80)) o.push((x % 0x80) | 0x80);
+            o.push(x);
+        };
+        const found = (id, more, hits, last = true) => {
+            const o = [6, last ? 1 : 0, 1, 2];
+            uv(o, id);
+            o.push(1, 0, 0, 0, 0, 0, 0, 0);
+            uv(o, 0);
+            o.push(0);
+            uv(o, 0);
+            uv(o, 100000);
+            o.push(more ? 1 : 0);
+            uv(o, hits.length);
+            for (const h of hits) {
+                uv(o, h);
+                uv(o, 0);
+                uv(o, h);
+                uv(o, 1);
+            }
+            return Uint8Array.from(o);
+        };
+        const piece = new Uint8Array(32768);
+        piece[0] = 6;
+        for (let i = 0; i < 2048; i++) take('a piece nobody asked for', piece);
+        rv.searcher.findNext('needle');
+        take('a find\'s answer', found(rv.findId, false, [500]));
+        out.afterUnasked = shown.at(-1)?.resultCount ?? null;
+        // A find whose machine says there are more hits, and more, past any bound.
+        rv.searcher.clearDecorations();
+        rv.searcher.findNext('other');
+        const id = rv.findId;
+        for (let i = 0; i < 20; i++) take('hits', found(id, true, Array.from({ length: 512 }, (_, k) => 90000 - i * 512 - k)));
+        out.hits = shown.at(-1)?.resultCount ?? null;
+        out.stopped = sent.filter(([tag, , kind, ask]) => tag === 6 && kind === 3 && ask === id).length;
+        try {
+            rv.flush();
+        } catch (e) {
+            out.threw.push(`flush: ${e.name}: ${e.message}`);
+        }
+        return out;
+    });
+    note(JSON.stringify(r));
+    ok(r.threw.length === 0, r.threw.slice(0, 3).join('; '));
+    ok(r.writesDuring > 0, 'copies held for as long as more came');
+    ok(r.longestWrite < 1 << 20, `${r.longestWrite} characters written at once`);
+    ok(r.copyWritten, 'the copy after one not UTF-8 never came');
+    ok(r.afterUnasked === 1, `the find after pieces nobody asked for: ${r.afterUnasked} hits`);
+    ok(r.hits !== null && r.hits <= 1000, `${r.hits} hits kept`);
+    ok(r.stopped >= 1, 'the machine was not told to stop the find');
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {
