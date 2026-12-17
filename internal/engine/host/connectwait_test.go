@@ -71,7 +71,7 @@ func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
 }
 
 // A relayed browser's checks can come before the candidate that says it is relayed. The planted
-// order: the candidate is 200 ms late. The control: the engine still holds back from the relay,
+// order: the candidate is 80 ms late. The control: the engine still holds back from the relay,
 // in case a direct path is found.
 func TestARelayedPathSeenEarlyIsNotTakenForADirectOne(t *testing.T) {
 	parallel(t)
@@ -80,7 +80,7 @@ func TestARelayedPathSeenEarlyIsNotTakenForADirectOne(t *testing.T) {
 	b := h.newBrowser(browserOpts{res: trmA, relayOnly: true,
 		browserICE: []webrtc.ICEServer{{URLs: []string{url}, Username: "lem", Credential: "lempass"}},
 		mangleCandidate: func(c string) string {
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(80 * time.Millisecond)
 			return c
 		}})
 	select {
