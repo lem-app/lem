@@ -55,6 +55,9 @@ type synReply struct {
 	// The engine sends frames of the screen (wire.TagFrames) in place of snapshots: the SYN
 	// asked for them and the holder makes them.
 	Frames *framesReply `json:"frames,omitempty"`
+	// A typing attachment whose frame asked to follow the terminal's size: it is sent tag 7
+	// before its first snapshot and whenever the size changes, as a view is.
+	Follow bool `json:"follow,omitempty"`
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -62,6 +65,26 @@ type synReply struct {
 
 type terminalSizer interface {
 	Size() (cols, rows uint16)
+}
+
+type terminalFollows interface {
+	Follows() bool
+}
+
+// synBool reads a member of a terminal SYN that is true or false, or absent (def).
+func synBool(m map[string]json.RawMessage, name string, def bool) (bool, error) {
+	raw, ok := m[name]
+	if !ok {
+		return def, nil
+	}
+	switch string(bytes.TrimSpace(raw)) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default: // null included, which json.Unmarshal would let pass
+		return false, &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
+	}
 }
 
 type terminalFollower interface {
@@ -125,15 +148,14 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		}
 	}
 	// Absent means true, as before the member existed.
-	copies := true
-	if raw, ok := m["copy"]; ok {
-		switch string(bytes.TrimSpace(raw)) {
-		case "true":
-		case "false":
-			copies = false
-		default: // null included, which json.Unmarshal would let pass
-			return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
-		}
+	copies, err := synBool(m, "copy", true)
+	if err != nil {
+		return err
+	}
+	// Absent means false: a page from before it draws at its own size and is sent no size.
+	follow, err := synBool(m, "follow", false)
+	if err != nil {
+		return err
 	}
 	// Out of range becomes 0, which the resource side refuses as invalid_argument.
 	clamp := func(n int) uint16 {
@@ -149,7 +171,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	} else if ok {
 		ctx = resources.WithFrames(ctx, versions, epoch, from)
 	}
-	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, h.mode, clamp(syn.Cols), clamp(syn.Rows), copies)
+	ts, err := h.hc.a.cfg.Resources.OpenTerminalStream(ctx, h.hc.lease, h.ref, h.mode, clamp(syn.Cols), clamp(syn.Rows), copies, follow)
 	cancel()
 	if err != nil {
 		return refusalFor(err)
@@ -172,6 +194,9 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	if f, ok := ts.(terminalFrames); ok && f.CarriesFrames() {
 		reply.Frames = &framesReply{V: f.FramesVersion()}
+	}
+	if f, ok := ts.(terminalFollows); ok && h.mode != AttachView && f.Follows() {
+		reply.Follow = true
 	}
 	// Tag 7 only after the reply (synSent).
 	synSent := make(chan struct{})

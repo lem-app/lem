@@ -509,6 +509,7 @@ func main() {
 	})
 	mux.HandleFunc("/sink", sinkAPI)
 	mux.HandleFunc("/snapshot", snapshotAPI)
+	mux.HandleFunc("/follow", followAPI)
 	mux.HandleFunc("/restart", restartAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
