@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
@@ -60,10 +61,14 @@ func TestColourQueriesAreAnsweredFromTheWindowInUse(t *testing.T) {
 	defer v.Close()
 	vt := &Typist{View: *v, colours: true}
 	_ = vt.Colours(dark)
-	if _, err := v.Next(); err == nil {
-		if _, err = v.Next(); err == nil {
-			t.Fatal("a view that said colours was not refused")
-		}
+	// What was already on its way to the view comes before the end.
+	until := time.Now().Add(10 * time.Second)
+	_ = v.SetReadDeadline(until)
+	for err == nil {
+		_, err = v.Next()
+	}
+	if !time.Now().Before(until) {
+		t.Fatal("a view that said colours was not refused")
 	}
 }
 
