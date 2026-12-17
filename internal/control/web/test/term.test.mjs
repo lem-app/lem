@@ -524,6 +524,28 @@ test('the renderer: a lost context falls back to the DOM until hidden and shown,
     assert.ok(GPU.releaseAfter >= 1000 && GPU.maxLosses >= 1);
 });
 
+test("the renderer: Apple's WebKit draws with the DOM from the start and for good; Chromium and Firefox start with WebGL", () => {
+    // navigator.vendor as each browser gives it. Every browser on iOS is WebKit and says Apple.
+    const browsers = [
+        ['Safari on a Mac', 'Apple Computer, Inc.', 'dom'],
+        ['Safari on an iPhone', 'Apple Computer, Inc.', 'dom'],
+        ['Chrome on an iPhone', 'Apple Computer, Inc.', 'dom'],
+        ['Chrome on a Mac', 'Google Inc.', 'webgl'],
+        ['Firefox', '', 'webgl'],
+    ];
+    for (const [name, vendor, first] of browsers) {
+        const c = new RendererChoice({ vendor });
+        c.shown(true, 0);
+        assert.equal(c.want('dom', 0), first, name);
+        c.shown(false, 1);
+        c.shown(true, 10_000);
+        assert.equal(c.want('dom', 10_000), first, `${name}, shown again`);
+    }
+    const none = new RendererChoice();
+    none.shown(true, 0);
+    assert.equal(none.want('dom', 0), 'webgl');
+});
+
 test('a software GL is known by its name: SwiftShader, llvmpipe, softpipe, "Software", Microsoft Basic Render; real GPUs are not', () => {
     const software = [
         'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',

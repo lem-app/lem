@@ -4,6 +4,8 @@
 // The harness's GL is software (Firefox has none), so term.js picks the DOM
 // there; the WebGL paths run with the hook passing the software GL off as a
 // GPU. What is tested is the choice and the fallback, not a GPU's speed.
+// WebKit is Apple's here too (navigator.vendor), so it never asks for WebGL:
+// the WebGL paths run in Chromium, and in Firefox where it has a context.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -59,9 +61,9 @@ test.describe('as it is', () => {
     const why = await gpuWhy(f);
     test.info().annotations.push({ type: 'gpu', description: `${browserName}: ${why}` });
     expect(await renderer(f), 'WebGL on a software GL, slower than the DOM').toBe('dom');
-    // WebKit names its software GL "Apple GPU" on Linux, a mask; both are
-    // refused as software.
+    // WebKit never tries WebGL, so it has no reason to give.
     if (browserName === 'firefox') expect(why, 'Firefox here has no WebGL').toBe('none');
+    else if (browserName === 'webkit') expect(why).toBe(null);
     else expect(why).toBe('software');
     // Judged on the addon's own context, which is given back at once.
     expect(await hasContext(f), 'the software GL\'s context was kept').toBe(false);
@@ -95,11 +97,12 @@ test('where WebGL cannot be had the terminal draws with the DOM, and works', asy
 test.describe('on a GPU (the software GL passed off as one)', () => {
   test.use({ termRenderer: 'webgl' });
 
-  test('the terminal draws with WebGL where the browser gives a GPU context', async ({ page, browserName }) => {
+  test('the terminal draws with WebGL where the browser gives a GPU context, except in Apple\'s WebKit, which draws with the DOM', async ({ page, browserName }) => {
     const f = await terminal(page);
     const r = await renderer(f);
     test.info().annotations.push({ type: 'renderer', description: `${browserName}: ${r}` });
     if (browserName === 'chromium') expect(r).toBe('webgl');
+    else if (browserName === 'webkit') expect(r, 'WebKit drew with WebGL, slower there than the DOM').toBe('dom');
     else expect(['webgl', 'dom']).toContain(r);
     await page.keyboard.type('more\r');
     await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
@@ -150,6 +153,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
 
   test('the WebGL glyph atlas starts again from one page once its pages pass SLOW_GPU.atlasArea, so a flood of new glyphs cannot grow it without bound', async ({ page, browserName }) => {
     test.skip(browserName === 'firefox', 'no WebGL in Firefox here');
+    test.skip(browserName === 'webkit', 'WebKit draws with the DOM');
     test.setTimeout(240_000);
     // Counts from the frame's start: the vendored script's global is wrapped
     // as it is defined.
@@ -213,7 +217,7 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
     await expect(f.locator('.lem-test-rows')).toContainText('more-output-2');
   });
 
-  test('a terminal takes the one WebGL context it draws with, and none to ask about the GPU', async ({ page, browserName }) => {
+  test('a terminal takes the one WebGL context it draws with, and none to ask about the GPU; in WebKit none at all', async ({ page, browserName }) => {
     test.skip(browserName === 'firefox', 'no WebGL in Firefox here');
     await page.context().addInitScript(() => {
       if (location.pathname !== '/__bb/term') return;
@@ -231,8 +235,9 @@ test.describe('on a GPU (the software GL passed off as one)', () => {
       } as unknown as typeof get;
     });
     const f = await terminal(page);
-    expect(await renderer(f)).toBe('webgl');
-    expect(await f.evaluate(() => (window as unknown as { __contexts: number }).__contexts), 'contexts made to draw one terminal').toBe(1);
+    const webkit = browserName === 'webkit';
+    expect(await renderer(f)).toBe(webkit ? 'dom' : 'webgl');
+    expect(await f.evaluate(() => (window as unknown as { __contexts: number }).__contexts), 'contexts made to draw one terminal').toBe(webkit ? 0 : 1);
   });
 
   test('WebGL that falls behind a flood gives way to the DOM, for the rest of the page\'s life', async ({ page }) => {

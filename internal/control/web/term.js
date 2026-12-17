@@ -1198,11 +1198,14 @@ export const GPU = Object.freeze({ releaseAfter: 5000, maxLosses: 3 });
 
 // A context taken back because too many are open is not asked for again at once: that would take
 // another frame's.
+// In Apple's WebKit the addon was measured slower than xterm's DOM renderer, on an iPhone by tens of
+// times, so there no context is asked for at all. Its vendor is Apple's on every iOS browser (all
+// are WebKit) and Google's in Chromium on a Mac.
 export class RendererChoice {
-    constructor({ releaseAfter = GPU.releaseAfter, maxLosses = GPU.maxLosses } = {}) {
+    constructor({ releaseAfter = GPU.releaseAfter, maxLosses = GPU.maxLosses, vendor = '' } = {}) {
         this.releaseAfter = releaseAfter;
         this.maxLosses = maxLosses;
-        this.unsupported = false;
+        this.unsupported = vendor === 'Apple Computer, Inc.';
         this.losses = 0;
         this.lostThisShow = false;
         this.visible = null;
@@ -1434,7 +1437,7 @@ function main() {
     term.onWriteParsed(() => {
         if (!resyncing && term.modes.synchronizedOutputMode) term.write('\x1b[?2026l');
     });
-    const gpu = new RendererChoice();
+    const gpu = new RendererChoice({ vendor: navigator.vendor });
     const screenEl = term.element.querySelector('.xterm-screen');
     let webgl = null;
     el.dataset.renderer = 'dom';
