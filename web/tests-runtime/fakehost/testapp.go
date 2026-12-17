@@ -339,6 +339,13 @@ func (s *session) termData(id uint32, st *stream, flags uint16, payload []byte) 
 			s.send(id, 0, []byte{wire.TagFrames, 1, 0xff, 0xff, 0xff})
 			return
 		}
+		// The shell exits: its last words, then the stream's end.
+		if cmd == "exit" {
+			s.termWrite(id, echo+"logout\r\n")
+			s.framesLast(id)
+			s.send(id, flagFIN, nil)
+			return
+		}
 		if cmd == "hostile" {
 			s.termWrite(id, echo+hostileOutput)
 			return
@@ -527,6 +534,7 @@ func main() {
 	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
 		neverImage.Store(false)
 		snapshotOn.Store(false)
+		viewFrames.Store(false)
 		ignorePong.Store(false)
 		otherFp.Store(false)
 		lateICE.Store(false)

@@ -1018,6 +1018,83 @@ t('what a machine sends is held only as asked and to a bound, and never throws',
     ok(r.stopped >= 1, 'the machine was not told to stop the find');
 });
 
+// The page's words as a stream ends ('[session ended]', '[disconnected]'), where xterm.js puts
+// them: over the rows when they are drawn, for an owner and for a guest, the screen as xterm.js
+// shows it after the same output and the same words.
+t('the words as a stream ends are shown over the rows, where xterm.js shows them', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const CASES = [
+        ['an owner, the cursor at the bottom', false, ['$ ls', 'a  b  c', '$ make', 'done', '$ '], { x: 2, y: 4 }, '\r\n[session ended]\r\n'],
+        ['a guest, the cursor mid-screen', true, ['lem-rt view', '$ ', '', '', ''], { x: 2, y: 1 }, '\r\n[session ended]\r\n'],
+        ['disconnected, over a long row', false, ['0123456789012345678901234567890123456789', 'x', '', '', ''], { x: 1, y: 1 }, '\r\n[disconnected]\r\n'],
+        ['a narrow screen', false, ['$ ', '', '', '', ''], { x: 2, y: 0 }, '\r\n[session ended]\r\n', 10],
+        ['before any frame', false, null, null, '\r\n[session ended]\r\n'],
+    ];
+    const diffs = [];
+    for (const [name, view, text, cursor, words, cols = 40] of CASES) {
+        const r = await p.evaluate(async ([view, text, cursor, words, cols]) => {
+            const { RowsView } = await import('/web/term-rows.js');
+            const { frame } = await import('/web/test/rows-enc.mjs');
+            // In sight, over the page's own terminals: one out of sight draws nothing until shown.
+            const make = () => {
+                const box = document.createElement('div');
+                box.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:200px;z-index:10;background:#000';
+                document.body.append(box);
+                const t = new window.Terminal({ cols, rows: 5 });
+                t.open(box);
+                return t;
+            };
+            const ref = make(), term = make();
+            const rv = new RowsView({ term, el: term.element.parentElement, send: () => {}, hooks: {} });
+            rv.start(view);
+            if (text !== null) {
+                const f = frame({ cols, rows: 5, cursor: { ...cursor, flags: 5, shape: 1 }, lines: text.map((t, y) => ({ y, runs: [{ text: t }] })).filter((l) => l.runs[0].text !== '') });
+                const dat = new Uint8Array(f.length + 2);
+                dat.set([10, 1]);
+                dat.set(f, 2);
+                rv.data(dat);
+                // The same screen in xterm.js: the rows, then the cursor where the frame has it.
+                await new Promise((res) => ref.write(text.map((t, y) => `\x1b[${y + 1};1H${t}`).join('') + `\x1b[${cursor.y + 1};${cursor.x + 1}H`, res));
+            }
+            rv.note(words);
+            await new Promise((res) => ref.write(words, res));
+            // The screen reader's text, which the runtime's specs read, follows the draw by 250 ms.
+            await new Promise((res) => setTimeout(res, 500));
+            const b = ref.buffer.active;
+            const want = [];
+            for (let y = 0; y < 5; y++) want.push(b.getLine(b.viewportY + y).translateToString(true).replace(/\s+$/, ''));
+            const got = [...rv.r.root.querySelector('[role=document]').children].map((e) => (e.textContent ?? '').replace(/\s+$/, ''));
+            const out = { want, got, wantCursor: [b.cursorX, b.cursorY], gotCursor: [rv.r.view.cursor.x, rv.r.view.cursor.y], ask: rv.ask(), after: null };
+            // A stream opened again builds on the machine's last frame, and its first frame is
+            // read onto the machine's rows: the words go with it.
+            if (text !== null) {
+                const f = frame({ key: false, seq: 2, base: 1, cols, rows: 5, cursor: { ...cursor, flags: 5, shape: 1 }, lines: [{ y: 0, runs: [{ text: 'next' }] }] });
+                const dat = new Uint8Array(f.length + 2);
+                dat.set([10, 1]);
+                dat.set(f, 2);
+                rv.data(dat);
+                await new Promise((res) => setTimeout(res, 500));
+                out.after = [...rv.r.root.querySelector('[role=document]').children].map((e) => (e.textContent ?? '').replace(/\s+$/, ''));
+                out.machine = ['next', ...text.slice(1)].map((t) => t.replace(/\s+$/, ''));
+            }
+            rv.stop();
+            for (const t of [ref, term]) {
+                const box = t.element.parentElement;
+                t.dispose();
+                box.remove();
+            }
+            return out;
+        }, [view, text, cursor, words, cols]);
+        if (JSON.stringify(r.want) !== JSON.stringify(r.got)) diffs.push(`${name}: xterm ${JSON.stringify(r.want)}, rows ${JSON.stringify(r.got)}`);
+        if (JSON.stringify(r.wantCursor) !== JSON.stringify(r.gotCursor)) diffs.push(`${name}: cursor xterm ${r.wantCursor}, rows ${r.gotCursor}`);
+        if (text !== null && r.ask.from?.seq !== 1) diffs.push(`${name}: a stream opened again asks ${JSON.stringify(r.ask)}, not from the machine's frame`);
+        if (r.after !== null && JSON.stringify(r.after) !== JSON.stringify(r.machine)) diffs.push(`${name}: the next frame shows ${JSON.stringify(r.after)}, not ${JSON.stringify(r.machine)}`);
+        note(`${name}: ${JSON.stringify(r.got)}`);
+    }
+    ok(diffs.length === 0, diffs.join('\n     '));
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {

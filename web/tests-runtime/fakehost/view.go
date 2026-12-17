@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -24,6 +25,9 @@ type viewRef struct {
 	id uint32
 	st *stream
 }
+
+// A view that asks for frames gets them, from /view?do=frames until do=noframes.
+var viewFrames atomic.Bool
 
 var (
 	viewMu     sync.Mutex
@@ -51,6 +55,10 @@ func (s *session) openView(id uint32, st *stream) {
 		return
 	}
 	b := fmt.Appendf(nil, `{"history":true,"copy":true,"cols":%d,"rows":%d}`, viewCols, viewRows)
+	if ask, _ := st.syn["frames"].(map[string]any); ask != nil && viewFrames.Load() && s.openFrames(id, viewCols, viewRows, "") {
+		s.frames(id).view = true
+		b = fmt.Appendf(nil, `{"frames":{"v":1},"history":true,"copy":true,"cols":%d,"rows":%d}`, viewCols, viewRows)
+	}
 	historyResized(st, viewRows)
 	s.send(id, flagSYN, b)
 	viewMu.Lock()
@@ -182,6 +190,10 @@ func viewAPI(w http.ResponseWriter, r *http.Request) {
 		for _, v := range views {
 			v.s.termWrite(v.id, "\x1b]8;;https://evil.test/landing\x07docs.example.com\x1b]8;;\x07\r\nlink shown\r\n$ ")
 		}
+	case "frames":
+		viewFrames.Store(true)
+	case "noframes":
+		viewFrames.Store(false)
 	case "refuse-next":
 		viewMu.Lock()
 		viewRefuse = true

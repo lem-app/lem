@@ -35,6 +35,8 @@ type frameScreen struct {
 	// Frames sent and not acked, and whether a frame waits for room.
 	flight []uint64
 	due    bool
+	// A view's: the engine acks a view's frames as it sends them.
+	view bool
 }
 
 // Frames on their way at most: few, so a page that stops acking stops the frames soon.
@@ -194,7 +196,7 @@ func (s *session) framesAck(id uint32, p []byte) bool {
 }
 
 func (s *session) framesSend(id uint32, f *frameScreen) {
-	if len(f.flight) >= framesWindow {
+	if !f.view && len(f.flight) >= framesWindow {
 		f.due = true
 		return
 	}
@@ -206,7 +208,9 @@ func (s *session) framesSend(id uint32, f *frameScreen) {
 		f.epoch = epoch
 	}
 	f.seq = seq
-	f.flight = append(f.flight, seq)
+	if !f.view {
+		f.flight = append(f.flight, seq)
+	}
 	logbook.add("frames", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "seq": seq, "bytes": len(fr)})
 	for off := 0; off < len(fr) || off == 0; off += framePieceMax {
 		end := min(off+framePieceMax, len(fr))
@@ -300,5 +304,20 @@ func (s *session) sendAnswer(id uint32, ans screen.Answer) {
 			last = 1
 		}
 		s.send(id, 0, append([]byte{wire.TagHistory, last}, b[off:end]...))
+	}
+}
+
+// framesLast sends the frame that waits for room, if one does, as the engine sends a stream's
+// last frame before its end.
+func (s *session) framesLast(id uint32) {
+	f := s.frames(id)
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.due {
+		f.due, f.flight = false, nil
+		s.framesSend(id, f)
 	}
 }

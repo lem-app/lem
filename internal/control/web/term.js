@@ -3421,6 +3421,12 @@ function main() {
             tellStatus(d.status);
         });
     };
+    // The page's own words as a stream ends, where the person sees them: over the rows when
+    // they are drawn, as xterm.js's screen is hidden under them.
+    const ended = (text) => {
+        term.write(text);
+        rowsView?.note(text);
+    };
     const streamData = (f, credited = false) => {
         if (stream.held !== null) {
             holdFrame(stream, f);
@@ -3531,7 +3537,7 @@ function main() {
             if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
             snapshotEnd(false);
             stream = null;
-            term.write('\r\n[session ended]\r\n');
+            ended('\r\n[session ended]\r\n');
         }
     };
     // A later connection may be offered the other mode, so each undoes the other.
@@ -3726,7 +3732,7 @@ function main() {
                     if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
                     snapshotEnd(false);
                     stream = null;
-                    term.write('\r\n[session ended]\r\n');
+                    ended('\r\n[session ended]\r\n');
                 }
             },
             onSessionEnd() {
@@ -3735,7 +3741,7 @@ function main() {
                 closeHistory();
                 askAt = null;
                 snapshotEnd(false);
-                if (stream !== null) term.write('\r\n[disconnected]\r\n');
+                if (stream !== null) ended('\r\n[disconnected]\r\n');
                 stream = null;
             },
         },
