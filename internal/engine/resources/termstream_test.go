@@ -281,9 +281,26 @@ func TestTwoTypistsOfDifferentSizes(t *testing.T) {
 	}
 }
 
-// An attachment that has ended and is not yet dropped types no more: a resize of the one still
-// attached is taken at once, however recent the ended one's turn was.
-func TestAnEndedAttachmentHoldsNoTurnToSize(t *testing.T) {
+// endedNotDropped ends s and puts it back in the manager's list, as it is between its end and
+// its drop, once its run has dropped it and left the live ones.
+func (e *env) endedNotDropped(id string, s *TermStream, live int) {
+	e.t.Helper()
+	_ = s.Close()
+	if !eventually(10*time.Second, func() bool { return len(e.m.streamsOf(id)) == live }) {
+		e.t.Fatal("the ended attachment was never dropped")
+	}
+	e.m.addStream(s)
+}
+
+func (e *env) giveTurn(id string, s *TermStream, at time.Time) {
+	e.m.tsMu.Lock()
+	defer e.m.tsMu.Unlock()
+	e.m.sizing[id] = sizeTurn{s: s, at: at}
+}
+
+// An attachment that has ended and is not yet dropped is no other typist: typed in a moment
+// ago, it does not keep a frame that only resizes from sizing the terminal.
+func TestAnEndedAttachmentIsNoTypistInUse(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	e.m.hooks.reassertGap = time.Hour
@@ -293,15 +310,37 @@ func TestAnEndedAttachmentHoldsNoTurnToSize(t *testing.T) {
 	if e.size(id) != [2]uint16{90, 25} {
 		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
 	}
-	_ = sb.Close()
-	if !eventually(10*time.Second, func() bool { return len(e.m.streamsOf(id)) == 1 }) {
-		t.Fatal("the ended attachment was never dropped")
-	}
-	// As it is between its end and its drop.
-	e.m.addStream(sb)
+	e.endedNotDropped(id, sb, 1)
+	// Its turn long past, so only its typing could hold the size.
+	e.giveTurn(id, sb, time.Now().Add(-2*time.Hour))
+	sb.mu.Lock()
+	sb.userInputAt = time.Now()
+	sb.mu.Unlock()
 	sa.Resize(120, 40)
 	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
 		t.Fatalf("resized to 120x40 with the other attachment ended: the holder says %v", e.size(id))
+	}
+}
+
+// The turn of an attachment that has ended is over: with a third frame attached and not
+// typing, a resize is not held for the rest of the ended one's gap.
+func TestAnEndedAttachmentHoldsNoTurnToSize(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.hooks.reassertGap = time.Hour
+	id := e.createTerminal("t")
+	sa := e.attachAt(id, provider.AttachControl, 100, 30)
+	sb := e.attachAt(id, provider.AttachControl, 90, 25)
+	// Attached within the second's gap: the terminal keeps the second's size.
+	e.attachAt(id, provider.AttachControl, 80, 24)
+	if e.size(id) != [2]uint16{90, 25} {
+		t.Fatalf("the second frame attached at 90x25; the holder says %v", e.size(id))
+	}
+	e.endedNotDropped(id, sb, 2)
+	e.giveTurn(id, sb, time.Now())
+	sa.Resize(120, 40)
+	if !eventually(10*time.Second, func() bool { return e.size(id) == [2]uint16{120, 40} }) {
+		t.Fatalf("resized to 120x40 with the turn's holder ended: the holder says %v", e.size(id))
 	}
 }
 
