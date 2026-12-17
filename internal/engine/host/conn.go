@@ -33,6 +33,14 @@ const (
 	// As ICE-controlling agent the host withholds nominating a relay pair for 8 s so a
 	// direct pair can win.
 	relayAcceptanceMinWait = 8 * time.Second
+	// A browser's address that a STUN server told of is a direct path: nothing better is worth
+	// the library's half second, which every opening of a terminal would wait.
+	srflxAcceptanceMinWait = 0
+	// One seen before it was signalled may be a relay's, and counts as that only once the
+	// candidate arrives: time for that, and no more. On a local network it is all there is of a
+	// browser that hides its address behind an mDNS name, so the library's whole second would be
+	// waited there each time.
+	prflxAcceptanceMinWait = 300 * time.Millisecond
 	iceMaxBindingRequests  = 40
 )
 
@@ -291,6 +299,8 @@ func (hc *hostConn) newPeerConnection(cert webrtc.Certificate, servers []wire.IC
 	} else {
 		se.SetRelayAcceptanceMinWait(relayAcceptanceMinWait)
 	}
+	se.SetSrflxAcceptanceMinWait(srflxAcceptanceMinWait)
+	se.SetPrflxAcceptanceMinWait(prflxAcceptanceMinWait)
 	se.SetICEMaxBindingRequests(iceMaxBindingRequests)
 	// No mDNS socket: nothing on the local network reaches the engine by a well-known port.
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
