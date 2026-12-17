@@ -749,6 +749,11 @@ export class RowsView {
         if (r === null || this.view || (r.view.mouse & 7) === 0 || e.shiftKey || (MAC && e.altKey)) return;
         // A finger on a layer over the rows is the layer's.
         if (e.pointerType === 'touch' && !r.root.contains(e.target)) return;
+        // Its links still show and open, as xterm.js's do over such a program: the rows' own
+        // handlers see none of these events.
+        if (kind === 'down') r.linkPress(e);
+        else if (kind === 'up') r.linkRelease(e);
+        else r.linkHover(e);
         const { x, y } = r.cellAt(e.clientX, e.clientY);
         const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
         e.stopPropagation();

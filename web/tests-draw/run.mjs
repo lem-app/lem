@@ -842,6 +842,69 @@ t('the wheel sends what xterm.js sends, its small steps gathered as xterm.js gat
     ok(diffs.length === 0, diffs.slice(0, 8).join('\n     '));
 });
 
+// A link opens as on xterm.js: on the release over the link pressed, not on the press, and
+// over a program that reads the mouse too, which is still sent the click.
+t('a link opens on its release over the same link, and over a program that reads the mouse', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const g = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:200px';
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5, fontFamily: 'monospace', fontSize: 14 });
+        term.open(box);
+        const L = (window.__L = { opened: [], sent: [] });
+        const rv = new RowsView({
+            term, el: box,
+            send: (tag, b) => tag === 0 && L.sent.push(String.fromCharCode(...b)),
+            hooks: { links: { activate: (e, uri) => (e.ctrlKey || e.metaKey) && L.opened.push(uri), hover() {}, leave() {} } },
+        });
+        rv.start(false);
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        let seq = 0;
+        L.show = async (mouse) => {
+            const f = frame({ seq: ++seq, cols: 40, rows: 5, mouse, links: ['https://a.example/', 'https://b.example/'],
+                lines: [{ y: 1, runs: [{ link: 1, text: 'aaaaaaaa' }, { text: '  ' }, { link: 2, text: 'bbbbbbbb' }] }] });
+            const dat = new Uint8Array(f.length + 2);
+            dat.set([10, 1]);
+            dat.set(f, 2);
+            rv.data(dat);
+            await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        };
+        await L.show(0);
+        const b = rv.r.root.getBoundingClientRect();
+        return { left: b.left, top: b.top, cw: b.width / 40, ch: b.height / 5 };
+    });
+    const at = (x, y) => [g.left + (x + 0.5) * g.cw, g.top + (y + 0.5) * g.ch];
+    const L = () => p.evaluate(() => ({ opened: window.__L.opened.slice(), sent: window.__L.sent.slice() }));
+    const click = async (from, to) => {
+        await p.mouse.move(...at(...from));
+        await p.keyboard.down('Control');
+        await p.mouse.down();
+        const pressed = (await L()).opened.length;
+        await p.mouse.move(...at(...to), { steps: 3 });
+        await p.mouse.up();
+        await p.keyboard.up('Control');
+        return pressed;
+    };
+    for (const [name, mouse] of [['no mouse', 0], ['a program reads the mouse', 2 | (3 << 3)]]) {
+        await p.evaluate((m) => window.__L.show(m), mouse);
+        await p.evaluate(() => { window.__L.opened.length = 0; window.__L.sent.length = 0; });
+        const pressed = await click([2, 1], [5, 1]);
+        const one = await L();
+        ok(pressed === 0, `${name}: opened on the press`);
+        ok(JSON.stringify(one.opened) === '["https://a.example/"]', `${name}: pressed and let go on the link, opened ${JSON.stringify(one.opened)}`);
+        await click([2, 1], [13, 1]);
+        ok((await L()).opened.length === 1, `${name}: let go over another link, and it opened`);
+        await click([2, 1], [30, 3]);
+        ok((await L()).opened.length === 1, `${name}: let go off the link, and it opened`);
+        const sent = (await L()).sent.join('');
+        if (mouse) ok(sent.includes('\x1b[<16;3;2M') && sent.includes('m'), `${name}: the program was not sent the click: ${JSON.stringify(sent)}`);
+        note(`${name}: ${JSON.stringify((await L()).opened)}`);
+    }
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {
