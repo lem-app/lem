@@ -187,13 +187,15 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      # The shipped part's server and trust end here: the install part
-      # serves its own releases on the same port with a CA of its own.
-      - name: The shipped part's release server stopped, its test CA no longer trusted
+      # The shipped part's server ends here: the install part serves its own
+      # releases on the same port. Its test CA stays trusted on this
+      # throwaway VM (removing trust asks for a password and waits); the
+      # install part's server has a CA of its own, which nothing trusts.
+      - name: The shipped part's release server stopped
         if: always()
+        timeout-minutes: 2
         run: |
           pkill -f "$RUNNER_TEMP/shipped-fixture serve" || true
-          sudo -n security remove-trusted-cert -d "$RUNNER_TEMP/shipped-tls/ca.crt" 2>/dev/null || true
           for _ in $(seq 1 50); do nc -z 127.0.0.1 8443 2>/dev/null || break; sleep 0.2; done
           ! nc -z 127.0.0.1 8443 2>/dev/null || { echo "::error::the shipped part's server still holds 8443"; exit 1; }
 
