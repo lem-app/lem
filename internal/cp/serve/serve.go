@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -52,6 +53,9 @@ type Server struct {
 	o       Options
 	build   string
 	runtime map[string][]byte
+	// The runtime's files compressed, where that pays, and the dashboard's as they are asked for.
+	gz      map[string][]byte
+	assets  sync.Map
 	dashCSP string
 	frameD  string
 	splice  *strings.Replacer
@@ -60,7 +64,7 @@ type Server struct {
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
 
 func New(o Options) (*Server, error) {
-	s := &Server{o: o, runtime: map[string][]byte{}, frameD: o.PublicOrigin}
+	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, frameD: o.PublicOrigin}
 	if o.RuntimeDir != "" {
 		if err := s.loadRuntime(); err != nil {
 			return nil, err
@@ -126,6 +130,9 @@ func (s *Server) loadRuntime() error {
 			b = []byte(s.splice.Replace(string(b)))
 		}
 		s.runtime[n] = b
+		if z := zipped(n, b); z != nil {
+			s.gz[n] = z
+		}
 	}
 	return nil
 }
@@ -341,6 +348,14 @@ func (s *Server) runtimeFile(w http.ResponseWriter, r *http.Request, prefix, nam
 	if s.o.OwnTab {
 		etag = `"` + s.build + `-t"`
 	}
+	if z := s.gz[name]; z != nil {
+		h.Set("Vary", "Accept-Encoding")
+		if takesGzip(r) {
+			h.Set("Content-Encoding", "gzip")
+			// Other bytes, so another validator.
+			b, etag = z, strings.TrimSuffix(etag, `"`)+`-gz"`
+		}
+	}
 	h.Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
@@ -468,6 +483,13 @@ func (s *Server) Dashboard(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", contentType(clean))
 	if strings.HasPrefix(clean, "/assets/") {
 		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		if z := s.asset(clean, fi.ModTime(), b); z != nil {
+			h.Set("Vary", "Accept-Encoding")
+			if takesGzip(r) {
+				h.Set("Content-Encoding", "gzip")
+				b = z
+			}
+		}
 	} else {
 		h.Set("Cache-Control", "no-cache")
 	}
