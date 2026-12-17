@@ -794,6 +794,56 @@ t('keys and the mouse send what xterm.js sends, mode by mode', ['input'], async 
     ok(diffs.length === 0, diffs.slice(0, 6).join('\n     '));
 });
 
+// A screen of a link a cell, or of 31 marks a cell, at 167x46: read, drawn and acked within a
+// few tens of ms, where it once rebuilt itself until the stack overflowed and froze the page.
+t('a screen of a link or a cluster a cell is drawn at once', ['dom', 'webgl'], async ({ p, kind, note }) => {
+    const id = await mount(p, { renderer: kind });
+    const res = await p.evaluate(async ([id]) => {
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const r = window.__T.r[id];
+        const COLS = 167, ROWS = 46, out = {};
+        let seq = 0;
+        for (const what of ['links', 'clusters']) {
+            const frames = [];
+            let k = 0;
+            // Links come 256 a frame at most: the screen in frames of a row and a half.
+            for (let y0 = 0; y0 < ROWS;) {
+                const links = [], lines = [];
+                for (let y = y0; y < ROWS && (what === 'clusters' || links.length + COLS <= 256); y++, y0++) {
+                    const runs = [];
+                    for (let x = 0; x < COLS; x++, k++) {
+                        if (what === 'links') {
+                            links.push(`http://a/${k}`);
+                            runs.push({ link: links.length, text: 'x' });
+                        } else {
+                            let t = 'a';
+                            for (let j = 0; j < 31; j++) t += `\x03${String.fromCodePoint(0x300 + ((j === 0 ? k % 100 : j === 1 ? Math.floor(k / 100) : j) % 112))}`;
+                            runs.push({ text: t });
+                        }
+                    }
+                    lines.push({ y, runs });
+                }
+                seq++;
+                frames.push(frame({ seq, ...(frames.length ? { key: false, base: seq - 1 } : {}), cols: COLS, rows: ROWS, links, lines }));
+            }
+            const t0 = performance.now();
+            for (const f of frames) if (!r.apply(f)) throw new Error('refused');
+            r.frame();
+            out[what] = { ms: Math.round(performance.now() - t0), acked: window.__T.drawn[id] === r.view.seq, last: r.cells.text(r.cells.cols * r.cells.rows - 1) };
+        }
+        return out;
+    }, [id]);
+    note(JSON.stringify(res));
+    // WebGL draws each of the 7,682 different clusters into its atlas, a glyph at a time: its
+    // bound is that of a page that answers, not of a fast one.
+    const most = kind === 'webgl' ? 2000 : 250;
+    for (const [w, v] of Object.entries(res)) {
+        ok(v.acked, `${w}: not acked`);
+        ok(v.ms < most, `${w}: ${v.ms} ms`);
+    }
+    ok(res.clusters.last.length === 32, `the last cell holds ${res.clusters.last.length} characters`);
+});
+
 async function runTests(browsers, filter) {
     const results = [];
     for (const bname of browsers) {

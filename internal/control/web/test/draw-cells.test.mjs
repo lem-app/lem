@@ -155,3 +155,59 @@ test('the tables of clusters and links are bounded, and start again when full', 
     }
     assert.ok(c.epoch > 0, 'the table never filled');
 });
+
+// A screen of more links or clusters than the tables used to hold rebuilt itself until the stack
+// overflowed: nothing drawn, no ack, the machine stopped. A screen is read in one pass, whatever
+// it holds, and keeps every link and mark it fits.
+test('a screen of a link a cell, or of a cluster of 31 marks a cell, is read once and quickly', () => {
+    const links = [], lines = [];
+    let k = 0;
+    for (let y = 0; y < 24; y++) {
+        const runs = [];
+        for (let x = 0; x < 80; x++) {
+            links.push(`http://a/${k}`);
+            runs.push({ link: ++k, text: 'x' });
+        }
+        lines.push({ y, runs });
+    }
+    // Links come at most 256 a frame: the screen over eight frames, the last naming them all.
+    const { v, c, read } = reader();
+    let t0 = performance.now();
+    for (let f = 0; f < 8; f++) {
+        const part = lines.slice(f * 3, f * 3 + 3);
+        const ls = part.flatMap((l) => l.runs.map((r) => links[r.link - 1]));
+        read(frame({ seq: f + 1, ...(f ? { key: false, base: f } : {}), cols: 80, rows: 24, links: ls,
+            lines: part.map((l) => ({ y: l.y, runs: l.runs.map((r, i) => ({ link: i + 1, text: r.text })) })) }));
+    }
+    assert.ok(performance.now() - t0 < 500, `links: ${performance.now() - t0} ms`);
+    assert.equal(checkCells(v, c), null);
+
+    const r2 = reader();
+    const marks = [];
+    k = 0;
+    for (let y = 0; y < 24; y++) {
+        const runs = [];
+        for (let x = 0; x < 80; x++, k++) {
+            let s = 'a';
+            for (let j = 0; j < 31; j++) s += `\x03${String.fromCodePoint(0x300 + ((j === 0 ? k % 100 : j === 1 ? Math.floor(k / 100) : j) % 112))}`;
+            runs.push({ text: s });
+        }
+        marks.push({ y, runs });
+    }
+    t0 = performance.now();
+    r2.read(frame({ seq: 1, cols: 80, rows: 24, lines: marks }));
+    assert.ok(performance.now() - t0 < 500, `clusters: ${performance.now() - t0} ms`);
+    assert.equal(checkCells(r2.v, r2.c), null);
+});
+
+test('a table that fills while a screen is rebuilt drops what does not fit, and does not rebuild again', () => {
+    const { v, c, read } = reader();
+    c.size(80, 24);
+    c.clusterMax = 100;
+    const lines = [];
+    for (let y = 0; y < 24; y++) lines.push({ y, runs: [{ text: Array.from({ length: 80 }, (_, x) => `a\x03${String.fromCodePoint(0x300 + ((y * 80 + x) % 112))}\x03${String.fromCodePoint(0x300 + (Math.floor((y * 80 + x) / 112) % 112))}`).join('') }] });
+    read(frame({ seq: 1, cols: 80, rows: 24, lines }));
+    assert.ok(c.clusters.length <= 100);
+    assert.ok(c.epoch <= 1, `${c.epoch} rebuilds`);
+    assert.equal(c.text(0), 'à̀');
+});

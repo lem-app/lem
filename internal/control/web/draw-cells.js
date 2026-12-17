@@ -31,7 +31,9 @@ const CELL_EMPTY = 0, CELL_WIDE = 1, CELL_HEAD = 2, CELL_JOIN = 3;
 
 // A glyph key above this is a cluster of several characters, by its number.
 export const CLUSTER = 0x200000;
-const CLUSTERS_MAX = 8192, LINKS_MAX = 1024;
+// The tables hold at least this many, and never fewer than a screen's cells: one screen,
+// whatever it holds, fits in them, so a full table starts again once a screen at most.
+const CLUSTERS_MIN = 8192, LINKS_MIN = 1024;
 
 // xterm.js's default colours, so a switch between the two keeps the look.
 export const DEFAULT_THEME = Object.freeze({
@@ -121,6 +123,7 @@ export class Cells {
         this.links = [''];
         this.linkIds = new Map();
         this.epoch = 0; // counts restarts of the two tables
+        this.restarted = false; // the tables started again in this update: they do not again
         this.built = null; // the line each row was built from
         this.size(1, 1);
     }
@@ -129,6 +132,8 @@ export class Cells {
         this.cols = cols;
         this.rows = rows;
         const n = cols * rows;
+        this.clusterMax = Math.max(CLUSTERS_MIN, n + 1);
+        this.linkMax = Math.max(LINKS_MIN, n + 1);
         this.glyph = new Uint32Array(n);
         this.fg = new Uint32Array(n);
         this.bg = new Uint32Array(n);
@@ -156,6 +161,11 @@ export class Cells {
     // this.change (0 the same, 1 built, 2 copied from this.src) and says
     // whether every row was built.
     update(view, force = false) {
+        this.restarted = false;
+        return this.bring(view, force);
+    }
+
+    bring(view, force) {
         const lines = view.lines;
         const reverse = (view.modes & Modes.reverse) !== 0;
         const all = force || view.cols !== this.cols || view.rows !== this.rows || reverse !== this.reverse || this.built === null;
@@ -203,7 +213,7 @@ export class Cells {
             if (change[y] === 1) this.buildRow(y, lines[y]);
             built[y] = lines[y];
             // A table filled and started again: rows built before hold numbers of the old one.
-            if (this.epoch !== epoch) return this.update(view, true);
+            if (this.epoch !== epoch) return this.bring(view, true);
         }
         return false;
     }
@@ -242,10 +252,16 @@ export class Cells {
         }
     }
 
+    // cluster and linkId are the number of a cluster or a link, the table started again when
+    // full; -1 when it filled again in the same update, the screen built anew after the
+    // restart: what does not fit is drawn without its marks or its link.
     cluster(s) {
         let id = this.clusterIds.get(s);
         if (id !== undefined) return id;
-        if (this.clusters.length >= CLUSTERS_MAX) this.restartTables();
+        if (this.clusters.length >= this.clusterMax) {
+            if (this.restarted) return -1;
+            this.restartTables();
+        }
         id = this.clusters.length;
         this.clusters.push(s);
         this.clusterIds.set(s, id);
@@ -255,7 +271,10 @@ export class Cells {
     linkId(s) {
         let id = this.linkIds.get(s);
         if (id !== undefined) return id;
-        if (this.links.length >= LINKS_MAX) this.restartTables();
+        if (this.links.length >= this.linkMax) {
+            if (this.restarted) return -1;
+            this.restartTables();
+        }
         id = this.links.length;
         this.links.push(s);
         this.linkIds.set(s, id);
@@ -268,6 +287,7 @@ export class Cells {
         this.links = [''];
         this.linkIds = new Map();
         this.epoch++;
+        this.restarted = true;
     }
 
     // buildRow lays one line of the view into the arrays.
@@ -310,7 +330,8 @@ export class Cells {
             let lk = 0;
             if (run.link !== '') {
                 lk = this.linkId(run.link);
-                fl |= F.link;
+                if (lk < 0) lk = 0;
+                else fl |= F.link;
             }
             const n = run.end;
             for (let i = run.start; i < n;) {
@@ -326,15 +347,20 @@ export class Cells {
                     i++;
                     continue;
                 } else if (m === CELL_JOIN) {
-                    // One more character of the cell before: the cell becomes a cluster.
-                    size = utf8Len(b[i + 1]);
+                    // More characters of the cell before: the cell becomes a cluster, numbered
+                    // once whole, so its parts take no room in the table.
                     let p = base + x - 1;
                     if (FL[p] & F.tail) p--;
-                    const was = G[p] >= CLUSTER ? this.clusters[G[p] - CLUSTER] : G[p] === 0 ? ' ' : String.fromCodePoint(G[p]);
-                    const id = this.cluster(was + String.fromCodePoint(decode(b, i + 1)));
-                    G[p] = CLUSTER + id;
-                    FL[p] &= ~F.custom;
-                    i += 1 + size;
+                    let s = G[p] >= CLUSTER ? this.clusters[G[p] - CLUSTER] : G[p] === 0 ? ' ' : String.fromCodePoint(G[p]);
+                    while (i < n && b[i] === CELL_JOIN) {
+                        s += String.fromCodePoint(decode(b, i + 1));
+                        i += 1 + utf8Len(b[i + 1]);
+                    }
+                    const id = this.cluster(s);
+                    if (id >= 0) {
+                        G[p] = CLUSTER + id;
+                        FL[p] &= ~F.custom;
+                    }
                     continue;
                 } else if (m === CELL_WIDE) {
                     c = decode(b, i + 1);
