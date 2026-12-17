@@ -464,6 +464,85 @@ t('hostile frames are refused or drawn, and never break the page', KINDS, async 
     ok(near(s.cell(99, 23), [0, 0, 0], 0) && s.g.cols === 100, `after: ${s.g.cols} columns, ${hex(s.cell(99, 23))}`);
 });
 
+// More different glyphs on one screen than the atlases hold at a ratio of 3 (wide CJK, two
+// slots each): drawn right all the same, and a second such screen of glyphs not seen before as
+// well. Held to the same renderer drawing each half of the screen alone, which fits; the
+// atlases stay bounded.
+t('a screen of more glyphs than the atlases hold is drawn right, at ratio 3', ['webgl'], async ({ p, note, bname }) => {
+    await p.setViewportSize({ width: 1100, height: 760 });
+    const COLS = 120, ROWS = 40, HALF = ROWS / 2;
+    // Rows from y0 to y1 (not taken in) of the screen whose glyphs start at from.
+    const screen = (from, seq, y0 = 0, y1 = ROWS) => p.evaluate(async ([from, seq, cols, rows, y0, y1]) => {
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        const lines = [];
+        for (let y = y0; y < y1; y++) {
+            let k = from + y * (cols / 2);
+            lines.push({ y, runs: [{ text: Array.from({ length: cols / 2 }, () => `\x01${String.fromCodePoint(k++)}`).join('') }] });
+        }
+        return btoa(String.fromCharCode(...frame({ seq, cols, rows, lines })));
+    }, [from, seq, COLS, ROWS, y0, y1]);
+    const starts = [0x4e00, 0x4e00 + (COLS / 2) * ROWS];
+    // Each wide cell's picture in 8 by 8 blocks of its mean brightness.
+    const N = 8;
+    const blocks = (s, y0, y1) => {
+        const out = [];
+        for (let y = y0; y < y1; y++) {
+            for (let x = 0; x < COLS; x += 2) {
+                const v = new Array(N * N).fill(0), n = new Array(N * N).fill(0);
+                s.box(x, y, 2, 1, (c, px, py) => {
+                    const bx = Math.min(N - 1, Math.floor(((px / s.cw) - x) * N / 2)), by = Math.min(N - 1, Math.floor(((py / s.ch) - y) * N));
+                    v[by * N + bx] += (c[0] + c[1] + c[2]) / 3;
+                    n[by * N + bx]++;
+                });
+                out.push(v.map((a, i) => a / Math.max(1, n[i])));
+            }
+        }
+        return out;
+    };
+    const drawn = async (frames, y0, y1) => {
+        const id = await mount(p, { renderer: 'webgl' });
+        const out = [];
+        for (const f of frames) {
+            await p.evaluate(([id, f]) => window.__T.apply(id, [f]), [id, f]);
+            await settle(p, id);
+            out.push(blocks(await shot(p, id), y0, y1));
+        }
+        const st = await p.evaluate((id) => {
+            const r = window.__T.r[id], b = r.backend;
+            const out = b.kind !== 'webgl' ? { kind: b.kind } : { kind: b.kind, passes: b.passes, mono: b.mono.bytes(), colour: b.colour.bytes(), slots: b.mono.slotsX * b.mono.maxRows, dpr: devicePixelRatio };
+            r.dispose();
+            r.box.remove();
+            return out;
+        }, id);
+        return { out, st };
+    };
+    const whole = await drawn([await screen(starts[0], 1), await screen(starts[1], 2)], 0, ROWS);
+    const st = whole.st;
+    if (st.kind !== 'webgl' && bname === 'firefox') {
+        note('no WebGL in Firefox here');
+        return;
+    }
+    note(`ratio ${st.dpr}; ${st.passes} draws in passes; atlases ${(st.mono / 1048576).toFixed(1)} + ${(st.colour / 1048576).toFixed(1)} MiB, ${st.slots} slots for ${COLS * ROWS} a screen`);
+    ok(st.kind === 'webgl', `drawn with ${st.kind}`);
+    ok(st.slots < COLS * ROWS, 'the screen fit the atlases: nothing was tested');
+    ok(st.passes >= 2, `${st.passes} draws in passes`);
+    ok(st.mono <= 2048 * 2048 && st.colour <= 1024 * 1024 * 4, 'an atlas past its bound');
+    for (let k = 0; k < starts.length; k++) {
+        const top = await drawn([await screen(starts[k], 1, 0, HALF)], 0, HALF);
+        const bottom = await drawn([await screen(starts[k], 1, HALF, ROWS)], HALF, ROWS);
+        ok(top.st.passes === 0 && bottom.st.passes === 0, 'half a screen did not fit');
+        const ref = [...top.out[0], ...bottom.out[0]], a = whole.out[k];
+        let bad = 0, worst = 0;
+        for (let i = 0; i < a.length; i++) {
+            const d = a[i].reduce((n, x, j) => Math.max(n, Math.abs(x - ref[i][j])), 0);
+            worst = Math.max(worst, d);
+            if (d > 8) bad++;
+        }
+        note(`screen ${k + 1}: ${bad} of ${a.length} glyphs differ, worst block by ${worst.toFixed(1)}`);
+        ok(bad === 0, `screen ${k + 1}: ${bad} glyphs drawn wrong`);
+    }
+});
+
 t('a lost WebGL context gives way to the 2D canvas', ['webgl'], async ({ p, note }) => {
     const id = await mount(p, { renderer: 'webgl' });
     await feed(p, id, rec('sample').map((r) => r.frame));
@@ -513,6 +592,8 @@ t('idle, nothing is drawn; hidden, nothing is drawn until shown', KINDS, async (
     await p.waitForTimeout(300);
     ok((await draws()) === d0, `hidden: ${(await draws()) - d0} draws`);
     await p.evaluate((id) => (window.__T.r[id].box.style.display = ''), id);
+    // The frames were taken while hidden (acked, as read out of sight): the draw comes as shown.
+    await p.waitForFunction(([id, d0]) => window.__T.r[id].stats.draws > d0, [id, d0], { timeout: 5000 }).catch(() => {});
     await settle(p, id);
     ok((await draws()) === d0 + 1, `shown: ${(await draws()) - d0} draws`);
 });
@@ -652,8 +733,8 @@ async function runTests(browsers, filter) {
         for (const test of TESTS) {
             if (filter && !test.name.includes(filter)) continue;
             for (const kind of test.kinds) {
-                for (const dpr of test.name.startsWith('box drawing') || test.name.startsWith('left to choose') ? [1, 2] : [1]) {
-                    const label = `${bname} ${kind}${dpr > 1 ? ' dpr2' : ''}: ${test.name}`;
+                for (const dpr of test.name.startsWith('a screen of more glyphs') ? [3] : test.name.startsWith('box drawing') || test.name.startsWith('left to choose') ? [1, 2] : [1]) {
+                    const label = `${bname} ${kind}${dpr > 1 ? ` dpr${dpr}` : ''}: ${test.name}`;
                     const notes = [];
                     const { ctx, p, logs } = await newPage(browser, { dpr });
                     const t0 = Date.now();
