@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/screen"
 )
 
 // Client is the engine's end. Each call is its own connection, so a holder that was restarted
@@ -268,6 +270,8 @@ type Typist struct {
 	wmu sync.Mutex
 	// One Input at a time: its pieces are not mixed with another's.
 	imu sync.Mutex
+	// The holder takes the page's colours (Info.Colours).
+	colours bool
 }
 
 // window counts a typist's input that the holder has not yet said the terminal took.
@@ -511,6 +515,23 @@ func (t *Typist) Input(p []byte) error {
 		p = p[n:]
 	}
 	return nil
+}
+
+// TakesColours says whether the holder takes this typist's page colours.
+func (t *Typist) TakesColours() bool { return t.colours }
+
+// Colours gives the holder the colours the typist's page draws in, which the terminal answers
+// a program's colour queries from while this typist is the window in use. Nothing is sent to a
+// holder that does not take them.
+func (t *Typist) Colours(c screen.PageColours) error {
+	if !t.colours {
+		return nil
+	}
+	b := make([]byte, 0, ColoursLen)
+	for _, x := range c {
+		b = append(b, x[:]...)
+	}
+	return t.send(frame(msgColours, b))
 }
 
 // Resize sizes the terminal for everyone; the holder keeps each side within 2 to 1000.

@@ -49,6 +49,9 @@ type synReply struct {
 	Scroll  bool `json:"scroll,omitempty"`
 	History bool `json:"history,omitempty"`
 	Copy    bool `json:"copy,omitempty"`
+	// The stream takes the page's colours (tag 14), which the engine answers a program's colour
+	// queries from: never a view's.
+	Colours bool `json:"colours,omitempty"`
 	// The engine keeps the screen and sends it as snapshots: the frame takes that path, and
 	// neither scrolls nor reads history through the engine.
 	Snapshot bool `json:"snapshot,omitempty"`
@@ -58,6 +61,11 @@ type synReply struct {
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
+}
+
+type terminalColours interface {
+	CarriesColours() bool
+	Colours(p []byte)
 }
 
 type terminalSizer interface {
@@ -183,6 +191,9 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	if c, ok := ts.(terminalCopier); ok && c.CarriesCopies() {
 		reply.Copy = true
 	}
+	if c, ok := ts.(terminalColours); ok && h.mode != AttachView && c.CarriesColours() {
+		reply.Colours = true
+	}
 	if f, ok := ts.(terminalFollows); ok && h.mode != AttachView && f.Follows() {
 		reply.Follow = true
 	}
@@ -299,6 +310,11 @@ func (h *terminalHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		// In stream order: a scroll back to the live screen must reach the pane before the keys typed after it.
 		if sc, ok := ts.(terminalScroller); ok && len(p) == 3 {
 			sc.Scroll(int(int16(binary.LittleEndian.Uint16(p[1:3]))))
+		}
+	case wire.TagColours:
+		// The engine drops anything not exactly tag 14, and passes on no view's.
+		if c, ok := ts.(terminalColours); ok && h.mode != AttachView {
+			c.Colours(p)
 		}
 	case wire.TagHistory:
 		// Only on a stream whose SYN reply offered history, so only for its admitted terminal.

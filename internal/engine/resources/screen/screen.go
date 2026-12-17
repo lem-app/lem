@@ -452,6 +452,8 @@ type Screen struct {
 	dead        bool
 	// When the library last failed, the latest last.
 	recent []time.Time
+	// The colours of the window in use, the library's defaults; nil when none was given.
+	colours *PageColours
 	// The screen is not kept until restUntil (rest), after rests in a row.
 	resting   bool
 	restUntil time.Time
@@ -479,7 +481,7 @@ func (s *Screen) start(eng *engine, budget uint32) (err error) {
 		}
 	}()
 	t := m.newTerm(s.cols, s.rows)
-	t.configure(s.limit(budget), true)
+	s.configure(t, s.limit(budget))
 	s.p.plant("start", t)
 	s.m, s.t, s.budget, s.capped, s.linksAt = m, t, budget, false, s.st.links
 	return nil
@@ -534,7 +536,7 @@ func (s *Screen) clearFor(r any) {
 		modes := s.t.settings(extraModes | extraRegion | extraKittyKeys | extraCharsets | extraPalette)
 		s.t.write([]byte{can})
 		s.t.write([]byte("\x1bc\x1b[3J"))
-		s.t.configure(s.limit(s.budget), true)
+		s.configure(s.t, s.limit(s.budget))
 		s.t.write(modes)
 		// The cell they came with, and the cursor home.
 		s.t.write([]byte("\x1b[2J\x1b[H"))
@@ -1025,6 +1027,10 @@ func (s *Screen) event(kind markKind) {
 				s.setRegion(s.region)
 			}
 		}
+	case markKeys:
+		// Back to the older encoding, as if the sequence had not come: the library is
+		// never asked to encode keys, but it answers what it holds of them.
+		s.t.write([]byte("\x1b[<99u\x1b[=0;1u"))
 	case markSoftReset:
 		// xterm.js saves the home position with a plain pen.
 		*r = savedCursor{set: true, row: base(s.t.scrollbackRows()), pen: r.pen[:0]}
@@ -1220,9 +1226,9 @@ func (s *Screen) resizedCopy(eng *engine, cols, rows int, budget, keep uint32, s
 		return
 	}
 	if shed {
-		t.configure(min(keep, s.limit(budget)), true)
+		s.configure(t, min(keep, s.limit(budget)))
 	} else {
-		t.configure(s.limit(budget), true)
+		s.configure(t, s.limit(budget))
 	}
 	s.p.plant("resized", t)
 	// The library makes the resized rows beside the old ones: the copy is
@@ -1553,7 +1559,7 @@ func (s *Screen) moveIn(room uint64, more func(c *term) bool, grow bool) (moved,
 	if more != nil && m.memBytes() >= s.m.memBytes() {
 		return false, false
 	}
-	t.configure(s.limit(s.budget), true)
+	s.configure(t, s.limit(s.budget))
 	s.capped = false
 	s.p.plant("rebuild", t)
 	// Answers the old instance still held go with the terminal.

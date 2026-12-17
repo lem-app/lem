@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package ptyholder
+
+import "github.com/lem-app/lem/internal/engine/resources/screen"
+
+// ColoursLen is a msgColours body: RGB triples of the page's default foreground, background
+// and cursor, then its palette's colours 0 to 15.
+const ColoursLen = 19 * 3
+
+func decodeColours(b []byte) (screen.PageColours, bool) {
+	var c screen.PageColours
+	if len(b) != ColoursLen {
+		return c, false
+	}
+	for i := range c {
+		copy(c[i][:], b[3*i:])
+	}
+	return c, true
+}
+
+// colourer is a screen that answers colour queries from the page's colours.
+type colourer interface {
+	SetColours(c *screen.PageColours)
+}
+
+// coloursOf takes a typist's page colours. They are the screen's when the typist is the
+// window in use: the last to type, or, before any typed, the last to say its colours.
+func (t *term) coloursOf(s *sub, c screen.PageColours) {
+	t.mu.Lock()
+	s.colours = &c
+	if t.using == nil || t.using == s || !t.typedAny {
+		t.using = s
+		t.wantColours(&c)
+	}
+	t.mu.Unlock()
+}
+
+// inUse makes s the window in use as it types: the screen answers from its colours, and from
+// none when it gave none. A key never waits for the screen: the colours go to it after.
+func (t *term) inUse(s *sub) {
+	t.mu.Lock()
+	t.typedAny = true
+	if t.using != s {
+		t.using = s
+		t.wantColours(s.colours)
+	}
+	t.mu.Unlock()
+}
+
+// wantColours has the screen take c, the latest asked for, in a goroutine of its own. mu is
+// held.
+func (t *term) wantColours(c *screen.PageColours) {
+	t.coloursNext, t.coloursAsked = c, true
+	if t.colouring {
+		return
+	}
+	t.colouring = true
+	go func() {
+		for {
+			t.mu.Lock()
+			c, asked := t.coloursNext, t.coloursAsked
+			t.coloursAsked = false
+			if !asked {
+				t.colouring = false
+				t.mu.Unlock()
+				return
+			}
+			t.mu.Unlock()
+			t.scrMu.Lock()
+			t.call(func(scr Screen) {
+				if cs, ok := scr.(colourer); ok {
+					cs.SetColours(c)
+				}
+			})
+			t.scrMu.Unlock()
+		}
+	}()
+}

@@ -48,6 +48,8 @@ const (
 	msgInput  byte = 16
 	msgResize byte = 17
 	msgSignal byte = 18
+	// A typist's page colours: exactly ColoursLen bytes (colours.go).
+	msgColours byte = 21
 
 	// Holder to engine.
 	msgOK  byte = 32
@@ -98,6 +100,9 @@ type Info struct {
 	// The holder counts the snapshots guests' subscriptions hold apart from the owner's
 	// (helloMsg.Guest). A holder that does not say so counts them all as one.
 	Guests bool `json:"guests,omitempty"`
+	// The holder takes a typist's page colours (msgColours) and answers colour queries from
+	// them. One that does not say so is sent none.
+	Colours bool `json:"colours,omitempty"`
 }
 
 type createMsg struct {
