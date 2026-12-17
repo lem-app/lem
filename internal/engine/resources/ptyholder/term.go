@@ -1344,6 +1344,12 @@ func (t *term) resize(cols, rows uint16, from *sub) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.scr == nil || !t.running {
+		// Nobody is told of a size not taken here, so the log is where it is seen.
+		why := "it has no screen"
+		if !t.running {
+			why = "it is not running"
+		}
+		t.srv.logf("holder: %s: a resize to %dx%d is not taken: %s", t.id, cols, rows, why)
 		return
 	}
 	if t.sizeAsk == nil {
@@ -1434,6 +1440,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 		}
 	}
 	if err != nil {
+		t.srv.logf("holder: %s: a resize to %dx%d is refused, %dx%d kept: %v", t.id, a.cols, a.rows, wasCols, wasRows, err)
 		kept()
 		return
 	}
