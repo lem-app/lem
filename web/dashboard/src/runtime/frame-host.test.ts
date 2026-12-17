@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FrameIn } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
-import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, type FrameKind } from './frame-host';
+import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, wheelMessage, type FrameKind } from './frame-host';
 import { Liveness, PING_EVERY_MS } from './liveness';
 
 const ORIGIN = 'https://h-abc.u.lem.test';
@@ -455,5 +455,39 @@ describe("FrameHost: a terminal's timings", () => {
     f.host.onTimings = (t) => took.push(t);
     f.deliver(T);
     expect([took, f.got]).toEqual([[], []]);
+  });
+});
+
+describe('the wheel over a cover', () => {
+  const at = { left: 100, top: 50, width: 400, height: 300 };
+  const turned = (init: WheelEventInit) => wheelMessage(new WheelEvent('wheel', init), at);
+
+  it('is sent at its point in the frame, in whole numbers', () => {
+    expect(turned({ clientX: 110.6, clientY: 60.2, deltaY: -1.257, deltaMode: 1, shiftKey: true })).toEqual(
+      expect.objectContaining({
+        v: 1,
+        t: 'wheel',
+        x: 10,
+        y: 10,
+        dx: 0,
+        dy: 126,
+        up: true,
+        unit: 1,
+        shift: true,
+      }),
+    );
+  });
+
+  it('is not sent past the frame, nor when it moves nothing', () => {
+    expect(turned({ clientX: 99, clientY: 60, deltaY: 10 })).toBeNull();
+    expect(turned({ clientX: 500, clientY: 60, deltaY: 10 })).toBeNull();
+    expect(turned({ clientX: 110, clientY: 60 })).toBeNull();
+  });
+
+  it('an event no user made is not passed on', () => {
+    const { host } = mounted();
+    const sent = vi.spyOn(host, 'post');
+    host.wheel(new WheelEvent('wheel', { deltaY: 10 }));
+    expect(sent).not.toHaveBeenCalled();
   });
 });

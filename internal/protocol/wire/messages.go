@@ -978,6 +978,21 @@ type FramePing struct{ FrameEnvelope }
 
 type FramePong struct{ FrameEnvelope }
 
+type FrameWheel struct {
+	FrameEnvelope
+	X     int   `json:"x"`
+	Y     int   `json:"y"`
+	DX    int   `json:"dx"`
+	DY    int   `json:"dy"`
+	Unit  int   `json:"unit"`
+	WX    *int  `json:"wx,omitempty"`
+	WY    *int  `json:"wy,omitempty"`
+	Left  *bool `json:"left,omitempty"`
+	Up    *bool `json:"up,omitempty"`
+	Shift *bool `json:"shift,omitempty"`
+	Alt   *bool `json:"alt,omitempty"`
+}
+
 type FrameTimingsAsk struct {
 	FrameEnvelope
 	Reset *bool `json:"reset,omitempty"`

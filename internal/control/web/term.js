@@ -3267,6 +3267,25 @@ function main() {
         e.stopPropagation();
         histTravel(-wheelPx(e), false, e.clientX, e.clientY);
     }, { capture: true, passive: false });
+    // The wheel turned over this frame while another has the keys: the dashboard's cover took it.
+    // Turned again here, at the same point, for whatever takes one there: the scrollback, the
+    // history view, or the program, as its own mouse report. It arms no key.
+    function turnWheel(m) {
+        const at = document.elementFromPoint(m.x, m.y);
+        if (at === null || (!el.contains(at) && !hv.contains(at))) return;
+        const x = m.left === true ? -1 : 1;
+        const y = m.up === true ? -1 : 1;
+        const e = new WheelEvent('wheel', {
+            bubbles: true, cancelable: true, composed: true, view: window,
+            clientX: m.x, clientY: m.y, deltaX: x * m.dx / 100, deltaY: y * m.dy / 100, deltaMode: m.unit,
+            shiftKey: m.shift === true, altKey: m.alt === true,
+            // xterm.js counts by these where the browser has them, and a made event's would differ.
+            ...(m.wy === undefined ? {} : { wheelDeltaX: -x * (m.wx ?? 0), wheelDeltaY: -y * m.wy }),
+        });
+        const taken = !at.dispatchEvent(e);
+        // A made event scrolls nothing by itself.
+        if (!taken && hv.contains(at)) hv.scrollTop += wheelPx(e);
+    }
     liveButton.addEventListener('mousedown', (e) => e.preventDefault());
     liveButton.addEventListener('click', () => {
         if (!closeHistory() && !coarse()) term.focus();
@@ -3882,6 +3901,9 @@ function main() {
             },
             onPrepare() {
                 trip.reconnect(performance.now(), tripSeen());
+            },
+            onWheel(msg) {
+                turnWheel(msg);
             },
             onTimings(reset) {
                 if (reset) trip.reset();

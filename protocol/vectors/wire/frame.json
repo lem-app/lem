@@ -579,6 +579,81 @@
       "ok": true
     },
     {
+      "id": "wheel-ok",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": true
+    },
+    {
+      "id": "wheel-unknown-member",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "wheel-missing-v",
+      "name": "wheel",
+      "json": "{\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-missing-t",
+      "name": "wheel",
+      "json": "{\"v\":1,\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-missing-x",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-missing-y",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-missing-dx",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-missing-dy",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-missing-unit",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"wx\":0,\"wy\":120}",
+      "ok": false
+    },
+    {
+      "id": "wheel-case-folded-duplicate",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120,\"Wy\":120}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "wheel-other-version",
+      "name": "wheel",
+      "json": "{\"v\":2,\"t\":\"wheel\",\"x\":320,\"y\":200,\"dx\":0,\"dy\":12000,\"unit\":0,\"wx\":0,\"wy\":120}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "wheel-lines",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":0,\"y\":0,\"dx\":150,\"dy\":300,\"unit\":1,\"left\":true,\"up\":true,\"shift\":true,\"alt\":true}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -2184,6 +2259,41 @@
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":5,\"p50\":10,\"p95\":20},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"title\":\"x\"}",
       "ok": false,
       "note": "figures carry numbers only, never what was typed or shown"
+    },
+    {
+      "id": "wheel-fraction",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":1.5,\"unit\":0}",
+      "ok": false,
+      "note": "whole numbers only"
+    },
+    {
+      "id": "wheel-negative",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":-100,\"unit\":0}",
+      "ok": false,
+      "note": "the way back is up"
+    },
+    {
+      "id": "wheel-unit-3",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":100,\"unit\":3}",
+      "ok": false,
+      "note": "unit is a deltaMode"
+    },
+    {
+      "id": "wheel-outside",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":-1,\"y\":1,\"dx\":0,\"dy\":100,\"unit\":0}",
+      "ok": false,
+      "note": "a point in the frame"
+    },
+    {
+      "id": "wheel-key",
+      "name": "wheel",
+      "json": "{\"v\":1,\"t\":\"wheel\",\"x\":1,\"y\":1,\"dx\":0,\"dy\":100,\"unit\":0,\"key\":\"a\"}",
+      "ok": false,
+      "note": "a wheel carries no key"
     },
     {
       "id": "timings-ask-number",

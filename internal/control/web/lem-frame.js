@@ -177,7 +177,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'wheel']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -195,6 +195,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onCopy(msg)             a terminal: D's program-copy decision
  *   onFocus()               D gives this frame the keys
  *   onPrepare()             D decided to connect
+ *   onWheel(msg)            a terminal: the wheel was turned over its cover
  *   onTimings(reset)        a terminal: D asks for its speed figures; returns
  *                           the timings message's members, or null
  */
@@ -319,6 +320,7 @@ export class ResourceFrame {
         else if (t === 'copy' && this.kind === 'terminal') this.hooks.onCopy?.(msg);
         else if (t === 'focus') this.hooks.onFocus?.();
         else if (t === 'ping') this.post({ v: 1, t: 'pong' });
+        else if (t === 'wheel' && this.kind === 'terminal') this.hooks.onWheel?.(msg);
         else if (t === 'timings_ask' && this.kind === 'terminal') {
             const f = this.hooks.onTimings?.(msg.reset === true) ?? null;
             if (f !== null) this.post({ v: 1, t: 'timings', ...f });

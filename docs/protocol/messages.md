@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 24 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 29 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 30 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 8 | 16 KiB | the carrying channel's |
-| **total** | **131** | | |
+| **total** | **132** | | |
 
 ## control
 
@@ -163,6 +163,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `focus` | D→frame | D gives the frame the keys (a press on the pane's cover, its Type in, a tab the user shows): the frame focuses itself (a terminal its grid, an app its content frame). It grants nothing and carries nothing; D marks the give before it sends, and a frame that takes the keys without one is struck. On Chromium and WebKit the keys D moves into a frame with its own iframe.focus() can be taken by a sibling frame with no change D can read (measured), so D does not move them itself | none | — |
 | `ping` | D→frame | D asks whether the frame's document still runs: every 5 s while the frame's connection is open and D's page is shown, none while it is hidden. The frame answers each with one pong, from the accepted init on. It carries nothing and grants nothing | none | — |
 | `timings_ask` | D→frame | a terminal's: D asks for its speed figures, at most one a second while the user has its Terminal details open; reset true drops the figures first. The frame answers each with one timings. It grants nothing | `reset?` boolean | — |
+| `wheel` | D→frame | a terminal's: the user turned the wheel over the pane's cover, which is over a frame without the keys: the frame turns it at that point as if it had been turned there. It gives no keys: typing stays where it is. x and y are in the frame, dx and dy how far, in hundredths of the event's own unit, towards the right and the end, or with left and up the other way; unit its deltaMode; wx and wy how much its wheelDelta is, where the browser has one. D sends it for a trusted event only, and none with Ctrl (the browser's zoom) | `x` integer 0..100000; `y` integer 0..100000; `dx` integer 0..10000000; `dy` integer 0..10000000; `unit` integer 0..2; `wx?` integer 0..1000000; `wy?` integer 0..1000000; `left?` boolean; `up?` boolean; `shift?` boolean; `alt?` boolean | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — |
