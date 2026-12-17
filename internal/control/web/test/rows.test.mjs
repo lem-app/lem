@@ -114,6 +114,12 @@ test('a frame comes together from its pieces, and an ack is twelve bytes', async
     assert.equal(new DataView(ack.buffer).getUint16(9, true), 17);
 });
 
+test('a copy that is not UTF-8 is refused as any piece not well formed, and the next is read', () => {
+    const a = new CopyAssembler();
+    assert.throws(() => a.push(Uint8Array.of(12, 1, 0xff, 0xfe)), RowsError);
+    assert.deepEqual(a.push(Uint8Array.of(12, 1, 0x68, 0x69)), { text: 'hi' });
+});
+
 test('a copy\'s pieces read as the engine wrote them (terminal-frames-copy.json)', () => {
     const { cases } = JSON.parse(readFileSync(new URL('protocol/vectors/wire/terminal-frames-copy.json', ROOT), 'utf8'));
     assert.ok(cases.length >= 12);

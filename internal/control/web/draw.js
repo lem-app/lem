@@ -565,7 +565,17 @@ export class RowRenderer {
         if (this.backend === null) return;
         clearTimeout(this.starve);
         this.starve = 0;
-        if (!this.visible || this.view.seq === 0) return;
+        if (this.view.seq === 0) return;
+        // Gone out of sight between the frame's coming and its draw: read out of sight, as one
+        // that came then is, or the machine sends nothing more until the terminal is shown.
+        if (!this.visible || document.visibilityState === 'hidden') {
+            if (this.acked !== this.view.seq) {
+                this.sync();
+                this.acked = this.view.seq;
+                this.opts.onDrawn?.(this.view.seq, true);
+            }
+            return;
+        }
         const t0 = performance.now();
         this.sync();
         this.overlay();
@@ -667,7 +677,35 @@ export class RowRenderer {
         return (this.view.mouse & 7) !== 0 && !e.shiftKey && !(MAC && e.altKey);
     }
 
+    // A link opens as xterm.js opens one: pressed and let go over the same link, whichever
+    // button, the handler deciding by the keys held. Also over a program that reads the mouse,
+    // which is sent the press and release besides (term-rows.js calls these then).
+    linkPress(e) {
+        this.linkDown = null;
+        if (this.view.seq === 0 || e.pointerType === 'touch') return;
+        const { x, y } = this.cellAt(e.clientX, e.clientY);
+        this.linkDown = linkAt(this.cells, x, y);
+    }
+
+    linkRelease(e) {
+        const d = this.linkDown;
+        this.linkDown = null;
+        if (d === null || d === undefined || this.view.seq === 0 || e.pointerType === 'touch') return;
+        const { x, y } = this.cellAt(e.clientX, e.clientY);
+        const l = linkAt(this.cells, x, y);
+        if (l !== null && l.start === d.start && l.end === d.end && l.uri === d.uri) this.opts.links?.activate?.(e, l.uri);
+    }
+
+    // linkHover shows the link under the mouse; term-rows.js calls it over a program that
+    // reads the mouse, as xterm.js shows its links there too.
+    linkHover(e) {
+        if (this.view.seq === 0 || e.pointerType === 'touch' || this.dragging) return;
+        const { x, y } = this.cellAt(e.clientX, e.clientY);
+        this.setHover(linkAt(this.cells, x, y));
+    }
+
     down(e) {
+        if (e.pointerType !== 'touch' && !this.mouseTaken(e)) this.linkPress(e);
         if (this.view.seq === 0 || e.button !== 0) return;
         const { x, y } = this.cellAt(e.clientX, e.clientY);
         if (e.pointerType === 'touch') {
@@ -683,8 +721,6 @@ export class RowRenderer {
             return;
         }
         if (this.mouseTaken(e)) return;
-        const link = linkAt(this.cells, x, y);
-        if (link && this.opts.links?.activate && this.opts.links.activate(e, link.uri) === true) return;
         this.root.setPointerCapture?.(e.pointerId);
         // Clicks counted here: a pointer event's detail is not the count in every browser.
         const t = performance.now(), last = this.lastClick;
@@ -722,6 +758,7 @@ export class RowRenderer {
     }
 
     up(e) {
+        this.linkRelease(e);
         if (this.press && e.pointerId === this.press.id) {
             // A tap: a link under it is offered.
             const { x, y } = this.press;

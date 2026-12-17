@@ -15,7 +15,7 @@
 // keys as it does for the byte stream. The mouse, when a program reads it,
 // is reported from here (draw-input.js), as xterm.js would report it.
 
-import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY } from './rows.js';
+import { Ask, CopyAssembler, decodeAnswer, encodeAck, encodeAsk, FrameAssembler, HistoryStatus, Line, Modes, RowsError, TAG_FRAMES, TAG_FRAMES_ACK, TAG_HISTORY, writeText } from './rows.js';
 import { RowRenderer } from './draw.js';
 import { DEFAULT_THEME } from './draw-cells.js';
 import { mouseReport, wheelKeys } from './draw-input.js';
@@ -34,6 +34,14 @@ export const TAG_FRAMES_COLOURS = 14;
 const HOLD_MS = 50;
 // A copy one byte past what term.js takes, in base64: what it says no to with its own word.
 const TOO_LONG_B64 = Math.ceil((100 * 1024 + 1) / 3) * 4;
+let tooLongCopy = null;
+// What is held for xterm.js at most, in characters: a few of the longest copies. Past it, what
+// is held goes at once.
+const HELD_MAX = 4 * (TOO_LONG_B64 + 16);
+// The hits of a find kept at most: what an engine reports at most (screen.findHitsMax).
+const FIND_HITS_MAX = 1000;
+// A row of nothing, for the page's own words (note).
+const BLANK = new Line(0, 0, new Uint8Array(0), [], []);
 
 export function rowsWanted(storage) {
     try {
@@ -435,9 +443,39 @@ export class RowsView {
         this.modes = -1;
     }
 
-    // data takes a DAT of the stream; false when it is not one of frames.
+    // data takes a DAT of the stream; false when it is not one of frames. It never throws:
+    // term.js returns the DAT's credit after it, and whatever a machine sent, the stream must
+    // go on. A DAT not taken is refuse's.
     data(dat) {
         if (this.r === null || dat.length === 0) return false;
+        const tag = dat[0];
+        if (tag !== TAG_FRAMES && tag !== TAG_COPY && tag !== TAG_HISTORY && tag !== TAG_BELL) return false;
+        try {
+            this.take(dat);
+        } catch (e) {
+            this.refuse(tag, e);
+        }
+        return true;
+    }
+
+    // refuse is the one place that says what becomes of a DAT not taken, for whatever reason:
+    // a frame, or a piece of one, gives the terminal back to the byte stream, as a frozen
+    // screen must never be left; a copy, an answer of history or find, or a bell is dropped
+    // with what was gathered of it, and the rows go on. Said in the console once a kind.
+    refuse(tag, e) {
+        if (tag === TAG_FRAMES) {
+            this.asm = new FrameAssembler();
+            this.refused(e);
+            return;
+        }
+        if (tag === TAG_COPY) this.copies = null;
+        if (tag === TAG_HISTORY) this.answers = null;
+        if ((this.warned ??= new Set()).has(tag)) return;
+        this.warned.add(tag);
+        console.warn(`lem: a message of the row stream was dropped (${e?.message ?? e})`);
+    }
+
+    take(dat) {
         if (dat[0] === TAG_COPY) return this.copy(dat);
         if (dat[0] === TAG_HISTORY) return this.answer(dat);
         if (dat[0] === TAG_BELL) {
@@ -445,25 +483,14 @@ export class RowsView {
             this.hold('\x07');
             return true;
         }
-        if (dat[0] !== TAG_FRAMES) return false;
-        let f;
-        try {
-            f = this.asm.push(dat);
-        } catch (e) {
-            if (!(e instanceof RowsError)) throw e;
-            this.asm = new FrameAssembler();
-            this.refused(e);
-            return true;
-        }
+        const f = this.asm.push(dat);
         if (f === null) return true;
         // The copies and bells that came ahead of this frame are of the output it shows.
         this.flush();
+        this.unnote();
         const r = this.r;
         const cols = r.view.cols, rows = r.view.rows;
-        if (!r.apply(f)) {
-            this.refused(new RowsError('rows: a frame refused'));
-            return true;
-        }
+        if (!r.apply(f)) throw new RowsError('rows: a frame refused');
         const v = r.view;
         this.hooks.output?.();
         // The other screen shown ends a selection, as xterm.js's buffer switch does.
@@ -557,25 +584,13 @@ export class RowsView {
     }
 
     answer(dat) {
-        if (dat.length < 2 || dat[1] > 1) return true;
-        this.histParts ??= [];
-        this.histParts.push(dat.subarray(2));
-        if (dat[1] !== 1) return true;
-        const parts = this.histParts;
-        this.histParts = null;
-        const b = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-        let o = 0;
-        for (const p of parts) {
-            b.set(p, o);
-            o += p.length;
-        }
-        let a;
-        try {
-            a = decodeAnswer(b);
-        } catch (e) {
-            if (e instanceof RowsError) return true;
-            throw e;
-        }
+        // Gathered only while a question is out (a page asked for, or a find not done), and to
+        // a frame's bound: pieces nobody asked for are dropped as they come.
+        const finding = this.findQ !== null && this.findQ !== undefined && !this.findDone;
+        if (!this.asked && !finding) throw new RowsError('rows: an answer nobody asked for');
+        const b = (this.answers ??= new FrameAssembler(TAG_HISTORY)).push(dat);
+        if (b === null) return true;
+        const a = decodeAnswer(b);
         if (a.kind === Ask.find) return this.found(a), true;
         const q = this.asked, h = this.hist;
         if (!q || a.id !== q.id || a.kind !== Ask.page || !h) return true;
@@ -652,9 +667,12 @@ export class RowsView {
 
     found(a) {
         if (a.id !== this.findId || this.findQ === null) return;
-        this.hits.push(...a.hits);
+        // As many hits as an engine reports at most, the newest; past them the find is over
+        // and the machine told to stop, whatever it says.
+        this.hits.push(...a.hits.slice(0, Math.max(0, FIND_HITS_MAX - this.hits.length)));
         this.findSpan = { oldest: a.oldest, newest: a.newest };
-        if (a.more) return;
+        if (a.more && this.hits.length < FIND_HITS_MAX) return;
+        if (a.more) this.send(TAG_HISTORY, encodeAsk({ kind: Ask.stop, id: this.findId, layout: this.hist?.layout ?? 0 }));
         this.findDone = true;
         this.findIdx = this.hits.length > 0 ? 0 : -1;
         this.findSelect();
@@ -694,16 +712,13 @@ export class RowsView {
     // focus, the rate, the bound. A copy the machine found too long comes as one past the bound,
     // so the handler says so as it does today. Nothing is answered.
     copy(dat) {
-        let c;
-        try {
-            c = (this.copies ??= new CopyAssembler()).push(dat);
-        } catch (e) {
-            if (e instanceof RowsError) return true;
-            throw e;
-        }
+        const c = (this.copies ??= new CopyAssembler()).push(dat);
         if (c === null) return true;
         if (c.tooLong) {
-            this.hold(`\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
+            // One is enough for what is held: term.js says it once, whatever the number.
+            if (this.heldTooLong) return true;
+            this.hold(tooLongCopy ??= `\x1b]52;c;${'A'.repeat(TOO_LONG_B64)}\x07`);
+            this.heldTooLong = true;
             return true;
         }
         const bytes = new TextEncoder().encode(c.text);
@@ -716,18 +731,23 @@ export class RowsView {
     // hold keeps a copy or a bell until the frame of the output it came in, and xterm.js reads
     // them in one write, as it reads them in the byte stream: the rate and the question then
     // see a burst as one, and a decision that comes between them falls where it would there.
-    // Output that changed nothing on the screen has no frame: they go a moment later.
+    // Output that changed nothing on the screen has no frame: they go a moment after the
+    // first was held, however many follow it, and at once past HELD_MAX.
     hold(s) {
+        if ((this.heldChars ?? 0) + s.length > HELD_MAX) this.flush();
         (this.held ??= []).push(s);
-        clearTimeout(this.heldTimer);
-        this.heldTimer = setTimeout(() => this.flush(), HOLD_MS);
+        this.heldChars = (this.heldChars ?? 0) + s.length;
+        this.heldTimer ||= setTimeout(() => this.flush(), HOLD_MS);
     }
 
     flush() {
-        if (!this.held?.length) return;
         clearTimeout(this.heldTimer);
+        this.heldTimer = 0;
+        this.heldTooLong = false;
+        if (!this.held?.length) return;
         const s = this.held.join('');
         this.held = [];
+        this.heldChars = 0;
         this.term.write(s);
     }
 
@@ -746,6 +766,68 @@ export class RowsView {
     refused(e) {
         console.warn(`lem: the row stream was refused (${e?.message ?? e}); this terminal goes back to the byte stream`);
         this.hooks.fallback?.();
+    }
+
+    // note writes the page's own words over the rows as term.js writes them into xterm.js when
+    // a stream ends ('\r\n[session ended]\r\n'): at the cursor, a carriage return to the row's
+    // start, a line feed to the next row, scrolled up one at the bottom, a row that fills
+    // going on in the next. The machine's rows are kept aside: a stream opened again builds
+    // on them (ask), and its first frame is read onto them (unnote).
+    note(text) {
+        const r = this.r;
+        if (r === null) return;
+        const v = r.view, term = this.term;
+        this.noted ??= { epoch: v.epoch, seq: v.seq, cols: v.cols, rows: v.rows, lines: v.lines, cursor: v.cursor };
+        // Before any frame the screen is the terminal's size, empty.
+        if (v.seq === 0) {
+            Object.assign(v, { seq: 1, cols: term.cols, rows: term.rows, lines: new Array(term.rows).fill(BLANK) });
+            // Nothing of the machine's to ack.
+            r.acked = 1;
+        }
+        const cols = v.cols, rows = v.rows;
+        const lines = v.lines.slice();
+        let x = Math.min(v.cursor.x, cols - 1), y = Math.min(v.cursor.y, rows - 1);
+        const down = () => {
+            if (y < rows - 1) y++;
+            else {
+                lines.shift();
+                lines.push(BLANK);
+            }
+        };
+        for (let i = 0; i < text.length;) {
+            const c = text[i];
+            if (c === '\r') {
+                x = 0;
+                i++;
+            } else if (c === '\n') {
+                down();
+                i++;
+            } else {
+                let j = i;
+                while (j < text.length && text[j] !== '\r' && text[j] !== '\n') j++;
+                const part = text.slice(i, Math.min(j, i + cols - x));
+                const wraps = x + part.length >= cols && i + part.length < j;
+                lines[y] = writeText(lines[y], x, part, wraps ? 1 : lines[y].flags & ~1) ?? writeText(BLANK, x, part, wraps ? 1 : 0);
+                x += part.length;
+                i += part.length;
+                if (wraps) {
+                    down();
+                    x = 0;
+                }
+            }
+        }
+        v.lines = lines;
+        v.cursor = { ...v.cursor, x: Math.min(x, cols - 1), y };
+        r.request();
+    }
+
+    // unnote gives the view back the machine's rows, under the page's words, before a frame is
+    // read onto them: the words go with the frame's draw, as xterm.js's go as a new session
+    // resets it.
+    unnote() {
+        if (!this.noted || this.r === null) return;
+        Object.assign(this.r.view, this.noted);
+        this.noted = null;
     }
 
     drawn(seq, hidden = false) {
@@ -783,6 +865,11 @@ export class RowsView {
         if (r === null || this.view || (r.view.mouse & 7) === 0 || e.shiftKey || (MAC && e.altKey)) return;
         // A finger on a layer over the rows is the layer's.
         if (e.pointerType === 'touch' && !r.root.contains(e.target)) return;
+        // Its links still show and open, as xterm.js's do over such a program: the rows' own
+        // handlers see none of these events.
+        if (kind === 'down') r.linkPress(e);
+        else if (kind === 'up') r.linkRelease(e);
+        else r.linkHover(e);
         const { x, y } = r.cellAt(e.clientX, e.clientY);
         const b = mouseReport(r.view.mouse, kind, e.button, e.buttons, x, y, e);
         e.stopPropagation();
@@ -807,22 +894,56 @@ export class RowsView {
         if (b !== null) this.send(0, b);
     }
 
+    // The wheel, as xterm.js 6 takes it. A program that reads presses and releases gets one
+    // report an event, and on the alternate screen, which has no history to scroll, a program
+    // gets one cursor key an event; either only once the steps gathered (wheelSteps) come to a
+    // line. On the primary screen the wheel is term.js's history view's, which takes it before
+    // this; there is nothing of the program's to scroll.
     wheel(e) {
         const r = this.r;
         if (r === null || this.view) return;
         const v = r.view;
-        const lines = Math.trunc(e.deltaY / Math.max(1, r.m.ch / r.m.scale)) || Math.sign(e.deltaY);
-        let b = null;
-        if ((v.mouse & 7) !== 0 && !e.shiftKey) {
+        // Presses only (X10) take no wheel: xterm.js then treats it as it would with no mouse.
+        if ((v.mouse & 7) >= 2) {
+            // Every wheel event over a program that takes the wheel is the program's, whether
+            // or not it comes to a report: the page under it never scrolls.
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.deltaY === 0 || this.wheelSteps(e) === 0) return;
             // A wheel event's point is moved into the laid-out grid when term.js draws it scaled.
             const { x, y } = r.cellAt(e.clientX, e.clientY, true);
-            b = mouseReport(v.mouse, 'wheel', lines < 0 ? 64 : 65, 0, x, y, e);
-        } else if ((v.modes & Modes.altScreen) !== 0 && (v.modes & Modes.altScroll) !== 0) {
-            b = wheelKeys(lines, (v.modes & Modes.cursorKeys) !== 0);
+            const b = mouseReport(v.mouse, 'wheel', e.deltaY < 0 ? 64 : 65, 0, x, y, e);
+            if (b !== null) this.send(0, b);
+            return;
         }
-        if (b === null) return;
+        if ((v.modes & Modes.altScreen) === 0 || e.deltaY === 0) return;
         e.preventDefault();
         e.stopPropagation();
-        this.send(0, b);
+        if (this.wheelSteps(e) === 0) return;
+        this.send(0, wheelKeys(e.deltaY < 0 ? -1 : 1, (v.modes & Modes.cursorKeys) !== 0));
+    }
+
+    // wheelSteps is the lines an event of the wheel comes to, as xterm.js counts them: none
+    // sideways or with Shift; pixels in xterm.js's cell, a trackpad's small steps at a third,
+    // the rest kept for the next event; lines as they are; a page the screen's rows. Alt and
+    // Ctrl scroll faster by the terminal's own option.
+    wheelSteps(e) {
+        if (e.deltaY === 0 || e.shiftKey) return 0;
+        const o = this.term.options;
+        const sens = o.scrollSensitivity ?? 1;
+        let n = e.deltaY * (e.altKey || e.ctrlKey ? (o.fastScrollSensitivity ?? 5) * sens : sens);
+        if (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+            const core = this.term._core;
+            const dev = core?._renderService?.dimensions?.device?.cell?.height;
+            const cell = dev ? dev / (core?._coreBrowserService?.dpr ?? (window.devicePixelRatio || 1)) : this.r.m.ch / this.r.m.scale;
+            n /= cell;
+            if (Math.abs(e.deltaY) < 50) n *= 0.3;
+            this.wheelPart = (this.wheelPart ?? 0) + n;
+            n = Math.trunc(this.wheelPart);
+            this.wheelPart %= 1;
+        } else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+            n *= this.r.view.rows;
+        }
+        return n;
     }
 }

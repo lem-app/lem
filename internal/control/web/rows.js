@@ -734,6 +734,19 @@ function splice(old, x, p) {
     return w.end(p.flags);
 }
 
+// writeText is line with text (printable ASCII, a cell a character, of no style) written over
+// its cells from column x, with flags; null where an end falls inside a wide character. The
+// page's own words over the rows, as a terminal writes them over a row.
+export function writeText(line, x, text, flags = line.flags) {
+    if (text === '') return line;
+    const b = [0, 0];
+    let n = text.length;
+    for (; n >= 0x80; n = Math.floor(n / 0x80)) b.push((n % 0x80) | 0x80);
+    b.push(n);
+    for (let i = 0; i < text.length; i++) b.push(text.charCodeAt(i));
+    return splice(line, x, new Line(flags, 1, Uint8Array.from(b), [], []));
+}
+
 // cells is a line as cols cells: {text, wide, style, link}, wide being 0 a
 // narrow cell, 1 the first column of a wide one, 2 its second, 3 the empty
 // end of a row whose wide character went on to the next.
@@ -885,7 +898,11 @@ export class CopyAssembler {
         for (const p of this.parts) { out.set(p, o); o += p.length; }
         this.parts = [];
         this.size = 0;
-        return { text: new TextDecoder('utf-8', { fatal: true }).decode(out) };
+        try {
+            return { text: new TextDecoder('utf-8', { fatal: true }).decode(out) };
+        } catch (e) {
+            throw new RowsError('rows: a copy that is not UTF-8');
+        }
     }
 }
 

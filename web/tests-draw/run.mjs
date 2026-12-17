@@ -666,6 +666,25 @@ t('idle, nothing is drawn; hidden, nothing is drawn until shown', KINDS, async (
     ok((await draws()) === d0 + 1, `shown: ${(await draws()) - d0} draws`);
 });
 
+// The terminal left the screen after a frame came and before it was drawn: the frame is read
+// out of sight and acked, or the machine would send nothing more until it is shown again.
+t('a frame that goes out of sight before its draw is acked as read out of sight', KINDS, async ({ p, kind }) => {
+    const id = await mount(p, { renderer: kind });
+    await feed(p, id, rec('sample').map((r) => r.frame));
+    await settle(p, id);
+    const r = await p.evaluate(async (id) => {
+        const { screen } = await import('/web/test/rows-enc.mjs');
+        const r = window.__T.r[id];
+        r.apply(screen(100, 24, ['later'], { seq: 9, epoch: 5 }));
+        // What the IntersectionObserver sets as the terminal leaves the screen.
+        r.visible = false;
+        await new Promise((res) => setTimeout(res, 1000));
+        return { acked: window.__T.drawn[id], at: r.view.seq, text: r.cells.rowText(0).trim() };
+    }, id);
+    ok(r.acked === r.at, `frame ${r.at}, acked ${r.acked}`);
+    ok(r.text === 'later', `the cells read ${JSON.stringify(r.text)}`);
+});
+
 t('a key is drawn in the next frame', KINDS, async ({ p, kind }) => {
     const id = await mount(p, { renderer: kind });
     const frames = rec('echo').map((r) => r.frame);
@@ -967,6 +986,285 @@ t('typing, a paste and the other screen end the selection, as in xterm.js', ['in
     ok(!res.pasted, 'a paste kept the selection');
     ok(res.output, 'output over the row ended the selection');
     ok(!res.alternate, 'the other screen kept the selection');
+
+// The wheel, event by event, held to xterm.js's: a report or a cursor key an event only once
+// the steps gathered come to a line, a trackpad's small steps at a third, nothing sideways or
+// with Shift, lines and pages as they are. The steps left over carry on, as xterm.js's do.
+t('the wheel sends what xterm.js sends, its small steps gathered as xterm.js gathers them', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const OFF = '\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1015l\x1b[?1006l\x1b[?1049l\x1b[?1l';
+    const SCREENS = [
+        ['mouse read', 0, 2 | (3 << 3), '\x1b[?1000h\x1b[?1006h'],
+        ['mouse read, bytes', 64, 3, '\x1b[?1049h\x1b[?1002h'],
+        ['presses only, alternate screen', 64 | 16, 1, '\x1b[?1049h\x1b[?9h'],
+        ['alternate screen', 64 | 16, 0, '\x1b[?1049h'],
+        ['alternate screen, application keys', 64 | 16 | 1, 0, '\x1b[?1049h\x1b[?1h'],
+        ['primary screen', 0, 0, ''],
+    ];
+    const ev = (n, init) => Array.from({ length: n }, () => ({ deltaY: 0, ...init }));
+    const WHEELS = [
+        ['sideways', ev(10, { deltaX: 20 })],
+        ['trackpad 30 x 2 px', ev(30, { deltaY: 2 })],
+        ['trackpad 30 x -7 px', ev(30, { deltaY: -7 })],
+        ['one notch of 100 px', ev(1, { deltaY: 100 })],
+        ['three notches of -120 px', ev(3, { deltaY: -120 })],
+        ['Shift', ev(5, { deltaY: 100, shiftKey: true })],
+        ['Ctrl, small steps', ev(10, { deltaY: 3, ctrlKey: true })],
+        ['Alt, small steps', ev(10, { deltaY: -3, altKey: true })],
+        ['lines', ev(4, { deltaY: 3, deltaMode: 1 })],
+        ['a third of a line', ev(4, { deltaY: 0.3, deltaMode: 1 })],
+        ['a page', ev(2, { deltaY: -1, deltaMode: 2 })],
+        ['pixels after lines', [...ev(1, { deltaY: 1, deltaMode: 1 }), ...ev(12, { deltaY: 4 })]],
+    ];
+    const keys = (b) => (String.fromCharCode(...b).match(/\x1b/g) ?? []).length;
+    const diffs = [];
+    let cases = 0;
+    for (const [sname, modes, mouse, seqs] of SCREENS) {
+        await p.evaluate(([m, mo, s]) => window.__I.set(m, mo, s), [modes, mouse, OFF + seqs]);
+        for (const [wname, evs] of WHEELS) {
+            const o = await p.evaluate((evs) => {
+                for (const e of evs) window.__I.mouse('wheel', 2, 2, e);
+                return window.__I.take();
+            }, evs);
+            cases++;
+            if (JSON.stringify(o.ref) !== JSON.stringify(o.rows)) diffs.push(`${sname}, ${wname}: xterm ${keys(o.ref)} ${JSON.stringify(String.fromCharCode(...o.ref).slice(0, 24))}, rows ${keys(o.rows)} ${JSON.stringify(String.fromCharCode(...o.rows).slice(0, 24))}`);
+        }
+    }
+    note(`${cases} cases, ${diffs.length} differ`);
+    ok(diffs.length === 0, diffs.slice(0, 8).join('\n     '));
+});
+
+// A link opens as on xterm.js: on the release over the link pressed, not on the press, and
+// over a program that reads the mouse too, which is still sent the click.
+t('a link opens on its release over the same link, and over a program that reads the mouse', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const g = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:200px';
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5, fontFamily: 'monospace', fontSize: 14 });
+        term.open(box);
+        const L = (window.__L = { opened: [], sent: [] });
+        const rv = new RowsView({
+            term, el: box,
+            send: (tag, b) => tag === 0 && L.sent.push(String.fromCharCode(...b)),
+            hooks: { links: { activate: (e, uri) => (e.ctrlKey || e.metaKey) && L.opened.push(uri), hover() {}, leave() {} } },
+        });
+        rv.start(false);
+        const { frame } = await import('/web/test/rows-enc.mjs');
+        let seq = 0;
+        L.show = async (mouse) => {
+            const f = frame({ seq: ++seq, cols: 40, rows: 5, mouse, links: ['https://a.example/', 'https://b.example/'],
+                lines: [{ y: 1, runs: [{ link: 1, text: 'aaaaaaaa' }, { text: '  ' }, { link: 2, text: 'bbbbbbbb' }] }] });
+            const dat = new Uint8Array(f.length + 2);
+            dat.set([10, 1]);
+            dat.set(f, 2);
+            rv.data(dat);
+            await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        };
+        await L.show(0);
+        const b = rv.r.root.getBoundingClientRect();
+        return { left: b.left, top: b.top, cw: b.width / 40, ch: b.height / 5 };
+    });
+    const at = (x, y) => [g.left + (x + 0.5) * g.cw, g.top + (y + 0.5) * g.ch];
+    const L = () => p.evaluate(() => ({ opened: window.__L.opened.slice(), sent: window.__L.sent.slice() }));
+    const click = async (from, to) => {
+        await p.mouse.move(...at(...from));
+        await p.keyboard.down('Control');
+        await p.mouse.down();
+        const pressed = (await L()).opened.length;
+        await p.mouse.move(...at(...to), { steps: 3 });
+        await p.mouse.up();
+        await p.keyboard.up('Control');
+        return pressed;
+    };
+    for (const [name, mouse] of [['no mouse', 0], ['a program reads the mouse', 2 | (3 << 3)]]) {
+        await p.evaluate((m) => window.__L.show(m), mouse);
+        await p.evaluate(() => { window.__L.opened.length = 0; window.__L.sent.length = 0; });
+        const pressed = await click([2, 1], [5, 1]);
+        const one = await L();
+        ok(pressed === 0, `${name}: opened on the press`);
+        ok(JSON.stringify(one.opened) === '["https://a.example/"]', `${name}: pressed and let go on the link, opened ${JSON.stringify(one.opened)}`);
+        await click([2, 1], [13, 1]);
+        ok((await L()).opened.length === 1, `${name}: let go over another link, and it opened`);
+        await click([2, 1], [30, 3]);
+        ok((await L()).opened.length === 1, `${name}: let go off the link, and it opened`);
+        const sent = (await L()).sent.join('');
+        if (mouse) ok(sent.includes('\x1b[<16;3;2M') && sent.includes('m'), `${name}: the program was not sent the click: ${JSON.stringify(sent)}`);
+        note(`${name}: ${JSON.stringify((await L()).opened)}`);
+    }
+});
+
+// What a machine sends the page holds only as asked and to a bound, and the page never throws
+// on it (term.js returns a DAT's credit after the rows took it).
+t('what a machine sends is held only as asked and to a bound, and never throws', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const r = await p.evaluate(async () => {
+        const { RowsView } = await import('/web/term-rows.js');
+        const box = document.createElement('div');
+        document.body.append(box);
+        const term = new window.Terminal({ cols: 40, rows: 5 });
+        term.open(box);
+        const writes = [];
+        const write = term.write.bind(term);
+        term.write = (s, cb) => (writes.push(typeof s === 'string' ? s.length : s.byteLength), write(s, cb));
+        const shown = [], sent = [];
+        const rv = new RowsView({ term, el: box, send: (tag, b) => sent.push([tag, ...b]), hooks: { findShow: (s) => shown.push(s) } });
+        rv.start(false);
+        const out = { threw: [] };
+        const take = (what, d) => {
+            try {
+                if (rv.data(d) !== true) out.threw.push(`${what}: not taken`);
+            } catch (e) {
+                out.threw.push(`${what}: ${e.name}: ${e.message}`);
+            }
+        };
+        const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+        // Copies too long to take, ten every 20 ms for two seconds: never 50 ms without one.
+        for (let i = 0; i < 100; i++) {
+            for (let k = 0; k < 10; k++) take('a copy too long', Uint8Array.of(12, 3));
+            await sleep(20);
+        }
+        out.writesDuring = writes.length;
+        out.longestWrite = Math.max(0, ...writes);
+        // A copy whose bytes are not UTF-8, then one that is.
+        take('a copy not UTF-8', Uint8Array.of(12, 1, 0xff, 0xfe));
+        take('a copy', Uint8Array.of(12, 1, 0x68, 0x69));
+        await sleep(100);
+        out.copyWritten = writes.length > out.writesDuring;
+        // An answer's pieces nobody asked for, 64 MiB of them, never a last one; then a find,
+        // and its answer of one hit.
+        const uv = (o, x) => {
+            for (; x >= 0x80; x = Math.floor(x / 0x80)) o.push((x % 0x80) | 0x80);
+            o.push(x);
+        };
+        const found = (id, more, hits, last = true) => {
+            const o = [6, last ? 1 : 0, 1, 2];
+            uv(o, id);
+            o.push(1, 0, 0, 0, 0, 0, 0, 0);
+            uv(o, 0);
+            o.push(0);
+            uv(o, 0);
+            uv(o, 100000);
+            o.push(more ? 1 : 0);
+            uv(o, hits.length);
+            for (const h of hits) {
+                uv(o, h);
+                uv(o, 0);
+                uv(o, h);
+                uv(o, 1);
+            }
+            return Uint8Array.from(o);
+        };
+        const piece = new Uint8Array(32768);
+        piece[0] = 6;
+        for (let i = 0; i < 2048; i++) take('a piece nobody asked for', piece);
+        rv.searcher.findNext('needle');
+        take('a find\'s answer', found(rv.findId, false, [500]));
+        out.afterUnasked = shown.at(-1)?.resultCount ?? null;
+        // A find whose machine says there are more hits, and more, past any bound.
+        rv.searcher.clearDecorations();
+        rv.searcher.findNext('other');
+        const id = rv.findId;
+        for (let i = 0; i < 20; i++) take('hits', found(id, true, Array.from({ length: 512 }, (_, k) => 90000 - i * 512 - k)));
+        out.hits = shown.at(-1)?.resultCount ?? null;
+        out.stopped = sent.filter(([tag, , kind, ask]) => tag === 6 && kind === 3 && ask === id).length;
+        try {
+            rv.flush();
+        } catch (e) {
+            out.threw.push(`flush: ${e.name}: ${e.message}`);
+        }
+        return out;
+    });
+    note(JSON.stringify(r));
+    ok(r.threw.length === 0, r.threw.slice(0, 3).join('; '));
+    ok(r.writesDuring > 0, 'copies held for as long as more came');
+    ok(r.longestWrite < 1 << 20, `${r.longestWrite} characters written at once`);
+    ok(r.copyWritten, 'the copy after one not UTF-8 never came');
+    ok(r.afterUnasked === 1, `the find after pieces nobody asked for: ${r.afterUnasked} hits`);
+    ok(r.hits !== null && r.hits <= 1000, `${r.hits} hits kept`);
+    ok(r.stopped >= 1, 'the machine was not told to stop the find');
+});
+
+// The page's words as a stream ends ('[session ended]', '[disconnected]'), where xterm.js puts
+// them: over the rows when they are drawn, for an owner and for a guest, the screen as xterm.js
+// shows it after the same output and the same words.
+t('the words as a stream ends are shown over the rows, where xterm.js shows them', ['input'], async ({ p, note }) => {
+    await p.goto(`${BASE}/www/input.html?csp=bench`);
+    await p.waitForFunction(() => window.__I?.ready, null, { timeout: 30000 });
+    const CASES = [
+        ['an owner, the cursor at the bottom', false, ['$ ls', 'a  b  c', '$ make', 'done', '$ '], { x: 2, y: 4 }, '\r\n[session ended]\r\n'],
+        ['a guest, the cursor mid-screen', true, ['lem-rt view', '$ ', '', '', ''], { x: 2, y: 1 }, '\r\n[session ended]\r\n'],
+        ['disconnected, over a long row', false, ['0123456789012345678901234567890123456789', 'x', '', '', ''], { x: 1, y: 1 }, '\r\n[disconnected]\r\n'],
+        ['a narrow screen', false, ['$ ', '', '', '', ''], { x: 2, y: 0 }, '\r\n[session ended]\r\n', 10],
+        ['before any frame', false, null, null, '\r\n[session ended]\r\n'],
+    ];
+    const diffs = [];
+    for (const [name, view, text, cursor, words, cols = 40] of CASES) {
+        const r = await p.evaluate(async ([view, text, cursor, words, cols]) => {
+            const { RowsView } = await import('/web/term-rows.js');
+            const { frame } = await import('/web/test/rows-enc.mjs');
+            // In sight, over the page's own terminals: one out of sight draws nothing until shown.
+            const make = () => {
+                const box = document.createElement('div');
+                box.style.cssText = 'position:fixed;left:0;top:0;width:600px;height:200px;z-index:10;background:#000';
+                document.body.append(box);
+                const t = new window.Terminal({ cols, rows: 5 });
+                t.open(box);
+                return t;
+            };
+            const ref = make(), term = make();
+            const rv = new RowsView({ term, el: term.element.parentElement, send: () => {}, hooks: {} });
+            rv.start(view);
+            if (text !== null) {
+                const f = frame({ cols, rows: 5, cursor: { ...cursor, flags: 5, shape: 1 }, lines: text.map((t, y) => ({ y, runs: [{ text: t }] })).filter((l) => l.runs[0].text !== '') });
+                const dat = new Uint8Array(f.length + 2);
+                dat.set([10, 1]);
+                dat.set(f, 2);
+                rv.data(dat);
+                // The same screen in xterm.js: the rows, then the cursor where the frame has it.
+                await new Promise((res) => ref.write(text.map((t, y) => `\x1b[${y + 1};1H${t}`).join('') + `\x1b[${cursor.y + 1};${cursor.x + 1}H`, res));
+            }
+            rv.note(words);
+            await new Promise((res) => ref.write(words, res));
+            // The screen reader's text, which the runtime's specs read, follows the draw by 250 ms.
+            await new Promise((res) => setTimeout(res, 500));
+            const b = ref.buffer.active;
+            const want = [];
+            for (let y = 0; y < 5; y++) want.push(b.getLine(b.viewportY + y).translateToString(true).replace(/\s+$/, ''));
+            const got = [...rv.r.root.querySelector('[role=document]').children].map((e) => (e.textContent ?? '').replace(/\s+$/, ''));
+            const out = { want, got, wantCursor: [b.cursorX, b.cursorY], gotCursor: [rv.r.view.cursor.x, rv.r.view.cursor.y], ask: rv.ask(), after: null };
+            // A stream opened again builds on the machine's last frame, and its first frame is
+            // read onto the machine's rows: the words go with it.
+            if (text !== null) {
+                const f = frame({ key: false, seq: 2, base: 1, cols, rows: 5, cursor: { ...cursor, flags: 5, shape: 1 }, lines: [{ y: 0, runs: [{ text: 'next' }] }] });
+                const dat = new Uint8Array(f.length + 2);
+                dat.set([10, 1]);
+                dat.set(f, 2);
+                rv.data(dat);
+                await new Promise((res) => setTimeout(res, 500));
+                out.after = [...rv.r.root.querySelector('[role=document]').children].map((e) => (e.textContent ?? '').replace(/\s+$/, ''));
+                out.machine = ['next', ...text.slice(1)].map((t) => t.replace(/\s+$/, ''));
+            }
+            rv.stop();
+            for (const t of [ref, term]) {
+                const box = t.element.parentElement;
+                t.dispose();
+                box.remove();
+            }
+            return out;
+        }, [view, text, cursor, words, cols]);
+        if (JSON.stringify(r.want) !== JSON.stringify(r.got)) diffs.push(`${name}: xterm ${JSON.stringify(r.want)}, rows ${JSON.stringify(r.got)}`);
+        if (JSON.stringify(r.wantCursor) !== JSON.stringify(r.gotCursor)) diffs.push(`${name}: cursor xterm ${r.wantCursor}, rows ${r.gotCursor}`);
+        if (text !== null && r.ask.from?.seq !== 1) diffs.push(`${name}: a stream opened again asks ${JSON.stringify(r.ask)}, not from the machine's frame`);
+        if (r.after !== null && JSON.stringify(r.after) !== JSON.stringify(r.machine)) diffs.push(`${name}: the next frame shows ${JSON.stringify(r.after)}, not ${JSON.stringify(r.machine)}`);
+        note(`${name}: ${JSON.stringify(r.got)}`);
+    }
+    ok(diffs.length === 0, diffs.join('\n     '));
 });
 
 async function runTests(browsers, filter) {
