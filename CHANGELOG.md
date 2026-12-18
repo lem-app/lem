@@ -8,7 +8,7 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
-## [0.2.0] - DATE
+## [0.2.0] - 2026-12-17
 
 ### Added
 
@@ -33,6 +33,8 @@ machine with `lem update`, or by running the installer again. Self-hosters: read
 - A terminal under the pointer scrolls without a click on it first; typing stays where it was.
 - A terminal open in windows of different sizes is drawn whole in each, at the size of the one in
   use.
+- Home shows no sharing notices of its own: an acceptance or a join is a message when it happens,
+  a dot on your avatar, and an entry in Activity.
 
 ### Fixed
 
