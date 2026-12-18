@@ -637,6 +637,188 @@ export class FileSender {
     }
 }
 
+// The SYN reply of the owner's typing attachment says the engine reads files through this
+// terminal too: a path in its output opens in the viewer. A guest's never does.
+export function synRead(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files === true && v.read === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Paths in a terminal's output, as compilers, test runners and grep print them: absolute, under
+// ~/, ./ or ../, or a folder and a file with an extension, each with an optional :line or
+// :line:col. A bare file name only with a line ("main.go:12"). Not after a letter, digit or
+// . / : @ ~ - \, so not part of a URL or a longer word; "and/or" and "12/18" are no file.
+const PATH_SEG = '[\\p{L}\\p{N}_.@%+~-]+';
+const PATH_RE = new RegExp(`(^|[^\\p{L}\\p{N}_./:@~\\\\-])(\\/?${PATH_SEG}(?:\\/${PATH_SEG})*)(?::(\\d{1,9})(?::(\\d{1,9}))?)?`, 'gu');
+const PATH_EXT = /\.\p{L}[\p{L}\p{N}_]*$/u;
+export function pathLinks(text) {
+    const out = [];
+    PATH_RE.lastIndex = 0;
+    for (let m; (m = PATH_RE.exec(text)) !== null;) {
+        let path = m[2];
+        const start = m.index + m[1].length;
+        let end = start + m[0].length - m[1].length;
+        let line = m[3] === undefined ? 0 : Number(m[3]);
+        let col = m[4] === undefined ? 0 : Number(m[4]);
+        // A full stop that ends a sentence is not the file's.
+        if (line === 0 && /\.+$/.test(path) && !/(^|\/)\.+$/.test(path)) {
+            const cut = path.replace(/\.+$/, '');
+            end -= path.length - cut.length;
+            path = cut;
+        }
+        const slash = path.includes('/');
+        const last = path.slice(path.lastIndexOf('/') + 1);
+        const ok = path.startsWith('/') ? path.length > 1
+            : path.startsWith('~/') || path.startsWith('./') || path.startsWith('../') ? last !== ''
+                : PATH_EXT.test(last) && (slash || line > 0);
+        if (!ok) continue;
+        if (line === 0) col = 0;
+        out.push({ start, end, path, line, col });
+    }
+    return out;
+}
+
+export const READ = Object.freeze({ viewMax: 5 * 1024 * 1024 });
+
+// What the user is told when a file cannot be shown, by the engine's reset code.
+export function readFailure(code) {
+    switch (code) {
+    case 'not_found': return 'No such file';
+    case 'permission_denied': return 'No permission to read this file';
+    case 'unsupported': return 'Only a file can be shown';
+    case 'invalid_argument': return 'This path cannot be read';
+    case 'disconnected': return 'The connection dropped';
+    default: return 'The file could not be read';
+    }
+}
+
+export function byteSize(n) {
+    return n < 1024 ? `${n} bytes` : sizeText(n);
+}
+
+// HTML and SVG are text here: no picture is drawn, so neither is anything else.
+const PICTURE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|ico|avif|heic|heif|tiff?)$/i;
+
+// What the viewer shows of a file: its lines, or a line that says what it is. bytes is null
+// when the engine sent none, the file being over READ.viewMax.
+export function viewOf(path, size, bytes) {
+    if (PICTURE_EXT.test(path)) return { kind: 'picture', text: `${byteSize(size)}, picture` };
+    if (bytes === null) return { kind: 'large', text: `${byteSize(size)}, too large to show` };
+    let text = null;
+    if (!bytes.includes(0)) {
+        try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch (e) {
+        }
+    }
+    if (text === null) return { kind: 'binary', text: `${byteSize(size)}, binary` };
+    return { kind: 'text', lines: shownLines(text) };
+}
+
+// A file's lines as they are stored: a control character, or one that reorders or hides text,
+// shows as U+FFFD, so nothing in the file can make it read as other code than it is.
+const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g;
+export function shownLines(text) {
+    const lines = text.split(/\r?\n/);
+    if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+    return lines.map((l) => l.replace(HIDDEN, '\ufffd'));
+}
+
+// The page's end of the "read" stream. The engine's SYN says what it opened
+// ({path, home, size, bytes}); its DATs are the file's bytes, a FIN ends them, a reset says why
+// not.
+export class FileReader {
+    constructor({ resource }) {
+        this.resource = resource;
+        this.streams = new Map();
+    }
+
+    owns(id) { return this.streams.has(id); }
+
+    onFrame(f) {
+        const s = this.streams.get(f.streamId);
+        if (s === undefined) return;
+        s.swsp.onArrived(f, true);
+        if (f.flags & FLAG_SYN) {
+            let v = null;
+            try {
+                v = JSON.parse(new TextDecoder().decode(f.payload));
+            } catch (e) {
+            }
+            if (v === null || typeof v !== 'object' || typeof v.path !== 'string' || typeof v.home !== 'string' || !Number.isSafeInteger(v.size) || v.size < 0 || typeof v.bytes !== 'boolean') {
+                this.fail(s, 'unavailable', true);
+                return;
+            }
+            s.head = v;
+            s.started(v);
+        } else if (f.payload.byteLength > 0) {
+            s.got += f.payload.byteLength;
+            if (s.head === null || !s.head.bytes || s.got > s.head.size) {
+                this.fail(s, 'unavailable', true);
+                return;
+            }
+            s.parts.push(new Uint8Array(f.payload));
+            s.progress(s.got / Math.max(1, s.head.size));
+        }
+        if (f.flags & FLAG_FIN) {
+            if (s.head === null || (s.head.bytes && s.got !== s.head.size)) {
+                this.fail(s, 'unavailable', false);
+                return;
+            }
+            this.end(s);
+            s.result.resolve({ ...s.head, parts: s.head.bytes ? s.parts : null });
+        }
+    }
+
+    onReset(id, code) {
+        const s = this.streams.get(id);
+        if (s !== undefined) this.fail(s, code || 'unavailable', false);
+    }
+
+    endAll() {
+        for (const s of [...this.streams.values()]) this.fail(s, 'disconnected', false);
+    }
+
+    // Stops a read nobody waits for any more.
+    cancel(id) {
+        const s = this.streams.get(id);
+        if (s !== undefined) this.fail(s, 'cancelled', true);
+    }
+
+    end(s) {
+        this.streams.delete(s.id);
+        s.swsp.dropCredit(s.id);
+    }
+
+    fail(s, code, tell) {
+        if (!this.streams.has(s.id)) return;
+        this.end(s);
+        if (tell) s.swsp.resetStream(s.id, 'cancelled', 'read stopped');
+        s.result.reject(new FileError(code));
+    }
+
+    // Reads path; resolves to {path, home, size, bytes, parts}, parts null when the engine sent
+    // no bytes. started(head) once the engine has said what it opened; progress(fraction).
+    read(swsp, path, { whole = false, started = () => {}, progress = () => {} } = {}) {
+        const id = swsp.newStreamId();
+        const s = { id, swsp, head: null, got: 0, parts: [], started, progress, result: deferred() };
+        this.streams.set(id, s);
+        swsp.openCredit(id);
+        if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: 'read', resource: this.resource(), path, ...(whole ? { whole: true } : {}) }))) this.fail(s, 'disconnected', false);
+        return { id, done: s.result.promise };
+    }
+}
+
+// The name a downloaded file is saved under: the last step of its path.
+export function downloadName(path) {
+    const name = path.slice(path.lastIndexOf('/') + 1).replace(HIDDEN, '');
+    return name === '' ? 'file' : name;
+}
+
 // xterm.js's own colours, as this page draws with no theme of its own: the default foreground,
 // background and cursor, then the 16 of the palette.
 export const XTERM_COLOURS = Object.freeze([
@@ -2009,6 +2191,18 @@ function main() {
                 hover: (event, uri) => linkHover(uri),
                 leave: () => linkLeave(),
             }));
+            // Paths only where the engine reads them: the owner's own typing stream.
+            if (readOn()) {
+                for (const p of pathLinks(text)) {
+                    links.push({
+                        range: { start: { x: at[p.start] + 1, y }, end: { x: at[p.end - 1] + 1, y } },
+                        text: text.slice(p.start, p.end),
+                        activate: (event) => openPath(event, p),
+                        hover: () => pathHover(p),
+                        leave: () => linkLeave(),
+                    });
+                }
+            }
             done(links.length === 0 ? undefined : links);
         },
     });
@@ -2423,7 +2617,7 @@ function main() {
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
-        if (searcher === null || !findKey(e, mac)) return;
+        if (searcher === null || !findKey(e, mac) || viewerOpen()) return;
         e.preventDefault();
         e.stopPropagation();
         findOpen();
@@ -2477,7 +2671,7 @@ function main() {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
-        if (findBar.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target)) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -2765,6 +2959,176 @@ function main() {
         if (folders > 0) say('Only files can be dropped, not folders');
         if (list.length > 0) putFiles(list, 'here');
     });
+
+    // The viewer: one file named in the output, read only. Only on the stream whose SYN reply
+    // offers reads, the owner's typing one. It takes the keys while open; Esc closes it and gives
+    // them back where they were.
+    const reads = new FileReader({ resource: () => frame.resourceId });
+    const readOn = () => !viewMode && stream !== null && stream.opened && stream.read === true;
+    const viewer = document.createElement('div');
+    viewer.className = 'lem-viewer';
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
+    viewer.hidden = true;
+    const viewerBar = document.createElement('div');
+    viewerBar.className = 'lem-viewer-bar';
+    const viewerName = document.createElement('span');
+    viewerName.className = 'lem-viewer-name';
+    const viewerPath = document.createElement('bdi');
+    viewerName.append(viewerPath);
+    const viewerButton = (label, aria) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        if (aria) b.setAttribute('aria-label', aria);
+        // The keys stay with the viewer.
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        return b;
+    };
+    const viewerDownload = viewerButton('Download');
+    const viewerClose = viewerButton('×', 'Close');
+    viewerBar.append(viewerName, viewerDownload, viewerClose);
+    const viewerBody = document.createElement('div');
+    viewerBody.className = 'lem-viewer-body';
+    // The keys go to what scrolls, so the arrows and Page Up and Down move through the file.
+    viewerBody.tabIndex = -1;
+    const viewerKeys = () => viewerBody.focus({ preventScroll: true });
+    viewer.append(viewerBar, viewerBody);
+    document.body.append(viewer);
+    const viewerOpen = () => !viewer.hidden;
+    // The read on its way, so a close or another open stops it.
+    let viewing = null;
+    let viewerHad = null;
+    const plain = (text) => {
+        const p = document.createElement('p');
+        p.className = 'lem-viewer-plain';
+        p.textContent = text;
+        viewerBody.replaceChildren(p);
+    };
+    const showLines = (lines, line) => {
+        const code = document.createElement('div');
+        code.className = 'lem-viewer-code';
+        const nums = document.createElement('pre');
+        nums.className = 'lem-viewer-nums';
+        nums.setAttribute('aria-hidden', 'true');
+        nums.textContent = lines.map((_, i) => i + 1).join('\n');
+        const text = document.createElement('pre');
+        text.className = 'lem-viewer-text';
+        text.textContent = lines.join('\n');
+        code.append(nums, text);
+        viewerBody.replaceChildren(code);
+        if (line < 1 || line > lines.length) return;
+        const lh = parseFloat(getComputedStyle(text).lineHeight) || 19.5;
+        const mark = document.createElement('div');
+        mark.className = 'lem-viewer-mark';
+        mark.style.top = `${(line - 1) * lh}px`;
+        mark.style.height = `${lh}px`;
+        code.append(mark);
+        viewerBody.scrollTop = Math.max(0, (line - 1) * lh - viewerBody.clientHeight / 3);
+    };
+    function openFile(link) {
+        if (!readOn()) return;
+        closeFile(false);
+        if (!viewerOpen()) viewerHad = document.activeElement;
+        viewerPath.textContent = link.path;
+        viewer.setAttribute('aria-label', link.path);
+        viewer.dataset.path = link.path;
+        viewerDownload.disabled = true;
+        plain('Opening…');
+        viewer.hidden = false;
+        viewerKeys();
+        // A press on the grid gives xterm the keys once it is over: they come back here.
+        setTimeout(() => {
+            if (viewerOpen() && !viewer.contains(document.activeElement)) viewerKeys();
+        }, 0);
+        const r = reads.read(stream.swsp, link.path, {
+            started: (head) => {
+                if (viewing !== r) return;
+                viewerPath.textContent = homeShort(head.path, head.home);
+                viewer.dataset.path = head.path;
+                viewerDownload.disabled = false;
+            },
+        });
+        viewing = r;
+        r.done.then((v) => {
+            if (viewing !== r) return;
+            viewing = null;
+            const bytes = v.parts === null ? null : new Uint8Array(v.parts.reduce((n, p) => n + p.byteLength, 0));
+            if (bytes !== null) {
+                let at = 0;
+                for (const p of v.parts) {
+                    bytes.set(p, at);
+                    at += p.byteLength;
+                }
+            }
+            const shown = viewOf(v.path, v.size, bytes);
+            viewer.dataset.kind = shown.kind;
+            if (shown.kind === 'text') showLines(shown.lines, link.line);
+            else plain(shown.text);
+        }, (e) => {
+            if (viewing !== r) return;
+            viewing = null;
+            viewer.dataset.kind = 'failed';
+            plain(readFailure(e.code));
+        });
+    }
+    function closeFile(keys = true) {
+        if (viewing !== null) reads.cancel(viewing.id);
+        viewing = null;
+        if (!keys || !viewerOpen()) return;
+        viewer.hidden = true;
+        viewerBody.replaceChildren();
+        delete viewer.dataset.kind;
+        delete viewer.dataset.path;
+        // The keys go back where they were: find's field, or the grid.
+        const had = viewerHad;
+        viewerHad = null;
+        if (had !== null && had !== document.body && had.isConnected && !viewer.contains(had)) had.focus();
+        else keysIn();
+    }
+    // A download reads the file again, whole, on its own stream: what is shown may be only its
+    // start. One at a time.
+    let downloading = false;
+    viewerDownload.addEventListener('click', async () => {
+        const path = viewer.dataset.path;
+        if (downloading || path === undefined || !readOn()) return;
+        downloading = true;
+        viewerDownload.disabled = true;
+        try {
+            const v = await reads.read(stream.swsp, path, { whole: true, progress: (p) => { viewerDownload.textContent = `${Math.floor(p * 100)}%`; } }).done;
+            if (v.parts === null) throw new FileError('unavailable');
+            const url = URL.createObjectURL(new Blob(v.parts, { type: 'application/octet-stream' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = downloadName(v.path);
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        } catch (e) {
+            say(readFailure(e.code));
+        } finally {
+            downloading = false;
+            viewerDownload.textContent = 'Download';
+            viewerDownload.disabled = !viewerOpen();
+        }
+    });
+    viewerClose.addEventListener('click', () => closeFile());
+    viewer.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeFile();
+    });
+    // A path pressed with Ctrl (Cmd on a Mac), or tapped: the viewer opens at its line.
+    function openPath(event, link) {
+        // A touch's own mouse events: the tap has opened it already.
+        if (performance.now() - touchedAt < 1000) return;
+        if (event?.isTrusted !== true || linkAction(event, { mac, touch: coarse(), view: viewMode }) === null) return;
+        openFile(link);
+    }
+    function pathHover(link) {
+        el.title = linkTitle(link.path, { mac, touch: coarse() });
+        if (tapping && tapEvent?.isTrusted === true && readOn()) openFile(link);
+    }
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
@@ -3839,7 +4203,7 @@ function main() {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target)) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -4049,7 +4413,9 @@ function main() {
     });
     el.addEventListener('click', () => term.focus());
     window.addEventListener('focus', () => {
-        if (findBar.hidden) term.focus();
+        if (viewerOpen()) {
+            if (!viewer.contains(document.activeElement)) viewerKeys();
+        } else if (findBar.hidden) term.focus();
         else if (document.activeElement !== findInput) findInput.focus();
     });
 
@@ -4057,13 +4423,14 @@ function main() {
         focusGrid: () => term.focus(),
         hasFocus: () => document.hasFocus(),
         idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden,
+        findOpen: () => !findBar.hidden || viewerOpen(),
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
     });
     function keysIn() {
-        if (findBar.hidden) focusGrid();
+        if (viewerOpen()) viewerKeys();
+        else if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
 
@@ -4534,6 +4901,10 @@ function main() {
                     files.onFrame(f);
                     return;
                 }
+                if (reads.owns(f.streamId)) {
+                    reads.onFrame(f);
+                    return;
+                }
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, false);
                 if (f.flags & FLAG_SYN) {
@@ -4554,6 +4925,7 @@ function main() {
                         follows = !viewMode && synFollow(f.payload);
                         if (follows) refit();
                         stream.files = !viewMode && synFiles(f.payload);
+                        stream.read = !viewMode && synRead(f.payload);
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
@@ -4580,6 +4952,10 @@ function main() {
                     files.onReset(id, code);
                     return;
                 }
+                if (reads.owns(id)) {
+                    reads.onReset(id, code);
+                    return;
+                }
                 if (stream !== null && id === stream.id) {
                     dropSize();
                     closeHistory();
@@ -4591,6 +4967,7 @@ function main() {
             },
             onSessionEnd() {
                 files.endAll();
+                reads.endAll();
                 sessionWaits = null;
                 dropSize();
                 closeHistory();
