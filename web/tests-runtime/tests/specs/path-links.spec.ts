@@ -38,12 +38,26 @@ test('a pressed path opens at its line, Esc closes it, and the keys are the term
   expect((await since('read', t0)).map((l) => [l.path, l.whole])).toEqual([['src/app.ts', false]]);
   await barOneRow(f);
 
+  // A press beside the viewer gives the keys to nothing behind it.
+  const box = await (await f.frameElement()).boundingBox();
+  await page.mouse.click((box?.x ?? 0) + 4, (box?.y ?? 0) + 4);
+  await expect(viewer(f)).toBeVisible();
   // The keys are the viewer's: what is typed reaches no program.
   await page.keyboard.type('q');
   await page.keyboard.press('Escape');
   await expect(viewer(f)).toBeHidden();
   await page.keyboard.type('z');
   await expect.poll(async () => (await since('stdin', t0)).map((l) => String(l.data)).join('')).toBe('z');
+});
+
+test('a file of 5 MB of newlines shows a window of its lines, and the pane goes on', async ({ page }) => {
+  const f = await shell(page);
+  await print(f, '\r\n./blank.txt:4000000\r\n', 'blank.txt');
+  await clickText(f, './blank.txt:4000000', { mod: 'Control' });
+  await expect(f.locator('.lem-viewer-part')).toHaveText('Showing lines 3,990,000 to 4,009,999 of 5,242,880', { timeout: 15_000 });
+  await expect(f.locator('.lem-viewer-nums')).toContainText('4000000');
+  await page.keyboard.press('Escape');
+  await expect(viewer(f)).toBeHidden();
 });
 
 test('a file that cannot be shown says why, and what it is', async ({ page }) => {

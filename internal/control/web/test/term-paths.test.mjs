@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FileReader, bareLocalLinks, downloadName, pathLinks, readFailure, shownLines, synRead, viewOf } from '../term.js';
+import { FileReader, READ, bareLocalLinks, downloadName, pathLinks, readFailure, shownLines, synRead, viewOf } from '../term.js';
 import { FLAG_FIN, FLAG_SYN } from '../connection.js';
 
 const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
@@ -40,9 +40,10 @@ test('the engine offers reads only beside files', () => {
 
 test('text is shown as lines; other files say what they are', () => {
     const u = (s) => new TextEncoder().encode(s);
-    assert.deepEqual(viewOf('/a/x.ts', 6, u('a\nb\r\n')), { kind: 'text', lines: ['a', 'b'] });
-    assert.deepEqual(viewOf('/a/page.html', 12, u('<script>x')), { kind: 'text', lines: ['<script>x'] });
-    assert.deepEqual(viewOf('/a/logo.svg', 5, u('<svg>')), { kind: 'text', lines: ['<svg>'] });
+    assert.deepEqual(viewOf('/a/x.ts', 6, u('a\nb\r\n')), { kind: 'text', lines: ['a', 'b'], first: 1, total: 2 });
+    assert.deepEqual(viewOf('/a/page.html', 12, u('<script>x')), { kind: 'text', lines: ['<script>x'], first: 1, total: 1 });
+    assert.deepEqual(viewOf('/a/logo.svg', 5, u('<svg>')), { kind: 'text', lines: ['<svg>'], first: 1, total: 1 });
+    assert.deepEqual(viewOf('/a/empty', 0, u('')), { kind: 'text', lines: [''], first: 1, total: 1 });
     assert.deepEqual(viewOf('/a/x.bin', 3, new Uint8Array([0x61, 0, 0x62])), { kind: 'binary', text: '3 bytes, binary' });
     assert.deepEqual(viewOf('/a/latin1.txt', 2, new Uint8Array([0xe9, 0x0a])), { kind: 'binary', text: '2 bytes, binary' });
     assert.deepEqual(viewOf('/a/shot.PNG', 2048, null), { kind: 'picture', text: '2 KB, picture' });
@@ -50,7 +51,7 @@ test('text is shown as lines; other files say what they are', () => {
 });
 
 test('nothing in a file reorders, hides or acts in what is shown', () => {
-    assert.deepEqual(shownLines('if (a\u202e) {\u2066x\u2069}\x1b[31m\tok'), ['if (a\ufffd) {\ufffdx\ufffd}\ufffd[31m\tok']);
+    assert.deepEqual(shownLines('if (a\u202e) {\u2066x\u2069}\x1b[31m\tok').lines, ['if (a\ufffd) {\ufffdx\ufffd}\ufffd[31m\tok']);
     assert.equal(downloadName('/home/u/a\u202egpj.exe'), 'agpj.exe');
     assert.equal(downloadName('/'), 'file');
 });
@@ -94,7 +95,7 @@ test('a read opens its own stream and gathers the bytes the engine said it would
     const v = await r.read(ch, 'a.ts', { started: (h) => heads.push(h.path) }).done;
     assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'read', resource: 'trm_x', path: 'a.ts' });
     assert.deepEqual(heads, ['/home/u/a.ts']);
-    assert.equal(new TextDecoder().decode(new Uint8Array(await new Blob(v.parts).arrayBuffer())), 'abcde');
+    assert.equal(await v.body.text(), 'abcde');
     assert.equal(r.owns(1), false);
 
     // A download asks for the whole file.
@@ -131,4 +132,43 @@ test('a refused read says why; a cancelled one tells the engine', async () => {
     const other = r.read(ch, '/c');
     r.endAll();
     await assert.rejects(other.done, (e) => e.code === 'disconnected');
+});
+
+test('a file of 5 MB of newlines shows one window of lines, at once', () => {
+    const text = '\n'.repeat(READ.viewMax);
+    const t0 = performance.now();
+    const v = shownLines(text);
+    assert.ok(performance.now() - t0 < 1000, 'took too long');
+    assert.equal(v.lines.length, READ.maxLines);
+    assert.deepEqual([v.first, v.total], [1, READ.viewMax]);
+    // A line far in: the window is around it.
+    const far = shownLines(text, 3_000_000);
+    assert.equal(far.first, 3_000_000 - READ.maxLines / 2);
+    assert.equal(far.lines.length, READ.maxLines);
+    // The last lines: the window ends at the file's end.
+    const end = shownLines(text, READ.viewMax);
+    assert.equal(end.first + end.lines.length - 1, READ.viewMax);
+});
+
+test('a line too long to draw is cut', () => {
+    const [l] = shownLines('x'.repeat(READ.lineMax + 5)).lines;
+    assert.equal(l.length, READ.lineMax + 1);
+    assert.ok(l.endsWith('\u2026'));
+});
+
+test('a long read is kept in Blobs as it comes, not in pieces', async () => {
+    const ch = new FakeChannel();
+    const r = new FileReader({ resource: () => 'trm_x' });
+    const piece = new Uint8Array(1 << 20).fill(1);
+    const n = READ.fold / piece.byteLength + 3;
+    let s = null;
+    ch.onSend = (id) => queueMicrotask(() => {
+        r.onFrame({ streamId: id, flags: FLAG_SYN, payload: enc({ path: '/a', home: '/', size: n * piece.byteLength, bytes: true }) });
+        for (let i = 0; i < n; i++) r.onFrame({ streamId: id, flags: 0, payload: piece });
+        s = { parts: r.streams.get(id).parts.length, blobs: r.streams.get(id).blobs.length };
+        r.onFrame({ streamId: id, flags: FLAG_FIN, payload: new Uint8Array(0) });
+    });
+    const v = await r.read(ch, '/a', { whole: true }).done;
+    assert.deepEqual(s, { parts: 3, blobs: 1 });
+    assert.equal(v.body.size, n * piece.byteLength);
 });

@@ -73,6 +73,9 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 		return abs, []byte(b.String()), b.Len(), ""
 	case fakeFolder + "/logo.png":
 		return abs, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 10, ""
+	case fakeFolder + "/blank.txt":
+		b := strings.Repeat("\n", 5<<20)
+		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/dump.bin":
 		return abs, nil, 142 << 20, ""
 	case fakeFolder + "/secret.txt":

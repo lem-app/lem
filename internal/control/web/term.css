@@ -279,6 +279,9 @@ body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { displa
     background: rgba(255, 213, 77, 0.14); box-shadow: inset 3px 0 0 #ffd54d;
 }
 .lem-viewer-plain { margin: 0; padding: 24px 16px; color: #aaa; }
+.lem-viewer-part { padding: 8px 16px 16px; }
+.lem-viewer-back { position: fixed; inset: 0; z-index: 19; background: rgba(0, 0, 0, 0.5); }
+.lem-viewer-back[hidden] { display: none; }
 @media (max-width: 599px) {
     .lem-viewer { inset: 0; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
 }

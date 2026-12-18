@@ -682,7 +682,13 @@ export function pathLinks(text) {
     return out;
 }
 
-export const READ = Object.freeze({ viewMax: 5 * 1024 * 1024 });
+// viewMax the engine's: past it a file is not shown. A file is shown maxLines at a time, each
+// line at most lineMax characters, so no file can hold the pane up. Over touchMax a download is
+// not made on a phone or tablet, which would hold it all in memory. What has come of a read is
+// put into a Blob every fold bytes, which the browser may keep out of the page's memory.
+export const READ = Object.freeze({
+    viewMax: 5 * 1024 * 1024, maxLines: 20000, lineMax: 10000, touchMax: 200 * 1024 * 1024, fold: 8 * 1024 * 1024,
+});
 
 // What the user is told when a file cannot be shown, by the engine's reset code.
 export function readFailure(code) {
@@ -703,9 +709,9 @@ export function byteSize(n) {
 // HTML and SVG are text here: no picture is drawn, so neither is anything else.
 const PICTURE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|ico|avif|heic|heif|tiff?)$/i;
 
-// What the viewer shows of a file: its lines, or a line that says what it is. bytes is null
-// when the engine sent none, the file being over READ.viewMax.
-export function viewOf(path, size, bytes) {
+// What the viewer shows of a file: its lines around line, or a line that says what it is.
+// bytes is null when the engine sent none, the file being over READ.viewMax.
+export function viewOf(path, size, bytes, line = 0) {
     if (PICTURE_EXT.test(path)) return { kind: 'picture', text: `${byteSize(size)}, picture` };
     if (bytes === null) return { kind: 'large', text: `${byteSize(size)}, too large to show` };
     let text = null;
@@ -716,16 +722,32 @@ export function viewOf(path, size, bytes) {
         }
     }
     if (text === null) return { kind: 'binary', text: `${byteSize(size)}, binary` };
-    return { kind: 'text', lines: shownLines(text) };
+    return { kind: 'text', ...shownLines(text, line) };
 }
 
 // A file's lines as they are stored: a control character, or one that reorders or hides text,
 // shows as U+FFFD, so nothing in the file can make it read as other code than it is.
 const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g;
-export function shownLines(text) {
-    const lines = text.split(/\r?\n/);
-    if (lines.length > 1 && lines.at(-1) === '') lines.pop();
-    return lines.map((l) => l.replace(HIDDEN, '\ufffd'));
+// At most max of them, from first (counted from 1): the start of the file, or around line when
+// it is further. total is how many the file has.
+export function shownLines(text, line = 0, max = READ.maxLines) {
+    let total = 0;
+    for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) total++;
+    if (text === '' || !text.endsWith('\n')) total++;
+    let first = line > max ? line - Math.floor(max / 2) : 1;
+    first = Math.max(1, Math.min(first, total - max + 1));
+    let at = 0;
+    for (let n = 1; n < first; n++) at = text.indexOf('\n', at) + 1;
+    const lines = [];
+    while (lines.length < max && lines.length < total - first + 1) {
+        const nl = text.indexOf('\n', at);
+        let l = text.slice(at, nl === -1 ? text.length : nl);
+        if (l.endsWith('\r')) l = l.slice(0, -1);
+        if (l.length > READ.lineMax) l = `${l.slice(0, READ.lineMax)}\u2026`;
+        lines.push(l.replace(HIDDEN, '\ufffd'));
+        at = nl + 1;
+    }
+    return { lines, first, total };
 }
 
 // The page's end of the "read" stream. The engine's SYN says what it opened
@@ -762,6 +784,12 @@ export class FileReader {
                 return;
             }
             s.parts.push(new Uint8Array(f.payload));
+            s.held += f.payload.byteLength;
+            if (s.held >= READ.fold) {
+                s.blobs.push(new Blob(s.parts));
+                s.parts = [];
+                s.held = 0;
+            }
             s.progress(s.got / Math.max(1, s.head.size));
         }
         if (f.flags & FLAG_FIN) {
@@ -770,7 +798,10 @@ export class FileReader {
                 return;
             }
             this.end(s);
-            s.result.resolve({ ...s.head, parts: s.head.bytes ? s.parts : null });
+            const body = s.head.bytes ? new Blob([...s.blobs, ...s.parts]) : null;
+            s.blobs = [];
+            s.parts = [];
+            s.result.resolve({ ...s.head, body });
         }
     }
 
@@ -801,11 +832,11 @@ export class FileReader {
         s.result.reject(new FileError(code));
     }
 
-    // Reads path; resolves to {path, home, size, bytes, parts}, parts null when the engine sent
-    // no bytes. started(head) once the engine has said what it opened; progress(fraction).
+    // Reads path; resolves to {path, home, size, bytes, body}, body a Blob of the bytes, null
+    // when the engine sent none. started(head) once the engine has said what it opened; progress(fraction).
     read(swsp, path, { whole = false, started = () => {}, progress = () => {} } = {}) {
         const id = swsp.newStreamId();
-        const s = { id, swsp, head: null, got: 0, parts: [], started, progress, result: deferred() };
+        const s = { id, swsp, head: null, got: 0, parts: [], blobs: [], held: 0, started, progress, result: deferred() };
         this.streams.set(id, s);
         swsp.openCredit(id);
         if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: 'read', resource: this.resource(), path, ...(whole ? { whole: true } : {}) }))) this.fail(s, 'disconnected', false);
@@ -2994,7 +3025,18 @@ function main() {
     viewerBody.tabIndex = -1;
     const viewerKeys = () => viewerBody.focus({ preventScroll: true });
     viewer.append(viewerBar, viewerBody);
-    document.body.append(viewer);
+    // Under the viewer and over everything else while it is open: a press beside it gives the
+    // keys to nothing behind it.
+    const viewerBack = document.createElement('div');
+    viewerBack.className = 'lem-viewer-back';
+    viewerBack.hidden = true;
+    for (const type of ['mousedown', 'pointerdown', 'touchstart']) {
+        viewerBack.addEventListener(type, (e) => {
+            if (e.cancelable) e.preventDefault();
+            viewerKeys();
+        });
+    }
+    document.body.append(viewerBack, viewer);
     const viewerOpen = () => !viewer.hidden;
     // The read on its way, so a close or another open stops it.
     let viewing = null;
@@ -3005,26 +3047,34 @@ function main() {
         p.textContent = text;
         viewerBody.replaceChildren(p);
     };
-    const showLines = (lines, line) => {
+    const count = (n) => n.toLocaleString('en-US');
+    const showLines = ({ lines, first, total }, line) => {
         const code = document.createElement('div');
         code.className = 'lem-viewer-code';
         const nums = document.createElement('pre');
         nums.className = 'lem-viewer-nums';
         nums.setAttribute('aria-hidden', 'true');
-        nums.textContent = lines.map((_, i) => i + 1).join('\n');
+        nums.textContent = lines.map((_, i) => first + i).join('\n');
         const text = document.createElement('pre');
         text.className = 'lem-viewer-text';
         text.textContent = lines.join('\n');
         code.append(nums, text);
         viewerBody.replaceChildren(code);
-        if (line < 1 || line > lines.length) return;
+        if (lines.length < total) {
+            const part = document.createElement('p');
+            part.className = 'lem-viewer-plain lem-viewer-part';
+            part.textContent = `Showing lines ${count(first)} to ${count(first + lines.length - 1)} of ${count(total)}`;
+            viewerBody.append(part);
+        }
+        const at = line - first;
+        if (line < 1 || at < 0 || at >= lines.length) return;
         const lh = parseFloat(getComputedStyle(text).lineHeight) || 19.5;
         const mark = document.createElement('div');
         mark.className = 'lem-viewer-mark';
-        mark.style.top = `${(line - 1) * lh}px`;
+        mark.style.top = `${at * lh}px`;
         mark.style.height = `${lh}px`;
         code.append(mark);
-        viewerBody.scrollTop = Math.max(0, (line - 1) * lh - viewerBody.clientHeight / 3);
+        viewerBody.scrollTop = Math.max(0, at * lh - viewerBody.clientHeight / 3);
     };
     function openFile(link) {
         if (!readOn()) return;
@@ -3034,7 +3084,8 @@ function main() {
         viewer.setAttribute('aria-label', link.path);
         viewer.dataset.path = link.path;
         viewerDownload.disabled = true;
-        plain('Opening…');
+        plain('Opening\u2026');
+        viewerBack.hidden = false;
         viewer.hidden = false;
         viewerKeys();
         // A press on the grid gives xterm the keys once it is over: they come back here.
@@ -3046,26 +3097,20 @@ function main() {
                 if (viewing !== r) return;
                 viewerPath.textContent = homeShort(head.path, head.home);
                 viewer.dataset.path = head.path;
+                viewerSize = head.size;
                 viewerDownload.disabled = false;
             },
         });
         viewing = r;
-        r.done.then((v) => {
+        r.done.then(async (v) => {
+            const bytes = v.body === null ? null : new Uint8Array(await v.body.arrayBuffer());
             if (viewing !== r) return;
             viewing = null;
-            const bytes = v.parts === null ? null : new Uint8Array(v.parts.reduce((n, p) => n + p.byteLength, 0));
-            if (bytes !== null) {
-                let at = 0;
-                for (const p of v.parts) {
-                    bytes.set(p, at);
-                    at += p.byteLength;
-                }
-            }
-            const shown = viewOf(v.path, v.size, bytes);
+            const shown = viewOf(v.path, v.size, bytes, link.line);
             viewer.dataset.kind = shown.kind;
-            if (shown.kind === 'text') showLines(shown.lines, link.line);
+            if (shown.kind === 'text') showLines(shown, link.line);
             else plain(shown.text);
-        }, (e) => {
+        }).catch((e) => {
             if (viewing !== r) return;
             viewing = null;
             viewer.dataset.kind = 'failed';
@@ -3076,6 +3121,9 @@ function main() {
         if (viewing !== null) reads.cancel(viewing.id);
         viewing = null;
         if (!keys || !viewerOpen()) return;
+        // A download is the open file's: it ends with it.
+        if (downloading !== null) reads.cancel(downloading.id);
+        viewerBack.hidden = true;
         viewer.hidden = true;
         viewerBody.replaceChildren();
         delete viewer.dataset.kind;
@@ -3087,26 +3135,32 @@ function main() {
         else keysIn();
     }
     // A download reads the file again, whole, on its own stream: what is shown may be only its
-    // start. One at a time.
-    let downloading = false;
+    // start. One at a time; closing the viewer stops it.
+    let downloading = null;
+    let viewerSize = 0;
     viewerDownload.addEventListener('click', async () => {
         const path = viewer.dataset.path;
-        if (downloading || path === undefined || !readOn()) return;
-        downloading = true;
+        if (downloading !== null || path === undefined || !readOn()) return;
+        if (coarse() && viewerSize > READ.touchMax) {
+            say(`Over ${sizeText(READ.touchMax)}: too large to download on this device`);
+            return;
+        }
         viewerDownload.disabled = true;
+        const r = reads.read(stream.swsp, path, { whole: true, progress: (p) => { viewerDownload.textContent = `${Math.floor(p * 100)}%`; } });
+        downloading = r;
         try {
-            const v = await reads.read(stream.swsp, path, { whole: true, progress: (p) => { viewerDownload.textContent = `${Math.floor(p * 100)}%`; } }).done;
-            if (v.parts === null) throw new FileError('unavailable');
-            const url = URL.createObjectURL(new Blob(v.parts, { type: 'application/octet-stream' }));
+            const v = await r.done;
+            if (v.body === null) throw new FileError('unavailable');
+            const url = URL.createObjectURL(new Blob([v.body], { type: 'application/octet-stream' }));
             const a = document.createElement('a');
             a.href = url;
             a.download = downloadName(v.path);
             a.click();
             setTimeout(() => URL.revokeObjectURL(url), 60_000);
         } catch (e) {
-            say(readFailure(e.code));
+            if (e.code !== 'cancelled') say(readFailure(e.code));
         } finally {
-            downloading = false;
+            downloading = null;
             viewerDownload.textContent = 'Download';
             viewerDownload.disabled = !viewerOpen();
         }
