@@ -166,8 +166,8 @@ function LinkQuestion({
               `Port ${port} on ${machine} is served by ${listenerText(ask.listener)}. Opening it sends your requests, cookies included, to that program.`,
             ]
           : [
-              `Open port ${port}?`,
-              `Open port ${port} on ${machine} as an app?${ask.path === undefined ? '' : ` (${ask.path})`}`,
+              `Port ${port}`,
+              `Add port ${port} on ${machine} as an app?${ask.path === undefined ? '' : ` (${ask.path})`}`,
             ];
   return (
     <div
@@ -215,7 +215,17 @@ function LinkQuestion({
             if (!ask.busy) onOpen();
           })}
         >
-          {say('link-open', ask.busy ? 'Opening…' : 'Open')}
+          {say(
+            'link-open',
+            ask.busy ? (
+              'Adding…'
+            ) : (
+              <>
+                <span className="sm:hidden">Add as app</span>
+                <span className="hidden sm:inline">Add</span>
+              </>
+            ),
+          )}
         </Button>
       )}
       {ask.listener !== null && (

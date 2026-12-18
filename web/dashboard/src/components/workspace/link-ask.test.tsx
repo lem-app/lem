@@ -129,7 +129,7 @@ describe('A link to the machine itself, pressed in a terminal', () => {
     const { ws, shell } = await setup();
     pressIn(shell);
     say(shell, link(5173, '/admin'));
-    expect(screen.getByTitle('Open port 5173 on alpha as an app? (/admin)')).toBeTruthy();
+    expect(screen.getByTitle('Add port 5173 on alpha as an app? (/admin)')).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
     // The name is the page's title, from discovery.
     create.mockResolvedValue({ kind: 'created', item: VITE });

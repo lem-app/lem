@@ -31,7 +31,7 @@ test('with no app on the port, the dashboard asks first and makes nothing on Can
   await hostPrint(RES.termA, '\r\n  dev server on http://127.0.0.1:5173/\r\n');
   await expect(f.locator('.lem-test-rows')).toContainText('127.0.0.1:5173');
   await clickText(f, '127.0.0.1:5173', { mod: 'Control' });
-  await expect(ask(page)).toContainText(/Open port 5173 on alpha as an app\?|Nothing is running on port 5173 on alpha\./);
+  await expect(ask(page)).toContainText(/Add port 5173 on alpha as an app\?|Nothing is running on port 5173 on alpha\./);
   await oneRow(page);
   await ask(page).getByRole('button', { name: /^(Cancel|Dismiss)$/ }).click();
   await expect(ask(page)).toHaveCount(0);
