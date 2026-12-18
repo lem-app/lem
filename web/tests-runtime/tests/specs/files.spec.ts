@@ -25,7 +25,8 @@ async function shell(page: Page): Promise<Frame> {
   return f;
 }
 
-test('a pasted picture goes to the machine and its path is typed, with no Enter', async ({ page }) => {
+test('a pasted picture goes to the machine and its path is typed, with no Enter', async ({ page, browserName }) => {
+  test.skip(browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
   const f = await shell(page);
   const t0 = Date.now();
   await f.evaluate(() => {
@@ -38,7 +39,8 @@ test('a pasted picture goes to the machine and its path is typed, with no Enter'
   expect(file).toMatchObject({ into: 'paste', size: 40000, got: 40000 });
 });
 
-test('text pasted with a picture is pasted as text', async ({ page }) => {
+test('text pasted with a picture is pasted as text', async ({ page, browserName }) => {
+  test.skip(browserName === 'firefox', 'Firefox ignores clipboardData on a synthetic paste event');
   const f = await shell(page);
   const t0 = Date.now();
   await f.evaluate(() => {

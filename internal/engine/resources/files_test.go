@@ -160,6 +160,39 @@ func TestDroppedFileFollowsTheTerminalsFolder(t *testing.T) {
 	}
 }
 
+// A folder whose name is not UTF-8 would reach the engine with U+FFFD in it, naming another
+// folder: nothing is written, there or in that other one.
+func TestDroppedFileRefusedInAFolderNotNamedInText(t *testing.T) {
+	parallel(t)
+	e, id, home := fileEnv(t)
+	bad, twin := filepath.Join(home, "x\xff"), filepath.Join(home, "x\ufffd")
+	for _, d := range []string{bad, twin} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := e.attach(id)
+	defer s.Close()
+	if _, err := s.Write([]byte("cd \"$(printf 'x\\377')\"\r")); err != nil {
+		t.Fatal(err)
+	}
+	p := e.m.terminals.(folderer)
+	if !eventually(10*time.Second, func() bool {
+		f, _, err := p.Folder(context.Background(), id)
+		return err != nil || f != home
+	}) {
+		t.Fatal("the shell never left its home")
+	}
+	if path, err := e.put(id, IntoHere, "a.txt", "x"); err == nil {
+		t.Fatalf("a file was written at %q", path)
+	}
+	for _, d := range []string{bad, twin} {
+		if got := names(t, d); len(got) != 0 {
+			t.Fatalf("%q holds %q", d, got)
+		}
+	}
+}
+
 // A name already taken is never written over: the file gets the next free one.
 func TestDroppedFileNeverOverwrites(t *testing.T) {
 	parallel(t)

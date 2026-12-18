@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -594,6 +595,11 @@ func (s *Server) folder(id string) (folderMsg, *Error) {
 	dir, ok := t.folder()
 	if !ok {
 		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder cannot be read")
+	}
+	// JSON would carry bytes that are not UTF-8 as U+FFFD, naming another folder: such a
+	// name is refused here, where it is still whole.
+	if !utf8.ValidString(dir) || !utf8.ValidString(s.cfg.User.Home) {
+		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder has a name that is not text")
 	}
 	return folderMsg{Folder: dir, Home: s.cfg.User.Home}, nil
 }
