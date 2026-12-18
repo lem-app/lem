@@ -12,13 +12,10 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/selfupdate"
 )
 
-// The release this binary is, X.Y.Z[-rc.N], or "" for a development build. The engine's update
-// rule compares against this and nothing else.
+// The release this binary is, X.Y.Z[-rc.N], as its signed manifest names it, or "" when it has
+// none (a development build). The engine's update rule compares against this and nothing else.
 func runningVersion() string {
-	if version == "dev" {
-		return ""
-	}
-	return strings.TrimPrefix(version, "v")
+	return strings.TrimPrefix(releaseVersion(), "v")
 }
 
 // Runs the service manager's commands for an update's start; nil runs them for real. A test
