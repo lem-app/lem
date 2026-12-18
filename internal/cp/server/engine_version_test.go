@@ -100,3 +100,20 @@ func TestMeLatestEngineVersion(t *testing.T) {
 		t.Fatalf("a development build: %s", r.Body)
 	}
 }
+
+// The deploy's engine_release replaces the build's own version in what the dashboard offers;
+// empty leaves the build's.
+func TestMeEngineRelease(t *testing.T) {
+	for _, c := range []struct{ build, setting, want string }{
+		{"0.1.4", "v0.2.2", "v0.2.2"},
+		{"dev", "v0.2.2", "v0.2.2"},
+		{"0.1.4", "", "v0.1.4"},
+		{"dev", "", ""},
+	} {
+		h := cptest.New(t, func(s *cptest.Setup) { s.Server.Version = c.build; s.Config.EngineRelease = c.setting })
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		if me := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response"); me.LatestEngineVersion != c.want {
+			t.Errorf("build %q, engine_release %q: offered %q, want %q", c.build, c.setting, me.LatestEngineVersion, c.want)
+		}
+	}
+}

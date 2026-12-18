@@ -42,8 +42,13 @@ export function EngineVersion({ m, className }: { m: MachineSummary; className?:
     engineStanding(m.engine_version, session.latest_engine_version) === 'behind' &&
     !(m.online && canUpdate(m, session.latest_engine_version));
   return (
-    <span className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', className)}>
-      <span className="truncate">Engine {text}</span>
+    <span
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground',
+        className,
+      )}
+    >
+      <span className="whitespace-nowrap">Engine {text}</span>
       {behind && <Badge variant="outline">Update available</Badge>}
     </span>
   );
@@ -128,12 +133,13 @@ export function MachineRows({
                   />
                 </span>
               </a>
+              {/* A phone has no room for a column beside the name: the button takes a line under it. */}
               {slot && (
-                <span className="flex w-[5.5rem] shrink-0 justify-end pr-4">
+                <span className="flex shrink-0 pr-4 max-sm:order-1 max-sm:-mt-1.5 max-sm:basis-full max-sm:pb-3 max-sm:pl-16 max-sm:empty:hidden sm:w-[5.5rem] sm:justify-end">
                   {!revoked && <UpdateButton m={m} />}
                 </span>
               )}
-              <UpdateStatus m={m} className="-mt-1.5 basis-full pb-3 pl-16 pr-4" />
+              <UpdateStatus m={m} className="order-2 -mt-1.5 basis-full pb-3 pl-16 pr-4" />
             </li>
           );
         })}

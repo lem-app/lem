@@ -21,9 +21,11 @@ func updateDoc(key, machineID, version string) []byte {
 		`"},"args":{"version":"` + version + `"}}`)
 }
 
-func updateWorld(t *testing.T, cpVersion string, proto []int) *world {
+func updateWorld(t *testing.T, cpVersion string, proto []int, opts ...func(*cptest.Setup)) *world {
 	t.Helper()
-	h := cptest.New(t, cptest.WithFastTiming, cptest.WithSharing, func(s *cptest.Setup) { s.Server.Version = cpVersion })
+	opts = append([]func(*cptest.Setup){cptest.WithFastTiming, cptest.WithSharing,
+		func(s *cptest.Setup) { s.Server.Version = cpVersion }}, opts...)
+	h := cptest.New(t, opts...)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
 	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10"))
@@ -99,6 +101,26 @@ func TestMachineUpdateRefusals(t *testing.T) {
 		w := updateWorld(t, cp, allProto)
 		if r := postOp(w.b, w.m.ID, updateDoc("uk-d", w.m.ID, "0.2.2")); r.Status != http.StatusBadRequest {
 			t.Errorf("a control plane at %s, which names no release: %d %s", cp, r.Status, r.Body)
+		}
+	}
+}
+
+// A deploy's engine_release is the one version asked for, in place of the build's own: a
+// control plane built from source offers it, and a release build offers it over its own.
+func TestMachineUpdateEngineRelease(t *testing.T) {
+	parallel(t)
+	for _, cp := range []string{"dev", "0.2.2"} {
+		w := updateWorld(t, cp, allProto, func(s *cptest.Setup) { s.Config.EngineRelease = "v0.2.3" })
+		if r := postOp(w.b, w.m.ID, updateDoc("uk-o"+cp, w.m.ID, "0.2.2")); r.Status != http.StatusBadRequest {
+			t.Errorf("%s, engine_release v0.2.3: 0.2.2 asked for: %d %s", cp, r.Status, r.Body)
+		}
+		w.ctl.Quiet(200 * time.Millisecond)
+		if r := postOp(w.b, w.m.ID, updateDoc("uk-s"+cp, w.m.ID, "0.2.3")); r.Status != http.StatusAccepted {
+			t.Fatalf("%s, engine_release v0.2.3: %d %s", cp, r.Status, r.Body)
+		}
+		req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
+		if raw, _ := protocol.DecodeBase64URL(req.Request); !bytes.Contains(raw, []byte(`"version":"0.2.3"`)) {
+			t.Fatalf("%s: relayed %q", cp, raw)
 		}
 	}
 }

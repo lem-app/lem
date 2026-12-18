@@ -89,6 +89,9 @@ type Config struct {
 	OwnTabsEnabled bool
 	AbuseContact   string
 	Staging        *Staging
+	// The engine release, vX.Y.Z, the dashboard offers machines to update to. Empty: the
+	// release this control plane was built as, if it was built as one.
+	EngineRelease string
 }
 
 type Staging struct {
@@ -104,6 +107,8 @@ var (
 type Sharing struct {
 	Enabled bool
 }
+
+var engineReleaseRE = regexp.MustCompile(`^(v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8}))?$`)
 
 var abuseContactRE = regexp.MustCompile(`^[^@\s<>"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
 
@@ -377,7 +382,9 @@ type fileConfig struct {
 	RuntimeDir   *string         `json:"runtime_dir"`
 	Plans        json.RawMessage `json:"plans"` // read by decodePlans, which refuses duplicate keys
 	AbuseContact *string         `json:"abuse_contact"`
-	Staging      *struct {
+	// A pre-release is never offered: a machine on a stable release would refuse it anyway.
+	EngineRelease *string `json:"engine_release"`
+	Staging       *struct {
 		Commit string `json:"commit"`
 		Image  string `json:"image"`
 	} `json:"staging"`
@@ -541,6 +548,12 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		c.AbuseContact = *f.AbuseContact
 		if !abuseContactRE.MatchString(c.AbuseContact) {
 			errs = append(errs, fmt.Errorf("config: abuse_contact %q is not an email address", c.AbuseContact))
+		}
+	}
+	if f.EngineRelease != nil {
+		c.EngineRelease = *f.EngineRelease
+		if !engineReleaseRE.MatchString(c.EngineRelease) {
+			errs = append(errs, fmt.Errorf("config: engine_release %q is not a stable release vX.Y.Z, or empty (LEM_ENGINE_RELEASE in lem.env)", c.EngineRelease))
 		}
 	}
 	if f.Staging != nil {

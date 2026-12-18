@@ -142,6 +142,8 @@ lem_load() {
     fi
     LEM_OWN_TABS="${LEM_OWN_TABS:-off}"
     lem_need LEM_OWN_TABS '^(on|off)$' "on or off"
+    LEM_ENGINE_RELEASE="${LEM_ENGINE_RELEASE:-}"
+    lem_need LEM_ENGINE_RELEASE '^(v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8}))?$' "a stable release vX.Y.Z, or empty"
     LEM_STAGING="${LEM_STAGING:-off}"
     lem_need LEM_STAGING '^(on|off)$' "on or off"
     LEM_STAGING_URL="${LEM_STAGING_URL:-https://staging.lem.gg}"

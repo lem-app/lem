@@ -285,6 +285,13 @@ func TestInvalidConfigRefused(t *testing.T) {
 		"staging commit": {file: edit(`"signup"`, `"staging": {"commit": "abc123"}, "signup"`), want: "staging commit"},
 		"staging image":  {file: edit(`"signup"`, `"staging": {"image": "ghcr.io/x@sha256:00"}, "signup"`), want: "staging image"},
 		"staging other":  {file: edit(`"signup"`, `"staging": {"enabled": true}, "signup"`), want: "enabled"},
+		"engine release rc": {file: edit(`"signup"`, `"engine_release": "v0.2.2-rc.1", "signup"`), want: "engine_release"},
+		"engine release no v": {file: edit(`"signup"`, `"engine_release": "0.2.2", "signup"`), want: "engine_release"},
+		"engine release short": {file: edit(`"signup"`, `"engine_release": "v0.2", "signup"`), want: "engine_release"},
+		"engine release zero lead": {file: edit(`"signup"`, `"engine_release": "v0.02.2", "signup"`), want: "engine_release"},
+		"engine release latest": {file: edit(`"signup"`, `"engine_release": "latest", "signup"`), want: "engine_release"},
+		"engine release url": {file: edit(`"signup"`, `"engine_release": "https://example.org/v0.2.2", "signup"`), want: "engine_release"},
+		"engine release space": {file: edit(`"signup"`, `"engine_release": "v0.2.2 ", "signup"`), want: "engine_release"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -313,6 +320,16 @@ func TestInvalidConfigRefused(t *testing.T) {
 	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"staging": {}, "signup"`, 1)); err != nil ||
 		c.Staging == nil || c.Staging.Commit != "" {
 		t.Fatalf("staging, nothing known: %+v %v", c, err)
+	}
+	for _, c := range []struct{ file, want string }{
+		{goodFile, ""},
+		{strings.Replace(goodFile, `"signup"`, `"engine_release": "", "signup"`, 1), ""},
+		{strings.Replace(goodFile, `"signup"`, `"engine_release": "v0.2.2", "signup"`, 1), "v0.2.2"},
+		{strings.Replace(goodFile, `"signup"`, `"engine_release": "v10.0.123", "signup"`, 1), "v10.0.123"},
+	} {
+		if c2, err := withFile(nil, c.file); err != nil || c2.EngineRelease != c.want {
+			t.Fatalf("engine_release, want %q: %q %v", c.want, c2.EngineRelease, err)
+		}
 	}
 	// An error, not a fallback.
 	if _, err := load(map[string]string{config.EnvConfig: "/nope.json"}, nil); err == nil {
