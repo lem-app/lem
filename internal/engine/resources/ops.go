@@ -62,6 +62,7 @@ type args struct {
 	rn *wire.RenameArgs
 	sg *wire.ShareGrantArgs
 	ad *wire.AppDiscoverArgs
+	mu *wire.MachineUpdateArgs
 }
 
 // Idempotency comes before step 5, so a resend of a stop or delete that succeeded returns that
@@ -79,7 +80,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 
 	var targetKind resource.Kind
 	switch kind {
-	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover:
+	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate:
 		targetKind = resource.KindMachine
 	case resource.OpTerminalStop, resource.OpTerminalRename:
 		targetKind = resource.KindTerminal
@@ -99,6 +100,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	if kind == resource.OpAppDiscover {
 		return m.appDiscover(ctx, g, req, version)
+	}
+	if kind == resource.OpMachineUpdate {
+		return m.machineUpdate(ctx, g, request, req, version)
 	}
 
 	hash := resource.Hash(protocol.RequestHash(request))
@@ -397,6 +401,8 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int
 		return args{sg: &d.Args}, nil
 	case *wire.AppDiscover:
 		return args{ad: &d.Args}, nil
+	case *wire.MachineUpdate:
+		return args{mu: &d.Args}, nil
 	}
 	return args{}, nil
 }

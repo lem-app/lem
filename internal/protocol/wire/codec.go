@@ -34,7 +34,9 @@ const (
 	// needs, so app grants and app guest permits go only to a session at 4.
 	VersionAppSharing = 4
 	VersionRestart    = 5
-	MaxVersion        = VersionRestart
+	// machine.update: the owner asks the engine to update itself.
+	VersionUpdate = 6
+	MaxVersion    = VersionUpdate
 )
 
 const (
@@ -160,7 +162,7 @@ func init() {
 		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
 		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}}, {"app.discover", AppDiscover{}},
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
-		{"share.grant", ShareGrant{}},
+		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -377,6 +379,7 @@ func (*TerminalRename) UnmarshalJSON([]byte) error             { return ErrUseDe
 func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDecode }
+func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
 
 const (
 	ICEMid        = "0"
@@ -471,6 +474,7 @@ func (d *TerminalRename) setEnvelope(string) { d.Kind = "terminal.rename" }
 func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
 func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
 func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
+func (d *MachineUpdate) setEnvelope(string)  { d.Kind = "machine.update" }
 
 // Title and status are fixed by code, so an unknown resource and a forbidden one
 // get identical bytes.

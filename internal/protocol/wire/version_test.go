@@ -73,8 +73,8 @@ func TestControlVersions(t *testing.T) {
 	if err := CheckVersion(ack, VersionSharing); err != nil {
 		t.Errorf("hello_ack on a v2 session: %v", err)
 	}
-	if _, err := Decode(ChanControl, "", []byte(`{"v":6,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
-		t.Error("v 6 accepted")
+	if _, err := Decode(ChanControl, "", []byte(`{"v":7,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
+		t.Error("v 7 accepted")
 	}
 	sealed := strings.Repeat("A", 160)
 	res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Key: "k", State: "succeeded", Sealed: sealed}

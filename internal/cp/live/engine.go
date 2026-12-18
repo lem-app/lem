@@ -27,7 +27,8 @@ import (
 // sharing's, since offering any of them alone would admit sharing's messages too.
 var (
 	SupportedProto = []int{wire.Version}
-	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
+	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
+		wire.VersionUpdate}
 )
 
 func (h *Hub) supportedProto() []int {

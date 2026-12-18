@@ -443,6 +443,24 @@ own_tabs_render off u.lem.test >/dev/null || out+=" same-site-off-refused"
 [ ! -s "$STAGE/own-tabs.err" ] || out+=" same-site-off-warns"
 if [ -z "$out" ]; then row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "pass"; else
   fail "LEM_OWN_TABS:$out"; row "LEM_OWN_TABS renders own_tabs" "lem-render: unset, off, on, bad values, same-site" "-" "FAIL"; fi
+engine_release_render() { # VALUE: lem-render control-json under LEM_ENGINE_RELEASE=VALUE ("": unset)
+  cp "$STAGE/cp.env" "$STAGE/engine-release.env"
+  sed -i '/^LEM_ENGINE_RELEASE=/d' "$STAGE/engine-release.env"
+  [ -z "$1" ] || echo "LEM_ENGINE_RELEASE=$1" >>"$STAGE/engine-release.env"
+  cp_x env LEM_ENV="$STAGE/engine-release.env" deploy/bin/lem-render control-json 2>"$STAGE/engine-release.err"
+}
+out=""
+r="$(engine_release_render "")" || out+=" unset-refused"
+grep -q '"engine_release"' <<<"$r" && out+=" unset-renders-engine-release"
+r="$(engine_release_render v0.2.2)" || out+=" v0.2.2-refused"
+docker run --rm -i --network none "$(image_of tools)" jq -e '.engine_release == "v0.2.2"' <<<"$r" >/dev/null ||
+  out+=" v0.2.2-not-json-or-not-set"
+for v in 0.2.2 v0.2.2-rc.1 v0.2 v0.02.2 latest; do
+  if engine_release_render "$v" >/dev/null; then out+=" $v-rendered"
+  elif ! grep -q 'LEM_ENGINE_RELEASE must be a stable release' "$STAGE/engine-release.err"; then out+=" $v-refusal-unnamed"; fi
+done
+if [ -z "$out" ]; then row "LEM_ENGINE_RELEASE renders engine_release" "lem-render: unset, v0.2.2, bad values" "-" "pass"; else
+  fail "LEM_ENGINE_RELEASE:$out"; row "LEM_ENGINE_RELEASE renders engine_release" "lem-render: unset, v0.2.2, bad values" "-" "FAIL"; fi
 panes_render() { # VALUE: lem-render control-json under LEM_PANES=VALUE ("": unset)
   cp "$STAGE/cp.env" "$STAGE/panes.env"
   sed -i '/^LEM_PANES=/d' "$STAGE/panes.env"

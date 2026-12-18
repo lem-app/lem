@@ -46,6 +46,8 @@ var (
 		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
 		// It grants nothing, and is minted under the same decision as app.create.
 		protocol.ActAppDiscover: true,
+		// The engine applies its own update rule to the document's version.
+		protocol.ActMachineUpdate: true,
 		// Minted by the control plane itself after a fresh re-authentication, never from a document a page sent.
 		protocol.ActShareGrant: true,
 	}
@@ -160,7 +162,7 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 	// *.create and app.discover target this machine; protocol
 	// checks the rest of the grammar.
 	if (req.Action == protocol.ActTerminalCreate || req.Action == protocol.ActAppCreate ||
-		req.Action == protocol.ActAppDiscover) && req.Resource != t.Machine.ID {
+		req.Action == protocol.ActAppDiscover || req.Action == protocol.ActMachineUpdate) && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
 	}
 	rqh := protocol.RequestHash(req.Request)

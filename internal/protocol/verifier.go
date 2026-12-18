@@ -49,6 +49,8 @@ type Session struct {
 	Discovery bool
 	// Below 4 an engine would share an app without the controls version 4 brings.
 	AppSharing bool
+	// Without it no machine.update is admitted: the CP sends one only to a session at 6.
+	Update bool
 }
 
 type PermitVerifier struct {
@@ -405,6 +407,9 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	}
 	if c.Action == ActAppDiscover && !sess.Discovery {
 		return Grant{}, "", reject(ReasonScope, "app.discover on a session that did not negotiate discovery")
+	}
+	if c.Action == ActMachineUpdate && !sess.Update {
+		return Grant{}, "", reject(ReasonScope, "machine.update on a session that did not negotiate updates")
 	}
 	exists := v.cfg.Resources
 	if v.cfg.Named != nil && (c.Action == ActTerminalRename || c.Action == ActAppRename) {

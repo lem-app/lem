@@ -1213,6 +1213,17 @@ type AppDiscoverArgs struct {
 	ReplyKey string `json:"reply_key"`
 }
 
+type MachineUpdate struct {
+	Key    string            `json:"key"`
+	Kind   string            `json:"kind"`
+	Target Ref               `json:"target"`
+	Args   MachineUpdateArgs `json:"args"`
+}
+
+type MachineUpdateArgs struct {
+	Version string `json:"version"`
+}
+
 type ShareGrant struct {
 	Key    string         `json:"key"`
 	Kind   string         `json:"kind"`

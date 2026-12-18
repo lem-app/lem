@@ -29,9 +29,9 @@ const (
 	writeTimeout     = 10 * time.Second
 )
 
-// 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart; on a session below a version the
-// verifier refuses that version's messages.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
+// 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update; on a session
+// below a version the verifier refuses that version's messages.
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -250,6 +250,7 @@ func (c *ctrl) handshake() error {
 		CPTime:     protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing:    ack.Proto >= wire.VersionSharing,
 		Discovery:  ack.Proto >= wire.VersionDiscovery,
+		Update:     ack.Proto >= wire.VersionUpdate,
 		AppSharing: ack.Proto >= wire.VersionAppSharing,
 	}
 	return nil
