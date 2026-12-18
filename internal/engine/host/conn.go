@@ -103,6 +103,10 @@ type hostConn struct {
 	localDone, remoteDone bool
 	// The addresses of the browser's signalled candidates, as "ip port".
 	signalled map[string]bool
+	// Held by nameReflexive around its calls on the peer connection, and by a restart's
+	// SetConfiguration and the connection's Close, which pion does not guard against them. Taken
+	// before mu, never inside it.
+	pcUse sync.Mutex
 
 	asGuest bool
 
@@ -582,28 +586,36 @@ func (hc *hostConn) nameReflexive() {
 	defer tick.Stop()
 	until := time.Now().Add(relayAcceptanceMinWait)
 	named := map[string]bool{}
-	for {
-		hc.mu.Lock()
-		pc, first := hc.pc, !hc.established && !hc.restarting && !hc.closed
-		signalled := maps.Clone(hc.signalled)
-		hc.mu.Unlock()
-		if hc.relay || !first || pc == nil || time.Now().After(until) {
-			return
-		}
-		for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
-			key := addressKey(c.IP, strconv.Itoa(int(c.Port)))
-			if named[key] {
-				continue
-			}
-			named[key] = true
-			mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
-			cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
-			if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
-				hc.a.logf("connection %s: candidate: %v", hc.cid, err)
-			}
-		}
+	for hc.nameReflexiveOnce(named) && time.Now().Before(until) {
 		<-tick.C
 	}
+}
+
+// One look, under pcUse: a restart or Close begun since the last is waited for and seen here,
+// and none begins while it looks. False once there is nothing more to name.
+func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
+	hc.pcUse.Lock()
+	defer hc.pcUse.Unlock()
+	hc.mu.Lock()
+	pc, first := hc.pc, !hc.established && !hc.restarting && !hc.closed
+	signalled := maps.Clone(hc.signalled)
+	hc.mu.Unlock()
+	if hc.relay || !first || pc == nil {
+		return false
+	}
+	for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
+		key := addressKey(c.IP, strconv.Itoa(int(c.Port)))
+		if named[key] {
+			continue
+		}
+		named[key] = true
+		mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
+		cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
+		if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
+			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
+		}
+	}
+	return true
 }
 
 // The browser's peer-reflexive UDP candidates at none of the addresses it signalled.
@@ -822,7 +834,11 @@ func (hc *hostConn) close(r closeReason) {
 		hc.a.logf("connection %s: ended (%s)", hc.cid, r.wire)
 	}
 	if pc != nil {
-		go func() { _ = pc.Close() }() // never from inside a pion callback's stack
+		go func() { // never from inside a pion callback's stack
+			hc.pcUse.Lock()
+			defer hc.pcUse.Unlock()
+			_ = pc.Close()
+		}()
 	}
 	a := hc.a
 	a.mu.Lock()
