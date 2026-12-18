@@ -116,3 +116,43 @@ test("a terminal's frame has no content word: one posted from it shows nothing",
   await expect(hint(page), "a hint over a terminal, from its frame's content word").toHaveCount(0);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
 });
+
+test("a content frame's first load that finds the channel not open waits for its open event, and the app shows", async ({ page, context }) => {
+  // Chromium hands a data channel's state to the page apart from its messages, so the channel can
+  // read as not open just after the session opened. Made here at will: from the worker's first
+  // request, the start page's channel reads 'connecting' until a late open event.
+  await context.addInitScript(() => {
+    if (location.pathname !== '/__bb/start') return;
+    const real = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'readyState');
+    if (real?.get === undefined) return;
+    const get = real.get;
+    const channels = new Set<RTCDataChannel>();
+    let lagging = false;
+    let lagged = false;
+    Object.defineProperty(RTCDataChannel.prototype, 'readyState', {
+      configurable: true,
+      get(this: RTCDataChannel) {
+        channels.add(this);
+        const s = get.call(this) as RTCDataChannelState;
+        return lagging && s === 'open' ? 'connecting' : s;
+      },
+    });
+    // Before the start page's own listener, so the channel lags for the request it is handling.
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (lagged || (e.data as { type?: string } | null)?.type !== 'proxy_request') return;
+      lagged = true;
+      lagging = true;
+      (window as unknown as { __rtLagged: boolean }).__rtLagged = true;
+      setTimeout(() => {
+        lagging = false;
+        for (const dc of channels) dc.dispatchEvent(new Event('open'));
+      }, 1500);
+    });
+  });
+  await signIn(page);
+  await open(page, RES.a1);
+  await expect.poll(() => appShown(page), { timeout: 20_000, message: 'the app, once the channel reads open' }).toBe(RES.a1.id);
+  const conn = await resourceFrame(page, RES.a1);
+  expect(await conn.evaluate(() => (window as unknown as { __rtLagged?: boolean }).__rtLagged), 'precondition: the first request found the channel not open').toBe(true);
+  await expect(tab(page, RES.a1)).toHaveAttribute('data-status', 'open');
+});

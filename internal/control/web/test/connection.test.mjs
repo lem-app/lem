@@ -646,3 +646,48 @@ test('a window that is not adaptive is the protocol\'s: a megabyte, granted agai
         assert.ok(max === 0 || max >= 1 << 20, `granted ${max}`);
     }
 });
+
+test('a request that comes while the channel is not open waits, sending nothing, and goes in order once resumed', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    c.dc.readyState = 'connecting';
+    const r = quiet(requests(c.swsp));
+    const ports = burst(r, 2);
+    // A resume while it still reads not open changes nothing.
+    r.resume();
+    assert.deepEqual(c.sent, []);
+    assert.deepEqual(ports.map((p) => p.posted), [[], []]);
+    c.dc.readyState = 'open';
+    r.resume();
+    assert.deepEqual(syns(c).map(([, p]) => p), ['/0', '/1']);
+    // Its refusal timer went with it (the request's own deadline is longer).
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(ports.map((p) => p.posted), [[], []]);
+});
+
+test('a waiting request is refused if the channel does not open within its wait, and a cancelled one is forgotten', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    c.dc.readyState = 'connecting';
+    const r = quiet(requests(c.swsp));
+    const [kept, cancelled] = burst(r, 2);
+    cancelled.onmessage({ data: { type: 'proxy_cancel' } });
+    t.mock.timers.tick(9_999);
+    assert.deepEqual(kept.posted, []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(kept.posted, [{ type: 'proxy_error', message: 'Data channel not open' }]);
+    assert.deepEqual(cancelled.posted, []);
+    c.dc.readyState = 'open';
+    r.resume();
+    assert.deepEqual(c.sent, []);
+});
+
+test('a request the frame would refuse is refused at once, open channel or not', () => {
+    const c = fillable();
+    c.dc.readyState = 'connecting';
+    const r = quiet(requests(c.swsp));
+    const p = port();
+    r.start(get({ url: 'https://b.example/x' }), p);
+    assert.deepEqual(p.posted, [{ type: 'proxy_error', message: 'Refused request' }]);
+    assert.equal(r.held.length, 0);
+});
