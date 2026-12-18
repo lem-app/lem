@@ -28,7 +28,8 @@ func timeToOpen(t *testing.T, b *browser) time.Duration {
 
 // Every opening of a terminal waits for the engine to settle on a path. The library's own waits,
 // 500 ms for an address a STUN server told of and a second for one not signalled yet, are most of
-// the time an opening takes; the best of a few tries is judged, for a busy machine's sake.
+// the time an opening takes; the engine's shorter wait for one not signalled yet ends once the
+// browser has sent its last candidate. The best of a few tries is judged, for a busy machine's sake.
 func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
 	as := func(address, kind string) func(string) string {
 		return func(c string) string {
@@ -52,7 +53,7 @@ func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
 		within time.Duration
 	}{
 		{"an address a STUN server told of", as("", "srflx"), 450 * time.Millisecond},
-		{"one hidden behind an mDNS name", as("0a1b2c3d4e5f60718293a4b5c6d7e8f9.local", "host"), 850 * time.Millisecond},
+		{"one hidden behind an mDNS name", as("0a1b2c3d4e5f60718293a4b5c6d7e8f9.local", "host"), 200 * time.Millisecond},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var all []time.Duration

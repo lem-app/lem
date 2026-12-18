@@ -511,6 +511,12 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 	for _, c := range queued {
 		hc.addRemote(c)
 	}
+	hc.mu.Lock()
+	done := hc.remoteDone
+	hc.mu.Unlock()
+	if done {
+		go hc.nameReflexive()
+	}
 	if restart {
 		hc.ping()
 	}
@@ -542,6 +548,36 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 		hc.close(closeFailed)
 	case set && m.Candidate != "":
 		hc.addRemote(m.Candidate)
+	case set:
+		go hc.nameReflexive()
+	}
+}
+
+// A browser that hides its own address behind an mDNS name, which the engine does not resolve, is
+// known by the address its checks come from: peer-reflexive, which the library holds back for
+// prflxAcceptanceMinWait in case it is a relay's whose candidate is still on its way. Once the
+// browser has sent its last candidate none is: a signalled candidate at that address has already
+// taken the peer-reflexive one's place. What is left reaches the browser directly, and is given
+// back as a host candidate at the priority its checks asked for, so the path is taken at once
+// instead of after the wait. Nothing is learnt that the checks had not shown, and no relay is
+// taken for a direct path.
+func (hc *hostConn) nameReflexive() {
+	hc.mu.Lock()
+	pc, first := hc.pc, !hc.established && !hc.restarting
+	hc.mu.Unlock()
+	if hc.relay || !first || pc == nil {
+		return
+	}
+	for _, s := range pc.GetStats() {
+		c, ok := s.(webrtc.ICECandidateStats)
+		if !ok || c.Type != webrtc.StatsTypeRemoteCandidate || c.CandidateType != webrtc.ICECandidateTypePrflx || c.Protocol != "udp" {
+			continue
+		}
+		mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
+		cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
+		if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
+			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
+		}
 	}
 }
 
