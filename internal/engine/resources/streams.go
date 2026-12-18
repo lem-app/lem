@@ -99,6 +99,8 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	if err != nil {
 		return nil, err
 	}
+	// Files are the owner's alone: a guest who may type gets none of it.
+	s.files = !guest && mode == provider.AttachControl && m.takesFiles(ctx)
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
 		_ = s.Close()

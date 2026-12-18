@@ -429,7 +429,8 @@ size and asks with tag 4 only for its own; absent or false, it is sent no size; 
 reply says what it takes beyond tags 0 to 4: `"scroll":true` tag 5 (never on a view), `"follow":true`
 a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
-on a view); empty, none of them.
+on a view), `"files":true` the page may put files on the machine through it (the owner's control
+stream only: below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -450,6 +451,27 @@ Tag 6: open snapshots the active pane's history and screen, page reads it from t
 back (from counts the lines already read), close drops it. Text is SGR and characters only, each
 answer starting from the default attributes; answers come in request order, one DAT each, none for
 close. Vectors: `protocol/vectors/wire/terminal-history.json`, `terminal-size.json`.
+
+### File and folder streams
+
+A picture pasted into a terminal, or files dropped on it, go to the machine one file a stream. Only
+for the owner's own permit to type in that terminal: a guest's, one that may type included, is reset
+`not_found` before the engine looks further, as for a terminal that does not exist. No `mode`.
+
+SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here","name","size"}`, no other
+member. `paste` puts the file in `~/.lem/pasted`, named for when it came with the name's extension,
+deleted after seven days; `here` in the folder of the terminal's program in front, under its name
+without control or format characters, `/` or a leading dash or space. size is at most 1 GiB
+(`too_large`). The engine answers an empty SYN and takes exactly size bytes of DATs and a FIN;
+its FIN is `{"path":<absolute path>}`. The file is written under a temporary name and given its
+own only when whole: a new file always, the first of name, name-2, name-3... that nothing has, a
+link included, and never with an execute bit. A reset either way, a short or long file, or the
+connection ending leaves nothing. A folder whose name has a control or format character is
+`unsupported`, since the page types the path; no permission to write there is
+`permission_denied`.
+
+SYN `{"type":"folder","resource":<trm_ id>}` asks where a dropped file would go: an empty SYN
+and a FIN `{"folder","home"}`, both absolute, or a reset.
 
 ### Terminal stream: a snapshot stream
 

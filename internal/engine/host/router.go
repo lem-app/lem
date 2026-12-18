@@ -29,6 +29,7 @@ var stepSixMessages = map[string]string{
 	"state_unavailable": "state unavailable",
 	"invalid_argument":  "invalid argument",
 	"permission_denied": "permission denied",
+	"too_large":         "too large",
 }
 
 func refusalFor(err error) *session.Refusal {
@@ -79,6 +80,8 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	case string(StreamHTTP), string(StreamWebSocket):
 		ref, act = protocol.Ref{Kind: protocol.KindApp, ID: head.resource}, protocol.ActAppOpen
+	case string(StreamFile), string(StreamFolder):
+		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	default:
 		return nil, protocol.Ref{}, "", refuseNotFound
 	}
@@ -91,7 +94,12 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	mode := AttachMode(head.mode)
-	if ref.Kind == protocol.KindTerminal {
+	// Files are the owner's alone, a guest who may type refused as anyone else is; they have no mode.
+	files := StreamType(head.typ) == StreamFile || StreamType(head.typ) == StreamFolder
+	if files && (g.Principal != owner || hc.guest() || head.mode != "") {
+		return nil, ref, act, refuseNotFound
+	}
+	if head.typ == "terminal" {
 		switch mode {
 		case AttachControl:
 		case AttachView:
@@ -110,6 +118,12 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 	}
 	if !a.cfg.Resources.Exists(ref) {
 		return nil, ref, act, refuseNotFound
+	}
+	switch StreamType(head.typ) {
+	case StreamFile:
+		return &fileHandler{hc: hc, ref: ref}, ref, act, nil
+	case StreamFolder:
+		return &folderHandler{hc: hc, ref: ref}, ref, act, nil
 	}
 	if ref.Kind == protocol.KindTerminal {
 		return &terminalHandler{hc: hc, ref: ref, mode: mode}, ref, act, nil

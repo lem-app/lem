@@ -80,6 +80,10 @@ func (r *reached) status(id string) (TermInfo, bool) {
 	return TermInfo{ID: id}, len(id)%2 == 0
 }
 func (r *reached) stats() Stats { r.control++; return Stats{} }
+func (r *reached) folder(string) (folderMsg, *Error) {
+	r.control++
+	return folderMsg{Folder: "/", Home: "/"}, nil
+}
 func (r *reached) subscribe(_ io.ReadWriter, _ string, view, _ bool) (subscription, *Error) {
 	r.subscribed++
 	r.view = view

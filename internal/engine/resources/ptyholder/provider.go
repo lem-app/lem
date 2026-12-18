@@ -6,6 +6,7 @@ package ptyholder
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -245,4 +246,23 @@ func (p *Provider) guestWhole(ctx context.Context, guest bool) int {
 		return 0
 	}
 	return GuestWhole
+}
+
+// TakesFolders says whether the holder can say where a terminal works (Folder).
+func (p *Provider) TakesFolders(ctx context.Context) bool { return p.Client.takesFolders(ctx) }
+
+// Folder is where the terminal's program in front works, its shell's when that cannot be read,
+// and the user's home; both absolute.
+func (p *Provider) Folder(ctx context.Context, id string) (folder, home string, err error) {
+	if !resource.ParseID(resource.PrefixTerminal, id) {
+		return "", "", resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+	}
+	folder, home, err = p.Client.Folder(ctx, id)
+	if err != nil {
+		return "", "", mapErr(err, "the terminal's folder could not be read")
+	}
+	if !filepath.IsAbs(folder) || !filepath.IsAbs(home) {
+		return "", "", resource.Errorf(resource.ErrUnavailable, "the terminal's folder could not be read", "")
+	}
+	return folder, home, nil
 }

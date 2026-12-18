@@ -41,6 +41,8 @@ const (
 	msgClose  byte = 4
 	msgStatus byte = 5
 	msgStats  byte = 6
+	// The folder a terminal's program in front works in, and the user's home (folderMsg).
+	msgFolder byte = 7
 	// Engine to holder, on a typist's connection only. A viewer's connection has none: any
 	// frame on it after the hello is refused and ends it.
 	// A resize the terminal cannot take changes nothing, and is answered to that typist with a
@@ -148,6 +150,14 @@ type Info struct {
 	// The holder takes a typist's page colours (msgColours) and answers colour queries from
 	// them. One that does not say so is sent none.
 	Colours bool `json:"colours,omitempty"`
+	// The holder answers msgFolder. One that does not say so is not asked.
+	Folders bool `json:"folders,omitempty"`
+}
+
+// The answer to msgFolder: both absolute, as the holder read them.
+type folderMsg struct {
+	Folder string `json:"folder"`
+	Home   string `json:"home"`
 }
 
 type createMsg struct {

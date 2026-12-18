@@ -141,3 +141,37 @@ func FuzzParseStat(f *testing.F) {
 		}
 	})
 }
+
+// A dropped file goes where the program in front works, by its group's number. That number
+// may be a process of another session now: its folder is not taken for the terminal's.
+func TestWorkingDirOnlyInTheSession(t *testing.T) {
+	root := t.TempDir()
+	plant := func(pid, session int, cwd string) {
+		t.Helper()
+		dir := filepath.Join(root, strconv.Itoa(pid))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "stat"), statLine(pid, "sh", "S", session, 99), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(cwd, filepath.Join(dir, "cwd")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plant(10, 10, "/home/u/project")
+	plant(11, 4242, "/home/stranger")
+	plant(12, 10, "/home/u/gone (deleted)")
+	if dir, ok := workingDirIn(root, 10, 10); !ok || dir != "/home/u/project" {
+		t.Fatalf("the session's own process: %q %v", dir, ok)
+	}
+	if dir, ok := workingDirIn(root, 11, 10); ok {
+		t.Fatalf("a process of another session was taken for the terminal's: %q", dir)
+	}
+	if dir, ok := workingDirIn(root, 12, 10); ok {
+		t.Fatalf("a folder that was removed was taken: %q", dir)
+	}
+	if _, ok := workingDirIn(root, 13, 10); ok {
+		t.Fatal("a process that is not there was read")
+	}
+}
