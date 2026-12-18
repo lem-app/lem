@@ -345,6 +345,23 @@ lem_fetch_tree() {
   return "$rc"
 }
 
+# lem_changed_paths A B: the paths whose content differs between the trees
+# of A and B, NUL-terminated, fetched by git: trees only, no file contents.
+lem_changed_paths() {
+  local g rc=0
+  g="$(mktemp -d)"
+  {
+    git init -q --bare "$g" &&
+      git -C "$g" remote add origin "$LEM_GIT_URL" &&
+      git -C "$g" -c gc.auto=0 fetch -q --depth=1 --filter=blob:none --no-tags origin "$1" "$2" &&
+      [ "$(git -C "$g" rev-parse -q --verify "$1^{commit}")" = "$1" ] &&
+      [ "$(git -C "$g" rev-parse -q --verify "$2^{commit}")" = "$2" ]
+  } >/dev/null 2>&1 || rc=1
+  [ "$rc" = 1 ] || git -C "$g" diff --no-renames --name-only -z "$1" "$2" -- 2>/dev/null || rc=1
+  rm -rf "$g"
+  return "$rc"
+}
+
 # lem_sync_tree SRC DST: each file is replaced, not rewritten in place: a
 # running script keeps its own copy.
 lem_sync_tree() {

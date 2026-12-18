@@ -889,6 +889,101 @@ RC=$?
 check "a downloaded cosign that is not the pinned one is refused, nothing changes" refused "the downloaded cosign"
 check "... and nothing of it is kept" test -z "$(ls -A "$T/cosign-dir" 2>/dev/null)"
 
+# The soak follows what changed since production's commit. Three more commits
+# of main: 6 changes web assets only, 7 a Go file, 8 the migrations.
+commit_files() { # N FILE...: commit N of main writes each FILE
+  local n="$1" f
+  shift
+  for f in "$@"; do mkdir -p "$(dirname "$SRC/$f")" && echo "c$n" >"$SRC/$f"; done
+  git -C "$SRC" add -A
+  git -C "$SRC" commit -q -m "c$n"
+  C[n]="$(git -C "$SRC" rev-parse HEAD)" D[n]="sha256:$(printf '%064d' "$n")"
+}
+commit_files 6 web/dashboard/src/app.tsx internal/control/web/term.js docs/operations/staging.md
+commit_files 7 internal/cp/serve/serve.go
+commit_files 8 internal/cp/store/migrations.go
+sworld() { # PROD N MINUTES: production on commit PROD; commit N green, signed, run by staging for MINUTES
+  world off
+  PROD="$1"
+  on "$1"
+  api "$2" green
+  image "$2"
+  staging_runs "$2" "$3"
+}
+said() { grep -qF -- "$1" "$T/out"; }
+held() { # refused, production left on its commit and nothing started
+  [ "$RC" != 0 ] && said "$1" && [ "$(env_image)" = "$IMG@${D[$PROD]}" ] && ! grep -q '^lem-up' "$FX/calls"
+}
+
+sworld 4 6 10
+promote "${C[6]}"
+check "promote: web assets only, staging ran it 10 minutes: deployed" bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ]' _ "$?" "$(env_image)" "$IMG@${D[6]}"
+check "... and says it chose 5 minutes, and why" said "soak: 5 minutes: only web assets changed since ${C[4]} (3 files"
+
+sworld 4 6 3
+promote "${C[6]}"
+RC=$?
+check "promote: web assets only, staging ran it 3 minutes: refused" held "under 5"
+
+sworld 6 7 10
+promote "${C[7]}"
+RC=$?
+check "promote: a Go file changed keeps 30 minutes" held "under 30"
+check "... and names the file" said "soak: 30 minutes: a file outside the web assets changed since ${C[6]} (internal/cp/serve/serve.go)"
+
+sworld 7 8 10
+promote "${C[8]}"
+RC=$?
+check "promote: a migration keeps 30 minutes" held "under 30"
+check "... and says it is a migration" said "soak: 30 minutes: a migration changed since ${C[7]} (internal/cp/store/migrations.go)"
+
+sworld 4 8 10
+promote "${C[8]}"
+RC=$?
+check "promote: web assets with a migration and Go among them keep 30 minutes" held "under 30"
+
+sworld 4 6 10
+promote --soak 30 "${C[6]}"
+RC=$?
+check "promote --soak 30: web assets only still wait 30 minutes" held "under 30"
+check "... and says the flag chose it" said "soak: 30 minutes, as --soak says"
+
+sworld 6 7 10
+promote --soak 5 "${C[7]}"
+check "promote --soak 5: a Go change is taken after 5 minutes, as asked" bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ]' _ "$?" "$(env_image)" "$IMG@${D[7]}"
+
+sworld 5 6 10
+promote --allow-rollback "${C[6]}"
+RC=$?
+check "promote: production's commit not earlier than the target: 30 minutes" held "under 30"
+check "... and says why" said "is not an earlier commit of main to compare with"
+
+# Paths only under the three folders count: a rename out of one, a lookalike
+# prefix, and a deploy file each keep 30. Commits 9 to 12, each over 8.
+git -C "$SRC" mv web/dashboard/src/app.tsx internal/cp/app.tsx
+git -C "$SRC" commit -q -m c9
+C[9]="$(git -C "$SRC" rev-parse HEAD)" D[9]="sha256:$(printf '%064d' 9)"
+commit_files 10 docs-evil/x.md
+commit_files 11 web/dashboard-x/x.ts
+commit_files 12 deploy/bin/lem-up-extra
+for n in 9 10 11 12; do
+  sworld $((n - 1)) "$n" 10
+  promote "${C[$n]}"
+  RC=$?
+  check "promote: commit $n ($(git -C "$SRC" diff --name-only "${C[n - 1]}" "${C[n]}" | tr '\n' ' ')) keeps 30 minutes" held "under 30"
+done
+
+# The changed files cannot be listed (git's fetch of the trees fails).
+REALGIT="$(command -v git)"
+printf '#!/bin/sh\ncase " $* " in *" --filter=blob:none "*) exit 128 ;; esac\nexec %s "$@"\n' "$REALGIT" >"$SBIN/git"
+chmod +x "$SBIN/git"
+sworld 4 6 10
+promote "${C[6]}"
+RC=$?
+rm -f "$SBIN/git"
+check "promote: the changed files cannot be listed: 30 minutes" held "under 30"
+check "... and says why" said "soak: 30 minutes: the files changed since ${C[4]} could not be listed"
+
 seams() {
   env -u LEM_TEST LEM_COSIGN=/bin/true LEM_GITHUB_API=https://elsewhere.test LEM_STAGING_MARKER=/tmp/m LEM_TEST_CRASH=env \
     bash -c '. "$1/deploy/bin/lem-common.sh"; . "$1/deploy/bin/lem-deploy.sh"; echo "$LEM_GITHUB_API ${LEM_COSIGN:-unset} $LEM_STAGING_MARKER ${LEM_TEST_CRASH:-unset}"' _ "$T/opt/lem"

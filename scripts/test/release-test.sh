@@ -451,6 +451,8 @@ check "publish: a verified release: draft, upload exactly the verified copy, the
   grep -q -- '--draft=false' $T/gh.log && grep -q -- '--verify-tag' $T/gh.log && test \"\$(cat $T/gh.state)\" = published"
 check "publish: the default notes carry the key ID and the key itself, from the commit's lem-release.pub" bash -c '
   c="$(grep "^gh release create" "$1")" && grep -qF "release key $2: $3 " <<<"$c" && grep -qF -- "-P $3" <<<"$c"' _ "$T/gh.log" "$KEYID" "$KEY"
+check "publish: the default notes say to upgrade the control plane before the machines" bash -c '
+  grep "^gh release create" "$1" | grep -qF "Upgrading: the control plane first, then the machines"' _ "$T/gh.log"
 # What gh was told about the release: on both the draft's creation and its publication.
 gh_kind() { # LOG, then the wanted --latest value, then yes or no: --prerelease is passed
   local n=0 line

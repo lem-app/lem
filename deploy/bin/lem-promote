@@ -8,6 +8,11 @@
 #   sudo /opt/lem/deploy/bin/lem-promote [--dry-run] [--force-untested] [--soak MINUTES]
 #                                        [--allow-rollback] [--fix-forward] <full commit>
 #
+# Staging must have run the commit for 30 minutes, or 5 when every path that
+# differs from production's commit (both sides of a rename) is under
+# web/dashboard/, internal/control/web/ or docs/: a rule on paths alone.
+# --soak MINUTES names the time instead.
+#
 # Unhealthy after the switch and no migration can have run: reverted by
 # itself. Otherwise left as it is, DOWN, with what to do: an older image
 # would refuse a migrated database.
@@ -21,7 +26,7 @@ LEM_PROMOTE_KEEP="${LEM_PROMOTE_KEEP:-/root}"
 . "$LEM_BUNDLE/deploy/bin/lem-deploy.sh"
 
 usage() { lem_die "usage: lem-promote [--dry-run] [--force-untested] [--soak MINUTES] [--allow-rollback] [--fix-forward] <full commit of main>"; }
-force=0 soak=30 sha="" rollback=0
+force=0 soak="" sha="" rollback=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) LEM_DRY_RUN=1 ;;
@@ -118,6 +123,7 @@ if [ "$running" = "$sha" ]; then
 fi
 rc=0
 if [ -z "$running" ]; then rc=2; else lem_descends "$running" "$sha" || rc=$?; fi
+later="$rc"
 case "$rc" in
   0) say "$sha is later than $running, which production runs" ;;
   *)
@@ -142,10 +148,45 @@ ref="$LEM_DEV_IMAGE@$digest"
 why="$(lem_verify_image "$ref" "$sha")" || refuse "$why"
 say "$ref is signed by $LEM_DEV_WORKFLOW on main for $sha"
 
+# soak_choice: "MINUTES why". Anything it cannot tell for sure is 30.
+soak_web_asset() { case "$1" in web/dashboard/* | internal/control/web/* | docs/*) return 0 ;; esac; return 1; }
+soak_choice() {
+  local paths p n=0 other="" migration=""
+  [ "$later" = 0 ] || { echo "30 production's commit (${running:-none named}) is not an earlier commit of main to compare with"; return; }
+  paths="$(mktemp)"
+  if ! lem_changed_paths "$running" "$sha" >"$paths"; then
+    rm -f "$paths"
+    echo "30 the files changed since $running could not be listed"
+    return
+  fi
+  while IFS= read -r -d '' p; do
+    n=$((n + 1))
+    case "$p" in internal/cp/store/migrations*) [ -n "$migration" ] || migration="$p" ;; esac
+    soak_web_asset "$p" || [ -n "$other" ] || other="$p"
+  done <"$paths"
+  rm -f "$paths"
+  if [ -n "$migration" ]; then
+    echo "30 a migration changed since $running ($migration)"
+  elif [ -n "$other" ]; then
+    echo "30 a file outside the web assets changed since $running ($other)"
+  elif [ "$n" = 0 ]; then
+    echo "5 no file differs from $running"
+  else
+    echo "5 only web assets changed since $running ($n files under web/dashboard/, internal/control/web/, docs/)"
+  fi
+}
+
 # Staging's dashboard page names what it runs and since when.
 if [ "$force" = 1 ]; then
   lem_say "lem-promote: --force-untested: staging's run of $sha is NOT checked"
 else
+  if [ -n "$soak" ]; then
+    say "soak: $soak minutes, as --soak says"
+  else
+    read -r soak why <<<"$(soak_choice)"
+    [[ "$soak" =~ ^(5|30)$ ]] || soak=30 why="the soak could not be worked out"
+    say "soak: $soak minutes: $why"
+  fi
   page="$(curl -fsS --max-time 30 "$LEM_STAGING_URL/" 2>/dev/null)" || refuse "staging ($LEM_STAGING_URL) did not answer"
   body="$(curl -sS -w '\n%{http_code}' --max-time 30 "$LEM_STAGING_URL/healthz" 2>/dev/null)" || body=$'\n000'
   code="${body##*$'\n'}" body="${body%$'\n'*}"
