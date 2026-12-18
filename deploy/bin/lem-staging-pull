@@ -116,7 +116,7 @@ observe() {
   if why="$(lem_health_once "$img")" && commit="$(lem_image_commit "$img")" &&
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] && proc="$(control_started)" && [ -n "$proc" ]; then
     if [ "${oc:-}" = "$commit" ] && [ "${od:-}" = "$digest" ] && [ "$(state_get run_proc)" = "$proc" ] &&
-      [ $((now - ol)) -le "$RUNS_GAP" ]; then
+      [ "$now" -ge "$ol" ] && [ $((now - ol)) -le "$RUNS_GAP" ]; then
       runs_record touch "$now"
     else
       if [ -n "${oc:-}" ]; then runs_record end ended add "$commit" "$digest" "$now" running; else runs_record add "$commit" "$digest" "$now" running; fi

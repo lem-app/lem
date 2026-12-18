@@ -974,6 +974,13 @@ promote "${C[2]}"
 RC=$?
 check "promote: a record with a line it cannot read: refused" refused "is not readable at line 2"
 
+# A NUL byte would put grep in binary mode, where it prints nothing: the line must still refuse.
+mworld
+printf '%s %s 1 2 failed\0\n' "${C[2]}" "${D[2]}" >>"$(fxurl https://staging.test/staging-runs)"
+promote "${C[2]}"
+RC=$?
+check "promote: a record with a NUL byte in a line: refused" refused "is not readable at line 2"
+
 mworld
 rm -f "$(fxurl https://staging.test/staging-runs)"
 promote "${C[2]}"
