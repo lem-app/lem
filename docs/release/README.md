@@ -75,6 +75,21 @@ The public key is now published in two places. Anyone can compare
 
 Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging).
 
+**A stable release ships what its candidate shipped.** Release `vX.Y.Z` from the commit of its
+latest published candidate `vX.Y.Z-rc.N` (the highest `N` that is not a draft): `SHA` is that
+candidate's commit. `release-check.yml` refuses a stable tag on any other commit, and
+`release-build.sh` rebuilds the candidate before the stable release and stops unless the rebuild
+is, byte for byte, what the candidate published. Both run `scripts/release/candidate.sh`. A stable
+release with no published candidate at all needs its reason in the annotated tag's message, on a
+line of its own:
+
+```sh
+git tag -a vX.Y.Z -m "Lem X.Y.Z" -m "No-candidate: <why>" SHA
+```
+
+Both log that reason (the check as a warning on its run); `release-build.sh` records it in
+`dist/vX.Y.Z/CANDIDATE`. The line counts only when no candidate of `X.Y.Z` is published.
+
 1. **Tag and let CI rebuild it.**
 
    ```sh
@@ -93,8 +108,9 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    finish: a suite counts once the merge queue's run of `SHA` itself ran it green, unless the
    queue's push changed `.github/` or `scripts/`, provided main's push started each workflow's run
    of `SHA` and none has failed so far, finished or not. Main still runs Firefox and WebKit end to
-   end and the full-size transfers after that. Wait for the check to finish, then fetch its
-   hashes:
+   end and the full-size transfers after that. A stable tag is also refused unless it is on its
+   latest published candidate's commit, or says why there is none (above). Wait for the check to
+   finish, then fetch its hashes:
 
    ```sh
    gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z
@@ -109,6 +125,15 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
 
    On a mismatch: stop, do not sign. The build needs about 10 GB of free disk; `scripts/e2e-clean.sh --mine` afterwards removes
    nothing it needs (it keeps no image).
+
+   For a stable release the script first checks the tag as `release-check.yml` did, then rebuilds
+   the candidate `vX.Y.Z-rc.N` from the same checkout, downloads the `lem-release.txt` it
+   published, checks its signature against `lem-release.pub`, and requires the rebuilt manifest,
+   which lists every asset's SHA-256, to be that file byte for byte, and every rebuilt asset to
+   match it. The one exception is the comparison with CI's build: the `lem-control` line may differ,
+   the dashboard not yet being proven reproducible. Only then does it build `vX.Y.Z`; `dist/vX.Y.Z/CANDIDATE` records the result. If the
+   candidate does not reproduce: stop, do not sign, find out why. This needs `gh` and `minisign`,
+   and about twice the build time.
 
 3. **Before signing, look at main's runs of `SHA`** (`gh run list --repo lem-app/lem --commit SHA`):
    for a candidate they may still have been going when the check passed, and a failure there

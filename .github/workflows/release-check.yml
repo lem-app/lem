@@ -11,6 +11,11 @@
 # finish fails: re-run the failed jobs once they are green (a v* tag cannot
 # be moved). A release candidate's tag alone may pass on the merge queue's
 # run of the commit, before main's runs finish; main still runs them.
+#
+# A stable tag must be on the commit of its latest published candidate
+# (scripts/release/candidate.sh), unless no candidate was published and the
+# annotated tag's message gives the reason on a "No-candidate:" line, which
+# is logged here as a warning.
 
 name: Release check
 
@@ -24,7 +29,7 @@ permissions:
 jobs:
   build:
     name: rebuild the tagged commit
-    needs: full-green
+    needs: [full-green, candidate]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -76,3 +81,25 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: scripts/ci-full-green.sh "$SHA" "$TAG"
+
+  candidate:
+    name: a stable tag on its candidate's commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout (scripts/release/candidate.sh)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release/candidate.sh
+          sparse-checkout-cone-mode: false
+
+      - name: The latest published vX.Y.Z-rc.N is on this commit, or the tag says why there is none (scripts/release/candidate.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/release/candidate.sh "$TAG" "$SHA"

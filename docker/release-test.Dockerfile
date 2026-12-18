@@ -8,7 +8,7 @@
 # release builder's toolchain, git and GNU tar.
 FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
 RUN apt-get update -qq \
- && apt-get install -y -qq --no-install-recommends minisign >/dev/null \
+ && apt-get install -y -qq --no-install-recommends minisign jq >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home --home-dir /home/t t \
  && : >/etc/lem-release-builder && : >/etc/lem-release-test \

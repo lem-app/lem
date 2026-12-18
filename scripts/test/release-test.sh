@@ -556,5 +556,206 @@ pub_cleans "guard: the tag moved between upload and publish" "it moved since the
 git -C "$R" tag -f v0.1.0 "$SHA2" >/dev/null && git -C "$R" push -qf origin v0.1.0 2>/dev/null
 pub_cleans "the upload failed" "the upload failed" GH_FAIL_UPLOAD=1
 
+
+echo "==> a stable release ships what its candidate shipped (scripts/release/candidate.sh)"
+FBR="$T/fakebin-rc"
+mkdir -p "$FBR" "$T/assets" "$T/builds"
+cat >"$FBR/gh" <<'EOF'
+#!/usr/bin/env bash
+# A fake gh: GitHub's API answers from the local origin (GH_ORIGIN) and the
+# releases in GH_RELEASES (JSON), the published assets from GH_ASSETS/<tag>/.
+echo "gh $*" >>"$GH_LOG"
+[ -z "${GH_FAIL_API:-}" ] || { echo "HTTP 502" >&2; exit 1; }
+[ "${GH_REPO:-}" = lem-app/lem ] || { echo "fake gh: asked about ${GH_REPO:-no repository}, not origin's lem-app/lem" >&2; exit 1; }
+if [ "$1" = api ]; then
+  shift
+  path="" jqx=.
+  while [ $# -gt 0 ]; do
+    case "$1" in --jq) jqx="$2"; shift 2 ;; -*) shift ;; *) path="$1"; shift ;; esac
+  done
+  case "$path" in
+    'repos/{owner}/{repo}/releases?per_page=100') cat "$GH_RELEASES" ;;
+    'repos/{owner}/{repo}/git/ref/tags/'*)
+      o="$(git -C "$GH_ORIGIN" rev-parse -q --verify "refs/tags/${path##*/}")" || exit 1
+      jq -n --arg t "$(git -C "$GH_ORIGIN" cat-file -t "$o")" --arg s "$o" '{object: {type: $t, sha: $s}}' ;;
+    'repos/{owner}/{repo}/git/tags/'*)
+      t="$(git -C "$GH_ORIGIN" cat-file tag "${path##*/}")" || exit 1
+      sed '1,/^$/d' <<<"$t" | jq -Rs --arg o "$(sed -n 's/^object //p' <<<"$t" | head -n 1)" --arg y "$(sed -n 's/^type //p' <<<"$t" | head -n 1)" \
+        '{message: ., object: {sha: $o, type: $y}}' ;;
+    *) echo "fake gh: no answer for $path" >&2; exit 1 ;;
+  esac | jq -r "$jqx"
+  exit "${PIPESTATUS[0]}"
+fi
+if [ "$1 $2" = "release download" ]; then
+  tag="$3" dir=""
+  pats=()
+  shift 3
+  while [ $# -gt 0 ]; do
+    case "$1" in --pattern) pats+=("$2"); shift 2 ;; --dir) dir="$2"; shift 2 ;; *) shift ;; esac
+  done
+  for p in "${pats[@]}"; do cp "$GH_ASSETS/$tag/$p" "$dir/" || exit 1; done
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$FBR/gh"
+# The container build's stand-in: the prepared build of VERSION.
+cat >"$T/fakebuild" <<'EOF'
+#!/usr/bin/env bash
+echo "build $1" >>"$BUILD_LOG"
+cp -a "$BUILDS/$1/." "$2/" && rm -f "$2"/*.minisig "$2/CI-COMPARED"
+EOF
+chmod +x "$T/fakebuild"
+# Published releases, tag:published or tag:draft.
+jq -n '[$ARGS.positional[] | split(":") | {tag_name: .[0], draft: (.[1] == "draft")}]' --args \
+  v0.4.0-rc.1:published v0.4.0-rc.9:published v0.4.0-rc.10:published v0.4.0-rc.11:draft \
+  v0.5.0-rc.1:published v0.5.0-rc.2:published \
+  v0.8.0-rc.1:published v0.8.1-rc.1:published v0.8.2-rc.1:published v0.8.3-rc.1:published v0.8.4-rc.1:published \
+  v0.6.1-rc.1:draft >"$T/releases.json"
+(
+  cd "$R" &&
+    git tag v0.4.0-rc.1 "$SHA1" && git tag v0.4.0-rc.9 "$SHA1" && git tag -a -m 'Lem 0.4.0-rc.10' v0.4.0-rc.10 "$SHA2" && git tag v0.4.0-rc.11 "$SHA1" &&
+    git tag v0.4.0 "$SHA2" &&
+    git tag v0.5.0-rc.1 "$SHA2" && git tag v0.5.0-rc.2 "$SHA1" &&
+    git tag -a -m $'Lem 0.5.0\n\nNo-candidate: says so, while a candidate exists' v0.5.0 "$SHA2" &&
+    git tag v0.6.0 "$SHA2" &&
+    git tag v0.6.1-rc.1 "$SHA2" && git tag -a -m 'Lem 0.6.1' v0.6.1 "$SHA2" &&
+    git tag -a -m $'Lem 0.7.0\n\nNo-candidate: a fix that could not wait for one' v0.7.0 "$SHA2" &&
+    git tag -a -m $'Lem 0.7.1\n\nNo-candidate:   ' v0.7.1 "$SHA2" &&
+    for v in 0.8.0 0.8.1 0.8.2 0.8.3 0.8.4; do git tag "v$v-rc.1" "$SHA2" && git tag "v$v" "$SHA2" || exit 1; done &&
+    git push -q origin --tags 2>/dev/null &&
+    git remote set-url origin https://github.com/lem-app/lem.git &&
+    git remote add upstream https://github.com/someone-else/lem.git &&
+    git config --global url."$T/origin.git".insteadOf https://github.com/lem-app/lem.git
+) || bad "candidate: the test's tags"
+# From here origin is GitHub's lem-app/lem by its URL (git reaches the local
+# origin in its place); the fake gh answers for no other repository.
+cand() { # command...: in the checkout, with the fake gh
+  (cd "$R" && env PATH="$FBR:$PATH" GH_LOG="$T/ghr.log" GH_RELEASES="$T/releases.json" GH_ORIGIN="$T/origin.git" \
+    GH_ASSETS="$T/assets" BUILDS="$T/builds" BUILD_LOG="$T/build.log" "$@")
+}
+cand_passes() { # name, wanted output line (grep -E), tag, then env...
+  local name="$1" want="$2" tag="$3" out
+  shift 3
+  : >"$T/ghr.log"
+  if ! out="$(cand env "$@" bash scripts/release/candidate.sh "$tag" "$SHA2" 2>&1)"; then
+    bad "candidate: $name  [refused: $(tail -n 2 <<<"$out")]"
+  elif ! grep -qE -- "$want" <<<"$out"; then
+    bad "candidate: $name  [passed, without \"$want\": $out]"
+  else
+    ok "candidate: $name"
+  fi
+}
+cand_refuses() { # name, message, tag, then env...
+  local name="$1" want="$2" tag="$3"
+  shift 3
+  : >"$T/ghr.log"
+  refuses "candidate: $name" "$want" cand env "$@" bash scripts/release/candidate.sh "$tag" "$SHA2"
+}
+cand_passes "a stable tag on its latest published candidate's commit (rc.10 over rc.9, the draft rc.11 not counted)" \
+  "on $SHA2, the commit of its latest published candidate v0.4.0-rc.10\$" v0.4.0
+cand_refuses "a stable tag on another commit than its latest published candidate (rc.1 on its commit does not count), its No-candidate: line not applying" \
+  "its latest published candidate v0.5.0-rc.2 is on $SHA1" v0.5.0
+cand_refuses "a stable tag with no published candidate" "No-candidate: <why>" v0.6.0
+cand_refuses "a stable tag whose only candidate is a draft, its tag annotated with no reason" "No-candidate: <why>" v0.6.1
+cand_refuses "a No-candidate: line with no reason" "No-candidate: <why>" v0.7.1
+cand_passes "the override: no candidate, and the annotated tag's reason, logged" \
+  "^candidate: OVERRIDE: v0.7.0 at $SHA2 is released without a candidate. The tag's reason: a fix that could not wait for one\$" v0.7.0
+cand_passes "the override is a warning on CI" \
+  "^::warning title=Released without a candidate::v0.7.0 at $SHA2 has no published candidate. The tag's reason: a fix that could not wait for one\$" \
+  v0.7.0 GITHUB_ACTIONS=true
+cand_refuses "GitHub's API failing refuses (fail closed)" "cannot list the published releases" v0.4.0 GH_FAIL_API=1
+cand_passes "gh asks about origin's repository, not GH_REPO's or another remote's (an annotated candidate tag peeled)" \
+  "latest published candidate v0.4.0-rc.10\$" v0.4.0 GH_REPO=someone-else/lem
+cand_refuses "an origin that is not on GitHub" "is not a GitHub repository" v0.4.0 \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=/srv/elsewhere.git
+cand_passes "a candidate's own tag is not checked against anything" "is a release candidate itself" v0.4.0-rc.10
+check "... and asks GitHub nothing" test ! -s "$T/ghr.log"
+
+# The build: the candidate first, from the same commit, against what it published.
+prep() { # VERSION: a build of it at SHA2, and for a candidate its published manifest
+  signed "$T/builds/$1" "$1" "$SHA2" >/dev/null 2>&1 || return 1
+  case "$1" in *-rc.*)
+    mkdir -p "$T/assets/v$1" && cp "$T/builds/$1/lem-release.txt" "$T/builds/$1/lem-release.txt.minisig" "$T/assets/v$1/" ;;
+  esac
+  mkdir -p "$T/cih/$1" && cp "$T/builds/$1/SHA256SUMS" "$T/builds/$1/lem-release.txt" "$T/cih/$1/"
+}
+for v in 0.4.0-rc.10 0.4.0 0.7.0 0.8.0-rc.1 0.8.1-rc.1 0.8.2-rc.1 0.8.3-rc.1 0.8.4-rc.1 0.8.4; do prep "$v" || bad "candidate: preparing the build of $v"; done
+# 0.8.0-rc.1 published another hash for its linux/amd64 engine than its rebuild makes (signed, so only the content differs).
+awk '$1 == "file" && $4 ~ /^lem_.*_linux_amd64\.tar\.gz$/ {$2 = (substr($2, 1, 1) == "0" ? "1" : "0") substr($2, 2); d = 1} {print}' \
+  "$T/builds/0.8.0-rc.1/lem-release.txt" >"$T/assets/v0.8.0-rc.1/lem-release.txt"
+! cmp -s "$T/assets/v0.8.0-rc.1/lem-release.txt" "$T/builds/0.8.0-rc.1/lem-release.txt" ||
+  bad "candidate: altering 0.8.0-rc.1's published manifest"
+minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.0-rc.1/lem-release.txt" -t "lem-release v3 0.8.0-rc.1" >/dev/null 2>&1
+# 0.8.4-rc.1 published another hash on its lem-control line alone (signed again).
+awk '$1 == "file" && $4 ~ /^lem-control_/ {$2 = (substr($2, 1, 1) == "0" ? "1" : "0") substr($2, 2); d = 1} {print} END {exit !d}' \
+  "$T/builds/0.8.4-rc.1/lem-release.txt" >"$T/assets/v0.8.4-rc.1/lem-release.txt" ||
+  bad "candidate: altering 0.8.4-rc.1's lem-control line"
+minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.4-rc.1/lem-release.txt" -t "lem-release v3 0.8.4-rc.1" >/dev/null 2>&1
+# 0.8.3-rc.1's published manifest is signed by the key, with another release's trusted comment.
+minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.3-rc.1/lem-release.txt" -t "lem-release v3 0.8.3" >/dev/null 2>&1
+# 0.8.1-rc.1's published manifest is signed by another key.
+minisign -S -s "$K/lem-OTHER-THROWAWAY-KEY.key" -m "$T/assets/v0.8.1-rc.1/lem-release.txt" -t "lem-release v3 0.8.1-rc.1" >/dev/null 2>&1
+# 0.8.2-rc.1's rebuild makes its published manifest, but a tarball the manifest does not list.
+printf x >>"$T/builds/0.8.2-rc.1/lem_0.8.2-rc.1_linux_amd64.tar.gz"
+rbuild() { # TAG, then env...: release-build.sh with the stand-in build into $T/bout
+  local tag="$1" cih="$T/cih/${1#v}"
+  shift
+  [ -d "$cih" ] || cih="$T/cihashes" # refused before any comparison with CI's build
+  : >"$T/ghr.log"
+  : >"$T/build.log"
+  rm -rf "$T/bout"
+  cand env LEM_RELEASE_BUILD="$T/fakebuild" "$@" bash scripts/release-build.sh "$tag" "$SHA2" --ci-hashes "$cih" --out "$T/bout"
+}
+check "build: a stable release rebuilds its candidate first, which reproduces, then builds itself" bash -c "
+  $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
+  out=\$(rbuild v0.4.0 2>&1) || { echo \"\$out\" >&2; exit 1; }
+  grep -q 'v0.4.0-rc.10 reproduces: every asset it published, byte for byte' <<<\"\$out\" &&
+  test \"\$(tr '\n' '|' <$T/build.log)\" = 'build 0.4.0-rc.10|build 0.4.0|' &&
+  grep -q '^candidate v0.4.0-rc.10 at $SHA2 rebuilt: its published, signed lem-release.txt reproduced byte for byte' $T/bout/CANDIDATE &&
+  test -f $T/bout/CI-COMPARED"
+check "build: a candidate's own build is as before: no candidate step, gh not asked" bash -c "
+  $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
+  rbuild v0.4.0-rc.10 >/dev/null 2>&1 && test \"\$(cat $T/build.log)\" = 'build 0.4.0-rc.10' && test ! -s $T/ghr.log && test ! -e $T/bout/CANDIDATE"
+build_refuses() { # name, message, tag, env...: refused before the stable release is built
+  local name="$1" want="$2" tag="$3" out
+  shift 3
+  if out="$(rbuild "$tag" "$@" 2>&1)"; then
+    bad "build: $name  [built]"
+  elif ! grep -qF -- "$want" <<<"$out"; then
+    bad "build: $name  [refused, not for \"$want\": $(tail -n 3 <<<"$out")]"
+  elif grep -qx "build ${tag#v}" "$T/build.log" || [ -e "$T/bout" ]; then
+    bad "build: $name  [refused, but only after building ${tag#v}]"
+  else
+    ok "build: $name (the stable release not built)"
+  fi
+}
+build_refuses "a candidate whose rebuild differs from what it published in an engine line" \
+  "the rebuild of v0.8.0-rc.1 differs from the manifest it published" v0.8.0
+check "... and the rebuild was made, and compared" grep -qx 'build 0.8.0-rc.1' "$T/build.log"
+check "build: a candidate whose rebuild differs only in its lem-control line (compare.sh's one exception) reproduces" bash -c "
+  $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
+  out=\$(rbuild v0.8.4 2>&1) || { echo \"\$out\" >&2; exit 1; }
+  grep -q 'differs from what it published only in its lem-control line' <<<\"\$out\" &&
+  test \"\$(tr '\n' '|' <$T/build.log)\" = 'build 0.8.4-rc.1|build 0.8.4|' &&
+  grep -q 'reproduced byte for byte but for its lem-control line' $T/bout/CANDIDATE"
+build_refuses "a candidate's manifest signed with another release's trusted comment" \
+  'signed with the trusted comment "lem-release v3 0.8.3", not "lem-release v3 0.8.3-rc.1"' v0.8.3
+build_refuses "a candidate whose rebuilt tarball is not the one its manifest lists" \
+  "has a lem_0.8.2-rc.1_linux_amd64.tar.gz that is not the one its manifest lists" v0.8.2
+build_refuses "a candidate's published manifest signed by another key" \
+  "does not verify with this commit's lem-release.pub" v0.8.1
+build_refuses "a stable tag on another commit than its candidate" "its latest published candidate v0.5.0-rc.2 is on $SHA1" v0.5.0
+check "... refused before any build" test ! -s "$T/build.log"
+build_refuses "a stable tag with no candidate and no reason" "No-candidate: <why>" v0.6.0
+check "build: the override builds without a candidate, logs and records the reason" bash -c "
+  $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
+  out=\$(rbuild v0.7.0 2>&1) || { echo \"\$out\" >&2; exit 1; }
+  grep -q 'OVERRIDE: v0.7.0 at $SHA2 is released without a candidate' <<<\"\$out\" &&
+  test \"\$(cat $T/build.log)\" = 'build 0.7.0' &&
+  grep -qx \"no candidate: released without one; the tag's reason: a fix that could not wait for one\" $T/bout/CANDIDATE"
+build_refuses "LEM_RELEASE_BUILD outside the release-test image" "honoured only inside the release-test image" v0.4.0 LEM_RELEASE_TEST_CONTAINER=
+rm -rf "$T/bout"
+
 echo "release-test: $fails failed"
 [ "$fails" = 0 ]
