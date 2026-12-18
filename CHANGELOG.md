@@ -8,6 +8,43 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
+## [0.2.2] - Unreleased
+
+### Added
+
+- **Update a machine from the dashboard.** A machine with a newer release offered shows an Update
+  button; the dialog names the versions, and the machine downloads the release, checks its
+  signature and restarts Lem Engine. Open terminals keep running. Owner only; the machine installs
+  only a signed release newer than its own. Needs Lem Engine 0.2.2 on the machine.
+- **Paths in a terminal open the file.** Cmd- or Ctrl-click (or tap) a path such as
+  `src/app.ts:42` and the file opens read-only at that line; other files can be downloaded. Owner
+  only.
+
+### Changed
+
+- Connecting is faster: a relayed connection is taken after 3 s instead of 8, and a browser on a
+  home network that hides its address is reached without a wait.
+- Apps ask for compressed answers, and a request waiting its turn on a slow link no longer times
+  out after 30 s.
+
+### Fixed
+
+- A dropped file can no longer land in a folder other than the one the pane showed.
+- A closed terminal's emulator is freed with it, instead of staying in memory until Lem Engine
+  restarts.
+- An app shared while its program changed could cut off a guest who was given access again.
+
+## [0.2.1] - 2026-12-18
+
+### Added
+
+- Paste a screenshot into a terminal: it is saved on the machine and its path is typed at the
+  cursor, so a coding agent like Claude Code picks it up.
+- Drop files on a terminal: the pane says where they will go, and their paths are typed. Never over
+  an existing file, never through a link, never executable.
+- Localhost links open as apps: click `localhost:5173` in a terminal and Lem offers to add that
+  port as an app, or opens the one you have.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
