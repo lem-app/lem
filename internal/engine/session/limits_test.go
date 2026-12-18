@@ -5,7 +5,10 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -343,5 +346,22 @@ func TestEngineHardCeilingWithAFloorPerStream(t *testing.T) {
 	waitFor(t, func() bool { return len(allResets[31]()) == 1 })
 	for _, s := range sessions {
 		s.Close()
+	}
+}
+
+// The browser keeps a page's fetches under the cap it is told of, and queues the rest: told a
+// larger one, it would be reset busy again.
+func TestBrowserKnowsTheSessionCap(t *testing.T) {
+	b, err := os.ReadFile("../../control/web/connection.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		fmt.Sprintf("export const SESSION_MAX_STREAMS = %d;", MaxStreams),
+		"if (code === '" + BusyCode + "' && ",
+	} {
+		if !strings.Contains(string(b), line) {
+			t.Errorf("connection.js no longer has: %s", line)
+		}
 	}
 }

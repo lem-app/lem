@@ -31,6 +31,18 @@ export const ADAPT = Object.freeze({ min: 64 << 10, max: STREAM_WINDOW, lagMs: 5
 const WINDOW_UPDATE_RETRY_MS = 250;
 const WINDOW_UPDATE_RETRY_MAX_MS = 4000;
 
+// The engine resets busy, before admission, a stream past this many on one connection
+// (session.MaxStreams; limits_test.go holds the two together).
+export const SESSION_MAX_STREAMS = 64;
+// A page's fetches hold at most this many at once on one connection, and the rest wait their turn,
+// as behind a browser's own connection limit: a SvelteKit page asks for some 180 modules at once.
+// The rest is the page's WebSockets', and the moment between an answer's end here and its slot's
+// return in the engine.
+export const PROXY_MAX_STREAMS = SESSION_MAX_STREAMS - 16;
+// A busy reset with none of this frame's requests open has no end of one to wait for: the slots are
+// another frame's or a guest's.
+const BUSY_RETRY_MS = 250;
+
 // label-sw.js holds itself KEEPALIVE_HOLD_MS (25s) per keepalive; this must come round well inside
 // that.
 const SW_KEEPALIVE_MS = 10000;
@@ -519,6 +531,12 @@ export class ProxyRequests {
         this.hooks = hooks;
         this.debug = debug;
         this.pending = new Map();
+        // In arrival order; each holds no stream until begin().
+        this.queue = [];
+        // Lowered to what the engine took when it refused one, raised again with each answer.
+        this.limit = PROXY_MAX_STREAMS;
+        this.retryTimer = 0;
+        this.pumping = false;
         this.keptAliveAt = 0;
         // Backstop: an upload or a stalled response gets no frames to trigger keepWorkerAlive.
         setInterval(() => this.keepWorkerAlive(), SW_KEEPALIVE_MS);
@@ -531,7 +549,7 @@ export class ProxyRequests {
     // response ended short as if complete. Called per frame too, since hidden tabs throttle timers,
     // not frames.
     keepWorkerAlive() {
-        if (this.pending.size === 0) return;
+        if (this.pending.size === 0 && this.queue.length === 0) return;
         const now = Date.now();
         if (now - this.keptAliveAt < SW_KEEPALIVE_MS) return;
         this.keptAliveAt = now;
@@ -558,6 +576,45 @@ export class ProxyRequests {
             return;
         }
 
+        const entry = { data, responsePort, fullPath, early: [] };
+        this.wait(entry);
+        this.queue.push(entry);
+        this.pump();
+    }
+
+    // A queued request's upload waits with it; a cancel, the page's abort, takes it out.
+    wait(entry) {
+        entry.responsePort.onmessage = (event) => {
+            if (event.data?.type !== 'proxy_cancel') return entry.early.push(event.data);
+            const i = this.queue.indexOf(entry);
+            if (i >= 0) this.queue.splice(i, 1);
+        };
+    }
+
+    pump() {
+        if (this.pumping || this.retryTimer) return;
+        this.pumping = true;
+        try {
+            while (this.queue.length > 0 && this.pending.size < this.limit) this.begin(this.queue.shift());
+        } finally {
+            this.pumping = false;
+        }
+    }
+
+    // Every end of a request's stream comes here, so the next in the queue goes out.
+    free(streamId) {
+        this.pending.delete(streamId);
+        this.pump();
+    }
+
+    begin(entry) {
+        const { data, responsePort, fullPath } = entry;
+        const { method, headers, hasBody, contentLength, attributed } = data;
+        if (!this.swsp.open) {
+            responsePort.postMessage({ type: 'proxy_error', message: 'Connection lost' });
+            return;
+        }
+
         const streamId = this.swsp.newStreamId();
 
         // Only until the response headers arrive: after that, silence is normal backpressure.
@@ -567,6 +624,7 @@ export class ProxyRequests {
             timeout = setTimeout(() => {
                 this.pending.delete(streamId);
                 this.swsp.resetStream(streamId, 'timeout', 'no response within 30s');
+                this.pump();
                 responsePort.postMessage({ type: 'proxy_error', message: 'Request timeout' });
             }, 30000);
             // Kept on the entry, which is what other code clears: it must always hold the live
@@ -577,6 +635,7 @@ export class ProxyRequests {
         resetTimeout();
 
         this.pending.set(streamId, {
+            entry,
             responsePort,
             timeout,
             resetTimeout,
@@ -641,7 +700,7 @@ export class ProxyRequests {
             failed = true;
             // Its timer too, or the request would be answered a second time when that ran out.
             clearTimeout(this.pending.get(streamId)?.timeout);
-            this.pending.delete(streamId);
+            this.free(streamId);
             responsePort.postMessage({ type: 'proxy_error', message: msg });
         };
 
@@ -688,6 +747,8 @@ export class ProxyRequests {
                 }
             });
         };
+        for (const msg of entry.early) onUpload(msg);
+        entry.early = [];
     }
 
     onFrame(frame) {
@@ -699,7 +760,7 @@ export class ProxyRequests {
 
         // v2/v3 cannot stop the device after a cancel: the rest is dropped.
         if (req.cancelled) {
-            if (frame.flags & FLAG_FIN) this.pending.delete(frame.streamId);
+            if (frame.flags & FLAG_FIN) this.free(frame.streamId);
             return;
         }
 
@@ -710,6 +771,8 @@ export class ProxyRequests {
             if (this.debug) console.log(`[Connection] Response for stream ${frame.streamId}: ${status}`);
 
             clearTimeout(req.timeout);
+            req.answered = true;
+            if (this.limit < PROXY_MAX_STREAMS) this.limit++;
 
             // The worker turns a Location naming the upstream's literal address into a path.
             req.responsePort.postMessage({
@@ -735,8 +798,8 @@ export class ProxyRequests {
             }
 
             req.responsePort.postMessage({ type: 'proxy_end' });
-            this.pending.delete(frame.streamId);
             this.swsp.dropCredit(frame.streamId);
+            this.free(frame.streamId);
         } else if (!(frame.flags & FLAG_SYN) && frame.payload.byteLength > 0) {
             req.bytesReceived += frame.payload.byteLength;
             const data = new Uint8Array(frame.payload);
@@ -759,27 +822,50 @@ export class ProxyRequests {
         if (this.swsp.flowControl) {
             this.pending.delete(streamId);
             this.swsp.resetStream(streamId, 'cancelled', 'the reader went away');
+            this.pump();
         } else {
             req.cancelled = true;
         }
     }
 
-    onReset(streamId, why) {
+    onReset(streamId, why, code) {
         const req = this.pending.get(streamId);
         if (!req) return;
         clearTimeout(req.timeout);
         this.pending.delete(streamId);
+        // Busy before an answer, on a request with no body, is a SYN the engine refused before
+        // admission: the app never saw it, so it goes again, first, once one of ours ends. A body
+        // may have reached the app and is gone from the worker: that request fails as before.
+        if (code === 'busy' && !req.isUpload && !req.answered) {
+            this.wait(req.entry);
+            this.queue.unshift(req.entry);
+            this.limit = Math.max(1, this.pending.size);
+            if (this.pending.size === 0 && !this.retryTimer) {
+                this.retryTimer = setTimeout(() => {
+                    this.retryTimer = 0;
+                    this.pump();
+                }, BUSY_RETRY_MS);
+            }
+            return;
+        }
         req.responsePort.postMessage({ type: 'proxy_error', message: why });
+        this.pump();
     }
 
     // Requests on a gone channel can never be answered: end them now, so the next goes out on the
-    // new channel.
+    // new channel. The queued ones too: they were meant for this one.
     failAll(message) {
         for (const [, req] of this.pending) {
             clearTimeout(req.timeout);
             try { req.responsePort.postMessage({ type: 'proxy_error', message }); } catch (e) {}
         }
         this.pending.clear();
+        for (const { responsePort } of this.queue.splice(0)) {
+            try { responsePort.postMessage({ type: 'proxy_error', message }); } catch (e) {}
+        }
+        clearTimeout(this.retryTimer);
+        this.retryTimer = 0;
+        this.limit = PROXY_MAX_STREAMS;
     }
 }
 

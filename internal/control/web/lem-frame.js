@@ -190,7 +190,7 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onSession(session)      the data channel passed the handshake:
  *                           { cid, swsp, mode: 'control' | 'view' }
  *   onStreamFrame(frame)    a frame on a stream other than 0
- *   onStreamReset(id, why)  the host reset a stream
+ *   onStreamReset(id, why, code)  the host reset a stream
  *   onSessionEnd()          the session's channel is gone
  *   onCopy(msg)             a terminal: D's program-copy decision
  *   onFocus()               D gives this frame the keys
@@ -706,7 +706,7 @@ export class ResourceFrame {
             else if (msg.type === 'stream_reset' && this.swsp.flowControl) {
                 const why = typeof msg.message === 'string' ? msg.message : 'stream reset by host';
                 this.swsp.dropCredit(msg.stream_id);
-                if (this.hooks.onStreamReset) this.hooks.onStreamReset(msg.stream_id, why);
+                if (this.hooks.onStreamReset) this.hooks.onStreamReset(msg.stream_id, why, msg.code);
             }
         };
         dc.onclose = () => { if (pc === this.pc) this.teardown('closed'); };

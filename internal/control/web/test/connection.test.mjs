@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel } from '../connection.js';
+import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel } from '../connection.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -266,6 +266,137 @@ test('an upload chunk the channel would not take ends that upload: the device is
         assert.deepEqual(resets(c), wire, 'resets on the wire');
         assert.deepEqual(c.failed, failed ? [c.dc] : [], 'the session');
     }
+});
+
+// The SYNs on the wire, as [stream, path].
+const syns = (c) => c.sent.filter((f) => f.streamId !== 0 && (f.flags & FLAG_SYN))
+    .map((f) => [f.streamId, JSON.parse(new TextDecoder().decode(f.payload)).pathname]);
+const answer = (r, streamId) => r.onFrame({ streamId, flags: FLAG_SYN | FLAG_FIN, payload: new TextEncoder().encode('{"status":200}').buffer });
+// No worker here to keep alive.
+const quiet = (r) => Object.assign(r, { keepWorkerAlive() {} });
+// A burst of n GETs, /0 to /n-1, each with its own port.
+function burst(r, n, over = {}) {
+    return Array.from({ length: n }, (_, i) => {
+        const p = port();
+        r.start(get({ url: `https://a.example/${i}`, ...over }), p);
+        return p;
+    });
+}
+
+test('a burst of requests holds at most PROXY_MAX_STREAMS streams, and the rest go in order as streams end', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    const ports = burst(r, PROXY_MAX_STREAMS + 5);
+    assert.equal(syns(c).length, PROXY_MAX_STREAMS);
+    assert.equal(r.queue.length, 5);
+    // An answer frees a slot, and so does an error: each lets the next waiting one go.
+    answer(r, syns(c)[3][0]);
+    r.onReset(syns(c)[7][0], 'not found', 'not_found');
+    assert.deepEqual(syns(c).slice(PROXY_MAX_STREAMS).map(([, p]) => p), [`/${PROXY_MAX_STREAMS}`, `/${PROXY_MAX_STREAMS + 1}`]);
+    assert.deepEqual(ports[3].posted.map((m) => m.type), ['proxy_headers', 'proxy_end']);
+    assert.deepEqual(ports[7].posted, [{ type: 'proxy_error', message: 'not found' }]);
+    // Nothing queued has been answered or refused: it waits, with no deadline of its own.
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(ports.slice(PROXY_MAX_STREAMS + 2).map((p) => p.posted), [[], [], []]);
+    for (const [id] of syns(c)) if (r.has(id)) answer(r, id);
+    assert.equal(syns(c).length, PROXY_MAX_STREAMS + 5);
+    assert.deepEqual(syns(c).map(([, p]) => p), Array.from({ length: PROXY_MAX_STREAMS + 5 }, (_, i) => `/${i}`));
+    assert.equal(r.pending.size, 0);
+});
+
+test('a request the page gives up on while queued leaves the queue and never takes a stream', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    const ports = burst(r, PROXY_MAX_STREAMS + 2);
+    ports[PROXY_MAX_STREAMS].onmessage({ data: { type: 'proxy_cancel' } });
+    assert.equal(r.queue.length, 1);
+    answer(r, syns(c)[0][0]);
+    assert.deepEqual(syns(c).at(-1)[1], `/${PROXY_MAX_STREAMS + 1}`);
+    assert.equal(syns(c).some(([, p]) => p === `/${PROXY_MAX_STREAMS}`), false);
+    assert.equal(r.queue.length, 0);
+});
+
+test('an upload queued keeps its body until its stream opens, then sends it in order', async () => {
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    burst(r, PROXY_MAX_STREAMS);
+    const p = port();
+    r.start(get({ method: 'POST', hasBody: true, contentLength: 3, url: 'https://a.example/up' }), p);
+    p.onmessage({ data: { type: 'upload_chunk', data: new Uint8Array([1, 2, 3]) } });
+    p.onmessage({ data: { type: 'upload_end' } });
+    assert.equal(syns(c).length, PROXY_MAX_STREAMS);
+    answer(r, syns(c)[0][0]);
+    const [id, path] = syns(c).at(-1);
+    assert.equal(path, '/up');
+    for (let i = 0; i < 5; i++) await tick();
+    const body = c.sent.filter((f) => f.streamId === id && !(f.flags & FLAG_SYN));
+    assert.deepEqual(body.map((f) => [f.flags, [...new Uint8Array(f.payload)]]), [[FLAG_DAT, [1, 2, 3]], [FLAG_FIN, []]]);
+    // Its timers are the requests' own: not left to hold the run open.
+    r.failAll('done');
+});
+
+test('a GET the engine refused busy goes again, first, once one of ours ends; an upload refused busy fails', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    const ports = burst(r, 4);
+    const up = port();
+    r.start(get({ method: 'POST', hasBody: true, contentLength: 3, url: 'https://a.example/up' }), up);
+    const [[a], [b], , , [u]] = syns(c);
+    r.onReset(u, 'busy', 'busy');
+    assert.deepEqual(up.posted, [{ type: 'proxy_error', message: 'busy' }], 'the upload fails');
+    r.onReset(b, 'busy', 'busy');
+    assert.deepEqual(ports[1].posted, [], 'the GET does not');
+    const [later] = burst(r, 1, { url: 'https://a.example/later' });
+    // It waits for one of ours to end, not for a timer, then goes before what came after it.
+    const before = syns(c).length;
+    t.mock.timers.tick(1000);
+    assert.equal(syns(c).length, before);
+    assert.equal(r.limit, 3, 'what the engine took');
+    // An answer frees its slot and raises the limit by one: two go, the refused one first.
+    answer(r, a);
+    assert.deepEqual(syns(c).slice(before).map(([, p]) => p), ['/1', '/later']);
+    answer(r, syns(c).at(-2)[0]);
+    assert.deepEqual(ports[1].posted.map((m) => m.type), ['proxy_headers', 'proxy_end']);
+    assert.deepEqual(later.posted, []);
+});
+
+test('a GET refused busy with none of ours open goes again after a pause', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    const [p] = burst(r, 1);
+    r.onReset(syns(c)[0][0], 'busy', 'busy');
+    assert.equal(syns(c).length, 1);
+    t.mock.timers.tick(250);
+    assert.deepEqual(syns(c).map(([, x]) => x), ['/0', '/0']);
+    answer(r, syns(c)[1][0]);
+    assert.deepEqual(p.posted.map((m) => m.type), ['proxy_headers', 'proxy_end']);
+});
+
+test('a busy reset after the answer began is an error, not a retry', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    const [p] = burst(r, 1);
+    const id = syns(c)[0][0];
+    r.onFrame({ streamId: id, flags: FLAG_SYN, payload: new TextEncoder().encode('{"status":200}').buffer });
+    r.onReset(id, 'busy', 'busy');
+    assert.deepEqual(p.posted.map((m) => m.type), ['proxy_headers', 'proxy_error']);
+    assert.equal(syns(c).length, 1);
+});
+
+test('the end of the session fails the queued requests too', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const c = fillable();
+    const r = quiet(requests(c.swsp));
+    const ports = burst(r, PROXY_MAX_STREAMS + 2);
+    r.failAll('Connection lost');
+    for (const p of ports) assert.deepEqual(p.posted, [{ type: 'proxy_error', message: 'Connection lost' }]);
+    assert.equal(r.queue.length, 0);
+    assert.equal(r.pending.size, 0);
 });
 
 function sockets(swsp, cookies = '') {

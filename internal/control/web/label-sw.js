@@ -673,11 +673,20 @@ async function proxyToDevice(event, attributed) {
         const body = new PulledBody(port);
         let resolved = false;
         let timeout = null;
+        // Told to the connection frame, which may still hold the request in its queue: a request
+        // nobody waits for must not take a stream there.
+        const giveUp = (answer) => {
+            if (resolved) return;
+            resolved = true;
+            clearTimeout(timeout);
+            upload.stop();
+            port.postMessage({ type: 'proxy_cancel' });
+            resolve(answer);
+        };
         if (!hasBody) {
-            timeout = setTimeout(() => {
-                if (!resolved) resolve(new Response('Lem: request timeout', { status: 504 }));
-            }, 30000);
+            timeout = setTimeout(() => giveUp(new Response('Lem: request timeout', { status: 504 })), 30000);
         }
+        request.signal?.addEventListener('abort', () => giveUp(Response.error()), { once: true });
 
         port.onmessage = async (msg) => {
             const { type, status, headers, data, message, upstream } = msg.data;
