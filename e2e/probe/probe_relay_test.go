@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/stun/v3"
 	"github.com/pion/turn/v4"
 
 	cpturn "github.com/lem-app/lem/internal/cp/turn"
@@ -103,28 +104,83 @@ type allocation struct {
 }
 
 func allocate(c relayCred) (*allocation, error) {
-	sock, err := net.ListenPacket("udp4", "0.0.0.0:0")
-	if err != nil {
-		return nil, err
+	return allocateFrom(c, func() (net.PacketConn, error) { return net.ListenPacket("udp4", "0.0.0.0:0") })
+}
+
+// allocateFrom allocates from a socket listen gives. The server answers 437 (allocation
+// mismatch) where it still holds an allocation on the socket's address and port: one a
+// connection of this process had from the same port, which coturn keeps for a second after
+// it is released. That port is the system's to give again once it is free, so the socket is
+// kept open while another is tried, and the system gives that one another port.
+func allocateFrom(c relayCred, listen func() (net.PacketConn, error)) (*allocation, error) {
+	var held []net.PacketConn
+	defer func() {
+		for _, s := range held {
+			s.Close()
+		}
+	}()
+	for {
+		sock, err := listen()
+		if err != nil {
+			return nil, err
+		}
+		a, err := allocateOn(c, sock)
+		if err == nil || !a.mismatched() || len(held) >= userQuota {
+			if err != nil {
+				sock.Close()
+				return nil, err
+			}
+			return a, nil
+		}
+		held = append(held, sock)
 	}
-	cl, err := turn.NewClient(&turn.ClientConfig{STUNServerAddr: c.Server, TURNServerAddr: c.Server, Conn: sock,
+}
+
+// allocateOn allocates on sock. On an error it returns what it has, its client closed, and
+// leaves sock to the caller.
+func allocateOn(c relayCred, sock net.PacketConn) (*allocation, error) {
+	mc := &mismatchConn{PacketConn: sock}
+	a := &allocation{sock: mc}
+	cl, err := turn.NewClient(&turn.ClientConfig{STUNServerAddr: c.Server, TURNServerAddr: c.Server, Conn: mc,
 		Username: c.User, Password: c.Pass})
 	if err != nil {
-		sock.Close()
-		return nil, err
+		return a, err
 	}
 	if err := cl.Listen(); err != nil {
 		cl.Close()
-		sock.Close()
-		return nil, err
+		return a, err
 	}
 	relay, err := cl.Allocate()
 	if err != nil {
 		cl.Close()
-		sock.Close()
-		return nil, err
+		return a, err
 	}
-	return &allocation{sock: sock, client: cl, relay: relay}, nil
+	a.client, a.relay = cl, relay
+	return a, nil
+}
+
+func (a *allocation) mismatched() bool {
+	mc, ok := a.sock.(*mismatchConn)
+	return ok && mc.mismatch.Load()
+}
+
+// mismatchConn notes an answer of 437, which the TURN client does not pass on: it looks for
+// the 401's nonce in it, and says only that the attribute is not found.
+type mismatchConn struct {
+	net.PacketConn
+	mismatch atomic.Bool
+}
+
+func (c *mismatchConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	n, addr, err := c.PacketConn.ReadFrom(p)
+	if err == nil && stun.IsMessage(p[:n]) {
+		m := &stun.Message{Raw: append([]byte(nil), p[:n]...)}
+		var code stun.ErrorCodeAttribute
+		if m.Decode() == nil && code.GetFrom(m) == nil && code.Code == stun.CodeAllocMismatch {
+			c.mismatch.Store(true)
+		}
+	}
+	return n, addr, err
 }
 
 func (a *allocation) Release() {
@@ -184,8 +240,12 @@ func echo(t *testing.T, term *Terminal, mark string) {
 	}
 }
 
+// A stopped terminal keeps its name, so each run of the test names its own.
+var quotaRuns atomic.Int32
+
 func TestRelayQuotaPerUser(t *testing.T) {
 	setup(t)
+	run := quotaRuns.Add(1)
 	b := aliceFor(t)
 	sig := b.Signal()
 	m := world.machines["a"]
@@ -196,7 +256,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	openWith := func(transport string, forced bool) (relayed, error) {
 		n++
-		id := tempTerminal(t, sig, m, fmt.Sprintf("quota-%d", n))
+		id := tempTerminal(t, sig, m, fmt.Sprintf("quota-%d-%d", run, n))
 		c, err := sig.Connect(m, id, ConnOpts{Transport: transport, RelayOnly: transport == "relay" || forced})
 		if err != nil {
 			return relayed{}, err
@@ -209,7 +269,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		return relayed{c, term}, nil
 	}
 	open := func(transport string) (relayed, error) { return openWith(transport, false) }
-	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-mint"))
+	cred := mintCred(t, b, m, tempTerminal(t, sig, m, fmt.Sprintf("quota-mint-%d", run)))
 	// The CP's TTL under the relay allowance is 1 minute, shorter than the polls.
 	poll := func() relayCred { return selfMinted(t, cred.Server, handleOf(t, cred.User), 10*time.Minute) }
 	// An earlier run's leftovers expire.
@@ -303,7 +363,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	if len(conns) < relayPanes {
 		t.Errorf("one user held %d relay-only connections at once under user-quota %d, want at least %d", len(conns), userQuota, relayPanes)
 	}
-	fresh := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-fresh"))
+	fresh := mintCred(t, b, m, tempTerminal(t, sig, m, fmt.Sprintf("quota-fresh-%d", run)))
 	if handleOf(t, fresh.User) != handleOf(t, cred.User) {
 		t.Fatalf("alice's credentials carry the handles %s and %s", handleOf(t, cred.User), handleOf(t, fresh.User))
 	}
@@ -347,6 +407,48 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	echo(t, again.term, "again")
 	again.c.Close()
+}
+
+// The planted collision: a socket on the port of an allocation coturn still holds, here one
+// abandoned. It is answered 437, which is noted; allocate given that port first takes
+// another and is granted. Without it, a poll that the system gave the port of a connection
+// closed a moment before failed with "attribute not found".
+func TestRelayPortStillHeld(t *testing.T) {
+	setup(t)
+	c := selfMinted(t, "turn.test:3478", "portheldzzzzzzzz", 2*time.Minute)
+	a, err := allocate(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := a.sock.LocalAddr().String()
+	a.Abandon()
+	same := func() (net.PacketConn, error) { return net.ListenPacket("udp4", addr) }
+	sock, err := same()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := allocateOn(c, sock)
+	sock.Close()
+	t.Logf("on the port coturn holds: %v", err)
+	if err == nil {
+		b.Release()
+		t.Fatal("an allocation on a port coturn holds was granted: the test plants nothing")
+	}
+	if !b.mismatched() {
+		t.Fatalf("on the port coturn holds: %v, not noted as 437", err)
+	}
+	first := true
+	got, err := allocateFrom(c, func() (net.PacketConn, error) {
+		if first {
+			first = false
+			return same()
+		}
+		return net.ListenPacket("udp4", "0.0.0.0:0")
+	})
+	if err != nil {
+		t.Fatalf("allocate, given the port coturn holds first: %v", err)
+	}
+	got.Release()
 }
 
 func TestRelayPoolsApart(t *testing.T) {

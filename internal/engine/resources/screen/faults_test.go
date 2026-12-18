@@ -734,13 +734,16 @@ func TestNarrowingAFullTerminal(t *testing.T) {
 		limits = append(limits, defaultTerminal)
 	}
 	for _, limit := range limits {
+		// One pool for each limit, one terminal in it at a time: a pool compiles the module,
+		// which under the race detector takes seconds.
+		p := livePool(t, Limits{Terminal: limit})
 		for _, size := range [][2]uint16{{2, 24}, {1, 24}, {3, 2}, {10, 24}, {40, 24}, {79, 24}, {80, 1}, {160, 24}} {
 			t.Run(fmt.Sprintf("%d MiB to %d by %d", limit>>20, size[0], size[1]), func(t *testing.T) {
-				p := livePool(t, Limits{Terminal: limit})
 				s, err := p.New(80, 24)
 				if err != nil {
 					t.Fatal(err)
 				}
+				defer s.Close()
 				flood(t, s, floods[0].pattern(), int(limit)*3/2, limit, nil)
 				s.Write([]byte("\x1b[0mTHE-LAST-LINE-WRITTEN\r\n"))
 				rows, held := s.t.scrollbackRows(), s.Memory()
@@ -779,7 +782,6 @@ func TestNarrowingAFullTerminal(t *testing.T) {
 				if s.Faults() != 0 || !bytes.Contains(s.Snapshot(), []byte("after")) && size[0] >= 5 {
 					t.Errorf("after the resize the terminal does not go on: %v", s.Fault())
 				}
-				s.Close()
 			})
 		}
 	}

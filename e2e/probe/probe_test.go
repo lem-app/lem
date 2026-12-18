@@ -180,7 +180,11 @@ func createTerminal(t *testing.T, sig *Signal, machine, label string) string {
 	t.Helper()
 	r, st, code := sig.Operation(machine, TerminalCreate(machine, label))
 	if r == nil || r.State != "succeeded" || r.Target == nil || r.Target.Kind != "terminal" {
-		t.Fatalf("terminal.create: %+v (%d %s)", r, st, code)
+		var why any
+		if r != nil && r.Error != nil {
+			why = *r.Error
+		}
+		t.Fatalf("terminal.create: %+v, error %+v (%d %s)", r, why, st, code)
 	}
 	listed(t, sig.b, machine, r.Target.ID)
 	return r.Target.ID
