@@ -683,15 +683,22 @@ async function proxyToDevice(event, attributed) {
             port.postMessage({ type: 'proxy_cancel' });
             resolve(answer);
         };
-        if (!hasBody) {
-            timeout = setTimeout(() => giveUp(new Response('Lem: request timeout', { status: 504 })), 30000);
-        }
+        const deadline = () => {
+            clearTimeout(timeout);
+            if (!hasBody) timeout = setTimeout(() => giveUp(new Response('Lem: request timeout', { status: 504 })), 30000);
+        };
+        deadline();
         request.signal?.addEventListener('abort', () => giveUp(Response.error()), { once: true });
 
         port.onmessage = async (msg) => {
             const { type, status, headers, data, message, upstream } = msg.data;
             if (type === 'upload_credit') {
                 upload.raise(msg.data.max);
+            } else if (type === 'proxy_queued') {
+                // Waiting its turn in the connection frame: the deadline counts from its start.
+                clearTimeout(timeout);
+            } else if (type === 'proxy_begun') {
+                if (!resolved) deadline();
             } else if (type === 'proxy_headers') {
                 clearTimeout(timeout);
                 resolved = true;

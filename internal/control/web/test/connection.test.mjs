@@ -196,9 +196,11 @@ function requests(swsp) {
         globalThis.setInterval = real;
     }
 }
+// What a request is told about its wait in the queue is kept apart from its answer.
 function port() {
     const posted = [];
-    return { posted, postMessage: (m) => posted.push(m), onmessage: null };
+    const progress = [];
+    return { posted, progress, postMessage: (m) => (m.type === 'proxy_queued' || m.type === 'proxy_begun' ? progress : posted).push(m), onmessage: null };
 }
 const get = (over = {}) => ({ method: 'GET', url: 'https://a.example/x', headers: {}, hasBody: false, attributed: false, ...over });
 // Each header value may be 8192 bytes; together they pass one frame.
@@ -296,6 +298,10 @@ test('a burst of requests holds at most PROXY_MAX_STREAMS streams, and the rest 
     assert.deepEqual(syns(c).slice(PROXY_MAX_STREAMS).map(([, p]) => p), [`/${PROXY_MAX_STREAMS}`, `/${PROXY_MAX_STREAMS + 1}`]);
     assert.deepEqual(ports[3].posted.map((m) => m.type), ['proxy_headers', 'proxy_end']);
     assert.deepEqual(ports[7].posted, [{ type: 'proxy_error', message: 'not found' }]);
+    // A request that waits is told it waits, and told when it goes: the worker's deadline counts
+    // only from then.
+    assert.deepEqual(ports[0].progress, []);
+    assert.deepEqual(ports[PROXY_MAX_STREAMS].progress.map((m) => m.type), ['proxy_queued', 'proxy_begun']);
     // Nothing queued has been answered or refused: it waits, with no deadline of its own.
     t.mock.timers.tick(60_000);
     assert.deepEqual(ports.slice(PROXY_MAX_STREAMS + 2).map((p) => p.posted), [[], [], []]);
@@ -663,6 +669,20 @@ test('a request that comes while the channel is not open waits, sending nothing,
     // Its refusal timer went with it (the request's own deadline is longer).
     t.mock.timers.tick(10_000);
     assert.deepEqual(ports.map((p) => p.posted), [[], []]);
+});
+
+test('requests resumed past the stream cap are told they wait, as when the channel was open', () => {
+    const c = fillable();
+    c.dc.readyState = 'connecting';
+    const r = quiet(requests(c.swsp));
+    const ports = burst(r, PROXY_MAX_STREAMS + 2);
+    c.dc.readyState = 'open';
+    r.resume();
+    assert.equal(syns(c).length, PROXY_MAX_STREAMS);
+    assert.deepEqual(ports[0].progress, []);
+    assert.deepEqual(ports.slice(PROXY_MAX_STREAMS).map((p) => p.progress.map((m) => m.type)), [['proxy_queued'], ['proxy_queued']]);
+    answer(r, syns(c)[0][0]);
+    assert.deepEqual(ports[PROXY_MAX_STREAMS].progress.map((m) => m.type), ['proxy_queued', 'proxy_begun']);
 });
 
 test('a waiting request is refused if the channel does not open within its wait, and a cancelled one is forgotten', (t) => {

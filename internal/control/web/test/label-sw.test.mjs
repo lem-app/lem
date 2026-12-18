@@ -22,7 +22,7 @@ class UnrefChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) { c.port1.close(); c.port2.close(); } });
 
-function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN } = {}) {
+function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout } } = {}) {
     const listeners = {};
     const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
@@ -50,7 +50,7 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN } = {}) {
     };
     const ctx = vm.createContext({
         self, caches, importScripts() {}, console, URL, Response, Headers, Request, crypto, TextEncoder, TextDecoder,
-        ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout, clearTimeout, btoa,
+        ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, btoa,
         BroadcastChannel: class { postMessage() {} close() {} },
         fetch: async () => new Response('from the network'),
     });
@@ -235,6 +235,65 @@ test('a streamed body handed over as one large chunk goes out in credit-sized pi
     assert.equal(off, size);
     assert.deepEqual(got, body);
 });
+
+// A clock the test moves: the worker's timers run only when it says.
+function clock() {
+    let now = 0;
+    let next = 1;
+    const due = new Map();
+    return {
+        setTimeout: (fn, ms = 0) => { due.set(next, { at: now + ms, fn }); return next++; },
+        clearTimeout: (id) => { due.delete(id); },
+        advance(ms) {
+            now += ms;
+            for (const [id, t] of [...due].sort((a, b) => a[1].at - b[1].at)) {
+                if (t.at > now || !due.has(id)) continue;
+                due.delete(id);
+                t.fn();
+            }
+        },
+    };
+}
+
+// The connection frame holds a page's requests past its stream cap; on a slow link the later ones
+// wait there for the earlier ones' answers to end. That wait is no sign the machine is not
+// answering: a request that waited 40 s and then went is answered, not given a 504.
+for (const queued of [true, false]) {
+    test(`the 30 s deadline for an answer counts from the request's start in the frame (${queued ? 'after a wait in its queue' : 'at once'})`, async () => {
+        const c = clock();
+        const w = load({ timers: c });
+        page(w, '/');
+        let port = null;
+        w.windows.push({
+            id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+            postMessage(msg, ports) {
+                if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+                if (msg.type !== 'proxy_request') return;
+                port = ports[0];
+                if (queued) port.postMessage({ type: 'proxy_queued' });
+            },
+        });
+        const e = fetchEvent({ path: '/_app/chunk.js', mode: 'cors', destination: 'script', clientId: 'page-/' });
+        w.listeners.fetch(e);
+        let answered = null;
+        e.responded.then((r) => { answered = r; });
+        for (let i = 0; i < 10 && port === null; i++) await settle();
+        assert.ok(port, 'the request reached the frame');
+        if (queued) {
+            c.advance(40_000);
+            await settle();
+            assert.equal(answered, null, 'given up while it waited its turn');
+            port.postMessage({ type: 'proxy_begun' });
+            await settle();
+        }
+        c.advance(29_000);
+        await settle();
+        assert.equal(answered, null, 'given up before 30 s of its start');
+        c.advance(1_001);
+        await settle();
+        assert.equal(answered?.status, 504);
+    });
+}
 
 // The documents the worker builds (reframe, newTabPage) name the tab shell,
 // t<core>, as one more frame ancestor only where own tabs are on.
