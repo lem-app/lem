@@ -150,6 +150,34 @@ func TestLostTerminalIsToldToItsFrames(t *testing.T) {
 	}
 }
 
+// heldOnlyWithItsSnapshot says that every time the frame was told its screen is held, it was
+// right after a snapshot of its own, and never its first: the word goes with the snapshot that
+// holds the screen, never to a frame that only followed the output.
+func (c *collector) heldOnlyWithItsSnapshot() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snaps, afterSnapshot := 0, false
+	for _, p := range c.dats {
+		switch {
+		case p[0] == wire.TagSnapshot && p[1] == wire.SnapshotBegin:
+			snaps++
+			afterSnapshot = false
+		case p[0] == wire.TagSnapshot && p[1] == wire.SnapshotEnd:
+			afterSnapshot = true
+		case p[0] == wire.TagNotice:
+			items, _ := wire.DecodeNotice(p)
+			for _, it := range items {
+				if it.Kind == wire.NoticeHeld && (!afterSnapshot || snaps < 2) {
+					return false
+				}
+			}
+		case p[0] == tagStdout:
+			afterSnapshot = false
+		}
+	}
+	return true
+}
+
 // A frame that attaches while the program is far into a string it has not ended is given
 // the screen from before it, and told why nothing moves.
 func TestHeldSnapshotIsToldToItsFrame(t *testing.T) {
@@ -170,11 +198,20 @@ func TestHeldSnapshotIsToldToItsFrame(t *testing.T) {
 		t.Fatalf("the late frame has %q and %d DATs of output", late.text(), len(late.tagged(tagStdout)))
 	}
 	_, _ = s.Write([]byte("\n"))
-	if !eventually(10*time.Second, func() bool { return late.has("ended-42") && late.snapshots() == 2 }) {
+	if !eventually(10*time.Second, func() bool { return late.snapshots() == 2 }) {
+		t.Fatalf("after the string ended the late frame has %d snapshots", late.snapshots())
+	}
+	// Its second snapshot may be cut anywhere in what followed the string, ended-42 too: the
+	// screen then has it in two parts, the snapshot's and the output's. What is printed after
+	// the snapshot came is the output's alone, so it is whole.
+	_, _ = s.Write([]byte("echo after-$((6*7))\n"))
+	if !eventually(10*time.Second, func() bool { return late.has("after-42") }) || late.snapshots() != 2 {
 		t.Fatalf("after the string ended the late frame has %d snapshots and %q", late.snapshots(), late.text()[max(0, len(late.text())-200):])
 	}
-	if first.noticed(wire.NoticeHeld) != 0 {
-		t.Fatal("the frame that was there all along was told its screen is held")
+	// Not told at all, unless it fell behind during the string, as a loaded machine can make
+	// it: the holder never waits for a frame, and one behind is given the held screen too.
+	if !first.heldOnlyWithItsSnapshot() {
+		t.Fatalf("the frame that was there all along was told its screen is held without a snapshot that holds it (%d snapshots)", first.snapshots())
 	}
 }
 
