@@ -36,8 +36,9 @@ const (
 	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
 	// win. A direct pair that works is valid within a few round trips of the browser's
 	// candidates arriving; when none does, as for a machine behind NAT that the browser cannot
-	// reach, every opening waits this out in full, so it is no longer than that needs.
-	relayAcceptanceMinWait = 2 * time.Second
+	// reach, every opening waits this out in full, so it is no longer than that needs: a
+	// port-restricted NAT on a slow link takes up to about 2 s to open.
+	relayAcceptanceMinWait = 3 * time.Second
 	// A browser's address that a STUN server told of is a direct path: nothing better is worth
 	// the library's half second, which every opening of a terminal would wait.
 	srflxAcceptanceMinWait = 0
