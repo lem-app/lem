@@ -42,7 +42,10 @@ peer to peer, where the network allows it, and through a TURN relay that sees on
 bytes where it does not. The data plane is a fork of
 [BitBang](https://github.com/richlegrand/bitbang-cli) (MIT, Go, Pion), hardened for Lem.
 
-- **Persistent terminals** that survive a closed tab and an engine restart.
+- **Persistent terminals** that survive a closed tab and an engine restart. Lem's own terminal
+  service keeps each screen and its scrollback in
+  [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal emulation library;
+  the browser draws it with [xterm.js](https://xtermjs.org).
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
   other. Cookies,
   WebSocket, SSE and large transfers work, direct or relayed.
