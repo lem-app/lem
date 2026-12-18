@@ -496,6 +496,11 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 			copying.Add(-1)
 		}
 	}
+	// The collector is held to a tenth of what is live while the terminals are resized, so
+	// that what it has not yet collected is small whatever the heap the rest of the process
+	// left it: at its own pace it lets that grow as large as all that is live, earlier tests'
+	// too, and what is counted would be theirs.
+	defer debug.SetGCPercent(debug.SetGCPercent(10))
 	runtime.GC()
 	before := inUse()
 	var peak atomic.Uint64
@@ -551,11 +556,11 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 
 // What thirty resizes at once may add to the collector's memory in use: the
 // copies in flight, copyTurns of them, each a terminal's binary form of a few
-// megabytes and as much again in the slices it grew through; and what is
-// dead and not yet collected, which the collector lets grow as large as
-// what is live. A copy of every terminal at once was three hundred
-// megabytes.
-const resizeHeapBound = 96 << 20
+// megabytes and as much again in the slices it grew through, some twenty
+// megabytes in all; and what is dead and not yet collected, a tenth of what
+// is live with the collector held to it. A copy of every terminal at once
+// is some seventy to ninety megabytes.
+const resizeHeapBound = 48 << 20
 
 // The planted fault: the system opens no more of an instance's reservation,
 // as one that keeps strict accounts does when it has no more to promise.
