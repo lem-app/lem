@@ -12,7 +12,7 @@ import {
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
-    TRIP, Durations, TripTimes, EarlyHooks,
+    TRIP, Durations, TripTimes, EarlyHooks, EARLY,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
     LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
 } from '../term.js';
@@ -1322,6 +1322,7 @@ test('EarlyHooks: what comes before the terminal binds reaches it in order, offe
     e.hooks.onPrepare(10);
     e.hooks.onOffer(20);
     e.hooks.onFocus();
+    e.hooks.onWheel({ dy: 1 });
     e.hooks.onSession('s1');
     assert.equal(e.hooks.onTimings(false), null);
     e.hooks.onStreamFrame({ streamId: 1 });
@@ -1332,15 +1333,17 @@ test('EarlyHooks: what comes before the terminal binds reaches it in order, offe
         real[n] = (...a) => got.push([n, ...a]);
     }
     real.onTimings = () => 'figures';
-    e.bind(real);
-    assert.deepEqual(got, [['onInit', { look: 1 }], ['onPrepare', 10], ['onOffer', 20], ['onFocus'], ['onSession', 's1']]);
+    e.bind(real, () => true);
+    // The wheel before a screen went; the held focus comes last, once.
+    assert.deepEqual(got, [['onInit', { look: 1 }], ['onPrepare', 10], ['onOffer', 20], ['onSession', 's1'], ['onFocus']]);
     got.length = 0;
     e.hooks.onSession('s2');
     e.hooks.onStreamFrame({ streamId: 2 });
+    e.hooks.onWheel({ dy: 2 });
     assert.equal(e.hooks.onTimings(true), 'figures');
-    assert.deepEqual(got, [['onSession', 's2'], ['onStreamFrame', { streamId: 2 }]]);
+    assert.deepEqual(got, [['onSession', 's2'], ['onStreamFrame', { streamId: 2 }], ['onWheel', { dy: 2 }]]);
     // A second bind changes nothing.
-    e.bind({});
+    e.bind({}, () => true);
     e.hooks.onFocus();
     assert.deepEqual(got.at(-1), ['onFocus']);
 });
@@ -1351,6 +1354,40 @@ test('EarlyHooks: a session that ended before the bind is not given to the termi
     e.hooks.onSession('s1');
     e.hooks.onSessionEnd();
     const got = [];
-    e.bind({ onInit: () => got.push('init'), onSession: () => got.push('session'), onSessionEnd: () => got.push('end') });
+    e.bind({ onInit: () => got.push('init'), onSession: () => got.push('session'), onSessionEnd: () => got.push('end') }, () => true);
     assert.deepEqual(got, ['init']);
+});
+
+test('EarlyHooks: a held focus is given only if the window kept the focus: never after a blur, never without it', () => {
+    const run = (blur, has) => {
+        const e = new EarlyHooks();
+        e.hooks.onFocus();
+        e.hooks.onFocus();
+        if (blur) e.blurred();
+        let n = 0;
+        e.bind({ onFocus: () => n++ }, () => has);
+        return n;
+    };
+    assert.equal(run(false, true), 1, 'one focus, however many were held');
+    assert.equal(run(true, true), 0, 'the person moved on');
+    assert.equal(run(false, false), 0, 'the window no longer has the focus');
+    // A focus after a blur is the person's again.
+    const e = new EarlyHooks();
+    e.hooks.onFocus();
+    e.blurred();
+    e.hooks.onFocus();
+    let n = 0;
+    e.bind({ onFocus: () => n++ }, () => true);
+    assert.equal(n, 1);
+});
+
+test('EarlyHooks: past EARLY.held calls before the bind, the page is broken: overflow once, nothing given after', () => {
+    let over = 0;
+    const e = new EarlyHooks({ overflow: () => over++ });
+    for (let i = 0; i < EARLY.held + 5; i++) e.hooks.onLook({ i });
+    e.hooks.onFocus();
+    assert.equal(over, 1);
+    const got = [];
+    e.bind({ onLook: () => got.push('look'), onFocus: () => got.push('focus') }, () => true);
+    assert.deepEqual(got, []);
 });

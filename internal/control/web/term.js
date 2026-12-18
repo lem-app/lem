@@ -1824,13 +1824,31 @@ export class TripTimes {
 // own hooks, what the frame is told is kept in order and given to them then. No stream can begin
 // before: the terminal's SYN, sent from onSession, opens it, so a stream's frames or reset before
 // the bind belong to none and go; a session that ended before it is dropped with it. The offer's
-// and a prepare's time are their own, not the bind's.
+// and a prepare's time are their own, not the bind's. A wheel before there is a screen means
+// nothing and goes.
+// The keys are not kept in the queue: at most one focus is held, and it is given only if this
+// window still has the focus at the bind and has not lost it since. One the person has moved on
+// from would take the keys from wherever they went, and the dashboard's focus guard would say so.
+// More than EARLY.held calls before the bind: the page is taken as broken (overflow).
+export const EARLY = Object.freeze({ held: 32 });
+
 export class EarlyHooks {
-    constructor() {
+    constructor({ overflow = () => {} } = {}) {
         this.real = null;
         this.held = [];
+        this.focus = false;
+        this.overflow = overflow;
+        this.over = false;
         const hold = (name) => (...args) => {
             if (this.real !== null) return this.real[name]?.(...args);
+            if (this.over) return undefined;
+            if (this.held.length >= EARLY.held) {
+                this.over = true;
+                this.held = [];
+                this.focus = false;
+                this.overflow();
+                return undefined;
+            }
             this.held.push([name, args]);
             return undefined;
         };
@@ -1838,8 +1856,12 @@ export class EarlyHooks {
             onInit: hold('onInit'),
             onLook: hold('onLook'),
             onCopy: hold('onCopy'),
-            onFocus: hold('onFocus'),
-            onWheel: hold('onWheel'),
+            onFocus: (...args) => {
+                if (this.real !== null) return this.real.onFocus?.(...args);
+                if (!this.over) this.focus = true;
+                return undefined;
+            },
+            onWheel: (...args) => this.real?.onWheel?.(...args),
             onPrepare: (at = performance.now()) => hold('onPrepare')(at),
             onOffer: (at = performance.now()) => hold('onOffer')(at),
             onSession: hold('onSession'),
@@ -1854,21 +1876,38 @@ export class EarlyHooks {
         };
     }
 
-    // Once: the held calls go to real in the order they came, then every call goes straight to it.
-    bind(real) {
-        if (this.real !== null) return;
+    // This window lost the focus: a held focus is the person's no longer.
+    blurred() {
+        this.focus = false;
+    }
+
+    // Once: the held calls go to real in the order they came, then the held focus if this window
+    // still has it (hasFocus), then every call goes straight to real. After an overflow, never.
+    bind(real, hasFocus) {
+        if (this.real !== null || this.over) return;
         this.real = real;
         const held = this.held;
         this.held = [];
         for (const [name, args] of held) real[name]?.(...args);
+        const focus = this.focus;
+        this.focus = false;
+        if (focus && hasFocus()) real.onFocus?.();
     }
 }
 
 function main() {
     if (location.pathname !== '/__bb/term') return;
     const trip = new TripTimes(document.visibilityState === 'visible');
-    const early = new EarlyHooks();
-    const frame = new ResourceFrame({
+    // A page that cannot show a terminal makes no connection, and says so: the dashboard shows the
+    // connection failed rather than open over an empty frame.
+    let frame = null;
+    const broken = (e) => {
+        if (e !== undefined) console.error('[term] the terminal could not be built:', e);
+        frame?.fail();
+    };
+    const early = new EarlyHooks({ overflow: () => broken(new Error('too much came before the terminal was built')) });
+    addEventListener('blur', () => early.blurred());
+    frame = new ResourceFrame({
         kind: 'terminal',
         win: window,
         rtc: { RTCPeerConnection },
@@ -1877,8 +1916,16 @@ function main() {
     });
     trip.reached('ready', performance.now());
     if (!frame.start()) return;
-    // xterm.js and its addons are the document's classic scripts: all run by DOMContentLoaded.
-    const build = () => terminal(frame, trip, early);
+    // xterm.js and its addons are the document's classic scripts: all run, or failed, by
+    // DOMContentLoaded.
+    const build = () => {
+        try {
+            if (typeof Terminal === 'undefined') throw new Error('xterm.js did not load');
+            terminal(frame, trip, early);
+        } catch (e) {
+            broken(e);
+        }
+    };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build, { once: true });
     else build();
 }
@@ -4710,7 +4757,7 @@ function terminal(frame, trip, early) {
         lastBellPost = now;
         frame.post({ v: 1, t: 'bell' });
     });
-    early.bind(hooks);
+    early.bind(hooks, () => document.hasFocus());
 }
 
 if (typeof window !== 'undefined') main();

@@ -629,6 +629,8 @@ function serveLabel(req, res, url, host) {
     if (p.startsWith('/__bitbang__/')) {
         const name = versioned ? p.split('/').slice(4).join('/') : p.slice('/__bitbang__/'.length);
         if (!allowed(kind, name) || (url.search !== '' && name === 'label-sw.js')) return refuse(res);
+        // refuse-xterm: the terminal's xterm.js does not load.
+        if (name === 'vendor/xterm-6.0.0/lib/xterm.js' && globalHooks.has('refuse-xterm')) return refuse(res);
         if (name === 'label-sw.js' && globalHooks.has('sw-missing')) return refuse(res);
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }

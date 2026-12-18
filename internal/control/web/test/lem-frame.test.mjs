@@ -200,6 +200,17 @@ async function ready(opts = {}) {
 
 const offer = (over = {}) => ({ v: 1, t: 'offer', cid: CID, sdp: sdpWith(new Uint8Array(32).fill(0xaa)), ice_servers: [], transport: 'auto', ...over });
 
+test('a frame that failed answers every offer failed and makes no connection', async () => {
+    const s = await ready();
+    const pcs = FakePC.instances.length;
+    s.frame.fail();
+    s.send(offer());
+    await settle();
+    assert.equal(FakePC.instances.length, pcs, 'no peer connection for the offer');
+    assert.deepEqual(s.posted.filter((p) => p.msg.t === 'state').map((p) => p.msg), [{ v: 1, t: 'state', cid: CID, s: 'failed' }]);
+    assert.ok(!s.types().includes('answer'));
+});
+
 test('prepare reports the certificate fingerprint from a throwaway offer', async () => {
     const s = await ready();
     const fp = s.posted.find((p) => p.msg.t === 'fp');

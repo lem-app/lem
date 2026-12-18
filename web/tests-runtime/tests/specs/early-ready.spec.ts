@@ -6,7 +6,9 @@
 // terminal and reaches it.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, cpState, hostLog, open, resourceFrame, setGlobalHooks, signIn, tab } from '../lib/rt.ts';
+import { RES, activate, activateFrame, contentFrame, cpState, hostLog, open, resourceFrame, setGlobalHooks, signIn, splitOpen, tab } from '../lib/rt.ts';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test.afterEach(async () => {
   await setGlobalHooks([]);
@@ -32,4 +34,60 @@ test('xterm.js held back: the permit is asked for before it arrives, and the ter
   await expect(f.locator('.lem-test-rows')).toContainText('echo early');
   const typed = (await hostLog('stdin')).filter((l) => l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
   expect(typed).toContain('echo early\r');
+});
+
+test('xterm.js held back and nothing else done: the keys go to the terminal once it is built', async ({ page }) => {
+  await setGlobalHooks(['hold-xterm-2500']);
+  await signIn(page);
+  const t0 = Date.now();
+  await open(page, RES.termA);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText(`lem-rt shell ${RES.termA.id} on ${RES.termA.machine}`);
+  await page.keyboard.type('echo kept\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('echo kept');
+  const typed = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
+  expect(typed).toContain('echo kept\r');
+});
+
+// The person opens a terminal beside an app, then goes back to the app and types while the terminal
+// still loads: the focus the terminal was given at open is theirs no longer, and the terminal must
+// not take the keys back once it is built.
+for (const HOLD of [1500, 4000]) {
+  test(`xterm.js held back ${HOLD} ms, the person moves to another pane: the keys stay where they went`, async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await signIn(page);
+    await open(page, RES.a1);
+    const a1 = await contentFrame(page, RES.a1);
+    await a1.evaluate(() => {
+      const i = document.createElement('input');
+      i.id = 'grab';
+      i.setAttribute('aria-label', 'grab');
+      document.body.prepend(i);
+    });
+    await setGlobalHooks([`hold-xterm-${HOLD}`]);
+    await splitOpen(page, RES.a1, RES.termA, { expectOpen: false });
+    await sleep(300);
+    await activate(page, RES.a1);
+    await a1.locator('#grab').click();
+    const t0 = Date.now();
+    await page.keyboard.type('pre', { delay: 40 });
+    const f = await resourceFrame(page, RES.termA);
+    await expect(f.locator('.xterm')).toHaveCount(1, { timeout: 15_000 });
+    await sleep(1500);
+    await page.keyboard.type('post', { delay: 40 });
+    await sleep(800);
+    const stdin = (await hostLog('stdin')).filter((l) => l.at >= t0 && l.terminal === RES.termA.id).map((l) => String(l.data)).join('');
+    expect(stdin, 'the terminal took keys typed after the person moved on').toBe('');
+    await expect(a1.locator('#grab')).toHaveValue('prepost');
+    await expect(page.getByTestId('toast'), 'no focus-guard warning').toHaveCount(0);
+  });
+}
+
+test('xterm.js does not load: the terminal shows the connection failed, not open', async ({ page }) => {
+  await setGlobalHooks(['refuse-xterm']);
+  await signIn(page);
+  await open(page, RES.termA, { expectOpen: false });
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed', { timeout: 20_000 });
+  await page.waitForTimeout(2_000);
+  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed');
 });
