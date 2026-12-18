@@ -119,7 +119,7 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 	}
 	if strings.HasPrefix(path, burstPrefix) {
 		go func() {
-			time.Sleep(burstDelay)
+			time.Sleep(burstDelayOf(path))
 			s.respond(id, req)
 			s.releaseApp()
 		}()
