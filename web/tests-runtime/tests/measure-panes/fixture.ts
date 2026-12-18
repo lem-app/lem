@@ -13,7 +13,7 @@ export const FX_SITE = 'fxlabel.test';
 
 // Copies of the dashboard frame host's SANDBOX and ALLOW: keep them in step.
 export const SANDBOX = {
-  term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+  term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads',
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
   // A control for the dialogs measurement: the app sandbox without allow-modals.
   'app-nomodals': 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads',

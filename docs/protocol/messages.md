@@ -433,7 +433,7 @@ a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
 on a view), `"files":true` the page may put files on the machine through it (the owner's control
 stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
-shown (below); empty, none of them.
+shown, and `"read":true` it may read a file through it (below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -483,6 +483,20 @@ connection ending leaves nothing. A folder whose name has a control or format ch
 
 SYN `{"type":"folder","resource":<trm_ id>}` asks where a dropped file would go: an empty SYN
 and a FIN `{"folder","home"}`, both absolute, or a reset.
+
+SYN `{"type":"read","resource":<trm_ id>,"path"[,"whole":true]}`, no other member, reads one
+file through the terminal, for the same permit only and only where the terminal's SYN reply said
+`"read":true`: a path in its output, shown or downloaded. path is absolute, under `~/`, or relative
+to the folder of the terminal's program in front; one that has a control or format character, or
+U+FFFD, is `invalid_argument`. Only a regular file is read: a link as the last step, a folder, a
+device, a FIFO or a socket is `unsupported`, and none of them is opened; links in the folders on
+the way are followed. No permission to read is `permission_denied`, no such file `not_found`. The
+engine answers a SYN `{"path","home","size","bytes"}`, path the open file's own absolute path
+(every link on the way resolved, which the viewer shows) and size its
+size when opened, then, when bytes is true, that many bytes of DATs, and a FIN: a file that grows
+meanwhile is read to that size. bytes is true for `"whole":true`, a download, and otherwise only up
+to 5 MiB: past it the viewer offers the download alone. The engine sends a DAT only while the
+connection holds under 128 KiB not yet sent, so the terminal's output waits behind no more of a file.
 
 ### Terminal stream: a snapshot stream
 
