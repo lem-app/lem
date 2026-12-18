@@ -133,7 +133,30 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    minisign writes `lem-release.txt.minisig` and `install.sh.minisig` next to the files. (The
    default `minisign -S` is the prehashed `ED` algorithm; never pass `-l`.)
 
-4. **Publish:**
+4. **The control plane first, then publish.** The terminal page and the dashboard come from the
+   control plane, and a page older than the engine may not read what the engine sends: a machine
+   updated before its control plane can show blank terminals. So before publishing, the hosted
+   control plane runs `SHA` or a later commit of main. On the production CP instance, the commit
+   it runs:
+
+   ```sh
+   sudo docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+     "$(sudo sed -n 's/^LEM_CONTROL_IMAGE=//p' /etc/lem/lem.env)"
+   ```
+
+   and in your checkout, with that commit as `PROD`:
+
+   ```sh
+   git fetch origin main && git merge-base --is-ancestor SHA PROD && echo "production has SHA"
+   ```
+
+   If it does not print `production has SHA`, promote `SHA` or a later commit first
+   (`lem-promote`, [`staging.md`](../operations/staging.md)), then check again. For a candidate,
+   the same holds for the control plane its machines use.
+
+   The release notes say how to upgrade, and the first thing they say is the order: **the control
+   plane first, then the machines** ([`upgrade.md`](../operations/upgrade.md)). The default notes
+   say so; notes of your own (`--notes FILE`) start their "Upgrading" section with it.
 
    ```sh
    scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
@@ -145,7 +168,33 @@ Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging
    `lem update` keep taking the stable release. lem.gg stays on the stable release too.
 
 5. **After publication**, `release-verify.yml` checks the release as shipped on a fresh
-   runner. Then update [lem.gg](#4-lemgg).
+   runner.
+
+6. **lem.gg**, for a stable release (never a candidate): until this step, `https://lem.gg/install.sh`
+   still installs the previous release. In a checkout of the homepage repository
+   ([`lem-app/web`](https://github.com/lem-app/web)), on a new branch from its `main`, take the
+   release's `install.sh` and signature, verified with the homepage's own key copy:
+
+   ```sh
+   gh release download vX.Y.Z --repo lem-app/lem --pattern install.sh --pattern install.sh.minisig --dir site-in
+   minisign -Vm site-in/install.sh -p public/lem-release.pub
+   grep -qx "trusted comment: lem install.sh v1 X.Y.Z" site-in/install.sh.minisig
+   grep -qxF "$(printf '\trelease_key=%s' "'$(sed -n 2p public/lem-release.pub)'")" site-in/install.sh
+   cp site-in/install.sh site-in/install.sh.minisig public/ && rm -rf site-in
+   ```
+
+   Any of the checks failing: stop, change nothing. Otherwise commit the two files alone
+   ("Installer for Lem X.Y.Z"), open a pull request and merge it; the homepage deploys from its
+   `main`. Then check what lem.gg serves is the release's:
+
+   ```sh
+   gh release download vX.Y.Z --repo lem-app/lem --pattern install.sh --pattern install.sh.minisig --dir rel
+   curl -fsSL https://lem.gg/install.sh | cmp - rel/install.sh
+   curl -fsSL https://lem.gg/install.sh.minisig | cmp - rel/install.sh.minisig
+   rm -rf rel
+   ```
+
+   Both `cmp` print nothing. Until they do, the release is not finished.
 
 Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.
@@ -184,8 +233,9 @@ tarball downloaded in a browser is quarantined and its `lem` is blocked: after t
 ## 4. lem.gg
 
 `https://lem.gg` is the homepage: an S3 bucket behind CloudFront, deployed from its own repository.
-The release adds three files to it, and the homepage repository owns how they get there. Nothing in
-this repository holds AWS credentials or touches AWS.
+The release adds three files to it, and the homepage repository owns how they get there: today a
+pull request copies them into its `public/` ([A release](#2-a-release), step 6). Nothing in this
+repository holds AWS credentials or touches AWS.
 
 lem.gg is not presented as a second, independent channel for the key: that would need the
 homepage's deploy (its AWS credentials) and its copy of the key to be out of reach of the GitHub

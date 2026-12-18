@@ -169,7 +169,7 @@ while read -r n; do
 done <<<"$list"
 [ "${#files[@]}" -ge 6 ] || die "the verified list is too short (${#files[@]} files)"
 
-notes=(--notes "Lem $VERSION. Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
+notes=(--notes "Lem $VERSION. Upgrading: the control plane first, then the machines (docs/operations/upgrade.md). Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
 [ -z "$NOTES" ] || notes=(--notes-file "$NOTES")
 echo "==> gh release create $TAG --draft (${#files[@]} files)"
 gh release create "$TAG" --draft --verify-tag --title "Lem $VERSION" ${kind[@]+"${kind[@]}"} --latest="$LATEST" "${notes[@]}"
