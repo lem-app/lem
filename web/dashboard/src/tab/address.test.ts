@@ -2,7 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { describe, expect, it, vi } from 'vitest';
-import { captureAddress, readAddress } from './address';
+import { encodeLook } from '@/runtime/look-fragment';
+import { DEFAULT_PREFS } from '@/runtime/term-look';
+import { captureAddress, readAddress, readLook } from './address';
 
 const I = 'AAAAAAAAAAAAAAAAAAAAAA';
 const C = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
@@ -80,5 +82,29 @@ describe('the tab address', () => {
     expect(readAddress(at(`/__lem/tab/land#i=short&c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
     expect(readAddress(at(`/__lem/tab/land#c=${C}`))).toEqual({ kind: 'land', i: null, c: C });
     expect(readAddress(at(`/__lem/tab/land#c=${C}&c=${C}`))).toEqual({ kind: 'land', i: null, c: null });
+  });
+
+  it('reads a handed-over look on the start page only, with its w, and the address is / after', () => {
+    const p = { ...DEFAULT_PREFS, theme: 'solarized-light', shape: 'bar' as const };
+    const look = encodeLook(p);
+    const start = at(`/__lem/tab/start#w=${I}&look=${look}`);
+    expect(readLook(start)).toEqual(p);
+    expect(readAddress(start)).toEqual({ kind: 'start', w: I });
+    expect(readAddress(at(`/__lem/tab/start#look=${look}`))).toEqual({ kind: 'start', w: null });
+    const replaceState = vi.fn();
+    captureAddress(start, { replaceState });
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/');
+    for (const href of [`/__lem/tab/land#i=${I}&c=${C}&look=${look}`, `/#look=${look}`, `/x#look=${look}`])
+      expect(readLook(at(href))).toBeNull();
+  });
+
+  it('a malicious look sets no more than a look the user could choose, and none is kept from a bad one', () => {
+    const evil = at(
+      `/__lem/tab/start#w=${I}&look=1.evil.1.x.y.zz.zz.zz.${btoa('a";}*{x:url(//e)}')}.99.1.1.1.<b>`,
+    );
+    expect(readLook(evil)).toBeNull();
+    const odd = readLook(at(`/__lem/tab/start#look=1.nope.7.nope.nope.....500.150.950.99.bar`));
+    expect(odd).toEqual({ ...DEFAULT_PREFS, lh: 150, shape: 'bar' });
+    expect(readAddress(evil)).toEqual({ kind: 'start', w: I });
   });
 });

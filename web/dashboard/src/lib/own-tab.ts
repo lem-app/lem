@@ -10,6 +10,8 @@ import { originCore, type OriginIds } from '@lem/runtime/lem-label.js';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { DashboardConfig } from '@/lib/config';
 import { replaceUntilGone } from '@/lib/replace';
+import { encodeLook, LOOK_MEMBER } from '@/runtime/look-fragment';
+import { savedPrefs } from '@/runtime/term-look';
 
 export const TAB_LABEL_RE = /^t[a-z2-7]{20}$/;
 // 16 bytes in base64url: the last character holds 2 bits, hence its class.
@@ -282,8 +284,10 @@ export function startUrl(
   label: string,
   cfg: Pick<DashboardConfig, 'originSuffix' | 'originPort'>,
   w: string | null = null,
+  look: string | null = null,
 ): string {
-  return `${tabOrigin(label, cfg)}${START_PATH}${w === null ? '' : `#w=${w}`}`;
+  const members = [...(w === null ? [] : [`w=${w}`]), ...(look === null ? [] : [`${LOOK_MEMBER}=${look}`])];
+  return `${tabOrigin(label, cfg)}${START_PATH}${members.length === 0 ? '' : `#${members.join('&')}`}`;
 }
 
 // Exactly this label's land page with this open's i and a code: nothing else is navigated to.
@@ -318,7 +322,8 @@ export function openOwnTab(
   const w = writeIntent(store, label, userId, now, moved !== undefined);
   // Before the window: its open page may answer before open returns.
   if (w !== null && moved !== undefined) watchMoved(store, w, moved);
-  tabNav.open(startUrl(label, cfg, w));
+  // The tab's origin cannot read this one's storage: the kept appearance goes with it.
+  tabNav.open(startUrl(label, cfg, w, encodeLook(savedPrefs())));
 }
 
 export const OPENED_KEY = 'lem.tab.opened.v1';

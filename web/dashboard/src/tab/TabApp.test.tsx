@@ -8,6 +8,7 @@ import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
 import { GUEST_APP_TEXT } from '@/runtime/connection';
 import { ProgramCopy } from '@/runtime/program-copy';
+import { LOOK_KEY, resetLookStore } from '@/runtime/term-look';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import type { ResourceConnection } from '@/runtime/connection';
 import { Interstitial, StopSharing, TabApp } from './TabApp';
@@ -462,6 +463,31 @@ describe('the bar', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     lowered.close();
     off.close();
+  });
+});
+
+describe("the bar's Appearance", () => {
+  afterEach(() => {
+    localStorage.clear();
+    resetLookStore();
+  });
+
+  it("a terminal's More has it, saved in this tab's own storage; an app's has none", () => {
+    const ws = 'https://app.lem.test/workspace';
+    render(<TabApp shell={liveShell(me())} workspace={ws} />);
+    expect(screen.queryByTestId('tab-more-appearance')).toBeNull();
+    cleanup();
+    render(<TabApp shell={liveShell(me({ kind: 'terminal', upstream: undefined }))} workspace={ws} />);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
+    expect(screen.queryByTestId('tab-more-panel')).toBeNull();
+    const panel = screen.getByRole('dialog', { name: 'Appearance' });
+    fireEvent.change(within(panel).getByLabelText('Theme', { exact: true }), {
+      target: { value: 'solarized-light' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }));
+    expect(screen.queryByRole('dialog', { name: 'Appearance' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem(LOOK_KEY) ?? 'null')).toMatchObject({ theme: 'solarized-light' });
   });
 });
 

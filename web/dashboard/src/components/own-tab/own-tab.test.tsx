@@ -114,7 +114,7 @@ async function clickOwnTab(
   beforeClick();
   fireEvent.click(item);
   const url = String(open.mock.calls[0]?.[0] ?? '');
-  return /#w=([A-Za-z0-9_-]{22})$/.exec(url)?.[1] ?? '';
+  return /#w=([A-Za-z0-9_-]{22})&look=[A-Za-z0-9_.-]+$/.exec(url)?.[1] ?? '';
 }
 
 beforeEach(() => {
@@ -136,9 +136,10 @@ describe('Open in its own tab, an item of the pane’s More', () => {
     fireEvent.click(item);
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0]?.[0] ?? '';
-    const m = /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=([A-Za-z0-9_-]{22})$/.exec(
-      url,
-    );
+    const m =
+      /^https:\/\/tabcdefghijklmnopqrst\.u\.lem\.test\/__lem\/tab\/start#w=([A-Za-z0-9_-]{22})&look=[A-Za-z0-9_.-]+$/.exec(
+        url,
+      );
     expect(m).not.toBeNull();
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1')).toBe(true);
   });
@@ -237,7 +238,9 @@ describe('Open in its own tab, from Details', () => {
     const btn = screen.getByRole('button', { name: 'Open in its own tab' });
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(btn);
-    return /#w=([A-Za-z0-9_-]{22})$/.exec(String(open.mock.calls[0]?.[0] ?? ''))?.[1] ?? '';
+    return (
+      /#w=([A-Za-z0-9_-]{22})&look=[A-Za-z0-9_.-]+$/.exec(String(open.mock.calls[0]?.[0] ?? ''))?.[1] ?? ''
+    );
   }
 
   it('with a pane of the resource in this page: as the menu’s, it lets go; another resource’s pane stays', async () => {
