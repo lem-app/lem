@@ -14,6 +14,7 @@ import {
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
+    LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
 } from '../term.js';
 import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
 import { validateFrameMessage } from '../lem-wire.js';
@@ -1258,4 +1259,59 @@ test('the look message: the schema takes a look and refuses a font name that is 
     assert.equal(validateFrameMessage({ v: 1, t: 'look', look }), 'look');
     assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...look, font: 'x"; } * { color: red' } }));
     assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...look, bg: 'red' } }));
+});
+
+test('localLink: http to the machine itself, by any loopback name, bare or with a scheme', () => {
+    assert.deepEqual(localLink('http://localhost:5173/admin'), { href: 'http://localhost:5173/admin', port: 5173, path: '/admin' });
+    assert.deepEqual(localLink('http://127.0.0.1:8080/'), { href: 'http://127.0.0.1:8080/', port: 8080 });
+    assert.deepEqual(localLink('http://127.4.5.6:3000/x?y=1'), { href: 'http://127.4.5.6:3000/x?y=1', port: 3000, path: '/x?y=1' });
+    assert.equal(localLink('http://[::1]:9000/').port, 9000);
+    assert.equal(localLink('http://0.0.0.0:8000').port, 8000);
+    assert.equal(localLink('http://LOCALHOST:8000').port, 8000);
+    assert.equal(localLink('http://localhost/').port, 80);
+    assert.deepEqual(localLink('localhost:5173/admin'), { href: 'http://localhost:5173/admin', port: 5173, path: '/admin' });
+    assert.equal(localLink('127.0.0.1:4000').port, 4000);
+});
+
+test('localLink: anything else is an ordinary link', () => {
+    for (const uri of ['https://localhost:8443/', 'http://example.com:5173/', 'http://localhost.example.com:5173/',
+        'http://user@localhost:5173/', 'http://10.0.0.1:80/', 'ftp://localhost:21/', 'localhost', 'not a url', 'javascript:alert(1)']) {
+        assert.equal(localLink(uri), null, uri);
+    }
+});
+
+test('localLink: a path that is not an app path is left out, so the app opens at /', () => {
+    assert.equal(localLink('http://localhost:5173/__lem/tab/start').path, undefined);
+    assert.equal(localLink('http://localhost:5173/__bb/term').path, undefined);
+    assert.equal(localLink('http://localhost:5173/a#frag').path, '/a');
+});
+
+test('linkMessage: only for a trusted event right after a trusted press', () => {
+    const local = localLink('http://localhost:5173/admin');
+    const now = 10_000;
+    const m = linkMessage(local, { trusted: true, now, pressedAt: now - 50 });
+    assert.deepEqual(m, { v: 1, t: 'link', port: 5173, path: '/admin' });
+    assert.equal(validateFrameMessage(m), 'link');
+    assert.equal(validateFrameMessage(linkMessage(localLink('localhost:3000'), { trusted: true, now, pressedAt: now })), 'link');
+    // Not caused by a press: no message.
+    assert.equal(linkMessage(local, { trusted: false, now, pressedAt: now - 50 }), null);
+    assert.equal(linkMessage(local, { trusted: undefined, now, pressedAt: now - 50 }), null);
+    assert.equal(linkMessage(local, { trusted: true, now, pressedAt: -Infinity }), null);
+    assert.equal(linkMessage(local, { trusted: true, now, pressedAt: now - LINK_PRESS_MS }), null);
+    assert.equal(linkMessage(null, { trusted: true, now, pressedAt: now }), null);
+});
+
+test('the link message carries a port and an app path, nothing else', () => {
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'link', port: 5173, host: 'evil.example' }));
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'link', port: 0 }));
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'link', port: 5173, path: '//evil.example/' }));
+});
+
+test('bareLocalLinks: localhost:PORT as dev servers print it, not inside a longer name or URL', () => {
+    assert.deepEqual(bareLocalLinks('  ➜  Local:   localhost:5173/admin'), [{ start: 14, end: 34, uri: 'localhost:5173/admin' }]);
+    assert.deepEqual(bareLocalLinks('serving on 127.0.0.1:8000.').map((l) => l.uri), ['127.0.0.1:8000']);
+    assert.deepEqual(bareLocalLinks('(localhost:3000)').map((l) => l.uri), ['localhost:3000']);
+    for (const t of ['http://localhost:5173/', 'api.localhost:5173', 'user@localhost:22', 'localhost:', 'localhost:51734444', 'localhostx:80']) {
+        assert.deepEqual(bareLocalLinks(t), [], t);
+    }
 });

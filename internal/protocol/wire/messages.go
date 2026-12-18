@@ -988,6 +988,14 @@ type FrameTitle struct {
 
 type FrameBell struct{ FrameEnvelope }
 
+// FrameLink is a terminal frame's word that the user pressed a link to the
+// machine itself: its port, and its path when that fits an app's.
+type FrameLink struct {
+	FrameEnvelope
+	Port int    `json:"port"`
+	Path string `json:"path,omitempty"`
+}
+
 type FrameStatus struct {
 	FrameEnvelope
 	S string `json:"s"`

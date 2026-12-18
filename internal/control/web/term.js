@@ -15,7 +15,7 @@ import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
-import { sanitizeText } from './lem-wire.js';
+import { appPathError, sanitizeText } from './lem-wire.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -47,6 +47,46 @@ export function linkAction(e, { mac, touch, view }) {
     if (touch) return 'ask';
     if (!(mac ? e.metaKey : e.ctrlKey)) return null;
     return view ? 'ask' : 'open';
+}
+
+// A link to the machine itself, over http: on the machine it is the program's own server, which
+// the device in hand cannot reach, so it goes to the dashboard as a port and a path. https is
+// left alone: an app is reached over http on the machine.
+const LOOPBACK = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]|0\.0\.0\.0)$/;
+const BARE_START = /^(?:localhost|127\.0\.0\.1):\d/i;
+export function localLink(uri) {
+    let u;
+    try {
+        u = new URL(BARE_START.test(uri) ? `http://${uri}` : uri);
+    } catch (e) {
+        return null;
+    }
+    if (u.protocol !== 'http:' || u.username !== '' || u.password !== '' || !LOOPBACK.test(u.hostname)) return null;
+    const port = u.port === '' ? 80 : Number(u.port);
+    const path = u.pathname + u.search;
+    return { href: u.href, port, ...(path !== '/' && appPathError(path) === null ? { path } : {}) };
+}
+
+// Sent only for the user's own act: a trusted event, within LINK_PRESS_MS of a trusted press in
+// this window. Output never makes either.
+export const LINK_PRESS_MS = 1000;
+export function linkMessage(local, { trusted, now, pressedAt }) {
+    if (local === null || trusted !== true || !(now - pressedAt < LINK_PRESS_MS)) return null;
+    return { v: 1, t: 'link', port: local.port, ...(local.path === undefined ? {} : { path: local.path }) };
+}
+
+// Bare localhost:PORT and 127.0.0.1:PORT, as many dev servers print them: the web-links addon
+// finds only http(s)://. Not after a letter, digit or . / : @ -, so not part of a longer name or
+// URL.
+const BARE_LOCAL_RE = /(^|[^\w./:@-])((?:localhost|127\.0\.0\.1):\d{1,5}(?:\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>])?)(?![\w:])/gi;
+export function bareLocalLinks(text) {
+    const out = [];
+    BARE_LOCAL_RE.lastIndex = 0;
+    for (let m; (m = BARE_LOCAL_RE.exec(text)) !== null;) {
+        const start = m.index + m[1].length;
+        out.push({ start, end: start + m[2].length, uri: m[2] });
+    }
+    return out;
 }
 
 export function linkTitle(href, { mac, touch }) {
@@ -1640,6 +1680,8 @@ function main() {
     // else sees it. Key releases go on: the key bar and xterm keep their state by them.
     let tellKeys = () => {};
     let tellFocusOut = () => {};
+    let tellLink = () => {};
+    let pressedAt = -Infinity;
     let resendStatus = () => {};
     const CLICK_TO_TYPE = 'Click here to type';
     const gate = new KeyGate({
@@ -1669,19 +1711,24 @@ function main() {
         if (!e.repeat) tellFocusOut();
     }, true);
     for (const type of ['pointerdown', 'mousedown', 'touchstart']) {
-        window.addEventListener(type, (e) => gate.press(e.isTrusted), { capture: true, passive: true });
+        window.addEventListener(type, (e) => {
+            gate.press(e.isTrusted);
+            if (e.isTrusted) pressedAt = performance.now();
+        }, { capture: true, passive: true });
     }
     window.addEventListener('focus', () => gate.focus());
     window.addEventListener('blur', () => gate.blur());
     // The one way links open: http(s) only, no opener or referrer. In a view the text is someone
-    // else's program's, so it asks.
+    // else's program's, so it asks, and a link to the machine opens on this device as any other.
     function openLink(event, uri) {
         // A touch's own mouse events: the tap has asked already.
         if (performance.now() - touchedAt < 1000) return;
-        const href = safeLink(uri);
+        const local = localLink(uri);
+        const href = local === null ? safeLink(uri) : local.href;
         if (href === null) return;
         const act = linkAction(event, { mac, touch: coarse(), view: viewMode });
-        if (act === 'ask') offerLink(href);
+        if (act === 'ask') offerLink(href, local);
+        else if (act === 'open' && local !== null && !viewMode) tellLink(event, local);
         else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
     }
     // Not through the browser's mouse events for a tap: Chromium sends them at once, before xterm
@@ -1694,8 +1741,10 @@ function main() {
     function tapLink(x, y) {
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
-            const href = safeLink(rowsView.linkAt(x, y) ?? '');
-            if (href !== null) offerLink(href);
+            const uri = rowsView.linkAt(x, y) ?? '';
+            const local = localLink(uri);
+            const href = local === null ? safeLink(uri) : local.href;
+            if (href !== null) offerLink(href, local);
             return;
         }
         if (screenEl === null) return;
@@ -1712,12 +1761,13 @@ function main() {
         }
     }
     function linkHover(uri) {
-        const href = safeLink(uri);
+        const local = localLink(uri);
+        const href = local === null ? safeLink(uri) : local.href;
         if (href === null) return;
         el.title = linkTitle(href, { mac, touch: coarse() });
         if (!tapping) return;
         const act = linkAction(null, { mac, touch: true, view: viewMode });
-        if (act === 'ask') offerLink(href);
+        if (act === 'ask') offerLink(href, local);
         else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
     }
     function linkLeave() {
@@ -1725,6 +1775,30 @@ function main() {
     }
     // Never the addon's own handler, which would open any match itself.
     optionalAddon(term, () => new WebLinksAddon.WebLinksAddon((event, uri) => openLink(event, uri), { hover: (event, uri) => linkHover(uri), leave: () => linkLeave() }));
+    // A row's text a cell at a time, so a wide character before a link moves it by its width.
+    term.registerLinkProvider?.({
+        provideLinks(y, done) {
+            const line = term.buffer.active.getLine(y - 1);
+            if (line === undefined) return done(undefined);
+            let text = '';
+            const at = [];
+            for (let x = 0; x < line.length; x++) {
+                const cell = line.getCell(x);
+                if (cell === undefined || cell.getWidth() === 0) continue;
+                const chars = cell.getChars() || ' ';
+                for (let k = 0; k < chars.length; k++) at.push(x);
+                text += chars;
+            }
+            const links = bareLocalLinks(text).map((l) => ({
+                range: { start: { x: at[l.start] + 1, y }, end: { x: at[l.end - 1] + 1, y } },
+                text: l.uri,
+                activate: (event, uri) => openLink(event, uri),
+                hover: (event, uri) => linkHover(uri),
+                leave: () => linkLeave(),
+            }));
+            done(links.length === 0 ? undefined : links);
+        },
+    });
     // The addon's provider is not public: read from the pinned file's field (its node test checks
     // the name).
     const graphemes = optionalAddon(term, () => new UnicodeGraphemesAddon.UnicodeGraphemesAddon());
@@ -2500,23 +2574,28 @@ function main() {
     linkOffer.append(linkLine, linkButtons);
     document.body.append(linkOffer);
     let linkHref = null;
+    let linkLocal = null;
     let linkTimer = 0;
     const hideLink = () => {
         linkHref = null;
+        linkLocal = null;
         linkOffer.hidden = true;
         clearTimeout(linkTimer);
     };
-    const offerLink = (href) => {
+    const offerLink = (href, local = null) => {
         linkHref = href;
+        linkLocal = viewMode ? null : local;
         linkTarget.textContent = href;
         linkOffer.hidden = false;
         clearTimeout(linkTimer);
         linkTimer = setTimeout(hideLink, 15000);
     };
-    linkOpen.addEventListener('click', () => {
+    linkOpen.addEventListener('click', (e) => {
         const href = linkHref;
+        const local = linkLocal;
         hideLink();
-        if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+        if (local !== null && !viewMode) tellLink(e, local);
+        else if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
     });
     linkCancel.addEventListener('click', hideLink);
 
@@ -3648,6 +3727,10 @@ function main() {
 
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
     tellFocusOut = () => frame.post({ v: 1, t: 'focus_out' });
+    tellLink = (event, local) => {
+        const m = linkMessage(local, { trusted: event?.isTrusted, now: performance.now(), pressedAt });
+        if (m !== null && !viewMode) frame.post(m);
+    };
 
     const postView = (m) => {
         if (viewMode && m !== null) frame.post(m);

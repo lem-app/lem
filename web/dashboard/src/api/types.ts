@@ -584,6 +584,14 @@ export type FrameIn =
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
+// A link to the machine itself the user pressed in a terminal frame: port and app path only.
+export interface FrameLink {
+  v: 1;
+  t: 'link';
+  port: number;
+  path?: string;
+}
+
 // A terminal frame's speed figures, in whole milliseconds: durations only, kept in the frame's
 // memory, sent only to answer timings_ask.
 export interface Timing {

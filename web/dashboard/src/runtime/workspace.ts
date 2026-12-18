@@ -853,15 +853,29 @@ export class Workspaces {
     return p;
   }
 
-  beside(tabId: string, machineId: string, machineAlias: string, resource: InventoryItem): Promise<string> {
+  // path: an app's first path, which the frame holds to the wire's rule again.
+  beside(
+    tabId: string,
+    machineId: string,
+    machineAlias: string,
+    resource: InventoryItem,
+    path?: string,
+  ): Promise<string> {
     const inFlight = this.besides.get(tabId);
     if (inFlight) return inFlight;
     if (this.full()) return this.refuse();
     const pane = this.view.panes.indexOf(tabId);
     if (!this.v2 && (pane === 0 || pane === 1)) this.setFocus(pane);
-    const p = this.openNew(machineId, machineAlias, resource, 'auto', tabId).finally(() =>
-      this.besides.delete(tabId),
-    );
+    const p = this.openNew(
+      machineId,
+      machineAlias,
+      resource,
+      'auto',
+      tabId,
+      undefined,
+      undefined,
+      path,
+    ).finally(() => this.besides.delete(tabId));
     this.besides.set(tabId, p);
     return p;
   }
@@ -969,9 +983,10 @@ export class Workspaces {
     after?: string,
     guest?: GuestInfo,
     place?: PlaceAt,
+    path?: string,
   ): Promise<string> {
     const id = newTabId();
-    const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
+    const framed = await this.frame(machineId, resource, transport, id, () => true, guest, path);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
     const tab: FramedTab = {
       id,
@@ -1043,6 +1058,7 @@ export class Workspaces {
     tabId: string,
     wanted: () => boolean = () => true,
     guest?: GuestInfo,
+    path?: string,
   ): Promise<{ conn: ResourceConnection; host: FrameHost } | null> {
     const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
     if (this.signal.aborted) throw closed();
@@ -1098,6 +1114,7 @@ export class Workspaces {
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
         rows: () => newRendererOn(this.cfg.staging),
+        ...(path === undefined || resource.ref.kind !== 'app' ? {} : { path }),
       });
       return { conn, host };
     } finally {

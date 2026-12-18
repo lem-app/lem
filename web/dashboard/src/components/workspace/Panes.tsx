@@ -60,6 +60,7 @@ import {
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
+import { LinkAsk } from './LinkAsk';
 import { tapGive } from './tiling/drag';
 
 export const kindIcon = (tab: Tab): Icon =>
@@ -715,6 +716,8 @@ export function FrameSlot({
       {tab.idle === null && cover && <Cover tab={tab} onPress={press} onGive={onGive} />}
       {/* A guest's terminal never takes program copies: no question. */}
       {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}
+      {/* It refuses a guest's links itself: a share of a terminal shares no ports. */}
+      {tab.ref.kind === 'terminal' && <LinkAsk tab={tab} />}
     </div>
   );
 }

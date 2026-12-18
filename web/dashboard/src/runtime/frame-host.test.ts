@@ -250,6 +250,36 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(f.got).toEqual([]);
   });
 
+  it('a terminal’s link goes to onLink with its port and path only, never onMessage', () => {
+    const f = frame();
+    const links: unknown[] = [];
+    f.host.onLink = (m) => links.push(m);
+    f.deliver({ v: 1, t: 'link', port: 5173, path: '/admin' });
+    f.deliver({ v: 1, t: 'link', port: 8080 });
+    expect(links).toEqual([
+      { v: 1, t: 'link', port: 5173, path: '/admin' },
+      { v: 1, t: 'link', port: 8080 },
+    ]);
+    expect(f.got).toEqual([]);
+  });
+
+  it('an app frame’s link is dropped, and so is one with a host, a URL for a path or from another frame', () => {
+    const app = frame('app');
+    let n = 0;
+    app.host.onLink = () => n++;
+    app.deliver({ v: 1, t: 'link', port: 5173 });
+    expect(n, 'an app frame’s link was taken').toBe(0);
+    const f = frame();
+    f.host.onLink = () => n++;
+    const other = frame();
+    f.deliver({ v: 1, t: 'link', port: 5173, host: 'evil.example' });
+    f.deliver({ v: 1, t: 'link', port: 5173, path: '//evil.example/' });
+    f.deliver({ v: 1, t: 'link', port: 5173, path: '/__lem/tab/start' });
+    f.deliver({ v: 1, t: 'link', port: 70000 });
+    f.deliver({ v: 1, t: 'link', port: 5173 }, { source: other.host.el.contentWindow });
+    expect(n, 'a malformed or foreign link was taken').toBe(0);
+  });
+
   it('a focus_out that names anything, is malformed, oversized or not from its own frame is dropped', () => {
     const f = frame();
     let n = 0;

@@ -172,11 +172,7 @@ export const FRAME_CONTRACT = Object.freeze({
                 "kind": {
                   "const": "app"
                 },
-                "path": {
-                  "max_len": 2048,
-                  "pattern": "^/(?:(?:(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]\\^`-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABDEabde]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.\\.(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))+|_(?:[!\"$\u0026-.0-\u003e@-\\[\\]\\^`-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__(?:[!\"$\u0026-.0-\u003e@AC-KM-\\[\\]-ac-km-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Bb](?:[!\"$\u0026-.0-\u003e@AC-HJ-\\[\\]-ac-hj-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Ll](?:[!\"$\u0026-.0-\u003e@-DF-\\[\\]-df-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Ll][Ee](?:[!\"$\u0026-.0-\u003e@-LN-\\[\\]-ln-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?)(?:/(?:(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.\\.(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))+)?)*)?(?:\\?(?:[!\"$\u0026-\\[\\]-~]|%[0-9A-Fa-f]{2})*)?$",
-                  "type": "string"
-                },
+                "path": "app_path",
                 "resource_id": "app_id",
                 "upstream": {
                   "fields": {
@@ -201,6 +197,17 @@ export const FRAME_CONTRACT = Object.freeze({
             }
           },
           "when": "a terminal's: its window took the keys (has true) or lost them (has false). On true D answers with focus only if this is the frame it gave the keys to, still shown and still holding them (a return to the browser window); a terminal sends nothing to its shell until a give or a press in it. On false D reads where the keys went at once. It grants nothing"
+        },
+        "link": {
+          "dir": "frame→D",
+          "fields": {
+            "path": "app_path",
+            "port": "port"
+          },
+          "optional": [
+            "path"
+          ],
+          "when": "a terminal's: the user pressed a link to this machine itself (http with the host localhost, 127.x.x.x, [::1] or 0.0.0.0, or the bare localhost:PORT or 127.0.0.1:PORT many tools print): Ctrl+click (Cmd+click on a Mac) on it, or Open on the frame's own question after a tap. The frame sends it only for a trusted event within a second of a trusted press in its own window, never in a view (offer mode view), and only port and path: no host, scheme or other text of the link. port is the link's, 80 when it names none; path its path and query when not / and only when it fits app_path, else absent (the app opens at /). D takes it only from a terminal frame of the user's own machine (never a guest's), only while that frame's iframe is D's activeElement and document.hasFocus() is true, at most one a second per frame. An app of that machine with that port opens beside the terminal at path, or comes forward if it is open; with none, D asks in its own chrome before it makes one with its app.create. It grants nothing by itself"
         },
         "look": {
           "dir": "D→frame",
@@ -446,6 +453,12 @@ export const FRAME_CONTRACT = Object.freeze({
   "types": {
     "app_id": {
       "pattern": "^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "app_path": {
+      "doc": "an app's path and query in its content frame: starts with / and not //, printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one",
+      "max_len": 2048,
+      "pattern": "^/(?:(?:(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]\\^`-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABDEabde]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.\\.(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))+|_(?:[!\"$\u0026-.0-\u003e@-\\[\\]\\^`-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__(?:[!\"$\u0026-.0-\u003e@AC-KM-\\[\\]-ac-km-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Bb](?:[!\"$\u0026-.0-\u003e@AC-HJ-\\[\\]-ac-hj-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Ll](?:[!\"$\u0026-.0-\u003e@-DF-\\[\\]-df-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?|__[Ll][Ee](?:[!\"$\u0026-.0-\u003e@-LN-\\[\\]-ln-~](?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*)?)(?:/(?:(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.(?:[!\"$\u0026-\\-0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))*|\\.\\.(?:[!\"$\u0026-.0-\u003e@-\\[\\]-~]|%(?:[013-46-9A-Fa-f][0-9A-Fa-f]|2[0-9A-Da-d]|5[0-9ABD-Fabd-f]))+)?)*)?(?:\\?(?:[!\"$\u0026-\\[\\]-~]|%[0-9A-Fa-f]{2})*)?$",
       "type": "string"
     },
     "b64_32": {
