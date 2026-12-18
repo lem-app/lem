@@ -72,8 +72,9 @@ func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
 
 // A relayed browser's checks can come before the candidate that says it is relayed. The planted
 // order: the candidate is 80 ms late. The control: the engine still holds back from the relay,
-// in case a direct path is found.
-func TestARelayedPathSeenEarlyIsNotTakenForADirectOne(t *testing.T) {
+// in case a direct path is found, but no longer than a direct path would take: a machine the
+// browser cannot reach directly waits this on every opening.
+func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 	parallel(t)
 	url, _ := countingTURN(t, false)
 	h := newHarness(t, harnessOpts{})
@@ -83,13 +84,12 @@ func TestARelayedPathSeenEarlyIsNotTakenForADirectOne(t *testing.T) {
 			time.Sleep(80 * time.Millisecond)
 			return c
 		}})
-	select {
-	case <-b.opened:
-		t.Fatal("the relay was taken at once")
-	case err := <-b.verifyErr:
-		t.Fatalf("browser: %v", err)
-	case <-time.After(3 * time.Second):
+	d := timeToOpen(t, b)
+	t.Logf("open after %v", d)
+	if early := relayAcceptanceMinWait * 3 / 4; d < early {
+		t.Errorf("the relay was taken after %v, before a direct path had %v", d, early)
 	}
-	// It is a path all the same, once the wait for a better one is over.
-	b.waitOpen()
+	if late := 5 * time.Second; d > late {
+		t.Errorf("the relay was taken only after %v, more than %v", d, late)
+	}
 }

@@ -30,9 +30,11 @@ const (
 	maxICEPerConn = 100
 	maxConns      = 64
 
-	// As ICE-controlling agent the host withholds nominating a relay pair for 8 s so a
-	// direct pair can win.
-	relayAcceptanceMinWait = 8 * time.Second
+	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
+	// win. A direct pair that works is valid within a few round trips of the browser's
+	// candidates arriving; when none does, as for a machine behind NAT that the browser cannot
+	// reach, every opening waits this out in full, so it is no longer than that needs.
+	relayAcceptanceMinWait = 2 * time.Second
 	// A browser's address that a STUN server told of is a direct path: nothing better is worth
 	// the library's half second, which every opening of a terminal would wait.
 	srflxAcceptanceMinWait = 0
@@ -41,7 +43,9 @@ const (
 	// browser that hides its address behind an mDNS name, so the library's whole second would be
 	// waited there each time.
 	prflxAcceptanceMinWait = 300 * time.Millisecond
-	iceMaxBindingRequests  = 40
+	// A direct pair keeps being checked for longer than the relay is withheld: a port-restricted
+	// NAT opens only once its side has sent a check of its own.
+	iceMaxBindingRequests = 40
 )
 
 type closeReason struct {
