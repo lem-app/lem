@@ -235,3 +235,8 @@ check "go-test subnet: a create refused for another reason fails at once with th
 check "go-test networks: a name another run holds: its network and container are not removed on the way out" \
   test "$(removals)" = 0
 rm -f "$FAKE/create_error"
+
+# Every go test go-test.sh runs names its own limit: go test's default of 10 minutes is shorter
+# than the screen package takes on slower cores.
+check "go-test limits: every go test it runs passes -timeout" \
+  bash -c '! grep -nE "go test (-race )?-count=1" "$1" | grep -v -- "-timeout"' _ scripts/go-test.sh
