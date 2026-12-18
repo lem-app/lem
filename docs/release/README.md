@@ -247,21 +247,13 @@ account that publishes releases (below).
 | `https://lem.gg/install.sh.minisig` | its signature | the GitHub release asset |
 | `https://lem.gg/lem-release.pub` | the release public key | **the homepage repository's own committed copy** ([The release key](#1-the-release-key), step 4), never the release |
 
-The homepage deploy, for a release `vX.Y.Z` named in a reviewed commit of the homepage repository
-(a one-line file such as `lem-release-version`), does exactly this and fails closed:
+The pull request ([A release](#2-a-release), step 6) holds the release's `install.sh` and
+`install.sh.minisig`, verified with the homepage's own `public/lem-release.pub` before they are
+committed, and nothing else. Once it is merged, the homepage's workflow (`.github/workflows/deploy.yml`
+there) builds the site and copies the three files from `public/` to the bucket, uncached
+(`no-cache`), and invalidates CloudFront. Step 6 then compares what lem.gg serves with the release.
 
-```sh
-gh release download vX.Y.Z --repo lem-app/lem --pattern install.sh --pattern install.sh.minisig --dir site-in
-minisign -Vm site-in/install.sh -p lem-release.pub                   # the homepage's own key copy
-grep -qx "trusted comment: lem install.sh v1 X.Y.Z" site-in/install.sh.minisig
-grep -qxF "$(printf '\trelease_key=%s' "'$(sed -n 2p lem-release.pub)'")" site-in/install.sh
-aws s3 cp site-in/install.sh        s3://<bucket>/install.sh        --content-type 'text/plain; charset=utf-8' --cache-control 'max-age=300'
-aws s3 cp site-in/install.sh.minisig s3://<bucket>/install.sh.minisig --content-type 'text/plain; charset=utf-8' --cache-control 'max-age=300'
-aws s3 cp lem-release.pub           s3://<bucket>/lem-release.pub   --content-type 'text/plain; charset=utf-8' --cache-control 'max-age=3600'
-aws cloudfront create-invalidation --distribution-id <id> --paths /install.sh /install.sh.minisig /lem-release.pub
-```
-
-Rules for that deploy:
+Rules for the homepage's release files:
 
 - **Content, never a redirect.** lem.gg serves the bytes itself. A redirect to GitHub adds a party
   that can substitute the script and checks nothing.

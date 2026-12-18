@@ -958,6 +958,21 @@ RC=$?
 check "promote: production's commit not earlier than the target: 30 minutes" held "under 30"
 check "... and says why" said "is not an earlier commit of main to compare with"
 
+# Paths only under the three folders count: a rename out of one, a lookalike
+# prefix, and a deploy file each keep 30. Commits 9 to 12, each over 8.
+git -C "$SRC" mv web/dashboard/src/app.tsx internal/cp/app.tsx
+git -C "$SRC" commit -q -m c9
+C[9]="$(git -C "$SRC" rev-parse HEAD)" D[9]="sha256:$(printf '%064d' 9)"
+commit_files 10 docs-evil/x.md
+commit_files 11 web/dashboard-x/x.ts
+commit_files 12 deploy/bin/lem-up-extra
+for n in 9 10 11 12; do
+  sworld $((n - 1)) "$n" 10
+  promote "${C[$n]}"
+  RC=$?
+  check "promote: commit $n ($(git -C "$SRC" diff --name-only "${C[n - 1]}" "${C[n]}" | tr '\n' ' ')) keeps 30 minutes" held "under 30"
+done
+
 # The changed files cannot be listed (git's fetch of the trees fails).
 REALGIT="$(command -v git)"
 printf '#!/bin/sh\ncase " $* " in *" --filter=blob:none "*) exit 128 ;; esac\nexec %s "$@"\n' "$REALGIT" >"$SBIN/git"

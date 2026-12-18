@@ -8,9 +8,9 @@
 #   sudo /opt/lem/deploy/bin/lem-promote [--dry-run] [--force-untested] [--soak MINUTES]
 #                                        [--allow-rollback] [--fix-forward] <full commit>
 #
-# Staging must have run the commit for 30 minutes, or 5 when every file that
-# differs from production's commit is a web asset (web/dashboard,
-# internal/control/web, docs), so no migration and no Go can be among them.
+# Staging must have run the commit for 30 minutes, or 5 when every path that
+# differs from production's commit (both sides of a rename) is under
+# web/dashboard/, internal/control/web/ or docs/: a rule on paths alone.
 # --soak MINUTES names the time instead.
 #
 # Unhealthy after the switch and no migration can have run: reverted by
@@ -172,7 +172,7 @@ soak_choice() {
   elif [ "$n" = 0 ]; then
     echo "5 no file differs from $running"
   else
-    echo "5 only web assets changed since $running ($n files under web/dashboard, internal/control/web, docs): no migration, no Go"
+    echo "5 only web assets changed since $running ($n files under web/dashboard/, internal/control/web/, docs/)"
   fi
 }
 

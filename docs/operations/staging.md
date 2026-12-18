@@ -47,8 +47,8 @@ sudo systemctl enable --now lem-staging-pull.timer
 ```
 
 Staging moves to every green commit of main, and `lem-promote` wants it to have run the commit for
-30 minutes, or 5 when every file that differs from production's commit is under `web/dashboard`,
-`internal/control/web` or `docs` (so no migration and no Go). It prints which and why;
+30 minutes, or 5 when every path that differs from production's commit is under `web/dashboard/`,
+`internal/control/web/` or `docs/` (a rule on paths: a migration or Go file is outside them). It prints which and why;
 `--soak MINUTES` names the time instead. When main moves fast, pause staging on the commit to
 promote, wait, promote, then remove `paused`.
 
