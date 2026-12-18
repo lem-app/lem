@@ -26,10 +26,11 @@ import {
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
-/** The fallback's 9 s plus the relay-only attempt. */
-const AUTO_OPEN_MS = 15_000;
-/** The engine's 2 s wait for a direct path before it takes the relay, and the rest of an opening. */
-const RELAYED_OPEN_MS = 6_000;
+/** The fallback's 9 s plus the relay-only attempt, which took up to 4 s more on a loaded runner. */
+const AUTO_OPEN_MS = 17_000;
+/** The engine's 2 s wait for a direct path before it takes the relay, and the rest of an opening:
+ * up to 5 s on a loaded runner, against about 9 s with the 8 s wait it had before. */
+const RELAYED_OPEN_MS = 7_000;
 
 /** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
  * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
