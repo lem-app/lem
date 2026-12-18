@@ -211,6 +211,24 @@ func (c *Client) Status(ctx context.Context, id string) (Info, TermInfo, error) 
 	return info, t, err
 }
 
+// Folder is where the terminal's program in front works, and the user's home.
+func (c *Client) Folder(ctx context.Context, id string) (folder, home string, err error) {
+	var f folderMsg
+	if _, err := c.call(ctx, msgFolder, idMsg{ID: id}, &f); err != nil {
+		return "", "", err
+	}
+	return f.Folder, f.Home, nil
+}
+
+// takesFolders says whether the holder answers msgFolder, as takesColours does.
+func (c *Client) takesFolders(ctx context.Context) bool {
+	if i := c.last.Load(); i != nil {
+		return i.Folders
+	}
+	info, err := c.Hello(ctx)
+	return err == nil && info.Folders
+}
+
 func (c *Client) Stats(ctx context.Context) (Stats, error) {
 	var s Stats
 	_, err := c.call(ctx, msgStats, struct{}{}, &s)

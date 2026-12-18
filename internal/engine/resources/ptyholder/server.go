@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -250,7 +251,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -397,6 +398,7 @@ type backend interface {
 	closeTerm(id string)
 	status(id string) (TermInfo, bool)
 	stats() Stats
+	folder(id string) (folderMsg, *Error)
 	// subscribe attaches c to a terminal. A viewer's subscription is never asked for anything
 	// but to leave. guest: the engine said the attachment is a guest's.
 	subscribe(c io.ReadWriter, id string, view, guest bool) (subscription, *Error)
@@ -505,6 +507,13 @@ func control(c io.ReadWriter, b backend) {
 			}
 		case msgStats:
 			out = b.stats()
+		case msgFolder:
+			var m idMsg
+			if json.Unmarshal(body, &m) != nil || !resource.ParseID(resource.PrefixTerminal, m.ID) {
+				e = errf(CodeInvalid, "bad terminal id")
+				break
+			}
+			out, e = b.folder(m.ID)
 		default:
 			e = errf(CodeInvalid, "not a control message")
 		}
@@ -574,6 +583,25 @@ func (s *Server) stats() Stats {
 	return Stats{Terminals: n, Queued: s.used.Load(), QueuedPeak: s.usedPeak.Load(),
 		QueuedPeakOfTerm: s.peakOfTerm.Load(), Screens: screens, Resyncs: s.resyncs.Load(), TypistsCrowdedOut: s.crowdedOut.Load(),
 		Snapshots: snaps, SnapshotsPeak: snapPeak, ViewerSnapshots: s.viewSnaps.Load(), ScreenRestarts: s.restarts.Load()}
+}
+
+// folder answers msgFolder: where the terminal's program in front works, the shell's folder
+// when that cannot be read, and the user's home.
+func (s *Server) folder(id string) (folderMsg, *Error) {
+	t := s.term(id)
+	if t == nil {
+		return folderMsg{}, errf(CodeNotFound, "no such terminal")
+	}
+	dir, ok := t.folder()
+	if !ok {
+		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder cannot be read")
+	}
+	// JSON would carry bytes that are not UTF-8 as U+FFFD, naming another folder: such a
+	// name is refused here, where it is still whole.
+	if !utf8.ValidString(dir) || !utf8.ValidString(s.cfg.User.Home) {
+		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder has a name that is not text")
+	}
+	return folderMsg{Folder: dir, Home: s.cfg.User.Home}, nil
 }
 
 // The login shell is run directly, as [shell, "-l"], never through another shell, in a

@@ -61,6 +61,9 @@ type synReply struct {
 	// A typing attachment whose frame asked to follow the terminal's size: it is sent tag 7
 	// before its first snapshot and whenever the size changes, as a view is.
 	Follow bool `json:"follow,omitempty"`
+	// The owner's typing attachment: its page may put files on the machine through this
+	// terminal, on streams of type "file" (files.go).
+	Files bool `json:"files,omitempty"`
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -73,6 +76,10 @@ type terminalColours interface {
 
 type terminalSizer interface {
 	Size() (cols, rows uint16)
+}
+
+type terminalFiles interface {
+	CarriesFiles() bool
 }
 
 type terminalFollows interface {
@@ -208,6 +215,9 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	if f, ok := ts.(terminalFollows); ok && h.mode != AttachView && f.Follows() {
 		reply.Follow = true
+	}
+	if f, ok := ts.(terminalFiles); ok && h.mode != AttachView && !h.hc.guest() && f.CarriesFiles() {
+		reply.Files = true
 	}
 	// Tag 7 only after the reply (synSent).
 	synSent := make(chan struct{})

@@ -11,7 +11,7 @@
 // On a snapshot stream the bytes are the program's own, with no tmux between, and no query in
 // them is answered at all: the engine answers from its own terminal state.
 
-import { ResourceFrame } from './lem-frame.js';
+import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
@@ -431,6 +431,209 @@ export function synColours(payload) {
         return v !== null && typeof v === 'object' && v.colours === true;
     } catch (e) {
         return false;
+    }
+}
+
+// The SYN reply of the owner's typing attachment says the engine takes files through this
+// terminal: a picture pasted, files dropped. A guest's never does, and the engine refuses one
+// anyway.
+export function synFiles(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Each file goes on a stream of its own (type "file"), its bytes sent only while the channel
+// holds less than keysFirst, so a key typed meanwhile waits behind no more than that. Over
+// relayAsk on a relayed connection the user is asked first.
+export const FILES = Object.freeze({ max: 1 << 30, relayAsk: 100 * 1024 * 1024, keysFirst: 128 * 1024, piece: 1 << 20 });
+
+// A path as one word to a POSIX shell: as it is when nothing in it is special, else in single
+// quotes.
+export function quotePath(p) {
+    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`;
+}
+
+// A path is typed only when nothing in it could act as a key or hide what it is.
+export function typeablePath(p) {
+    return typeof p === 'string' && p.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/.test(p);
+}
+
+// What is typed for files that arrived: their paths, quoted, a space after each, and no Enter.
+export function typedPaths(paths) {
+    return paths.every(typeablePath) ? paths.map((p) => `${quotePath(p)} `).join('') : null;
+}
+
+// The picture a paste carries when it carries no text: a screenshot. Text, when there is any,
+// is pasted as text.
+export function pastedPicture(cd) {
+    if (!cd) return null;
+    const text = cd.getData('text/plain');
+    if (typeof text === 'string' && text !== '') return null;
+    for (const item of Array.from(cd.items ?? [])) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) return item.getAsFile();
+    }
+    return null;
+}
+
+export function dragHasFiles(dt) {
+    return Array.from(dt?.types ?? []).includes('Files');
+}
+
+// The files a drop carries; a folder is counted and left out.
+export function droppedFiles(dt) {
+    const files = [];
+    let folders = 0;
+    for (const item of Array.from(dt?.items ?? [])) {
+        if (item.kind !== 'file') continue;
+        if (item.webkitGetAsEntry?.()?.isDirectory) {
+            folders++;
+            continue;
+        }
+        const f = item.getAsFile();
+        if (f !== null) files.push(f);
+    }
+    return { files, folders };
+}
+
+// "~/dev/api" for a folder under home.
+export function homeShort(folder, home) {
+    if (folder === home) return '~';
+    return home !== '/' && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+}
+
+export function sizeText(n) {
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+    if (n >= 1024 * 1024) return `${Math.round(n / (1024 * 1024))} MB`;
+    return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+// What the user is told when a file did not arrive, by the engine's reset code.
+export function fileFailure(code, name, done) {
+    switch (code) {
+    case 'permission_denied': return 'No permission to write in this folder';
+    case 'too_large': return `${name} is over 1 GB`;
+    case 'unsupported': return 'The folder of this terminal cannot be read';
+    case 'disconnected': return `The connection dropped at ${Math.floor(done * 100)}%: ${name} was not sent`;
+    default: return `${name} could not be sent`;
+    }
+}
+
+export class FileError extends Error {
+    constructor(code) {
+        super(code);
+        this.code = code;
+    }
+}
+
+function deferred() {
+    const d = {};
+    d.promise = new Promise((resolve, reject) => { d.resolve = resolve; d.reject = reject; });
+    d.promise.catch(() => {});
+    return d;
+}
+
+// The page's end of the "file" and "folder" streams. The engine answers a file's SYN with an
+// empty SYN, takes its bytes, and ends with a FIN that says where it is, or a reset: then
+// nothing of the file is left.
+export class FileSender {
+    constructor({ resource, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+        this.resource = resource;
+        this.sleep = sleep;
+        this.streams = new Map();
+    }
+
+    owns(id) { return this.streams.has(id); }
+
+    onFrame(f) {
+        const s = this.streams.get(f.streamId);
+        if (s === undefined) return;
+        s.swsp.onArrived(f, true);
+        if (f.flags & FLAG_SYN) s.accepted.resolve();
+        if (f.flags & FLAG_FIN) {
+            let v = null;
+            try {
+                v = JSON.parse(new TextDecoder().decode(f.payload));
+            } catch (e) {
+            }
+            this.finish(s, v !== null && typeof v === 'object' ? v : null, 'unavailable');
+        }
+    }
+
+    onReset(id, code) {
+        const s = this.streams.get(id);
+        if (s !== undefined) this.finish(s, null, code || 'unavailable');
+    }
+
+    // The session ended: whatever was on its way did not arrive.
+    endAll() {
+        for (const s of [...this.streams.values()]) this.finish(s, null, 'disconnected');
+    }
+
+    finish(s, value, code) {
+        if (s.over) return;
+        s.over = true;
+        this.streams.delete(s.id);
+        s.swsp.dropCredit(s.id);
+        if (value !== null) {
+            s.accepted.resolve();
+            s.result.resolve(value);
+        } else {
+            const e = new FileError(code);
+            s.accepted.reject(e);
+            s.result.reject(e);
+        }
+    }
+
+    open(swsp, syn) {
+        const id = swsp.newStreamId();
+        const s = { id, swsp, over: false, accepted: deferred(), result: deferred() };
+        this.streams.set(id, s);
+        swsp.openCredit(id);
+        if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: syn.type, resource: this.resource(), ...syn.rest }))) this.finish(s, null, 'disconnected');
+        return s;
+    }
+
+    // Where a dropped file would go: { folder, home }.
+    async folder(swsp) {
+        const v = await this.open(swsp, { type: 'folder', rest: {} }).result.promise;
+        if (typeof v.folder !== 'string' || typeof v.home !== 'string') throw new FileError('unavailable');
+        return v;
+    }
+
+    // Sends file; resolves to the path it is at on the machine. progress(fraction) after each
+    // piece. A failure rejects with a FileError whose code says why; nothing of the file is left.
+    async send(swsp, file, into, progress = () => {}) {
+        const s = this.open(swsp, { type: 'file', rest: { into, name: file.name || '', size: file.size } });
+        const id = s.id;
+        try {
+            await s.accepted.promise;
+            let sent = 0;
+            while (sent < file.size) {
+                const end = Math.min(file.size, sent + FILES.piece);
+                const buf = new Uint8Array(await file.slice(sent, end).arrayBuffer());
+                for (let i = 0; i < buf.byteLength; i += SWSP_CHUNK_SIZE) {
+                    while (!s.over && swsp.open && swsp.bufferedAmount > FILES.keysFirst) await this.sleep(10);
+                    if (s.over) break;
+                    if (!(await swsp.sendOnStream(id, FLAG_DAT, buf.subarray(i, i + SWSP_CHUNK_SIZE)))) throw new FileError('disconnected');
+                }
+                if (s.over) break;
+                sent = end;
+                progress(sent / Math.max(1, file.size));
+            }
+            if (!s.over && !(await swsp.sendOnStream(id, FLAG_FIN, new Uint8Array(0)))) throw new FileError('disconnected');
+        } catch (e) {
+            if (!s.over) {
+                swsp.resetStream(id, 'cancelled', 'file not sent');
+                this.finish(s, null, e instanceof FileError ? e.code : 'unavailable');
+            }
+        }
+        const v = await s.result.promise;
+        if (typeof v.path !== 'string') throw new FileError('unavailable');
+        return v.path;
     }
 }
 
@@ -2303,6 +2506,13 @@ function main() {
             e.stopImmediatePropagation();
             return;
         }
+        const picture = filesOn() ? pastedPicture(e.clipboardData) : null;
+        if (picture !== null) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            putFiles([picture], 'paste');
+            return;
+        }
         const text = e.clipboardData?.getData('text/plain');
         if (typeof text !== 'string') return;
         e.preventDefault();
@@ -2428,6 +2638,133 @@ function main() {
         clearTimeout(noteTimer);
         noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
     };
+    // Shown until replaced or taken away: a file on its way, where a drop would go.
+    const show = (text) => {
+        note.textContent = text;
+        note.hidden = false;
+        clearTimeout(noteTimer);
+    };
+    const unshow = () => {
+        clearTimeout(noteTimer);
+        note.hidden = true;
+    };
+
+    // Files: a picture pasted, files dropped from the desktop. Only on the stream whose SYN reply
+    // offers them, the owner's typing one; each goes on a stream of its own, one at a time, and
+    // once they are on the machine their quoted paths are typed at the cursor, with no Enter.
+    const files = new FileSender({ resource: () => frame.resourceId });
+    const filesOn = () => !viewMode && stream !== null && stream.opened && stream.files === true;
+    const relayOffer = document.createElement('div');
+    relayOffer.className = 'lem-copy-offer lem-file-offer';
+    relayOffer.setAttribute('role', 'dialog');
+    relayOffer.setAttribute('aria-label', 'Send over a relayed connection');
+    relayOffer.hidden = true;
+    const relayLine = document.createElement('span');
+    const relaySend = document.createElement('button');
+    relaySend.type = 'button';
+    relaySend.textContent = 'Send';
+    const relayCancel = document.createElement('button');
+    relayCancel.type = 'button';
+    relayCancel.className = 'lem-quiet';
+    relayCancel.textContent = 'Cancel';
+    const relayButtons = document.createElement('span');
+    relayButtons.append(relayCancel, relaySend);
+    relayOffer.append(relayLine, relayButtons);
+    document.body.append(relayOffer);
+    const askRelay = (bytes) => new Promise((resolve) => {
+        relayLine.textContent = `Send ${sizeText(bytes)} over a relayed connection?`;
+        relayOffer.hidden = false;
+        const answer = (yes) => {
+            relayOffer.hidden = true;
+            relaySend.onclick = null;
+            relayCancel.onclick = null;
+            term.focus();
+            resolve(yes);
+        };
+        relaySend.onclick = () => answer(true);
+        relayCancel.onclick = () => answer(false);
+    });
+    let filesQueue = Promise.resolve();
+    const putFiles = (list, into) => {
+        filesQueue = filesQueue.then(() => sendFiles(list, into)).catch(() => {});
+    };
+    async function sendFiles(list, into) {
+        if (!filesOn()) return;
+        const big = list.find((f) => f.size > FILES.max);
+        if (big !== undefined) {
+            say(fileFailure('too_large', big.name || 'The file', 0));
+            return;
+        }
+        const total = list.reduce((n, f) => n + f.size, 0);
+        if (total > FILES.relayAsk && frame.pc !== null && (await selectedPath(frame.pc)) === 'relay' && !(await askRelay(total))) return;
+        const paths = [];
+        let failed = null;
+        for (const [i, f] of list.entries()) {
+            if (!filesOn()) break;
+            const name = into === 'paste' ? 'the picture' : (f.name || 'the file');
+            const label = list.length > 1 ? `Sending ${i + 1} of ${list.length}, ${name}` : `Sending ${name}`;
+            let done = 0;
+            show(`${label}…`);
+            try {
+                paths.push(await files.send(stream.swsp, f, into, (p) => {
+                    done = p;
+                    show(`${label}… ${Math.floor(p * 100)}%`);
+                }));
+            } catch (e) {
+                failed = fileFailure(e.code, name, done);
+                break;
+            }
+        }
+        unshow();
+        const text = paths.length > 0 ? typedPaths(paths) : '';
+        if (text === null) failed = failed ?? 'Sent, but its path cannot be typed';
+        else if (text !== '' && filesOn()) term.paste(cleanPaste(text));
+        if (failed !== null) say(failed);
+    }
+    // Over the terminal the pane says where a drop goes; a pane that does not have the keys says
+    // to click it first, as for a key.
+    let dragTimer = 0;
+    let dragAsked = false;
+    const dragEnd = () => {
+        if (dragTimer === 0) return;
+        clearTimeout(dragTimer);
+        dragTimer = 0;
+        dragAsked = false;
+        unshow();
+    };
+    window.addEventListener('dragover', (e) => {
+        if (!dragHasFiles(e.dataTransfer)) return;
+        // Never the browser's own: it would open the file in place of the terminal.
+        e.preventDefault();
+        const on = filesOn();
+        e.dataTransfer.dropEffect = on && gate.live ? 'copy' : 'none';
+        if (!on) return;
+        clearTimeout(dragTimer);
+        dragTimer = setTimeout(dragEnd, 1000);
+        if (!gate.live) {
+            show(CLICK_TO_TYPE);
+            return;
+        }
+        if (dragAsked) return;
+        dragAsked = true;
+        show('Drop into the folder of this terminal');
+        files.folder(stream.swsp).then(({ folder, home }) => {
+            if (dragAsked) show(`Drop into ${homeShort(folder, home)}`);
+        }, () => {});
+    });
+    document.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget === null) dragEnd();
+    });
+    // A drop the gate let through: the pane has the keys.
+    window.addEventListener('drop', (e) => {
+        if (!dragHasFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        dragEnd();
+        if (!filesOn()) return;
+        const { files: list, folders } = droppedFiles(e.dataTransfer);
+        if (folders > 0) say('Only files can be dropped, not folders');
+        if (list.length > 0) putFiles(list, 'here');
+    });
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
@@ -4193,6 +4530,10 @@ function main() {
                 if (!sent && swsp.open) frame.onSendFailed(swsp.dc);
             },
             onStreamFrame(f) {
+                if (files.owns(f.streamId)) {
+                    files.onFrame(f);
+                    return;
+                }
                 if (stream === null || f.streamId !== stream.id) return;
                 stream.swsp.onArrived(f, false);
                 if (f.flags & FLAG_SYN) {
@@ -4212,6 +4553,7 @@ function main() {
                         // drawn at its own, as before.
                         follows = !viewMode && synFollow(f.payload);
                         if (follows) refit();
+                        stream.files = !viewMode && synFiles(f.payload);
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
@@ -4233,7 +4575,11 @@ function main() {
                 sizeHold.take(f, (viewMode || follows) && isSize(f));
             },
             // The engine's words go nowhere.
-            onStreamReset(id) {
+            onStreamReset(id, why, code) {
+                if (files.owns(id)) {
+                    files.onReset(id, code);
+                    return;
+                }
                 if (stream !== null && id === stream.id) {
                     dropSize();
                     closeHistory();
@@ -4244,6 +4590,7 @@ function main() {
                 }
             },
             onSessionEnd() {
+                files.endAll();
                 sessionWaits = null;
                 dropSize();
                 closeHistory();

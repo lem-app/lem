@@ -37,6 +37,10 @@ type Resources interface {
 
 	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies, follow bool) (TerminalStream, error)
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
+	// A file the owner's typing permit puts on the machine through terminal ref (resources.OpenFile).
+	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into string, name string, size int64) (FileWrite, error)
+	// Where a file dropped on terminal ref would go, and the user's home; the owner's alone, as OpenFile.
+	TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (folder, home string, err error)
 
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
@@ -47,6 +51,14 @@ type TerminalStream interface {
 	Resize(cols, rows uint16)
 	Done() <-chan struct{}
 	Exit() []byte
+}
+
+// FileWrite is a file on its way: Commit names it and says where it is; Abort, or any error,
+// leaves nothing of it.
+type FileWrite interface {
+	Write(p []byte) error
+	Commit() (string, error)
+	Abort()
 }
 
 type AppUpstream interface {
@@ -89,6 +101,8 @@ type StreamType string
 const (
 	StreamHTTP      StreamType = "http"
 	StreamWebSocket StreamType = "websocket"
+	StreamFile      StreamType = "file"
+	StreamFolder    StreamType = "folder"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -154,4 +168,16 @@ func (r managerResources) ApplyOperation(ctx context.Context, op protocol.Verifi
 		}
 	})
 	return o.Result(requestID)
+}
+
+func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into string, name string, size int64) (FileWrite, error) {
+	w, err := r.m.OpenFile(ctx, l, ref, resources.FileInto(into), name, size)
+	if err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func (r managerResources) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (string, string, error) {
+	return r.m.TerminalFolder(ctx, l, ref)
 }

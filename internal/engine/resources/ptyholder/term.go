@@ -1651,6 +1651,27 @@ func (t *term) signalTo(name string) *Error {
 	return nil
 }
 
+// folder is the folder the terminal's foreground job works in, or the shell's when that cannot
+// be read. The job is named by its group's number, which is its leader's process ID; the
+// leader may have exited and its number gone to a process of another session, so a process
+// counts only while it is in the shell's session. Not while the shell is collected, or may be.
+func (t *term) folder() (string, bool) {
+	t.life.Lock()
+	defer t.life.Unlock()
+	if t.reaped {
+		return "", false
+	}
+	for _, pid := range []int{t.foreground(), t.pid} {
+		if pid <= 1 {
+			continue
+		}
+		if dir, ok := workingDir(pid, t.pid); ok {
+			return dir, true
+		}
+	}
+	return "", false
+}
+
 // sweep sends sigs to every process of the shell's session, and returns how many there are;
 // not listed when the session cannot be listed, and then the signals go to the two process
 // groups the kernel names, the shell's and the foreground job's. Not ours when the shell has

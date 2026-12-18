@@ -4,7 +4,9 @@
 package ptyholder
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 
@@ -85,4 +87,52 @@ func awaitExit(pid int) error {
 			return errno
 		}
 	}
+}
+
+// proc_info(2), the call under libproc (bsd/sys/proc_info.h): PROC_PIDVNODEPATHINFO answers two
+// vnode_info_path, the working directory's first, each a vnode_info of 152 bytes and a path of
+// MAXPATHLEN.
+const (
+	procInfoCallPIDInfo  = 2
+	procPIDVnodePathInfo = 9
+	vnodeInfoSize        = 152
+	maxPathLen           = 1024
+)
+
+// workingDir is the folder process pid works in, if it is the same process in session sid
+// both before and after the folder is read. A folder that was removed is none.
+func workingDir(pid, sid int) (string, bool) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || k.Proc.P_stat == procZombie {
+		return "", false
+	}
+	before := procOf(k)
+	if s, err := unix.Getsid(pid); err != nil || s != sid {
+		return "", false
+	}
+	buf := make([]byte, 2*(vnodeInfoSize+maxPathLen))
+	n, _, errno := syscall.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDVnodePathInfo, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if errno != 0 || int(n) != len(buf) {
+		return "", false
+	}
+	path := buf[vnodeInfoSize : vnodeInfoSize+maxPathLen]
+	end := bytes.IndexByte(path, 0)
+	if end <= 0 {
+		return "", false
+	}
+	dir := string(path[:end])
+	if !filepath.IsAbs(dir) {
+		return "", false
+	}
+	if k, err := unix.SysctlKinfoProc("kern.proc.pid", pid); err != nil || procOf(k) != before {
+		return "", false
+	}
+	if s, err := unix.Getsid(pid); err != nil || s != sid {
+		return "", false
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "", false
+	}
+	return dir, true
 }

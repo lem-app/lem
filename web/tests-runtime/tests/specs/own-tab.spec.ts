@@ -457,7 +457,7 @@ test.describe('Program copy off on a phone', () => {
     await expect(f.locator('.lem-test-rows')).toContainText('copy done');
     await p.waitForTimeout(1000);
     expect(await writes(f), "a program copied with the tab's Program copy off").toEqual([]);
-    await expect(f.locator('.lem-copy-offer:not(.lem-link-offer)'), "a program's copy was offered with Program copy off").toBeHidden();
+    await expect(f.locator('.lem-copy-offer:not(.lem-link-offer):not(.lem-file-offer)'), "a program's copy was offered with Program copy off").toBeHidden();
     expect(await asks(p), "the frame asked with the tab's Program copy off").toBe(0);
     await expect(f.locator('.lem-note')).toHaveText('A program tried to copy: Program copy is off.');
     await p.keyboard.type('pick alpha-beta gamma\r');

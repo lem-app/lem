@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -133,4 +134,29 @@ func awaitExit(pid int) error {
 			return err
 		}
 	}
+}
+
+// workingDir is the folder process pid works in, if it is in session sid both before and after
+// the folder is read: a number given to another process meanwhile is not taken for it. A
+// folder that was removed is none.
+func workingDir(pid, sid int) (string, bool) {
+	if !ownProc() {
+		return "", false
+	}
+	return workingDirIn(procRoot, pid, sid)
+}
+
+func workingDirIn(root string, pid, sid int) (string, bool) {
+	before, session, ok := readStat(root, pid)
+	if !ok || session != sid {
+		return "", false
+	}
+	dir, err := os.Readlink(filepath.Join(root, strconv.Itoa(pid), "cwd"))
+	if err != nil || !filepath.IsAbs(dir) || strings.HasSuffix(dir, " (deleted)") {
+		return "", false
+	}
+	if after, session, ok := readStat(root, pid); !ok || after != before || session != sid {
+		return "", false
+	}
+	return dir, true
 }
