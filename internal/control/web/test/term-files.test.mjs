@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FILES, FileSender, droppedFiles, fileFailure, homeShort, pastedPicture, quotePath, synFiles, typeablePath, typedPaths,
+    FILES, FileSender, droppedFiles, fileFailure, homeShort, pastedPicture, quotePath, synFiles, synFolderChecked, typeablePath, typedPaths,
 } from '../term.js';
 import { FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from '../connection.js';
 
@@ -59,6 +59,7 @@ test('only a reply that says files offers them', () => {
 test('a failure says what happened', () => {
     assert.equal(fileFailure('permission_denied', 'a', 0), 'No permission to write in this folder');
     assert.equal(fileFailure('disconnected', 'a.zip', 0.643), 'The connection dropped at 64%: a.zip was not sent');
+    assert.equal(fileFailure('folder_changed', 'a', 0), "The terminal's folder changed: drop again");
 });
 
 // A channel as connection.js's SwspChannel looks to the sender.
@@ -95,8 +96,8 @@ test('a file goes on its own stream after the SYN is answered, and its path come
     };
     const file = new File([blob(SWSP_CHUNK_SIZE * 2 + 5)], 'a.bin');
     const progress = [];
-    assert.equal(await fs.send(ch, file, 'here', (p) => progress.push(p)), '/home/u/a.bin');
-    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'file', resource: 'trm_01J0000000000000000000000A', into: 'here', name: 'a.bin', size: file.size });
+    assert.equal(await fs.send(ch, file, 'here', '/home/u', (p) => progress.push(p)), '/home/u/a.bin');
+    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'file', resource: 'trm_01J0000000000000000000000A', into: 'here', folder: '/home/u', name: 'a.bin', size: file.size });
     const dats = ch.sent.filter((s) => s.flags === 0);
     assert.deepEqual(dats.map((d) => d.payload.byteLength), [SWSP_CHUNK_SIZE, SWSP_CHUNK_SIZE, 5]);
     assert.equal(ch.sent.at(-1).flags, FLAG_FIN);
@@ -110,7 +111,7 @@ test('a refused file sends no bytes and says why', async () => {
     ch.onSend = (id, flags) => {
         if (flags & FLAG_SYN) queueMicrotask(() => fs.onReset(id, 'permission_denied'));
     };
-    await assert.rejects(fs.send(ch, new File([blob(10)], 'a'), 'here'), (e) => e.code === 'permission_denied');
+    await assert.rejects(fs.send(ch, new File([blob(10)], 'a'), 'here', '/home/u'), (e) => e.code === 'permission_denied');
     assert.equal(ch.sent.length, 1);
 });
 
@@ -128,7 +129,7 @@ test('file bytes wait while the channel holds keys-first worth, and a session th
         if (flags & FLAG_SYN) queueMicrotask(() => fs.onFrame({ streamId: id, flags: FLAG_SYN, payload: new Uint8Array(0) }));
     };
     ch.bufferedAmount = FILES.keysFirst + 1;
-    await assert.rejects(fs.send(ch, new File([blob(100)], 'a'), 'here'), (e) => e.code === 'disconnected');
+    await assert.rejects(fs.send(ch, new File([blob(100)], 'a'), 'here', '/home/u'), (e) => e.code === 'disconnected');
     assert.equal(waits, 3);
     assert.equal(ch.sent.filter((s) => s.flags === 0).length, 0, 'no byte went while the channel was full');
 });
@@ -142,4 +143,33 @@ test('where a drop would go is asked on a stream of its own', async () => {
     });
     assert.deepEqual(await fs.folder(ch), { folder: '/home/u/dev', home: '/home/u' });
     assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'folder', resource: 'trm_x' });
+});
+
+test('a dropped file names the folder the user was shown, and a pasted picture none', async () => {
+    const ch = new FakeChannel();
+    const fs = new FileSender({ resource: () => 'trm_x', sleep: async () => {} });
+    ch.onSend = (id, flags) => {
+        if (flags & FLAG_SYN) queueMicrotask(() => fs.onReset(id, 'folder_changed'));
+    };
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'), (e) => e.code === 'folder_changed');
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a.png'), 'paste', '/home/u/dev'), (e) => e.code === 'folder_changed');
+    assert.equal(JSON.parse(ch.sent[0].payload).folder, '/home/u/dev');
+    assert.equal('folder' in JSON.parse(ch.sent[1].payload), false);
+    assert.equal(ch.sent.length, 2, 'no bytes went for a refused file');
+});
+
+test('only an engine that says it checks the folder shown is sent one', async () => {
+    assert.equal(synFolderChecked(enc({ files: true, folder_checked: true })), true);
+    for (const v of [{ files: true }, { folder_checked: true }, { files: true, folder_checked: 'true' }]) assert.equal(synFolderChecked(enc(v)), false);
+    const ch = new FakeChannel();
+    const fs = new FileSender({ resource: () => 'trm_x', sleep: async () => {} });
+    ch.onSend = (id, flags) => {
+        if (flags & FLAG_SYN) queueMicrotask(() => fs.onReset(id, 'cancelled'));
+    };
+    // An engine from before: today's SYN, without the member it would refuse.
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', null));
+    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'file', resource: 'trm_x', into: 'here', name: 'a', size: 1 });
+    // An engine that checks it: the folder shown.
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'));
+    assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
 });

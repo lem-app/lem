@@ -26,10 +26,10 @@ import (
 
 // A file the owner's browser puts on the machine through a terminal: a picture pasted into it,
 // which goes to a folder of Lem's in the home folder and is deleted after a week, or a file
-// dropped on it, which goes to the folder its program in front works in. A new file only,
-// never over another; no link followed where it is written; no control character or leading
-// dash in its name; no execute bit; a temporary name until it is whole, and nothing left when
-// it is not.
+// dropped on it, which goes to the folder its program in front works in: the one the page
+// showed the user, or none. A new file only, never over another; no link followed on the way to
+// the folder or in it; a folder the user owns; no control character or leading dash in its
+// name; no execute bit; a temporary name until it is whole, and nothing left when it is not.
 
 // MaxFileSize is the most one file may be.
 const MaxFileSize = 1 << 30
@@ -69,19 +69,30 @@ func (m *Manager) takesFiles(ctx context.Context) bool {
 	return ok && f.TakesFolders(ctx)
 }
 
+// ErrFolderChanged refuses a dropped file whose terminal no longer works in the folder the
+// page showed: written anyway, it would land somewhere the user was not told of.
+var ErrFolderChanged = &resource.Error{Code: resource.ErrUnavailable, Message: "the terminal's folder changed"}
+
 // OpenFile admits a write of size bytes for the owner's typing permit of terminal ref, and
 // opens its temporary file. Anyone else, a guest who may type included, is refused as if the
-// terminal did not exist.
-func (m *Manager) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into FileInto, name string, size int64) (*FileWrite, error) {
-	return m.openFile(ctx, l, ref, into, name, size)
+// terminal did not exist. shown is the folder the page showed for a drop, which must still be
+// the terminal's; a paste has none.
+func (m *Manager) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into FileInto, shown, name string, size int64) (*FileWrite, error) {
+	return m.openFile(ctx, l, ref, into, shown, name, size)
 }
 
-func (m *Manager) openFile(ctx context.Context, l lease, ref protocol.Ref, into FileInto, name string, size int64) (*FileWrite, error) {
+func (m *Manager) openFile(ctx context.Context, l lease, ref protocol.Ref, into FileInto, shown, name string, size int64) (*FileWrite, error) {
 	folder, home, err := m.terminalFolder(ctx, l, ref)
 	if err != nil {
 		return nil, err
 	}
-	if into != IntoPaste && into != IntoHere {
+	switch {
+	case into == IntoPaste && shown == "":
+	case into == IntoHere && shown != "":
+		if shown != folder {
+			return nil, ErrFolderChanged
+		}
+	default:
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "no such place for a file", string(into))
 	}
 	if size < 0 || size > MaxFileSize {
@@ -102,6 +113,13 @@ func (m *Manager) openFile(ctx context.Context, l lease, ref protocol.Ref, into 
 	}
 	if err != nil {
 		return nil, fileErr(err)
+	}
+	if into == IntoHere {
+		err = ownFolder(dir)
+	}
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
 	}
 	w, err := newFileWrite(dir, name, size, perm)
 	if err != nil {
@@ -152,6 +170,8 @@ func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref)
 
 func fileErr(err error) error {
 	switch {
+	case errors.Is(err, unix.ELOOP):
+		return resource.Errorf(resource.ErrPermissionDenied, "the way to the folder goes through a link", err.Error())
 	case errors.Is(err, os.ErrPermission), errors.Is(err, unix.EROFS):
 		return resource.Errorf(resource.ErrPermissionDenied, "no permission to write in this folder", err.Error())
 	case errors.Is(err, unix.ENOSPC), errors.Is(err, unix.EDQUOT):
@@ -241,14 +261,75 @@ func candidate(name string, n int) string {
 
 const dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 
-// openFolder opens the folder at path, which must not itself be a link.
+// openFolder opens the folder at path, an absolute one, through no link at all: the folder a
+// terminal works in is read from the kernel with every link already resolved (/proc's cwd on
+// Linux, proc_pidinfo on macOS), so a link on the way is one put there after it was read.
 func openFolder(path string) (*os.File, error) {
-	fd, err := unix.Open(path, dirFlags, 0)
+	fd, err := openNoLinks(path)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(fd), path), nil
 }
+
+// walkFolder opens path one folder at a time from the root, each from the one before and none
+// a link.
+func walkFolder(path string) (int, error) {
+	if !filepath.IsAbs(path) {
+		return -1, unix.EINVAL
+	}
+	steps := strings.Split(path, "/")
+	fd, err := unix.Open("/", searchFlags, 0)
+	if err != nil {
+		return -1, err
+	}
+	last := len(steps) - 1
+	for last > 0 && steps[last] == "" {
+		last--
+	}
+	for i, step := range steps {
+		if step == "" {
+			continue
+		}
+		if step == "." || step == ".." {
+			_ = unix.Close(fd)
+			return -1, unix.EINVAL
+		}
+		flags := searchFlags
+		if i == last {
+			flags = dirFlags
+		}
+		next, err := unix.Openat(fd, step, flags, 0)
+		_ = unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+	}
+	if last == 0 {
+		// The root itself: opened to search, it is opened again to write in.
+		next, err := unix.Openat(fd, ".", dirFlags, 0)
+		_ = unix.Close(fd)
+		return next, err
+	}
+	return fd, nil
+}
+
+// ownFolder refuses a folder the user does not own, asked of the very folder a file will be
+// written in: one in a place others share, as /tmp, could be another user's.
+func ownFolder(dir *os.File) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(dir.Fd()), &st); err != nil {
+		return fileErr(err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || int(st.Uid) != folderOwner() {
+		return resource.Errorf(resource.ErrPermissionDenied, "the folder is not the user's", dir.Name())
+	}
+	return nil
+}
+
+// folderOwner is the user whose folder a dropped file may go in: the engine's own.
+var folderOwner = os.Geteuid
 
 // openPasteFolder opens PasteFolder under home, making what is missing of it for the user
 // alone. Each step below home is opened from the one before, and none may be a link.

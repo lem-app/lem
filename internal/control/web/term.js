@@ -446,6 +446,17 @@ export function synFiles(payload) {
     }
 }
 
+// The engine writes a dropped file only in the folder the page showed, which the file's SYN
+// then names. An engine that does not say so takes no such member, and is sent none.
+export function synFolderChecked(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files === true && v.folder_checked === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 // Each file goes on a stream of its own (type "file"), its bytes sent only while the channel
 // holds less than keysFirst, so a key typed meanwhile waits behind no more than that. Over
 // relayAsk on a relayed connection the user is asked first.
@@ -517,6 +528,7 @@ export function fileFailure(code, name, done) {
     case 'permission_denied': return 'No permission to write in this folder';
     case 'too_large': return `${name} is over 1 GB`;
     case 'unsupported': return 'The folder of this terminal cannot be read';
+    case 'folder_changed': return "The terminal's folder changed: drop again";
     case 'disconnected': return `The connection dropped at ${Math.floor(done * 100)}%: ${name} was not sent`;
     default: return `${name} could not be sent`;
     }
@@ -604,10 +616,13 @@ export class FileSender {
         return v;
     }
 
-    // Sends file; resolves to the path it is at on the machine. progress(fraction) after each
+    // Sends file; resolves to the path it is at on the machine. A dropped file ('here') names
+    // the folder the user was shown when folder is one (the engine said it checks it), which the
+    // engine writes in only while it is still the terminal's. progress(fraction) after each
     // piece. A failure rejects with a FileError whose code says why; nothing of the file is left.
-    async send(swsp, file, into, progress = () => {}) {
-        const s = this.open(swsp, { type: 'file', rest: { into, name: file.name || '', size: file.size } });
+    async send(swsp, file, into, folder, progress = () => {}) {
+        const where = into === 'here' && folder !== null ? { into, folder } : { into };
+        const s = this.open(swsp, { type: 'file', rest: { ...where, name: file.name || '', size: file.size } });
         const id = s.id;
         try {
             await s.accepted.promise;
@@ -2685,11 +2700,21 @@ function main() {
         relayCancel.onclick = () => answer(false);
     });
     let filesQueue = Promise.resolve();
-    const putFiles = (list, into) => {
-        filesQueue = filesQueue.then(() => sendFiles(list, into)).catch(() => {});
+    // shown, for a drop, is the lookup of the folder the user was told it goes to.
+    const putFiles = (list, into, shown = null) => {
+        filesQueue = filesQueue.then(() => sendFiles(list, into, shown)).catch(() => {});
     };
-    async function sendFiles(list, into) {
+    async function sendFiles(list, into, shown) {
         if (!filesOn()) return;
+        let folder = null;
+        if (into === 'here' && stream.folderChecked === true) {
+            try {
+                ({ folder } = await (shown ?? files.folder(stream.swsp)));
+            } catch (e) {
+                say(fileFailure(e.code, 'The file', 0));
+                return;
+            }
+        }
         const big = list.find((f) => f.size > FILES.max);
         if (big !== undefined) {
             say(fileFailure('too_large', big.name || 'The file', 0));
@@ -2706,7 +2731,7 @@ function main() {
             let done = 0;
             show(`${label}…`);
             try {
-                paths.push(await files.send(stream.swsp, f, into, (p) => {
+                paths.push(await files.send(stream.swsp, f, into, folder, (p) => {
                     done = p;
                     show(`${label}… ${Math.floor(p * 100)}%`);
                 }));
@@ -2722,14 +2747,15 @@ function main() {
         if (failed !== null) say(failed);
     }
     // Over the terminal the pane says where a drop goes; a pane that does not have the keys says
-    // to click it first, as for a key.
+    // to click it first, as for a key. The drop goes to the folder this drag was told of, and
+    // nowhere else.
     let dragTimer = 0;
-    let dragAsked = false;
+    let dragFolder = null;
     const dragEnd = () => {
         if (dragTimer === 0) return;
         clearTimeout(dragTimer);
         dragTimer = 0;
-        dragAsked = false;
+        dragFolder = null;
         unshow();
     };
     window.addEventListener('dragover', (e) => {
@@ -2745,11 +2771,13 @@ function main() {
             show(CLICK_TO_TYPE);
             return;
         }
-        if (dragAsked) return;
-        dragAsked = true;
+        if (dragFolder !== null) return;
+        const asked = files.folder(stream.swsp);
+        dragFolder = asked;
+        asked.catch(() => {});
         show('Drop into the folder of this terminal');
-        files.folder(stream.swsp).then(({ folder, home }) => {
-            if (dragAsked) show(`Drop into ${homeShort(folder, home)}`);
+        asked.then(({ folder, home }) => {
+            if (dragFolder === asked) show(`Drop into ${homeShort(folder, home)}`);
         }, () => {});
     });
     document.addEventListener('dragleave', (e) => {
@@ -2759,11 +2787,12 @@ function main() {
     window.addEventListener('drop', (e) => {
         if (!dragHasFiles(e.dataTransfer)) return;
         e.preventDefault();
+        const shown = dragFolder;
         dragEnd();
         if (!filesOn()) return;
         const { files: list, folders } = droppedFiles(e.dataTransfer);
         if (folders > 0) say('Only files can be dropped, not folders');
-        if (list.length > 0) putFiles(list, 'here');
+        if (list.length > 0) putFiles(list, 'here', shown);
     });
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
@@ -4554,6 +4583,7 @@ function main() {
                         follows = !viewMode && synFollow(f.payload);
                         if (follows) refit();
                         stream.files = !viewMode && synFiles(f.payload);
+                        stream.folderChecked = stream.files && synFolderChecked(f.payload);
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
