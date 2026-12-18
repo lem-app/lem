@@ -465,13 +465,20 @@ func TestTypistThatFollowsIsToldTheTerminalsSize(t *testing.T) {
 	if n := a.noticed(wire.NoticeSizeOff); n != 0 {
 		t.Fatalf("a frame that follows was told %d times that its size is not the terminal's", n)
 	}
-	// Typed in, the terminal takes its size, and it is drawn afresh at it.
+	// Typed in, the terminal takes its size, and it is drawn afresh at it. What was typed
+	// reaches the shell, as the other frame shows; the snapshot that draws this one afresh may
+	// be made while the shell answers, holding part of the answer, with the rest after it, so
+	// its text is looked for in that frame only in output that follows the snapshot.
 	time.Sleep(gap)
 	_, _ = sa.Write([]byte("echo back-$((6*7))\n"))
 	if !eventually(10*time.Second, func() bool {
-		return e.size(id) == [2]uint16{100, 30} && a.snapshots() >= 2 && a.has("back-42") && bytes.Equal(a.lastSize(), wire.EncodeSize(100, 30))
+		return e.size(id) == [2]uint16{100, 30} && a.snapshots() >= 2 && b.has("back-42") && bytes.Equal(a.lastSize(), wire.EncodeSize(100, 30))
 	}) {
-		t.Fatalf("typed in, the holder says %v; the frame was drawn %d times and told % x", e.size(id), a.snapshots(), a.tagged(wire.TagSize))
+		t.Fatalf("typed in, the holder says %v; the frame was drawn %d times and told % x; the other frame saw the answer: %v", e.size(id), a.snapshots(), a.tagged(wire.TagSize), b.has("back-42"))
+	}
+	_, _ = sa.Write([]byte("echo again-$((6*7))\n"))
+	if !eventually(10*time.Second, func() bool { return a.has("again-42") }) || a.snapshots() != 2 {
+		t.Fatalf("the frame drawn afresh was not given what followed: drawn %d times", a.snapshots())
 	}
 	// The frame that did not ask is as before: no size, and told its own is not the terminal's.
 	if !eventually(5*time.Second, func() bool { return b.noticed(wire.NoticeSizeOff) == 1 }) || len(b.tagged(wire.TagSize)) != 0 {
