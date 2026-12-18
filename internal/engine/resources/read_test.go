@@ -100,6 +100,29 @@ func TestReadFollowsNoLinkAtTheEnd(t *testing.T) {
 	}
 }
 
+// The path given back is the file that was read, links on the way resolved: a folder linked to
+// one of keys shows as that folder, not under the name that was printed.
+func TestReadSaysTheFileItRead(t *testing.T) {
+	parallel(t)
+	e, id, home := fileEnv(t)
+	ssh := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(ssh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(ssh, "id_ed25519"), "the key")
+	if err := os.Symlink(ssh, filepath.Join(home, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.readFile(id, "./docs/id_ed25519", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if want := filepath.Join(ssh, "id_ed25519"); r.Path != want {
+		t.Fatalf("the read says it is %q, want %q", r.Path, want)
+	}
+}
+
 // Only a regular file: a FIFO is refused at once, never opened to wait for a writer; a device, a
 // folder and a socket alike.
 func TestReadOnlyRegularFiles(t *testing.T) {

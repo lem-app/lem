@@ -483,7 +483,8 @@ to the folder of the terminal's program in front; one that has a control or form
 U+FFFD, is `invalid_argument`. Only a regular file is read: a link as the last step, a folder, a
 device, a FIFO or a socket is `unsupported`, and none of them is opened; links in the folders on
 the way are followed. No permission to read is `permission_denied`, no such file `not_found`. The
-engine answers a SYN `{"path","home","size","bytes"}`, path the absolute one read and size its
+engine answers a SYN `{"path","home","size","bytes"}`, path the open file's own absolute path
+(every link on the way resolved, which the viewer shows) and size its
 size when opened, then, when bytes is true, that many bytes of DATs, and a FIN: a file that grows
 meanwhile is read to that size. bytes is true for `"whole":true`, a download, and otherwise only up
 to 5 MiB: past it the viewer offers the download alone. The engine sends a DAT only while the

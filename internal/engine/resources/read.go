@@ -27,8 +27,9 @@ import (
 // Links in the folders on the way are followed. The reader is the owner, who may read whatever
 // such a link reaches anyway, and folders reached through links are common (macOS's /tmp and
 // /var, a project on another disk). The last step is not: a link there would show one file
-// under another's name, so a printed "notes.txt" could open a key. With it refused, the name
-// in the viewer is the file's own.
+// under another's name, so a printed "notes.txt" could open a key. And the path the viewer is
+// given is the open file's own, every link on the way resolved: "docs/id_ed25519", where docs
+// is a link to ~/.ssh, shows as ~/.ssh/id_ed25519.
 
 // MaxViewSize is the most a file may be to be shown; past it, only downloaded.
 const MaxViewSize = wire.MaxViewSize
@@ -38,7 +39,7 @@ const maxReadPath = 4096
 
 // FileRead is one file being read: its bytes up to Size, then io.EOF.
 type FileRead struct {
-	// Path is the file's absolute path, Home the user's home folder.
+	// Path is the open file's own absolute path, links resolved; Home the user's home folder.
 	Path, Home string
 	// Size is the file's size when it was opened; Bytes says whether they follow.
 	Size  int64
@@ -103,7 +104,16 @@ func (m *Manager) openRead(ctx context.Context, l lease, ref protocol.Ref, path 
 	if err != nil {
 		return nil, err
 	}
-	r := &FileRead{Path: abs, Home: home, Size: size, Bytes: whole || size <= MaxViewSize, f: f, done: make(chan struct{})}
+	// The page shows this name: one that is not text, or would hide what it is, reads nothing.
+	own, err := fdPath(int(f.Fd()))
+	if err != nil || !filepath.IsAbs(own) || !typeable(own) || strings.ContainsRune(own, utf8.RuneError) {
+		_ = f.Close()
+		if err != nil {
+			return nil, resource.Errorf(resource.ErrUnavailable, "the file could not be read", err.Error())
+		}
+		return nil, resource.Errorf(resource.ErrInvalidArgument, "this path cannot be read", "")
+	}
+	r := &FileRead{Path: own, Home: home, Size: size, Bytes: whole || size <= MaxViewSize, f: f, done: make(chan struct{})}
 	r.r = io.LimitReader(f, size)
 	if !r.Bytes {
 		r.r = io.LimitReader(f, 0)
