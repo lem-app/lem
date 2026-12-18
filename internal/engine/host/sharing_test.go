@@ -266,7 +266,7 @@ func TestControlVersionTwo(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 2 3 4 5]" || hello.V != 1 {
+	if fmt.Sprint(hello.Proto) != "[1 2 3 4 5 6]" || hello.V != 1 {
 		t.Fatalf("hello: proto %v v %d", hello.Proto, hello.V)
 	}
 	snap := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)

@@ -248,6 +248,12 @@ func (m *Machine) Restart() *Machine {
 	return m
 }
 
+func (m *Machine) Update() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
+		wire.VersionUpdate}
+	return m
+}
+
 func App(id string, port int) wire.InventoryItem {
 	published := false
 	return wire.InventoryItem{Ref: wire.Ref{Kind: "app", ID: id}, Label: "vite", CreatedAt: 1, UpdatedAt: 1,

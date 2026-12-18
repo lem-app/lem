@@ -254,6 +254,13 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
 
    Both `cmp` print nothing. Until they do, the release is not finished.
 
+7. **The dashboard's Update**, for a stable release (never a candidate): on the production CP
+   instance set `LEM_ENGINE_RELEASE=vX.Y.Z` in `/etc/lem/lem.env` and run
+   `sudo /opt/lem/deploy/bin/lem-up`. The Machines page then offers the release to machines whose
+   engine is older and can update itself; until this step it offers the release set before, or
+   none. The engine still installs only a signed release newer than its own, whatever the setting
+   says. A candidate is refused there.
+
 Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.
 

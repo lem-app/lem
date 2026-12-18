@@ -135,6 +135,8 @@ const (
 	OpShareGrant OpKind = "share.grant"
 	// Not read-only: its titles send one GET / to each of the owner's own listeners.
 	OpAppDiscover OpKind = "app.discover"
+	// The owner's alone: the engine updates itself to a named release (selfupdate).
+	OpMachineUpdate OpKind = "machine.update"
 )
 
 func (k OpKind) Action() protocol.Action { return protocol.Action(k) }

@@ -214,6 +214,15 @@ export function appCreate(
   return { kind: 'app.create', key: opKey(), target: { kind: 'machine', id: machineId }, args };
 }
 
+export function machineUpdate(machineId: string, version: string): OperationDoc {
+  return {
+    kind: 'machine.update',
+    key: opKey(),
+    target: { kind: 'machine', id: machineId },
+    args: { version: version.replace(/^v/, '') },
+  };
+}
+
 export function appDelete(appId: string): OperationDoc {
   return { kind: 'app.delete', key: opKey(), target: { kind: 'app', id: appId }, args: {} };
 }

@@ -205,6 +205,58 @@
       "version": 3
     },
     {
+      "id": "machine.update-ok",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"}}",
+      "ok": true
+    },
+    {
+      "id": "machine.update-unknown-member",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"},\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "machine.update-missing-key",
+      "name": "machine.update",
+      "json": "{\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"}}",
+      "ok": false
+    },
+    {
+      "id": "machine.update-missing-kind",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"}}",
+      "ok": false
+    },
+    {
+      "id": "machine.update-missing-target",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"args\":{\"version\":\"0.2.2\"}}",
+      "ok": false
+    },
+    {
+      "id": "machine.update-missing-args",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"}}",
+      "ok": false
+    },
+    {
+      "id": "machine.update-case-folded-duplicate",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"},\"Args\":{\"version\":\"0.2.2\"}}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "machine.update-candidate",
+      "name": "machine.update",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2-rc.2\"}}",
+      "ok": true,
+      "note": "a release candidate: the engine starts it only over a candidate of the same version",
+      "version": 6
+    },
+    {
       "id": "app.delete-ok",
       "name": "app.delete",
       "json": "{\"key\":\"opkey-8\",\"kind\":\"app.delete\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{}}",
@@ -447,6 +499,56 @@
       "ok": false,
       "note": "share.grant is version 2",
       "version": 1
+    },
+    {
+      "id": "machine-update-at-v5",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"version\":\"0.2.2\"}}",
+      "ok": false,
+      "note": "machine.update is version 6",
+      "version": 5
+    },
+    {
+      "id": "machine-update-v-prefix",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"version\":\"v0.2.2\"}}",
+      "ok": false,
+      "note": "the version has no v"
+    },
+    {
+      "id": "machine-update-latest",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"version\":\"latest\"}}",
+      "ok": false,
+      "note": "always a named version: the engine installs what the owner was shown"
+    },
+    {
+      "id": "machine-update-no-version",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{}}",
+      "ok": false,
+      "note": "the version is required"
+    },
+    {
+      "id": "machine-update-url",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"version\":\"0.2.2\",\"from\":\"https://example.com/\"}}",
+      "ok": false,
+      "note": "no source: the engine fetches from its own release URL"
+    },
+    {
+      "id": "machine-update-downgrade-flag",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m\"},\"args\":{\"version\":\"0.2.2\",\"allow_downgrade\":true}}",
+      "ok": false,
+      "note": "no downgrade, and no flag for one"
+    },
+    {
+      "id": "machine-update-on-terminal",
+      "name": "machine.update",
+      "json": "{\"key\":\"k\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"version\":\"0.2.2\"}}",
+      "ok": false,
+      "note": "the target is the machine"
     },
     {
       "id": "app-discover-at-v2",

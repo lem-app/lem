@@ -687,6 +687,7 @@ var versionNames = map[int]string{
 	VersionDiscovery:  "app discovery",
 	VersionAppSharing: "sharing apps",
 	VersionRestart:    "the ICE restart",
+	VersionUpdate:     "updating the engine from the dashboard",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

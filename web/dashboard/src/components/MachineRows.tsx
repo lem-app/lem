@@ -6,7 +6,9 @@ import type { MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { Badge } from '@/components/ui/card';
+import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
+import { canUpdate } from '@/lib/machine-update';
 import { machinePath, navigate } from '@/lib/router';
 import { cn, since } from '@/lib/utils';
 
@@ -35,11 +37,25 @@ export function EngineVersion({ m, className }: { m: MachineSummary; className?:
   const { session } = useLem();
   const text = engineVersionText(m.engine_version);
   if (m.status === 'revoked' || text === null) return null;
-  const behind = engineStanding(m.engine_version, session.latest_engine_version) === 'behind';
+  // Beside the Update button the badge would say it twice.
+  const behind =
+    engineStanding(m.engine_version, session.latest_engine_version) === 'behind' &&
+    !(m.online && canUpdate(m, session.latest_engine_version));
   return (
-    <span className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', className)}>
-      <span className="truncate">Engine {text}</span>
-      {behind && <Badge variant="outline">Update available</Badge>}
+    <span
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground',
+        className,
+      )}
+    >
+      <span className="whitespace-nowrap">Engine {text}</span>
+      {/* Plain text: an outlined pill here reads as a button. */}
+      {behind && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="whitespace-nowrap">Update available</span>
+        </>
+      )}
     </span>
   );
 }
@@ -55,6 +71,9 @@ export function MachineRows({
   label?: string;
   className?: string;
 }) {
+  const { session } = useLem();
+  // One column for every row's button, so the columns stay under their heads.
+  const slot = machines.some((m) => canUpdate(m, session.latest_engine_version));
   return (
     <div
       className={cn(
@@ -67,6 +86,7 @@ export function MachineRows({
         className={cn(
           'hidden border-b border-border bg-subtle px-4 py-2 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground',
           columns,
+          slot && 'sm:pr-[6.5rem]',
         )}
       >
         <span>Machine</span>
@@ -78,11 +98,11 @@ export function MachineRows({
           const href = machinePath(m.machine_id);
           const revoked = m.status === 'revoked';
           return (
-            <li key={m.machine_id}>
+            <li key={m.machine_id} className="flex flex-wrap items-center">
               <a
                 href={href}
                 className={cn(
-                  'group flex items-center gap-3.5 px-4 py-3 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  'group flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   columns,
                 )}
                 onClick={(e) => {
@@ -102,7 +122,7 @@ export function MachineRows({
                   >
                     {revoked ? <ProhibitIcon className="size-4" /> : <HardDrivesIcon className="size-4" />}
                   </span>
-                  <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className={cn('truncate font-medium', revoked && 'text-muted-foreground')}>
                       {m.alias}
                     </span>
@@ -111,7 +131,7 @@ export function MachineRows({
                   </span>
                 </span>
                 <MachineStatus m={m} className="max-sm:hidden" />
-                <span className="flex w-14 shrink-0 items-center justify-end gap-1 text-sm text-muted-foreground group-hover:text-foreground">
+                <span className="flex w-4 shrink-0 items-center justify-end sm:w-14 gap-1 text-sm text-muted-foreground group-hover:text-foreground">
                   <span className="max-sm:sr-only">View</span>
                   <CaretRightIcon
                     className="size-4 transition-transform group-hover:translate-x-0.5"
@@ -119,6 +139,13 @@ export function MachineRows({
                   />
                 </span>
               </a>
+              {/* A phone has no room for a column beside the name: the button takes a line under it. */}
+              {slot && (
+                <span className="flex shrink-0 pr-4 max-sm:order-1 max-sm:-mt-1.5 max-sm:basis-full max-sm:pb-3 max-sm:pl-16 max-sm:empty:hidden sm:w-[5.5rem] sm:justify-end">
+                  {!revoked && <UpdateButton m={m} />}
+                </span>
+              )}
+              <UpdateStatus m={m} className="order-2 -mt-1.5 basis-full pb-3 pl-16 pr-4" />
             </li>
           );
         })}
