@@ -4,6 +4,11 @@
 // Imported first by main.tsx: the address is / before anything else of the shell runs or asks the
 // network.
 
-import { captureAddress, type Landing } from './address';
+import { savePrefs } from '@/runtime/term-look';
+import { captureAddress, readLook, type Landing } from './address';
 
+const look = readLook(location);
 export const landing: Landing = captureAddress(location, history);
+// Kept in this origin's storage, where everything that draws a terminal here reads it; a start
+// without one keeps what was kept last.
+if (look !== null) savePrefs(look);

@@ -7,6 +7,8 @@
 
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
+import { takeLook } from '@/runtime/look-fragment';
+import type { LookPrefs } from '@/runtime/term-look';
 
 export type Landing =
   | { kind: 'start'; w: string | null }
@@ -56,7 +58,8 @@ function loneCode(hash: string): string | null {
 
 export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>): Landing {
   const p = loc.pathname;
-  if (p === START_PATH) return { kind: 'start', w: members(loc.hash, { w: 'id16' })?.w ?? null };
+  if (p === START_PATH)
+    return { kind: 'start', w: members(takeLook(loc.hash).rest, { w: 'id16' })?.w ?? null };
   if (p === LAND_PATH) {
     const m = members(loc.hash, { i: 'id16', c: 'b64_32' });
     // A code found in a fragment not exactly the CP's is still burnt, so it is dead at once.
@@ -74,4 +77,10 @@ export function captureAddress(
   const found = readAddress(loc);
   if (loc.pathname !== '/' || loc.search !== '' || loc.hash !== '') hist.replaceState(null, '', '/');
   return found;
+}
+
+// The appearance the dashboard handed over with a start, checked as storage is; read before
+// captureAddress takes the fragment away.
+export function readLook(loc: Pick<Location, 'pathname' | 'hash'>): LookPrefs | null {
+  return loc.pathname === START_PATH ? takeLook(loc.hash).look : null;
 }

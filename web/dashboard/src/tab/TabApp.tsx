@@ -3,7 +3,13 @@
 
 // Every name is the control plane's, set as text, never markup and never a frame's.
 
-import { ArrowSquareOutIcon, DotsThreeIcon, UsersIcon, UsersThreeIcon } from '@phosphor-icons/react';
+import {
+  ArrowSquareOutIcon,
+  DotsThreeIcon,
+  PaletteIcon,
+  UsersIcon,
+  UsersThreeIcon,
+} from '@phosphor-icons/react';
 import {
   useCallback,
   useEffect,
@@ -17,6 +23,7 @@ import {
 import type { PresenceEntry, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { Dot, LemLogo } from '@/components/brand';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
+import { AppearancePanel } from '@/components/TerminalAppearance';
 import { ROLE_ICON, Text } from '@/components/sharing/bits';
 import { GuestMarker, personName, roleWord } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
@@ -556,6 +563,8 @@ function Bar({
   );
   const down = snap.status !== 'open' && !connecting(snap);
   const [dialog, setDialog] = useState(false);
+  // Open with whether the keys go back to the frame as it closes.
+  const [look, setLook] = useState<{ back: boolean } | null>(null);
   // Read at pointerdown, before the press moves the keys to the button.
   const had = useRef(false);
   const keys = useRef(false);
@@ -651,7 +660,12 @@ function Bar({
         )}
         <Account me={me} className={ACCOUNT_CAP} />
         <WorkspaceLink href={workspacesHref(workspace, me)} className="hidden sm:inline-flex" />
-        <More hideWide={!copyRow} people={people.length} keys={shell}>
+        <More
+          hideWide={!copyRow && me.kind !== 'terminal'}
+          people={people.length}
+          keys={shell}
+          appearance={me.kind === 'terminal' ? (back) => setLook({ back }) : null}
+        >
           <p className="truncate px-2 py-1 font-medium sm:hidden" data-testid="tab-more-account">
             {accountName(me)}
           </p>
@@ -700,6 +714,19 @@ function Bar({
             </a>
           </Button>
         </More>
+        {look !== null && (
+          // Kept in this tab's own origin: its terminal and every later one opened here draw it.
+          <AppearancePanel
+            close={() => {
+              setLook(null);
+              if (look.back)
+                keysBack(
+                  () => shell.frame,
+                  () => shell.giveKeys(),
+                );
+            }}
+          />
+        )}
       </span>
     </header>
   );
@@ -715,13 +742,15 @@ function More({
   hideWide,
   people,
   keys,
+  appearance,
 }: {
   children: ReactNode;
   hideWide: boolean;
   people: number;
   keys: Pick<TabShell, 'frame' | 'giveKeys'>;
+  appearance: ((back: boolean) => void) | null;
 }) {
-  const { open, close, press } = useBarPanel(keys);
+  const { open, close, hand, press } = useBarPanel(keys);
   return (
     <span className={cn('relative flex', hideWide && 'sm:hidden')}>
       <Button
@@ -746,6 +775,18 @@ function More({
       </Button>
       <Popover open={open} onClose={close} testId="tab-more-panel" backdropTestId="tab-more-backdrop">
         {children}
+        {appearance !== null && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="justify-start"
+            data-testid="tab-more-appearance"
+            onClick={() => appearance(hand())}
+          >
+            <PaletteIcon aria-hidden="true" />
+            Appearance
+          </Button>
+        )}
       </Popover>
     </span>
   );
@@ -766,6 +807,14 @@ function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
       () => keys.giveKeys(),
     );
   }, [keys]);
+  // Closed for another panel, which the keys go to: whether they would have gone back is its to
+  // keep.
+  const hand = useCallback(() => {
+    setOpen(false);
+    const b = back.current;
+    back.current = false;
+    return b;
+  }, []);
   const press = {
     'aria-expanded': open,
     onPointerDown: () => {
@@ -782,7 +831,7 @@ function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
       setOpen(true);
     },
   };
-  return { open, close, press };
+  return { open, close, hand, press };
 }
 
 export const PER_PERSON_STEP = 'Close one of them, then reconnect.';

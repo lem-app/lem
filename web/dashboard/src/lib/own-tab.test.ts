@@ -3,7 +3,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { originCore } from '@lem/runtime/lem-label.js';
+import { decodeLook, encodeLook } from '@/runtime/look-fragment';
 import { forgetWorkspaces } from '@/runtime/persist';
+import { DEFAULT_PREFS, resetLookStore, savedPrefs, savePrefs } from '@/runtime/term-look';
 import {
   captureTabOpen,
   forgetIntents,
@@ -43,6 +45,7 @@ const CFG = { originSuffix: 'lemhost.test', originPort: '' };
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  resetLookStore();
 });
 afterEach(() => {
   resetTabOpen();
@@ -199,17 +202,19 @@ describe('the Workspace’s intent', () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it('opens the shell’s start page with its w, no opener, in the click', () => {
+  it('opens the shell’s start page with its w and the kept look, no opener, in the click', () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
+    savePrefs({ ...DEFAULT_PREFS, theme: 'solarized-light' });
     openOwnTab(localStorage, LABEL, 'u_1', { originSuffix: 'lemhost.test', originPort: '8443' }, 5);
     expect(open).toHaveBeenCalledTimes(1);
     const url = open.mock.calls[0]?.[0] ?? '';
     const m =
-      /^https:\/\/tabcdefghijklmnopqrst\.lemhost\.test:8443\/__lem\/tab\/start#w=([A-Za-z0-9_-]{22})$/.exec(
+      /^https:\/\/tabcdefghijklmnopqrst\.lemhost\.test:8443\/__lem\/tab\/start#w=([A-Za-z0-9_-]{22})&look=([A-Za-z0-9_.-]+)$/.exec(
         url,
       );
     expect(m).not.toBeNull();
     expect(takeIntent(localStorage, m?.[1] ?? '', LABEL, 'u_1', 6)).toBe(true);
+    expect(decodeLook(m?.[2] ?? '')?.theme).toBe('solarized-light');
   });
 
   it('an intent that moves a pane says so, and only as move: true', () => {
@@ -267,7 +272,9 @@ describe('the Workspace’s intent', () => {
   it('opens with no w (the confirm page then) where storage refuses', () => {
     const open = vi.spyOn(tabNav, 'open').mockImplementation(() => {});
     openOwnTab(null, LABEL, 'u_1', CFG);
-    expect(open).toHaveBeenCalledWith(`https://${LABEL}.lemhost.test/__lem/tab/start`);
+    expect(open).toHaveBeenCalledWith(
+      `https://${LABEL}.lemhost.test/__lem/tab/start#look=${encodeLook(savedPrefs())}`,
+    );
   });
 
   it('the window is opened with noopener and noreferrer', () => {
