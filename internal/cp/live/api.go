@@ -299,8 +299,9 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.NotFound(w)
 		return
 	}
-	// The one version this control plane asks for is its own release: the release steps put
-	// the control plane on a release before any machine takes its engine.
+	// The one version this control plane asks for is the release it offers: the deploy's
+	// engine_release, else its own release version. The release steps put the control plane
+	// on a release before any machine takes its engine.
 	if u, ok := doc.(*wire.MachineUpdate); ok && (h.engineRelease == "" || u.Args.Version != h.engineRelease) {
 		httpx.Problem(w, "bad_request")
 		return
@@ -309,7 +310,9 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Problem(w, "rate_limited")
 		return
 	}
-	if kind == "machine.update" && !h.updatesMachine.Allow(req.MachineID, now) {
+	// Counted once relayed (below): a request refused here or never sent does not use up the
+	// machine's allowance. This check only refuses early.
+	if kind == "machine.update" && h.updatesMachine.Exceeded(req.MachineID, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -351,14 +354,36 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if f := h.beforeOpSend.Load(); f != nil {
 		(*f)(a)
 	}
-	if !a.p.send(&wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
-		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}) {
+	msg := &wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
+		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}
+	if problem := h.sendOp(a, kind, req.MachineID, now, msg); problem != "" {
 		h.dropOp(o)
-		httpx.Problem(w, "unavailable")
+		httpx.Problem(w, problem)
 		return
 	}
 	h.capOps(o)
 	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: key})
+}
+
+// A machine.update is counted against the machine's allowance only once sent, with the check,
+// the send and the count under one lock so that concurrent requests cannot pass the limit.
+func (h *Hub) sendOp(a *engineSession, kind, machineID string, now time.Time, msg *wire.OperationRequestMsg) string {
+	if kind != "machine.update" {
+		if !a.p.send(msg) {
+			return "unavailable"
+		}
+		return ""
+	}
+	h.updateSend.Lock()
+	defer h.updateSend.Unlock()
+	if h.updatesMachine.Exceeded(machineID, now) {
+		return "rate_limited"
+	}
+	if !a.p.send(msg) {
+		return "unavailable"
+	}
+	h.updatesMachine.Add(machineID, now)
+	return ""
 }
 
 // Runs after the record is stored, so either the sign-out scan sees the record

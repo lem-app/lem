@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The machine decides: the dashboard asks it to update to the release the control plane runs,
+// The machine decides: the dashboard asks it to update to the release the control plane offers,
 // and learns the result from the version the machine reports once its engine is back. A
 // machine whose installer fails rolls back and comes back on its old version, which the
 // dashboard cannot tell from one still updating until the wait runs out.

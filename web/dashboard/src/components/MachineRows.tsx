@@ -49,7 +49,13 @@ export function EngineVersion({ m, className }: { m: MachineSummary; className?:
       )}
     >
       <span className="whitespace-nowrap">Engine {text}</span>
-      {behind && <Badge variant="outline">Update available</Badge>}
+      {/* Plain text: an outlined pill here reads as a button. */}
+      {behind && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="whitespace-nowrap">Update available</span>
+        </>
+      )}
     </span>
   );
 }

@@ -9,7 +9,7 @@ import { D, RES, cpState, setHooks, signIn } from '../lib/rt.ts';
 
 const ALPHA = RES.termA.machine;
 
-test('the Update button asks the machine for the release the control plane runs, and the row follows it', async ({ page }) => {
+test('the Update button asks the machine for the release the control plane offers, and the row follows it', async ({ page }) => {
   await signIn(page, 'u1', '/machines');
   await setHooks(page, [`engine:${ALPHA}:lem-0.2.2`, 'latest:v0.2.3']);
   await page.goto(`${D}/machines`);

@@ -124,3 +124,29 @@ func TestMachineUpdateEngineRelease(t *testing.T) {
 		}
 	}
 }
+
+// A request that never reached the machine does not use up its allowance: a machine offline
+// for a while can still be updated as soon as it is back.
+func TestMachineUpdateOfflineNotCounted(t *testing.T) {
+	parallel(t)
+	w := updateWorld(t, "0.2.2", allProto)
+	w.ctl.Close()
+	eventually(t, "offline", func() bool { return !w.h.Core.Hub.Online(w.m.ID) })
+	for i := 0; i <= live.UpdatesPerMachine; i++ {
+		if r := postOp(w.b, w.m.ID, updateDoc("uk-off", w.m.ID, "0.2.2")); r.Error() != "unavailable" {
+			t.Fatalf("offline request %d: %d %s", i, r.Status, r.Body)
+		}
+	}
+	ctl := w.m.Connect(t, w.h)
+	defer ctl.Close()
+	eventually(t, "online", func() bool { return w.h.Core.Hub.Online(w.m.ID) })
+	for i := 0; i < live.UpdatesPerMachine; i++ {
+		if r := postOp(w.b, w.m.ID, updateDoc("uk-on", w.m.ID, "0.2.2")); r.Status != http.StatusAccepted {
+			t.Fatalf("back online, request %d: %d %s", i, r.Status, r.Body)
+		}
+		cptest.Expect[wire.OperationRequestMsg](t, ctl, wait)
+	}
+	if r := postOp(w.b, w.m.ID, updateDoc("uk-on", w.m.ID, "0.2.2")); r.Error() != "rate_limited" {
+		t.Errorf("past %d relayed: %d %s", live.UpdatesPerMachine, r.Status, r.Body)
+	}
+}
