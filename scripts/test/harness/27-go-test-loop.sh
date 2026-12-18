@@ -15,14 +15,14 @@ not_called() { ! grep -qF -- "$1" "$FAKE/calls"; }
 gorun
 check "go-test: no arguments: the full run (vet, darwin, node, race, test keys)" \
   bash -c 'for s in "go vet ./..." "go test -c -o" "node --test" "go test -race -count=1" \
-    "-tags lem_testkeys ./internal/release" "go test -count=1 \"\$@\" ./..."; do grep -qF -- "$s" "$1" || exit 1; done' _ "$FAKE/calls"
+    "-tags lem_testkeys ./internal/release" "go test -count=1 -timeout \"\$TEST_TIMEOUT\" \"\$@\" ./..."; do grep -qF -- "$s" "$1" || exit 1; done' _ "$FAKE/calls"
 check "go-test: no arguments: no inner loop" not_called "inner loop"
 gorun -v
 check "go-test: flags without a selection: still the full run" called "go vet ./..."
 gorun -run TestFoo ./internal/cp/
 check "go-test: -run and a package: the inner loop, saying what it skipped" called "skipped gofmt, go vet, darwin/arm64"
 check "go-test: the inner loop runs no vet" not_called "go vet ./..."
-check "go-test: the inner loop keeps -count=1" called 'go test -count=1 "$@"'
+check "go-test: the inner loop keeps -count=1" called 'go test -count=1 -timeout "$TEST_TIMEOUT" "$@"'
 check "go-test: the inner loop tests the named package, not ./..." \
   grep -q -- ' go-test -run TestFoo \./internal/cp/$' "$FAKE/calls"
 gorun -run TestFoo
@@ -116,7 +116,7 @@ gofull() { # environment assignments for the run
 gofull
 check "go-test: the full run's darwin links, all passing: the run goes on to the tests" \
   bash -c '[ "$(grep -c "^go test -c -o" /tmp/gocalls)" = 2 ] && grep -q "test binaries linked: 2 packages" /tmp/gorun.out &&
-    grep -qx "go test -count=1 ./..." /tmp/gocalls'
+    grep -qx "go test -count=1 -timeout 30m ./..." /tmp/gocalls'
 check "go-test: each darwin test binary is deleted once linked" \
   bash -c '[ -s /tmp/golinked ] && while read -r f; do [ ! -e "$f" ] || exit 1; done </tmp/golinked'
 rc=0
