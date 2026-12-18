@@ -240,8 +240,12 @@ func echo(t *testing.T, term *Terminal, mark string) {
 	}
 }
 
+// A stopped terminal keeps its name, so each run of the test names its own.
+var quotaRuns atomic.Int32
+
 func TestRelayQuotaPerUser(t *testing.T) {
 	setup(t)
+	run := quotaRuns.Add(1)
 	b := aliceFor(t)
 	sig := b.Signal()
 	m := world.machines["a"]
@@ -252,7 +256,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	}
 	openWith := func(transport string, forced bool) (relayed, error) {
 		n++
-		id := tempTerminal(t, sig, m, fmt.Sprintf("quota-%d", n))
+		id := tempTerminal(t, sig, m, fmt.Sprintf("quota-%d-%d", run, n))
 		c, err := sig.Connect(m, id, ConnOpts{Transport: transport, RelayOnly: transport == "relay" || forced})
 		if err != nil {
 			return relayed{}, err
@@ -265,7 +269,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 		return relayed{c, term}, nil
 	}
 	open := func(transport string) (relayed, error) { return openWith(transport, false) }
-	cred := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-mint"))
+	cred := mintCred(t, b, m, tempTerminal(t, sig, m, fmt.Sprintf("quota-mint-%d", run)))
 	// The CP's TTL under the relay allowance is 1 minute, shorter than the polls.
 	poll := func() relayCred { return selfMinted(t, cred.Server, handleOf(t, cred.User), 10*time.Minute) }
 	// An earlier run's leftovers expire.
@@ -359,7 +363,7 @@ func TestRelayQuotaPerUser(t *testing.T) {
 	if len(conns) < relayPanes {
 		t.Errorf("one user held %d relay-only connections at once under user-quota %d, want at least %d", len(conns), userQuota, relayPanes)
 	}
-	fresh := mintCred(t, b, m, tempTerminal(t, sig, m, "quota-fresh"))
+	fresh := mintCred(t, b, m, tempTerminal(t, sig, m, fmt.Sprintf("quota-fresh-%d", run)))
 	if handleOf(t, fresh.User) != handleOf(t, cred.User) {
 		t.Fatalf("alice's credentials carry the handles %s and %s", handleOf(t, cred.User), handleOf(t, fresh.User))
 	}
