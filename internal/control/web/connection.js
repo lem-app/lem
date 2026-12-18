@@ -42,6 +42,9 @@ export const PROXY_MAX_STREAMS = SESSION_MAX_STREAMS - 16;
 // A busy reset with none of this frame's requests open has no end of one to wait for: the slots are
 // another frame's or a guest's.
 const BUSY_RETRY_MS = 250;
+// How long a request that came while the channel was not open waits for it (resume) before it is
+// refused. Inside label-sw.js's 30 s answer deadline, so the page gets this frame's answer.
+const OPEN_WAIT_MS = 10000;
 
 // label-sw.js holds itself KEEPALIVE_HOLD_MS (25s) per keepalive; this must come round well inside
 // that.
@@ -533,6 +536,8 @@ export class ProxyRequests {
         this.pending = new Map();
         // In arrival order; each holds no stream until begin().
         this.queue = [];
+        // Came while the channel was not open: each waits for resume() (start).
+        this.held = [];
         // Lowered to what the engine took when it refused one, raised again with each answer.
         this.limit = PROXY_MAX_STREAMS;
         this.retryTimer = 0;
@@ -563,12 +568,6 @@ export class ProxyRequests {
         const { method, url, headers, hasBody, contentLength, attributed } = data;
         if (this.debug) console.log(`[Connection] Received proxy request: ${method} ${new URL(url).pathname}, DC state: ${this.swsp.state}`);
 
-        if (!this.swsp.open) {
-            console.warn('[Connection] Data channel not open, rejecting request');
-            responsePort.postMessage({ type: 'proxy_error', message: 'Data channel not open' });
-            return;
-        }
-
         const parsed = new URL(url);
         const fullPath = parsed.pathname + parsed.search;
         if (parsed.origin !== location.origin || !isSynPath(fullPath) || !isMethod(method)) {
@@ -578,7 +577,32 @@ export class ProxyRequests {
 
         const entry = { data, responsePort, fullPath, early: [] };
         this.wait(entry);
+        // The channel can read as not open with the session open (seen on Chromium, just after it
+        // opened): a refusal then was the content frame's first load, an error page for good. The
+        // request waits for resume() instead, sending nothing meanwhile, and is refused only if
+        // the channel does not read open in time.
+        if (!this.swsp.open) {
+            entry.held = setTimeout(() => {
+                const i = this.held.indexOf(entry);
+                if (i < 0) return;
+                this.held.splice(i, 1);
+                console.warn('[Connection] Data channel not open, rejecting request');
+                responsePort.postMessage({ type: 'proxy_error', message: 'Data channel not open' });
+            }, OPEN_WAIT_MS);
+            this.held.push(entry);
+            return;
+        }
         this.queue.push(entry);
+        this.pump();
+    }
+
+    // The session is open: the requests that came while the channel was not go out, in order.
+    resume() {
+        if (!this.swsp.open || this.held.length === 0) return;
+        for (const entry of this.held.splice(0)) {
+            clearTimeout(entry.held);
+            this.queue.push(entry);
+        }
         this.pump();
     }
 
@@ -588,6 +612,11 @@ export class ProxyRequests {
             if (event.data?.type !== 'proxy_cancel') return entry.early.push(event.data);
             const i = this.queue.indexOf(entry);
             if (i >= 0) this.queue.splice(i, 1);
+            const h = this.held.indexOf(entry);
+            if (h >= 0) {
+                clearTimeout(entry.held);
+                this.held.splice(h, 1);
+            }
         };
     }
 
