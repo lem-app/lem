@@ -34,6 +34,9 @@ type holderStatus struct {
 	Error    string `json:"error,omitempty"`
 	Starts   int    `json:"starts"`
 	Since    int64  `json:"since"` // Unix ms, wall clock, display only
+	// What this engine would use that the holder answering does not offer: an older one that
+	// an update left running. lem update reads it to say the holder wants a restart.
+	Lacks []string `json:"lacks,omitempty"`
 }
 
 var executable = os.Executable
@@ -67,10 +70,14 @@ func newHolderSupervisor(logger *log.Logger, dir *devstate.Dir, l install.Layout
 		Starter: st,
 		Logf:    func(format string, args ...any) { say(logger, format, args...) },
 		OnState: func(s ptyholder.State) {
-			b, err := json.Marshal(holderStatus{
+			hs := holderStatus{
 				PID: os.Getpid(), Phase: string(s.Phase), Holder: s.Info.PID, Protocol: s.Info.V,
 				Error: display.Line(s.Err), Starts: s.Starts, Since: s.Since.UnixMilli(),
-			})
+			}
+			if s.Phase == ptyholder.PhaseAnswers {
+				hs.Lacks = s.Info.Lacks()
+			}
+			b, err := json.Marshal(hs)
 			if err == nil {
 				err = dir.WriteFile(holderStatusFile, b)
 			}

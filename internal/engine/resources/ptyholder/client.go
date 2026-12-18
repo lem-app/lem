@@ -229,6 +229,20 @@ func (c *Client) takesFolders(ctx context.Context) bool {
 	return err == nil && info.Folders
 }
 
+// oldForFolders says whether the holder answers and does not answer msgFolder: one that an
+// update left running from an older release. A holder that does not answer is not old.
+func (c *Client) oldForFolders(ctx context.Context) bool {
+	i := c.last.Load()
+	if i == nil {
+		info, err := c.Hello(ctx)
+		if err != nil {
+			return false
+		}
+		i = &info
+	}
+	return !i.Folders
+}
+
 func (c *Client) Stats(ctx context.Context) (Stats, error) {
 	var s Stats
 	_, err := c.call(ctx, msgStats, struct{}{}, &s)

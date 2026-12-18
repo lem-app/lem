@@ -446,6 +446,25 @@ export function synFiles(payload) {
     }
 }
 
+// The SYN reply of the owner's typing attachment says files are off only because the machine's
+// terminal service is older than its engine: its restart, not an update, brings them.
+export function synFilesRestart(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files !== true && v.files_restart === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Why the Files panel does not open: nowhere to browse here, a terminal service to restart, or
+// an engine from before files.
+export function noFilesNote(here, restart) {
+    if (!here) return 'Files are not available here';
+    return restart ? "Restart Lem's terminal service on this machine to browse its files"
+        : 'Update Lem Engine on this machine to browse its files';
+}
+
 // The engine writes a dropped file only in the folder the page showed, which the file's SYN
 // then names. An engine that does not say so takes no such member, and is sent none.
 export function synFolderChecked(payload) {
@@ -3661,8 +3680,7 @@ function terminal(frame, trip, early) {
     }
     function openFiles() {
         if (!listOn()) {
-            say(viewMode || stream === null || !stream.opened ? 'Files are not available here'
-                : 'Update Lem Engine on this machine to browse its files');
+            say(noFilesNote(!viewMode && stream !== null && stream.opened, stream?.filesRestart === true));
             return;
         }
         if (!filesOpen()) {
@@ -5534,6 +5552,7 @@ function terminal(frame, trip, early) {
                     stream.read = !viewMode && synRead(f.payload);
                     stream.list = stream.read && synList(f.payload);
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
+                    stream.filesRestart = !viewMode && synFilesRestart(f.payload);
                 }
                 stream.opened = true;
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);

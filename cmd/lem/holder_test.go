@@ -418,3 +418,42 @@ func TestEngineHasItsHolderStartedForTerminals(t *testing.T) {
 		}
 	}
 }
+
+// A holder an update left running from an older release answers and lacks what this engine
+// would use: holder.json names it, so lem update can say the holder wants a restart.
+func TestEngineRecordsWhatTheHolderLacks(t *testing.T) {
+	stateHome(t)
+	rt, err := os.MkdirTemp("", "lemrt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(rt) })
+	t.Setenv("XDG_RUNTIME_DIR", rt)
+	if installOS != "" {
+		t.Skip("the fake holder is placed where a Linux holder listens")
+	}
+	dir, err := openState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layoutFrom(environment())
+	for _, c := range []struct {
+		info ptyholder.Info
+		want []string
+	}{
+		{ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion}, []string{"folders"}},
+		{ptyholder.Info{V: ptyholder.Version, PID: 4712, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true}, nil},
+	} {
+		_ = os.Remove(l.HolderSock())
+		fakeHolder(t, l.HolderSock(), holderFrame(32, c.info))
+		sup := newHolderSupervisor(log.New(io.Discard, "", 0), dir, l, nil)
+		if err := sup.Ensure(context.Background()); err != nil {
+			t.Fatalf("a holder that answers: %v", err)
+		}
+		b, err := dir.ReadFile(holderStatusFile, 16<<10)
+		var hs holderStatus
+		if err != nil || json.Unmarshal(b, &hs) != nil || hs.Phase != "answers" || hs.Holder != c.info.PID || !slices.Equal(hs.Lacks, c.want) {
+			t.Errorf("holder.json: %s, %v; want lacks %q", b, err, c.want)
+		}
+	}
+}

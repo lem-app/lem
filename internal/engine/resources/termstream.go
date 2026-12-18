@@ -30,6 +30,10 @@ import (
 // CarriesFiles says whether this attachment's page may put files on the machine.
 func (s *TermStream) CarriesFiles() bool { return s.files }
 
+// FilesNeedRestart says whether this attachment's page would take files once the terminal
+// service is restarted.
+func (s *TermStream) FilesNeedRestart() bool { return s.filesRestart }
+
 type subscriber interface {
 	View(ctx context.Context, id string, guest bool) (*ptyholder.View, error)
 	Type(ctx context.Context, id string, guest bool) (*ptyholder.Typist, error)
@@ -107,6 +111,8 @@ type TermStream struct {
 	// The owner's, typing, on a holder that can say where the terminal is: its page may put
 	// files on the machine through it (files.go).
 	files bool
+	// The owner's, typing, without files only because the holder is too old to say where.
+	filesRestart bool
 	// A typist whose frame draws the terminal at the terminal's size, as a view does, and so
 	// is told that size (tag 7) before what is drawn at it, its first snapshot included. It
 	// shows plainly that its window is not the terminal's size, so it is told so (NoticeSizeOff)

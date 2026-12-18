@@ -117,6 +117,41 @@ func (e *echoTerminal) CarriesFiles() bool {
 	return ok
 }
 
+// Only a test that asks has the fake's terminals wait for the holder's restart.
+var wantsRestart sync.Map
+
+func (e *echoTerminal) FilesNeedRestart() bool {
+	_, ok := wantsRestart.Load(e.r)
+	return ok
+}
+
+// Files off only because the holder is old: the owner's reply says its restart brings them,
+// and a guest's says nothing of it.
+func TestTerminalReplySaysTheHolderWantsARestart(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{cp: sharingCP})
+	wantsRestart.Store(h.res, true)
+	b := h.establish(browserOpts{res: trmA})
+	resp, reset := b.open(1, terminalSYN(trmA))
+	if reset != nil {
+		t.Fatalf("terminal: %+v", reset)
+	}
+	var reply synReply
+	if err := json.Unmarshal(resp.Payload, &reply); err != nil || reply.Files || !reply.FilesRestart {
+		t.Fatalf("the owner's terminal SYN reply %q does not say the holder wants a restart", resp.Payload)
+	}
+	h.share(protocol.RoleTerminalTypist, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)})
+	resp, reset = g.open(1, terminalSYN(trmA))
+	if reset != nil {
+		t.Fatalf("typist control: %+v", reset)
+	}
+	reply = synReply{}
+	if len(resp.Payload) > 0 && json.Unmarshal(resp.Payload, &reply) != nil || reply.FilesRestart {
+		t.Fatalf("a guest's terminal SYN reply %q speaks of the holder", resp.Payload)
+	}
+}
+
 func fileSYN(res string, size int) string {
 	return fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":%q,"name":"shot.png","size":%d}`, res, fakeFolder, size)
 }

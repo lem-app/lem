@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/provider"
+	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -535,7 +536,7 @@ func TestGuestPutsNoFile(t *testing.T) {
 	if g := e.guestAttach(id, shrB, typist, provider.AttachControl); g.CarriesFiles() {
 		t.Fatal("a guest's attachment says it takes files")
 	}
-	if s, _ := e.attach(id); !s.CarriesFiles() {
+	if s, _ := e.attach(id); !s.CarriesFiles() || s.FilesNeedRestart() {
 		t.Fatal("the owner's typing attachment does not say it takes files")
 	}
 }
@@ -549,5 +550,31 @@ func TestFileOverTheLimitIsRefused(t *testing.T) {
 	}
 	if got := names(t, home); len(got) != 0 {
 		t.Fatalf("the folder holds %q", got)
+	}
+}
+
+// A holder too old to say where a terminal works.
+type oldHolder struct{ *ptyholder.Provider }
+
+func (oldHolder) TakesFolders(context.Context) bool       { return false }
+func (oldHolder) FoldersNeedRestart(context.Context) bool { return true }
+
+// Behind a holder an update left running, the owner's typing attachment takes no files and
+// says that the holder's restart brings them; a guest's says neither.
+func TestFilesWaitForTheHoldersRestart(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.terminals = func() provider.TerminalProvider { return oldHolder{e.hold.Provider()} }
+	e.restart()
+	id := e.createTerminal("old")
+	if s, _ := e.attach(id); s.CarriesFiles() || !s.FilesNeedRestart() {
+		t.Fatalf("the owner's attachment: files %v, restart %v", s.CarriesFiles(), s.FilesNeedRestart())
+	}
+	typist := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}
+	if e.grantShare(shrB, id, typist.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	if g := e.guestAttach(id, shrB, typist, provider.AttachControl); g.CarriesFiles() || g.FilesNeedRestart() {
+		t.Fatal("a guest's attachment was told of files")
 	}
 }
