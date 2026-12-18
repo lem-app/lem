@@ -41,7 +41,7 @@ test('the appearance panel over a live terminal, and Settings', async ({ page })
     await page.screenshot({ path: `${OUT}/appearance-${w}-latte.png` });
     await p.getByLabel('Theme', { exact: true }).selectOption({ label: 'Tokyo Night' });
     await p.getByLabel('Padding', { exact: true }).fill('16');
-    await p.getByText('Colours', { exact: true }).click();
+    await p.getByText('Colors', { exact: true }).click();
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${OUT}/appearance-${w}-tokyo-colours.png` });
     await p.getByRole('button', { name: 'Cancel' }).click();
