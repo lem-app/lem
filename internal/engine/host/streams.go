@@ -64,6 +64,9 @@ type synReply struct {
 	// The owner's typing attachment: its page may put files on the machine through this
 	// terminal, on streams of type "file" (files.go).
 	Files bool `json:"files,omitempty"`
+	// With files, the page may also read a file through this terminal, on streams of type
+	// "read" (read.go): a path in its output.
+	Read bool `json:"read,omitempty"`
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -218,6 +221,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	if f, ok := ts.(terminalFiles); ok && h.mode != AttachView && !h.hc.guest() && f.CarriesFiles() {
 		reply.Files = true
+		reply.Read = true
 	}
 	// Tag 7 only after the reply (synSent).
 	synSent := make(chan struct{})
