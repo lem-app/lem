@@ -224,7 +224,7 @@ func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string
 	l.OS = d.goos
 	return &install.Installer{
 		Layout: l, Env: d.env, EUID: d.euid,
-		Arch: runtime.GOARCH, Version: version, Self: d.self, Keys: d.keys,
+		Arch: runtime.GOARCH, Self: d.self, Keys: d.keys,
 		Systemd: d.systemd, Runner: d.runner, Host: d.host, Prompt: d.prompt, Clock: d.clock,
 		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
 		DefaultCP: enroll.DefaultCPOrigin,
@@ -378,7 +378,11 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	ks := release.Pinned()
 	switch {
 	case len(args) == 0:
-		fmt.Fprintf(stdout, "lem %s (commit %s)\n", version, commit)
+		v := releaseVersion()
+		if v == "" {
+			v = "unknown"
+		}
+		fmt.Fprintf(stdout, "lem %s (commit %s)\n", v, commit)
 		ids := ks.IDs()
 		if len(ids) == 0 {
 			ids = []string{"none (a development build: it verifies no release)"}

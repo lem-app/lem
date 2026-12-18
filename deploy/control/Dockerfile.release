@@ -28,6 +28,12 @@
 # (a development tree, or a fork) refuses every release
 # (docs/release/README.md). The image's labels record the version, the commit, the
 # manifest's SHA-256 and the tarball's.
+#
+# The binary carries its commit, not its version (a candidate and the stable
+# release promoted from it are the same bytes): it reads the version from the
+# signed manifest beside it. So lem-control lives in /usr/lib/lem-control/
+# with lem-release.txt and its .minisig, and /usr/local/bin/lem-control is a
+# link to it.
 
 #
 # The image is for the instance's architecture, not the workstation's:
@@ -67,15 +73,18 @@ RUN --network=none set -eu; \
     [ "$got" = "$want" ] || { echo "$t does not match the manifest" >&2; exit 1; }; \
     mkdir -p /x /out; \
     tar -xzf "/release/$t" -C /x --no-same-owner --no-same-permissions; \
-    d="/x/lem-control_${v}_linux_${TARGETARCH}"; \
+    d=/x/lem-control; \
     test -f "$d/lem-control" && test -f "$d/share/dashboard/index.html" && test -d "$d/share/runtime"; \
     case "$TARGETARCH" in amd64) elf="3e 00" ;; arm64) elf="b7 00" ;; *) echo "no image for $TARGETARCH" >&2; exit 1 ;; esac; \
     [ "$(od -An -tx1 -j18 -N2 "$d/lem-control" | tr -s ' ' | sed 's/^ //; s/ $//')" = "$elf" ] \
       || { echo "lem-control in $t is not a linux/$TARGETARCH binary" >&2; exit 1; }; \
+    install -D -m 0755 "$d/lem-control" /out/usr/lib/lem-control/lem-control; \
+    install -m 0644 "$m" /release/lem-release.txt.minisig /out/usr/lib/lem-control/; \
+    mkdir -p /out/usr/local/bin; \
+    ln -s ../../lib/lem-control/lem-control /out/usr/local/bin/lem-control; \
     if [ "$(go env GOARCH)" = "$TARGETARCH" ]; then \
-      "$d/lem-control" version | grep -qxF "lem-control $v (commit $c)"; \
+      /out/usr/local/bin/lem-control version | grep -qxF "lem-control $v (commit $c)"; \
     fi; \
-    install -D -m 0755 "$d/lem-control" /out/usr/local/bin/lem-control; \
     mkdir -p /out/usr/share/lem-control /out/usr/share/doc/lem-control; \
     cp -r "$d/share/dashboard" "$d/share/runtime" /out/usr/share/lem-control/; \
     if [ -d "$d/share/admin" ]; then \

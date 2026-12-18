@@ -29,8 +29,9 @@ ARG DEBIAN_IMAGE
 # (Go cross-compiles), and the image itself runs nothing while it is built,
 # so an arm64 workstation needs no emulation.
 
-# `lem-control version` prints "dev": the version and commit are the
-# image's labels (the signed release's binary carries them: Dockerfile.release).
+# `lem-control version` prints "unknown": the version and commit are the
+# image's labels (the signed release's image keeps its manifest beside the
+# binary, where lem-control reads its version: Dockerfile.release).
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS go-build
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0

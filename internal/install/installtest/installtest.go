@@ -628,7 +628,7 @@ func copyEnv(e map[string]string) map[string]string {
 
 func (m *Machine) Installer() *install.Installer {
 	return &install.Installer{
-		Layout: m.L, Env: m.Env, EUID: os.Geteuid(), Arch: "amd64", Version: "test", Self: filepath.Join(m.L.Lib(), "current", "lem"),
+		Layout: m.L, Env: m.Env, EUID: os.Geteuid(), Arch: "amd64", Self: filepath.Join(m.L.Lib(), "current", "lem"),
 		Keys:    releasetest.KeySet(m.Key),
 		Systemd: m.Sys, Runner: m.Runner, Host: m.Host, Prompt: m.Prompt, Clock: m.Clock, Enroll: m.Enroll, Out: m.Out,
 	}

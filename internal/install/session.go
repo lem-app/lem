@@ -22,13 +22,12 @@ import (
 )
 
 type Installer struct {
-	Layout  Layout
-	Env     map[string]string
-	EUID    int
-	Arch    string
-	Version string
-	Self    string
-	Keys    release.KeySet
+	Layout Layout
+	Env    map[string]string
+	EUID   int
+	Arch   string
+	Self   string
+	Keys   release.KeySet
 
 	Systemd Systemd
 	Runner  Runner

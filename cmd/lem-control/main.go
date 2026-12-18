@@ -69,7 +69,7 @@ func run(ctx context.Context, env config.Env, environ []string, ready func(http.
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level(cfg.LogLevel)})))
 	started := time.Now()
-	core, err := server.Open(ctx, cfg, server.Options{Version: version})
+	core, err := server.Open(ctx, cfg, server.Options{Version: version()})
 	if err != nil {
 		return err
 	}

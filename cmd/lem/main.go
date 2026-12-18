@@ -8,16 +8,21 @@ import (
 	"io"
 	"log"
 	"os"
+	"sync"
 
 	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
+	"github.com/lem-app/lem/internal/release"
 )
 
-// Set at build time with -ldflags -X.
-var (
-	version = "dev"
-	commit  = "unknown"
-)
+// Set at build time with -ldflags -X. The version is not: a release candidate and the stable
+// release promoted from it are the same binary, which reads its version from the signed manifest
+// the installer keeps beside it.
+var commit = "unknown"
+
+// "" for a binary with no manifest of its own beside it: a development build, or a release binary
+// run from anywhere but its version directory.
+var releaseVersion = sync.OnceValue(func() string { return release.SelfVersion(commit) })
 
 const usage = `usage:
   lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]

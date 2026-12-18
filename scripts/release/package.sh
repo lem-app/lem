@@ -21,6 +21,13 @@
 #
 # The manifest, lem-release.txt, is UNSIGNED: signing is the maintainer's
 # ceremony.
+#
+# VERSION names the assets and the manifest and is in no asset's bytes: the
+# binaries carry the commit alone and read their version from the signed
+# manifest the installer keeps beside them, so a candidate X.Y.Z-rc.N and the
+# release X.Y.Z of the same commit have the same bytes under other names, and
+# a stable release is promoted from its candidate, not built
+# (scripts/release-promote.sh).
 
 set -euo pipefail
 
@@ -71,6 +78,9 @@ tarball() {
   tar --format=gnu --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner \
     --no-recursion "${xf[@]}" -C "$dir" -T "$W/list" -cf - | gzip -n -9 >"$out"
 }
+source_file() { # PATH: names the commit, never the version
+  printf 'commit %s\nsource lem-<version>-src.tar.gz of a release of this commit, or https://github.com/lem-app/lem/tree/%s\n' "$COMMIT" "$COMMIT" >"$1"
+}
 normalize() {
   find "$1" -type d -exec chmod 0755 {} +
   find "$1" -type f -perm /0111 -exec chmod 0755 {} +
@@ -80,13 +90,13 @@ normalize() {
 echo "==> source: lem-$V-src.tar.gz"
 cp -a "$SRC" "$W/src-in"
 normalize "$W/src-in"
-tarball "$OUT/lem-$V-src.tar.gz" "$W/src-in" "lem-$V"
+tarball "$OUT/lem-$V-src.tar.gz" "$W/src-in" lem
 mkdir "$W/b"
 tar -xzf "$OUT/lem-$V-src.tar.gz" -C "$W/b"
-B="$W/b/lem-$V"
+B="$W/b/lem"
 cd "$B"
 
-LDFLAGS="-s -w -X main.version=$V -X main.commit=$COMMIT"
+LDFLAGS="-s -w -X main.commit=$COMMIT"
 build() { # GOARCH OUTPUT PACKAGE [tags]
   GOARCH="$1" go build -mod=vendor -trimpath -buildvcs=false ${4:+-tags "$4"} -ldflags "$LDFLAGS" -o "$2" "$3"
 }
@@ -153,7 +163,7 @@ for arch in amd64 arm64; do
   cp internal/units/lem-engine.service "$d/units/"
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
   cp "$W"/licenses-engine/* "$d/licenses/"
-  printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
+  source_file "$d/SOURCE"
   normalize "$d"
   tarball "$OUT/lem_${V}_linux_${arch}.tar.gz" "$d"
 done
@@ -191,7 +201,7 @@ darwin_mods="$(GOOS=darwin GOARCH=arm64 go list -mod=vendor ${TAGS:+-tags "$TAGS
 vt_licenses darwin "$dd/licenses"
 cp internal/units/gg.lem.engine.plist "$dd/units/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$dd/"
-printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$dd/SOURCE"
+source_file "$dd/SOURCE"
 normalize "$dd"
 darwin_tgz="lem_${V}_darwin_arm64.tar.gz"
 if [ "$darwin_listed" = 1 ]; then
@@ -222,9 +232,9 @@ if [ -n "$DASH" ]; then
   # shellcheck disable=SC2046
   "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$d/licenses" $(mods ./cmd/lem-control amd64)
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
-  printf 'commit %s\nsource lem-%s-src.tar.gz\n' "$COMMIT" "$V" >"$d/SOURCE"
+  source_file "$d/SOURCE"
   normalize "$d"
-  tarball "$OUT/lem-control_${V}_linux_amd64.tar.gz" "$d" "lem-control_${V}_linux_amd64"
+  tarball "$OUT/lem-control_${V}_linux_amd64.tar.gz" "$d" lem-control
   names+=("lem-control_${V}_linux_amd64.tar.gz")
 fi
 
