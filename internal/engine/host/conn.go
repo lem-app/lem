@@ -12,7 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +97,8 @@ type hostConn struct {
 	stunURLs, turnURLs    int
 	gathered, remote      candidateCount
 	localDone, remoteDone bool
+	// The addresses of the browser's signalled candidates, as "ip port".
+	signalled map[string]bool
 
 	asGuest bool
 
@@ -538,6 +543,10 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	case over:
 	case m.Candidate != "":
 		hc.remote.add(candidateType(m.Candidate))
+		if hc.signalled == nil {
+			hc.signalled = map[string]bool{}
+		}
+		hc.signalled[candidateAddress(m.Candidate)] = true
 	default:
 		hc.remoteDone = true
 	}
@@ -556,29 +565,43 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 // A browser that hides its own address behind an mDNS name, which the engine does not resolve, is
 // known by the address its checks come from: peer-reflexive, which the library holds back for
 // prflxAcceptanceMinWait in case it is a relay's whose candidate is still on its way. Once the
-// browser has sent its last candidate none is: a signalled candidate at that address has already
-// taken the peer-reflexive one's place. What is left reaches the browser directly, and is given
-// back as a host candidate at the priority its checks asked for, so the path is taken at once
-// instead of after the wait. Nothing is learnt that the checks had not shown, and no relay is
-// taken for a direct path.
+// browser has sent its last candidate none is: the relay's address is among its signalled ones.
+// That is checked here against what the browser signalled, not against the library's own list,
+// which takes in a signalled candidate only some time after it is added. What is left reaches the
+// browser directly, and is given back as a host candidate at the priority its checks asked for,
+// so the path is taken at once instead of after the wait. Nothing is learnt that the checks had
+// not shown, and no relay is taken for a direct path.
 func (hc *hostConn) nameReflexive() {
 	hc.mu.Lock()
 	pc, first := hc.pc, !hc.established && !hc.restarting
+	signalled := maps.Clone(hc.signalled)
 	hc.mu.Unlock()
 	if hc.relay || !first || pc == nil {
 		return
 	}
-	for _, s := range pc.GetStats() {
-		c, ok := s.(webrtc.ICECandidateStats)
-		if !ok || c.Type != webrtc.StatsTypeRemoteCandidate || c.CandidateType != webrtc.ICECandidateTypePrflx || c.Protocol != "udp" {
-			continue
-		}
+	for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
 		mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
 		cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
 		if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
 			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
 		}
 	}
+}
+
+// The browser's peer-reflexive UDP candidates at none of the addresses it signalled.
+func unsignalledReflexive(stats webrtc.StatsReport, signalled map[string]bool) []webrtc.ICECandidateStats {
+	var out []webrtc.ICECandidateStats
+	for _, s := range stats {
+		c, ok := s.(webrtc.ICECandidateStats)
+		if !ok || c.Type != webrtc.StatsTypeRemoteCandidate || c.CandidateType != webrtc.ICECandidateTypePrflx || c.Protocol != "udp" {
+			continue
+		}
+		if signalled[addressKey(c.IP, strconv.Itoa(int(c.Port)))] {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func (hc *hostConn) addRemote(candidate string) {
@@ -845,6 +868,23 @@ func (c candidateCount) reflexive() int { return c.srflx + c.relay }
 
 func (c candidateCount) String() string {
 	return fmt.Sprintf("host=%d srflx=%d prflx=%d relay=%d", c.host, c.srflx, c.prflx, c.relay)
+}
+
+// The candidate's connection address and port, as addressKey gives them; "" for one that has none.
+func candidateAddress(candidate string) string {
+	f := strings.Fields(candidate)
+	if len(f) < 6 {
+		return ""
+	}
+	return addressKey(f[4], f[5])
+}
+
+// One spelling for an address however it was written, as "ip port".
+func addressKey(ip, port string) string {
+	if a, err := netip.ParseAddr(ip); err == nil {
+		ip = a.Unmap().String()
+	}
+	return ip + " " + port
 }
 
 func candidateType(candidate string) string {

@@ -94,3 +94,36 @@ func TestARelayedPathIsTakenOnceADirectOneHadItsChance(t *testing.T) {
 		t.Errorf("the relay was taken only after %v, more than %v", d, late)
 	}
 }
+
+// The library takes in a signalled candidate only some time after it is added, so its list can
+// still show a relay's address as peer-reflexive once the browser's last candidate is in. The
+// planted case: a relay's address, still peer-reflexive, that the browser signalled. The control:
+// only an address the browser never signalled is named.
+func TestOnlyAnAddressTheBrowserNeverSignalledIsNamed(t *testing.T) {
+	signalled := map[string]bool{}
+	for _, c := range []string{
+		"candidate:1 1 udp 16777215 203.0.113.9 3478 typ relay raddr 0.0.0.0 rport 0",
+		"candidate:2 1 udp 2113937151 0a1b2c3d4e5f60718293a4b5c6d7e8f9.local 50000 typ host",
+		"candidate:3 1 udp 1677729535 2001:DB8::0:1 50001 typ srflx raddr 0.0.0.0 rport 0",
+	} {
+		signalled[candidateAddress(c)] = true
+	}
+	remote := func(id, ip string, port int32, typ webrtc.ICECandidateType, proto string) webrtc.ICECandidateStats {
+		return webrtc.ICECandidateStats{ID: id, Type: webrtc.StatsTypeRemoteCandidate, IP: ip, Port: port, CandidateType: typ, Protocol: proto}
+	}
+	stats := webrtc.StatsReport{
+		"relay": remote("relay", "203.0.113.9", 3478, webrtc.ICECandidateTypePrflx, "udp"),
+		"srflx": remote("srflx", "2001:db8::1", 50001, webrtc.ICECandidateTypePrflx, "udp"),
+		"lan":   remote("lan", "192.168.1.20", 50000, webrtc.ICECandidateTypePrflx, "udp"),
+		"tcp":   remote("tcp", "192.168.1.21", 50000, webrtc.ICECandidateTypePrflx, "tcp"),
+		"host":  remote("host", "192.168.1.22", 50000, webrtc.ICECandidateTypeHost, "udp"),
+		"local": webrtc.ICECandidateStats{ID: "local", Type: webrtc.StatsTypeLocalCandidate, IP: "192.168.1.23", Port: 1, CandidateType: webrtc.ICECandidateTypePrflx, Protocol: "udp"},
+	}
+	var named []string
+	for _, c := range unsignalledReflexive(stats, signalled) {
+		named = append(named, c.ID)
+	}
+	if len(named) != 1 || named[0] != "lan" {
+		t.Errorf("named %v, want only [lan]", named)
+	}
+}
