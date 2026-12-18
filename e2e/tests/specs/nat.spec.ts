@@ -3,7 +3,7 @@
 
 // Machine c sits behind a router that carries nothing to the browser, so every connection is
 // relayed. With its UDP blocked only a relay of the machine's own over TCP 443 works, which
-// 'auto' reaches by falling back to relay only after 15 s. Either way 'auto' must open within
+// 'auto' reaches by falling back to relay only after 9 s. Either way 'auto' must open within
 // AUTO_OPEN_MS, and over the browser's relay within RELAYED_OPEN_MS.
 
 import { test, expect } from '../lib/fixtures.ts';
@@ -26,8 +26,8 @@ import {
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
-/** The fallback's 15 s plus the relay-only attempt. */
-const AUTO_OPEN_MS = 25_000;
+/** The fallback's 9 s plus the relay-only attempt. */
+const AUTO_OPEN_MS = 15_000;
 /** The engine's 2 s wait for a direct path before it takes the relay, and the rest of an opening. */
 const RELAYED_OPEN_MS = 6_000;
 
