@@ -16,6 +16,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
 import { createServer as createHttps } from 'node:https';
@@ -149,6 +150,29 @@ const conns = new Map();      // cid -> connection
 const addedTerminals = new Set(); // made by /__rt/terminals
 // Hooks for the whole fake, not one session: what label hosts do.
 let globalHooks = new Set();
+// Harness only, for measuring an opening: a network in front of the label hosts and the API.
+// rtt-<ms>: each label-host request and each permit request waits one round trip; bw-<bytes a
+// ms>: a label-host body also waits its gzipped size over this; signal-<ms>: the CP's hop to the
+// engine and back. None of them set: no wait.
+function hookNum(prefix) {
+    for (const h of globalHooks) if (h.startsWith(prefix)) return Number(h.slice(prefix.length)) || 0;
+    return 0;
+}
+const gzSizes = new Map();
+function netWait(name, body) {
+    const rtt = hookNum('rtt-'), bw = hookNum('bw-');
+    if (rtt === 0 && bw === 0) return 0;
+    let n = gzSizes.get(name);
+    if (n === undefined) {
+        n = typeof body === 'string' || body instanceof Uint8Array ? gzipSync(body).length : 0;
+        gzSizes.set(name, n);
+    }
+    return rtt + (bw > 0 ? n / bw : 0);
+}
+function later(ms, f) {
+    if (ms <= 0) return f();
+    setTimeout(f, ms);
+}
 const ownTab = () => globalHooks.has('own-tab');
 // `sw-late-claim` plays a slow first visit: the worker claims nothing until
 // the start page has `started`, then answers the next `claim` LATE_CLAIM_MS
@@ -168,7 +192,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
+const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 
@@ -329,7 +353,11 @@ async function api(req, res, url) {
         }
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
-        if (p === '/v1/connections') return createConnection(res, s, text);
+        if (p === '/v1/connections') {
+            const rtt = hookNum('rtt-');
+            if (rtt > 0) await new Promise((r) => setTimeout(r, rtt));
+            return createConnection(res, s, text);
+        }
         if (p === '/v1/operations') {
             validateText(SCHEMA, 'http', 'operation.create.request', text);
             const body = parseStrictJSON(text);
@@ -514,7 +542,7 @@ function signalingSocket(s, ws) {
         if (!c || c.session !== s || s.revoked) return;
         if (type === 'connection.open') {
             c.socket = ws;
-            toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers });
+            later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
         } else if (type === 'connection.answer') {
             toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
         } else if (type === 'connection.ice') {
@@ -610,8 +638,13 @@ function serveLabel(req, res, url, host) {
         const headers = { 'Content-Type': TYPES[extname(name)] ?? 'application/octet-stream', 'Cross-Origin-Resource-Policy': 'same-origin',
             'Cache-Control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache', ETag: etag };
         if (name === 'label-sw.js') headers['Service-Worker-Allowed'] = '/';
-        if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
-        return send(res, 200, body, headers);
+        if (req.headers['if-none-match'] === etag) return later(hookNum('rtt-'), () => send(res, 304, '', headers));
+        // hold-xterm-<ms>: xterm.js goes out that much later, and when it went is logged.
+        const hold = name === 'vendor/xterm-6.0.0/lib/xterm.js' ? hookNum('hold-xterm-') : 0;
+        return later(netWait(name, body) + hold, () => {
+            if (hold > 0) log.held.push({ at: now(), name });
+            send(res, 200, body, headers);
+        });
     }
     const page = (file, base, start) => {
         // A worker's re-fetch (dest empty) is refused too, not only a top-level load.
@@ -620,8 +653,9 @@ function serveLabel(req, res, url, host) {
         // Harness only: plays a browser that ignores frame-ancestors, so a spec
         // sees the frame's own parent check alone.
         if (globalHooks.has('no-ancestors')) csp = csp.replace(/; frame-ancestors [^;]*$/, '');
-        return send(res, 200, runtimeFile(file), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
-            'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache', ...(start ? { 'Referrer-Policy': 'same-origin' } : {}) });
+        const body = runtimeFile(file);
+        return later(netWait(file, body), () => send(res, 200, body, { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': csp,
+            'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-cache', ...(start ? { 'Referrer-Policy': 'same-origin' } : {}) }));
     };
     if (kind === 'app' && p === '/__bb/clear' && globalHooks.has('clear-refuse')) return refuse(res);
     if (kind === 'app' && p === '/__bb/clear') return page('clear.html', CSP.clear, false);

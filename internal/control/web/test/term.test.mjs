@@ -12,7 +12,7 @@ import {
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
-    TRIP, Durations, TripTimes,
+    TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
     LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
 } from '../term.js';
@@ -1314,4 +1314,43 @@ test('bareLocalLinks: localhost:PORT as dev servers print it, not inside a longe
     for (const t of ['http://localhost:5173/', 'api.localhost:5173', 'user@localhost:22', 'localhost:', 'localhost:51734444', 'localhostx:80']) {
         assert.deepEqual(bareLocalLinks(t), [], t);
     }
+});
+
+test('EarlyHooks: what comes before the terminal binds reaches it in order, offer and prepare at their own time', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({ look: 1 });
+    e.hooks.onPrepare(10);
+    e.hooks.onOffer(20);
+    e.hooks.onFocus();
+    e.hooks.onSession('s1');
+    assert.equal(e.hooks.onTimings(false), null);
+    e.hooks.onStreamFrame({ streamId: 1 });
+    e.hooks.onStreamReset(1, 'x', 0);
+    const got = [];
+    const real = {};
+    for (const n of ['onInit', 'onLook', 'onCopy', 'onFocus', 'onWheel', 'onPrepare', 'onOffer', 'onSession', 'onSessionEnd', 'onStreamFrame', 'onStreamReset']) {
+        real[n] = (...a) => got.push([n, ...a]);
+    }
+    real.onTimings = () => 'figures';
+    e.bind(real);
+    assert.deepEqual(got, [['onInit', { look: 1 }], ['onPrepare', 10], ['onOffer', 20], ['onFocus'], ['onSession', 's1']]);
+    got.length = 0;
+    e.hooks.onSession('s2');
+    e.hooks.onStreamFrame({ streamId: 2 });
+    assert.equal(e.hooks.onTimings(true), 'figures');
+    assert.deepEqual(got, [['onSession', 's2'], ['onStreamFrame', { streamId: 2 }]]);
+    // A second bind changes nothing.
+    e.bind({});
+    e.hooks.onFocus();
+    assert.deepEqual(got.at(-1), ['onFocus']);
+});
+
+test('EarlyHooks: a session that ended before the bind is not given to the terminal', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({});
+    e.hooks.onSession('s1');
+    e.hooks.onSessionEnd();
+    const got = [];
+    e.bind({ onInit: () => got.push('init'), onSession: () => got.push('session'), onSessionEnd: () => got.push('end') });
+    assert.deepEqual(got, ['init']);
 });

@@ -23,6 +23,19 @@
 <head>
     <meta charset="utf-8">
     <title>Lem terminal</title>
+    <!--
+        term.js is async and its imports preloaded: it says the frame is ready, and the permit and
+        the connection start, while xterm.js loads below. It builds the terminal once they have run.
+    -->
+    <script type="module" async src="/__bitbang__/b/__BB_FILES__/term.js"></script>
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-frame.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-config.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/connection.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/keybar.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-wire.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-protocol.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-label.js">
+    <link rel="modulepreload" href="/__bitbang__/b/__BB_FILES__/lem-wire-frame.js">
     <link rel="stylesheet" href="/__bitbang__/b/__BB_FILES__/vendor/xterm-6.0.0/css/xterm.css">
     <link rel="stylesheet" href="/__bitbang__/b/__BB_FILES__/term.css">
 </head>
@@ -34,6 +47,5 @@
     <script src="/__bitbang__/b/__BB_FILES__/vendor/addon-search-0.16.0/lib/addon-search.js"></script>
     <script src="/__bitbang__/b/__BB_FILES__/vendor/addon-web-links-0.12.0/lib/addon-web-links.js"></script>
     <script src="/__bitbang__/b/__BB_FILES__/vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"></script>
-    <script type="module" src="/__bitbang__/b/__BB_FILES__/term.js"></script>
 </body>
 </html>

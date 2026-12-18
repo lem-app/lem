@@ -1819,8 +1819,71 @@ export class TripTimes {
     }
 }
 
+// The frame says it is ready before xterm.js and its addons have loaded, so the permit, the
+// signalling and the connection go on while they load. Until the terminal is built and binds its
+// own hooks, what the frame is told is kept in order and given to them then. No stream can begin
+// before: the terminal's SYN, sent from onSession, opens it, so a stream's frames or reset before
+// the bind belong to none and go; a session that ended before it is dropped with it. The offer's
+// and a prepare's time are their own, not the bind's.
+export class EarlyHooks {
+    constructor() {
+        this.real = null;
+        this.held = [];
+        const hold = (name) => (...args) => {
+            if (this.real !== null) return this.real[name]?.(...args);
+            this.held.push([name, args]);
+            return undefined;
+        };
+        this.hooks = {
+            onInit: hold('onInit'),
+            onLook: hold('onLook'),
+            onCopy: hold('onCopy'),
+            onFocus: hold('onFocus'),
+            onWheel: hold('onWheel'),
+            onPrepare: (at = performance.now()) => hold('onPrepare')(at),
+            onOffer: (at = performance.now()) => hold('onOffer')(at),
+            onSession: hold('onSession'),
+            onSessionEnd: (...args) => {
+                if (this.real !== null) return this.real.onSessionEnd?.(...args);
+                this.held = this.held.filter(([n]) => n !== 'onSession');
+                return undefined;
+            },
+            onStreamFrame: (...args) => this.real?.onStreamFrame?.(...args),
+            onStreamReset: (...args) => this.real?.onStreamReset?.(...args),
+            onTimings: (...args) => this.real?.onTimings?.(...args) ?? null,
+        };
+    }
+
+    // Once: the held calls go to real in the order they came, then every call goes straight to it.
+    bind(real) {
+        if (this.real !== null) return;
+        this.real = real;
+        const held = this.held;
+        this.held = [];
+        for (const [name, args] of held) real[name]?.(...args);
+    }
+}
+
 function main() {
     if (location.pathname !== '/__bb/term') return;
+    const trip = new TripTimes(document.visibilityState === 'visible');
+    const early = new EarlyHooks();
+    const frame = new ResourceFrame({
+        kind: 'terminal',
+        win: window,
+        rtc: { RTCPeerConnection },
+        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD, ownTab: OWN_TAB },
+        hooks: early.hooks,
+    });
+    trip.reached('ready', performance.now());
+    if (!frame.start()) return;
+    // xterm.js and its addons are the document's classic scripts: all run by DOMContentLoaded.
+    const build = () => terminal(frame, trip, early);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build, { once: true });
+    else build();
+}
+
+function terminal(frame, trip, early) {
     /* global Terminal, FitAddon, WebglAddon, SearchAddon, WebLinksAddon, UnicodeGraphemesAddon */
     const FONT_KEY = 'lem.term.font.v1';
     let chosen = null;
@@ -2146,7 +2209,6 @@ function main() {
     }
     // Speed figures (TripTimes). Per key: two event times kept and a few comparisons; a draw is
     // watched for only while something waits for one, and nothing is added to drawing otherwise.
-    const trip = new TripTimes(document.visibilityState === 'visible');
     const tripRenderer = () => (rowsView?.on ? 'rows' : 'xterm');
     addEventListener('keydown', (e) => trip.input(e.timeStamp), true);
     addEventListener('beforeinput', (e) => trip.input(e.timeStamp), true);
@@ -4385,222 +4447,216 @@ function main() {
         if (settle) lookWait = setTimeout(lay, LOOK_SETTLE_MS);
         else lay();
     };
-    const frame = new ResourceFrame({
-        kind: 'terminal',
-        win: window,
-        rtc: { RTCPeerConnection },
-        config: { cpOrigin: CP_ORIGIN, suffix: ORIGIN_SUFFIX, port: ORIGIN_PORT, build: BUILD, ownTab: OWN_TAB },
-        hooks: {
-            // A wrong word only chooses between sending scrolls the engine may drop and showing a
-            // note.
-            onInit(init) {
-                // A boolean true and nothing else turns it on; it applies from the next stream.
-                if (init.rows === true && !rowsOn) {
-                    rowsOn = true;
-                    rowsLoad();
+    const hooks = {
+        // A wrong word only chooses between sending scrolls the engine may drop and showing a
+        // note.
+        onInit(init) {
+            // A boolean true and nothing else turns it on; it applies from the next stream.
+            if (init.rows === true && !rowsOn) {
+                rowsOn = true;
+                rowsLoad();
+            }
+            byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
+            dCopyAllowed = init.copy === true;
+            dCopyOff = init.copy_off === true;
+            copyPaused = false;
+            copyAllowed = dCopyAllowed;
+            copyOff = dCopyOff;
+            // Before anything is shown: the first frame is drawn in it.
+            useLook(lookOf(init.look) ?? lookOf(PAGE_LOOK), false);
+        },
+        onLook(l) {
+            const v = lookOf(l);
+            if (v === null) return;
+            // A size chosen in the settings goes before one pinched earlier; any other change
+            // of look keeps the pinched one.
+            if (v.size !== look.size && chosen !== null) {
+                chosen = null;
+                try {
+                    localStorage.removeItem(FONT_KEY);
+                } catch (e) {
                 }
-                byVersion = typeof init.scroll === 'boolean' ? init.scroll : undefined;
-                dCopyAllowed = init.copy === true;
-                dCopyOff = init.copy_off === true;
-                copyPaused = false;
-                copyAllowed = dCopyAllowed;
-                copyOff = dCopyOff;
-                // Before anything is shown: the first frame is drawn in it.
-                useLook(lookOf(init.look) ?? lookOf(PAGE_LOOK), false);
-            },
-            onLook(l) {
-                const v = lookOf(l);
-                if (v === null) return;
-                // A size chosen in the settings goes before one pinched earlier; any other change
-                // of look keeps the pinched one.
-                if (v.size !== look.size && chosen !== null) {
-                    chosen = null;
-                    try {
-                        localStorage.removeItem(FONT_KEY);
-                    } catch (e) {
+            }
+            useLook(v, true);
+        },
+        onCopy(m) {
+            const d = frame.viaTab ? tabCopy({ allow: dCopyAllowed, off: dCopyOff }, m, askAnswered(askAt, performance.now()))
+                : { allow: m.allow === true, off: m.off === true };
+            askAt = null;
+            dCopyAllowed = d.allow;
+            dCopyOff = d.off;
+            copyPaused = m.paused === true;
+            if (copyPaused || !d.allow) dropWrite();
+            if (viewMode) return;
+            const now = pausedCopy(d, copyPaused);
+            copyAllowed = now.allow;
+            // The engine reads the SYN once: Off takes effect at the next attachment.
+            copyOff = now.off;
+            const p = copyPending;
+            copyPending = null;
+            if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
+                programWrite(p.text);
+            }
+        },
+        // The frame takes the keys itself: the dashboard's own iframe.focus() leaves them where
+        // a sibling frame can
+        // take them unseen (Chromium, WebKit).
+        onFocus() {
+            gate.give();
+            window.focus();
+            keysIn();
+        },
+        onPrepare(at = performance.now()) {
+            trip.reconnect(at, tripSeen());
+        },
+        onOffer(at = performance.now()) {
+            trip.reached('offer', at);
+        },
+        onWheel(msg) {
+            turnWheel(msg);
+        },
+        onTimings(reset) {
+            if (reset) trip.reset();
+            trip.use(tripRenderer());
+            return trip.figures();
+        },
+        onSession(session) {
+            trip.reached('session', performance.now());
+            lastSession = session;
+            if (!parseWatch.done) {
+                sessionWaits = session;
+                return;
+            }
+            sessionWaits = null;
+            // The rows' module still on its way (the setting came with init): the stream is
+            // opened once it is here, or has failed, so that it asks for frames.
+            if (rowsOn && rowsMod === null && rowsLoading !== null) {
+                const here = rowsLoading;
+                rowsLoading.then(() => {
+                    if (lastSession === session && here === rowsLoading) {
+                        rowsLoading = null;
+                        frame.hooks.onSession(session);
+                    }
+                });
+                return;
+            }
+            // Whatever the last stream was, this one opens at the window's own size, which a
+            // hidden window cannot measure now.
+            if (follows && ownSize !== null && (term.cols !== ownSize.cols || term.rows !== ownSize.rows)) term.resize(ownSize.cols, ownSize.rows);
+            follows = false;
+            followed = null;
+            document.body.classList.remove('lem-follow');
+            setView(sessionMode(session) === 'view');
+            const swsp = session.swsp;
+            const id = swsp.newStreamId();
+            // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
+            // the stream said it was.
+            snapshotEnd(false);
+            dropNotice();
+            // cid from the dashboard's own offer, never the engine's.
+            stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldAt: 0, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
+            canScroll = null;
+            closeHistory();
+            canHistory = false;
+            histSkipUntil = 0;
+            clearTimeout(scrollWait);
+            scrollWait = 0;
+            cancelAnimationFrame(frameGate);
+            frameGate = 0;
+            tmuxLines = 0;
+            scrolledBack = 0;
+            // The window follows what the link and this page take (connection.js).
+            swsp.openCredit(id, { adaptive: true });
+            asked = { cols: term.cols, rows: term.rows };
+            const sent = swsp.send(id, FLAG_SYN, JSON.stringify({
+                type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
+                cols: term.cols, rows: term.rows,
+                ...synCopyMember(copyAllowed, copyOff),
+                ...(rowsOn && rowsMod !== null ? { frames: rowsMake().ask() } : {}),
+                ...(viewMode ? {} : { follow: true }),
+            }));
+            dropMarkers(term);
+            term.reset();
+            gate.session();
+            resendStatus();
+            // Only where the keys already are: a reconnect that took them from a dashboard
+            // button tripped the focus guard.
+            if (document.hasFocus()) keysIn();
+            // A SYN the open channel would not take: no stream will ever answer. The
+            // connection ends, as for input that did not go.
+            if (!sent && swsp.open) frame.onSendFailed(swsp.dc);
+        },
+        onStreamFrame(f) {
+            if (files.owns(f.streamId)) {
+                files.onFrame(f);
+                return;
+            }
+            if (stream === null || f.streamId !== stream.id) return;
+            stream.swsp.onArrived(f, false);
+            if (f.flags & FLAG_SYN) {
+                // What a stream is, its first reply says once: a later one that changed it
+                // mid-snapshot would leave the grid hidden with nothing to end it.
+                if (!stream.opened) {
+                    // Frames where the engine offers them; xterm.js's own screen at once where not.
+                    stream.frames = rowsMod !== null && rowsMod.synFrames(f.payload);
+                    if (stream.frames) {
+                        rowsMake().start(viewMode, rowsMod.synColours(f.payload));
+                        refit();
+                    } else rowsView?.stop();
+                    pickRenderer();
+                    stream.snapshot = synSnapshot(f.payload);
+                    if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
+                    // An engine from before follow keeps sending this window's size: it is
+                    // drawn at its own, as before.
+                    follows = !viewMode && synFollow(f.payload);
+                    if (follows) refit();
+                    stream.files = !viewMode && synFiles(f.payload);
+                }
+                stream.opened = true;
+                canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
+                canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
+                if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
+                // On a stream of frames the rows send it (term-rows.js).
+                stream.colours = !viewMode && !stream.frames && synColours(f.payload);
+                tellColours();
+                if (viewMode) {
+                    const z = synSize(f.payload);
+                    if (z !== null) {
+                        viewSize = z;
+                        layoutView();
+                        postView(viewSizeMessage(stream.cid, z));
                     }
                 }
-                useLook(v, true);
-            },
-            onCopy(m) {
-                const d = frame.viaTab ? tabCopy({ allow: dCopyAllowed, off: dCopyOff }, m, askAnswered(askAt, performance.now()))
-                    : { allow: m.allow === true, off: m.off === true };
-                askAt = null;
-                dCopyAllowed = d.allow;
-                dCopyOff = d.off;
-                copyPaused = m.paused === true;
-                if (copyPaused || !d.allow) dropWrite();
-                if (viewMode) return;
-                const now = pausedCopy(d, copyPaused);
-                copyAllowed = now.allow;
-                // The engine reads the SYN once: Off takes effect at the next attachment.
-                copyOff = now.off;
-                const p = copyPending;
-                copyPending = null;
-                if (copyAllowed && p !== null && !p.stale && document.hasFocus() && performance.now() - p.at <= PROGRAM_COPY.offerFor) {
-                    programWrite(p.text);
-                }
-            },
-            // The frame takes the keys itself: the dashboard's own iframe.focus() leaves them where
-            // a sibling frame can
-            // take them unseen (Chromium, WebKit).
-            onFocus() {
-                gate.give();
-                window.focus();
-                keysIn();
-            },
-            onPrepare() {
-                trip.reconnect(performance.now(), tripSeen());
-            },
-            onOffer() {
-                trip.reached('offer', performance.now());
-            },
-            onWheel(msg) {
-                turnWheel(msg);
-            },
-            onTimings(reset) {
-                if (reset) trip.reset();
-                trip.use(tripRenderer());
-                return trip.figures();
-            },
-            onSession(session) {
-                trip.reached('session', performance.now());
-                lastSession = session;
-                if (!parseWatch.done) {
-                    sessionWaits = session;
-                    return;
-                }
-                sessionWaits = null;
-                // The rows' module still on its way (the setting came with init): the stream is
-                // opened once it is here, or has failed, so that it asks for frames.
-                if (rowsOn && rowsMod === null && rowsLoading !== null) {
-                    const here = rowsLoading;
-                    rowsLoading.then(() => {
-                        if (lastSession === session && here === rowsLoading) {
-                            rowsLoading = null;
-                            frame.hooks.onSession(session);
-                        }
-                    });
-                    return;
-                }
-                // Whatever the last stream was, this one opens at the window's own size, which a
-                // hidden window cannot measure now.
-                if (follows && ownSize !== null && (term.cols !== ownSize.cols || term.rows !== ownSize.rows)) term.resize(ownSize.cols, ownSize.rows);
-                follows = false;
-                followed = null;
-                document.body.classList.remove('lem-follow');
-                setView(sessionMode(session) === 'view');
-                const swsp = session.swsp;
-                const id = swsp.newStreamId();
-                // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
-                // the stream said it was.
-                snapshotEnd(false);
-                dropNotice();
-                // cid from the dashboard's own offer, never the engine's.
-                stream = { id, swsp, cid: session.cid, opened: false, snapshot: false, loading: false, drawn: false, gather: null, held: null, heldAt: 0, heldBytes: 0, heldOwed: 0, holdTimer: 0 };
-                canScroll = null;
-                closeHistory();
-                canHistory = false;
-                histSkipUntil = 0;
-                clearTimeout(scrollWait);
-                scrollWait = 0;
-                cancelAnimationFrame(frameGate);
-                frameGate = 0;
-                tmuxLines = 0;
-                scrolledBack = 0;
-                // The window follows what the link and this page take (connection.js).
-                swsp.openCredit(id, { adaptive: true });
-                asked = { cols: term.cols, rows: term.rows };
-                const sent = swsp.send(id, FLAG_SYN, JSON.stringify({
-                    type: 'terminal', resource: frame.resourceId, mode: viewMode ? 'view' : 'control',
-                    cols: term.cols, rows: term.rows,
-                    ...synCopyMember(copyAllowed, copyOff),
-                    ...(rowsOn && rowsMod !== null ? { frames: rowsMake().ask() } : {}),
-                    ...(viewMode ? {} : { follow: true }),
-                }));
-                dropMarkers(term);
-                term.reset();
-                gate.session();
-                resendStatus();
-                // Only where the keys already are: a reconnect that took them from a dashboard
-                // button tripped the focus guard.
-                if (document.hasFocus()) keysIn();
-                // A SYN the open channel would not take: no stream will ever answer. The
-                // connection ends, as for input that did not go.
-                if (!sent && swsp.open) frame.onSendFailed(swsp.dc);
-            },
-            onStreamFrame(f) {
-                if (files.owns(f.streamId)) {
-                    files.onFrame(f);
-                    return;
-                }
-                if (stream === null || f.streamId !== stream.id) return;
-                stream.swsp.onArrived(f, false);
-                if (f.flags & FLAG_SYN) {
-                    // What a stream is, its first reply says once: a later one that changed it
-                    // mid-snapshot would leave the grid hidden with nothing to end it.
-                    if (!stream.opened) {
-                        // Frames where the engine offers them; xterm.js's own screen at once where not.
-                        stream.frames = rowsMod !== null && rowsMod.synFrames(f.payload);
-                        if (stream.frames) {
-                            rowsMake().start(viewMode, rowsMod.synColours(f.payload));
-                            refit();
-                        } else rowsView?.stop();
-                        pickRenderer();
-                        stream.snapshot = synSnapshot(f.payload);
-                        if (stream.snapshot) term.write(SNAPSHOT_COLOURS);
-                        // An engine from before follow keeps sending this window's size: it is
-                        // drawn at its own, as before.
-                        follows = !viewMode && synFollow(f.payload);
-                        if (follows) refit();
-                        stream.files = !viewMode && synFiles(f.payload);
-                    }
-                    stream.opened = true;
-                    canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
-                    canHistory = stream.frames || (!stream.snapshot && synHistory(f.payload, viewMode));
-                    if (!viewMode && synCopy(f.payload)) frame.post({ v: 1, t: 'copy_supported' });
-                    // On a stream of frames the rows send it (term-rows.js).
-                    stream.colours = !viewMode && !stream.frames && synColours(f.payload);
-                    tellColours();
-                    if (viewMode) {
-                        const z = synSize(f.payload);
-                        if (z !== null) {
-                            viewSize = z;
-                            layoutView();
-                            postView(viewSizeMessage(stream.cid, z));
-                        }
-                    }
-                    return;
-                }
-                sizeHold.take(f, (viewMode || follows) && isSize(f));
-            },
-            // The engine's words go nowhere.
-            onStreamReset(id, why, code) {
-                if (files.owns(id)) {
-                    files.onReset(id, code);
-                    return;
-                }
-                if (stream !== null && id === stream.id) {
-                    dropSize();
-                    closeHistory();
-                    if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
-                    snapshotEnd(false);
-                    stream = null;
-                    ended('\r\n[session ended]\r\n');
-                }
-            },
-            onSessionEnd() {
-                files.endAll();
-                sessionWaits = null;
+                return;
+            }
+            sizeHold.take(f, (viewMode || follows) && isSize(f));
+        },
+        // The engine's words go nowhere.
+        onStreamReset(id, why, code) {
+            if (files.owns(id)) {
+                files.onReset(id, code);
+                return;
+            }
+            if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
-                askAt = null;
+                if (viewMode) postView(streamEndMessage(stream.cid, stream.opened));
                 snapshotEnd(false);
-                if (stream !== null) ended('\r\n[disconnected]\r\n');
                 stream = null;
-            },
+                ended('\r\n[session ended]\r\n');
+            }
         },
-    });
+        onSessionEnd() {
+            files.endAll();
+            sessionWaits = null;
+            dropSize();
+            closeHistory();
+            askAt = null;
+            snapshotEnd(false);
+            if (stream !== null) ended('\r\n[disconnected]\r\n');
+            stream = null;
+        },
+    };
     void parseWatch.checked.then(() => {
         if (sessionWaits !== null) frame.hooks.onSession(sessionWaits);
     });
@@ -4654,8 +4710,7 @@ function main() {
         lastBellPost = now;
         frame.post({ v: 1, t: 'bell' });
     });
-    trip.reached('ready', performance.now());
-    frame.start();
+    early.bind(hooks);
 }
 
 if (typeof window !== 'undefined') main();
