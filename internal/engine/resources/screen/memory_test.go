@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+	"weak"
 )
 
 var screenMem = flag.Bool("screenmem", false, "account for the process's memory with many terminals (TestMemoryAccount)")
@@ -898,4 +899,39 @@ func TestClosedMachineIsNotRead(t *testing.T) {
 	if out, _ := s.Write([]byte("more")); out != nil || !errors.Is(s.Fault(), ErrEnded) {
 		t.Errorf("a terminal whose machine was closed under it handed on %q; its fault is %v", out, s.Fault())
 	}
+}
+
+// A pool that has been closed is the collector's to free, with its engine and
+// the module compiled for it, megabytes each. What a frame's first read finds
+// of the module's layout is the engine's: held anywhere else by engine, it
+// would keep every closed pool's for as long as the process lives. The case:
+// a pool whose terminal made a frame, closed.
+func TestClosedPoolIsNotKept(t *testing.T) {
+	p := NewPool(Limits{})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Write([]byte("hello\r\n"))
+	if _, _, err := s.Frame(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	e := p.eng
+	e.layoutMu.Lock()
+	checked := e.layoutChecked
+	e.layoutMu.Unlock()
+	if !checked {
+		t.Fatal("the frame did not look at the module's layout: the test plants nothing")
+	}
+	kept := weak.Make(e)
+	s.Close()
+	p.Close()
+	for range 10 {
+		runtime.GC()
+		if kept.Value() == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("a closed pool's engine is still held after ten collections")
 }
