@@ -546,6 +546,7 @@ func main() {
 	mux.HandleFunc("/snapshot", snapshotAPI)
 	mux.HandleFunc("/follow", followAPI)
 	mux.HandleFunc("/restart", restartAPI)
+	mux.HandleFunc("/folder", folderAPI)
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		neverImage.Store(r.URL.Query().Get("never-image") == "1")
 		w.WriteHeader(http.StatusNoContent)
@@ -557,6 +558,7 @@ func main() {
 		ignorePong.Store(false)
 		otherFp.Store(false)
 		lateICE.Store(false)
+		folderNow.Store(fakeFolder)
 		logbook.mu.Lock()
 		logbook.lines = map[string][]map[string]any{}
 		logbook.mu.Unlock()
