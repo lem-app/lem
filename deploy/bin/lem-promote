@@ -7,11 +7,19 @@
 #
 #   sudo /opt/lem/deploy/bin/lem-promote [--dry-run] [--force-untested] [--soak MINUTES]
 #                                        [--allow-rollback] [--fix-forward] <full commit>
+#   sudo /opt/lem/deploy/bin/lem-promote [--dry-run] [--soak MINUTES] [--fix-forward] --newest
 #
-# Staging must have run the commit for 30 minutes, or 5 when every path that
-# differs from production's commit (both sides of a rename) is under
-# web/dashboard/, internal/control/web/ or docs/: a rule on paths alone.
-# --soak MINUTES names the time instead.
+# Staging's record (lem-staging-pull, served at /staging-runs) must show the
+# commit's signed image healthy in one run for 30 minutes, or 5 when every
+# path that differs from production's commit (both sides of a rename) is under
+# web/dashboard/, internal/control/web/ or docs/: a rule on paths alone. Staging
+# may have moved on since. --soak MINUTES names the time instead. A run of the
+# commit that failed refuses it. --newest takes the latest commit of main that
+# passes every check, and does nothing when none is later than production's.
+#
+# What is taken from staging is that record alone, as before its page: whether
+# the commit is on main and later than production's, its full tier, its image
+# and signature are checked here, from git, GitHub and the registry.
 #
 # Unhealthy after the switch and no migration can have run: reverted by
 # itself. Otherwise left as it is, DOWN, with what to do: an older image
@@ -25,17 +33,18 @@ LEM_PROMOTE_KEEP="${LEM_PROMOTE_KEEP:-/root}"
 # shellcheck source=lem-deploy.sh
 . "$LEM_BUNDLE/deploy/bin/lem-deploy.sh"
 
-usage() { lem_die "usage: lem-promote [--dry-run] [--force-untested] [--soak MINUTES] [--allow-rollback] [--fix-forward] <full commit of main>"; }
-force=0 soak="" sha="" rollback=0
+usage() { lem_die "usage: lem-promote [--dry-run] [--force-untested] [--soak MINUTES] [--allow-rollback] [--fix-forward] <full commit of main | --newest>"; }
+force=0 soak_flag="" sha="" rollback=0 newest=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) LEM_DRY_RUN=1 ;;
     --force-untested) force=1 ;;
     --allow-rollback) rollback=1 ;;
+    --newest) newest=1 ;;
     --fix-forward) LEM_DEPLOY_OVER_DOWN=1 ;;
     --soak)
       [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]{1,5}$ ]] || usage
-      soak="$2"
+      soak_flag="$2"
       shift
       ;;
     -*) usage ;;
@@ -43,7 +52,13 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || lem_die "REFUSED: \"$sha\" is not a full commit (40 lower-case hex digits)"
+if [ "$newest" = 1 ]; then
+  [ -z "$sha" ] || usage
+  [ "$force" = 0 ] && [ "$rollback" = 0 ] ||
+    lem_die "REFUSED: --newest takes only a later commit staging's record shows soaked: not with --force-untested or --allow-rollback"
+else
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || lem_die "REFUSED: \"$sha\" is not a full commit (40 lower-case hex digits)"
+fi
 [ "$LEM_ROLE" = cp ] || lem_die "REFUSED: lem-promote runs on the production CP instance (LEM_ROLE=cp)"
 # Never on the staging instance, by any of its marks.
 [ "$(lem_env_get LEM_STAGING)" != on ] ||
@@ -60,7 +75,6 @@ exec 9>"$LEM_DEPLOY_DIR/lock"
 flock -n 9 || lem_die "REFUSED: another lem-promote holds $LEM_DEPLOY_DIR/lock"
 lem_api_expire
 
-s7="${sha:0:7}"
 save="$LEM_DEPLOY_DIR/pre-current"
 say() { echo "lem-promote: $*"; }
 refuse() { lem_say "lem-promote: REFUSED: $*"; exit 1; }
@@ -110,51 +124,31 @@ if [ -d "$save" ]; then
   fi
   [ ! -f "$save/switching" ] || refuse "an earlier promotion to $was was cut short and could not be put back; its record stays in $save: read the log above"
   rm -rf "$save"
-  [ -z "$resumed" ] || refuse "an earlier promotion to $was was cut short; it is now $resumed. Run lem-promote again if you still want $sha"
+  [ -z "$resumed" ] || refuse "an earlier promotion to $was was cut short; it is now $resumed. Run lem-promote again if you still want ${sha:-the newest}"
 fi
 
-rc=0
-why="$(lem_on_main "$sha")" || rc=$?
-[ "$rc" = 0 ] || refuse "$why"
-say "$sha is on main"
 running="$(lem_image_commit "$(lem_env_get LEM_CONTROL_IMAGE)")" || running=""
-if [ "$running" = "$sha" ]; then
-  refuse "production already runs $sha"
+runs="$(mktemp)" rec="$(mktemp)"
+trap 'rm -f "$runs" "$rec"' EXIT
+
+# Staging's record of the builds it ran (lem-staging-pull), as its lem-control
+# serves it: "COMMIT DIGEST START LAST RESULT" a line, START to LAST healthy.
+# Read whole and checked line by line: anything else in it refuses.
+if [ "$force" = 0 ]; then
+  curl -fsS --max-time 30 "$LEM_STAGING_URL/staging-runs" >"$rec" 2>/dev/null ||
+    refuse "staging ($LEM_STAGING_URL) served no record of the builds it ran (/staging-runs)"
+  bad="$({ LC_ALL=C grep -a -nvE '^[0-9a-f]{40} sha256:[0-9a-f]{64} [0-9]{1,12} [0-9]{1,12} (running|ended|failed)$' "$rec" | cut -d: -f1
+    awk '$4 + 0 < $3 + 0 {print NR}' "$rec"; } | sort -n | head -1)"
+  [ -z "$bad" ] || refuse "staging's record of the builds it ran ($LEM_STAGING_URL/staging-runs) is not readable at line $bad"
 fi
-rc=0
-if [ -z "$running" ]; then rc=2; else lem_descends "$running" "$sha" || rc=$?; fi
-later="$rc"
-case "$rc" in
-  0) say "$sha is later than $running, which production runs" ;;
-  *)
-    what="$([ "$rc" = 1 ] && echo "is not a later commit than $running, which production runs" ||
-      echo "cannot be compared with what production runs (${running:-no commit named by its image})")"
-    [ "$rollback" = 1 ] || refuse "$sha $what: --allow-rollback to take it anyway (never across a migration)"
-    lem_say "lem-promote: --allow-rollback: $sha $what"
-    ;;
-esac
-runs="$(mktemp)"
-trap 'rm -f "$runs"' EXIT
-lem_api_all "repos/$LEM_REPO/actions/runs?head_sha=$sha&per_page=100" "$LEM_JQ_RUNS" >"$runs" ||
-  refuse "could not read the runs on $sha"
-why="$(lem_commit_green "$sha" "$runs")" || refuse "the full tier is not green on $sha: $(tr '\n' ' ' <<<"$why")"
-say "the full tier is green on $sha"
 
-rc=0
-digest="$(lem_image_digest "$sha")" || rc=$?
-[ "$rc" != 3 ] || refuse "no image for $sha ($LEM_DEV_IMAGE:main-$sha)"
-[ "$rc" = 0 ] || refuse "$digest"
-ref="$LEM_DEV_IMAGE@$digest"
-why="$(lem_verify_image "$ref" "$sha")" || refuse "$why"
-say "$ref is signed by $LEM_DEV_WORKFLOW on main for $sha"
-
-# soak_choice: "MINUTES why". Anything it cannot tell for sure is 30.
+# soak_choice SHA: "MINUTES why". Anything it cannot tell for sure is 30.
 soak_web_asset() { case "$1" in web/dashboard/* | internal/control/web/* | docs/*) return 0 ;; esac; return 1; }
 soak_choice() {
   local paths p n=0 other="" migration=""
   [ "$later" = 0 ] || { echo "30 production's commit (${running:-none named}) is not an earlier commit of main to compare with"; return; }
   paths="$(mktemp)"
-  if ! lem_changed_paths "$running" "$sha" >"$paths"; then
+  if ! lem_changed_paths "$running" "$1" >"$paths"; then
     rm -f "$paths"
     echo "30 the files changed since $running could not be listed"
     return
@@ -176,37 +170,111 @@ soak_choice() {
   fi
 }
 
-# Staging's dashboard page names what it runs and since when.
-if [ "$force" = 1 ]; then
-  lem_say "lem-promote: --force-untested: staging's run of $sha is NOT checked"
-else
-  if [ -n "$soak" ]; then
-    say "soak: $soak minutes, as --soak says"
-  else
-    read -r soak why <<<"$(soak_choice)"
-    [[ "$soak" =~ ^(5|30)$ ]] || soak=30 why="the soak could not be worked out"
-    say "soak: $soak minutes: $why"
+# soaked SHA DIGEST: staging's record shows SHA's image DIGEST (any of SHA's
+# images when empty) healthy for $soak minutes in one run, and no run of SHA
+# that failed. Sets why, or best (seconds) and best_res, its run's RESULT.
+soaked() {
+  local f
+  f="$(awk -v c="$1" -v d="$2" '$1 == c {
+      if ($5 == "failed") { print "failed"; exit }
+      if (d != "" && $2 != d) { other = $2; next }
+      if (!seen || $4 - $3 > best) { best = $4 - $3; res = $5; seen = 1 }
+    }
+    END { if (seen) print "ok " best " " res; else if (other != "") print "other " other; else print "none" }' "$rec")"
+  case "$f" in
+    failed*) why="staging's record shows a run of $1 that failed a health check or its deploy: never promoted but by --force-untested"; return 1 ;;
+    other*) why="staging ran $1 as ${f#other }, not $2"; return 1 ;;
+    none) why="staging's record shows no run of $1: wait for staging to run it (lem-staging-pull status), or --force-untested"; return 1 ;;
+  esac
+  read -r _ best best_res <<<"$f"
+  [ "$best" -ge $((soak * 60)) ] ||
+    { why="staging ran $1 healthy for $((best / 60)) minutes at most, under $soak: wait, or --force-untested"; return 1; }
+}
+
+# judge SHA: every check for production to take SHA; sets digest and ref, or
+# why. Staging's record before GitHub's API, which allows 60 requests an hour.
+judge() {
+  local sha="$1" rc why_soak body code
+  rc=0
+  why="$(lem_on_main "$sha")" || rc=$?
+  [ "$rc" = 0 ] || return 1
+  say "$sha is on main"
+  [ "$running" != "$sha" ] || { why="production already runs $sha"; return 1; }
+  rc=0
+  if [ -z "$running" ]; then rc=2; else lem_descends "$running" "$sha" || rc=$?; fi
+  later="$rc"
+  case "$rc" in
+    0) say "$sha is later than $running, which production runs" ;;
+    *)
+      what="$([ "$rc" = 1 ] && echo "is not a later commit than $running, which production runs" ||
+        echo "cannot be compared with what production runs (${running:-no commit named by its image})")"
+      [ "$rollback" = 1 ] || { why="$sha $what: --allow-rollback to take it anyway (never across a migration)"; return 1; }
+      lem_say "lem-promote: --allow-rollback: $sha $what"
+      ;;
+  esac
+  if [ "$force" = 0 ]; then
+    soak="$soak_flag"
+    if [ -n "$soak" ]; then
+      say "soak: $soak minutes, as --soak says"
+    else
+      read -r soak why_soak <<<"$(soak_choice "$sha")"
+      [[ "$soak" =~ ^(5|30)$ ]] || soak=30 why_soak="the soak could not be worked out"
+      say "soak: $soak minutes: $why_soak"
+    fi
+    soaked "$sha" "" || return 1
   fi
-  page="$(curl -fsS --max-time 30 "$LEM_STAGING_URL/" 2>/dev/null)" || refuse "staging ($LEM_STAGING_URL) did not answer"
-  body="$(curl -sS -w '\n%{http_code}' --max-time 30 "$LEM_STAGING_URL/healthz" 2>/dev/null)" || body=$'\n000'
-  code="${body##*$'\n'}" body="${body%$'\n'*}"
-  # 503 "warning" is staging's host self-check (a certificate, the disk),
-  # not lem-control's health.
-  [ "$code" = 200 ] || { [ "$code" = 503 ] && [ "$(tr -d '\r\n' <<<"$body")" = warning ]; } ||
-    refuse "staging's /healthz answered $code"
-  [ "$code" = 200 ] || lem_say "lem-promote: staging's host self-check holds a warning (its /healthz: 503 warning); lem-control's own health is not in question"
-  meta="$(grep -o '<meta name="lem-staging" content="[^"]*"' <<<"$page" | head -1 | sed 's/.*content="//; s/"$//')"
-  read -r st_commit st_image st_since <<<"$meta" || true
-  [ "${st_commit:-}" = "$sha" ] ||
-    refuse "staging runs ${st_commit:-nothing it names}, not $sha: wait for staging to run it (lem-staging-pull status), or --force-untested"
-  [ "${st_image:-}" = "$digest" ] ||
-    refuse "staging runs $sha as ${st_image:-an unnamed image}, not $digest"
-  since="$(date -u -d "${st_since:-x}" +%s 2>/dev/null)" || refuse "staging's start time \"${st_since:-}\" is not a time"
-  ran=$(($(lem_now) - since))
-  [ "$ran" -ge $((soak * 60)) ] ||
-    refuse "staging has run $sha for $((ran / 60)) minutes, under $soak: wait (or pause staging: docs/operations/staging.md), or --force-untested"
-  say "staging has run $sha ($digest) for $((ran / 60)) minutes, healthy"
+  lem_api_all "repos/$LEM_REPO/actions/runs?head_sha=$sha&per_page=100" "$LEM_JQ_RUNS" >"$runs" ||
+    { why="could not read the runs on $sha"; return 1; }
+  why="$(lem_commit_green "$sha" "$runs")" || { why="the full tier is not green on $sha: $(tr '\n' ' ' <<<"$why")"; return 1; }
+  say "the full tier is green on $sha"
+  rc=0
+  digest="$(lem_image_digest "$sha")" || rc=$?
+  [ "$rc" != 3 ] || { why="no image for $sha ($LEM_DEV_IMAGE:main-$sha)"; return 1; }
+  [ "$rc" = 0 ] || { why="$digest"; return 1; }
+  ref="$LEM_DEV_IMAGE@$digest"
+  why="$(lem_verify_image "$ref" "$sha")" || return 1
+  say "$ref is signed by $LEM_DEV_WORKFLOW on main for $sha"
+  if [ "$force" = 1 ]; then
+    lem_say "lem-promote: --force-untested: staging's run of $sha is NOT checked"
+    return 0
+  fi
+  soaked "$sha" "$digest" || return 1
+  if [ "$best_res" = running ]; then
+    # Still on staging: its lem-control healthy now too, as at every check. 503
+    # "warning" is staging's host self-check (a certificate, the disk).
+    body="$(curl -sS -w '\n%{http_code}' --max-time 30 "$LEM_STAGING_URL/healthz" 2>/dev/null)" || body=$'\n000'
+    code="${body##*$'\n'}" body="${body%$'\n'*}"
+    [ "$code" = 200 ] || { [ "$code" = 503 ] && [ "$(tr -d '\r\n' <<<"$body")" = warning ]; } ||
+      { why="staging's /healthz answered $code"; return 1; }
+    [ "$code" = 200 ] || lem_say "lem-promote: staging's host self-check holds a warning (its /healthz: 503 warning); lem-control's own health is not in question"
+    say "staging has run $sha ($digest) for $((best / 60)) minutes, healthy, and still runs it"
+  else
+    say "staging ran $sha ($digest) for $((best / 60)) minutes, healthy, before it moved on"
+  fi
+}
+
+if [ "$newest" = 1 ]; then
+  [ -n "$running" ] || refuse "production's image names no commit to compare with: name the commit to promote"
+  lem_history || refuse "could not fetch main's history from $LEM_GIT_URL"
+  lem_history_has "$running" || refuse "$running, which production runs, is not a commit of $LEM_GIT_URL"
+  # Staging's commits later than production's, the latest first.
+  ran="$(mktemp)"
+  awk '{print $1}' "$rec" | sort -u >"$ran"
+  cands="$(git -C "$LEM_DEPLOY_DIR/history.git" rev-list --topo-order refs/heads/main "^$running" 2>/dev/null | grep -Fxf "$ran" || true)"
+  rm -f "$ran"
+  for c in $cands; do
+    if judge "$c"; then sha="$c"; break; fi
+    say "not $c: $why"
+  done
+  if [ -z "$sha" ]; then
+    say "production runs $running, and nothing later of main has passed staging: nothing done"
+    exit 0
+  fi
+  say "the latest commit of main that passed staging: $sha"
+else
+  judge "$sha" || refuse "$why"
 fi
+s7="${sha:0:7}"
 
 backup="$LEM_PROMOTE_KEEP/lem-control-pre-$s7.tar"
 [ ! -e "$backup" ] || refuse "$backup exists (an earlier promotion of $sha?): move it away first"

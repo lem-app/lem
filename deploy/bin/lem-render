@@ -87,7 +87,7 @@ $one"; fi
       digest=""
       [[ "$LEM_CONTROL_IMAGE" =~ @(sha256:[0-9a-f]{64})$ ]] && digest="${BASH_REMATCH[1]}"
       staging="
-  \"staging\": {\"commit\": \"$rev\", \"image\": \"$digest\"},"
+  \"staging\": {\"commit\": \"$rev\", \"image\": \"$digest\", \"runs\": \"/etc/lem-control/staging-runs\"},"
     fi
     LEM_ISSUERS="$issuers" LEM_ADMIN_JSON="$admin" LEM_PLANS_JSON="$plans$sharing$own_tabs$engine_release$staging" LEM_ABUSE_JSON="$abuse" \
       LEM_OWNED_JSON="$owned" LEM_TURN_SHARED_JSON="$shared_allowance" lem_render_template "$LEM_BUNDLE/deploy/control/control.json.template"

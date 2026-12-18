@@ -190,7 +190,7 @@ func Site(publicOrigin string) string {
 	return ""
 }
 
-// lem-promote reads it. Nothing in it is secret.
+// The dashboard shows it. Nothing in it is secret.
 func StagingMeta(commit, image string, started time.Time) string {
 	if commit == "" {
 		commit = "unknown"
