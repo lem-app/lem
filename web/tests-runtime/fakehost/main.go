@@ -622,7 +622,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 				// The page's colours asked for, as the engine asks an owner's stream.
 				reply := `{"frames":{"v":1},"colours":true}`
 				if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
-					reply = `{"frames":{"v":1},"colours":true,"copy":true,"files":true}`
+					reply = `{"frames":{"v":1},"colours":true,"copy":true,"files":true,"folder_checked":true}`
 				}
 				s.send(id, flagSYN, []byte(reply))
 				termOpened(s, id, res)
@@ -633,7 +633,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		// beta's SYN reply is empty, as v0.1.3's and v0.1.4's are, so the frame goes by the engine's version.
 		var reply []byte
 		if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
-			reply = []byte(`{"scroll":true,"history":true,"copy":true,"files":true}`)
+			reply = []byte(`{"scroll":true,"history":true,"copy":true,"files":true,"folder_checked":true}`)
 		}
 		s.send(id, flagSYN, reply)
 		termOpened(s, id, res)

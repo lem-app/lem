@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FILES, FileSender, droppedFiles, fileFailure, homeShort, pastedPicture, quotePath, synFiles, typeablePath, typedPaths,
+    FILES, FileSender, droppedFiles, fileFailure, homeShort, pastedPicture, quotePath, synFiles, synFolderChecked, typeablePath, typedPaths,
 } from '../term.js';
 import { FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from '../connection.js';
 
@@ -156,4 +156,20 @@ test('a dropped file names the folder the user was shown, and a pasted picture n
     assert.equal(JSON.parse(ch.sent[0].payload).folder, '/home/u/dev');
     assert.equal('folder' in JSON.parse(ch.sent[1].payload), false);
     assert.equal(ch.sent.length, 2, 'no bytes went for a refused file');
+});
+
+test('only an engine that says it checks the folder shown is sent one', async () => {
+    assert.equal(synFolderChecked(enc({ files: true, folder_checked: true })), true);
+    for (const v of [{ files: true }, { folder_checked: true }, { files: true, folder_checked: 'true' }]) assert.equal(synFolderChecked(enc(v)), false);
+    const ch = new FakeChannel();
+    const fs = new FileSender({ resource: () => 'trm_x', sleep: async () => {} });
+    ch.onSend = (id, flags) => {
+        if (flags & FLAG_SYN) queueMicrotask(() => fs.onReset(id, 'cancelled'));
+    };
+    // An engine from before: today's SYN, without the member it would refuse.
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', null));
+    assert.deepEqual(JSON.parse(ch.sent[0].payload), { type: 'file', resource: 'trm_x', into: 'here', name: 'a', size: 1 });
+    // An engine that checks it: the folder shown.
+    await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'));
+    assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
 });

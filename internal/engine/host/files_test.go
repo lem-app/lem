@@ -133,8 +133,8 @@ func TestFileStreamOwner(t *testing.T) {
 		t.Fatalf("terminal: %+v", reset)
 	}
 	var reply synReply
-	if err := json.Unmarshal(resp.Payload, &reply); err != nil || !reply.Files {
-		t.Fatalf("the owner's terminal SYN reply %q does not offer files", resp.Payload)
+	if err := json.Unmarshal(resp.Payload, &reply); err != nil || !reply.Files || !reply.FolderChecked {
+		t.Fatalf("the owner's terminal SYN reply %q does not offer files, or does not say a drop names its folder", resp.Payload)
 	}
 	if _, reset := b.open(3, fileSYN(trmA, 10)); reset != nil {
 		t.Fatalf("file: %+v", reset)
@@ -228,7 +228,7 @@ func TestFileStreamGuestRefused(t *testing.T) {
 	}
 	// An empty reply offers nothing.
 	var reply synReply
-	if len(resp.Payload) > 0 && json.Unmarshal(resp.Payload, &reply) != nil || reply.Files {
+	if len(resp.Payload) > 0 && json.Unmarshal(resp.Payload, &reply) != nil || reply.Files || reply.FolderChecked {
 		t.Fatalf("a guest's terminal SYN reply %q offers files", resp.Payload)
 	}
 	before := h.res.openCount()

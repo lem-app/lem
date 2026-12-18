@@ -432,7 +432,8 @@ reply says what it takes beyond tags 0 to 4: `"scroll":true` tag 5 (never on a v
 a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
 on a view), `"files":true` the page may put files on the machine through it (the owner's control
-stream only: below); empty, none of them.
+stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
+shown (below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -461,7 +462,9 @@ for the owner's own permit to type in that terminal: a guest's, one that may typ
 `not_found` before the engine looks further, as for a terminal that does not exist. No `mode`.
 
 SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here","folder","name","size"}`, no
-other member; `folder` with `here` only, and required there. `paste` puts the file in
+other member; `folder` with `here` only, and required there by an engine whose terminal SYN reply
+says `"folder_checked":true`; the page sends it to such an engine only, and to one without the
+marker today's SYN, which that engine takes. `paste` puts the file in
 `~/.lem/pasted`, named for when it came with the name's extension, deleted after seven days;
 `here` in the folder of the terminal's program in front, under its name without control or format
 characters, `/` or a leading dash or space. `folder` is the absolute path the page showed for the

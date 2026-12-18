@@ -446,6 +446,17 @@ export function synFiles(payload) {
     }
 }
 
+// The engine writes a dropped file only in the folder the page showed, which the file's SYN
+// then names. An engine that does not say so takes no such member, and is sent none.
+export function synFolderChecked(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files === true && v.folder_checked === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 // Each file goes on a stream of its own (type "file"), its bytes sent only while the channel
 // holds less than keysFirst, so a key typed meanwhile waits behind no more than that. Over
 // relayAsk on a relayed connection the user is asked first.
@@ -606,11 +617,11 @@ export class FileSender {
     }
 
     // Sends file; resolves to the path it is at on the machine. A dropped file ('here') names
-    // the folder the user was shown, which the engine writes in only while it is still the
-    // terminal's. progress(fraction) after each piece. A failure rejects with a FileError whose
-    // code says why; nothing of the file is left.
+    // the folder the user was shown when folder is one (the engine said it checks it), which the
+    // engine writes in only while it is still the terminal's. progress(fraction) after each
+    // piece. A failure rejects with a FileError whose code says why; nothing of the file is left.
     async send(swsp, file, into, folder, progress = () => {}) {
-        const where = into === 'here' ? { into, folder } : { into };
+        const where = into === 'here' && folder !== null ? { into, folder } : { into };
         const s = this.open(swsp, { type: 'file', rest: { ...where, name: file.name || '', size: file.size } });
         const id = s.id;
         try {
@@ -2696,7 +2707,7 @@ function main() {
     async function sendFiles(list, into, shown) {
         if (!filesOn()) return;
         let folder = null;
-        if (into === 'here') {
+        if (into === 'here' && stream.folderChecked === true) {
             try {
                 ({ folder } = await (shown ?? files.folder(stream.swsp)));
             } catch (e) {
@@ -4572,6 +4583,7 @@ function main() {
                         follows = !viewMode && synFollow(f.payload);
                         if (follows) refit();
                         stream.files = !viewMode && synFiles(f.payload);
+                        stream.folderChecked = stream.files && synFolderChecked(f.payload);
                     }
                     stream.opened = true;
                     canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
