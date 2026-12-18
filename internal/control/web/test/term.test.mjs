@@ -12,7 +12,7 @@ import {
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
-    TRIP, Durations, TripTimes,
+    TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
     LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
 } from '../term.js';
@@ -1314,4 +1314,100 @@ test('bareLocalLinks: localhost:PORT as dev servers print it, not inside a longe
     for (const t of ['http://localhost:5173/', 'api.localhost:5173', 'user@localhost:22', 'localhost:', 'localhost:51734444', 'localhostx:80']) {
         assert.deepEqual(bareLocalLinks(t), [], t);
     }
+});
+
+test('EarlyHooks: what comes before the terminal binds reaches it in order, offer and prepare at their own time', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({ look: 1 });
+    e.hooks.onPrepare(10);
+    e.hooks.onOffer(20);
+    e.hooks.onFocus();
+    e.hooks.onWheel({ dy: 1 });
+    e.hooks.onSession('s1');
+    assert.equal(e.hooks.onTimings(false), null);
+    e.hooks.onStreamFrame({ streamId: 1 });
+    e.hooks.onStreamReset(1, 'x', 0);
+    const got = [];
+    const real = {};
+    for (const n of ['onInit', 'onLook', 'onCopy', 'onFocus', 'onWheel', 'onPrepare', 'onOffer', 'onSession', 'onSessionEnd', 'onStreamFrame', 'onStreamReset']) {
+        real[n] = (...a) => got.push([n, ...a]);
+    }
+    real.onTimings = () => 'figures';
+    e.bind(real, () => true);
+    // The wheel before a screen went; the held focus comes last, once.
+    assert.deepEqual(got, [['onInit', { look: 1 }], ['onPrepare', 10], ['onOffer', 20], ['onSession', 's1'], ['onFocus']]);
+    got.length = 0;
+    e.hooks.onSession('s2');
+    e.hooks.onStreamFrame({ streamId: 2 });
+    e.hooks.onWheel({ dy: 2 });
+    assert.equal(e.hooks.onTimings(true), 'figures');
+    assert.deepEqual(got, [['onSession', 's2'], ['onStreamFrame', { streamId: 2 }], ['onWheel', { dy: 2 }]]);
+    // A second bind changes nothing.
+    e.bind({}, () => true);
+    e.hooks.onFocus();
+    assert.deepEqual(got.at(-1), ['onFocus']);
+});
+
+test('EarlyHooks: a session that ended before the bind is not given to the terminal', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({});
+    e.hooks.onSession('s1');
+    e.hooks.onSessionEnd();
+    const got = [];
+    e.bind({ onInit: () => got.push('init'), onSession: () => got.push('session'), onSessionEnd: () => got.push('end') }, () => true);
+    assert.deepEqual(got, ['init']);
+});
+
+test('EarlyHooks: a held focus is given only if the window kept the focus: never after a blur, never without it', () => {
+    const run = (blur, has) => {
+        const e = new EarlyHooks();
+        e.hooks.onFocus();
+        e.hooks.onFocus();
+        if (blur) e.blurred();
+        let n = 0;
+        e.bind({ onFocus: () => n++ }, () => has);
+        return n;
+    };
+    assert.equal(run(false, true), 1, 'one focus, however many were held');
+    assert.equal(run(true, true), 0, 'the person moved on');
+    assert.equal(run(false, false), 0, 'the window no longer has the focus');
+    // A focus after a blur is the person's again.
+    const e = new EarlyHooks();
+    e.hooks.onFocus();
+    e.blurred();
+    e.hooks.onFocus();
+    let n = 0;
+    e.bind({ onFocus: () => n++ }, () => true);
+    assert.equal(n, 1);
+});
+
+test('EarlyHooks: of each kind only the latest is held, where it last came, however many reconnects before the bind', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({ i: 1 });
+    for (let i = 0; i < 200; i++) {
+        e.hooks.onPrepare(i);
+        e.hooks.onOffer(i + 0.5);
+        e.hooks.onSession(`s${i}`);
+        e.hooks.onLook({ i });
+        if (i < 199) e.hooks.onSessionEnd();
+    }
+    assert.ok(e.held.size <= 7, `held ${e.held.size}`);
+    const got = [];
+    const real = {};
+    for (const n of ['onInit', 'onLook', 'onPrepare', 'onOffer', 'onSession']) real[n] = (...a) => got.push([n, ...a]);
+    e.bind(real, () => true);
+    assert.deepEqual(got, [['onInit', { i: 1 }], ['onLook', { i: 199 }], ['onPrepare', 199], ['onOffer', 199.5], ['onSession', 's199']]);
+});
+
+test('EarlyHooks: a copy setting that came before the session is applied before it, with its latest value', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({});
+    e.hooks.onCopy({ allow: false, off: true });
+    e.hooks.onLook({ a: 1 });
+    e.hooks.onSession('s1');
+    e.hooks.onCopy({ allow: true, off: true });
+    e.hooks.onLook({ a: 2 });
+    const got = [];
+    e.bind({ onInit: () => got.push('init'), onCopy: (m) => got.push(['copy', m]), onLook: (l) => got.push(['look', l]), onSession: (x) => got.push(['session', x]) }, () => true);
+    assert.deepEqual(got, ['init', ['copy', { allow: true, off: true }], ['look', { a: 2 }], ['session', 's1']]);
 });

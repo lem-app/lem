@@ -38,6 +38,8 @@ export function coreOf(r: Res, user = U1): Promise<string> {
 }
 
 export interface CpState {
+  /** When the fake CP sent a file a hold-xterm-<ms> hook held back. */
+  held: { at: number; name: string }[];
   connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; replaces: string | null }[];
   restarts: { at: number; cid: string; user: string; outcome: 'restarting' | 'refused'; why?: string }[];
   logouts: { at: number; had_session: boolean }[];

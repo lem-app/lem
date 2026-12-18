@@ -220,7 +220,19 @@ func (m *Manager) setHeld(via, id string, held bool) {
 	m.journal(state.Entry{Event: "share", Action: "held", Outcome: map[bool]string{true: "held", false: "cleared"}[held], Resource: id, Detail: via})
 	m.bumpSeq()
 	if held {
-		go m.closeGuestStreams(func(ls *liveStream) bool { return ls.via == via }, func(k transKey) bool { return k.via == via })
+		// The sweep runs later, outside the caller's locks; by then the hold may have been
+		// lifted (a repin, the pinned program back) and the guest given streams that are
+		// served rightly. It closes only while the share is still held: a stream registers
+		// under strMu, which the sweep holds while it looks.
+		still := func(v string) bool { return v == via && m.isHeld(via) }
+		sweep := func() {
+			m.closeGuestStreams(func(ls *liveStream) bool { return still(ls.via) }, func(k transKey) bool { return still(k.via) })
+		}
+		if m.hooks.heldSweep != nil {
+			go m.hooks.heldSweep(sweep)
+		} else {
+			go sweep()
+		}
 	}
 }
 

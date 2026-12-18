@@ -169,6 +169,8 @@ type hooks struct {
 	everyCheck     bool
 	appRateKey     bool
 	onTables       func()
+	// Runs a hold's sweep of the guest's streams, which it may delay.
+	heldSweep func(sweep func())
 }
 
 // Well past the 3 s ShellHandler.Close takes at most to kill an attach client.

@@ -113,9 +113,9 @@ type seen struct {
 	mu     sync.Mutex
 	snaps  int
 	snap   []byte // the last snapshot
-	offset uint64 // the first snapshot's
+	offset uint64 // the last snapshot's
 	out    []byte // the output since the last snapshot, its last part
-	all    uint64 // the output's bytes, whatever snapshots came between
+	since  uint64 // the output's bytes since the last snapshot
 	cols   uint16
 	rows   uint16
 	exited bool
@@ -134,13 +134,11 @@ func follow(v *ptyholder.View) *seen {
 			case err != nil:
 				s.err = err
 			case ev.Kind == ptyholder.EventSnapshot:
-				if s.snaps == 0 {
-					s.offset = ev.Offset
-				}
 				s.snaps, s.snap, s.out = s.snaps+1, bytes.Clone(ev.Data), nil
+				s.offset, s.since = ev.Offset, 0
 				s.cols, s.rows = ev.Cols, ev.Rows
 			case ev.Kind == ptyholder.EventOutput:
-				s.all += uint64(len(ev.Data))
+				s.since += uint64(len(ev.Data))
 				if s.out = append(s.out, ev.Data...); len(s.out) > 1<<20 {
 					s.out = bytes.Clone(s.out[len(s.out)-(64<<10):])
 				}
@@ -161,7 +159,7 @@ func follow(v *ptyholder.View) *seen {
 func (s *seen) get() seen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return seen{snaps: s.snaps, snap: s.snap, offset: s.offset, out: bytes.Clone(s.out), all: s.all, cols: s.cols, rows: s.rows, exited: s.exited, err: s.err}
+	return seen{snaps: s.snaps, snap: s.snap, offset: s.offset, out: bytes.Clone(s.out), since: s.since, cols: s.cols, rows: s.rows, exited: s.exited, err: s.err}
 }
 
 // has says whether the subscriber's terminal shows text: in its last
@@ -372,7 +370,10 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 // scrollback is cut. That is not the terminal's failure: it stays where it
 // was and is cut the next time. The control: no
 // screen is begun again, the subscriber that reads has all of the output,
-// and the log has nothing to say.
+// and the log has nothing to say. A subscriber that falls behind the flood
+// is sent the screen in place of what waited for it, as any is, failure or
+// not: the holder counts each such snapshot, and the subscriber has all of
+// the output from its last.
 // What the screen holds afterwards is not looked at: it stays under the
 // machine's limit whether or not a later cut is taken.
 func TestFailedCutOfScrollbackCostsSubscribersNothing(t *testing.T) {
@@ -389,18 +390,19 @@ func TestFailedCutOfScrollbackCostsSubscribersNothing(t *testing.T) {
 	// Slow where every access to memory is watched for races.
 	h.within(5*time.Minute, "the flood to end", func() bool { return f.has("flooded1") })
 	var ti ptyholder.TermInfo
+	var st ptyholder.Stats
 	h.soon("the subscriber to have all of it", func() bool {
-		var err error
+		var err, serr error
 		ti, err = h.status(t1)
+		st, serr = h.c.Stats(context.Background())
 		g := f.get()
-		return err == nil && g.offset+g.all == ti.Output
+		return err == nil && serr == nil && g.offset+g.since == ti.Output && int64(g.snaps-1) == st.Resyncs
 	})
 	if hits() != 3 {
 		t.Fatalf("the cut failed %d times of the 3 planted: the test shows nothing", hits())
 	}
-	st, err := h.c.Stats(context.Background())
-	if g := f.get(); err != nil || st.ScreenRestarts != 0 || g.err != nil || ti.Output < lines*uint64(len(line)+2) {
-		t.Errorf("%d screens were begun again (%v), the subscriber: %v; %d bytes of output, the program wrote %d", st.ScreenRestarts, err, g.err, ti.Output, lines*(len(line)+2))
+	if g := f.get(); st.ScreenRestarts != 0 || g.err != nil || ti.Output < lines*uint64(len(line)+2) {
+		t.Errorf("%d screens were begun again, the subscriber: %v; %d bytes of output, the program wrote %d", st.ScreenRestarts, g.err, ti.Output, lines*(len(line)+2))
 	}
 	if ti.Lost || !ti.Running {
 		t.Errorf("the terminal after the failures: %+v", ti)

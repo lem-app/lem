@@ -366,6 +366,40 @@ func TestAppShareProgramPin(t *testing.T) {
 	}
 }
 
+// A hold's sweep of the guest's streams that runs only after the hold was lifted (here by a
+// repin) closes nothing opened since: those are served by the program the share now pins.
+func TestLateHoldSweepSparesStreamsOpenedAfterTheHold(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	web := newPortApp(t)
+	id := e.createApp(web.port)
+	progs := e.fakePrograms(progA)
+	if o := e.grantApp(shrA, id, time.Hour, ""); o.State != resource.OpSucceeded {
+		t.Fatalf("share.grant: %+v %v", o, o.Error)
+	}
+	gl := e.guestLease(guest, shrA, app(id), protocol.ActAppOpen)
+	release, swept := make(chan struct{}), make(chan struct{})
+	e.m.hooks.heldSweep = func(sweep func()) { <-release; sweep(); close(swept) }
+	progs.set(progB)
+	web.restart()
+	if err := e.fetch(gl, id, "/"); !resource.IsAppChanged(err) || e.held(shrA) != wire.HeldListenerChanged {
+		t.Fatalf("another program: %v, held %q", err, e.held(shrA))
+	}
+	if o := e.grantApp(shrA, id, time.Hour, `,"repin":true`); o.State != resource.OpSucceeded || e.held(shrA) != "" {
+		t.Fatalf("repin: %+v %v, held %q", o, o.Error, e.held(shrA))
+	}
+	u, err := e.m.openApp(context.Background(), gl, app(id), netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	close(release)
+	<-swept
+	if err := get(u, "/"); err != nil {
+		t.Fatalf("a stream opened after the repin, once the hold's sweep had run: %v", err)
+	}
+}
+
 func (e *env) seq() uint64 { snap, _ := e.m.Snapshot(); return snap.Seq }
 
 // A resolve that cannot tell the program holds the grant (fail closed); with
