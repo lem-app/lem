@@ -267,7 +267,7 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
           />
         </Row>
       )}
-      <Fold label="Colours">
+      <Fold label="Colors">
         <ColourFields colours={colours} set={(c) => onChange(withColour(value, dark, c))} />
       </Fold>
       {hard && (
