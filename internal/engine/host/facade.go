@@ -44,6 +44,9 @@ type Resources interface {
 	TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (folder, home string, err error)
 	// A file the owner's typing permit reads through terminal ref (resources.OpenRead).
 	OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error)
+	// A folder the owner's typing permit lists through terminal ref (resources.ListFolder): the
+	// listing's JSON document.
+	ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) ([]byte, error)
 
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
@@ -115,6 +118,7 @@ const (
 	StreamFile      StreamType = "file"
 	StreamFolder    StreamType = "folder"
 	StreamRead      StreamType = "read"
+	StreamList      StreamType = "list"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -192,6 +196,14 @@ func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLe
 
 func (r managerResources) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (string, string, error) {
 	return r.m.TerminalFolder(ctx, l, ref)
+}
+
+func (r managerResources) ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) ([]byte, error) {
+	fl, err := r.m.ListFolder(ctx, l, ref, path)
+	if err != nil {
+		return nil, err
+	}
+	return fl.JSON(), nil
 }
 
 func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error) {

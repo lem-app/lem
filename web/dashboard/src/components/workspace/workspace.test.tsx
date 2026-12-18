@@ -376,13 +376,13 @@ describe("A guest's pane beside the user's own", () => {
     return items;
   };
 
-  it("a guest's pane's More offers nothing of the owner's: no another one beside, rename, details or share", async () => {
+  it("a guest's pane's More offers nothing of the owner's: no files, another one beside, rename, details or share", async () => {
     const { own, guest } = await both();
     const mine = more(own, 'shell');
-    expect(mine).toEqual(expect.arrayContaining(['New terminal on alpha', 'Rename…', 'Details']));
+    expect(mine).toEqual(expect.arrayContaining(['Files', 'New terminal on alpha', 'Rename…', 'Details']));
     const theirs = more(guest, 'theirs');
     expect(theirs).toContain('Close pane');
-    for (const owners of ['New terminal on', 'Rename…', 'Details', 'Share…', 'Stop sharing'])
+    for (const owners of ['Files', 'New terminal on', 'Rename…', 'Details', 'Share…', 'Stop sharing'])
       expect(
         theirs.some((t) => t.startsWith(owners)),
         `${owners} on a guest's pane`,

@@ -9,3 +9,10 @@ const (
 	MaxViewSize  = 5 << 20
 	ReadBuffered = 128 << 10
 )
+
+// The "list" stream's bounds (catalogue.go): the most names one listing gives, and the most
+// bytes its document may be.
+const (
+	MaxListEntries = 2000
+	MaxListBytes   = 512 << 10
+)

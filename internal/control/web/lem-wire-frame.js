@@ -107,6 +107,11 @@ export const FRAME_CONTRACT = Object.freeze({
           "fields": {},
           "when": "a terminal's: the engine said in its SYN reply that it carries program copies (\"copy\":true); D then shows the machine's program-copy setting. It carries nothing and grants nothing"
         },
+        "files": {
+          "dir": "D→frame",
+          "fields": {},
+          "when": "a terminal's: the user chose Files in its pane's menu. The frame opens its Files panel and takes the keys for it, but only on the owner's typing stream whose SYN reply offers listings (list); otherwise it says it cannot. It carries nothing and grants nothing: what the panel may list is the engine's to decide"
+        },
         "focus": {
           "dir": "D→frame",
           "fields": {},

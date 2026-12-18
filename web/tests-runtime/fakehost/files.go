@@ -139,3 +139,76 @@ func (s *session) openRead(id uint32, st *stream) {
 	}
 	s.send(id, flagFIN, nil)
 }
+
+// The engine's "list" stream, as the page sees it: a few fixed folders, by the path the page
+// asks for (none the terminal's folder, "~" home). The engine's own rules for listing are tested
+// in internal/engine/resources.
+type fakeEntry struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Size  int64  `json:"size"`
+	MTime int64  `json:"mtime"`
+}
+
+// 2026-12-18 10:42 UTC, and a year before.
+const fakeNow, fakeLastYear = 1797590520, 1766054520
+
+func fakeList(path string) (abs string, entries []fakeEntry, more bool, unnamed int, code string) {
+	switch path {
+	case "":
+		abs = currentFolder()
+	case "~":
+		abs = fakeHome
+	default:
+		abs = path
+	}
+	f := func(name string, size int64) fakeEntry { return fakeEntry{name, "file", size, fakeNow} }
+	d := func(name string) fakeEntry { return fakeEntry{name, "dir", 0, fakeLastYear} }
+	switch abs {
+	case "/":
+		return abs, []fakeEntry{d("home"), d("etc"), d("root")}, false, 0, ""
+	case "/home":
+		return abs, []fakeEntry{d("rt")}, false, 0, ""
+	case fakeHome:
+		return abs, []fakeEntry{d("dev"), f(".bashrc", 3771), f("notes.md", 120)}, false, 0, ""
+	case fakeHome + "/dev":
+		return abs, []fakeEntry{d("api")}, false, 0, ""
+	case fakeFolder:
+		return abs, []fakeEntry{d("src"), d("many"), f("README.md", 2048), f("logo.png", 10), f("blank.txt", 5<<20),
+			f("dump.bin", 142<<20), f("secret.txt", 9), f(".env", 12), {"out", "link", 0, fakeNow}, {"sock", "other", 0, fakeNow},
+			{"a-very-long-file-name-that-will-not-fit-in-a-narrow-panel-on-a-phone.log", "file", 81920, fakeLastYear}}, false, 2, ""
+	case fakeFolder + "/src":
+		return abs, []fakeEntry{f("app.ts", 4321)}, false, 0, ""
+	case fakeFolder + "/many":
+		for i := 0; i < 2000; i++ {
+			entries = append(entries, f(fmt.Sprintf("f%04d.txt", i), int64(i)))
+		}
+		return abs, entries, true, 0, ""
+	case "/root":
+		return "", nil, false, 0, "permission_denied"
+	case fakeFolder + "/out":
+		return "", nil, false, 0, "unsupported"
+	}
+	return "", nil, false, 0, "not_found"
+}
+
+func (s *session) openList(id uint32, st *stream) {
+	path := str(st.syn, "path")
+	logbook.add("list", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "path": path})
+	abs, entries, more, unnamed, code := fakeList(path)
+	if code != "" {
+		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": code, "message": strings.ReplaceAll(code, "_", " ")})
+		return
+	}
+	if entries == nil {
+		entries = []fakeEntry{}
+	}
+	b, _ := json.Marshal(map[string]any{"path": abs, "home": fakeHome, "entries": entries, "more": more, "unnamed": unnamed})
+	s.send(id, flagSYN, nil)
+	for len(b) > 0 {
+		n := min(len(b), 16384)
+		s.send(id, 0, b[:n])
+		b = b[n:]
+	}
+	s.send(id, flagFIN, nil)
+}

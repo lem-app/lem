@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FrameIn } from '@/api/types';
+import type { FrameIn, FrameOut } from '@/api/types';
 import { FocusGuard, POLL_MS } from './focus-guard';
 import { dropWaitingGive, FrameHost, GIVE_WAIT_MS, wheelMessage, type FrameKind } from './frame-host';
 import { Liveness, PING_EVERY_MS } from './liveness';
@@ -207,6 +207,28 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     // iframe.focus() leaves the keys where a sibling can take them unseen
     // (Chromium, WebKit: measured).
     expect(focus, 'D focused the frame element').not.toHaveBeenCalled();
+  });
+
+  it('files() gives a terminal the keys and asks for its Files panel; nothing before init, nothing to an app', () => {
+    const f = frame();
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    const wfocus = vi.spyOn(w, 'focus');
+    f.host.files();
+    expect(post).not.toHaveBeenCalled();
+    f.host.post(INIT);
+    f.host.files();
+    expect(post.mock.calls.map((c) => c[0])).toEqual([INIT, { v: 1, t: 'files' }]);
+    expect(post).toHaveBeenLastCalledWith({ v: 1, t: 'files' }, ORIGIN);
+    expect(wfocus, 'the frame’s window was not focused').toHaveBeenCalled();
+    const app = frame('app');
+    const aw = app.host.el.contentWindow;
+    if (aw === null) throw new Error('no frame window');
+    app.host.post({ ...INIT, kind: 'app' } as unknown as FrameOut);
+    const apost = vi.spyOn(aw, 'postMessage');
+    app.host.files();
+    expect(apost).not.toHaveBeenCalled();
   });
 
   it('a terminal’s keys message goes to onKeys, not onMessage; rearm() sends focus alone, and nothing before init', () => {

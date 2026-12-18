@@ -11,6 +11,7 @@ import {
   ArrowsInSimpleIcon,
   CircleNotchIcon,
   EyeSlashIcon,
+  FolderOpenIcon,
   GaugeIcon,
   HourglassIcon,
   InfoIcon,
@@ -126,9 +127,16 @@ export function usePaneMenu(tab: Tab): {
           },
         ]
       : [];
+  // The owner's own terminal only: a guest's frame lists nothing.
+  const host = tab.ref.kind === 'terminal' ? tab.host : null;
+  const files: MenuItem[] =
+    host === null
+      ? []
+      : [{ label: 'Files', icon: <FolderOpenIcon aria-hidden="true" />, onSelect: () => host.files() }];
   const more: MenuItem[] = guest
     ? look
     : [
+        ...files,
         {
           label: 'Rename…',
           icon: <PencilSimpleIcon aria-hidden="true" />,

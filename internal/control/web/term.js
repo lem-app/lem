@@ -859,6 +859,171 @@ export class FileReader {
     }
 }
 
+// The SYN reply of the owner's typing attachment says the engine lists folders through this
+// terminal too: its Files panel. A guest's never does.
+export function synList(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files === true && v.read === true && v.list === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// The engine's bounds on a listing (wire.MaxListEntries, MaxListBytes): past them the page takes
+// none of it.
+export const LIST = Object.freeze({ maxEntries: 2000, maxBytes: 512 * 1024 });
+
+const LIST_KINDS = new Set(['dir', 'file', 'link', 'other']);
+
+// A listing as the engine sends it, checked again: null for anything else. A name that is not one
+// step, or has a character that would act or hide what it is, is left out and counted with the
+// names the engine left out.
+export function listDoc(text) {
+    let v;
+    try {
+        v = JSON.parse(text);
+    } catch (e) {
+        return null;
+    }
+    if (v === null || typeof v !== 'object' || typeof v.path !== 'string' || !v.path.startsWith('/') || typeof v.home !== 'string'
+        || !Array.isArray(v.entries) || v.entries.length > LIST.maxEntries || typeof v.more !== 'boolean'
+        || !Number.isSafeInteger(v.unnamed) || v.unnamed < 0) return null;
+    HIDDEN.lastIndex = 0;
+    if (HIDDEN.test(v.path)) return null;
+    const entries = [];
+    let unnamed = v.unnamed;
+    for (const e of v.entries) {
+        if (e === null || typeof e !== 'object' || typeof e.name !== 'string' || !LIST_KINDS.has(e.kind)
+            || !Number.isSafeInteger(e.size) || e.size < 0 || !Number.isSafeInteger(e.mtime)) return null;
+        HIDDEN.lastIndex = 0;
+        if (e.name === '' || e.name === '.' || e.name === '..' || e.name.includes('/') || e.name.includes('�') || HIDDEN.test(e.name)) {
+            unnamed++;
+            continue;
+        }
+        entries.push({ name: e.name, kind: e.kind, size: e.size, mtime: e.mtime });
+    }
+    return { path: v.path, home: v.home, entries, more: v.more, unnamed };
+}
+
+// Folders first, then by name as a person reads it: "f2" before "f10".
+const NAME_ORDER = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+export function sortedEntries(entries) {
+    return [...entries].sort((a, b) => (a.kind === 'dir') !== (b.kind === 'dir') ? (a.kind === 'dir' ? -1 : 1) : NAME_ORDER.compare(a.name, b.name));
+}
+
+// The folder above path, null at the root.
+export function parentOf(path) {
+    if (path === '/' || !path.startsWith('/')) return null;
+    const at = path.replace(/\/+$/, '').lastIndexOf('/');
+    return at <= 0 ? '/' : path.slice(0, at);
+}
+
+export function childOf(dir, name) {
+    return dir === '/' ? `/${name}` : `${dir}/${name}`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// When a file changed, short: the time within the year, the year past it.
+export function whenText(mtime, now = Date.now()) {
+    const d = new Date(mtime * 1000);
+    const day = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+    if (d.getFullYear() !== new Date(now).getFullYear()) return `${day}, ${d.getFullYear()}`;
+    return `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// What the user is told when a folder cannot be listed, by the engine's reset code.
+export function listFailure(code) {
+    switch (code) {
+    case 'not_found': return 'No such folder';
+    case 'permission_denied': return 'No permission to read this folder';
+    case 'unsupported': return 'Only a folder can be opened here, and no link is followed';
+    case 'invalid_argument': return 'This folder cannot be shown';
+    case 'disconnected': return 'The connection dropped';
+    default: return 'The folder could not be read';
+    }
+}
+
+// The page's end of the "list" stream: an empty SYN, the listing's JSON document as DATs, a FIN;
+// a reset says why not.
+export class FolderLister {
+    constructor({ resource }) {
+        this.resource = resource;
+        this.streams = new Map();
+    }
+
+    owns(id) { return this.streams.has(id); }
+
+    onFrame(f) {
+        const s = this.streams.get(f.streamId);
+        if (s === undefined) return;
+        s.swsp.onArrived(f, true);
+        if (f.payload.byteLength > 0) {
+            if (!(f.flags & FLAG_SYN) && s.got + f.payload.byteLength <= LIST.maxBytes) {
+                s.parts.push(new Uint8Array(f.payload));
+                s.got += f.payload.byteLength;
+            } else {
+                this.fail(s, 'unavailable', true);
+                return;
+            }
+        }
+        if (f.flags & FLAG_FIN) {
+            this.end(s);
+            const all = new Uint8Array(s.got);
+            let at = 0;
+            for (const p of s.parts) {
+                all.set(p, at);
+                at += p.byteLength;
+            }
+            let text = null;
+            try {
+                text = new TextDecoder('utf-8', { fatal: true }).decode(all);
+            } catch (e) {
+            }
+            const doc = text === null ? null : listDoc(text);
+            if (doc === null) s.result.reject(new FileError('unavailable'));
+            else s.result.resolve(doc);
+        }
+    }
+
+    onReset(id, code) {
+        const s = this.streams.get(id);
+        if (s !== undefined) this.fail(s, code || 'unavailable', false);
+    }
+
+    endAll() {
+        for (const s of [...this.streams.values()]) this.fail(s, 'disconnected', false);
+    }
+
+    cancel(id) {
+        const s = this.streams.get(id);
+        if (s !== undefined) this.fail(s, 'cancelled', true);
+    }
+
+    end(s) {
+        this.streams.delete(s.id);
+        s.swsp.dropCredit(s.id);
+    }
+
+    fail(s, code, tell) {
+        if (!this.streams.has(s.id)) return;
+        this.end(s);
+        if (tell) s.swsp.resetStream(s.id, 'cancelled', 'list stopped');
+        s.result.reject(new FileError(code));
+    }
+
+    // Lists path: null the terminal's folder, '~' home, or an absolute path. Resolves to the
+    // checked listing (listDoc).
+    list(swsp, path = null) {
+        const id = swsp.newStreamId();
+        const s = { id, swsp, got: 0, parts: [], result: deferred() };
+        this.streams.set(id, s);
+        swsp.openCredit(id);
+        if (!swsp.send(id, FLAG_SYN, JSON.stringify({ type: 'list', resource: this.resource(), ...(path === null ? {} : { path }) }))) this.fail(s, 'disconnected', false);
+        return { id, done: s.result.promise };
+    }
+}
+
 // The name a downloaded file is saved under: the last step of its path.
 export function downloadName(path) {
     const name = path.slice(path.lastIndexOf('/') + 1).replace(HIDDEN, '');
@@ -2098,6 +2263,8 @@ export class EarlyHooks {
             onStreamFrame: (...args) => this.real?.onStreamFrame?.(...args),
             onStreamReset: (...args) => this.real?.onStreamReset?.(...args),
             onTimings: (...args) => this.real?.onTimings?.(...args) ?? null,
+            // Not held: a panel asked for before the terminal is drawn has nothing to list from.
+            onFiles: (...args) => this.real?.onFiles?.(...args),
         };
     }
 
@@ -2794,7 +2961,7 @@ function terminal(frame, trip, early) {
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
-        if (searcher === null || !findKey(e, mac) || viewerOpen()) return;
+        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys()) return;
         e.preventDefault();
         e.stopPropagation();
         findOpen();
@@ -2848,7 +3015,7 @@ function terminal(frame, trip, early) {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -3282,7 +3449,7 @@ function terminal(frame, trip, early) {
         viewing = null;
         if (!keys || !viewerOpen()) return;
         // A download is the open file's: it ends with it.
-        if (downloading !== null) reads.cancel(downloading.id);
+        if (downloading?.from === 'viewer') reads.cancel(downloading.id);
         viewerBack.hidden = true;
         viewer.hidden = true;
         viewerBody.replaceChildren();
@@ -3298,16 +3465,16 @@ function terminal(frame, trip, early) {
     // start. One at a time; closing the viewer stops it.
     let downloading = null;
     let viewerSize = 0;
-    viewerDownload.addEventListener('click', async () => {
-        const path = viewer.dataset.path;
-        if (downloading !== null || path === undefined || !readOn()) return;
-        if (coarse() && viewerSize > READ.touchMax) {
+    // Saves the file at path, size bytes when it was last seen; progress(fraction). Resolves once
+    // it is saved or not; false when it did not start.
+    async function download(path, size, from, progress) {
+        if (downloading !== null || !readOn()) return false;
+        if (coarse() && size > READ.touchMax) {
             say(`Over ${sizeText(READ.touchMax)}: too large to download on this device`);
-            return;
+            return false;
         }
-        viewerDownload.disabled = true;
-        const r = reads.read(stream.swsp, path, { whole: true, progress: (p) => { viewerDownload.textContent = `${Math.floor(p * 100)}%`; } });
-        downloading = r;
+        const r = reads.read(stream.swsp, path, { whole: true, progress });
+        downloading = { id: r.id, from };
         try {
             const v = await r.done;
             if (v.body === null) throw new FileError('unavailable');
@@ -3321,9 +3488,16 @@ function terminal(frame, trip, early) {
             if (e.code !== 'cancelled') say(readFailure(e.code));
         } finally {
             downloading = null;
-            viewerDownload.textContent = 'Download';
-            viewerDownload.disabled = !viewerOpen();
         }
+        return true;
+    }
+    viewerDownload.addEventListener('click', async () => {
+        const path = viewer.dataset.path;
+        if (downloading !== null || path === undefined) return;
+        viewerDownload.disabled = true;
+        await download(path, viewerSize, 'viewer', (p) => { viewerDownload.textContent = `${Math.floor(p * 100)}%`; });
+        viewerDownload.textContent = 'Download';
+        viewerDownload.disabled = !viewerOpen();
     });
     viewerClose.addEventListener('click', () => closeFile());
     viewer.addEventListener('keydown', (e) => {
@@ -3343,6 +3517,215 @@ function terminal(frame, trip, early) {
         el.title = linkTitle(link.path, { mac, touch: coarse() });
         if (tapping && tapEvent?.isTrusted === true && readOn()) openFile(link);
     }
+
+    // The Files panel: the folders of the machine, from the terminal's own, read only. Opened
+    // from the pane's menu (the files message), only on the stream whose SYN reply offers
+    // listings, the owner's typing one. Over the right of the pane, so the terminal keeps its
+    // size and a full-screen program is not redrawn; the whole frame on a phone. A file opens in
+    // the viewer; Esc closes the panel and gives the keys back to the terminal.
+    const lister = new FolderLister({ resource: () => frame.resourceId });
+    const listOn = () => readOn() && stream.list === true;
+    const filesPanel = document.createElement('div');
+    filesPanel.className = 'lem-files';
+    filesPanel.setAttribute('role', 'dialog');
+    filesPanel.setAttribute('aria-label', 'Files');
+    filesPanel.hidden = true;
+    const filesBar = document.createElement('div');
+    filesBar.className = 'lem-files-bar';
+    const filesUp = viewerButton('↑', 'Up');
+    const filesName = document.createElement('span');
+    filesName.className = 'lem-files-name';
+    const filesPath = document.createElement('bdi');
+    filesName.append(filesPath);
+    const filesClose = viewerButton('×', 'Close files');
+    filesBar.append(filesUp, filesName, filesClose);
+    const filesFilter = document.createElement('input');
+    filesFilter.className = 'lem-files-filter';
+    filesFilter.type = 'search';
+    filesFilter.placeholder = 'Filter';
+    filesFilter.setAttribute('aria-label', 'Filter');
+    filesFilter.autocomplete = 'off';
+    filesFilter.spellcheck = false;
+    const filesList = document.createElement('div');
+    filesList.className = 'lem-files-list';
+    filesList.setAttribute('role', 'list');
+    const filesNote = document.createElement('p');
+    filesNote.className = 'lem-files-note';
+    filesNote.setAttribute('role', 'status');
+    filesPanel.append(filesBar, filesFilter, filesList, filesNote);
+    document.body.append(filesPanel);
+    const filesOpen = () => !filesPanel.hidden;
+    function filesKeys() {
+        return filesOpen() && filesPanel.contains(document.activeElement);
+    }
+    // The listing shown, and the one on its way.
+    let shownDir = null;
+    let listing = null;
+    const filesSay = (text) => {
+        filesNote.textContent = text;
+        filesNote.hidden = text === '';
+    };
+    const drawList = () => {
+        const want = filesFilter.value.trim().toLowerCase();
+        filesList.replaceChildren();
+        if (shownDir === null) return;
+        const rows = sortedEntries(shownDir.entries).filter((e) => want === '' || e.name.toLowerCase().includes(want));
+        const now = Date.now();
+        for (const e of rows) {
+            const row = document.createElement('div');
+            row.className = 'lem-files-row';
+            row.setAttribute('role', 'listitem');
+            row.dataset.kind = e.kind;
+            if (e.name.startsWith('.')) row.dataset.dot = '';
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'lem-files-open';
+            const name = document.createElement('bdi');
+            name.className = 'lem-files-entry';
+            name.textContent = e.kind === 'dir' ? `${e.name}/` : e.name;
+            const meta = document.createElement('span');
+            meta.className = 'lem-files-meta';
+            meta.textContent = e.kind === 'file' ? `${byteSize(e.size)} · ${whenText(e.mtime, now)}`
+                : e.kind === 'dir' ? whenText(e.mtime, now) : e.kind === 'link' ? 'link' : 'not a file';
+            open.append(name, meta);
+            // A link is not followed, and nothing but a file or a folder is opened.
+            if (e.kind !== 'file' && e.kind !== 'dir') open.disabled = true;
+            const path = childOf(shownDir.path, e.name);
+            open.addEventListener('click', () => {
+                if (e.kind === 'dir') listDir(path);
+                else if (e.kind === 'file') openFile({ path, line: 0 });
+            });
+            row.append(open);
+            if (e.kind === 'file') {
+                const get = document.createElement('button');
+                get.type = 'button';
+                get.className = 'lem-files-get';
+                get.textContent = '↓';
+                get.setAttribute('aria-label', `Download ${e.name}`);
+                get.title = 'Download';
+                get.addEventListener('click', async () => {
+                    if (downloading !== null) return;
+                    get.disabled = true;
+                    await download(path, e.size, 'files', (p) => { get.textContent = `${Math.floor(p * 100)}%`; });
+                    get.textContent = '↓';
+                    get.disabled = false;
+                });
+                row.append(get);
+            } else {
+                // The times of every row in one column.
+                const gap = document.createElement('span');
+                gap.className = 'lem-files-gap';
+                gap.setAttribute('aria-hidden', 'true');
+                row.append(gap);
+            }
+            filesList.append(row);
+        }
+        const notes = [];
+        if (shownDir.entries.length === 0) notes.push('Empty folder');
+        else if (rows.length === 0) notes.push('Nothing matches');
+        if (shownDir.more) notes.push(`Showing the first ${shownDir.entries.length.toLocaleString('en-US')}: use the terminal for the rest`);
+        if (shownDir.unnamed > 0) notes.push(`${shownDir.unnamed} ${shownDir.unnamed === 1 ? 'name' : 'names'} cannot be shown`);
+        filesSay(notes.join('. '));
+    };
+    // Lists path (null the terminal's folder, '~' home) in place of what is shown.
+    function listDir(path) {
+        if (!listOn()) {
+            say(listFailure('disconnected'));
+            return;
+        }
+        if (listing !== null) lister.cancel(listing.id);
+        const r = lister.list(stream.swsp, path);
+        listing = r;
+        listing.path = path;
+        filesPanel.setAttribute('aria-busy', 'true');
+        r.done.then((doc) => {
+            if (listing !== r) return;
+            listing = null;
+            filesPanel.removeAttribute('aria-busy');
+            const fresh = shownDir === null || shownDir.path !== doc.path;
+            shownDir = doc;
+            filesPanel.dataset.path = doc.path;
+            filesPath.textContent = homeShort(doc.path, doc.home);
+            filesUp.disabled = parentOf(doc.path) === null;
+            if (fresh) filesFilter.value = '';
+            drawList();
+            if (fresh && filesKeys()) filesFilter.focus({ preventScroll: true });
+        }).catch((e) => {
+            if (listing !== r) return;
+            listing = null;
+            filesPanel.removeAttribute('aria-busy');
+            if (e.code !== 'cancelled') say(listFailure(e.code));
+            // Nothing shown yet: the panel says why in place of a list.
+            if (shownDir === null) filesSay(listFailure(e.code));
+        });
+    }
+    function openFiles() {
+        if (!listOn()) {
+            say(viewMode || stream === null || !stream.opened ? 'Files are not available here'
+                : 'Update Lem Engine on this machine to browse its files');
+            return;
+        }
+        if (!filesOpen()) {
+            filesPanel.hidden = false;
+            shownDir = null;
+            filesList.replaceChildren();
+            filesPath.textContent = '';
+            filesUp.disabled = true;
+            filesSay('');
+            listDir(null);
+        }
+        filesFilter.focus({ preventScroll: true });
+    }
+    function closeFiles() {
+        if (!filesOpen()) return;
+        if (listing !== null) lister.cancel(listing.id);
+        listing = null;
+        if (downloading?.from === 'files') reads.cancel(downloading.id);
+        const had = filesKeys();
+        filesPanel.hidden = true;
+        shownDir = null;
+        filesList.replaceChildren();
+        delete filesPanel.dataset.path;
+        if (had) keysIn();
+    }
+    filesUp.addEventListener('click', () => {
+        // From the folder on its way, if one is: Up pressed twice goes up twice.
+        const from = listing?.path?.startsWith('/') ? listing.path : shownDir?.path;
+        const up = from === undefined ? null : parentOf(from);
+        if (up !== null) listDir(up);
+    });
+    filesClose.addEventListener('click', () => closeFiles());
+    filesFilter.addEventListener('input', () => drawList());
+    const rowButtons = () => [...filesList.querySelectorAll('button')].filter((b) => !b.disabled);
+    filesPanel.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            closeFiles();
+            return;
+        }
+        const buttons = rowButtons();
+        const at = buttons.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            if (buttons.length === 0) return;
+            e.preventDefault();
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            const next = at === -1 ? (step > 0 ? 0 : buttons.length - 1) : at + step;
+            if (next < 0) filesFilter.focus();
+            else buttons[Math.min(next, buttons.length - 1)].focus();
+            return;
+        }
+        if (e.key === 'Enter' && e.target === filesFilter) {
+            // The first that matches opens.
+            e.preventDefault();
+            filesList.querySelector('.lem-files-open:not(:disabled)')?.click();
+            return;
+        }
+        if (e.key === 'Backspace' && e.target !== filesFilter && !filesUp.disabled) {
+            e.preventDefault();
+            filesUp.click();
+        }
+    });
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
@@ -4417,7 +4800,7 @@ function terminal(frame, trip, early) {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -4629,6 +5012,8 @@ function terminal(frame, trip, early) {
     window.addEventListener('focus', () => {
         if (viewerOpen()) {
             if (!viewer.contains(document.activeElement)) viewerKeys();
+        } else if (filesKeys()) {
+            // The panel keeps the keys it had.
         } else if (findBar.hidden) term.focus();
         else if (document.activeElement !== findInput) findInput.focus();
     });
@@ -4637,13 +5022,14 @@ function terminal(frame, trip, early) {
         focusGrid: () => term.focus(),
         hasFocus: () => document.hasFocus(),
         idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen(),
+        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys(),
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
     });
     function keysIn() {
         if (viewerOpen()) viewerKeys();
+        else if (filesKeys()) return;
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
@@ -5034,6 +5420,13 @@ function terminal(frame, trip, early) {
         onWheel(msg) {
             turnWheel(msg);
         },
+        // The pane's menu asked for the Files panel: the frame takes the keys for it, as for
+        // onFocus.
+        onFiles() {
+            gate.give();
+            window.focus();
+            openFiles();
+        },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());
@@ -5114,6 +5507,10 @@ function terminal(frame, trip, early) {
                 reads.onFrame(f);
                 return;
             }
+            if (lister.owns(f.streamId)) {
+                lister.onFrame(f);
+                return;
+            }
             if (stream === null || f.streamId !== stream.id) return;
             stream.swsp.onArrived(f, false);
             if (f.flags & FLAG_SYN) {
@@ -5135,6 +5532,7 @@ function terminal(frame, trip, early) {
                     if (follows) refit();
                     stream.files = !viewMode && synFiles(f.payload);
                     stream.read = !viewMode && synRead(f.payload);
+                    stream.list = stream.read && synList(f.payload);
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
                 }
                 stream.opened = true;
@@ -5166,6 +5564,10 @@ function terminal(frame, trip, early) {
                 reads.onReset(id, code);
                 return;
             }
+            if (lister.owns(id)) {
+                lister.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -5178,6 +5580,7 @@ function terminal(frame, trip, early) {
         onSessionEnd() {
             files.endAll();
             reads.endAll();
+            lister.endAll();
             sessionWaits = null;
             dropSize();
             closeHistory();
