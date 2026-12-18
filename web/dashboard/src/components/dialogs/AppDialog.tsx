@@ -42,7 +42,7 @@ export function parsePort(s: string): number | null {
   return port >= 1 && port <= 65535 ? port : null;
 }
 
-function listenerText(l: ListenerApproval): string {
+export function listenerText(l: ListenerApproval): string {
   if (l === 'none') return 'no listener the engine can identify (for example a Docker port forward)';
   return `another user, UID ${l.uid}${l.user ? ` (${l.user})` : ''}`;
 }

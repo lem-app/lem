@@ -45,6 +45,9 @@
  *           title, status, bell  a terminal (term.js, Status): its
  *                    program's title (cleaned text), OSC 7501 state (an
  *                    enum) and bell, for its tab; display only
+ *           link     a terminal (term.js): the user pressed a link to the
+ *                    machine itself; its port and path only, which D
+ *                    opens as an app of that machine, asking first
  *           timings  a terminal: answer to timings_ask, durations only
  *           pong     answer to ping, one each; it says only that this
  *                    document's event loop turns, and app script can send

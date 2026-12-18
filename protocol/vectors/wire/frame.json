@@ -1323,6 +1323,69 @@
       "ok": true
     },
     {
+      "id": "link-port",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173}",
+      "ok": true
+    },
+    {
+      "id": "link-unknown-member",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "link-missing-v",
+      "name": "link",
+      "json": "{\"t\":\"link\",\"port\":5173}",
+      "ok": false
+    },
+    {
+      "id": "link-missing-t",
+      "name": "link",
+      "json": "{\"v\":1,\"port\":5173}",
+      "ok": false
+    },
+    {
+      "id": "link-missing-port",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\"}",
+      "ok": false
+    },
+    {
+      "id": "link-case-folded-duplicate",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"Port\":5173}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "link-other-version",
+      "name": "link",
+      "json": "{\"v\":2,\"t\":\"link\",\"port\":5173}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "link-path",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/admin?tab=2\"}",
+      "ok": true
+    },
+    {
+      "id": "link-lowest",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":1}",
+      "ok": true
+    },
+    {
+      "id": "link-highest",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":65535}",
+      "ok": true
+    },
+    {
       "id": "bell-ok",
       "name": "bell",
       "json": "{\"v\":1,\"t\":\"bell\"}",
@@ -2251,6 +2314,83 @@
       "json": "{\"v\":1,\"t\":\"bell\",\"n\":5}",
       "ok": false,
       "note": "bell carries nothing"
+    },
+    {
+      "id": "link-host",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"host\":\"evil.example\"}",
+      "ok": false,
+      "note": "a link carries no host"
+    },
+    {
+      "id": "link-url",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"url\":\"http://evil.example/\"}",
+      "ok": false,
+      "note": "a link carries no URL"
+    },
+    {
+      "id": "link-no-port",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"path\":\"/admin\"}",
+      "ok": false,
+      "note": "a link names its port"
+    },
+    {
+      "id": "link-port-zero",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":0}",
+      "ok": false,
+      "note": "a port is 1 to 65535"
+    },
+    {
+      "id": "link-port-high",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":65536}",
+      "ok": false,
+      "note": "a port is 1 to 65535"
+    },
+    {
+      "id": "link-port-string",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":\"5173\"}",
+      "ok": false,
+      "note": "a port is a number"
+    },
+    {
+      "id": "link-path-absolute",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"//evil.example/\"}",
+      "ok": false,
+      "note": "a path never starts with //"
+    },
+    {
+      "id": "link-path-scheme",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"http://evil.example/\"}",
+      "ok": false,
+      "note": "a path starts with /"
+    },
+    {
+      "id": "link-path-dotdot",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/a/../__lem/x\"}",
+      "ok": false,
+      "note": "no .. segment"
+    },
+    {
+      "id": "link-path-lem",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/__lem/tab/start\"}",
+      "ok": false,
+      "note": "never Lem's own paths"
+    },
+    {
+      "id": "link-path-hash",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/a#b\"}",
+      "ok": false,
+      "note": "a path has no fragment"
     },
     {
       "id": "ping-number",
