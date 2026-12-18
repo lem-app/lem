@@ -124,7 +124,7 @@ func runEngine(stderr io.Writer) int {
 		Dir: dir, Key: key, Enrollment: enr,
 		Policy:        store,
 		Resources:     host.FromManager(m),
-		EngineVersion: "lem-" + version,
+		EngineVersion: engineVersion(),
 		Logger:        logger,
 	})
 	if err != nil {
@@ -153,6 +153,15 @@ const exitRevoked = 3
 // launchd has no RestartPreventExitStatus: KeepAlive would respawn a revoked engine forever,
 // so the engine boots its own job out, only with the revoked record on disk (without it a
 // revocation cannot be told from a crash, and respawning is the safe default).
+// What the engine tells the control plane it runs; empty leaves host's own name for a build
+// without a release version.
+func engineVersion() string {
+	if v := releaseVersion(); v != "" {
+		return "lem-" + v
+	}
+	return ""
+}
+
 func stopRevokedJob(stderr io.Writer) {
 	if selfBootout == nil || os.Getenv("XPC_SERVICE_NAME") != install.EngineLabel {
 		return

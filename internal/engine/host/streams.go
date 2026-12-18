@@ -64,6 +64,9 @@ type synReply struct {
 	// The owner's typing attachment: its page may put files on the machine through this
 	// terminal, on streams of type "file" (files.go).
 	Files bool `json:"files,omitempty"`
+	// With files, the page may also read a file through this terminal, on streams of type
+	// "read" (read.go): a path in its output.
+	Read bool `json:"read,omitempty"`
 	// With files: a dropped file's SYN must name the folder the page showed (files.go), and the
 	// page names it only to an engine that says so.
 	FolderChecked bool `json:"folder_checked,omitempty"`
@@ -221,6 +224,7 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 	}
 	if f, ok := ts.(terminalFiles); ok && h.mode != AttachView && !h.hc.guest() && f.CarriesFiles() {
 		reply.Files = true
+		reply.Read = true
 		reply.FolderChecked = true
 	}
 	// Tag 7 only after the reply (synSent).

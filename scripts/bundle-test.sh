@@ -1013,13 +1013,20 @@ c_release_bits() {
   [ "$m" = "$(sha256sum <"$REL/good/lem-release.txt" | cut -d' ' -f1)" ] || { echo "manifest label $m"; return 1; }
   docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint sh "$CONTROL_IMAGE" \
     -c 'test -f /usr/share/lem-control/admin/admin.html' || { echo "the release image has no admin pages"; return 1; }
+  # The binary carries no version: it reads the signed manifest beside it, through the link on PATH.
+  docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint sh "$CONTROL_IMAGE" -c '
+    test -L /usr/local/bin/lem-control && test "$(readlink -f /usr/local/bin/lem-control)" = /usr/lib/lem-control/lem-control &&
+    test -f /usr/lib/lem-control/lem-release.txt && test -f /usr/lib/lem-control/lem-release.txt.minisig' ||
+    { echo "the release image does not keep lem-control beside its signed manifest (/usr/lib/lem-control)"; return 1; }
+  cmp -s <(docker run --rm --network none --label "$LEM_LABEL=bundle" --entrypoint cat "$CONTROL_IMAGE" /usr/lib/lem-control/lem-release.txt) "$REL/good/lem-release.txt" ||
+    { echo "the manifest beside lem-control is not the release's"; return 1; }
   [ "$(docker inspect --format '{{.Image}}' "$CP-control-1")" = "$CONTROL_IMAGE" ]
 }
 if c_release_bits >>"$PLOG" 2>&1; then
-  row "release image: the signed bits" "lem-control version, manifest label, admin pages; the CP runs it" "-" "pass"
+  row "release image: the signed bits" "lem-control version from the manifest beside it, manifest label, admin pages; the CP runs it" "-" "pass"
 else
   fail "the CP does not run the signed release's lem-control"
-  row "release image: the signed bits" "lem-control version, manifest label, admin pages; the CP runs it" "-" "FAIL"
+  row "release image: the signed bits" "lem-control version from the manifest beside it, manifest label, admin pages; the CP runs it" "-" "FAIL"
 fi
 
 # A lane: none of this uses the world, CP or TURN stacks, the probe's address,

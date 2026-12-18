@@ -42,6 +42,8 @@ type Resources interface {
 	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error)
 	// Where a file dropped on terminal ref would go, and the user's home; the owner's alone, as OpenFile.
 	TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (folder, home string, err error)
+	// A file the owner's typing permit reads through terminal ref (resources.OpenRead).
+	OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error)
 
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
@@ -60,6 +62,14 @@ type FileWrite interface {
 	Write(p []byte) error
 	Commit() (string, error)
 	Abort()
+}
+
+// FileRead is a file being read: Info says what was opened, Read gives its bytes up to its
+// size at the open, Done is closed once Close has ended it.
+type FileRead interface {
+	io.ReadCloser
+	Info() (path, home string, size int64, bytes bool)
+	Done() <-chan struct{}
 }
 
 type AppUpstream interface {
@@ -104,6 +114,7 @@ const (
 	StreamWebSocket StreamType = "websocket"
 	StreamFile      StreamType = "file"
 	StreamFolder    StreamType = "folder"
+	StreamRead      StreamType = "read"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -181,4 +192,12 @@ func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLe
 
 func (r managerResources) TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (string, string, error) {
 	return r.m.TerminalFolder(ctx, l, ref)
+}
+
+func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error) {
+	f, err := r.m.OpenRead(ctx, l, ref, path, whole)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }

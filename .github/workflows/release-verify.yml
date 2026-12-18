@@ -47,6 +47,11 @@ jobs:
           minisign -Vm lem-release.txt -p "$GITHUB_WORKSPACE/lem-release.pub"
           minisign -Vm install.sh -p "$GITHUB_WORKSPACE/lem-release.pub"
 
+      - name: A stable release is its candidate's files, byte for byte (scripts/release/promoted.sh)
+        run: |
+          # The commit the tag names (the checkout), not the one the manifest claims.
+          bash scripts/release/promoted.sh "$TAG" "$(git rev-parse 'HEAD^{commit}')" "$RUNNER_TEMP/rel/lem-release.txt"
+
       - name: lem-release verify -pinned (the production key set)
         run: |
           ctx="$(mktemp -d)"
@@ -67,9 +72,10 @@ jobs:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
         run: ./scripts/installer-test.sh --shipped "$RUNNER_TEMP/rel" debian12
 
-      - name: The shipped binary pins exactly the production key
+      - name: The shipped binary pins exactly the production key, and is this release beside its manifest
         run: |
           v="${TAG#v}"
+          c="$(git rev-parse 'HEAD^{commit}')"
           d="$(mktemp -d)"
           tar -xzf "$RUNNER_TEMP/rel/lem_${v}_linux_amd64.tar.gz" -C "$d" lem
           want="$(printf '%16s' "$(sed -n 1p lem-release.pub | awk '{print $NF}')" | tr ' ' 0)"
@@ -77,6 +83,11 @@ jobs:
           echo "pinned: $got; lem-release.pub: $want"
           test "$got" = "$want"
           ! "$d/lem" version | grep -q 'TEST BUILD'
+          # The version is the signed manifest's, read beside the binary as the installer keeps it.
+          test "$("$d/lem" version | sed -n 1p)" = "lem unknown (commit $c)"
+          cp "$RUNNER_TEMP/rel/lem-release.txt" "$RUNNER_TEMP/rel/lem-release.txt.minisig" "$d/"
+          "$d/lem" version | sed -n 1p
+          test "$("$d/lem" version | sed -n 1p)" = "lem $v (commit $c)"
 
   # A release that lists no darwin tarball stops here, unless the tag's
   # tree says darwin is released.

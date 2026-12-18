@@ -118,25 +118,29 @@ const (
 	pointSize = 24
 )
 
-var (
-	layouts sync.Map // *engine to error: what checkLayout found
-	seed    = maphash.MakeSeed()
-)
+var seed = maphash.MakeSeed()
 
 // checkLayout holds the module's own account of the structs and the packed
 // cell to what this file reads: a module with another layout makes no frame.
+// What it finds is kept on the engine, once for all its instances, and goes
+// with it: kept anywhere else, it would keep every closed pool's engine, and
+// its compiled module, for as long as the process lives.
 func (m *machine) checkLayout() {
-	if err, ok := layouts.Load(m.e); ok {
-		if err != nil {
-			panic(trap(err.(error).Error()))
-		}
-		return
-	}
-	err := m.layoutErr()
-	layouts.Store(m.e, err)
-	if err != nil {
+	if err := m.e.layoutOf(m); err != nil {
 		panic(trap(err.Error()))
 	}
+}
+
+// layoutOf is what checkLayout found, looked for once. A trap while it looks
+// leaves it to be looked for again.
+func (e *engine) layoutOf(m *machine) error {
+	e.layoutMu.Lock()
+	defer e.layoutMu.Unlock()
+	if !e.layoutChecked {
+		e.layout = m.layoutErr()
+		e.layoutChecked = true
+	}
+	return e.layout
 }
 
 func (m *machine) layoutErr() error {

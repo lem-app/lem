@@ -6,7 +6,7 @@
 # as vX.Y.Z-rc.N is what goes out as vX.Y.Z.
 #
 #   scripts/release/candidate.sh vX.Y.Z SHA    # release-check.yml; GH_TOKEN for gh, GH_REPO from origin
-#   . scripts/release/candidate.sh             # release-build.sh: release_candidate_check
+#   . scripts/release/candidate.sh             # release-build.sh, scripts/release/promoted.sh
 #
 # release_candidate_check TAG SHA passes a candidate's tag as it is. For a
 # stable tag it finds the latest published (not draft) vX.Y.Z-rc.N, by N,
@@ -103,5 +103,9 @@ release_candidate_check() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   set -uo pipefail
   [ $# = 2 ] || { echo "usage: $0 vX.Y.Z SHA" >&2; exit 2; }
-  release_candidate_check "$1" "$2"
+  release_candidate_check "$1" "$2" || exit 1
+  # release-check.yml: a stable tag with a candidate is promoted, not rebuilt.
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "candidate=$RELEASE_CANDIDATE" >>"$GITHUB_OUTPUT"
+  fi
 fi
