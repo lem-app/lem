@@ -214,6 +214,7 @@ export class ResourceFrame {
         this.config = config;
         this.hooks = hooks;
         this.state = 'new';        // new | waiting | ready | inert
+        this.broken = false;       // fail(): no connection is made or kept
         this.init = null;          // the accepted init
         this.parents = [];         // the admitted parent origins (start)
         this.parentOrigin = null;  // the accepted init's origin: the only one after it
@@ -388,6 +389,9 @@ export class ResourceFrame {
     // connection this frame still has.
     async onPrepare() {
         this.teardown('closed');
+        // No fingerprint, so no permit is minted for a frame that would only answer failed: the
+        // dashboard's wait for it ends as a failed connection.
+        if (this.broken) return;
         const gen = ++this.preparing;
         const PC = this.rtc.RTCPeerConnection;
         const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
@@ -410,6 +414,10 @@ export class ResourceFrame {
     // already verified HP over this SDP's fp_H; the strict grammar is applied
     // again here so the SDP this frame applies has exactly one fingerprint.
     async onOffer(msg) {
+        if (this.broken) {
+            this.post({ v: 1, t: 'state', cid: msg.cid, s: 'failed' });
+            return;
+        }
         if (this.cert === null || this.pc !== null) return;
         this.hooks.onOffer?.();
         // A view is a terminal's (the schema admits only "view"): an app
@@ -738,6 +746,14 @@ export class ResourceFrame {
     }
 
     // Ends the connection, if there is one, and says so (display only).
+    // The page cannot show what it connects to: its connection ends as failed, a prepare after
+    // gets no fingerprint and an offer after is answered failed, so the dashboard shows the
+    // failure rather than an open connection.
+    fail() {
+        this.broken = true;
+        this.teardown('failed');
+    }
+
     teardown(s) {
         clearTimeout(this.helloTimer);
         const pc = this.pc;
