@@ -143,7 +143,10 @@ func cpFlag(cp string) (string, error) {
 var osHint = regexp.MustCompile(`^[a-z0-9_.-]{1,32}$`)
 
 func hints() wire.Hints {
-	h := wire.Hints{EngineVersion: version}
+	h := wire.Hints{EngineVersion: "dev"}
+	if v := releaseVersion(); v != "" {
+		h.EngineVersion = v
+	}
 	if name, err := os.Hostname(); err == nil {
 		h.Hostname = wire.SanitizeText(name, 64)
 	}

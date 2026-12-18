@@ -13,8 +13,11 @@
 #
 # Before anything is uploaded it refuses a tag that moved since the build, a
 # release that does not verify with the production key this commit pins, a
-# directory without release-build.sh's CI-COMPARED record, and an existing
-# release of the tag. The files are copied once into a private directory; the
+# directory without release-build.sh's CI-COMPARED record or
+# release-promote.sh's PROMOTED one, and an existing release of the tag. A
+# promoted directory is checked against its candidate again, as GitHub serves
+# it: the same files, byte for byte, the manifest differing in the version
+# alone (scripts/release/promoted.sh). The files are copied once into a private directory; the
 # gate verifies that copy and only it is uploaded. A failure after the draft
 # exists removes the draft again.
 #
@@ -94,10 +97,28 @@ KEYID="$(printf '%16s' "$KEYID" | tr ' ' 0)" # as lem-release key-id prints it
 
 # shellcheck source=release/compare.sh
 . "$REPO_ROOT/scripts/release/compare.sh"
-release_recorded "$DIR" ||
-  die "$DIR has no CI-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required)"
-
 command -v gh >/dev/null 2>&1 || die "gh (the GitHub CLI) is required"
+PROMOTED_FROM=""
+if [ -e "$DIR/PROMOTED" ]; then
+  [[ "$VERSION" != *-* ]] || die "$DIR is a promotion, and $TAG is a candidate: candidates are built"
+  release_recorded "$DIR" PROMOTED ||
+    die "$DIR's PROMOTED record does not match its SHA256SUMS: promote again with scripts/release-promote.sh $TAG $SHA"
+  command -v minisign >/dev/null 2>&1 || die "minisign is required to check the promotion against the candidate"
+  # shellcheck source=release/promoted.sh
+  . "$REPO_ROOT/scripts/release/promoted.sh"
+  pubtmp="$(mktemp)"
+  printf '%s\n' "$pubfile" >"$pubtmp"
+  release_promoted_check "$TAG" "$SHA" "$DIR/lem-release.txt" "$pubtmp" || { rm -f "$pubtmp"; die "$DIR is not $TAG's candidate promoted: nothing was published"; }
+  rm -f "$pubtmp"
+  [ -n "$RELEASE_CANDIDATE_SUM" ] || die "$TAG has no candidate to have been promoted from: nothing was published"
+  grep -qx "candidate $RELEASE_CANDIDATE_SUM" "$DIR/PROMOTED" ||
+    die "$DIR was promoted from another manifest of $RELEASE_CANDIDATE than the one GitHub serves: nothing was published"
+  PROMOTED_FROM="$RELEASE_CANDIDATE"
+else
+  release_recorded "$DIR" ||
+    die "$DIR has no CI-COMPARED record matching its SHA256SUMS: build it with scripts/release-build.sh $TAG $SHA --ci-hashes DIR (the comparison with CI's build is required), or for a stable release with a candidate, promote it: scripts/release-promote.sh $TAG $SHA"
+fi
+
 if gh release view "$TAG" >/dev/null 2>&1; then
   if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
     die "a draft release $TAG exists (an earlier run?). Nothing is published; remove it with: gh release delete $TAG --yes   then run this again"
@@ -127,7 +148,7 @@ while read -r name; do
   cp -- "$DIR/$name" "$V/"
   want="$(awk -v n="$name" '$2 == n {print $1}' "$DIR/SHA256SUMS")"
   [ -n "$want" ] && [ "$(sha256sum <"$V/$name" | cut -c1-64)" = "$want" ] ||
-    die "$name is not the file the comparison with CI's build saw"
+    die "$name is not the file the comparison with CI's build, or the promotion, saw"
 done < <(awk '$1 == "file" {print $4}' "$DIR/lem-release.txt")
 
 if [ -n "${LEM_RELEASE_VERIFY:-}" ]; then
@@ -169,7 +190,9 @@ while read -r n; do
 done <<<"$list"
 [ "${#files[@]}" -ge 6 ] || die "the verified list is too short (${#files[@]} files)"
 
-notes=(--notes "Lem $VERSION. Upgrading: the control plane first, then the machines (docs/operations/upgrade.md). Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
+promoted=""
+[ -z "$PROMOTED_FROM" ] || promoted=" The files of $PROMOTED_FROM, byte for byte, as $VERSION."
+notes=(--notes "Lem $VERSION.$promoted Upgrading: the control plane first, then the machines (docs/operations/upgrade.md). Signed with the release key $KEYID: $KEYB64 (lem-release.pub in this tag; the same key is in the README and at https://lem.gg/lem-release.pub). Verify: minisign -Vm lem-release.txt -P $KEYB64")
 [ -z "$NOTES" ] || notes=(--notes-file "$NOTES")
 echo "==> gh release create $TAG --draft (${#files[@]} files)"
 gh release create "$TAG" --draft --verify-tag --title "Lem $VERSION" ${kind[@]+"${kind[@]}"} --latest="$LATEST" "${notes[@]}"

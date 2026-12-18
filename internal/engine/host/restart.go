@@ -114,7 +114,10 @@ func (hc *hostConn) restartGather(pc *webrtc.PeerConnection, tiers [][]wire.ICES
 	if hc.relay {
 		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
 	}
-	if err := pc.SetConfiguration(conf); err != nil {
+	hc.pcUse.Lock()
+	err := pc.SetConfiguration(conf)
+	hc.pcUse.Unlock()
+	if err != nil {
 		return err
 	}
 	hc.mu.Lock()

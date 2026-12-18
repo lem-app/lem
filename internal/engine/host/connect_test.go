@@ -548,8 +548,13 @@ func TestBrowserMDNSHostCandidatesConnectDirectly(t *testing.T) {
 	if err != nil || pair == nil {
 		t.Fatalf("no selected pair: %v", err)
 	}
-	if pair.Local.Typ != webrtc.ICECandidateTypeHost || pair.Remote.Typ != webrtc.ICECandidateTypePrflx {
-		t.Fatalf("want the engine's host candidate paired with the browser's peer-reflexive address, got %s with %s", pair.Local, pair.Remote)
+	// Once the browser's last candidate is in, the address its checks came from is given back as
+	// a host candidate, so the pair can show either type: what matters is that the address was
+	// learnt from the checks, not from a name.
+	learnt := pair.Remote.Typ == webrtc.ICECandidateTypePrflx ||
+		(pair.Remote.Typ == webrtc.ICECandidateTypeHost && !strings.HasSuffix(pair.Remote.Address, ".local"))
+	if pair.Local.Typ != webrtc.ICECandidateTypeHost || !learnt {
+		t.Fatalf("want the engine's host candidate paired with the browser's address learnt from its checks, got %s with %s", pair.Local, pair.Remote)
 	}
 }
 

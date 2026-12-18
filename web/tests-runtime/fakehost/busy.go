@@ -17,7 +17,18 @@ import (
 const (
 	burstPrefix = "/burst/"
 	burstDelay  = 40 * time.Millisecond
+	// A slow link's answers, each taking this long to end: a page with more requests than the
+	// stream cap has its last ones wait their turn past 30 s.
+	slowPrefix = burstPrefix + "slow/"
+	slowDelay  = 8 * time.Second
 )
+
+func burstDelayOf(path string) time.Duration {
+	if strings.HasPrefix(path, slowPrefix) {
+		return slowDelay
+	}
+	return burstDelay
+}
 
 // As the engine: an app stream past the session's cap is reset busy before admission, and its
 // slot comes back only after the answer's end has gone out.
@@ -49,6 +60,11 @@ func burstFiles(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.Header().Set("Cache-Control", "no-store")
 		fmt.Fprint(w, strings.TrimPrefix(r.URL.Path, burstPrefix+"f/"))
+	})
+	mux.HandleFunc(slowPrefix, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Cache-Control", "no-store")
+		fmt.Fprint(w, strings.TrimPrefix(r.URL.Path, slowPrefix))
 	})
 	mux.HandleFunc(burstPrefix+"m/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")

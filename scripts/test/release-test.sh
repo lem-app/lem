@@ -90,6 +90,31 @@ resum "$T/mandiff"
 check "reproducible: a manifest differing beyond the lem-control line is a mismatch" bash -c \
   ". $SRC/scripts/release/compare.sh; ! release_compare $T/outA $T/mandiff 2>/dev/null"
 
+# The version names the assets and is in none of their bytes: a candidate and
+# the release promoted from it are the same files.
+echo "==> version-free: building 0.1.0-rc.1 of the same commit"
+check "version-free: a build of 0.1.0-rc.1 of the same commit" bash -c '
+  rm -rf "$1" "$2" && mkdir -p "$(dirname "$1")" && cp -a "$3" "$1" && mkdir "$2" &&
+  bash "$1/scripts/release/package.sh" "$1" "$2" 0.1.0-rc.1 "$4" "$5" "$6" "$7" "$8" >"$2.log" 2>&1' \
+  _ "$T/rc/src" "$T/outRC" "$SRC" "$COMMIT" "$DATE" "$EPOCH" "$T/dash" "$T/admin"
+check "version-free: every asset of 0.1.0-rc.1 is 0.1.0's, byte for byte, under its name" bash -c '
+  n=0
+  while read -r _ f; do
+    [ "$f" = lem-release.txt ] && continue
+    cmp -s "$1/$f" "$2/${f/0.1.0-rc.1/0.1.0}" || { echo "differs: $f" >&2; exit 1; }
+    n=$((n + 1))
+  done <"$1/SHA256SUMS"
+  [ "$n" -ge 5 ]' _ "$T/outRC" "$T/outA"
+check "version-free: the manifests differ in the version alone (release_manifests_promoted)" \
+  release_manifests_promoted "$T/outRC/lem-release.txt" "$T/outA/lem-release.txt" 0.1.0-rc.1 0.1.0
+check "version-free: ... which a changed hash breaks" bash -c '
+  . "$1/scripts/release/compare.sh"
+  sed "s/^file [0-9a-f]\{8\}/file 00000000/" "$2/lem-release.txt" >"$3" && ! cmp -s "$3" "$2/lem-release.txt" &&
+  ! release_manifests_promoted "$4/lem-release.txt" "$3" 0.1.0-rc.1 0.1.0' _ "$SRC" "$T/outA" "$T/mandiff-promo" "$T/outRC"
+check "version-free: ... and so does another version line" bash -c '
+  . "$1/scripts/release/compare.sh"
+  ! release_manifests_promoted "$2/lem-release.txt" "$3/lem-release.txt" 0.1.0-rc.2 0.1.0' _ "$SRC" "$T/outRC" "$T/outA"
+
 A="$T/outA"
 list="$(tar -tzf "$A/lem_0.1.0_linux_amd64.tar.gz")"
 check "tarball: no directory entries, no ./ prefix, the fixed names, licences under licenses/" bash -c '
@@ -117,15 +142,15 @@ check "tarball: units/ are the source tree's templates byte for byte" bash -c '
   "$A/lem_0.1.0_linux_arm64.tar.gz" "$SRC/internal/units"
 host="$(go env GOHOSTARCH)"
 mkdir -p "$T/x" && tar -xzf "$A/lem_0.1.0_linux_${host}.tar.gz" -C "$T/x" lem SOURCE
-check "binary: lem version names the version and commit, is no test build, pins exactly the production key $PRODID" bash -c '
-  v="$("$1"/lem version)" && grep -qx "lem 0.1.0 (commit $2)" <<<"$v" && ! grep -q "TEST BUILD" <<<"$v" &&
+check "binary: lem version, with no manifest beside it, names the commit and no version, is no test build, pins exactly the production key $PRODID" bash -c '
+  v="$("$1"/lem version)" && grep -qx "lem unknown (commit $2)" <<<"$v" && ! grep -q "TEST BUILD" <<<"$v" &&
   test "$("$1"/lem version --keys)" = "$3"' _ "$T/x" "$COMMIT" "$PRODID"
 check "install.sh as built pins the production key $PRODID too" test "$(lem-release key-id -installsh "$A/install.sh")" = "$PRODID"
-check "SOURCE names the commit and the source asset" grep -qx "commit $COMMIT" "$T/x/SOURCE"
-check "the source asset unpacks to lem-0.1.0/ with vendor/ and no .git" bash -c '
-  l=$(tar -tzf "$1"); ! grep -qv "^lem-0\.1\.0/" <<<"$l" && grep -q "^lem-0\.1\.0/vendor/modules\.txt$" <<<"$l" && ! grep -q "/\.git/" <<<"$l"' _ "$A/lem-0.1.0-src.tar.gz"
+check "SOURCE names the commit, and not the version" bash -c 'grep -qx "commit $2" "$1" && ! grep -q "0\.1\.0" "$1"' _ "$T/x/SOURCE" "$COMMIT"
+check "the source asset unpacks to lem/ with vendor/ and no .git" bash -c '
+  l=$(tar -tzf "$1"); ! grep -qv "^lem/" <<<"$l" && grep -q "^lem/vendor/modules\.txt$" <<<"$l" && ! grep -q "/\.git/" <<<"$l"' _ "$A/lem-0.1.0-src.tar.gz"
 check "the control-plane tarball: binary, dashboard, admin pages, runtime without its tests, licences" bash -c '
-  l=$(tar -tzf "$1"); p=lem-control_0.1.0_linux_amd64
+  l=$(tar -tzf "$1"); p=lem-control
   grep -qx "$p/lem-control" <<<"$l" && grep -qx "$p/share/dashboard/index.html" <<<"$l" &&
   grep -qx "$p/share/admin/admin.html" <<<"$l" &&
   grep -qx "$p/share/runtime/lem-frame.js" <<<"$l" && ! grep -q "$p/share/runtime/test/" <<<"$l" &&
@@ -204,6 +229,27 @@ signed() {
 S="$T/signed"
 check "sign: the documented minisign commands sign the manifest and install.sh" signed "$S"
 check "sign: minisign itself verifies both" bash -c 'minisign -Vqm "$1/lem-release.txt" -p "$2" && minisign -Vqm "$1/install.sh" -p "$2"' _ "$S" "$PUB"
+# lem reads its version from the signed manifest beside it, as the installer keeps it.
+LV="$T/lemver"
+mkdir -p "$LV" && tar -xzf "$S/lem_0.1.0_linux_$host.tar.gz" -C "$LV" lem
+check "version: lem with no manifest beside it says unknown, and its commit" \
+  test "$("$LV/lem" version | sed -n 1p)" = "lem unknown (commit $COMMIT)"
+cp "$S/lem-release.txt" "$S/lem-release.txt.minisig" "$LV/"
+check "version: lem beside its release's signed manifest names that release" \
+  test "$("$LV/lem" version | sed -n 1p)" = "lem 0.1.0 (commit $COMMIT)"
+check "version: reached through symlinks (~/.local/bin/lem, current/), the same" bash -c '
+  ln -s "$1" "$1.current" && ln -s "$1.current/lem" "$1.bin" && test "$("$1.bin" version | sed -n 1p)" = "lem 0.1.0 (commit $2)"' _ "$LV" "$COMMIT"
+check "version: the same bytes beside a candidate's signed manifest name the candidate" bash -c '
+  '"$(declare -f signed release_record release_compare)"'; CER=$1 K=$2
+  signed "$3" 0.1.0-rc.1 >/dev/null 2>&1 && cp "$3/lem-release.txt" "$3/lem-release.txt.minisig" "$4/" &&
+  test "$("$4/lem" version | sed -n 1p)" = "lem 0.1.0-rc.1 (commit $5)"' _ "$CER" "$K" "$T/signed-rcv" "$LV" "$COMMIT"
+check "version: a manifest of another commit is not the binary's own: unknown" bash -c '
+  '"$(declare -f signed release_record release_compare)"'; CER=$1 K=$2
+  signed "$3" 0.1.0 fedcba9876543210fedcba9876543210fedcba98 >/dev/null 2>&1 && cp "$3/lem-release.txt" "$3/lem-release.txt.minisig" "$4/" &&
+  test "$("$4/lem" version | sed -n 1p)" = "lem unknown (commit $5)"' _ "$CER" "$K" "$T/signed-oc" "$LV" "$COMMIT"
+check "version: a manifest signed by a key the binary does not pin: unknown" bash -c '
+  cp "$1/lem-release.txt" "$3/" && minisign -S -s "$2" -m "$3/lem-release.txt" -t "lem-release v3 0.1.0" >/dev/null 2>&1 &&
+  test "$("$3/lem" version | sed -n 1p)" = "lem unknown (commit $4)"' _ "$S" "$K/lem-OTHER-THROWAWAY-KEY.key" "$LV" "$COMMIT"
 check "gate: a correctly signed release verifies, and lists what to publish" bash -c '
   l=$(lem-release verify -pub "$2" -list "$1" 2>/dev/null) && test "$(wc -l <<<"$l")" = $((8 + $3)) && grep -qx install.sh.minisig <<<"$l"' _ "$S" "$PUB" "$GATE"
 gate_refuses() { # name, message, mutation
@@ -530,7 +576,7 @@ pub_refuses() { # name, message, setup [env...]
 pub_refuses "unsigned" "sign the manifest first" 'rm lem-release.txt.minisig'
 pub_refuses "signed by another key" "does not verify" \
   'minisign -S -s '"$K"'/lem-OTHER-THROWAWAY-KEY.key -m lem-release.txt -t "lem-release v3 0.1.0" >/dev/null 2>&1'
-pub_refuses "a file altered after the comparison" "is not the file the comparison with CI's build saw" 'printf x >>lem-0.1.0-src.tar.gz'
+pub_refuses "a file altered after the comparison" "is not the file the comparison with CI's build" 'printf x >>lem-0.1.0-src.tar.gz'
 pub_refuses "no comparison record" "has no CI-COMPARED record" 'rm CI-COMPARED'
 pub_refuses "a comparison record of other hashes" "has no CI-COMPARED record" 'echo "x y" >>SHA256SUMS'
 pub_refuses "a draft of this tag exists already" "a draft release v0.1.0 exists" ':' GH_INIT=draft
@@ -563,7 +609,11 @@ mkdir -p "$FBR" "$T/assets" "$T/builds"
 cat >"$FBR/gh" <<'EOF'
 #!/usr/bin/env bash
 # A fake gh: GitHub's API answers from the local origin (GH_ORIGIN) and the
-# releases in GH_RELEASES (JSON), the published assets from GH_ASSETS/<tag>/.
+# releases in GH_RELEASES (JSON), the published assets from GH_ASSETS/<tag>/,
+# workflow runs from GH_RUNS/runs.json and each run's artifacts from
+# GH_RUNS/<run id>/<name>/ (any workflow's, any event's, as on GitHub), and
+# the one release being
+# published here has its state (none, draft, published) in GH_STATE.
 echo "gh $*" >>"$GH_LOG"
 [ -z "${GH_FAIL_API:-}" ] || { echo "HTTP 502" >&2; exit 1; }
 [ "${GH_REPO:-}" = lem-app/lem ] || { echo "fake gh: asked about ${GH_REPO:-no repository}, not origin's lem-app/lem" >&2; exit 1; }
@@ -575,6 +625,12 @@ if [ "$1" = api ]; then
   done
   case "$path" in
     'repos/{owner}/{repo}/releases?per_page=100') cat "$GH_RELEASES" ;;
+    'repos/{owner}/{repo}/actions/workflows/'*'/runs?'*)
+      # GitHub's own filters: the workflow file, and the query's event and head_sha.
+      wf="${path#*/workflows/}" && wf="${wf%%/runs?*}" && q="${path#*\?}"
+      ev="$(tr '&' '\n' <<<"$q" | sed -n 's/^event=//p')" sha="$(tr '&' '\n' <<<"$q" | sed -n 's/^head_sha=//p')"
+      jq --arg p ".github/workflows/$wf" --arg e "$ev" --arg s "$sha" \
+        '{workflow_runs: [.[] | select(.path == $p and ($e == "" or .event == $e) and ($s == "" or .head_sha == $s))]}' "$GH_RUNS/runs.json" ;;
     'repos/{owner}/{repo}/git/ref/tags/'*)
       o="$(git -C "$GH_ORIGIN" rev-parse -q --verify "refs/tags/${path##*/}")" || exit 1
       jq -n --arg t "$(git -C "$GH_ORIGIN" cat-file -t "$o")" --arg s "$o" '{object: {type: $t, sha: $s}}' ;;
@@ -593,9 +649,38 @@ if [ "$1 $2" = "release download" ]; then
   while [ $# -gt 0 ]; do
     case "$1" in --pattern) pats+=("$2"); shift 2 ;; --dir) dir="$2"; shift 2 ;; *) shift ;; esac
   done
-  for p in "${pats[@]}"; do cp "$GH_ASSETS/$tag/$p" "$dir/" || exit 1; done
+  [ -d "$GH_ASSETS/$tag" ] || { echo "release not found" >&2; exit 1; }
+  [ "${#pats[@]}" != 0 ] || pats=($(ls "$GH_ASSETS/$tag"))
+  for p in "${pats[@]}"; do
+    [ ! -e "$dir/$p" ] || { echo "$dir/$p already exists" >&2; exit 1; }
+    cp "$GH_ASSETS/$tag/$p" "$dir/" || exit 1
+  done
   exit 0
 fi
+if [ "$1 $2" = "run download" ]; then
+  name="" dir=. id=""
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in --name) name="$2"; shift 2 ;; --dir) dir="$2"; shift 2 ;; --repo) shift 2 ;; -*) shift ;; *) id="$1"; shift ;; esac
+  done
+  # Without a run ID, gh takes the newest artifact of that name, from whatever run uploaded it.
+  [ -n "$id" ] || id="$(ls "$GH_RUNS" | grep -E '^[0-9]+$' | sort -n | while read -r r; do [ -d "$GH_RUNS/$r/$name" ] && echo "$r"; done | tail -n 1)"
+  [ -n "$name" ] && [ -n "$id" ] && [ -d "$GH_RUNS/$id/$name" ] || { echo "no artifact $name in run ${id:-(none)}" >&2; exit 1; }
+  mkdir -p "$dir" && cp "$GH_RUNS/$id/$name"/* "$dir/"
+  exit
+fi
+st="$(cat "$GH_STATE" 2>/dev/null || echo none)"
+case "$1 $2" in
+  "release view")
+    [ "$st" = none ] && exit 1
+    case "$*" in *isDraft*) if [ "$st" = draft ]; then echo true; else echo false; fi ;; esac
+    exit 0
+    ;;
+  "release create") echo draft >"$GH_STATE"; exit 0 ;;
+  "release upload") exit 0 ;;
+  "release edit") case "$*" in *--draft=false*) echo published >"$GH_STATE" ;; esac; exit 0 ;;
+  "release delete") echo none >"$GH_STATE"; exit 0 ;;
+esac
 exit 1
 EOF
 chmod +x "$FBR/gh"
@@ -632,7 +717,7 @@ jq -n '[$ARGS.positional[] | split(":") | {tag_name: .[0], draft: (.[1] == "draf
 # origin in its place); the fake gh answers for no other repository.
 cand() { # command...: in the checkout, with the fake gh
   (cd "$R" && env PATH="$FBR:$PATH" GH_LOG="$T/ghr.log" GH_RELEASES="$T/releases.json" GH_ORIGIN="$T/origin.git" \
-    GH_ASSETS="$T/assets" BUILDS="$T/builds" BUILD_LOG="$T/build.log" "$@")
+    GH_ASSETS="$T/assets" GH_STATE="$T/ghr.state" GH_RUNS="$T/runs" BUILDS="$T/builds" BUILD_LOG="$T/build.log" "$@")
 }
 cand_passes() { # name, wanted output line (grep -E), tag, then env...
   local name="$1" want="$2" tag="$3" out
@@ -672,32 +757,204 @@ cand_refuses "an origin that is not on GitHub" "is not a GitHub repository" v0.4
 cand_passes "a candidate's own tag is not checked against anything" "is a release candidate itself" v0.4.0-rc.10
 check "... and asks GitHub nothing" test ! -s "$T/ghr.log"
 
-# The build: the candidate first, from the same commit, against what it published.
-prep() { # VERSION: a build of it at SHA2, and for a candidate its published manifest
+# What the candidates published: every asset of a build of them at SHA2.
+prep() { # VERSION: a build of it at SHA2, and for a candidate what it published
   signed "$T/builds/$1" "$1" "$SHA2" >/dev/null 2>&1 || return 1
   case "$1" in *-rc.*)
-    mkdir -p "$T/assets/v$1" && cp "$T/builds/$1/lem-release.txt" "$T/builds/$1/lem-release.txt.minisig" "$T/assets/v$1/" ;;
+    mkdir -p "$T/assets/v$1" &&
+      (cd "$T/builds/$1" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name CI-COMPARED -exec cp {} "$T/assets/v$1/" \;) ;;
   esac
   mkdir -p "$T/cih/$1" && cp "$T/builds/$1/SHA256SUMS" "$T/builds/$1/lem-release.txt" "$T/cih/$1/"
 }
-for v in 0.4.0-rc.10 0.4.0 0.7.0 0.8.0-rc.1 0.8.1-rc.1 0.8.2-rc.1 0.8.3-rc.1 0.8.4-rc.1 0.8.4; do prep "$v" || bad "candidate: preparing the build of $v"; done
-# 0.8.0-rc.1 published another hash for its linux/amd64 engine than its rebuild makes (signed, so only the content differs).
+for v in 0.4.0-rc.10 0.7.0 0.8.0-rc.1 0.8.1-rc.1 0.8.2-rc.1 0.8.3-rc.1 0.8.4-rc.1; do prep "$v" || bad "candidate: preparing the build of $v"; done
+# 0.8.0-rc.1 published a manifest whose linux/amd64 hash is not its tarball's (signed, so only the content differs).
 awk '$1 == "file" && $4 ~ /^lem_.*_linux_amd64\.tar\.gz$/ {$2 = (substr($2, 1, 1) == "0" ? "1" : "0") substr($2, 2); d = 1} {print}' \
   "$T/builds/0.8.0-rc.1/lem-release.txt" >"$T/assets/v0.8.0-rc.1/lem-release.txt"
 ! cmp -s "$T/assets/v0.8.0-rc.1/lem-release.txt" "$T/builds/0.8.0-rc.1/lem-release.txt" ||
   bad "candidate: altering 0.8.0-rc.1's published manifest"
 minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.0-rc.1/lem-release.txt" -t "lem-release v3 0.8.0-rc.1" >/dev/null 2>&1
-# 0.8.4-rc.1 published another hash on its lem-control line alone (signed again).
-awk '$1 == "file" && $4 ~ /^lem-control_/ {$2 = (substr($2, 1, 1) == "0" ? "1" : "0") substr($2, 2); d = 1} {print} END {exit !d}' \
-  "$T/builds/0.8.4-rc.1/lem-release.txt" >"$T/assets/v0.8.4-rc.1/lem-release.txt" ||
-  bad "candidate: altering 0.8.4-rc.1's lem-control line"
-minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.4-rc.1/lem-release.txt" -t "lem-release v3 0.8.4-rc.1" >/dev/null 2>&1
+# 0.8.4-rc.1 published a lem-control tarball that is not the one its manifest lists.
+printf x >>"$T/assets/v0.8.4-rc.1/lem-control_0.8.4-rc.1_linux_amd64.tar.gz"
 # 0.8.3-rc.1's published manifest is signed by the key, with another release's trusted comment.
 minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.3-rc.1/lem-release.txt" -t "lem-release v3 0.8.3" >/dev/null 2>&1
 # 0.8.1-rc.1's published manifest is signed by another key.
 minisign -S -s "$K/lem-OTHER-THROWAWAY-KEY.key" -m "$T/assets/v0.8.1-rc.1/lem-release.txt" -t "lem-release v3 0.8.1-rc.1" >/dev/null 2>&1
-# 0.8.2-rc.1's rebuild makes its published manifest, but a tarball the manifest does not list.
-printf x >>"$T/builds/0.8.2-rc.1/lem_0.8.2-rc.1_linux_amd64.tar.gz"
+# 0.8.2-rc.1 lists a file it did not publish.
+rm "$T/assets/v0.8.2-rc.1/lem-0.8.2-rc.1-src.tar.gz"
+# Workflow runs: release-check.yml's run for the push of each stable tag, with
+# its record of what passed there. runs DIR, then id:path:event:sha:branch:conclusion:record...
+runs() {
+  local dir="$1" r id wf ev sha br co rec
+  shift
+  rm -rf "$dir" && mkdir -p "$dir" && echo '[]' >"$dir/runs.json"
+  for r in "$@"; do
+    IFS=: read -r id wf ev sha br co rec <<<"$r"
+    jq --argjson i "$id" --arg p ".github/workflows/$wf" --arg e "$ev" --arg s "$sha" --arg b "$br" --arg c "$co" \
+      '. + [{id: $i, path: $p, event: $e, head_sha: $s, head_branch: $b, status: "completed", conclusion: $c, head_repository: {full_name: "lem-app/lem"}}]' \
+      "$dir/runs.json" >"$dir/runs.new" && mv "$dir/runs.new" "$dir/runs.json"
+    mkdir -p "$dir/$id/release-promotable-$br" && echo "${rec//_/ }" >"$dir/$id/release-promotable-$br/promotable"
+  done
+}
+good_runs=()
+n=100
+for t in v0.4.0:v0.4.0-rc.10 v0.5.0:v0.5.0-rc.2 v0.8.0:v0.8.0-rc.1 v0.8.1:v0.8.1-rc.1 v0.8.2:v0.8.2-rc.1 v0.8.3:v0.8.3-rc.1 v0.8.4:v0.8.4-rc.1; do
+  good_runs+=("$n:release-check.yml:push:$SHA2:${t%%:*}:success:${t%%:*}_${SHA2}_${t#*:}")
+  n=$((n + 1))
+done
+runs "$T/runs" "${good_runs[@]}"
+# A forged record, the newest artifact of its name, from a run that is not release-check.yml's for the push of the tag.
+forged="v0.4.0_${SHA2}_v0.4.0-rc.10"
+runs "$T/runs-pr" "900:release-check.yml:pull_request:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-otherwf" "900:other.yml:push:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-failed" "900:release-check.yml:push:$SHA2:v0.4.0:failure:$forged"
+runs "$T/runs-othersha" "900:release-check.yml:push:$SHA1:v0.4.0:success:$forged"
+runs "$T/runs-two" "900:release-check.yml:push:$SHA2:v0.4.0:success:$forged" "901:release-check.yml:push:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-newer-pr" "100:release-check.yml:push:$SHA2:v0.4.0:failure:$forged" "900:release-check.yml:pull_request:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-other" "100:release-check.yml:push:$SHA2:v0.4.0:success:v0.4.0_${SHA2}_v0.4.0-rc.9"
+
+echo "==> a stable release is its candidate, promoted (scripts/release-promote.sh)"
+promote() { # TAG OUT, then env...
+  local tag="$1" out="$2"
+  shift 2
+  : >"$T/ghr.log"
+  rm -rf "$out"
+  cand env GH_RUNS="$T/runs" "$@" bash scripts/release-promote.sh "$tag" "$SHA2" --out "$out"
+}
+P="$T/promoted"
+check "promote: v0.4.0 from v0.4.0-rc.10, which it downloads and checks" bash -c "
+  $(declare -f promote cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
+  out=\$(promote v0.4.0 $P 2>&1) || { echo \"\$out\" >&2; exit 1; }
+  grep -q \"minisign -S -s <path to the release key> -m $P/lem-release.txt -t 'lem-release v3 0.4.0'\" <<<\"\$out\" &&
+  grep -q \"minisign -S -s <path to the release key> -m $P/install.sh -t 'lem install.sh v1 0.4.0'\" <<<\"\$out\""
+check "promote: every file the candidate published, byte for byte, under 0.4.0's names; nothing else" bash -c '
+  n=0
+  while read -r _ _ _ f; do
+    cmp -s "$2/$f" "$1/${f/0.4.0-rc.10/0.4.0}" || { echo "differs: $f" >&2; exit 1; }
+    n=$((n + 1))
+  done < <(awk "\$1 == \"file\"" "$2/lem-release.txt")
+  test "$(ls "$1" | grep -cv "^\(lem-release.txt\|SHA256SUMS\|PROMOTED\|candidate\)$")" = "$n" && [ "$n" -ge 6 ]' _ "$P" "$T/assets/v0.4.0-rc.10"
+check "promote: the manifest is the candidate's with the version changed, and nothing else" bash -c '
+  diff <(sed -e "2s/^version 0.4.0-rc.10$/version 0.4.0/" -e "s/_0\.4\.0-rc\.10_/_0.4.0_/; s/lem-0\.4\.0-rc\.10-src/lem-0.4.0-src/" "$2/lem-release.txt") "$1/lem-release.txt" &&
+  test "$(sed -n 2p "$1/lem-release.txt")" = "version 0.4.0" && test "$(sed -n 3p "$1/lem-release.txt")" = "commit $3"' _ "$P" "$T/assets/v0.4.0-rc.10" "$SHA2"
+check "promote: it signs nothing; it keeps the candidate's signed manifest and records the promotion" bash -c '
+  test ! -e "$1/lem-release.txt.minisig" && test ! -e "$1/install.sh.minisig" &&
+  cmp -s "$1/candidate/lem-release.txt" "$2/lem-release.txt" && cmp -s "$1/candidate/lem-release.txt.minisig" "$2/lem-release.txt.minisig" &&
+  grep -qx "candidate $(sha256sum <"$2/lem-release.txt" | cut -c1-64)" "$1/PROMOTED" &&
+  grep -qx "ours $(sha256sum <"$1/SHA256SUMS" | cut -c1-64)" "$1/PROMOTED"' _ "$P" "$T/assets/v0.4.0-rc.10"
+minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$P/lem-release.txt" -t "lem-release v3 0.4.0" >/dev/null 2>&1
+minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$P/install.sh" -t "lem install.sh v1 0.4.0" >/dev/null 2>&1
+check "promote: signed as printed, the release passes the publication gate (the same reader as every installed lem's)" bash -c '
+  lem-release verify -pub "$2" "$1" 2>&1 | grep -q "verified release 0.4.0 (.*commit $3)"' _ "$P" "$PUB" "$SHA2"
+# The stand-in builds are the ceremony build relabelled to SHA2, while its lem
+# carries COMMIT: the manifests beside it here name COMMIT, signed again.
+check "promote: its lem is the candidate's, byte for byte; beside the promoted manifest it is 0.4.0, beside the candidate's 0.4.0-rc.10" bash -c '
+  d="$(mktemp -d)" && e="$(mktemp -d)" && tar -xzf "$1/lem_0.4.0_linux_$4.tar.gz" -C "$d" lem && tar -xzf "$2/lem_0.4.0-rc.10_linux_$4.tar.gz" -C "$e" lem &&
+  cmp -s "$d/lem" "$e/lem" &&
+  sed "3s/^commit .*/commit $3/" "$1/lem-release.txt" >"$d/lem-release.txt" && sed "3s/^commit .*/commit $3/" "$2/lem-release.txt" >"$e/lem-release.txt" &&
+  minisign -S -s "$5" -m "$d/lem-release.txt" -t "lem-release v3 0.4.0" >/dev/null 2>&1 &&
+  minisign -S -s "$5" -m "$e/lem-release.txt" -t "lem-release v3 0.4.0-rc.10" >/dev/null 2>&1 &&
+  test "$("$d/lem" version | sed -n 1p)" = "lem 0.4.0 (commit $3)" && test "$("$e/lem" version | sed -n 1p)" = "lem 0.4.0-rc.10 (commit $3)"' \
+  _ "$P" "$T/assets/v0.4.0-rc.10" "$COMMIT" "$host" "$K/lem-THROWAWAY-TEST-KEY.key"
+promote_refuses() { # name, message, tag, then env...: refused, and nothing written
+  local name="$1" want="$2" tag="$3" out
+  shift 3
+  if out="$(promote "$tag" "$T/pout" "$@" 2>&1)"; then
+    bad "promote: $name  [promoted]"
+  elif ! grep -qF -- "$want" <<<"$out"; then
+    bad "promote: $name  [refused, not for \"$want\": $(tail -n 3 <<<"$out")]"
+  elif [ -e "$T/pout" ]; then
+    bad "promote: $name  [refused, but $T/pout was written]"
+  else
+    ok "promote: $name (nothing written)"
+  fi
+}
+promote_refuses "a candidate's tag" "not a stable release tag" v0.4.0-rc.10
+promote_refuses "a stable tag on another commit than its latest candidate" "its latest published candidate v0.5.0-rc.2 is on $SHA1" v0.5.0
+promote_refuses "a stable tag with no published candidate" "No-candidate: <why>" v0.6.0
+promote_refuses "a stable tag whose only candidate is a draft" "No-candidate: <why>" v0.6.1
+promote_refuses "a stable tag released without a candidate: built, not promoted" "is built, not promoted" v0.7.0
+runs "$T/no-runs"
+promote_refuses "release-check.yml not run on the tag" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/no-runs"
+promote_refuses "a forged record from a pull request's run of release-check.yml" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-pr"
+promote_refuses "a forged record from another workflow's run" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-otherwf"
+promote_refuses "a record from a failed run of release-check.yml" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-failed"
+promote_refuses "a record from a run of another commit" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-othersha"
+promote_refuses "the tag's run failed, and a newer pull request's run holds a record" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-newer-pr"
+promote_refuses "two successful runs for the tag: no choosing" "more than one successful run" v0.4.0 GH_RUNS="$T/runs-two"
+promote_refuses "release-check.yml passed on another candidate" "not \"v0.4.0 $SHA2 v0.4.0-rc.10\"" v0.4.0 GH_RUNS="$T/runs-other"
+promote_refuses "a candidate whose published tarball is not the one its signed manifest lists" \
+  "v0.8.0-rc.1's published lem_0.8.0-rc.1_linux_amd64.tar.gz is not the file its signed manifest lists" v0.8.0
+promote_refuses "... the control plane's too (no exception: these are the very bytes)" \
+  "v0.8.4-rc.1's published lem-control_0.8.4-rc.1_linux_amd64.tar.gz is not the file" v0.8.4
+promote_refuses "a candidate's manifest signed by another key" "does not verify with" v0.8.1
+promote_refuses "a candidate's manifest signed with another release's trusted comment" \
+  'signed with the trusted comment "lem-release v3 0.8.3", not "lem-release v3 0.8.3-rc.1"' v0.8.3
+promote_refuses "a candidate that lists a file it did not publish" "v0.8.2-rc.1 lists lem-0.8.2-rc.1-src.tar.gz, which it did not publish" v0.8.2
+promote_refuses "GitHub's API failing (fail closed)" "cannot list the published releases" v0.4.0 GH_FAIL_API=1
+check "promote: an existing output directory is refused, not overwritten" bash -c "
+  $(declare -f promote cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
+  mkdir -p $T/pexists && echo keep >$T/pexists/f &&
+  ! cand env GH_RUNS=$T/runs bash scripts/release-promote.sh v0.4.0 $SHA2 --out $T/pexists >/dev/null 2>&1 && test \"\$(cat $T/pexists/f)\" = keep"
+
+echo "==> publishing a promotion: checked against the candidate GitHub serves, again"
+pub_promoted() { # DIR, then env...
+  local dir="$1"
+  shift
+  : >"$T/ghr.log"
+  echo none >"$T/ghr.state"
+  cand env GH_STATE="$T/ghr.state" LEM_RELEASE_VERIFY="lem-release verify -pub $PUB -list" "$@" \
+    bash scripts/release-publish.sh v0.4.0 "$SHA2" --dir "$dir"
+}
+check "publish: the promoted, signed v0.4.0 is published, its notes naming the candidate" bash -c "
+  $(declare -f pub_promoted cand); T=$T R=$R FBR=$FBR SHA2=$SHA2 PUB=$PUB
+  out=\$(pub_promoted $P 2>&1) || { echo \"\$out\" >&2; exit 1; }
+  grep -q 'v0.4.0 is v0.4.0-rc.10.s files, byte for byte' <<<\"\$out\" &&
+  test \"\$(cat $T/ghr.state)\" = published &&
+  grep '^gh release create' $T/ghr.log | grep -qF 'The files of v0.4.0-rc.10, byte for byte, as 0.4.0.'"
+pub_promoted_refuses() { # name, message, mutation of a copy of the promoted directory
+  local name="$1" want="$2" mut="$3" out
+  rm -rf "$T/pp" && cp -a "$P" "$T/pp" && (cd "$T/pp" && eval "$mut") || { bad "publish: $name  [the setup failed]"; return; }
+  if out="$(pub_promoted "$T/pp" 2>&1)"; then
+    bad "publish: $name  [published]"
+  elif ! grep -qF -- "$want" <<<"$out"; then
+    bad "publish: $name  [refused, not for \"$want\": $(tail -n 3 <<<"$out")]"
+  elif grep -qE '^gh release (create|upload|edit|delete)' "$T/ghr.log"; then
+    bad "publish: $name  [gh was asked to change something: $(grep -E '^gh release' "$T/ghr.log" | tr '\n' '|')]"
+  else
+    ok "publish: $name (nothing created or uploaded)"
+  fi
+}
+resign() { # in a promoted copy: the manifest signed again, SHA256SUMS and PROMOTED's own line recomputed
+  minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m lem-release.txt -t "lem-release v3 0.4.0" >/dev/null 2>&1 &&
+    find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name PROMOTED ! -name '*.minisig' -printf '%P\n' | sort | xargs -d '\n' sha256sum -- >SHA256SUMS &&
+    sed -i "s/^ours .*/ours $(sha256sum <SHA256SUMS | cut -c1-64)/" PROMOTED
+}
+RS="K=$K; $(declare -f resign)"
+pub_promoted_refuses "a stable manifest whose hashes differ from the candidate's (a rebuilt tarball in place of the candidate's), signed" \
+  "is not v0.4.0-rc.10's signed manifest with the version 0.4.0" \
+  "$RS; printf x >>lem_0.4.0_linux_arm64.tar.gz && awk -v s=\"\$(sha256sum <lem_0.4.0_linux_arm64.tar.gz | cut -c1-64)\" -v z=\"\$(stat -c %s lem_0.4.0_linux_arm64.tar.gz)\" '\$1 == \"file\" && \$4 == \"lem_0.4.0_linux_arm64.tar.gz\" {\$2 = s; \$3 = z} {print}' lem-release.txt >m && mv m lem-release.txt && resign"
+pub_promoted_refuses "a stable manifest that differs from the candidate's beyond its version (another date), signed" \
+  "is not v0.4.0-rc.10's signed manifest with the version 0.4.0" "$RS; sed -i 's/^date .*/date 2025-11-30/' lem-release.txt && resign"
+pub_promoted_refuses "a file changed after the promotion" "is not the file the comparison with CI's build, or the promotion, saw" \
+  'printf x >>install.sh'
+pub_promoted_refuses "a PROMOTED record of other files" "PROMOTED record does not match its SHA256SUMS" 'echo "x y" >>SHA256SUMS'
+pub_promoted_refuses "promoted from another manifest of the candidate than GitHub serves" "from another manifest of v0.4.0-rc.10" \
+  'sed -i "s/^candidate .*/candidate $(printf %064d 0)/" PROMOTED'
+check "verify (release-verify.yml): the published v0.4.0 is its candidate's files (scripts/release/promoted.sh)" bash -c "
+  $(declare -f cand); T=$T R=$R FBR=$FBR
+  cand bash scripts/release/promoted.sh v0.4.0 $SHA2 $P/lem-release.txt 2>&1 | grep -q 'v0.4.0 is v0.4.0-rc.10.s files, byte for byte'"
+check "verify: ... and refuses a stable manifest whose hashes are not the candidate's" bash -c "
+  $(declare -f cand); T=$T R=$R FBR=$FBR
+  sed 's/^file [0-9a-f]\{8\}/file 00000000/' $P/lem-release.txt >$T/badstable.txt &&
+  ! cand bash scripts/release/promoted.sh v0.4.0 $SHA2 $T/badstable.txt >/dev/null 2>&1"
+check "verify: a candidate's own release has nothing to compare" bash -c "
+  $(declare -f cand); T=$T R=$R FBR=$FBR
+  cand bash scripts/release/promoted.sh v0.4.0-rc.10 $SHA2 $T/assets/v0.4.0-rc.10/lem-release.txt 2>&1 | grep -q 'is a release candidate itself'"
+check "verify: a stable release built without a candidate (No-candidate:) has nothing to compare" bash -c "
+  $(declare -f cand); T=$T R=$R FBR=$FBR
+  cand bash scripts/release/promoted.sh v0.7.0 $SHA2 $T/builds/0.7.0/lem-release.txt 2>&1 | grep -q 'OVERRIDE: v0.7.0'"
+
+echo "==> release-build.sh builds candidates, and a stable release only without one"
 rbuild() { # TAG, then env...: release-build.sh with the stand-in build into $T/bout
   local tag="$1" cih="$T/cih/${1#v}"
   shift
@@ -707,46 +964,26 @@ rbuild() { # TAG, then env...: release-build.sh with the stand-in build into $T/
   rm -rf "$T/bout"
   cand env LEM_RELEASE_BUILD="$T/fakebuild" "$@" bash scripts/release-build.sh "$tag" "$SHA2" --ci-hashes "$cih" --out "$T/bout"
 }
-check "build: a stable release rebuilds its candidate first, which reproduces, then builds itself" bash -c "
-  $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
-  out=\$(rbuild v0.4.0 2>&1) || { echo \"\$out\" >&2; exit 1; }
-  grep -q 'v0.4.0-rc.10 reproduces: every asset it published, byte for byte' <<<\"\$out\" &&
-  test \"\$(tr '\n' '|' <$T/build.log)\" = 'build 0.4.0-rc.10|build 0.4.0|' &&
-  grep -q '^candidate v0.4.0-rc.10 at $SHA2 rebuilt: its published, signed lem-release.txt reproduced byte for byte' $T/bout/CANDIDATE &&
-  test -f $T/bout/CI-COMPARED"
 check "build: a candidate's own build is as before: no candidate step, gh not asked" bash -c "
   $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
-  rbuild v0.4.0-rc.10 >/dev/null 2>&1 && test \"\$(cat $T/build.log)\" = 'build 0.4.0-rc.10' && test ! -s $T/ghr.log && test ! -e $T/bout/CANDIDATE"
-build_refuses() { # name, message, tag, env...: refused before the stable release is built
+  rbuild v0.4.0-rc.10 >/dev/null 2>&1 && test \"\$(cat $T/build.log)\" = 'build 0.4.0-rc.10' && test ! -s $T/ghr.log && test ! -e $T/bout/CANDIDATE &&
+  test -f $T/bout/CI-COMPARED"
+build_refuses() { # name, message, tag, env...: refused before anything is built
   local name="$1" want="$2" tag="$3" out
   shift 3
   if out="$(rbuild "$tag" "$@" 2>&1)"; then
     bad "build: $name  [built]"
   elif ! grep -qF -- "$want" <<<"$out"; then
     bad "build: $name  [refused, not for \"$want\": $(tail -n 3 <<<"$out")]"
-  elif grep -qx "build ${tag#v}" "$T/build.log" || [ -e "$T/bout" ]; then
-    bad "build: $name  [refused, but only after building ${tag#v}]"
+  elif [ -s "$T/build.log" ] || [ -e "$T/bout" ]; then
+    bad "build: $name  [refused, but only after building: $(cat "$T/build.log")]"
   else
-    ok "build: $name (the stable release not built)"
+    ok "build: $name (nothing built)"
   fi
 }
-build_refuses "a candidate whose rebuild differs from what it published in an engine line" \
-  "the rebuild of v0.8.0-rc.1 differs from the manifest it published" v0.8.0
-check "... and the rebuild was made, and compared" grep -qx 'build 0.8.0-rc.1' "$T/build.log"
-check "build: a candidate whose rebuild differs only in its lem-control line (compare.sh's one exception) reproduces" bash -c "
-  $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
-  out=\$(rbuild v0.8.4 2>&1) || { echo \"\$out\" >&2; exit 1; }
-  grep -q 'differs from what it published only in its lem-control line' <<<\"\$out\" &&
-  test \"\$(tr '\n' '|' <$T/build.log)\" = 'build 0.8.4-rc.1|build 0.8.4|' &&
-  grep -q 'reproduced byte for byte but for its lem-control line' $T/bout/CANDIDATE"
-build_refuses "a candidate's manifest signed with another release's trusted comment" \
-  'signed with the trusted comment "lem-release v3 0.8.3", not "lem-release v3 0.8.3-rc.1"' v0.8.3
-build_refuses "a candidate whose rebuilt tarball is not the one its manifest lists" \
-  "has a lem_0.8.2-rc.1_linux_amd64.tar.gz that is not the one its manifest lists" v0.8.2
-build_refuses "a candidate's published manifest signed by another key" \
-  "does not verify with this commit's lem-release.pub" v0.8.1
+build_refuses "a stable tag with a published candidate: promoted, not built" \
+  "promoted, not built: scripts/release-promote.sh v0.4.0 $SHA2" v0.4.0
 build_refuses "a stable tag on another commit than its candidate" "its latest published candidate v0.5.0-rc.2 is on $SHA1" v0.5.0
-check "... refused before any build" test ! -s "$T/build.log"
 build_refuses "a stable tag with no candidate and no reason" "No-candidate: <why>" v0.6.0
 check "build: the override builds without a candidate, logs and records the reason" bash -c "
   $(declare -f rbuild cand); T=$T R=$R FBR=$FBR SHA2=$SHA2
@@ -754,7 +991,7 @@ check "build: the override builds without a candidate, logs and records the reas
   grep -q 'OVERRIDE: v0.7.0 at $SHA2 is released without a candidate' <<<\"\$out\" &&
   test \"\$(cat $T/build.log)\" = 'build 0.7.0' &&
   grep -qx \"no candidate: released without one; the tag's reason: a fix that could not wait for one\" $T/bout/CANDIDATE"
-build_refuses "LEM_RELEASE_BUILD outside the release-test image" "honoured only inside the release-test image" v0.4.0 LEM_RELEASE_TEST_CONTAINER=
+build_refuses "LEM_RELEASE_BUILD outside the release-test image" "honoured only inside the release-test image" v0.7.0 LEM_RELEASE_TEST_CONTAINER=
 rm -rf "$T/bout"
 
 echo "release-test: $fails failed"

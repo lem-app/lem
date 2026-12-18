@@ -22,7 +22,7 @@ class UnrefChannel extends MessageChannel {
 }
 after(() => { for (const c of channels) { c.port1.close(); c.port2.close(); } });
 
-function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN } = {}) {
+function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN, timers = { setTimeout, clearTimeout } } = {}) {
     const listeners = {};
     const store = new Map();
     const key = (k) => (typeof k === 'string' ? k : k.url);
@@ -50,7 +50,7 @@ function load({ scope = `${ORIGIN}/`, ownTab = null, origin = ORIGIN } = {}) {
     };
     const ctx = vm.createContext({
         self, caches, importScripts() {}, console, URL, Response, Headers, Request, crypto, TextEncoder, TextDecoder,
-        ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout, clearTimeout, btoa,
+        ReadableStream, DecompressionStream, MessageChannel: UnrefChannel, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, btoa,
         BroadcastChannel: class { postMessage() {} close() {} },
         fetch: async () => new Response('from the network'),
     });
@@ -120,6 +120,71 @@ test('an unattributed navigation keeps none of the Set-Cookie it gets; an attrib
     assert.equal(asked[1].attributed, true);
     assert.match(w.get('JSON.stringify(cookieJar.get(JAR_KEY) ?? [])'), /planted/);
 });
+
+// A worker's request carries no Accept-Encoding of the browser's: the worker offers the encodings
+// it decodes itself, so an app compresses its answers over the link. Cookies and the referrer go
+// exactly as before: the jar's only to an attributed request.
+test('every request offers gzip and deflate, and only an attributed one carries the jar and the referrer', async () => {
+    const w = load();
+    const asked = connectionFrame(w, { headers: { 'content-type': 'text/plain', 'Set-Cookie': ['mine=1; Path=/'] } });
+    const foreign = fetchEvent({ path: '/a' });
+    foreign.request.headers = new Headers({ 'accept-encoding': 'br' });
+    w.listeners.fetch(foreign);
+    await (await foreign.responded).text();
+    page(w, '/');
+    for (const path of ['/b', '/c']) {
+        const own = fetchEvent({ path, mode: 'cors', destination: 'script', clientId: 'page-/', referrer: `${ORIGIN}/` });
+        w.listeners.fetch(own);
+        await (await own.responded).text();
+        await settle();
+    }
+    assert.deepEqual(asked.map((m) => m.headers['accept-encoding']), ['gzip, deflate', 'gzip, deflate', 'gzip, deflate']);
+    assert.deepEqual(asked.map((m) => Object.keys(m.headers).filter((k) => k.toLowerCase() === 'accept-encoding').length), [1, 1, 1]);
+    assert.deepEqual(asked.map((m) => m.attributed), [false, true, true]);
+    assert.equal(asked[0].headers.cookie, undefined);
+    assert.equal(asked[0].headers.referer, undefined);
+    assert.equal(asked[2].headers.cookie, 'mine=1');
+    assert.equal(asked[2].headers.referer, `${ORIGIN}/`);
+});
+
+// What the app compressed reaches the page as the app wrote it. An encoding the worker does not
+// decode (br, from an app that ignores what was offered) is passed on as it is today: the bytes
+// unchanged, with their Content-Encoding, which the page cannot read.
+for (const [encoding, decoded] of [['gzip', true], ['deflate', true], ['br', false]]) {
+    test(`a ${encoding} answer is ${decoded ? 'decoded for the page' : 'passed on as it came'}`, async () => {
+        const text = 'export default "' + 'x'.repeat(5000) + '";\n';
+        const raw = new TextEncoder().encode(text);
+        const wire = decoded
+            ? new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream(encoding))).arrayBuffer())
+            : new Uint8Array([0x1b, 0x2a, 0x00, 0xf8, 0x8d, 0x94, 0x6e, 0xde]);
+        const w = load();
+        page(w, '/');
+        w.windows.push({
+            id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+            postMessage(msg, ports) {
+                if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+                if (msg.type !== 'proxy_request') return;
+                const port = ports[0];
+                port.postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080',
+                    headers: { 'Content-Type': 'text/javascript', 'Content-Encoding': encoding, 'Content-Length': String(wire.byteLength) } });
+                port.postMessage({ type: 'proxy_chunk', data: wire.slice() });
+                port.postMessage({ type: 'proxy_end' });
+            },
+        });
+        const e = fetchEvent({ path: '/m.js', mode: 'cors', destination: 'script', clientId: 'page-/' });
+        w.listeners.fetch(e);
+        const r = await e.responded;
+        const got = new Uint8Array(await r.arrayBuffer());
+        if (decoded) {
+            assert.equal(new TextDecoder().decode(got), text);
+            assert.equal(r.headers.get('content-encoding'), null);
+            assert.equal(r.headers.get('content-length'), null);
+        } else {
+            assert.deepEqual(got, wire);
+            assert.equal(r.headers.get('content-encoding'), 'br');
+        }
+    });
+}
 
 test('unattributed is GET only: a foreign POST is refused before any connection', async () => {
     const w = load();
@@ -235,6 +300,129 @@ test('a streamed body handed over as one large chunk goes out in credit-sized pi
     assert.equal(off, size);
     assert.deepEqual(got, body);
 });
+
+// A clock the test moves: the worker's timers run only when it says.
+function clock() {
+    let now = 0;
+    let next = 1;
+    const due = new Map();
+    return {
+        setTimeout: (fn, ms = 0) => { due.set(next, { at: now + ms, fn }); return next++; },
+        clearTimeout: (id) => { due.delete(id); },
+        advance(ms) {
+            now += ms;
+            for (const [id, t] of [...due].sort((a, b) => a[1].at - b[1].at)) {
+                if (t.at > now || !due.has(id)) continue;
+                due.delete(id);
+                t.fn();
+            }
+        },
+    };
+}
+
+// The connection frame holds a page's requests past its stream cap; on a slow link the later ones
+// wait there for the earlier ones' answers to end. That wait is no sign the machine is not
+// answering: a request that waited 40 s and then went is answered, not given a 504.
+for (const queued of [true, false]) {
+    test(`the 30 s deadline for an answer counts from the request's start in the frame (${queued ? 'after a wait in its queue' : 'at once'})`, async () => {
+        const c = clock();
+        const w = load({ timers: c });
+        page(w, '/');
+        let port = null;
+        w.windows.push({
+            id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+            postMessage(msg, ports) {
+                if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+                if (msg.type !== 'proxy_request') return;
+                port = ports[0];
+                if (queued) port.postMessage({ type: 'proxy_queued' });
+            },
+        });
+        const e = fetchEvent({ path: '/_app/chunk.js', mode: 'cors', destination: 'script', clientId: 'page-/' });
+        w.listeners.fetch(e);
+        let answered = null;
+        e.responded.then((r) => { answered = r; });
+        for (let i = 0; i < 10 && port === null; i++) await settle();
+        assert.ok(port, 'the request reached the frame');
+        if (queued) {
+            c.advance(40_000);
+            await settle();
+            assert.equal(answered, null, 'given up while it waited its turn');
+            port.postMessage({ type: 'proxy_begun' });
+            await settle();
+        }
+        c.advance(29_000);
+        await settle();
+        assert.equal(answered, null, 'given up before 30 s of its start');
+        c.advance(1_001);
+        await settle();
+        assert.equal(answered?.status, 504);
+    });
+}
+
+// The wait in the queue has a bound of its own: an app that holds every stream open must not keep
+// its later requests, and the worker, waiting for good.
+test('a request that waits in the queue for 5 minutes is answered 504', async () => {
+    const c = clock();
+    const w = load({ timers: c });
+    page(w, '/');
+    let port = null;
+    w.windows.push({
+        id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+            if (msg.type !== 'proxy_request') return;
+            port = ports[0];
+            port.postMessage({ type: 'proxy_queued' });
+        },
+    });
+    const e = fetchEvent({ path: '/_app/chunk.js', mode: 'cors', destination: 'script', clientId: 'page-/' });
+    w.listeners.fetch(e);
+    let answered = null;
+    e.responded.then((r) => { answered = r; });
+    for (let i = 0; i < 10 && port === null; i++) await settle();
+    c.advance(299_000);
+    await settle();
+    assert.equal(answered, null, 'given up before 5 minutes in the queue');
+    c.advance(1_001);
+    await settle();
+    assert.equal(answered?.status, 504);
+});
+
+// A range counts identity bytes, so it asks for no compression.
+test('a range request asks the app for identity', async () => {
+    const w = load();
+    const asked = connectionFrame(w, { headers: { 'content-type': 'video/mp4' } });
+    page(w, '/');
+    const e = fetchEvent({ path: '/v.mp4', mode: 'cors', destination: 'video', clientId: 'page-/' });
+    e.request.headers = new Headers({ range: 'bytes=0-99' });
+    w.listeners.fetch(e);
+    await (await e.responded).arrayBuffer();
+    assert.equal(asked[0].headers['accept-encoding'], 'identity');
+});
+
+// An empty answer marked as compressed (a HEAD, an empty file) reaches the page as an empty answer.
+for (const method of ['GET', 'HEAD']) {
+    test(`an empty gzip answer to ${method} is an empty answer, not an error`, async () => {
+        const w = load();
+        page(w, '/');
+        w.windows.push({
+            id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+            postMessage(msg, ports) {
+                if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+                if (msg.type !== 'proxy_request') return;
+                ports[0].postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080',
+                    headers: { 'Content-Type': 'text/plain', 'Content-Encoding': 'gzip' } });
+                ports[0].postMessage({ type: 'proxy_end' });
+            },
+        });
+        const e = fetchEvent({ path: '/empty', mode: 'cors', destination: '', clientId: 'page-/', method });
+        w.listeners.fetch(e);
+        const r = await e.responded;
+        assert.equal(r.status, 200);
+        assert.equal((await r.arrayBuffer()).byteLength, 0);
+    });
+}
 
 // The documents the worker builds (reframe, newTabPage) name the tab shell,
 // t<core>, as one more frame ancestor only where own tabs are on.

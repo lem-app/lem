@@ -575,7 +575,7 @@ export class ProxyRequests {
             return;
         }
 
-        const entry = { data, responsePort, fullPath, early: [] };
+        const entry = { data, responsePort, fullPath, early: [], queued: false };
         this.wait(entry);
         // The channel can read as not open with the session open (seen on Chromium, just after it
         // opened): a refusal then was the content frame's first load, an error page for good. The
@@ -594,6 +594,15 @@ export class ProxyRequests {
         }
         this.queue.push(entry);
         this.pump();
+        if (this.queue.includes(entry)) this.markQueued(entry);
+    }
+
+    // The worker's deadline for an answer leaves out the time a request waits its turn here: on a
+    // slow link a page's later modules wait for its earlier ones' answers to end, which is no
+    // sign that the machine is not answering.
+    markQueued(entry) {
+        entry.queued = true;
+        entry.responsePort.postMessage({ type: 'proxy_queued' });
     }
 
     // The session is open: the requests that came while the channel was not go out, in order.
@@ -604,6 +613,7 @@ export class ProxyRequests {
             this.queue.push(entry);
         }
         this.pump();
+        for (const entry of this.queue) if (!entry.queued) this.markQueued(entry);
     }
 
     // A queued request's upload waits with it; a cancel, the page's abort, takes it out.
@@ -644,6 +654,10 @@ export class ProxyRequests {
             return;
         }
 
+        if (entry.queued) {
+            entry.queued = false;
+            responsePort.postMessage({ type: 'proxy_begun' });
+        }
         const streamId = this.swsp.newStreamId();
 
         // Only until the response headers arrive: after that, silence is normal backpressure.
@@ -868,6 +882,7 @@ export class ProxyRequests {
         if (code === 'busy' && !req.isUpload && !req.answered) {
             this.wait(req.entry);
             this.queue.unshift(req.entry);
+            this.markQueued(req.entry);
             this.limit = Math.max(1, this.pending.size);
             if (this.pending.size === 0 && !this.retryTimer) {
                 this.retryTimer = setTimeout(() => {

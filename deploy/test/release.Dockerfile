@@ -81,7 +81,7 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build set -eu; \
     mkdir /w/pkg; git archive --format=tar HEAD | tar -x -C /w/pkg; \
     (cd /w/pkg && go mod vendor); \
     if [ "$host" != amd64 ]; then \
-      sed -i '/^# ---- 6\. the control plane/,/^# ---- 7\./ s/amd64/'"$host"'/g' /w/pkg/scripts/release/package.sh; \
+      sed -i '/^if \[ -n "\$DASH" \]; then$/,/^fi$/ s/amd64/'"$host"'/g' /w/pkg/scripts/release/package.sh; \
       grep -q "lem-control_\${V}_linux_$host.tar.gz" /w/pkg/scripts/release/package.sh; \
     fi; \
     GOFLAGS=-mod=vendor GOPROXY=off bash /w/pkg/scripts/release/package.sh /w/pkg /out/good 0.1.0 "$commit" 2025-11-29 "$epoch" /w/dashboard /w/admin >/w/package.log 2>&1 \

@@ -12,7 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,9 +33,15 @@ const (
 	maxICEPerConn = 100
 	maxConns      = 64
 
-	// As ICE-controlling agent the host withholds nominating a relay pair for 8 s so a
-	// direct pair can win.
-	relayAcceptanceMinWait = 8 * time.Second
+	// As ICE-controlling agent the host withholds nominating a relay pair so a direct pair can
+	// win. A direct pair that works is valid within a few round trips of the browser's
+	// candidates arriving; when none does, as for a machine behind NAT that the browser cannot
+	// reach, every opening waits this out in full, so it is no longer than that needs: a
+	// port-restricted NAT on a slow link takes up to about 2 s to open.
+	relayAcceptanceMinWait = 3 * time.Second
+	// How often, once the browser's last candidate is in, the host looks again for its address
+	// learnt from a check: a small part of the library's wait for such an address.
+	namePoll = 20 * time.Millisecond
 	// A browser's address that a STUN server told of is a direct path: nothing better is worth
 	// the library's half second, which every opening of a terminal would wait.
 	srflxAcceptanceMinWait = 0
@@ -41,7 +50,9 @@ const (
 	// browser that hides its address behind an mDNS name, so the library's whole second would be
 	// waited there each time.
 	prflxAcceptanceMinWait = 300 * time.Millisecond
-	iceMaxBindingRequests  = 40
+	// A direct pair keeps being checked for longer than the relay is withheld: a port-restricted
+	// NAT opens only once its side has sent a check of its own.
+	iceMaxBindingRequests = 40
 )
 
 type closeReason struct {
@@ -90,6 +101,12 @@ type hostConn struct {
 	stunURLs, turnURLs    int
 	gathered, remote      candidateCount
 	localDone, remoteDone bool
+	// The addresses of the browser's signalled candidates, as "ip port".
+	signalled map[string]bool
+	// Held by nameReflexive around its calls on the peer connection, and by a restart's
+	// SetConfiguration and the connection's Close, which pion does not guard against them. Taken
+	// before mu, never inside it.
+	pcUse sync.Mutex
 
 	asGuest bool
 
@@ -507,6 +524,12 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 	for _, c := range queued {
 		hc.addRemote(c)
 	}
+	hc.mu.Lock()
+	done := hc.remoteDone
+	hc.mu.Unlock()
+	if done {
+		go hc.nameReflexive()
+	}
 	if restart {
 		hc.ping()
 	}
@@ -528,6 +551,10 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 	case over:
 	case m.Candidate != "":
 		hc.remote.add(candidateType(m.Candidate))
+		if hc.signalled == nil {
+			hc.signalled = map[string]bool{}
+		}
+		hc.signalled[candidateAddress(m.Candidate)] = true
 	default:
 		hc.remoteDone = true
 	}
@@ -538,7 +565,73 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 		hc.close(closeFailed)
 	case set && m.Candidate != "":
 		hc.addRemote(m.Candidate)
+	case set:
+		go hc.nameReflexive()
 	}
+}
+
+// A browser that hides its own address behind an mDNS name, which the engine does not resolve, is
+// known by the address its checks come from: peer-reflexive, which the library holds back for
+// prflxAcceptanceMinWait in case it is a relay's whose candidate is still on its way. Once the
+// browser has sent its last candidate none is: the relay's address is among its signalled ones.
+// That is checked here against what the browser signalled, not against the library's own list,
+// which takes in a signalled candidate only some time after it is added. What is left reaches the
+// browser directly, and is given back as a host candidate at the priority its checks asked for,
+// so the path is taken at once instead of after the wait. Nothing is learnt that the checks had
+// not shown, and no relay is taken for a direct path. The browser's checks can come after its last
+// candidate (on a busy machine they do), so the host keeps looking for an address learnt from them
+// until a path is taken, which the library's own wait settles in any case.
+func (hc *hostConn) nameReflexive() {
+	tick := time.NewTicker(namePoll)
+	defer tick.Stop()
+	until := time.Now().Add(relayAcceptanceMinWait)
+	named := map[string]bool{}
+	for hc.nameReflexiveOnce(named) && time.Now().Before(until) {
+		<-tick.C
+	}
+}
+
+// One look, under pcUse: a restart or Close begun since the last is waited for and seen here,
+// and none begins while it looks. False once there is nothing more to name.
+func (hc *hostConn) nameReflexiveOnce(named map[string]bool) bool {
+	hc.pcUse.Lock()
+	defer hc.pcUse.Unlock()
+	hc.mu.Lock()
+	pc, first := hc.pc, !hc.established && !hc.restarting && !hc.closed
+	signalled := maps.Clone(hc.signalled)
+	hc.mu.Unlock()
+	if hc.relay || !first || pc == nil {
+		return false
+	}
+	for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
+		key := addressKey(c.IP, strconv.Itoa(int(c.Port)))
+		if named[key] {
+			continue
+		}
+		named[key] = true
+		mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
+		cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
+		if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
+			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
+		}
+	}
+	return true
+}
+
+// The browser's peer-reflexive UDP candidates at none of the addresses it signalled.
+func unsignalledReflexive(stats webrtc.StatsReport, signalled map[string]bool) []webrtc.ICECandidateStats {
+	var out []webrtc.ICECandidateStats
+	for _, s := range stats {
+		c, ok := s.(webrtc.ICECandidateStats)
+		if !ok || c.Type != webrtc.StatsTypeRemoteCandidate || c.CandidateType != webrtc.ICECandidateTypePrflx || c.Protocol != "udp" {
+			continue
+		}
+		if signalled[addressKey(c.IP, strconv.Itoa(int(c.Port)))] {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func (hc *hostConn) addRemote(candidate string) {
@@ -741,7 +834,11 @@ func (hc *hostConn) close(r closeReason) {
 		hc.a.logf("connection %s: ended (%s)", hc.cid, r.wire)
 	}
 	if pc != nil {
-		go func() { _ = pc.Close() }() // never from inside a pion callback's stack
+		go func() { // never from inside a pion callback's stack
+			hc.pcUse.Lock()
+			defer hc.pcUse.Unlock()
+			_ = pc.Close()
+		}()
 	}
 	a := hc.a
 	a.mu.Lock()
@@ -805,6 +902,23 @@ func (c candidateCount) reflexive() int { return c.srflx + c.relay }
 
 func (c candidateCount) String() string {
 	return fmt.Sprintf("host=%d srflx=%d prflx=%d relay=%d", c.host, c.srflx, c.prflx, c.relay)
+}
+
+// The candidate's connection address and port, as addressKey gives them; "" for one that has none.
+func candidateAddress(candidate string) string {
+	f := strings.Fields(candidate)
+	if len(f) < 6 {
+		return ""
+	}
+	return addressKey(f[4], f[5])
+}
+
+// One spelling for an address however it was written, as "ip port".
+func addressKey(ip, port string) string {
+	if a, err := netip.ParseAddr(ip); err == nil {
+		ip = a.Unmap().String()
+	}
+	return ip + " " + port
 }
 
 func candidateType(candidate string) string {

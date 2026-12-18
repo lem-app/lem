@@ -211,7 +211,7 @@ func TestEngineRunExits4OnANewerEnrollment(t *testing.T) {
 func TestVersion(t *testing.T) {
 	stateHome(t)
 	code, out, _ := lem(t, "version")
-	if code != 0 || !strings.HasPrefix(out, "lem dev (commit unknown)") || !strings.Contains(out, "release keys:") {
+	if code != 0 || !strings.HasPrefix(out, "lem unknown (commit unknown)") || !strings.Contains(out, "release keys:") {
 		t.Fatalf("%d %q", code, out)
 	}
 	_, keys, _ := lem(t, "version", "--keys")

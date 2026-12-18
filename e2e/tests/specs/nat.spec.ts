@@ -3,8 +3,8 @@
 
 // Machine c sits behind a router that carries nothing to the browser, so every connection is
 // relayed. With its UDP blocked only a relay of the machine's own over TCP 443 works, which
-// 'auto' reaches by falling back to relay only after 15 s. Either way 'auto' must open within
-// AUTO_OPEN_MS.
+// 'auto' reaches by falling back to relay only after 10 s. Either way 'auto' must open within
+// AUTO_OPEN_MS, and over the browser's relay within RELAYED_OPEN_MS.
 
 import { test, expect } from '../lib/fixtures.ts';
 import {
@@ -26,8 +26,11 @@ import {
 } from '../lib/lem.ts';
 import type { Page } from '@playwright/test';
 
-/** The fallback's 15 s plus the relay-only attempt. */
-const AUTO_OPEN_MS = 25_000;
+/** The fallback's 10 s plus the relay-only attempt, which took up to 4 s more on a loaded runner. */
+const AUTO_OPEN_MS = 18_000;
+/** The engine's 3 s wait for a direct path before it takes the relay, and the rest of an opening:
+ * up to 5 s on a loaded runner, against about 9 s with the 8 s wait it had before. */
+const RELAYED_OPEN_MS = 8_000;
 
 /** Reopens UDP only once the page is gone and its allocations given back: a retransmitted
  * Allocate reaching coturn after its connection closed is held by nobody for 2 min, which the
@@ -70,7 +73,8 @@ for (const udp of ['open', 'blocked'] as const) {
       const ms = Date.now() - start;
       const path = await tab(page, t).getAttribute('data-path');
       console.log(`MEASURE nat: ${browserName}, machine c's UDP ${udp}: the auto tab opened over ${path} after ${ms} ms`);
-      expect(ms, `the auto tab opened within ${AUTO_OPEN_MS} ms`).toBeLessThanOrEqual(AUTO_OPEN_MS);
+      const within = udp === 'open' ? RELAYED_OPEN_MS : AUTO_OPEN_MS;
+      expect(ms, `the auto tab opened within ${within} ms`).toBeLessThanOrEqual(within);
       expect(path, 'no direct path exists to machine c').toBe('relay');
       await showPane(page, t);
       await typeIn(page, await resourceFrame(page, t), 'echo behind-nat-ok\r', 'behind-nat-ok');
