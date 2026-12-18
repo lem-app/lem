@@ -8,6 +8,42 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- Lem's own terminal service, built on libghostty. Terminals keep their screen and history on the
+  machine, and keep running while Lem Engine restarts or updates. A window that opens or comes back
+  is sent the screen and its history at once.
+- Terminal appearance: theme, colours, font, text size, spacing and cursor, in Settings or from a
+  terminal's More menu. Ten known themes, one for light and one for dark, or a pasted Ghostty theme.
+  Kept in the browser.
+- Tabs show whether Claude Code or pi is working, waiting for you or done, on machines with Lem
+  Engine 0.2.0.
+- Terminal details show how fast keys reach the screen and how long each step of opening took.
+
+### Changed
+
+- **Lem no longer uses or needs tmux.** Terminals open in 0.1.11 are not carried over: the
+  installer stops the old terminal server, which ends the shells in it. Finish your work in them
+  first.
+- **From 0.1.11, run the installer once** instead of `lem update`: that version cannot read this
+  release's format. It says so and changes nothing. The machine stays enrolled.
+- A job left running in the background of a terminal ends when that terminal is closed.
+- A terminal under the pointer scrolls without a click on it first; typing stays where it was.
+- A terminal open in windows of different sizes is drawn whole in each, at the size of the one in
+  use.
+- Home shows no sharing notices of its own: an acceptance or a join is a message when it happens,
+  a dot on your avatar, and an entry in Activity.
+
+### Fixed
+
+- A window that falls behind heavy output is sent the current screen instead of every byte, so it
+  catches up at once.
+- A terminal that stops answering in the browser is loaded again by itself.
+- Opening a terminal again asks the server for far fewer files.
+- On iPhone and iPad, dialogs stay above the keyboard.
+
 ## [0.1.11] - 2026-12-13
 
 ### Added
