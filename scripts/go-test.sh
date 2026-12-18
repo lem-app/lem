@@ -72,6 +72,10 @@ RACE_HOLDER="./internal/engine/resources/ptyholder ./internal/engine/resources/s
 # run fails with every goroutine's stack, well before CI's job limit (20
 # minutes) kills it with none. The slowest binary takes about 6 minutes.
 RACE_TIMEOUT=15m
+# Each package of the other passes, under a limit of its own: go test's default of 10 minutes is
+# shorter than the screen package takes on a slower machine (about 10 minutes on arm64 cores,
+# under 4 on CI's), and a caller's own -timeout still comes later and wins.
+TEST_TIMEOUT=30m
 DARWIN="${LEM_GO_TEST_DARWIN:-1}"
 case "$DARWIN" in 0 | 1) ;; *) echo "LEM_GO_TEST_DARWIN is 0 or 1, not $DARWIN" >&2; exit 2 ;; esac
 IMAGE="${LEM_GO_TEST_IMAGE:-lem-go-test:local-$LEM_CHECKOUT_ID}"
@@ -331,11 +335,12 @@ if [ "$SELECT" = 1 ]; then
     --network "$NETWORK" \
     --security-opt no-new-privileges \
     "${SCRATCH[@]}" "${LIMITS[@]}" "${CACHE[@]}" --env CACHE_MAX_MB="$CACHE_MAX_MB" --env CACHE_VOLUME="$CACHE_VOLUME" \
+    --env TEST_TIMEOUT="$TEST_TIMEOUT" \
     "$IMAGE_ID" \
     sh -c "$PRELUDE"'set -e
       echo "==> inner loop (a test selection): skipped gofmt, go vet, darwin/arm64, node --test, the race and test-key passes; run without a selection for all"
       echo "==> go build ./..."; go build ./...
-      echo "==> go test $*"; go test -count=1 "$@"' \
+      echo "==> go test $*"; go test -count=1 -timeout "$TEST_TIMEOUT" "$@"' \
     go-test "$@"
   exit 0
 fi
@@ -351,6 +356,7 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --env DARWIN="$DARWIN" \
   --env RACE_PKGS="$RACE_CP $RACE_ENGINE" \
   --env RACE_TIMEOUT="$RACE_TIMEOUT" \
+  --env TEST_TIMEOUT="$TEST_TIMEOUT" \
   "$IMAGE_ID" \
   sh -c 'set -e
     echo "==> gofmt -l (installer)"; out="$(gofmt -l cmd/lem internal/release internal/install)"; echo "$out"; test -z "$out"
@@ -382,6 +388,6 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
       echo "==> go test -race: skipped (LEM_GO_TEST_RACE=0, the pull-request gate)"
     fi
     echo "==> go test -tags lem_testkeys (the test-key build)"
-    go test -count=1 -tags lem_testkeys ./internal/release/... ./cmd/lem/...
-    echo "==> go test ./...";  go test -count=1 "$@" ./...' \
+    go test -count=1 -timeout "$TEST_TIMEOUT" -tags lem_testkeys ./internal/release/... ./cmd/lem/...
+    echo "==> go test ./...";  go test -count=1 -timeout "$TEST_TIMEOUT" "$@" ./...' \
   go-test "$@"
