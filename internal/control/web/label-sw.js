@@ -683,15 +683,24 @@ async function proxyToDevice(event, attributed) {
             port.postMessage({ type: 'proxy_cancel' });
             resolve(answer);
         };
-        if (!hasBody) {
-            timeout = setTimeout(() => giveUp(new Response('Lem: request timeout', { status: 504 })), 30000);
-        }
+        const deadline = (ms = 30000) => {
+            clearTimeout(timeout);
+            if (!hasBody) timeout = setTimeout(() => giveUp(new Response('Lem: request timeout', { status: 504 })), ms);
+        };
+        deadline();
         request.signal?.addEventListener('abort', () => giveUp(Response.error()), { once: true });
 
         port.onmessage = async (msg) => {
             const { type, status, headers, data, message, upstream } = msg.data;
             if (type === 'upload_credit') {
                 upload.raise(msg.data.max);
+            } else if (type === 'proxy_queued') {
+                // Waiting its turn in the connection frame: the 30 s count from its start. The wait
+                // itself has a bound of its own, or an app holding every stream open would keep
+                // its later requests, and this worker, waiting for good.
+                if (!resolved) deadline(QUEUED_FOR);
+            } else if (type === 'proxy_begun') {
+                if (!resolved) deadline();
             } else if (type === 'proxy_headers') {
                 clearTimeout(timeout);
                 resolved = true;
@@ -729,10 +738,10 @@ async function proxyToDevice(event, attributed) {
                     console.warn('[label-sw] app wants cross-origin isolation, which Lem does not support');
                 }
 
-                const nullBodyStatus = (status === 204 || status === 304);
+                const nullBodyStatus = (status === 204 || status === 304 || request.method === 'HEAD');
                 const encoding = nullBodyStatus ? null : takeContentEncoding(headers);
                 const stream = encoding
-                    ? prepend(body.stream(null).pipeThrough(new DecompressionStream(encoding)), preamble)
+                    ? prepend(decoded(body.stream(null), encoding), preamble)
                     : body.stream(preamble);
                 const outHeaders = deviceResponseHeaders(headers, isNav, admit);
                 // A document sandboxed without allow-same-origin can, on Firefox, trim its referrer
@@ -775,6 +784,15 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
     delete headers['cookie'];
     delete headers['origin'];
     delete headers['referer'];
+    // The browser keeps its own Accept-Encoding from a worker, so without this the app sends its
+    // answers uncompressed, several times the bytes over a slow link. Only what
+    // takeContentEncoding decodes is offered.
+    for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === 'accept-encoding') delete headers[k];
+    }
+    // A range counts identity bytes: a compressed 206 would not match its Content-Range.
+    if (Object.keys(headers).some((k) => k.toLowerCase() === 'range')) headers['accept-encoding'] = 'identity';
+    else if (typeof DecompressionStream === 'function') headers['accept-encoding'] = DECODED_ENCODINGS.join(', ');
     if (!config.noCookieJar && attributed) {
         await cookieJarReady;
         const cookies = getCookieHeader(devicePath);
@@ -927,12 +945,56 @@ function pagePreamble(nonce, script) {
 // The browser never decodes a Response built here, so the page would get the compressed bytes:
 // decompress
 // here. With no DecompressionStream for the encoding, it passes as it is.
+const DECODED_ENCODINGS = ['gzip', 'deflate'];
+// The longest a request waits in the connection frame's queue before it is answered 504.
+const QUEUED_FOR = 5 * 60 * 1000;
+
+// An empty body marked as compressed is an empty body: DecompressionStream would fail on it.
+function decoded(stream, encoding) {
+    const reader = stream.getReader();
+    let out = null;
+    return new ReadableStream({
+        async pull(controller) {
+            if (out === null) {
+                const first = await reader.read();
+                if (first.done) {
+                    controller.close();
+                    return;
+                }
+                const ds = new DecompressionStream(encoding);
+                const w = ds.writable.getWriter();
+                (async () => {
+                    try {
+                        await w.write(first.value);
+                        for (;;) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            await w.write(value);
+                        }
+                        await w.close();
+                    } catch (e) {
+                        w.abort(e).catch(() => {});
+                    }
+                })();
+                out = ds.readable.getReader();
+            }
+            const { done, value } = await out.read();
+            if (done) controller.close();
+            else controller.enqueue(value);
+        },
+        cancel(reason) {
+            reader.cancel(reason).catch(() => {});
+            if (out !== null) out.cancel(reason).catch(() => {});
+        },
+    }, { highWaterMark: 0 });
+}
+
 function takeContentEncoding(headers) {
     if (!headers || typeof DecompressionStream !== 'function') return null;
     const key = Object.keys(headers).find(k => k.toLowerCase() === 'content-encoding');
     if (!key) return null;
     const encoding = String(headers[key]).trim().toLowerCase();
-    if (encoding !== 'gzip' && encoding !== 'deflate') return null;
+    if (!DECODED_ENCODINGS.includes(encoding)) return null;
     delete headers[key];
     for (const k of Object.keys(headers)) {
         if (k.toLowerCase() === 'content-length') delete headers[k];
