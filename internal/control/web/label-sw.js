@@ -782,6 +782,13 @@ async function deviceRequestHeaders(request, devicePath, attributed) {
     delete headers['cookie'];
     delete headers['origin'];
     delete headers['referer'];
+    // The browser keeps its own Accept-Encoding from a worker, so without this the app sends its
+    // answers uncompressed, several times the bytes over a slow link. Only what
+    // takeContentEncoding decodes is offered.
+    for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === 'accept-encoding') delete headers[k];
+    }
+    if (typeof DecompressionStream === 'function') headers['accept-encoding'] = DECODED_ENCODINGS.join(', ');
     if (!config.noCookieJar && attributed) {
         await cookieJarReady;
         const cookies = getCookieHeader(devicePath);
@@ -934,12 +941,14 @@ function pagePreamble(nonce, script) {
 // The browser never decodes a Response built here, so the page would get the compressed bytes:
 // decompress
 // here. With no DecompressionStream for the encoding, it passes as it is.
+const DECODED_ENCODINGS = ['gzip', 'deflate'];
+
 function takeContentEncoding(headers) {
     if (!headers || typeof DecompressionStream !== 'function') return null;
     const key = Object.keys(headers).find(k => k.toLowerCase() === 'content-encoding');
     if (!key) return null;
     const encoding = String(headers[key]).trim().toLowerCase();
-    if (encoding !== 'gzip' && encoding !== 'deflate') return null;
+    if (!DECODED_ENCODINGS.includes(encoding)) return null;
     delete headers[key];
     for (const k of Object.keys(headers)) {
         if (k.toLowerCase() === 'content-length') delete headers[k];
