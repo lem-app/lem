@@ -17,8 +17,10 @@
 //      no file and pass).
 //   4. origins: no built asset (dist) references an external origin.
 //      The allowed strings load nothing: XML namespaces,
-//      React's error-message links, Tailwind's licence comment, and the
-//      `https://a${core}` template that builds app origins.
+//      React's error-message links, Tailwind's licence comment, the
+//      `https://a${core}` template that builds app origins, and
+//      http://localhost, the device's own address that a localhost link in a
+//      terminal opens on when the user asks for it there.
 //   5. testonly: no build reaches a test-only file (TEST_ONLY: the
 //      *.test.ts(x) files and the src/test-*.ts(x) helpers). CI plans the
 //      dashboard check alone for a change to them (scripts/ci-paths.sh), so
@@ -49,7 +51,7 @@ import { dirname, join, normalize, relative } from 'node:path';
 
 const CSS_ENTRIES = ['src/index.css', 'src/theme.css'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
-const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a']);
+const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a', 'localhost']);
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
 
 // The same pattern as DASH_TEST_ONLY in scripts/ci-paths.sh, from the

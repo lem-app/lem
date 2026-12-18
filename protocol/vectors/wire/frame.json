@@ -2320,14 +2320,14 @@
       "name": "link",
       "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"host\":\"evil.example\"}",
       "ok": false,
-      "note": "SECURE: a link carries no host"
+      "note": "a link carries no host"
     },
     {
       "id": "link-url",
       "name": "link",
       "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"url\":\"http://evil.example/\"}",
       "ok": false,
-      "note": "SECURE: a link carries no URL"
+      "note": "a link carries no URL"
     },
     {
       "id": "link-no-port",
@@ -2362,28 +2362,28 @@
       "name": "link",
       "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"//evil.example/\"}",
       "ok": false,
-      "note": "SECURE: a path never starts with //"
+      "note": "a path never starts with //"
     },
     {
       "id": "link-path-scheme",
       "name": "link",
       "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"http://evil.example/\"}",
       "ok": false,
-      "note": "SECURE: a path starts with /"
+      "note": "a path starts with /"
     },
     {
       "id": "link-path-dotdot",
       "name": "link",
       "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/a/../__lem/x\"}",
       "ok": false,
-      "note": "SECURE: no .. segment"
+      "note": "no .. segment"
     },
     {
       "id": "link-path-lem",
       "name": "link",
       "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/__lem/tab/start\"}",
       "ok": false,
-      "note": "SECURE: never Lem's own paths"
+      "note": "never Lem's own paths"
     },
     {
       "id": "link-path-hash",
