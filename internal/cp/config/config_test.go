@@ -310,6 +310,16 @@ func TestInvalidConfigRefused(t *testing.T) {
 		c.Staging == nil || c.Staging.Commit != commit || c.Staging.Image != image {
 		t.Fatalf("staging: %+v %v", c, err)
 	}
+	stRuns := `"staging": {"runs": "/etc/lem-control/staging-runs"}, "signup"`
+	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, stRuns, 1)); err != nil ||
+		c.Staging == nil || c.Staging.Runs != "/etc/lem-control/staging-runs" {
+		t.Fatalf("staging runs: %+v %v", c, err)
+	}
+	for _, bad := range []string{"staging-runs", "/etc/../etc/staging-runs"} {
+		if _, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"staging": {"runs": "`+bad+`"}, "signup"`, 1)); err == nil {
+			t.Fatalf("staging runs %q accepted", bad)
+		}
+	}
 	if c, err := withFile(nil, strings.Replace(goodFile, `"signup"`, `"staging": {}, "signup"`, 1)); err != nil ||
 		c.Staging == nil || c.Staging.Commit != "" {
 		t.Fatalf("staging, nothing known: %+v %v", c, err)

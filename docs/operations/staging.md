@@ -2,7 +2,8 @@
 
 Staging is a second control-plane instance that runs the newest commit of main
 whose tests all passed, by itself, a few minutes after it passes. Production changes only when a
-person runs `lem-promote` on it, and then takes exactly the image staging ran.
+person runs `lem-promote` on it, and then takes exactly an image staging ran healthy for its soak,
+even after staging moved on.
 
 Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks: the
 relay host is also the only STUN server, so without it nothing connects from outside the machine's
@@ -46,11 +47,27 @@ sudo systemctl disable --now lem-staging-pull.timer
 sudo systemctl enable --now lem-staging-pull.timer
 ```
 
-Staging moves to every green commit of main, and `lem-promote` wants it to have run the commit for
-30 minutes, or 5 when every path that differs from production's commit is under `web/dashboard/`,
-`internal/control/web/` or `docs/` (a rule on paths: a migration or Go file is outside them). It prints which and why;
-`--soak MINUTES` names the time instead. When main moves fast, pause staging on the commit to
-promote, wait, promote, then remove `paused`.
+A paused staging still checks the health of what it runs, and records it.
+
+## The record of the builds staging ran
+
+Every run of `lem-staging-pull`, every 5 minutes, first checks the health of what runs: lem-control
+running with no restart, its listening line, its `/healthz` directly and through nginx. It keeps a
+line per run of a build in `/var/lib/lem/staging/runs`, the newest last:
+
+```text
+COMMIT DIGEST START LAST RESULT
+```
+
+`START` is when the build was deployed healthy, or first seen healthy; `LAST` its latest check that
+passed, in seconds since the epoch on staging's clock. Every check between them passed, none more
+than 10 minutes apart, on one start of lem-control. `RESULT` is `running` (the last line: it still
+runs), `ended` (replaced, or no longer watched without a break: a gap in the checks, lem-control
+started anew, which begins a new run) or `failed` (a check failed, or its deploy was unhealthy). The
+newest 200 lines are kept. A copy in `/etc/lem/control/staging-runs` is what lem-control serves at
+`/staging-runs`; production's never has one.
+
+`lem-staging-pull status` prints the newest five.
 
 ## Setting up the staging host
 
@@ -76,7 +93,34 @@ On the production CP instance, as a person:
 ```sh
 sudo /opt/lem/deploy/bin/lem-promote --dry-run <commit>   # every check, and the steps it would take
 sudo /opt/lem/deploy/bin/lem-promote <commit>
+sudo /opt/lem/deploy/bin/lem-promote --newest             # the latest commit that passes them all
 ```
+
+`lem-promote` takes a commit when:
+
+- it is on main, and later than the commit production runs (`--allow-rollback` takes an earlier one,
+  never across a migration; not with `--newest`);
+- its full tier is green, and its image is signed by `publish-main.yml` on main for it;
+- staging's record shows that exact image healthy in one run for the soak: 30 minutes, or 5 when every
+  path that differs from production's commit is under `web/dashboard/`, `internal/control/web/` or
+  `docs/` (a rule on paths: a migration or Go file is outside them). It prints which and why;
+  `--soak MINUTES` names the time instead. Staging may have moved on since: a run that ended counts.
+  Two shorter runs are not one long one;
+- no run of it in the record failed;
+- still on staging, staging's `/healthz` answers now.
+
+`--newest` tries staging's commits later than production's, the latest first, and takes the first
+that passes; when none does, production stays as it is and it exits 0. `--force-untested` skips the
+record, and only with a named commit.
+
+What production takes from staging is its record, over HTTPS from `LEM_STAGING_URL`, as it took
+staging's page before: anyone who can change the record could already change that page. The record
+says only how long an image ran healthy. Whether the commit is on main and later than production's,
+its full tier and the image's digest and signature, production checks itself, from git, GitHub and
+the registry, and the record's digest must be the one it verified.
+
+A database migration still waits for a person: `lem-promote` runs only by hand, and it backs up the
+database before the switch.
 
 Set `LEM_STAGING_URL` to your staging dashboard's URL, such as `https://staging.example.org`; the
 default is the hosted service's.

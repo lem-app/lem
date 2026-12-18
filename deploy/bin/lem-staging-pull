@@ -15,6 +15,19 @@
 # to turn production into a self-deploying instance. A commit that was
 # unhealthy is not tried again. 60 API requests an hour are allowed without
 # a token: a run makes two to four, most answered 304.
+#
+# Each run, paused or not, first checks the health of what runs and adds it to
+# the record of the builds staging ran ($LEM_DEPLOY_DIR/runs), a line each:
+#
+#   COMMIT DIGEST START LAST RESULT
+#
+# START: deployed healthy, or first seen healthy; LAST: its latest check that
+# passed (seconds since the epoch, staging's clock). Every check from START to
+# LAST passed, none more than RUNS_GAP apart, on one start of lem-control.
+# RESULT: running (the last line: it still runs), ended (replaced, or no longer
+# watched without a break: a gap, lem-control started anew) or failed (a check
+# failed, or its deploy was unhealthy). lem-control serves a copy at
+# /staging-runs, and production's lem-promote takes a build from it.
 set -euo pipefail
 # shellcheck source=lem-common.sh
 . "$(dirname "$(readlink -f "$0")")/lem-common.sh"
@@ -28,6 +41,12 @@ STATE="$LEM_DEPLOY_DIR/state"
 SAVE="$LEM_DEPLOY_DIR/previous"
 # Bounds the API requests a run makes: one each.
 MAX_JUDGED=2
+RUNS="$LEM_DEPLOY_DIR/runs"
+RUNS_SERVED="$LEM_ETC/control/staging-runs"
+RUNS_KEEP=200
+# The timer's 5 minutes, its minute of accuracy, and a slow run: a longer
+# silence ends a run.
+RUNS_GAP=600
 
 state_get() { [ -f "$STATE" ] && sed -n "s/^$1=//p" "$STATE" | tail -1 || true; }
 state_set() { # KEY=VALUE ...: replaced in the state file, whole; fails on any error
@@ -48,6 +67,80 @@ fail() { # the run's error: logged, kept for status, exit 1
   exit 1
 }
 
+# runs_change [end RESULT] [touch NOW] [add COMMIT DIGEST NOW RESULT] ...: applied
+# in order; end and touch change the open run (the last line, "running"), if any.
+runs_change() {
+  local tmp
+  tmp="$(mktemp)" || return 1
+  { [ ! -f "$RUNS" ] || cat "$RUNS"; } >"$tmp" || { rm -f "$tmp"; return 1; }
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      end | touch)
+        awk -v op="$1" -v v="$2" 'NR > 1 {print p} {p = $0}
+          END {
+            if (NR == 0) exit
+            n = split(p, f, " ")
+            if (n == 5 && f[5] == "running") { if (op == "end") f[5] = v; else f[4] = v; p = f[1] " " f[2] " " f[3] " " f[4] " " f[5] }
+            print p
+          }' "$tmp" >"$tmp.x" && mv "$tmp.x" "$tmp" || { rm -f "$tmp" "$tmp.x"; return 1; }
+        shift 2
+        ;;
+      add)
+        printf '%s %s %s %s %s\n' "$2" "$3" "$4" "$4" "$5" >>"$tmp" || { rm -f "$tmp"; return 1; }
+        shift 5
+        ;;
+      *) rm -f "$tmp"; return 1 ;;
+    esac
+  done
+  tail -n "$RUNS_KEEP" "$tmp" | lem_write "$RUNS" || { rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+}
+runs_open() { [ -f "$RUNS" ] && tail -1 "$RUNS" | awk 'NF == 5 && $5 == "running" {print $1, $2, $3, $4}' || true; }
+# lem-control reads it through its configuration's read-only folder.
+runs_serve() {
+  [ -f "$RUNS" ] && [ -d "$(dirname "$RUNS_SERVED")" ] || return 0
+  { cp "$RUNS" "$RUNS_SERVED.new" && chmod 0644 "$RUNS_SERVED.new" && mv -f "$RUNS_SERVED.new" "$RUNS_SERVED"; } 2>/dev/null ||
+    { rm -f "$RUNS_SERVED.new"; lem_say "staging: could not copy $RUNS to $RUNS_SERVED"; }
+}
+runs_record() { runs_change "$@" || lem_say "staging: could not write $RUNS (a full disk?)"; runs_serve; }
+control_started() {
+  local id
+  id="$(lem_compose ps --all --quiet control 2>/dev/null | head -1)"
+  [ -n "$id" ] && docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$id" 2>/dev/null | tr ' ' _
+}
+# observe: what runs now, healthy or not, into the record.
+observe() {
+  local img digest commit proc now why oc od os ol
+  img="$(lem_env_get LEM_CONTROL_IMAGE)" digest="${img##*@}" now="$(lem_now)"
+  read -r oc od os ol <<<"$(runs_open)" || true
+  if why="$(lem_health_once "$img")" && commit="$(lem_image_commit "$img")" &&
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] && proc="$(control_started)" && [ -n "$proc" ]; then
+    if [ "${oc:-}" = "$commit" ] && [ "${od:-}" = "$digest" ] && [ "$(state_get run_proc)" = "$proc" ] &&
+      [ $((now - ol)) -le "$RUNS_GAP" ]; then
+      runs_record touch "$now"
+    else
+      if [ -n "${oc:-}" ]; then runs_record end ended add "$commit" "$digest" "$now" running; else runs_record add "$commit" "$digest" "$now" running; fi
+      state_set "run_proc=$proc" || lem_say "staging: could not write $STATE (a full disk?)"
+    fi
+    return 0
+  fi
+  [ -n "${oc:-}" ] || { runs_serve; return 0; }
+  if [ "$oc" = "$(lem_image_commit "$img" 2>/dev/null)" ] && [ "$od" = "$digest" ]; then
+    lem_say "staging: $oc is unhealthy: ${why:-its state could not be read}"
+    runs_record end failed
+  else
+    runs_record end ended
+  fi
+}
+
+# run_started COMMIT REF: deployed and healthy. run_failed COMMIT REF: its
+# deploy was not; never counted, even if it is healthy later.
+run_started() {
+  runs_record end ended add "$1" "${2##*@}" "$(lem_now)" running
+  state_set "run_proc=$(control_started)" || lem_say "staging: could not write $STATE (a full disk?)"
+}
+run_failed() { runs_record end ended add "$1" "${2##*@}" "$(lem_now)" failed; }
+
 if [ "$cmd" = status ]; then
   when() { if [ -n "$1" ]; then lem_iso "$1"; else echo never; fi; }
   echo "staging:     $(lem_env_get LEM_STAGING) ($LEM_ENV); marker: $(lem_staging_marked >/dev/null && echo ok || lem_staging_marked)"
@@ -63,6 +156,10 @@ if [ "$cmd" = status ]; then
   [ ! -f "$SAVE/switching" ] || echo "a switch was cut short: the next run finishes or reverts it"
   [ ! -f "$SAVE/switching.left" ] || echo "left DOWN: $SAVE/switching.left (the switch it records was not reverted)"
   [ ! -e "$LEM_DEPLOY_DIR/paused" ] || echo "paused:      yes (rm $LEM_DEPLOY_DIR/paused to resume)"
+  echo "runs:        $RUNS (the newest last)"
+  [ ! -f "$RUNS" ] || tail -5 "$RUNS" | while read -r c d st l r; do
+    echo "  ${c:0:12} ${d:7:12} $(lem_iso "$st") to $(lem_iso "$l") ($(((l - st) / 60)) min) $r"
+  done
   exit 0
 fi
 [ "$cmd" = run ] || lem_die "usage: lem-staging-pull [run | status]"
@@ -82,6 +179,8 @@ if ! flock -n 9; then
   lem_say "staging: another run holds $LEM_DEPLOY_DIR/lock; nothing done"
   exit 0
 fi
+# Not while a switch is cut short: what it comes to decides the record.
+[ -f "$SAVE/switching" ] || observe
 if [ -e "$LEM_DEPLOY_DIR/paused" ]; then
   lem_say "staging: paused ($LEM_DEPLOY_DIR/paused); nothing done"
   exit 0
@@ -92,7 +191,10 @@ if [ -f "$SAVE/switching" ]; then
   rc=0
   sha="$(lem_deploy_resume "$SAVE")" || rc=$?
   case "$rc" in
-    0) record "commit=$sha" "image=$(lem_env_get LEM_CONTROL_IMAGE)" "deployed_at=$(lem_now)" "status=ok" ;;
+    0)
+      record "commit=$sha" "image=$(lem_env_get LEM_CONTROL_IMAGE)" "deployed_at=$(lem_now)" "status=ok"
+      run_started "$sha" "$(lem_env_get LEM_CONTROL_IMAGE)"
+      ;;
     3) lem_say "staging: the switch to $sha was cut short before its image was set; put back, tried again" ;;
     4)
       record "failed=$(failed_add "$sha")" "status=reverted"
@@ -104,6 +206,7 @@ if [ -f "$SAVE/switching" ]; then
         fail "a switch was cut short and its record is damaged: left as it is, DOWN; see $SAVE"
       fi
       record "failed=$(failed_add "$sha")" "commit=$sha" "image=$(lem_env_get LEM_CONTROL_IMAGE)" "deployed_at=$(lem_now)" "status=DOWN after a migration"
+      run_failed "$sha" "$(lem_env_get LEM_CONTROL_IMAGE)"
       fail "the switch to $sha was cut short and is UNHEALTHY, and its image may have migrated the database: left as it is, DOWN (a later green commit is tried)"
       ;;
     *)
@@ -174,15 +277,17 @@ ls -1t "$LEM_DEPLOY_DIR/backups" | tail -n +4 | while IFS= read -r old; do rm -f
 case "$rc" in
   0)
     record "commit=$candidate" "image=$ref" "deployed_at=$(lem_now)" "status=ok" "last_error=" "last_error_at="
+    run_started "$candidate" "$ref"
     lem_say "staging: $candidate is deployed and healthy"
     lem_prune_images "$ref" "$prev"
     ;;
   1) fail "$candidate not deployed, nothing changed (tried again next run): $why" ;;
   3) fail "$candidate not deployed: the switch failed before its image was set, and the bundle was put back (tried again next run)" ;;
-  4) record "failed=$(failed_add "$candidate")" "status=reverted"; fail "$candidate was unhealthy and was reverted to $current" ;;
+  4) record "failed=$(failed_add "$candidate")" "status=reverted"; run_failed "$candidate" "$ref"; fail "$candidate was unhealthy and was reverted to $current" ;;
   5)
     record "failed=$(failed_add "$candidate")" "commit=$candidate" "image=$ref" "deployed_at=$(lem_now)" "status=DOWN after a migration"
+    run_failed "$candidate" "$ref"
     fail "$candidate is UNHEALTHY and its image may have migrated the database: left on $candidate, DOWN, not reverted (a later green commit is tried; docs/operations/staging.md)"
     ;;
-  *) record "failed=$(failed_add "$candidate")" "status=DOWN"; fail "$candidate was unhealthy, and putting the previous one back failed or is unhealthy too ($rc): DOWN" ;;
+  *) record "failed=$(failed_add "$candidate")" "status=DOWN"; run_failed "$candidate" "$ref"; fail "$candidate was unhealthy, and putting the previous one back failed or is unhealthy too ($rc): DOWN" ;;
 esac

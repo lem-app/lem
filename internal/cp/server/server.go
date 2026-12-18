@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -320,12 +322,46 @@ func retiredEngine(w http.ResponseWriter, _ *http.Request) {
 
 const HealthPath = "/healthz"
 
+// StagingRunsPath serves staging's record of the builds it ran, the file its deploy script
+// writes. Production has none, and answers not found rather than the dashboard's page.
+const StagingRunsPath = "/staging-runs"
+
+func (c *Core) stagingRuns(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c.Config.Staging == nil || c.Config.Staging.Runs == "" {
+		httpx.NotFound(w)
+		return
+	}
+	b, err := readCapped(c.Config.Staging.Runs, 1<<20)
+	if err != nil {
+		httpx.NotFound(w)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(b)
+}
+
+func readCapped(path string, n int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, n))
+}
+
 // Nothing is derived from the first dot of the Host.
 func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == HealthPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("ok\n"))
+		return
+	}
+	if r.URL.Path == StagingRunsPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		strings.EqualFold(r.Host, c.Config.PublicHost()) {
+		c.stagingRuns(w)
 		return
 	}
 	if AdminPath(r.URL.Path) {

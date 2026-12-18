@@ -195,7 +195,7 @@ checks_url() { echo "https://api.test/repos/lem-app/lem/commits/$1/check-runs?pe
 # nothing in the API yet.
 world() {
   rm -rf "$FX" "$T/opt" "$T/etc" "$T/state" "$T/promote" "$T/keep" "$T/runs.tsv" "$T/cosign-dir"
-  mkdir -p "$FX/http" "$T/opt/lem" "$T/etc" "$T/keep"
+  mkdir -p "$FX/http" "$T/opt/lem" "$T/etc/control" "$T/keep"
   : >"$FX/calls"
   : >"$FX/curl.log"
   : >"$FX/signed"
@@ -232,7 +232,7 @@ EOF
   : >"$(fxurl https://app.test/healthz)"
   SUITE=1000 CHECK=5000
 }
-export LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="$T/promote" LEM_PROMOTE_KEEP="$T/keep"
+export LEM_ETC="$T/etc" LEM_ENV="$T/etc/lem.env" LEM_STAGING_STATE="$T/state" LEM_PROMOTE_STATE="$T/promote" LEM_PROMOTE_KEEP="$T/keep"
 
 # shards_of WORKFLOW: the jobs its run holds beside the ones lem-green names.
 shards_of() {
@@ -520,6 +520,46 @@ check "unchanged: a second run changes nothing" deployed 2
 check "unchanged: main's runs asked again with If-None-Match (304)" grep -qF "$RUNS_URL [If-None-Match]" "$FX/curl.log"
 check "unchanged: at most two API requests" test "$(grep -c '^https://api.test/' "$FX/curl.log")" -le 2
 
+# The record of the builds staging ran: a line a run, the newest last.
+world on
+api 2 green
+image 2
+pull
+run_line() { sed -n "$1p" "$T/state/runs"; }
+check "record: commit 1, running when the run began, ended at the switch" \
+  test "$(run_line 1)" = "${C[1]} ${D[1]} $NOW $NOW ended"
+read -r rc_ rd_ S rl_ rr_ <<<"$(run_line 2)"
+check "record: commit 2's run begins once it is deployed healthy" \
+  test "$rc_ $rd_ $rl_ $rr_" = "${C[2]} ${D[2]} $S running"
+check "record: lem-control's copy is the record, readable by it" \
+  bash -c 'cmp -s "$1" "$2" && [ "$(stat -c %a "$2")" = 644 ]' _ "$T/state/runs" "$T/etc/control/staging-runs"
+echo $((S + 300)) >"$LEM_TEST_CLOCK"
+pull
+check "record: a check that passed moves the run's last check" test "$(run_line 2)" = "${C[2]} ${D[2]} $S $((S + 300)) running"
+touch "$T/state/paused"
+echo $((S + 600)) >"$LEM_TEST_CLOCK"
+pull
+rm -f "$T/state/paused"
+check "record: paused, still checked" test "$(run_line 2)" = "${C[2]} ${D[2]} $S $((S + 600)) running"
+check "record: the copy follows" cmp -s "$T/state/runs" "$T/etc/control/staging-runs"
+echo $((S + 1300)) >"$LEM_TEST_CLOCK"
+pull
+check "record: no check for over 10 minutes ends the run, and a new one begins" \
+  bash -c '[ "$1" = "$3 $4 $5 $6 ended" ] && [ "$2" = "$3 $4 $7 $7 running" ]' _ "$(run_line 2)" "$(run_line 3)" \
+  "${C[2]}" "${D[2]}" "$S" "$((S + 600))" "$((S + 1300))"
+echo 1 >"$FX/restarts.${D[2]}"
+echo $((S + 1600)) >"$LEM_TEST_CLOCK"
+pull
+check "record: a check that failed ends the run as failed, its last check the one that passed" \
+  test "$(run_line 3)" = "${C[2]} ${D[2]} $((S + 1300)) $((S + 1300)) failed"
+check "... and begins none" test "$(wc -l <"$T/state/runs")" = 3
+
+staging_ready
+echo 1 >"$FX/restarts.${D[2]}"
+pull
+check "record: a deploy that was unhealthy is a failed run of its commit" \
+  bash -c 'grep -q "^$1 $2 [0-9]* [0-9]* failed$" "$3"' _ "${C[2]}" "${D[2]}" "$T/state/runs"
+
 world on
 api 2 pending
 image 2
@@ -737,11 +777,18 @@ pull
 check "cut short, healthy: the switch is finished and recorded" bash -c '[ "$1" = "$2" ] && [ ! -e "$3" ]' _ "$(state commit)" "${C[2]}" "$T/state/previous/switching"
 
 promote() { "$T/opt/lem/deploy/bin/lem-promote" "$@" >"$T/out" 2>&1; }
-staging_runs() { # N MINUTES [HOST]: staging's page says it runs commit N's image since MINUTES ago
+said() { grep -qF -- "$1" "$T/out"; }
+staging_runs() { # N MINUTES [HOST]: staging runs commit N's image since MINUTES ago, its record says, and is healthy
   local h="${3:-staging.test}"
   echo "<!doctype html><meta name=\"lem-staging\" content=\"${C[$1]} ${D[$1]} $(date -u -d "@$((NOW - $2 * 60))" +%Y-%m-%dT%H:%M:%SZ)\">" \
     >"$(fxurl "https://$h/")"
+  printf '%s %s %s %s running\n' "${C[$1]}" "${D[$1]}" $((NOW - $2 * 60)) "$NOW" >"$(fxurl "https://$h/staging-runs")"
   : >"$(fxurl "https://$h/healthz")"
+}
+staging_ran() { # N MINUTES RESULT AGO: before what the record holds, a run of commit N's image, MINUTES long, its last check AGO minutes ago
+  local f end=$((NOW - $4 * 60))
+  f="$(fxurl https://staging.test/staging-runs)"
+  { printf '%s %s %s %s %s\n' "${C[$1]}" "${D[$1]}" $((end - $2 * 60)) "$end" "$3"; cat "$f"; } >"$f.x" && mv "$f.x" "$f"
 }
 pworld() { # production on commit 1; commit 2 green, signed, run by staging for 45 minutes
   world off
@@ -798,7 +845,7 @@ pworld
 staging_runs 1 600
 promote "${C[2]}"
 RC=$?
-check "promote: refuses a commit staging does not run" refused "staging runs ${C[1]}"
+check "promote: refuses a commit staging has no run of" refused "shows no run of ${C[2]}"
 
 pworld
 staging_runs 2 10
@@ -877,6 +924,117 @@ check "promote cut short after a migration: NOT swapped back" never_back
 check "promote cut short: says so, and its state is cleared only after the copies" \
   bash -c 'grep -q "LEFT ON its image, DOWN" "$1" && [ ! -e "$2" ]' _ "$T/out" "$T/promote/pre-current"
 
+# Staging has moved on: its record keeps the runs before.
+mworld() { # production on commit 1; commits 2 to 4 green and signed; staging on commit 4 for 10 minutes
+  world off
+  for n in 2 3 4; do api "$n" green; image "$n"; done
+  staging_runs 4 10
+}
+mworld
+staging_ran 2 45 ended 20
+promote "${C[2]}"
+check "promote: soaked 45 minutes, then replaced: deployed" bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ]' _ "$?" "$(env_image)" "$IMG@${D[2]}"
+check "... and says staging moved on" said "staging ran ${C[2]} (${D[2]}) for 45 minutes, healthy, before it moved on"
+
+mworld
+staging_ran 2 10 ended 20
+promote "${C[2]}"
+RC=$?
+check "promote: replaced after 10 minutes, before its soak: refused" refused "staging ran ${C[2]} healthy for 10 minutes at most, under 30"
+
+mworld
+staging_ran 2 20 ended 20
+staging_ran 2 20 ended 45
+promote "${C[2]}"
+RC=$?
+check "promote: two runs of 20 minutes are not one of 30: refused" refused "for 20 minutes at most, under 30"
+
+mworld
+staging_ran 2 45 failed 20
+promote "${C[2]}"
+RC=$?
+check "promote: a run that failed a check: refused" refused "shows a run of ${C[2]} that failed"
+
+pworld
+staging_ran 2 5 failed 60
+promote "${C[2]}"
+RC=$?
+check "promote: still on staging for 45 minutes, but an earlier run of it failed: refused" refused "shows a run of ${C[2]} that failed"
+
+mworld
+staging_ran 2 45 ended 20
+sed -i "s/^\(${C[2]}\) sha256:[0-9a-f]*/\1 ${D[3]}/" "$(fxurl https://staging.test/staging-runs)"
+promote "${C[2]}"
+RC=$?
+check "promote: staging ran the commit as another image: refused" refused "staging ran ${C[2]} as ${D[3]}, not ${D[2]}"
+
+mworld
+echo "${C[2]} ${D[2]} 1 2 fine" >>"$(fxurl https://staging.test/staging-runs)"
+promote "${C[2]}"
+RC=$?
+check "promote: a record with a line it cannot read: refused" refused "is not readable at line 2"
+
+mworld
+rm -f "$(fxurl https://staging.test/staging-runs)"
+promote "${C[2]}"
+RC=$?
+check "promote: staging serves no record: refused" refused "served no record"
+
+# Older than production: refused, whatever staging's record says.
+mworld
+on 3
+staging_ran 2 45 ended 20
+promote "${C[2]}"
+RC=$?
+check "promote: soaked, but older than production's commit: refused" \
+  bash -c '[ "$1" != 0 ] && grep -q "is not a later commit than $2" "$3" && [ "$(sed -n "s/^LEM_CONTROL_IMAGE=//p" "$4")" = "$5" ]' \
+  _ "$RC" "${C[3]}" "$T/out" "$T/etc/lem.env" "$IMG@${D[3]}"
+promote --newest
+check "promote --newest: production on 3, only commit 2 soaked: nothing done (exit 0)" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ] && ! grep -q "^lem-up" "$4" && grep -q "nothing done" "$5"' \
+  _ "$?" "$(env_image)" "$IMG@${D[3]}" "$FX/calls" "$T/out"
+
+# --newest: commit 4 runs 10 minutes (under 30), 3 and 2 soaked before it.
+mworld
+staging_ran 3 40 ended 10
+staging_ran 2 40 ended 50
+promote --newest
+check "promote --newest: the latest soaked commit (3), not the one still soaking (4) or an earlier one (2)" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ] && [ "$4" = c3 ]' _ "$?" "$(env_image)" "$IMG@${D[3]}" "$(version)"
+check "... and says why not 4" said "not ${C[4]}: staging ran ${C[4]} healthy for 10 minutes at most, under 30"
+promote --newest
+check "promote --newest: production now runs it: nothing done (exit 0)" \
+  bash -c '[ "$1" = 0 ] && [ "$(grep -c "^lem-up" "$2")" = 1 ] && grep -q "production runs $3, and nothing later" "$4"' \
+  _ "$?" "$FX/calls" "${C[3]}" "$T/out"
+
+world off
+api 2 green
+api 3 red
+api 4 green
+for n in 2 3 4; do image "$n"; done
+staging_runs 4 10
+staging_ran 3 40 ended 10
+staging_ran 2 40 ended 50
+promote --newest
+check "promote --newest: the latest soaked commit not green: the one before it (2)" \
+  bash -c '[ "$1" = 0 ] && [ "$2" = "$3" ]' _ "$?" "$(env_image)" "$IMG@${D[2]}"
+
+mworld
+staging_ran 3 40 failed 10
+staging_ran 2 40 ended 50
+promote --newest --dry-run
+check "promote --newest --dry-run: a failed run passed over, commit 2 named, nothing changed" \
+  bash -c '[ "$1" = 0 ] && grep -q "the latest commit of main that passed staging: $2" "$3"' _ "$?" "${C[2]}" "$T/out"
+check "... nothing changed" unchanged
+
+mworld
+promote --newest --force-untested
+RC=$?
+check "promote --newest refuses --force-untested" refused "not with --force-untested"
+promote --newest "${C[2]}"
+RC=$?
+check "promote --newest refuses a commit beside it" refused "usage:"
+
 staging_ready
 cp "$SBIN/cosign" "$(fxurl https://cosign.test/v9.9.9/cosign-linux-amd64)"
 LEM_COSIGN="" pull
@@ -910,7 +1068,6 @@ sworld() { # PROD N MINUTES: production on commit PROD; commit N green, signed, 
   image "$2"
   staging_runs "$2" "$3"
 }
-said() { grep -qF -- "$1" "$T/out"; }
 held() { # refused, production left on its commit and nothing started
   [ "$RC" != 0 ] && said "$1" && [ "$(env_image)" = "$IMG@${D[$PROD]}" ] && ! grep -q '^lem-up' "$FX/calls"
 }

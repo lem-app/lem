@@ -94,6 +94,9 @@ type Config struct {
 type Staging struct {
 	Commit string
 	Image  string
+	// The file in which staging's deploy script keeps its record of the builds it ran, served
+	// at /staging-runs for production's lem-promote. Empty: none.
+	Runs string
 }
 
 var (
@@ -380,6 +383,7 @@ type fileConfig struct {
 	Staging      *struct {
 		Commit string `json:"commit"`
 		Image  string `json:"image"`
+		Runs   string `json:"runs"`
 	} `json:"staging"`
 	Admin *struct {
 		Socket      string `json:"socket"`
@@ -544,7 +548,10 @@ func Load(env Env, readFile func(string) ([]byte, error)) (*Config, error) {
 		}
 	}
 	if f.Staging != nil {
-		c.Staging = &Staging{Commit: f.Staging.Commit, Image: f.Staging.Image}
+		c.Staging = &Staging{Commit: f.Staging.Commit, Image: f.Staging.Image, Runs: f.Staging.Runs}
+		if r := c.Staging.Runs; r != "" && (!filepath.IsAbs(r) || filepath.Clean(r) != r) {
+			errs = append(errs, fmt.Errorf("config: staging runs %q is not an absolute, clean path or empty", r))
+		}
 		if !stagingCommitRE.MatchString(c.Staging.Commit) {
 			errs = append(errs, fmt.Errorf("config: staging commit %q is not a full commit (40 hex digits) or empty", c.Staging.Commit))
 		}
