@@ -231,9 +231,10 @@ const processAllowance = 128 << 20
 // more than the machine's limit has room to keep of it, all at once. The
 // control: the process, and not the pool's count alone, grows by no more
 // than the machine's limit and a fixed allowance at any moment of it, and
-// closing the terminals gives the memory back to the system without a
-// collection. With the instances' memory in the collector's hands the
-// process held three times the limit while the pool counted less than it.
+// closing the terminals gives the instances' memory back to the system
+// without a collection, and the rest once the collector has run. With the
+// instances' memory in the collector's hands the process held three times
+// the limit while the pool counted less than it.
 func TestProcessStaysWithinTheMachinesLimit(t *testing.T) {
 	if testing.Short() || raceBuild {
 		t.Skip("floods fifty terminals")
@@ -246,7 +247,7 @@ func TestProcessStaysWithinTheMachinesLimit(t *testing.T) {
 	// on what it holds more than that.
 	runtime.GC()
 	debug.FreeOSMemory()
-	before := procStatus(t, "VmRSS")
+	before, outside := procStatus(t, "VmRSS"), outsideCollector(t)
 	stop := watchPeak(t)
 	p := NewPool(lim)
 	defer p.Close()
@@ -276,9 +277,30 @@ func TestProcessStaysWithinTheMachinesLimit(t *testing.T) {
 		}
 		s.Close()
 	}
-	if after := procStatus(t, "VmRSS"); after > before+processAllowance {
-		t.Errorf("with every terminal closed the process still holds %d bytes; it held %d before any", after, before)
+	// Without a collection, what the collector does not hold goes back: the instances'
+	// mappings. What the collector holds of the flood (snapshots, garbage, idle heap) it
+	// gives back in its own time, sooner or later with the load and what earlier tests
+	// left it, and is not the pool's.
+	if after := outsideCollector(t); after > outside+processAllowance {
+		t.Errorf("with every terminal closed the process still holds %d bytes the Go runtime does not; it held %d before any", after, outside)
 	}
+	// And once the collector has run, the process as a whole is back.
+	runtime.GC()
+	debug.FreeOSMemory()
+	if after := procStatus(t, "VmRSS"); after > before+processAllowance {
+		t.Errorf("with every terminal closed and a collection the process still holds %d bytes; it held %d before any", after, before)
+	}
+}
+
+// outsideCollector is what the process holds resident beyond what the Go runtime has from the
+// system and has not given back: memory the collector does not manage. The runtime's figure
+// is read first, so that what it gives back meanwhile is not counted outside it.
+func outsideCollector(t testing.TB) uint64 {
+	t.Helper()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	rss := procStatus(t, "VmRSS")
+	return rss - min(rss, ms.Sys-ms.HeapReleased)
 }
 
 // unaccounted is what the pool counts beyond what its screens hold: nothing,
