@@ -249,8 +249,8 @@ account that publishes releases (below).
 
 The pull request ([A release](#2-a-release), step 6) holds the release's `install.sh` and
 `install.sh.minisig`, verified with the homepage's own `public/lem-release.pub` before they are
-committed, and nothing else. Once it is merged, the homepage's workflow (`.github/workflows/deploy.yml`
-there) builds the site and copies the three files from `public/` to the bucket, uncached
+committed, and nothing else. Once it is merged, the homepage repository's deploy workflow
+builds the site and copies the three files from `public/` to the bucket, uncached
 (`no-cache`), and invalidates CloudFront. Step 6 then compares what lem.gg serves with the release.
 
 Rules for the homepage's release files:
