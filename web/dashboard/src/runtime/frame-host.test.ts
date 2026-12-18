@@ -449,6 +449,16 @@ describe("FrameHost: a terminal's timings", () => {
     expect(f.got).toEqual([]);
   });
 
+  it("carry the opening's steps when the frame has them", () => {
+    const f = frame();
+    const took: unknown[] = [];
+    f.host.onTimings = (t) => took.push(t);
+    const opening = { files: 400, signal: 120, connect: 300, screen: 80 };
+    f.deliver({ ...T, opening });
+    f.deliver({ ...T, opening: { ...opening, text: 5 } });
+    expect(took).toEqual([{ r: 'xterm', key: T.key, open: T.open, back: T.back, opening }]);
+  });
+
   it("are dropped from an app frame, whose realm is app script's", () => {
     const f = frame('app');
     const took: unknown[] = [];

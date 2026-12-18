@@ -146,8 +146,8 @@ export class FrameHost implements FrameHostLike {
       // From terminal frames only, to whoever asked; display only.
       if (t === 'timings') {
         if (this.kind === 'terminal') {
-          const { r, key, open, back } = e.data as TerminalTimings;
-          this.onTimings?.({ r, key, open, back });
+          const { r, key, open, back, opening } = e.data as TerminalTimings;
+          this.onTimings?.(opening === undefined ? { r, key, open, back } : { r, key, open, back, opening });
         }
         return;
       }

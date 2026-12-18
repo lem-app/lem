@@ -153,6 +153,10 @@ test('Terminal details shows the figures, at 320 px', async ({ page }) => {
   await expect(d).toBeVisible();
   await expect(d.getByTestId('timings-renderer')).toHaveText(ROWS_ON ? 'New terminal renderer' : 'xterm.js');
   await expect(d.getByTestId('timings-key').getByRole('cell').last()).not.toHaveText('0');
+  // The steps come the whole way from the frame: each has a figure here.
+  for (const k of ['files', 'signal', 'connect', 'screen']) {
+    await expect(d.getByTestId(`opening-${k}`).getByRole('cell'), `the opening's ${k} step`).toHaveText(/\d/);
+  }
   const box = await d.boundingBox();
   expect(box !== null && box.x >= 0 && box.x + box.width <= 320, 'the dialog fits 320 px').toBe(true);
   // For review: rt-box copies results/ out.
