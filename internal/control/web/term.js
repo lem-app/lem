@@ -1727,9 +1727,15 @@ function main() {
         const href = local === null ? safeLink(uri) : local.href;
         if (href === null) return;
         const act = linkAction(event, { mac, touch: coarse(), view: viewMode });
-        if (act === 'ask') offerLink(href, local);
+        if (act === 'ask') askLink(href, local, event);
         else if (act === 'open' && local !== null && !viewMode) tellLink(event, local);
         else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
+    }
+    // A link to the machine goes to the dashboard at once: its question is the only one. In a view
+    // it is someone else's program's text, and the frame asks as for any other.
+    function askLink(href, local, event) {
+        if (local !== null && !viewMode) tellLink(event, local);
+        else offerLink(href);
     }
     // Not through the browser's mouse events for a tap: Chromium sends them at once, before xterm
     // has found the
@@ -1738,13 +1744,15 @@ function main() {
     // so no mouse report reaches the program.
     let touchedAt = -Infinity;
     let tapping = false;
-    function tapLink(x, y) {
+    // The touchend of the tap being looked up, the user's act a link to the machine is sent for.
+    let tapEvent = null;
+    function tapLink(x, y, event) {
         if (rowsView?.on) {
             // The rows find their own links: a tap on one asks.
             const uri = rowsView.linkAt(x, y) ?? '';
             const local = localLink(uri);
             const href = local === null ? safeLink(uri) : local.href;
-            if (href !== null) offerLink(href, local);
+            if (href !== null) askLink(href, local, event);
             return;
         }
         if (screenEl === null) return;
@@ -1754,10 +1762,12 @@ function main() {
         screenEl.dispatchEvent(new MouseEvent('mouseleave'));
         move(y + h < r.bottom ? y + h : y - h);
         tapping = true;
+        tapEvent = event;
         try {
             move(y);
         } finally {
             tapping = false;
+            tapEvent = null;
         }
     }
     function linkHover(uri) {
@@ -1767,7 +1777,7 @@ function main() {
         el.title = linkTitle(href, { mac, touch: coarse() });
         if (!tapping) return;
         const act = linkAction(null, { mac, touch: true, view: viewMode });
-        if (act === 'ask') offerLink(href, local);
+        if (act === 'ask') askLink(href, local, tapEvent);
         else if (act === 'open') window.open(href, '_blank', 'noopener,noreferrer');
     }
     function linkLeave() {
@@ -2574,28 +2584,23 @@ function main() {
     linkOffer.append(linkLine, linkButtons);
     document.body.append(linkOffer);
     let linkHref = null;
-    let linkLocal = null;
     let linkTimer = 0;
     const hideLink = () => {
         linkHref = null;
-        linkLocal = null;
         linkOffer.hidden = true;
         clearTimeout(linkTimer);
     };
-    const offerLink = (href, local = null) => {
+    const offerLink = (href) => {
         linkHref = href;
-        linkLocal = viewMode ? null : local;
         linkTarget.textContent = href;
         linkOffer.hidden = false;
         clearTimeout(linkTimer);
         linkTimer = setTimeout(hideLink, 15000);
     };
-    linkOpen.addEventListener('click', (e) => {
+    linkOpen.addEventListener('click', () => {
         const href = linkHref;
-        const local = linkLocal;
         hideLink();
-        if (local !== null && !viewMode) tellLink(e, local);
-        else if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+        if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
     });
     linkCancel.addEventListener('click', hideLink);
 
@@ -3667,7 +3672,7 @@ function main() {
                 startGlide(v, t.clientX, t.clientY, gesture.history ? (dy, x, y) => histTravel(dy, false, x, y) : travel);
             }
         }
-        if (gesture.kind === 'pending' && e.type === 'touchend') tapLink(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+        if (gesture.kind === 'pending' && e.type === 'touchend') tapLink(e.changedTouches[0].clientX, e.changedTouches[0].clientY, e);
         gesture = null;
     });
     // Chromium makes a tap of a press shorter than its own long press: that click must not take the

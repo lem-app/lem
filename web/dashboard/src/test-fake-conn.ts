@@ -12,8 +12,6 @@ import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
 
 export const made: string[] = [];
-// The first path each app's connection was given, by resource.
-export const paths = new Map<string, string | undefined>();
 export class FakeConn {
   snapshot: ConnSnapshot = {
     status: 'open',
@@ -35,11 +33,9 @@ export class FakeConn {
       reload?: () => void;
     };
     resource: { ref: { id: string } };
-    path?: string;
   }) {
     this.host = d.host;
     made.push(d.resource.ref.id);
-    paths.set(d.resource.ref.id, d.path);
   }
   subscribe(fn: () => void) {
     this.fns.add(fn);

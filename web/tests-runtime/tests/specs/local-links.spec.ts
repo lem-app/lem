@@ -2,23 +2,14 @@
 // Copyright (c) 2025 Lem
 
 // A link to the machine itself in a terminal (localhost:PORT, bare or with http://), pressed with
-// Ctrl (Cmd on a Mac): the machine's app for that port opens beside the terminal, and with none
-// the dashboard asks before it makes one. A plain click opens nothing.
+// Ctrl (Cmd on a Mac) or tapped: the machine's app for that port opens beside the terminal, and
+// with none the dashboard asks, once, before it makes one. A plain click opens nothing.
 
-import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostPrint, open, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { ask, oneRow, shell } from '../lib/local-link.ts';
+import { RES, contentFrame, hostPrint, tab } from '../lib/rt.ts';
 import { clickText } from '../lib/term-hook.ts';
-
-async function shell(page: Page): Promise<Frame> {
-  await signIn(page);
-  await open(page, RES.termA);
-  const f = await resourceFrame(page, RES.termA);
-  await expect(f.locator('.lem-test-rows')).toContainText('$');
-  await activateFrame(page, f);
-  await f.locator('.xterm').click();
-  return f;
-}
+import { Finger, cellOf } from '../lib/touch.ts';
 
 test('a pressed localhost link opens the machine’s app for that port beside the terminal', async ({ page }) => {
   const f = await shell(page);
@@ -30,7 +21,9 @@ test('a pressed localhost link opens the machine’s app for that port beside th
   await expect(tab(page, RES.a1)).toHaveCount(0);
   await clickText(f, 'localhost:8080/admin', { mod: 'Control' });
   await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
-  await expect(page.getByTestId('link-ask')).toHaveCount(0);
+  // The app's page loads (at /: a pane's app frame takes no first path), not a pane that waits.
+  await contentFrame(page, RES.a1);
+  await expect(ask(page)).toHaveCount(0);
 });
 
 test('with no app on the port, the dashboard asks first and makes nothing on Cancel', async ({ page }) => {
@@ -38,8 +31,28 @@ test('with no app on the port, the dashboard asks first and makes nothing on Can
   await hostPrint(RES.termA, '\r\n  dev server on http://127.0.0.1:5173/\r\n');
   await expect(f.locator('.lem-test-rows')).toContainText('127.0.0.1:5173');
   await clickText(f, '127.0.0.1:5173', { mod: 'Control' });
-  const ask = page.getByTestId('link-ask');
-  await expect(ask).toContainText(/Open port 5173 on alpha as an app\?|Nothing is running on port 5173 on alpha\./);
-  await ask.getByRole('button', { name: /^(Cancel|Dismiss)$/ }).click();
-  await expect(ask).toHaveCount(0);
+  await expect(ask(page)).toContainText(/Open port 5173 on alpha as an app\?|Nothing is running on port 5173 on alpha\./);
+  await oneRow(page);
+  await ask(page).getByRole('button', { name: /^(Cancel|Dismiss)$/ }).click();
+  await expect(ask(page)).toHaveCount(0);
+});
+
+test.describe('on a phone', () => {
+  // Only CDP's touches are trusted, and the frame sends a link only for a trusted press.
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium only: trusted touches come from CDP');
+  test.use({ viewport: { width: 320, height: 640 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+
+  test('a tapped localhost link asks once, in the dashboard, on one row', async ({ page, browserName }) => {
+    const f = await shell(page, { tap: true });
+    await hostPrint(RES.termA, '\r\n  localhost:5173\r\n');
+    await expect(f.locator('.lem-test-rows')).toContainText('localhost:5173');
+    const finger = await Finger.on(page, f, browserName);
+    const at = await cellOf(f, 'localhost:5173', 3);
+    await finger.fire('start', [at]);
+    await finger.fire('end', [at]);
+    await expect(ask(page)).toBeVisible({ timeout: 10_000 });
+    // The frame's own question stays down: the dashboard's is the one.
+    await expect(f.locator('.lem-link-offer')).toBeHidden();
+    await oneRow(page);
+  });
 });

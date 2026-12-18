@@ -10,7 +10,7 @@ import { ARM_MS } from '@/lib/arming';
 import type { DashboardConfig } from '@/lib/config';
 import { Workspaces, type Tab } from '@/runtime/workspace';
 import { linkTaken, LinkRate, LINK_RATE_MS } from '@/runtime/local-link';
-import { create, made, paths } from '@/test-fake-conn';
+import { create, made } from '@/test-fake-conn';
 import { share } from '@/test-sharing';
 import { fakeClock, list, renderSignedIn } from '@/test-utils';
 import { ALPHA, CFG, SHELL, WEB, el, open } from '@/test-workspace';
@@ -89,7 +89,6 @@ beforeEach(() => {
   fakeClock();
   localStorage.clear();
   made.length = 0;
-  paths.clear();
   create.mockReset();
   discovered.out = null;
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -104,13 +103,12 @@ afterEach(() => {
 });
 
 describe('A link to the machine itself, pressed in a terminal', () => {
-  it('opens the app of that machine with that port beside the terminal, at the link’s path, asking nothing', async () => {
+  it('opens the app of that machine with that port beside the terminal, asking nothing', async () => {
     const { ws, shell } = await setup();
     await waitFor(() => expect(ws).toBeTruthy());
     pressIn(shell);
     say(shell, link(8080, '/admin?tab=2'));
     await waitFor(() => expect(tabOf(ws, WEB.ref.id)).toBeDefined());
-    expect(paths.get(WEB.ref.id)).toBe('/admin?tab=2');
     expect(create).not.toHaveBeenCalled();
     expect(screen.queryByTestId('link-ask')).toBeNull();
   });
@@ -131,9 +129,9 @@ describe('A link to the machine itself, pressed in a terminal', () => {
     const { ws, shell } = await setup();
     pressIn(shell);
     say(shell, link(5173, '/admin'));
-    expect(screen.getByText('Open port 5173 on alpha as an app?')).toBeTruthy();
+    expect(screen.getByTitle('Open port 5173 on alpha as an app? (/admin)')).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
-    await waitFor(() => expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('Vite App'));
+    // The name is the page's title, from discovery.
     create.mockResolvedValue({ kind: 'created', item: VITE });
     await armed();
     click(arm('link-open'));
@@ -145,7 +143,6 @@ describe('A link to the machine itself, pressed in a terminal', () => {
       kind: 'app.create',
       args: { label: 'Vite App', port: 5173, addr: '127.0.0.1' },
     });
-    expect(paths.get(VITE.ref.id)).toBe('/admin');
     expect(screen.queryByTestId('link-ask')).toBeNull();
   });
 
@@ -163,7 +160,7 @@ describe('A link to the machine itself, pressed in a terminal', () => {
     const { shell } = await setup();
     pressIn(shell);
     say(shell, link(5173));
-    await waitFor(() => expect(screen.getByText('Nothing is running on port 5173 on alpha.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('Nothing is running on port 5173 on alpha.')).toBeTruthy());
     expect(document.querySelector('[data-arm="link-open"]')).toBeNull();
     expect(create).not.toHaveBeenCalled();
   });
