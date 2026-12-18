@@ -33,6 +33,26 @@ func (p *Pool) FailAt(where string, times int, library bool) (hits func() int) {
 	return func() int { return int(min(hit.Load(), int64(times))) }
 }
 
+// FailAtAndCount is FailAt, and counts the snapshots made after its first failure: none is
+// made of a screen that has ended.
+func (p *Pool) FailAtAndCount(where string, times int, library bool) (hits, snapshotsAfter func() int) {
+	var hit, after atomic.Int64
+	p.plantNow(func(at string, t *term) {
+		if at == "snapshot" && hit.Load() > 0 {
+			after.Add(1)
+		}
+		if at != where || hit.Add(1) > int64(times) {
+			return
+		}
+		if library {
+			trapIn(t)
+			return
+		}
+		panic("planted in the package")
+	})
+	return func() int { return int(min(hit.Load(), int64(times))) }, func() int { return int(after.Load()) }
+}
+
 // ForgeAnswers has the library of every terminal the pool makes hand the
 // host these answers as the terminal starts, unasked. forged says how many
 // it has.

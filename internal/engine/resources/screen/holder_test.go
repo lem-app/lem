@@ -308,9 +308,10 @@ func TestLibraryFailureGivesEverySubscriberTheNewScreen(t *testing.T) {
 // The emulator's own code, not its library, fails while a snapshot is made,
 // in a resize, or while a terminal's scrollback is cut: the screen has ended
 // and shows nothing more. The control: the terminal is lost and every
-// subscriber is told so; none is sent a snapshot after the failure, so no
-// blank or old screen stands for the terminal; and the log says that it
-// happened and nothing of what the terminal showed.
+// subscriber is told so; no snapshot is made after the failure, and none is
+// sent but the one each had and those the holder sent one that fell behind
+// the flood before it, so no blank or old screen stands for the terminal;
+// and the log says that it happened and nothing of what the terminal showed.
 func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 	for _, where := range []string{"snapshot", "resize", "rebuild"} {
 		t.Run(where, func(t *testing.T) {
@@ -322,7 +323,7 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 			h.run(ty, f, `echo beforeCANARY$((1))`, "beforeCANARY1")
 			early := h.viewer(t1)
 			h.soon("the viewer's first snapshot", func() bool { return early.get().snaps == 1 })
-			hits := h.pool.FailAt(where, 1, false)
+			hits, after := h.pool.FailAtAndCount(where, 1, false)
 			subs := map[string]*seen{"the typist": f, "the viewer that was reading": early}
 			switch where {
 			case "snapshot":
@@ -344,12 +345,21 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 				case <-time.After(30 * time.Second):
 					t.Fatalf("%s was not told the terminal is lost; the holder's log: %q", name, h.logged())
 				}
+			}
+			// Snapshots a subscriber was sent in place of output it fell behind on, by the flood,
+			// before the failure: the holder counts each. Read once every subscriber has been
+			// told, so that each such one is counted.
+			st, err := h.c.Stats(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, s := range subs {
 				g := s.get()
 				if g.err == nil || !strings.Contains(g.err.Error(), "the terminal is lost") {
 					t.Errorf("%s was told %v", name, g.err)
 				}
-				if want := 1; (name == "the viewer that came as it failed" && g.snaps != 0) || g.snaps > want {
-					t.Errorf("%s was sent %d snapshots, the last %q", name, g.snaps, g.snap)
+				if want := 1 + int(st.Resyncs); (name == "the viewer that came as it failed" && g.snaps != 0) || g.snaps > want {
+					t.Errorf("%s was sent %d snapshots (%d sent for falling behind), the last %q", name, g.snaps, st.Resyncs, g.snap)
 				}
 			}
 			h.soon("the terminal to be lost", func() bool { ti, err := h.status(t1); return err == nil && ti.Lost && !ti.Running })
@@ -360,6 +370,10 @@ func TestEmulatorFailureLosesTheTerminalAndSaysSo(t *testing.T) {
 				if g := s.get(); g.snaps != 0 {
 					t.Errorf("a subscriber attaching to the lost terminal was sent the snapshot %q", g.snap)
 				}
+			}
+			// None is made after the failure: no screen made then stands for the terminal.
+			if n := after(); n != 0 {
+				t.Errorf("%d snapshots were made after the failure", n)
 			}
 			if log := h.logged(); !strings.Contains(log, "the terminal is lost") || strings.Contains(log, "CANARY") || strings.Contains(log, "0123456789abcdef") {
 				t.Errorf("the holder's log: %q", log)
