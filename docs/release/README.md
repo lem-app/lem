@@ -130,7 +130,7 @@ Both log that reason (the check as a warning on its run); `release-build.sh` rec
    the candidate `vX.Y.Z-rc.N` from the same checkout, downloads the `lem-release.txt` it
    published, checks its signature against `lem-release.pub`, and requires the rebuilt manifest,
    which lists every asset's SHA-256, to be that file byte for byte, and every rebuilt asset to
-   match it. The one exception is the comparison with CI's build's: the `lem-control` line may differ,
+   match it. The one exception is the comparison with CI's build: the `lem-control` line may differ,
    the dashboard not yet being proven reproducible. Only then does it build `vX.Y.Z`; `dist/vX.Y.Z/CANDIDATE` records the result. If the
    candidate does not reproduce: stop, do not sign, find out why. This needs `gh` and `minisign`,
    and about twice the build time.
