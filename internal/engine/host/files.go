@@ -6,6 +6,8 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"sync"
 
 	"github.com/lem-app/lem/internal/engine/resources"
@@ -17,8 +19,11 @@ import (
 // A stream of type "file" puts one file on the machine through a terminal, for the owner's
 // typing permit only (router.go). Its SYN says where it goes and what it is:
 //
-//	{"type":"file","resource":"trm_…","into":"paste"|"here","name":"shot.png","size":1234}
+//	{"type":"file","resource":"trm_…","into":"paste"|"here","folder":"/abs","name":"shot.png","size":1234}
 //
+// folder, for "here" alone and required there, is the folder the page showed the user for the
+// drop: the engine writes in it only while it is still the terminal's, and refuses the file with
+// "folder_changed" when it is not, so a file never lands where the user was not told.
 // An empty SYN answers that the file was taken; the page then sends its bytes as DATs, and a
 // FIN once all of them are sent. The engine's FIN carries {"path":"/abs/path"} where the file
 // now is; a reset says it is not, and nothing of it is left.
@@ -32,41 +37,62 @@ type fileHandler struct {
 
 var _ streamtype.ResetHandler = (*fileHandler)(nil)
 
-// The longest name a SYN may give, before the engine makes it a file's.
-const maxFileSYNName = 1024
+// The longest name a SYN may give, before the engine makes it a file's, and the longest folder.
+const (
+	maxFileSYNName   = 1024
+	maxFileSYNFolder = 4096
+)
+
+// The reset of a dropped file whose terminal works in another folder than the one shown.
+var refuseFolderChanged = &session.Refusal{Code: "folder_changed", Message: "folder changed"}
 
 func (h *fileHandler) Type() string           { return string(StreamFile) }
 func (h *fileHandler) OnConnect(string) error { return nil }
 
-func parseFileSYN(payload []byte) (into, name string, size int64, ok bool) {
+type fileOpen struct {
+	into, folder, name string
+	size               int64
+}
+
+func parseFileSYN(payload []byte) (f fileOpen, ok bool) {
 	m, err := protocol.ParseStrictObject(payload)
 	if err != nil {
-		return "", "", 0, false
+		return fileOpen{}, false
 	}
 	for k := range m {
 		switch k {
-		case "type", "resource", "into", "name", "size":
+		case "type", "resource", "into", "folder", "name", "size":
 		default:
-			return "", "", 0, false
+			return fileOpen{}, false
 		}
 	}
-	if json.Unmarshal(m["into"], &into) != nil || json.Unmarshal(m["name"], &name) != nil || json.Unmarshal(m["size"], &size) != nil {
-		return "", "", 0, false
+	if json.Unmarshal(m["into"], &f.into) != nil || json.Unmarshal(m["name"], &f.name) != nil || json.Unmarshal(m["size"], &f.size) != nil {
+		return fileOpen{}, false
 	}
-	if (into != string(resources.IntoPaste) && into != string(resources.IntoHere)) || len(name) > maxFileSYNName || size < 0 {
-		return "", "", 0, false
+	if (f.into != string(resources.IntoPaste) && f.into != string(resources.IntoHere)) || len(f.name) > maxFileSYNName || f.size < 0 {
+		return fileOpen{}, false
 	}
-	return into, name, size, true
+	raw, has := m["folder"]
+	if has != (f.into == string(resources.IntoHere)) {
+		return fileOpen{}, false
+	}
+	if has && (json.Unmarshal(raw, &f.folder) != nil || len(f.folder) > maxFileSYNFolder || !filepath.IsAbs(f.folder) || filepath.Clean(f.folder) != f.folder) {
+		return fileOpen{}, false
+	}
+	return f, true
 }
 
 func (h *fileHandler) OnSYN(s streamtype.Stream, payload []byte, final bool) error {
-	into, name, size, ok := parseFileSYN(payload)
+	f, ok := parseFileSYN(payload)
 	if !ok {
 		return &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
-	w, err := h.hc.a.cfg.Resources.OpenFile(ctx, h.hc.lease, h.ref, into, name, size)
+	w, err := h.hc.a.cfg.Resources.OpenFile(ctx, h.hc.lease, h.ref, f.into, f.folder, f.name, f.size)
 	cancel()
+	if errors.Is(err, resources.ErrFolderChanged) {
+		return refuseFolderChanged
+	}
 	if err != nil {
 		return refusalFor(err)
 	}

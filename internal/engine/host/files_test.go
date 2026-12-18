@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
 )
@@ -67,12 +69,15 @@ var (
 	files   = map[*fakeResources][]*fakeFile{}
 )
 
-func (r *fakeResources) OpenFile(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, _ string, name string, size int64) (FileWrite, error) {
+func (r *fakeResources) OpenFile(_ context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error) {
 	r.mu.Lock()
 	r.opens = append(r.opens, openCall{ref: ref, kind: "file"})
 	r.mu.Unlock()
 	if _, live := l.Grant(); !live {
 		return nil, resource.NotFound()
+	}
+	if into == "here" && folder != fakeFolder {
+		return nil, resources.ErrFolderChanged
 	}
 	f := &fakeFile{name: name, size: size}
 	filesMu.Lock()
@@ -88,8 +93,11 @@ func (r *fakeResources) TerminalFolder(_ context.Context, l *protocol.Connection
 	if _, live := l.Grant(); !live {
 		return "", "", resource.NotFound()
 	}
-	return "/home/u/dev/api", "/home/u", nil
+	return fakeFolder, "/home/u", nil
 }
+
+// Where the fake's terminal works.
+const fakeFolder = "/home/u/dev/api"
 
 func (r *fakeResources) lastFile() *fakeFile {
 	filesMu.Lock()
@@ -110,7 +118,7 @@ func (e *echoTerminal) CarriesFiles() bool {
 }
 
 func fileSYN(res string, size int) string {
-	return fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","name":"shot.png","size":%d}`, res, size)
+	return fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":%q,"name":"shot.png","size":%d}`, res, fakeFolder, size)
 }
 
 // The owner's file: the SYN is answered, the bytes reach the resource side, and the FIN says
@@ -125,8 +133,8 @@ func TestFileStreamOwner(t *testing.T) {
 		t.Fatalf("terminal: %+v", reset)
 	}
 	var reply synReply
-	if err := json.Unmarshal(resp.Payload, &reply); err != nil || !reply.Files {
-		t.Fatalf("the owner's terminal SYN reply %q does not offer files", resp.Payload)
+	if err := json.Unmarshal(resp.Payload, &reply); err != nil || !reply.Files || !reply.FolderChecked {
+		t.Fatalf("the owner's terminal SYN reply %q does not offer files, or does not say a drop names its folder", resp.Payload)
 	}
 	if _, reset := b.open(3, fileSYN(trmA, 10)); reset != nil {
 		t.Fatalf("file: %+v", reset)
@@ -220,7 +228,7 @@ func TestFileStreamGuestRefused(t *testing.T) {
 	}
 	// An empty reply offers nothing.
 	var reply synReply
-	if len(resp.Payload) > 0 && json.Unmarshal(resp.Payload, &reply) != nil || reply.Files {
+	if len(resp.Payload) > 0 && json.Unmarshal(resp.Payload, &reply) != nil || reply.Files || reply.FolderChecked {
 		t.Fatalf("a guest's terminal SYN reply %q offers files", resp.Payload)
 	}
 	before := h.res.openCount()
@@ -232,6 +240,25 @@ func TestFileStreamGuestRefused(t *testing.T) {
 	}
 	if h.res.openCount() != before || h.res.lastFile() != nil {
 		t.Fatal("a guest's file or folder SYN reached the resource side")
+	}
+}
+
+// A drop is written only in the folder the page showed: when the terminal has gone elsewhere
+// since, the file is refused with a code the page can say so by, and nothing is opened.
+func TestFileStreamRefusedWhenTheFolderChanged(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	b := h.establish(browserOpts{res: trmA})
+	syn := fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":"/home/u","name":"a","size":1}`, trmA)
+	if _, reset := b.open(1, syn); reset == nil || reset.Code != "folder_changed" {
+		t.Fatalf("a drop for a folder the terminal left: %+v", reset)
+	}
+	if h.res.lastFile() != nil {
+		t.Fatal("a file was opened for a folder the terminal left")
+	}
+	paste := fmt.Sprintf(`{"type":"file","resource":%q,"into":"paste","name":"a.png","size":1}`, trmA)
+	if _, reset := b.open(3, paste); reset != nil {
+		t.Fatalf("a paste, which names no folder: %+v", reset)
 	}
 }
 
@@ -247,7 +274,15 @@ func TestFileStreamSYNIsStrict(t *testing.T) {
 		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","name":"a","size":1.5}`, trmA),
 		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","name":"a","size":1,"path":"/etc"}`, trmA),
 		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","size":1}`, trmA),
-		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","name":"a","size":1}`, trmB+"x"),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":"/h","name":"a","size":1}`, trmB+"x"),
+		// A drop says the folder it showed, and a paste none; the folder is a path from the root.
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","name":"a","size":1}`, trmA),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"paste","folder":%q,"name":"a","size":1}`, trmA, fakeFolder),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":"dev/api","name":"a","size":1}`, trmA),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":1,"name":"a","size":1}`, trmA),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":"/home/u/../u/dev/api","name":"a","size":1}`, trmA),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":null,"name":"a","size":1}`, trmA),
+		fmt.Sprintf(`{"type":"file","resource":%q,"into":"here","folder":%q,"name":"a","size":1}`, trmA, "/"+strings.Repeat("a", 4096)),
 	} {
 		if _, reset := b.open(uint32(2*i+1), syn); reset == nil {
 			t.Fatalf("taken: %s", syn)

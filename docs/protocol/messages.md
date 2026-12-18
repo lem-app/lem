@@ -432,7 +432,8 @@ reply says what it takes beyond tags 0 to 4: `"scroll":true` tag 5 (never on a v
 a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
 on a view), `"files":true` the page may put files on the machine through it (the owner's control
-stream only: below); empty, none of them.
+stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
+shown (below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -460,10 +461,18 @@ A picture pasted into a terminal, or files dropped on it, go to the machine one 
 for the owner's own permit to type in that terminal: a guest's, one that may type included, is reset
 `not_found` before the engine looks further, as for a terminal that does not exist. No `mode`.
 
-SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here","name","size"}`, no other
-member. `paste` puts the file in `~/.lem/pasted`, named for when it came with the name's extension,
-deleted after seven days; `here` in the folder of the terminal's program in front, under its name
-without control or format characters, `/` or a leading dash or space. size is at most 1 GiB
+SYN `{"type":"file","resource":<trm_ id>,"into":"paste"|"here","folder","name","size"}`, no
+other member; `folder` with `here` only, and required there by an engine whose terminal SYN reply
+says `"folder_checked":true`; the page sends it to such an engine only, and to one without the
+marker today's SYN, which that engine takes. `paste` puts the file in
+`~/.lem/pasted`, named for when it came with the name's extension, deleted after seven days;
+`here` in the folder of the terminal's program in front, under its name without control or format
+characters, `/` or a leading dash or space. `folder` is the absolute path the page showed for the
+drop, as the folder stream gave it: the engine looks the terminal's folder up again and, when it
+is another, resets `folder_changed` and writes nothing, so a file never lands anywhere the user was
+not shown. The folder is opened through no link at all, on the way or itself (the terminal's
+folder comes from the kernel with every link resolved), and must be a folder the user owns, or
+`permission_denied`. size is at most 1 GiB
 (`too_large`). The engine answers an empty SYN and takes exactly size bytes of DATs and a FIN;
 its FIN is `{"path":<absolute path>}`. The file is written under a temporary name and given its
 own only when whole: a new file always, the first of name, name-2, name-3... that nothing has, a

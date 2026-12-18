@@ -37,8 +37,9 @@ type Resources interface {
 
 	OpenTerminalStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, mode AttachMode, cols, rows uint16, copies, follow bool) (TerminalStream, error)
 	OpenAppStream(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (AppUpstream, error)
-	// A file the owner's typing permit puts on the machine through terminal ref (resources.OpenFile).
-	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into string, name string, size int64) (FileWrite, error)
+	// A file the owner's typing permit puts on the machine through terminal ref (resources.OpenFile);
+	// folder is the one the page showed for a drop, "" for a paste.
+	OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error)
 	// Where a file dropped on terminal ref would go, and the user's home; the owner's alone, as OpenFile.
 	TerminalFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref) (folder, home string, err error)
 
@@ -170,8 +171,8 @@ func (r managerResources) ApplyOperation(ctx context.Context, op protocol.Verifi
 	return o.Result(requestID)
 }
 
-func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into string, name string, size int64) (FileWrite, error) {
-	w, err := r.m.OpenFile(ctx, l, ref, resources.FileInto(into), name, size)
+func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error) {
+	w, err := r.m.OpenFile(ctx, l, ref, resources.FileInto(into), folder, name, size)
 	if err != nil {
 		return nil, err
 	}
