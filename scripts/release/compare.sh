@@ -23,7 +23,7 @@ release_compare() {
         echo "note: $name differs from the other build (informational: the dashboard is not yet proven reproducible)"
         ;;
       lem-release.txt)
-        if [ -n "$want" ] && cmp -s <(grep -v ' lem-control_' "$ours/lem-release.txt") <(grep -v ' lem-control_' "$theirs/lem-release.txt"); then
+        if [ -n "$want" ] && release_manifests_match "$ours/lem-release.txt" "$theirs/lem-release.txt"; then
           echo "note: lem-release.txt differs from the other build only in its lem-control line"
         else
           echo "MISMATCH: lem-release.txt differs from the other build beyond the lem-control line" >&2
@@ -43,6 +43,14 @@ release_compare() {
     fi
   done <"$theirs/SHA256SUMS"
   return "$bad"
+}
+
+# release_manifests_match A B: the two manifests are the same but for the
+# hash and size on their lem-control line (the one exception above); every
+# other line, the lem-control file's name included, must be the same.
+release_manifests_match() {
+  local mask='s/^file [0-9a-f]{64} [0-9]+ (lem-control_[^ ]*)$/file - - \1/'
+  cmp -s <(sed -E "$mask" "$1") <(sed -E "$mask" "$2")
 }
 
 release_record() {

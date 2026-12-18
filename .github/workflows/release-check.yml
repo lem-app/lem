@@ -100,7 +100,6 @@ jobs:
       - name: The latest published vX.Y.Z-rc.N is on this commit, or the tag says why there is none (scripts/release/candidate.sh)
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
           TAG: ${{ github.ref_name }}
         run: bash scripts/release/candidate.sh "$TAG" "$SHA"

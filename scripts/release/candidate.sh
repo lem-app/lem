@@ -5,7 +5,7 @@
 # A stable release ships the commit its candidate shipped, so what was tested
 # as vX.Y.Z-rc.N is what goes out as vX.Y.Z.
 #
-#   scripts/release/candidate.sh vX.Y.Z SHA    # release-check.yml; GH_TOKEN, GH_REPO for gh
+#   scripts/release/candidate.sh vX.Y.Z SHA    # release-check.yml; GH_TOKEN for gh, GH_REPO from origin
 #   . scripts/release/candidate.sh             # release-build.sh: release_candidate_check
 #
 # release_candidate_check TAG SHA passes a candidate's tag as it is. For a
@@ -16,7 +16,33 @@
 # RELEASE_NO_CANDIDATE to it. The override never applies while a candidate
 # exists. Everything comes from GitHub's API through gh, so the check reads
 # the same answers on CI and on the maintainer's machine; any failure to read
-# them refuses.
+# them refuses. gh is pointed at origin's repository (GH_REPO), so another
+# remote, or a GH_REPO in the environment, cannot answer for it.
+
+# release_gh_repo: exports GH_REPO as origin's GitHub owner/name, or fails.
+release_gh_repo() {
+  local url
+  url="$(git config --get remote.origin.url)" || { echo "candidate: this checkout has no origin" >&2; return 1; }
+  if [[ "$url" =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]]; then
+    GH_REPO="${BASH_REMATCH[2]%.git}"
+    export GH_REPO
+    return 0
+  fi
+  echo "candidate: origin ($url) is not a GitHub repository" >&2
+  return 1
+}
+
+# release_tag_commit TAG: the commit the tag names on GitHub, an annotated tag peeled.
+release_tag_commit() {
+  local ref i
+  ref="$(gh api "repos/{owner}/{repo}/git/ref/tags/$1" --jq '.object.type + " " + .object.sha')" || return 1
+  for i in 1 2 3 4 5; do
+    [ "${ref%% *}" = tag ] || break
+    ref="$(gh api "repos/{owner}/{repo}/git/tags/${ref#* }" --jq '.object.type + " " + .object.sha')" || return 1
+  done
+  [ "${ref%% *}" = commit ] && [[ "${ref#* }" =~ ^[0-9a-f]{40}$ ]] || return 1
+  echo "${ref#* }"
+}
 
 release_candidate_check() {
   local tag="$1" sha="$2" list t n best=0 commit ref msg reason
@@ -29,6 +55,7 @@ release_candidate_check() {
   fi
   [[ "$tag" =~ ^v$num\.$num\.$num$ ]] || { echo "candidate: not a release tag: $tag" >&2; return 1; }
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "candidate: SHA must be the full 40-hex commit, not $sha" >&2; return 1; }
+  release_gh_repo || return 1
 
   list="$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[] | select(.draft == false) | .tag_name')" ||
     { echo "candidate: cannot list the published releases (gh api): refusing" >&2; return 1; }
@@ -40,7 +67,7 @@ release_candidate_check() {
 
   if [ "$best" -gt 0 ]; then
     RELEASE_CANDIDATE="$tag-rc.$best"
-    commit="$(gh api "repos/{owner}/{repo}/commits/$RELEASE_CANDIDATE" --jq .sha)" && [[ "$commit" =~ ^[0-9a-f]{40}$ ]] ||
+    commit="$(release_tag_commit "$RELEASE_CANDIDATE")" ||
       { echo "candidate: cannot read the commit of $RELEASE_CANDIDATE (gh api): refusing" >&2; return 1; }
     if [ "$commit" != "$sha" ]; then
       echo "candidate: $tag is on $sha, but its latest published candidate $RELEASE_CANDIDATE is on $commit." >&2
