@@ -2655,7 +2655,7 @@ function main() {
     const files = new FileSender({ resource: () => frame.resourceId });
     const filesOn = () => !viewMode && stream !== null && stream.opened && stream.files === true;
     const relayOffer = document.createElement('div');
-    relayOffer.className = 'lem-copy-offer lem-link-offer';
+    relayOffer.className = 'lem-copy-offer lem-file-offer';
     relayOffer.setAttribute('role', 'dialog');
     relayOffer.setAttribute('aria-label', 'Send over a relayed connection');
     relayOffer.hidden = true;
