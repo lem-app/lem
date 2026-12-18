@@ -24,7 +24,7 @@ export const EVIL = 'https://evil.test';
 /** The sandbox and allow attributes D gives its frames, which the shell reuses. */
 export const SANDBOX = {
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
-  term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+  term: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads',
 };
 export const ALLOW = { app: 'clipboard-write; fullscreen', term: 'clipboard-write' };
 

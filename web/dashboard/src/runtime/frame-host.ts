@@ -14,9 +14,10 @@ import { currentLook, onLookChange } from './term-look';
 
 export type FrameKind = 'terminal' | 'app';
 
-// No allow-top-navigation for any frame.
+// No allow-top-navigation for any frame. A terminal's downloads are the files its viewer saves,
+// only at the owner's press of Download.
 export const SANDBOX: Record<FrameKind, string> = {
-  terminal: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
+  terminal: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads',
   app: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals',
 };
 export const ALLOW: Record<FrameKind, string> = {

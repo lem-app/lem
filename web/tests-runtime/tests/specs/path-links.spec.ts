@@ -62,6 +62,19 @@ test('a file that cannot be shown says why, and what it is', async ({ page }) =>
   await expect(viewer(f)).toBeHidden();
 });
 
+test('Download reads the whole file and saves it under its own name', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'one browser is enough for the save');
+  const f = await shell(page);
+  await print(f, '\r\nsrc/app.ts:1\r\n', 'src/app.ts:1');
+  const t0 = Date.now();
+  await clickText(f, 'src/app.ts:1', { mod: 'Control' });
+  await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
+  const saved = page.waitForEvent('download');
+  await f.getByRole('button', { name: 'Download' }).click();
+  expect((await saved).suggestedFilename()).toBe('app.ts');
+  expect((await since('read', t0)).map((l) => l.whole)).toEqual([false, true]);
+});
+
 test('a terminal whose engine reads no files has no path links', async ({ page }) => {
   await signIn(page);
   await open(page, RES.termB);
