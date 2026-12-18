@@ -19,6 +19,17 @@
 # shows a build input that differs between the maintainer's machine and a
 # fresh runner (a tampered toolchain cache, a dirty file); it does not prove
 # the pinned images honest.
+#
+# A stable release (vX.Y.Z, not --ci) ships what its candidate shipped
+# (scripts/release/candidate.sh): the tag must be on the commit of the latest
+# published vX.Y.Z-rc.N, and before the stable build this builds that
+# candidate again and requires its manifest, which lists every asset's hash,
+# to be byte for byte the one the candidate published and signed. The
+# result, or the tag's "No-candidate:" reason, is kept in OUT/CANDIDATE.
+#
+# LEM_RELEASE_BUILD replaces the container build (it is called with the
+# version and the output directory), honoured only inside the release-test
+# image; anywhere else it refuses the build.
 
 set -euo pipefail
 
@@ -97,18 +108,64 @@ fi
 LEM_BUILDER_OWN=1
 # shellcheck source=lib/build.sh
 . "$REPO_ROOT/scripts/lib/build.sh"
-avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
-[ "${avail:-0}" -ge 10 ] || die "only ${avail} GB free on /: the build needs about 10 GB"
-OUT="$(lem_fresh_out "${OUT:-$REPO_ROOT/dist/$TAG}")" || exit 1
 CTX="$(mktemp -d)"
-trap 'rm -rf "$CTX"' EXIT
-git bundle create "$CTX/repo.bundle" HEAD 2>/dev/null || die "git bundle failed"
-lem_builder
+RC_WORK=""
+trap 'rm -rf "$CTX" ${RC_WORK:+"$RC_WORK"}' EXIT
+if [ -n "${LEM_RELEASE_BUILD:-}" ]; then
+  if [ "${LEM_RELEASE_TEST_CONTAINER:-}" != 1 ] || [ ! -f /etc/lem-release-test ]; then
+    die "LEM_RELEASE_BUILD is honoured only inside the release-test image (docker/release-test.Dockerfile): unset it"
+  fi
+else
+  avail="$(df -Pk / | awk 'NR == 2 {print int($4 / 1048576)}')"
+  [ "${avail:-0}" -ge 10 ] || die "only ${avail} GB free on /: the build needs about 10 GB"
+  git bundle create "$CTX/repo.bundle" HEAD 2>/dev/null || die "git bundle failed"
+  lem_builder
+fi
+build_into() { # VERSION DEST: every asset of HEAD, built as VERSION
+  if [ -n "${LEM_RELEASE_BUILD:-}" ]; then
+    $LEM_RELEASE_BUILD "$1" "$2" || die "the build of $1 failed"
+    return
+  fi
+  docker buildx build --builder "$LEM_BUILDER" --progress "${LEM_BUILD_PROGRESS:-auto}" \
+    --build-arg "LEM_VERSION=$1" --build-arg "LEM_COMMIT=$SHA" \
+    --output "type=local,dest=$2" --file "$REPO_ROOT/docker/release.Dockerfile" "$CTX"
+}
+
+CANDIDATE_RECORD=""
+if [ "$CI" = 0 ] && [[ "$VERSION" != *-* ]]; then
+  # shellcheck source=release/candidate.sh
+  . "$REPO_ROOT/scripts/release/candidate.sh"
+  command -v gh >/dev/null 2>&1 || die "gh (the GitHub CLI) is required to find $TAG's candidate"
+  release_candidate_check "$TAG" "$SHA" || die "refusing $TAG: a stable release ships what its candidate shipped (docs/release/README.md, step 2)"
+  if [ -n "$RELEASE_CANDIDATE" ]; then
+    command -v minisign >/dev/null 2>&1 || die "minisign is required to check $RELEASE_CANDIDATE's published manifest"
+    RC_WORK="$(mktemp -d)"
+    mkdir "$RC_WORK/published" "$RC_WORK/build"
+    gh release download "$RELEASE_CANDIDATE" --pattern lem-release.txt --pattern lem-release.txt.minisig --dir "$RC_WORK/published" ||
+      die "cannot download $RELEASE_CANDIDATE's lem-release.txt and its signature"
+    minisign -Vqm "$RC_WORK/published/lem-release.txt" -p "$REPO_ROOT/lem-release.pub" ||
+      die "$RELEASE_CANDIDATE's published lem-release.txt does not verify with this commit's lem-release.pub"
+    echo "==> rebuilding the candidate $RELEASE_CANDIDATE ($SHA) first"
+    build_into "${RELEASE_CANDIDATE#v}" "$RC_WORK/build"
+    if ! cmp -s "$RC_WORK/build/lem-release.txt" "$RC_WORK/published/lem-release.txt"; then
+      diff "$RC_WORK/published/lem-release.txt" "$RC_WORK/build/lem-release.txt" | sed 's/^/  | /' >&2 || true
+      die "the rebuild of $RELEASE_CANDIDATE differs from the manifest it published (< published, > rebuilt): its build does not reproduce, so $TAG would not ship what was tested. Do not build or sign $TAG; find out why"
+    fi
+    while read -r _ want _ name; do
+      [ "$(sha256sum <"$RC_WORK/build/$name" 2>/dev/null | cut -c1-64)" = "$want" ] ||
+        die "the rebuild of $RELEASE_CANDIDATE has a $name that is not the one its manifest lists: do not build or sign $TAG"
+    done < <(awk '$1 == "file"' "$RC_WORK/build/lem-release.txt")
+    CANDIDATE_RECORD="candidate $RELEASE_CANDIDATE at $SHA rebuilt: its published, signed lem-release.txt reproduced byte for byte, sha256 $(sha256sum <"$RC_WORK/published/lem-release.txt" | cut -c1-64)"
+    echo "==> $RELEASE_CANDIDATE reproduces: every asset it published, byte for byte"
+  else
+    CANDIDATE_RECORD="no candidate: released without one; the tag's reason: $RELEASE_NO_CANDIDATE"
+  fi
+fi
+
+OUT="$(lem_fresh_out "${OUT:-$REPO_ROOT/dist/$TAG}")" || exit 1
 echo "==> building $TAG ($SHA) in docker/release.Dockerfile"
-docker buildx build --builder "$LEM_BUILDER" --progress "${LEM_BUILD_PROGRESS:-auto}" \
-  --build-arg "LEM_VERSION=$VERSION" --build-arg "LEM_COMMIT=$SHA" \
-  --output "type=local,dest=$OUT" --file "$REPO_ROOT/docker/release.Dockerfile" "$CTX"
-lem_after_build
+build_into "$VERSION" "$OUT"
+[ -n "${LEM_RELEASE_BUILD:-}" ] || lem_after_build
 rm -f "$OUT/$LEM_OUT_MARKER"
 : >"$OUT/$LEM_OUT_MARKER"
 
@@ -122,6 +179,7 @@ if [ "$CI" = 0 ]; then
   release_record "$OUT" "$CI_HASHES" || die "this build differs from CI's: do not sign it; find out why"
   echo "==> every engine asset matches CI's build, recorded in $OUT/CI-COMPARED"
 fi
+[ -z "$CANDIDATE_RECORD" ] || echo "$CANDIDATE_RECORD" >"$OUT/CANDIDATE"
 
 if [ "$CI" = 0 ]; then
   # The manifest's trusted comment is its header line and the version, as the installer checks it.
