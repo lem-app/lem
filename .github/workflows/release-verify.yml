@@ -49,8 +49,8 @@ jobs:
 
       - name: A stable release is its candidate's files, byte for byte (scripts/release/promoted.sh)
         run: |
-          c="$(sed -n '3s/^commit //p' "$RUNNER_TEMP/rel/lem-release.txt")"
-          bash scripts/release/promoted.sh "$TAG" "$c" "$RUNNER_TEMP/rel/lem-release.txt"
+          # The commit the tag names (the checkout), not the one the manifest claims.
+          bash scripts/release/promoted.sh "$TAG" "$(git rev-parse 'HEAD^{commit}')" "$RUNNER_TEMP/rel/lem-release.txt"
 
       - name: lem-release verify -pinned (the production key set)
         run: |
@@ -75,7 +75,7 @@ jobs:
       - name: The shipped binary pins exactly the production key, and is this release beside its manifest
         run: |
           v="${TAG#v}"
-          c="$(sed -n '3s/^commit //p' "$RUNNER_TEMP/rel/lem-release.txt")"
+          c="$(git rev-parse 'HEAD^{commit}')"
           d="$(mktemp -d)"
           tar -xzf "$RUNNER_TEMP/rel/lem_${v}_linux_amd64.tar.gz" -C "$d" lem
           want="$(printf '%16s' "$(sed -n 1p lem-release.pub | awk '{print $NF}')" | tr ' ' 0)"

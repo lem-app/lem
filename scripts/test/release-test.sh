@@ -610,7 +610,9 @@ cat >"$FBR/gh" <<'EOF'
 #!/usr/bin/env bash
 # A fake gh: GitHub's API answers from the local origin (GH_ORIGIN) and the
 # releases in GH_RELEASES (JSON), the published assets from GH_ASSETS/<tag>/,
-# workflow artifacts from GH_RUNS/<name>/, and the one release being
+# workflow runs from GH_RUNS/runs.json and each run's artifacts from
+# GH_RUNS/<run id>/<name>/ (any workflow's, any event's, as on GitHub), and
+# the one release being
 # published here has its state (none, draft, published) in GH_STATE.
 echo "gh $*" >>"$GH_LOG"
 [ -z "${GH_FAIL_API:-}" ] || { echo "HTTP 502" >&2; exit 1; }
@@ -623,6 +625,12 @@ if [ "$1" = api ]; then
   done
   case "$path" in
     'repos/{owner}/{repo}/releases?per_page=100') cat "$GH_RELEASES" ;;
+    'repos/{owner}/{repo}/actions/workflows/'*'/runs?'*)
+      # GitHub's own filters: the workflow file, and the query's event and head_sha.
+      wf="${path#*/workflows/}" && wf="${wf%%/runs?*}" && q="${path#*\?}"
+      ev="$(tr '&' '\n' <<<"$q" | sed -n 's/^event=//p')" sha="$(tr '&' '\n' <<<"$q" | sed -n 's/^head_sha=//p')"
+      jq --arg p ".github/workflows/$wf" --arg e "$ev" --arg s "$sha" \
+        '{workflow_runs: [.[] | select(.path == $p and ($e == "" or .event == $e) and ($s == "" or .head_sha == $s))]}' "$GH_RUNS/runs.json" ;;
     'repos/{owner}/{repo}/git/ref/tags/'*)
       o="$(git -C "$GH_ORIGIN" rev-parse -q --verify "refs/tags/${path##*/}")" || exit 1
       jq -n --arg t "$(git -C "$GH_ORIGIN" cat-file -t "$o")" --arg s "$o" '{object: {type: $t, sha: $s}}' ;;
@@ -650,13 +658,15 @@ if [ "$1 $2" = "release download" ]; then
   exit 0
 fi
 if [ "$1 $2" = "run download" ]; then
-  name="" dir=.
+  name="" dir=. id=""
   shift 2
   while [ $# -gt 0 ]; do
-    case "$1" in --name) name="$2"; shift 2 ;; --dir) dir="$2"; shift 2 ;; *) shift ;; esac
+    case "$1" in --name) name="$2"; shift 2 ;; --dir) dir="$2"; shift 2 ;; --repo) shift 2 ;; -*) shift ;; *) id="$1"; shift ;; esac
   done
-  [ -n "$name" ] && [ -d "$GH_RUNS/$name" ] || { echo "no artifact $name" >&2; exit 1; }
-  mkdir -p "$dir" && cp "$GH_RUNS/$name"/* "$dir/"
+  # Without a run ID, gh takes the newest artifact of that name, from whatever run uploaded it.
+  [ -n "$id" ] || id="$(ls "$GH_RUNS" | grep -E '^[0-9]+$' | sort -n | while read -r r; do [ -d "$GH_RUNS/$r/$name" ] && echo "$r"; done | tail -n 1)"
+  [ -n "$name" ] && [ -n "$id" ] && [ -d "$GH_RUNS/$id/$name" ] || { echo "no artifact $name in run ${id:-(none)}" >&2; exit 1; }
+  mkdir -p "$dir" && cp "$GH_RUNS/$id/$name"/* "$dir/"
   exit
 fi
 st="$(cat "$GH_STATE" 2>/dev/null || echo none)"
@@ -771,10 +781,36 @@ minisign -S -s "$K/lem-THROWAWAY-TEST-KEY.key" -m "$T/assets/v0.8.3-rc.1/lem-rel
 minisign -S -s "$K/lem-OTHER-THROWAWAY-KEY.key" -m "$T/assets/v0.8.1-rc.1/lem-release.txt" -t "lem-release v3 0.8.1-rc.1" >/dev/null 2>&1
 # 0.8.2-rc.1 lists a file it did not publish.
 rm "$T/assets/v0.8.2-rc.1/lem-0.8.2-rc.1-src.tar.gz"
-# release-check.yml's record for each stable tag: what passed there.
+# Workflow runs: release-check.yml's run for the push of each stable tag, with
+# its record of what passed there. runs DIR, then id:path:event:sha:branch:conclusion:record...
+runs() {
+  local dir="$1" r id wf ev sha br co rec
+  shift
+  rm -rf "$dir" && mkdir -p "$dir" && echo '[]' >"$dir/runs.json"
+  for r in "$@"; do
+    IFS=: read -r id wf ev sha br co rec <<<"$r"
+    jq --argjson i "$id" --arg p ".github/workflows/$wf" --arg e "$ev" --arg s "$sha" --arg b "$br" --arg c "$co" \
+      '. + [{id: $i, path: $p, event: $e, head_sha: $s, head_branch: $b, status: "completed", conclusion: $c, head_repository: {full_name: "lem-app/lem"}}]' \
+      "$dir/runs.json" >"$dir/runs.new" && mv "$dir/runs.new" "$dir/runs.json"
+    mkdir -p "$dir/$id/release-promotable-$br" && echo "${rec//_/ }" >"$dir/$id/release-promotable-$br/promotable"
+  done
+}
+good_runs=()
+n=100
 for t in v0.4.0:v0.4.0-rc.10 v0.5.0:v0.5.0-rc.2 v0.8.0:v0.8.0-rc.1 v0.8.1:v0.8.1-rc.1 v0.8.2:v0.8.2-rc.1 v0.8.3:v0.8.3-rc.1 v0.8.4:v0.8.4-rc.1; do
-  mkdir -p "$T/runs/release-promotable-${t%%:*}" && echo "${t%%:*} $SHA2 ${t#*:}" >"$T/runs/release-promotable-${t%%:*}/promotable"
+  good_runs+=("$n:release-check.yml:push:$SHA2:${t%%:*}:success:${t%%:*}_${SHA2}_${t#*:}")
+  n=$((n + 1))
 done
+runs "$T/runs" "${good_runs[@]}"
+# A forged record, the newest artifact of its name, from a run that is not release-check.yml's for the push of the tag.
+forged="v0.4.0_${SHA2}_v0.4.0-rc.10"
+runs "$T/runs-pr" "900:release-check.yml:pull_request:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-otherwf" "900:other.yml:push:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-failed" "900:release-check.yml:push:$SHA2:v0.4.0:failure:$forged"
+runs "$T/runs-othersha" "900:release-check.yml:push:$SHA1:v0.4.0:success:$forged"
+runs "$T/runs-two" "900:release-check.yml:push:$SHA2:v0.4.0:success:$forged" "901:release-check.yml:push:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-newer-pr" "100:release-check.yml:push:$SHA2:v0.4.0:failure:$forged" "900:release-check.yml:pull_request:$SHA2:v0.4.0:success:$forged"
+runs "$T/runs-other" "100:release-check.yml:push:$SHA2:v0.4.0:success:v0.4.0_${SHA2}_v0.4.0-rc.9"
 
 echo "==> a stable release is its candidate, promoted (scripts/release-promote.sh)"
 promote() { # TAG OUT, then env...
@@ -837,8 +873,14 @@ promote_refuses "a stable tag on another commit than its latest candidate" "its 
 promote_refuses "a stable tag with no published candidate" "No-candidate: <why>" v0.6.0
 promote_refuses "a stable tag whose only candidate is a draft" "No-candidate: <why>" v0.6.1
 promote_refuses "a stable tag released without a candidate: built, not promoted" "is built, not promoted" v0.7.0
-promote_refuses "release-check.yml not passed on the tag (no release-promotable artifact)" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/no-runs"
-mkdir -p "$T/runs-other/release-promotable-v0.4.0" && echo "v0.4.0 $SHA2 v0.4.0-rc.9" >"$T/runs-other/release-promotable-v0.4.0/promotable"
+runs "$T/no-runs"
+promote_refuses "release-check.yml not run on the tag" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/no-runs"
+promote_refuses "a forged record from a pull request's run of release-check.yml" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-pr"
+promote_refuses "a forged record from another workflow's run" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-otherwf"
+promote_refuses "a record from a failed run of release-check.yml" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-failed"
+promote_refuses "a record from a run of another commit" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-othersha"
+promote_refuses "the tag's run failed, and a newer pull request's run holds a record" "release-check.yml has not passed on v0.4.0" v0.4.0 GH_RUNS="$T/runs-newer-pr"
+promote_refuses "two successful runs for the tag: no choosing" "more than one successful run" v0.4.0 GH_RUNS="$T/runs-two"
 promote_refuses "release-check.yml passed on another candidate" "not \"v0.4.0 $SHA2 v0.4.0-rc.10\"" v0.4.0 GH_RUNS="$T/runs-other"
 promote_refuses "a candidate whose published tarball is not the one its signed manifest lists" \
   "v0.8.0-rc.1's published lem_0.8.0-rc.1_linux_amd64.tar.gz is not the file its signed manifest lists" v0.8.0

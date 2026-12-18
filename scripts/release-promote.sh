@@ -13,8 +13,9 @@
 # The binaries carry no version (they read it from the signed manifest beside
 # them), so the candidate's bytes are the stable release's. It refuses unless
 # the checkout is clean at SHA, the tag vX.Y.Z on origin names SHA,
-# release-check.yml passed on the tag (its release-promotable-vX.Y.Z
-# artifact), and the latest published candidate is on SHA
+# release-check.yml passed on the tag (the release-promotable-vX.Y.Z
+# artifact of its one successful run for the push of the tag), and the
+# latest published candidate is on SHA
 # (scripts/release/candidate.sh). A stable tag released without a candidate
 # ("No-candidate:") is built with scripts/release-build.sh instead.
 #
@@ -85,9 +86,23 @@ RC="$RELEASE_CANDIDATE"
 [ -n "$RC" ] ||
   die "$TAG has no published candidate (its tag says why): a release without one is built, not promoted: scripts/release-build.sh $TAG $SHA --ci-hashes DIR"
 # release-check.yml's verdict on the tag: on main, the full tier green, on its candidate's commit.
+# Only from its own run for this tag: an artifact name alone is anyone's to
+# upload (a fork's pull request runs workflows too), so the run is found by
+# its workflow file, the push of the tag, the commit and its success, and the
+# artifact is taken from that run's ID alone.
+runs="$(gh api --paginate "repos/{owner}/{repo}/actions/workflows/release-check.yml/runs?event=push&head_sha=$SHA&per_page=100" \
+  --jq ".workflow_runs[] | select(.path == \".github/workflows/release-check.yml\" and .event == \"push\" and .head_sha == \"$SHA\"
+    and .head_branch == \"$TAG\" and .head_repository.full_name == \"$GH_REPO\" and .status == \"completed\" and .conclusion == \"success\") | .id")" ||
+  die "cannot list release-check.yml's runs (gh api): refusing"
+runs="$(grep -E '^[0-9]+$' <<<"$runs" | sort -u)" || true
+case "$(grep -c . <<<"$runs")" in
+  1) ;;
+  0) die "release-check.yml has not passed on $TAG: no successful run of it for the push of $TAG at $SHA (step 1). Wait for it, or re-run its failed jobs once main's runs of $SHA are green" ;;
+  *) die "release-check.yml has more than one successful run for the push of $TAG at $SHA ($(tr '\n' ' ' <<<"$runs")): refusing to choose" ;;
+esac
 mkdir "$W/ci"
-gh run download --repo "$GH_REPO" --name "release-promotable-$TAG" --dir "$W/ci" >/dev/null 2>&1 ||
-  die "no release-promotable-$TAG artifact: release-check.yml has not passed on $TAG (step 1). Wait for it, or re-run its failed jobs once main's runs of $SHA are green"
+gh run download "$runs" --repo "$GH_REPO" --name "release-promotable-$TAG" --dir "$W/ci" >/dev/null 2>&1 ||
+  die "release-check.yml's run $runs for $TAG has no release-promotable-$TAG artifact: refusing"
 
 want="$TAG $SHA $RC"
 [ "$(cat "$W/ci/promotable" 2>/dev/null)" = "$want" ] ||
