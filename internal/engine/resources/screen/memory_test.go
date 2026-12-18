@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+	"weak"
 )
 
 var screenMem = flag.Bool("screenmem", false, "account for the process's memory with many terminals (TestMemoryAccount)")
@@ -517,6 +518,11 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 			copying.Add(-1)
 		}
 	}
+	// The collector is held to a tenth of what is live while the terminals are resized, so
+	// that what it has not yet collected is small whatever the heap the rest of the process
+	// left it: at its own pace it lets that grow as large as all that is live, earlier tests'
+	// too, and what is counted would be theirs.
+	defer debug.SetGCPercent(debug.SetGCPercent(10))
 	runtime.GC()
 	before := inUse()
 	var peak atomic.Uint64
@@ -572,11 +578,11 @@ func TestResizesAtOnceKeepTheCollectorsMemorySmall(t *testing.T) {
 
 // What thirty resizes at once may add to the collector's memory in use: the
 // copies in flight, copyTurns of them, each a terminal's binary form of a few
-// megabytes and as much again in the slices it grew through; and what is
-// dead and not yet collected, which the collector lets grow as large as
-// what is live. A copy of every terminal at once was three hundred
-// megabytes.
-const resizeHeapBound = 96 << 20
+// megabytes and as much again in the slices it grew through, some twenty
+// megabytes in all; and what is dead and not yet collected, a tenth of what
+// is live with the collector held to it. A copy of every terminal at once
+// is some seventy to ninety megabytes.
+const resizeHeapBound = 48 << 20
 
 // The planted fault: the system opens no more of an instance's reservation,
 // as one that keeps strict accounts does when it has no more to promise.
@@ -920,4 +926,39 @@ func TestClosedMachineIsNotRead(t *testing.T) {
 	if out, _ := s.Write([]byte("more")); out != nil || !errors.Is(s.Fault(), ErrEnded) {
 		t.Errorf("a terminal whose machine was closed under it handed on %q; its fault is %v", out, s.Fault())
 	}
+}
+
+// A pool that has been closed is the collector's to free, with its engine and
+// the module compiled for it, megabytes each. What a frame's first read finds
+// of the module's layout is the engine's: held anywhere else by engine, it
+// would keep every closed pool's for as long as the process lives. The case:
+// a pool whose terminal made a frame, closed.
+func TestClosedPoolIsNotKept(t *testing.T) {
+	p := NewPool(Limits{})
+	s, err := p.New(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Write([]byte("hello\r\n"))
+	if _, _, err := s.Frame(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	e := p.eng
+	e.layoutMu.Lock()
+	checked := e.layoutChecked
+	e.layoutMu.Unlock()
+	if !checked {
+		t.Fatal("the frame did not look at the module's layout: the test plants nothing")
+	}
+	kept := weak.Make(e)
+	s.Close()
+	p.Close()
+	for range 10 {
+		runtime.GC()
+		if kept.Value() == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("a closed pool's engine is still held after ten collections")
 }

@@ -78,6 +78,10 @@ type engine struct {
 	// opens no more of an instance's reservation than dry bytes.
 	starved bool
 	dry     uint64
+	// What checkLayout found of the module, once it has looked.
+	layoutMu      sync.Mutex
+	layoutChecked bool
+	layout        error
 }
 
 type machineKey struct{}
