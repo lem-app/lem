@@ -4,6 +4,7 @@
 package host
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,25 @@ func timeToOpen(t *testing.T, b *browser) time.Duration {
 	began := time.Now()
 	b.waitOpen()
 	return time.Since(began)
+}
+
+// The type of the browser's candidate on the engine's selected pair.
+func remoteKind(t *testing.T, h *harness, b *browser) string {
+	t.Helper()
+	h.mu.Lock()
+	hc := h.engine.conn(b.cid)
+	h.mu.Unlock()
+	if hc == nil {
+		return "unknown (no connection)"
+	}
+	hc.mu.Lock()
+	pc := hc.pc
+	hc.mu.Unlock()
+	pair, err := pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	if err != nil || pair == nil {
+		return fmt.Sprintf("unknown (%v)", err)
+	}
+	return pair.Remote.Typ.String()
 }
 
 // Every opening of a terminal waits for the engine to settle on a path. The library's own waits,
@@ -56,13 +76,16 @@ func TestADirectPathIsTakenWithoutALongWait(t *testing.T) {
 		{"one hidden behind an mDNS name", as("0a1b2c3d4e5f60718293a4b5c6d7e8f9.local", "host"), 200 * time.Millisecond},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			var all []time.Duration
+			// Each try says which candidate the browser's side of the path was: "host" for an
+			// address the engine named from its checks, "prflx" for one the library's wait let through.
+			var all []string
 			for range 4 {
 				h := newHarness(t, harnessOpts{})
-				d := timeToOpen(t, h.newBrowser(browserOpts{res: trmA, mangleCandidate: c.mangle}))
-				all = append(all, d)
+				b := h.newBrowser(browserOpts{res: trmA, mangleCandidate: c.mangle})
+				d := timeToOpen(t, b)
+				all = append(all, fmt.Sprintf("%v as %s", d, remoteKind(t, h, b)))
 				if d <= c.within {
-					t.Logf("open after %v", d)
+					t.Logf("open after %s", all[len(all)-1])
 					return
 				}
 			}

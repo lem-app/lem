@@ -39,6 +39,9 @@ const (
 	// reach, every opening waits this out in full, so it is no longer than that needs: a
 	// port-restricted NAT on a slow link takes up to about 2 s to open.
 	relayAcceptanceMinWait = 3 * time.Second
+	// How often, once the browser's last candidate is in, the host looks again for its address
+	// learnt from a check: a small part of the library's wait for such an address.
+	namePoll = 20 * time.Millisecond
 	// A browser's address that a STUN server told of is a direct path: nothing better is worth
 	// the library's half second, which every opening of a terminal would wait.
 	srflxAcceptanceMinWait = 0
@@ -571,21 +574,35 @@ func (a *Engine) onRemoteICE(m *wire.ConnectionICE) {
 // which takes in a signalled candidate only some time after it is added. What is left reaches the
 // browser directly, and is given back as a host candidate at the priority its checks asked for,
 // so the path is taken at once instead of after the wait. Nothing is learnt that the checks had
-// not shown, and no relay is taken for a direct path.
+// not shown, and no relay is taken for a direct path. The browser's checks can come after its last
+// candidate (on a busy machine they do), so the host keeps looking for an address learnt from them
+// until a path is taken, which the library's own wait settles in any case.
 func (hc *hostConn) nameReflexive() {
-	hc.mu.Lock()
-	pc, first := hc.pc, !hc.established && !hc.restarting
-	signalled := maps.Clone(hc.signalled)
-	hc.mu.Unlock()
-	if hc.relay || !first || pc == nil {
-		return
-	}
-	for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
-		mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
-		cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
-		if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
-			hc.a.logf("connection %s: candidate: %v", hc.cid, err)
+	tick := time.NewTicker(namePoll)
+	defer tick.Stop()
+	until := time.Now().Add(relayAcceptanceMinWait)
+	named := map[string]bool{}
+	for {
+		hc.mu.Lock()
+		pc, first := hc.pc, !hc.established && !hc.restarting && !hc.closed
+		signalled := maps.Clone(hc.signalled)
+		hc.mu.Unlock()
+		if hc.relay || !first || pc == nil || time.Now().After(until) {
+			return
 		}
+		for _, c := range unsignalledReflexive(pc.GetStats(), signalled) {
+			key := addressKey(c.IP, strconv.Itoa(int(c.Port)))
+			if named[key] {
+				continue
+			}
+			named[key] = true
+			mid, idx := wire.ICEMid, uint16(wire.ICEMLineIndex)
+			cand := fmt.Sprintf("candidate:prflx 1 udp %d %s %d typ host", uint32(c.Priority), c.IP, c.Port)
+			if err := pc.AddICECandidate(webrtc.ICECandidateInit{Candidate: cand, SDPMid: &mid, SDPMLineIndex: &idx}); err != nil {
+				hc.a.logf("connection %s: candidate: %v", hc.cid, err)
+			}
+		}
+		<-tick.C
 	}
 }
 
