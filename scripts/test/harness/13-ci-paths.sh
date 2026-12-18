@@ -61,19 +61,19 @@ done
 check "ci-paths: an engine change in the queue is the whole full tier (40-queue-full.sh)" has full cmd/lem/main.go
 check "ci-paths: an engine change: go_full's job, not the gate's go job too" lacks go cmd/lem/main.go
 check "ci-paths: the Go test image (go_full's own): no gate go job" lacks go docker/go.Dockerfile
-check "ci-paths: an engine change runs no harness job of its own (go_full's job has them)" lacks harness cmd/lem/main.go scripts/check-citations.sh
+check "ci-paths: an engine change runs no harness job of its own (go_full's job has them)" lacks harness cmd/lem/main.go scripts/check-doc-refs.sh
 check "ci-paths: everything runs go_full, not the gate's go job" bash -c '[[ " $1 " == *" go_full "* && " $1 " != *" go "* ]]' _ "$EVERYTHING"
 check "ci-paths: the control plane alone still gets the gate's go job" has go internal/cp/adminweb/page.go
 for f in .claude/settings.json scripts/hooks/host-guard.sh scripts/check-license-headers.sh scripts/check-migration-pins.sh \
-  scripts/check-citations.sh; do
+  scripts/check-doc-refs.sh; do
   check "ci-paths: $f runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(plan "$f")"
 done
 check "ci-paths: a check script beside Go code: go, and the harness tests' job beside it" \
-  bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan scripts/check-citations.sh internal/cp/adminweb/page.go)"
+  bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan scripts/check-doc-refs.sh internal/cp/adminweb/page.go)"
 for f in internal/cp/adminweb/page.go internal/cp/cptest/cp.go README.md; do
   check "ci-paths: $f: the harness tests' job wherever the gate's go job runs" bash -c '[[ " $1 " == *" go "* && " $1 " == *" harness "* ]]' _ "$(plan "$f")"
 done
-check "ci-paths: a check script beside an unknown path still runs everything" is_all scripts/check-citations.sh newdir/x
+check "ci-paths: a check script beside an unknown path still runs everything" is_all scripts/check-doc-refs.sh newdir/x
 for k in go_full installer; do
   check "ci-paths: lem-release.pub runs $k (and so the release pipeline)" has "$k" lem-release.pub
 done
@@ -165,7 +165,7 @@ tier_of() { printf '%s\n' "$2" >"$CP/files"; CI_TIER="$1" bash scripts/ci-paths.
 check "ci-paths: the plan names its tier (fast)" test "$(tier_of fast internal/cp/x.go)" = fast
 check "ci-paths: the plan names its tier (queue)" test "$(tier_of queue internal/cp/x.go)" = queue
 check "ci-paths: everything names its tier" test "$(CI_FULL=1 CI_TIER=fast bash scripts/ci-paths.sh | sed -n 's/^tier=//p')" = fast
-check "ci-paths fast: a check script runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(fplan scripts/check-citations.sh)"
+check "ci-paths fast: a check script runs the harness tests alone" bash -c '[ "$1" = "harness plan_ok " ]' _ "$(fplan scripts/check-doc-refs.sh)"
 check "ci-paths fast: a dashboard page is the same as the queue's" bash -c '[ "$1" = "$2" ]' _ "$(fplan web/dashboard/src/components/MachineView.tsx)" "$(plan web/dashboard/src/components/MachineView.tsx)"
 check "ci-paths fast: a doc-only change runs nothing" bash -c '[ "$1" = "plan_ok " ]' _ "$(fplan docs/operations/deploy.md)"
 check "ci-paths: no tier named is the queue's (the larger)" bash -c '[ "$1" = "$2" ]' _ "$(plan cmd/lem/main.go)" \

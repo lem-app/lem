@@ -180,8 +180,7 @@ export function sanitizeText(s, maxBytes) {
     return out;
 }
 
-const APP_PATH = FRAME_CONTRACT.channels.frame.messages.init.variants
-    .find((x) => x.fields.kind.const === 'app').fields.path;
+const APP_PATH = FRAME_CONTRACT.types.app_path;
 
 export function appPathError(s) {
     if (typeof s !== 'string') return 'app path: not a string';

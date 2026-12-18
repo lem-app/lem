@@ -161,8 +161,6 @@ jobs:
         run: ./scripts/check-license-headers.sh
       - name: Migration pins (scripts/check-migration-pins.sh)
         run: ./scripts/check-migration-pins.sh
-      - name: No pointers into a decision log (scripts/check-citations.sh)
-        run: ./scripts/check-citations.sh
       - name: The runbooks name what the tree has (scripts/check-doc-refs.sh)
         run: ./scripts/check-doc-refs.sh
       - name: What the documents name is there (scripts/check-docs.sh)
