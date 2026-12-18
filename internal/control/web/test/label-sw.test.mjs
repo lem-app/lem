@@ -360,6 +360,70 @@ for (const queued of [true, false]) {
     });
 }
 
+// The wait in the queue has a bound of its own: an app that holds every stream open must not keep
+// its later requests, and the worker, waiting for good.
+test('a request that waits in the queue for 5 minutes is answered 504', async () => {
+    const c = clock();
+    const w = load({ timers: c });
+    page(w, '/');
+    let port = null;
+    w.windows.push({
+        id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+            if (msg.type !== 'proxy_request') return;
+            port = ports[0];
+            port.postMessage({ type: 'proxy_queued' });
+        },
+    });
+    const e = fetchEvent({ path: '/_app/chunk.js', mode: 'cors', destination: 'script', clientId: 'page-/' });
+    w.listeners.fetch(e);
+    let answered = null;
+    e.responded.then((r) => { answered = r; });
+    for (let i = 0; i < 10 && port === null; i++) await settle();
+    c.advance(299_000);
+    await settle();
+    assert.equal(answered, null, 'given up before 5 minutes in the queue');
+    c.advance(1_001);
+    await settle();
+    assert.equal(answered?.status, 504);
+});
+
+// A range counts identity bytes, so it asks for no compression.
+test('a range request asks the app for identity', async () => {
+    const w = load();
+    const asked = connectionFrame(w, { headers: { 'content-type': 'video/mp4' } });
+    page(w, '/');
+    const e = fetchEvent({ path: '/v.mp4', mode: 'cors', destination: 'video', clientId: 'page-/' });
+    e.request.headers = new Headers({ range: 'bytes=0-99' });
+    w.listeners.fetch(e);
+    await (await e.responded).arrayBuffer();
+    assert.equal(asked[0].headers['accept-encoding'], 'identity');
+});
+
+// An empty answer marked as compressed (a HEAD, an empty file) reaches the page as an empty answer.
+for (const method of ['GET', 'HEAD']) {
+    test(`an empty gzip answer to ${method} is an empty answer, not an error`, async () => {
+        const w = load();
+        page(w, '/');
+        w.windows.push({
+            id: 'conn', url: `${ORIGIN}/__bb/start`, focused: true, visibilityState: 'visible',
+            postMessage(msg, ports) {
+                if (msg.type === 'connection_state') { ports[0].postMessage({ connected: true }); return; }
+                if (msg.type !== 'proxy_request') return;
+                ports[0].postMessage({ type: 'proxy_headers', status: 200, upstream: 'http://127.0.0.1:8080',
+                    headers: { 'Content-Type': 'text/plain', 'Content-Encoding': 'gzip' } });
+                ports[0].postMessage({ type: 'proxy_end' });
+            },
+        });
+        const e = fetchEvent({ path: '/empty', mode: 'cors', destination: '', clientId: 'page-/', method });
+        w.listeners.fetch(e);
+        const r = await e.responded;
+        assert.equal(r.status, 200);
+        assert.equal((await r.arrayBuffer()).byteLength, 0);
+    });
+}
+
 // The documents the worker builds (reframe, newTabPage) name the tab shell,
 // t<core>, as one more frame ancestor only where own tabs are on.
 const TAB = 'https://tsm3vct53mexzblbhcgon.u.lem.test';
