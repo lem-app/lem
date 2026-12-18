@@ -9,6 +9,8 @@ export const ENGINE_FEATURES = {
   sharing: 'v0.1.7',
   appDiscovery: 'v0.1.8',
   appSharing: 'v0.1.9',
+  // machine.update: the dashboard asks the machine to update itself.
+  selfUpdate: 'v0.2.2',
 } as const;
 
 export type EngineFeature = keyof typeof ENGINE_FEATURES;

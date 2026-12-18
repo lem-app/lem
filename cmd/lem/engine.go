@@ -111,7 +111,9 @@ func runEngine(stderr io.Writer) int {
 			return false
 		},
 		Store: store, Opened: opened, Journal: journal,
-		EngineUID: uint32(os.Getuid()),
+		EngineUID:     uint32(os.Getuid()),
+		EngineVersion: runningVersion,
+		Update:        newUpdateStarter(),
 	})
 	if err != nil {
 		say(logger, "%v", err)

@@ -234,6 +234,7 @@ var opActions = map[string]protocol.Action{
 	"app.delete":      protocol.ActAppDelete,
 	"app.rename":      protocol.ActAppRename,
 	"app.discover":    protocol.ActAppDiscover,
+	"machine.update":  protocol.ActMachineUpdate,
 }
 
 func opTarget(doc any) (key, kind string, target wire.Ref) {
@@ -251,6 +252,8 @@ func opTarget(doc any) (key, kind string, target wire.Ref) {
 	case *wire.AppRename:
 		return d.Key, d.Kind, d.Target
 	case *wire.AppDiscover:
+		return d.Key, d.Kind, d.Target
+	case *wire.MachineUpdate:
 		return d.Key, d.Kind, d.Target
 	}
 	return "", "", wire.Ref{}
@@ -284,7 +287,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	resource := target.ID
-	if strings.HasSuffix(kind, ".create") || kind == "app.discover" {
+	if strings.HasSuffix(kind, ".create") || kind == "app.discover" || kind == "machine.update" {
 		if target.Kind != "machine" || target.ID != req.MachineID {
 			httpx.Problem(w, "bad_request")
 			return
@@ -296,7 +299,17 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.NotFound(w)
 		return
 	}
+	// The one version this control plane asks for is its own release: the release steps put
+	// the control plane on a release before any machine takes its engine.
+	if u, ok := doc.(*wire.MachineUpdate); ok && (h.engineRelease == "" || u.Args.Version != h.engineRelease) {
+		httpx.Problem(w, "bad_request")
+		return
+	}
 	if !h.opsUser.Allow(p.User.ID, now) {
+		httpx.Problem(w, "rate_limited")
+		return
+	}
+	if kind == "machine.update" && !h.updatesMachine.Allow(req.MachineID, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -308,6 +321,10 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	// app.discover's answer comes back sealed in operation.result, which
 	// only a session at the discovery version may carry.
 	if kind == "app.discover" && !a.discovery() {
+		httpx.Problem(w, "engine_outdated")
+		return
+	}
+	if kind == "machine.update" && !a.updatable() {
 		httpx.Problem(w, "engine_outdated")
 		return
 	}

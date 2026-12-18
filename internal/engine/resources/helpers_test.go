@@ -69,6 +69,9 @@ type env struct {
 	discover func(context.Context, loopback.DiscoverRequest) ([]loopback.Discovered, bool, error)
 	// What the manager is given in place of the test's holder itself.
 	holder Holder
+	// machine.update's: the running version and the start; nil start refuses every update.
+	engineVersion func() string
+	update        func(ctx context.Context, version string) error
 	// Terminals a test made by number.
 	made int
 
@@ -278,6 +281,7 @@ func (e *env) start() {
 		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
 		Holder: e.holderOf(), terminals: e.terminalProvider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
+		EngineVersion: e.engineVersion, Update: e.update,
 	})
 	if err != nil {
 		e.t.Fatal(err)

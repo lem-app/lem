@@ -12,12 +12,13 @@ import {
   TrashIcon,
 } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { AppItem, InventoryItem, TerminalItem } from '@/api/types';
+import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { useListNotice } from '@/components/dialogs/operate';
 import { EngineVersion, MachineStatus } from '@/components/MachineRows';
+import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
 import { CardsLoading, ResourceList } from '@/components/pages/ResourceList';
 import { Section } from '@/components/pages/Section';
 import { Button } from '@/components/ui/button';
@@ -34,6 +35,7 @@ import { Separator } from '@/components/ui/separator';
 import { engineUpdateWay, type EngineUpdateWay } from '@/lib/engine-features';
 import { engineStanding, engineVersionText } from '@/lib/engine-version';
 import { useInventory } from '@/lib/inventory';
+import { canUpdate, useMachineUpdate } from '@/lib/machine-update';
 import { stopped } from '@/lib/resource-status';
 import { navigate } from '@/lib/router';
 import { ProgramCopySetting } from './ProgramCopySetting';
@@ -96,22 +98,35 @@ function RemoveMachineDialog({
   );
 }
 
-// Only an instruction: the control plane cannot ask an engine to update itself.
+// An engine that takes machine.update gets the button while online; any other, the command to
+// run on the machine.
 function EngineUpdate({
+  machine,
   alias,
   from,
   to,
   way,
 }: {
+  machine: MachineSummary;
   alias: string;
   from: string;
   to: string;
   way: EngineUpdateWay;
 }) {
+  const asked = useMachineUpdate(machine.machine_id) !== undefined;
+  const button = canUpdate(machine, to) && (machine.online || asked);
   return (
     <Alert icon={ArrowCircleUpIcon} role="region" aria-label="Engine update">
       <p className="font-medium">Update available: Lem Engine {to}</p>
-      {way.by === 'lem-update' ? (
+      {button ? (
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="text-secondary-foreground">
+            {alias} runs Lem Engine {from}.
+          </p>
+          <UpdateButton m={machine} />
+          <UpdateStatus m={machine} />
+        </div>
+      ) : way.by === 'lem-update' ? (
         <>
           <p className="mt-0.5 text-secondary-foreground">
             {alias} runs Lem Engine {from}. To update it, run this in a terminal on {alias}:
@@ -247,7 +262,9 @@ export function MachineView({ machineId }: { machineId: string }) {
         </Alert>
       )}
       {unknown && <Alert variant="destructive">There is no such machine in your account.</Alert>}
-      {update !== null && <EngineUpdate alias={alias} from={update.from} to={update.to} way={update.way} />}
+      {update !== null && machine !== undefined && (
+        <EngineUpdate machine={machine} alias={alias} from={update.from} to={update.to} way={update.way} />
+      )}
       {notice === 'refreshing' && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />

@@ -54,6 +54,8 @@ export interface CpState {
    * the session's (Lem-User, ?user=). */
   user_refusals: { user: string; named: string; path: string }[];
   renames: { machine: string; resource?: string; from: string; to: string }[];
+  /** machine.update requests that reached the machine. */
+  updates: { machine: string; version: string }[];
 }
 
 export async function cpState(): Promise<CpState> {

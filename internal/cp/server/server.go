@@ -153,7 +153,8 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) },
 		SessionPrincipal: func(ctx context.Context, sid, user string) (auth.Principal, error) {
 			return a.SessionPrincipal(ctx, sid, user)
-		}})
+		},
+		EngineRelease: strings.TrimPrefix(LatestEngineVersion(o.Version), "v")})
 	// Neither listener blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
 		hub.SessionRevoked(ctx, s)

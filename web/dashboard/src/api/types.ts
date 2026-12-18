@@ -725,4 +725,11 @@ export type OperationDoc =
       target: { kind: 'terminal'; id: string };
       args: { label: string };
     }
-  | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } };
+  | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } }
+  | {
+      kind: 'machine.update';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      // X.Y.Z, without the v.
+      args: { version: string };
+    };

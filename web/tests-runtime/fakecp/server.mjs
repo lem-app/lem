@@ -192,7 +192,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [] };
+const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 
@@ -324,9 +324,12 @@ async function api(req, res, url) {
         if (p === '/v1/me' && req.method === 'GET') {
             const u = { id: user.user_id, issuer: 'https://id.lem.test', name: user.display_name };
             if (user.email) u.email = user.email;
+            // Session hook latest:<vX.Y.Z>: the release this control plane runs.
+            const latest = [...s.hooks].map((h) => /^latest:(v.+)$/.exec(h)?.[1]).find((v) => v !== undefined);
             return json(res, 200, 'me.response', { user: u, tenant: { id: user.tenant_id, name: user.display_name },
                 step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 ...(ownTab() ? { own_tab: true } : {}),
+                ...(latest === undefined ? {} : { latest_engine_version: latest }),
                 panes: true });
         }
         if (p === '/v1/machines' && req.method === 'GET') {
@@ -485,6 +488,19 @@ function runOperation(s, machineId, m, doc) {
     if (doc.kind === 'app.delete') {
         m.resources = m.resources.filter((x) => x.ref.id !== doc.target.id);
         return result('succeeded', { target: doc.target });
+    }
+    if (doc.kind === 'machine.update') {
+        // As the engine: started, then back a second later on the new version. Session hook
+        // update-busy: refused as one already running.
+        log.updates.push({ at: now(), machine: machineId, version: doc.args.version });
+        if (s.hooks.has('update-busy')) {
+            return result('failed', { error: { code: 'busy', message: 'An update is already running on this machine.', retryable: true } });
+        }
+        setTimeout(() => {
+            for (const h of [...s.hooks]) if (h.startsWith(`engine:${machineId}:`)) s.hooks.delete(h);
+            s.hooks.add(`engine:${machineId}:lem-${doc.args.version}`);
+        }, 1000);
+        return result('succeeded');
     }
     if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
         // As the engine: renaming to its own name, recased, is not name_taken.

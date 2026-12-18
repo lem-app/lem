@@ -244,7 +244,8 @@ func (m *Machine) AppSharing() *Machine {
 }
 
 func (m *Machine) Restart() *Machine {
-	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart}
+	m.Proto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
+		wire.VersionUpdate}
 	return m
 }
 

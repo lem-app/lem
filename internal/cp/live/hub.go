@@ -84,6 +84,9 @@ const (
 	connectsPerUserPerMin = 30
 	connectsPerMachine    = 60 // per minute
 	opsPerUserPerMin      = 60
+	// machine.update per machine: a resend or two of one request, never a loop of restarts.
+	UpdatesPerMachine = 3
+	UpdateWindow      = 10 * time.Minute
 	AuthsPerNetPerMin     = 30  // per IPv4 address or IPv6 /64
 	AuthsPerWidePerMin    = 120 // per IPv4 /24 or IPv6 /48
 	MaxHandshakes         = 256 // control sockets not yet at hello_ack
@@ -115,6 +118,9 @@ type Options struct {
 	Reports          *reports.Intake
 	StepUpFresh      func(store.Session) bool
 	SessionPrincipal func(ctx context.Context, sid, user string) (auth.Principal, error)
+	// The release this control plane runs, X.Y.Z: the one engine version it asks a machine to
+	// update to. Empty: it asks for none.
+	EngineRelease string
 }
 
 type Hub struct {
@@ -137,6 +143,8 @@ type Hub struct {
 	connectsResource *ratelimit.Window
 	restartsConn     *ratelimit.Window
 	opsUser          *ratelimit.Window
+	updatesMachine   *ratelimit.Window
+	engineRelease    string
 	authsNet         *ratelimit.Window
 	authsWide        *ratelimit.Window
 	handshakes       atomic.Int32
@@ -266,6 +274,8 @@ func New(o Options) *Hub {
 		connectsResource: ratelimit.New(ConnectsPerResource, ReconnectWindow),
 		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
+		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),
+		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),
 		engines:          map[string]*engineSession{},

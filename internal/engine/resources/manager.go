@@ -47,6 +47,11 @@ type Config struct {
 
 	Origins Origins
 
+	// The release this engine runs, X.Y.Z[-rc.N], and what starts an update to another once
+	// the engine's own rule (selfupdate.Check) passed. Either unset: machine.update is refused.
+	EngineVersion func() string
+	Update        func(ctx context.Context, version string) error
+
 	ReconcileInterval time.Duration
 	Debounce          time.Duration
 	MaxAttachments    int
@@ -82,6 +87,11 @@ type Manager struct {
 	appsReady  bool
 	termsReady bool
 	adopt      bool
+
+	// The last machine.update and its outcome: a resend of it is answered from here.
+	updateMu              sync.Mutex
+	updateKey, updateHash string
+	updateOut             Outcome
 
 	attMu    sync.Mutex
 	attached map[string]int
