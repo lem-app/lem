@@ -1396,5 +1396,18 @@ test('EarlyHooks: of each kind only the latest is held, where it last came, howe
     const real = {};
     for (const n of ['onInit', 'onLook', 'onPrepare', 'onOffer', 'onSession']) real[n] = (...a) => got.push([n, ...a]);
     e.bind(real, () => true);
-    assert.deepEqual(got, [['onInit', { i: 1 }], ['onPrepare', 199], ['onOffer', 199.5], ['onSession', 's199'], ['onLook', { i: 199 }]]);
+    assert.deepEqual(got, [['onInit', { i: 1 }], ['onLook', { i: 199 }], ['onPrepare', 199], ['onOffer', 199.5], ['onSession', 's199']]);
+});
+
+test('EarlyHooks: a copy setting that came before the session is applied before it, with its latest value', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({});
+    e.hooks.onCopy({ allow: false, off: true });
+    e.hooks.onLook({ a: 1 });
+    e.hooks.onSession('s1');
+    e.hooks.onCopy({ allow: true, off: true });
+    e.hooks.onLook({ a: 2 });
+    const got = [];
+    e.bind({ onInit: () => got.push('init'), onCopy: (m) => got.push(['copy', m]), onLook: (l) => got.push(['look', l]), onSession: (x) => got.push(['session', x]) }, () => true);
+    assert.deepEqual(got, ['init', ['copy', { allow: true, off: true }], ['look', { a: 2 }], ['session', 's1']]);
 });

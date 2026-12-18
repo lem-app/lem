@@ -1829,10 +1829,13 @@ export class TripTimes {
 // The keys are not kept in the queue: at most one focus is held, and it is given only if this
 // window still has the focus at the bind and has not lost it since. One the person has moved on
 // from would take the keys from wherever they went, and the dashboard's focus guard would say so.
-// Of each other kind only the latest is held, where it last came: a later look, copy, prepare,
-// offer or session supersedes the one before (a session ends before the next begins). So what is
+// Of each other kind only the latest is held: a later look, copy, prepare, offer or session
+// supersedes the one before (a session ends before the next begins). init, look and copy keep the
+// place they first came in; prepare, offer and session move to where they last came (MOVES). So what is
 // held is bounded by the kinds, however long the terminal takes to build and however often the
 // dashboard reconnects meanwhile.
+const MOVES = new Set(['onPrepare', 'onOffer', 'onSession']);
+
 export class EarlyHooks {
     constructor() {
         this.real = null;
@@ -1840,7 +1843,9 @@ export class EarlyHooks {
         this.focus = false;
         const hold = (name) => (...args) => {
             if (this.real !== null) return this.real[name]?.(...args);
-            this.held.delete(name);
+            // A setting keeps its first place, so one that came before the session is applied
+            // before it, with its latest value; a step of the connection moves to where it last came.
+            if (MOVES.has(name)) this.held.delete(name);
             this.held.set(name, args);
             return undefined;
         };
