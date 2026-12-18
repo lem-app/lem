@@ -16,7 +16,7 @@ const chromiumArgs = [
 // Safari's touch and layout cases); RT_ALL_ENGINES=1 runs every spec on them.
 const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|focus-guard)\.spec\.ts$/;
 const webkitSpecs =
-  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|touch-paste|touch-keys|keybar|layout|first-load|focus-guard)\.spec\.ts$/;
+  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(baseline|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-burst)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './specs',

@@ -291,8 +291,8 @@ function main() {
                 if (sockets.has(f.streamId)) sockets.onFrame(f);
                 else if (requests.has(f.streamId)) requests.onFrame(f);
             },
-            onStreamReset(id, why) {
-                requests.onReset(id, why);
+            onStreamReset(id, why, code) {
+                requests.onReset(id, why, code);
                 sockets.onReset(id, why);
             },
             onSessionEnd() {

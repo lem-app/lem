@@ -265,6 +265,8 @@ type session struct {
 	pingN      string
 	saidDown   time.Time
 	cred       credits
+	// App streams the session holds, against the engine's per-session cap (busy.go).
+	appStreams int
 }
 
 func (s *session) start() {
@@ -567,6 +569,9 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	}
 	switch st.kind {
 	case "http":
+		if !s.admitApp(id) {
+			return
+		}
 		if fin {
 			s.serveHTTP(id, st)
 		}

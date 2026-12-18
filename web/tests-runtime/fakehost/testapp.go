@@ -86,6 +86,7 @@ func testApp(app string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"method":%q}`, r.Method)
 	})
+	burstFiles(mux)
 	return mux
 }
 
@@ -102,6 +103,7 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 		meta, _ := json.Marshal(map[string]any{"status": 403, "headers": map[string]any{"Content-Type": "text/plain"}})
 		s.send(id, flagSYN, meta)
 		s.sendBody(id, []byte("origin refused"), nil)
+		s.releaseApp()
 		return
 	}
 	for k, v := range headers {
@@ -115,6 +117,19 @@ func (s *session) serveHTTP(id uint32, st *stream) {
 		s.send(id, flagSYN, meta)
 		return
 	}
+	if strings.HasPrefix(path, burstPrefix) {
+		go func() {
+			time.Sleep(burstDelay)
+			s.respond(id, req)
+			s.releaseApp()
+		}()
+		return
+	}
+	s.respond(id, req)
+	s.releaseApp()
+}
+
+func (s *session) respond(id uint32, req *http.Request) {
 	rec := httptest.NewRecorder()
 	testApp(s.claims.Res).ServeHTTP(rec, req)
 	out := map[string]any{}
