@@ -65,9 +65,9 @@ func openAdmin(ctx context.Context, core *server.Core, started time.Time) (func(
 		Views:               adminweb.AuditViews(core.DB),
 		Live:                hubLive{core.Hub, core.Relay},
 		Config:              cfg,
-		Version:             version,
+		Version:             version(),
 		Commit:              commit,
-		LatestEngineVersion: server.LatestEngineVersion(version),
+		LatestEngineVersion: server.LatestEngineVersion(version()),
 		Started:             started,
 		UIDir:               cfg.Admin.UIDir,
 	})

@@ -6,21 +6,37 @@ package main
 import (
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/release"
 )
 
-// Set by the release build with -ldflags "-X main.version=V -X main.commit=SHA".
-var (
-	version = "dev"
-	commit  = "unknown"
-)
+// Set by the release build with -ldflags "-X main.commit=SHA". The version is not compiled in: a
+// release candidate and the stable release promoted from it ship the same binary. The release
+// image (deploy/control/Dockerfile.release) keeps the release's signed manifest beside it, and the
+// version is read from there.
+var commit = "unknown"
+
+var releaseVersion = sync.OnceValue(func() string { return release.SelfVersion(commit) })
+
+// "dev" for a build with no release manifest of its own (one built from source).
+func version() string {
+	if v := releaseVersion(); v != "" {
+		return v
+	}
+	return "dev"
+}
 
 func printVersion(args []string, w io.Writer) bool {
 	if len(args) != 1 || args[0] != "version" {
 		return false
 	}
-	fmt.Fprintf(w, "lem-control %s (commit %s)\n", version, commit)
+	v := releaseVersion()
+	if v == "" {
+		v = "unknown"
+	}
+	fmt.Fprintf(w, "lem-control %s (commit %s)\n", v, commit)
 	return true
 }
 

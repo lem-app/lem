@@ -4,6 +4,16 @@ The maintainer's runbook: the release key, the per-release steps, and how `insta
 write token: CI rebuilds and compares (`release-check.yml`) and checks what was published
 (`release-verify.yml`); signing and publishing happen on the maintainer's machine.
 
+**Build once, promote.** A release candidate `vX.Y.Z-rc.N` is built; the stable release `vX.Y.Z`
+is not. It is the candidate's files, byte for byte, under the stable version's names, with a new
+manifest that differs from the candidate's in its version alone, signed by the maintainer. The
+binaries carry their commit and no version: `lem` and `lem-control` read their version from the
+signed manifest kept beside them (the installer keeps it in the version's directory, the
+control plane's release image beside `lem-control`). A binary with no manifest of its own beside
+it, or one that does not verify with its pinned key or names another commit, says `unknown`. The
+manifest format is unchanged (`lem-release v3`), so every installer and `lem update` already out
+there reads a promoted release as any other.
+
 Everything that builds runs in the pinned containers (`docker/release.Dockerfile`); the host needs
 Docker, `git`, `gh` and `minisign`, and runs no code of the repository.
 
@@ -75,20 +85,20 @@ The public key is now published in two places. Anyone can compare
 
 Assume version `X.Y.Z` at commit `SHA` (the full 40-hex ID, noted before tagging).
 
-**A stable release ships what its candidate shipped.** Release `vX.Y.Z` from the commit of its
-latest published candidate `vX.Y.Z-rc.N` (the highest `N` that is not a draft): `SHA` is that
+**A stable release is its candidate, promoted.** Tag `vX.Y.Z` on the commit of its latest
+published candidate `vX.Y.Z-rc.N` (the highest `N` that is not a draft): `SHA` is that
 candidate's commit. `release-check.yml` refuses a stable tag on any other commit, and
-`release-build.sh` rebuilds the candidate before the stable release and stops unless the rebuild
-is, byte for byte, what the candidate published. Both run `scripts/release/candidate.sh`. A stable
-release with no published candidate at all needs its reason in the annotated tag's message, on a
-line of its own:
+`scripts/release-promote.sh` takes that candidate's published files; both run
+`scripts/release/candidate.sh`. A stable release with no published candidate at all is built like
+a candidate, and needs its reason in the annotated tag's message, on a line of its own:
 
 ```sh
 git tag -a vX.Y.Z -m "Lem X.Y.Z" -m "No-candidate: <why>" SHA
 ```
 
 Both log that reason (the check as a warning on its run); `release-build.sh` records it in
-`dist/vX.Y.Z/CANDIDATE`. The line counts only when no candidate of `X.Y.Z` is published.
+`dist/vX.Y.Z/CANDIDATE`. The line counts only when no candidate of `X.Y.Z` is published: with
+one, `release-build.sh` refuses the stable tag and names the promotion instead.
 
 1. **Tag and let CI rebuild it.**
 
@@ -109,31 +119,45 @@ Both log that reason (the check as a warning on its run); `release-build.sh` rec
    queue's push changed `.github/` or `scripts/`, provided main's push started each workflow's run
    of `SHA` and none has failed so far, finished or not. Main still runs Firefox and WebKit end to
    end and the full-size transfers after that. A stable tag is also refused unless it is on its
-   latest published candidate's commit, or says why there is none (above). Wait for the check to
-   finish, then fetch its hashes:
+   latest published candidate's commit, or says why there is none (above).
+
+   For a candidate (and a stable release without one) the check rebuilds the commit: wait for it
+   to finish, then fetch its hashes:
 
    ```sh
    gh run download --repo lem-app/lem --name release-hashes-vX.Y.Z --dir /tmp/lem-ci-vX.Y.Z
    ```
 
-2. **Build from your own checkout and compare:**
+   For a stable release with a candidate nothing is rebuilt: the check records what passed (the
+   tag, its commit and its candidate) as the artifact `release-promotable-vX.Y.Z`, which step 2
+   reads itself.
+
+2. **A candidate: build from your own checkout and compare:**
 
    ```sh
    git checkout SHA
-   scripts/release-build.sh vX.Y.Z SHA --ci-hashes /tmp/lem-ci-vX.Y.Z
+   scripts/release-build.sh vX.Y.Z-rc.N SHA --ci-hashes /tmp/lem-ci-vX.Y.Z-rc.N
    ```
 
    On a mismatch: stop, do not sign. The build needs about 10 GB of free disk; `scripts/e2e-clean.sh --mine` afterwards removes
-   nothing it needs (it keeps no image).
+   nothing it needs (it keeps no image). A stable release without a candidate is built the same
+   way, with its own tag.
 
-   For a stable release the script first checks the tag as `release-check.yml` did, then rebuilds
-   the candidate `vX.Y.Z-rc.N` from the same checkout, downloads the `lem-release.txt` it
-   published, checks its signature against `lem-release.pub`, and requires the rebuilt manifest,
-   which lists every asset's SHA-256, to be that file byte for byte, and every rebuilt asset to
-   match it. The one exception is the comparison with CI's build: the `lem-control` line may differ,
-   the dashboard not yet being proven reproducible. Only then does it build `vX.Y.Z`; `dist/vX.Y.Z/CANDIDATE` records the result. If the
-   candidate does not reproduce: stop, do not sign, find out why. This needs `gh` and `minisign`,
-   and about twice the build time.
+   **A stable release: promote its candidate.** Nothing is built; it takes a minute:
+
+   ```sh
+   git checkout SHA
+   scripts/release-promote.sh vX.Y.Z SHA
+   ```
+
+   It refuses unless the checkout is clean at `SHA`, the tag names `SHA` on origin,
+   `release-check.yml` passed on the tag (`release-promotable-vX.Y.Z`), and the latest published
+   candidate is on `SHA`. It downloads every file that candidate published, checks its
+   `lem-release.txt` against `lem-release.pub` and its trusted comment, and every file against
+   that manifest's hash and size, with no exception. It writes `dist/vX.Y.Z/`: the same files under
+   `X.Y.Z`'s names, the unsigned `lem-release.txt` that is the candidate's with the version changed
+   and nothing else, the candidate's own signed manifest under `candidate/`, and the record
+   `PROMOTED`. It needs `gh` and `minisign`.
 
 3. **Before signing, look at main's runs of `SHA`** (`gh run list --repo lem-app/lem --commit SHA`):
    for a candidate they may still have been going when the check passed, and a failure there
@@ -152,7 +176,9 @@ Both log that reason (the check as a warning on its run); `release-build.sh` rec
    ```
 
    The manifest's comment is its first line (`lem-release v3`) and the version; `release-build.sh`
-   prints both commands with the right strings. A release from before Lem's terminals left tmux was
+   and `release-promote.sh` print both commands with the right strings. A promotion signs the
+   candidate's `install.sh` again: the bytes are the same, the trusted comment names the stable
+   version. A release from before Lem's terminals left tmux was
    `lem-release v2`: build such a release from its own tree, and sign it with its own line.
 
    minisign writes `lem-release.txt.minisig` and `install.sh.minisig` next to the files. (The
@@ -187,13 +213,20 @@ Both log that reason (the check as a warning on its run); `release-build.sh` rec
    scripts/release-publish.sh vX.Y.Z SHA            # --not-latest for a patch of an older line
    ```
 
-   **A release candidate** is the same four steps with a tag `vX.Y.Z-rc.N`
+   For a promotion it first checks the directory against the candidate again, as GitHub serves it
+   now: the candidate's signed manifest, with the version changed and nothing else, is the one in
+   the directory, and the files are the ones `PROMOTED` records. The default notes say which
+   candidate's files the release is.
+
+   **A release candidate** is published the same way, from its own directory
    (`scripts/release-publish.sh vX.Y.Z-rc.N SHA`). The script always publishes it as a GitHub
    pre-release that is not the latest release, and refuses `--latest`: the installer and
    `lem update` keep taking the stable release. lem.gg stays on the stable release too.
 
 5. **After publication**, `release-verify.yml` checks the release as shipped on a fresh
-   runner.
+   runner: for a stable release with a candidate, that every file is the candidate's
+   (`scripts/release/promoted.sh`), and that the shipped `lem`, beside the release's signed
+   manifest, names the release's version and commit.
 
 6. **lem.gg**, for a stable release (never a candidate): until this step, `https://lem.gg/install.sh`
    still installs the previous release. In a checkout of the homepage repository
