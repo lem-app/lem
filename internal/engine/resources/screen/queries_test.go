@@ -11,8 +11,10 @@ import (
 )
 
 // What the machine answers a program's queries, and what it never claims: each query on a
-// screen of its own, its answer exactly.
+// screen of its own, its answer exactly. The screens share a pool: a pool compiles the module,
+// which under the race detector takes seconds.
 func TestQueryAnswers(t *testing.T) {
+	p := livePool(t, Limits{})
 	page := &PageColours{{0xd0, 0xd0, 0xd0}, {0x10, 0x20, 0x30}, {0xff, 0x80, 0x00}}
 	for i := range 16 {
 		page[3+i] = [3]byte{byte(i), byte(2 * i), byte(3 * i)}
@@ -57,8 +59,10 @@ func TestQueryAnswers(t *testing.T) {
 		{"OSC 7501 cut short", "\x1b]7501;?\x18", "", false},
 		{"a program's own colour wins", "\x1b]11;rgb:01/02/03\x07\x1b]11;?\x07", "\x1b]11;rgb:0101/0202/0303\x07", true},
 	} {
-		p := NewPool(Limits{})
-		s, _ := p.New(80, 24)
+		s, err := p.New(80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if c.colours {
 			s.SetColours(page)
 		}
@@ -66,7 +70,7 @@ func TestQueryAnswers(t *testing.T) {
 		if got := string(s.Effects().Reply); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
-		p.Close()
+		s.Close()
 	}
 }
 
