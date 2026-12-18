@@ -389,6 +389,9 @@ export class ResourceFrame {
     // connection this frame still has.
     async onPrepare() {
         this.teardown('closed');
+        // No fingerprint, so no permit is minted for a frame that would only answer failed: the
+        // dashboard's wait for it ends as a failed connection.
+        if (this.broken) return;
         const gen = ++this.preparing;
         const PC = this.rtc.RTCPeerConnection;
         const cert = await PC.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
@@ -743,8 +746,9 @@ export class ResourceFrame {
     }
 
     // Ends the connection, if there is one, and says so (display only).
-    // The page cannot show what it connects to: its connection ends as failed, and every offer
-    // after is answered failed, so the dashboard shows the failure rather than an open connection.
+    // The page cannot show what it connects to: its connection ends as failed, a prepare after
+    // gets no fingerprint and an offer after is answered failed, so the dashboard shows the
+    // failure rather than an open connection.
     fail() {
         this.broken = true;
         this.teardown('failed');

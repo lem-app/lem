@@ -211,6 +211,17 @@ test('a frame that failed answers every offer failed and makes no connection', a
     assert.ok(!s.types().includes('answer'));
 });
 
+test('a frame that failed answers a prepare with no fingerprint, so no permit is asked for', async () => {
+    const s = setup();
+    s.send(initFor('terminal'));
+    await settle();
+    s.frame.fail();
+    s.send({ v: 1, t: 'prepare' });
+    await settle();
+    assert.ok(!s.types().includes('fp'));
+    assert.equal(FakePC.instances.length, 0, 'no certificate made');
+});
+
 test('prepare reports the certificate fingerprint from a throwaway offer', async () => {
     const s = await ready();
     const fp = s.posted.find((p) => p.msg.t === 'fp');

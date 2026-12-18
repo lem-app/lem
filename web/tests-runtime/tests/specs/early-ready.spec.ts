@@ -83,11 +83,24 @@ for (const HOLD of [1500, 4000]) {
   });
 }
 
-test('xterm.js does not load: the terminal shows the connection failed, not open', async ({ page }) => {
+// Failed at once where no permit was asked for yet; where one was, after the dashboard's relay
+// fallback (15 s, which the frame's word does not hasten) and its wait for a fingerprint (10 s),
+// which a broken frame never sends. Never open on the way.
+test('xterm.js does not load: the terminal never shows open, and shows the connection failed', async ({ page }) => {
+  test.setTimeout(60_000);
   await setGlobalHooks(['refuse-xterm']);
   await signIn(page);
   await open(page, RES.termA, { expectOpen: false });
-  await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed', { timeout: 20_000 });
+  const seen = new Set<string>();
+  const until = Date.now() + 35_000;
+  let status = '';
+  while (Date.now() < until && status !== 'failed') {
+    status = (await tab(page, RES.termA).getAttribute('data-status')) ?? '';
+    seen.add(status);
+    await page.waitForTimeout(200);
+  }
+  expect([...seen], 'never open').not.toContain('open');
+  expect(status).toBe('failed');
   await page.waitForTimeout(2_000);
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'failed');
 });

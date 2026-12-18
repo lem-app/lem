@@ -1829,27 +1829,19 @@ export class TripTimes {
 // The keys are not kept in the queue: at most one focus is held, and it is given only if this
 // window still has the focus at the bind and has not lost it since. One the person has moved on
 // from would take the keys from wherever they went, and the dashboard's focus guard would say so.
-// More than EARLY.held calls before the bind: the page is taken as broken (overflow).
-export const EARLY = Object.freeze({ held: 32 });
-
+// Of each other kind only the latest is held, where it last came: a later look, copy, prepare,
+// offer or session supersedes the one before (a session ends before the next begins). So what is
+// held is bounded by the kinds, however long the terminal takes to build and however often the
+// dashboard reconnects meanwhile.
 export class EarlyHooks {
-    constructor({ overflow = () => {} } = {}) {
+    constructor() {
         this.real = null;
-        this.held = [];
+        this.held = new Map();
         this.focus = false;
-        this.overflow = overflow;
-        this.over = false;
         const hold = (name) => (...args) => {
             if (this.real !== null) return this.real[name]?.(...args);
-            if (this.over) return undefined;
-            if (this.held.length >= EARLY.held) {
-                this.over = true;
-                this.held = [];
-                this.focus = false;
-                this.overflow();
-                return undefined;
-            }
-            this.held.push([name, args]);
+            this.held.delete(name);
+            this.held.set(name, args);
             return undefined;
         };
         this.hooks = {
@@ -1858,7 +1850,7 @@ export class EarlyHooks {
             onCopy: hold('onCopy'),
             onFocus: (...args) => {
                 if (this.real !== null) return this.real.onFocus?.(...args);
-                if (!this.over) this.focus = true;
+                this.focus = true;
                 return undefined;
             },
             onWheel: (...args) => this.real?.onWheel?.(...args),
@@ -1867,7 +1859,7 @@ export class EarlyHooks {
             onSession: hold('onSession'),
             onSessionEnd: (...args) => {
                 if (this.real !== null) return this.real.onSessionEnd?.(...args);
-                this.held = this.held.filter(([n]) => n !== 'onSession');
+                this.held.delete('onSession');
                 return undefined;
             },
             onStreamFrame: (...args) => this.real?.onStreamFrame?.(...args),
@@ -1881,13 +1873,13 @@ export class EarlyHooks {
         this.focus = false;
     }
 
-    // Once: the held calls go to real in the order they came, then the held focus if this window
-    // still has it (hasFocus), then every call goes straight to real. After an overflow, never.
+    // Once: the held calls go to real in the order they last came, then the held focus if this
+    // window still has it (hasFocus), then every call goes straight to real.
     bind(real, hasFocus) {
-        if (this.real !== null || this.over) return;
+        if (this.real !== null) return;
         this.real = real;
         const held = this.held;
-        this.held = [];
+        this.held = new Map();
         for (const [name, args] of held) real[name]?.(...args);
         const focus = this.focus;
         this.focus = false;
@@ -1905,7 +1897,7 @@ function main() {
         if (e !== undefined) console.error('[term] the terminal could not be built:', e);
         frame?.fail();
     };
-    const early = new EarlyHooks({ overflow: () => broken(new Error('too much came before the terminal was built')) });
+    const early = new EarlyHooks();
     addEventListener('blur', () => early.blurred());
     frame = new ResourceFrame({
         kind: 'terminal',
@@ -1916,8 +1908,6 @@ function main() {
     });
     trip.reached('ready', performance.now());
     if (!frame.start()) return;
-    // xterm.js and its addons are the document's classic scripts: all run, or failed, by
-    // DOMContentLoaded.
     const build = () => {
         try {
             if (typeof Terminal === 'undefined') throw new Error('xterm.js did not load');
@@ -1926,8 +1916,35 @@ function main() {
             broken(e);
         }
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build, { once: true });
-    else build();
+    const parsed = document.readyState !== 'loading' ? Promise.resolve()
+        : new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+    Promise.all([runScripts(VENDOR.map((v) => new URL(v, import.meta.url).href)), parsed]).then(build, broken);
+}
+
+// xterm.js and its addons, beside this file; term.html preloads them. Run here, after the frame
+// has said it is ready, never as the document's own scripts (term.html says why).
+export const VENDOR = Object.freeze([
+    './vendor/xterm-6.0.0/lib/xterm.js',
+    './vendor/addon-fit-0.11.0/lib/addon-fit.js',
+    './vendor/addon-webgl-0.19.0/lib/addon-webgl.js',
+    './vendor/addon-search-0.16.0/lib/addon-search.js',
+    './vendor/addon-web-links-0.12.0/lib/addon-web-links.js',
+    './vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js',
+]);
+
+// Classic scripts, run in the order given (async false); settles once each has run or failed to
+// load. xterm.js missing is checked by the build; an addon missing is not fatal: term.js does
+// without it.
+function runScripts(urls) {
+    const one = (src) => new Promise((resolve) => {
+        const el = document.createElement('script');
+        el.async = false;
+        el.src = src;
+        el.onload = () => resolve(true);
+        el.onerror = () => resolve(false);
+        document.head.append(el);
+    });
+    return Promise.all(urls.map(one)).then(() => undefined);
 }
 
 function terminal(frame, trip, early) {

@@ -12,7 +12,7 @@ import {
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
-    TRIP, Durations, TripTimes, EarlyHooks, EARLY,
+    TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
     LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
 } from '../term.js';
@@ -1381,13 +1381,20 @@ test('EarlyHooks: a held focus is given only if the window kept the focus: never
     assert.equal(n, 1);
 });
 
-test('EarlyHooks: past EARLY.held calls before the bind, the page is broken: overflow once, nothing given after', () => {
-    let over = 0;
-    const e = new EarlyHooks({ overflow: () => over++ });
-    for (let i = 0; i < EARLY.held + 5; i++) e.hooks.onLook({ i });
-    e.hooks.onFocus();
-    assert.equal(over, 1);
+test('EarlyHooks: of each kind only the latest is held, where it last came, however many reconnects before the bind', () => {
+    const e = new EarlyHooks();
+    e.hooks.onInit({ i: 1 });
+    for (let i = 0; i < 200; i++) {
+        e.hooks.onPrepare(i);
+        e.hooks.onOffer(i + 0.5);
+        e.hooks.onSession(`s${i}`);
+        e.hooks.onLook({ i });
+        if (i < 199) e.hooks.onSessionEnd();
+    }
+    assert.ok(e.held.size <= 7, `held ${e.held.size}`);
     const got = [];
-    e.bind({ onLook: () => got.push('look'), onFocus: () => got.push('focus') }, () => true);
-    assert.deepEqual(got, []);
+    const real = {};
+    for (const n of ['onInit', 'onLook', 'onPrepare', 'onOffer', 'onSession']) real[n] = (...a) => got.push([n, ...a]);
+    e.bind(real, () => true);
+    assert.deepEqual(got, [['onInit', { i: 1 }], ['onPrepare', 199], ['onOffer', 199.5], ['onSession', 's199'], ['onLook', { i: 199 }]]);
 });
