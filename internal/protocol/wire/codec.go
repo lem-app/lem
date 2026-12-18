@@ -151,7 +151,7 @@ func init() {
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
 		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"status", FrameStatus{}},
-		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"look", FrameLook{}},
+		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"look", FrameLook{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
 	}

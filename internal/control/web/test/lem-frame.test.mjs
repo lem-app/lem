@@ -325,6 +325,26 @@ test('timings_ask: a terminal answers each with its figures, after init, from it
     }
 });
 
+test('files: a terminal opens its panel after init, from its origin only; an app never', async () => {
+    for (const kind of ['terminal', 'app']) {
+        let asked = 0;
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onFiles: () => { asked++; } } });
+        s.send({ v: 1, t: 'files' });
+        await settle();
+        assert.equal(asked, 0, 'before init');
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send({ v: 1, t: 'files' }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'files' }, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'files', path: '/etc' });
+        await settle();
+        assert.equal(asked, 0, 'another origin, another source, or not in the schema');
+        s.send({ v: 1, t: 'files' });
+        await settle();
+        assert.equal(asked, kind === 'terminal' ? 1 : 0);
+    }
+});
+
 test('a frame left inert by its init answers no ping', async () => {
     const s = setup();
     s.send(initFor('other-machine', 'app'));

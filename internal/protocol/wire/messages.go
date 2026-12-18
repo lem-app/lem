@@ -1007,6 +1007,8 @@ type FramePing struct{ FrameEnvelope }
 
 type FramePong struct{ FrameEnvelope }
 
+type FrameFiles struct{ FrameEnvelope }
+
 type FrameWheel struct {
 	FrameEnvelope
 	X     int   `json:"x"`

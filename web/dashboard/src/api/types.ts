@@ -677,6 +677,7 @@ export type FrameOut =
   | { v: 1; t: 'focus' }
   | { v: 1; t: 'ping' }
   | { v: 1; t: 'timings_ask'; reset?: boolean }
+  | { v: 1; t: 'files' }
   | {
       v: 1;
       t: 'wheel';

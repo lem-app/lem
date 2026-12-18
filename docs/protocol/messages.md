@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 24 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 32 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 33 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **135** | | |
+| **total** | **136** | | |
 
 ## control
 
@@ -165,6 +165,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `timings_ask` | D→frame | a terminal's: D asks for its speed figures, at most one a second while the user has its Terminal details open; reset true drops the figures first. The frame answers each with one timings. It grants nothing | `reset?` boolean | — |
 | `look` | D→frame | a terminal's: this browser's terminal appearance changed (a setting, the device turning light or dark, a preview while the user chooses): the frame draws by it at once, and tells the machine its new colours where the stream takes them. A change of font, size, line height, weight or padding measures the grid again once the changes stop, so the program is told one size, not one at every step. init carries the same, so the first frame is drawn in it | `look` `term_look` | — |
 | `wheel` | D→frame | a terminal's: the user turned the wheel over the pane's cover, which is over a frame without the keys: the frame turns it at that point as if it had been turned there. It gives no keys: typing stays where it is. x and y are in the frame, dx and dy how far, in hundredths of the event's own unit, towards the right and the end, or with left and up the other way; unit its deltaMode; wx and wy how much its wheelDelta is, where the browser has one. D sends it for a trusted event only, and none with Ctrl (the browser's zoom) | `x` integer 0..100000; `y` integer 0..100000; `dx` integer 0..10000000; `dy` integer 0..10000000; `unit` integer 0..2; `wx?` integer 0..1000000; `wy?` integer 0..1000000; `left?` boolean; `up?` boolean; `shift?` boolean; `alt?` boolean | — |
+| `files` | D→frame | a terminal's: the user chose Files in its pane's menu. The frame opens its Files panel and takes the keys for it, but only on the owner's typing stream whose SYN reply offers listings (list); otherwise it says it cannot. It carries nothing and grants nothing: what the panel may list is the engine's to decide | none | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — |
@@ -436,7 +437,8 @@ a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
 on a view), `"files":true` the page may put files on the machine through it (the owner's control
 stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
-shown, and `"read":true` it may read a file through it (below); empty, none of them.
+shown, `"read":true` it may read a file through it and `"list":true` list a folder (below); empty,
+none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -500,6 +502,20 @@ size when opened, then, when bytes is true, that many bytes of DATs, and a FIN: 
 meanwhile is read to that size. bytes is true for `"whole":true`, a download, and otherwise only up
 to 5 MiB: past it the viewer offers the download alone. The engine sends a DAT only while the
 connection holds under 128 KiB not yet sent, so the terminal's output waits behind no more of a file.
+
+SYN `{"type":"list","resource":<trm_ id>[,"path"]}`, no other member, lists one folder through
+the terminal, for the same permit only and only where the terminal's SYN reply said `"list":true`:
+the Files panel. No path is the folder of the terminal's program in front, `"~"` the user's home,
+and any other path is absolute; one that has a control or format character, or U+FFFD, is
+`invalid_argument`. No link is followed anywhere on the way (home itself is opened as the system
+names it): a link is `unsupported`, as is anything but a folder; no permission is
+`permission_denied`, no such folder `not_found`. The engine answers an empty SYN, then a JSON
+document as DATs, and a FIN: `{"path","home","entries":[{"name","kind","size","mtime"}],"more","unnamed"}`,
+path the folder's own absolute path, kind `dir`, `file`, `link` or `other`, size a file's bytes (0
+for the rest), mtime seconds since 1970. Each name is looked at itself: a link is said to be one,
+never where it points. A name that is not UTF-8 or has a control or format character is left out
+and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more is true. The engine sends
+a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
 ### Terminal stream: a snapshot stream
 

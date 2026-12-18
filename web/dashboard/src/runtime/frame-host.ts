@@ -258,6 +258,14 @@ export class FrameHost implements FrameHostLike {
     this.give(this.inited);
   }
 
+  // A terminal's Files panel, chosen from its pane's menu: the frame takes the keys for it, and
+  // opens it only where its own stream may list folders.
+  files(): void {
+    if (this.kind !== 'terminal' || !this.inited) return;
+    this.give(false);
+    this.post({ v: 1, t: 'files' });
+  }
+
   rearm(): void {
     if (this.inited) this.post({ v: 1, t: 'focus' });
   }

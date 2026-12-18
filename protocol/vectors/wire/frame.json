@@ -711,6 +711,45 @@
       "ok": true
     },
     {
+      "id": "files-ok",
+      "name": "files",
+      "json": "{\"v\":1,\"t\":\"files\"}",
+      "ok": true
+    },
+    {
+      "id": "files-unknown-member",
+      "name": "files",
+      "json": "{\"v\":1,\"t\":\"files\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "files-missing-v",
+      "name": "files",
+      "json": "{\"t\":\"files\"}",
+      "ok": false
+    },
+    {
+      "id": "files-missing-t",
+      "name": "files",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "files-case-folded-duplicate",
+      "name": "files",
+      "json": "{\"v\":1,\"t\":\"files\",\"T\":\"files\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "files-other-version",
+      "name": "files",
+      "json": "{\"v\":2,\"t\":\"files\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -2615,6 +2654,13 @@
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"files\":5,\"host\":\"x\"}}",
       "ok": false,
       "note": "the opening carries its four steps' numbers only, never what was typed or shown"
+    },
+    {
+      "id": "files-path",
+      "name": "files",
+      "json": "{\"v\":1,\"t\":\"files\",\"path\":\"/etc\"}",
+      "ok": false,
+      "note": "files carries nothing: the panel starts at the terminal's folder, which the engine says"
     },
     {
       "id": "timings-ask-number",
