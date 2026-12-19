@@ -25,7 +25,7 @@ const listeners = new Set<() => void>();
 const cache = new Map<string, { raw: string | null; prefs: ViewPrefs }>();
 
 function read(userId: string): ViewPrefs {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = pageStorage()?.getItem(viewKey(userId)) ?? null;
   } catch {

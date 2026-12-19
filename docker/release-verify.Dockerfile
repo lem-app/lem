@@ -4,7 +4,7 @@
 # The publication gate: a failing verification fails the build, and
 # scripts/release-publish.sh uploads nothing.
 
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS verify
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS verify
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 WORKDIR /src
 COPY src/go.mod src/go.sum ./

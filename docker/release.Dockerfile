@@ -6,7 +6,7 @@
 # scripts/release-build.sh.
 
 # The digest docker/go.Dockerfile pins.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS src
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS src
 ARG LEM_VERSION
 ARG LEM_COMMIT
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=mod LC_ALL=C TZ=UTC
@@ -32,7 +32,7 @@ COPY --from=src /w/src /w/src
 WORKDIR /w/src/web/dashboard
 RUN pnpm install --frozen-lockfile --silent && pnpm exec vite build && pnpm exec vite build --config vite.admin.config.ts
 
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS package
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS package
 ARG LEM_VERSION
 ARG LEM_COMMIT
 RUN : >/etc/lem-release-builder
