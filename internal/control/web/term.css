@@ -290,61 +290,61 @@ body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { displa
 }
 
 /* The Files panel: over the right of the pane, which keeps its size; on a phone the whole frame.
-   Under the viewer, which opens over it. */
+   Under the viewer, which opens over it. Its colours and font are the terminal's (useLook). */
 .lem-files {
     position: fixed; top: 0; right: 0; bottom: 0; z-index: 18; display: flex; flex-direction: column;
     width: min(360px, 100%); box-sizing: border-box;
-    background: #161616; color: #ddd; border-left: 1px solid #444; box-shadow: -4px 0 16px rgba(0, 0, 0, 0.5);
-    font: 13px -apple-system, system-ui, sans-serif;
+    background: var(--files-bg); color: var(--files-text); border-left: 1px solid var(--files-line);
+    box-shadow: -4px 0 16px rgba(0, 0, 0, 0.3); font: var(--files-size) var(--files-font);
 }
 .lem-files[hidden] { display: none; }
 /* What the panel is told (a folder refused, a download that failed) shows over it. */
 body:has(.lem-files:not([hidden])) .lem-note { z-index: 19; }
 .lem-files-bar {
     flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: 44px;
-    padding: 0 4px; box-sizing: border-box; background: #1c1c1c; border-bottom: 1px solid #333;
+    padding: 0 4px; box-sizing: border-box; background: var(--files-bar); border-bottom: 1px solid var(--files-line);
 }
 .lem-files-name {
     flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-    direction: rtl; text-align: left; color: #eee;
-    font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace;
+    direction: rtl; text-align: left;
 }
 .lem-files-name bdi { direction: ltr; unicode-bidi: isolate; }
 .lem-files-bar button, .lem-files-get {
     flex: none; min-width: 36px; height: 36px; margin: 0; padding: 0 8px; border: 0; border-radius: 4px;
-    font: 18px -apple-system, system-ui, sans-serif; color: #ddd; background: none; cursor: pointer;
+    font: 18px -apple-system, system-ui, sans-serif; color: inherit; background: none; cursor: pointer;
 }
-.lem-files-bar button:hover:not(:disabled), .lem-files-get:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
-.lem-files-bar button:disabled { color: #555; cursor: default; }
+.lem-files-bar button:hover:not(:disabled), .lem-files-get:hover:not(:disabled) { background: var(--files-hover); }
+.lem-files-bar button:disabled { color: var(--files-off); cursor: default; }
 .lem-files-filter {
     flex: none; margin: 8px; height: 32px; box-sizing: border-box; padding: 4px 8px;
-    font: 16px -apple-system, system-ui, sans-serif; color: #fff; background: #0d0d0d;
-    border: 1px solid #444; border-radius: 4px; outline: none;
+    font: 16px var(--files-font); color: inherit; background: var(--files-bg);
+    border: 1px solid var(--files-line); border-radius: 4px; outline: none;
 }
-.lem-files-filter:focus { border-color: #4c9aff; }
+.lem-files-filter::placeholder { color: var(--files-muted); opacity: 1; }
+.lem-files-filter:focus { border-color: var(--files-accent); }
 .lem-files-list { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .lem-files-row { display: flex; align-items: center; min-width: 0; padding-right: 4px; }
 .lem-files-open {
     flex: 1 1 auto; display: flex; align-items: baseline; gap: 8px; min-width: 0; height: 32px; margin: 0;
-    padding: 0 8px 0 12px; border: 0; background: none; color: #ddd; text-align: left; cursor: pointer;
-    font: 13px Menlo, Monaco, "DejaVu Sans Mono", monospace;
+    padding: 0 8px 0 12px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer;
+    font: inherit;
 }
-.lem-files-open:hover:not(:disabled), .lem-files-open:focus-visible { background: rgba(255, 255, 255, 0.07); outline: none; }
-.lem-files-open:focus-visible { box-shadow: inset 2px 0 0 #4c9aff; }
+.lem-files-open:hover:not(:disabled), .lem-files-open:focus-visible { background: var(--files-hover); outline: none; }
+.lem-files-open:focus-visible { box-shadow: inset 2px 0 0 var(--files-accent); }
 .lem-files-open:disabled { cursor: default; }
 .lem-files-entry {
     flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     unicode-bidi: isolate;
 }
-.lem-files-row[data-kind="dir"] .lem-files-entry { color: #8ab4f8; }
+.lem-files-row[data-kind="dir"] .lem-files-entry { color: var(--files-accent); }
 .lem-files-row[data-dot] .lem-files-entry, .lem-files-row[data-kind="link"] .lem-files-entry,
-.lem-files-row[data-kind="other"] .lem-files-entry { opacity: 0.55; }
+.lem-files-row[data-kind="other"] .lem-files-entry { color: var(--files-muted); }
 .lem-files-meta {
-    flex: none; color: #888; font: 11px -apple-system, system-ui, sans-serif; white-space: nowrap;
+    flex: none; color: var(--files-muted); font-size: calc(var(--files-size) - 2px); white-space: nowrap;
 }
 .lem-files-get { font-size: 15px; line-height: 1; min-width: 32px; height: 32px; }
 .lem-files-gap { flex: none; width: 32px; }
-.lem-files-note { flex: none; margin: 0; padding: 8px 12px 12px; color: #999; }
+.lem-files-note { flex: none; margin: 0; padding: 8px 12px 12px; color: var(--files-muted); }
 .lem-files-note[hidden] { display: none; }
 @media (max-width: 599px) {
     .lem-files { width: 100%; border-left: 0; padding-top: env(safe-area-inset-top); }
