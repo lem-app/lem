@@ -1,0 +1,661 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const (
+	termA = "trm_A"
+	termB = "trm_B"
+	begin = `{"t":"begin","session":{"agent":"claude-code","version":"2","id":"s1","cwd":"/w"}}`
+	live  = `{"t":"live"}`
+)
+
+type rig struct {
+	t    *testing.T
+	hub  *Hub
+	sock string
+	on   atomic.Bool
+
+	mu   sync.Mutex
+	term string
+	err  error
+	log  bytes.Buffer
+}
+
+func shortDir(t *testing.T) string {
+	t.Helper()
+	// Short: a socket's path is limited to about a hundred bytes.
+	root, err := os.MkdirTemp("", "ag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return root
+}
+
+func newRig(t *testing.T, mod func(*Config)) *rig {
+	t.Helper()
+	r := &rig{t: t, sock: filepath.Join(shortDir(t), "run", "agent.sock"), term: termA}
+	r.on.Store(true)
+	r.hub = NewHub(r.on.Load)
+	cfg := Config{Hub: r.hub, Socket: r.sock, apart: true,
+		Terminal: func(_ context.Context, pid int) (string, error) {
+			if pid != os.Getppid() {
+				t.Errorf("asked whose process %d is, not %d", pid, os.Getppid())
+			}
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.term, r.err
+		},
+		Logf: func(f string, a ...any) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			fmt.Fprintf(&r.log, f+"\n", a...)
+		}}
+	if mod != nil {
+		mod(&cfg)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, cfg) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	})
+	r.until("the socket", func() bool {
+		c, err := net.Dial("unix", r.sock)
+		return err == nil && c.Close() == nil
+	})
+	return r
+}
+
+func (r *rig) fail(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+}
+
+func (r *rig) until(what string, f func() bool) {
+	r.t.Helper()
+	for end := time.Now().Add(10 * time.Second); !f(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			r.t.Fatalf("never came: %s", what)
+		}
+	}
+}
+
+type conn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (r *rig) dial() *conn {
+	r.t.Helper()
+	c, err := net.Dial("unix", r.sock)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	return &conn{Conn: c, r: bufio.NewReader(c)}
+}
+
+func (c *conn) say(lines ...string) {
+	for _, l := range lines {
+		_, _ = c.Write([]byte(l + "\n"))
+	}
+}
+
+func (c *conn) hears() string {
+	l, _ := c.r.ReadString('\n')
+	return strings.TrimSpace(l)
+}
+
+// ended waits for the engine to end the link, which it must do without a word more.
+func (c *conn) ended(t *testing.T) {
+	t.Helper()
+	b, err := io.ReadAll(c.r)
+	if len(b) > 0 || err != nil && strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("the link was not ended: %q, %v", b, err)
+	}
+}
+
+func (r *rig) link(lines ...string) *conn {
+	r.t.Helper()
+	c := r.dial()
+	c.say(`{"t":"hello","v":1}`)
+	if got := c.hears(); got != `{"t":"linked"}` {
+		r.t.Fatalf("hello was answered %q", got)
+	}
+	c.say(lines...)
+	return c
+}
+
+func event(s string) string { return `{"t":"event","event":` + s + `}` }
+
+func msg(id, text string, done bool) string {
+	return event(fmt.Sprintf(`{"kind":"message","id":%q,"at":1,"role":"assistant","text":%q,"done":%v}`, id, text, done))
+}
+
+type page struct {
+	t   *testing.T
+	sub *Sub
+}
+
+func (r *rig) page(term, epoch string, seq uint64) *page {
+	p := &page{r.t, r.hub.Subscribe(term, epoch, seq)}
+	r.t.Cleanup(p.sub.Close)
+	return p
+}
+
+// whole is what a page that opens now is sent.
+func (r *rig) whole() []map[string]any {
+	r.t.Helper()
+	p := r.page(termA, "", 0)
+	defer p.sub.Close()
+	return p.until("ready")
+}
+
+func (r *rig) linked() {
+	r.t.Helper()
+	r.until("the session", func() bool { return r.whole()[0]["session"] != nil })
+}
+
+func (p *page) next() map[string]any {
+	p.t.Helper()
+	timer := time.AfterFunc(10*time.Second, p.sub.Close)
+	defer timer.Stop()
+	l, err := p.sub.Next()
+	if err != nil {
+		p.t.Fatalf("the page was sent no more: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(l, &m); err != nil || l[len(l)-1] != '\n' || bytes.Count(l, []byte("\n")) != 1 {
+		p.t.Fatalf("not a line of JSON: %q", l)
+	}
+	return m
+}
+
+func (p *page) until(kind string) []map[string]any {
+	p.t.Helper()
+	var out []map[string]any
+	for {
+		m := p.next()
+		out = append(out, m)
+		if m["kind"] == kind {
+			return out
+		}
+	}
+}
+
+// What the plugin says reaches a page as it is said, in order and numbered; a page that comes
+// later is sent the same, whole; one that comes back, only what changed.
+func TestSessionReachesPages(t *testing.T) {
+	r := newRig(t, nil)
+	p := r.page(termA, "", 0)
+	if got := p.until("ready"); len(got) != 2 || got[0]["session"] != nil {
+		t.Fatalf("with no agent: %v", got)
+	}
+	c := r.link(begin, event(`{"kind":"message","id":"u1","at":1,"role":"user","text":"old","done":true,"source":"terminal"}`), live)
+	got := p.until("ready")
+	if len(got) != 3 || got[0]["session"].(map[string]any)["cwd"] != "/w" || got[0]["resumed"] != false || got[1]["text"] != "old" {
+		t.Fatalf("the history: %v", got)
+	}
+	epoch := got[0]["epoch"].(string)
+	c.say(msg("a1", "one ", false), event(`{"kind":"delta","id":"a1","text":"two <b>"}`))
+	if m := p.next(); m["kind"] != "message" || m["done"] != false || m["text"] != "one " {
+		t.Fatalf("%v", m)
+	}
+	if m := p.next(); m["kind"] != "delta" || m["text"] != "two <b>" || m["seq"] != float64(3) {
+		t.Fatalf("%v", m)
+	}
+	if late := r.whole(); len(late) != 4 || late[2]["text"] != "one two <b>" || late[2]["done"] != false {
+		t.Fatalf("a late page: %v", late)
+	}
+	c.say(event(`{"kind":"tool","id":"t1","at":2,"name":"Bash","input":{"command":"ls"},"state":"running"}`),
+		event(`{"kind":"result","id":"t1","state":"done","text":"out","patch":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,"lines":["-a","+b"]}]}`),
+		event(`{"kind":"state","status":"waiting","waiting_for":"permission"}`))
+	p.until("state")
+	back := r.page(termA, epoch, 3).until("ready")
+	if len(back) != 5 || back[0]["resumed"] != true || back[1]["state"] != "done" || back[2]["kind"] != "result" || back[3]["status"] != "waiting" {
+		t.Fatalf("a page that came back: %v", back)
+	}
+	if other := r.page(termB, "", 0).until("ready"); other[0]["session"] != nil {
+		t.Fatalf("another terminal's page: %v", other)
+	}
+	// The plugin starts over: a new epoch, shown only once whole, and an old place in it is void.
+	c.say(begin, msg("a2", "new", true), live)
+	if got = p.until("ready"); got[0]["epoch"] == epoch || len(got) != 3 {
+		t.Fatalf("started over: %v", got)
+	}
+	if again := r.page(termA, epoch, 5).until("ready"); again[0]["resumed"] != false || len(again) != 3 {
+		t.Fatalf("a page with an old epoch: %v", again)
+	}
+	_ = c.Close()
+	if got = p.until("ready"); got[0]["session"] != nil || len(got) != 2 {
+		t.Fatalf("after the agent's end: %v", got)
+	}
+}
+
+// Nothing of a session is in the log: only the terminal and why a link ended.
+func TestLogHasNothingOfTheSession(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(strings.Replace(begin, "/w", "/SECRET", 1), msg("SECRET1", "SECRET", true), live, event(`{"kind":"SECRET"}`))
+	c.ended(t)
+	r.until("the end in the log", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return strings.Contains(r.log.String(), "ended: malformed event")
+	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !strings.Contains(r.log.String(), termA) || strings.Contains(r.log.String(), "SECRET") {
+		t.Errorf("the log: %s", r.log.String())
+	}
+}
+
+// Of two agents in one terminal the one linked last is shown, then the other.
+func TestTheLastLinkedIsShown(t *testing.T) {
+	r := newRig(t, nil)
+	r.link(begin, msg("a", "first", true), live)
+	r.linked()
+	p := r.page(termA, "", 0)
+	p.until("ready")
+	two := r.link(begin, msg("b", "second", true), live)
+	if got := p.until("ready"); got[1]["text"] != "second" {
+		t.Fatalf("after the second's start: %v", got)
+	}
+	_ = two.Close()
+	if got := p.until("ready"); got[1]["text"] != "first" {
+		t.Fatalf("after the second's end: %v", got)
+	}
+}
+
+// Planted attacks: a link that says anything but what the protocol has is ended, and nothing
+// after it is taken.
+func TestMalformedEndsTheLink(t *testing.T) {
+	r := newRig(t, nil)
+	for name, line := range map[string]string{
+		"not JSON":              `{"t":`,
+		"two values":            `{"t":"live"} {"t":"live"}`,
+		"unknown line":          `{"t":"do"}`,
+		"unknown member":        `{"t":"live","terminal":"trm_B"}`,
+		"no event":              `{"t":"event"}`,
+		"no such kind":          event(`{"kind":"start"}`),
+		"unknown event member":  event(`{"kind":"state","status":"idle","html":"<b>"}`),
+		"a number of its own":   event(`{"kind":"state","status":"idle","seq":9}`),
+		"another kind's member": event(`{"kind":"state","status":"idle","text":"x"}`),
+		"bad id":                event(`{"kind":"message","id":"a b","role":"user","text":"x","done":true}`),
+		"long id":               event(`{"kind":"message","id":"` + strings.Repeat("a", 129) + `","role":"user","text":"x","done":true}`),
+		"bad agent":             event(`{"kind":"message","id":"a","role":"user","text":"x","done":true,"agent":"<b>"}`),
+		"no text":               event(`{"kind":"message","id":"a","role":"user","done":true}`),
+		"text not a text":       event(`{"kind":"message","id":"a","role":"user","text":{"a":1},"done":true}`),
+		"bad role":              event(`{"kind":"message","id":"a","role":"system","text":"x","done":true}`),
+		"bad state":             event(`{"kind":"tool","id":"t","name":"Bash","state":"allowed"}`),
+		"long delta":            event(`{"kind":"delta","id":"a","text":"` + strings.Repeat("a", maxText+1) + `"}`),
+		"delta to a tool":       event(`{"kind":"delta","id":"tool","text":"x"}`),
+		"result of a message":   event(`{"kind":"result","id":"msg","state":"done","text":"x"}`),
+		"live twice":            live,
+	} {
+		c := r.link(begin, event(`{"kind":"tool","id":"tool","name":"Bash","state":"running"}`), msg("msg", "x", false), live)
+		r.linked()
+		p := r.page(termA, "", 0)
+		p.until("ready")
+		c.say(line, msg("after", "AFTER", true))
+		c.ended(t)
+		if got := p.next(); got["kind"] != "start" || got["session"] != nil {
+			t.Errorf("%s: the page was sent %v", name, got)
+		}
+		p.sub.Close()
+	}
+	// Before a begin there is no account to add to.
+	for _, line := range []string{msg("a", "x", true), live, `{"t":"begin"}`,
+		`{"t":"begin","session":{"agent":"x y","version":"","id":"a","cwd":"/"}}`} {
+		r.link(line).ended(t)
+	}
+}
+
+// A line without an end is not gathered for ever.
+func TestLineTooLongEndsTheLink(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(begin, live)
+	go func() { _, _ = c.Write(bytes.Repeat([]byte("a"), MaxLine+1)) }()
+	c.ended(t)
+}
+
+// What is too long to keep is cut and says so, and a session keeps no more than its bound.
+func TestBounds(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(begin, live)
+	r.linked()
+	p := r.page(termA, "", 0)
+	p.until("ready")
+	c.say(msg("long", strings.Repeat("é", maxText), true))
+	if m := p.next(); m["cut"] != true || len(m["text"].(string)) != maxText {
+		t.Fatalf("cut %v at %d", m["cut"], len(m["text"].(string)))
+	}
+	c.say(event(`{"kind":"tool","id":"t","name":"Write","input":"` + strings.Repeat("a", maxInput) + `","state":"running"}`))
+	if m := p.next(); m["cut"] != true || m["input"] != nil {
+		t.Fatalf("a long input: cut %v", m["cut"])
+	}
+	// A message that grows past its bound is sent once more, cut, and then no more of it.
+	c.say(msg("grows", strings.Repeat("a", maxText-1), false), event(`{"kind":"delta","id":"grows","text":"bcd"}`),
+		event(`{"kind":"delta","id":"grows","text":"efg"}`), event(`{"kind":"state","status":"idle"}`))
+	if got := p.until("state"); len(got) != 3 || got[1]["cut"] != true || !strings.HasSuffix(got[1]["text"].(string), "ab") {
+		t.Fatalf("a message that outgrew its bound: %d events", len(got))
+	}
+	for i := 0; i < 100; i++ {
+		c.say(msg(fmt.Sprint("m", i), strings.Repeat("a", maxText), true))
+		p.until("message")
+	}
+	all, size := r.whole(), 0
+	for _, m := range all {
+		s, _ := m["text"].(string)
+		size += len(s)
+	}
+	if size > maxSession || all[0]["cut"] != true || all[len(all)-3]["id"] != "m99" {
+		t.Fatalf("a session of %d bytes kept, cut %v, last %v", size, all[0]["cut"], all[len(all)-3]["id"])
+	}
+}
+
+// A page that takes nothing is let go, and neither the link nor another page waits for it.
+func TestSlowPageIsLetGo(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(begin, live)
+	r.linked()
+	slow, quick := r.page(termA, "", 0), r.page(termA, "", 0)
+	quick.until("ready")
+	for i := 0; i < 2*maxBehind/maxText; i++ {
+		c.say(msg("m", strings.Repeat("a", maxText), true))
+		quick.until("message")
+	}
+	if _, err := slow.sub.Next(); err != ErrBehind {
+		t.Fatalf("the slow page: %v", err)
+	}
+}
+
+// The directory keeps other users out; were it opened up, the kernel's word on who connected
+// does.
+func TestOtherUserIsRefused(t *testing.T) {
+	r := newRig(t, nil)
+	di, err1 := os.Stat(filepath.Dir(r.sock))
+	si, err2 := os.Stat(r.sock)
+	if err1 != nil || err2 != nil || di.Mode().Perm() != 0o700 || si.Mode().Perm() != 0o600 {
+		t.Fatalf("the directory %v, the socket %v (%v, %v)", di, si, err1, err2)
+	}
+	stranger := os.Getuid() + 1
+	r = newRig(t, func(c *Config) { c.uid = &stranger })
+	c := r.dial()
+	c.say(`{"t":"hello","v":1}`)
+	c.ended(t)
+}
+
+// A directory others may enter is not served in.
+func TestOpenDirectoryIsRefused(t *testing.T) {
+	dir := shortDir(t)
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := Serve(ctx, Config{Hub: NewHub(func() bool { return true }), Socket: filepath.Join(dir, "agent.sock")}); err == nil {
+		t.Fatal("served in a directory open to others")
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	r := newRig(t, nil)
+	r.fail(ErrNoTerminal)
+	if got := r.dial().hears(); got != `{"t":"no","code":"no_terminal"}` {
+		t.Fatalf("a process in no terminal: %q", got)
+	}
+	r.fail(io.ErrUnexpectedEOF)
+	if got := r.dial().hears(); got != `{"t":"no","code":"busy"}` {
+		t.Fatalf("a holder that does not answer: %q", got)
+	}
+	r.fail(nil)
+	c := r.dial()
+	c.say(`{"t":"hello","v":2}`)
+	if got := c.hears(); got != `{"t":"no","code":"version"}` {
+		t.Fatalf("another version: %q", got)
+	}
+	_ = c.Close()
+	// The refused connections may take a moment to be gone.
+	r.until("the most links", func() bool {
+		c := r.dial()
+		c.say(`{"t":"hello","v":1}`)
+		return c.hears() == `{"t":"no","code":"busy"}`
+	})
+}
+
+// The helper has a session of its own, so the terminal is that of the process that started it;
+// one further up counts for nothing.
+func TestTerminalIsTheParents(t *testing.T) {
+	above, _, _ := status(os.Getppid())
+	for pid, want := range map[int]string{os.Getppid(): `{"t":"linked"}`, above: `{"t":"no","code":"no_terminal"}`} {
+		r := newRig(t, func(cfg *Config) {
+			cfg.Terminal = func(_ context.Context, p int) (string, error) {
+				if p == pid {
+					return termA, nil
+				}
+				return "", ErrNoTerminal
+			}
+		})
+		c := r.dial()
+		c.say(`{"t":"hello","v":1}`)
+		if got := c.hears(); got != want {
+			t.Errorf("the terminal of process %d: %q, not %q", pid, got, want)
+		}
+	}
+}
+
+// Planted: a command an agent runs asks for a link as the agent's plugin does. It is refused
+// while the plugin has its own, and what it says is not read; once that one has ended, or its
+// helper was stopped and says nothing, another may link.
+func TestOneLinkAnAgent(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.apart, c.silence = false, 400*time.Millisecond })
+	again := func() (*conn, string) {
+		c := r.dial()
+		c.say(`{"t":"hello","v":1}`)
+		return c, c.hears()
+	}
+	first := r.link(begin, once("mine"), live)
+	r.linked()
+	for i := 0; i < 5; i++ {
+		c, got := again()
+		if got != `{"t":"no","code":"busy"}` {
+			t.Fatalf("a second link: %q", got)
+		}
+		c.say(begin, once("IMPOSTOR"), live)
+		first.say(`{"t":"alive"}`)
+		time.Sleep(150 * time.Millisecond)
+	}
+	if got := r.whole(); got[1]["text"] != "mine" {
+		t.Fatalf("shown: %v", got)
+	}
+	// Open, and silent.
+	var second *conn
+	r.until("a link after a silent one", func() bool {
+		c, got := again()
+		second = c
+		return got == `{"t":"linked"}`
+	})
+	_ = second.Close()
+	r.until("a link after one that ended", func() bool { _, got := again(); return got == `{"t":"linked"}` })
+}
+
+func once(text string) string { return msg("m", text, true) }
+
+// Switched off, no one links and what there is ends, with nothing more taken or passed on.
+func TestSwitchedOff(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(begin, msg("a", "x", true), live)
+	r.linked()
+	p := r.page(termA, "", 0)
+	r.on.Store(false)
+	c.say(msg("b", "SECRET", true))
+	if l, err := p.sub.Next(); err != ErrOff {
+		t.Fatalf("passed on while off: %q, %v", l, err)
+	}
+	c.ended(t)
+	// With nothing said, the link and the page still end.
+	r.on.Store(true)
+	c = r.link(begin, live)
+	r.linked()
+	p = r.page(termA, "", 0)
+	p.until("ready")
+	r.on.Store(false)
+	if _, err := p.sub.Next(); err != ErrOff && err != nil {
+		t.Fatalf("a quiet page: %v", err)
+	}
+	c.ended(t)
+	if got := r.dial().hears(); got != `{"t":"no","code":"off"}` {
+		t.Fatalf("a link while off: %q", got)
+	}
+}
+
+// told is what the helper tells the plugin.
+type told chan string
+
+func (l told) Write(p []byte) (int, error) {
+	l <- strings.TrimSpace(string(p))
+	return len(p), nil
+}
+
+func (l told) want(t *testing.T, s string) {
+	t.Helper()
+	select {
+	case got := <-l:
+		if got != s {
+			t.Fatalf("the plugin was told %q, not %q", got, s)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the plugin was never told %q", s)
+	}
+}
+
+func runLink(t *testing.T, sock string, waiting int) (in *io.PipeWriter, out told, done chan struct{}) {
+	r, w := io.Pipe()
+	out, done = make(told, 64), make(chan struct{})
+	go func() {
+		defer close(done)
+		Link{Socket: sock, Min: 5 * time.Millisecond, Max: 20 * time.Millisecond, Alive: 100 * time.Millisecond, Waiting: waiting}.Run(context.Background(), r, out)
+	}()
+	t.Cleanup(func() {
+		_ = w.Close()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the helper outlived its plugin")
+		}
+	})
+	return w, out, done
+}
+
+func beginN(n int) string {
+	return strings.Replace(begin, `"begin",`, fmt.Sprintf(`"begin","n":%d,`, n), 1)
+}
+
+// The helper carries the plugin's lines, drops those of an earlier link, and links again after
+// the engine ended one.
+func TestLinkCarriesAndRelinks(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.silence = 500 * time.Millisecond })
+	in, out, _ := runLink(t, r.sock, 0)
+	out.want(t, `{"t":"linked","n":1}`)
+	// Quiet for longer than the engine would bear, were it not told this end lives.
+	time.Sleep(700 * time.Millisecond)
+	say := func(s string) { _, _ = io.WriteString(in, s+"\n") }
+	say(msg("stale", "STALE", true))
+	say(beginN(7))
+	say(beginN(1))
+	say(msg("a", "x", true))
+	say(live)
+	r.until("the session", func() bool { g := r.whole(); return len(g) == 3 && g[1]["text"] == "x" })
+	// A line the engine would end the link for is dropped here, and the link kept.
+	say(strings.Repeat("a", MaxLine+10))
+	say(msg("b", "y", true))
+	r.until("the next", func() bool { return len(r.whole()) == 4 })
+	say(`nonsense`)
+	out.want(t, `{"t":"unlinked"}`)
+	out.want(t, `{"t":"linked","n":2}`)
+	say(msg("c", "before its begin", true))
+	say(beginN(2))
+	say(live)
+	r.until("the new one", func() bool { g := r.whole(); return len(g) == 2 && g[0]["session"] != nil })
+}
+
+// An engine that takes the link and then reads nothing: the plugin's lines are still taken as
+// fast as they come, and the link is dropped once its bound waits.
+func TestHungEngineNeverHoldsThePlugin(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hung := make(chan struct{})
+	go func() {
+		defer close(hung)
+		var held []net.Conn
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				for _, c := range held {
+					_ = c.Close()
+				}
+				return
+			}
+			held = append(held, c)
+			_, _ = c.Write([]byte("{\"t\":\"linked\"}\n"))
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close(); <-hung })
+	in, out, _ := runLink(t, sock, 1<<20)
+	out.want(t, `{"t":"linked","n":1}`)
+	wrote := make(chan struct{})
+	go func() {
+		defer close(wrote)
+		_, _ = io.WriteString(in, beginN(1)+"\n")
+		line := msg("a", strings.Repeat("a", 60<<10), true) + "\n"
+		for i := 0; i < 200; i++ {
+			_, _ = io.WriteString(in, line)
+		}
+	}()
+	select {
+	case <-wrote:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the plugin waits for the engine")
+	}
+	out.want(t, `{"t":"unlinked"}`)
+	out.want(t, `{"t":"linked","n":2}`)
+}
+
+// Where no link can ever be, the helper ends.
+func TestLinkEndsWhereItCannotWork(t *testing.T) {
+	r := newRig(t, nil)
+	r.fail(ErrNoTerminal)
+	_, _, done := runLink(t, r.sock, 0)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the helper goes on in no terminal")
+	}
+}

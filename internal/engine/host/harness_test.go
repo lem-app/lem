@@ -35,6 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -565,6 +566,10 @@ func parallel(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	if sock := os.Getenv(agentLinkEnv); sock != "" {
+		agent.Link{Socket: sock}.Run(context.Background(), os.Stdin, os.Stdout)
+		os.Exit(0)
+	}
 	code := m.Run()
 	if testCA.dir != "" {
 		_ = os.RemoveAll(testCA.dir)
@@ -895,6 +900,8 @@ type harnessOpts struct {
 	// it taken away.
 	real   bool
 	faults []resources.Fault
+	// With real: the account's agent view, and the engine takes agents' links (agentSock).
+	agents *atomic.Bool
 }
 
 type harness struct {

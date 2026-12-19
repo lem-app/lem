@@ -48,6 +48,11 @@ type Resources interface {
 	// listing's JSON document.
 	ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) ([]byte, error)
 
+	// Whether the owner's pages may ask for a terminal's agent, and such a page's reading of it
+	// (resources.OpenAgent).
+	HasAgents() bool
+	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)
+
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
 
@@ -73,6 +78,13 @@ type FileRead interface {
 	io.ReadCloser
 	Info() (path, home string, size int64, bytes bool)
 	Done() <-chan struct{}
+}
+
+// AgentRead is a page's reading of a terminal's agent: whole lines of JSON, until an error.
+type AgentRead interface {
+	Next() ([]byte, error)
+	Done() <-chan struct{}
+	Close()
 }
 
 type AppUpstream interface {
@@ -119,6 +131,7 @@ const (
 	StreamFolder    StreamType = "folder"
 	StreamRead      StreamType = "read"
 	StreamList      StreamType = "list"
+	StreamAgent     StreamType = "agent"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -204,6 +217,16 @@ func (r managerResources) ListFolder(ctx context.Context, l *protocol.Connection
 		return nil, err
 	}
 	return fl.JSON(), nil
+}
+
+func (r managerResources) HasAgents() bool { return r.m.HasAgents() }
+
+func (r managerResources) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error) {
+	s, err := r.m.OpenAgent(l, ref, epoch, seq)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error) {

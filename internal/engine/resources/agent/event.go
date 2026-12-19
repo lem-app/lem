@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Package agent is the engine's end of a coding agent's session that runs in one of its
+// terminals: what the agent's plugin says of the session comes in over a socket private to the
+// user, is checked, kept in memory and handed to the pages that may read it. None of it is
+// written to a file, a log line or the control plane.
+package agent
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"unicode/utf8"
+
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// What is taken of one session. A text past its limit is cut and says so; a line past its own
+// ends the link it came on.
+const (
+	// MaxLine is the longest line either way on the socket, and of one event to a page.
+	MaxLine = wire.MaxAgentLine
+
+	maxText    = wire.MaxAgentText
+	maxResult  = wire.MaxAgentResult
+	maxInput   = wire.MaxAgentInput
+	maxPatch   = wire.MaxAgentInput
+	maxID      = 128
+	maxName    = 256
+	maxField   = 4096
+	maxSession = wire.MaxAgentSession
+	maxItems   = wire.MaxAgentItems
+	// What an item costs beside its texts.
+	itemCost = 512
+)
+
+// Event is one event as a page is sent it, and, less its number, as the plugin sends it.
+type Event struct {
+	Kind string `json:"kind"`
+	Seq  uint64 `json:"seq,omitempty"`
+	ID   string `json:"id,omitempty"`
+	At   int64  `json:"at,omitempty"`
+
+	// message, delta, result
+	Role string  `json:"role,omitempty"`
+	Text *string `json:"text,omitempty"`
+	Done *bool   `json:"done,omitempty"`
+	// Whose words a user's message is.
+	Source string `json:"source,omitempty"`
+
+	// tool, result
+	Name  string          `json:"name,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
+	State string          `json:"state,omitempty"`
+	Patch []Hunk          `json:"patch,omitempty"`
+
+	// The tool whose subagent an item is of; the subagent itself where the tool is not known.
+	Agent string `json:"agent,omitempty"`
+	Cut   bool   `json:"cut,omitempty"`
+
+	// state
+	Status     string `json:"status,omitempty"`
+	WaitingFor string `json:"waiting_for,omitempty"`
+	Model      string `json:"model,omitempty"`
+}
+
+// Hunk is one piece of a change to a file, as a unified diff has it.
+type Hunk struct {
+	OldStart int      `json:"oldStart"`
+	OldLines int      `json:"oldLines"`
+	NewStart int      `json:"newStart"`
+	NewLines int      `json:"newLines"`
+	Lines    []string `json:"lines"`
+}
+
+// Session says which agent it is and where it runs.
+type Session struct {
+	Agent   string `json:"agent"`
+	Version string `json:"version"`
+	ID      string `json:"id"`
+	Cwd     string `json:"cwd"`
+}
+
+// start opens a stream, and comes again whenever the session changes. Session is null when no
+// agent runs. Can names the actions the session takes: none yet.
+type start struct {
+	Kind    string   `json:"kind"`
+	Epoch   string   `json:"epoch"`
+	Resumed bool     `json:"resumed"`
+	Cut     bool     `json:"cut"`
+	Can     []string `json:"can"`
+	Session *Session `json:"session"`
+}
+
+var errEvent = errors.New("malformed event")
+
+func validID(s string) bool {
+	if s == "" || len(s) > maxID {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == ':') {
+			return false
+		}
+	}
+	return true
+}
+
+func oneOf(s string, of ...string) bool {
+	for _, o := range of {
+		if s == o {
+			return true
+		}
+	}
+	return false
+}
+
+// decode reads exactly one JSON value into v and refuses a member v does not have.
+func decode(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil {
+		return errEvent
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errEvent
+	}
+	return nil
+}
+
+// encode is v on a line of its own.
+func encode(v any) []byte {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(v) // every type here encodes
+	return b.Bytes()
+}
+
+func cutText(s string, n int) (string, bool) {
+	if len(s) <= n {
+		return s, false
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n], true
+}
+
+// cut holds the text to n bytes.
+func (e *Event) cut(n int) {
+	if t, cut := cutText(*e.Text, n); cut {
+		e.Text, e.Cut = &t, true
+	}
+}
+
+// check refuses an event that is not of a kind the plugin sends, or lacks or exceeds what that
+// kind has, and cuts its texts.
+func (e *Event) check() error {
+	ok := false
+	// What is left once the kind's own members are taken out must be nothing.
+	rest := *e
+	rest.Kind = ""
+	switch e.Kind {
+	case "message":
+		rest.ID, rest.At, rest.Role, rest.Text, rest.Done, rest.Source, rest.Agent, rest.Cut = "", 0, "", nil, nil, "", "", false
+		ok = validID(e.ID) && oneOf(e.Role, "user", "assistant", "thinking") && e.Text != nil && e.Done != nil &&
+			(e.Source == "" || e.Role == "user" && oneOf(e.Source, "terminal", "lem", "other"))
+		if ok {
+			e.cut(maxText)
+		}
+	case "delta":
+		rest.ID, rest.Text = "", nil
+		ok = validID(e.ID) && e.Text != nil && len(*e.Text) <= maxText
+	case "tool":
+		rest.ID, rest.At, rest.Name, rest.Input, rest.State, rest.Agent, rest.Cut = "", 0, "", nil, "", "", false
+		ok = validID(e.ID) && e.Name != "" && len(e.Name) <= maxName &&
+			oneOf(e.State, "writing", "running", "done", "failed", "refused", "stopped")
+		if len(e.Input) > maxInput {
+			e.Input, e.Cut = nil, true
+		}
+	case "result":
+		rest.ID, rest.State, rest.Text, rest.Patch, rest.Cut = "", "", nil, nil, false
+		ok = validID(e.ID) && e.Text != nil && oneOf(e.State, "done", "failed", "refused", "stopped")
+		if ok {
+			e.cut(maxResult)
+		}
+		if patchSize(e.Patch) > maxPatch {
+			e.Patch, e.Cut = nil, true
+		}
+	case "state":
+		rest.Status, rest.WaitingFor, rest.Model = "", "", ""
+		ok = oneOf(e.Status, "idle", "busy", "waiting") && len(e.Model) <= maxName &&
+			(e.WaitingFor == "" || e.Status == "waiting" && oneOf(e.WaitingFor, "permission", "input", "dialog"))
+	}
+	if !ok || e.At < 0 || e.Agent != "" && !validID(e.Agent) || !rest.empty() {
+		return errEvent
+	}
+	return nil
+}
+
+func (e *Event) empty() bool {
+	return e.Kind == "" && e.Seq == 0 && e.ID == "" && e.At == 0 && e.Role == "" && e.Text == nil && e.Done == nil &&
+		e.Source == "" && e.Name == "" && e.Input == nil && e.State == "" && e.Patch == nil && e.Agent == "" && !e.Cut &&
+		e.Status == "" && e.WaitingFor == "" && e.Model == ""
+}
+
+func patchSize(p []Hunk) int {
+	n := 0
+	for _, h := range p {
+		n += 64
+		for _, l := range h.Lines {
+			n += len(l) + 4
+		}
+	}
+	return n
+}
+
+func (s *Session) check() error {
+	if s == nil || !validID(s.Agent) || !validID(s.ID) || len(s.Version) > maxName || s.Cwd == "" || len(s.Cwd) > maxField {
+		return errEvent
+	}
+	return nil
+}

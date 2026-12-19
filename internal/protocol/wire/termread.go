@@ -16,3 +16,16 @@ const (
 	MaxListEntries = 2000
 	MaxListBytes   = 512 << 10
 )
+
+// The "agent" stream's bounds (catalogue.go): the longest line, what is kept of a message's
+// text, of a result's and of a tool's input or change, what is kept of a session, and what may
+// wait for a page.
+const (
+	MaxAgentLine    = 1 << 20
+	MaxAgentText    = 128 << 10
+	MaxAgentResult  = 64 << 10
+	MaxAgentInput   = 64 << 10
+	MaxAgentSession = 8 << 20
+	MaxAgentItems   = 4000
+	MaxAgentBehind  = 4 << 20
+)

@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package agent
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"sync"
+
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// What may wait for a page beyond what it was sent at its start. One that falls further behind
+// is let go, and asks again from where it was.
+const maxBehind = wire.MaxAgentBehind
+
+var (
+	// ErrOff ends a page's reading when the account may not have the agent view any more.
+	ErrOff = errors.New("agent: off")
+	// ErrBehind ends the reading of a page that does not take what it is sent.
+	ErrBehind = errors.New("agent: the page is too far behind")
+	// ErrClosed is what Next gives after Close.
+	ErrClosed = errors.New("agent: closed")
+
+	errOrder = errors.New("event out of order")
+)
+
+// Hub has the sessions of this machine's terminals and the pages that read them.
+type Hub struct {
+	on func() bool
+
+	mu    sync.Mutex
+	terms map[string]*terminal
+}
+
+// terminal is what the hub has of one terminal. The session linked last is the one shown; when
+// it ends, the one before it is.
+type terminal struct {
+	sessions []*session
+	subs     map[*Sub]struct{}
+}
+
+// NewHub makes a hub that passes on nothing while on says no.
+func NewHub(on func() bool) *Hub { return &Hub{on: on, terms: map[string]*terminal{}} }
+
+// item is a message, or a tool's call with its result.
+type item struct {
+	seq    uint64
+	ev     Event
+	result *Event
+	// The text of a message still being written.
+	buf  []byte
+	size int
+}
+
+// session is one link's account of its agent. All under the hub's lock.
+type session struct {
+	h    *Hub
+	term string
+
+	// Its history is whole, and pages may read it.
+	live  bool
+	who   Session
+	epoch string
+	cut   bool
+	seq   uint64
+	size  int
+	// In order of arrival; dropped from the front.
+	order []*item
+	byID  map[string]*item
+	state *Event
+}
+
+func (h *Hub) terminal(id string) *terminal {
+	t := h.terms[id]
+	if t == nil {
+		t = &terminal{subs: map[*Sub]struct{}{}}
+		h.terms[id] = t
+	}
+	return t
+}
+
+func (h *Hub) tidy(id string) {
+	if t := h.terms[id]; t != nil && len(t.sessions) == 0 && len(t.subs) == 0 {
+		delete(h.terms, id)
+	}
+}
+
+// shown is the session a terminal's pages read; nil for none.
+func (t *terminal) shown() *session {
+	for i := len(t.sessions) - 1; i >= 0; i-- {
+		if t.sessions[i].live {
+			return t.sessions[i]
+		}
+	}
+	return nil
+}
+
+// begin adds a session to a terminal: its history follows, then goLive.
+func (h *Hub) begin(term string, who Session, cut bool) *session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := &session{h: h, term: term, who: who, epoch: newEpoch(), cut: cut, byID: map[string]*item{}}
+	t := h.terminal(term)
+	t.sessions = append(t.sessions, s)
+	return s
+}
+
+func (s *session) end() {
+	h := s.h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.terms[s.term]
+	if t == nil {
+		return
+	}
+	was := t.shown()
+	for i, o := range t.sessions {
+		if o == s {
+			t.sessions = append(t.sessions[:i:i], t.sessions[i+1:]...)
+			break
+		}
+	}
+	if now := t.shown(); now != was {
+		t.restart(now)
+	}
+	h.tidy(s.term)
+}
+
+func newEpoch() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// goLive shows the session to the terminal's pages.
+func (s *session) goLive() error {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	if s.live {
+		return errOrder
+	}
+	s.live = true
+	t := s.h.terms[s.term]
+	if t.shown() == s {
+		t.restart(s)
+	}
+	return nil
+}
+
+// restart sends every page of the terminal session s from its start; nil for none.
+func (t *terminal) restart(s *session) {
+	for sub := range t.subs {
+		sub.put(snapshot(s, "", 0), false)
+	}
+}
+
+// snapshot is what a page is sent first: everything, or what changed since it was sent seq of
+// the same epoch.
+func snapshot(s *session, epoch string, seq uint64) [][]byte {
+	st := start{Kind: "start", Can: []string{}, Epoch: "0000000000000000"}
+	if s == nil {
+		return [][]byte{encode(st), encode(Event{Kind: "ready"})}
+	}
+	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
+	st.Resumed = epoch == s.epoch && seq <= s.seq
+	if !st.Resumed {
+		seq = 0
+	}
+	out := [][]byte{encode(st)}
+	for _, it := range s.order {
+		if it.seq > seq {
+			out = append(out, it.lines()...)
+		}
+	}
+	if s.state != nil && s.state.Seq > seq {
+		out = append(out, encode(s.state))
+	}
+	return append(out, encode(Event{Kind: "ready"}))
+}
+
+func (it *item) lines() [][]byte {
+	ev := it.ev
+	ev.Seq = it.seq
+	if it.buf != nil {
+		t := string(it.buf)
+		ev.Text = &t
+	}
+	out := [][]byte{encode(ev)}
+	if it.result != nil {
+		r := *it.result
+		r.Seq = it.seq
+		out = append(out, encode(r))
+	}
+	return out
+}
+
+// event takes one checked event of the plugin's.
+func (s *session) event(e Event) error {
+	h := s.h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s.seq++
+	e.Seq = s.seq
+	switch e.Kind {
+	case "state":
+		s.state = &e
+	case "message", "tool":
+		it := s.byID[e.ID]
+		if it == nil {
+			it = &item{}
+			s.byID[e.ID] = it
+			s.order = append(s.order, it)
+		} else if it.ev.Kind != e.Kind {
+			return errOrder
+		}
+		it.seq, it.ev, it.buf = e.Seq, e, nil
+		if e.Kind == "message" && !*e.Done {
+			it.buf = []byte(*e.Text)
+		}
+		s.weigh(it)
+	case "delta":
+		it := s.byID[e.ID]
+		if it == nil {
+			// Of an item dropped for room, or before the history began.
+			return nil
+		}
+		if it.ev.Kind != "message" || it.buf == nil {
+			return errOrder
+		}
+		if it.ev.Cut {
+			return nil
+		}
+		it.seq = e.Seq
+		if room := maxText - len(it.buf); len(*e.Text) > room {
+			t, _ := cutText(*e.Text, room)
+			it.buf = append(it.buf, t...)
+			it.ev.Cut = true
+			s.weigh(it)
+			s.pass(it.lines()...)
+			return nil
+		}
+		it.buf = append(it.buf, *e.Text...)
+		s.weigh(it)
+	case "result":
+		it := s.byID[e.ID]
+		if it == nil {
+			return nil
+		}
+		if it.ev.Kind != "tool" {
+			return errOrder
+		}
+		it.seq, it.result, it.ev.State = e.Seq, &e, e.State
+		s.weigh(it)
+	}
+	s.pass(encode(e))
+	return nil
+}
+
+// weigh counts item it anew and drops the oldest items past the session's bounds.
+func (s *session) weigh(it *item) {
+	n := itemCost + len(it.buf) + len(it.ev.Input)
+	if it.buf == nil && it.ev.Text != nil {
+		n += len(*it.ev.Text)
+	}
+	if it.result != nil {
+		n += len(*it.result.Text) + patchSize(it.result.Patch)
+	}
+	s.size += n - it.size
+	it.size = n
+	for len(s.order) > 1 && (s.size > maxSession || len(s.order) > maxItems) {
+		old := s.order[0]
+		s.order[0] = nil
+		s.order = s.order[1:]
+		delete(s.byID, old.ev.ID)
+		s.size -= old.size
+		s.cut = true
+	}
+}
+
+// pass sends lines to the terminal's pages when this is the session they read.
+func (s *session) pass(lines ...[]byte) {
+	t := s.h.terms[s.term]
+	if !s.live || t.shown() != s {
+		return
+	}
+	for sub := range t.subs {
+		sub.put(lines, true)
+	}
+}
+
+// Sub is one page's reading of a terminal's agent.
+type Sub struct {
+	h    *Hub
+	term string
+	wake chan struct{}
+	done chan struct{}
+
+	// Under the hub's lock.
+	lines [][]byte
+	// How many lines at the front are a session's start, and the bytes of the rest.
+	first, behind int
+	err           error
+}
+
+// Subscribe opens a page's reading of terminal term, from what it was last sent: epoch "" for
+// everything.
+func (h *Hub) Subscribe(term, epoch string, seq uint64) *Sub {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.terminal(term)
+	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	t.subs[sub] = struct{}{}
+	sub.put(snapshot(t.shown(), epoch, seq), false)
+	return sub
+}
+
+// put adds lines for the page, counted against what may wait for it or, for a session's start,
+// in place of all that still waits.
+func (sub *Sub) put(lines [][]byte, counted bool) {
+	if sub.err != nil {
+		return
+	}
+	if !counted {
+		sub.lines, sub.first, sub.behind = lines, len(lines), 0
+	} else {
+		for _, l := range lines {
+			sub.behind += len(l)
+		}
+		sub.lines = append(sub.lines, lines...)
+		if sub.behind > maxBehind {
+			sub.lines, sub.err = nil, ErrBehind
+		}
+	}
+	select {
+	case sub.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Next waits for lines for the page.
+func (sub *Sub) Next() ([]byte, error) {
+	for {
+		sub.h.mu.Lock()
+		if sub.err != nil {
+			err := sub.err
+			sub.h.mu.Unlock()
+			return nil, err
+		}
+		if len(sub.lines) > 0 {
+			l := sub.lines[0]
+			sub.lines[0] = nil
+			sub.lines = sub.lines[1:]
+			if sub.first > 0 {
+				sub.first--
+			} else {
+				sub.behind -= len(l)
+			}
+			sub.h.mu.Unlock()
+			if !sub.h.on() {
+				return nil, ErrOff
+			}
+			return l, nil
+		}
+		sub.h.mu.Unlock()
+		<-sub.wake
+	}
+}
+
+// Done is closed when the reading was ended by Close, or by the switch.
+func (sub *Sub) Done() <-chan struct{} { return sub.done }
+
+// Close ends the reading; it may be called more than once.
+func (sub *Sub) Close() { sub.fail(ErrClosed) }
+
+func (sub *Sub) fail(err error) {
+	sub.h.mu.Lock()
+	defer sub.h.mu.Unlock()
+	if sub.err == nil {
+		sub.err = err
+	}
+	sub.lines = nil
+	if t := sub.h.terms[sub.term]; t != nil {
+		if _, there := t.subs[sub]; there {
+			delete(t.subs, sub)
+			close(sub.done)
+		}
+		sub.h.tidy(sub.term)
+	}
+	select {
+	case sub.wake <- struct{}{}:
+	default:
+	}
+}
+
+// off ends every page's reading: the account may not have the agent view any more.
+func (h *Hub) off() {
+	h.mu.Lock()
+	var subs []*Sub
+	for _, t := range h.terms {
+		for sub := range t.subs {
+			subs = append(subs, sub)
+		}
+	}
+	h.mu.Unlock()
+	for _, sub := range subs {
+		sub.fail(ErrOff)
+	}
+}

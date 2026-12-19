@@ -143,14 +143,19 @@ func (m *Manager) TerminalFolder(ctx context.Context, l *protocol.ConnectionLeas
 	return m.terminalFolder(ctx, l, ref)
 }
 
-func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref) (folder, home string, err error) {
+// admitOwner admits the owner's typing permit of terminal ref and no one else's.
+func (m *Manager) admitOwner(l lease, ref protocol.Ref) error {
 	g, live := l.Grant()
-	_, err = m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+	_, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
 	if err == nil && (g.Principal != m.cfg.Owner || g.Via != "") {
 		err = resource.NotFound()
 	}
 	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
-	if err != nil {
+	return err
+}
+
+func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref) (folder, home string, err error) {
+	if err := m.admitOwner(l, ref); err != nil {
 		return "", "", err
 	}
 	f, ok := m.terminals.(folderer)

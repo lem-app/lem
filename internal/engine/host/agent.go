@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package host
+
+import (
+	"encoding/json"
+	"errors"
+	"regexp"
+	"sync"
+	"time"
+
+	swsp "github.com/lem-app/lem/internal/engine/protocol"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
+	"github.com/lem-app/lem/internal/engine/session"
+	"github.com/lem-app/lem/internal/engine/streamtype"
+	"github.com/lem-app/lem/internal/protocol"
+)
+
+// A stream of type "agent" reads the coding agent that runs in a terminal, for the owner's
+// typing permit only (router.go):
+//
+//	{"type":"agent","resource":"trm_…","v":1[,"from":{"epoch":"0123456789abcdef","seq":812}]}
+//
+// The engine answers {"v":1}, then its DATs are one run of bytes: JSON objects, each on a line
+// of its own. "from" is what the page was last sent. The page sends nothing: what it sends is
+// refused.
+type agentHandler struct {
+	hc  *hostConn
+	ref protocol.Ref
+
+	mu sync.Mutex
+	r  AgentRead
+}
+
+var _ streamtype.ResetHandler = (*agentHandler)(nil)
+
+func (h *agentHandler) Type() string           { return string(StreamAgent) }
+func (h *agentHandler) OnConnect(string) error { return nil }
+
+var agentEpoch = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+func parseAgentSYN(payload []byte) (epoch string, seq uint64, ok bool) {
+	m, err := protocol.ParseStrictObject(payload)
+	if err != nil || string(m["v"]) != "1" {
+		return "", 0, false
+	}
+	for k := range m {
+		switch k {
+		case "type", "resource", "v", "from":
+		default:
+			return "", 0, false
+		}
+	}
+	raw, there := m["from"]
+	if !there {
+		return "", 0, true
+	}
+	f, err := protocol.ParseStrictObject(raw)
+	if err != nil || len(f) != 2 || json.Unmarshal(f["epoch"], &epoch) != nil || !agentEpoch.MatchString(epoch) ||
+		string(f["seq"]) == "null" || json.Unmarshal(f["seq"], &seq) != nil {
+		return "", 0, false
+	}
+	return epoch, seq, true
+}
+
+var errAgentInput = &session.Refusal{Code: "invalid_argument", Message: stepSixMessages["invalid_argument"]}
+
+func (h *agentHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error {
+	epoch, seq, ok := parseAgentSYN(payload)
+	if !ok {
+		return errAgentInput
+	}
+	r, err := h.hc.a.cfg.Resources.OpenAgent(h.hc.lease, h.ref, epoch, seq)
+	if err != nil {
+		return refusalFor(err)
+	}
+	h.mu.Lock()
+	h.r = r
+	h.mu.Unlock()
+	if s.WriteSYN([]byte(`{"v":1}`)) != nil {
+		r.Close()
+		return nil
+	}
+	go pumpAgent(s, r)
+	return nil
+}
+
+// pumpAgent sends r's lines, each piece only once what the connection has not yet sent is under
+// readBuffered: a terminal's output is never stuck behind its agent's words.
+func pumpAgent(s streamtype.Stream, r AgentRead) {
+	defer r.Close()
+	for {
+		line, err := r.Next()
+		switch {
+		case errors.Is(err, agent.ErrOff):
+			reset(s, refuseNotFound)
+			return
+		case errors.Is(err, agent.ErrBehind):
+			reset(s, &session.Refusal{Code: "unavailable", Message: stepSixMessages["unavailable"]})
+			return
+		case err != nil:
+			_ = s.WriteFIN(nil)
+			return
+		}
+		for len(line) > 0 {
+			for s.BufferedAmount() > readBuffered {
+				select {
+				case <-r.Done():
+					return
+				case <-time.After(readWait):
+				}
+			}
+			n := min(len(line), swsp.MaxChunkSize)
+			if s.WriteDAT(line[:n]) != nil {
+				return
+			}
+			line = line[n:]
+		}
+	}
+}
+
+func (h *agentHandler) close() {
+	h.mu.Lock()
+	r := h.r
+	h.mu.Unlock()
+	if r != nil {
+		r.Close()
+	}
+}
+
+func (h *agentHandler) OnDAT(streamtype.Stream, []byte) error {
+	h.close()
+	return errAgentInput
+}
+
+func (h *agentHandler) OnFIN(streamtype.Stream, []byte) error {
+	h.close()
+	return nil
+}
+
+func (h *agentHandler) OnReset(streamtype.Stream, string, string) { h.close() }

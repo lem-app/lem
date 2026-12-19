@@ -79,6 +79,10 @@ const (
 	holderSock       = "holder.sock"
 	holderLock       = "holder.lock"
 	holderLog        = "holder.log"
+
+	// The engine unit's RuntimeDirectory.
+	engineRuntimeDir = "lem"
+	agentSock        = "agent.sock"
 )
 
 func (l Layout) holderUnit() string {
@@ -104,6 +108,18 @@ func (l Layout) HolderSock() string {
 		return filepath.Join(d, holderSock)
 	}
 	return ""
+}
+
+// AgentSock is where the engine takes the links of coding agents' helpers, in the engine's own
+// runtime directory; "" when this user has none.
+func (l Layout) AgentSock() string {
+	if l.darwin() {
+		return filepath.Join(l.RunDir(), agentSock)
+	}
+	if l.RuntimeDir == "" {
+		return ""
+	}
+	return filepath.Join(l.RuntimeDir, engineRuntimeDir, agentSock)
 }
 
 // Beside the engine's log, and like it never removed by the installer.

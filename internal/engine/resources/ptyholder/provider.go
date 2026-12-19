@@ -248,6 +248,11 @@ func (p *Provider) guestWhole(ctx context.Context, guest bool) int {
 	return GuestWhole
 }
 
+// Whose is the terminal process pid runs in; its errors are the holder's own (CodeOf).
+func (p *Provider) Whose(ctx context.Context, pid int) (string, error) {
+	return p.Client.Whose(ctx, pid)
+}
+
 // TakesFolders says whether the holder can say where a terminal works (Folder).
 func (p *Provider) TakesFolders(ctx context.Context) bool { return p.Client.takesFolders(ctx) }
 

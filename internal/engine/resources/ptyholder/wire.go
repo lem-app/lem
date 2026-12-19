@@ -43,6 +43,8 @@ const (
 	msgStats  byte = 6
 	// The folder a terminal's program in front works in, and the user's home (folderMsg).
 	msgFolder byte = 7
+	// The terminal a process runs in (pidMsg), answered by its idMsg.
+	msgWhose byte = 8
 	// Engine to holder, on a typist's connection only. A viewer's connection has none: any
 	// frame on it after the hello is refused and ends it.
 	// A resize the terminal cannot take changes nothing, and is answered to that typist with a
@@ -152,6 +154,8 @@ type Info struct {
 	Colours bool `json:"colours,omitempty"`
 	// The holder answers msgFolder. One that does not say so is not asked.
 	Folders bool `json:"folders,omitempty"`
+	// The holder answers msgWhose. One that does not say so is not asked.
+	Whose bool `json:"whose,omitempty"`
 }
 
 // The answer to msgFolder: both absolute, as the holder read them.
@@ -165,6 +169,10 @@ type createMsg struct {
 	Cwd  string `json:"cwd,omitempty"`
 	Cols uint16 `json:"cols"`
 	Rows uint16 `json:"rows"`
+}
+
+type pidMsg struct {
+	PID int `json:"pid"`
 }
 
 type idMsg struct {
