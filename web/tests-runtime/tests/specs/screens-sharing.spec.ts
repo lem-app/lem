@@ -454,7 +454,7 @@ test('sharing: a guest in a terminal shared with them', async ({ page }) => {
   await signIn(page);
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${RES.termA.label}` }).click();
-  await expect(page).toHaveURL(`${D}/workspace`);
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces/`));
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   await expect(workspace(page).getByTestId('shared-line')).toContainText('Alice Martin (owner)');
   await shot(page, '50-guest-workspace', { full: false });

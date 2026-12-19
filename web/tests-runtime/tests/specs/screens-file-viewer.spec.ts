@@ -2,7 +2,8 @@
 // Copyright (c) 2025 Lem
 
 // Screenshots for design review, not a test: scripts/preview.sh screens-file-viewer. The viewer a
-// path in a terminal opens, with a text file and with one it cannot show.
+// path in a terminal opens, with a text file, one it cannot show,
+// a Markdown document and JSON.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { clickText } from '../lib/term-hook.ts';
@@ -30,5 +31,26 @@ for (const w of WIDTHS) {
     await barOneRow(f);
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${OUT}/file-viewer-${w}-large.png` });
+    await page.keyboard.press('Escape');
+    for (const [name, path] of [['markdown', './README.md'], ['hostile', './hostile.md']] as const) {
+      await print(f, `\r\n${path}\r\n`, path);
+      await clickText(f, path, { mod: 'Control' });
+      await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
+      await barOneRow(f);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${OUT}/file-viewer-${w}-${name}.png` });
+      if (name === 'hostile') {
+        await f.locator('.lem-md a').first().click();
+        await expect(f.locator('.lem-link-offer')).toBeVisible();
+        await page.screenshot({ path: `${OUT}/file-viewer-${w}-link.png` });
+        await f.locator('.lem-link-offer').getByRole('button', { name: 'Cancel' }).click();
+      }
+      await page.keyboard.press('Escape');
+    }
+    await print(f, '\r\n./data.json\r\n', './data.json');
+    await clickText(f, './data.json', { mod: 'Control' });
+    await f.getByRole('button', { name: 'Rendered', exact: true }).click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${OUT}/file-viewer-${w}-json.png` });
   });
 }
