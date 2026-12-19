@@ -506,7 +506,9 @@ func TestScreenPanicEndsOneTerminal(t *testing.T) {
 	if _, _, err := h.c.Create(ctx(t), termID(), "", 80, 24); err != nil {
 		t.Errorf("a new terminal after one was lost: %v", err)
 	}
-	if s := h.logText(); strings.Contains(s, screenPanic) || !strings.Contains(s, "its screen failed") {
+	// Logged after the terminal is said to be lost: a status does not wait for a log.
+	soon(t, "the log to say that the screen failed", func() bool { return strings.Contains(h.logText(), "its screen failed") })
+	if s := h.logText(); strings.Contains(s, screenPanic) {
 		t.Errorf("the holder's log:\n%s", s)
 	}
 }
@@ -612,11 +614,13 @@ func TestScreenFaults(t *testing.T) {
 		t.Errorf("its subscriber: %v", f.failed())
 	}
 	run(t, tyOther, fOther, `echo still$((1))`, "still1")
+	// Logged after the terminal is said to be lost: a status does not wait for a log.
+	soon(t, "the log to say that the terminal is lost", func() bool { return strings.Contains(h.logText(), "the terminal is lost") })
 	s := h.logText()
 	if strings.Contains(s, screenRestarts) || strings.Contains(s, screenEnds) {
 		t.Errorf("the holder's log holds what the terminal showed:\n%s", s)
 	}
-	if !strings.Contains(s, "begun again empty") || !strings.Contains(s, "the terminal is lost") {
+	if !strings.Contains(s, "begun again empty") {
 		t.Errorf("the holder's log does not say what happened:\n%s", s)
 	}
 }

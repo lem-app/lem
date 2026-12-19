@@ -489,8 +489,16 @@ func TestFailedScreenIsClosed(t *testing.T) {
 	}
 	<-f.done
 	soon(t, "the terminal to be lost", func() bool { _, ti, err := h.c.Status(ctx(t), id); return err == nil && ti.Lost })
-	if n := closed.Load(); n != 1 {
-		t.Errorf("the failed screen was closed %d times", n)
+	// Closed after the terminal is said to be lost, not before: closing can wait for another
+	// terminal's work, and a status does not wait for that.
+	soon(t, "the failed screen to be closed", func() bool { return closed.Load() > 0 })
+	// The shell's end closes the screen of a terminal that still has one. This one's is gone
+	// by then, and is not closed again.
+	soon(t, "the shell's end", func() bool { ti := h.status(id); return ti.ExitCode != nil || ti.Signal != "" })
+	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if n := closed.Load(); n != 1 {
+			t.Fatalf("the failed screen was closed %d times", n)
+		}
 	}
 }
 
