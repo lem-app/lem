@@ -8,7 +8,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { hostLog, watchCsp } from '../lib/rt.ts';
+import { RES, activateFrame, contentFrame, hostLog, resourceFrame, tab, watchCsp } from '../lib/rt.ts';
 import { ask, shell } from '../lib/local-link.ts';
 import { barOneRow, print, viewer } from '../lib/file-viewer.ts';
 import { clickText } from '../lib/term-hook.ts';
@@ -172,6 +172,146 @@ test('a link to the machine asks as the terminal’s own do, and the keys stay o
   await doc(f).getByRole('link', { name: 'the app' }).click();
   await expect(ask(page)).toBeVisible();
   await expect(offer(f)).toBeHidden();
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
+// Longer than a pointer press vouches for a link, so only the key itself can.
+const pressOver = (page: Page) => page.waitForTimeout(1100);
+
+test('Enter on a link to the machine asks as a click does; a scripted, modified or held one does not', async ({ page }) => {
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './README.md');
+  const link = doc(f).getByRole('link', { name: 'the app' });
+  const cancel = ask(page).getByRole('button', { name: /^(Cancel|Dismiss)$/ });
+  const asksNot = async (why: string) => {
+    await page.waitForTimeout(300);
+    await expect(ask(page), why).toHaveCount(0);
+    await expect(offer(f), why).toBeHidden();
+  };
+  await pressOver(page);
+  // The link does not have the focus.
+  await page.keyboard.press('Enter');
+  await asksNot('Enter in the document');
+  const scripted = (type: 'keydown' | 'keyup') =>
+    link.evaluate((a, t) => {
+      a.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true } as KeyboardEventInit));
+    }, type);
+  await link.focus();
+  await scripted('keydown');
+  await scripted('keyup');
+  await asksNot('a scripted Enter');
+  for (const key of ['Space', 'Shift+Enter', 'Control+Enter', 'Alt+Enter', 'Meta+Enter']) {
+    await link.press(key);
+    await asksNot(key);
+  }
+  // Held since before the link had the focus, as the Enter that opened the viewer may be.
+  await f.locator('.lem-viewer-body').focus();
+  await page.keyboard.down('Enter');
+  await link.focus();
+  await page.keyboard.down('Enter');
+  await asksNot('an Enter held since before');
+  await page.keyboard.up('Enter');
+  await asksNot('and let go on the link');
+  // Nor does a scripted press make such a key one of the link's.
+  await f.locator('.lem-viewer-body').focus();
+  await page.keyboard.down('Enter');
+  await link.focus();
+  await scripted('keydown');
+  await page.keyboard.up('Enter');
+  await asksNot('a scripted press under a held key');
+  // The link lost the focus while the key was down, and has it again.
+  await page.keyboard.down('Enter');
+  await f.locator('.lem-viewer-body').focus();
+  await link.focus();
+  await page.keyboard.up('Enter');
+  await asksNot('an Enter the focus left');
+  // Another key came in between.
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Shift');
+  await page.keyboard.up('Enter');
+  await page.keyboard.up('Shift');
+  await asksNot('an Enter with another key');
+
+  await page.keyboard.down('Enter');
+  await scripted('keyup');
+  await page.keyboard.down('Enter');
+  await asksNot('an Enter still down');
+  await page.keyboard.up('Enter');
+  await expect(ask(page)).toContainText(/port 5173/i);
+  await expect(offer(f)).toBeHidden();
+  await cancel.click();
+  await expect(ask(page)).toHaveCount(0);
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
+test('an Enter held on a link to an app never reaches the app', async ({ page, context }) => {
+  // Every key and press each frame takes; the app's page has a button with the focus.
+  await context.addInitScript(() => {
+    const w = window as unknown as { __keys: number };
+    w.__keys = 0;
+    for (const type of ['keydown', 'keyup', 'click']) addEventListener(type, () => w.__keys++, true);
+    addEventListener('DOMContentLoaded', () => {
+      if (document.getElementById('app') === null) return;
+      const b = document.createElement('button');
+      b.textContent = 'Delete';
+      document.body.append(b);
+      b.focus();
+    });
+  });
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './apps.md');
+  await pressOver(page);
+  const link = doc(f).getByRole('link', { name: 'the admin' });
+  // In the app's page, and in its own frame around it, where WebKit leaves them.
+  const keys = async () => {
+    const frames = [await contentFrame(page, RES.a1), await resourceFrame(page, RES.a1)];
+    return Promise.all(frames.map((x) => x.evaluate(() => (window as unknown as { __keys: number }).__keys)));
+  };
+  const hold = async () => {
+    await link.focus();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(100);
+    }
+    await page.keyboard.up('Enter');
+  };
+  await hold();
+  await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
+  expect(await keys()).toEqual([0, 0]);
+  // And with the app open already.
+  await pressOver(page);
+  await activateFrame(page, f);
+  await hold();
+  await page.waitForTimeout(500);
+  expect(await keys()).toEqual([0, 0]);
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
+test('an Enter held on a link does not answer the question it asks, and one that answered asks nothing', async ({ page, context }) => {
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './README.md');
+  const pages = context.pages().length;
+  await pressOver(page);
+  await doc(f).getByRole('link', { name: 'guide' }).focus();
+  await page.keyboard.down('Enter');
+  const cancel = offer(f).getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(offer(f)).toBeVisible();
+  await expect(offer(f)).toContainText('https://docs.example/guide');
+  // A press of its own answers; held on, it opens no link the keys come to.
+  await page.keyboard.down('Enter');
+  await expect(offer(f)).toBeHidden();
+  await doc(f).getByRole('link', { name: 'the app' }).focus();
+  await page.keyboard.down('Enter');
+  await page.waitForTimeout(300);
+  await expect(ask(page)).toHaveCount(0);
+  await page.keyboard.up('Enter');
+  expect(context.pages().length).toBe(pages);
   expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
 });
 

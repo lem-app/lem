@@ -67,6 +67,12 @@ export function localLink(uri) {
     return { href: u.href, port, ...(path !== '/' && appPathError(path) === null ? { path } : {}) };
 }
 
+// Enter on a document's link, a press of its own. Not one held since before, nor with a modifier.
+export function linkKey(e) {
+    return e?.type === 'keydown' && e.isTrusted === true && e.key === 'Enter' && !e.repeat &&
+        !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+}
+
 // Sent only for the user's own act: a trusted event, within LINK_PRESS_MS of a trusted press in
 // this window. Output never makes either.
 export const LINK_PRESS_MS = 1000;
@@ -3645,9 +3651,28 @@ function terminal(frame, trip, early) {
     });
     // A link in a document asks, with a mouse too: its text may name another address than its own.
     const documentLink = (uri) => localLink(uri)?.href ?? safeLink(uri);
+    // The link to the machine Enter went down on. It is sent when the key comes up there: the app it
+    // opens takes the keys, and one still held would go on pressing what has the focus in its page.
+    let keyedLink = null;
+    window.addEventListener('keydown', (e) => {
+        if (!e.repeat) keyedLink = null;
+    }, true);
+    // The link's own blur too, as it is on its way down.
+    window.addEventListener('blur', () => { keyedLink = null; }, true);
+    window.addEventListener('keyup', (e) => {
+        if (e.isTrusted !== true || e.key !== 'Enter' || keyedLink === null) return;
+        const { a, local } = keyedLink;
+        keyedLink = null;
+        if (e.target === a) tellLink(e, local, performance.now());
+    }, true);
     const openDocumentLink = (href, event) => {
         if (event.isTrusted !== true) return;
-        askLink(href, localLink(href), event);
+        const local = localLink(href);
+        if (local !== null && !viewMode && linkKey(event)) {
+            keyedLink = { a: event.currentTarget, local };
+            return;
+        }
+        askLink(href, local, event);
         if (event.type === 'keydown' && !linkOffer.hidden) linkCancel.focus();
     };
     const showMarkdown = (markdown, text) => {
@@ -4448,6 +4473,8 @@ function terminal(frame, trip, early) {
         if (viewerOpen()) viewerKeys();
     });
     linkOffer.addEventListener('keydown', (e) => {
+        // The Enter that asked, still held, is no answer.
+        if (e.key === 'Enter' && e.repeat) e.preventDefault();
         if (e.key !== 'Escape' || !viewerOpen()) return;
         e.preventDefault();
         e.stopPropagation();
@@ -5598,8 +5625,10 @@ function terminal(frame, trip, early) {
 
     tellKeys = (has) => frame.post({ v: 1, t: 'keys', has });
     tellFocusOut = () => frame.post({ v: 1, t: 'focus_out' });
-    tellLink = (event, local) => {
-        const m = linkMessage(local, { trusted: event?.isTrusted, now: performance.now(), pressedAt });
+    // at: of the press. Only Enter on the link itself gives its own: were every key a press, typing
+    // would vouch for any link.
+    tellLink = (event, local, at = pressedAt) => {
+        const m = linkMessage(local, { trusted: event?.isTrusted, now: performance.now(), pressedAt: at });
         if (m !== null && !viewMode) frame.post(m);
     };
 

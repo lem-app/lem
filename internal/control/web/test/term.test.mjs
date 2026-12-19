@@ -14,7 +14,7 @@ import {
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, contrastOf, lookOf, panelColours,
-    LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
+    LINK_PRESS_MS, bareLocalLinks, linkKey, linkMessage, localLink,
 } from '../term.js';
 import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
 import { validateFrameMessage } from '../lem-wire.js';
@@ -1319,6 +1319,16 @@ test('linkMessage: only for a trusted event right after a trusted press', () => 
     assert.equal(linkMessage(local, { trusted: true, now, pressedAt: -Infinity }), null);
     assert.equal(linkMessage(local, { trusted: true, now, pressedAt: now - LINK_PRESS_MS }), null);
     assert.equal(linkMessage(null, { trusted: true, now, pressedAt: now }), null);
+});
+
+test('linkKey: only a trusted, unrepeated, bare Enter going down', () => {
+    const e = { type: 'keydown', isTrusted: true, key: 'Enter', repeat: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+    assert.equal(linkKey(e), true);
+    for (const not of [{ isTrusted: false }, { isTrusted: undefined }, { repeat: true }, { type: 'keyup' }, { type: 'click' }, { key: ' ' },
+        { key: 'a' }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }]) {
+        assert.equal(linkKey({ ...e, ...not }), false, JSON.stringify(not));
+    }
+    assert.equal(linkKey(null), false);
 });
 
 test('the link message carries a port and an app path, nothing else', () => {
