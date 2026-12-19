@@ -151,23 +151,26 @@ test.describe('on a phone', () => {
       await expect.poll(() => typed(t0)).toBe('claudemore');
     });
 
-    test('a dashboard that does not know the message leaves the frame its own bar', async ({ page }) => {
-      await page.addInitScript(() => {
-        if (window !== window.top) return;
-        window.addEventListener('message', (e) => {
-          if ((e.data as { t?: string } | null)?.t === 'agent') e.stopImmediatePropagation();
-        }, true);
+    test.describe('a small one', () => {
+      test.use({ viewport: { width: 320, height: 640 } });
+
+      test('a dashboard that does not know the message leaves the frame its own bar', async ({ page }) => {
+        await page.addInitScript(() => {
+          if (window !== window.top) return;
+          window.addEventListener('message', (e) => {
+            if ((e.data as { t?: string } | null)?.t === 'agent') e.stopImmediatePropagation();
+          }, true);
+        });
+        const f = await opened(page);
+        await expect(own(f)).toBeVisible();
+        expect((await own(f).boundingBox())?.height).toBe(44);
+        expect(await own(f).evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
+        await expect(f.locator('.lem-agent-switch').getByRole('button', { name: 'Both' })).toBeHidden();
+        await agent.say(state('busy'));
+        await expect(f.locator('.lem-agent-status')).toHaveText('Working');
+        await expect(own(f)).toBeVisible();
+        await expect(layouts(page)).toHaveCount(0);
       });
-      await page.setViewportSize({ width: 320, height: 640 });
-      const f = await opened(page);
-      await expect(own(f)).toBeVisible();
-      expect((await own(f).boundingBox())?.height).toBe(44);
-      expect(await own(f).evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
-      await expect(f.locator('.lem-agent-switch').getByRole('button', { name: 'Both' })).toBeHidden();
-      await agent.say(state('busy'));
-      await expect(f.locator('.lem-agent-status')).toHaveText('Working');
-      await expect(own(f)).toBeVisible();
-      await expect(layouts(page)).toHaveCount(0);
     });
 
     test('turned on its side and back there is always one bar, and it goes with the session', async ({ page }) => {
