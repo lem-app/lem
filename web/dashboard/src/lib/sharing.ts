@@ -447,7 +447,7 @@ export function saveDraft(store: Pick<Storage, 'setItem'> | null, d: ShareDraft)
 }
 
 export function takeDraft(store: Pick<Storage, 'getItem' | 'removeItem'> | null): ShareDraft | null {
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = store?.getItem(DRAFT_KEY) ?? null;
     store?.removeItem(DRAFT_KEY);

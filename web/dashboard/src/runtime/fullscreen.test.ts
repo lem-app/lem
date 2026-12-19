@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { AppItem, TerminalItem } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import { FullscreenLayer, keyboardLockOf, type FullscreenDoc, type KeyboardLock } from './fullscreen';
@@ -47,7 +47,10 @@ function element(doc: FakeDoc, refuse = false): HTMLElement {
   return el;
 }
 
-const keyboard = (): KeyboardLock & { lock: ReturnType<typeof vi.fn>; unlock: ReturnType<typeof vi.fn> } => ({
+const keyboard = (): KeyboardLock & {
+  lock: Mock<KeyboardLock['lock']>;
+  unlock: Mock<KeyboardLock['unlock']>;
+} => ({
   lock: vi.fn(async () => {}),
   unlock: vi.fn(),
 });
