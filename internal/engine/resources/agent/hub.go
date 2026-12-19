@@ -158,41 +158,42 @@ func (t *terminal) restart(s *session) {
 }
 
 // snapshot is what a page is sent first: everything, or what changed since it was sent seq of
-// the same epoch.
-func snapshot(s *session, epoch string, seq uint64) [][]byte {
+// the same epoch. Its lines are still to be encoded, so that a long session neither holds the
+// hub up nor is in memory once more for every page that opens it.
+func snapshot(s *session, epoch string, seq uint64) []any {
 	st := start{Kind: "start", Can: []string{}, Epoch: "0000000000000000"}
 	if s == nil {
-		return [][]byte{encode(st), encode(Event{Kind: "ready"})}
+		return []any{st, Event{Kind: "ready"}}
 	}
 	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
 	st.Resumed = epoch == s.epoch && seq <= s.seq
 	if !st.Resumed {
 		seq = 0
 	}
-	out := [][]byte{encode(st)}
+	out := []any{st}
 	for _, it := range s.order {
 		if it.seq > seq {
 			out = append(out, it.lines()...)
 		}
 	}
 	if s.state != nil && s.state.Seq > seq {
-		out = append(out, encode(s.state))
+		out = append(out, *s.state)
 	}
-	return append(out, encode(Event{Kind: "ready"}))
+	return append(out, Event{Kind: "ready"})
 }
 
-func (it *item) lines() [][]byte {
+func (it *item) lines() []any {
 	ev := it.ev
 	ev.Seq = it.seq
 	if it.buf != nil {
 		t := string(it.buf)
 		ev.Text = &t
 	}
-	out := [][]byte{encode(ev)}
+	out := []any{ev}
 	if it.result != nil {
 		r := *it.result
 		r.Seq = it.seq
-		out = append(out, encode(r))
+		out = append(out, r)
 	}
 	return out
 }
@@ -255,7 +256,7 @@ func (s *session) event(e Event) error {
 		it.seq, it.result, it.ev.State = e.Seq, &e, e.State
 		s.weigh(it)
 	}
-	s.pass(encode(e))
+	s.pass(e)
 	return nil
 }
 
@@ -281,10 +282,13 @@ func (s *session) weigh(it *item) {
 }
 
 // pass sends lines to the terminal's pages when this is the session they read.
-func (s *session) pass(lines ...[]byte) {
+func (s *session) pass(lines ...any) {
 	t := s.h.terms[s.term]
 	if !s.live || t.shown() != s {
 		return
+	}
+	for i, l := range lines {
+		lines[i] = encode(l)
 	}
 	for sub := range t.subs {
 		sub.put(lines, true)
@@ -298,8 +302,8 @@ type Sub struct {
 	wake chan struct{}
 	done chan struct{}
 
-	// Under the hub's lock.
-	lines [][]byte
+	// Under the hub's lock. Each is a line, or what makes one.
+	lines []any
 	// How many lines at the front are a session's start, and the bytes of the rest.
 	first, behind int
 	err           error
@@ -319,7 +323,7 @@ func (h *Hub) Subscribe(term, epoch string, seq uint64) *Sub {
 
 // put adds lines for the page, counted against what may wait for it or, for a session's start,
 // in place of all that still waits.
-func (sub *Sub) put(lines [][]byte, counted bool) {
+func (sub *Sub) put(lines []any, counted bool) {
 	if sub.err != nil {
 		return
 	}
@@ -327,7 +331,7 @@ func (sub *Sub) put(lines [][]byte, counted bool) {
 		sub.lines, sub.first, sub.behind = lines, len(lines), 0
 	} else {
 		for _, l := range lines {
-			sub.behind += len(l)
+			sub.behind += len(l.([]byte))
 		}
 		sub.lines = append(sub.lines, lines...)
 		if sub.behind > maxBehind {
@@ -356,13 +360,16 @@ func (sub *Sub) Next() ([]byte, error) {
 			if sub.first > 0 {
 				sub.first--
 			} else {
-				sub.behind -= len(l)
+				sub.behind -= len(l.([]byte))
 			}
 			sub.h.mu.Unlock()
 			if !sub.h.on() {
 				return nil, ErrOff
 			}
-			return l, nil
+			if b, ok := l.([]byte); ok {
+				return b, nil
+			}
+			return encode(l), nil
 		}
 		sub.h.mu.Unlock()
 		<-sub.wake

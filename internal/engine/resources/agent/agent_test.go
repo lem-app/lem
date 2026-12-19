@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 const (
@@ -277,13 +278,18 @@ func TestLogHasNothingOfTheSession(t *testing.T) {
 // Of two agents in one terminal the one linked last is shown, then the other.
 func TestTheLastLinkedIsShown(t *testing.T) {
 	r := newRig(t, nil)
-	r.link(begin, msg("a", "first", true), live)
+	one := r.link(begin, msg("a", "first", true), live)
 	r.linked()
 	p := r.page(termA, "", 0)
 	p.until("ready")
 	two := r.link(begin, msg("b", "second", true), live)
 	if got := p.until("ready"); got[1]["text"] != "second" {
 		t.Fatalf("after the second's start: %v", got)
+	}
+	one.say(msg("c", "hidden", true))
+	two.say(msg("d", "shown", true))
+	if m := p.next(); m["text"] != "shown" {
+		t.Fatalf("of the one not shown: %v", m)
 	}
 	_ = two.Close()
 	if got := p.until("ready"); got[1]["text"] != "first" {
@@ -297,7 +303,7 @@ func TestMalformedEndsTheLink(t *testing.T) {
 	r := newRig(t, nil)
 	for name, line := range map[string]string{
 		"not JSON":              `{"t":`,
-		"two values":            `{"t":"live"} {"t":"live"}`,
+		"two values":            `{"t":"alive"} {"t":"alive"}`,
 		"unknown line":          `{"t":"do"}`,
 		"unknown member":        `{"t":"live","terminal":"trm_B"}`,
 		"no event":              `{"t":"event"}`,
@@ -316,6 +322,10 @@ func TestMalformedEndsTheLink(t *testing.T) {
 		"delta to a tool":       event(`{"kind":"delta","id":"tool","text":"x"}`),
 		"result of a message":   event(`{"kind":"result","id":"msg","state":"done","text":"x"}`),
 		"live twice":            live,
+		"not UTF-8":             event("{\"kind\":\"tool\",\"id\":\"t\",\"name\":\"B\",\"state\":\"running\",\"input\":{\"a\":\"\xff\"}}"),
+		"long name":             event(`{"kind":"tool","id":"t","name":"` + strings.Repeat("a", maxName+1) + `","state":"running"}`),
+		"long model":            event(`{"kind":"state","status":"idle","model":"` + strings.Repeat("a", maxName+1) + `"}`),
+		"a time before any":     event(`{"kind":"message","id":"a","at":-1,"role":"user","text":"x","done":true}`),
 	} {
 		c := r.link(begin, event(`{"kind":"tool","id":"tool","name":"Bash","state":"running"}`), msg("msg", "x", false), live)
 		r.linked()
@@ -330,7 +340,8 @@ func TestMalformedEndsTheLink(t *testing.T) {
 	}
 	// Before a begin there is no account to add to.
 	for _, line := range []string{msg("a", "x", true), live, `{"t":"begin"}`,
-		`{"t":"begin","session":{"agent":"x y","version":"","id":"a","cwd":"/"}}`} {
+		`{"t":"begin","session":{"agent":"x y","version":"","id":"a","cwd":"/"}}`,
+		strings.Replace(begin, "/w", "/"+strings.Repeat("w", maxField), 1)} {
 		r.link(line).ended(t)
 	}
 }
@@ -358,6 +369,17 @@ func TestBounds(t *testing.T) {
 	if m := p.next(); m["cut"] != true || m["input"] != nil {
 		t.Fatalf("a long input: cut %v", m["cut"])
 	}
+	patch := func(n int) string {
+		return `"patch":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,"lines":["` + strings.Repeat("a", n) + `"]}]`
+	}
+	c.say(event(`{"kind":"result","id":"t","state":"done","text":"`+strings.Repeat("b", maxResult+1)+`",`+patch(10)+`}`),
+		event(`{"kind":"result","id":"t","state":"done","text":"b",`+patch(maxPatch)+`}`))
+	if m := p.next(); m["cut"] != true || len(m["text"].(string)) != maxResult || m["patch"] == nil {
+		t.Fatalf("a long result: cut %v at %d", m["cut"], len(m["text"].(string)))
+	}
+	if m := p.next(); m["cut"] != true || m["patch"] != nil {
+		t.Fatalf("a long patch: cut %v", m["cut"])
+	}
 	// A message that grows past its bound is sent once more, cut, and then no more of it.
 	c.say(msg("grows", strings.Repeat("a", maxText-1), false), event(`{"kind":"delta","id":"grows","text":"bcd"}`),
 		event(`{"kind":"delta","id":"grows","text":"efg"}`), event(`{"kind":"state","status":"idle"}`))
@@ -375,6 +397,13 @@ func TestBounds(t *testing.T) {
 	}
 	if size > maxSession || all[0]["cut"] != true || all[len(all)-3]["id"] != "m99" {
 		t.Fatalf("a session of %d bytes kept, cut %v, last %v", size, all[0]["cut"], all[len(all)-3]["id"])
+	}
+	for i := 0; i < maxItems+10; i++ {
+		c.say(msg(fmt.Sprint("n", i), "", true))
+		p.until("message")
+	}
+	if all := r.whole(); len(all) != 1+maxItems+2 || all[1]["id"] != "n10" {
+		t.Fatalf("%d lines of a session of many items, from %v", len(all), all[1]["id"])
 	}
 }
 
@@ -551,6 +580,92 @@ func TestNumberGivenToAnother(t *testing.T) {
 	}
 }
 
+// Planted: the helper ends, or its agent does, once it is linked, and the socket lives on in
+// other hands. The link ends, and what comes over it then is not taken.
+func TestLinkEndsWithItsProcess(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		for _, who := range []string{"helper", "agent", "held"} {
+			t.Run(fmt.Sprintf("%s, quiet %v", who, quiet), func(t *testing.T) {
+				t.Parallel()
+				var gone atomic.Bool
+				self := os.Getpid()
+				r := newRig(t, func(cfg *Config) {
+					cfg.kernel = &kernel{now: now,
+						hold: func(*net.UnixConn) (func() bool, func(), error) {
+							return func() bool { return who != "held" || !gone.Load() }, func() {}, nil
+						},
+						status: func(pid int) (int, uint64, bool) {
+							p, s, ok := status(pid)
+							if gone.Load() && (who == "helper" && pid == self || who == "agent" && pid != self) {
+								s++ // another process by now
+							}
+							return p, s, ok
+						}}
+				})
+				c := r.link(begin, once("mine"), live)
+				r.linked()
+				p := r.page(termA, "", 0)
+				p.until("ready")
+				gone.Store(true)
+				if !quiet {
+					c.say(once("IMPOSTOR"))
+				}
+				if m := p.next(); m["kind"] != "start" || m["session"] != nil {
+					t.Fatalf("the page was sent %v", m)
+				}
+				c.ended(t)
+			})
+		}
+	}
+}
+
+// What is cut off a text is not kept in memory behind what is left of it.
+func TestCutTextIsACopy(t *testing.T) {
+	long := strings.Repeat("x", 1000)
+	got, cut := cutText(long, 10)
+	if !cut || got != long[:10] || unsafe.StringData(got) == unsafe.StringData(long) {
+		t.Fatalf("%q, %v, sharing the memory of the whole", got, cut)
+	}
+}
+
+// A patch of no known form costs its event the patch: the item and the link stay.
+func TestMalformedPatchIsDropped(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(begin, live)
+	hunk := func(lines string) string {
+		return `[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1` + lines + `}]`
+	}
+	bad := []string{`{}`, `"x"`, `null`, `[]`, `[null]`, hunk(``), hunk(`,"lines":"x"`), hunk(`,"lines":[1]`), hunk(`,"lines":[],"more":1`), `[{"oldStart":"1","lines":[]}]`}
+	for i, p := range append(bad, hunk(`,"lines":["+a"]`)) {
+		c.say(event(fmt.Sprintf(`{"kind":"tool","id":"t%d","name":"B","state":"running"}`, i)),
+			event(fmt.Sprintf(`{"kind":"result","id":"t%d","state":"done","text":"ok","patch":%s}`, i, p)))
+	}
+	r.until("the last result", func() bool { return len(r.whole()) == 2+2*len(bad)+2 })
+	for _, e := range r.whole() {
+		good := e["id"] == fmt.Sprint("t", len(bad))
+		if e["kind"] == "result" && ((e["patch"] != nil) != good || (e["cut"] == true) == good) {
+			t.Errorf("%v", e)
+		}
+	}
+}
+
+// A history still on its way is shown to no page.
+func TestHistoryIsShownOnceWhole(t *testing.T) {
+	r := newRig(t, nil)
+	p := r.page(termA, "", 0)
+	p.until("ready")
+	r.link(begin, msg("a", "x", true), live)
+	if m := p.next(); m["kind"] != "start" {
+		t.Fatalf("sent before the history was whole: %v", m)
+	}
+}
+
+// One that connects and says nothing does not keep its place.
+func TestSilentConnectionIsEnded(t *testing.T) {
+	r := newRig(t, nil)
+	r.dial().ended(t)
+}
+
 // The kernel's own word on the process that connected: there while it runs, and gone once it
 // has ended, though the connection is still open in another's hands.
 func TestKernelHoldsTheProcess(t *testing.T) {
@@ -647,6 +762,51 @@ func TestOneLinkAnAgent(t *testing.T) {
 	r.until("a link after one that ended", func() bool { _, got := again(); return got == `{"t":"linked"}` })
 }
 
+// Planted: a program the agent started, in its own terminal, has a child ask for a link, whose
+// parent is then that program and not the agent.
+func TestNoLinkBelowAnAgent(t *testing.T) {
+	type proc struct {
+		parent int
+		start  uint64
+	}
+	ps := map[int]proc{1: {0, 1}, 5: {1, 5}, 10: {5, 10}, 20: {10, 20}, 30: {20, 30}, 40: {5, 40}}
+	s := &server{linked: map[process]struct{}{}, cfg: Config{kernel: &kernel{status: func(pid int) (int, uint64, bool) {
+		p, ok := ps[pid]
+		return p.parent, p.start, ok
+	}}}}
+	agent := process{10, 10}
+	if !s.take(agent) {
+		t.Fatal("the agent itself")
+	}
+	for _, p := range []process{agent, {20, 20}, {30, 30}} {
+		if s.take(p) {
+			t.Errorf("a link for %d, which runs below the agent", p.pid)
+		}
+	}
+	if !s.take(process{40, 40}) {
+		t.Error("refused another agent of the same shell")
+	}
+	// Its number given to another, the agent is nobody's parent.
+	ps[10] = proc{5, 99}
+	if !s.take(process{30, 30}) {
+		t.Error("refused for a process that is gone")
+	}
+}
+
+// The plugin of an agent whose place another took is refused, and has it once the other ends.
+func TestRefusedHelperTriesAgain(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.apart = false })
+	first := r.link(begin, live)
+	_, out, _ := runLink(t, r.sock, 0)
+	select {
+	case got := <-out:
+		t.Fatalf("told %q beside another's link", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = first.Close()
+	out.want(t, `{"t":"linked","n":`)
+}
+
 func once(text string) string { return msg("m", text, true) }
 
 // Switched off, no one links and what there is ends, with nothing more taken or passed on.
@@ -667,13 +827,32 @@ func TestSwitchedOff(t *testing.T) {
 	r.linked()
 	p = r.page(termA, "", 0)
 	p.until("ready")
+	none := r.page(termB, "", 0)
+	none.until("ready")
 	r.on.Store(false)
 	if _, err := p.sub.Next(); err != ErrOff && err != nil {
 		t.Fatalf("a quiet page: %v", err)
 	}
 	c.ended(t)
+	// So does a page where no agent runs.
+	if _, err := none.sub.Next(); err != ErrOff {
+		t.Fatalf("a page with no agent: %v", err)
+	}
 	if got := r.dial().hears(); got != `{"t":"no","code":"off"}` {
 		t.Fatalf("a link while off: %q", got)
+	}
+}
+
+// What comes while the switch is off is not even taken in: not for the moment until links end.
+func TestNothingIsTakenWhileOff(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	h := NewHub(func() bool { return false })
+	s := &server{cfg: Config{Hub: h}}
+	go func() { _, _ = io.WriteString(b, begin+"\n"); _ = b.Close() }()
+	if err := s.read(a, bufio.NewScanner(a), termA, func() bool { return true }); err != ErrOff {
+		t.Fatalf("read while off: %v", err)
 	}
 }
 
@@ -689,7 +868,7 @@ func (l told) want(t *testing.T, s string) {
 	t.Helper()
 	select {
 	case got := <-l:
-		if got != s {
+		if !strings.HasPrefix(got, s) {
 			t.Fatalf("the plugin was told %q, not %q", got, s)
 		}
 	case <-time.After(10 * time.Second):
@@ -729,7 +908,6 @@ func TestLinkCarriesAndRelinks(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	say := func(s string) { _, _ = io.WriteString(in, s+"\n") }
 	say(msg("stale", "STALE", true))
-	say(beginN(7))
 	say(beginN(1))
 	say(msg("a", "x", true))
 	say(live)
@@ -741,9 +919,18 @@ func TestLinkCarriesAndRelinks(t *testing.T) {
 	say(`nonsense`)
 	out.want(t, `{"t":"unlinked"}`)
 	out.want(t, `{"t":"linked","n":2}`)
-	say(msg("c", "before its begin", true))
+	// What was said for the link before counts for nothing, though it begins as a session does.
+	p := r.page(termA, "", 0)
+	p.until("ready")
+	say(beginN(1))
+	say(msg("c", "STALE", true))
+	say(live)
+	time.Sleep(100 * time.Millisecond)
 	say(beginN(2))
 	say(live)
+	if got := p.until("ready"); len(got) != 2 || got[0]["session"] == nil {
+		t.Fatalf("the page was sent %v", got)
+	}
 	r.until("the new one", func() bool { g := r.whole(); return len(g) == 2 && g[0]["session"] != nil })
 }
 

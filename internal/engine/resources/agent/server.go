@@ -24,6 +24,8 @@ const (
 	// Links at once, each with a session's memory.
 	maxLinks  = 32
 	helloWait = 5 * time.Second
+	// How far up an agent's processes are looked at: more than any terminal has.
+	maxAbove = 64
 	// How often the links and readings there are, are held to the account's switch.
 	offCheck = 2 * time.Second
 	// A helper says it is alive every aliveEvery. One that was stopped does not, and must not
@@ -110,7 +112,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	if cfg.kernel == nil {
 		cfg.kernel = &kernel{hold, status, now}
 	}
-	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]struct{}{}, linked: map[process]struct{}{}}
+	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]func() bool{}, linked: map[process]struct{}{}}
 	ctx, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() {
@@ -131,6 +133,7 @@ func Serve(ctx context.Context, cfg Config) error {
 					s.closeAll()
 					cfg.Hub.off()
 				}
+				s.closeLeft()
 			}
 		}
 	}()
@@ -162,10 +165,12 @@ type server struct {
 	cfg Config
 	uid int
 
-	mu    sync.Mutex
-	conns map[net.Conn]struct{}
-	// The agents that have a link. Each has one at a time, and keeps the first: its plugin links
-	// before it runs any command, and a command it runs could otherwise pass as the agent itself.
+	mu sync.Mutex
+	// Whether the process at the other end is still the one that was let in; nil before that.
+	conns map[net.Conn]func() bool
+	// The agents that have a link. Each has one at a time, and keeps the first: a command it runs
+	// could otherwise pass as the agent itself. It is no wall against the user's own programs: a
+	// server or a hook the agent starts before its plugin has linked may come first.
 	linked map[process]struct{}
 }
 
@@ -174,11 +179,22 @@ type process struct {
 	start uint64
 }
 
+// take gives agent its link, unless it or a process that started it has one: what an agent
+// starts in its own terminal, its servers say, is not another agent there. A program that has
+// itself taken over by another process (a double fork) gets round that.
 func (s *server) take(agent process) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, held := s.linked[agent]; held && !s.cfg.apart {
-		return false
+	for p, i := agent, 0; i < maxAbove && !s.cfg.apart; i++ {
+		if _, held := s.linked[p]; held {
+			return false
+		}
+		up, _, ok := s.cfg.kernel.status(p.pid)
+		_, start, ok2 := s.cfg.kernel.status(up)
+		if !ok || !ok2 || up <= 1 {
+			break
+		}
+		p = process{up, start}
 	}
 	s.linked[agent] = struct{}{}
 	return true
@@ -189,6 +205,18 @@ func (s *server) closeAll() {
 	defer s.mu.Unlock()
 	for c := range s.conns {
 		_ = c.Close()
+	}
+}
+
+// closeLeft ends the links whose process has ended, or has another parent: the socket is then in
+// hands the kernel did not name.
+func (s *server) closeLeft() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c, same := range s.conns {
+		if same != nil && !same() {
+			_ = c.Close()
+		}
 	}
 }
 
@@ -205,7 +233,7 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 	s.mu.Lock()
 	over := len(s.conns) >= maxLinks
 	if !over {
-		s.conns[c] = struct{}{}
+		s.conns[c] = nil
 	}
 	s.mu.Unlock()
 	if over {
@@ -222,8 +250,9 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 		return
 	}
 	tctx, cancel := context.WithTimeout(ctx, helloWait)
-	agent, term, err := s.agentOf(tctx, c, pid, at)
+	agent, term, same, release, err := s.agentOf(tctx, c, pid, at)
 	cancel()
+	defer release()
 	if errors.Is(err, ErrNoTerminal) {
 		s.refuse(c, codeNoTerminal)
 		return
@@ -253,53 +282,59 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 		delete(s.linked, agent)
 		s.mu.Unlock()
 	}()
+	s.mu.Lock()
+	s.conns[c] = same
+	s.mu.Unlock()
 	if s.write(c, message{T: "linked"}) != nil {
 		return
 	}
 	s.cfg.Logf("agent: linked in terminal %s", term)
 	why := "closed"
-	if err := s.read(c, in, term); err != nil {
+	if err := s.read(c, in, term, same); err != nil {
 		why = err.Error()
 	}
 	s.cfg.Logf("agent: link in terminal %s ended: %s", term, why)
 }
 
 // agentOf is the agent that started the helper pid, and the terminal it runs in. The agent is
-// the helper's parent and nothing further up: Claude Code gives every program it starts a
-// session of its own, so the helper itself is in no terminal's.
+// the helper's parent and nothing further up: Claude Code starts the helper in a session of its
+// own, so the helper itself is in no terminal's.
 //
 // The kernel told a number, and gives it to another process once this one has ended, while the
-// socket may live on in other hands. So the helper has to be there still when all is answered,
-// or, where the kernel cannot say that, to have begun before its connection was taken (at); and
-// the number of its parent must have been the same process's all along.
-func (s *server) agentOf(ctx context.Context, c *net.UnixConn, pid int, at uint64) (process, string, error) {
+// socket may live on in other hands. So the helper has to be there still when all is answered
+// and for as long as the link is: same says whether it is, and its parent with it. Where the
+// kernel cannot keep it in hand it must have begun before its connection was taken (at), and
+// its number has to be the same process's all along, as its parent's always has.
+func (s *server) agentOf(ctx context.Context, c *net.UnixConn, pid int, at uint64) (agent process, term string, same func() bool, release func(), err error) {
 	k := s.cfg.kernel
 	alive, release, err := k.hold(c)
 	if err != nil {
-		return process{}, "", ErrNoTerminal
+		return process{}, "", nil, func() {}, ErrNoTerminal
 	}
-	defer release()
 	parent, began, ok := k.status(pid)
 	if !ok || parent <= 1 {
-		return process{}, "", ErrNoTerminal
+		return process{}, "", nil, release, ErrNoTerminal
 	}
 	if alive == nil && began >= at {
-		return process{}, "", errTooNew
+		return process{}, "", nil, release, errTooNew
 	}
 	_, start, ok := k.status(parent)
 	if !ok {
-		return process{}, "", ErrNoTerminal
+		return process{}, "", nil, release, ErrNoTerminal
 	}
-	term, err := s.cfg.Terminal(ctx, parent)
+	term, err = s.cfg.Terminal(ctx, parent)
 	if err != nil {
-		return process{}, "", err
+		return process{}, "", nil, release, err
 	}
-	parent2, began2, ok := k.status(pid)
-	_, start2, ok2 := k.status(parent)
-	if !ok || !ok2 || parent2 != parent || began2 != began || start2 != start || alive != nil && !alive() {
-		return process{}, "", ErrNoTerminal
+	same = func() bool {
+		p, b, ok := k.status(pid)
+		_, st, ok2 := k.status(parent)
+		return ok && ok2 && p == parent && b == began && st == start && (alive == nil || alive())
 	}
-	return process{parent, start}, term, nil
+	if !same() {
+		return process{}, "", nil, release, ErrNoTerminal
+	}
+	return process{parent, start}, term, same, release, nil
 }
 
 func (s *server) write(c net.Conn, m message) error {
@@ -313,10 +348,11 @@ func (s *server) refuse(c net.Conn, code string) { _ = s.write(c, message{T: "no
 var (
 	errTooLong = errors.New("line too long")
 	errSilent  = errors.New("its helper is silent")
+	errGone    = errors.New("its helper or its agent has ended")
 )
 
 // read takes a link's lines. Its errors are fixed texts: none holds anything the link said.
-func (s *server) read(c net.Conn, in *bufio.Scanner, term string) error {
+func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bool) error {
 	// next is the account whose history is on its way, while cur is still the one shown.
 	var cur, next *session
 	defer func() {
@@ -338,6 +374,9 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string) error {
 		// Asked before anything is taken in: what an account switched off must not be kept.
 		if !s.cfg.Hub.on() {
 			return ErrOff
+		}
+		if !same() {
+			return errGone
 		}
 		var m message
 		if err := decode(in.Bytes(), &m); err != nil {

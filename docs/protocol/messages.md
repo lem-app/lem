@@ -536,7 +536,9 @@ end anywhere in one. The page sends nothing: a DAT of its is `invalid_argument`.
 | state | seq, status, waiting_for?, model? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog` |
 
 A message or tool takes the place of the one with its id. seq grows within an epoch; `from` is the
-epoch and the highest seq the page has, and is answered by what changed since. A message's text is cut
+epoch and a seq up to which the page has everything, and is answered by what changed since. What
+comes before ready is in the order of the conversation and not of seq, so it counts only once ready
+has come: a page cut off before that opens without from. A message's text is cut
 at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is then true); of a session
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose

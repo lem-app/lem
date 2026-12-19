@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -54,7 +55,7 @@ type Event struct {
 	Name  string          `json:"name,omitempty"`
 	Input json.RawMessage `json:"input,omitempty"`
 	State string          `json:"state,omitempty"`
-	Patch []Hunk          `json:"patch,omitempty"`
+	Patch Patch           `json:"patch,omitempty"`
 
 	// The tool whose subagent an item is of; the subagent itself where the tool is not known.
 	Agent string `json:"agent,omitempty"`
@@ -64,6 +65,25 @@ type Event struct {
 	Status     string `json:"status,omitempty"`
 	WaitingFor string `json:"waiting_for,omitempty"`
 	Model      string `json:"model,omitempty"`
+}
+
+// Patch is what a tool changed in a file. Any tool may answer with something that goes by this
+// name, so one that is none is read as empty, and costs the event its patch and nothing more.
+type Patch []Hunk
+
+func (p *Patch) UnmarshalJSON(b []byte) error {
+	var hs []Hunk
+	*p = Patch{}
+	if decode(b, &hs) != nil {
+		return nil
+	}
+	for _, h := range hs {
+		if h.Lines == nil {
+			return nil
+		}
+	}
+	*p = append(*p, hs...)
+	return nil
 }
 
 // Hunk is one piece of a change to a file, as a unified diff has it.
@@ -117,8 +137,12 @@ func oneOf(s string, of ...string) bool {
 	return false
 }
 
-// decode reads exactly one JSON value into v and refuses a member v does not have.
+// decode reads exactly one JSON value into v and refuses a member v does not have. A tool's
+// input is kept and sent on as it came, so what came has to be text.
 func decode(b []byte, v any) error {
+	if !utf8.Valid(b) {
+		return errEvent
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil {
@@ -146,7 +170,8 @@ func cutText(s string, n int) (string, bool) {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return s[:n], true
+	// Without a copy what was cut off would stay in memory with the rest.
+	return strings.Clone(s[:n]), true
 }
 
 // cut holds the text to n bytes.
@@ -187,7 +212,7 @@ func (e *Event) check() error {
 		if ok {
 			e.cut(maxResult)
 		}
-		if patchSize(e.Patch) > maxPatch {
+		if e.Patch != nil && len(e.Patch) == 0 || patchSize(e.Patch) > maxPatch {
 			e.Patch, e.Cut = nil, true
 		}
 	case "state":
@@ -207,12 +232,12 @@ func (e *Event) empty() bool {
 		e.Status == "" && e.WaitingFor == "" && e.Model == ""
 }
 
-func patchSize(p []Hunk) int {
+func patchSize(p Patch) int {
 	n := 0
 	for _, h := range p {
 		n += 64
 		for _, l := range h.Lines {
-			n += len(l) + 4
+			n += len(l) + 16 // the string itself
 		}
 	}
 	return n

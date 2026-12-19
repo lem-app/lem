@@ -368,3 +368,43 @@ func TestAgentStreamTakesNothing(t *testing.T) {
 		t.Fatalf("what a page sent: %v, %q", l, ended)
 	}
 }
+
+type offRead struct {
+	first bool
+	done  chan struct{}
+}
+
+func (r *offRead) Next() ([]byte, error) {
+	if !r.first {
+		r.first = true
+		return []byte("{}\n"), nil
+	}
+	<-r.done
+	return nil, agent.ErrOff
+}
+func (r *offRead) Done() <-chan struct{} { return r.done }
+func (r *offRead) Close()                {}
+
+// An agent's words wait while the connection holds more than readBuffered, so that a terminal's
+// output never queues behind them. Switched off meanwhile, the stream is told all the same.
+func TestAgentWaitsForTheConnection(t *testing.T) {
+	s := &heldStream{unitStream: newUnitStream()}
+	s.buffered.Store(readBuffered + 1)
+	r := &offRead{done: make(chan struct{})}
+	left := make(chan struct{})
+	go func() { pumpAgent(s, r); close(left) }()
+	time.Sleep(100 * time.Millisecond)
+	s.mu.Lock()
+	n := len(s.dats)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d pieces written while the connection held more than %d bytes", n, readBuffered)
+	}
+	close(r.done)
+	<-left
+	select {
+	case <-s.done:
+	default:
+		t.Fatal("the stream was neither reset nor ended")
+	}
+}

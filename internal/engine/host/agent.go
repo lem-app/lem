@@ -103,11 +103,13 @@ func pumpAgent(s streamtype.Stream, r AgentRead) {
 			_ = s.WriteFIN(nil)
 			return
 		}
+	rest:
 		for len(line) > 0 {
 			for s.BufferedAmount() > readBuffered {
 				select {
 				case <-r.Done():
-					return
+					// Next says why, and the page is told.
+					break rest
 				case <-time.After(readWait):
 				}
 			}
