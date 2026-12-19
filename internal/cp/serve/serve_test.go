@@ -45,6 +45,7 @@ func serving(t *testing.T) *cptest.Harness {
 		"app-frame.js":                    "// app frame",
 		"term.js":                         "// terminal",
 		"keybar.js":                       "// key bar",
+		"agent-box.js":                    "// message box",
 		"clear.js":                        "// clear",
 		"vendor/xterm-6.0.0/lib/xterm.js": "// xterm",
 		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js":                        "// webgl",
@@ -284,6 +285,7 @@ func TestLabelHostRules(t *testing.T) {
 	refused("start page on a terminal host", get(t, h, term, "/__bb/start", iframe))
 	refused("terminal code on an app host", get(t, h, app, "/__bitbang__/term.js", nil))
 	refused("the key bar on an app host", get(t, h, app, "/__bitbang__/keybar.js", nil))
+	refused("the message box on an app host", get(t, h, app, "/__bitbang__/agent-box.js", nil))
 	refused("app code on a terminal host", get(t, h, term, "/__bitbang__/app-frame.js", nil))
 	for _, f := range []string{"ws-shim.js", "device-shim.js", "runtime-common.js", "clear.js"} {
 		refused("app runtime on a terminal host: "+f, get(t, h, term, "/__bitbang__/"+f, nil))
@@ -297,7 +299,7 @@ func TestLabelHostRules(t *testing.T) {
 	refused("a runtime file on no role's list", get(t, h, app, "/__bitbang__/sw.js", nil))
 	refused("another runtime file as a worker", get(t, h, app, "/__bitbang__/connection.js", http.Header{"Service-Worker": {"script"}}))
 	for host, files := range map[string][]string{
-		term: {"term.js", "keybar.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
+		term: {"term.js", "keybar.js", "agent-box.js", "connection.js", "lem-frame.js", "vendor/xterm-6.0.0/lib/xterm.js", "vendor/addon-webgl-0.19.0/lib/addon-webgl.js",
 			"vendor/addon-search-0.16.0/lib/addon-search.js", "vendor/addon-web-links-0.12.0/lib/addon-web-links.js",
 			"vendor/addon-unicode-graphemes-0.4.0/lib/addon-unicode-graphemes.js"},
 		app: {"app-frame.js", "connection.js", "ws-shim.js", "device-shim.js", "runtime-common.js"},

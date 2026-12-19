@@ -485,10 +485,11 @@ export function synFolderChecked(payload) {
 // relayAsk on a relayed connection the user is asked first.
 export const FILES = Object.freeze({ max: 1 << 30, relayAsk: 100 * 1024 * 1024, keysFirst: 128 * 1024, piece: 1 << 20 });
 
-// A path as one word to a POSIX shell: as it is when nothing in it is special, else in single
-// quotes.
+// A path as one word to a shell: as it is when nothing in it is special, else in single quotes.
+// A quote, a backslash and a ! go outside them, each behind a backslash: fish reads \' inside
+// single quotes as a quote, so a name with one could end them, and csh reads a ! there.
 export function quotePath(p) {
-    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`;
+    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/['\\!]/g, (c) => `'\\${c}'`)}'`;
 }
 
 // A path is typed only when nothing in it could act as a key or hide what it is.
@@ -499,6 +500,17 @@ export function typeablePath(p) {
 // What is typed for files that arrived: their paths, quoted, a space after each, and no Enter.
 export function typedPaths(paths) {
     return paths.every(typeablePath) ? paths.map((p) => `${quotePath(p)} `).join('') : null;
+}
+
+// What Insert path types: the path, quoted, relative when it is under folder (null when that is not
+// known), a space after it and no Enter; null for one that is not typed. ./ goes before a relative
+// path a shell could read as more than a name: an option (-rf), an assignment (PATH=x), =ls.
+export function insertedPath(path, folder) {
+    if (!typeablePath(path)) return null;
+    const base = folder === '/' ? '/' : `${folder}/`;
+    if (typeof folder !== 'string' || !path.startsWith(base) || path === base) return `${quotePath(path)} `;
+    const rel = path.slice(base.length);
+    return `${quotePath(/^[\p{L}\p{N}_.]/u.test(rel) && !rel.includes('=') ? rel : `./${rel}`)} `;
 }
 
 // The picture a paste carries when it carries no text: a screenshot. Text, when there is any,
@@ -937,6 +949,17 @@ export function synList(payload) {
     }
 }
 
+// The SYN reply of the owner's typing attachment says this page may open the "agent" stream, what a
+// coding agent in this terminal says. A guest's never does.
+export function synAgent(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.agent === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 // The engine's bounds on a listing (wire.MaxListEntries, MaxListBytes): past them the page takes
 // none of it.
 export const LIST = Object.freeze({ maxEntries: 2000, maxBytes: 512 * 1024 });
@@ -956,15 +979,13 @@ export function listDoc(text) {
     if (v === null || typeof v !== 'object' || typeof v.path !== 'string' || !v.path.startsWith('/') || typeof v.home !== 'string'
         || !Array.isArray(v.entries) || v.entries.length > LIST.maxEntries || typeof v.more !== 'boolean'
         || !Number.isSafeInteger(v.unnamed) || v.unnamed < 0) return null;
-    HIDDEN.lastIndex = 0;
-    if (HIDDEN.test(v.path)) return null;
+    if (!typeablePath(v.path)) return null;
     const entries = [];
     let unnamed = v.unnamed;
     for (const e of v.entries) {
         if (e === null || typeof e !== 'object' || typeof e.name !== 'string' || !LIST_KINDS.has(e.kind)
             || !Number.isSafeInteger(e.size) || e.size < 0 || !Number.isSafeInteger(e.mtime)) return null;
-        HIDDEN.lastIndex = 0;
-        if (e.name === '' || e.name === '.' || e.name === '..' || e.name.includes('/') || e.name.includes('�') || HIDDEN.test(e.name)) {
+        if (e.name === '' || e.name === '.' || e.name === '..' || e.name.includes('/') || e.name.includes('�') || !typeablePath(`/${e.name}`)) {
             unnamed++;
             continue;
         }
@@ -988,6 +1009,22 @@ export function parentOf(path) {
 
 export function childOf(dir, name) {
     return dir === '/' ? `/${name}` : `${dir}/${name}`;
+}
+
+// The widths of a pane "Keep open" is remembered for, each its own; null is a phone's, or as
+// narrow, where the panel is a sheet over the whole frame (term.css).
+export function paneSize(width) {
+    return width < 600 ? null : width < 1000 ? 'medium' : 'wide';
+}
+
+// What the user chose in the panel, as this browser keeps it.
+export function filesChoices(text) {
+    let v = null;
+    try {
+        v = JSON.parse(text);
+    } catch (e) {
+    }
+    return { hidden: v?.hidden === true, dock: { medium: v?.dock?.medium === true, wide: v?.dock?.wide === true } };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1526,6 +1563,9 @@ export function taggedFrames(tag, bytes) {
 // What term-rows.js imports, and what that imports.
 export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-glyphs.js', './draw-gl.js', './draw-2d.js',
     './draw-dom.js', './draw-text.js', './draw-input.js'];
+
+// The agent view's files, asked for at once, and only where the engine offers its stream.
+export const AGENT_FILES = ['./agent-view.js', './agent-stream.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -3046,8 +3086,18 @@ function terminal(frame, trip, early) {
     refit();
     term.write('Connecting…\r\n');
 
+    // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
+    let agentView = null;
+    let agentLoading = false;
+    // While the agent view holds the keys nothing typed is sent (send), and the page gives the
+    // grid no focus either: after a reconnect, a window come back to, a panel closed.
+    const holdsKeys = () => agentView?.holds === true;
+    const focusTerm = term.focus.bind(term);
+    term.focus = () => {
+        if (!holdsKeys()) focusTerm();
+    };
     // The bar's bytes still go through onData and send(), whose view gates drop them.
-    const keyBarAllowed = () => !viewMode;
+    const keyBarAllowed = () => !viewMode && !holdsKeys();
     // While find's field has the focus the bar's keys do nothing: a key
     // meant for the field never reaches the shell.
     const keybar = mountKeyBar({
@@ -3057,7 +3107,7 @@ function terminal(frame, trip, early) {
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
-        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys()) return;
+        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys() || agentKeys()) return;
         e.preventDefault();
         e.stopPropagation();
         findOpen();
@@ -3111,7 +3161,8 @@ function terminal(frame, trip, early) {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
+        // A copy of the page's own (copyText) is its text, wherever the keys are.
+        if (copying === null && (agentKeys() || findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target))) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -3206,10 +3257,17 @@ function terminal(frame, trip, early) {
             },
         },
     }));
-    // The one gate every DAT passes: a view sends history requests only, whatever asked, and a
+    // What the terminal says of itself, which a program waits for and no person typed. Told by
+    // where it is made, never by its bytes: xterm answers a query while it parses the output that
+    // asked, and reports its focus inside that very event of its field.
+    const ownReport = () => parseWatch.parsing
+        || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea);
+    // The one gate every DAT passes: whatever is typed, pasted, dropped, pressed on the key bar or
+    // pointed at ends here, and none of it goes while the agent view holds the keys. A view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
+        if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
         const s = stream;
         s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
             // Not sent though this stream and its channel are still there: the channel would not
@@ -3362,6 +3420,7 @@ function terminal(frame, trip, early) {
         unshow();
         const text = paths.length > 0 ? typedPaths(paths) : '';
         if (text === null) failed = failed ?? 'Sent, but its path cannot be typed';
+        else if (text !== '' && holdsKeys()) failed = failed ?? 'Sent, but its path was not typed';
         else if (text !== '' && filesOn()) term.paste(cleanPaste(text));
         if (failed !== null) say(failed);
     }
@@ -3381,12 +3440,14 @@ function terminal(frame, trip, early) {
         if (!dragHasFiles(e.dataTransfer)) return;
         // Never the browser's own: it would open the file in place of the terminal.
         e.preventDefault();
-        const on = filesOn();
-        e.dataTransfer.dropEffect = on && gate.live ? 'copy' : 'none';
+        // Behind the conversation nothing shows where its path would be typed.
+        const on = filesOn() && !agentFront();
+        const live = gate.live && !holdsKeys();
+        e.dataTransfer.dropEffect = on && live ? 'copy' : 'none';
         if (!on) return;
         clearTimeout(dragTimer);
         dragTimer = setTimeout(dragEnd, 1000);
-        if (!gate.live) {
+        if (!live) {
             show(CLICK_TO_TYPE);
             return;
         }
@@ -3408,7 +3469,11 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         const shown = dragFolder;
         dragEnd();
-        if (!filesOn()) return;
+        if (!filesOn() || agentFront()) return;
+        if (holdsKeys()) {
+            say(CLICK_TO_TYPE);
+            return;
+        }
         const { files: list, folders } = droppedFiles(e.dataTransfer);
         if (folders > 0) say('Only files can be dropped, not folders');
         if (list.length > 0) putFiles(list, 'here', shown);
@@ -3677,8 +3742,9 @@ function terminal(frame, trip, early) {
     // The Files panel: the folders of the machine, from the terminal's own, read only. Opened
     // from the pane's menu (the files message), only on the stream whose SYN reply offers
     // listings, the owner's typing one. Over the right of the pane, so the terminal keeps its
-    // size and a full-screen program is not redrawn; the whole frame on a phone. A file opens in
-    // the viewer; Esc closes the panel and gives the keys back to the terminal.
+    // size and a full-screen program is not redrawn; beside the terminal, which is then narrower,
+    // with Keep open; the whole frame on a phone. A file opens in the viewer; Esc gives the keys
+    // back to the terminal, and closes the panel where it is not kept open.
     const lister = new FolderLister({ resource: () => frame.resourceId });
     const listOn = () => readOn() && stream.list === true;
     const filesPanel = document.createElement('div');
@@ -3693,8 +3759,10 @@ function terminal(frame, trip, early) {
     filesName.className = 'lem-files-name';
     const filesPath = document.createElement('bdi');
     filesName.append(filesPath);
+    const filesKeep = viewerButton('Keep open');
+    filesKeep.className = 'lem-files-word';
     const filesClose = viewerButton('×', 'Close files');
-    filesBar.append(filesUp, filesName, filesClose);
+    filesBar.append(filesUp, filesName, filesKeep, filesClose);
     const filesFilter = document.createElement('input');
     filesFilter.className = 'lem-files-filter';
     filesFilter.type = 'search';
@@ -3702,18 +3770,168 @@ function terminal(frame, trip, early) {
     filesFilter.setAttribute('aria-label', 'Filter');
     filesFilter.autocomplete = 'off';
     filesFilter.spellcheck = false;
+    const filesHidden = viewerButton('Hidden files');
+    filesHidden.className = 'lem-files-word';
+    const filesTools = document.createElement('div');
+    filesTools.className = 'lem-files-tools';
+    filesTools.append(filesFilter, filesHidden);
     const filesList = document.createElement('div');
     filesList.className = 'lem-files-list';
     filesList.setAttribute('role', 'list');
     const filesNote = document.createElement('p');
     filesNote.className = 'lem-files-note';
     filesNote.setAttribute('role', 'status');
-    filesPanel.append(filesBar, filesFilter, filesList, filesNote);
+    // Under the list, which does not move as it appears.
+    const filesGo = viewerButton("Go to terminal's folder");
+    filesGo.className = 'lem-files-word lem-files-go';
+    filesGo.hidden = true;
+    filesPanel.append(filesBar, filesTools, filesList, filesGo, filesNote);
+    filesPanel.tabIndex = -1;
     document.body.append(filesPanel);
     const filesOpen = () => !filesPanel.hidden;
     function filesKeys() {
         return filesOpen() && filesPanel.contains(document.activeElement);
     }
+    const FILES_KEY = 'lem.term.files.v1';
+    let choices = filesChoices(null);
+    try {
+        choices = filesChoices(localStorage.getItem(FILES_KEY));
+    } catch (e) {
+    }
+    const keepChoices = () => {
+        try {
+            localStorage.setItem(FILES_KEY, JSON.stringify(choices));
+        } catch (e) {
+        }
+    };
+    // One class moves the terminal's edge, so the program is told one size. A hidden frame may be
+    // 0 wide, which says nothing of its pane.
+    const dockFiles = () => {
+        if (window.innerWidth === 0) return;
+        const size = paneSize(window.innerWidth);
+        const keep = size !== null && choices.dock[size];
+        filesKeep.hidden = size === null;
+        filesKeep.setAttribute('aria-pressed', String(keep));
+        document.body.classList.toggle('lem-files-docked', keep && filesOpen());
+    };
+    window.addEventListener('resize', dockFiles);
+    // A touch screen's keyboard would cover the list: there the panel takes the keys, not its
+    // filter.
+    const filesFocus = () => (coarse() ? filesPanel : filesFilter).focus({ preventScroll: true });
+    // The terminal's folder when the panel last went to it, and as the engine last said. Asked
+    // once output has been quiet a while, as after a cd, and only while the panel is open.
+    let folderWas = null;
+    let folderNow = null;
+    let folderTimer = 0;
+    let folderAsked = -Infinity;
+    const drawGo = () => {
+        filesGo.hidden = folderNow === null || folderNow === folderWas || folderNow === shownDir?.path;
+    };
+    const askFolder = async () => {
+        if (!filesOpen() || !filesOn()) return;
+        const asked = performance.now();
+        folderAsked = asked;
+        try {
+            const { folder } = await files.folder(stream.swsp);
+            // Asked again, or gone to the terminal's folder, meanwhile.
+            if (folderAsked !== asked || !filesOpen()) return;
+            folderNow = folder;
+            drawGo();
+        } catch (e) {
+        }
+    };
+    const folderSoon = () => {
+        if (!filesOpen()) return;
+        clearTimeout(folderTimer);
+        folderTimer = setTimeout(askFolder, Math.max(500, folderAsked + 3000 - performance.now()));
+    };
+    // An Enter held down as the keys come back to the grid, from Insert path or a close button,
+    // repeats there, and would run what was just typed: one first pressed outside it is not the
+    // grid's until it is pressed again.
+    let enterOutside = false;
+    window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        const grid = el.contains(e.target);
+        if (!e.repeat) enterOutside = !grid;
+        else if (enterOutside && grid) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    }, true);
+    // One at a time: a held Enter presses the button again before the folder is known.
+    let inserting = false;
+    async function insertPath(path) {
+        if (inserting) return;
+        const s = stream;
+        if (!listOn()) {
+            say(listFailure('disconnected'));
+            return;
+        }
+        inserting = true;
+        // The folder of now, which a relative path is read from; the whole path where it is not known.
+        let folder = null;
+        try {
+            ({ folder } = await files.folder(s.swsp));
+        } catch (e) {
+        }
+        inserting = false;
+        if (stream !== s || !listOn()) {
+            say(listFailure('disconnected'));
+            return;
+        }
+        const text = insertedPath(path, folder);
+        if (text === null) {
+            say('This path cannot be typed');
+            return;
+        }
+        // Nothing typed leaves while the agent view holds the keys (send): said, not lost.
+        if (holdsKeys()) {
+            say('Open the terminal to insert a path');
+            return;
+        }
+        if (paneSize(window.innerWidth) === null) closeFiles();
+        if (document.hasFocus()) term.focus();
+        term.paste(cleanPaste(text));
+    }
+    function copyPath(path) {
+        say(typeablePath(path) && copyText(path) && copied ? 'Path copied' : 'The path could not be copied');
+    }
+    // A row's actions, in words, under it: one row's at a time.
+    let actionsRow = null;
+    const closeActions = () => {
+        if (actionsRow === null) return;
+        actionsRow.querySelector('.lem-files-actions')?.remove();
+        actionsRow.querySelector('.lem-files-more').setAttribute('aria-expanded', 'false');
+        actionsRow = null;
+    };
+    const openActions = (row, e, path) => {
+        const was = actionsRow;
+        closeActions();
+        if (was === row) return;
+        actionsRow = row;
+        row.querySelector('.lem-files-more').setAttribute('aria-expanded', 'true');
+        const actions = document.createElement('div');
+        actions.className = 'lem-files-actions';
+        const act = (label, fn) => {
+            const b = viewerButton(label);
+            b.className = 'lem-files-word';
+            b.addEventListener('click', () => fn(b));
+            actions.append(b);
+        };
+        act('Insert path', () => insertPath(path));
+        act('Copy path', () => copyPath(path));
+        if (e.kind === 'file') {
+            act('Download', async (b) => {
+                if (downloading !== null) return;
+                b.disabled = true;
+                await download(path, e.size, 'files', (p) => { b.textContent = `${Math.floor(p * 100)}%`; });
+                b.textContent = 'Download';
+                b.disabled = false;
+            });
+        }
+        row.append(actions);
+        actions.scrollIntoView({ block: 'nearest' });
+    };
     // The listing shown, and the one on its way.
     let shownDir = null;
     let listing = null;
@@ -3724,8 +3942,11 @@ function terminal(frame, trip, early) {
     const drawList = () => {
         const want = filesFilter.value.trim().toLowerCase();
         filesList.replaceChildren();
+        actionsRow = null;
+        filesHidden.setAttribute('aria-pressed', String(choices.hidden));
         if (shownDir === null) return;
-        const rows = sortedEntries(shownDir.entries).filter((e) => want === '' || e.name.toLowerCase().includes(want));
+        const seen = shownDir.entries.filter((e) => choices.hidden || !e.name.startsWith('.'));
+        const rows = sortedEntries(seen).filter((e) => want === '' || e.name.toLowerCase().includes(want));
         const now = Date.now();
         for (const e of rows) {
             const row = document.createElement('div');
@@ -3747,37 +3968,21 @@ function terminal(frame, trip, early) {
             // A link is not followed, and nothing but a file or a folder is opened.
             if (e.kind !== 'file' && e.kind !== 'dir') open.disabled = true;
             const path = childOf(shownDir.path, e.name);
+            row.dataset.path = path;
             open.addEventListener('click', () => {
                 if (e.kind === 'dir') listDir(path);
                 else if (e.kind === 'file') openFile({ path, line: 0 });
             });
-            row.append(open);
-            if (e.kind === 'file') {
-                const get = document.createElement('button');
-                get.type = 'button';
-                get.className = 'lem-files-get';
-                get.textContent = '↓';
-                get.setAttribute('aria-label', `Download ${e.name}`);
-                get.title = 'Download';
-                get.addEventListener('click', async () => {
-                    if (downloading !== null) return;
-                    get.disabled = true;
-                    await download(path, e.size, 'files', (p) => { get.textContent = `${Math.floor(p * 100)}%`; });
-                    get.textContent = '↓';
-                    get.disabled = false;
-                });
-                row.append(get);
-            } else {
-                // The times of every row in one column.
-                const gap = document.createElement('span');
-                gap.className = 'lem-files-gap';
-                gap.setAttribute('aria-hidden', 'true');
-                row.append(gap);
-            }
+            const more = viewerButton('⋯', `More: ${e.name}`);
+            more.className = 'lem-files-more';
+            more.setAttribute('aria-expanded', 'false');
+            more.addEventListener('click', () => openActions(row, e, path));
+            row.append(open, more);
             filesList.append(row);
         }
         const notes = [];
         if (shownDir.entries.length === 0) notes.push('Empty folder');
+        else if (seen.length === 0) notes.push('Only hidden files');
         else if (rows.length === 0) notes.push('Nothing matches');
         if (shownDir.more) notes.push(`Showing the first ${shownDir.entries.length.toLocaleString('en-US')}: use the terminal for the rest`);
         if (shownDir.unnamed > 0) notes.push(`${shownDir.unnamed} ${shownDir.unnamed === 1 ? 'name' : 'names'} cannot be shown`);
@@ -3804,8 +4009,14 @@ function terminal(frame, trip, early) {
             filesPath.textContent = homeShort(doc.path, doc.home);
             filesUp.disabled = parentOf(doc.path) === null;
             if (fresh) filesFilter.value = '';
+            if (path === null) {
+                folderWas = doc.path;
+                folderNow = doc.path;
+                folderAsked = performance.now();
+            }
+            drawGo();
             drawList();
-            if (fresh && filesKeys()) filesFilter.focus({ preventScroll: true });
+            if (fresh && filesKeys()) filesFocus();
         }).catch((e) => {
             if (listing !== r) return;
             listing = null;
@@ -3822,14 +4033,18 @@ function terminal(frame, trip, early) {
         }
         if (!filesOpen()) {
             filesPanel.hidden = false;
+            dockFiles();
             shownDir = null;
-            filesList.replaceChildren();
+            folderWas = null;
+            folderNow = null;
+            drawGo();
+            drawList();
             filesPath.textContent = '';
             filesUp.disabled = true;
             filesSay('');
             listDir(null);
         }
-        filesFilter.focus({ preventScroll: true });
+        filesFocus();
     }
     function closeFiles() {
         if (!filesOpen()) return;
@@ -3838,8 +4053,10 @@ function terminal(frame, trip, early) {
         if (downloading?.from === 'files') reads.cancel(downloading.id);
         const had = filesKeys();
         filesPanel.hidden = true;
+        dockFiles();
         shownDir = null;
-        filesList.replaceChildren();
+        clearTimeout(folderTimer);
+        drawList();
         delete filesPanel.dataset.path;
         if (had) keysIn();
     }
@@ -3851,12 +4068,34 @@ function terminal(frame, trip, early) {
     });
     filesClose.addEventListener('click', () => closeFiles());
     filesFilter.addEventListener('input', () => drawList());
+    filesHidden.addEventListener('click', () => {
+        choices.hidden = !choices.hidden;
+        keepChoices();
+        drawList();
+    });
+    filesKeep.addEventListener('click', () => {
+        const size = paneSize(window.innerWidth);
+        if (size === null) return;
+        choices.dock[size] = !choices.dock[size];
+        keepChoices();
+        dockFiles();
+    });
+    filesGo.addEventListener('click', () => listDir(null));
     const rowButtons = () => [...filesList.querySelectorAll('button')].filter((b) => !b.disabled);
     filesPanel.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
-            closeFiles();
+            if (document.body.classList.contains('lem-files-docked')) term.focus();
+            else closeFiles();
+            return;
+        }
+        if (e.key === 'Enter' && (mac ? e.metaKey : e.ctrlKey)) {
+            // The row the keys are on, or from the filter the first.
+            e.preventDefault();
+            if (e.repeat) return;
+            const path = (document.activeElement.closest('.lem-files-row') ?? filesList.firstElementChild)?.dataset.path;
+            if (path !== undefined) insertPath(path);
             return;
         }
         const buttons = rowButtons();
@@ -3881,6 +4120,70 @@ function terminal(frame, trip, early) {
             filesUp.click();
         }
     });
+
+    term.onWriteParsed(() => agentView?.place());
+
+    // The conversation of a coding agent in this terminal (agent-view.js), and what it needs of
+    // this page. Loaded the first time an engine offers its stream, never otherwise.
+    // Front: it is in the terminal's place. Keys: the frame's keys are its own.
+    function agentFront() { return agentView?.front === true; }
+    function agentKeys() { return agentView?.keys === true; }
+    function openAgent() {
+        if (agentView !== null) {
+            agentView.connect(stream.swsp);
+            return;
+        }
+        if (agentLoading) return;
+        agentLoading = true;
+        for (const f of AGENT_FILES) import(f).catch(() => {});
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = new URL('./agent.css', import.meta.url).href;
+        // Never shown without its styles: the grid beneath would be neither hidden nor moved.
+        const styled = new Promise((resolve, reject) => {
+            css.onload = resolve;
+            css.onerror = reject;
+        });
+        document.head.append(css);
+        Promise.all([import('./agent-view.js'), styled]).then(([m]) => {
+            agentView = new m.AgentView({
+                host: {
+                    resource: () => frame.resourceId,
+                    link: (uri) => localLink(uri)?.href ?? safeLink(uri),
+                    openLink: (uri, event) => {
+                        if (event?.isTrusted !== true) return;
+                        const local = localLink(uri);
+                        const href = local === null ? safeLink(uri) : local.href;
+                        if (href !== null) askLink(href, local, event);
+                    },
+                    copy: (text) => copyText(text),
+                    focusTerminal: () => focusGrid(),
+                    grid: (node) => el.contains(node) || hv.contains(node),
+                    bare: (px) => {
+                        const b = term.buffer.active;
+                        const n = Math.ceil(px / (el.clientHeight / term.rows));
+                        for (let y = Math.max(0, term.rows - n); y < term.rows; y++) {
+                            const line = b.getLine(b.viewportY + y);
+                            for (let x = 0; x < term.cols; x++) if ((line?.getCell(x)?.getChars() ?? '').trim() !== '') return false;
+                        }
+                        return true;
+                    },
+                    leaveTerminal: () => {
+                        if (menuOpen()) closeMenu();
+                        closeHistory(false);
+                        if (!findBar.hidden) findShut(false);
+                    },
+                    laid: () => keybar.update(),
+                },
+            });
+            agentView.look(look.theme);
+            // The stream may have ended, or become another's, meanwhile.
+            if (stream?.agent === true) agentView.connect(stream.swsp);
+        }).catch(() => {
+            agentLoading = false;
+            css.remove();
+        });
+    }
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
@@ -4905,6 +5208,10 @@ function terminal(frame, trip, early) {
     // history view, or the program, as its own mouse report. It arms no key.
     function turnWheel(m) {
         const at = document.elementFromPoint(m.x, m.y);
+        if (agentView?.owns(at)) {
+            agentView.wheel((m.up === true ? -1 : 1) * m.dy / 100 * (m.unit === 1 ? 16 : m.unit === 2 ? innerHeight : 1));
+            return;
+        }
         if (at === null || (!el.contains(at) && !hv.contains(at))) return;
         const x = m.left === true ? -1 : 1;
         const y = m.up === true ? -1 : 1;
@@ -4936,7 +5243,7 @@ function terminal(frame, trip, early) {
         if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
-        if (findBar.contains(e.target)) return;
+        if (findBar.contains(e.target) || agentView?.owns(e.target) || holdsKeys()) return;
         if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;
         const mine = e.target !== term.textarea;
         const sel = viewSelection();
@@ -4976,7 +5283,7 @@ function terminal(frame, trip, early) {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentView?.owns(e.target) || holdsKeys()) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -5189,6 +5496,8 @@ function terminal(frame, trip, early) {
             if (!viewer.contains(document.activeElement)) viewerKeys();
         } else if (filesKeys()) {
             // The panel keeps the keys it had.
+        } else if (agentKeys()) {
+            agentView.focus();
         } else if (findBar.hidden) term.focus();
         else if (document.activeElement !== findInput) findInput.focus();
     });
@@ -5197,7 +5506,7 @@ function terminal(frame, trip, early) {
         focusGrid: () => term.focus(),
         hasFocus: () => document.hasFocus(),
         idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys(),
+        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys(),
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
@@ -5205,6 +5514,7 @@ function terminal(frame, trip, early) {
     function keysIn() {
         if (viewerOpen()) viewerKeys();
         else if (filesKeys()) return;
+        else if (agentKeys()) agentView.focus();
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
@@ -5505,6 +5815,7 @@ function terminal(frame, trip, early) {
     const useLook = (l, settle) => {
         const was = look;
         look = l;
+        agentView?.look(l.theme);
         term.options.theme = l.theme;
         term.options.cursorStyle = l.cursorStyle;
         document.documentElement.style.backgroundColor = l.theme.background;
@@ -5639,6 +5950,7 @@ function terminal(frame, trip, early) {
             followed = null;
             document.body.classList.remove('lem-follow');
             setView(sessionMode(session) === 'view');
+            if (viewMode) agentView?.close();
             const swsp = session.swsp;
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
@@ -5691,8 +6003,13 @@ function terminal(frame, trip, early) {
                 lister.onFrame(f);
                 return;
             }
+            if (agentView?.stream.owns(f.streamId)) {
+                agentView.stream.onFrame(f);
+                return;
+            }
             if (stream === null || f.streamId !== stream.id) return;
             stream.swsp.onArrived(f, false);
+            folderSoon();
             if (f.flags & FLAG_SYN) {
                 // What a stream is, its first reply says once: a later one that changed it
                 // mid-snapshot would leave the grid hidden with nothing to end it.
@@ -5713,6 +6030,9 @@ function terminal(frame, trip, early) {
                     stream.files = !viewMode && synFiles(f.payload);
                     stream.read = !viewMode && synRead(f.payload);
                     stream.list = stream.read && synList(f.payload);
+                    stream.agent = !viewMode && synAgent(f.payload);
+                    if (stream.agent) openAgent();
+                    else agentView?.close();
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
                     stream.filesRestart = !viewMode && synFilesRestart(f.payload);
                 }
@@ -5749,6 +6069,10 @@ function terminal(frame, trip, early) {
                 lister.onReset(id, code);
                 return;
             }
+            if (agentView?.stream.owns(id)) {
+                agentView.stream.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -5762,6 +6086,7 @@ function terminal(frame, trip, early) {
             files.endAll();
             reads.endAll();
             lister.endAll();
+            agentView?.disconnect();
             sessionWaits = null;
             dropSize();
             closeHistory();

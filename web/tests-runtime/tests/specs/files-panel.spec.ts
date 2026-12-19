@@ -9,19 +9,32 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import {
+  HOST_API, RES, activateFrame, hostLog, hostPrint, menusSettled, open, originOf, resourceFrame, signIn, workspace,
+} from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { viewer } from '../lib/file-viewer.ts';
 
-const since = async (kind: 'list' | 'read' | 'stdin', t0: number, terminal: string = RES.termA.id) =>
+const since = async (kind: 'list' | 'read' | 'stdin' | 'resize', t0: number, terminal: string = RES.termA.id) =>
   (await hostLog(kind)).filter((l) => l.at >= t0 && l.terminal === terminal);
 
 const panel = (f: Frame) => f.locator('.lem-files');
 const row = (f: Frame, name: string) => f.locator('.lem-files-row').filter({ has: f.locator('.lem-files-entry', { hasText: new RegExp(`^${name.replace(/[.]/g, '\\.')}$`) }) });
 
+const typed = async (t0: number) => (await since('stdin', t0)).map((l) => String(l.data)).join('');
+const moveTo = async (to: string) => expect((await fetch(`${HOST_API}/folder?to=${encodeURIComponent(to)}`)).status).toBe(204);
+
+async function act(f: Frame, name: string, action: string) {
+  await f.getByRole('button', { name: `More: ${name}`, exact: true }).click();
+  await f.getByRole('button', { name: action, exact: true }).click();
+}
+
 async function openFiles(page: Page, f: Frame) {
   await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
   await page.getByRole('menuitem', { name: 'Files' }).click();
+  // A press while the closed menu still shields the frame goes to the Workspace behind, which takes
+  // the keys from the panel and covers the pane.
+  await menusSettled(page);
   await expect(panel(f)).toBeVisible();
   await expect(panel(f)).not.toHaveAttribute('aria-busy', 'true');
 }
@@ -115,8 +128,6 @@ test('a folder that cannot be listed says why; a large one says it is cut', asyn
   await row(f, 'home/').locator('.lem-files-open').click();
   await row(f, 'rt/').locator('.lem-files-open').click();
   await expect(f.locator('.lem-files-name')).toHaveText('~');
-  // Hidden files are shown, dimmed.
-  await expect(row(f, '.bashrc')).toHaveAttribute('data-dot', '');
   await row(f, 'dev/').locator('.lem-files-open').click();
   await row(f, 'api/').locator('.lem-files-open').click();
   await row(f, 'many/').locator('.lem-files-open').click();
@@ -132,9 +143,179 @@ test('Download in the panel saves the whole file under its own name', async ({ p
   await row(f, 'src/').locator('.lem-files-open').click();
   await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api/src');
   const saved = page.waitForEvent('download');
-  await f.getByRole('button', { name: 'Download app.ts' }).click();
+  await act(f, 'app.ts', 'Download');
   expect((await saved).suggestedFilename()).toBe('app.ts');
   expect((await since('read', t0)).map((l) => [l.path, l.whole])).toEqual([['/home/rt/dev/api/src/app.ts', true]]);
+});
+
+test('hidden files are shown once turned on, and that is remembered', async ({ page }) => {
+  const f = await shell(page);
+  await openFiles(page, f);
+  const toggle = (g: Frame) => g.getByRole('button', { name: 'Hidden files' });
+  await expect(row(f, 'README.md')).toBeVisible();
+  await expect(row(f, '.env')).toHaveCount(0);
+  await expect(toggle(f)).toHaveAttribute('aria-pressed', 'false');
+  await toggle(f).click();
+  await expect(row(f, '.env')).toHaveAttribute('data-dot', '');
+  await page.reload();
+  const g = await resourceFrame(page, RES.termA);
+  await expect(g.locator('.lem-test-rows')).toContainText('$');
+  await openFiles(page, g);
+  await expect(toggle(g)).toHaveAttribute('aria-pressed', 'true');
+  await expect(row(g, '.env')).toBeVisible();
+});
+
+test('Keep open docks the panel beside the terminal: one resize, remembered, and Esc only gives the keys back', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const f = await shell(page);
+  const sizes = async (t: number) => (await since('resize', t)).map((l) => Number(l.cols));
+  const t0 = Date.now();
+  await openFiles(page, f);
+  const keep = f.getByRole('button', { name: 'Keep open' });
+  await expect(keep).toHaveAttribute('aria-pressed', 'false');
+  await barOneRow(f);
+  // Long enough for a second size to have been told.
+  const settled = () => page.waitForTimeout(700);
+  await settled();
+  expect(await sizes(t0), 'lying over the terminal, the panel resized it').toEqual([]);
+
+  await keep.click();
+  await expect.poll(async () => (await sizes(t0)).length).toBe(1);
+  await settled();
+  expect(await sizes(t0), 'docking told the program more than one size').toHaveLength(1);
+  const [docked] = await sizes(t0);
+  const right = async (sel: string) => f.locator(sel).evaluate((e) => e.getBoundingClientRect().right);
+  const left = await panel(f).evaluate((e) => e.getBoundingClientRect().left);
+  expect(await right('#terminal')).toBeLessThanOrEqual(left);
+  await barOneRow(f);
+
+  await page.keyboard.press('Escape');
+  await expect(panel(f)).toBeVisible();
+  await page.keyboard.type('z');
+  await expect.poll(() => typed(t0)).toBe('z');
+  // Find is over the terminal, not under the panel.
+  await page.keyboard.press('Control+Shift+F');
+  await expect(f.locator('.lem-find')).toBeVisible();
+  expect(await right('.lem-find')).toBeLessThanOrEqual(left);
+
+  const t1 = Date.now();
+  await f.getByRole('button', { name: 'Close files' }).click();
+  await expect.poll(async () => (await sizes(t1)).length).toBe(1);
+  expect((await sizes(t1))[0]).toBeGreaterThan(docked ?? 0);
+  // Opened again it is docked at once, with one size; a narrower pane was never asked to keep it.
+  const t2 = Date.now();
+  await openFiles(page, f);
+  await expect.poll(() => sizes(t2)).toEqual([docked]);
+  await settled();
+  expect(await sizes(t2)).toEqual([docked]);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(keep).toHaveAttribute('aria-pressed', 'false');
+  await expect(f.locator('body')).not.toHaveClass(/lem-files-docked/);
+});
+
+test('after a cd the list stays and the panel offers the terminal’s folder', async ({ page }) => {
+  const f = await shell(page);
+  const go = f.getByRole('button', { name: "Go to terminal's folder" });
+  try {
+    await openFiles(page, f);
+    await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api');
+    // Going elsewhere in the panel is not the terminal's doing.
+    await row(f, 'src/').locator('.lem-files-open').click();
+    await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api/src');
+    await expect(go).toBeHidden();
+    const t0 = Date.now();
+    await moveTo('/home/rt/dev');
+    await hostPrint(RES.termA, 'moved\r\n$ ');
+    await expect(go).toBeVisible();
+    await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api/src');
+    expect(await since('list', t0)).toEqual([]);
+    await go.click();
+    await expect(f.locator('.lem-files-name')).toHaveText('~/dev');
+    await expect(go).toBeHidden();
+  } finally {
+    await moveTo('/home/rt/dev/api');
+  }
+});
+
+test('Insert path types the path, relative and quoted, with no Enter; a planted name is one word or is not shown', async ({ page }) => {
+  const f = await shell(page);
+  try {
+    const t0 = Date.now();
+    await openFiles(page, f);
+    await act(f, 'README.md', 'Insert path');
+    await expect.poll(() => typed(t0)).toBe('README.md ');
+    await expect(panel(f)).toBeVisible();
+    // The terminal has the keys again.
+    await page.keyboard.type('z');
+    await expect.poll(() => typed(t0)).toBe('README.md z');
+
+    await moveTo('/home/rt/planted');
+    await hostPrint(RES.termA, 'moved\r\n$ ');
+    await f.getByRole('button', { name: "Go to terminal's folder" }).click();
+    await expect(f.locator('.lem-files-name')).toHaveText('~/planted');
+    await expect(f.locator('.lem-files-note')).toHaveText('1 name cannot be shown');
+    for (const [name, want] of [
+      ['-rf', './-rf '],
+      ["x'; touch pwned; '", "'x'\\''; touch pwned; '\\''' "],
+      ['$(touch pwned)', "'./$(touch pwned)' "],
+    ] as const) {
+      const t = Date.now();
+      await act(f, name, 'Insert path');
+      await expect.poll(() => typed(t)).toBe(want);
+    }
+    const t1 = Date.now();
+    // From elsewhere the whole path, by the keyboard.
+    await moveTo('/home/rt/dev/api');
+    await f.locator('.lem-files-filter').fill('-rf');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => typed(t1)).toBe('/home/rt/planted/-rf ');
+  } finally {
+    await moveTo('/home/rt/dev/api');
+  }
+});
+
+for (const how of ['Insert path', 'Ctrl+Enter', 'Close files'] as const) {
+  test(`Enter held down on ${how} never reaches the shell; pressed again it does`, async ({ page }) => {
+    const f = await shell(page);
+    await openFiles(page, f);
+    const t0 = Date.now();
+    if (how === 'Ctrl+Enter') {
+      await f.locator('.lem-files-filter').fill('README');
+      await page.keyboard.down('Control');
+    } else {
+      await f.getByRole('button', { name: 'More: README.md', exact: true }).click();
+      await f.getByRole('button', { name: how, exact: true }).focus();
+    }
+    const want = how === 'Close files' ? '' : 'README.md ';
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 12; i++) {
+      await page.waitForTimeout(50);
+      await page.keyboard.down('Enter');
+    }
+    // The grid had the keys for the later ones.
+    await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
+    await page.keyboard.up('Enter');
+    if (how === 'Ctrl+Enter') await page.keyboard.up('Control');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => typed(t0)).toBe(`${want}\r`);
+  });
+}
+
+test('Copy path puts the whole path on the clipboard and types nothing', async ({ page }) => {
+  await page.context().addInitScript(() => {
+    const set = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (this: DataTransfer, type: string, data: string) {
+      (window as unknown as { __copied: string }).__copied = data;
+      set.call(this, type, data);
+    };
+  });
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openFiles(page, f);
+  await act(f, 'README.md', 'Copy path');
+  await expect(f.locator('.lem-note')).toHaveText('Path copied');
+  expect(await f.evaluate(() => (window as unknown as { __copied: string }).__copied)).toBe('/home/rt/dev/api/README.md');
+  expect(await typed(t0)).toBe('');
 });
 
 test('a terminal whose engine lists no folders says so, and asks for nothing', async ({ page }) => {
@@ -161,5 +342,20 @@ test.describe('on a phone', () => {
     expect([w, h]).toEqual([ww, wh]);
     await barOneRow(f);
     expect((await row(f, 'README.md').locator('.lem-files-open').boundingBox())?.height).toBe(44);
+    // Nothing to keep open over the whole frame, and no keyboard over the list.
+    await expect(f.getByRole('button', { name: 'Keep open' })).toBeHidden();
+    await expect(panel(f)).toBeFocused();
+  });
+
+  test('Insert path closes the sheet', async ({ page }) => {
+    const f = await shell(page, { tap: true });
+    const t0 = Date.now();
+    await openFiles(page, f);
+    await f.getByRole('button', { name: 'More: README.md', exact: true }).tap();
+    const insert = f.getByRole('button', { name: 'Insert path' });
+    expect((await insert.boundingBox())?.height).toBe(44);
+    await insert.tap();
+    await expect(panel(f)).toBeHidden();
+    await expect.poll(() => typed(t0)).toBe('README.md ');
   });
 });

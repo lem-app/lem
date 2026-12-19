@@ -195,7 +195,9 @@ func fakeList(path string) (abs string, entries []fakeEntry, more bool, unnamed 
 	case "/home":
 		return abs, []fakeEntry{d("rt")}, false, 0, ""
 	case fakeHome:
-		return abs, []fakeEntry{d("dev"), f(".bashrc", 3771), f("notes.md", 120)}, false, 0, ""
+		return abs, []fakeEntry{d("dev"), d("planted"), f(".bashrc", 3771), f("notes.md", 120)}, false, 0, ""
+	case fakeHome + "/planted":
+		return abs, []fakeEntry{f("-rf", 1), f("x'; touch pwned; '", 1), f("$(touch pwned)", 1), f("a\ntouch pwned", 1)}, false, 0, ""
 	case fakeHome + "/dev":
 		return abs, []fakeEntry{d("api")}, false, 0, ""
 	case fakeFolder:

@@ -9,7 +9,8 @@
     or, where own tabs are on, by its tab shell. Lem
     code and the vendored xterm.js (with its fit, WebGL, search, web links
     and unicode graphemes addons) only; no worker, and in storage only a
-    pinched font size. See term.js.
+    pinched font size and the layout chosen beside a coding agent's
+    session. See term.js.
 
     Served with: Content-Security-Policy: default-src 'none'; script-src
     'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src
@@ -48,6 +49,6 @@
     <link rel="stylesheet" href="/__bitbang__/b/__BB_FILES__/term.css">
 </head>
 <body>
-    <div id="terminal"></div>
+    <div id="stage"><div id="terminal"></div></div>
 </body>
 </html>

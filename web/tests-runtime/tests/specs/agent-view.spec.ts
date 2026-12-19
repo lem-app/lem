@@ -1,0 +1,769 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The agent view: a coding agent's session as a conversation in the terminal's own frame, with
+// the terminal behind it or beside it. The fake host speaks the engine's side (lib/agent.ts).
+
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, workspace } from '../lib/rt.ts';
+import { termStats } from '../lib/term-hook.ts';
+import { openAsViewer } from '../lib/viewer.ts';
+import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
+
+test.beforeEach(() => agent.on());
+test.afterEach(() => agent.off());
+
+const layout = (f: Frame) => f.evaluate(() => document.body.dataset['agent'] ?? 'none');
+const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
+const resizes = async (t0: number) => (await hostLog('resize')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id);
+const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
+const scroller = (f: Frame) => f.locator('.lem-agent-scroll');
+
+async function opened(page: Page): Promise<Frame> {
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await layoutButton(f, 'Agent').click();
+  await expect(view(f)).toBeVisible();
+  return f;
+}
+
+test('the switch is there with a session only, one press each way, and the terminal is never touched', async ({ page }) => {
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await expect.poll(async () => (await agent.opens(0)).length).toBeGreaterThan(0);
+  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  const tb = Date.now();
+  await agent.session();
+  await agent.say(...STORY);
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  // The one row of the bar itself.
+  await expect.poll(async () => (await resizes(tb)).length).toBe(1);
+  expect(await layout(f), 'the view was forced on the user').toBe('terminal');
+  const syns = async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === RES.termA.id).length;
+  const before = await syns();
+  const size = await termStats(f);
+  const t0 = Date.now();
+  await layoutButton(f, 'Agent').click();
+  await expect(units(f).last()).toContainText('The login test passes');
+  await expect(f.locator('.lem-agent-title')).toHaveText('Claude CodeReady');
+  await expect(f.locator('.xterm')).toBeHidden();
+  // Keys meant for what is in sight reach nothing behind it.
+  await page.keyboard.type('rm');
+  await page.keyboard.press('Enter');
+  await layoutButton(f, 'Terminal').click();
+  await page.keyboard.type('z');
+  await expect.poll(() => typed(t0)).toBe('z');
+  expect(await resizes(t0), 'looking at the conversation resized the terminal').toEqual([]);
+  expect((await termStats(f)).cols).toBe(size.cols);
+  expect(await syns(), 'switching opened the terminal again').toBe(before);
+
+  // Beside each other the terminal has half the width, and the keys are where the press was.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await layoutButton(f, 'Both').click();
+  await expect(view(f)).toBeVisible();
+  await expect(f.locator('.xterm')).toBeVisible();
+  await expect.poll(async () => (await termStats(f)).cols).toBeGreaterThan(40);
+  await scroller(f).click();
+  const t1 = Date.now();
+  await page.keyboard.type('no');
+  await f.locator('.xterm').click();
+  await page.keyboard.type('y');
+  await expect.poll(() => typed(t1)).toBe('y');
+  // Kept for this terminal: the next page opens in it.
+  await page.reload();
+  await expect.poll(async () => page.frames().some((x) => x.url().endsWith('/__bb/term'))).toBe(true);
+  await expect.poll(async () => layout(page.frames().find((x) => x.url().endsWith('/__bb/term')) as Frame)).toBe('both');
+});
+
+test('reads fold together, a change is open with its counts, a subagent is under its tool', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  const labels = () => units(f).locator('> .lem-agent-line .lem-agent-label').allTextContents();
+  expect(await labels()).toEqual(['Read 2 files, searched once', 'Edited auth/session.ts', 'Ran npm test -- login', 'Subagent: look for other races']);
+  const edit = units(f).filter({ hasText: 'Edited auth/session.ts' });
+  await expect(edit.locator('.lem-agent-meta')).toHaveText('+2−1');
+  await expect(edit.locator('.lem-agent-add').first()).toHaveText('+await writeSession(s);');
+  const sub = units(f).filter({ hasText: 'Subagent' });
+  await expect(sub.locator('.lem-agent-meta')).toHaveText('2 steps');
+  await sub.locator('.lem-agent-line').first().click();
+  await expect(sub).toContainText('Nothing else writes it.');
+  await units(f).filter({ hasText: 'Read 2 files' }).locator('.lem-agent-line').click();
+  await expect(units(f).filter({ hasText: 'Read 2 files' })).toContainText('auth/login.test.ts');
+});
+
+test('words are drawn as they come, cut inside a character, and a tool as it changes', async ({ page }) => {
+  await agent.chunk(1);
+  await agent.session();
+  await agent.say(says('a', '', false));
+  const f = await opened(page);
+  await agent.say(delta('a', 'né 日'));
+  await expect(units(f).last()).toHaveText('né 日');
+  await agent.say(delta('a', '本 🙂'), tool('t', 'Bash', null, { state: 'writing' }));
+  await expect(units(f).first()).toHaveText('né 日本 🙂');
+  await expect(units(f).last()).toContainText('writing');
+  await agent.say(tool('t', 'Bash', { command: 'false' }), result('t', 'no', { state: 'failed' }));
+  await expect(units(f).last()).toContainText('failed');
+  await agent.say({ ...says('c', 'long'), cut: true });
+  await expect(units(f).last()).toContainText('Shortened here. The terminal has all of it.');
+  // From an engine of another version.
+  await agent.say({ kind: 'hologram', id: 'h' }, { ...says('d', 'still here'), shade: 1 });
+  await expect(units(f).last()).toHaveText('still here');
+});
+
+test('planted HTML, links and hidden characters are text, and nothing of it leaves the frame', async ({ page, context }) => {
+  const csp = await watchCsp(context);
+  const asked: string[] = [];
+  page.on('request', (r) => asked.push(r.url()));
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const got: string[] = [];
+    (window as unknown as { __got: string[] }).__got = got;
+    addEventListener('message', (e) => got.push(JSON.stringify(e.data)));
+  });
+  const bad = 'PLANTED<img src="https://evil.test/x.png" onerror="window.pwned=1"><script>window.pwned=1</script><style>*{display:none}</style> [press](javascript:alert(1)) https://evil.test/a \u202ecod.exe';
+  await agent.session({ ...SESSION, agent: bad, cwd: bad });
+  await agent.say(
+    user('u', bad), says('a', bad), { ...says('th', bad), role: 'thinking' },
+    tool('t1', bad, { [bad]: bad }), result('t1', bad),
+    tool('t2', 'Edit', { file_path: bad, old_string: bad, new_string: 'x' }), result('t2', bad, { patch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [`+${bad}`] }] }),
+    tool('t3', 'Read', { file_path: bad }),
+    { kind: 'question', id: 'q', at: 1, tool: 'x', state: 'open', questions: [{ question: bad, header: bad, multi: false, options: [{ label: bad, description: bad }] }] },
+    { kind: 'approval', id: 'p', at: 1, tool: 'x', name: 'Bash', input: { command: bad, dangerouslyDisableSandbox: true }, reason: bad, state: 'open', choices: ['allow', 'deny'] },
+    state('waiting', { model: bad, mode: bad, waiting_for: bad }),
+  );
+  const f = await opened(page);
+  await expect(units(f)).toHaveCount(8);
+  const shut = f.locator('.lem-agent-line[aria-expanded="false"]');
+  while ((await shut.count()) > 0) await shut.first().click();
+  expect(await view(f).locator('img, script, style, iframe, svg, object, embed, form, input, .lem-agent-unit[style], .lem-agent-unit [style], [href], [src], [id]').count()).toBe(0);
+  expect(await f.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
+  const text = (await view(f).textContent()) ?? '';
+  expect(text).toContain('<img src="https://evil.test/x.png"');
+  expect(text, 'a character that reorders text was drawn').not.toContain('\u202e');
+  // All of a call is shown, not only its command.
+  await expect(units(f).last()).toContainText('dangerouslyDisableSandbox: true');
+  expect(await page.title()).not.toContain('PLANTED');
+  expect(await f.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }) + document.title + location.href)).not.toContain('PLANTED');
+  expect((await page.evaluate(() => (window as unknown as { __got: string[] }).__got)).join('\n'), 'the conversation was posted to the dashboard').not.toContain('PLANTED');
+  expect(asked.filter((u) => u.includes('evil'))).toEqual([]);
+  expect(csp).toEqual([]);
+});
+
+test('scrolled up, nothing moves and the new ones are counted; the press goes to them', async ({ page }) => {
+  await agent.session();
+  await agent.say(...Array.from({ length: 80 }, (_, i) => says(`m${i}`, `message ${i}\n`.repeat(3))));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('message 79');
+  await expect(f.locator('.lem-agent-down')).toBeHidden();
+  await scroller(f).hover();
+  await page.mouse.wheel(0, -900);
+  await expect(f.locator('.lem-agent-down')).toHaveText('Latest');
+  // The unit in the middle of the view, and where it is.
+  const middle = (): Promise<[string, number]> => f.evaluate(() => {
+    const r = document.querySelector('.lem-agent-scroll')!.getBoundingClientRect();
+    const u = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)!.closest('.lem-agent-unit')!;
+    return [u.textContent ?? '', u.getBoundingClientRect().top];
+  });
+  await expect.poll(async () => { const a = await middle(); await page.waitForTimeout(100); return JSON.stringify(a) === JSON.stringify(await middle()); }).toBe(true);
+  const before = await middle();
+  await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n`.repeat(40))));
+  await expect(f.locator('.lem-agent-down')).toHaveText('3 new');
+  // Many small pieces, each a chance to be a part of a pixel off.
+  for (let i = 0; i < 25; i++) {
+    await agent.say(delta('n2', 'more\n'));
+    await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  }
+  const after = await middle();
+  expect(after[0]).toBe(before[0]);
+  expect(Math.abs(after[1] - before[1]), 'what was being read moved').toBeLessThanOrEqual(1);
+  await f.locator('.lem-agent-down').click();
+  const top = (id: string) => units(f).filter({ hasText: id }).evaluate((u) => u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top);
+  expect(Math.abs((await top('new 0')) - 12)).toBeLessThan(3);
+  // Away at the terminal, and back at the first not seen.
+  await page.keyboard.press('End');
+  await expect(f.locator('.lem-agent-down')).toBeHidden();
+  await layoutButton(f, 'Terminal').click();
+  await agent.say(...[3, 4].map((i) => says(`n${i}`, `new ${i}\n`.repeat(60))));
+  await layoutButton(f, 'Agent').click();
+  await expect(units(f).last()).toContainText('new 4');
+  await expect.poll(async () => Math.abs((await top('new 3')) - 12)).toBeLessThan(3);
+  await page.keyboard.press('Home');
+  await expect(units(f).first()).toContainText('message 0');
+});
+
+test('a conversation of 4,000 items opens at once, drawing only what is near', async ({ page }, info) => {
+  const words = 'The test races the session write, so it is read before it is there. '.repeat(6);
+  const story = Array.from({ length: 1000 }, (_, i) => [
+    user(`u${i}`, `Question ${i}`),
+    says(`a${i}`, `Answer ${i}. ${words}`),
+    tool(`b${i}`, 'Bash', { command: `npm test -- ${i}` }, { state: 'done' }),
+    tool(`e${i}`, 'Edit', { file_path: `${SESSION.cwd}/f${i}.ts`, old_string: 'a\nb\nc', new_string: 'a\nB\nC\nc' }, { state: 'done' }),
+  ]).flat();
+  await agent.session();
+  await agent.say(...story);
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  const cdp = info.project.name === 'chromium' ? await page.context().newCDPSession(page) : null;
+  // The frame is a process of its own: what slows it is asked of it.
+  const own = cdp === null ? null : await page.context().newCDPSession(f).catch(() => cdp);
+  const slow = Number(process.env['RT_AGENT_SLOW'] ?? '1');
+  if (slow > 1) await own?.send('Emulation.setCPUThrottlingRate', { rate: slow });
+  const figures = await f.evaluate(async () => {
+    const frame = () => new Promise<number>((r) => requestAnimationFrame(r));
+    const painted = async () => { await frame(); await frame(); };
+    const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
+    const drawn = () => document.querySelectorAll('.lem-agent-scroll .lem-agent-unit').length;
+    await painted();
+    const t0 = performance.now();
+    (document.querySelector('.lem-agent-switch button') as HTMLElement).click();
+    while (drawn() === 0) await frame();
+    await painted();
+    const open = performance.now() - t0;
+    const opened = drawn();
+    let drawnMost = 0;
+    const gaps: number[] = [];
+    let last = await frame();
+    for (let i = 0; i < 300; i++) {
+      s.scrollTop -= 400;
+      const t = await frame();
+      gaps.push(t - last);
+      last = t;
+      drawnMost = Math.max(drawnMost, drawn());
+    }
+    gaps.sort((a, b) => a - b);
+    const t1 = performance.now();
+    s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    await painted();
+    const most = drawnMost;
+    const home = performance.now() - t1;
+    return { open, opened, most, p50: gaps[150], p95: gaps[285], worst: gaps[299], home, first: document.querySelector('.lem-agent-unit')?.textContent };
+  });
+  console.log(`agent view, 4,000 items, cpu/${slow}: ${JSON.stringify(figures)}`);
+  expect(figures.opened).toBeLessThanOrEqual(200);
+  expect(figures.most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(200);
+  expect(figures.first).toContain('Question 0');
+  // Back down through what was taken away: each step moves what is in sight by that much and no
+  // more, and the questions come in order.
+  const down = await f.evaluate(async () => {
+    const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
+    const middle = () => {
+      const r = s.getBoundingClientRect();
+      return [...document.querySelectorAll('.lem-agent-units > .lem-agent-unit')].find((u) => u.getBoundingClientRect().bottom > r.top + r.height / 2) as HTMLElement;
+    };
+    const off: number[] = [];
+    const seen: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      const u = middle();
+      const top = u.getBoundingClientRect().top;
+      s.scrollTop += 400;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      off.push(Math.abs(top - u.getBoundingClientRect().top - 400));
+      const n = /(?:Question|Answer|--) ?(\d+)/.exec(middle().textContent ?? '')?.[1];
+      if (n !== undefined) seen.push(Number(n));
+    }
+    return { off: Math.max(...off), seen };
+  });
+  expect(down.off, 'the conversation jumped').toBeLessThanOrEqual(1.5);
+  expect(down.seen.length).toBeGreaterThan(20);
+  expect(down.seen).toEqual([...down.seen].sort((a, b) => a - b));
+});
+
+test('a stream lost goes on from where it was; a new epoch is taken whole', async ({ page }) => {
+  await agent.session();
+  await agent.say(says('a', 'one', false), says('b', 'two'));
+  const f = await opened(page);
+  await expect(units(f)).toHaveText(['one', 'two']);
+  let t0 = Date.now();
+  await agent.break('unavailable');
+  await agent.say(delta('a', ' more'), says('c', 'three'));
+  await expect(units(f)).toHaveText(['one more', 'two', 'three']);
+  expect((await agent.opens(t0)).map((l) => l['from'] !== undefined)).toEqual([true]);
+  await agent.break('unavailable', { forget: true });
+  await agent.say(says('d', 'four'));
+  await expect(units(f)).toHaveText(['one more', 'two', 'three', 'four']);
+  // The whole connection gone and back.
+  t0 = Date.now();
+  await closeConnections(page);
+  await agent.say(says('e', 'five'));
+  await expect(units(f)).toHaveText(['one more', 'two', 'three', 'four', 'five'], { timeout: 60_000 });
+  expect(await layout(f)).toBe('agent');
+  // Switched off: nothing of it stays, and it is not asked for again.
+  t0 = Date.now();
+  await agent.break('not_found');
+  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(f.locator('.xterm')).toBeVisible();
+  expect(await f.locator('body').textContent()).not.toContain('five');
+  expect(await agent.opens(t0)).toEqual([]);
+});
+
+test('a session that ends is still there to read, and goes with the press to the terminal', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await agent.session(null);
+  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(units(f).last()).toContainText('The login test passes');
+  await layoutButton(f, 'Terminal').click();
+  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  // Beneath the terminal the switch comes and goes with it.
+  await agent.session();
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await agent.session(null);
+  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+});
+
+test('what only the terminal shows is answered there, and no key typed meanwhile lands in it', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  const t0 = Date.now();
+  await agent.say(state('waiting', { waiting_for: 'permission' }));
+  await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
+  await expect(f.locator('.xterm')).toBeVisible();
+  // Where the question is, at the top of a screen with little on it, the bar is not.
+  const bar = async () => (await f.locator('.lem-agent-ask').boundingBox())?.y ?? 0;
+  const middle = ((await f.locator('.xterm').boundingBox())?.y ?? 0) + ((await f.locator('.xterm').boundingBox())?.height ?? 0) / 2;
+  expect(await bar()).toBeGreaterThan(middle);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('y');
+  // Nor by any other way to the keys than a press: the window come back to, a panel closed, a
+  // connection lost.
+  await f.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.keyboard.type('y');
+  await page.keyboard.press(FIND_KEY);
+  await expect(f.locator('.lem-find')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(f.locator('.lem-find')).toBeHidden();
+  await page.keyboard.type('y');
+  const t1 = Date.now();
+  await closeConnections(page);
+  await expect.poll(async () => (await agent.opens(t1)).length, { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect(f.locator('.lem-agent-status')).toHaveText('Needs you');
+  expect(await layout(f)).toBe('asking');
+  await page.keyboard.type('y');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(400);
+  expect(await typed(t0), 'a key typed at the conversation answered the question').toBe('');
+  expect((await resizes(t0)).filter((l) => l.at < t1), 'the question resized the terminal').toEqual([]);
+  await f.locator('.xterm').click();
+  // What lay over the top of the grid is gone before anything can be answered.
+  await expect(f.getByText('Claude is asking something in the terminal')).toBeHidden();
+  await page.keyboard.type('1');
+  await expect.poll(() => typed(t0)).toBe('1');
+  await agent.say(state('busy'));
+  await expect.poll(() => layout(f)).toBe('agent');
+  // On a full screen it is at the end, and the bar over the oldest lines.
+  await hostPrint(RES.termA, 'line\r\n'.repeat(80) + ' > 1. Yes');
+  await expect(f.locator('.lem-test-rows')).toContainText('> 1. Yes');
+  await agent.say(state('waiting', { waiting_for: 'permission' }));
+  await expect.poll(() => layout(f)).toBe('asking');
+  expect(await bar()).toBeLessThan(middle);
+  // And follows the screen, as a dialog may be drawn after the bar.
+  await page.mouse.move(0, 0);
+  await hostPrint(RES.termA, '\x1b[2J\x1b[H > 1. Yes');
+  await expect.poll(bar).toBeGreaterThan(middle);
+  await agent.say(state('busy'));
+  await expect.poll(() => layout(f)).toBe('agent');
+  // An approval shown here has the way to the terminal on it.
+  await agent.say({ kind: 'approval', id: 'p', at: 1, tool: 't', name: 'Bash', input: { command: 'npm publish' }, reason: '', state: 'open', choices: ['allow', 'deny'] }, state('waiting', { waiting_for: 'permission' }));
+  await expect(units(f).last()).toContainText('Run this command?');
+  await units(f).last().getByRole('button', { name: 'Answer in the terminal' }).click();
+  await expect.poll(() => layout(f)).toBe('asking');
+  await agent.say({ kind: 'approval', id: 'p', at: 1, tool: 't', name: 'Bash', input: { command: 'npm publish' }, reason: '', state: 'denied', choices: [], by: 'terminal' }, state('busy'));
+  await expect.poll(() => layout(f)).toBe('agent');
+  await expect(units(f).last()).toHaveText('Denied: npm publish');
+});
+
+test('beside a terminal scrolled back, keys in the conversation stay there', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await layoutButton(f, 'Both').click();
+  // The terminal's history opens over a shell on tmux's alternate screen.
+  await f.locator('.xterm').click();
+  await page.keyboard.type('alt\r');
+  await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+  await page.mouse.wheel(0, -600);
+  await expect(f.locator('.lem-history')).toBeVisible();
+  await f.locator('.lem-history').click();
+  await scroller(f).click();
+  const t0 = Date.now();
+  await page.keyboard.type('rm');
+  await page.waitForTimeout(200);
+  expect(await typed(t0), 'a key typed in the conversation reached the program').toBe('');
+  await expect(f.locator('.lem-history')).toBeVisible();
+  // A button that goes with its press leaves the keys at nobody: still not the terminal's.
+  await agent.say(tool('b', 'Bash', { command: 'seq 90' }), result('b', Array.from({ length: 90 }, (_, i) => `line ${i}`).join('\n')));
+  await units(f).last().locator('.lem-agent-line').click();
+  await f.locator('.lem-history').click();
+  await f.locator('.lem-agent-all').click();
+  await page.keyboard.type('rm');
+  await f.evaluate(() => {
+    const d = new DataTransfer();
+    d.setData('text/plain', 'PASTED');
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(400);
+  expect(await typed(t0), 'what was typed or pasted after a press in the conversation reached the program').toBe('');
+});
+
+test('beside the terminal, a copy is of what was selected in the conversation', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await agent.session();
+  await agent.say(says('w', 'conversation'));
+  const f = await opened(page);
+  await layoutButton(f, 'Both').click();
+  await f.locator('.xterm').dblclick({ position: { x: 20, y: 8 } });
+  await units(f).last().locator('.lem-agent-plain').dblclick({ position: { x: 20, y: 10 } });
+  await f.evaluate(() => {
+    window.addEventListener('copy', (e) => { (window as unknown as { __copy: unknown }).__copy = [e.defaultPrevented, String(getSelection())]; });
+  });
+  await page.keyboard.press('ControlOrMeta+C');
+  await expect.poll(() => f.evaluate(() => (window as unknown as { __copy: unknown }).__copy)).toEqual([false, 'conversation']);
+});
+
+test('a file dropped on the conversation goes nowhere, and find does not open behind it', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  const t0 = Date.now();
+  await page.keyboard.press(FIND_KEY);
+  await f.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['one'], 'notes.txt'));
+    for (const type of ['dragover', 'drop']) document.body.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(500);
+  await expect(f.locator('.lem-find')).toBeHidden();
+  expect(await typed(t0)).toBe('');
+});
+
+const asked = (more: object = {}) => ({ kind: 'approval', id: 'p', at: 1, tool: 't', name: 'Bash', input: { command: 'npm publish', description: 'Look around' }, reason: '', state: 'open', choices: ['allow', 'deny'], ...more });
+
+test('the terminal ended: what was said stays, and nothing is left to answer', async ({ page }) => {
+  await agent.session();
+  // Asked by a subagent: in the conversation all the same, not in a closed fold.
+  await agent.say(...STORY, asked({ agent: 's1' }));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('Run this command?');
+  await expect(units(f).last().locator('.lem-agent-pre')).toHaveText(['npm publish']);
+  await expect(f.getByRole('button', { name: 'Answer in the terminal' })).toBeVisible();
+  await agent.end();
+  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(units(f).last()).toHaveText('No longer asked: npm publish');
+  await expect(f.getByRole('button', { name: 'Answer in the terminal' })).toHaveCount(0);
+});
+
+test('a call nested without end is said to be so, and holds up nothing after it', async ({ page }) => {
+  await agent.session();
+  const f = await opened(page);
+  const nest = (n: number): unknown => JSON.parse('['.repeat(n) + ']'.repeat(n));
+  await agent.say(asked({ id: 'p1', name: 'mcp__x__y', input: { v: nest(4000) } }), asked({ id: 'p2', name: 'mcp__x__y', input: { v: nest(9000) } }), says('z', 'after it'));
+  await expect(units(f).last()).toHaveText('after it', { timeout: 3000 });
+  await expect(units(f)).toHaveCount(3);
+});
+
+// Every way a person's input has to the terminal, each leaving something in its log where the
+// terminal has the keys.
+const ROUTES: Record<string, (page: Page, f: Frame) => Promise<void>> = {
+  'a key': (page) => page.keyboard.type('k'),
+  'Enter': (page) => page.keyboard.press('Enter'),
+  'a key after the window came back': async (page, f) => {
+    await f.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.keyboard.type('w');
+  },
+  'a key after find closed': async (page) => {
+    await page.keyboard.press(FIND_KEY);
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('f');
+  },
+  'a key with the focus put on the grid': async (page, f) => {
+    await f.evaluate(() => (document.querySelector('.xterm-helper-textarea') as HTMLElement).focus());
+    await page.keyboard.type('g');
+  },
+  'a key at the field itself': (_, f) => f.evaluate(() => {
+    document.querySelector('.xterm-helper-textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true } as KeyboardEventInit));
+  }),
+  'an input method': (_, f) => f.evaluate(async () => {
+    const t = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement;
+    t.value = '';
+    t.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    t.value = 'ni';
+    t.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'ni', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    t.dispatchEvent(new CompositionEvent('compositionend', { data: 'ni', bubbles: true }));
+  }),
+  'a paste at the field': (_, f) => paste(f, '.xterm-helper-textarea'),
+  'the key bar, and whatever types for it': (_, f) => f.evaluate(() => (window as unknown as { __lemT: { term: { input: (s: string) => void } } }).__lemT.term.input('b')),
+  'the menu, and whatever pastes for it': (_, f) => f.evaluate(() => (window as unknown as { __lemT: { term: { paste: (s: string) => void } } }).__lemT.term.paste('m')),
+  'the wheel over a program that reads the mouse': (_, f) => f.evaluate(() => {
+    const s = document.querySelector('.xterm-screen') as HTMLElement;
+    const r = s.getBoundingClientRect();
+    for (let i = 0; i < 5; i++) s.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX: r.left + 30, clientY: r.top + 30, bubbles: true, cancelable: true }));
+  }),
+  'a file dropped': async (page, f) => {
+    await f.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['one'], 'notes.txt'));
+      for (const type of ['dragover', 'drop']) document.body.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(300);
+  },
+};
+const paste = (f: Frame, at: string) => f.evaluate((to) => {
+  const d = new DataTransfer();
+  d.setData('text/plain', 'PASTED');
+  document.querySelector(to)?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+}, at);
+
+const asking = async (f: Frame) => {
+  await agent.say(state('waiting', { waiting_for: 'permission' }));
+  await expect.poll(() => layout(f)).toBe('asking');
+};
+// What holds the keys in each state, and the last press before it, on the bar or the pane.
+const HELD: Record<string, (page: Page) => Promise<Frame>> = {
+  'asking, after the connection came back': async (page) => {
+    const f = await opened(page);
+    await asking(f);
+    const t = Date.now();
+    await closeConnections(page);
+    await expect.poll(async () => (await agent.opens(t)).length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect(f.locator('.lem-agent-status')).toHaveText('Needs you');
+    return f;
+  },
+  'asking, with the history scrolled back and pressed': async (page) => {
+    const f = await terminal(page);
+    await activateFrame(page, f);
+    await f.locator('.xterm').click();
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+    await layoutButton(f, 'Agent').click();
+    await asking(f);
+    await f.locator('.xterm').hover({ position: { x: 200, y: 200 } });
+    await page.mouse.wheel(0, -600);
+    await expect(f.locator('.lem-history')).toBeVisible();
+    await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
+    await f.locator('.lem-agent-title').click();
+    return f;
+  },
+  // The grid had the keys when the dashboard took them, and the session came back meanwhile.
+  'asking, after a press on the pane': async (page) => {
+    const f = await opened(page);
+    await agent.break('not_found');
+    await expect.poll(() => layout(f)).toBe('none');
+    await f.locator('.xterm').click();
+    await pressChrome(page);
+    await closeConnections(page);
+    await expect.poll(() => layout(f), { timeout: 60_000 }).toBe('agent');
+    await asking(f);
+    await paneHead(page, RES.termA).click({ position: { x: 60, y: 8 } });
+    await page.waitForTimeout(300);
+    return f;
+  },
+  'the conversation': opened,
+  'both, opened by a press': async (page) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const f = await opened(page);
+    await layoutButton(f, 'Both').click();
+    return f;
+  },
+  'both, with a field of the conversation in use': async (page) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const f = await opened(page);
+    await layoutButton(f, 'Both').click();
+    await f.locator('.xterm').click();
+    await f.evaluate(() => document.querySelector('.lem-agent-box')?.append(document.createElement('textarea')));
+    await f.locator('.lem-agent-box textarea').click();
+    return f;
+  },
+};
+
+// Each route alone, so that a hole is named.
+async function sentBy(page: Page, f: Frame, skip: string[]): Promise<Record<string, boolean>> {
+  await hostPrint(RES.termA, '\x1b[?1000h\x1b[?1006h');
+  const sent: Record<string, boolean> = {};
+  for (const [name, go] of Object.entries(ROUTES)) {
+    if (skip.includes(name)) continue;
+    const t0 = Date.now();
+    await go(page, f);
+    await page.waitForTimeout(250);
+    sent[name] = (await typed(t0)) !== '';
+  }
+  return sent;
+}
+// Firefox gives a made-up paste no data.
+const unable = (browser: string) => (browser === 'firefox' ? ['a paste at the field'] : []);
+
+test('every route of input reaches the program where the terminal has the keys', async ({ page, browserName }) => {
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  const sent = await sentBy(page, f, unable(browserName));
+  expect(Object.entries(sent).filter(([, yes]) => !yes).map(([name]) => name)).toEqual([]);
+});
+
+for (const [name, held] of Object.entries(HELD)) {
+  test(`no route of input reaches the program: ${name}`, async ({ page, browserName }) => {
+    await agent.session();
+    await agent.say(...STORY);
+    const f = await held(page);
+    const sent = await sentBy(page, f, unable(browserName));
+    expect(Object.entries(sent).filter(([, yes]) => yes).map(([route]) => route)).toEqual([]);
+    // The terminal still answers for itself, or a program would hang.
+    const t0 = Date.now();
+    await hostPrint(RES.termA, '\x1b[5n\x1b[c');
+    await expect.poll(() => typed(t0)).toMatch(/^\x1b\[0n\x1b\[\?[\d;]+c$/);
+  });
+}
+
+test('behind the conversation, Insert path types nothing and says so; an Enter held on Open terminal is no answer', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await menusSettled(page);
+  const t0 = Date.now();
+  await f.getByRole('button', { name: 'More: README.md', exact: true }).click();
+  await f.getByRole('button', { name: 'Insert path', exact: true }).click();
+  await expect(f.locator('.lem-note')).toHaveText('Open the terminal to insert a path');
+  await f.getByRole('button', { name: 'Close files' }).click();
+  await asking(f);
+  await f.getByRole('button', { name: 'Open terminal' }).focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter');
+  await page.waitForTimeout(200);
+  expect(await typed(t0)).toBe('');
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => typed(t0)).toBe('\r');
+});
+
+test('a program is told that the terminal lost the focus, though the keys are held by then', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await asking(f);
+  await f.locator('.xterm').click();
+  await hostPrint(RES.termA, '\x1b[?1004h ready');
+  await expect(f.locator('.lem-test-rows')).toContainText('ready');
+  const t0 = Date.now();
+  await f.locator('.lem-agent-title').click();
+  await f.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await expect.poll(() => typed(t0)).toBe('\x1b[O');
+});
+
+test('thinking with nothing said takes no place and is not counted', async ({ page }) => {
+  const think = (id: string): Event => ({ kind: 'message', id, at: 1, role: 'thinking', text: '', done: true });
+  await agent.session();
+  await agent.say(...Array.from({ length: 1000 }, (_, i) => [user(`u${i}`, `Question ${i}`), think(`t${i}`), says(`a${i}`, `Answer ${i}\n`.repeat(4))]).flat());
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('Answer 999');
+  const most = await f.evaluate(async () => {
+    const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
+    let n = 0;
+    for (let i = 0; i < 200; i++) {
+      s.scrollTop += i < 100 ? -400 : 400;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      n = Math.max(n, document.querySelectorAll('.lem-agent-unit').length);
+    }
+    return n;
+  });
+  expect(most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(250);
+  await expect(units(f).last()).toContainText('Answer 999');
+  // Back at the first new words, though a thinking came before them.
+  await layoutButton(f, 'Terminal').click();
+  await agent.say(think('t'), says('n0', 'new 0\n'.repeat(60)), says('n1', 'new 1\n'.repeat(60)), think('tt'));
+  await layoutButton(f, 'Agent').click();
+  const first = units(f).filter({ hasText: 'new 0' });
+  await expect.poll(() => first.evaluate((u) => Math.abs(u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12))).toBeLessThan(5);
+  await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
+});
+
+test('a subagent goes on past the call that started it, dropped as too old', async ({ page }) => {
+  await agent.session();
+  const many = Array.from({ length: 4600 }, (_, i) => says(`m${i}`, `m ${i}`));
+  await agent.say(tool('s', 'Agent', { description: 'big' }), { ...says('e0', 'early'), agent: 's' }, ...many);
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('m 4599');
+  await agent.say({ ...says('late', 'late step'), agent: 's' });
+  await expect(units(f).last()).toContainText('Subagent');
+  await units(f).last().locator('.lem-agent-line').click();
+  await expect(units(f).last()).toContainText('late step');
+});
+
+test('a viewer is never shown the conversation, whatever the engine offers', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const t0 = Date.now();
+  await openAsViewer(page);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
+  await page.waitForTimeout(500);
+  expect(await agent.opens(t0)).toEqual([]);
+  expect(await f.locator('.lem-agent-bar').count()).toBe(0);
+});
+
+test('a view that opens by itself takes no keys from the dashboard', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await pressChrome(page);
+  const field = async () => page.evaluate(() => {
+    const i = document.createElement('input');
+    i.id = 'mine';
+    document.body.prepend(i);
+    i.focus();
+  });
+  await field();
+  await closeConnections(page);
+  await agent.session();
+  await agent.say(says('x', 'again'));
+  await expect(units(f)).toHaveText(['again'], { timeout: 60_000 });
+  await agent.say(state('waiting', { waiting_for: 'input' }));
+  await expect.poll(() => layout(f)).toBe('asking');
+  await agent.say(state('busy'));
+  await expect.poll(() => layout(f)).toBe('agent');
+  await page.keyboard.type('abc');
+  expect(await page.evaluate(() => (document.getElementById('mine') as HTMLInputElement).value)).toBe('abc');
+});
+
+test('an engine that does not offer it is not asked, and nothing of it is loaded', async ({ page }) => {
+  await agent.off();
+  const files: string[] = [];
+  page.on('request', (r) => files.push(r.url()));
+  const t0 = Date.now();
+  const f = await terminal(page);
+  expect(await agent.opens(t0)).toEqual([]);
+  expect(files.filter((u) => /agent-(view|stream)\.js|agent\.css/.test(u))).toEqual([]);
+  expect(await f.locator('.lem-agent-bar').count()).toBe(0);
+  expect(page.url().startsWith(D)).toBe(true);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 320, height: 640 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+
+  test('it opens in the conversation, under one row, with no key strip', async ({ page }) => {
+    await agent.session();
+    await agent.say(...STORY);
+    const f = await terminal(page);
+    await expect.poll(() => layout(f)).toBe('agent');
+    await expect(units(f).last()).toContainText('The login test passes');
+    const bar = f.locator('.lem-agent-bar');
+    expect((await bar.boundingBox())?.height).toBe(44);
+    expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
+    await expect(layoutButton(f, 'Both')).toBeHidden();
+    expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(f.locator('.lem-keybar')).toBeHidden();
+    await activateFrame(page, f, { tap: true });
+    const t0 = Date.now();
+    await layoutButton(f, 'Terminal').tap();
+    await expect(f.locator('.xterm')).toBeVisible();
+    await layoutButton(f, 'Agent').tap();
+    await expect(view(f)).toBeVisible();
+    expect(await resizes(t0)).toEqual([]);
+  });
+});

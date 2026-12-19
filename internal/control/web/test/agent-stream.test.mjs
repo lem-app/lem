@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { AGENT, AgentStream } from '../agent-stream.js';
+import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLabel, shownText, toolLabel } from '../agent-view.js';
+import { synAgent } from '../term.js';
+import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
+
+const enc = (v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
+
+class FakeChannel {
+    constructor() {
+        this.next = 1;
+        this.opened = [];
+        this.dats = [];
+        this.resets = [];
+        this.takes = true;
+    }
+    newStreamId() { return this.next++; }
+    openCredit() {}
+    dropCredit() {}
+    onArrived() {}
+    send(id, flags, payload) {
+        this.opened.push(JSON.parse(payload));
+        return true;
+    }
+    queueOnStream(s, id, frames) {
+        for (const [, p] of frames) this.dats.push(p);
+        return Promise.resolve(this.takes);
+    }
+    resetStream(id, code) { this.resets.push({ id, code }); }
+}
+
+function setup() {
+    const swsp = new FakeChannel();
+    const seen = [];
+    const timers = [];
+    const s = new AgentStream({
+        resource: () => 'trm_x', changed: (w) => seen.push(w), gone: () => seen.push('gone'),
+        later: (fn, ms) => timers.push({ fn, ms }), cancel: () => { timers.length = 0; }, random: () => [1, 2],
+    });
+    s.connect(swsp);
+    const bytes = (b, flags = FLAG_DAT) => s.onFrame({ streamId: s.s.id, flags, payload: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
+    const say = (...events) => bytes(enc(events.map((e) => `${JSON.stringify(e)}\n`).join('')));
+    return { swsp, seen, timers, s, bytes, say };
+}
+const START = { kind: 'start', epoch: '0123456789abcdef', resumed: false, cut: false, can: ['send'], session: { agent: 'claude-code', version: '1', id: 'x', cwd: '/w' } };
+const msg = (seq, id, text, done = true) => ({ kind: 'message', seq, id, at: 1, role: 'assistant', text, done });
+const READY = { kind: 'ready' };
+
+test('only a SYN reply that says so offers the agent stream', () => {
+    assert.equal(synAgent(enc({ agent: true })), true);
+    for (const v of [{}, { agent: 1 }, { agent: 'true' }, null, [], 'x']) assert.equal(synAgent(enc(v)), false);
+    assert.equal(synAgent(new Uint8Array(0)), false);
+});
+
+test('lines are joined across frames, cut anywhere, also inside a character', () => {
+    const { s, bytes, swsp } = setup();
+    assert.deepEqual(swsp.opened, [{ type: 'agent', resource: 'trm_x', v: 1 }]);
+    const all = enc([START, READY, msg(1, 'a', 'né ', false), { kind: 'delta', seq: 2, id: 'a', text: '日本🙂' }, { kind: 'delta', seq: 3, id: 'a', text: '\n!' }]
+        .map((e) => `${JSON.stringify(e)}\n`).join(''));
+    for (let i = 0; i < all.length; i++) bytes(all.slice(i, i + 1));
+    assert.equal(s.model.items.get('a').text, 'né 日本🙂\n!');
+});
+
+test('an item sent again keeps its place, and what is not known is passed over', () => {
+    const { s, say, bytes } = setup();
+    say(START, READY, msg(1, 'a', '1'), msg(2, 'b', '2'), { ...msg(3, 'a', 'new'), later: { x: 1 } }, { kind: 'hologram', seq: 4, id: 'z' });
+    bytes(enc('not json\n[]\nnull\n'));
+    say({ kind: 'message', seq: 5, id: 'bad id', role: 'assistant', text: 'x' }, { ...msg(6, 'c', 'x'), role: 'system' },
+        { kind: 'tool', seq: 7, id: 'a', name: 'Bash', state: 'running' }, { kind: 'delta', seq: 8, id: 'none', text: 'x' }, { ...msg(9, 'd', 4) });
+    assert.deepEqual([...s.model.items].map(([id, i]) => [id, i.text]), [['a', 'new'], ['b', '2'], ['d', '']]);
+    say({ ...msg(10, '__proto__', 'p') }, { ...msg(11, 'constructor', 'c') });
+    assert.equal(s.model.items.get('constructor').text, 'c');
+    assert.equal({}.text, undefined);
+});
+
+test('a result changes its tool, and a tool sent again keeps it', () => {
+    const { s, say } = setup();
+    const tool = { kind: 'tool', seq: 1, id: 't', at: 1, name: 'Edit', input: {}, state: 'running' };
+    say(START, READY, tool, { kind: 'result', seq: 2, id: 't', state: 'done', text: 'ok', patch: [{ oldStart: 1, newStart: 1, lines: ['+a', 3] }], cut: true });
+    say({ ...tool, seq: 3, state: 'done' });
+    const t = s.model.items.get('t');
+    assert.deepEqual([t.state, t.text, t.patch, t.resultCut], ['done', 'ok', [{ oldStart: 1, newStart: 1, lines: ['+a'] }], true]);
+});
+
+test('a lost stream goes on from what came whole: never from the middle of its history', () => {
+    const { s, say, swsp, timers } = setup();
+    say(START, msg(5, 'a', '1'));
+    s.onReset(1, 'unavailable');
+    timers.shift().fn();
+    assert.equal(swsp.opened[1].from, undefined, 'asked to go on from a history it had half of');
+    say(START, msg(5, 'a', '1'), msg(3, 'b', '2'), READY, msg(6, 'c', '3'));
+    s.onReset(2, 'unavailable');
+    timers.shift().fn();
+    assert.deepEqual(swsp.opened[2].from, { epoch: START.epoch, seq: 6 });
+    say({ ...START, resumed: true }, msg(8, 'b', 'changed'));
+    // Lost again before ready: what came is not all that changed.
+    s.onReset(3, 'unavailable');
+    timers.shift().fn();
+    assert.deepEqual(swsp.opened[3].from, { epoch: START.epoch, seq: 6 });
+    say({ ...START, resumed: true }, msg(7, 'a', 'new'), msg(8, 'b', 'changed'), READY);
+    assert.deepEqual([...s.model.items.values()].map((i) => i.text), ['new', 'changed', '3']);
+    // A new epoch drops everything held.
+    say({ ...START, epoch: 'fedcba9876543210' }, msg(1, 'z', 'z'), READY);
+    assert.deepEqual([...s.model.items.keys()], ['z']);
+    // The next connection goes on the same way.
+    const next = new FakeChannel();
+    s.disconnect();
+    s.connect(next);
+    assert.deepEqual(next.opened[0].from, { epoch: 'fedcba9876543210', seq: 1 });
+});
+
+test('cut in the middle of the first reading, which comes in no order of seq, it has every item once', () => {
+    const { s, say, swsp, timers, seen } = setup();
+    const all = [msg(9, 'a', '1'), msg(2, 'b', '2'), msg(7, 'c', '3'), msg(4, 'd', '4')];
+    say(START, ...all.slice(0, 2));
+    s.onReset(1, 'unavailable');
+    timers.shift().fn();
+    assert.equal('from' in swsp.opened[1], false);
+    const before = seen.length;
+    say(START, ...all, READY);
+    assert.equal(seen[before], 'reset', 'what came of the first time was not dropped');
+    assert.deepEqual([...s.model.items.keys()], ['a', 'b', 'c', 'd']);
+    assert.equal(seen.slice(before).filter((w) => w.fresh === true).length, 4);
+    // The connection itself gone, the same.
+    say({ ...START, epoch: 'fedcba9876543210' }, all[0]);
+    const next = new FakeChannel();
+    s.disconnect();
+    s.connect(next);
+    assert.equal('from' in next.opened[0], false);
+});
+
+test('waits are longer each time, and over once the session is there again', () => {
+    const { s, say, timers, swsp } = setup();
+    for (const ms of [500, 1000, 2000]) {
+        s.onReset(swsp.next - 1, 'unavailable');
+        assert.equal(timers[0].ms, ms);
+        timers.shift().fn();
+    }
+    say(START, READY);
+    s.onReset(swsp.next - 1, 'unavailable');
+    assert.equal(timers[0].ms, AGENT.retry);
+});
+
+test('refused or ended, it is not asked for again', () => {
+    const a = setup();
+    a.s.onReset(1, 'not_found');
+    assert.deepEqual([a.timers.length, a.seen.at(-1)], [0, 'gone']);
+    const b = setup();
+    b.say(START, READY, msg(1, 'a', '1'));
+    b.bytes(new Uint8Array(0), FLAG_FIN);
+    assert.equal(b.timers.length, 0);
+    assert.equal(b.s.model.items.size, 1);
+    const c = setup();
+    c.s.onFrame({ streamId: 1, flags: FLAG_SYN, payload: enc({ v: 1 }).buffer });
+    assert.equal(c.s.owns(1), true);
+});
+
+test('a session that ended leaves what it said', () => {
+    const { s, say } = setup();
+    say(START, READY, msg(1, 'a', '1'), { kind: 'state', seq: 2, status: 'busy' });
+    say({ ...START, epoch: 'aaaaaaaaaaaaaaaa', session: null }, READY);
+    assert.deepEqual([s.model.session, s.model.state, s.model.items.size], [null, null, 1]);
+});
+
+test('an action gets an id and one outcome; a broken stream says unknown and sends nothing again', async () => {
+    const { s, say, swsp, timers } = setup();
+    assert.deepEqual(await s.act({ do: 'send', text: 'x' }), { ok: false, code: 'unsupported' });
+    say(START, READY);
+    const sent = () => new TextDecoder().decode(swsp.dats.at(-1));
+    const one = s.act({ do: 'send', text: 'é', id: 'mine' });
+    const id = JSON.parse(sent()).id;
+    assert.match(id, /^[A-Za-z0-9_.:-]{1,64}$/);
+    assert.notEqual(id, 'mine');
+    assert.ok(sent().endsWith('\n'));
+    say({ kind: 'outcome', re: 'other', ok: true }, { kind: 'outcome', re: id, ok: false, code: 'gone', message: 'm' });
+    assert.deepEqual(await one, { ok: false, code: 'gone', message: 'm' });
+    assert.deepEqual(await s.act({ do: 'interrupt' }), { ok: false, code: 'unsupported' });
+    assert.deepEqual(await s.act({ do: 'send', text: 'x'.repeat(AGENT.action) }), { ok: false, code: 'invalid' });
+    const two = s.act({ do: 'send', text: '2' });
+    const n = swsp.dats.length;
+    s.onReset(1, 'unavailable');
+    assert.deepEqual(await two, { ok: false, code: 'unknown' });
+    timers.shift().fn();
+    say({ ...START, resumed: true }, READY);
+    assert.equal(swsp.dats.length, n, 'an action was sent again');
+    // Large ones go in frames the channel takes.
+    void s.act({ do: 'send', text: 'y'.repeat(40000) });
+    assert.ok(swsp.dats.slice(n).every((d) => d.byteLength <= 16384));
+});
+
+test('a session that gives way to another leaves no action waiting', async () => {
+    const { s, say } = setup();
+    say({ ...START, can: ['send'] }, READY);
+    const one = s.act({ do: 'send', text: 'x' });
+    say({ ...START, epoch: 'bbbbbbbbbbbbbbbb' }, READY);
+    assert.deepEqual(await one, { ok: false, code: 'unknown' });
+});
+
+test('commands are names and words, or not there', () => {
+    const { s, say } = setup();
+    say(START, READY, { kind: 'commands', seq: 1, commands: [null, 'x', { name: 3 }, { name: '' }, { name: 'a', description: {}, html: '<b>' }, { name: 'b', description: 'B' }] });
+    assert.deepEqual(s.model.commands, [{ name: 'a', description: '' }, { name: 'b', description: 'B' }]);
+    say({ kind: 'commands', seq: 2, commands: 'x' });
+    assert.deepEqual(s.model.commands, []);
+});
+
+test('asking: waited for, and nothing here shows what', () => {
+    const { s, say } = setup();
+    say(START, READY, { kind: 'state', seq: 1, status: 'waiting', waiting_for: 'permission' });
+    assert.equal(s.model.asking, true);
+    const q = { kind: 'approval', seq: 2, id: 'p', at: 1, tool: 't', name: 'Bash', input: {}, state: 'open', choices: [] };
+    say(q);
+    assert.equal(s.model.asking, false);
+    say({ ...q, seq: 3, state: 'allowed' });
+    assert.equal(s.model.asking, true);
+    say({ kind: 'state', seq: 4, status: 'busy' });
+    assert.equal(s.model.asking, false);
+});
+
+test('the oldest items are dropped past the most held', () => {
+    const { s, say, seen } = setup();
+    const n = AGENT.items + AGENT.spare;
+    say(START, ...Array.from({ length: n }, (_, i) => msg(i + 1, `m${i}`, 'x')), READY);
+    assert.equal(s.model.items.size, n);
+    say(msg(n + 1, 'last', 'x'));
+    assert.equal(s.model.items.size, AGENT.items);
+    assert.equal(seen.at(-1).gone.size, AGENT.spare + 1);
+    assert.equal(s.model.cut, true);
+});
+
+test('a tool in a line', () => {
+    assert.equal(toolLabel({ name: 'Edit', input: { file_path: '/w/a/b.ts' } }, '/w'), 'Edited a/b.ts');
+    assert.equal(toolLabel({ name: 'Read', input: { file_path: '/wx/b.ts' } }, '/w'), 'Read /wx/b.ts');
+    assert.equal(toolLabel({ name: 'Bash', input: { command: 'a\n\tb' } }), 'Ran a b');
+    assert.equal(toolLabel({ name: 'mcp__x__y', input: { n: 1, q: 'hello' } }), 'mcp__x__y: hello');
+    for (const input of [null, 3, 'x', [], { file_path: 7 }]) for (const name of ['Bash', 'Edit', 'Read', 'Grep', 'Agent', 'WebFetch', 'x']) assert.equal(typeof toolLabel({ name, input }), 'string');
+    assert.equal(quietLabel([{ name: 'Read', input: {} }, { name: 'Read', input: {} }, { name: 'Grep', input: {} }]), 'Read 2 files, searched once');
+    assert.equal(quietLabel([{ name: 'Glob', input: {} }, { name: 'Grep', input: {} }]), 'Searched 2 times');
+    assert.equal(oneLine('x'.repeat(500)).length, 201);
+});
+
+test('what hides or reorders text is seen', () => {
+    assert.equal(shownText('rm \u202e fdp.\u200b\x1b[31m\r\nx\ty'), 'rm \ufffd fdp.\ufffd\ufffd[31m\nx\ty');
+    // Joiners are spelling in words, and hide in a command.
+    assert.equal(shownText('a\u200cb\u200dc'), 'a\ufffdb\ufffdc');
+    assert.equal(proseText('a\u200cb\u200dc\u200b\u202e'), 'a\u200cb\u200dc\ufffd\ufffd');
+    assert.equal(toolLabel({ name: 'Bash', input: { command: 'rm -rf x', description: 'List files' } }), 'Ran rm -rf x');
+});
+
+test('a change: its patch, or what it was asked to do', () => {
+    const patch = [{ lines: [' a', '-b', '+c', '+d'] }, { lines: ['+e'] }];
+    assert.deepEqual(diffCounts(diffRows({ name: 'Edit', input: {}, patch })), { added: 3, removed: 1 });
+    assert.deepEqual(diffRows({ name: 'Edit', input: { old_string: 'a\nb\nc', new_string: 'a\nx\nc' }, patch: null }), [[' ', 'a'], ['-', 'b'], ['+', 'x'], [' ', 'c']]);
+    assert.deepEqual(diffRows({ name: 'Write', input: { content: 'a\nb\n' }, patch: null }), [['+', 'a'], ['+', 'b']]);
+    assert.deepEqual(diffRows({ name: 'Edit', input: null, patch: null }), []);
+});
+
+test('every argument is in the text but those shown another way', () => {
+    assert.equal(inputText({ command: 'ls', run_in_background: true, x: { y: 1 } }, ['command']), 'run_in_background: true\nx: {\n  "y": 1\n}');
+});
+
+test('the layout: none without a session, both only with room, the terminal while it asks there', () => {
+    const on = { present: true, choice: 'agent', width: 400, asking: false };
+    assert.equal(layoutNow({ ...on, present: false }), null);
+    assert.equal(layoutNow(on), 'agent');
+    assert.equal(layoutNow({ ...on, asking: true }), 'asking');
+    assert.equal(layoutNow({ ...on, choice: 'both' }), 'agent');
+    assert.equal(layoutNow({ ...on, choice: 'both', width: 1200, asking: true }), 'both');
+    assert.equal(layoutNow({ ...on, choice: 'terminal', asking: true }), 'terminal');
+});
