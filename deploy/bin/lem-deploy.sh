@@ -388,7 +388,14 @@ lem_env_set() {
 
 lem_env_get() { sed -n "s/^$1=//p" "$LEM_ENV" | tail -1 | sed 's/^"\(.*\)"$/\1/'; }
 
-lem_backup_ok() { [ -s "$1" ] && tar -tf "$1" 2>/dev/null | grep -qxE '(\./)?control\.db'; }
+lem_backup_ok() {
+  # The backup is a plain tar. A partial final header can look like EOF to tar.
+  local size
+  size="$(stat -c %s "$1")" || return 1
+  (( size > 0 && size % 512 == 0 )) || return 1
+  # Read to EOF so tar can finish and report errors after the database entry.
+  tar -tf "$1" 2>/dev/null | grep -cxE '(\./)?control\.db' >/dev/null
+}
 
 lem_free_ok() {
   local d avail
