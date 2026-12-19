@@ -77,14 +77,18 @@ const WHAT = 'This plugin for Claude Code shows its sessions in Lem as a convers
 // had been there for a moment, by no script, and not a key still held from before. By the time of
 // the press itself: its event comes late where the page is busy.
 export class PressGuard {
-    constructor() { this.hidden(); }
-
-    hidden() { this.shown(Infinity); }
-
-    shown(at) {
-        this.at = at;
+    constructor() {
         this.began = null;
+        this.hidden();
     }
+
+    // A press that is still down then stays one begun too soon, however late it is let go.
+    hidden() {
+        this.at = Infinity;
+        if (this.began !== null) this.began = -Infinity;
+    }
+
+    shown(at) { this.at = at; }
 
     // False for a key held down, whose click must not come.
     key(e) {

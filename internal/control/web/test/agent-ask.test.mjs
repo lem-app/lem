@@ -56,6 +56,17 @@ test('a yes is a trusted press begun once the question had been there for a mome
     assert.equal(g.click(real(950)), true);
     g.hidden();
     assert.equal(g.click(real(5000)), false, 'out of sight');
+    // Held from before it was shown, or over a change of what is shown, and let go late.
+    g.hidden();
+    g.press(real(-5));
+    g.shown(1000);
+    assert.equal(g.click(real(900)), false, 'begun before it was shown, let go after');
+    g.press(real(900));
+    g.hidden();
+    g.shown(1000);
+    assert.equal(g.click(real(950)), false, 'begun at what was there before');
+    g.press(real(960));
+    assert.equal(g.click(real(970)), true);
 });
 
 test('the stream: one ask each, its parts joined, its end and its refusals', async () => {
