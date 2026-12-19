@@ -231,4 +231,19 @@
     // Bubble phase, on window: an app that handles the click itself is left alone.
     window.addEventListener('click', onLinkActivate);
     window.addEventListener('auxclick', onLinkActivate);
+
+    // An Enter or Space that opened this app in the dashboard, and is still held when the page gets
+    // the keys, would press what has the focus here again and again. Its repeats are dropped; a key
+    // that went down here repeats as ever. Added before the page's own listeners, so none sees them.
+    var here = {};
+    window.addEventListener('keydown', function(event) {
+        if (!event.isTrusted || (event.key !== 'Enter' && event.key !== ' ')) return;
+        if (!event.repeat) here[event.key] = true;
+        else if (!here[event.key]) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+    window.addEventListener('keyup', function(event) { delete here[event.key]; }, true);
+    window.addEventListener('blur', function() { here = {}; });
 })();
