@@ -67,19 +67,42 @@ function withTimeout(promise, ms) {
     return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+// The browser runs an origin's registrations in turn. WebKit ends one whose worker does not start
+// after 60 s, but one queued behind it by a frame that is gone by then it never ends, and no frame of
+// this origin gets a worker again. So a frame asks for none while another is pending: this key holds
+// when that one was asked for, as its frame may be gone. App script can write it, and only delays
+// its own app with it.
+const REGISTERING_KEY = '__bb_registering';
+const REGISTER_LIMIT_MS = 65000;
+const REGISTER_POLL_MS = 100;
+
+async function pendingRegistration() {
+    for (;;) {
+        let age;
+        try { age = Date.now() - Number(localStorage.getItem(REGISTERING_KEY)); } catch { return; }
+        if (age < 0 || age > REGISTER_LIMIT_MS) return;
+        const reg = await withTimeout(navigator.serviceWorker.getRegistration('/'), WORKER_READY_MS).catch(() => null);
+        if (!reg || reg.active) return;
+        await new Promise((r) => setTimeout(r, REGISTER_POLL_MS));
+    }
+}
+
 function registerLabelWorker() {
+    try { localStorage.setItem(REGISTERING_KEY, String(Date.now())); } catch { /* storage refused */ }
     // The worker script is the one thing page script cannot alter: only the control plane serves
     // it,
     // at exactly this path with no query.
     return navigator.serviceWorker.register('/__bitbang__/label-sw.js', {
         scope: '/',
         updateViaCache: 'none',
+    }).finally(() => {
+        try { localStorage.removeItem(REGISTERING_KEY); } catch { /* storage refused */ }
     });
 }
 
 // Safe to drop: this origin holds only this one app.
 async function reregisterLabelWorker() {
-    console.warn('[Connection] label worker not up after', WORKER_READY_MS, 'ms; registering again');
+    console.warn('[Connection] label worker not up; registering again');
     // Bounded: in Chrome unregister() queues behind the register() that hung.
     try {
         await withTimeout((async () => {
@@ -101,12 +124,20 @@ async function reregisterLabelWorker() {
 
 export async function startLabelWorker() {
     if (!('serviceWorker' in navigator)) throw new Error('Service Worker not supported');
+    await pendingRegistration();
     let reg;
+    const first = registerLabelWorker();
     try {
-        reg = await withTimeout(registerLabelWorker(), WORKER_READY_MS);
+        reg = await withTimeout(first, WORKER_READY_MS);
     } catch (e) {
         if (e.code !== 'timeout') throw e;
-        return reregisterLabelWorker();
+        // Not registered again before this one ends (pendingRegistration).
+        console.warn('[Connection] label worker not registered after', WORKER_READY_MS, 'ms; waiting for the browser to end it');
+        try {
+            reg = await first;
+        } catch {
+            return reregisterLabelWorker();
+        }
     }
     reg.update().catch(() => {});
     try {

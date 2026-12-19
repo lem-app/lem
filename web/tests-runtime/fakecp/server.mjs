@@ -648,6 +648,11 @@ function serveLabel(req, res, url, host) {
         // refuse-xterm: the terminal's xterm.js does not load.
         if (name === 'vendor/xterm-6.0.0/lib/xterm.js' && globalHooks.has('refuse-xterm')) return refuse(res);
         if (name === 'label-sw.js' && globalHooks.has('sw-missing')) return refuse(res);
+        // sw-hang: the next worker's importScripts gets no answer, so its register() hangs. Once.
+        if (name === 'runtime-common.js' && globalHooks.has('sw-hang') && /\/label-sw\.js$/.test(req.headers.referer ?? '')) {
+            globalHooks.delete('sw-hang');
+            return;
+        }
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);

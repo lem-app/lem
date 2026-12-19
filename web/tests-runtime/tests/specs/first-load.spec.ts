@@ -80,6 +80,22 @@ test('a label worker that does not come up: the pane says so at once, and Reload
   expect(await conn.evaluate(() => (window as unknown as { __fl02?: number }).__fl02 ?? null)).toBeNull();
 });
 
+test("a worker WebKit cannot start: the app shows once WebKit gives up on it, though Reload was pressed twice meanwhile", async ({ page, browserName }) => {
+  test.skip(browserName !== 'webkit', "WebKit's 60 s limit and its queue");
+  test.setTimeout(150_000);
+  await setGlobalHooks(['sw-hang']);
+  await signIn(page);
+  await open(page, RES.a1);
+  const opened = Date.now();
+  // Past the time the first frame's registration counts as late, and again.
+  for (const at of [20_000, 40_000]) {
+    await page.waitForTimeout(opened + at - Date.now());
+    expect(await appShown(page), 'precondition: no worker yet').toBe('');
+    await hint(page).getByRole('button', { name: 'Reload' }).click();
+  }
+  await expect.poll(() => appShown(page), { timeout: 60_000 }).toBe(RES.a1.id);
+});
+
 test("a content word forged from the app's realm only shows or hides the hint: no reload, no reconnect, no permit", async ({ page }) => {
   await signIn(page);
   await open(page, RES.a1);
