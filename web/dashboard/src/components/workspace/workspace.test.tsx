@@ -288,7 +288,6 @@ describe('Typing on a phone', () => {
   const hidden = (el: HTMLElement) => classes(el).includes('hidden');
   const chrome = () => ({ away: region().getAttribute('data-typing') === 'true' });
 
-  // The chrome steps aside only CHROME_AWAY_AFTER into typing.
   beforeEach(() => {
     fakeClock();
     resetKeyboardState();
