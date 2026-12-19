@@ -125,6 +125,9 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 	case fakeFolder + "/hostile.md":
 		b := fakeHostile + strings.Repeat("> ", 5000) + "deep\n\n" + strings.Repeat("*a _b [", 100000) + "\n\nThe end\n"
 		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/long-link.md":
+		b := "[x](https://evil.example/" + strings.Repeat("www.bank.example/login/", 400) + ") [short](https://evil.example/)\n"
+		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/data.json":
 		return abs, []byte(fakeJSON), len(fakeJSON), ""
 	case fakeFolder + "/logo.png":

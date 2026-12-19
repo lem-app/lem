@@ -104,6 +104,8 @@ body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
     border: 0; border-radius: 4px; padding: 8px 14px; min-height: 36px; cursor: pointer;
 }
 .lem-link-offer .lem-link-target, .lem-file-offer .lem-link-target { word-break: break-all; font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace; }
+/* However long the address, the question stays on the screen with its start and both buttons. */
+.lem-link-offer > span:first-child { max-height: 30vh; overflow-y: auto; }
 .lem-link-offer > span:last-child, .lem-file-offer > span:last-child { display: flex; flex: none; gap: 4px; }
 .lem-copy-offer button.lem-quiet { background: transparent; border: 1px solid #555; }
 

@@ -105,6 +105,63 @@ test('nothing in a hostile document runs, loads or navigates', async ({ page, co
   await expect(viewer(f)).toBeHidden();
 });
 
+test('a question is always whole: a long address keeps its host and both buttons in view, and a double click answers nothing', async ({
+  page,
+  context,
+}) => {
+  const f = await shell(page);
+  await openDoc(page, f, './long-link.md');
+  await doc(f).getByRole('link', { name: 'x', exact: true }).click();
+  await expect(offer(f)).toBeVisible();
+  const seen = await offer(f).evaluate((o) => {
+    const inView = (r: DOMRect) => r.top >= 0 && r.bottom <= window.innerHeight;
+    const target = o.querySelector('.lem-link-target') as HTMLElement;
+    const start = document.createRange();
+    start.setStart(target.firstChild as Text, 0);
+    start.setEnd(target.firstChild as Text, 'https://evil.example/'.length);
+    const box = (target.parentElement as HTMLElement).getBoundingClientRect();
+    const host = start.getBoundingClientRect();
+    return {
+      whole: inView(o.getBoundingClientRect()),
+      host: inView(host) && host.top >= box.top && host.bottom <= box.bottom,
+      buttons: [...o.querySelectorAll('button')].map((b) => inView(b.getBoundingClientRect())),
+    };
+  });
+  expect(seen).toEqual({ whole: true, host: true, buttons: [true, true] });
+  await offer(f).getByRole('button', { name: 'Cancel' }).click();
+
+  // The link lies where Open comes up, as a document can arrange it.
+  const link = doc(f).getByRole('link', { name: 'short' });
+  await link.click();
+  const open = await offer(f).getByRole('button', { name: 'Open' }).boundingBox();
+  const at = { x: (open?.x ?? 0) + (open?.width ?? 0) / 2, y: (open?.y ?? 0) + (open?.height ?? 0) / 2 };
+  await offer(f).getByRole('button', { name: 'Cancel' }).click();
+  const frame = await (await f.frameElement()).boundingBox();
+  await link.evaluate((a, p) => {
+    a.style.cssText = `position: fixed; left: ${p.x - 20}px; top: ${p.y - 10}px; width: 40px; height: 20px;`;
+  }, { x: at.x - (frame?.x ?? 0), y: at.y - (frame?.y ?? 0) });
+  const pages = context.pages().length;
+  await page.mouse.dblclick(at.x, at.y);
+  await expect(offer(f)).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(context.pages().length).toBe(pages);
+  // An answer given after it has been there for a moment is taken.
+  const opened = context.waitForEvent('page');
+  await page.mouse.click(at.x, at.y);
+  await (await opened).close();
+  await expect(offer(f)).toBeHidden();
+});
+
+test('the viewer keeps the keys when the view they were in goes', async ({ page }) => {
+  const f = await shell(page);
+  await openDoc(page, f, './README.md');
+  await doc(f).getByRole('link', { name: 'guide' }).focus();
+  await f.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(f.locator('.lem-viewer-body')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(viewer(f)).toBeHidden();
+});
+
 test('a link to the machine asks as the terminal’s own do, and the keys stay out of the terminal', async ({ page }) => {
   const f = await shell(page);
   const t0 = Date.now();

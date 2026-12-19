@@ -107,6 +107,9 @@ export function optionalAddon(term, make) {
     }
 }
 
+// How long the question a link asks must have been there before Open answers it.
+const LINK_ANSWER_MS = 500;
+
 export const ARM_MS = 1000;
 
 // Another frame can move the keys into a terminal with no act of the user's
@@ -3465,7 +3468,10 @@ function terminal(frame, trip, early) {
         delete viewer.dataset.view;
     };
     viewerToggle.addEventListener('click', () => {
-        if (viewerViews !== null) showView(viewer.dataset.view === 'source' ? 'rendered' : 'source');
+        if (viewerViews === null) return;
+        showView(viewer.dataset.view === 'source' ? 'rendered' : 'source');
+        // What had them may be gone with the other view.
+        if (!viewer.contains(document.activeElement)) viewerKeys();
     });
     // A link in a document asks, with a mouse too: its text may name another address than its own.
     const documentLink = (uri) => localLink(uri)?.href ?? safeLink(uri);
@@ -3989,14 +3995,24 @@ function terminal(frame, trip, early) {
         linkOffer.hidden = true;
         clearTimeout(linkTimer);
     };
+    let linkAt = 0;
     const offerLink = (href) => {
         linkHref = href;
         linkTarget.textContent = href;
         linkOffer.hidden = false;
+        // A long address scrolls in the line: its start, the host, is what is seen first.
+        linkLine.scrollTop = 0;
+        linkAt = performance.now();
         clearTimeout(linkTimer);
-        linkTimer = setTimeout(hideLink, 15000);
+        linkTimer = setTimeout(() => {
+            const had = linkOffer.contains(document.activeElement);
+            hideLink();
+            if (had && viewerOpen()) viewerKeys();
+        }, 15000);
     };
     linkOpen.addEventListener('click', () => {
+        // The second press of a double click on a link under the question is no answer to it.
+        if (performance.now() - linkAt < LINK_ANSWER_MS) return;
         const href = linkHref;
         hideLink();
         if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
