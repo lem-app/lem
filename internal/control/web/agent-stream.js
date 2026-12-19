@@ -47,7 +47,7 @@ function itemOf(e) {
     switch (e.kind) {
     case 'message':
         if (!ROLES.includes(e.role)) return null;
-        return { ...base, role: e.role, text: str(e.text), done: e.done !== false };
+        return { ...base, role: e.role, text: str(e.text), done: e.done !== false, source: str(e.source) };
     case 'tool':
         if (!TOOL_STATES.includes(e.state)) return null;
         return { ...base, name: str(e.name, 'Tool'), input: e.input ?? null, state: e.state, text: '', patch: null };
