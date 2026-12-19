@@ -183,16 +183,6 @@ func (c *claimSet) uint(name string, lo, hi uint64) uint64 {
 	return n
 }
 
-// A flag has one spelling: present and true, or absent.
-func (c *claimSet) isTrue(name string) bool {
-	v, ok := c.raw(name)
-	if ok && string(v) != "true" {
-		c.fail(name, "not true")
-		return false
-	}
-	return ok
-}
-
 func (c *claimSet) object(name string) *claimSet {
 	v, ok := c.raw(name)
 	if !ok {

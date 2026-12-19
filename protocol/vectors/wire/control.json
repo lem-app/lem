@@ -871,6 +871,63 @@
       "ok": true
     },
     {
+      "id": "agent_view-on",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true}",
+      "ok": true
+    },
+    {
+      "id": "agent_view-unknown-member",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_view-missing-v",
+      "name": "agent_view",
+      "json": "{\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_view-missing-type",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_view-missing-id",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"type\":\"agent_view\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_view-missing-on",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_view-case-folded-duplicate",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true,\"On\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_view-other-version",
+      "name": "agent_view",
+      "json": "{\"v\":8,\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent_view-off",
+      "name": "agent_view",
+      "json": "{\"v\":7,\"type\":\"agent_view\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":false}",
+      "ok": true
+    },
+    {
       "id": "lease.extend-ok",
       "name": "lease.extend",
       "json": "{\"v\":1,\"type\":\"lease.extend\",\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\"}",
@@ -1623,6 +1680,20 @@
       "json": "{\"type\":\"heartbeat\",\"v\":1,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"ts\":1,\"\\u0074s\":2}",
       "ok": false,
       "note": "a duplicate written as an escape"
+    },
+    {
+      "id": "agent-view-at-v6",
+      "name": "agent_view",
+      "json": "{\"type\":\"agent_view\",\"v\":6,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":true}",
+      "ok": false,
+      "note": "agent_view is version 7"
+    },
+    {
+      "id": "agent-view-string",
+      "name": "agent_view",
+      "json": "{\"type\":\"agent_view\",\"v\":7,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"on\":\"true\"}",
+      "ok": false,
+      "note": "on is a boolean"
     },
     {
       "id": "cid-stray-bits",

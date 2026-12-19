@@ -31,7 +31,7 @@ export function useLem(): Lem {
   return v;
 }
 
-// The one place the dashboard asks. It only decides what to show: the engine goes by the permit.
+// The one place the dashboard asks. It only decides what to show: the engine is told on its own.
 export function useAgentViewOn(): boolean {
   return agentViewOn(useLem().session);
 }

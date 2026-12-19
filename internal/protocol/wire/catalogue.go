@@ -165,8 +165,6 @@ func Catalogue() []byte {
 	w("  it (`wire.ValidateOperationAt`), and without one (`wire.Validate`) at the newest.\n\n")
 	w("| Version | For | Marked \"from vN\" |\n|---|---|---|\n")
 	items := sinceItems(s)
-	// The permit is no message of the schema's.
-	items[VersionAgentView] = append(items[VersionAgentView], "the connection permit's claim `agv`")
 	for v := Version + 1; v <= MaxVersion; v++ {
 		name, ok := versionNames[v]
 		if !ok || len(items[v]) == 0 {
@@ -177,11 +175,6 @@ func Catalogue() []byte {
 	w("\nVersion %d also brings guest permits (`pv` %d, `grt`, `terminal.view`) and version %d app guest\n", VersionSharing, protocol.PermitVersionGuest, VersionAppSharing)
 	w("permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on\n")
 	w("a session that chose it; a request that needs a later one is 409 `engine_outdated`.\n")
-	w("\nVersion %d brings the optional claim `agv` of a connection permit: `true`, or absent. The CP adds it to\n", VersionAgentView)
-	w("the owner's own `terminal.attach` permit (`pv` %d) when the agent view is on for the account, and only on\n", protocol.PermitVersion)
-	w("a session at v%d or later, since an earlier engine refuses an unknown claim; on an earlier session the\n", VersionAgentView)
-	w("permit goes without it. The engine refuses `agv` with any other value, action or `pv`, so a guest's\n")
-	w("permit never carries it. Absent means off.\n")
 
 	w("\n## Routing rules (control plane)\n\n")
 	w("- The CP relays a host's connection messages only for a `cid` it assigned to **that machine**, and\n")

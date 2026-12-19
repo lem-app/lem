@@ -111,8 +111,8 @@ func (c *run) enforcedNote(k entitlements.Key) {
 		fmt.Fprintln(c.out, "a running control plane applies it from the user's next connection, and to "+
 			"relayed sessions open now at the meter's next report")
 	case k.IsAgentView():
-		fmt.Fprintln(c.out, "a running control plane applies it when the user's dashboard is next loaded and "+
-			"to their next connections; those open now keep what they have")
+		fmt.Fprintln(c.out, "a running control plane applies it when the user's dashboard is next loaded, "+
+			"and on each of their machines when its engine next connects")
 	default:
 		fmt.Fprintf(c.out, "nothing in this release enforces %s yet: it is kept for sharing and "+
 			"publishing\n", k.Name)

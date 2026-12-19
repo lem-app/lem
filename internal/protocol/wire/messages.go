@@ -240,6 +240,11 @@ type PolicyRevoke struct {
 	Grants    []string `json:"grants,omitempty"`
 }
 
+type AgentView struct {
+	Envelope
+	On bool `json:"on"`
+}
+
 type LeaseExtend struct {
 	Envelope
 	CID string `json:"cid"`

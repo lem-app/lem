@@ -278,6 +278,9 @@ func (c *ctrl) serve() error {
 	// that no longer admits it.
 	reg := a.verifier.SetSession(c.session)
 	a.verifier.PolicyChanged()
+	if c.version() < wire.VersionAgentView {
+		a.agentView.Store(false) // this control plane will never say
+	}
 	for _, m := range kept {
 		a.sendClosed(m)
 	}
@@ -308,6 +311,8 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.InventoryAck:
 	case *wire.PolicyRevoke:
 		a.onRevoke(m)
+	case *wire.AgentView:
+		a.agentView.Store(m.On)
 	case *wire.LeaseExtend:
 		if !a.verifier.ExtendLease(m.CID) {
 			a.logf("lease.extend for %s: no live lease", m.CID)

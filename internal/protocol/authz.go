@@ -54,9 +54,6 @@ type Grant struct {
 	Scopes      []Scope
 	NotAfter    time.Time
 	PolicyEpoch uint64
-	// The control plane's word that the agent view is on for the owner's account. Never set
-	// for a guest, nor outside a terminal.attach connection.
-	AgentView bool
 }
 
 type Lease interface {

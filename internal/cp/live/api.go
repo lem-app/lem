@@ -66,8 +66,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 		httpx.NotFound(w) // not on that machine: the same answer as an unknown machine
 		return
 	}
-	a := h.engine(req.MachineID)
-	if a == nil {
+	if h.engine(req.MachineID) == nil {
 		httpx.Problem(w, "unavailable")
 		return
 	}
@@ -89,7 +88,6 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request, p auth.Principal, 
 	issued, err := h.signer.IssueConnection(ctx, p, t, signing.ConnectionRequest{
 		Resource: req.Resource, Action: action, BrowserFP: protocol.Fingerprint(fp),
 		Transport: protocol.Transport(req.Transport),
-		AgentView: a.agentView() && h.ents.AgentView(ctx, p.User.ID),
 	}, h.now())
 	if errors.Is(err, signing.ErrNotAllowed) {
 		httpx.NotFound(w)

@@ -34,6 +34,8 @@ type Config struct {
 	CPNow func() (time.Time, bool)
 	// Without it no guest is admitted to an app. Unset: never.
 	AppSharing func() bool
+	// Whether the owner's account has the agent view. Unset: no.
+	AgentView func() bool
 
 	Store   *state.Store
 	Opened  state.Opened

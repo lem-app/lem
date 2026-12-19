@@ -76,7 +76,6 @@ func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscove
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
 
-// An engine below it refuses the claim, and so the whole permit.
 func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
 
 func (a *engineSession) setReconciled() {
@@ -298,6 +297,9 @@ func (h *Hub) authenticate(ctx context.Context, p *peer, ip string) (*engineSess
 	}
 	// Revocations go first: the session is not routable yet, so nothing else can be queued ahead of them.
 	h.sendPendingGrantRevocations(ctx, a)
+	if a.agentView() {
+		p.send(&wire.AgentView{Envelope: env(), On: h.ents.AgentView(ctx, m.OwnerUserID)})
+	}
 	// Written after attach, so a slow write does not hold the session unroutable, and only by a
 	// registered session: a superseded, older engine must not overwrite it.
 	if h.attach(ctx, a) {

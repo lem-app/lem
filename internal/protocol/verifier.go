@@ -217,7 +217,6 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	}
 	g := grantFrom(c.PermitClaims, scope)
 	g.Via = c.Grant
-	g.AgentView = c.AgentView
 	l := &ConnectionLease{
 		v:          v,
 		grant:      g,
