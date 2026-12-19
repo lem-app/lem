@@ -9,7 +9,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostLog, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, hostLog, menusSettled, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { viewer } from '../lib/file-viewer.ts';
 
@@ -22,6 +22,9 @@ const row = (f: Frame, name: string) => f.locator('.lem-files-row').filter({ has
 async function openFiles(page: Page, f: Frame) {
   await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
   await page.getByRole('menuitem', { name: 'Files' }).click();
+  // A press while the closed menu still shields the frame goes to the Workspace behind, which takes
+  // the keys from the panel and covers the pane.
+  await menusSettled(page);
   await expect(panel(f)).toBeVisible();
   await expect(panel(f)).not.toHaveAttribute('aria-busy', 'true');
 }
