@@ -609,8 +609,11 @@ The engine answers an empty SYN, a JSON document as DATs, and a FIN:
 The digest covers the settings file's whole text and mode, the new text, and the plugin's files:
 when any of it is different at the `install` or `remove`, nothing is written. It is good for one
 `install` or `remove`, whatever comes of it, on the connection that asked for the plan, and until
-the engine is asked for another plan. A Claude Code
-session that is already running loads or drops the plugin on `/reload-plugins`; a new one by itself.
+the engine is asked for another plan.
+
+The plugin connects to Lem on `session.start` in an interactive Claude Code terminal session.
+If Claude Code was running during installation, exit it and run `claude --continue` in the same
+terminal. Reloading plugins alone does not start a session.
 
 An engine that starts after an update replaces the plugin's files with its own where they and the
 record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.

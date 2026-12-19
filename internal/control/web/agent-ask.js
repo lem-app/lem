@@ -72,6 +72,7 @@ const BROKEN = {
 const DROPPED = 'The connection dropped, so the change may have been made. What is there shows here once the connection is back.';
 const DONE = { Add: 'Added', Update: 'Updated', 'Turn on': 'Turned on', Repair: 'Repaired' };
 const WHAT = 'This plugin for Claude Code shows its sessions in Lem as a conversation.';
+const RESTART = 'If Claude Code was already running, type /exit, then run claude --continue in the same terminal.';
 
 // A yes is one press by a person who can have read what is shown: begun, not only ended, once it
 // had been there for a moment, by no script, and not a key still held from before. By the time of
@@ -353,7 +354,7 @@ export class AgentAsk {
             this.say(setupFailure('no_claude'));
             break;
         case 'installed':
-            this.draw([WHAT, 'It is installed.'], [remove]);
+            this.draw([WHAT, 'It is installed.', RESTART], [remove]);
             break;
         case 'outdated':
             this.draw([WHAT, 'The one on this machine is from another version of Lem Engine.'], [remove, ['Update…', () => this.plan('install')]]);
@@ -419,10 +420,10 @@ export class AgentAsk {
             this.say(setupFailure(a.error));
         } else if (action === 'remove') {
             this.draw(['Removed. New Claude Code sessions no longer show up in the Agent view.',
-                'One that is already running keeps it until you type /reload-plugins there or start Claude Code again.'], []);
+                'Restart any running Claude Code sessions to finish removing the plugin.'], []);
         } else {
             this.draw([`${done}. New Claude Code sessions show up in the Agent view.`,
-                'In one that is already running, type /reload-plugins or start Claude Code again.',
+                RESTART,
                 "If an organisation manages Claude Code's settings, they can still block it."], []);
         }
     }
