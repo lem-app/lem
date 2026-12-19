@@ -84,6 +84,9 @@ test('nothing in a hostile document runs, loads or navigates', async ({ page, co
   const pages = context.pages().length;
   const link = doc(f).locator('a').first();
   await expect(link).toHaveText('https://bank.example');
+  // A press no one made does not even ask.
+  await link.evaluate((a) => (a as HTMLElement).click());
+  await expect(offer(f)).toBeHidden();
   for (const mod of [[], ['ControlOrMeta'], ['Shift']] as ('ControlOrMeta' | 'Shift')[][]) {
     await link.click({ modifiers: mod });
     await expect(offer(f)).toContainText('https://evil.example/login');

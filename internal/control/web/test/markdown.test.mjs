@@ -105,6 +105,7 @@ test('a link only tells its caller; its own address is what is told, whatever it
     let kept = false;
     links[1].on.keydown({ key: 'Enter', preventDefault: () => { kept = true; } });
     assert.equal(kept, true);
+    links[1].on.keydown({ key: 'Enter', repeat: true, preventDefault: () => {} });
     links[1].on.keydown({ key: 'a' });
     assert.deepEqual(told, ['https://evil.example/x', 'https://three.example/']);
     assert.equal(links[0].attrs.title, 'https://evil.example/x');
@@ -144,8 +145,10 @@ test('planted: size is bounded, and time does not grow with the square of it', (
         const l = u.endsWith('\n') ? u : `${u.repeat(Math.ceil(MD.line / u.length)).slice(0, MD.line)}\n`;
         return l.repeat(Math.ceil(n / l.length));
     };
-    for (const u of units) {
-        const t = fill(u, MD.chars);
+    // And as many opened as can be closed after them.
+    const half = Math.floor(MD.chars / 10);
+    const shapes = [...units.map((u) => [u, fill(u, MD.chars)]), ['![a ](x)', '![a \n'.repeat(half) + '](x)\n'.repeat(half)]];
+    for (const [u, t] of shapes) {
         const from = performance.now();
         const md = make(t);
         const took = performance.now() - from;
