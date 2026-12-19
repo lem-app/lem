@@ -536,8 +536,19 @@ func running(pid int) bool {
 	if err != nil {
 		return false
 	}
-	i := bytes.LastIndexByte(b, ')')
-	return i >= 0 && !bytes.HasPrefix(bytes.TrimSpace(b[i+1:]), []byte("Z"))
+	return runs(b)
+}
+
+// runs reads the state from a /proc/PID/stat line. Z is a process that has exited and waits to
+// be collected, X one that is being collected: its line can still be read for a moment after
+// its parent has waited for it, and a busy machine makes that moment longer.
+func runs(stat []byte) bool {
+	i := bytes.LastIndexByte(stat, ')')
+	if i < 0 {
+		return false
+	}
+	state := bytes.TrimSpace(stat[i+1:])
+	return len(state) > 0 && !bytes.ContainsAny(state[:1], "ZXx")
 }
 
 func (f *follower) isHeld() bool {

@@ -52,6 +52,21 @@ func TestParseStatIsNotMisledByTheCommandName(t *testing.T) {
 	}
 }
 
+// The tests that look for a shell left behind take one that has exited for gone, also while the
+// kernel is still collecting it, and every other for running.
+func TestRunsIsFalseOnlyOfAnExitedProcess(t *testing.T) {
+	for _, state := range []string{"Z", "X", "x"} {
+		if runs(statLine(77, "x) S 1", state, 5150, 1)) {
+			t.Errorf("state %s: an exited process is taken for one that runs", state)
+		}
+	}
+	for _, state := range []string{"R", "S", "D", "T", "t", "I"} {
+		if !runs(statLine(77, "x) Z 1", state, 5150, 1)) {
+			t.Errorf("state %s: a process that is there is taken for an exited one", state)
+		}
+	}
+}
+
 // A process table that is not the holder's own is not believed: its numbers are other
 // processes'.
 func TestForeignProcessTableIsNotUsed(t *testing.T) {
