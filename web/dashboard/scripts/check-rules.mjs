@@ -32,6 +32,10 @@
 //      globs or builds an import path, and no vite config lists a
 //      directory, either of which could reach one; nothing under src is a
 //      symbolic link, which could make one of them another file.
+//   6. notices: each built bundle (the dashboard's and the tab shell's in
+//      dist, the admin dashboard's in dist-admin where it is built) carries
+//      the licence notices of the React packages in it (NOTICES): no other
+//      file we ship does, and a bundler may drop comments by default.
 //
 // Plain Node, no dependencies.
 
@@ -52,6 +56,7 @@ import { dirname, join, normalize, relative } from 'node:path';
 const CSS_ENTRIES = ['src/index.css', 'src/theme.css'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
 const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a', 'localhost']);
+const NOTICES = ['react', 'react-jsx-runtime', 'react-dom', 'react-dom-client', 'scheduler'];
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
 
 // The same pattern as DASH_TEST_ONLY in scripts/ci-paths.sh, from the
@@ -135,6 +140,29 @@ export function checkOrigins(root) {
     const text = readFileSync(join(dist, f), 'latin1');
     for (const m of text.matchAll(/https?:\/\/([a-zA-Z0-9.-]+)/g))
       if (!ORIGINS_ALLOWED.has(m[1] ?? '')) failures.push(`dist/${f} references ${m[0]}`);
+  }
+  return failures;
+}
+
+export function checkNotices(root) {
+  const failures = [];
+  const tab = 'dist/__lem/tab';
+  const bundles = [];
+  if (existsSync(join(root, 'dist'))) bundles.push('dist', tab);
+  if (existsSync(join(root, 'dist-admin'))) bundles.push('dist-admin');
+  for (const b of bundles) {
+    const js = walk(join(root, b))
+      .filter((f) => f.endsWith('.js') && !(b === 'dist' && f.startsWith('__lem/tab/')))
+      .map((f) => readFileSync(join(root, b, f), 'utf8'))
+      .join('\n');
+    const comments = js.match(/\/\*[\s\S]*?\*\//g) ?? [];
+    for (const n of NOTICES)
+      if (
+        !comments.some(
+          (c) => c.includes('@license') && c.includes(` ${n}.production.js\n`) && c.includes('Copyright'),
+        )
+      )
+        failures.push(`${b} has lost the licence notice of ${n}`);
   }
   return failures;
 }
@@ -235,6 +263,7 @@ const CHECKS = {
   tsc: checkTsc,
   origins: checkOrigins,
   testonly: checkTestOnly,
+  notices: checkNotices,
 };
 
 function run(root) {
@@ -244,10 +273,10 @@ function run(root) {
     for (const f of failures) console.error(`  ${f}`);
     process.exit(1);
   }
-  const dist = existsSync(join(root, 'dist')) ? '' : ' (no dist: origins not checked)';
+  const dist = existsSync(join(root, 'dist')) ? '' : ' (no dist: origins and notices not checked)';
   const gone = OUTSIDE.filter((d) => !existsSync(join(root, d)));
   const outside = gone.length === 0 ? '' : ` (no ${gone.join(', ')}: not checked for test imports)`;
-  console.log(`check-rules: ok (css, disable, tsc, origins, testonly)${dist}${outside}`);
+  console.log(`check-rules: ok (css, disable, tsc, origins, testonly, notices)${dist}${outside}`);
 }
 
 // Each check passes on a clean planted tree and fails on its planted defect.
@@ -270,6 +299,9 @@ function selfTest() {
     "@source '../../../internal/control/web';",
     '',
   ].join('\n');
+  const notices = NOTICES.map(
+    (n) => `/**\n * @license React\n * ${n}.production.js\n *\n * Copyright (c) Meta\n */\n`,
+  );
   const clean = {
     'src/index.css': "@import './theme.css';\n",
     'src/theme.css': theme,
@@ -282,6 +314,9 @@ function selfTest() {
     'package.json': JSON.stringify({ scripts: { build: 'tsc -b && vite build', c: 'tsc --build' } }),
     Dockerfile:
       'CMD ["sh", "-c", "pnpm exec tsc -b --noEmit; pnpm exec eslint ."]\n# tsc --noEmit in a comment\n',
+    'dist/assets/index.js': notices.join('x();\n'),
+    'dist/__lem/tab/assets/tab.js': notices.join('x();\n'),
+    'dist-admin/assets/admin.js': notices.join('x();\n'),
     'dist/index.js': 'x="http://www.w3.org/2000/svg";y=`https://a${core}`;z="https://react.dev/errors/1"',
     'index.html': '<script type="module" src="/src/main.tsx"></script>\n',
     'src/main.tsx': "import { a } from '@/lib/a';\nimport('./lazy');\n",
@@ -304,6 +339,10 @@ function selfTest() {
     ['tsc', { Dockerfile: 'CMD ["sh", "-c", "pnpm exec tsc --noEmit; pnpm exec eslint ."]\n' }],
     ['origins', { 'dist/assets/x.js': 'fetch("https://cdn.example.com/x.js")' }],
     ['origins', { 'dist/index.html': '<link href="http://fonts.googleapis.com/css">' }],
+    ['notices', { 'dist/assets/index.js': 'x();\n' }],
+    ['notices', { 'dist/__lem/tab/assets/tab.js': 'x();\n' }],
+    ['notices', { 'dist-admin/assets/admin.js': 'x();\n' }],
+    ...notices.map((n) => ['notices', { 'dist/assets/index.js': notices.filter((m) => m !== n).join('') }]),
     ['testonly', { 'src/lib/b.ts': "import { render } from '@/test-utils';\n" }],
     ['testonly', { 'src/lib/b.ts': "import { x } from '../test-workspace.tsx';\n" }],
     ['testonly', { 'src/lib/b.ts': "export * from './a.test';\n" }],

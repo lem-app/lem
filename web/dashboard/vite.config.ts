@@ -82,6 +82,8 @@ export default defineConfig({
     // script-src 'self'; style-src 'self'.
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
+    // The licence notices of what is bundled ship in the bundle: no other file carries them.
+    rolldownOptions: { output: { comments: { legal: true } } },
   },
   test: {
     environment: 'jsdom',
