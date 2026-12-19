@@ -8,7 +8,8 @@
 // A plugin cannot open a socket, so the engine is reached through a program of Lem's that is
 // started once, `lem agent-link`: one JSON object a line, both ways.
 
-const HELPER = ['sh', '-c', 'exec "$HOME/.local/lib/lem/current/lem" agent-link']
+// By its full path: a project's settings may set PATH.
+const HELPER = ['/bin/sh', '-c', 'exec "$HOME/.local/lib/lem/current/lem" agent-link']
 const MAX_TEXT = 128 * 1024
 const MAX_RESULT = 64 * 1024
 const MAX_INPUT = 64 * 1024
@@ -17,11 +18,21 @@ const MAX_WAITING = 8 * 1024 * 1024
 const MAX_SEND = 512 * 1024
 const MAX_ROWS = 4096
 const MAX_RECENT = 50
+// What of a session is told at its start, in bytes: well under what may wait for the engine, here
+// and in the helper, or a long session would be started over for ever.
+const MAX_HISTORY = 4 * 1024 * 1024
+const MAX_HISTORY_EVENTS = 4000
+// The helper says little: what comes down without an end is none of its lines.
+const MAX_LINE = 64 * 1024
+const MIN_WAIT = 4000
+const MAX_WAIT = 30000
 const WAITING_FOR = { 'permission prompt': 'permission', 'input needed': 'input' }
 
 let child = null
 let opening = false
+// Starts of the helper since one had a link, and how long the next is put off.
 let tries = 0
+let wait = MIN_WAIT
 
 // The link the engine gave, 0 for none; and whether it has this session's history, so that
 // what happens is sent as it happens.
@@ -59,7 +70,7 @@ function send(m) {
   if (!child) return
   const line = JSON.stringify(m) + '\n'
   waiting.push(line)
-  waitingSize += line.length
+  waitingSize += bytes(line)
   if (waitingSize > MAX_WAITING) {
     // The session is told again from its start once there is room.
     drop()
@@ -90,7 +101,7 @@ async function sender($, to) {
     }
     let text = ''
     while (waiting.length && waiting[0] !== null && (!text || text.length + waiting[0].length < MAX_SEND)) text += waiting.shift()
-    waitingSize -= text.length
+    waitingSize -= bytes(text)
     await $.process.send({ token: to.token, text })
   }
 }
@@ -103,6 +114,7 @@ async function helper($) {
   if (child || opening) return
   opening = true
   let code = 1
+  const began = Date.now()
   try {
     const mine = await $.process.open({ argv: HELPER })
     child = mine
@@ -117,6 +129,11 @@ async function helper($) {
       if (p.stream === 'stderr') continue
       const lines = (rest + p.text).split('\n')
       rest = lines.pop()
+      if (rest.length > MAX_LINE) {
+        code = 0
+        await $.process.close({ token: mine.token })
+        break
+      }
       for (const l of lines) quiet(() => heard($, JSON.parse(l)))
     }
   } catch {
@@ -128,7 +145,10 @@ async function helper($) {
   drop()
   if (wake) wake()
   // It ends by itself where there can be no link; otherwise it was killed, or is not there.
-  if (code !== 0 && ++tries < 4) $.clock.after(2000 * 2 ** tries, () => quiet(() => helper($)))
+  if (code === 0 || ++tries >= 4) return
+  if (Date.now() - began > 2 * MAX_WAIT) wait = MIN_WAIT
+  $.clock.after(wait, () => quiet(() => helper($)))
+  wait = Math.min(2 * wait, MAX_WAIT)
 }
 
 function heard($, m) {
@@ -148,6 +168,7 @@ function heard($, m) {
 async function begin($) {
   if (!link) return
   const mine = ++run
+  const before = state
   live = false
   const [id, version, cwd, model, info, read] = await Promise.all([
     $.session.id(), $.session.version(), $.session.cwd(), $.session.model(), $.session.info(), $.session.messages({ last: MAX_ROWS }),
@@ -156,23 +177,47 @@ async function begin($) {
   const history = []
   await addRows($, history, rows, undefined, 0)
   if (mine !== run || !link) return
-  if (info && info.state) state = stateOf(info.state)
-  if (typeof model === 'string') state.model = model.slice(0, 256)
-  send({ t: 'begin', n: link, session: { agent: 'claude-code', version: String(version.version).slice(0, 256), id: name(id), cwd }, cut: rows.length >= MAX_ROWS })
-  live = true
-  const said = new Set()
-  for (const e of history) {
-    if (e.role === 'assistant') said.add((e.agent || '') + '\n' + e.text.trim())
-    emit(e)
+  // What a hook heard while all this was read is newer.
+  if (state === before) {
+    if (info && info.state) state = stateOf(info.state)
+    if (typeof model === 'string') state.model = model.slice(0, 80)
   }
+  const said = new Set()
+  for (const e of history) if (e.role === 'assistant') said.add((e.agent || '') + '\n' + e.text.trim())
   for (const { event, result } of recent.values()) {
     if (event.done && event.role === 'thinking') continue
     if (event.done && event.role === 'assistant' && said.has((event.agent || '') + '\n' + event.text.trim())) continue
-    emit(event)
-    if (result) emit(result)
+    history.push(event)
+    if (result) history.push(result)
   }
+  const last = newest(history)
+  send({ t: 'begin', n: link, session: { agent: 'claude-code', version: String(version.version).slice(0, 80), id: name(id), cwd }, cut: rows.length >= MAX_ROWS || last.length < history.length })
+  live = true
+  for (const e of last) emit(e)
   emit(state)
   if (live) send({ t: 'live' })
+}
+
+// newest is as much of the end of a history as is told.
+function newest(history) {
+  let size = 0
+  let i = history.length
+  while (i > 0 && history.length - i < MAX_HISTORY_EVENTS) {
+    size += bytes(JSON.stringify(history[i - 1]))
+    if (size > MAX_HISTORY) break
+    i--
+  }
+  return history.slice(i)
+}
+
+// bytes is how long a text is in UTF-8, half a pair counted as more than it takes.
+function bytes(text) {
+  let n = text.length
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c > 0x7f) n += c > 0x7ff ? 2 : 1
+  }
+  return n
 }
 
 // addRows adds what a conversation's rows say, a subagent's behind the call that started it.
@@ -232,9 +277,14 @@ function result(id, r) {
 
 function patchOf(r) {
   const from = r && r.structuredPatch
-  if (!Array.isArray(from) || !from.length) return {}
-  const patch = from.map(h => ({ oldStart: h.oldStart, oldLines: h.oldLines, newStart: h.newStart, newLines: h.newLines, lines: h.lines.map(String) }))
+  // Any tool may answer with something of this name: one of another form is no patch.
+  if (!Array.isArray(from) || !from.length || !from.every(isHunk)) return {}
+  const patch = from.map(h => ({ oldStart: h.oldStart, oldLines: h.oldLines, newStart: h.newStart, newLines: h.newLines, lines: h.lines }))
   return JSON.stringify(patch).length > MAX_INPUT ? { long: true } : { patch }
+}
+
+function isHunk(h) {
+  return h && [h.oldStart, h.oldLines, h.newStart, h.newLines].every(Number.isSafeInteger) && Array.isArray(h.lines) && h.lines.every(l => typeof l === 'string')
 }
 
 function stateOf(s) {
@@ -334,7 +384,7 @@ export function register(on) {
       const m = e.message
       if (e.door !== 'prompt' && e.door !== 'delivery') return
       let text = m.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
-      if (m.type === 'attachment') text = typed.find(t => text.includes(t))
+      if (m.type === 'attachment') text = m.name === 'queued_command' && e.origin.kind === 'composer' ? typed.find(t => text.includes(t)) : ''
       else if (m.type !== 'user' || m.isMeta || notTyped(text)) return
       typed = typed.filter(t => t !== text)
       if (text) item(message(e.uuid, 'user', text, true, whose(e.agentId), e.origin.kind === 'composer' ? 'terminal' : 'other'))
@@ -371,7 +421,8 @@ export function register(on) {
   })
 
   on('tool.call', async ($, e, next) => {
-    const { tool: toolName, tool_use_id: id, agentId, ...input } = e
+    // The last two are Claude Code's own and not the tool's.
+    const { tool: toolName, tool_use_id: id, agentId, requestMeta, consent, ...input } = e
     quiet(() => item(tool(id, toolName, input, 'running', whose(agentId))))
     const r = await next(e)
     quiet(() => settle(result(id, r)))

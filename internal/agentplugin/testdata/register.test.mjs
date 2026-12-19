@@ -15,11 +15,11 @@ async function claude(o = {}) {
   register((name, f) => { hooks[name] = f })
   const pieces = []
   let read
-  const c = { sent: [], opened: 0, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
+  const c = { sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
   c.say = p => (read ? (read(p), (read = null)) : pieces.push(p))
   c.hear = m => c.say({ stream: 'stdout', text: JSON.stringify(m) + '\n' })
   const $ = {
-    clock: { after: (ms, f) => setTimeout(f, ms).unref(), sleep: ms => new Promise(r => setTimeout(r, ms).unref()) },
+    clock: { after: (ms, f) => c.waits.push(ms) && setTimeout(f, o.fast ? ms / 1000 : ms).unref(), sleep: ms => new Promise(r => setTimeout(r, ms).unref()) },
     process: {
       open: async () => {
         c.opened++
@@ -27,16 +27,24 @@ async function claude(o = {}) {
         return { token: 't', pid: 1 }
       },
       read: () => (pieces.length ? Promise.resolve(pieces.shift()) : new Promise(r => { read = r })),
-      send: ({ text }) => {
+      close: async () => { c.closed++ },
+      send: async ({ text }) => {
+        c.most = Math.max(c.most, ++c.sending)
         if (c.inHook) c.fromHook++
         for (const l of text.split('\n')) if (l) c.sent.push(JSON.parse(l))
-        return o.hung ? new Promise(() => {}) : Promise.resolve()
+        await (o.hung ? new Promise(() => {}) : c.taking)
+        c.sending--
       },
     },
     session: {
       id: async () => c.id, version: async () => ({ version: '2.1.353' }), cwd: async () => '/w', model: async () => 'm1',
-      info: async () => ({ state: { status: 'idle' } }),
-      messages: async a => (a && a.agentId ? c.agents[a.agentId] || { deny: 'no' } : c.rows),
+      info: async () => ({ state: c.state }),
+      messages: async a => {
+        if (a && a.agentId) return c.agents[a.agentId] || { deny: 'no' }
+        c.reads++
+        if (c.reading) await c.reading
+        return c.rows
+      },
     },
   }
   c.run = async (name, e, result) => {
@@ -52,6 +60,7 @@ async function claude(o = {}) {
     while (!(r = await g.next()).done) out.push(r.value)
     return { out, value: r.value }
   }
+  c.stepHook = (e, next) => hooks['turn.step']($, e, next)
   c.start = async () => {
     await c.run('session.start', { cwd: '/w', surface: 'terminal', isInteractive: true })
     await settled()
@@ -101,7 +110,7 @@ test('a turn is sent as it happens and goes through unchanged', async () => {
   assert.deepEqual(out, chunks)
   assert.deepEqual(value, { stopReason: 'end_turn' })
   const res = { result: { structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'], extra: 1 }] }, text: 'ok' }
-  const call = { tool: 'Edit', tool_use_id: 'toolu_5', file_path: '/w/a' }
+  const call = { tool: 'Edit', tool_use_id: 'toolu_5', file_path: '/w/a', requestMeta: { a: 'b' }, consent: 'yes' }
   assert.equal(await c.run('tool.call', call, e => (assert.equal(e, call), res)), res)
   await c.run('session.state', { status: 'waiting', waitingFor: 'permission prompt' })
   await settled()
@@ -128,6 +137,10 @@ test('a message typed into a running turn is shown as typed', async () => {
   await c.run('prompt.submit', { text: 'and this', turnId: 't', origin: { kind: 'composer' } })
   const row = text => ({ door: 'delivery', uuid: 'q1', origin: { kind: 'composer' }, message: { type: 'attachment', name: 'queued_command', content: [{ type: 'text', text }] } })
   await c.run('session.append', row('<system-reminder>a file changed</system-reminder>'))
+  // What others put in the conversation is not the user's, though it holds the same words.
+  const other = row('and this is a notice')
+  await c.run('session.append', { ...other, uuid: 'n1', origin: { kind: 'task-notification' } })
+  await c.run('session.append', { ...other, uuid: 'n2', message: { ...other.message, name: 'nested_memory' } })
   await c.run('session.append', row('<system-reminder>The user sent a new message:\nand this\n</system-reminder>'))
   await settled()
   assert.deepEqual(c.events().filter(e => e.role === 'user').map(e => [e.id, e.text, e.source]), [['q1', 'and this', 'terminal']])
@@ -225,4 +238,170 @@ test('only a session someone types in at a terminal', async () => {
   await c.run('session.start', { cwd: '/w', surface: null, isInteractive: false })
   await settled()
   assert.equal(c.opened, 0)
+})
+
+for (const [what, text, size] of [['long', 'x', 5000], ['of many bytes a character', '\u4e2d', 1800], ['of many items', 'x', 1]]) {
+  test(`of a history ${what} the newest part is told, once`, async () => {
+    const c = await claude()
+    c.rows = Array.from({ length: 4090 }, (_, i) => ({ role: 'assistant', text: text.repeat(size) + i, toolUses: [], uuid: 'u' + i }))
+    await c.start()
+    await c.link()
+    await new Promise(r => setTimeout(r, 1200))
+    assert.equal(c.reads, 1)
+    assert.deepEqual(c.sent.filter(m => m.t === 'begin').map(m => m.cut), [true])
+    assert.equal(c.sent.at(-1).t, 'live')
+    const told = c.events().filter(e => e.kind === 'message')
+    assert.equal(told.at(-1).id, 'u4089')
+    const size_ = told.reduce((n, e) => n + Buffer.byteLength(JSON.stringify(e)), 0)
+    assert.ok(told.length <= 4000 && size_ <= 4 << 20, `${told.length} items, ${size_} bytes`)
+    assert.ok(told.length === 4000 || size_ > 3.9 * (1 << 20), `${told.length} items, ${size_} bytes`)
+  })
+}
+
+test('what another tool calls a patch is none', async () => {
+  const c = await claude()
+  const good = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['+a'] }
+  const bad = [{ ...good, lines: undefined }, { ...good, oldStart: '1' }, { ...good, newLines: 1.5 }, { ...good, lines: [1] }, null, 'x']
+  c.rows = [{ role: 'assistant', text: '', uuid: 'a', toolUses: bad.map((h, i) => ({ tool_use_id: 't' + i, tool: 'mcp__x__y', input: {}, text: 'ok', result: { structuredPatch: [good, h] } })) }]
+  await c.start()
+  await c.link()
+  assert.equal(c.sent.at(-1).t, 'live')
+  assert.deepEqual(c.events().filter(e => e.kind === 'result').map(e => e.patch), bad.map(() => undefined))
+})
+
+test('a helper that writes without end is closed, and no other started', async () => {
+  const c = await claude()
+  await c.start()
+  for (let i = 0; i < 5; i++) c.say({ stream: 'stdout', text: 'x'.repeat(20000) })
+  await settled()
+  assert.deepEqual([c.closed, c.opened], [1, 1])
+})
+
+test('what changed while the history was read is not told as it was before', async () => {
+  const c = await claude()
+  await c.start()
+  let go
+  c.reading = new Promise(r => { go = r })
+  await c.link()
+  await c.run('session.state', { status: 'waiting', waitingFor: 'permission prompt' })
+  go()
+  await settled()
+  assert.deepEqual(c.events().at(-1), { kind: 'state', status: 'waiting', waiting_for: 'permission' })
+})
+
+// Planted: the helper takes nothing for a long time. What waits for it is bounded, and the
+// session is told anew once it goes on.
+test('what waits for the helper is bounded', async () => {
+  const c = await claude()
+  await c.start()
+  await c.link()
+  let go
+  c.taking = new Promise(r => { go = r })
+  for (let i = 0; i < 130; i++) await c.run('tool.call', { tool: 'Bash', tool_use_id: 'i' + i, command: 'x'.repeat(30000) }, { text: '\u4e2d'.repeat(30000) })
+  c.taking = undefined
+  c.sent.length = 0
+  go()
+  await new Promise(r => setTimeout(r, 1200))
+  const size = Buffer.byteLength(JSON.stringify(c.sent))
+  assert.ok(size < 9 << 20, `${size} bytes`)
+  assert.equal(c.sent.filter(m => m.t === 'begin').length, 1)
+  assert.equal(c.sent.at(-1).t, 'live')
+})
+
+test('only the last items are kept', async () => {
+  const c = await claude()
+  await c.start()
+  for (let i = 0; i < 300; i++) await c.run('tool.call', { tool: 'Bash', tool_use_id: 'i' + i }, { text: 'ok' })
+  await c.link()
+  const kept = c.events().filter(e => e.kind === 'tool')
+  assert.ok(kept.length <= 50 && kept.at(-1).id === 'i299', `${kept.length}`)
+})
+
+test('a helper that cannot be started is tried four times', async () => {
+  const c = await claude({ noHelper: true, fast: true })
+  await c.start()
+  await new Promise(r => setTimeout(r, 300))
+  assert.equal(c.opened, 4)
+})
+
+test('a helper that links and dies is started again ever later', async () => {
+  const c = await claude({ fast: true })
+  await c.start()
+  c.waits.length = 0
+  for (let i = 1; i <= 6; i++) {
+    await c.link(i)
+    c.say({ exit: { code: 1 } })
+    await new Promise(r => setTimeout(r, 60))
+  }
+  assert.deepEqual(c.waits.filter(ms => ms), [4000, 8000, 16000, 30000, 30000, 30000])
+  assert.equal(c.opened, 7)
+})
+
+test('one send at a time', async () => {
+  const c = await claude()
+  await c.start()
+  await c.link()
+  for (let i = 0; i < 20; i++) {
+    c.taking = new Promise(r => setTimeout(r, 5))
+    await c.run('tool.call', { tool: 'Bash', tool_use_id: 'i' + i }, { text: 'ok' })
+    await new Promise(r => setTimeout(r, 1))
+  }
+  await settled()
+  assert.equal(c.most, 1)
+})
+
+test('a response given up half way is given up below as well', async () => {
+  const c = await claude()
+  await c.start()
+  let ended = false
+  const g = c.stepHook({ turnId: 't', index: 0 }, async function* () {
+    try {
+      yield { kind: 'text', index: 0, text: 'a' }
+      yield { kind: 'text', index: 0, text: 'b' }
+    } finally {
+      ended = true
+    }
+  })
+  await g.next()
+  await g.return()
+  assert.ok(ended)
+})
+
+test('after a link has ended nothing is sent until there is another', async () => {
+  const c = await claude()
+  await c.start()
+  await c.link()
+  c.hear({ t: 'unlinked' })
+  await settled()
+  c.sent.length = 0
+  await c.run('session.state', { status: 'busy' })
+  await settled()
+  assert.deepEqual(c.sent, [])
+  await c.link(2)
+  assert.deepEqual([c.sent[0].t, c.sent[0].n, c.sent.at(-1).t], ['begin', 2, 'live'])
+})
+
+test('a history that another overtook is not told', async () => {
+  const c = await claude()
+  await c.start()
+  let go
+  c.reading = new Promise(r => { go = r })
+  await c.link()
+  c.reading = undefined
+  c.id = 's2'
+  await c.run('session.load', { messages: [] }, { id: 's2' })
+  await settled()
+  go()
+  await settled()
+  assert.deepEqual(c.sent.filter(m => m.t === 'begin').map(m => m.session.id), ['s2'])
+})
+
+test('a patch that does not fit is left out', async () => {
+  const c = await claude()
+  await c.start()
+  await c.link()
+  await c.run('tool.call', { tool: 'Edit', tool_use_id: 'e' }, { text: 'ok', result: { structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['+' + 'x'.repeat(70000)] }] } })
+  await settled()
+  const e = c.events().at(-1)
+  assert.ok(e.kind === 'result' && e.patch === undefined && e.cut)
 })
