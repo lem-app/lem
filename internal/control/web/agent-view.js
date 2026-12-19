@@ -215,6 +215,7 @@ export class AgentView {
         this.a = 0;
         this.b = 0;
         this.stick = true;
+        this.owed = 0;
         this.seen = 0;
         this.drawn = false;
         this.ended = false;
@@ -604,7 +605,14 @@ export class AgentView {
     hold(on, fn) {
         const before = on?.getBoundingClientRect().top ?? 0;
         fn();
-        if (on !== null && on.isConnected) this.scroller.scrollTop += on.getBoundingClientRect().top - before;
+        if (on === null || !on.isConnected) return;
+        // Safari scrolls by whole pixels: what it left out is made up the next time, or a long
+        // answer read while it is written would creep.
+        const by = on.getBoundingClientRect().top - before + this.owed;
+        const was = this.scroller.scrollTop;
+        this.scroller.scrollTop = was + by;
+        const left = by - (this.scroller.scrollTop - was);
+        this.owed = Math.abs(left) < 1 ? left : 0;
     }
 
     keep = (on, fn) => {

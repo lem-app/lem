@@ -156,18 +156,23 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   await page.mouse.wheel(0, -900);
   await expect(f.locator('.lem-agent-down')).toHaveText('Latest');
   // The unit in the middle of the view, and where it is.
-  const middle = () => f.evaluate(() => {
+  const middle = (): Promise<[string, number]> => f.evaluate(() => {
     const r = document.querySelector('.lem-agent-scroll')!.getBoundingClientRect();
     const u = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)!.closest('.lem-agent-unit')!;
-    return [u.textContent, Math.round(u.getBoundingClientRect().top)];
+    return [u.textContent ?? '', u.getBoundingClientRect().top];
   });
   await expect.poll(async () => { const a = await middle(); await page.waitForTimeout(100); return JSON.stringify(a) === JSON.stringify(await middle()); }).toBe(true);
   const before = await middle();
   await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n`.repeat(40))));
   await expect(f.locator('.lem-agent-down')).toHaveText('3 new');
-  await agent.say(delta('m79', 'more\n'.repeat(30)));
-  await page.waitForTimeout(100);
-  expect(await middle(), 'what was being read moved').toEqual(before);
+  // Many small pieces, each a chance to be a part of a pixel off.
+  for (let i = 0; i < 25; i++) {
+    await agent.say(delta('n2', 'more\n'));
+    await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  }
+  const after = await middle();
+  expect(after[0]).toBe(before[0]);
+  expect(Math.abs(after[1] - before[1]), 'what was being read moved').toBeLessThanOrEqual(1);
   await f.locator('.lem-agent-down').click();
   const top = (id: string) => units(f).filter({ hasText: id }).evaluate((u) => u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top);
   expect(Math.abs((await top('new 0')) - 12)).toBeLessThan(3);
