@@ -31,7 +31,7 @@ const (
 
 // 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update; on a session
 // below a version the verifier refuses that version's messages.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate}
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -277,6 +277,9 @@ func (c *ctrl) serve() error {
 	// that no longer admits it.
 	reg := a.verifier.SetSession(c.session)
 	a.verifier.PolicyChanged()
+	if c.version() < wire.VersionAgentView {
+		a.agentView.Store(false) // this control plane will never say
+	}
 	for _, m := range kept {
 		a.sendClosed(m)
 	}
@@ -307,6 +310,8 @@ func (c *ctrl) dispatch(v any) error {
 	case *wire.InventoryAck:
 	case *wire.PolicyRevoke:
 		a.onRevoke(m)
+	case *wire.AgentView:
+		a.agentView.Store(m.On)
 	case *wire.LeaseExtend:
 		if !a.verifier.ExtendLease(m.CID) {
 			a.logf("lease.extend for %s: no live lease", m.CID)
