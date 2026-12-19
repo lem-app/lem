@@ -333,7 +333,7 @@ var (
 		// markdown.js: loaded with the first document the viewer opens.
 		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
-			"agent-view.js", "agent-stream.js", "markdown.js", "agent.css"},
+			"agent-view.js", "agent-stream.js", "agent-box.js", "markdown.js", "agent.css"},
 			sharedFiles...)),
 	}
 	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",
