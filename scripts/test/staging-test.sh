@@ -247,7 +247,8 @@ shards_of() {
   esac
 }
 # api N STATE: commit N's runs and check runs. STATE: green; red (go.yml
-# failed); pending (e2e.yml running); jobred (a job of go.yml failed); nopub.
+# failed); pending (e2e.yml running); cancelled (e2e.yml's run cancelled by a
+# newer push, every job of it cancelled); jobred (a job of go.yml failed); nopub.
 api() {
   local n="$1" st="$2" sha="${C[$1]}" wf suite jobs status concl c j checks="$T/checks.tsv"
   local created="2026-12-09T0$n:00:00Z"
@@ -256,12 +257,14 @@ api() {
     SUITE=$((SUITE + 1)) status=completed concl=success
     [ "$st" = red ] && [ "$wf" = go.yml ] && concl=failure
     [ "$st" = pending ] && [ "$wf" = e2e.yml ] && status=in_progress concl=""
+    [ "$st" = cancelled ] && [ "$wf" = e2e.yml ] && concl=cancelled
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t1\n' ".github/workflows/$wf" "$SUITE" "$status" "$concl" "$created" push "$sha" >>"$T/runs.tsv"
     IFS=';' read -ra js <<<"$jobs"
     mapfile -t -O "${#js[@]}" js < <(shards_of "$wf")
     for j in "${js[@]}"; do
       c=success
       [ "$st" = jobred ] && [ "$j" = "go -race (engine, installer)" ] && c=failure
+      [ "$st" = cancelled ] && [ "$wf" = e2e.yml ] && c=cancelled
       CHECK=$((CHECK + 1))
       printf '%s\t%s\t%s\t%s\n' "$SUITE" "$j" "$c" "$CHECK" >>"$checks"
     done
@@ -522,6 +525,33 @@ pull
 check "unchanged: a second run changes nothing" deployed 2
 check "unchanged: main's runs asked again with If-None-Match (304)" grep -qF "$RUNS_URL [If-None-Match]" "$FX/curl.log"
 check "unchanged: at most two API requests" test "$(grep -c '^https://api.test/' "$FX/curl.log")" -le 2
+
+# e2e.yml's run on main is cancelled by a newer push's: the older commit is
+# never green, and never holds back the newer one.
+world on
+api 2 cancelled
+api 3 green
+image 2
+image 3
+check "e2e cancelled: the commit is not green" fails_with lg "${C[2]}"
+pull
+check "e2e cancelled on the older commit: exits 0" test "$?" = 0
+check "e2e cancelled on the older commit: the newer green commit 3 deployed" deployed 3
+world on
+api 2 cancelled
+api 3 pending
+image 2
+image 3
+pull
+check "e2e cancelled on the older commit, the newer one's still running: exits 0" test "$?" = 0
+check "... the cancelled commit is not deployed: staging waits for the newer one" unchanged
+world on
+api 2 green
+api 3 cancelled
+image 2
+image 3
+pull
+check "e2e cancelled on the newest commit (a re-run of it, say, cancelled by hand): the older green commit 2 deployed, never 3" deployed 2
 
 # The record of the builds staging ran: a line a run, the newest last.
 world on
