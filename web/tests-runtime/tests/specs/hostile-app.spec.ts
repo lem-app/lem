@@ -338,7 +338,11 @@ test("a frame its old worker controls loads no app until its init has started th
   expect(await conn.evaluate(() => navigator.serviceWorker.controller !== null), 'precondition: the old worker controls the frame').toBe(true);
   // The session is open; the content frame would follow at once.
   await page.waitForTimeout(1000);
-  expect(conn.childFrames(), 'a content frame before the init hook ended').toHaveLength(0);
+  // The content frame is there from the start, but empty: the keys of a first opening go into it.
+  expect(
+    conn.childFrames().map((f) => f.url()),
+    'an app document before the init hook ended',
+  ).toEqual(['about:blank']);
   expect((await hostLog('syn')).filter((l) => l.at >= t0 && l.resource === RES.a1.id), 'an app request before the init hook ended').toEqual([]);
   await conn.evaluate(() => (window as unknown as { __release: () => void }).__release());
   const again = await contentFrame(page, RES.a1);

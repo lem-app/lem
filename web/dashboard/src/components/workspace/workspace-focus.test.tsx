@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceView } from '@/components/WorkspaceView';
 import type { DashboardConfig } from '@/lib/config';
@@ -75,6 +76,14 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     up(target);
   };
 
+  // Away: the user is on another page of the dashboard, the workspace kept behind it.
+  let away: () => void = () => {};
+  function Page() {
+    const [visible, setVisible] = useState(true);
+    away = () => setVisible(false);
+    return <WorkspaceView visible={visible} />;
+  }
+
   // shell left, web right, build not shown; shell has the keys.
   async function typing(panes = true) {
     const toasts = new ToastStore();
@@ -83,7 +92,7 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     });
     // The panes layout keeps only panes on a machine ID of the minted form.
     const m = panes ? MINTED : ALPHA;
-    renderSignedIn(<WorkspaceView visible />, {
+    renderSignedIn(<Page />, {
       api: {
         machines: async () => ({ machines: [m] }),
         resources: async (id: string) => list(id, [SHELL, BUILD, WEB, NEXT]),
@@ -350,6 +359,22 @@ describe('The focus guard (runtime/focus-guard.ts) in the workspace', () => {
     await wait(POLL_MS * 3);
     expect(document.activeElement, 'the frame up late took the keys from the field').toBe(field);
     expect(el(next)).not.toBe(document.activeElement);
+  });
+
+  it('a new tab left for another page before its frame is up: the frame, up late, is not given the keys', async () => {
+    const { ws } = await typing();
+    held = [];
+    const next = await open(ws, NEXT);
+    await wait(POLL_MS * 3);
+    act(away);
+    const up = held;
+    held = null;
+    const post = vi.spyOn(el(next).contentWindow as Window, 'postMessage');
+    for (const go of up) act(go);
+    expect(up.length).toBeGreaterThan(0);
+    await wait(POLL_MS * 3);
+    expect(post.mock.calls.map((c) => (c[0] as unknown as { t: string }).t)).not.toContain('focus');
+    expect(document.activeElement).not.toBe(el(next));
   });
 
   it('a menu handing the keys back to its button meanwhile: the new tab’s frame, up late, still gets them', async () => {

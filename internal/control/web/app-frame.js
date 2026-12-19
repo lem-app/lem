@@ -115,6 +115,12 @@ function main() {
 
     let frame = null;
     const content = new ContentFrame();
+    // There, and empty, before the dashboard's first give, so that the keys of an app opened for the
+    // first time go into it by that give, and its window keeps them as the app's page comes. Handed
+    // on only then, they could be taken back from where the user has gone meanwhile: the browser
+    // tells this frame late that it has lost them. And the page cannot ask for itself: Chromium
+    // refuses a window that does not hold the keys and had no act of the user's.
+    content.create();
     // This frame's window takes the keys (the dashboard's give: its focus()
     // of this window, in the user's tap or click): on to the app's page in
     // that act, as term.js gives its grid them there. The `focus` message
@@ -127,7 +133,7 @@ function main() {
     // at every give after the first, the element still named active here).
     window.addEventListener('focus', () => {
         queueMicrotask(() => {
-            if (content.el && document.hasFocus()) content.el.contentWindow?.focus();
+            if (document.hasFocus()) content.el.contentWindow?.focus();
         });
     });
     // What the dashboard is told of the content frame (`content`, display
@@ -141,7 +147,7 @@ function main() {
     };
     let workerFailed = false;
     let firstPath = '/';
-    let making = false;       // waiting for the controller to make the content frame
+    let making = false;       // the content frame is being opened, or was
     let renavigated = false;  // the start page, navigated again once
     // `loaded` once a document of the app has committed (parsed: readyState
     // past loading), not on its `load` event, which waits for every image,
@@ -157,7 +163,7 @@ function main() {
     const watch = () => {
         if (watching !== null) return;
         watching = setInterval(() => {
-            if (content.el !== null && contentState(content.el) === 'app') {
+            if (contentState(content.el) === 'app') {
                 stopWatching();
                 say('loaded');
             }
@@ -169,7 +175,6 @@ function main() {
     // is a failure, which the dashboard shows.
     const onContentLoad = async () => {
         const el = content.el;
-        if (el === null) return;
         const now = contentState(el);
         if (now === null) return;
         if (now === 'app') {
@@ -277,8 +282,7 @@ function main() {
             // this frame, and that puts the keys back in this window, unasked,
             // which D counts as the app taking them.
             onFocus() {
-                if (!content.el) window.focus();
-                else if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
+                if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
             },
             async onSession(session) {
                 open = true;
@@ -289,7 +293,7 @@ function main() {
                 session.swsp.dc?.addEventListener('open', () => {
                     if (open && frame.session === session) requests?.resume();
                 });
-                if (content.el || making) return;
+                if (making) return;
                 // The content frame's first fetch must reach the worker: on
                 // the network, an a-host answers every path with this page.
                 // However long the controller takes (waitForController).
@@ -311,8 +315,8 @@ function main() {
                 }
                 await waitForController(askClaim);
                 firstPath = appFirstPath(frame.init?.path, location.origin);
-                content.create(firstPath);
                 content.el.addEventListener('load', () => void onContentLoad());
+                content.open(firstPath);
                 say('loading');
                 watch();
             },

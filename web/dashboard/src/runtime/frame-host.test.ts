@@ -404,6 +404,18 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     }
   });
 
+  it('an app is given the keys in its own window, the one in its frame; a terminal in the frame’s', () => {
+    for (const kind of ['app', 'terminal'] as const) {
+      const f = frame(kind);
+      const given = vi.fn();
+      const w = { focus: vi.fn(), postMessage: vi.fn(), length: 1, 0: { focus: given } };
+      vi.spyOn(f.host.el, 'contentWindow', 'get').mockReturnValue(w as unknown as Window);
+      f.host.focus();
+      expect(w.focus).toHaveBeenCalledTimes(1);
+      expect(given).toHaveBeenCalledTimes(kind === 'app' ? 1 : 0);
+    }
+  });
+
   it('a waiting give is dropped once the user goes to a field of the dashboard’s', () => {
     const a = frame();
     const aw = a.host.el.contentWindow;
