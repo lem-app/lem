@@ -16,7 +16,11 @@ class El {
         this.on = {};
     }
     get lastChild() { return this.childNodes[this.childNodes.length - 1]; }
-    appendChild(c) { this.childNodes.push(c); }
+    appendChild(c) {
+        // A browser's time for it grows with the square of what is in it.
+        assert.ok(this.attrs.dir === undefined, 'filled after its dir was set');
+        this.childNodes.push(c);
+    }
     removeChild(c) { this.childNodes.splice(this.childNodes.indexOf(c), 1); }
     setAttribute(k, v) { this.attrs[k] = v; }
     addEventListener(k, f) { this.on[k] = f; }

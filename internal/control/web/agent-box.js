@@ -31,6 +31,8 @@ const WHY = Object.freeze({
     unsupported: 'Not sent: the session does not take this',
 });
 
+const UNKNOWN = 'May not have been sent';
+
 // Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
 export function messageText(value) {
     return value.replace(/^\s*\n/, '').trimEnd();
@@ -292,6 +294,7 @@ export function createBox({ act }) {
     const outbox = new Set();
     let queued = [];
     let queueKey = '[]';
+    let epoch = null;
 
     const root = make('div', 'lem-box');
     root.setAttribute('role', 'group');
@@ -410,7 +413,7 @@ export function createBox({ act }) {
     }
 
     function post(text, action) {
-        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false };
+        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false, epoch, lost: false };
         outbox.add(entry);
         entry.node.hidden = true;
         entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
@@ -423,7 +426,11 @@ export function createBox({ act }) {
         void ask(action, (id) => { entry.id = id; }).then((o) => {
             clearTimeout(entry.timer);
             if (gone) return;
-            const why = o.code === 'unknown' ? 'May not have been sent' : WHY[o.code];
+            if (o.code === 'unknown' && waits(entry)) {
+                entry.lost = true;
+                return;
+            }
+            const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
             if (o.ok) drop(entry);
             else if (o.code !== 'unknown' && field.value === '' && !composing) {
                 drop(entry);
@@ -441,6 +448,7 @@ export function createBox({ act }) {
 
     // Nothing is sent again but by the user's press.
     function choose(entry, why) {
+        entry.unsure = why === UNKNOWN;
         entry.again = button('Send again', () => {
             if (!outbox.has(entry)) return;
             const action = messageAction(messageText(entry.text), can, commands);
@@ -662,14 +670,29 @@ export function createBox({ act }) {
         percent.textContent = `${used}%`;
     }
 
+    // Whether the session itself says that it has this one waiting.
+    function waits(entry) {
+        return entry.id !== null && entry.epoch === epoch && Array.isArray(state.queue) && state.queue.some((x) => x?.id === entry.id);
+    }
+
     function drawQueue() {
         const all = (Array.isArray(state.queue) ? state.queue : []).filter((x) => typeof x?.text === 'string');
         // One sent from here is shown as queued and no longer as on its way, for as long as it
         // waits: its answer comes only when its turn does.
-        for (const entry of outbox) {
-            if (entry.again !== null || entry.id === null || !all.some((x) => x.id === entry.id)) continue;
-            entry.queued = true;
-            entry.node.hidden = true;
+        for (const entry of [...outbox]) {
+            if (waits(entry)) {
+                if (entry.again !== null && !entry.unsure) continue;
+                // It came, though the connection was lost before its answer.
+                if (entry.again !== null) entry.lost = true;
+                entry.again = null;
+                entry.queued = true;
+                entry.node.hidden = true;
+            } else if (entry.lost) {
+                entry.lost = false;
+                // Taken out of the queue by the session that had it; with another session, who knows.
+                if (entry.epoch === epoch) drop(entry);
+                else choose(entry, UNKNOWN);
+            }
         }
         const q = all.map((x) => plain(x.text));
         const key = JSON.stringify(q);
@@ -738,6 +761,7 @@ export function createBox({ act }) {
             if (next.can !== undefined) can = new Set(Array.isArray(next.can) ? next.can : []);
             if (next.session !== undefined) session = next.session;
             if (next.choices !== undefined) given = next.choices;
+            if (next.epoch !== undefined) epoch = next.epoch;
             if (next.commands !== undefined) commands = cleanCommands(next.commands);
             if (next.state !== undefined) {
                 state = next.state !== null && typeof next.state === 'object' ? next.state : {};
@@ -749,6 +773,8 @@ export function createBox({ act }) {
             render();
         },
         focus,
+        // Whether the user is at a message: a draft, or the keys in the field.
+        get writing() { return field.value !== '' || document.activeElement === field; },
         destroy() {
             gone = true;
             for (const entry of outbox) clearTimeout(entry.timer);
