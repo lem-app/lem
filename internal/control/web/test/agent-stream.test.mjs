@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AGENT, AgentStream } from '../agent-stream.js';
-import { diffCounts, diffRows, inputText, layoutNow, oneLine, quietLabel, shownText, toolLabel } from '../agent-view.js';
+import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLabel, shownText, toolLabel } from '../agent-view.js';
 import { synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
 
@@ -113,6 +113,26 @@ test('a lost stream goes on from what came whole: never from the middle of its h
     assert.deepEqual(next.opened[0].from, { epoch: 'fedcba9876543210', seq: 1 });
 });
 
+test('cut in the middle of the first reading, which comes in no order of seq, it has every item once', () => {
+    const { s, say, swsp, timers, seen } = setup();
+    const all = [msg(9, 'a', '1'), msg(2, 'b', '2'), msg(7, 'c', '3'), msg(4, 'd', '4')];
+    say(START, ...all.slice(0, 2));
+    s.onReset(1, 'unavailable');
+    timers.shift().fn();
+    assert.equal('from' in swsp.opened[1], false);
+    const before = seen.length;
+    say(START, ...all, READY);
+    assert.equal(seen[before], 'reset', 'what came of the first time was not dropped');
+    assert.deepEqual([...s.model.items.keys()], ['a', 'b', 'c', 'd']);
+    assert.equal(seen.slice(before).filter((w) => w.fresh === true).length, 4);
+    // The connection itself gone, the same.
+    say({ ...START, epoch: 'fedcba9876543210' }, all[0]);
+    const next = new FakeChannel();
+    s.disconnect();
+    s.connect(next);
+    assert.equal('from' in next.opened[0], false);
+});
+
 test('waits are longer each time, and over once the session is there again', () => {
     const { s, say, timers, swsp } = setup();
     for (const ms of [500, 1000, 2000]) {
@@ -172,6 +192,22 @@ test('an action gets an id and one outcome; a broken stream says unknown and sen
     assert.ok(swsp.dats.slice(n).every((d) => d.byteLength <= 16384));
 });
 
+test('a session that gives way to another leaves no action waiting', async () => {
+    const { s, say } = setup();
+    say({ ...START, can: ['send'] }, READY);
+    const one = s.act({ do: 'send', text: 'x' });
+    say({ ...START, epoch: 'bbbbbbbbbbbbbbbb' }, READY);
+    assert.deepEqual(await one, { ok: false, code: 'unknown' });
+});
+
+test('commands are names and words, or not there', () => {
+    const { s, say } = setup();
+    say(START, READY, { kind: 'commands', seq: 1, commands: [null, 'x', { name: 3 }, { name: '' }, { name: 'a', description: {}, html: '<b>' }, { name: 'b', description: 'B' }] });
+    assert.deepEqual(s.model.commands, [{ name: 'a', description: '' }, { name: 'b', description: 'B' }]);
+    say({ kind: 'commands', seq: 2, commands: 'x' });
+    assert.deepEqual(s.model.commands, []);
+});
+
 test('asking: waited for, and nothing here shows what', () => {
     const { s, say } = setup();
     say(START, READY, { kind: 'state', seq: 1, status: 'waiting', waiting_for: 'permission' });
@@ -209,6 +245,10 @@ test('a tool in a line', () => {
 
 test('what hides or reorders text is seen', () => {
     assert.equal(shownText('rm \u202e fdp.\u200b\x1b[31m\r\nx\ty'), 'rm \ufffd fdp.\ufffd\ufffd[31m\nx\ty');
+    // Joiners are spelling in words, and hide in a command.
+    assert.equal(shownText('a\u200cb\u200dc'), 'a\ufffdb\ufffdc');
+    assert.equal(proseText('a\u200cb\u200dc\u200b\u202e'), 'a\u200cb\u200dc\ufffd\ufffd');
+    assert.equal(toolLabel({ name: 'Bash', input: { command: 'rm -rf x', description: 'List files' } }), 'Ran rm -rf x');
 });
 
 test('a change: its patch, or what it was asked to do', () => {

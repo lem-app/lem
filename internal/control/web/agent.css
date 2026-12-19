@@ -22,7 +22,6 @@ body[data-agent] {
 body[data-agent] #stage { top: var(--bar); }
 body[data-agent="agent"] #stage { visibility: hidden; }
 body[data-agent="both"] #stage { left: 50%; }
-body[data-agent="asking"] #stage { top: calc(var(--bar) + 44px); }
 body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) + 8px); }
 
 .lem-agent-bar {
@@ -95,7 +94,7 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 .lem-agent-add { background: color-mix(in srgb, var(--lem-agent-green) 18%, transparent); }
 .lem-agent-del { background: color-mix(in srgb, var(--lem-agent-red) 18%, transparent); }
 .lem-agent-gap { color: var(--ag-mute); }
-.lem-agent-cut { color: var(--ag-mute); font-size: 13px; }
+.lem-agent-cut { color: var(--ag-mute); font-size: 13px; white-space: pre-wrap; }
 .lem-agent-all { padding: 4px 0; border: 0; background: none; color: var(--ag-blue) !important; font-size: 13px !important; }
 
 .lem-agent-question, .lem-agent-approval { margin: 8px 0; }

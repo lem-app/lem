@@ -38,7 +38,7 @@ for (const w of WIDTHS) {
           await layoutButton(f, 'Agent').click();
         }
         await expect(units(f).last()).toContainText('The login test passes');
-        await units(f).filter({ hasText: 'Ran the login tests' }).locator('.lem-agent-line').click();
+        await units(f).filter({ hasText: 'Ran npm test -- login' }).locator('.lem-agent-line').click();
         await page.waitForTimeout(300);
         await shot('agent');
         await agent.say(

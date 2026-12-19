@@ -2967,6 +2967,13 @@ function terminal(frame, trip, early) {
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
     let agentLoading = false;
+    // Every way the page gives the grid the keys comes through here: a reconnect, a window come
+    // back to, a panel closed. None may while the agent view holds them.
+    const holdsKeys = () => agentView?.holds === true;
+    const focusTerm = term.focus.bind(term);
+    term.focus = () => {
+        if (!holdsKeys()) focusTerm();
+    };
     // The bar's bytes still go through onData and send(), whose view gates drop them.
     const keyBarAllowed = () => !viewMode && !agentKeys();
     // While find's field has the focus the bar's keys do nothing: a key
@@ -3781,6 +3788,7 @@ function terminal(frame, trip, early) {
                     },
                     copy: (text) => copyText(text),
                     focusTerminal: () => focusGrid(),
+                    grid: (node) => el.contains(node) || hv.contains(node),
                     leaveTerminal: () => {
                         if (menuOpen()) closeMenu();
                         closeHistory(false);
@@ -4835,7 +4843,7 @@ function terminal(frame, trip, early) {
         if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
-        if (findBar.contains(e.target) || agentView?.owns(e.target)) return;
+        if (findBar.contains(e.target) || agentView?.owns(e.target) || agentKeys()) return;
         if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;
         const mine = e.target !== term.textarea;
         const sel = viewSelection();
@@ -4875,7 +4883,7 @@ function terminal(frame, trip, early) {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentView?.owns(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentView?.owns(e.target) || agentKeys()) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();

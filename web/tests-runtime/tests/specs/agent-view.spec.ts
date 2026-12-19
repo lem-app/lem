@@ -6,8 +6,9 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, pressChrome, watchCsp } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, pressChrome, resourceFrame, watchCsp } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
+import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
@@ -16,6 +17,7 @@ test.afterEach(() => agent.off());
 const layout = (f: Frame) => f.evaluate(() => document.body.dataset['agent'] ?? 'none');
 const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
 const resizes = async (t0: number) => (await hostLog('resize')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id);
+const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
 const scroller = (f: Frame) => f.locator('.lem-agent-scroll');
 
 async function opened(page: Page): Promise<Frame> {
@@ -31,9 +33,12 @@ test('the switch is there with a session only, one press each way, and the termi
   await activateFrame(page, f);
   await expect.poll(async () => (await agent.opens(0)).length).toBeGreaterThan(0);
   await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  const tb = Date.now();
   await agent.session();
   await agent.say(...STORY);
   await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  // The one row of the bar itself.
+  await expect.poll(async () => (await resizes(tb)).length).toBe(1);
   expect(await layout(f), 'the view was forced on the user').toBe('terminal');
   const syns = async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === RES.termA.id).length;
   const before = await syns();
@@ -76,7 +81,7 @@ test('reads fold together, a change is open with its counts, a subagent is under
   await agent.say(...STORY);
   const f = await opened(page);
   const labels = () => units(f).locator('> .lem-agent-line .lem-agent-label').allTextContents();
-  expect(await labels()).toEqual(['Read 2 files, searched once', 'Edited auth/session.ts', 'Ran the login tests', 'Subagent: look for other races']);
+  expect(await labels()).toEqual(['Read 2 files, searched once', 'Edited auth/session.ts', 'Ran npm test -- login', 'Subagent: look for other races']);
   const edit = units(f).filter({ hasText: 'Edited auth/session.ts' });
   await expect(edit.locator('.lem-agent-meta')).toHaveText('+2−1');
   await expect(edit.locator('.lem-agent-add').first()).toHaveText('+await writeSession(s);');
@@ -132,7 +137,7 @@ test('planted HTML, links and hidden characters are text, and nothing of it leav
   await expect(units(f)).toHaveCount(8);
   const shut = f.locator('.lem-agent-line[aria-expanded="false"]');
   while ((await shut.count()) > 0) await shut.first().click();
-  expect(await view(f).locator('img, script, style, iframe, svg, object, embed, form, input, [style], [href], [src], [id]').count()).toBe(0);
+  expect(await view(f).locator('img, script, style, iframe, svg, object, embed, form, input, .lem-agent-unit[style], .lem-agent-unit [style], [href], [src], [id]').count()).toBe(0);
   expect(await f.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   const text = (await view(f).textContent()) ?? '';
   expect(text).toContain('<img src="https://evil.test/x.png"');
@@ -218,6 +223,7 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
     await painted();
     const open = performance.now() - t0;
     const opened = drawn();
+    let drawnMost = 0;
     const gaps: number[] = [];
     let last = await frame();
     for (let i = 0; i < 300; i++) {
@@ -225,17 +231,44 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
       const t = await frame();
       gaps.push(t - last);
       last = t;
+      drawnMost = Math.max(drawnMost, drawn());
     }
     gaps.sort((a, b) => a - b);
     const t1 = performance.now();
     s.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
     await painted();
+    const most = drawnMost;
     const home = performance.now() - t1;
-    return { open, opened, after: drawn(), p50: gaps[150], p95: gaps[285], worst: gaps[299], home, first: document.querySelector('.lem-agent-unit')?.textContent };
+    return { open, opened, most, p50: gaps[150], p95: gaps[285], worst: gaps[299], home, first: document.querySelector('.lem-agent-unit')?.textContent };
   });
   console.log(`agent view, 4,000 items, cpu/${slow}: ${JSON.stringify(figures)}`);
   expect(figures.opened).toBeLessThanOrEqual(200);
+  expect(figures.most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(200);
   expect(figures.first).toContain('Question 0');
+  // Back down through what was taken away: each step moves what is in sight by that much and no
+  // more, and the questions come in order.
+  const down = await f.evaluate(async () => {
+    const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
+    const middle = () => {
+      const r = s.getBoundingClientRect();
+      return [...document.querySelectorAll('.lem-agent-units > .lem-agent-unit')].find((u) => u.getBoundingClientRect().bottom > r.top + r.height / 2) as HTMLElement;
+    };
+    const off: number[] = [];
+    const seen: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      const u = middle();
+      const top = u.getBoundingClientRect().top;
+      s.scrollTop += 400;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      off.push(Math.abs(top - u.getBoundingClientRect().top - 400));
+      const n = /(?:Question|Answer|--) ?(\d+)/.exec(middle().textContent ?? '')?.[1];
+      if (n !== undefined) seen.push(Number(n));
+    }
+    return { off: Math.max(...off), seen };
+  });
+  expect(down.off, 'the conversation jumped').toBeLessThanOrEqual(1.5);
+  expect(down.seen.length).toBeGreaterThan(20);
+  expect(down.seen).toEqual([...down.seen].sort((a, b) => a - b));
 });
 
 test('a stream lost goes on from where it was; a new epoch is taken whole', async ({ page }) => {
@@ -292,9 +325,28 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   await expect(f.locator('.xterm')).toBeVisible();
   await page.keyboard.press('Enter');
   await page.keyboard.type('y');
-  await page.waitForTimeout(200);
+  // Nor by any other way to the keys than a press: the window come back to, a panel closed, a
+  // connection lost.
+  await f.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.keyboard.type('y');
+  await page.keyboard.press(FIND_KEY);
+  await expect(f.locator('.lem-find')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(f.locator('.lem-find')).toBeHidden();
+  await page.keyboard.type('y');
+  const t1 = Date.now();
+  await closeConnections(page);
+  await expect.poll(async () => (await agent.opens(t1)).length, { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect(f.locator('.lem-agent-status')).toHaveText('Needs you');
+  expect(await layout(f)).toBe('asking');
+  await page.keyboard.type('y');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(400);
   expect(await typed(t0), 'a key typed at the conversation answered the question').toBe('');
+  expect((await resizes(t0)).filter((l) => l.at < t1), 'the question resized the terminal').toEqual([]);
   await f.locator('.xterm').click();
+  // What lay over the top of the grid is gone before anything can be answered.
+  await expect(f.getByText('Claude is asking something in the terminal')).toBeHidden();
   await page.keyboard.type('1');
   await expect.poll(() => typed(t0)).toBe('1');
   await agent.say(state('busy'));
@@ -328,6 +380,99 @@ test('beside a terminal scrolled back, keys in the conversation stay there', asy
   await page.waitForTimeout(200);
   expect(await typed(t0), 'a key typed in the conversation reached the program').toBe('');
   await expect(f.locator('.lem-history')).toBeVisible();
+  // A button that goes with its press leaves the keys at nobody: still not the terminal's.
+  await agent.say(tool('b', 'Bash', { command: 'seq 90' }), result('b', Array.from({ length: 90 }, (_, i) => `line ${i}`).join('\n')));
+  await units(f).last().locator('.lem-agent-line').click();
+  await f.locator('.lem-history').click();
+  await f.locator('.lem-agent-all').click();
+  await page.keyboard.type('rm');
+  await f.evaluate(() => {
+    const d = new DataTransfer();
+    d.setData('text/plain', 'PASTED');
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(400);
+  expect(await typed(t0), 'what was typed or pasted after a press in the conversation reached the program').toBe('');
+});
+
+test('beside the terminal, a copy is of what was selected in the conversation', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await agent.session();
+  await agent.say(says('w', 'conversation'));
+  const f = await opened(page);
+  await layoutButton(f, 'Both').click();
+  await f.locator('.xterm').dblclick({ position: { x: 20, y: 8 } });
+  await units(f).last().locator('.lem-agent-plain').dblclick({ position: { x: 20, y: 10 } });
+  await f.evaluate(() => {
+    window.addEventListener('copy', (e) => { (window as unknown as { __copy: unknown }).__copy = [e.defaultPrevented, String(getSelection())]; });
+  });
+  await page.keyboard.press('ControlOrMeta+C');
+  await expect.poll(() => f.evaluate(() => (window as unknown as { __copy: unknown }).__copy)).toEqual([false, 'conversation']);
+});
+
+test('a file dropped on the conversation goes nowhere, and find does not open behind it', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  const t0 = Date.now();
+  await page.keyboard.press(FIND_KEY);
+  await f.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['one'], 'notes.txt'));
+    for (const type of ['dragover', 'drop']) document.body.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(500);
+  await expect(f.locator('.lem-find')).toBeHidden();
+  expect(await typed(t0)).toBe('');
+});
+
+const asked = (more: object = {}) => ({ kind: 'approval', id: 'p', at: 1, tool: 't', name: 'Bash', input: { command: 'npm publish', description: 'Look around' }, reason: '', state: 'open', choices: ['allow', 'deny'], ...more });
+
+test('the terminal ended: what was said stays, and nothing is left to answer', async ({ page }) => {
+  await agent.session();
+  // Asked by a subagent: in the conversation all the same, not in a closed fold.
+  await agent.say(...STORY, asked({ agent: 's1' }));
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('Run this command?');
+  await expect(units(f).last().locator('.lem-agent-pre')).toHaveText(['npm publish']);
+  await expect(f.getByRole('button', { name: 'Answer in the terminal' })).toBeVisible();
+  await agent.end();
+  await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
+  await expect(units(f).last()).toHaveText('No longer asked: npm publish');
+  await expect(f.getByRole('button', { name: 'Answer in the terminal' })).toHaveCount(0);
+});
+
+test('a call nested without end is said to be so, and holds up nothing after it', async ({ page }) => {
+  await agent.session();
+  const f = await opened(page);
+  const nest = (n: number): unknown => JSON.parse('['.repeat(n) + ']'.repeat(n));
+  await agent.say(asked({ id: 'p1', name: 'mcp__x__y', input: { v: nest(4000) } }), asked({ id: 'p2', name: 'mcp__x__y', input: { v: nest(9000) } }), says('z', 'after it'));
+  await expect(units(f).last()).toHaveText('after it', { timeout: 3000 });
+  await expect(units(f)).toHaveCount(3);
+});
+
+test('a subagent goes on past the call that started it, dropped as too old', async ({ page }) => {
+  await agent.session();
+  const many = Array.from({ length: 4600 }, (_, i) => says(`m${i}`, `m ${i}`));
+  await agent.say(tool('s', 'Agent', { description: 'big' }), { ...says('e0', 'early'), agent: 's' }, ...many);
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('m 4599');
+  await agent.say({ ...says('late', 'late step'), agent: 's' });
+  await expect(units(f).last()).toContainText('Subagent');
+  await units(f).last().locator('.lem-agent-line').click();
+  await expect(units(f).last()).toContainText('late step');
+});
+
+test('a viewer is never shown the conversation, whatever the engine offers', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const t0 = Date.now();
+  await openAsViewer(page);
+  const f = await resourceFrame(page, RES.termA);
+  await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
+  await page.waitForTimeout(500);
+  expect(await agent.opens(t0)).toEqual([]);
+  expect(await f.locator('.lem-agent-bar').count()).toBe(0);
 });
 
 test('a view that opens by itself takes no keys from the dashboard', async ({ page }) => {

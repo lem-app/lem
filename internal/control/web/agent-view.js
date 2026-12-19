@@ -10,14 +10,18 @@
 
 import { AgentStream } from './agent-stream.js';
 
-// first, more: units drawn at once. keep, over: past `over` units drawn, while at the end, all
-// but `keep` are taken away again. lines: of a diff or an output, before "Show all".
-export const VIEW = Object.freeze({ first: 60, before: 10, more: 60, keep: 120, over: 400, lines: 40, label: 200, both: 720, askWait: 300, endWait: 1000 });
+// first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
+// near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
+// lines: of a diff or an output, before "Show all".
+export const VIEW = Object.freeze({ first: 60, before: 10, more: 20, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, endWait: 1000 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 
 const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
 export const shownText = (s) => s.replace(/\r\n/g, '\n').replace(HIDDEN, '\ufffd');
+// Words, not what is run or written: the joiners that Persian, Hindi and many emoji are spelled
+// with stay.
+export const proseText = (s) => s.replace(/\r\n/g, '\n').replace(HIDDEN, (c) => (c === '\u200c' || c === '\u200d' ? c : '\ufffd'));
 
 // One line of it, for a label.
 export function oneLine(s, max = VIEW.label) {
@@ -43,7 +47,7 @@ const pathOf = (input) => member(input, 'file_path', 'notebook_path', 'path');
 // What a tool call did, in a line.
 export function toolLabel({ name, input }, cwd = '') {
     const path = oneLine(shortPath(pathOf(input), cwd));
-    if (name === 'Bash') return `Ran ${oneLine(member(input, 'description', 'command')) || 'a command'}`;
+    if (name === 'Bash') return `Ran ${oneLine(member(input, 'command')) || 'a command'}`;
     if (CHANGES.has(name)) return `${name === 'Write' ? 'Wrote' : 'Edited'} ${path || 'a file'}`;
     if (READS.has(name)) return `Read ${path || 'a file'}`;
     if (name === 'WebFetch') return `Read ${oneLine(member(input, 'url')) || 'a page'}`;
@@ -103,12 +107,24 @@ export function diffCounts(rows) {
     return { added, removed };
 }
 
+const NOT_HERE = 'This cannot be shown here. The terminal has it.';
+const deep = (v, n) => v !== null && typeof v === 'object' && (n === 0 || Object.values(v).some((x) => deep(x, n - 1)));
+// Indented only while shallow: the indent of a deep value is the square of its size, and one
+// deeper still cannot be written out at all.
+function pretty(v) {
+    try {
+        return JSON.stringify(v, null, deep(v, 32) ? 0 : 2);
+    } catch (e) {
+        return NOT_HERE;
+    }
+}
+
 // A call's arguments as text, all of them but those named, which are shown some other way.
 export function inputText(input, but = []) {
     if (input === null) return '';
-    if (!isObject(input)) return JSON.stringify(input, null, 2);
+    if (!isObject(input)) return pretty(input);
     const rest = Object.entries(input).filter(([k]) => !but.includes(k));
-    return rest.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}`).join('\n');
+    return rest.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : pretty(v)}`).join('\n');
 }
 
 // Where the keys, the conversation and the terminal are: null where there is no session to show.
@@ -142,7 +158,7 @@ export function plainWords() {
     const el = make('div', 'lem-agent-plain');
     const node = document.createTextNode('');
     el.append(node);
-    return { el, append: (t) => node.appendData(shownText(t)) };
+    return { el, append: (t) => node.appendData(proseText(t)) };
 }
 
 // The first lines of a long text, and the rest for a press. draw(from, to) makes the rows.
@@ -197,6 +213,7 @@ class Lane {
 //   link(address)         the address a link may open, null for none
 //   openLink(href, event) asks about a link that was pressed
 //   focusTerminal()       gives the terminal the keys, after a press
+//   grid(node)            whether it is of the terminal's grid
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
 export class AgentView {
@@ -216,6 +233,8 @@ export class AgentView {
         this.b = 0;
         this.stick = true;
         this.owed = 0;
+        // The height of what was taken away below, which the list keeps.
+        this.pad = 0;
         this.seen = 0;
         this.drawn = false;
         this.ended = false;
@@ -226,7 +245,8 @@ export class AgentView {
         this.asks = false;
         this.dismissed = false;
         this.peek = false;
-        this.inPane = false;
+        // The user's last press was on the grid, or on what leads to it.
+        this.taken = false;
         this.layout = null;
         this.onScreen = true;
         this.choice = null;
@@ -282,7 +302,13 @@ export class AgentView {
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
         this.scroller.addEventListener('keydown', (e) => this.key(e));
-        document.addEventListener('focusin', (e) => { this.inPane = this.owns(e.target); });
+        // Both: Safari moves no focus to a button that is pressed, and Tab presses nothing.
+        for (const type of ['pointerdown', 'focusin']) {
+            document.addEventListener(type, (e) => {
+                if (this.owns(e.target)) this.take(false);
+                else if (this.host.grid(e.target)) this.take(true);
+            }, true);
+        }
         document.addEventListener('visibilitychange', () => this.showing());
         new IntersectionObserver((seen) => {
             this.onScreen = seen[seen.length - 1].isIntersecting;
@@ -318,7 +344,17 @@ export class AgentView {
     // Whether the terminal is out of sight behind the conversation.
     get front() { return this.layout === 'agent'; }
     // Whether the frame's keys are the view's.
-    get keys() { return this.front || (this.layout === 'both' && this.inPane); }
+    get keys() { return this.front || (this.layout === 'both' && !this.taken); }
+    // While the conversation is shown, or the agent asks in the terminal, only the user's own
+    // press gives the terminal the keys: one typed blindly could be the answer.
+    get holds() { return this.keys || (this.layout === 'asking' && !this.taken); }
+    take(taken) {
+        if (this.taken === taken) return;
+        this.taken = taken;
+        // It lies over the top of the grid, so that asking resizes nothing: gone at the press.
+        if (this.layout === 'asking') this.ask.hidden = taken;
+        this.host.laid();
+    }
     focus() {
         // A field's focus raises a phone's keyboard, which only a press on it may.
         if (this.box !== null && !matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
@@ -359,27 +395,32 @@ export class AgentView {
         this.giveKeys();
     }
 
-    // After a press only: the keys go where the press put the eyes.
+    // After a press only.
     giveKeys() {
-        if (this.layout === 'agent') this.focus();
-        else if (!matchMedia('(pointer: coarse)').matches) this.host.focusTerminal();
+        if (this.layout === 'agent' || this.layout === 'both') {
+            this.focus();
+            return;
+        }
+        this.take(true);
+        if (!matchMedia('(pointer: coarse)').matches) this.host.focusTerminal();
     }
 
     lay() {
         const next = layoutNow({ present: this.present, choice: this.choice ?? 'terminal', width: innerWidth, asking: this.peek || (this.asks && !this.dismissed) });
         const was = this.layout;
         this.layout = next;
+        if (next !== was && (next === 'agent' || next === 'both')) this.taken = false;
         const wide = innerWidth >= VIEW.both;
         this.buttons.get('both').hidden = !wide;
         const pressed = next === 'asking' ? 'agent' : next;
         for (const [l, b] of this.buttons) b.setAttribute('aria-pressed', String(l === pressed));
-        this.ask.hidden = next !== 'asking' && !this.asks;
-        this.askOpen.hidden = next !== 'agent';
+        this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
+        this.askOpen.hidden = next === 'both';
         if (next === was) return;
         // Leaving the terminal: what lies over its grid goes with it.
         if (next === 'agent') this.host.leaveTerminal();
         // Asked before the terminal is hidden, which takes the keys from it.
-        const had = document.hasFocus() && next === 'agent' && !this.owns(document.activeElement);
+        const had = document.hasFocus() && (next === 'agent' || next === 'both') && !this.owns(document.activeElement);
         if (next === null) delete document.body.dataset.agent;
         else document.body.dataset.agent = next;
         this.bar.hidden = next === null;
@@ -393,6 +434,8 @@ export class AgentView {
     gone() {
         clearTimeout(this.endTimer);
         clearTimeout(this.askTimer);
+        this.askTimer = 0;
+        this.dismissed = false;
         this.present = this.opened = this.ended = this.asks = this.peek = false;
         this.stream.forget();
         this.reset();
@@ -407,10 +450,11 @@ export class AgentView {
         else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
         else if (typeof what === 'object') this.put(what.item, what.fresh);
         if (what === 'ready') this.ready();
+        if (what === 'end') this.finish();
         if (typeof what === 'string') this.say();
         this.asked();
         if (!this.model.loading) this.soon();
-        if (typeof what === 'string' && what !== 'link') this.tellBox();
+        if (typeof what === 'string' && what !== 'link' && what !== 'end') this.tellBox();
     }
 
     tellBox() {
@@ -427,21 +471,27 @@ export class AgentView {
             if (this.choice === null && !this.opened && innerWidth < 600 && matchMedia('(pointer: coarse)').matches) this.choice = 'agent';
             this.ended = false;
             this.present = true;
-        } else if (this.present) {
-            this.ended = true;
-            // Over the terminal alone the switch goes. Not at once: a session cleared or resumed
-            // ends and starts again, and each change of the row resizes the terminal.
-            this.endTimer = setTimeout(() => {
-                if (this.ended && this.layout === 'terminal') {
-                    this.present = false;
-                    this.lay();
-                }
-            }, VIEW.endWait);
-        }
+        } else this.finish();
         this.opened = true;
         this.lay();
         this.say();
         if (!this.drawn) this.openAt(this.main.units.length);
+    }
+
+    // The session is over, or the terminal with it: what it said stays, to be read.
+    finish() {
+        if (!this.present) return;
+        this.ended = true;
+        for (const id of this.model.expire()) this.touch(this.at.get(id));
+        // Over the terminal alone the switch goes. Not at once: a session cleared or resumed
+        // ends and starts again, and each change of the row resizes the terminal.
+        clearTimeout(this.endTimer);
+        this.endTimer = setTimeout(() => {
+            if (this.ended && this.layout === 'terminal') {
+                this.present = false;
+                this.lay();
+            }
+        }, VIEW.endWait);
     }
 
     say() {
@@ -453,8 +503,10 @@ export class AgentView {
 
     // The agent waits for what no item shows. A moment is given to an item on its way.
     asked() {
-        const now = this.model.asking;
-        if (this.peek && !this.model.loading && this.model.open.size === 0 && !now) {
+        // What is held is not whole yet.
+        if (this.model.loading) return;
+        const now = this.model.asking && !this.ended;
+        if (this.peek && this.model.open.size === 0 && !now) {
             this.peek = false;
             this.lay();
         }
@@ -467,7 +519,9 @@ export class AgentView {
         } else if (!this.asks && this.askTimer === 0) {
             this.askTimer = setTimeout(() => {
                 this.askTimer = 0;
-                this.asks = this.model.asking;
+                // Asked again at the ready.
+                if (this.model.loading) return;
+                this.asks = this.model.asking && !this.ended;
                 this.lay();
             }, VIEW.askWait);
         }
@@ -484,6 +538,13 @@ export class AgentView {
         this.drawn = false;
         this.stick = true;
         this.a = this.b = 0;
+        this.padTo(0);
+    }
+
+    padTo(px) {
+        if (px === this.pad) return;
+        this.pad = px;
+        this.unitsEl.style.paddingBottom = px > 0 ? `${px}px` : '';
     }
 
     laneOf(id) {
@@ -530,10 +591,12 @@ export class AgentView {
 
     dropped(ids) {
         const lanes = new Set();
+        const orphans = [];
         const was = { a: this.a, b: this.b, seen: this.seen };
         for (const id of ids) {
             const unit = this.at.get(id);
             this.at.delete(id);
+            if (this.lanes.get(id)?.loose === false) orphans.push(id);
             unit.ids.splice(unit.ids.indexOf(id), 1);
             if (unit.ids.length === 0) lanes.add(unit.lane);
             else this.touch(unit);
@@ -542,7 +605,7 @@ export class AgentView {
         lanes.delete(this.main);
         for (const lane of [...lanes, this.main]) {
             lane.units = lane.units.filter((u, i) => {
-                if (u.kind === 'loose' ? this.lanes.get(u.of).units.length > 0 : u.ids.length > 0) return true;
+                if (u.kind === 'loose' ? (this.lanes.get(u.of)?.units.length ?? 0) > 0 : u.ids.length > 0) return true;
                 u.el?.remove();
                 this.dirty.delete(u);
                 if (lane === this.main) {
@@ -553,6 +616,18 @@ export class AgentView {
                 return false;
             });
         }
+        // A subagent outlives the call that started it: what it goes on to say is folded by itself.
+        for (const id of orphans) {
+            const lane = this.lanes.get(id);
+            if (lane.units.length === 0) continue;
+            lane.loose = true;
+            lane.holder = { kind: 'loose', ids: [], lane: this.main, of: id, el: null };
+            this.main.units.unshift(lane.holder);
+            this.a++;
+            this.b++;
+            this.seen++;
+        }
+        for (const [id, lane] of this.lanes) if (lane.units.length === 0) this.lanes.delete(id);
     }
 
     // --- Drawing ---
@@ -588,6 +663,7 @@ export class AgentView {
         for (const u of units.slice(this.a, this.b)) u.el = null;
         this.a = Math.max(0, Math.min(at - VIEW.before, units.length - VIEW.first));
         this.b = Math.min(units.length, this.a + VIEW.first);
+        this.padTo(0);
         this.unitsEl.replaceChildren(...units.slice(this.a, this.b).map((u) => this.draw(u)));
         this.scroller.scrollTop = 0;
         if (at < units.length) this.toTop(units[at]);
@@ -653,35 +729,50 @@ export class AgentView {
         };
         if (this.stick) {
             draw();
-            if (this.b - this.a > VIEW.over) {
-                for (const u of units.slice(this.a, this.b - VIEW.keep)) {
-                    u.el.remove();
-                    u.el = null;
-                }
-                this.a = this.b - VIEW.keep;
-            }
             this.scroller.scrollTop = 0;
         } else this.hold(this.firstInSight(), draw);
         this.fill();
         this.settle();
     }
 
-    // Two views' height is drawn each way past what is in sight.
+    // Draws ahead each way of what is in sight, and takes away what is far from it: what a frame
+    // of a scroll costs goes by how much is on the page.
     fill() {
         const units = this.main.units;
-        const far = 2 * this.scroller.clientHeight;
-        if (far === 0) return;
-        const box = () => [this.unitsEl.getBoundingClientRect(), this.scroller.getBoundingClientRect()];
-        for (let [l, s] = box(); this.a > 0 && s.top - l.top < far; [l, s] = box()) {
+        const near = VIEW.near * this.scroller.clientHeight;
+        const far = VIEW.far * this.scroller.clientHeight;
+        if (near === 0 || this.a === this.b) return;
+        const s = this.scroller.getBoundingClientRect();
+        const rect = (i) => units[i].el.getBoundingClientRect();
+        const away = (i) => {
+            units[i].el.remove();
+            units[i].el = null;
+        };
+        while (this.a > 0 && s.top - rect(this.a).top < near) {
             const from = Math.max(0, this.a - VIEW.more);
             this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u)));
             this.a = from;
         }
-        for (let [l, s] = box(); this.b < units.length && l.bottom - s.bottom < far; [l, s] = box()) {
+        while (this.b < units.length && rect(this.b - 1).bottom - s.bottom < near) {
             const to = Math.min(units.length, this.b + VIEW.more);
-            this.hold(this.firstInSight(), () => this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u))));
-            this.b = to;
+            this.hold(this.firstInSight(), () => {
+                const end = rect(this.b - 1).bottom;
+                this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u)));
+                this.b = to;
+                this.padTo(to === units.length ? 0 : Math.max(0, this.pad - (rect(to - 1).bottom - end)));
+            });
         }
+        // Above, nothing in sight hangs on it. Below, its height stays: to scroll by it would
+        // stop the fling of a finger on a phone.
+        while (this.a < this.b - 1 && s.top - rect(this.a).bottom > far) away(this.a++);
+        let to = this.b;
+        while (to > this.a + 1 && rect(to - 1).top - s.bottom > far) to--;
+        if (to === this.b) return;
+        this.hold(this.firstInSight(), () => {
+            const height = rect(this.b - 1).bottom - rect(to - 1).bottom;
+            while (this.b > to) away(--this.b);
+            this.padTo(this.pad + height);
+        });
     }
 
     scrolled() {
@@ -733,7 +824,17 @@ export class AgentView {
 
     items(unit) { return unit.ids.map((id) => this.model.items.get(id)); }
 
+    // One that cannot be drawn says so, and holds up none of the others.
     update(unit) {
+        try {
+            this.fillUnit(unit);
+        } catch (e) {
+            unit.form = null;
+            unit.el.replaceChildren(make('div', 'lem-agent-cut', NOT_HERE));
+        }
+    }
+
+    fillUnit(unit) {
         const items = this.items(unit);
         const item = items[0];
         if (unit.kind === 'message') this.message(unit, item);
@@ -855,7 +956,12 @@ export class AgentView {
         const cwd = this.model.session?.cwd ?? '';
         if (many) box.append(make('div', 'lem-agent-what', `${toolLabel(item, cwd)}${STATE_WORDS[item.state] === '' ? '' : `, ${STATE_WORDS[item.state]}`}`));
         if (CHANGES.has(item.name)) diffInto(box, diffRows(item), this.keep);
-        else if (item.name === 'Bash') textInto(box, member(item.input, 'command'), this.keep);
+        else if (item.name === 'Bash') {
+            // The agent's own words for it, beside the command and never in its place.
+            const about = member(item.input, 'description');
+            if (about !== '') box.append(make('div', 'lem-agent-cut', shownText(about)));
+            textInto(box, member(item.input, 'command'), this.keep);
+        }
         else if (!quiet(item.name)) {
             const given = inputText(item.input);
             if (given !== '') textInto(box, given, this.keep);
@@ -875,21 +981,22 @@ export class AgentView {
         const cwd = this.model.session?.cwd ?? '';
         if (item.kind === 'question') {
             for (const q of item.questions) {
-                if (q.header !== '') unit.el.append(make('div', 'lem-agent-who', oneLine(q.header)));
-                unit.el.append(make('div', 'lem-agent-asked', shownText(q.question)));
+                if (q.header !== '') unit.el.append(make('div', 'lem-agent-who', proseText(q.header)));
+                unit.el.append(make('div', 'lem-agent-asked', proseText(q.question)));
                 if (item.state === 'open') {
                     const list = make('ul');
                     for (const o of q.options) {
-                        const li = make('li', '', shownText(o.label));
-                        if (o.description !== '') li.append(make('div', 'lem-agent-cut', shownText(o.description)));
+                        const li = make('li', '', proseText(o.label));
+                        if (o.description !== '') li.append(make('div', 'lem-agent-cut', proseText(o.description)));
                         list.append(li);
                     }
                     unit.el.append(list);
-                } else unit.el.append(make('div', 'lem-agent-answer', item.state === 'gone' ? 'Not answered' : shownText((item.answers.get(q.question) ?? []).join(', '))));
+                } else unit.el.append(make('div', 'lem-agent-answer', item.state === 'gone' ? 'Not answered' : proseText((item.answers.get(q.question) ?? []).join(', '))));
             }
         } else {
             const word = { open: '', allowed: 'Allowed: ', denied: 'Denied: ', gone: 'No longer asked: ' }[item.state];
             const command = item.name === 'Bash' ? member(item.input, 'command') : '';
+            const about = command !== '' ? member(item.input, 'description') : '';
             const change = CHANGES.has(item.name);
             const asks = item.plan !== null ? 'Go ahead with this plan?' : command !== '' ? 'Run this command?'
                 : change ? `${item.name === 'Write' ? 'Write' : 'Edit'} ${oneLine(shortPath(pathOf(item.input), cwd)) || 'a file'}?` : `Use ${oneLine(item.name, 80)}?`;
@@ -897,7 +1004,7 @@ export class AgentView {
                 unit.el.append(make('div', 'lem-agent-answer', word + (item.plan !== null ? 'the plan' : command !== '' ? oneLine(command) : toolLabel(item, cwd))));
             } else {
                 unit.el.append(make('div', 'lem-agent-asked', asks));
-                if (item.reason !== '') unit.el.append(make('div', 'lem-agent-cut', shownText(item.reason)));
+                if (item.reason !== '') unit.el.append(make('div', 'lem-agent-cut', proseText(item.reason)));
                 const whole = (text) => unit.el.append(make('pre', 'lem-agent-pre', shownText(text)));
                 // All of the call is here, however it is drawn: what the drawing leaves out is
                 // in the members after it.
@@ -905,8 +1012,11 @@ export class AgentView {
                     const w = this.newWords();
                     w.append(item.plan);
                     unit.el.append(w.el);
-                } else if (command !== '') whole(command);
-                const rest = inputText(item.input, item.plan !== null ? ['plan'] : command !== '' ? ['command'] : []);
+                } else if (command !== '') {
+                    if (about !== '') unit.el.append(make('div', 'lem-agent-cut', shownText(about)));
+                    whole(command);
+                }
+                const rest = inputText(item.input, item.plan !== null ? ['plan'] : command !== '' ? ['command', ...(about !== '' ? ['description'] : [])] : []);
                 if (rest !== '') whole(rest);
                 if (item.cut) unit.el.append(make('div', 'lem-agent-cut', CUT));
             }

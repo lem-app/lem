@@ -51,16 +51,18 @@ function itemOf(e) {
     case 'tool':
         if (!TOOL_STATES.includes(e.state)) return null;
         return { ...base, name: str(e.name, 'Tool'), input: e.input ?? null, state: e.state, text: '', patch: null };
+    // What waits for the user is in the conversation itself, whoever asks: never inside a
+    // subagent's closed fold.
     case 'question': {
         if (!QUESTION_STATES.includes(e.state)) return null;
         // Keyed by the question's own words, which may be any: a map, never an object's members.
         const answers = new Map(isObject(e.answers) ? Object.entries(e.answers).map(([k, v]) => [k, strings(v)]) : []);
-        return { ...base, tool: str(e.tool), state: e.state, questions: questions(e.questions), answers };
+        return { ...base, agent: null, tool: str(e.tool), state: e.state, questions: questions(e.questions), answers };
     }
     case 'approval':
         if (!APPROVAL_STATES.includes(e.state)) return null;
         return {
-            ...base, tool: str(e.tool), name: str(e.name, 'Tool'), input: e.input ?? null, reason: str(e.reason),
+            ...base, agent: null, tool: str(e.tool), name: str(e.name, 'Tool'), input: e.input ?? null, reason: str(e.reason),
             state: e.state, plan: typeof e.plan === 'string' ? e.plan : null, choices: strings(e.choices),
         };
     default:
@@ -121,7 +123,8 @@ export class AgentModel {
             };
             return 'state';
         case 'commands':
-            this.commands = Array.isArray(e.commands) ? e.commands : [];
+            this.commands = objects(e.commands).filter((c) => str(c.name) !== '')
+                .map((c) => ({ name: c.name, description: str(c.description) }));
             return 'commands';
         case 'delta': {
             const it = this.items.get(e.id);
@@ -174,6 +177,14 @@ export class AgentModel {
         return gone;
     }
 
+    // The session is over, and what it asked with it; the ids of what was still open.
+    expire() {
+        const ids = [...this.open];
+        for (const id of ids) this.items.get(id).state = 'gone';
+        this.open.clear();
+        return ids;
+    }
+
     // The agent waits for something that no item here shows.
     get asking() {
         return this.session !== null && this.state !== null && this.state.waiting_for !== null && this.open.size === 0;
@@ -181,7 +192,8 @@ export class AgentModel {
 }
 
 // changed(what) is told of each change of `model` (AgentModel.take), {gone} with the ids of items
-// dropped as too old, and 'link' when the stream is lost. gone() is told when the engine offers the stream no more.
+// dropped as too old, 'link' when the stream is lost, and 'end' when it ended with its terminal.
+// gone() is told when the engine offers the stream no more.
 export class AgentStream {
     constructor({ resource, changed, gone, later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t), random = () => crypto.getRandomValues(new Uint32Array(2)) }) {
         this.resource = resource;
@@ -249,18 +261,22 @@ export class AgentStream {
         this.seq = null;
     }
 
-    lost(again) {
+    // Sent, and no answer will come: each may have happened.
+    unknown() {
+        for (const done of this.waiting.values()) done({ ok: false, code: 'unknown' });
+        this.waiting.clear();
+    }
+
+    lost(again, what = 'link') {
         const s = this.s;
         this.s = null;
         s.swsp.dropCredit(s.id);
-        // Sent, and no answer will come: each may have happened.
-        for (const done of this.waiting.values()) done({ ok: false, code: 'unknown' });
-        this.waiting.clear();
+        this.unknown();
         if (again) {
             this.timer = this.later(() => this.openStream(), this.retryMs);
             this.retryMs = Math.min(this.retryMs * 2, AGENT.retryMax);
         }
-        this.changed('link');
+        this.changed(what);
     }
 
     onFrame(f) {
@@ -283,7 +299,11 @@ export class AgentStream {
                 return;
             }
         }
-        if (f.flags & FLAG_FIN) this.lost(false);
+        if (f.flags & FLAG_FIN) {
+            // Nothing to go on from: what was open is no longer held as it was.
+            this.epoch = this.seq = null;
+            this.lost(false, 'end');
+        }
     }
 
     onReset(id, code) {
@@ -322,7 +342,11 @@ export class AgentStream {
                 this.lost(true);
                 return;
             }
-            if (e.resumed !== true) this.seq = null;
+            if (e.resumed !== true) {
+                this.seq = null;
+                // Sent to the session before this one.
+                this.unknown();
+            }
             this.epoch = epoch;
             s.ready = false;
             s.seq = this.seq;
