@@ -34,15 +34,12 @@ import { FocusGuard, typable, type GuardFrame } from '@/runtime/focus-guard';
 import { dropWaitingGive } from '@/runtime/frame-host';
 import { FullscreenLayer, keyboardLockOf } from '@/runtime/fullscreen';
 import {
-  CHROME_AWAY_AFTER,
   chromeAway,
   useCompact,
   useFocusedElement,
-  useHeld,
   useKeyboardUp,
-  useKeyboardViewport,
+  useKeyboardLayout,
   useNarrow,
-  useStillWhilePressed,
   watchPress,
 } from '@/lib/viewport';
 import { WorkspaceFull, accessEnded, type Tab } from '@/runtime/workspace';
@@ -177,9 +174,7 @@ export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
       (t) => t.ref.kind === 'terminal' && t.host !== null && t.host.el === focused,
     ),
   );
-  return useStillWhilePressed(
-    useHeld(chromeAway({ onWorkspace, full, compact, keyboard, terminal }), CHROME_AWAY_AFTER),
-  );
+  return chromeAway({ onWorkspace, full, compact, keyboard, terminal });
 }
 
 export function WorkspaceView({ visible, typing = false }: { visible: boolean; typing?: boolean }) {
@@ -188,7 +183,7 @@ export function WorkspaceView({ visible, typing = false }: { visible: boolean; t
   const section = useRef<HTMLElement>(null);
   const layer = useMemo(() => new FullscreenLayer(document, keyboardLockOf(navigator)), []);
   const browserFull = useSyncExternalStore(layer.subscribe, () => layer.active);
-  const kb = useKeyboardViewport();
+  const { kb } = useKeyboardLayout();
   const narrow = useNarrow();
   const status = useSyncStatus();
   const inv = useInventory();

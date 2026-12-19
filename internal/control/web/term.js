@@ -4996,11 +4996,10 @@ function terminal(frame, trip, early) {
     // Safari's own pinch events: the page's zoom, cancelled.
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault());
 
-    let pending = 0;
     new ResizeObserver(() => {
-        cancelAnimationFrame(pending);
-        pending = requestAnimationFrame(refit);
-        // Not in the animation frame, which a hidden frame may not get.
+        // Before this paint: in the next animation frame, a grown frame would first show its bare
+        // background.
+        refit();
         pickRenderer();
     }).observe(el);
     pickRenderer();

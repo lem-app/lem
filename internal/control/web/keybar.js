@@ -10,11 +10,11 @@ export const KEYBAR = Object.freeze({
     repeatEvery: 50,
     slop: 10,
     // More than iPadOS's shortcut bar (about 55-70), less than any on-screen keyboard (about 160 on
-    // a
-    // landscape phone). Must match KEYBOARD_MIN in lib/viewport.ts.
-    keyboard: 150,
-    // The dashboard hides its chrome while the keyboard is up, so the frame grows back by less than
-    // the keyboard.
+    // a landscape phone) once the dashboard's chrome, leaving in the same pass, has given its room
+    // to the frame. So it is less than the dashboard's own KEYBOARD_MIN.
+    keyboard: 100,
+    // The chrome may leave after the keyboard came, so the frame grows back by less than the
+    // keyboard.
     settle: 8,
     minTerminal: 48,
     hideQuiet: 1000,

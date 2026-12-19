@@ -154,8 +154,8 @@ test.describe('key bar, touch', () => {
     const rowsBefore = await f.evaluate(() => document.querySelectorAll('.lem-test-rows > div').length);
     await keyboardUp(page, PHONE);
     await expect(toolbar(f)).toBeVisible();
-    // The chrome steps aside once the frame has seen the keyboard; the frame
-    // grows back by less than the keyboard took, and the bar stays.
+    // The chrome steps aside in the same pass: the frame is shorter by less
+    // than the keyboard took, and the bar shows all the same.
     await expect(workspace(page)).toHaveAttribute('data-typing', 'true');
     await expect(page.getByTestId('phone-bar')).toHaveCount(0);
     await expect(toolbar(f)).toBeVisible();
@@ -272,7 +272,10 @@ test.describe('key bar, touch', () => {
     await workspace(page).focus();
     await expect(bar).toBeVisible();
     await expect(toolbar(fA)).toBeHidden();
-    await choose(1);
+    // Not choose(): with the keyboard up the chosen chip leaves with the bar
+    // as its terminal takes the keys.
+    await expect(panes).not.toHaveAttribute('data-settling', 'true');
+    await chips.nth(1).click();
     await expect.poll(() => focusIs(fB)).toBe('xterm');
     await shot('3-chosen-keyboard-up');
     await expect(toolbar(fB)).toBeVisible();

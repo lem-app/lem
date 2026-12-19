@@ -4,7 +4,9 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  KEYBOARD_GOING,
   KEYBOARD_MIN,
+  KEYBOARD_QUIET,
   PRESS_MAX_MS,
   RELEASE_CLICK_MS,
   keyboardState,
@@ -12,7 +14,7 @@ import {
   keyboardViewport,
   resetKeyboardState,
   takesText,
-  useHeld,
+  useKeyboardLayout,
   useKeyboardUp,
   useStillWhilePressed,
   watchPress,
@@ -195,26 +197,101 @@ describe('useKeyboardUp', () => {
   });
 });
 
-describe('useHeld', () => {
-  afterEach(() => vi.useRealTimers());
-  it('true once want has held for ms, false at once when it stops', () => {
+describe('useKeyboardLayout', () => {
+  beforeEach(() => {
     vi.useFakeTimers();
-    const { result, rerender } = renderHook(({ want }) => useHeld(want, 200), {
-      initialProps: { want: false },
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // Every layout the hook gave, as it changed.
+  function layouts(away = false) {
+    const seen: string[] = [];
+    const hook = renderHook(
+      ({ away }) => {
+        const l = useKeyboardLayout(away);
+        const s = `${l.kb === null ? 'none' : `${String(l.kb.top)}+${String(l.kb.height)}`}${l.away ? ' away' : ''}`;
+        if (seen[seen.length - 1] !== s) seen.push(s);
+        return l;
+      },
+      { initialProps: { away } },
+    );
+    return { seen, set: (away: boolean) => hook.rerender({ away }) };
+  }
+
+  it('Safari: the steps of an opening keyboard and the chrome leaving are one layout, once they stop', () => {
+    const v = fakeViewport(390, 664);
+    const l = layouts();
+    for (const h of [600, 500, 400]) {
+      act(() => v.ios(h));
+      act(() => vi.advanceTimersByTime(KEYBOARD_QUIET - 20));
+    }
+    act(() => l.set(true));
+    act(() => v.ios(328));
+    expect(l.seen).toEqual(['none']);
+    act(() => vi.advanceTimersByTime(KEYBOARD_QUIET + 20));
+    expect(l.seen).toEqual(['none', '0+328 away']);
+  });
+
+  it('Safari: a closing keyboard gives the whole page back as it starts to go, once', () => {
+    const v = fakeViewport(390, 664);
+    v.ios(328);
+    const l = layouts(true);
+    act(() => v.ios(328 + KEYBOARD_GOING - 1));
+    expect(l.seen).toEqual(['0+328 away']);
+    act(() => v.ios(328 + KEYBOARD_GOING));
+    expect(l.seen).toEqual(['0+328 away', 'none']);
+    act(() => l.set(false));
+    act(() => v.ios(550));
+    act(() => v.ios(664));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(l.seen).toEqual(['0+328 away', 'none']);
+  });
+
+  it('a keyboard that stays after all is laid out again', () => {
+    const v = fakeViewport(390, 664);
+    v.ios(328);
+    const l = layouts(true);
+    act(() => l.set(false));
+    expect(l.seen).toEqual(['0+328 away', 'none']);
+    act(() => vi.advanceTimersByTime(KEYBOARD_QUIET + 20));
+    expect(l.seen).toEqual(['0+328 away', 'none', '0+328']);
+  });
+
+  it('the suggestions row going is one layout, with the chrome still away', () => {
+    const v = fakeViewport(390, 664);
+    v.ios(328);
+    const l = layouts(true);
+    act(() => v.ios(350));
+    act(() => v.ios(372));
+    act(() => vi.advanceTimersByTime(KEYBOARD_QUIET + 20));
+    expect(l.seen).toEqual(['0+328 away', '0+372 away']);
+  });
+
+  it('Safari panning the page under its keyboard is followed at once', () => {
+    const v = fakeViewport(390, 664);
+    v.ios(328);
+    const l = layouts(true);
+    act(() => v.ios(328, 40));
+    expect(l.seen).toEqual(['0+328 away', '40+328 away']);
+  });
+
+  it('Chrome on Android, whose layout viewport shrinks itself: the chrome leaves and returns at once', () => {
+    const v = fakeViewport(390, 664);
+    const l = layouts();
+    act(() => {
+      v.android(328);
+      l.set(true);
     });
-    expect(result.current).toBe(false);
-    rerender({ want: true });
-    expect(result.current).toBe(false);
-    act(() => vi.advanceTimersByTime(199));
-    expect(result.current).toBe(false);
-    act(() => vi.advanceTimersByTime(1));
-    expect(result.current).toBe(true);
-    rerender({ want: false });
-    expect(result.current).toBe(false);
-    rerender({ want: true });
-    expect(result.current).toBe(false);
-    act(() => vi.advanceTimersByTime(200));
-    expect(result.current).toBe(true);
+    expect(l.seen).toEqual(['none', 'none away']);
+    act(() => {
+      v.android(664);
+      l.set(false);
+    });
+    expect(l.seen).toEqual(['none', 'none away', 'none']);
   });
 });
 
