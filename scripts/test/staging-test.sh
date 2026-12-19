@@ -87,8 +87,10 @@ case "$1" in
     esac ;;
   inspect)
     img="$(cat "$FX/running")"
-    echo "true $(cat "$FX/restarts.${img##*@}" 2>/dev/null || echo 0) $img 2026-12-09T00:00:00Z" ;;
+    echo "true $(cat "$FX/restarts.${img##*@}" 2>/dev/null || echo 0) $img $(cat "$FX/start" 2>/dev/null || echo 2026-12-09T00:00:00Z)" ;;
   logs)
+    [ ! -e "$FX/log-error" ] || exit 1
+    [ ! -e "$FX/rotated.$(running)" ] || exit 0
     echo '{"level":"INFO","msg":"lem-control: listening","addr":"0.0.0.0:8082"}'
     # More than a pipe holds: a reader that leaves at the first match breaks this writer.
     head -c 200000 /dev/zero | tr '\0' '\n' || exit ;;
@@ -683,6 +685,45 @@ pull
 RC=$?
 check "a new image holding fewer migrations than the running one is refused" refused "it would refuse the database"
 
+# Observe a start while the log still has its first line, then rotate it.
+world on
+api 1 green
+pull
+touch "$FX/rotated.${D[1]}"
+api 2 green
+echo '"etag-new"' >"$(fxurl "$RUNS_URL").etag"
+image 2
+echo 2026-12-10T00:00:00Z >"$FX/start"
+pull
+RC=$?
+check "rotated logs: a later start needs its own listening line" refused "has not logged that it listens"
+rm "$FX/start"
+touch "$FX/log-error"
+pull
+RC=$?
+check "rotated logs: a Docker log error still blocks deployment" refused "not healthy before the switch"
+rm "$FX/log-error"
+touch "$FX/appdown.${D[1]}"
+pull
+RC=$?
+check "rotated logs: a previously observed start must still answer health checks" refused "did not answer 200"
+rm "$FX/appdown.${D[1]}"
+pull
+check "rotated logs: a healthy start already seen listening can deploy" deployed 2
+
+staging_ready
+touch "$FX/rotated.${D[2]}"
+pull
+check "new deployment must log its own listening line" test "$(state status)" = reverted
+
+staging_ready
+LEM_TEST_CRASH=env pull
+"$T/opt/lem/deploy/bin/lem-up"
+touch "$FX/rotated.${D[2]}"
+echo "cid $IMG@${D[2]} 2026-12-09T00:00:00Z" >"$T/state/listening"
+pull
+check "recovery requires the listening line even with a matching record" test "$(state status)" = reverted
+
 staging_ready
 touch "$FX/appdown.${D[1]}"
 pull
@@ -937,6 +978,7 @@ pworld
 promote --dry-run "${C[2]}"
 check "promote --dry-run: exits 0, prints the steps" bash -c '[ "$1" = 0 ] && grep -q "^would: back up the database: lem-backup" "$2"' _ "$?" "$T/out"
 check "promote --dry-run: changes nothing" unchanged
+check "promote --dry-run: no startup record written" test ! -e "$T/promote/listening"
 check "promote --dry-run: keeps nothing" test -z "$(ls -A "$T/keep")"
 
 pworld

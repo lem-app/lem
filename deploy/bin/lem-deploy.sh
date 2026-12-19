@@ -412,7 +412,8 @@ lem_free_ok() {
 # 503 "warning" through nginx is the host self-check's flag, not
 # lem-control's. Prints why not; 2 = will not get better by waiting.
 lem_health_once() {
-  local id running restarts image started code body
+  local id running restarts image started code body start proof="$LEM_DEPLOY_DIR/listening"
+  local -a status
   id="$(lem_compose ps --all --quiet control 2>/dev/null | head -1)"
   [ -n "$id" ] || { echo "no lem-control container"; return 1; }
   read -r running restarts image started < <(docker inspect --format \
@@ -421,10 +422,17 @@ lem_health_once() {
   [ "$image" = "$1" ] || { echo "lem-control runs $image, not $1"; return 2; }
   [ "${restarts:-x}" = 0 ] || { echo "lem-control restarted $restarts times"; return 2; }
   [ "$running" = true ] || { echo "lem-control is not running"; return 1; }
-  # Not grep -q: it leaves at the first match, and under pipefail a log still being written then
-  # counts as a line that is not there.
-  docker logs --since "$started" "$id" 2>&1 | grep -c 'lem-control: listening' >/dev/null ||
-    { echo "lem-control has not logged that it listens"; return 1; }
+  # Docker rotates the startup line away. Only an existing instance can
+  # reuse evidence from the same start. A switch (including recovery and
+  # rollback) must see the line itself on both checks. Read to EOF so a
+  # failed log read cannot pass for rotation.
+  start="$id $image $started"
+  if ! docker logs --since "$started" "$id" 2>&1 | grep -c 'lem-control: listening' >/dev/null; then
+    status=("${PIPESTATUS[@]}")
+    [ "${status[*]}" = "0 1" ] && [ "${2:-}" = existing ] && [ -n "$started" ] &&
+      [ "$(cat "$proof" 2>/dev/null)" = "$start" ] ||
+      { echo "lem-control has not logged that it listens"; return 1; }
+  fi
   lem_compose exec -T nginx wget -q -O /dev/null -T 10 http://control:8082/healthz >/dev/null 2>&1 ||
     { echo "lem-control's own /healthz (http://control:8082, from nginx) did not answer 200"; return 1; }
   body="$(mktemp)"
@@ -433,6 +441,10 @@ lem_health_once() {
   if [ "$code" = 503 ] && [ "$(head -c 64 "$body" | tr -d '\r\n')" = warning ]; then code=200; fi
   rm -f "$body"
   [ "$code" = 200 ] || { echo "https://$LEM_APP_HOST/healthz (through nginx) answered $code"; return 1; }
+  # Record only a healthy observation or the final check after settling.
+  if [ "$LEM_DRY_RUN" = 0 ] && [ -n "${2:-}" ] && [ "$(cat "$proof" 2>/dev/null)" != "$start" ]; then
+    printf '%s\n' "$start" >"$proof" || echo "cannot record lem-control startup" >&2
+  fi
 }
 lem_healthy() {
   local deadline why rc
@@ -442,7 +454,7 @@ lem_healthy() {
     why="$(lem_health_once "$1")" || rc=$?
     if [ "$rc" = 0 ]; then
       lem_sleep "$LEM_HEALTH_SETTLE"
-      why="$(lem_health_once "$1")" && return 0
+      why="$(lem_health_once "$1" settled)" && return 0
       echo "$why"
       return 1
     fi
@@ -489,7 +501,7 @@ lem_deploy() {
   [[ "$prev" =~ $LEM_RE_IMAGE ]] || { echo "$LEM_ENV names no image by digest (LEM_CONTROL_IMAGE=$prev)"; return 1; }
   # Before anything: an instance already unhealthy is not switched (the new
   # commit would be blamed for it), unless the command was told to.
-  if ! why="$(lem_health_once "$prev")"; then
+  if ! why="$(lem_health_once "$prev" existing)"; then
     if [ "$LEM_DEPLOY_OVER_DOWN" = 1 ]; then
       lem_say "this instance is not healthy before the switch ($why): deploying over it, as asked"
     else
