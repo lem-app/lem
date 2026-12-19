@@ -26,7 +26,7 @@ RUN go run ./web/tests-draw/record /corpus/manifest.json /corpus /rec \
  && go run ./web/tests-draw/record internal/vtfidelity/testdata/corpus/corpus.json internal/vtfidelity/testdata/corpus /rec \
  && mkdir -p /fidelity && cp internal/vtfidelity/testdata/corpus/*.rec internal/vtfidelity/testdata/corpus/corpus.json /fidelity/
 
-FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS playwright-deps
+FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright-deps
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
