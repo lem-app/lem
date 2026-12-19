@@ -31,8 +31,7 @@ const (
 
 // 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update; on a session
 // below a version the verifier refuses that version's messages.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate,
-	wire.VersionAgentView}
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
