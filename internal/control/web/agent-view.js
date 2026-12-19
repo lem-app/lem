@@ -195,6 +195,10 @@ function textInto(box, text, keep) {
     clipped(pre, lines.length, (from, to) => document.createTextNode(`${from > 0 ? '\n' : ''}${lines.slice(from, to).join('\n')}`), keep);
 }
 
+// Of one message's words on the page. A block that grows is made and laid out again whole, and the
+// terminal beside it stands still meanwhile.
+const WORD_NODES = 12000;
+
 const CUT = 'Shortened here. The terminal has all of it.';
 
 // The items in the order they are shown, some of them together: `units`, each one element on the
@@ -247,6 +251,7 @@ export class AgentView {
         // The user's last press was on the grid, or on what leads to it.
         this.taken = false;
         this.placing = 0;
+        this.restTimer = 0;
         this.layout = null;
         this.onScreen = true;
         this.choice = null;
@@ -309,7 +314,10 @@ export class AgentView {
             if (this.owns(e.target)) this.take(false);
             else if (this.host.grid(e.target)) this.take(true);
         }, true);
-        document.addEventListener('focusin', (e) => { if (this.owns(e.target)) this.take(false); }, true);
+        document.addEventListener('focusin', (e) => {
+            if (this.owns(e.target)) this.take(false);
+            else if (this.layout === 'both') this.host.laid();
+        }, true);
         document.addEventListener('visibilitychange', () => this.showing());
         new IntersectionObserver((seen) => {
             this.onScreen = seen[seen.length - 1].isIntersecting;
@@ -343,7 +351,8 @@ export class AgentView {
     // Whether the terminal is out of sight behind the conversation.
     get front() { return this.layout === 'agent'; }
     // Whether the frame's keys are the view's.
-    get keys() { return this.front || (this.layout === 'both' && !this.taken); }
+    // A finger that scrolls the grid is a press there, and leaves the keys in the view's own field.
+    get keys() { return this.front || (this.layout === 'both' && (!this.taken || this.pane.contains(document.activeElement))); }
     // While the conversation is shown, or the agent asks in the terminal, only the user's own
     // press gives the terminal the keys: one typed blindly could be the answer.
     get holds() { return this.keys || (this.layout === 'asking' && !this.taken); }
@@ -427,7 +436,9 @@ export class AgentView {
         this.bar.hidden = next === null;
         this.pane.hidden = next === null || next === 'terminal';
         // Keys the frame has already stay in it; a frame without them never takes them here.
-        if (had) this.focus();
+        // Not in the box: no press asked for that, and an Enter meant for the terminal would send
+        // the draft.
+        if (had) this.scroller.focus({ preventScroll: true });
         this.host.laid();
         this.showing();
     }
@@ -475,7 +486,7 @@ export class AgentView {
 
     tellBox() {
         const { can, state, commands, session } = this.model;
-        this.box.update({ can: this.ended ? [] : can, state, commands, session });
+        this.box.update({ can: this.ended ? [] : can, state, commands, session, epoch: this.stream.epoch });
     }
 
     ready() {
@@ -538,6 +549,9 @@ export class AgentView {
                 // Asked again at the ready.
                 if (this.model.loading) return;
                 this.asks = this.model.asking && !this.ended;
+                // Not from under someone's hands: what they write goes on, with a way to the
+                // terminal over it.
+                if (this.asks && this.box.writing) this.dismissed = true;
                 this.lay();
             }, VIEW.askWait);
         }
@@ -736,8 +750,29 @@ export class AgentView {
         }
         const units = this.main.units;
         const draw = () => {
-            for (const u of this.dirty) if (u.el !== null) this.update(u);
+            const later = [];
+            for (const u of this.dirty) {
+                if (u.el === null) continue;
+                const from = performance.now();
+                if (u.rest > from) {
+                    later.push(u);
+                    continue;
+                }
+                this.update(u);
+                void u.el.offsetHeight;
+                // A long one that grows is made and laid out again whole: it takes a fifth of the
+                // time at most, and the terminal beside it the rest.
+                const now = performance.now();
+                u.rest = now + 4 * (now - from);
+            }
             this.dirty.clear();
+            for (const u of later) this.dirty.add(u);
+            if (later.length > 0 && this.restTimer === 0) {
+                this.restTimer = setTimeout(() => {
+                    this.restTimer = 0;
+                    this.soon();
+                }, Math.min(...later.map((u) => u.rest)) - performance.now());
+            }
             if (this.stick && this.b < units.length) {
                 this.unitsEl.append(...units.slice(this.b).map((u) => this.draw(u)));
                 this.b = units.length;
@@ -865,7 +900,7 @@ export class AgentView {
         else this.fold(unit, items);
     }
 
-    newWords() { return markdown({ link: this.host.link, open: this.host.open }); }
+    newWords() { return markdown({ link: this.host.link, open: this.host.open, nodes: WORD_NODES }); }
 
     // Adds what is new to words already on the page, or makes them again where they changed.
     grow(unit, into, text, form) {

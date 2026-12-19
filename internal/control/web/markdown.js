@@ -482,12 +482,16 @@ export const parse = (text) => blocks(text.split('\n').map(cleanLine));
 
 const INLINE_TAGS = { em: 'em', strong: 'strong', del: 'del' };
 
+// Its direction is its text's. Only once it is filled: a browser looks through all of it again for
+// each node added to one that has this set, which takes seconds for a few thousand.
+const directed = (e) => e.setAttribute('dir', 'auto');
+
 class Builder {
-    constructor({ doc, link, open }) {
+    constructor({ doc, link, open, nodes }) {
         this.doc = doc;
         this.link = link;
         this.open = open;
-        this.left = MD.nodes;
+        this.left = nodes;
         this.cut = false;
     }
 
@@ -564,8 +568,8 @@ class Builder {
     prose(parent, tag, kids) {
         const e = this.el(parent, tag);
         if (e === null) return;
-        e.setAttribute('dir', 'auto');
         this.inline(e, kids);
+        directed(e);
     }
 
     block(parent, b) {
@@ -597,19 +601,24 @@ class Builder {
         for (const item of b.items) {
             const li = this.el(ol, 'li', item.done === null ? '' : 'lem-md-task');
             if (li === null) return;
-            li.setAttribute('dir', 'auto');
-            if (item.done !== null) {
-                const box = this.el(li, 'span', 'lem-md-box');
-                if (box === null) return;
-                box.setAttribute('role', 'img');
-                box.setAttribute('aria-label', item.done ? 'Done' : 'Not done');
-                this.text(box, item.done ? '\u2611' : '\u2610');
-            }
-            for (const k of item.kids) {
-                if (this.cut) return;
-                if (k.t === 'p' && !b.loose) this.inline(li, k.kids);
-                else this.block(li, k);
-            }
+            this.item(li, item, b.loose);
+            directed(li);
+            if (this.cut) return;
+        }
+    }
+
+    item(li, item, loose) {
+        if (item.done !== null) {
+            const box = this.el(li, 'span', 'lem-md-box');
+            if (box === null) return;
+            box.setAttribute('role', 'img');
+            box.setAttribute('aria-label', item.done ? 'Done' : 'Not done');
+            this.text(box, item.done ? '\u2611' : '\u2610');
+        }
+        for (const k of item.kids) {
+            if (this.cut) return;
+            if (k.t === 'p' && !loose) this.inline(li, k.kids);
+            else this.block(li, k);
         }
     }
 
@@ -623,8 +632,8 @@ class Builder {
             for (let i = 0; tr !== null && i < cells.length && !this.cut; i++) {
                 const c = this.el(tr, tag, b.sides[i] === '' ? '' : `lem-md-${b.sides[i]}`);
                 if (c === null) return;
-                c.setAttribute('dir', 'auto');
                 this.inline(c, cells[i]);
+                directed(c);
             }
         };
         const head = this.el(table, 'thead');
@@ -645,15 +654,15 @@ class Builder {
 //                 again; only the last one or two are. Each call reads those again, so text that
 //                 comes in small pieces is best added once a frame.
 //   cut           true once the document was longer than MD allows and its end was left out
-export function markdown({ link = () => null, open = () => {}, doc = document } = {}) {
+export function markdown({ link = () => null, open = () => {}, doc = document, nodes = MD.nodes } = {}) {
     const el = doc.createElement('div');
     el.className = 'lem-md';
-    const b = new Builder({ doc, link, open });
+    const b = new Builder({ doc, link, open, nodes });
     let tail = '';
     let taken = 0;
     // Of el's children, and of the nodes left, those of the settled blocks.
     let settled = 0;
-    let left = MD.nodes;
+    let left = nodes;
     let cut = false;
     return {
         el,
