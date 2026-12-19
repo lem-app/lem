@@ -25,7 +25,9 @@ const MODELS = Object.freeze({
 const MODES = Object.freeze({
     'claude-code': [['default', 'Ask before edits', 'Ask'], ['acceptEdits', 'Accept edits', 'Edits'], ['plan', 'Plan', 'Plan']],
 });
+// The codes that say for sure it did not happen.
 const WHY = Object.freeze({
+    failed: 'Not sent',
     gone: 'Not sent: the session has ended',
     busy: 'Not sent: the session is busy',
     invalid: 'Not sent: the session refused it',
@@ -110,7 +112,7 @@ export function enterMeans(e, coarse) {
 export function outcomeOf(o) {
     if (o !== null && typeof o === 'object') {
         if (o.ok === true) return { ok: true, code: '' };
-        if (o.ok === false && typeof o.code === 'string' && o.code !== '') return { ok: false, code: o.code };
+        if (o.ok === false && Object.hasOwn(WHY, o.code)) return { ok: false, code: o.code };
     }
     return { ok: false, code: 'unknown' };
 }
@@ -143,7 +145,7 @@ export function choices(kind, agent, current) {
 const CSS = `
 .lem-box {
     --fg: var(--lem-agent-fg, CanvasText); --bg: var(--lem-agent-bg, Canvas);
-    --soft: color-mix(in srgb, var(--fg) 72%, var(--bg)); --line: color-mix(in srgb, var(--fg) 24%, var(--bg));
+    --soft: color-mix(in srgb, var(--fg) 85%, var(--bg)); --line: color-mix(in srgb, var(--fg) 24%, var(--bg));
     --lift: color-mix(in srgb, var(--fg) 7%, var(--bg)); --press: color-mix(in srgb, var(--fg) 15%, var(--bg));
     container-type: inline-size; box-sizing: border-box; width: 100%; padding: 8px; color: var(--fg);
     padding-bottom: max(8px, env(safe-area-inset-bottom));
@@ -158,11 +160,11 @@ const CSS = `
 .lem-box button:hover { background: var(--press); }
 .lem-box button:focus-visible, .lem-box-pick:focus-within { outline: 2px solid #4c9aff; outline-offset: 1px; }
 .lem-box-rows { list-style: none; margin: 0; padding: 0 4px; max-height: 30vh; max-height: 30dvh; overflow: auto; overscroll-behavior: contain; }
-.lem-box-row { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--soft); }
+.lem-box-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .lem-box-state { flex: none; }
 .lem-box-text { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
-.lem-box-row[data-state="asks"] { flex-wrap: wrap; gap: 0 4px; color: var(--fg); padding-bottom: 4px; }
-.lem-box-row[data-state="asks"] .lem-box-text { flex: 1 0 100%; color: var(--soft); }
+.lem-box-row[data-state="asks"] { flex-wrap: wrap; gap: 0 4px; padding-bottom: 4px; }
+.lem-box-row[data-state="asks"] .lem-box-text { flex: 1 0 100%; }
 .lem-box-row[data-state="asks"] .lem-box-state { flex: 1 1 auto; }
 .lem-box-note { padding: 0 4px 6px; }
 .lem-box-frame { position: relative; border: 1px solid var(--line); border-radius: 14px; background: var(--lift); }
@@ -177,7 +179,7 @@ const CSS = `
 .lem-box-bar { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px 6px; }
 .lem-box-pick, .lem-box-fact {
     position: relative; display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 32px;
-    padding: 0 6px; border-radius: 8px; color: var(--soft); white-space: nowrap;
+    padding: 0 6px; border-radius: 8px; white-space: nowrap;
 }
 .lem-box-pick:hover { background: var(--press); }
 .lem-box-pick > span, .lem-box-fact > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
@@ -278,6 +280,7 @@ export function createBox({ act }) {
     // The list: what it shows, which is chosen, and whether Esc closed it for this message.
     let shown = [];
     let at = 0;
+    let listed = null;
     let dismissed = false;
     const outbox = new Set();
     let queued = [];
@@ -290,7 +293,8 @@ export function createBox({ act }) {
     rows.setAttribute('aria-label', 'Waiting');
     const note = make('div', 'lem-box-note');
     const said = make('div', 'lem-box-said');
-    for (const e of [note, said]) e.setAttribute('role', 'status');
+    // Always there: what a reader is to say is missed in an element that comes with its text.
+    said.setAttribute('role', 'status');
     const frame = make('div', 'lem-box-frame');
     const list = make('div', 'lem-box-list');
     list.id = `${uid}-list`;
@@ -328,6 +332,7 @@ export function createBox({ act }) {
 
     function tell(text) {
         note.textContent = text;
+        said.textContent = text;
         note.hidden = text === '';
     }
 
@@ -411,7 +416,7 @@ export function createBox({ act }) {
         void ask(action).then((o) => {
             clearTimeout(entry.timer);
             if (gone) return;
-            const why = o.code === 'unknown' ? 'May not have been sent' : WHY[o.code] ?? 'Not sent';
+            const why = o.code === 'unknown' ? 'May not have been sent' : WHY[o.code];
             if (o.ok) drop(entry);
             else if (o.code !== 'unknown' && field.value === '' && !composing) {
                 drop(entry);
@@ -447,7 +452,7 @@ export function createBox({ act }) {
             back();
         });
         const label = make('span', 'lem-box-state', why);
-        label.setAttribute('role', 'status');
+        said.textContent = why;
         entry.node.dataset.state = 'asks';
         entry.node.replaceChildren(make('span', 'lem-box-text', plain(entry.text)), label, entry.again, edit, forget);
         entry.node.hidden = false;
@@ -527,12 +532,24 @@ export function createBox({ act }) {
 
     function listUpdate() {
         if (!field.value.startsWith('/')) dismissed = false;
-        const token = can.has('command') && !dismissed && document.activeElement === field
+        let token = can.has('command') && !dismissed && document.activeElement === field
             ? slashToken(field.value, field.selectionEnd) : null;
+        if (token !== null) {
+            const room = Math.min(320, frame.getBoundingClientRect().top - 12);
+            list.style.maxHeight = `${Math.max(0, room)}px`;
+            // Too little for one command: keys must not choose from a list nobody sees.
+            if (room < 52) token = null;
+        }
         const next = token === null ? [] : filterCommands(commands, token).slice(0, MAX_LISTED);
-        if (next.length === shown.length && next.every((c, i) => c === shown[i])) return;
+        // The session may send its commands again at any time: the choice stays on its command.
+        const chosen = token === listed ? shown[at]?.name : undefined;
+        listed = token;
+        if (next.length === shown.length && next.every((c, i) => c.name === shown[i].name && c.description === shown[i].description)) {
+            shown = next;
+            return;
+        }
         shown = next;
-        at = 0;
+        at = Math.max(0, shown.findIndex((c) => c.name === chosen));
         list.replaceChildren(...shown.map((c, i) => {
             const item = make('div', 'lem-box-item');
             item.id = `${uid}-${i}`;
@@ -543,7 +560,6 @@ export function createBox({ act }) {
         }));
         list.hidden = shown.length === 0;
         said.textContent = list.hidden ? '' : `${shown.length} ${shown.length === 1 ? 'command' : 'commands'}`;
-        if (!list.hidden) list.style.maxHeight = `${Math.max(96, Math.min(320, frame.getBoundingClientRect().top - 12))}px`;
         mark();
     }
 
@@ -612,7 +628,9 @@ export function createBox({ act }) {
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
         send.setAttribute('aria-disabled', String(field.value.trim() === ''));
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
+        const stopHad = document.activeElement === stop;
         stop.hidden = !can.has('interrupt') || !busy();
+        if (stopHad && stop.hidden) focus();
         for (const { again } of outbox) if (again !== null) again.style.visibility = writable() ? '' : 'hidden';
         rows.hidden = [...rows.children].every((r) => r.hidden);
         const name = agent() === 'claude-code' ? 'Message Claude' : 'Message';
@@ -666,8 +684,10 @@ export function createBox({ act }) {
     root.addEventListener('mousedown', (e) => {
         if (e.target !== field && !(e.target instanceof HTMLSelectElement)) e.preventDefault();
     });
-    // What is typed here is the box's alone: no listener further out, the terminal's or an
-    // approval's, gets to see it.
+    // What is typed here is the box's alone: no bubbling listener further out, the terminal's or
+    // an approval's, gets to see it. Capturing ones on the window or the document come first and
+    // cannot be kept out from here: the page that mounts the box leaves its element out of those,
+    // or a copy here would, for one, put the terminal's selection on the clipboard.
     for (const type of ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change', 'paste', 'copy', 'cut',
         'compositionstart', 'compositionupdate', 'compositionend']) {
         root.addEventListener(type, (e) => e.stopPropagation());
@@ -679,6 +699,7 @@ export function createBox({ act }) {
         if (width > 0) grow();
     });
     resized.observe(root);
+    window.addEventListener('resize', listUpdate);
 
     tell('');
     render();
@@ -704,6 +725,7 @@ export function createBox({ act }) {
             gone = true;
             for (const entry of outbox) clearTimeout(entry.timer);
             resized.disconnect();
+            window.removeEventListener('resize', listUpdate);
             root.remove();
         },
     };

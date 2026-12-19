@@ -31,7 +31,7 @@ for (const [look, colours] of Object.entries(LOOKS)) {
       await b.field.fill('Deploy to staging');
       await page.getByRole('button', { name: 'Queue', exact: true }).click();
       await b.answer({ ok: false, code: 'unknown' });
-      await expect(page.getByText('May not have been sent')).toBeVisible();
+      await expect(page.locator('.lem-box-state', { hasText: 'May not have been sent' })).toBeVisible();
       await shot('unknown');
       await page.getByRole('button', { name: 'Dismiss' }).click();
       await b.field.focus();

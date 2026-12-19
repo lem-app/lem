@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { watchCsp } from '../lib/rt.ts';
-import { ALL, BUSY, IDLE, SESSION, mountBox } from '../lib/agent-box.ts';
+import { ALL, BUSY, COMMANDS, IDLE, SESSION, mountBox } from '../lib/agent-box.ts';
 
 const OK = { ok: true };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -41,7 +41,8 @@ test('Enter sends once however often it is pressed, Shift+Enter is a new line, a
   expect((await b.acts()).map((a) => a.text)).toEqual(['one\ntwo', 'three']);
   await expect(b.field).toHaveValue('four');
   expect(await b.outside()).toEqual([]);
-  expect(violations).toEqual([]);
+  // Firefox asks for the test page's icon, which the policy refuses.
+  expect(violations.filter((v) => !v.blocked.endsWith('/favicon.ico'))).toEqual([]);
 });
 
 test('an Enter that ends a composition never sends', async ({ page, browserName }) => {
@@ -97,7 +98,7 @@ test('a refused message comes back; with another begun it waits beside it', asyn
   await page.keyboard.press('Enter');
   await b.answer({ ok: false, code: 'busy' });
   await expect(b.field).toHaveValue('first');
-  await expect(page.getByText('Not sent: the session is busy')).toBeVisible();
+  await expect(page.locator('.lem-box-note', { hasText: 'Not sent: the session is busy' })).toBeVisible();
   await page.keyboard.press('Enter');
   await page.keyboard.type('second');
   await b.answer({ ok: false, code: 'failed' });
@@ -114,7 +115,7 @@ test('an unknown outcome is said and never sent again but by a press', async ({ 
     await page.keyboard.type('deploy');
     await page.keyboard.press('Enter');
     await b.answer(lost);
-    await expect(page.getByText('May not have been sent')).toBeVisible();
+    await expect(page.locator('.lem-box-state', { hasText: 'May not have been sent' })).toBeVisible();
     await expect(b.field).toHaveValue('');
     // What a reconnect brings.
     await b.update({ can: [], session: null });
@@ -127,7 +128,7 @@ test('an unknown outcome is said and never sent again but by a press', async ({ 
     });
     expect((await b.acts()).length).toBe(before + 1);
     await b.answer(OK);
-    await expect(page.getByText('May not have been sent')).toHaveCount(0);
+    await expect(page.locator('.lem-box-state', { hasText: 'May not have been sent' })).toHaveCount(0);
     await expect(b.field).toBeFocused();
   }
 });
@@ -230,7 +231,7 @@ test('a long paste goes whole, one past the limit stays in the field', async ({ 
   expect((await b.acts())[0]!.text!.length).toBe(199_999);
   await paste(300_000);
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Too long to send')).toBeVisible();
+  await expect(page.locator('.lem-box-note', { hasText: 'Too long to send' })).toBeVisible();
   expect((await b.acts()).length).toBe(1);
   expect((await b.field.inputValue()).length).toBe(300_000);
 });
@@ -287,6 +288,34 @@ test('the command list: keys, filter, undo, a press, and Esc that closes it befo
   expect((await b.acts()).slice(1)).toEqual([{ do: 'command', name: 'review', args: 'the last commit' }, { do: 'command', name: 'clear' }]);
 });
 
+test('the chosen command stays chosen when the session sends its commands again', async ({ page }) => {
+  const b = await mountBox(page, { auto: OK });
+  await b.field.click();
+  await page.keyboard.type('/');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const context = b.list.getByRole('option', { name: '/context' });
+  await b.update({ commands: COMMANDS });
+  await expect(context).toHaveAttribute('aria-selected', 'true');
+  await b.update({ commands: [{ name: 'agents', description: '' }, ...COMMANDS] });
+  await expect(context).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(b.field).toHaveValue('/context ');
+});
+
+test('the list keeps to the room above the box, and with none there is no list to choose from', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 190 });
+  const b = await mountBox(page);
+  await b.field.click();
+  await page.keyboard.type('/');
+  expect((await b.list.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await expect(b.list.getByRole('option').first()).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 568, height: 110 });
+  await expect(b.list).toHaveCount(0);
+  await page.setViewportSize({ width: 568, height: 400 });
+  await expect(b.list.getByRole('option')).toHaveCount(4);
+});
+
 test('names and descriptions of the session are text', async ({ page }) => {
   const evil = '<img src=x onerror=alert(1)>';
   const b = await mountBox(page, {
@@ -330,7 +359,7 @@ test('model and mode: what is chosen is asked for, and what was refused goes bac
   expect(await b.acts()).toEqual([{ do: 'set', model: 'sonnet' }, { do: 'set', mode: 'plan' }]);
   await b.answer({ ok: false, code: 'failed' });
   await expect(model).toHaveValue('opus');
-  await expect(page.getByText('Model not changed')).toBeVisible();
+  await expect(page.locator('.lem-box-note', { hasText: 'Model not changed' })).toBeVisible();
   await b.answer(OK);
   await b.update({ state: { ...IDLE, mode: 'plan' } });
   await expect(mode).toHaveValue('plan');
@@ -347,11 +376,17 @@ test('Stop asks once while it waits, and Esc leaves an open question alone', asy
   await button(page, 'Stop').click();
   expect(await b.acts()).toEqual([{ do: 'interrupt' }]);
   await b.answer({ ok: false, code: 'unknown' });
-  await expect(page.getByText('May not have stopped')).toBeVisible();
+  await expect(page.locator('.lem-box-note')).toHaveText('May not have stopped');
+  await expect(page.getByRole('status')).toHaveText('May not have stopped');
+  await expect(b.field).toBeFocused();
+  // Reached with the keys, and gone under them.
+  await button(page, 'Stop').focus();
+  await b.update({ state: IDLE });
   await expect(b.field).toBeFocused();
 });
 
-test('a phone: Enter is a new line, the button sends, and all is in reach at 320 px over a keyboard', async ({ browser }) => {
+test('a phone: Enter is a new line, the button sends, and all is in reach at 320 px over a keyboard', async ({ browser, browserName }) => {
+  test.skip(browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
   await onPhone(
     browser,
     async (page) => {

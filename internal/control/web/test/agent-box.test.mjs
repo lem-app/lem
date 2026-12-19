@@ -51,7 +51,7 @@ test('the limit counts the bytes of the line the engine gets', () => {
 test('an answer that is no outcome counts as unknown, never as sent or refused', () => {
     assert.deepEqual(outcomeOf({ ok: true }), { ok: true, code: '' });
     assert.deepEqual(outcomeOf({ ok: false, code: 'busy' }), { ok: false, code: 'busy' });
-    for (const o of [null, undefined, 'ok', {}, { ok: 1 }, { ok: 'true' }, { ok: false }]) assert.deepEqual(outcomeOf(o), { ok: false, code: 'unknown' });
+    for (const o of [null, undefined, 'ok', {}, { ok: 1 }, { ok: 'true' }, { ok: false }, { ok: false, code: 'constructor' }, { ok: false, code: 'new' }]) assert.deepEqual(outcomeOf(o), { ok: false, code: 'unknown' });
 });
 
 test('commands: names that could pass for another are left out', () => {
