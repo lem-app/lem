@@ -16,21 +16,17 @@ const SENDING_AFTER = 400;
 // From here the field is as tall as it gets, so it is not measured at every key.
 const MEASURE_UP_TO = 20000;
 
-// The names Claude Code takes for the newest of each family.
-const MODELS = Object.freeze({
-    'claude-code': [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']],
-});
-// [value, label, label where there is little room]. A mode that asks for nothing is shown when the
-// session is in it, and never offered.
+// [label, label where there is little room] of the modes known, to show one in words. What can be
+// chosen is only ever the session's own list.
 const MODES = Object.freeze({
-    'claude-code': [['default', 'Ask before edits', 'Ask'], ['acceptEdits', 'Accept edits', 'Edits'], ['plan', 'Plan', 'Plan']],
+    'claude-code': { default: ['Ask before edits', 'Ask'], acceptEdits: ['Accept edits', 'Edits'], plan: ['Plan', 'Plan'] },
 });
 // The codes that say for sure it did not happen.
 const WHY = Object.freeze({
     failed: 'Not sent',
     gone: 'Not sent: the session has ended',
     busy: 'Not sent: the session is busy',
-    stopped: 'Not sent: Claude was stopped in the terminal. Type there to go on',
+    stopped: 'Not sent. Claude takes messages again once something is typed in the terminal',
     invalid: 'Not sent: the session refused it',
     unsupported: 'Not sent: the session does not take this',
 });
@@ -131,16 +127,22 @@ export function modelName(model) {
     return [m[1], `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}`];
 }
 
-// [value, label, short label] of every choice, and which is the session's.
-export function choices(kind, agent, current) {
-    const known = kind === 'model' ? MODELS : MODES;
-    const list = (Object.hasOwn(known, agent) ? known[agent] : []).map(([v, label, short = label]) => [v, label, short]);
-    if (typeof current !== 'string' || current === '') return { list, at: -1 };
+// given: the session's { models, modes }, each of { name, label }. [value, label, short label] of
+// every choice, which is the session's now, and whether there is any to make.
+export function choices(kind, agent, current, given) {
+    const known = kind === 'mode' && Object.hasOwn(MODES, agent) ? MODES[agent] : {};
+    const words = (v, label) => (Object.hasOwn(known, v) ? known[v] : [label, label]);
+    const named = given?.[kind === 'model' ? 'models' : 'modes'];
+    const list = (Array.isArray(named) ? named : []).filter((c) => typeof c?.name === 'string' && typeof c.label === 'string')
+        .slice(0, MAX_LISTED).map((c) => [c.name, plain(c.label, 60), words(c.name, plain(c.label, 60))[1]]);
+    const offered = list.length > 0;
+    if (typeof current !== 'string' || current === '') return { list, at: -1, offered };
     const [value, label] = kind === 'model' ? modelName(current) : [current, plain(current, 60)];
-    const at = list.findIndex(([v]) => v === value);
-    if (at < 0) return { list: [[current, label, label], ...list], at: 0 };
-    if (kind === 'model' && current !== value) list[at] = [value, label, label];
-    return { list, at };
+    let at = list.findIndex(([v]) => v === current);
+    if (at < 0) at = list.findIndex(([v]) => v === value);
+    if (at < 0) return { list: [[current, ...words(current, label)], ...list], at: 0, offered };
+    if (kind === 'model' && current !== list[at][0]) list[at] = [value, label, label];
+    return { list, at, offered };
 }
 
 const CSS = `
@@ -273,6 +275,7 @@ export function createBox({ act }) {
     let can = new Set();
     let state = {};
     let commands = [];
+    let given = null;
     let session = null;
     let composing = false;
     // What was sent in mid-composition, until that composition ends or the next begins.
@@ -510,10 +513,10 @@ export function createBox({ act }) {
             });
         });
         function draw() {
-            const { list: all, at: current } = choices(kind, agent(), state[kind]);
+            const { list: all, at: current, offered: any } = choices(kind, agent(), state[kind], given);
             const mine = wanted === null ? -1 : all.findIndex(([v]) => v === wanted);
             const i = mine >= 0 ? mine : current;
-            const offered = can.has('set') && all.length > 1;
+            const offered = can.has('set') && any && all.length > 1;
             pick.hidden = !offered;
             fact.hidden = offered || i < 0;
             const [, name, small] = all[i] ?? ['', label, label];
@@ -634,7 +637,8 @@ export function createBox({ act }) {
         const held = field.value !== '' || document.activeElement === field;
         // A field with a draft or the keys in it stays, whatever the session takes now: taken away
         // in mid-word, the rest of the word would go elsewhere.
-        root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt', 'set'].some((a) => can.has(a));
+        root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt'].some((a) => can.has(a))
+            && !(can.has('set') && given !== null);
         const wasHidden = field.hidden;
         field.hidden = !writable() && !held;
         if (wasHidden && !field.hidden) grow();
@@ -733,6 +737,7 @@ export function createBox({ act }) {
         update(next) {
             if (next.can !== undefined) can = new Set(Array.isArray(next.can) ? next.can : []);
             if (next.session !== undefined) session = next.session;
+            if (next.choices !== undefined) given = next.choices;
             if (next.commands !== undefined) commands = cleanCommands(next.commands);
             if (next.state !== undefined) {
                 state = next.state !== null && typeof next.state === 'object' ? next.state : {};

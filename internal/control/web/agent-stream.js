@@ -195,7 +195,7 @@ export class AgentModel {
 // dropped as too old, 'link' when the stream is lost, and 'end' when it ended with its terminal.
 // gone() is told when the engine offers the stream no more.
 export class AgentStream {
-    constructor({ resource, changed, gone, later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t), random = () => crypto.getRandomValues(new Uint32Array(2)) }) {
+    constructor({ resource, changed, gone, later = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t), random = () => crypto.getRandomValues(new Uint32Array(4)) }) {
         this.resource = resource;
         this.changed = changed;
         this.gone = gone;
@@ -211,9 +211,7 @@ export class AgentStream {
         this.retryMs = AGENT.retry;
         this.timer = 0;
         this.waiting = new Map();
-        // Not this page's alone: the engine may still hold the ids of the page before a reload.
-        this.prefix = `p${[...random()].map((n) => n.toString(36)).join('')}-`;
-        this.count = 0;
+        this.random = random;
     }
 
     get live() { return this.s !== null && this.s.ready; }
@@ -372,7 +370,9 @@ export class AgentStream {
         if (!isObject(action) || !this.model.can.includes(action.do)) return no('unsupported');
         const s = this.s;
         if (s === null || !s.ready) return no('failed');
-        const id = this.prefix + ++this.count;
+        // Never counted: another page of this terminal, or this one before a reload, would count the
+        // same, and the engine resets a stream that uses an id again.
+        const id = [...this.random()].map((n) => n.toString(16).padStart(8, '0')).join('');
         const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id, epoch: this.epoch })}\n`);
         if (bytes.byteLength > AGENT.action) return no('invalid');
         const frames = [];

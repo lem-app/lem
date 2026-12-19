@@ -18,6 +18,7 @@ test.afterEach(() => agent.off());
 const FIND_KEY = process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F';
 const field = (f: Frame) => f.locator('.lem-box-field');
 const rows = (f: Frame) => f.locator('.lem-box-row:visible');
+const STOPPED = 'Not sent. Claude takes messages again once something is typed in the terminal';
 const typed = async (t0: number) => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
 
 async function opened(page: Page, ...events: Event[]): Promise<Frame> {
@@ -39,10 +40,33 @@ test('a message goes to the session shown, whole and once, and no key of it to t
   await page.keyboard.press('Enter');
   await expect.poll(() => agent.actions(t0)).toHaveLength(1);
   const [a] = await agent.actions(t0);
-  expect(a).toEqual({ do: 'queue', text: 'Run it again', id: expect.stringMatching(/^[A-Za-z0-9_.:-]{1,64}$/), epoch: expect.stringMatching(/^[0-9a-f]{16}$/) });
+  expect(a).toEqual({ do: 'queue', text: 'Run it again', id: expect.stringMatching(/^[0-9a-f]{32}$/), epoch: expect.stringMatching(/^[0-9a-f]{16}$/) });
   await expect(field(f)).toHaveValue('');
   await expect(rows(f)).toHaveCount(0);
   expect(await typed(t0)).toBe('');
+});
+
+test('two pages on one terminal send side by side, and neither loses its stream', async ({ page, context }) => {
+  const one = await opened(page);
+  const other = await context.newPage();
+  const two = await terminal(other);
+  await activateFrame(other, two);
+  await layoutButton(two, 'Agent').click();
+  const t0 = Date.now();
+  for (const [p, f, name] of [[page, one, 'one'], [other, two, 'two']] as const) {
+    await p.bringToFront();
+    await field(f).click();
+    for (const n of [1, 2]) {
+      await field(f).fill(`${name} ${n}`);
+      await p.keyboard.press('Enter');
+      await expect(field(f)).toHaveValue('');
+    }
+  }
+  await expect.poll(async () => (await agent.actions(t0)).map((a) => a['text'])).toEqual(['one 1', 'one 2', 'two 1', 'two 2']);
+  expect(new Set((await agent.actions(t0)).map((a) => a['id'])).size).toBe(4);
+  await page.waitForTimeout(500);
+  expect(await agent.opens(t0), 'a stream was reset and opened again').toEqual([]);
+  for (const f of [one, two]) await expect(rows(f)).toHaveCount(0);
 });
 
 test('a message and a stop come to an end when the connection is lost or the session changes', async ({ page }) => {
@@ -83,9 +107,17 @@ test('a queued message is shown once while it waits, and why it was not taken', 
   await page.waitForTimeout(600);
   await expect(rows(f)).toHaveText(['Queuedthen this']);
   await agent.say(state('busy', { queue: [] }), { kind: 'outcome', re: id, ok: false, code: 'stopped' });
-  await expect(f.locator('.lem-box-note')).toHaveText('Not sent: Claude was stopped in the terminal. Type there to go on');
+  await expect(f.locator('.lem-box-note')).toHaveText(STOPPED);
   await expect(field(f)).toHaveValue('then this');
   await expect(rows(f)).toHaveCount(0);
+  // Refused while another is being written: it stands above that one.
+  const t1 = Date.now();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await agent.actions(t1)).length).toBe(1);
+  await field(f).fill('something else');
+  await agent.say({ kind: 'outcome', re: (await agent.actions(t1))[0]?.['id'], ok: false, code: 'stopped' });
+  await expect(rows(f)).toContainText([`then this${STOPPED}`]);
+  await expect(field(f)).toHaveValue('something else');
 });
 
 test('copy, paste, find and keys in the box are the box\'s, with the terminal scrolled back beside it', async ({ page, browserName }) => {
@@ -213,8 +245,10 @@ test('the agent\'s words are drawn as Markdown, and a link only asks', async ({ 
   expect(csp).toEqual([]);
 });
 
-test('a code block that grows to the most a message may hold stays quick', async ({ page }) => {
+test('a code block that grows to the most a message may hold stays quick', async ({ page }, info) => {
   const f = await opened(page, says('m', '```\n', false));
+  const slow = info.project.name === 'chromium' ? Number(process.env['RT_AGENT_SLOW'] ?? '1') : 1;
+  if (slow > 1) await (await page.context().newCDPSession(f)).send('Emulation.setCPUThrottlingRate', { rate: slow });
   await f.evaluate(() => {
     const w = window as unknown as { __gaps: number[] };
     w.__gaps = [];
@@ -227,9 +261,13 @@ test('a code block that grows to the most a message may hold stays quick', async
     requestAnimationFrame(go);
   });
   const line = 'const value = await read(stream, { from: epoch, seq });\n';
-  for (let i = 0; i < 128; i++) await agent.say(delta('m', line.repeat(18)));
+  // As an agent writes: a little at a time, each on the page before the next.
+  for (let i = 0; i < 384; i++) {
+    await agent.say(delta('m', line.repeat(6)));
+    await f.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+  }
   await expect.poll(async () => (await units(f).last().textContent())?.length ?? 0).toBeGreaterThan(125_000);
-  const g = await f.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.sort((a, b) => a - b));
-  console.log(`agent view, a code block grown to 128 KiB: ${JSON.stringify({ frames: g.length, p50: g[g.length >> 1], p95: g[Math.floor(g.length * 0.95)], worst: g[g.length - 1] })}`);
-  expect(g[g.length >> 1]).toBeLessThan(200);
+  const g = await f.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.slice(-100).sort((a, b) => a - b));
+  console.log(`agent view, a code block grown to 128 KiB, cpu/${slow}: ${JSON.stringify({ last: g.length, p50: g[g.length >> 1], p95: g[Math.floor(g.length * 0.95)], worst: g[g.length - 1] })}`);
+  expect(g[g.length >> 1]).toBeLessThan(100);
 });

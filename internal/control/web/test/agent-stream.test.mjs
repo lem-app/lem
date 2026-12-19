@@ -8,6 +8,8 @@ import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLa
 import { synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
 
+let drawn = 0;
+
 const enc = (v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
 
 class FakeChannel {
@@ -39,7 +41,7 @@ function setup() {
     const timers = [];
     const s = new AgentStream({
         resource: () => 'trm_x', changed: (w) => seen.push(w), gone: () => seen.push('gone'),
-        later: (fn, ms) => timers.push({ fn, ms }), cancel: () => { timers.length = 0; }, random: () => [1, 2],
+        later: (fn, ms) => timers.push({ fn, ms }), cancel: () => { timers.length = 0; }, random: () => [++drawn, 2],
     });
     s.connect(swsp);
     const bytes = (b, flags = FLAG_DAT) => s.onFrame({ streamId: s.s.id, flags, payload: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
