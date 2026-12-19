@@ -8,7 +8,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { hostLog, watchCsp } from '../lib/rt.ts';
+import { RES, contentFrame, hostLog, tab, watchCsp } from '../lib/rt.ts';
 import { ask, shell } from '../lib/local-link.ts';
 import { barOneRow, print, viewer } from '../lib/file-viewer.ts';
 import { clickText } from '../lib/term-hook.ts';
@@ -209,20 +209,65 @@ test('Enter on a link to the machine asks as a click does; a scripted, modified 
   await page.keyboard.down('Enter');
   await asksNot('an Enter held since before');
   await page.keyboard.up('Enter');
+  await asksNot('and let go on the link');
+  // The link lost the focus while the key was down, and has it again.
+  await page.keyboard.down('Enter');
+  await f.locator('.lem-viewer-body').focus();
+  await link.focus();
+  await page.keyboard.up('Enter');
+  await asksNot('an Enter the focus left');
+  // Another key came in between.
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Shift');
+  await page.keyboard.up('Enter');
+  await page.keyboard.up('Shift');
+  await asksNot('an Enter with another key');
 
   await page.keyboard.down('Enter');
+  await link.evaluate((a) => {
+    a.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true } as KeyboardEventInit));
+  });
+  await page.keyboard.down('Enter');
+  await asksNot('an Enter still down');
+  await page.keyboard.up('Enter');
   await expect(ask(page)).toContainText(/port 5173/i);
   await expect(offer(f)).toBeHidden();
-  // Held past the time the question's buttons wait, it answers nothing.
-  for (let i = 0; i < 10; i++) {
-    await page.waitForTimeout(200);
-    await page.keyboard.down('Enter');
-  }
-  await expect(ask(page)).toBeVisible();
-  await page.keyboard.up('Enter');
-  await expect(ask(page)).toBeVisible();
   await cancel.click();
   await expect(ask(page)).toHaveCount(0);
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
+test('an Enter held on a link to an app never reaches the app', async ({ page, context }) => {
+  // Every press any page takes, and the app's page has a button with the focus.
+  await context.addInitScript(() => {
+    const w = window as unknown as { __keys: number };
+    w.__keys = 0;
+    addEventListener('keydown', () => w.__keys++, true);
+    addEventListener('keyup', () => w.__keys++, true);
+  });
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './apps.md');
+  await pressOver(page);
+  const link = doc(f).getByRole('link', { name: 'the admin' });
+  const keys = async () => (await contentFrame(page, RES.a1)).evaluate(() => (window as unknown as { __keys: number }).__keys);
+  const hold = async () => {
+    await link.focus();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(100);
+    }
+    await page.keyboard.up('Enter');
+  };
+  await hold();
+  await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
+  expect(await keys()).toBe(0);
+  // And with the app open already.
+  await page.waitForTimeout(1100);
+  await f.locator('.lem-viewer-body').click();
+  await hold();
+  await page.waitForTimeout(500);
+  expect(await keys()).toBe(0);
   expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
 });
 

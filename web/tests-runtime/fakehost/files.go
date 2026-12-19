@@ -122,6 +122,9 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 		return abs, []byte(b.String()), b.Len(), ""
 	case fakeFolder + "/README.md":
 		return abs, []byte(fakeReadme), len(fakeReadme), ""
+	case fakeFolder + "/apps.md":
+		const b = "Open [the admin](http://localhost:8080/admin).\n"
+		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/hostile.md":
 		b := fakeHostile + strings.Repeat("> ", 5000) + "deep\n\n" + strings.Repeat("*a _b [", 100000) + "\n\nThe end\n"
 		return abs, []byte(b), len(b), ""
