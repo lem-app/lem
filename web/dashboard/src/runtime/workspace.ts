@@ -1549,6 +1549,15 @@ export class Workspaces {
   adoptLayout(l: Model, selected?: string | null): void {
     if (this.signal.aborted) return;
     this.adopted = true;
+    // Where a merge left the current workspace out, the user goes with the pane they were at.
+    const at = this.view.tiles?.selected ?? '';
+    const kept = l.workspaces.some((w) => w.id === this.current);
+    const to = kept || at === '' ? -1 : workspaceOf(l, at);
+    const home = l.workspaces[to];
+    if (home !== undefined) {
+      this.selectedIn.set(home.id, at);
+      this.setCurrent(home.id, to);
+    }
     this.model = l;
     let focus = this.view.focus;
     if (selected !== undefined && selected !== null) {

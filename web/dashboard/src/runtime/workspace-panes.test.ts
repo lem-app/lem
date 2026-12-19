@@ -274,6 +274,15 @@ describe('one terminal opened on two pages before either read the other', () => 
     expect(t?.conn?.close).not.toHaveBeenCalled();
   });
 
+  it('an app and a shared terminal have an ID of their own on each page', async () => {
+    const [one, two] = [workspaces(), workspaces()];
+    const A = shareItem(share(), 'grafana');
+    expect(await one.open(machine(1), 'nas', A)).not.toBe(await two.open(machine(1), 'nas', A));
+    const s = share({ id: shareId(3), role: 'terminal.typist', resource: terminal(4) });
+    const names = { label: 'shell', machine: "Owner's nas", owner: 'Owner' };
+    expect(await one.openShared(s, names)).not.toBe(await two.openShared(s, names));
+  });
+
   it('closed and opened again it is another pane, which a close stored elsewhere leaves alone', async () => {
     const ws = workspaces();
     const was = await open(ws);
@@ -335,6 +344,23 @@ describe('the current workspace', () => {
     ws.adoptLayout({ ...l, workspaces: [...l.workspaces].reverse() });
     expect(ws.currentWorkspace).toBe(wid(1));
     expect(ws.snapshot.panes).toEqual([pid(2), null]);
+  });
+
+  it('a merge that puts the selected pane in another page’s workspace, in place of this one’s, is followed there', async () => {
+    const T = (n: number) => shareItem(share({ role: 'terminal.typist', resource: terminal(n) }), 'shell');
+    const [one, two] = [workspaces(), workspaces()];
+    for (const n of [2, 3, 1]) await one.open(machine(1), 'nas', T(n));
+    const id = await two.open(machine(1), 'nas', T(1));
+    two.adoptLayout(mergeLayouts(V2.empty, two.toLayout(), one.toLayout()).layout);
+    expect(two.shownPanes()).toEqual([id]);
+  });
+
+  it('a pane another page moved away is not followed out of a workspace that stays', () => {
+    const ws = workspaces();
+    ws.adoptLayout(layoutOf(row(L(1), L(2)), L(3)));
+    ws.select(pid(2));
+    ws.adoptLayout(layoutOf(L(1), row(L(3), L(2))));
+    expect(ws.currentWorkspace).toBe(wid(0));
   });
 });
 
