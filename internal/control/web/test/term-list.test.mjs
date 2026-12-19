@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FolderLister, LIST, childOf, listDoc, listFailure, parentOf, sortedEntries, synList, whenText } from '../term.js';
+import { FolderLister, LIST, childOf, filesChoices, listDoc, listFailure, paneSize, parentOf, sortedEntries, synList, whenText } from '../term.js';
 import { FLAG_FIN, FLAG_SYN } from '../connection.js';
 
 const enc = (v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
@@ -39,9 +39,9 @@ test('the engine offers listings only beside reads', () => {
 
 test('a listing is checked again: a name that is not one plain step is left out and counted', () => {
     const v = listDoc(JSON.stringify(doc([file('ok.txt'), file('../x'), file('a/b'), file('.'), file('..'), file(''),
-        file('evil‮txt.sh'), file('a\x1b[31m'), file('x�'), file('d', 0, 'dir')], false, 2)));
+        file('evil‮txt.sh'), file('a\x1b[31m'), file('a\nrm'), file('a\tb'), file('x�'), file('d', 0, 'dir')], false, 2)));
     assert.deepEqual(v.entries.map((e) => e.name), ['ok.txt', 'd']);
-    assert.equal(v.unnamed, 2 + 8);
+    assert.equal(v.unnamed, 2 + 10);
     // Anything not of the shape is no listing at all.
     for (const bad of [
         'nope', 'null', '[]',
@@ -55,6 +55,13 @@ test('a listing is checked again: a name that is not one plain step is left out 
         JSON.stringify(doc([{ name: 1, kind: 'file', size: 0, mtime: 0 }])),
         JSON.stringify(doc(Array.from({ length: LIST.maxEntries + 1 }, (_, i) => file(`f${i}`)))),
     ]) assert.equal(listDoc(bad), null, bad.slice(0, 80));
+});
+
+test('what is kept of the panel is read back, and anything else is the default', () => {
+    const none = { hidden: false, dock: { medium: false, wide: false } };
+    for (const bad of [null, '', 'nope', 'null', '[]', '{"hidden":"yes","dock":1}']) assert.deepEqual(filesChoices(bad), none);
+    assert.deepEqual(filesChoices('{"hidden":true,"dock":{"wide":true}}'), { hidden: true, dock: { medium: false, wide: true } });
+    assert.deepEqual([599, 600, 999, 1000].map(paneSize), [null, 'medium', 'medium', 'wide']);
 });
 
 test('folders first, then names as a person reads them', () => {
