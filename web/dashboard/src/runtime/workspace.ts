@@ -1556,6 +1556,7 @@ export class Workspaces {
     const home = l.workspaces[to];
     if (home !== undefined) {
       this.selectedIn.set(home.id, at);
+      if (this.zoomIn.get(home.id) !== at) this.zoomIn.delete(home.id);
       this.setCurrent(home.id, to);
     }
     this.model = l;

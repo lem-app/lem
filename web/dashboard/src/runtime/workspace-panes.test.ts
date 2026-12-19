@@ -355,6 +355,16 @@ describe('the current workspace', () => {
     expect(two.shownPanes()).toEqual([id]);
   });
 
+  it.each([false, true])('it is the selected one there, and in sight; another zoomed there: %s', (zoomed) => {
+    const ws = workspaces();
+    ws.adoptLayout(layoutOf(row(L(1), L(2)), L(3)));
+    if (zoomed) ws.zoom(pid(1));
+    ws.show(pid(3));
+    ws.adoptLayout(layoutOf(row(L(1), L(2), L(3))));
+    expect(ws.snapshot.tiles?.selected).toBe(pid(3));
+    expect(ws.shownPanes()).toContain(pid(3));
+  });
+
   it('a pane another page moved away is not followed out of a workspace that stays', () => {
     const ws = workspaces();
     ws.adoptLayout(layoutOf(row(L(1), L(2)), L(3)));
