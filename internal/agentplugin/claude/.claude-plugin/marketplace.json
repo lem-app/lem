@@ -2,6 +2,10 @@
   "name": "lem",
   "owner": { "name": "Lem" },
   "plugins": [
-    { "name": "lem-agent", "source": "./lem-agent", "description": "Shows this session in Lem" }
+    {
+      "name": "lem-agent",
+      "source": "./lem-agent",
+      "description": "Shows this session in Lem, for the terminals Lem runs"
+    }
   ]
 }

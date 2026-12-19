@@ -1370,3 +1370,48 @@ func TestConsentWhenEnrolledWithoutStateFile(t *testing.T) {
 		t.Fatal("a refused update changed the installation")
 	}
 }
+
+// An update keeps the holder and its terminals. When the new engine finds it lacks what it
+// would use, the person is told once how to restart it and that this closes the terminals; a
+// holder that lacks nothing, or a word from another engine, is not mentioned.
+func TestUpdateSaysAnOlderHolderWantsARestart(t *testing.T) {
+	stop := "systemctl --user stop lem-pty-holder.service"
+	for _, c := range []struct {
+		name  string
+		phase string
+		lacks []string
+		other bool
+		says  bool
+	}{
+		{"lacks folders", "answers", []string{"folders"}, false, true},
+		{"another version", "other-version", nil, false, true},
+		{"lacks nothing", "answers", nil, false, false},
+		{"another engine's word", "answers", []string{"folders"}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := installed(t, "0.1.0")
+			if m.L.HolderStopCommand() != stop {
+				t.Skip("the stop command checked is the Linux one")
+			}
+			m.Sys.Behave = behave(func(v string) installtest.Engine {
+				return installtest.Engine{Connects: true, OnStart: func(_ string, pid int) {
+					if v != "0.2.0" {
+						return
+					}
+					if c.other {
+						pid++
+					}
+					m.WriteHolder(pid, c.phase, c.lacks)
+				}}
+			})
+			if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+				t.Fatalf("update: %v\n%s", err, m.Lines())
+			}
+			out := m.Out.String()
+			said := strings.Contains(out, stop) && strings.Contains(out, "closes the terminals open on this machine, and Lem Engine then starts the new one by itself")
+			if said != c.says {
+				t.Fatalf("said the restart: %v, want %v\n%s", said, c.says, out)
+			}
+		})
+	}
+}

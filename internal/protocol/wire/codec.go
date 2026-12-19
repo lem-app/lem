@@ -36,7 +36,9 @@ const (
 	VersionRestart    = 5
 	// machine.update: the owner asks the engine to update itself.
 	VersionUpdate = 6
-	MaxVersion    = VersionUpdate
+	// agent_view: whether the owner's account has the agent view.
+	VersionAgentView = 7
+	MaxVersion       = VersionAgentView
 )
 
 const (
@@ -88,6 +90,7 @@ func init() {
 		{"connection.error", EngineConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"disconnect", Disconnect{}},
 		{"connection.restart", ConnectionRestart{}}, {"connection.disconnected", ConnectionDisconnected{}},
+		{"agent_view", AgentView{}},
 	} {
 		reg(ChanControl, r.name, r.v)
 	}

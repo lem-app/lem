@@ -1,4 +1,5 @@
 {
   "name": "lem-agent",
-  "description": "Shows this session in Lem"
+  "version": "1.0.0",
+  "description": "Shows this session in Lem, for the terminals Lem runs"
 }

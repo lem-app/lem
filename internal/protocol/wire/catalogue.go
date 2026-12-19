@@ -259,7 +259,9 @@ func Catalogue() []byte {
 	w("`\"history\":true` tag %d, `\"copy\":true` it carries program copies, `\"colours\":true` it takes tag %d (never\n", TagHistory, TagColours)
 	w("on a view), `\"files\":true` the page may put files on the machine through it (the owner's control\n")
 	w("stream only: below), and with it `\"folder_checked\":true` a dropped file's SYN must name the folder\n")
-	w("shown, `\"read\":true` it may read a file through it and `\"list\":true` list a folder (below),\n")
+	w("shown, `\"read\":true` it may read a file through it and `\"list\":true` list a folder (below);\n")
+	w("`\"files_restart\":true`, on the owner's control stream without `files`, says the only reason is a\n")
+	w("terminal service too old to say where a terminal works, which its restart replaces;\n")
 	w("`\"agent_setup\":true` the page may ask about the agent view's plugin (the owner's control stream\n")
 	w("only: below); empty, none of them.\n")
 	w("`\"mode\":\"view\"` (control v%d) is read-only: the engine passes only tag %d from the frame and drops\n", VersionSharing, TagHistory)
@@ -748,6 +750,7 @@ var versionNames = map[int]string{
 	VersionAppSharing: "sharing apps",
 	VersionRestart:    "the ICE restart",
 	VersionUpdate:     "updating the engine from the dashboard",
+	VersionAgentView:  "the agent view",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.
