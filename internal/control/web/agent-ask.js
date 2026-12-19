@@ -208,16 +208,20 @@ export class AgentAsk {
             this.gone();
             if (document.hasFocus()) this.host.closed();
         });
-        // A change that is on its way has an answer, and the dialog stays for it.
         this.box.addEventListener('cancel', (e) => {
-            if (this.acting) e.preventDefault();
+            e.preventDefault();
+            this.leave();
         });
         document.addEventListener('visibilitychange', () => {
             if (this.asks) this.arm();
         });
         // In the capture: before any button's own.
         this.box.addEventListener('keydown', (e) => {
-            if (!this.guard.key(e) || (this.acting && e.key === 'Escape')) e.preventDefault();
+            if (!this.guard.key(e)) e.preventDefault();
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                this.leave();
+            }
         }, true);
         this.box.addEventListener('pointerdown', (e) => this.guard.press(e), true);
         document.body.append(this.box);
@@ -227,6 +231,22 @@ export class AgentAsk {
         css.rel = 'stylesheet';
         css.href = new URL('./agent-ask.css', import.meta.url).href;
         document.head.append(css);
+    }
+
+    // The user's own way out. A change that is on its way has an answer, and the dialog stays for it.
+    leave() {
+        if (!this.acting) this.shut();
+    }
+
+    // Never by close(): it gives the keys back to what had them, though that may be the terminal
+    // and an agent have begun to ask in it, or the user be typing in another page.
+    shut() {
+        if (!this.box.open) return;
+        this.box.remove();
+        this.box.removeAttribute('open');
+        document.body.append(this.box);
+        this.gone();
+        if (document.hasFocus()) this.host.closed();
     }
 
     gone() {
@@ -277,16 +297,7 @@ export class AgentAsk {
     stop() {
         this.disconnect();
         this.offer(false);
-        if (!this.box.open) return;
-        if (document.hasFocus()) {
-            this.box.close();
-            return;
-        }
-        // Closing puts the keys back in this page, out of the one the user is typing in.
-        this.box.remove();
-        this.box.removeAttribute('open');
-        document.body.append(this.box);
-        this.gone();
+        this.shut();
     }
 
     // From when the question can be seen: the second frame comes once the first is on the screen,
@@ -427,7 +438,7 @@ export class AgentAsk {
             b.addEventListener('click', press);
             return b;
         };
-        this.foot.replaceChildren(button(leave, () => this.box.close(), false), ...actions.map(([text, press]) => button(text, press, true)));
+        this.foot.replaceChildren(button(leave, () => this.leave(), false), ...actions.map(([text, press]) => button(text, press, true)));
         if (this.box.open) this.take();
     }
 }

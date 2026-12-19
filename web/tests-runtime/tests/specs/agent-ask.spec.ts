@@ -6,6 +6,7 @@
 // writes, and whom it answers, is tested in internal/agentsetup and internal/engine.
 
 import { expect, test } from '../lib/fixtures.ts';
+import { STORY, agent, layoutButton, state } from '../lib/agent.ts';
 import { shell } from '../lib/local-link.ts';
 import { addTerminals, resetTerminals, showWorkspace, storeWorkspaces } from '../lib/panes.ts';
 import { HOST_API, RES, activateFrame, hostLog, resourceFrame, signIn } from '../lib/rt.ts';
@@ -269,6 +270,55 @@ for (const how of ['an answer that comes late', 'the end of the offer']) {
     }
   });
 }
+
+test('opened and closed while an agent asks in the terminal, it never gives the terminal the keys', async ({ page }) => {
+  await agent.on();
+  try {
+    await setup(FRESH);
+    const f = await shell(page);
+    const t0 = Date.now();
+    const typed = async () => (await hostLog('stdin')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id).map((l) => String(l['data'])).join('');
+    const inTerminal = () => f.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') ?? false);
+    const layout = () => f.evaluate(() => document.body.dataset['agent'] ?? 'none');
+    const waiting = state('waiting', { waiting_for: 'permission' });
+    await agent.session();
+    await agent.say(...STORY);
+    await layoutButton(f, 'Agent').click();
+    await agent.say(waiting);
+    await expect.poll(layout).toBe('asking');
+    // The user's press gives the terminal the keys, and the question opens over it; behind it the
+    // agent goes on and asks anew, which holds the keys again.
+    await f.locator('.xterm').click();
+    expect(await inTerminal()).toBe(true);
+    await openAsk(page, f);
+    await settled(page, f, 'Add');
+    await agent.say(state('busy'));
+    await expect.poll(layout).toBe('agent');
+    await agent.say(waiting);
+    await expect.poll(layout).toBe('asking');
+    for (const leave of [() => page.keyboard.press('Escape'), () => press(f, 'Cancel').click()]) {
+      await expect(press(f, 'Add')).toBeEnabled();
+      await page.keyboard.type('y');
+      await leave();
+      await expect(box(f)).toBeHidden();
+      expect(await inTerminal(), 'the terminal was given the keys').toBe(false);
+      await page.keyboard.type('y');
+      await page.keyboard.press('Enter');
+      await openAsk(page, f);
+    }
+    // The dialog's own keys and presses still work, and are the dialog's.
+    await yes(page, f, 'Add');
+    await expect(box(f)).toContainText('Added.');
+    await press(f, 'Close').click();
+    await page.waitForTimeout(300);
+    expect(await typed(), 'a key meant for the question answered the agent').toBe('');
+    await f.locator('.xterm').click();
+    await page.keyboard.type('1');
+    await expect.poll(typed).toBe('1');
+  } finally {
+    await agent.off();
+  }
+});
 
 test('settings that changed meanwhile are shown again, and need another yes', async ({ page }) => {
   await setup({

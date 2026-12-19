@@ -1,0 +1,132 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (c) 2025 Lem
+ */
+
+/*
+ * The layouts. Behind the conversation the terminal keeps its size and is only out of sight, and
+ * with that out of the keys' reach; it is given another size only to stand beside or under
+ * something.
+ */
+body[data-agent] {
+    --bar: 36px;
+    --ag-fg: color-mix(in srgb, var(--lem-agent-text) 45%, var(--lem-agent-ink));
+    --ag-mute: color-mix(in srgb, var(--ag-fg) 68%, var(--lem-agent-bg));
+    --ag-edge: color-mix(in srgb, var(--ag-fg) 18%, var(--lem-agent-bg));
+    --ag-fill: color-mix(in srgb, var(--ag-fg) 7%, var(--lem-agent-bg));
+    --ag-green: color-mix(in srgb, var(--lem-agent-green) 65%, var(--lem-agent-ink));
+    --ag-red: color-mix(in srgb, var(--lem-agent-red) 65%, var(--lem-agent-ink));
+    --ag-blue: color-mix(in srgb, var(--lem-agent-blue) 65%, var(--lem-agent-ink));
+}
+@media (pointer: coarse) { body[data-agent] { --bar: 44px; } }
+body[data-agent] #stage { top: var(--bar); }
+body[data-agent="agent"] #stage { visibility: hidden; }
+body[data-agent="both"] #stage { left: 50%; }
+body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) + 8px); }
+
+.lem-agent-bar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 8; box-sizing: border-box; height: var(--bar);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px 0 12px;
+    background: var(--lem-agent-bg); color: var(--ag-fg); border-bottom: 1px solid var(--ag-edge);
+    font: 13px -apple-system, system-ui, sans-serif; white-space: nowrap;
+}
+.lem-agent-title { display: flex; gap: 8px; min-width: 0; overflow: hidden; }
+.lem-agent-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.lem-agent-status { flex: none; color: var(--ag-mute); }
+.lem-agent-status[data-status="waiting"] { color: var(--ag-fg); }
+.lem-agent-switch { flex: none; display: flex; height: 100%; }
+.lem-agent-switch button {
+    height: 100%; margin: 0; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-top: 2px solid transparent;
+    background: none; color: var(--ag-mute); font: inherit; cursor: pointer;
+}
+.lem-agent-switch button[aria-pressed="true"] { color: var(--ag-fg); border-bottom-color: var(--ag-blue); }
+.lem-agent-switch button:hover { color: var(--ag-fg); }
+
+.lem-agent {
+    position: fixed; top: var(--bar); left: 0; right: 0; bottom: var(--lem-agent-below, 0px); z-index: 8;
+    display: flex; flex-direction: column; background: var(--lem-agent-bg); color: var(--ag-fg);
+    font: 14px/1.55 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+/* Beside the Files panel kept open, as the terminal is. */
+body.lem-files-docked :is(.lem-agent, .lem-agent-bar) { right: var(--files-dock); }
+body[data-agent="both"] .lem-agent { right: 50%; border-right: 1px solid var(--ag-edge); }
+body[data-agent="asking"] .lem-agent { bottom: auto; }
+body[data-agent="asking"] .lem-agent-under { top: auto; bottom: 0; }
+body[data-agent="asking"].lem-keybar-on .lem-agent-under { bottom: var(--lem-keybar-space, 0px); }
+body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
+
+/* column-reverse: it hangs from its end, and what is put in above moves nothing in sight. */
+.lem-agent-scroll {
+    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column-reverse;
+    overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; outline: none;
+    -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+}
+/* Short of a screen it starts at the top, as a page does. */
+.lem-agent-list { flex: none; box-sizing: border-box; width: 100%; max-width: 820px; min-height: 100%; margin: 0 auto; padding: 12px 16px 20px; }
+.lem-agent-edge { color: var(--ag-mute); text-align: center; font-size: 13px; }
+.lem-agent-unit { contain: layout style; padding: 4px 0; overflow-wrap: anywhere; }
+.lem-agent-unit[data-role] { padding: 8px 0; }
+.lem-agent-unit[data-role="user"] { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--ag-fill); }
+/* No height, but a place: what is drawn and what is in sight goes by where each one is. */
+.lem-agent-unit.lem-agent-empty { visibility: hidden; height: 0; margin: 0; padding: 0; overflow: hidden; }
+.lem-agent-who { color: var(--ag-mute); font-size: 12px; font-weight: 600; }
+.lem-agent-plain { white-space: pre-wrap; unicode-bidi: plaintext; }
+.lem-agent .lem-md { --lem-md-link: var(--ag-blue); }
+.lem-agent .lem-md > :last-child { margin-bottom: 0; }
+
+.lem-agent button { font: inherit; color: inherit; margin: 0; cursor: pointer; touch-action: manipulation; }
+.lem-agent button:focus-visible, .lem-agent-switch button:focus-visible { outline: 2px solid var(--ag-blue); outline-offset: -2px; }
+.lem-agent-line {
+    display: flex; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; padding: 2px 0; border: 0;
+    background: none; text-align: left; font-size: 13px !important;
+}
+.lem-agent-line::before { content: '▸'; flex: none; width: 10px; color: var(--ag-mute); }
+.lem-agent-line[aria-expanded="true"]::before { content: '▾'; }
+.lem-agent-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ag-mute); unicode-bidi: isolate; }
+.lem-agent-line:hover .lem-agent-label, .lem-agent-tool > .lem-agent-line .lem-agent-label { color: var(--ag-fg); }
+.lem-agent-meta { flex: none; display: flex; gap: 8px; color: var(--ag-mute); }
+.lem-agent-added { color: var(--ag-green); }
+.lem-agent-removed, .lem-agent-state-failed, .lem-agent-state-refused { color: var(--ag-red); }
+.lem-agent-body { padding: 4px 0 4px 18px; }
+.lem-agent-what { font-size: 13px; color: var(--ag-mute); }
+.lem-agent-thinking .lem-agent-body { color: var(--ag-mute); }
+/* Commands, outputs and code in the order they are stored: never reordered. */
+.lem-agent-pre, .lem-agent-diff {
+    margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: var(--ag-fill); direction: ltr; unicode-bidi: isolate-override;
+    font: 12px/1.5 Menlo, Monaco, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.lem-agent-diff { padding: 8px 0; }
+.lem-agent-diff > div { padding: 0 10px; min-height: 1.5em; }
+.lem-agent-add { background: color-mix(in srgb, var(--lem-agent-green) 18%, transparent); }
+.lem-agent-del { background: color-mix(in srgb, var(--lem-agent-red) 18%, transparent); }
+.lem-agent-gap { color: var(--ag-mute); }
+.lem-agent-cut { color: var(--ag-mute); font-size: 13px; white-space: pre-wrap; }
+.lem-agent-all { padding: 4px 0; border: 0; background: none; color: var(--ag-blue) !important; font-size: 13px !important; }
+
+.lem-agent-question, .lem-agent-approval { margin: 8px 0; }
+.lem-agent-unit[data-state="open"] { padding: 12px; border: 1px solid var(--ag-edge); border-radius: 8px; }
+.lem-agent-asked { font-weight: 600; white-space: pre-wrap; unicode-bidi: plaintext; }
+.lem-agent-answer { color: var(--ag-mute); font-size: 13px; }
+.lem-agent-question ul { margin: 8px 0; padding-left: 20px; }
+.lem-agent-answer-there, .lem-agent-ask button {
+    min-height: 32px; padding: 0 12px; border: 1px solid var(--ag-mute); border-radius: 6px; background: none; font-size: 13px !important; font-weight: 600 !important;
+}
+.lem-agent-answer-there { margin-top: 8px !important; }
+
+.lem-agent-foot { flex: none; position: relative; }
+.lem-agent-down {
+    position: absolute; right: 16px; bottom: 12px; min-height: 32px; padding: 0 14px; border: 1px solid var(--ag-edge); border-radius: 8px;
+    background: color-mix(in srgb, var(--ag-fg) 14%, var(--lem-agent-bg)); font-size: 13px !important; font-weight: 600 !important;
+}
+.lem-agent-ask {
+    flex: none; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 12px; border-top: 1px solid var(--ag-edge); background: var(--ag-fill); font-size: 13px; line-height: 1.3;
+}
+body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-bottom: 1px solid var(--ag-edge); }
+.lem-agent-ask button { flex: none; }
+@media (pointer: coarse) {
+    .lem-agent-line { min-height: 36px; align-items: center; }
+    .lem-agent-all, .lem-agent-answer-there, .lem-agent-ask button, .lem-agent-down { min-height: 44px; }
+}
+/* The message box takes its colours from where it is put. */
+.lem-agent-box { flex: none; --lem-agent-fg: var(--ag-fg); }

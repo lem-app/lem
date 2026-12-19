@@ -60,7 +60,8 @@ func (s *session) openView(id uint32, st *stream) {
 		b = fmt.Appendf(nil, `{"frames":{"v":1},"history":true,"copy":true,"cols":%d,"rows":%d}`, viewCols, viewRows)
 	}
 	historyResized(st, viewRows)
-	s.send(id, flagSYN, b)
+	// Offered here too, as no engine would: the page must not take it.
+	s.send(id, flagSYN, withAgent(b))
 	viewMu.Lock()
 	viewAll = append(viewAll, viewRef{s: s, id: id, st: st})
 	viewMu.Unlock()

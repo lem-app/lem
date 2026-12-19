@@ -611,6 +611,8 @@ test.describe('links on a touch screen', () => {
     const ask = f.getByRole('dialog', { name: 'Open link' });
     await expect(ask, 'a tap on a link did not ask').toBeVisible();
     await expect(ask).toContainText('https://evil.test/tapped');
+    // Open answers only once the question has been there for half a second.
+    await page.waitForTimeout(600);
     await ask.getByRole('button', { name: 'Open' }).click();
     await expect.poll(() => opened(f)).toEqual([['https://evil.test/tapped', '_blank', 'noopener,noreferrer']]);
     await expect(ask).toBeHidden();

@@ -329,9 +329,12 @@ var (
 		"a": fileSet(append([]string{"label-sw.js", "runtime-common.js", "app-frame.js", "clear.js", "device-shim.js",
 			"ws-shim.js"}, sharedFiles...)),
 		// The row stream's reader and renderer: loaded only where term.js's developers' switch is on.
-		// The question about the Claude Code plugin: loaded only where the engine offers it.
+		// The agent view: loaded only where the engine offers the agent stream.
+		// agent-ask.js, the question about the Claude Code plugin: only where it offers that.
+		// markdown.js: loaded with the first document the viewer opens.
 		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
+			"agent-view.js", "agent-stream.js", "agent-box.js", "markdown.js", "agent.css",
 			"agent-ask.js", "agent-ask.css"},
 			sharedFiles...)),
 	}
