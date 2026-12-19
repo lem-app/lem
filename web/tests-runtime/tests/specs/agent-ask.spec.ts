@@ -35,7 +35,7 @@ test('the plugin is shown, added on a press and only then, and the keys go back 
   });
   expect(await asked(t0)).toEqual(['state', 'state', 'plan-install']);
   await yes(page, f, 'Add');
-  await expect(box(f)).toContainText('/reload-plugins');
+  await expect(box(f)).toContainText('claude --continue');
   expect(await asked(t0)).toEqual(['state', 'state', 'plan-install', 'install a']);
   await press(f, 'Close').click();
   await expect(box(f)).toBeHidden();
