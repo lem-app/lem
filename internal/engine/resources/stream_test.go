@@ -118,6 +118,10 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 		t.Fatal("lease end left the stream open")
 	}
 	waitClients(t, e, id, 0, 2*time.Second)
+	// The slot is given back after the stream is done, and the eight that follow need them all.
+	if !eventually(2*time.Second, func() bool { return e.m.Attached(id) == 0 }) {
+		t.Fatal("slot not released after the lease's end")
+	}
 
 	var streams []*TermStream
 	for i := 0; i < 8; i++ {
