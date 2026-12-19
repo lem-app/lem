@@ -379,8 +379,8 @@ describe('the rule: a frame has the keys only by D’s call', () => {
 
 describe('a give with D’s window blurred (the reads while it is under way)', () => {
   /** No give under way, so the reads have stopped until D's window is focused. */
-  function blurred(): World {
-    const w = setup(true);
+  function blurred(lateLanding = true): World {
+    const w = setup(lateLanding);
     // D's last give (module state, whatever an earlier test left) is stale.
     markGiven(document.createElement('iframe'), Date.now());
     vi.advanceTimersByTime(GIVE_MS);
@@ -405,6 +405,106 @@ describe('a give with D’s window blurred (the reads while it is under way)', (
     vi.advanceTimersByTime(POLL_MS * 2);
     expect(w.guard.granted, 'the frame given the keys stayed covered').toBe('term');
     expect(w.strikes).toEqual([]);
+  });
+
+  /** The window's focus coming back leaves the document on its body. */
+  function refocused(): void {
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(0);
+  }
+
+  it('a give undone by the window’s focus coming back (Chromium, a frame’s new document): given once more, or the pane stays covered', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    expect(w.gives, 'given inside the event, whose move undoes it').toEqual([]);
+    vi.advanceTimersByTime(0);
+    expect(w.gives, 'the pane stayed covered').toEqual(['term']);
+    refocused();
+    expect(w.gives, 'given again with no give before it').toEqual(['term']);
+  });
+
+  it('the window’s focus coming back gives nothing: no give, one LAND_MS old, one to a frame not shown, or the user in a field', () => {
+    const w = blurred();
+    refocused();
+    focused = false;
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(LAND_MS);
+    refocused();
+    focused = false;
+    markGiven(w.hiddenApp, Date.now());
+    refocused();
+    focused = false;
+    markGiven(w.term, Date.now());
+    w.field.focus();
+    refocused();
+    expect(w.gives).toEqual([]);
+    expect(document.activeElement).toBe(w.field);
+  });
+
+  it('once is once: the second give, made without the window’s focus too, brings no third', () => {
+    const w = blurred();
+    w.guard.hooks = {
+      ...w.guard.hooks,
+      give: (id) => {
+        w.gives.push(id);
+        focused = false;
+        markGiven(w.term, Date.now());
+      },
+    };
+    markGiven(w.term, Date.now());
+    for (let i = 0; i < 5; i++) refocused();
+    expect(w.gives).toEqual(['term']);
+  });
+
+  it('another pane given the keys before the second give: they stay with it', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    markGiven(w.app, Date.now());
+    vi.advanceTimersByTime(0);
+    expect(w.gives, 'the pane just left was given the keys').toEqual([]);
+  });
+
+  it('the window’s focus gone again before the second give: none until it is back', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    focused = false;
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(0);
+    expect(w.gives, 'given with the window elsewhere').toEqual([]);
+    refocused();
+    expect(w.gives).toEqual(['term']);
+  });
+
+  it('a give made with the window’s focus is not repeated as the focus goes and comes back', () => {
+    const w = blurred();
+    focused = true;
+    markGiven(w.term, Date.now());
+    focused = false;
+    window.dispatchEvent(new Event('blur'));
+    refocused();
+    expect(w.gives).toEqual([]);
+  });
+
+  it('off Chromium the window’s focus coming back undoes no give: none is repeated', () => {
+    const w = blurred(false);
+    markGiven(w.term, Date.now());
+    refocused();
+    expect(w.gives).toEqual([]);
+  });
+
+  it('the window’s focus coming back reads at once: a frame that took the keys meanwhile is struck', () => {
+    const w = blurred();
+    namedSilently(w.app);
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    expect(w.strikes.map((s) => s.frame)).toEqual(['app']);
   });
 
   it('no give under way: the reads stay stopped, and a frame named meanwhile is not granted', () => {
