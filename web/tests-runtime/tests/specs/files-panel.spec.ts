@@ -9,7 +9,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostLog, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, hostLog, open, originOf, resourceFrame, signIn, workspace } from '../lib/rt.ts';
 import { shell } from '../lib/local-link.ts';
 import { viewer } from '../lib/file-viewer.ts';
 
@@ -76,6 +76,30 @@ test('Files opens at the terminal’s folder, goes down and up, opens a file in 
   await expect(panel(f)).toBeHidden();
   await page.keyboard.type('z');
   await expect.poll(async () => (await since('stdin', t0)).map((l) => String(l.data)).join('')).toBe('z');
+});
+
+test('the panel is in the terminal’s colours and font, and changes with them while open', async ({ page }) => {
+  const f = await shell(page);
+  await openFiles(page, f);
+  const look = () =>
+    panel(f).evaluate((p) => {
+      const open = getComputedStyle(p.querySelector('.lem-files-open') as Element);
+      return { bg: getComputedStyle(p).backgroundColor, text: open.color, font: open.fontFamily.replaceAll('"', '') };
+    });
+  expect(await look()).toEqual({ bg: 'rgb(0, 0, 0)', text: 'rgb(255, 255, 255)', font: 'Menlo, Monaco, DejaVu Sans Mono, monospace' });
+  const el = await f.frameElement();
+  const origin = await originOf(RES.termA);
+  await el.evaluate(
+    (iframe, { origin, look }) => (iframe as HTMLIFrameElement).contentWindow?.postMessage({ v: 1, t: 'look', look }, origin),
+    {
+      origin,
+      look: {
+        bg: '#fbfbfa', fg: '#1d1f21', cursor: '#1d1f21', sel: '#1f5fbf33', font: 'Fira Code', lh: 100, weight: 400, pad: 4, shape: 'block',
+        ansi: Array.from({ length: 16 }, () => '#1f5fbf'),
+      },
+    },
+  );
+  await expect.poll(look).toEqual({ bg: 'rgb(251, 251, 250)', text: 'rgb(29, 31, 33)', font: 'Fira Code, Menlo, Monaco, DejaVu Sans Mono, monospace' });
 });
 
 test('a folder that cannot be listed says why; a large one says it is cut', async ({ page }) => {

@@ -14,20 +14,30 @@ test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 const OUT = './results/screens/preview';
 const WIDTHS = (process.env.RT_PREVIEW_WIDTHS || '320,1280').split(',').map(Number);
 
-for (const w of WIDTHS) {
-  test(`the Files panel at ${w} px`, async ({ page }) => {
+const cases = WIDTHS.flatMap((w) => ['', 'Solarized Light'].map((theme) => ({ w, theme })));
+
+for (const { w, theme } of cases) {
+  const name = theme === '' ? `${w}` : `${w}-light`;
+  test(`the Files panel at ${name} px`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: w < 600 ? 640 : 800 });
     const f = await shell(page);
+    if (theme !== '') {
+      await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Appearance' }).click();
+      const panel = page.getByRole('dialog', { name: 'Appearance' });
+      await panel.getByLabel('Theme', { exact: true }).selectOption({ label: theme });
+      await panel.getByRole('button', { name: 'Save' }).click();
+    }
     await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
     await page.getByRole('menuitem', { name: 'Files' }).click();
     await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api');
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${OUT}/files-panel-${w}-folder.png` });
+    await page.screenshot({ path: `${OUT}/files-panel-${name}-folder.png` });
     await f.locator('.lem-files-row').filter({ hasText: 'src/' }).locator('.lem-files-open').click();
     await expect(f.locator('.lem-files-name')).toHaveText('~/dev/api/src');
     await f.locator('.lem-files-row').filter({ hasText: 'app.ts' }).locator('.lem-files-open').click();
     await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
     await page.waitForTimeout(300);
-    await page.screenshot({ path: `${OUT}/files-panel-${w}-viewer.png` });
+    await page.screenshot({ path: `${OUT}/files-panel-${name}-viewer.png` });
   });
 }
