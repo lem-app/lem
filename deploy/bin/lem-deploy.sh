@@ -414,7 +414,9 @@ lem_health_once() {
   [ "$image" = "$1" ] || { echo "lem-control runs $image, not $1"; return 2; }
   [ "${restarts:-x}" = 0 ] || { echo "lem-control restarted $restarts times"; return 2; }
   [ "$running" = true ] || { echo "lem-control is not running"; return 1; }
-  docker logs --since "$started" "$id" 2>&1 | grep -q 'lem-control: listening' ||
+  # Not grep -q: it leaves at the first match, and under pipefail a log still being written then
+  # counts as a line that is not there.
+  docker logs --since "$started" "$id" 2>&1 | grep -c 'lem-control: listening' >/dev/null ||
     { echo "lem-control has not logged that it listens"; return 1; }
   lem_compose exec -T nginx wget -q -O /dev/null -T 10 http://control:8082/healthz >/dev/null 2>&1 ||
     { echo "lem-control's own /healthz (http://control:8082, from nginx) did not answer 200"; return 1; }
