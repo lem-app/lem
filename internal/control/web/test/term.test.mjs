@@ -13,7 +13,7 @@ import {
     GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes, EarlyHooks,
-    LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, lookOf,
+    LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, contrastOf, lookOf, panelColours,
     LINK_PRESS_MS, bareLocalLinks, linkMessage, localLink,
 } from '../term.js';
 import { FLAG_DAT, SWSP_CHUNK_SIZE } from '../connection.js';
@@ -1410,4 +1410,25 @@ test('EarlyHooks: a copy setting that came before the session is applied before 
     const got = [];
     e.bind({ onInit: () => got.push('init'), onCopy: (m) => got.push(['copy', m]), onLook: (l) => got.push(['look', l]), onSession: (x) => got.push(['session', x]) }, () => true);
     assert.deepEqual(got, ['init', ['copy', { allow: true, off: true }], ['look', { a: 2 }], ['session', 's1']]);
+});
+
+test('the Files panel takes the theme\'s colours, and every word in it can be read', () => {
+    const themes = [
+        ['dark', '#000000', '#ffffff', '#3465a4'], ['light', '#fbfbfa', '#1d1f21', '#1f5fbf'],
+        ['light', '#fdf6e3', '#657b83', '#268bd2'], ['dark', '#002b36', '#839496', '#268bd2'],
+        ['dark', '#2e3440', '#d8dee9', '#81a1c1'], ['light', '#eff1f5', '#4c4f69', '#1e66f5'],
+        ['dark', '#282828', '#ebdbb2', '#458588'], ['light', '#777777', '#888888', '#777777'],
+    ];
+    for (const [scheme, background, foreground, blue] of themes) {
+        const c = panelColours({ background, foreground, blue });
+        assert.equal(c.bg, background);
+        assert.equal(c.scheme, scheme, background);
+        for (const word of [c.text, c.muted, c.accent]) {
+            for (const ground of [c.bg, c.bar, c.hover]) {
+                assert.ok(contrastOf(word, ground) >= 4.5, `${word} on ${ground}: ${contrastOf(word, ground)}`);
+            }
+        }
+    }
+    // A colour that can be read is the theme's own.
+    assert.equal(panelColours({ background: '#000000', foreground: '#ffffff', blue: '#8ab4f8' }).accent, '#8ab4f8');
 });

@@ -47,6 +47,8 @@ body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) 
     display: flex; flex-direction: column; background: var(--lem-agent-bg); color: var(--ag-fg);
     font: 14px/1.55 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
+/* Beside the Files panel kept open, as the terminal is. */
+body.lem-files-docked :is(.lem-agent, .lem-agent-bar) { right: var(--files-dock); }
 body[data-agent="both"] .lem-agent { right: 50%; border-right: 1px solid var(--ag-edge); }
 body[data-agent="asking"] .lem-agent { bottom: auto; }
 body[data-agent="asking"] .lem-agent-under { top: auto; bottom: 0; }

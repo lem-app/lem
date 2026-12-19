@@ -446,6 +446,26 @@ export function synFiles(payload) {
     }
 }
 
+// The SYN reply of the owner's typing attachment says files are off only because the machine's
+// terminal service is older than its engine: an update of the engine does not bring them.
+export function synFilesRestart(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files !== true && v.files_restart === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Why the Files panel does not open: nowhere to browse here, an older terminal service, or an
+// engine from before files. The service's update closes the terminal this is read in, and a
+// plain restart of it runs the old version again: lem status has the command and says the cost.
+export function noFilesNote(here, restart) {
+    if (!here) return 'Files are not available here';
+    return restart ? "To browse files, update this machine's terminal service: lem status there says how"
+        : 'Update Lem Engine on this machine to browse its files';
+}
+
 // The engine writes a dropped file only in the folder the page showed, which the file's SYN
 // then names. An engine that does not say so takes no such member, and is sent none.
 export function synFolderChecked(payload) {
@@ -462,10 +482,11 @@ export function synFolderChecked(payload) {
 // relayAsk on a relayed connection the user is asked first.
 export const FILES = Object.freeze({ max: 1 << 30, relayAsk: 100 * 1024 * 1024, keysFirst: 128 * 1024, piece: 1 << 20 });
 
-// A path as one word to a POSIX shell: as it is when nothing in it is special, else in single
-// quotes.
+// A path as one word to a shell: as it is when nothing in it is special, else in single quotes.
+// A quote, a backslash and a ! go outside them, each behind a backslash: fish reads \' inside
+// single quotes as a quote, so a name with one could end them, and csh reads a ! there.
 export function quotePath(p) {
-    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`;
+    return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/['\\!]/g, (c) => `'\\${c}'`)}'`;
 }
 
 // A path is typed only when nothing in it could act as a key or hide what it is.
@@ -476,6 +497,17 @@ export function typeablePath(p) {
 // What is typed for files that arrived: their paths, quoted, a space after each, and no Enter.
 export function typedPaths(paths) {
     return paths.every(typeablePath) ? paths.map((p) => `${quotePath(p)} `).join('') : null;
+}
+
+// What Insert path types: the path, quoted, relative when it is under folder (null when that is not
+// known), a space after it and no Enter; null for one that is not typed. ./ goes before a relative
+// path a shell could read as more than a name: an option (-rf), an assignment (PATH=x), =ls.
+export function insertedPath(path, folder) {
+    if (!typeablePath(path)) return null;
+    const base = folder === '/' ? '/' : `${folder}/`;
+    if (typeof folder !== 'string' || !path.startsWith(base) || path === base) return `${quotePath(path)} `;
+    const rel = path.slice(base.length);
+    return `${quotePath(/^[\p{L}\p{N}_.]/u.test(rel) && !rel.includes('=') ? rel : `./${rel}`)} `;
 }
 
 // The picture a paste carries when it carries no text: a screenshot. Text, when there is any,
@@ -900,15 +932,13 @@ export function listDoc(text) {
     if (v === null || typeof v !== 'object' || typeof v.path !== 'string' || !v.path.startsWith('/') || typeof v.home !== 'string'
         || !Array.isArray(v.entries) || v.entries.length > LIST.maxEntries || typeof v.more !== 'boolean'
         || !Number.isSafeInteger(v.unnamed) || v.unnamed < 0) return null;
-    HIDDEN.lastIndex = 0;
-    if (HIDDEN.test(v.path)) return null;
+    if (!typeablePath(v.path)) return null;
     const entries = [];
     let unnamed = v.unnamed;
     for (const e of v.entries) {
         if (e === null || typeof e !== 'object' || typeof e.name !== 'string' || !LIST_KINDS.has(e.kind)
             || !Number.isSafeInteger(e.size) || e.size < 0 || !Number.isSafeInteger(e.mtime)) return null;
-        HIDDEN.lastIndex = 0;
-        if (e.name === '' || e.name === '.' || e.name === '..' || e.name.includes('/') || e.name.includes('�') || HIDDEN.test(e.name)) {
+        if (e.name === '' || e.name === '.' || e.name === '..' || e.name.includes('/') || e.name.includes('�') || !typeablePath(`/${e.name}`)) {
             unnamed++;
             continue;
         }
@@ -932,6 +962,22 @@ export function parentOf(path) {
 
 export function childOf(dir, name) {
     return dir === '/' ? `/${name}` : `${dir}/${name}`;
+}
+
+// The widths of a pane "Keep open" is remembered for, each its own; null is a phone's, or as
+// narrow, where the panel is a sheet over the whole frame (term.css).
+export function paneSize(width) {
+    return width < 600 ? null : width < 1000 ? 'medium' : 'wide';
+}
+
+// What the user chose in the panel, as this browser keeps it.
+export function filesChoices(text) {
+    let v = null;
+    try {
+        v = JSON.parse(text);
+    } catch (e) {
+    }
+    return { hidden: v?.hidden === true, dock: { medium: v?.dock?.medium === true, wide: v?.dock?.wide === true } };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1091,6 +1137,35 @@ export function lookOf(look) {
         size: size ?? null,
         pad,
         colours: [fg, bg, cursor, ...ansi].map(rgbOf),
+    };
+}
+// The Files panel in the terminal's colours: its surfaces the background with a little of the
+// text's colour in it, and every word at 4.5:1 or better on the palest or darkest of them,
+// whatever the theme gives. A colour too close to its ground goes toward the text's, and the
+// text's own toward black or white.
+const mixed = (a, b, k) => hexColour(rgbOf(a).map((v, i) => Math.round(v + (rgbOf(b)[i] - v) * k)));
+const luminance = (h) => {
+    const [r, g, b] = rgbOf(h).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export function contrastOf(a, b) {
+    const [x, y] = [luminance(a), luminance(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const legible = (c, toward, ground) => {
+    for (let k = 0; k < 1; k += 0.1) {
+        const m = mixed(c, toward, k);
+        if (contrastOf(m, ground) >= 4.5) return m;
+    }
+    return toward;
+};
+export function panelColours({ background: bg, foreground: fg, blue }) {
+    const light = contrastOf(bg, '#000000') >= contrastOf(bg, '#ffffff');
+    const hover = mixed(bg, fg, 0.1);
+    const text = legible(fg, light ? '#000000' : '#ffffff', hover);
+    return {
+        scheme: light ? 'light' : 'dark', bg, bar: mixed(bg, fg, 0.05), hover, line: mixed(bg, fg, 0.25), text,
+        muted: legible(mixed(bg, fg, 0.6), text, hover), off: mixed(bg, fg, 0.4), accent: legible(blue, text, hover),
     };
 }
 // A change of the grid's measure (font, size, line height, weight, padding) is laid out once the
@@ -3039,8 +3114,8 @@ function terminal(frame, trip, early) {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
-        if (copying === null && agentKeys()) return;
+        // A copy of the page's own (copyText) is its text, wherever the keys are.
+        if (copying === null && (agentKeys() || findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target))) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -3560,8 +3635,9 @@ function terminal(frame, trip, early) {
     // The Files panel: the folders of the machine, from the terminal's own, read only. Opened
     // from the pane's menu (the files message), only on the stream whose SYN reply offers
     // listings, the owner's typing one. Over the right of the pane, so the terminal keeps its
-    // size and a full-screen program is not redrawn; the whole frame on a phone. A file opens in
-    // the viewer; Esc closes the panel and gives the keys back to the terminal.
+    // size and a full-screen program is not redrawn; beside the terminal, which is then narrower,
+    // with Keep open; the whole frame on a phone. A file opens in the viewer; Esc gives the keys
+    // back to the terminal, and closes the panel where it is not kept open.
     const lister = new FolderLister({ resource: () => frame.resourceId });
     const listOn = () => readOn() && stream.list === true;
     const filesPanel = document.createElement('div');
@@ -3576,8 +3652,10 @@ function terminal(frame, trip, early) {
     filesName.className = 'lem-files-name';
     const filesPath = document.createElement('bdi');
     filesName.append(filesPath);
+    const filesKeep = viewerButton('Keep open');
+    filesKeep.className = 'lem-files-word';
     const filesClose = viewerButton('×', 'Close files');
-    filesBar.append(filesUp, filesName, filesClose);
+    filesBar.append(filesUp, filesName, filesKeep, filesClose);
     const filesFilter = document.createElement('input');
     filesFilter.className = 'lem-files-filter';
     filesFilter.type = 'search';
@@ -3585,18 +3663,168 @@ function terminal(frame, trip, early) {
     filesFilter.setAttribute('aria-label', 'Filter');
     filesFilter.autocomplete = 'off';
     filesFilter.spellcheck = false;
+    const filesHidden = viewerButton('Hidden files');
+    filesHidden.className = 'lem-files-word';
+    const filesTools = document.createElement('div');
+    filesTools.className = 'lem-files-tools';
+    filesTools.append(filesFilter, filesHidden);
     const filesList = document.createElement('div');
     filesList.className = 'lem-files-list';
     filesList.setAttribute('role', 'list');
     const filesNote = document.createElement('p');
     filesNote.className = 'lem-files-note';
     filesNote.setAttribute('role', 'status');
-    filesPanel.append(filesBar, filesFilter, filesList, filesNote);
+    // Under the list, which does not move as it appears.
+    const filesGo = viewerButton("Go to terminal's folder");
+    filesGo.className = 'lem-files-word lem-files-go';
+    filesGo.hidden = true;
+    filesPanel.append(filesBar, filesTools, filesList, filesGo, filesNote);
+    filesPanel.tabIndex = -1;
     document.body.append(filesPanel);
     const filesOpen = () => !filesPanel.hidden;
     function filesKeys() {
         return filesOpen() && filesPanel.contains(document.activeElement);
     }
+    const FILES_KEY = 'lem.term.files.v1';
+    let choices = filesChoices(null);
+    try {
+        choices = filesChoices(localStorage.getItem(FILES_KEY));
+    } catch (e) {
+    }
+    const keepChoices = () => {
+        try {
+            localStorage.setItem(FILES_KEY, JSON.stringify(choices));
+        } catch (e) {
+        }
+    };
+    // One class moves the terminal's edge, so the program is told one size. A hidden frame may be
+    // 0 wide, which says nothing of its pane.
+    const dockFiles = () => {
+        if (window.innerWidth === 0) return;
+        const size = paneSize(window.innerWidth);
+        const keep = size !== null && choices.dock[size];
+        filesKeep.hidden = size === null;
+        filesKeep.setAttribute('aria-pressed', String(keep));
+        document.body.classList.toggle('lem-files-docked', keep && filesOpen());
+    };
+    window.addEventListener('resize', dockFiles);
+    // A touch screen's keyboard would cover the list: there the panel takes the keys, not its
+    // filter.
+    const filesFocus = () => (coarse() ? filesPanel : filesFilter).focus({ preventScroll: true });
+    // The terminal's folder when the panel last went to it, and as the engine last said. Asked
+    // once output has been quiet a while, as after a cd, and only while the panel is open.
+    let folderWas = null;
+    let folderNow = null;
+    let folderTimer = 0;
+    let folderAsked = -Infinity;
+    const drawGo = () => {
+        filesGo.hidden = folderNow === null || folderNow === folderWas || folderNow === shownDir?.path;
+    };
+    const askFolder = async () => {
+        if (!filesOpen() || !filesOn()) return;
+        const asked = performance.now();
+        folderAsked = asked;
+        try {
+            const { folder } = await files.folder(stream.swsp);
+            // Asked again, or gone to the terminal's folder, meanwhile.
+            if (folderAsked !== asked || !filesOpen()) return;
+            folderNow = folder;
+            drawGo();
+        } catch (e) {
+        }
+    };
+    const folderSoon = () => {
+        if (!filesOpen()) return;
+        clearTimeout(folderTimer);
+        folderTimer = setTimeout(askFolder, Math.max(500, folderAsked + 3000 - performance.now()));
+    };
+    // An Enter held down as the keys come back to the grid, from Insert path or a close button,
+    // repeats there, and would run what was just typed: one first pressed outside it is not the
+    // grid's until it is pressed again.
+    let enterOutside = false;
+    window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        const grid = el.contains(e.target);
+        if (!e.repeat) enterOutside = !grid;
+        else if (enterOutside && grid) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    }, true);
+    // One at a time: a held Enter presses the button again before the folder is known.
+    let inserting = false;
+    async function insertPath(path) {
+        if (inserting) return;
+        const s = stream;
+        if (!listOn()) {
+            say(listFailure('disconnected'));
+            return;
+        }
+        inserting = true;
+        // The folder of now, which a relative path is read from; the whole path where it is not known.
+        let folder = null;
+        try {
+            ({ folder } = await files.folder(s.swsp));
+        } catch (e) {
+        }
+        inserting = false;
+        if (stream !== s || !listOn()) {
+            say(listFailure('disconnected'));
+            return;
+        }
+        const text = insertedPath(path, folder);
+        if (text === null) {
+            say('This path cannot be typed');
+            return;
+        }
+        // Nothing typed leaves while the agent view holds the keys (send): said, not lost.
+        if (holdsKeys()) {
+            say('Open the terminal to insert a path');
+            return;
+        }
+        if (paneSize(window.innerWidth) === null) closeFiles();
+        if (document.hasFocus()) term.focus();
+        term.paste(cleanPaste(text));
+    }
+    function copyPath(path) {
+        say(typeablePath(path) && copyText(path) && copied ? 'Path copied' : 'The path could not be copied');
+    }
+    // A row's actions, in words, under it: one row's at a time.
+    let actionsRow = null;
+    const closeActions = () => {
+        if (actionsRow === null) return;
+        actionsRow.querySelector('.lem-files-actions')?.remove();
+        actionsRow.querySelector('.lem-files-more').setAttribute('aria-expanded', 'false');
+        actionsRow = null;
+    };
+    const openActions = (row, e, path) => {
+        const was = actionsRow;
+        closeActions();
+        if (was === row) return;
+        actionsRow = row;
+        row.querySelector('.lem-files-more').setAttribute('aria-expanded', 'true');
+        const actions = document.createElement('div');
+        actions.className = 'lem-files-actions';
+        const act = (label, fn) => {
+            const b = viewerButton(label);
+            b.className = 'lem-files-word';
+            b.addEventListener('click', () => fn(b));
+            actions.append(b);
+        };
+        act('Insert path', () => insertPath(path));
+        act('Copy path', () => copyPath(path));
+        if (e.kind === 'file') {
+            act('Download', async (b) => {
+                if (downloading !== null) return;
+                b.disabled = true;
+                await download(path, e.size, 'files', (p) => { b.textContent = `${Math.floor(p * 100)}%`; });
+                b.textContent = 'Download';
+                b.disabled = false;
+            });
+        }
+        row.append(actions);
+        actions.scrollIntoView({ block: 'nearest' });
+    };
     // The listing shown, and the one on its way.
     let shownDir = null;
     let listing = null;
@@ -3607,8 +3835,11 @@ function terminal(frame, trip, early) {
     const drawList = () => {
         const want = filesFilter.value.trim().toLowerCase();
         filesList.replaceChildren();
+        actionsRow = null;
+        filesHidden.setAttribute('aria-pressed', String(choices.hidden));
         if (shownDir === null) return;
-        const rows = sortedEntries(shownDir.entries).filter((e) => want === '' || e.name.toLowerCase().includes(want));
+        const seen = shownDir.entries.filter((e) => choices.hidden || !e.name.startsWith('.'));
+        const rows = sortedEntries(seen).filter((e) => want === '' || e.name.toLowerCase().includes(want));
         const now = Date.now();
         for (const e of rows) {
             const row = document.createElement('div');
@@ -3630,37 +3861,21 @@ function terminal(frame, trip, early) {
             // A link is not followed, and nothing but a file or a folder is opened.
             if (e.kind !== 'file' && e.kind !== 'dir') open.disabled = true;
             const path = childOf(shownDir.path, e.name);
+            row.dataset.path = path;
             open.addEventListener('click', () => {
                 if (e.kind === 'dir') listDir(path);
                 else if (e.kind === 'file') openFile({ path, line: 0 });
             });
-            row.append(open);
-            if (e.kind === 'file') {
-                const get = document.createElement('button');
-                get.type = 'button';
-                get.className = 'lem-files-get';
-                get.textContent = '↓';
-                get.setAttribute('aria-label', `Download ${e.name}`);
-                get.title = 'Download';
-                get.addEventListener('click', async () => {
-                    if (downloading !== null) return;
-                    get.disabled = true;
-                    await download(path, e.size, 'files', (p) => { get.textContent = `${Math.floor(p * 100)}%`; });
-                    get.textContent = '↓';
-                    get.disabled = false;
-                });
-                row.append(get);
-            } else {
-                // The times of every row in one column.
-                const gap = document.createElement('span');
-                gap.className = 'lem-files-gap';
-                gap.setAttribute('aria-hidden', 'true');
-                row.append(gap);
-            }
+            const more = viewerButton('⋯', `More: ${e.name}`);
+            more.className = 'lem-files-more';
+            more.setAttribute('aria-expanded', 'false');
+            more.addEventListener('click', () => openActions(row, e, path));
+            row.append(open, more);
             filesList.append(row);
         }
         const notes = [];
         if (shownDir.entries.length === 0) notes.push('Empty folder');
+        else if (seen.length === 0) notes.push('Only hidden files');
         else if (rows.length === 0) notes.push('Nothing matches');
         if (shownDir.more) notes.push(`Showing the first ${shownDir.entries.length.toLocaleString('en-US')}: use the terminal for the rest`);
         if (shownDir.unnamed > 0) notes.push(`${shownDir.unnamed} ${shownDir.unnamed === 1 ? 'name' : 'names'} cannot be shown`);
@@ -3687,8 +3902,14 @@ function terminal(frame, trip, early) {
             filesPath.textContent = homeShort(doc.path, doc.home);
             filesUp.disabled = parentOf(doc.path) === null;
             if (fresh) filesFilter.value = '';
+            if (path === null) {
+                folderWas = doc.path;
+                folderNow = doc.path;
+                folderAsked = performance.now();
+            }
+            drawGo();
             drawList();
-            if (fresh && filesKeys()) filesFilter.focus({ preventScroll: true });
+            if (fresh && filesKeys()) filesFocus();
         }).catch((e) => {
             if (listing !== r) return;
             listing = null;
@@ -3700,20 +3921,23 @@ function terminal(frame, trip, early) {
     }
     function openFiles() {
         if (!listOn()) {
-            say(viewMode || stream === null || !stream.opened ? 'Files are not available here'
-                : 'Update Lem Engine on this machine to browse its files');
+            say(noFilesNote(!viewMode && stream !== null && stream.opened, stream?.filesRestart === true));
             return;
         }
         if (!filesOpen()) {
             filesPanel.hidden = false;
+            dockFiles();
             shownDir = null;
-            filesList.replaceChildren();
+            folderWas = null;
+            folderNow = null;
+            drawGo();
+            drawList();
             filesPath.textContent = '';
             filesUp.disabled = true;
             filesSay('');
             listDir(null);
         }
-        filesFilter.focus({ preventScroll: true });
+        filesFocus();
     }
     function closeFiles() {
         if (!filesOpen()) return;
@@ -3722,8 +3946,10 @@ function terminal(frame, trip, early) {
         if (downloading?.from === 'files') reads.cancel(downloading.id);
         const had = filesKeys();
         filesPanel.hidden = true;
+        dockFiles();
         shownDir = null;
-        filesList.replaceChildren();
+        clearTimeout(folderTimer);
+        drawList();
         delete filesPanel.dataset.path;
         if (had) keysIn();
     }
@@ -3735,12 +3961,34 @@ function terminal(frame, trip, early) {
     });
     filesClose.addEventListener('click', () => closeFiles());
     filesFilter.addEventListener('input', () => drawList());
+    filesHidden.addEventListener('click', () => {
+        choices.hidden = !choices.hidden;
+        keepChoices();
+        drawList();
+    });
+    filesKeep.addEventListener('click', () => {
+        const size = paneSize(window.innerWidth);
+        if (size === null) return;
+        choices.dock[size] = !choices.dock[size];
+        keepChoices();
+        dockFiles();
+    });
+    filesGo.addEventListener('click', () => listDir(null));
     const rowButtons = () => [...filesList.querySelectorAll('button')].filter((b) => !b.disabled);
     filesPanel.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
-            closeFiles();
+            if (document.body.classList.contains('lem-files-docked')) term.focus();
+            else closeFiles();
+            return;
+        }
+        if (e.key === 'Enter' && (mac ? e.metaKey : e.ctrlKey)) {
+            // The row the keys are on, or from the filter the first.
+            e.preventDefault();
+            if (e.repeat) return;
+            const path = (document.activeElement.closest('.lem-files-row') ?? filesList.firstElementChild)?.dataset.path;
+            if (path !== undefined) insertPath(path);
             return;
         }
         const buttons = rowButtons();
@@ -5446,6 +5694,11 @@ function terminal(frame, trip, early) {
         document.documentElement.style.backgroundColor = l.theme.background;
         document.body.style.backgroundColor = l.theme.background;
         document.body.classList.add('lem-looked');
+        const { scheme, ...colours } = panelColours(l.theme);
+        for (const [name, c] of Object.entries(colours)) filesPanel.style.setProperty(`--files-${name}`, c);
+        filesPanel.style.colorScheme = scheme;
+        filesPanel.style.setProperty('--files-font', l.fontFamily);
+        filesPanel.style.setProperty('--files-size', `${Math.min(16, Math.max(12, l.size ?? FONT.desktop))}px`);
         if (String(was.colours) !== String(l.colours)) tellColours();
         if (settle && was.fontFamily === l.fontFamily && was.fontWeight === l.fontWeight && was.lineHeight === l.lineHeight
             && was.size === l.size && was.pad === l.pad) return;
@@ -5629,6 +5882,7 @@ function terminal(frame, trip, early) {
             }
             if (stream === null || f.streamId !== stream.id) return;
             stream.swsp.onArrived(f, false);
+            folderSoon();
             if (f.flags & FLAG_SYN) {
                 // What a stream is, its first reply says once: a later one that changed it
                 // mid-snapshot would leave the grid hidden with nothing to end it.
@@ -5653,6 +5907,7 @@ function terminal(frame, trip, early) {
                     if (stream.agent) openAgent();
                     else agentView?.close();
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
+                    stream.filesRestart = !viewMode && synFilesRestart(f.payload);
                 }
                 stream.opened = true;
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);

@@ -69,6 +69,15 @@ func (m *Manager) takesFiles(ctx context.Context) bool {
 	return ok && f.TakesFolders(ctx)
 }
 
+// filesNeedRestart says whether files are off only because the terminal service is too old to
+// say where a terminal works, so the page asks for its restart and not for an update.
+func (m *Manager) filesNeedRestart(ctx context.Context) bool {
+	f, ok := m.terminals.(interface {
+		FoldersNeedRestart(ctx context.Context) bool
+	})
+	return ok && f.FoldersNeedRestart(ctx)
+}
+
 // ErrFolderChanged refuses a dropped file whose terminal no longer works in the folder the
 // page showed: written anyway, it would land somewhere the user was not told of.
 var ErrFolderChanged = &resource.Error{Code: resource.ErrUnavailable, Message: "the terminal's folder changed"}

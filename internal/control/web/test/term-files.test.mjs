@@ -2,9 +2,11 @@
 // Copyright (c) 2025 Lem
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import {
-    FILES, FileSender, droppedFiles, fileFailure, homeShort, pastedPicture, quotePath, synFiles, synFolderChecked, typeablePath, typedPaths,
+    FILES, FileSender, droppedFiles, fileFailure, homeShort, insertedPath, noFilesNote, pastedPicture, quotePath, synFiles, synFilesRestart,
+    synFolderChecked, typeablePath, typedPaths,
 } from '../term.js';
 import { FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from '../connection.js';
 
@@ -24,6 +26,37 @@ test('a path that could act as a key or hide what it is is never typed', () => {
     }
     assert.equal(typedPaths(['/a/x.png', '/a/y z.png']), `/a/x.png '/a/y z.png' `);
     assert.equal(typedPaths(['/a/x.png', '/a/\nrm']), null);
+});
+
+// Names planted to run something, or to be read as an option or an assignment.
+const PLANTED = [`it's $(touch pwned).txt`, '$(touch pwned)', '`touch pwned`', `'; touch pwned; '`, `x\\'; touch pwned; '`, 'a\\',
+    '"; touch pwned; "', '-rf', '--help', '; touch pwned', '& touch pwned', '| sh', '> pwned', 'PATH=x', '=ls', '~', '~root', '!!', '#x',
+    '*', '{a,b}', '%1', ' lead', 'trail ', 'it\'s', '日本.txt'];
+
+test('a name inserted is one word of itself to a shell, whatever it holds', () => {
+    for (const name of PLANTED) {
+        for (const [path, folder, want] of [[`/w/${name}`, '/w', name], [`/w/${name}/f`, '/w', `${name}/f`], [`/w/${name}`, '/other', `/w/${name}`],
+            [`/w/${name}`, null, `/w/${name}`], [`/${name}`, '/', name]]) {
+            const typed = insertedPath(path, folder);
+            assert.ok(!/[\x00-\x1f]/.test(typed) && !typed.startsWith('-') && !typed.startsWith(`'-`), typed);
+            const out = execFileSync('sh', ['-c', `set -- ${typed}\nprintf '%s|' "$#" "$@"`], { encoding: 'utf8' });
+            assert.ok([`1|${want}|`, `1|./${want}|`].includes(out), `${typed} was read as ${out}`);
+        }
+    }
+});
+
+test('a backslash and a quote stay outside the quotes, where fish reads them as sh does', () => {
+    assert.equal(quotePath(`/x\\'; rm`), `'/x'\\\\''\\''; rm'`);
+    assert.equal(quotePath('/a!b'), `'/a'\\!'b'`);
+});
+
+test('Insert path is relative under the folder, whole elsewhere, and never an option or an assignment', () => {
+    assert.equal(insertedPath('/w/src/app.ts', '/w'), 'src/app.ts ');
+    assert.equal(insertedPath('/w2/app.ts', '/w'), '/w2/app.ts ');
+    assert.equal(insertedPath('/w/app.ts', null), '/w/app.ts ');
+    assert.equal(insertedPath('/w/-rf', '/w'), './-rf ');
+    assert.equal(insertedPath('/w/PATH=x', '/w'), './PATH=x ');
+    for (const name of ['a\nrm', 'a\rrm', 'a\tb', 'a\x1b[201~rm', 'a\x03', 'a\u202eb']) assert.equal(insertedPath(`/w/${name}`, '/w'), null);
 });
 
 test('only a paste without text is a picture', () => {
@@ -172,4 +205,12 @@ test('only an engine that says it checks the folder shown is sent one', async ()
     // An engine that checks it: the folder shown.
     await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'));
     assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
+});
+
+test('files off behind an older terminal service point at lem status, not at an engine update', () => {
+    assert.equal(synFilesRestart(enc({ files_restart: true })), true);
+    for (const v of [{}, { files: true, files_restart: true }, { files_restart: 'true' }, null]) assert.equal(synFilesRestart(enc(v)), false);
+    assert.equal(noFilesNote(true, true), "To browse files, update this machine's terminal service: lem status there says how");
+    assert.equal(noFilesNote(true, false), 'Update Lem Engine on this machine to browse its files');
+    assert.equal(noFilesNote(false, true), 'Files are not available here');
 });
