@@ -58,7 +58,7 @@ export function setupFailure(code) {
     case 'settings_unsafe': return "Claude Code's settings file is read-only, or not a plain file of yours alone, so Lem leaves it alone.";
     case 'conflict': return "Claude Code's settings already have something else called lem.";
     case 'not_found': return 'The Agent view is not available in this terminal.';
-    case 'disconnected': return 'The connection dropped. Open this again to see what was done.';
+    case 'disconnected': return 'The connection dropped. This goes on once it is back.';
     default: return 'This did not work. On the machine, lem plugin says what is there.';
     }
 }
@@ -69,6 +69,7 @@ const BROKEN = {
     files: "The plugin's files are missing or were changed.",
     record: 'The plugin is there, and Lem has no record of adding it.',
 };
+const DROPPED = 'The connection dropped, so the change may have been made. What is there shows here once the connection is back.';
 const DONE = { Add: 'Added', Update: 'Updated', 'Turn on': 'Turned on', Repair: 'Repaired' };
 const WHAT = 'This plugin for Claude Code shows its sessions in Lem as a conversation.';
 
@@ -179,8 +180,7 @@ const make = (tag, cls, text) => {
 
 /**
  * host: resource() the terminal's id; offer(on) tells the dashboard whether there is something to
- * ask about; closed() gives the keys back; say(text) tells the user something once the dialog
- * is gone.
+ * ask about; closed() gives the keys back.
  */
 export class AgentAsk {
     constructor({ host }) {
@@ -190,6 +190,7 @@ export class AgentAsk {
         this.asks = false;
         this.armed = 0;
         this.acting = false;
+        this.lost = false;
         this.offered = false;
         this.turn = 0;
         this.box = make('dialog', 'lem-ask');
@@ -205,14 +206,18 @@ export class AgentAsk {
         this.box.append(make('h2', '', 'Agent view'), this.body, this.foot);
         this.box.addEventListener('close', () => {
             this.gone();
-            this.host.closed();
+            if (document.hasFocus()) this.host.closed();
+        });
+        // A change that is on its way has an answer, and the dialog stays for it.
+        this.box.addEventListener('cancel', (e) => {
+            if (this.acting) e.preventDefault();
         });
         document.addEventListener('visibilitychange', () => {
             if (this.asks) this.arm();
         });
         // In the capture: before any button's own.
         this.box.addEventListener('keydown', (e) => {
-            if (!this.guard.key(e)) e.preventDefault();
+            if (!this.guard.key(e) || (this.acting && e.key === 'Escape')) e.preventDefault();
         }, true);
         this.box.addEventListener('pointerdown', (e) => this.guard.press(e), true);
         document.body.append(this.box);
@@ -227,15 +232,22 @@ export class AgentAsk {
     gone() {
         this.turn++;
         this.draw([], []);
-        if (this.acting) this.host.say('The change to Claude Code may still be made. Agent view in the menu says what is there.');
         this.acting = false;
+        this.lost = false;
     }
 
     get keys() { return this.box.open; }
     owns(node) { return this.box.open && this.box.contains(node); }
 
     focus() {
-        if (!this.box.contains(document.activeElement)) this.box.focus({ preventScroll: true });
+        if (!this.box.contains(document.activeElement)) this.take();
+    }
+
+    // Onto the dialog, never a button: a key on its way presses nothing, and one that is disabled
+    // swallows keys. Only where this page has the keys already: while the user types in another,
+    // it would take them from there. It gets them when the user is back (term.js).
+    take() {
+        if (document.hasFocus()) this.box.focus({ preventScroll: true });
     }
 
     look(theme) {
@@ -250,6 +262,7 @@ export class AgentAsk {
     connect(swsp) {
         this.stream.swsp = swsp;
         this.stream.ask('state').then((a) => this.offer(a.state !== 'no_claude'), () => this.offer(false));
+        if (this.lost) void this.begin();
     }
 
     offer(on) {
@@ -298,7 +311,8 @@ export class AgentAsk {
     async run(what, digest) {
         const turn = ++this.turn;
         this.box.setAttribute('aria-busy', 'true');
-        for (const b of this.box.querySelectorAll('button[data-acts]')) b.disabled = true;
+        this.take();
+        for (const b of this.foot.children) b.disabled = this.acting || b.dataset.acts === '';
         let answer;
         try {
             answer = await this.stream.ask(what, digest);
@@ -307,6 +321,7 @@ export class AgentAsk {
         }
         if (turn !== this.turn || !this.box.open) return null;
         this.box.removeAttribute('aria-busy');
+        this.lost = answer.error === 'disconnected';
         return answer;
     }
 
@@ -377,13 +392,13 @@ export class AgentAsk {
     }
 
     async act(action, digest, done) {
-        // It is on its way: leaving takes nothing back any more.
         this.acting = true;
-        this.foot.firstChild.textContent = 'Close';
         const a = await this.run(action, digest);
         if (a === null) return;
         this.acting = false;
-        if (a.error === 'changed') {
+        if (this.lost) {
+            this.say(DROPPED);
+        } else if (a.error === 'changed') {
             void this.plan(action, true);
         } else if (a.error !== undefined) {
             this.say(setupFailure(a.error));
@@ -413,8 +428,6 @@ export class AgentAsk {
             return b;
         };
         this.foot.replaceChildren(button(leave, () => this.box.close(), false), ...actions.map(([text, press]) => button(text, press, true)));
-        // On the dialog, never on a button: a key on its way presses nothing. Not while the user is
-        // in another page: it would take the keys from there, and gets them when the user is back.
-        if (this.box.open && document.hasFocus()) this.box.focus({ preventScroll: true });
+        if (this.box.open) this.take();
     }
 }

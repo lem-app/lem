@@ -65,11 +65,15 @@ export async function openAsk(page: Page, f: Frame): Promise<void> {
   await expect(box(f)).toBeVisible();
 }
 
-/** Presses as a person who has read what is there. */
-export async function yes(page: Page, f: Frame, name: string): Promise<void> {
+/** The question has been on the screen for its half second, which runs from when it is drawn. */
+export async function settled(page: Page, f: Frame, name: string): Promise<void> {
   await expect(press(f, name)).toBeEnabled();
-  // On the screen first: the half second runs from there.
   await f.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
   await page.waitForTimeout(600);
+}
+
+/** Presses as a person who has read what is there. */
+export async function yes(page: Page, f: Frame, name: string): Promise<void> {
+  await settled(page, f, name);
   await press(f, name).click();
 }

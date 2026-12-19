@@ -9,7 +9,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { shell } from '../lib/local-link.ts';
 import { addTerminals, resetTerminals, showWorkspace, storeWorkspaces } from '../lib/panes.ts';
 import { HOST_API, RES, activateFrame, hostLog, resourceFrame, signIn } from '../lib/rt.ts';
-import { FOLDER, FRESH, SETTINGS, asked, box, digest, installPlan, menu, openAsk, press, removePlan, setup, yes } from '../lib/setup.ts';
+import { FOLDER, FRESH, SETTINGS, asked, box, digest, installPlan, menu, openAsk, press, removePlan, settled, setup, yes } from '../lib/setup.ts';
 
 test.afterEach(() => setup(null));
 
@@ -77,8 +77,7 @@ test('a scripted click and a key held down add nothing', async ({ page }) => {
   const f = await shell(page);
   const t0 = Date.now();
   await openAsk(page, f);
-  await expect(press(f, 'Add')).toBeVisible();
-  await page.waitForTimeout(600);
+  await settled(page, f, 'Add');
   await press(f, 'Add').evaluate((b: HTMLButtonElement) => {
     b.click();
     b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
@@ -174,7 +173,7 @@ test('a press made before the question is on the screen, or while it is out of s
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v });
       document.dispatchEvent(new Event('visibilitychange'));
     }, state);
-  await page.waitForTimeout(600);
+  await settled(page, f, 'Update');
   await see('hidden');
   await press(f, 'Update').click();
   await see('visible');
@@ -186,18 +185,31 @@ test('a press made before the question is on the screen, or while it is out of s
   expect(await installs()).toEqual(['install a']);
 });
 
-test('once the yes is sent there is no Cancel, and leaving says that it may still be done', async ({ page }) => {
+test('once the yes is sent the dialog stays for the answer', async ({ page }) => {
   await setup({ ...FRESH, install: { ...FRESH.install, wait: 1500 } });
   const f = await shell(page);
-  for (const leave of [() => press(f, 'Close').click(), () => page.keyboard.press('Escape')]) {
-    await openAsk(page, f);
-    await yes(page, f, 'Add');
-    await expect(press(f, 'Add')).toBeDisabled();
-    await expect(press(f, 'Cancel')).toHaveCount(0);
-    await leave();
-    await expect(box(f)).toBeHidden();
-    await expect(f.locator('.lem-note')).toContainText('may still be made');
-  }
+  await openAsk(page, f);
+  await yes(page, f, 'Add');
+  await expect(press(f, 'Cancel')).toBeDisabled();
+  await expect(press(f, 'Add')).toBeDisabled();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  await expect(box(f)).toBeVisible();
+  await expect(box(f)).toContainText('Added.');
+  await page.keyboard.press('Escape');
+  await expect(box(f)).toBeHidden();
+});
+
+test('a connection that drops on the way says so, and shows what is there once it is back', async ({ page }) => {
+  await setup({ ...FRESH, install: { ...FRESH.install, wait: 60000 } });
+  const f = await shell(page);
+  await openAsk(page, f);
+  await yes(page, f, 'Add');
+  await setup({ ...FRESH, state: { state: 'installed', wait: 1000 } });
+  expect((await fetch(`${HOST_API}/restart?do=cut`)).status).toBe(204);
+  await expect(box(f)).toContainText('the change may have been made', { timeout: 60000 });
+  await expect(box(f)).toContainText('It is installed.', { timeout: 60000 });
+  await expect(press(f, 'Close')).toBeEnabled();
 });
 
 test('the words change in one live region, which describes the dialog', async ({ page }) => {

@@ -3755,7 +3755,6 @@ function terminal(frame, trip, early) {
                 resource: () => frame.resourceId,
                 offer: (on) => frame.post({ v: 1, t: 'agent_setup', on }),
                 closed: () => keysIn(),
-                say: (text) => say(text),
             } });
             agentAsk.look(look.theme);
             // The stream may have ended, or become another's, meanwhile.
