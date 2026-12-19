@@ -16,23 +16,25 @@ const SENDING_AFTER = 400;
 // From here the field is as tall as it gets, so it is not measured at every key.
 const MEASURE_UP_TO = 20000;
 
-// The names Claude Code takes for the newest of each family.
-const MODELS = Object.freeze({
-    'claude-code': [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']],
-});
-// [value, label, label where there is little room]. A mode that asks for nothing is shown when the
-// session is in it, and never offered.
+// [label, label where there is little room] of the modes known, to show one in words. What can be
+// chosen is only ever the session's own list.
 const MODES = Object.freeze({
-    'claude-code': [['default', 'Ask before edits', 'Ask'], ['acceptEdits', 'Accept edits', 'Edits'], ['plan', 'Plan', 'Plan']],
+    'claude-code': { default: ['Ask before edits', 'Ask'], acceptEdits: ['Accept edits', 'Edits'], plan: ['Plan', 'Plan'] },
 });
 // The codes that say for sure it did not happen.
 const WHY = Object.freeze({
     failed: 'Not sent',
-    gone: 'Not sent: the session has ended',
+    gone: 'Not sent: the conversation has ended',
     busy: 'Not sent: the session is busy',
+    stopped: 'Not sent. Claude takes messages again once something is typed in the terminal',
     invalid: 'Not sent: the session refused it',
     unsupported: 'Not sent: the session does not take this',
 });
+
+const UNKNOWN = 'May not have been sent';
+
+// A message as the session has it: the engine takes the other control characters out.
+const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
 
 // Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
 export function messageText(value) {
@@ -130,16 +132,22 @@ export function modelName(model) {
     return [m[1], `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}`];
 }
 
-// [value, label, short label] of every choice, and which is the session's.
-export function choices(kind, agent, current) {
-    const known = kind === 'model' ? MODELS : MODES;
-    const list = (Object.hasOwn(known, agent) ? known[agent] : []).map(([v, label, short = label]) => [v, label, short]);
-    if (typeof current !== 'string' || current === '') return { list, at: -1 };
+// given: the session's { models, modes }, each of { name, label }. [value, label, short label] of
+// every choice, which is the session's now, and whether there is any to make.
+export function choices(kind, agent, current, given) {
+    const known = kind === 'mode' && Object.hasOwn(MODES, agent) ? MODES[agent] : {};
+    const words = (v, label) => (Object.hasOwn(known, v) ? known[v] : [label, label]);
+    const named = given?.[kind === 'model' ? 'models' : 'modes'];
+    const list = (Array.isArray(named) ? named : []).filter((c) => typeof c?.name === 'string' && typeof c.label === 'string')
+        .slice(0, MAX_LISTED).map((c) => [c.name, plain(c.label, 60), words(c.name, plain(c.label, 60))[1]]);
+    const offered = list.length > 0;
+    if (typeof current !== 'string' || current === '') return { list, at: -1, offered };
     const [value, label] = kind === 'model' ? modelName(current) : [current, plain(current, 60)];
-    const at = list.findIndex(([v]) => v === value);
-    if (at < 0) return { list: [[current, label, label], ...list], at: 0 };
-    if (kind === 'model' && current !== value) list[at] = [value, label, label];
-    return { list, at };
+    let at = list.findIndex(([v]) => v === current);
+    if (at < 0) at = list.findIndex(([v]) => v === value);
+    if (at < 0) return { list: [[current, ...words(current, label)], ...list], at: 0, offered };
+    if (kind === 'model' && current !== list[at][0]) list[at] = [value, label, label];
+    return { list, at, offered };
 }
 
 const CSS = `
@@ -264,13 +272,15 @@ function button(label, onClick) {
 
 let boxes = 0;
 
-// act(action) resolves to the action's outcome.
+// act(action, sent) resolves to the action's outcome; sent is told the id it went out with, which
+// the session's queue names it by.
 export function createBox({ act }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
     let state = {};
     let commands = [];
+    let given = null;
     let session = null;
     let composing = false;
     // What was sent in mid-composition, until that composition ends or the next begins.
@@ -287,6 +297,7 @@ export function createBox({ act }) {
     const outbox = new Set();
     let queued = [];
     let queueKey = '[]';
+    let epoch = null;
 
     const root = make('div', 'lem-box');
     root.setAttribute('role', 'group');
@@ -338,10 +349,10 @@ export function createBox({ act }) {
         note.hidden = text === '';
     }
 
-    function ask(action) {
+    function ask(action, sent) {
         let p;
         try {
-            p = Promise.resolve(act(action));
+            p = Promise.resolve(act(action, sent));
         } catch (e) {
             p = Promise.reject(e);
         }
@@ -405,21 +416,25 @@ export function createBox({ act }) {
     }
 
     function post(text, action) {
-        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null };
+        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false, epoch, lost: false, came: false };
         outbox.add(entry);
         entry.node.hidden = true;
         entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
         rows.append(entry.node);
         entry.timer = setTimeout(() => {
-            entry.node.hidden = false;
+            entry.node.hidden = entry.queued;
             render();
         }, SENDING_AFTER);
         render();
-        void ask(action).then((o) => {
+        void ask(action, (id) => { entry.id = id; }).then((o) => {
             clearTimeout(entry.timer);
             if (gone) return;
-            const why = o.code === 'unknown' ? 'May not have been sent' : WHY[o.code];
-            if (o.ok) drop(entry);
+            if (o.code === 'unknown' && waits(entry)) {
+                entry.lost = true;
+                return;
+            }
+            const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
+            if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry);
             else if (o.code !== 'unknown' && field.value === '' && !composing) {
                 drop(entry);
                 setField(text);
@@ -434,8 +449,23 @@ export function createBox({ act }) {
         render();
     }
 
+    // A message sent from a Lem page is in the conversation. That alone says that one whose answer
+    // was lost has come; one that still has its answer ahead takes the words first, so that they
+    // never stand for another with the same ones.
+    function came(text) {
+        const same = [...outbox].filter((x) => !x.came && asTaken(messageText(x.text)) === asTaken(text));
+        const entry = same.find((x) => x.again === null && !x.lost) ?? same.find((x) => x.again === null || x.unsure);
+        if (entry === undefined) return;
+        if (entry.again === null) entry.came = true;
+        else {
+            if (said.textContent === UNKNOWN) said.textContent = '';
+            drop(entry);
+        }
+    }
+
     // Nothing is sent again but by the user's press.
     function choose(entry, why) {
+        entry.unsure = why === UNKNOWN;
         entry.again = button('Send again', () => {
             if (!outbox.has(entry)) return;
             const action = messageAction(messageText(entry.text), can, commands);
@@ -508,10 +538,10 @@ export function createBox({ act }) {
             });
         });
         function draw() {
-            const { list: all, at: current } = choices(kind, agent(), state[kind]);
+            const { list: all, at: current, offered: any } = choices(kind, agent(), state[kind], given);
             const mine = wanted === null ? -1 : all.findIndex(([v]) => v === wanted);
             const i = mine >= 0 ? mine : current;
-            const offered = can.has('set') && all.length > 1;
+            const offered = can.has('set') && any && all.length > 1;
             pick.hidden = !offered;
             fact.hidden = offered || i < 0;
             const [, name, small] = all[i] ?? ['', label, label];
@@ -632,7 +662,8 @@ export function createBox({ act }) {
         const held = field.value !== '' || document.activeElement === field;
         // A field with a draft or the keys in it stays, whatever the session takes now: taken away
         // in mid-word, the rest of the word would go elsewhere.
-        root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt', 'set'].some((a) => can.has(a));
+        root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt'].some((a) => can.has(a))
+            && !(can.has('set') && given !== null);
         const wasHidden = field.hidden;
         field.hidden = !writable() && !held;
         if (wasHidden && !field.hidden) grow();
@@ -656,8 +687,33 @@ export function createBox({ act }) {
         percent.textContent = `${used}%`;
     }
 
+    // Whether the session itself says that it has this one waiting.
+    function waits(entry) {
+        return entry.id !== null && entry.epoch === epoch && Array.isArray(state.queue) && state.queue.some((x) => x?.id === entry.id);
+    }
+
     function drawQueue() {
-        const q = (Array.isArray(state.queue) ? state.queue : []).filter((x) => typeof x?.text === 'string').map((x) => plain(x.text));
+        const all = (Array.isArray(state.queue) ? state.queue : []).filter((x) => typeof x?.text === 'string');
+        // One sent from here is shown as queued and no longer as on its way, for as long as it
+        // waits: its answer comes only when its turn does.
+        for (const entry of [...outbox]) {
+            if (waits(entry)) {
+                // The same words were another's.
+                entry.came = false;
+                if (entry.again !== null && !entry.unsure) continue;
+                // It came, though the connection was lost before its answer.
+                if (entry.again !== null) entry.lost = true;
+                entry.again = null;
+                entry.queued = true;
+                entry.node.hidden = true;
+            } else if (entry.lost) {
+                entry.lost = false;
+                // Out of the queue is taken or refused, and the answer that tells them apart is lost.
+                if (entry.came) drop(entry);
+                else choose(entry, UNKNOWN);
+            }
+        }
+        const q = all.map((x) => plain(x.text));
         const key = JSON.stringify(q);
         if (key === queueKey) return;
         queueKey = key;
@@ -723,6 +779,8 @@ export function createBox({ act }) {
         update(next) {
             if (next.can !== undefined) can = new Set(Array.isArray(next.can) ? next.can : []);
             if (next.session !== undefined) session = next.session;
+            if (next.choices !== undefined) given = next.choices;
+            if (next.epoch !== undefined) epoch = next.epoch;
             if (next.commands !== undefined) commands = cleanCommands(next.commands);
             if (next.state !== undefined) {
                 state = next.state !== null && typeof next.state === 'object' ? next.state : {};
@@ -733,7 +791,10 @@ export function createBox({ act }) {
             listUpdate();
             render();
         },
+        came,
         focus,
+        // Whether the user is at a message: a draft, or the keys in the field.
+        get writing() { return field.value !== '' || document.activeElement === field; },
         destroy() {
             gone = true;
             for (const entry of outbox) clearTimeout(entry.timer);

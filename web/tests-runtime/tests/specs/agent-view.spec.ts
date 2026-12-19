@@ -137,7 +137,9 @@ test('planted HTML, links and hidden characters are text, and nothing of it leav
   await expect(units(f)).toHaveCount(8);
   const shut = f.locator('.lem-agent-line[aria-expanded="false"]');
   while ((await shut.count()) > 0) await shut.first().click();
-  expect(await view(f).locator('img, script, style, iframe, svg, object, embed, form, input, .lem-agent-unit[style], .lem-agent-unit [style], [href], [src], [id]').count()).toBe(0);
+  // The message box draws its own icons and ids; nothing that loads or leads anywhere is in it either.
+  expect(await view(f).locator('img, script, style, iframe, object, embed, form, input, .lem-agent-unit[style], .lem-agent-unit [style], [href], [src]').count()).toBe(0);
+  expect(await view(f).locator('svg, [id]').evaluateAll((all) => all.filter((e) => e.closest('.lem-box') === null).length)).toBe(0);
   expect(await f.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   const text = (await view(f).textContent()) ?? '';
   expect(text).toContain('<img src="https://evil.test/x.png"');
@@ -168,11 +170,11 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   });
   await expect.poll(async () => { const a = await middle(); await page.waitForTimeout(100); return JSON.stringify(a) === JSON.stringify(await middle()); }).toBe(true);
   const before = await middle();
-  await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n`.repeat(40))));
+  await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n\n`.repeat(40))));
   await expect(f.locator('.lem-agent-down')).toHaveText('3 new');
   // Many small pieces, each a chance to be a part of a pixel off.
   for (let i = 0; i < 25; i++) {
-    await agent.say(delta('n2', 'more\n'));
+    await agent.say(delta('n2', 'more\n\n'));
     await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   }
   const after = await middle();
@@ -185,12 +187,38 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   await page.keyboard.press('End');
   await expect(f.locator('.lem-agent-down')).toBeHidden();
   await layoutButton(f, 'Terminal').click();
-  await agent.say(...[3, 4].map((i) => says(`n${i}`, `new ${i}\n`.repeat(60))));
+  await agent.say(...[3, 4].map((i) => says(`n${i}`, `new ${i}\n\n`.repeat(60))));
   await layoutButton(f, 'Agent').click();
   await expect(units(f).last()).toContainText('new 4');
   await expect.poll(async () => Math.abs((await top('new 3')) - 12)).toBeLessThan(3);
   await page.keyboard.press('Home');
   await expect(units(f).first()).toContainText('message 0');
+});
+
+test('long messages are drawn a few at a time, as the view opens and as it is scrolled', async ({ page }) => {
+  const long = 'a *b* `c` [d](https://e.com) \n'.repeat(700);
+  await agent.session();
+  await agent.say(...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}\n\n${long}`)));
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  // All that is ever drawn: what is too far is taken away again before a frame shows it.
+  await f.evaluate(() => {
+    const w = window as unknown as { drawn: number };
+    w.drawn = 0;
+    new MutationObserver((l) => { for (const m of l) w.drawn += m.addedNodes.length; }).observe(document.querySelector('.lem-agent-units')!, { childList: true });
+  });
+  const drawn = () => f.evaluate(() => (window as unknown as { drawn: number }).drawn);
+  await layoutButton(f, 'Agent').click();
+  await expect(units(f).last()).toContainText('message 59');
+  await expect.poll(drawn).toBeGreaterThan(0);
+  expect(await drawn()).toBeLessThanOrEqual(4);
+  await f.evaluate(() => {
+    document.querySelector('.lem-agent-scroll')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+  });
+  await expect(units(f).first()).toContainText('message 0');
+  await expect(units(f).first()).toBeInViewport();
+  expect(await drawn()).toBeLessThanOrEqual(8);
 });
 
 test('a conversation of 4,000 items opens at once, drawing only what is near', async ({ page }, info) => {
@@ -271,6 +299,19 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
   expect(down.seen).toEqual([...down.seen].sort((a, b) => a - b));
 });
 
+/** Closes the page's connection; the next one waits for the call of what this returns. */
+async function away(page: Page, f: Frame): Promise<() => void> {
+  let back = () => {};
+  const held = new Promise<void>((r) => { back = r; });
+  await page.route('**/v1/connections', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await closeConnections(page);
+  await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+  return back;
+}
+
 test('a stream lost goes on from where it was; a new epoch is taken whole', async ({ page }) => {
   await agent.session();
   await agent.say(says('a', 'one', false), says('b', 'two'));
@@ -285,9 +326,11 @@ test('a stream lost goes on from where it was; a new epoch is taken whole', asyn
   await agent.say(says('d', 'four'));
   await expect(units(f)).toHaveText(['one more', 'two', 'three', 'four']);
   // The whole connection gone and back.
-  t0 = Date.now();
-  await closeConnections(page);
+  // What is said meanwhile comes on the new stream only: the old connection could still bring it,
+  // and what follows would meet no stream.
+  const back = await away(page, f);
   await agent.say(says('e', 'five'));
+  back();
   await expect(units(f)).toHaveText(['one more', 'two', 'three', 'four', 'five'], { timeout: 60_000 });
   expect(await layout(f)).toBe('agent');
   // Switched off: nothing of it stays, and it is not asked for again.
@@ -296,6 +339,21 @@ test('a stream lost goes on from where it was; a new epoch is taken whole', asyn
   await expect(f.locator('.lem-agent-bar')).toBeHidden();
   await expect(f.locator('.xterm')).toBeVisible();
   expect(await f.locator('body').textContent()).not.toContain('five');
+  expect(await agent.opens(t0)).toEqual([]);
+});
+
+test('switched off while the connection was away, nothing of the conversation stays', async ({ page }) => {
+  await agent.session();
+  await agent.say(says('a', 'one'));
+  const f = await opened(page);
+  await expect(units(f)).toHaveText(['one']);
+  const back = await away(page, f);
+  const t0 = Date.now();
+  await agent.off();
+  back();
+  await expect(f.locator('.lem-agent-bar')).toBeHidden({ timeout: 60_000 });
+  await expect(f.locator('.xterm')).toBeVisible();
+  await expect(units(f)).toHaveCount(0);
   expect(await agent.opens(t0)).toEqual([]);
 });
 
@@ -418,7 +476,7 @@ test('beside the terminal, a copy is of what was selected in the conversation', 
   const f = await opened(page);
   await layoutButton(f, 'Both').click();
   await f.locator('.xterm').dblclick({ position: { x: 20, y: 8 } });
-  await units(f).last().locator('.lem-agent-plain').dblclick({ position: { x: 20, y: 10 } });
+  await units(f).last().locator('.lem-md').dblclick({ position: { x: 20, y: 10 } });
   await f.evaluate(() => {
     window.addEventListener('copy', (e) => { (window as unknown as { __copy: unknown }).__copy = [e.defaultPrevented, String(getSelection())]; });
   });
@@ -573,11 +631,12 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
   },
   'both, with a field of the conversation in use': async (page) => {
     await page.setViewportSize({ width: 1600, height: 900 });
+    await agent.can('send');
+    await agent.session();
     const f = await opened(page);
     await layoutButton(f, 'Both').click();
     await f.locator('.xterm').click();
-    await f.evaluate(() => document.querySelector('.lem-agent-box')?.append(document.createElement('textarea')));
-    await f.locator('.lem-agent-box textarea').click();
+    await f.locator('.lem-box-field').click();
     return f;
   },
 };
@@ -676,7 +735,7 @@ test('thinking with nothing said takes no place and is not counted', async ({ pa
   await expect(units(f).last()).toContainText('Answer 999');
   // Back at the first new words, though a thinking came before them.
   await layoutButton(f, 'Terminal').click();
-  await agent.say(think('t'), says('n0', 'new 0\n'.repeat(60)), says('n1', 'new 1\n'.repeat(60)), think('tt'));
+  await agent.say(think('t'), says('n0', 'new 0\n\n'.repeat(60)), says('n1', 'new 1\n\n'.repeat(60)), think('tt'));
   await layoutButton(f, 'Agent').click();
   const first = units(f).filter({ hasText: 'new 0' });
   await expect.poll(() => first.evaluate((u) => Math.abs(u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12))).toBeLessThan(5);
@@ -752,17 +811,16 @@ test.describe('on a phone', () => {
     const f = await terminal(page);
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
-    const bar = f.locator('.lem-agent-bar');
-    expect((await bar.boundingBox())?.height).toBe(44);
-    expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
-    await expect(layoutButton(f, 'Both')).toBeHidden();
+    // The pane's own row has the switch.
+    await expect(f.locator('.lem-agent-bar')).toBeHidden();
+    const chosen = (name: string) => paneHead(page, RES.termA).getByRole('button', { name, exact: true });
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(f.locator('.lem-keybar')).toBeHidden();
     await activateFrame(page, f, { tap: true });
     const t0 = Date.now();
-    await layoutButton(f, 'Terminal').tap();
+    await chosen('Terminal').tap();
     await expect(f.locator('.xterm')).toBeVisible();
-    await layoutButton(f, 'Agent').tap();
+    await chosen('Agent').tap();
     await expect(view(f)).toBeVisible();
     expect(await resizes(t0)).toEqual([]);
   });

@@ -49,6 +49,8 @@ export const agent = {
 
 export const at = 1797590520000;
 export const user = (id: string, text: string): Event => ({ kind: 'message', id, at, role: 'user', text, done: true, source: 'terminal' });
+/** Sent from a Lem page. */
+export const sent = (id: string, text: string): Event => ({ ...user(id, text), source: 'lem' });
 export const says = (id: string, text: string, done = true): Event => ({ kind: 'message', id, at, role: 'assistant', text, done });
 export const delta = (id: string, text: string): Event => ({ kind: 'delta', id, text });
 export const tool = (id: string, name: string, input: unknown, more: object = {}): Event => ({ kind: 'tool', id, at, name, input, state: 'running', ...more });

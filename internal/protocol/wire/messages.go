@@ -1022,6 +1022,22 @@ type FrameAgentSetup struct {
 	On bool `json:"on"`
 }
 
+type FrameAgent struct {
+	FrameEnvelope
+	State  string `json:"state"`
+	Layout string `json:"layout"`
+}
+
+type FrameAgentBar struct {
+	FrameEnvelope
+	On bool `json:"on"`
+}
+
+type FrameAgentLayout struct {
+	FrameEnvelope
+	Layout string `json:"layout"`
+}
+
 type FrameWheel struct {
 	FrameEnvelope
 	X     int   `json:"x"`

@@ -8,13 +8,15 @@
 // and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
 // U+FFFD, so a command reads as it would run.
 
+import { createBox } from './agent-box.js';
 import { AgentStream } from './agent-stream.js';
+import { markdown } from './markdown.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some.
-export const VIEW = Object.freeze({ first: 60, before: 10, more: 20, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 
@@ -153,8 +155,7 @@ function button(cls, text, press) {
     return b;
 }
 
-// Words that may grow, as they are. The fixed Markdown renderer has the same members (el,
-// append), and goes in its place through AgentView's `words`.
+// Words that may grow, as they are; markdown() has the same members.
 export function plainWords() {
     const el = make('div', 'lem-agent-plain');
     const node = document.createTextNode('');
@@ -194,6 +195,10 @@ function textInto(box, text, keep) {
     clipped(pre, lines.length, (from, to) => document.createTextNode(`${from > 0 ? '\n' : ''}${lines.slice(from, to).join('\n')}`), keep);
 }
 
+// Of one message's words on the page. A block that grows is made and laid out again whole, and the
+// terminal beside it stands still meanwhile.
+const WORD_NODES = 12000;
+
 const CUT = 'Shortened here. The terminal has all of it.';
 
 // The items in the order they are shown, some of them together: `units`, each one element on the
@@ -211,19 +216,16 @@ class Lane {
 
 // host: what the terminal's page does for the view.
 //   resource()            the terminal's id
-//   link(address)         the address a link may open, null for none
-//   openLink(href, event) asks about a link that was pressed
+//   link(address), open(href, event)   markdown()'s, with the terminal page's own rules
 //   focusTerminal()       gives the terminal the keys, after a press
 //   grid(node)            whether it is of the terminal's grid
 //   bare(px)              whether the grid shows nothing in its last px
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
+//   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
 export class AgentView {
-    constructor({ host, words = plainWords, createBox = null }) {
+    constructor({ host }) {
         this.host = host;
-        this.words = words;
-        this.createBox = createBox;
-        this.box = null;
         this.stream = new AgentStream({ resource: host.resource, changed: (w) => this.changed(w), gone: () => this.gone() });
         this.main = new Lane();
         this.lanes = new Map();
@@ -241,6 +243,7 @@ export class AgentView {
         this.drawn = false;
         this.ended = false;
         this.present = false;
+        this.retold = false;
         this.opened = false;
         this.endTimer = 0;
         this.askTimer = 0;
@@ -249,7 +252,13 @@ export class AgentView {
         this.peek = false;
         // The user's last press was on the grid, or on what leads to it.
         this.taken = false;
+        // The layout was changed from outside the frame, with no press in it.
+        this.turned = false;
+        // The pane's own bar shows what this one does.
+        this.there = false;
+        this.told = 'none none';
         this.placing = 0;
+        this.restTimer = 0;
         this.layout = null;
         this.onScreen = true;
         this.choice = null;
@@ -312,7 +321,10 @@ export class AgentView {
             if (this.owns(e.target)) this.take(false);
             else if (this.host.grid(e.target)) this.take(true);
         }, true);
-        document.addEventListener('focusin', (e) => { if (this.owns(e.target)) this.take(false); }, true);
+        document.addEventListener('focusin', (e) => {
+            if (this.owns(e.target)) this.take(false);
+            else if (this.layout === 'both') this.host.laid();
+        }, true);
         document.addEventListener('visibilitychange', () => this.showing());
         new IntersectionObserver((seen) => {
             this.onScreen = seen[seen.length - 1].isIntersecting;
@@ -328,10 +340,8 @@ export class AgentView {
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);
         room();
-        if (this.createBox !== null) {
-            this.box = this.createBox({ act: (a) => this.stream.act(a), copy: (t) => this.host.copy(t) });
-            this.boxEl.append(this.box.element);
-        }
+        this.box = createBox({ act: (action, sent) => this.stream.act(action, sent) });
+        this.boxEl.append(this.box.element);
     }
 
     // --- The terminal's page ---
@@ -348,10 +358,11 @@ export class AgentView {
     // Whether the terminal is out of sight behind the conversation.
     get front() { return this.layout === 'agent'; }
     // Whether the frame's keys are the view's.
-    get keys() { return this.front || (this.layout === 'both' && !this.taken); }
+    // A finger that scrolls the grid is a press there, and leaves the keys in the view's own field.
+    get keys() { return this.front || (this.layout === 'both' && (!this.taken || this.pane.contains(document.activeElement))); }
     // While the conversation is shown, or the agent asks in the terminal, only the user's own
     // press gives the terminal the keys: one typed blindly could be the answer.
-    get holds() { return this.keys || (this.layout === 'asking' && !this.taken); }
+    get holds() { return this.keys || ((this.layout === 'asking' || (this.turned && this.layout === 'terminal')) && !this.taken); }
     take(taken) {
         if (this.taken === taken) return;
         this.taken = taken;
@@ -361,8 +372,9 @@ export class AgentView {
     }
     focus() {
         // A field's focus raises a phone's keyboard, which only a press on it may.
-        if (this.box !== null && !matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
-        else if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
+        if (!matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
+        // It takes none where the session takes no messages.
+        if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
     }
     // Any colour is one the page has checked; each goes into a property, none into style text.
     look(theme) {
@@ -381,6 +393,25 @@ export class AgentView {
     // --- The layout ---
 
     choose(layout) {
+        this.turned = false;
+        this.set(layout);
+        this.lay();
+        this.giveKeys();
+    }
+
+    // Asked for by the pane's own bar, outside the frame: a layout and no keys. The terminal has
+    // them at a press on its grid, as while the agent asks.
+    turn(layout) {
+        // Pressed where it is already: whoever types there goes on.
+        if (this.layout === null || (layout === 'terminal' && this.layout === 'terminal')) return;
+        this.turned = true;
+        this.taken = false;
+        this.set(layout);
+        this.lay();
+        this.host.laid();
+    }
+
+    set(layout) {
         this.choice = layout;
         this.peek = false;
         this.dismissed = this.asks;
@@ -389,8 +420,6 @@ export class AgentView {
         } catch (e) {
         }
         if (this.ended && layout === 'terminal') this.present = false;
-        this.lay();
-        this.giveKeys();
     }
 
     peekTerminal() {
@@ -420,20 +449,48 @@ export class AgentView {
         for (const [l, b] of this.buttons) b.setAttribute('aria-pressed', String(l === pressed));
         this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
         this.askOpen.hidden = next === 'both';
+        this.tell();
         if (next === was) return;
         if (next === 'asking') this.putAsk();
         // Leaving the terminal: what lies over its grid goes with it.
         if (next === 'agent') this.host.leaveTerminal();
         // Asked before the terminal is hidden, which takes the keys from it.
         const had = document.hasFocus() && (next === 'agent' || next === 'both') && !this.owns(document.activeElement);
-        if (next === null) delete document.body.dataset.agent;
-        else document.body.dataset.agent = next;
-        this.bar.hidden = next === null;
+        if (next === null) {
+            // The press was of that session: the next one finds the user typing in the terminal.
+            this.turned = false;
+            delete document.body.dataset.agent;
+        } else document.body.dataset.agent = next;
         this.pane.hidden = next === null || next === 'terminal';
         // Keys the frame has already stay in it; a frame without them never takes them here.
-        if (had) this.focus();
+        // Not in the box: no press asked for that, and an Enter meant for the terminal would send
+        // the draft.
+        if (had) this.scroller.focus({ preventScroll: true });
         this.host.laid();
         this.showing();
+    }
+
+    // On a phone the pane's bar can show the state and the switch, and the conversation has the
+    // room. This bar goes only once that one says it shows them, and is back before it goes.
+    tell() {
+        const small = this.layout !== null && innerWidth < 600 && matchMedia('(pointer: coarse)').matches;
+        const layout = !small ? 'none' : this.layout === 'terminal' ? 'terminal' : 'agent';
+        const state = !small ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
+        if (`${state} ${layout}` !== this.told) {
+            this.told = `${state} ${layout}`;
+            this.host.tell(Object.hasOwn(STATUS_WORDS, state) || ['ended', 'reconnecting'].includes(state) ? state : 'none', layout);
+        }
+        const there = small && this.there;
+        // Keys the bar had stay in the frame, and go to no one else with it.
+        const had = there && document.hasFocus() && this.bar.contains(document.activeElement);
+        this.bar.hidden = this.layout === null || there;
+        document.body.classList.toggle('lem-agent-barless', there);
+        if (had && this.keys) this.focus();
+    }
+
+    barThere(on) {
+        this.there = on;
+        this.tell();
     }
 
     // Over what is not the question: a dialog is the last thing on the screen, so the bar is
@@ -458,26 +515,37 @@ export class AgentView {
         this.stream.forget();
         this.reset();
         this.unitsEl.replaceChildren();
+        // What the user wrote there is theirs, and stays.
+        this.box.update({ can: [], state: null, commands: [], session: null, epoch: null });
         this.lay();
     }
 
     // --- What the session says ---
 
     changed(what) {
-        if (what === 'reset') this.reset();
-        else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
-        else if (typeof what === 'object') this.put(what.item, what.fresh);
-        if (what === 'ready') this.ready();
+        if (what === 'reset') {
+            this.reset();
+            this.retold = true;
+        } else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
+        else if (typeof what === 'object') {
+            this.put(what.item, what.fresh);
+            // Told from the start again, the same words may be of long ago.
+            if (what.fresh && !this.retold && what.item.role === 'user' && what.item.source === 'lem') this.box.came(what.item.text);
+        }
+        if (what === 'ready') {
+            this.retold = false;
+            this.ready();
+        }
         if (what === 'end') this.finish();
         if (typeof what === 'string') this.say();
         this.asked();
         if (!this.model.loading) this.soon();
-        if (typeof what === 'string' && what !== 'link' && what !== 'end') this.tellBox();
+        if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
     }
 
     tellBox() {
         const { can, state, commands, session } = this.model;
-        this.box?.update({ can, state, commands, session });
+        this.box.update({ can: this.ended ? [] : can, state, commands, session, epoch: this.stream.epoch });
     }
 
     ready() {
@@ -517,6 +585,7 @@ export class AgentView {
         this.name.textContent = session === null && !this.ended ? '' : AGENT_NAMES.get(session?.agent) ?? (this.ended ? this.name.textContent : 'Agent');
         this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
         this.status.dataset.status = this.ended || !this.stream.live ? '' : state?.status ?? '';
+        this.tell();
     }
 
     // The agent waits for what no item shows. A moment is given to an item on its way.
@@ -540,6 +609,9 @@ export class AgentView {
                 // Asked again at the ready.
                 if (this.model.loading) return;
                 this.asks = this.model.asking && !this.ended;
+                // Not from under someone's hands: what they write goes on, with a way to the
+                // terminal over it.
+                if (this.asks && this.box.writing) this.dismissed = true;
                 this.lay();
             }, VIEW.askWait);
         }
@@ -590,7 +662,7 @@ export class AgentView {
             const lane = this.laneOf(item.agent);
             lane.steps++;
             const last = lane.units[lane.units.length - 1];
-            const kind = item.kind === 'tool' ? (quiet(item.name) ? 'quiet' : 'tool') : item.kind === 'message' && item.role === 'thinking' ? 'thinking' : item.kind;
+            const kind = item.kind === 'tool' ? (quiet(item.name) ? 'quiet' : 'tool') : item.kind === 'message' && (item.role === 'thinking' || item.role === 'summary') ? item.role : item.kind;
             if (kind === 'quiet' && last?.kind === 'quiet') unit = last;
             else {
                 unit = { kind, ids: [], lane, el: null };
@@ -679,15 +751,33 @@ export class AgentView {
         this.drawn = true;
         this.dirty.clear();
         for (const u of units.slice(this.a, this.b)) u.el = null;
-        this.a = Math.max(0, Math.min(at - VIEW.before, units.length - VIEW.first));
-        this.b = Math.min(units.length, this.a + VIEW.first);
+        this.a = at < units.length ? at : this.step(units.length, -1);
+        this.b = at < units.length ? this.step(at, 1) : units.length;
         this.padTo(0);
         this.unitsEl.replaceChildren(...units.slice(this.a, this.b).map((u) => this.draw(u)));
         this.scroller.scrollTop = 0;
-        if (at < units.length) this.toTop(units[at]);
+        if (at < units.length) {
+            // Too little may be below it yet for it to be at the top: in sight first, or fill
+            // would take it away as too far, and then at its place.
+            this.toTop(units[at]);
+            this.fill();
+            this.toTop(units[at]);
+        }
         this.stick = this.atEnd();
         this.fill();
         this.settle();
+    }
+
+    // How far to draw from i in one go, before what came of it is measured: one at least, and only
+    // so many words, which take their time.
+    step(i, by) {
+        const units = this.main.units;
+        let words = 0;
+        for (let n = 0; n < VIEW.more && words < VIEW.words && (by > 0 ? i < units.length : i > 0); n++, i += by) {
+            const unit = units[by > 0 ? i : i - 1];
+            if (unit.kind === 'message') words += this.model.items.get(unit.ids[0]).text.length;
+        }
+        return i;
     }
 
     toTop(unit) {
@@ -738,8 +828,29 @@ export class AgentView {
         }
         const units = this.main.units;
         const draw = () => {
-            for (const u of this.dirty) if (u.el !== null) this.update(u);
+            const later = [];
+            for (const u of this.dirty) {
+                if (u.el === null) continue;
+                const from = performance.now();
+                if (u.rest > from) {
+                    later.push(u);
+                    continue;
+                }
+                this.update(u);
+                void u.el.offsetHeight;
+                // A long one that grows is made and laid out again whole: it takes a fifth of the
+                // time at most, and the terminal beside it the rest.
+                const now = performance.now();
+                u.rest = now + 4 * (now - from);
+            }
             this.dirty.clear();
+            for (const u of later) this.dirty.add(u);
+            if (later.length > 0 && this.restTimer === 0) {
+                this.restTimer = setTimeout(() => {
+                    this.restTimer = 0;
+                    this.soon();
+                }, Math.min(...later.map((u) => u.rest)) - performance.now());
+            }
             if (this.stick && this.b < units.length) {
                 this.unitsEl.append(...units.slice(this.b).map((u) => this.draw(u)));
                 this.b = units.length;
@@ -767,12 +878,12 @@ export class AgentView {
             units[i].el = null;
         };
         while (this.a > 0 && s.top - rect(this.a).top < near) {
-            const from = Math.max(0, this.a - VIEW.more);
+            const from = this.step(this.a, -1);
             this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u)));
             this.a = from;
         }
         while (this.b < units.length && rect(this.b - 1).bottom - s.bottom < near) {
-            const to = Math.min(units.length, this.b + VIEW.more);
+            const to = this.step(this.b, 1);
             this.hold(this.firstInSight(), () => {
                 const end = rect(this.b - 1).bottom;
                 this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u)));
@@ -867,7 +978,7 @@ export class AgentView {
         else this.fold(unit, items);
     }
 
-    newWords() { return this.words({ link: (to) => this.host.link(to), open: (href, e) => this.host.openLink(href, e) }); }
+    newWords() { return markdown({ link: this.host.link, open: this.host.open, nodes: WORD_NODES }); }
 
     // Adds what is new to words already on the page, or makes them again where they changed.
     grow(unit, into, text, form) {
@@ -880,6 +991,7 @@ export class AgentView {
             unit.form = { ...f, words };
         }
         unit.form.text = text;
+        if (unit.form.words.cut === true) this.cutNote(unit, true);
     }
 
     message(unit, item) {
@@ -924,7 +1036,7 @@ export class AgentView {
         unit.opened ??= change;
         const lane = unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(item.id) : undefined;
         const steps = lane?.steps ?? 0;
-        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'thinking' ? 'Thinking'
+        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'thinking' ? 'Thinking' : unit.kind === 'summary' ? 'Conversation compacted'
             : unit.kind === 'quiet' ? quietLabel(items, cwd) : toolLabel(item, cwd);
         f.meta.replaceChildren();
         const say = (cls, text) => f.meta.append(make('span', cls, text));
@@ -950,7 +1062,7 @@ export class AgentView {
         f.body.hidden = !unit.opened;
         if (!unit.opened) return;
         const items = this.items(unit);
-        if (unit.kind === 'thinking') {
+        if (unit.kind === 'thinking' || unit.kind === 'summary') {
             this.grow(unit, f.body, items[0].text, () => this.newWords());
             return;
         }

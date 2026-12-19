@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/screen"
@@ -1526,7 +1525,7 @@ func (t *term) sized(a *sizeAsk, wasCols, wasRows uint16) {
 		return
 	}
 	if err == nil {
-		if err = t.srv.setsize(t.pty, &pty.Winsize{Rows: a.rows, Cols: a.cols}); err != nil {
+		if err = t.srv.setsize(t.pty, &unix.Winsize{Row: a.rows, Col: a.cols}); err != nil {
 			back, alive := ask(wasCols, wasRows)
 			if !alive {
 				return
@@ -1576,7 +1575,7 @@ func (t *term) holdSize(cols, rows, wasCols, wasRows uint16) {
 	if ws, err := getWinsize(t.pty); err != nil || ws.Col != wasCols || ws.Row != wasRows {
 		return
 	}
-	if err := t.srv.setsize(t.pty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+	if err := t.srv.setsize(t.pty, &unix.Winsize{Row: rows, Col: cols}); err != nil {
 		t.srv.logf("holder: %s: the size %dx%d was undone and is refused now: %v", t.id, cols, rows, err)
 	}
 }
@@ -1586,17 +1585,17 @@ var signals = map[string]syscall.Signal{
 	"TERM": syscall.SIGTERM, "KILL": syscall.SIGKILL,
 }
 
-// setWinsize sets the size of the program's terminal. Not pty.Setsize, which takes the file's
-// number by Fd(): the terminal can end and the file be closed before that number is used, and
+// setWinsize sets the size of the program's terminal. Not by the number that
+// Fd() gives: the terminal can end and the file be closed before that number is used, and
 // the number is then nobody's, or another terminal's.
-func setWinsize(f *os.File, ws *pty.Winsize) error {
+func setWinsize(f *os.File, ws *unix.Winsize) error {
 	rc, err := f.SyscallConn()
 	if err != nil {
 		return err
 	}
 	var serr error
 	if err := rc.Control(func(fd uintptr) {
-		serr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Row: ws.Rows, Col: ws.Cols, Xpixel: ws.X, Ypixel: ws.Y})
+		serr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, ws)
 	}); err != nil {
 		return err
 	}

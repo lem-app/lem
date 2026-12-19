@@ -5,10 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
-import { L, apane, app, layoutOf, machine, pid, row, shareId, tpane, wid } from '@/test-layout';
+import { L, apane, app, layoutOf, machine, pid, row, shareId, terminal, tpane, wid } from '@/test-layout';
+import { mergeLayouts } from './layout/merge';
 import { leaf, panesOf, split, type Layout } from './layout/model';
 import { writeElsewhere } from './persist';
-import { Workspaces } from './workspace';
+import { shareItem, Workspaces } from './workspace';
+import { V2 } from './workspace-format';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -256,6 +258,83 @@ describe('openShared: one pane per shared resource', () => {
   });
 });
 
+describe('one terminal opened on two pages before either read the other', () => {
+  const T = shareItem(share({ role: 'terminal.typist', resource: terminal(1) }), 'shell');
+  const open = (ws: Workspaces) => ws.open(machine(1), 'nas', T);
+
+  it('the merge keeps the frame each has', async () => {
+    const [one, two] = [workspaces(), workspaces()];
+    await open(one);
+    const id = await open(two);
+    const t = tabOf(two, id);
+    const merged = mergeLayouts(V2.empty, two.toLayout(), one.toLayout()).layout;
+    two.adoptLayout(merged);
+    expect(merged.panes).toHaveLength(1);
+    expect(tabOf(two, merged.panes[0]?.id ?? '')).toBe(t);
+    expect(t?.conn?.close).not.toHaveBeenCalled();
+  });
+
+  it('an app and a shared terminal have an ID of their own on each page', async () => {
+    const [one, two] = [workspaces(), workspaces()];
+    const A = shareItem(share(), 'grafana');
+    expect(await one.open(machine(1), 'nas', A)).not.toBe(await two.open(machine(1), 'nas', A));
+    const s = share({ id: shareId(3), role: 'terminal.typist', resource: terminal(4) });
+    const names = { label: 'shell', machine: "Owner's nas", owner: 'Owner' };
+    expect(await one.openShared(s, names)).not.toBe(await two.openShared(s, names));
+  });
+
+  it('closed and opened again it is another pane, which a close stored elsewhere leaves alone', async () => {
+    const ws = workspaces();
+    const was = await open(ws);
+    const stored = ws.toLayout();
+    ws.close(was);
+    const id = await open(ws);
+    expect(id).not.toBe(was);
+    ws.adoptLayout(mergeLayouts(stored, ws.toLayout(), V2.empty).layout);
+    expect(tabOf(ws, id)?.conn?.close).not.toHaveBeenCalled();
+  });
+
+  it('so is one that came from the other page, closed and opened again here', async () => {
+    const [one, two] = [workspaces(), workspaces()];
+    const was = await open(one);
+    two.adoptLayout(one.toLayout());
+    two.close(was);
+    expect(await open(two)).not.toBe(was);
+  });
+
+  it.each(['the same ID', 'another ID'])(
+    'adopted with %s while its own frame was on the way, it is there once, and no lock is left held',
+    async (with_) => {
+      let held = 0;
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        locks: {
+          request: async (_name: string, _o: object, fn: () => Promise<void>) => {
+            held++;
+            await fn();
+            held--;
+          },
+        },
+      });
+      try {
+        const [one, two] = [workspaces(), workspaces()];
+        await open(one);
+        const stored = with_ === 'the same ID' ? one.toLayout() : layoutOf(L(1));
+        one.closeAll();
+        await vi.waitFor(() => expect(held).toBe(0));
+        const opening = open(two);
+        two.adoptLayout(stored);
+        const id = await opening;
+        expect(id).toBe(stored.panes[0]?.id);
+        expect(two.snapshot.tabs.map((t) => t.id)).toEqual([id]);
+        await vi.waitFor(() => expect(held).toBe(0));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+});
+
 describe('the current workspace', () => {
   it('another device’s document never switches it: the current one kept by ID wherever it moved', () => {
     const ws = workspaces();
@@ -265,6 +344,33 @@ describe('the current workspace', () => {
     ws.adoptLayout({ ...l, workspaces: [...l.workspaces].reverse() });
     expect(ws.currentWorkspace).toBe(wid(1));
     expect(ws.snapshot.panes).toEqual([pid(2), null]);
+  });
+
+  it('a merge that puts the selected pane in another page’s workspace, in place of this one’s, is followed there', async () => {
+    const T = (n: number) => shareItem(share({ role: 'terminal.typist', resource: terminal(n) }), 'shell');
+    const [one, two] = [workspaces(), workspaces()];
+    for (const n of [2, 3, 1]) await one.open(machine(1), 'nas', T(n));
+    const id = await two.open(machine(1), 'nas', T(1));
+    two.adoptLayout(mergeLayouts(V2.empty, two.toLayout(), one.toLayout()).layout);
+    expect(two.shownPanes()).toEqual([id]);
+  });
+
+  it.each([false, true])('it is the selected one there, and in sight; another zoomed there: %s', (zoomed) => {
+    const ws = workspaces();
+    ws.adoptLayout(layoutOf(row(L(1), L(2)), L(3)));
+    if (zoomed) ws.zoom(pid(1));
+    ws.show(pid(3));
+    ws.adoptLayout(layoutOf(row(L(1), L(2), L(3))));
+    expect(ws.snapshot.tiles?.selected).toBe(pid(3));
+    expect(ws.shownPanes()).toContain(pid(3));
+  });
+
+  it('a pane another page moved away is not followed out of a workspace that stays', () => {
+    const ws = workspaces();
+    ws.adoptLayout(layoutOf(row(L(1), L(2)), L(3)));
+    ws.select(pid(2));
+    ws.adoptLayout(layoutOf(L(1), row(L(3), L(2))));
+    expect(ws.currentWorkspace).toBe(wid(0));
   });
 });
 

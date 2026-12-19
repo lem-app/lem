@@ -181,6 +181,31 @@ export function gridFocuser(env) {
     };
 }
 
+// An Enter or Space that chose this terminal in the dashboard, and is still held when the terminal
+// gets the keys: only its repeats come here, and they are no typing of the user's. One that went
+// down here repeats as ever. device-shim.js does the same for an app's page.
+export class CarriedPress {
+    constructor() {
+        this.here = new Set();
+    }
+
+    // Whether the keydown is to be dropped.
+    down(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return false;
+        if (e.repeat) return !this.here.has(e.key);
+        this.here.add(e.key);
+        return false;
+    }
+
+    up(e) {
+        this.here.delete(e.key);
+    }
+
+    blur() {
+        this.here.clear();
+    }
+}
+
 // Untrusted events never count. Ctrl+Space (NUL) and Shift+Space stay the program's.
 export function paneChord(e) {
     if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
@@ -1576,7 +1601,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-stream.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-stream.js', './agent-box.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -2413,6 +2438,8 @@ export class EarlyHooks {
             // Not held: a panel asked for before the terminal is drawn has nothing to list from.
             onFiles: (...args) => this.real?.onFiles?.(...args),
             onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
+            onAgentBar: (...args) => this.real?.onAgentBar?.(...args),
+            onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
         };
     }
 
@@ -2568,17 +2595,36 @@ function terminal(frame, trip, early) {
         ask: (has) => tellKeys(has),
     });
     const sinks = () => [term.textarea, pasteField, pasteLayer];
+    // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
+    let agentView = null;
+    let boxHeld = null;
     const gated = (e) => {
-        if (gate.live) return;
+        if (gate.live) {
+            boxHeld = null;
+            return;
+        }
         if (e.cancelable) e.preventDefault();
         e.stopImmediatePropagation();
         if (e.type === 'keydown') say(CLICK_TO_TYPE);
         // An IME's text already in a field goes with it.
         if ((e.type === 'input' || e.type === 'compositionend') && sinks().includes(e.target)) e.target.value = '';
+        // In the message box too, but not the draft it goes into.
+        if (!(e.target instanceof HTMLTextAreaElement) || agentView?.owns(e.target) !== true) return;
+        if (e.type === 'compositionstart') boxHeld = e.target.value;
+        else if ((e.type === 'input' || e.type === 'compositionend') && boxHeld !== null) e.target.value = boxHeld;
+        if (e.type === 'compositionend') boxHeld = null;
     };
     for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'paste', 'drop', 'compositionstart', 'compositionupdate', 'compositionend']) {
         window.addEventListener(type, gated, true);
     }
+    const carried = new CarriedPress();
+    window.addEventListener('keydown', (e) => {
+        if (!carried.down(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('keyup', (e) => carried.up(e), true);
+    window.addEventListener('blur', () => carried.blur());
     // Right after the gate and before everything else, so a viewer can leave too and no program
     // gets it.
     // Output never makes a trusted key event, so no program can send it.
@@ -3098,8 +3144,6 @@ function terminal(frame, trip, early) {
     refit();
     term.write('Connecting…\r\n');
 
-    // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
-    let agentView = null;
     let agentLoading = false;
     // While the agent view holds the keys nothing typed is sent (send), and the page gives the
     // grid no focus either: after a reconnect, a window come back to, a panel closed.
@@ -4161,14 +4205,8 @@ function terminal(frame, trip, early) {
             agentView = new m.AgentView({
                 host: {
                     resource: () => frame.resourceId,
-                    link: (uri) => localLink(uri)?.href ?? safeLink(uri),
-                    openLink: (uri, event) => {
-                        if (event?.isTrusted !== true) return;
-                        const local = localLink(uri);
-                        const href = local === null ? safeLink(uri) : local.href;
-                        if (href !== null) askLink(href, local, event);
-                    },
-                    copy: (text) => copyText(text),
+                    link: documentLink,
+                    open: openDocumentLink,
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
                     bare: (px) => {
@@ -4186,6 +4224,7 @@ function terminal(frame, trip, early) {
                         if (!findBar.hidden) findShut(false);
                     },
                     laid: () => keybar.update(),
+                    tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
                 },
             });
             agentView.look(look.theme);
@@ -5963,6 +6002,9 @@ function terminal(frame, trip, early) {
             if (stream?.agentSetup === true && agentAsk !== null) agentAsk.open();
             else say('The Agent view is not available here');
         },
+        // The pane's own bar shows the agent's state and the switch, or no longer.
+        onAgentBar(on) { agentView?.barThere(on); },
+        onAgentLayout(layout) { agentView?.turn(layout); },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());

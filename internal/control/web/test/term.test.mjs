@@ -10,7 +10,7 @@ import {
     WATCH_WHEN_ASKING, askAnswered, storedFont, synCopy, synCopyMember, synScroll, tabCopy, pausedCopy, touchScroll, wordAt,
     GPU, RendererChoice, SLOW_GPU, SOFTWARE_GL, SlowGpu, appleDevice, outputCredit, softwareGl,
     BELL, FIND, UNICODE, bellDue, findCountText, findKey, tmuxWidths, zeroWidth, linkAction, linkTitle, optionalAddon, selectionButtons,
-    GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
+    CarriedPress, GRID_RETRY, KeyGate, ARM_MS, gridFocuser, paneChord,
     SIGNALS, PROGRAM_STATES, latestSender, programStatus, titleText, taggedFrames,
     TRIP, Durations, TripTimes, EarlyHooks,
     LOOK_FONTS, PAGE_LOOK, XTERM_COLOURS, contrastOf, lookOf, panelColours,
@@ -1284,6 +1284,26 @@ test('localLink: a path that is not an app path is left out, so the app opens at
     assert.equal(localLink('http://localhost:5173/__lem/tab/start').path, undefined);
     assert.equal(localLink('http://localhost:5173/__bb/term').path, undefined);
     assert.equal(localLink('http://localhost:5173/a#frag').path, '/a');
+});
+
+test('CarriedPress: repeats of an Enter or Space that did not go down here are dropped, and no other key', () => {
+    const c = new CarriedPress();
+    const down = (k, repeat = false) => c.down({ key: k, repeat });
+    for (const k of ['Enter', ' ']) {
+        assert.equal(down(k, true), true);
+        c.up({ key: k });
+        assert.equal(down(k), false);
+        assert.equal(down(k, true), false, 'a key held here stopped repeating');
+        c.up({ key: k });
+        assert.equal(down(k, true), true);
+        down(k);
+        c.blur();
+        assert.equal(down(k, true), true, 'held since before the keys left and came back');
+    }
+    assert.equal(down('a', true), false);
+    assert.equal(down('ArrowUp', true), false);
+    down(' ');
+    assert.equal(down('Enter', true), true);
 });
 
 test('linkMessage: only for a trusted event right after a trusted press', () => {

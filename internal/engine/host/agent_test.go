@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,7 +55,7 @@ func (h *harness) agentIn(id, text string) (say func(line string), dir string) {
 	script := fmt.Sprintf(`cd %s; mkfifo in; %s=%s setsid %s <in >out &
 exec 3>in
 until grep -q linked out 2>/dev/null; do sleep 0.05; done
-echo '{"t":"begin","n":1,"session":{"agent":"claude-code","version":"2","id":"s","cwd":"/%s"}}' >&3
+echo '{"t":"begin","n":1,"can":["send","queue","interrupt"],"session":{"agent":"claude-code","version":"2","id":"s","cwd":"/%s"}}' >&3
 echo '{"t":"event","event":{"kind":"message","id":"m","at":1,"role":"assistant","text":"%s","done":true}}' >&3
 echo '{"t":"live"}' >&3
 mkfifo in2; exec 4<>in2
@@ -366,9 +367,87 @@ func TestAgentStreamTakesNothing(t *testing.T) {
 	}
 	p := b.agentOpen(stream, agentSYN(id))
 	p.whole()
-	b.send(stream, swsp.FlagDAT, []byte(`{"t":"prompt","text":"do it"}`))
+	b.send(stream, swsp.FlagDAT, []byte(`{"t":"prompt","text":"do it"}`+"\n"))
 	if l, ended := p.next(); ended != "invalid_argument" {
 		t.Fatalf("what a page sent: %v, %q", l, ended)
+	}
+	// A line that never ends is not kept.
+	stream += 2
+	p = b.agentOpen(stream, agentSYN(id))
+	p.whole()
+	for n := 0; n <= wire.MaxAgentAction; n += swsp.MaxChunkSize {
+		b.send(stream, swsp.FlagDAT, bytes.Repeat([]byte("x"), swsp.MaxChunkSize))
+	}
+	if l, ended := p.next(); ended != "invalid_argument" {
+		t.Fatalf("an endless line: %v, %q", l, ended)
+	}
+}
+
+// The owner's action goes to the agent in the page's terminal, wherever its DATs end, and is
+// answered; a guest's bytes, and those sent once the switch is off, reach nothing. None of the
+// words is in the log or at the control plane.
+func TestAgentActionEndToEnd(t *testing.T) {
+	parallel(t)
+	var log syncBuffer
+	h := newAgentHarness(t, &log)
+	id := h.realTerminal()
+	say, dir := h.agentIn(id, "x")
+	h.realShare(id, protocol.RoleTerminalTypist)
+	told := func() string {
+		out, _ := os.ReadFile(filepath.Join(dir, "out"))
+		return string(out)
+	}
+	g := h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalAttach)})
+	b := h.establish(browserOpts{res: id})
+	p := b.agentOpen(1, agentSYN(id))
+	start := p.whole()[0]
+	for start["session"] == nil {
+		start = p.whole()[0]
+	}
+	if fmt.Sprint(start["can"]) != "[send queue interrupt]" {
+		t.Fatalf("can: %v", start["can"])
+	}
+	act := func(id, text string) string {
+		return fmt.Sprintf(`{"do":"send","id":%q,"epoch":%q,"text":%q}`+"\n", id, start["epoch"], text)
+	}
+	if _, reset := g.open(1, agentSYN(id)); reset == nil || reset.Code != "not_found" {
+		t.Fatalf("a guest's stream: %+v", reset)
+	}
+	g.send(1, swsp.FlagDAT, []byte(act("g1", "SECRET-guest")))
+	two := act("p1", "SECRET-one é") + act("p2", "SECRET-two")
+	cut := strings.Index(two, "é") + 1
+	b.send(1, swsp.FlagDAT, []byte(two[:cut]))
+	b.send(1, swsp.FlagDAT, []byte(two[cut:]))
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(told(), "SECRET-two"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the plugin was told %s", told())
+		}
+	}
+	say(`{"t":"outcome","re":"p2","ok":false,"code":"stopped"}`)
+	say(`{"t":"outcome","re":"p1","ok":true}`)
+	for _, want := range []string{"map[code:stopped kind:outcome ok:false re:p2]", "map[kind:outcome ok:true re:p1]"} {
+		if l, ended := p.next(); fmt.Sprint(l) != want {
+			t.Fatalf("%v, %q, not %s", l, ended, want)
+		}
+	}
+	h.agentView(false)
+	b.send(1, swsp.FlagDAT, []byte(act("p3", "SECRET-off")))
+	if l, ended := p.next(); ended != "not_found" {
+		t.Fatalf("switched off: %v, %q", l, ended)
+	}
+	for end := time.Now().Add(10 * time.Second); !strings.HasSuffix(told(), "{\"t\":\"unlinked\"}\n"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the link outlived the switch")
+		}
+	}
+	if got := told(); strings.Count(got, "SECRET") != 2 || !strings.Contains(got, `"text":"SECRET-one é"`) {
+		t.Fatalf("the plugin was told %s", got)
+	}
+	h.mu.Lock()
+	sent, err := json.Marshal(h.log)
+	h.mu.Unlock()
+	if err != nil || bytes.Contains(sent, []byte("SECRET")) || strings.Contains(log.String(), "SECRET") {
+		t.Fatalf("the log or the control plane has the user's words: %v", err)
 	}
 }
 
@@ -386,7 +465,36 @@ func (r *offRead) Next() ([]byte, error) {
 	return nil, agent.ErrOff
 }
 func (r *offRead) Done() <-chan struct{} { return r.done }
+func (r *offRead) Do([]byte) error       { return nil }
 func (r *offRead) Close()                {}
+
+// refusedRead takes no action, and knows whether it was closed.
+type refusedRead struct {
+	offRead
+	err    error
+	closed bool
+}
+
+func (r *refusedRead) Do([]byte) error { return r.err }
+func (r *refusedRead) Close()          { r.closed = true }
+
+// A refusal ends the stream with its own code. Had the reading been closed before it was returned,
+// the page could be told that its terminal ended.
+func TestAgentRefusalIsNotAnEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line string
+		err  error
+	}{
+		"no action":   {"{}\n", agent.ErrAction},
+		"no permit":   {"{}\n", errors.New("x")},
+		"no line end": {strings.Repeat("x", wire.MaxAgentAction), nil},
+	} {
+		r := &refusedRead{err: tc.err}
+		if err := (&agentHandler{r: r}).OnDAT(nil, []byte(tc.line)); err == nil || r.closed {
+			t.Errorf("%s: %v, closed %v", name, err, r.closed)
+		}
+	}
+}
 
 // An agent's words wait while the connection holds more than readBuffered, so that a terminal's
 // output never queues behind them. Switched off meanwhile, the stream is told all the same.

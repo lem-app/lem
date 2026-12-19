@@ -8,6 +8,8 @@ import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLa
 import { synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
 
+let drawn = 0;
+
 const enc = (v) => new TextEncoder().encode(typeof v === 'string' ? v : JSON.stringify(v));
 
 class FakeChannel {
@@ -39,7 +41,7 @@ function setup() {
     const timers = [];
     const s = new AgentStream({
         resource: () => 'trm_x', changed: (w) => seen.push(w), gone: () => seen.push('gone'),
-        later: (fn, ms) => timers.push({ fn, ms }), cancel: () => { timers.length = 0; }, random: () => [1, 2],
+        later: (fn, ms) => timers.push({ fn, ms }), cancel: () => { timers.length = 0; }, random: () => [++drawn, 2],
     });
     s.connect(swsp);
     const bytes = (b, flags = FLAG_DAT) => s.onFrame({ streamId: s.s.id, flags, payload: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
@@ -173,11 +175,16 @@ test('an action gets an id and one outcome; a broken stream says unknown and sen
     const sent = () => new TextDecoder().decode(swsp.dats.at(-1));
     const one = s.act({ do: 'send', text: 'é', id: 'mine' });
     const id = JSON.parse(sent()).id;
+    assert.deepEqual(JSON.parse(sent()), { do: 'send', text: 'é', id, epoch: START.epoch });
+    let told = null;
+    void s.act({ do: 'send', text: 'x' }, (n) => { told = n; });
+    assert.equal(told, JSON.parse(sent()).id, 'the caller was told another id than went out');
+    assert.notEqual(told, id);
     assert.match(id, /^[A-Za-z0-9_.:-]{1,64}$/);
     assert.notEqual(id, 'mine');
     assert.ok(sent().endsWith('\n'));
-    say({ kind: 'outcome', re: 'other', ok: true }, { kind: 'outcome', re: id, ok: false, code: 'gone', message: 'm' });
-    assert.deepEqual(await one, { ok: false, code: 'gone', message: 'm' });
+    say({ kind: 'outcome', re: 'other', ok: true }, { kind: 'outcome', re: id, ok: false, code: 'gone' });
+    assert.deepEqual(await one, { ok: false, code: 'gone' });
     assert.deepEqual(await s.act({ do: 'interrupt' }), { ok: false, code: 'unsupported' });
     assert.deepEqual(await s.act({ do: 'send', text: 'x'.repeat(AGENT.action) }), { ok: false, code: 'invalid' });
     const two = s.act({ do: 'send', text: '2' });

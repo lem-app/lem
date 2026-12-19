@@ -325,6 +325,30 @@ test('timings_ask: a terminal answers each with its figures, after init, from it
     }
 });
 
+test('agent_bar, agent_layout: a terminal takes them after init, from its origin only; an app never', async () => {
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({ kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host, hooks: { onAgentBar: (on) => got.push(on), onAgentLayout: (l) => got.push(l), onFocus: () => got.push('focus') } });
+        const both = (over) => {
+            s.send({ v: 1, t: 'agent_bar', on: true }, over);
+            s.send({ v: 1, t: 'agent_layout', layout: 'terminal' }, over);
+        };
+        both();
+        await settle();
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        both({ origin: 'https://evil.test' });
+        both({ source: { postMessage() {} } });
+        s.send({ v: 1, t: 'agent_layout', layout: 'both' });
+        s.send({ v: 1, t: 'agent_layout', layout: 'terminal', keys: true });
+        await settle();
+        assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');
+        both();
+        await settle();
+        assert.deepEqual(got, kind === 'terminal' ? [true, 'terminal'] : []);
+    }
+});
+
 test('files: a terminal opens its panel after init, from its origin only; an app never', async () => {
     for (const kind of ['terminal', 'app']) {
         let asked = 0;

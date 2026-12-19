@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 25 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 35 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 38 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **139** | | |
+| **total** | **142** | | |
 
 ## control
 
@@ -168,6 +168,8 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `wheel` | D→frame | a terminal's: the user turned the wheel over the pane's cover, which is over a frame without the keys: the frame turns it at that point as if it had been turned there. It gives no keys: typing stays where it is. x and y are in the frame, dx and dy how far, in hundredths of the event's own unit, towards the right and the end, or with left and up the other way; unit its deltaMode; wx and wy how much its wheelDelta is, where the browser has one. D sends it for a trusted event only, and none with Ctrl (the browser's zoom) | `x` integer 0..100000; `y` integer 0..100000; `dx` integer 0..10000000; `dy` integer 0..10000000; `unit` integer 0..2; `wx?` integer 0..1000000; `wy?` integer 0..1000000; `left?` boolean; `up?` boolean; `shift?` boolean; `alt?` boolean | — |
 | `files` | D→frame | a terminal's: the user chose Files in its pane's menu. The frame opens its Files panel and takes the keys for it, but only on the owner's typing stream whose SYN reply offers listings (list); otherwise it says it cannot. It carries nothing and grants nothing: what the panel may list is the engine's to decide | none | — |
 | `agent_ask` | D→frame | a terminal's: the user chose Agent view in its pane's menu. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything | none | — |
+| `agent_bar` | D→frame | a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it | `on` boolean | — |
+| `agent_layout` | D→frame | a terminal's: the user pressed Agent or Terminal in the pane's own bar. It changes the layout and nothing more: it gives no keys, and the terminal takes none until a press on its grid | `layout` `"agent"` \| `"terminal"` | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |
 | `answer` | frame→D | the frame's answer; D checks its fingerprint equals fp_b | `cid` `id16`; `sdp` `sdp` | — |
@@ -184,6 +186,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `link` | frame→D | a terminal's: the user pressed a link to this machine itself (http with the host localhost, 127.x.x.x, [::1] or 0.0.0.0, or the bare localhost:PORT or 127.0.0.1:PORT many tools print): Ctrl+click (Cmd+click on a Mac) on it, or Open on the frame's own question after a tap. The frame sends it only for a trusted event within a second of a trusted press in its own window, never in a view (offer mode view), and only port and path: no host, scheme or other text of the link. port is the link's, 80 when it names none; path its path and query when not / and only when it fits app_path, else absent (the app opens at /). D takes it only from a terminal frame of the user's own machine (never a guest's), only while that frame's iframe is D's activeElement and document.hasFocus() is true, at most one a second per frame. An app of that machine with that port opens beside the terminal, at / (an app frame takes a first path only from a tab's own shell), or comes forward if it is open; with none, D asks in its own chrome before it makes one with its app.create. path is only shown in that question and opened by its Open on this device. It grants nothing by itself | `port` `port`; `path?` `app_path` | — |
 | `bell` | frame→D | a terminal's: its program rang the bell (BEL), at most one a second. D takes it only from a terminal frame, at most 4 a second per frame: a mark on the terminal's tab while the terminal is not the one being looked at, and, with the user's own Notifications on and the page hidden, a notification in D's fixed words. It carries nothing and grants nothing | none | — |
 | `status` | frame→D | a terminal's: its program's state, from OSC 7501's root record (docs/protocol/terminal-status.md); none when there is none (cleared, or the terminal reset). Sent when it changes, at most 4 a second (the frame keeps the last). D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for it on the terminal's tab; nothing of the program's text (msg, title, app) is carried. It grants nothing | `s` `"none"` \| `"idle"` \| `"working"` \| `"blocked"` \| `"done"` \| `"error"` | — |
+| `agent` | frame→D | a terminal's, on a touch screen under 600 px wide: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, or none for the pane to show. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing | `state` `"none"` \| `"idle"` \| `"busy"` \| `"waiting"` \| `"ended"` \| `"reconnecting"`; `layout` `"none"` \| `"agent"` \| `"terminal"` | — |
 | `pong` | frame→D | answer to ping. D counts it only from the frame it pinged (that iframe's window and origin, as every frame message) and only while a ping of its own is unanswered. Its absence, never its presence, makes D act: one ping unanswered for 5 s shows Not responding, and for an app's frame nothing more: its page may only be held, and is never loaded again for its silence. Two in a row make D load a terminal's frame again and connect anew, counted against the resource's reconnect limit (3 in 5 minutes), past which D takes the frame's document down and says the pane stopped. An app's script shares the frame's realm and can send or withhold it: it can cause no more than Not responding. It carries nothing and grants nothing | none | — |
 | `timings` | frame→D | answer to timings_ask: a terminal's speed figures, durations measured in the frame and kept in its memory only. r: which renderer draws (xterm, or rows: the new terminal renderer). key: from a key typed at rest to the first animation frame after the output that followed it was drawn; open: from the frame document's start to the first animation frame after its first screen was drawn; back: from the frame shown again or a reconnect starting to the first animation frame after a current screen was drawn. opening: the page's own opening in steps, once any is known. Numbers and an enum only: no key, text or content. D takes it only from a terminal frame and only while an ask of its own is unanswered, and only shows it | `r` `"xterm"` \| `"rows"`; `key` `timing`; `open` `timing`; `back` `timing`; `opening?` `opening` | — |
 | `clear` | D→clear page | sign-out cleanup; acted on only from window.parent === window.top with origin D | none | — |
@@ -528,17 +531,18 @@ SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no o
 coding agent that runs in the terminal, for the same permit only and only where the terminal's SYN
 reply said `"agent":true`, which it says whether or not one runs. The engine answers `{"v":1}`; its
 DATs are then one run of bytes, JSON objects of at most 1024 KiB each on a line of its own, and a DAT may
-end anywhere in one. The page sends nothing: a DAT of its is `invalid_argument`.
+end anywhere in one.
 
 | `kind` | Members | |
 |---|---|---|
 | start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
 | ready | | all there was has been sent |
-| message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant` or `thinking`; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
+| message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant`, `thinking`, or `summary`, the agent's own of what it no longer holds; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
 | delta | seq, id, text | more of message id |
 | tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
 | result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
-| state | seq, status, waiting_for?, model? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog` |
+| state | seq, status, waiting_for?, model?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
+| outcome | re, ok, code? | of the page's action re, once |
 
 A message or tool takes the place of the one with its id. seq grows within an epoch; `from` is the
 epoch and a seq up to which the page has everything, and is answered by what changed since. What
@@ -548,6 +552,27 @@ at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
 account has no agent view resets `not_found`, an open stream too.
+
+The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
+exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random
+bits: it is new each time and no other page's. epoch is that of the session it showed as the user
+acted.
+
+| `do` | Members | |
+|---|---|---|
+| send | id, epoch, text | a message: it starts a turn, or goes into the one that runs |
+| queue | id, epoch, text | a message that waits for the end of the turn that runs, and has no outcome until then |
+| interrupt | id, epoch | stops the turn that runs |
+
+Who may is asked anew for each. An action is done once or not at all, never again by itself, and has
+one outcome: ok once the agent has taken it, or the code of why it was not done: `invalid`,
+`unsupported` (not in can, or a message that begins with `/`), `gone` (that epoch is over, or no turn
+runs), `busy` (32 wait already, or the agent takes none), `stopped` (the user stopped the agent in the
+terminal, and it takes no message from elsewhere until one typed there starts a turn) or `failed`.
+`unknown`, or a start that is not resumed or the stream's end before the outcome, leaves open whether it
+was. Control
+characters but tab and newline are left out of a text. A line that is no action, or an id given
+before, resets `invalid_argument`.
 
 ### Agent setup stream
 

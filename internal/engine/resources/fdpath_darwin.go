@@ -4,7 +4,7 @@
 package resources
 
 import (
-	"runtime"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -13,10 +13,10 @@ import (
 // fdPath is the path of the file open as fd, every link on the way resolved.
 func fdPath(fd int) (string, error) {
 	buf := make([]byte, unix.PathMax)
-	_, err := unix.FcntlInt(uintptr(fd), unix.F_GETPATH, int(uintptr(unsafe.Pointer(&buf[0]))))
-	runtime.KeepAlive(buf)
-	if err != nil {
-		return "", err
+	// The address is made a number in the system call's own arguments and nowhere before: the
+	// goroutine's stack, where buf is, may move until then.
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), unix.F_GETPATH, uintptr(unsafe.Pointer(&buf[0]))); errno != 0 {
+		return "", errno
 	}
 	n := 0
 	for n < len(buf) && buf[n] != 0 {

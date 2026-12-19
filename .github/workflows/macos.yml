@@ -85,7 +85,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # The same as docker/go.Dockerfile's image.
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
 
       # Its Full Name holds a colon, which `id -P` prints raw.
@@ -109,9 +109,10 @@ jobs:
           set -eu
           go version
           go test -count=1 -v ./internal/engine/resources/internal/loopback/
+          go test -count=1 -timeout 2m -v ./internal/engine/pty/
           go test -count=1 -v -run 'Darwin|CheckSocketDir|AppDiscoverRefused|MasterPasswd|LookupAccountBSD|BootSession|EngineLog' \
             ./internal/engine/resources/internal/hostuser/ ./internal/engine/resources/ ./cmd/lem/
-          # The holder's launchd job as it is written; the rest of that package's tests stand in
-          # for systemd.
-          go test -count=1 -v -run 'Launchd' ./internal/engine/resources/ptyholder/
+          # The holder's launchd job as it is written, and which terminal a process runs in; the
+          # rest of that package's tests stand in for systemd.
+          go test -count=1 -v -run 'Launchd|Whose' ./internal/engine/resources/ptyholder/
           go test -count=1 -v -run 'TestInstanceMemoryGrowsInPlace|TestNoMappingIsNoRoom|TestCloseInTheMiddleOfUse|TestClosedMachineIsNotRead|TestNoMoreMemoryToOpen' ./internal/engine/resources/screen/

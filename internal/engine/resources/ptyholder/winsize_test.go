@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
+
+	"github.com/lem-app/lem/internal/engine/pty"
 )
 
 // A terminal can end while it is being resized. Each round closes one's file against a resize
@@ -25,7 +27,7 @@ func TestResizeAgainstTheTerminalsEnd(t *testing.T) {
 		}
 		closed := make(chan struct{})
 		go func() { defer close(closed); _ = master.Close() }()
-		if err := setWinsize(master, &pty.Winsize{Rows: 30, Cols: 100}); err != nil {
+		if err := setWinsize(master, &unix.Winsize{Row: 30, Col: 100}); err != nil {
 			// Closed is an answer; the kernel's refusal of a number is not.
 			var no syscall.Errno
 			if errors.As(err, &no) {
@@ -44,12 +46,12 @@ func TestSetWinsize(t *testing.T) {
 	}
 	defer master.Close()
 	defer slave.Close()
-	if err := setWinsize(master, &pty.Winsize{Rows: 31, Cols: 101}); err != nil {
+	if err := setWinsize(master, &unix.Winsize{Row: 31, Col: 101}); err != nil {
 		t.Fatal(err)
 	}
-	rows, cols, err := pty.Getsize(slave)
-	if err != nil || rows != 31 || cols != 101 {
-		t.Fatalf("the program sees %dx%d, %v; want 101x31", cols, rows, err)
+	ws, err := getWinsize(slave)
+	if err != nil || ws.Row != 31 || ws.Col != 101 {
+		t.Fatalf("the program sees %v, %v; want 101x31", ws, err)
 	}
 }
 
@@ -59,7 +61,7 @@ func TestSetWinsize(t *testing.T) {
 func TestASizeTheShellPutBackIsSetAgain(t *testing.T) {
 	var undone atomic.Bool
 	h, _ := serveHere(t, func(cfg *Config) {
-		cfg.setsize = func(f *os.File, ws *pty.Winsize) error {
+		cfg.setsize = func(f *os.File, ws *unix.Winsize) error {
 			before, err := getWinsize(f)
 			if err != nil {
 				return err
@@ -68,7 +70,7 @@ func TestASizeTheShellPutBackIsSetAgain(t *testing.T) {
 				return err
 			}
 			if undone.CompareAndSwap(false, true) {
-				return setWinsize(f, &pty.Winsize{Rows: before.Row, Cols: before.Col})
+				return setWinsize(f, before)
 			}
 			return nil
 		}

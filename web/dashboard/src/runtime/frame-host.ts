@@ -7,9 +7,16 @@
 // are never read.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
-import type { FrameIn, FrameLink, FrameOut, TerminalTimings } from '@/api/types';
+import type { AgentBar, AgentLayout, FrameIn, FrameLink, FrameOut, TerminalTimings } from '@/api/types';
 import { markGiven } from './focus-guard';
-import { SIGNAL_TYPES, resetSignals, takeSignal, type SignalMessage } from './terminal-signals';
+import {
+  LatestGate,
+  REAL_CLOCK,
+  SIGNAL_TYPES,
+  resetSignals,
+  takeSignal,
+  type SignalMessage,
+} from './terminal-signals';
 import { currentLook, onLookChange } from './term-look';
 
 export type FrameKind = 'terminal' | 'app';
@@ -33,6 +40,16 @@ let waiting: { host: FrameHost; at: number } | null = null;
 export function dropWaitingGive(): void {
   waiting = null;
 }
+
+const AGENT_STATES: ReadonlySet<unknown> = new Set([
+  'none',
+  'idle',
+  'busy',
+  'waiting',
+  'ended',
+  'reconnecting',
+]);
+const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal']);
 
 const F_TO_D = new Set([
   'ready',
@@ -117,9 +134,18 @@ export class FrameHost implements FrameHostLike {
   // A terminal's answer to timings_ask; whoever asked decides whether it waits for one.
   onTimings: ((t: TerminalTimings) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
+  // What this frame says of its coding agent's bar; null while there is none to show.
+  private agentBar: AgentBar | null = null;
+  private readonly agentWatchers = new Set<() => void>();
+  private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
+    const was = this.agentBar;
+    if (was === bar || (was?.state === bar?.state && was?.layout === bar?.layout)) return;
+    this.agentBar = bar;
+    for (const fn of [...this.agentWatchers]) fn();
+  });
   private inited = false;
   private agentSetup = false;
-  private readonly agentWatchers = new Set<() => void>();
+  private readonly setupWatchers = new Set<() => void>();
 
   static title(kind: FrameKind, label: string): string {
     return `${kind === 'app' ? 'App' : 'Terminal'}: ${label}`;
@@ -169,6 +195,15 @@ export class FrameHost implements FrameHostLike {
         if (this.kind === 'terminal') this.setAgentSetup((e.data as { on: boolean }).on);
         return;
       }
+      // From terminal frames only; display only, in this page's own words. Not from a document that
+      // is stopped or not begun: one on its way as the pane is blanked still has its window.
+      if (t === 'agent') {
+        if (this.kind !== 'terminal' || !this.inited) return;
+        const { state, layout } = e.data as { state: unknown; layout: unknown };
+        if (!AGENT_STATES.has(state) || (layout !== 'none' && !AGENT_LAYOUTS.has(layout))) return;
+        this.agentGate.offer(layout === 'none' ? null : ({ state, layout } as AgentBar));
+        return;
+      }
       // From terminal frames only; display only.
       if (SIGNAL_TYPES.has(t)) {
         if (this.kind === 'terminal') takeSignal(this, e.data as SignalMessage);
@@ -185,6 +220,30 @@ export class FrameHost implements FrameHostLike {
 
   get isInited(): boolean {
     return this.inited;
+  }
+
+  agent = (): AgentBar | null => this.agentBar;
+
+  onAgent = (fn: () => void): (() => void) => {
+    this.agentWatchers.add(fn);
+    return () => this.agentWatchers.delete(fn);
+  };
+
+  // Whether the pane's bar shows it: only then does the frame leave its own bar out.
+  agentShown(on: boolean): void {
+    if (this.inited) this.post({ v: 1, t: 'agent_bar', on });
+  }
+
+  // It moves no keys: the terminal has them only by a press in it.
+  agentLayout(layout: AgentLayout): void {
+    if (this.inited) this.post({ v: 1, t: 'agent_layout', layout });
+  }
+
+  private agentGone(): void {
+    this.agentGate.drop();
+    if (this.agentBar === null) return;
+    this.agentBar = null;
+    for (const fn of [...this.agentWatchers]) fn();
   }
 
   private make(title: string): HTMLIFrameElement {
@@ -228,6 +287,7 @@ export class FrameHost implements FrameHostLike {
     this.inited = false;
     resetSignals(this);
     this.setAgentSetup(false);
+    this.agentGone();
     const old = this.frameEl;
     // An element swapped while unmounted would read as never mounted (start() would run again).
     if (old.parentElement === null) {
@@ -248,6 +308,7 @@ export class FrameHost implements FrameHostLike {
     if (waiting?.host === this) waiting = null;
     resetSignals(this);
     this.setAgentSetup(false);
+    this.agentGone();
     this.el.src = 'about:blank';
   }
 
@@ -279,14 +340,14 @@ export class FrameHost implements FrameHostLike {
   readonly hasAgentSetup = (): boolean => this.agentSetup;
 
   readonly onAgentSetup = (fn: () => void): (() => void) => {
-    this.agentWatchers.add(fn);
-    return () => this.agentWatchers.delete(fn);
+    this.setupWatchers.add(fn);
+    return () => this.setupWatchers.delete(fn);
   };
 
   private setAgentSetup(on: boolean): void {
     if (on === this.agentSetup) return;
     this.agentSetup = on;
-    for (const fn of [...this.agentWatchers]) fn();
+    for (const fn of [...this.setupWatchers]) fn();
   }
 
   // That question, chosen from the pane's menu: the frame takes the keys for it.

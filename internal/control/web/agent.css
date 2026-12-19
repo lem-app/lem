@@ -19,6 +19,7 @@ body[data-agent] {
     --ag-blue: color-mix(in srgb, var(--lem-agent-blue) 65%, var(--lem-agent-ink));
 }
 @media (pointer: coarse) { body[data-agent] { --bar: 44px; } }
+body[data-agent].lem-agent-barless { --bar: 0px; }
 body[data-agent] #stage { top: var(--bar); }
 body[data-agent="agent"] #stage { visibility: hidden; }
 body[data-agent="both"] #stage { left: 50%; }
@@ -129,4 +130,4 @@ body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-b
     .lem-agent-all, .lem-agent-answer-there, .lem-agent-ask button, .lem-agent-down { min-height: 44px; }
 }
 /* The message box takes its colours from where it is put. */
-.lem-agent-box { flex: none; --lem-agent-fg: var(--ag-fg); }
+.lem-agent-box { flex: none; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box; --lem-agent-fg: var(--ag-fg); }

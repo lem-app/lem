@@ -41,6 +41,10 @@ export const COMMANDS = [
 ];
 export const SESSION = { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/home/u/api' };
 export const ALL = ['send', 'queue', 'interrupt', 'set', 'command'];
+export const CHOICES = {
+  models: [{ name: 'opus', label: 'Opus' }, { name: 'sonnet', label: 'Sonnet' }, { name: 'haiku', label: 'Haiku' }],
+  modes: [{ name: 'default', label: 'Ask before edits' }, { name: 'acceptEdits', label: 'Accept edits' }, { name: 'plan', label: 'Plan' }],
+};
 export const IDLE = { status: 'idle', model: 'claude-opus-5-5', mode: 'default', context: { used: 76000, max: 200000 }, queue: [] };
 export const BUSY = { ...IDLE, status: 'busy' };
 
@@ -80,7 +84,7 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
       document.getElementById('approval')!.append(w.box.element);
       w.box.update(next);
     },
-    { auto, look, next: { can: ALL, state: IDLE, commands: COMMANDS, session: SESSION, ...state } },
+    { auto, look, next: { can: ALL, state: IDLE, commands: COMMANDS, choices: CHOICES, session: SESSION, ...state } },
   );
   return {
     field: page.locator('.lem-box-field'),

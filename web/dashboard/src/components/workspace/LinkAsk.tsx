@@ -151,9 +151,6 @@ function LinkQuestion({
   onHere: () => void;
   onCancel: () => void;
 }) {
-  const { armed, guard, say } = useArming(
-    ask.nothing ? 'nothing' : ask.listener !== null ? 'listener' : 'ask',
-  );
   const { port } = ask;
   const [short, long] =
     ask.error !== null
@@ -169,6 +166,8 @@ function LinkQuestion({
               `Port ${port}`,
               `Add port ${port} on ${machine} as an app?${ask.path === undefined ? '' : ` (${ask.path})`}`,
             ];
+  // By all that is asked: another link changes the port under a button that was ready for the first.
+  const { armed, guard, say } = useArming(long);
   return (
     <div
       role="group"

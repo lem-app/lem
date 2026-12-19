@@ -19,10 +19,57 @@ export const FRAME_CONTRACT = Object.freeze({
       },
       "max_bytes": 81920,
       "messages": {
+        "agent": {
+          "dir": "frame→D",
+          "fields": {
+            "layout": {
+              "enum": [
+                "none",
+                "agent",
+                "terminal"
+              ],
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "none",
+                "idle",
+                "busy",
+                "waiting",
+                "ended",
+                "reconnecting"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's, on a touch screen under 600 px wide: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, or none for the pane to show. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
+        },
         "agent_ask": {
           "dir": "D→frame",
           "fields": {},
           "when": "a terminal's: the user chose Agent view in its pane's menu. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything"
+        },
+        "agent_bar": {
+          "dir": "D→frame",
+          "fields": {
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "when": "a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it"
+        },
+        "agent_layout": {
+          "dir": "D→frame",
+          "fields": {
+            "layout": {
+              "enum": [
+                "agent",
+                "terminal"
+              ],
+              "type": "string"
+            }
+          },
+          "when": "a terminal's: the user pressed Agent or Terminal in the pane's own bar. It changes the layout and nothing more: it gives no keys, and the terminal takes none until a press on its grid"
         },
         "agent_setup": {
           "dir": "frame→D",

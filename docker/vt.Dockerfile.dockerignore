@@ -2,6 +2,7 @@
 !go.mod
 !go.sum
 !internal/vtfidelity
+!internal/engine/pty
 !internal/engine/resources/screen
 !internal/engine/resources/internal/vtparse
 !internal/engine/resources/internal/osc52

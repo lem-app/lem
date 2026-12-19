@@ -59,6 +59,7 @@ type agentState struct {
 	// Bytes a DAT holds at most; what actions are answered with, nil for nothing.
 	chunk   int
 	outcome map[string]any
+	ids     map[string]bool
 }
 
 var (
@@ -76,7 +77,7 @@ func newEpoch() string {
 func agentOf(res string) *agentState {
 	a := agents[res]
 	if a == nil {
-		a = &agentState{streams: map[*agentStream]bool{}, chunk: 16384, can: []any{}, outcome: map[string]any{"ok": true}}
+		a = &agentState{streams: map[*agentStream]bool{}, chunk: 16384, can: []any{}, outcome: map[string]any{"ok": true}, ids: map[string]bool{}}
 		a.begin(nil)
 		agents[res] = a
 	}
@@ -228,6 +229,18 @@ func (s *session) agentData(st *stream, flags uint16, payload []byte) {
 			continue
 		}
 		logbook.add("agent", map[string]any{"machine": s.c.m.id, "terminal": s.claims.Res, "action": do})
+		// An id used before, by any page of the terminal, costs the stream.
+		if id := str(do, "id"); id == "" || a.ids[id] {
+			for to := range a.streams {
+				if to.st == st {
+					close(to.stop)
+					delete(a.streams, to)
+					s.sendControl(map[string]any{"type": "stream_reset", "stream_id": to.id, "code": "invalid_argument", "message": "id"})
+				}
+			}
+			return
+		}
+		a.ids[str(do, "id")] = true
 		if a.outcome == nil {
 			continue
 		}
@@ -235,12 +248,28 @@ func (s *session) agentData(st *stream, flags uint16, payload []byte) {
 		for k, v := range a.outcome {
 			out[k] = v
 		}
+		if code := a.refuses(do); code != "" {
+			out = map[string]any{"kind": "outcome", "re": do["id"], "ok": false, "code": code}
+		}
 		for to := range a.streams {
 			if to.st == st {
 				a.tell(to, agentLines(out))
 			}
 		}
 	}
+}
+
+// Why the engine would take no such action, whatever the spec answers with.
+func (a *agentState) refuses(do map[string]any) string {
+	members := map[string]int{"send": 4, "queue": 4, "interrupt": 3}
+	n, known := members[str(do, "do")]
+	if text := strings.TrimSpace(str(do, "text")); !known || len(do) != n || str(do, "epoch") == "" || (n == 4 && text == "") {
+		return "invalid"
+	}
+	if str(do, "epoch") != a.epoch {
+		return "gone"
+	}
+	return ""
 }
 
 func agentReset() {

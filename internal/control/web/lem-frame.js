@@ -186,7 +186,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'wheel', 'look']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'wheel', 'look']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -339,6 +339,8 @@ export class ResourceFrame {
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
         else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
+        else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
+        else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'timings_ask' && this.kind === 'terminal') {
             const f = this.hooks.onTimings?.(msg.reset === true) ?? null;
             if (f !== null) this.post({ v: 1, t: 'timings', ...f });

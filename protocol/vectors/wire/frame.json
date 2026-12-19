@@ -789,6 +789,108 @@
       "note": "one version per channel"
     },
     {
+      "id": "agent_bar-on",
+      "name": "agent_bar",
+      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true}",
+      "ok": true
+    },
+    {
+      "id": "agent_bar-unknown-member",
+      "name": "agent_bar",
+      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_bar-missing-v",
+      "name": "agent_bar",
+      "json": "{\"t\":\"agent_bar\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_bar-missing-t",
+      "name": "agent_bar",
+      "json": "{\"v\":1,\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_bar-missing-on",
+      "name": "agent_bar",
+      "json": "{\"v\":1,\"t\":\"agent_bar\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_bar-case-folded-duplicate",
+      "name": "agent_bar",
+      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true,\"On\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_bar-other-version",
+      "name": "agent_bar",
+      "json": "{\"v\":2,\"t\":\"agent_bar\",\"on\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent_bar-off",
+      "name": "agent_bar",
+      "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":false}",
+      "ok": true
+    },
+    {
+      "id": "agent_layout-agent",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"agent\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_layout-unknown-member",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"agent\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_layout-missing-v",
+      "name": "agent_layout",
+      "json": "{\"t\":\"agent_layout\",\"layout\":\"agent\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_layout-missing-t",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"layout\":\"agent\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_layout-missing-layout",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_layout-case-folded-duplicate",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"agent\",\"Layout\":\"agent\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_layout-other-version",
+      "name": "agent_layout",
+      "json": "{\"v\":2,\"t\":\"agent_layout\",\"layout\":\"agent\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent_layout-terminal",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"terminal\"}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -1629,6 +1731,69 @@
       "ok": true
     },
     {
+      "id": "agent-idle",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\"}",
+      "ok": true
+    },
+    {
+      "id": "agent-unknown-member",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent-missing-v",
+      "name": "agent",
+      "json": "{\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\"}",
+      "ok": false
+    },
+    {
+      "id": "agent-missing-t",
+      "name": "agent",
+      "json": "{\"v\":1,\"state\":\"idle\",\"layout\":\"agent\"}",
+      "ok": false
+    },
+    {
+      "id": "agent-missing-state",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"layout\":\"agent\"}",
+      "ok": false
+    },
+    {
+      "id": "agent-missing-layout",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\"}",
+      "ok": false
+    },
+    {
+      "id": "agent-case-folded-duplicate",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\",\"Layout\":\"agent\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent-other-version",
+      "name": "agent",
+      "json": "{\"v\":2,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent-waiting",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"waiting\",\"layout\":\"terminal\"}",
+      "ok": true
+    },
+    {
+      "id": "agent-none",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"none\",\"layout\":\"none\"}",
+      "ok": true
+    },
+    {
       "id": "pong-ok",
       "name": "pong",
       "json": "{\"v\":1,\"t\":\"pong\"}",
@@ -2429,6 +2594,41 @@
       "json": "{\"v\":1,\"t\":\"title\",\"s\":\"x\",\"html\":\"<b>x</b>\"}",
       "ok": false,
       "note": "a title carries text only"
+    },
+    {
+      "id": "agent-state",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"Allow?\",\"layout\":\"agent\"}",
+      "ok": false,
+      "note": "state is one of its words"
+    },
+    {
+      "id": "agent-layout",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"both\"}",
+      "ok": false,
+      "note": "layout is one of its words"
+    },
+    {
+      "id": "agent-text",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"agent\",\"s\":\"Claude\"}",
+      "ok": false,
+      "note": "agent carries no text"
+    },
+    {
+      "id": "agent-layout-none",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"none\"}",
+      "ok": false,
+      "note": "the pane's bar asks for one of the two"
+    },
+    {
+      "id": "agent-layout-keys",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"terminal\",\"keys\":true}",
+      "ok": false,
+      "note": "agent_layout gives no keys"
     },
     {
       "id": "bell-text",
