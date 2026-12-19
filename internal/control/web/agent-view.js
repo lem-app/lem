@@ -222,6 +222,7 @@ class Lane {
 //   bare(px)              whether the grid shows nothing in its last px
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
+//   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
 export class AgentView {
     constructor({ host }) {
         this.host = host;
@@ -251,6 +252,11 @@ export class AgentView {
         this.peek = false;
         // The user's last press was on the grid, or on what leads to it.
         this.taken = false;
+        // The layout was changed from outside the frame, with no press in it.
+        this.turned = false;
+        // The pane's own bar shows what this one does.
+        this.there = false;
+        this.told = 'none none';
         this.placing = 0;
         this.restTimer = 0;
         this.layout = null;
@@ -356,7 +362,7 @@ export class AgentView {
     get keys() { return this.front || (this.layout === 'both' && (!this.taken || this.pane.contains(document.activeElement))); }
     // While the conversation is shown, or the agent asks in the terminal, only the user's own
     // press gives the terminal the keys: one typed blindly could be the answer.
-    get holds() { return this.keys || (this.layout === 'asking' && !this.taken); }
+    get holds() { return this.keys || ((this.layout === 'asking' || (this.turned && this.layout === 'terminal')) && !this.taken); }
     take(taken) {
         if (this.taken === taken) return;
         this.taken = taken;
@@ -387,6 +393,25 @@ export class AgentView {
     // --- The layout ---
 
     choose(layout) {
+        this.turned = false;
+        this.set(layout);
+        this.lay();
+        this.giveKeys();
+    }
+
+    // Asked for by the pane's own bar, outside the frame: a layout and no keys. The terminal has
+    // them at a press on its grid, as while the agent asks.
+    turn(layout) {
+        // Pressed where it is already: whoever types there goes on.
+        if (this.layout === null || (layout === 'terminal' && this.layout === 'terminal')) return;
+        this.turned = true;
+        this.taken = false;
+        this.set(layout);
+        this.lay();
+        this.host.laid();
+    }
+
+    set(layout) {
         this.choice = layout;
         this.peek = false;
         this.dismissed = this.asks;
@@ -395,8 +420,6 @@ export class AgentView {
         } catch (e) {
         }
         if (this.ended && layout === 'terminal') this.present = false;
-        this.lay();
-        this.giveKeys();
     }
 
     peekTerminal() {
@@ -426,15 +449,18 @@ export class AgentView {
         for (const [l, b] of this.buttons) b.setAttribute('aria-pressed', String(l === pressed));
         this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
         this.askOpen.hidden = next === 'both';
+        this.tell();
         if (next === was) return;
         if (next === 'asking') this.putAsk();
         // Leaving the terminal: what lies over its grid goes with it.
         if (next === 'agent') this.host.leaveTerminal();
         // Asked before the terminal is hidden, which takes the keys from it.
         const had = document.hasFocus() && (next === 'agent' || next === 'both') && !this.owns(document.activeElement);
-        if (next === null) delete document.body.dataset.agent;
-        else document.body.dataset.agent = next;
-        this.bar.hidden = next === null;
+        if (next === null) {
+            // The press was of that session: the next one finds the user typing in the terminal.
+            this.turned = false;
+            delete document.body.dataset.agent;
+        } else document.body.dataset.agent = next;
         this.pane.hidden = next === null || next === 'terminal';
         // Keys the frame has already stay in it; a frame without them never takes them here.
         // Not in the box: no press asked for that, and an Enter meant for the terminal would send
@@ -442,6 +468,29 @@ export class AgentView {
         if (had) this.scroller.focus({ preventScroll: true });
         this.host.laid();
         this.showing();
+    }
+
+    // On a phone the pane's bar can show the state and the switch, and the conversation has the
+    // room. This bar goes only once that one says it shows them, and is back before it goes.
+    tell() {
+        const small = this.layout !== null && innerWidth < 600 && matchMedia('(pointer: coarse)').matches;
+        const layout = !small ? 'none' : this.layout === 'terminal' ? 'terminal' : 'agent';
+        const state = !small ? 'none' : this.ended ? 'ended' : !this.stream.live ? 'reconnecting' : this.model.state?.status ?? 'none';
+        if (`${state} ${layout}` !== this.told) {
+            this.told = `${state} ${layout}`;
+            this.host.tell(Object.hasOwn(STATUS_WORDS, state) || ['ended', 'reconnecting'].includes(state) ? state : 'none', layout);
+        }
+        const there = small && this.there;
+        // Keys the bar had stay in the frame, and go to no one else with it.
+        const had = there && document.hasFocus() && this.bar.contains(document.activeElement);
+        this.bar.hidden = this.layout === null || there;
+        document.body.classList.toggle('lem-agent-barless', there);
+        if (had && this.keys) this.focus();
+    }
+
+    barThere(on) {
+        this.there = on;
+        this.tell();
     }
 
     // Over what is not the question: a dialog is the last thing on the screen, so the bar is
@@ -536,6 +585,7 @@ export class AgentView {
         this.name.textContent = session === null && !this.ended ? '' : AGENT_NAMES.get(session?.agent) ?? (this.ended ? this.name.textContent : 'Agent');
         this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
         this.status.dataset.status = this.ended || !this.stream.live ? '' : state?.status ?? '';
+        this.tell();
     }
 
     // The agent waits for what no item shows. A moment is given to an item on its way.

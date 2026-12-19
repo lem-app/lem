@@ -62,7 +62,7 @@ class RateGate {
   }
 }
 
-class LatestGate<T> {
+export class LatestGate<T> {
   private readonly gate = new RateGate();
   private pending: { v: T } | null = null;
   private timer: unknown = null;

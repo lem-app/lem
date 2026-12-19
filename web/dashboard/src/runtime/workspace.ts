@@ -1021,11 +1021,18 @@ export class Workspaces {
     const id = this.idFor(machineId, resource.ref, guest);
     const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
-    // Another page's, adopted meanwhile.
-    if (this.view.tabs.some((t) => t.id === id)) {
+    // Another page's pane of this terminal, adopted meanwhile, whatever its ID.
+    const there =
+      this.v2 && guest === undefined && resource.ref.kind === 'terminal'
+        ? this.view.tabs.find(
+            (t) => t.guest === undefined && t.machineId === machineId && t.ref.id === resource.ref.id,
+          )
+        : undefined;
+    if (there !== undefined) {
       framed.conn.close('user');
-      this.show(id);
-      return id;
+      if (!this.hasFrames()) this.dropLock();
+      this.show(there.id);
+      return there.id;
     }
     this.had.add(id);
     const tab: FramedTab = {
@@ -1542,6 +1549,16 @@ export class Workspaces {
   adoptLayout(l: Model, selected?: string | null): void {
     if (this.signal.aborted) return;
     this.adopted = true;
+    // Where a merge left the current workspace out, the user goes with the pane they were at.
+    const at = this.view.tiles?.selected ?? '';
+    const kept = l.workspaces.some((w) => w.id === this.current);
+    const to = kept || at === '' ? -1 : workspaceOf(l, at);
+    const home = l.workspaces[to];
+    if (home !== undefined) {
+      this.selectedIn.set(home.id, at);
+      if (this.zoomIn.get(home.id) !== at) this.zoomIn.delete(home.id);
+      this.setCurrent(home.id, to);
+    }
     this.model = l;
     let focus = this.view.focus;
     if (selected !== undefined && selected !== null) {

@@ -566,3 +566,76 @@ describe('the wheel over a cover', () => {
     expect(sent).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("FrameHost: a terminal's agent bar", () => {
+  const WAITING = { v: 1, t: 'agent', state: 'waiting', layout: 'agent' };
+
+  it('is taken from its own terminal frame only, and ends with its document', () => {
+    const f = inited();
+    const other = inited();
+    const app = frame('app');
+    const told = vi.fn();
+    f.host.onAgent(told);
+    f.deliver(WAITING, { origin: 'https://r-other.u.lem.test' });
+    f.deliver(WAITING, { source: window });
+    app.deliver(WAITING);
+    other.deliver(WAITING);
+    expect([f.host.agent(), app.host.agent()]).toEqual([null, null]);
+    expect(told).not.toHaveBeenCalled();
+    f.deliver({ ...WAITING, state: 'busy' });
+    expect(f.host.agent()).toEqual({ state: 'busy', layout: 'agent' });
+    expect(other.host.agent()).toEqual({ state: 'waiting', layout: 'agent' });
+    expect(f.got).toEqual([]);
+    f.deliver({ ...WAITING, layout: 'none' });
+    expect(f.host.agent()).toBeNull();
+    f.deliver(WAITING);
+    f.host.reload();
+    expect(f.host.agent()).toBeNull();
+    expect(told).toHaveBeenCalledTimes(4);
+  });
+
+  it('is dropped from a document stopped or not begun', () => {
+    const f = frame();
+    f.deliver(WAITING);
+    expect(f.host.agent()).toBeNull();
+    f.host.post(INIT);
+    f.deliver(WAITING);
+    expect(f.host.agent()).not.toBeNull();
+    f.host.blank();
+    f.deliver(WAITING);
+    expect(f.host.agent()).toBeNull();
+  });
+
+  it('is dropped where either field is not one of its words', () => {
+    const f = inited();
+    for (const m of [
+      { state: 'Allow?' },
+      { state: 'toString' },
+      { state: ['idle'] },
+      { state: undefined },
+      { layout: 'both' },
+      { layout: 1 },
+      { title: 'Claude' },
+      { v: 2 },
+    ])
+      f.deliver({ ...WAITING, ...m });
+    expect(f.host.agent()).toBeNull();
+  });
+
+  it('is answered with a layout and no focus', () => {
+    const f = frame();
+    const w = f.host.el.contentWindow as Window;
+    const post = vi.spyOn(w, 'postMessage');
+    const focus = vi.spyOn(w, 'focus');
+    f.host.agentLayout('terminal');
+    expect(post).not.toHaveBeenCalled();
+    f.host.post(INIT);
+    f.host.agentShown(true);
+    f.host.agentLayout('terminal');
+    expect(post.mock.calls.map((c) => c[0]).slice(1)).toEqual([
+      { v: 1, t: 'agent_bar', on: true },
+      { v: 1, t: 'agent_layout', layout: 'terminal' },
+    ]);
+    expect(focus).not.toHaveBeenCalled();
+  });
+});

@@ -299,6 +299,19 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
   expect(down.seen).toEqual([...down.seen].sort((a, b) => a - b));
 });
 
+/** Closes the page's connection; the next one waits for the call of what this returns. */
+async function away(page: Page, f: Frame): Promise<() => void> {
+  let back = () => {};
+  const held = new Promise<void>((r) => { back = r; });
+  await page.route('**/v1/connections', async (r) => {
+    await held;
+    await r.continue();
+  });
+  await closeConnections(page);
+  await expect(f.locator('.lem-agent-status')).toHaveText('Reconnecting');
+  return back;
+}
+
 test('a stream lost goes on from where it was; a new epoch is taken whole', async ({ page }) => {
   await agent.session();
   await agent.say(says('a', 'one', false), says('b', 'two'));
@@ -313,9 +326,11 @@ test('a stream lost goes on from where it was; a new epoch is taken whole', asyn
   await agent.say(says('d', 'four'));
   await expect(units(f)).toHaveText(['one more', 'two', 'three', 'four']);
   // The whole connection gone and back.
-  t0 = Date.now();
-  await closeConnections(page);
+  // What is said meanwhile comes on the new stream only: the old connection could still bring it,
+  // and what follows would meet no stream.
+  const back = await away(page, f);
   await agent.say(says('e', 'five'));
+  back();
   await expect(units(f)).toHaveText(['one more', 'two', 'three', 'four', 'five'], { timeout: 60_000 });
   expect(await layout(f)).toBe('agent');
   // Switched off: nothing of it stays, and it is not asked for again.
@@ -324,6 +339,21 @@ test('a stream lost goes on from where it was; a new epoch is taken whole', asyn
   await expect(f.locator('.lem-agent-bar')).toBeHidden();
   await expect(f.locator('.xterm')).toBeVisible();
   expect(await f.locator('body').textContent()).not.toContain('five');
+  expect(await agent.opens(t0)).toEqual([]);
+});
+
+test('switched off while the connection was away, nothing of the conversation stays', async ({ page }) => {
+  await agent.session();
+  await agent.say(says('a', 'one'));
+  const f = await opened(page);
+  await expect(units(f)).toHaveText(['one']);
+  const back = await away(page, f);
+  const t0 = Date.now();
+  await agent.off();
+  back();
+  await expect(f.locator('.lem-agent-bar')).toBeHidden({ timeout: 60_000 });
+  await expect(f.locator('.xterm')).toBeVisible();
+  await expect(units(f)).toHaveCount(0);
   expect(await agent.opens(t0)).toEqual([]);
 });
 
@@ -781,17 +811,16 @@ test.describe('on a phone', () => {
     const f = await terminal(page);
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
-    const bar = f.locator('.lem-agent-bar');
-    expect((await bar.boundingBox())?.height).toBe(44);
-    expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
-    await expect(layoutButton(f, 'Both')).toBeHidden();
+    // The pane's own row has the switch.
+    await expect(f.locator('.lem-agent-bar')).toBeHidden();
+    const chosen = (name: string) => paneHead(page, RES.termA).getByRole('button', { name, exact: true });
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(f.locator('.lem-keybar')).toBeHidden();
     await activateFrame(page, f, { tap: true });
     const t0 = Date.now();
-    await layoutButton(f, 'Terminal').tap();
+    await chosen('Terminal').tap();
     await expect(f.locator('.xterm')).toBeVisible();
-    await layoutButton(f, 'Agent').tap();
+    await chosen('Agent').tap();
     await expect(view(f)).toBeVisible();
     expect(await resizes(t0)).toEqual([]);
   });

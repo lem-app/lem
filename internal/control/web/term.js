@@ -2426,6 +2426,8 @@ export class EarlyHooks {
             onTimings: (...args) => this.real?.onTimings?.(...args) ?? null,
             // Not held: a panel asked for before the terminal is drawn has nothing to list from.
             onFiles: (...args) => this.real?.onFiles?.(...args),
+            onAgentBar: (...args) => this.real?.onAgentBar?.(...args),
+            onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
         };
     }
 
@@ -4210,6 +4212,7 @@ function terminal(frame, trip, early) {
                         if (!findBar.hidden) findShut(false);
                     },
                     laid: () => keybar.update(),
+                    tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
                 },
             });
             agentView.look(look.theme);
@@ -5954,6 +5957,9 @@ function terminal(frame, trip, early) {
             window.focus();
             openFiles();
         },
+        // The pane's own bar shows the agent's state and the switch, or no longer.
+        onAgentBar(on) { agentView?.barThere(on); },
+        onAgentLayout(layout) { agentView?.turn(layout); },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());

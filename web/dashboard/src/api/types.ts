@@ -617,6 +617,13 @@ export interface TerminalTimings {
   opening?: Opening;
 }
 
+// What a phone's pane bar shows of the coding agent in its terminal.
+export type AgentLayout = 'agent' | 'terminal';
+export interface AgentBar {
+  state: 'none' | 'idle' | 'busy' | 'waiting' | 'ended' | 'reconnecting';
+  layout: AgentLayout;
+}
+
 export type FrameInit =
   | {
       v: 1;
@@ -679,6 +686,8 @@ export type FrameOut =
   | { v: 1; t: 'ping' }
   | { v: 1; t: 'timings_ask'; reset?: boolean }
   | { v: 1; t: 'files' }
+  | { v: 1; t: 'agent_bar'; on: boolean }
+  | { v: 1; t: 'agent_layout'; layout: AgentLayout }
   | {
       v: 1;
       t: 'wheel';
