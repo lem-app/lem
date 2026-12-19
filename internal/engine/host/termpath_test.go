@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -30,18 +31,26 @@ import (
 type realTerminals struct {
 	m    *resources.Manager
 	hold *holdertest.Holder
+
+	agentSock string
 }
 
 func (h *harness) realResources(store *state.Store, opened state.Opened) Resources {
 	t := h.t
 	hold := holdertest.Start(t)
-	m, err := resources.New(context.Background(), resources.Config{
+	cfg := resources.Config{
 		MachineID: testMachine, Owner: h.cp.owner,
 		CPNow: func() (time.Time, bool) { return h.cp.cpNow(), true },
 		Store: store, Opened: opened, Journal: state.OpenJournal(h.dir.Path()),
 		Holder: hold, EngineUID: uint32(os.Getuid()),
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
-	})
+	}
+	if h.o.agents {
+		// As the engine program wires it: the manager is there before the engine is.
+		cfg.AgentView = func() bool { a := h.running.Load(); return a != nil && a.AgentView() }
+		cfg.AgentSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "agents", "agent.sock")
+	}
+	m, err := resources.New(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +58,13 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 	for _, f := range h.o.faults {
 		m.PlantFault(f)
 	}
-	h.real = &realTerminals{m: m, hold: hold}
+	h.real = &realTerminals{m: m, hold: hold, agentSock: cfg.AgentSocket}
+	if h.o.agents {
+		ctx, cancel := context.WithCancel(context.Background())
+		ran := make(chan struct{})
+		go func() { defer close(ran); m.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-ran })
+	}
 	return FromManager(m)
 }
 
@@ -67,9 +82,11 @@ func (h *harness) operate(kind protocol.Action, target protocol.Ref, args string
 	}
 }
 
-func (h *harness) realTerminal() string {
+func (h *harness) realTerminal() string { h.t.Helper(); return h.realTerminalNamed("work") }
+
+func (h *harness) realTerminalNamed(label string) string {
 	h.t.Helper()
-	r := h.operate(protocol.ActTerminalCreate, protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, `{"label":"work","cols":80,"rows":24}`, nil)
+	r := h.operate(protocol.ActTerminalCreate, protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}, fmt.Sprintf(`{"label":%q,"cols":80,"rows":24}`, label), nil)
 	if r.State != "succeeded" || r.Target == nil {
 		h.t.Fatalf("terminal.create: %+v %+v", r, r.Error)
 	}

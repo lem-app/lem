@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/release"
 )
 
@@ -47,6 +48,9 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		warning += " You are typing in a Lem terminal: if this machine is reachable only through Lem, this removes that access."
 	} else {
 		warning += " If this machine is reachable only through Lem, this removes that access."
+	}
+	if file := in.agentSetup().SettingsFile(); file != "" {
+		warning += " It also takes Lem's plugin out of Claude Code's settings, " + file + "."
 	}
 	in.say("%s", warning)
 	if !opt.Yes {
@@ -116,6 +120,7 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	if err := in.step("stopped"); err != nil {
 		return err
 	}
+	in.removeAgentPlugin()
 	kept, err := s.removeAll()
 	if err != nil {
 		return err
@@ -142,6 +147,27 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 		in.say("Lem is uninstalled.")
 	}
 	return in.purge(purge)
+}
+
+func (in *Installer) agentSetup() *agentsetup.Setup {
+	return &agentsetup.Setup{Lib: in.Layout.Lib(), ConfigDir: filepath.Join(in.Layout.Home, ".claude")}
+}
+
+// Claude's settings first, as they name files that go. Settings that cannot be changed safely
+// are left as they are, which is said, and the rest of the uninstall goes on.
+func (in *Installer) removeAgentPlugin() {
+	set := in.agentSetup()
+	had := set.SettingsFile() != ""
+	p, err := set.RemoveNow()
+	switch {
+	case err == nil && len(p.Changes) > 0:
+		in.say("removed Lem's plugin from Claude Code (%s)", p.Settings)
+	case err != nil && had:
+		if cerr := set.RemoveFiles(); cerr != nil {
+			in.say("note: %v", cerr)
+		}
+		in.say("note: Lem's plugin was not taken out of Claude Code: %v. In Claude's settings.json, remove \"lem\" under \"extraKnownMarketplaces\" and \"lem-agent@lem\" under \"enabledPlugins\".", err)
+	}
 }
 
 func (s *session) removeAll() (kept int, err error) {
@@ -223,6 +249,15 @@ func (s *session) removeAll() (kept int, err error) {
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {
 			return kept, err
+		}
+	}
+	// What an engine that was killed left in its own directory, which then would not go.
+	if l.darwin() {
+		if d, err := s.lib.sub(runDir); err == nil {
+			if st, ok, _ := d.lstat(agentSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+				_ = d.unlink(agentSock)
+			}
+			d.close()
 		}
 	}
 	// Reached from the library's descriptor one component at a time without following a symlink,

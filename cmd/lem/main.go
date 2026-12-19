@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lem-app/lem/internal/engine/display"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/release"
 )
@@ -33,11 +35,15 @@ const usage = `usage:
   (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
+  lem plugin | lem plugin remove [--yes]
   lem version [--keys | --formats]
 `
 
 // Run by the engine, never typed: the process that owns the shells' terminals.
 const holderCommand = "pty-holder"
+
+// Run by a coding agent's plugin, never typed: its line to the engine.
+const agentLinkCommand = "agent-link"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -88,12 +94,21 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		newScreen, done := ptyholder.Emulator(lim)
 		defer done()
 		return ptyholder.Main(rest, stderr, newScreen)
+	case agentLinkCommand:
+		if sock := layoutFrom(environment()).AgentSock(); len(args) == 1 && sock != "" {
+			boundProcs()
+			agent.Link{Socket: sock}.Run(context.Background(), stdin, stdout)
+			return 0
+		}
+		return 2
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)
 		}
 	case "install", "update", "uninstall":
 		return runInstall(newDeps, args[0], args[1:], stdin, stdout, stderr)
+	case "plugin":
+		return runPlugin(newDeps, args[1:], stdin, stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "help", "-h", "--help":

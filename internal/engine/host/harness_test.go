@@ -35,6 +35,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/engine/resources"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
@@ -565,6 +566,10 @@ func parallel(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	if sock := os.Getenv(agentLinkEnv); sock != "" {
+		agent.Link{Socket: sock}.Run(context.Background(), os.Stdin, os.Stdout)
+		os.Exit(0)
+	}
 	code := m.Run()
 	if testCA.dir != "" {
 		_ = os.RemoveAll(testCA.dir)
@@ -895,6 +900,8 @@ type harnessOpts struct {
 	// it taken away.
 	real   bool
 	faults []resources.Fault
+	// With real: the engine takes agents' links (agentSock), by the account's switch.
+	agents bool
 }
 
 type harness struct {
@@ -908,6 +915,9 @@ type harness struct {
 	key    *devstate.DeviceKey
 	engine *Engine
 	stop   func()
+
+	// The engine as its resource side sees it.
+	running atomic.Pointer[Engine]
 
 	runReturned func(d time.Duration) (returned bool, err error)
 
@@ -1038,6 +1048,7 @@ func (h *harness) start() {
 	}
 	h.mu.Lock()
 	h.engine = a
+	h.running.Store(a)
 	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	exited := make(chan struct{})

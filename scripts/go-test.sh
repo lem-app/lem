@@ -285,7 +285,10 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
           pkgs="$(go list $RACE_PKGS | grep -vxF "$ex")"
         fi
         echo "==> go test -race $RACE_PKGS${RACE_EXCLUDE:+, but $RACE_EXCLUDE} (LEM_GO_TEST_RACE=$RACE)"
-        exec go test -race -count=1 -timeout "$RACE_TIMEOUT" "$@" $pkgs
+        # No exec: go would be process 1, and the engine takes a process whose
+        # parent is 1 for one whose parent has ended.
+        go test -race -count=1 -timeout "$RACE_TIMEOUT" "$@" $pkgs
+        exit 0
       fi
       # Each package in two processes at once, every other test of its list
       # in each: every test runs once. Each holder and screen is its own,

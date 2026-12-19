@@ -441,8 +441,9 @@ on a view), `"files":true` the page may put files on the machine through it (the
 stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
 shown, `"read":true` it may read a file through it and `"list":true` list a folder (below);
 `"files_restart":true`, on the owner's control stream without `files`, says the only reason is a
-terminal service too old to say where a terminal works, which its restart replaces; empty, none of
-them.
+terminal service too old to say where a terminal works, which its restart replaces;
+`"agent_setup":true` the page may ask about the agent view's plugin (the owner's control stream
+only: below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -520,6 +521,76 @@ for the rest), mtime seconds since 1970. Each name is looked at itself: a link i
 never where it points. A name that is not UTF-8 or has a control or format character is left out
 and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more is true. The engine sends
 a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
+
+SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
+coding agent that runs in the terminal, for the same permit only and only where the terminal's SYN
+reply said `"agent":true`, which it says whether or not one runs. The engine answers `{"v":1}`; its
+DATs are then one run of bytes, JSON objects of at most 1024 KiB each on a line of its own, and a DAT may
+end anywhere in one. The page sends nothing: a DAT of its is `invalid_argument`.
+
+| `kind` | Members | |
+|---|---|---|
+| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
+| ready | | all there was has been sent |
+| message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant` or `thinking`; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
+| delta | seq, id, text | more of message id |
+| tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
+| result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
+| state | seq, status, waiting_for?, model? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog` |
+
+A message or tool takes the place of the one with its id. seq grows within an epoch; `from` is the
+epoch and a seq up to which the page has everything, and is answered by what changed since. What
+comes before ready is in the order of the conversation and not of seq, so it counts only once ready
+has come: a page cut off before that opens without from. A message's text is cut
+at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is then true); of a session
+the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
+`unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
+account has no agent view resets `not_found`, an open stream too.
+
+### Agent setup stream
+
+Adds Lem's plugin to the user's Claude Code on this machine, or removes it: its files in Lem's own
+folder, and two entries in Claude's `settings.json`. For the owner's own permit to type in the
+terminal only, and only where its SYN reply said `"agent_setup":true`; anyone else, and everyone
+while the account has no agent view, is reset `not_found`. No `mode`.
+
+SYN `{"type":"agent-setup","resource":<trm_ id>,"do"[,"digest"]}`, no other member, one ask a stream:
+
+| `do` | `digest` | |
+|---|---|---|
+| `state` | none | what there is now |
+| `plan-install`, `plan-remove` | none | the same, and exactly what would change; writes nothing |
+| `install`, `remove` | the plan's | does what that plan said |
+
+The engine answers an empty SYN, a JSON document as DATs, and a FIN:
+`{"state"[,"why"][,"claude"][,"plan"][,"error"]}`. The document is untrusted text to the page.
+
+- `state`, as it is after the ask: `no_claude`, `not_installed`, `installed`, `outdated` (the files
+  are another engine's) or `broken`, with `why`: `settings` (they cannot be read, or name only half of
+  it), `off` (switched off in Claude), `files` (not as Lem wrote them) or `record` (Lem does not know
+  that it was agreed to). `claude` is Claude Code's version, when it can be told.
+- `plan`: `{"action","settings"[,"target"][,"creates"][,"deletes"],"changes","folder","files","digest"}`.
+  `settings` is the file and `target` where it leads when it is a link; `creates` and `deletes` say the
+  file itself comes or goes. Each of `changes` is `{"path":[key,key][,"old"][,"new"]}`, an absent
+  member an entry that is not there. `folder` is the plugin's, with `files`, each
+  `{"name","size","sha256"}`, written whole or removed. Nothing else of the settings is told.
+- `error`, when the ask was refused: `changed` (this is not what was last shown on this connection, or
+  no longer what would change: ask for the plan and show it again), `busy`, `no_claude`, `old_claude`, `not_installed`, `settings_invalid` (not plain
+  JSON, comments among it), `settings_unsafe` (not a regular file of this user's alone, or not
+  writable), `conflict` (an entry of another `lem` is there), or `failed`.
+
+The digest covers the settings file's whole text and mode, the new text, and the plugin's files:
+when any of it is different at the `install` or `remove`, nothing is written. It is good for one
+`install` or `remove`, whatever comes of it, on the connection that asked for the plan, and until
+the engine is asked for another plan. A Claude Code
+session that is already running loads or drops the plugin on `/reload-plugins`; a new one by itself.
+
+An engine that starts after an update replaces the plugin's files with its own where they and the
+record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.
+
+Two things the engine does not see, and `installed` is said all the same: settings an organisation
+manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
+only in the user's shell, where Claude reads other settings than the ones the engine changes.
 
 ### Terminal stream: a snapshot stream
 

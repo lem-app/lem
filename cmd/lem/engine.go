@@ -118,6 +118,7 @@ func runEngine(stderr io.Writer) int {
 		EngineUID:     uint32(os.Getuid()),
 		EngineVersion: runningVersion,
 		Update:        newUpdateStarter(),
+		AgentSetup:    agentSetup(environment()),
 	})
 	if err != nil {
 		say(logger, "%v", err)
@@ -139,6 +140,7 @@ func runEngine(stderr io.Writer) int {
 		return 1
 	}
 	engine.Store(a)
+	refreshAgentPlugin(logger, agentSetup(environment()))
 	go m.Run(ctx)
 	say(logger, "machine %s, control plane %s", enr.MachineID, enr.CPOrigin)
 	if err := a.Run(ctx); err != nil {
@@ -287,6 +289,7 @@ func holderArgs() []string {
 func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, cfg resources.Config) (m *resources.Manager, closing func(), err error) {
 	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
 	cfg.Holder = holder
+	cfg.AgentSocket = layoutFrom(environment()).AgentSock()
 	m, err = resources.New(ctx, cfg)
 	if err != nil {
 		return nil, nil, err

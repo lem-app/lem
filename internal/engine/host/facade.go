@@ -48,6 +48,16 @@ type Resources interface {
 	// listing's JSON document.
 	ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) ([]byte, error)
 
+	// Whether the owner's pages may ask for a terminal's agent, and such a page's reading of it
+	// (resources.OpenAgent).
+	HasAgents() bool
+	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)
+
+	// Whether the owner's pages may ask about the agent view's plugin, and one such ask
+	// (resources.AgentSetup): the answer's JSON document.
+	HasAgentSetup() bool
+	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error)
+
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
 
@@ -73,6 +83,13 @@ type FileRead interface {
 	io.ReadCloser
 	Info() (path, home string, size int64, bytes bool)
 	Done() <-chan struct{}
+}
+
+// AgentRead is a page's reading of a terminal's agent: whole lines of JSON, until an error.
+type AgentRead interface {
+	Next() ([]byte, error)
+	Done() <-chan struct{}
+	Close()
 }
 
 type AppUpstream interface {
@@ -119,6 +136,9 @@ const (
 	StreamFolder    StreamType = "folder"
 	StreamRead      StreamType = "read"
 	StreamList      StreamType = "list"
+	StreamAgent     StreamType = "agent"
+
+	StreamAgentSetup StreamType = "agent-setup"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -206,10 +226,26 @@ func (r managerResources) ListFolder(ctx context.Context, l *protocol.Connection
 	return fl.JSON(), nil
 }
 
+func (r managerResources) HasAgents() bool { return r.m.HasAgents() }
+
+func (r managerResources) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error) {
+	s, err := r.m.OpenAgent(l, ref, epoch, seq)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (FileRead, error) {
 	f, err := r.m.OpenRead(ctx, l, ref, path, whole)
 	if err != nil {
 		return nil, err
 	}
 	return f, nil
+}
+
+func (r managerResources) HasAgentSetup() bool { return r.m.HasAgentSetup() }
+
+func (r managerResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error) {
+	return r.m.AgentSetup(l, ref, do, digest)
 }
