@@ -97,6 +97,7 @@ type ConnectionClaims struct {
 	Transport    Transport    `json:"trn"`
 	Confirmation Confirmation `json:"cnf"`
 	Grant        string       `json:"grt,omitempty"`
+	AgentView    bool         `json:"agv,omitempty"`
 }
 
 type OperationClaims struct {
@@ -162,6 +163,8 @@ func (c ConnectionClaims) validateClaims() *RejectError {
 		return reject(ReasonClaims, "grt: not shr_ and a ULID")
 	case c.Version == PermitVersion && c.Action == ActTerminalView:
 		return reject(ReasonScope, "act: terminal.view is a guest permit's")
+	case c.AgentView && (c.Version != PermitVersion || c.Action != ActTerminalAttach):
+		return reject(ReasonClaims, "agv: only in the owner's terminal.attach permit")
 	}
 	return nil
 }
@@ -456,6 +459,9 @@ func parseConnectionClaims(payload []byte) (ConnectionClaims, *RejectError) {
 	if c.Version == PermitVersionGuest {
 		// Required in a guest permit; in any other, an unknown member.
 		c.Grant = cs.str("grt")
+	} else if _, ok := cs.m["agv"]; ok {
+		// Optional in the owner's permit; in a guest's, an unknown member.
+		c.AgentView = cs.isTrue("agv")
 	}
 	if err := cs.done(); err != nil {
 		return ConnectionClaims{}, rejectErr(ReasonClaims, err)

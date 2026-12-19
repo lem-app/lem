@@ -75,6 +75,8 @@ type Options struct {
 	Now                 func() time.Time
 	OnSessionRevoked    RevocationListener
 	LatestEngineVersion string
+	// nil: off for everyone.
+	AgentView func(ctx context.Context, userID string) bool
 }
 
 type Service struct {
@@ -84,6 +86,7 @@ type Service struct {
 	now       func() time.Time
 	onRevoked RevocationListener
 	latest    string
+	agentView func(ctx context.Context, userID string) bool
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -113,6 +116,7 @@ func New(o Options) *Service {
 		now:       o.Now,
 		onRevoked: o.OnSessionRevoked,
 		latest:    o.LatestEngineVersion,
+		agentView: o.AgentView,
 		providers: map[string]*provider{},
 	}
 	if s.now == nil {
@@ -671,6 +675,7 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request, p Principal) {
 		Sharing:             s.cfg.Sharing.Enabled,
 		AppSharing:          s.cfg.AppSharing(),
 		OwnTab:              s.cfg.OwnTabs(),
+		AgentView:           s.agentView != nil && s.agentView(r.Context(), p.User.ID),
 		// Always true: a dashboard loaded before panes became the only view would refuse a stored version 2 without it.
 		Panes: true,
 	})

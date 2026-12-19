@@ -36,7 +36,9 @@ const (
 	VersionRestart    = 5
 	// machine.update: the owner asks the engine to update itself.
 	VersionUpdate = 6
-	MaxVersion    = VersionUpdate
+	// The permit claim agv: an engine below it refuses a permit that carries one.
+	VersionAgentView = 7
+	MaxVersion       = VersionAgentView
 )
 
 const (

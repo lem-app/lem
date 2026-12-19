@@ -28,7 +28,7 @@ import (
 var (
 	SupportedProto = []int{wire.Version}
 	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-		wire.VersionUpdate}
+		wire.VersionUpdate, wire.VersionAgentView}
 )
 
 func (h *Hub) supportedProto() []int {
@@ -75,6 +75,9 @@ func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscove
 
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
+
+// An engine below it refuses the claim, and so the whole permit.
+func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
 
 func (a *engineSession) setReconciled() {
 	a.mu.Lock()

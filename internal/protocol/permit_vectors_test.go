@@ -128,6 +128,9 @@ func grantJSON(g Grant, transport Transport) map[string]any {
 		"policy_epoch": float64(g.PolicyEpoch),
 		"not_after":    float64(g.NotAfter.Unix()),
 	}
+	if g.AgentView {
+		m["agent_view"] = true
+	}
 	if len(g.Scopes) == 1 {
 		s := g.Scopes[0]
 		m["resource"] = map[string]any{"kind": string(s.Resource.Kind), "id": s.Resource.ID}

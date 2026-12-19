@@ -1089,6 +1089,9 @@ func connectionCases() []casePermit {
 	cs = append(cs, relayAuto)
 	cs = append(cs, okCase(signed("conn-ok-app", hdr, claims.set("res", q(appID)).set("act", q("app.open"))),
 		connGrant(appID, "app", "app.open", "relay")))
+	agentView := connGrant(termID, "terminal", "terminal.attach", "relay")
+	agentView["agent_view"] = true
+	cs = append(cs, okCase(signed("conn-ok-agent-view", hdr, claims.add("agv", "true")), agentView))
 	cs = append(cs, okCase(signed("conn-ok-header-reordered", obj{{"kid", q(anchorKid)}, {"typ", q("lem-conn+jwt")}, {"alg", q("EdDSA")}}, claims),
 		connGrant(termID, "terminal", "terminal.attach", "relay")))
 	cs = append(cs, okCase(signed("conn-ok-lifetime-120", hdr, claims.set("exp", n(iat+120))), connGrant(termID, "terminal", "terminal.attach", "relay")))
@@ -1206,6 +1209,11 @@ func connectionCases() []casePermit {
 		claimsRej("conn-dup-exp-later", claims.add("exp", n(iat+6000)), "last-wins parsers see a later exp"),
 		claimsRej("conn-dup-cnf-member", claims.set("cnf", `{"x5t#S256":`+q(b64(fpOther[:]))+`,"x5t#S256":`+q(b64(fpB[:]))+`}`), "duplicate inside cnf"),
 		claimsRej("conn-unknown-claim", claims.add("adm", "true"), "unknown claims are refused"),
+		claimsRej("conn-agv-false", claims.add("agv", "false"), "agv is true or absent"),
+		claimsRej("conn-agv-string", claims.add("agv", q("true")), ""),
+		claimsRej("conn-agv-app", claims.set("res", q(appID)).set("act", q("app.open")).add("agv", "true"), "agv only with terminal.attach"),
+		claimsRej("conn-agv-guest", claims.set("sub", q(otherUser)).set("pv", "2").add("grt", q("shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS")).add("agv", "true"),
+			"a guest's permit never carries agv"),
 		claimsRej("conn-dup-case-folded-claim", claims.add("AUD", q("lem:machine:"+otherMach)), "\"AUD\" beside \"aud\""),
 		claimsRej("conn-scp-list", claims.add("scp", `[{"kind":"terminal","id":"`+termID+`","act":["terminal.attach"]}]`), "the list form is not accepted"),
 		claimsRej("conn-res-list-one", claims.set("res", `["`+termID+`"]`), "res as a list of one"),
@@ -1378,6 +1386,7 @@ func operationCases() []casePermit {
 		rej(mk("op-with-cnf", hdr, create.add("cnf", `{"x5t#S256":`+q(b64(fpB[:]))+`}`)), "claims", "no cnf in operation permits"),
 		rej(mk("op-with-sid", hdr, create.add("sid", q(sid))), "claims", ""),
 		rej(mk("op-with-cid", hdr, create.add("cid", q(cid))), "claims", ""),
+		rej(mk("op-with-agv", hdr, create.add("agv", "true")), "claims", "agv is a connection permit's"),
 		rej(mk("op-with-trn", hdr, create.add("trn", q("relay"))), "claims", ""),
 		rej(mk("op-scp-list", hdr, create.add("scp", `[{"kind":"machine","id":"`+machineID+`","act":["terminal.create"]}]`)), "claims", "the list form is not accepted"),
 		rej(mk("op-res-list", hdr, create.set("res", `["`+machineID+`"]`)), "claims", ""),

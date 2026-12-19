@@ -720,6 +720,7 @@ type MeResponse struct {
 	Sharing             bool            `json:"sharing,omitempty"`
 	AppSharing          bool            `json:"app_sharing,omitempty"`
 	OwnTab              bool            `json:"own_tab,omitempty"`
+	AgentView           bool            `json:"agent_view,omitempty"`
 	// Kept for a dashboard loaded before LEM_PANES was retired, which would otherwise
 	// keep version 1.
 	Panes bool `json:"panes,omitempty"`

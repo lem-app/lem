@@ -15,12 +15,15 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// All a browser may choose; everything else comes from the decision.
+// All a browser may choose, but AgentView; everything else comes from the decision.
 type ConnectionRequest struct {
 	Resource  string
 	Action    protocol.Action
 	BrowserFP protocol.Fingerprint
 	Transport protocol.Transport // "" means auto
+	// The control plane's own lookup, never a request's. Left out of a guest's permit and of any
+	// but terminal.attach.
+	AgentView bool
 }
 
 type OperationRequest struct {
@@ -94,6 +97,7 @@ func (s *FileSigner) IssueConnection(ctx context.Context, p auth.Principal, t au
 	cc := protocol.ConnectionClaims{
 		PermitClaims: c, SessionID: p.Session.SID, CID: token.RandomID16(), Transport: trn,
 		Confirmation: protocol.Confirmation{X5tS256: req.BrowserFP.X5tS256()},
+		AgentView:    req.AgentView && req.Action == protocol.ActTerminalAttach,
 	}
 	permit, err := s.signConnection(cc, now)
 	if err != nil {
