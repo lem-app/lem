@@ -285,14 +285,45 @@ describe('one terminal opened on two pages before either read the other', () => 
     expect(tabOf(ws, id)?.conn?.close).not.toHaveBeenCalled();
   });
 
-  it('adopted while its own frame was on the way, it is there once', async () => {
+  it('so is one that came from the other page, closed and opened again here', async () => {
     const [one, two] = [workspaces(), workspaces()];
-    await open(one);
-    const opening = open(two);
+    const was = await open(one);
     two.adoptLayout(one.toLayout());
-    const id = await opening;
-    expect(two.snapshot.tabs.map((t) => t.id)).toEqual([id]);
+    two.close(was);
+    expect(await open(two)).not.toBe(was);
   });
+
+  it.each(['the same ID', 'another ID'])(
+    'adopted with %s while its own frame was on the way, it is there once, and no lock is left held',
+    async (with_) => {
+      let held = 0;
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        locks: {
+          request: async (_name: string, _o: object, fn: () => Promise<void>) => {
+            held++;
+            await fn();
+            held--;
+          },
+        },
+      });
+      try {
+        const [one, two] = [workspaces(), workspaces()];
+        await open(one);
+        const stored = with_ === 'the same ID' ? one.toLayout() : layoutOf(L(1));
+        one.closeAll();
+        await vi.waitFor(() => expect(held).toBe(0));
+        const opening = open(two);
+        two.adoptLayout(stored);
+        const id = await opening;
+        expect(id).toBe(stored.panes[0]?.id);
+        expect(two.snapshot.tabs.map((t) => t.id)).toEqual([id]);
+        await vi.waitFor(() => expect(held).toBe(0));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
 
 describe('the current workspace', () => {

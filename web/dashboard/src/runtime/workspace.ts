@@ -1021,11 +1021,18 @@ export class Workspaces {
     const id = this.idFor(machineId, resource.ref, guest);
     const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
-    // Another page's, adopted meanwhile.
-    if (this.view.tabs.some((t) => t.id === id)) {
+    // Another page's pane of this terminal, adopted meanwhile, whatever its ID.
+    const there =
+      this.v2 && guest === undefined && resource.ref.kind === 'terminal'
+        ? this.view.tabs.find(
+            (t) => t.guest === undefined && t.machineId === machineId && t.ref.id === resource.ref.id,
+          )
+        : undefined;
+    if (there !== undefined) {
       framed.conn.close('user');
-      this.show(id);
-      return id;
+      if (!this.hasFrames()) this.dropLock();
+      this.show(there.id);
+      return there.id;
     }
     this.had.add(id);
     const tab: FramedTab = {
