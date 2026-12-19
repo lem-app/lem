@@ -158,6 +158,22 @@ type Info struct {
 	Whose bool `json:"whose,omitempty"`
 }
 
+// Lacks names what this engine would use that the holder does not offer: a holder of the same
+// protocol that an update left running from an older release. Its restart brings one that does.
+func (i Info) Lacks() []string {
+	var out []string
+	if !i.Folders {
+		out = append(out, "folders")
+	}
+	if i.Emulator && !i.Colours {
+		out = append(out, "colours")
+	}
+	if i.Emulator && i.Rows&(1<<RowsVersion) == 0 {
+		out = append(out, "frames")
+	}
+	return out
+}
+
 // The answer to msgFolder: both absolute, as the holder read them.
 type folderMsg struct {
 	Folder string `json:"folder"`

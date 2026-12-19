@@ -287,6 +287,7 @@ func TestTheLastLinkedIsShown(t *testing.T) {
 		t.Fatalf("after the second's start: %v", got)
 	}
 	one.say(msg("c", "hidden", true))
+	// Two connections: the hub has the first's word before the second's is said.
 	r.until("the first's word", func() bool {
 		r.hub.mu.Lock()
 		defer r.hub.mu.Unlock()

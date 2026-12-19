@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
@@ -57,6 +58,9 @@ type Config struct {
 	EngineVersion func() string
 	Update        func(ctx context.Context, version string) error
 
+	// What puts the agent view's plugin into the user's Claude Code (agentsetup.go). Unset: nothing does.
+	AgentSetup *agentsetup.Setup
+
 	ReconcileInterval time.Duration
 	Debounce          time.Duration
 	MaxAttachments    int
@@ -81,6 +85,7 @@ type Holder interface {
 
 type Manager struct {
 	cfg       Config
+	shown     shownPlan
 	terminals provider.TerminalProvider
 	apps      provider.UpstreamResolver
 

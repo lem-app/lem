@@ -392,6 +392,7 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 		s.darwinEngineOff(p.To)
 	}
 	if healthy {
+		s.holderBehind(p.To)
 		return s.retireTmux(p.To, true)
 	}
 	if s.tmuxUnitOurs() && !s.tmuxVersion(p.To) {
@@ -412,6 +413,37 @@ func (s *session) holderKept(target string) {
 	in.say("The terminal holder (pid %d) was left running with its terminals. If version %s cannot use it, its terminals stay open and out of Lem's reach until it ends: lem status says so. To end it and every terminal it holds: %s",
 		st.MainPID, target, in.Layout.HolderStopCommand())
 }
+
+// An update never restarts the holder: its shells are the user's work. The new engine records
+// what the holder it found lacks (holder.json), and the person is told once that a restart
+// brings it level, and what that costs.
+func (s *session) holderBehind(v string) {
+	in := s.in
+	u, err := in.Systemd.Show(s.ctx, in.Layout.engineUnit())
+	if err != nil || u.MainPID <= 0 {
+		return
+	}
+	var hs struct {
+		PID   int      `json:"pid"`
+		Phase string   `json:"phase"`
+		Lacks []string `json:"lacks"`
+	}
+	if ok, err := in.readStateMax(holderStatusFile, 16<<10, &hs); !ok || err != nil || hs.PID != u.MainPID {
+		return
+	}
+	what := "older than version " + v
+	switch {
+	case hs.Phase == "other-version":
+		what = "from another version of Lem"
+	case hs.Phase != "answers" || len(hs.Lacks) == 0:
+		return
+	}
+	in.say("Lem's terminal service is %s; to update it, run %s (this closes the terminals open on this machine, and Lem Engine then starts the new one by itself).",
+		what, in.Layout.HolderStopCommand())
+}
+
+// Written by the engine: what it last knew of the holder.
+const holderStatusFile = "holder.json"
 
 func (s *session) enginePlistPlaced() bool {
 	_, err := os.Lstat(filepath.Join(s.in.Layout.UnitDir(), plistEngine))

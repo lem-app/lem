@@ -439,8 +439,11 @@ a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
 on a view), `"files":true` the page may put files on the machine through it (the owner's control
 stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
-shown, `"read":true` it may read a file through it and `"list":true` list a folder (below); empty,
-none of them.
+shown, `"read":true` it may read a file through it and `"list":true` list a folder (below);
+`"files_restart":true`, on the owner's control stream without `files`, says the only reason is a
+terminal service too old to say where a terminal works, which its restart replaces;
+`"agent_setup":true` the page may ask about the agent view's plugin (the owner's control stream
+only: below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops
 every other, opens at the window's own size (never the SYN's) and replies `"cols","rows"`, and on
 a window resize sends tag 7 before resizing the view. DAT payloads start with a tag byte;
@@ -559,10 +562,56 @@ Who may is asked anew for each. An action is done once or not at all, never agai
 one outcome: ok once the agent has taken it, or the code of why it was not done: `invalid`,
 `unsupported` (not in can, or a message that begins with `/`), `gone` (that epoch is over, or no turn
 runs), `busy` (32 wait already, or the agent takes none), `stopped` (the user stopped the agent in the
-terminal, and it takes no message from elsewhere until one is typed there) or `failed`. `unknown`, or a
-start that is not resumed or the stream's end before the outcome, leaves open whether it was. Control
+terminal, and it takes no message from elsewhere until one typed there starts a turn) or `failed`.
+`unknown`, or a start that is not resumed or the stream's end before the outcome, leaves open whether it
+was. Control
 characters but tab and newline are left out of a text. A line that is no action, or an id given
 before, resets `invalid_argument`.
+
+### Agent setup stream
+
+Adds Lem's plugin to the user's Claude Code on this machine, or removes it: its files in Lem's own
+folder, and two entries in Claude's `settings.json`. For the owner's own permit to type in the
+terminal only, and only where its SYN reply said `"agent_setup":true`; anyone else, and everyone
+while the account has no agent view, is reset `not_found`. No `mode`.
+
+SYN `{"type":"agent-setup","resource":<trm_ id>,"do"[,"digest"]}`, no other member, one ask a stream:
+
+| `do` | `digest` | |
+|---|---|---|
+| `state` | none | what there is now |
+| `plan-install`, `plan-remove` | none | the same, and exactly what would change; writes nothing |
+| `install`, `remove` | the plan's | does what that plan said |
+
+The engine answers an empty SYN, a JSON document as DATs, and a FIN:
+`{"state"[,"why"][,"claude"][,"plan"][,"error"]}`. The document is untrusted text to the page.
+
+- `state`, as it is after the ask: `no_claude`, `not_installed`, `installed`, `outdated` (the files
+  are another engine's) or `broken`, with `why`: `settings` (they cannot be read, or name only half of
+  it), `off` (switched off in Claude), `files` (not as Lem wrote them) or `record` (Lem does not know
+  that it was agreed to). `claude` is Claude Code's version, when it can be told.
+- `plan`: `{"action","settings"[,"target"][,"creates"][,"deletes"],"changes","folder","files","digest"}`.
+  `settings` is the file and `target` where it leads when it is a link; `creates` and `deletes` say the
+  file itself comes or goes. Each of `changes` is `{"path":[key,key][,"old"][,"new"]}`, an absent
+  member an entry that is not there. `folder` is the plugin's, with `files`, each
+  `{"name","size","sha256"}`, written whole or removed. Nothing else of the settings is told.
+- `error`, when the ask was refused: `changed` (this is not what was last shown on this connection, or
+  no longer what would change: ask for the plan and show it again), `busy`, `no_claude`, `old_claude`, `not_installed`, `settings_invalid` (not plain
+  JSON, comments among it), `settings_unsafe` (not a regular file of this user's alone, or not
+  writable), `conflict` (an entry of another `lem` is there), or `failed`.
+
+The digest covers the settings file's whole text and mode, the new text, and the plugin's files:
+when any of it is different at the `install` or `remove`, nothing is written. It is good for one
+`install` or `remove`, whatever comes of it, on the connection that asked for the plan, and until
+the engine is asked for another plan. A Claude Code
+session that is already running loads or drops the plugin on `/reload-plugins`; a new one by itself.
+
+An engine that starts after an update replaces the plugin's files with its own where they and the
+record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.
+
+Two things the engine does not see, and `installed` is said all the same: settings an organisation
+manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
+only in the user's shell, where Claude reads other settings than the ones the engine changes.
 
 ### Terminal stream: a snapshot stream
 
