@@ -79,13 +79,18 @@ test('models, modes and context as they are shown', () => {
     assert.deepEqual(modelName('claude-opus-5-5'), ['opus', 'Opus 5.5']);
     assert.deepEqual(modelName('claude-sonnet-5-20261001'), ['sonnet', 'Sonnet 5']);
     assert.deepEqual(modelName('my\u202emodel'), ['my\u202emodel', 'my model']);
-    const m = choices('model', 'claude-code', 'claude-opus-5-5');
-    assert.deepEqual(m.list[m.at], ['opus', 'Opus 5.5', 'Opus 5.5']);
-    const other = choices('mode', 'claude-code', 'bypassPermissions');
-    assert.deepEqual([other.at, other.list[0][0], other.list.length], [0, 'bypassPermissions', 4]);
-    assert.ok(!choices('mode', 'claude-code', 'default').list.some(([v]) => v === 'bypassPermissions'));
-    assert.deepEqual(choices('mode', 'constructor', 'x'), { list: [['x', 'x', 'x']], at: 0 });
-    assert.deepEqual(choices('mode', 'codex', undefined), { list: [], at: -1 });
+    const given = {
+        models: [{ name: 'opus', label: 'Opus' }, { name: 'sonnet', label: 'Sonnet' }, { name: 1, label: 'x' }, null],
+        modes: [{ name: 'default', label: 'Default' }, { name: 'plan', label: 'Plan\u202e' }],
+    };
+    const m = choices('model', 'claude-code', 'claude-opus-5-5', given);
+    assert.deepEqual([m.list[m.at], m.list.length, m.offered], [['opus', 'Opus 5.5', 'Opus 5.5'], 2, true]);
+    const other = choices('mode', 'claude-code', 'bypassPermissions', given);
+    assert.deepEqual([other.at, other.list[0][0], other.list.length], [0, 'bypassPermissions', 3]);
+    assert.ok(!choices('mode', 'claude-code', 'default', given).list.some(([v]) => v === 'bypassPermissions'));
+    assert.deepEqual(choices('mode', 'claude-code', 'default', null), { list: [['default', 'Ask before edits', 'Ask']], at: 0, offered: false });
+    assert.deepEqual(choices('mode', 'constructor', 'x'), { list: [['x', 'x', 'x']], at: 0, offered: false });
+    assert.deepEqual(choices('mode', 'codex', undefined, { modes: 'x' }), { list: [], at: -1, offered: false });
     assert.equal(contextPercent({ used: 76000, max: 200000 }), 38);
     for (const c of [undefined, null, {}, { used: 1, max: 0 }, { used: '1', max: 2 }]) assert.equal(contextPercent(c), null);
     assert.equal(plain('a\u0000\nb\u2066c'), 'a b c');

@@ -13,7 +13,10 @@ test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 const OUT = './results/screens/preview';
 const WIDTHS = (process.env.RT_PREVIEW_WIDTHS || '320,390,1280').split(',').map(Number);
 
-test.beforeEach(() => agent.on());
+test.beforeEach(async () => {
+  await agent.on();
+  await agent.can('send', 'queue', 'interrupt');
+});
 test.afterEach(() => agent.off());
 
 for (const w of WIDTHS) {

@@ -129,4 +129,4 @@ body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-b
     .lem-agent-all, .lem-agent-answer-there, .lem-agent-ask button, .lem-agent-down { min-height: 44px; }
 }
 /* The message box takes its colours from where it is put. */
-.lem-agent-box { flex: none; --lem-agent-fg: var(--ag-fg); }
+.lem-agent-box { flex: none; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box; --lem-agent-fg: var(--ag-fg); }

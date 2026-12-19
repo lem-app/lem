@@ -1565,7 +1565,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-stream.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-stream.js', './agent-box.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -2556,13 +2556,24 @@ function terminal(frame, trip, early) {
         ask: (has) => tellKeys(has),
     });
     const sinks = () => [term.textarea, pasteField, pasteLayer];
+    // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
+    let agentView = null;
+    let boxHeld = null;
     const gated = (e) => {
-        if (gate.live) return;
+        if (gate.live) {
+            boxHeld = null;
+            return;
+        }
         if (e.cancelable) e.preventDefault();
         e.stopImmediatePropagation();
         if (e.type === 'keydown') say(CLICK_TO_TYPE);
         // An IME's text already in a field goes with it.
         if ((e.type === 'input' || e.type === 'compositionend') && sinks().includes(e.target)) e.target.value = '';
+        // In the message box too, but not the draft it goes into.
+        if (!(e.target instanceof HTMLTextAreaElement) || agentView?.owns(e.target) !== true) return;
+        if (e.type === 'compositionstart') boxHeld = e.target.value;
+        else if ((e.type === 'input' || e.type === 'compositionend') && boxHeld !== null) e.target.value = boxHeld;
+        if (e.type === 'compositionend') boxHeld = null;
     };
     for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'paste', 'drop', 'compositionstart', 'compositionupdate', 'compositionend']) {
         window.addEventListener(type, gated, true);
@@ -3086,8 +3097,6 @@ function terminal(frame, trip, early) {
     refit();
     term.write('Connecting…\r\n');
 
-    // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
-    let agentView = null;
     let agentLoading = false;
     // While the agent view holds the keys nothing typed is sent (send), and the page gives the
     // grid no focus either: after a reconnect, a window come back to, a panel closed.
@@ -4149,14 +4158,8 @@ function terminal(frame, trip, early) {
             agentView = new m.AgentView({
                 host: {
                     resource: () => frame.resourceId,
-                    link: (uri) => localLink(uri)?.href ?? safeLink(uri),
-                    openLink: (uri, event) => {
-                        if (event?.isTrusted !== true) return;
-                        const local = localLink(uri);
-                        const href = local === null ? safeLink(uri) : local.href;
-                        if (href !== null) askLink(href, local, event);
-                    },
-                    copy: (text) => copyText(text),
+                    link: documentLink,
+                    open: openDocumentLink,
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
                     bare: (px) => {

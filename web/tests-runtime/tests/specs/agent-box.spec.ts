@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { watchCsp } from '../lib/rt.ts';
-import { ALL, BUSY, COMMANDS, IDLE, SESSION, mountBox } from '../lib/agent-box.ts';
+import { ALL, CHOICES, BUSY, COMMANDS, IDLE, SESSION, mountBox } from '../lib/agent-box.ts';
 
 const OK = { ok: true };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -410,7 +410,11 @@ test('only what the session takes is shown', async ({ page }) => {
   await b.field.click();
   await page.keyboard.type('/');
   await expect(b.list).toHaveCount(0);
-  await b.update({ can: ALL });
+  await b.update({ can: ALL, choices: null });
+  // Nothing is offered that the session did not name.
+  await expect(page.getByRole('combobox')).toHaveCount(0);
+  await expect(root).toContainText('Ask before edits');
+  await b.update({ choices: CHOICES });
   await expect(button(page, 'Queue')).toBeVisible();
   await expect(button(page, 'Stop')).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Model' })).toHaveCount(1);
