@@ -316,6 +316,8 @@ test('the session becoming another user while a page is open: that page ends, an
   const theirs = { v: 1 as const, tabs: [{ id: 'tab_bobbobbob', machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MG', kind: 'app', ref: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A4' }], layout: 'single', panes: ['tab_bobbobbob', ''] as [string, string], focus: 0 };
   await storeAs(p2, U2, theirs);
   const before = await stored(p2, 'u2');
+  const theirPuts = async () => (await cpState()).workspace_puts.filter((p) => p.user === 'u2').length;
+  const putsBefore = await theirPuts();
   await untilShown(p1, async () => (await p1.getByRole('link', { name: 'Sign in' }).count()) > 0);
   await expect(p1.getByText('Someone signed in to Lem in another tab or window')).toBeVisible();
   await expect(p1.getByTestId('tab-app_01JDX5Q0Z8K3M4N5P6R7S8T9A4'), "another user's tab shown").toHaveCount(0);
@@ -324,8 +326,7 @@ test('the session becoming another user while a page is open: that page ends, an
   await p1.waitForTimeout(2500);
   expect(await stored(p2, 'u2'), "the other user's document was written by this page").toEqual(before);
   expect(await storedRefs(p1)).toEqual([RES.termA.id]);
-  const puts = (await cpState()).workspace_puts.filter((p) => p.user === 'u2');
-  expect(puts, "a write reached the other user's document").toHaveLength(1);
+  expect(await theirPuts(), "a write reached the other user's document").toBe(putsBefore);
 });
 
 test('the session becoming another user while a page is open: a connection it asks for is refused, and the page ends', async ({ context }) => {
