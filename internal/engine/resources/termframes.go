@@ -56,7 +56,7 @@ type frames struct {
 	head    bool
 	pending uint64
 	seq     uint64
-	// A view's frames whose last pieces were handed on and are not yet written: the engine
+	// A view's frames whose last pieces are handed on and not yet written: the engine
 	// acks each once it is (ViewFrameWritten).
 	vmu    sync.Mutex
 	viewed []uint64
@@ -131,16 +131,19 @@ func (s *TermStream) frame(ev ptyholder.Event) bool {
 		s.cols, s.rows = uint16(cols), uint16(rows)
 		s.mu.Unlock()
 	}
+	if ev.Last && s.view {
+		// Before the piece is handed on: the connection may have written it, and said so,
+		// before push returns. An ack missed then is never made up for, and the holder, which
+		// waits for it, sends the view nothing more.
+		f.vmu.Lock()
+		f.viewed = append(f.viewed, f.pending)
+		f.vmu.Unlock()
+	}
 	if !s.push(wire.EncodeFramesPiece(ev.Last, ev.Data)) {
 		return false
 	}
 	if ev.Last {
 		f.seq, f.head = f.pending, false
-		if s.view {
-			f.vmu.Lock()
-			f.viewed = append(f.viewed, f.seq)
-			f.vmu.Unlock()
-		}
 	}
 	return true
 }
