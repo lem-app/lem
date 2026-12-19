@@ -146,6 +146,36 @@ describe('A link to the machine itself, pressed in a terminal', () => {
     expect(screen.queryByTestId('link-ask')).toBeNull();
   });
 
+  it('a link to another port or path asks anew: a press meant for the first adds nothing until the wait is over', async () => {
+    // One link a second, by performance.now().
+    fakeClock(['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date']);
+    const { ws, shell } = await setup();
+    create.mockResolvedValue({ kind: 'created', item: VITE });
+    pressIn(shell);
+    say(shell, link(5173));
+    await armed();
+    expect(arm('link-open').getAttribute('aria-disabled')).toBe('false');
+    for (const [m, title] of [
+      [link(3000), 'Add port 3000 on alpha as an app?'],
+      [link(3000, '/admin'), 'Add port 3000 on alpha as an app? (/admin)'],
+    ] as const) {
+      // Begun on the first question, let go on the second.
+      fireEvent.pointerDown(arm('link-open'));
+      pressIn(shell);
+      say(shell, m);
+      expect(screen.getByTitle(title)).toBeTruthy();
+      expect(arm('link-open').getAttribute('aria-disabled'), title).toBe('true');
+      fireEvent.click(arm('link-open'), { detail: 1 });
+      click(arm('link-open'));
+      fireEvent.click(arm('link-open'), { detail: 0 });
+      expect(create, title).not.toHaveBeenCalled();
+      await armed();
+    }
+    click(arm('link-open'));
+    await waitFor(() => expect(tabOf(ws, VITE.ref.id)).toBeDefined());
+    expect(create.mock.calls[0]?.[1]).toMatchObject({ args: { port: 3000 } });
+  });
+
   it('Cancel makes nothing', async () => {
     const { shell } = await setup();
     pressIn(shell);
