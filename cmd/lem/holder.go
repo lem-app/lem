@@ -34,6 +34,9 @@ type holderStatus struct {
 	Error    string `json:"error,omitempty"`
 	Starts   int    `json:"starts"`
 	Since    int64  `json:"since"` // Unix ms, wall clock, display only
+	// What this engine would use that the holder answering does not offer: an older one that
+	// an update left running. lem update reads it to say the holder wants a restart.
+	Lacks []string `json:"lacks,omitempty"`
 }
 
 var executable = os.Executable
@@ -67,10 +70,14 @@ func newHolderSupervisor(logger *log.Logger, dir *devstate.Dir, l install.Layout
 		Starter: st,
 		Logf:    func(format string, args ...any) { say(logger, format, args...) },
 		OnState: func(s ptyholder.State) {
-			b, err := json.Marshal(holderStatus{
+			hs := holderStatus{
 				PID: os.Getpid(), Phase: string(s.Phase), Holder: s.Info.PID, Protocol: s.Info.V,
 				Error: display.Line(s.Err), Starts: s.Starts, Since: s.Since.UnixMilli(),
-			})
+			}
+			if s.Phase == ptyholder.PhaseAnswers {
+				hs.Lacks = s.Info.Lacks()
+			}
+			b, err := json.Marshal(hs)
 			if err == nil {
 				err = dir.WriteFile(holderStatusFile, b)
 			}
@@ -108,10 +115,15 @@ func holderReport(dir *devstate.Dir, l install.Layout) []string {
 	info, err := (&ptyholder.Client{Socket: sock}).Hello(ctx)
 	var ve *ptyholder.VersionError
 	switch {
-	case err == nil && !info.Emulator:
-		return []string{fmt.Sprintf("terminal holder: answers, pid %d, and has no terminal emulator: it makes no terminals", info.PID)}
 	case err == nil:
-		return []string{fmt.Sprintf("terminal holder: answers, pid %d", info.PID)}
+		line := fmt.Sprintf("terminal holder: answers, pid %d", info.PID)
+		if !info.Emulator {
+			line += ", and has no terminal emulator: it makes no terminals"
+		}
+		if len(info.Lacks()) == 0 {
+			return []string{line}
+		}
+		return []string{line, "  It is older than this version of Lem. Stopping it closes the terminals open on this machine, and Lem Engine then starts the new one by itself: " + l.HolderStopCommand()}
 	case errors.As(err, &ve):
 		return []string{
 			fmt.Sprintf("terminal holder: from another version of Lem (it speaks protocol %d, this lem %d)", ve.Holder, ptyholder.Version),
