@@ -615,7 +615,14 @@ func (s *Server) folder(id string) (folderMsg, *Error) {
 // whose answers msgWhose: the terminal whose shell leads the session process pid is in. Only
 // the holder can say so surely: a session has its leader's process ID, and that number is the
 // shell's alone for as long as the holder has not collected it.
+//
+// The terminals are told apart without a lock and only the one that fits is asked under its own:
+// that lock may be held for long, and must hold up no question about another terminal.
 func (s *Server) whose(pid int) (idMsg, *Error) {
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		return idMsg{}, errf(CodeNotFound, "no such terminal")
+	}
 	s.mu.Lock()
 	terms := make([]*term, 0, len(s.terms))
 	for _, t := range s.terms {
@@ -623,7 +630,8 @@ func (s *Server) whose(pid int) (idMsg, *Error) {
 	}
 	s.mu.Unlock()
 	for _, t := range terms {
-		if t.has(pid) {
+		// Not the only one to fit, perhaps: a terminal that ended keeps its shell's old number.
+		if t.pid == sid && t.has(pid) {
 			return idMsg{ID: t.id}, nil
 		}
 	}
