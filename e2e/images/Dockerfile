@@ -5,7 +5,7 @@
 ARG COTURN_IMAGE
 
 # The digest docker/go.Dockerfile pins.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-deps
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-deps
 ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -120,7 +120,7 @@ COPY e2e/config/coturn.sh /usr/local/bin/coturn.sh
 ENTRYPOINT ["sh", "/usr/local/bin/coturn.sh"]
 
 # @playwright/test in e2e/tests/package.json must match this version.
-FROM mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe AS playwright-deps
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 AS playwright-deps
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends libnss3-tools >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
