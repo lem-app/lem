@@ -78,6 +78,9 @@ func TestWhoseIsAnsweredUnderTheShellsLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if (&term{pid: sid + 1}).has(os.Getpid()) {
+		t.Fatal("a process is taken for one of another session")
+	}
 	tm := &term{pid: sid}
 	tm.life.Lock()
 	said := make(chan bool, 1)
