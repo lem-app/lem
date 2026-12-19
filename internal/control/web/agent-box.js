@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The message box of the Agent view. It knows nothing of the terminal or the connection: what it
+// wants done goes through act, and what it shows comes through update.
+//
+// The page that mounts it sets --lem-agent-fg and --lem-agent-bg to the terminal's two colours,
+// and keeps this one element for as long as the terminal is open: the draft lives in it and
+// nowhere else, so another layout moves the element and never makes a second.
+
+// One action is one line of at most 256 KiB to the engine, its id and quoting included.
+const MAX_ACTION = 256 * 1024 - 512;
+const MAX_LISTED = 200;
+// Shorter than this, what is being sent is not shown: a row that comes and goes is a flicker.
+const SENDING_AFTER = 400;
+// From here the field is as tall as it gets, so it is not measured at every key.
+const MEASURE_UP_TO = 20000;
+
+// The names Claude Code takes for the newest of each family.
+const MODELS = Object.freeze({
+    'claude-code': [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['fable', 'Fable']],
+});
+// [value, label, label where there is little room]. A mode that asks for nothing is shown when the
+// session is in it, and never offered.
+const MODES = Object.freeze({
+    'claude-code': [['default', 'Ask before edits', 'Ask'], ['acceptEdits', 'Accept edits', 'Edits'], ['plan', 'Plan', 'Plan']],
+});
+const WHY = Object.freeze({
+    gone: 'Not sent: the session has ended',
+    busy: 'Not sent: the session is busy',
+    invalid: 'Not sent: the session refused it',
+    unsupported: 'Not sent: the session does not take this',
+});
+
+// Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
+export function messageText(value) {
+    return value.replace(/^\s*\n/, '').trimEnd();
+}
+
+const bare = (name) => (name.startsWith('/') ? name.slice(1) : name);
+
+// One line of somebody else's text, without what would reorder the words around it.
+export function plain(text, max = 300) {
+    return text.slice(0, max).replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+}
+
+// A name with a space, a control or an invisible character could not be told from another.
+export function cleanCommands(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const c of list) {
+        if (c === null || typeof c !== 'object' || typeof c.name !== 'string') continue;
+        const name = bare(c.name);
+        if (name.length > 128 || !/^[^\s/\p{C}][^\s\p{C}]*$/u.test(name) || seen.has(name)) continue;
+        seen.add(name);
+        out.push({ name, send: c.name, description: typeof c.description === 'string' ? plain(c.description) : '' });
+    }
+    return out;
+}
+
+// The command name being written, when the caret is in it; else null. A selection counts by its
+// end: the browser's undo of a pick leaves the name selected.
+export function slashToken(value, caret) {
+    if (!value.startsWith('/')) return null;
+    const end = value.search(/\s/);
+    const token = end < 0 ? value : value.slice(0, end);
+    return caret >= 1 && caret <= token.length ? token.slice(1) : null;
+}
+
+export function filterCommands(commands, token) {
+    const t = token.toLowerCase();
+    const rank = (c) => {
+        const n = c.name.toLowerCase();
+        if (n === t) return 0;
+        if (n.startsWith(t)) return 1;
+        if (n.split(/[:_-]/).some((part) => part.startsWith(t))) return 2;
+        if (n.includes(t)) return 3;
+        return 4;
+    };
+    return commands.map((c) => [rank(c), c]).filter(([r]) => r < 4).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+}
+
+// What a message becomes. `queue` while the session is idle starts a turn as `send` does, so it is
+// used whatever this page believes: a page that is a moment behind would else push the message
+// into a turn that has just begun.
+export function messageAction(text, can, commands) {
+    if (can.has('command')) {
+        const m = /^\/(\S+)(?:\s+([^]*))?$/.exec(text);
+        const c = m === null ? undefined : commands.find((x) => x.name === m[1]);
+        if (c !== undefined) return m[2] ? { do: 'command', name: c.send, args: m[2] } : { do: 'command', name: c.send };
+    }
+    if (can.has('queue')) return { do: 'queue', text };
+    if (can.has('send')) return { do: 'send', text };
+    return null;
+}
+
+export const tooLong = (action) => new TextEncoder().encode(JSON.stringify(action)).length > MAX_ACTION;
+
+// 'send', 'line' (the browser writes the new line) or 'none'. Safari ends a composition before the
+// Enter that ended it, which then says so only by its key code.
+export function enterMeans(e, coarse) {
+    if (e.isComposing || e.keyCode === 229) return 'line';
+    if (e.ctrlKey || e.metaKey) return e.repeat ? 'none' : 'send';
+    if (e.shiftKey || e.altKey || coarse) return 'line';
+    return e.repeat ? 'none' : 'send';
+}
+
+// An answer of no known form leaves open whether it happened.
+export function outcomeOf(o) {
+    if (o !== null && typeof o === 'object') {
+        if (o.ok === true) return { ok: true, code: '' };
+        if (o.ok === false && typeof o.code === 'string' && o.code !== '') return { ok: false, code: o.code };
+    }
+    return { ok: false, code: 'unknown' };
+}
+
+export function contextPercent(context) {
+    const { used, max } = context ?? {};
+    if (!Number.isFinite(used) || !Number.isFinite(max) || used < 0 || max <= 0) return null;
+    return Math.min(100, Math.round((used / max) * 100));
+}
+
+// [family, label]: "claude-opus-5-5" is Opus 5.5; any other name is shown as it came.
+export function modelName(model) {
+    const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:\[\w+\])?$/.exec(model);
+    if (m === null) return [model, plain(model, 60)];
+    return [m[1], `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}`];
+}
+
+// [value, label, short label] of every choice, and which is the session's.
+export function choices(kind, agent, current) {
+    const known = kind === 'model' ? MODELS : MODES;
+    const list = (Object.hasOwn(known, agent) ? known[agent] : []).map(([v, label, short = label]) => [v, label, short]);
+    if (typeof current !== 'string' || current === '') return { list, at: -1 };
+    const [value, label] = kind === 'model' ? modelName(current) : [current, plain(current, 60)];
+    const at = list.findIndex(([v]) => v === value);
+    if (at < 0) return { list: [[current, label, label], ...list], at: 0 };
+    if (kind === 'model' && current !== value) list[at] = [value, label, label];
+    return { list, at };
+}
+
+const CSS = `
+.lem-box {
+    --fg: var(--lem-agent-fg, CanvasText); --bg: var(--lem-agent-bg, Canvas);
+    --soft: color-mix(in srgb, var(--fg) 72%, var(--bg)); --line: color-mix(in srgb, var(--fg) 24%, var(--bg));
+    --lift: color-mix(in srgb, var(--fg) 7%, var(--bg)); --press: color-mix(in srgb, var(--fg) 15%, var(--bg));
+    container-type: inline-size; box-sizing: border-box; width: 100%; padding: 8px; color: var(--fg);
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+    font: 14px/20px -apple-system, system-ui, sans-serif; touch-action: manipulation;
+}
+.lem-box * { box-sizing: border-box; }
+.lem-box[hidden], .lem-box [hidden] { display: none !important; }
+.lem-box button {
+    flex: none; min-width: 32px; height: 32px; margin: 0; padding: 0 10px; border: 0; border-radius: 8px;
+    font: inherit; color: var(--fg); background: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.lem-box button:hover { background: var(--press); }
+.lem-box button:focus-visible, .lem-box-pick:focus-within { outline: 2px solid #4c9aff; outline-offset: 1px; }
+.lem-box-rows { list-style: none; margin: 0; padding: 0 4px; max-height: 30vh; max-height: 30dvh; overflow: auto; overscroll-behavior: contain; }
+.lem-box-row { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--soft); }
+.lem-box-state { flex: none; }
+.lem-box-text { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
+.lem-box-row[data-state="asks"] { flex-wrap: wrap; gap: 0 4px; color: var(--fg); padding-bottom: 4px; }
+.lem-box-row[data-state="asks"] .lem-box-text { flex: 1 0 100%; color: var(--soft); }
+.lem-box-row[data-state="asks"] .lem-box-state { flex: 1 1 auto; }
+.lem-box-note { padding: 0 4px 6px; }
+.lem-box-frame { position: relative; border: 1px solid var(--line); border-radius: 14px; background: var(--lift); }
+.lem-box-frame:focus-within { border-color: var(--soft); }
+.lem-box-field {
+    display: block; width: 100%; max-height: 40vh; max-height: min(40dvh, 15rem); margin: 0; padding: 10px 12px 4px;
+    border: 0; outline: none; resize: none; overflow: auto; overscroll-behavior: contain;
+    font: 15px/22px -apple-system, system-ui, sans-serif;
+    color: var(--fg); caret-color: var(--fg); background: none; -webkit-appearance: none; appearance: none;
+}
+.lem-box-field::placeholder { color: var(--soft); opacity: 1; }
+.lem-box-bar { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px 6px; }
+.lem-box-pick, .lem-box-fact {
+    position: relative; display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 32px;
+    padding: 0 6px; border-radius: 8px; color: var(--soft); white-space: nowrap;
+}
+.lem-box-pick:hover { background: var(--press); }
+.lem-box-pick > span, .lem-box-fact > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
+.lem-box-pick svg { flex: none; }
+.lem-box-pick select {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; opacity: 0; cursor: pointer;
+    font: 16px -apple-system, system-ui, sans-serif;
+}
+.lem-box-pick option { color: CanvasText; background: Canvas; }
+.lem-box-short { display: none; }
+.lem-box-context { flex: none; font-variant-numeric: tabular-nums; }
+.lem-box-gap { flex: 1 1 0; }
+.lem-box button.lem-box-send, .lem-box button.lem-box-stop { display: grid; place-items: center; width: 32px; padding: 0; border-radius: 50%; }
+.lem-box button.lem-box-send { color: var(--bg); background: var(--fg); }
+.lem-box button.lem-box-send[aria-disabled="true"] { color: var(--soft); background: var(--press); cursor: default; }
+.lem-box button.lem-box-stop { border: 1px solid var(--line); }
+.lem-box-list {
+    position: absolute; left: -1px; right: -1px; bottom: calc(100% + 6px); z-index: 2; overflow: auto;
+    overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.lem-box-item {
+    display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0 8px; border-radius: 8px;
+    cursor: pointer; white-space: nowrap;
+}
+.lem-box-item[aria-selected="true"] { background: var(--press); }
+.lem-box-item span { overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
+.lem-box-item span:first-child { flex: 0 0 auto; max-width: 60%; }
+.lem-box-item span:last-child { flex: 1 1 0; min-width: 0; color: var(--soft); }
+.lem-box-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container (max-width: 480px) {
+    .lem-box-full { display: none; }
+    .lem-box-short { display: inline; }
+    .lem-box-row[data-state="asks"] .lem-box-state { flex-basis: 100%; }
+    .lem-box-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (pointer: coarse) {
+    .lem-box button { min-width: 44px; height: 44px; }
+    .lem-box button.lem-box-send, .lem-box button.lem-box-stop { width: 44px; }
+    .lem-box-pick, .lem-box-fact { height: 44px; }
+    .lem-box-pick { min-width: 44px; }
+    .lem-box-item { min-height: 44px; }
+    /* iOS zooms into a focused field set any smaller than 16 px. */
+    .lem-box-field { font-size: 16px; }
+}
+`;
+
+let sheet = null;
+function addStyles() {
+    if (sheet === null) {
+        sheet = new CSSStyleSheet();
+        sheet.replaceSync(CSS);
+    }
+    if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+}
+
+function make(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+}
+
+function icon(size, d, fill) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const path = document.createElementNS(ns, 'path');
+    const set = (e, o) => { for (const [k, v] of Object.entries(o)) e.setAttribute(k, v); };
+    set(svg, { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+    set(path, fill ? { d, fill: 'currentColor' }
+        : { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+    svg.append(path);
+    return svg;
+}
+
+function button(label, onClick) {
+    const b = make('button', '', label);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+}
+
+let boxes = 0;
+
+// act(action) resolves to the action's outcome. copy(text) puts text on the clipboard.
+export function createBox({ act, copy }) {
+    addStyles();
+    const uid = `lem-box-${++boxes}`;
+    let can = new Set();
+    let state = {};
+    let commands = [];
+    let session = null;
+    let composing = false;
+    // What was sent in mid-composition, until that composition ends.
+    let sentComposing = null;
+    let stopping = false;
+    let gone = false;
+    // The list: what it shows, which is chosen, and whether Esc closed it for this message.
+    let shown = [];
+    let at = 0;
+    let dismissed = false;
+    const outbox = new Set();
+    let queued = [];
+    let queueKey = '[]';
+
+    const root = make('div', 'lem-box');
+    root.setAttribute('role', 'group');
+    root.setAttribute('aria-label', 'Message');
+    const rows = make('ul', 'lem-box-rows');
+    rows.setAttribute('aria-label', 'Waiting');
+    const note = make('div', 'lem-box-note');
+    const said = make('div', 'lem-box-said');
+    for (const e of [note, said]) e.setAttribute('role', 'status');
+    const frame = make('div', 'lem-box-frame');
+    const list = make('div', 'lem-box-list');
+    list.id = `${uid}-list`;
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Commands');
+    list.hidden = true;
+    const field = make('textarea', 'lem-box-field');
+    field.rows = 1;
+    field.spellcheck = true;
+    field.setAttribute('autocapitalize', 'sentences');
+    field.setAttribute('enterkeyhint', 'enter');
+    field.setAttribute('aria-autocomplete', 'list');
+    field.setAttribute('aria-controls', list.id);
+    const bar = make('div', 'lem-box-bar');
+    const model = picker('model', 'Model');
+    const mode = picker('mode', 'Mode');
+    const context = make('span', 'lem-box-fact lem-box-context');
+    const percent = make('span');
+    context.append(percent, make('span', 'lem-box-more', 'context'));
+    const stop = button('', interrupt);
+    stop.className = 'lem-box-stop';
+    stop.setAttribute('aria-label', 'Stop');
+    stop.append(icon(12, 'M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z', true));
+    const send = button('', submit);
+    send.className = 'lem-box-send';
+    send.append(icon(16, 'M8 13V3M3.5 7.5 8 3l4.5 4.5', false));
+    bar.append(...model.parts, ...mode.parts, context, make('span', 'lem-box-gap'), stop, send);
+    frame.append(list, field, bar);
+    root.append(rows, note, said, frame);
+
+    const coarse = () => matchMedia('(pointer: coarse)').matches;
+    const agent = () => (typeof session?.agent === 'string' ? session.agent : '');
+    const writable = () => can.has('send') || can.has('queue');
+    const busy = () => state.status === 'busy' || state.status === 'waiting';
+
+    function tell(text) {
+        note.textContent = text;
+        note.hidden = text === '';
+    }
+
+    function ask(action) {
+        let p;
+        try {
+            p = Promise.resolve(act(action));
+        } catch (e) {
+            p = Promise.reject(e);
+        }
+        return p.then(outcomeOf, () => outcomeOf(null));
+    }
+
+    // The frame keeps its height meanwhile: were it shorter for a moment, a conversation above,
+    // read at its end, would be scrolled away from it.
+    function grow() {
+        if (field.value.length > MEASURE_UP_TO) {
+            field.style.height = '100vh';
+            return;
+        }
+        const top = field.scrollTop;
+        frame.style.minHeight = `${frame.offsetHeight}px`;
+        field.style.height = 'auto';
+        field.style.height = `${field.scrollHeight}px`;
+        frame.style.minHeight = '';
+        field.scrollTop = top;
+    }
+
+    function changed() {
+        grow();
+        listUpdate();
+        render();
+    }
+
+    function setField(value) {
+        field.value = value;
+        dismissed = false;
+        changed();
+    }
+
+    function focus() {
+        field.focus({ preventScroll: true });
+    }
+
+    // What is written leaves the field at once, so the next message can be started, and is held in
+    // the outbox until the session has it.
+    function submit() {
+        const raw = field.value;
+        const text = messageText(raw);
+        if (text === '') return;
+        const action = messageAction(text, can, commands);
+        if (action === null) {
+            tell('The session takes no messages now');
+            return;
+        }
+        if (tooLong(action)) {
+            tell('Too long to send');
+            return;
+        }
+        tell('');
+        sentComposing = composing ? text : null;
+        setField('');
+        post(raw, action);
+    }
+
+    function post(text, action) {
+        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, copy: null };
+        outbox.add(entry);
+        entry.node.hidden = true;
+        entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
+        rows.append(entry.node);
+        entry.timer = setTimeout(() => {
+            entry.node.hidden = false;
+            render();
+        }, SENDING_AFTER);
+        render();
+        void ask(action).then((o) => {
+            clearTimeout(entry.timer);
+            if (gone) return;
+            const why = o.code === 'unknown' ? 'May not have been sent' : WHY[o.code] ?? 'Not sent';
+            if (o.ok) drop(entry);
+            else if (o.code !== 'unknown' && field.value === '' && !composing) {
+                drop(entry);
+                setField(text);
+                tell(why);
+            } else choose(entry, why);
+        });
+    }
+
+    function drop(entry) {
+        outbox.delete(entry);
+        entry.node.remove();
+        render();
+    }
+
+    // Nothing is sent again but by the user's press.
+    function choose(entry, why) {
+        entry.again = button('Send again', () => {
+            if (!outbox.has(entry)) return;
+            const action = messageAction(messageText(entry.text), can, commands);
+            if (action === null) return;
+            drop(entry);
+            back();
+            post(entry.text, action);
+        });
+        entry.copy = button('Copy', () => copy(entry.text));
+        const edit = button('Edit', () => {
+            drop(entry);
+            setField(field.value === '' ? entry.text : `${entry.text}\n\n${field.value}`);
+            focus();
+        });
+        const forget = button('Dismiss', () => {
+            drop(entry);
+            back();
+        });
+        const label = make('span', 'lem-box-state', why);
+        label.setAttribute('role', 'status');
+        entry.node.dataset.state = 'asks';
+        entry.node.replaceChildren(make('span', 'lem-box-text', plain(entry.text)), label, entry.again, entry.copy, edit, forget);
+        entry.node.hidden = false;
+        render();
+        rows.scrollTop = entry.node.offsetTop - rows.offsetTop;
+    }
+
+    // The pressed button is gone: the keys go to the field and not to the page. On a phone that
+    // would bring the keyboard up.
+    function back() {
+        if (!coarse()) focus();
+    }
+
+    function interrupt() {
+        if (stopping || !can.has('interrupt') || !busy()) return;
+        stopping = true;
+        void ask({ do: 'interrupt' }).then((o) => {
+            stopping = false;
+            if (gone) return;
+            // gone: the turn had ended by itself.
+            tell(o.ok || o.code === 'gone' ? '' : o.code === 'unknown' ? 'May not have stopped' : 'Not stopped');
+        });
+    }
+
+    // The browser's own list under a label of ours: a phone's picker, its keys and its Esc come
+    // with it, and the label can be short where there is little room.
+    function picker(kind, label) {
+        const pick = make('span', 'lem-box-pick');
+        const fact = make('span', 'lem-box-fact');
+        const [full, factFull] = [make('span', 'lem-box-full'), make('span', 'lem-box-full')];
+        const [short, factShort] = [make('span', 'lem-box-short'), make('span', 'lem-box-short')];
+        const select = make('select');
+        select.setAttribute('aria-label', label);
+        for (const e of [full, short]) e.setAttribute('aria-hidden', 'true');
+        pick.append(full, short, icon(10, 'M3 6l5 5 5-5', false), select);
+        fact.append(factFull, factShort);
+        let drawn = '';
+        // Chosen here and not yet in the session's state; asking until it is answered.
+        let wanted = null;
+        let asking = 0;
+        select.addEventListener('change', () => {
+            wanted = select.value;
+            const mine = ++asking;
+            draw();
+            void ask({ do: 'set', [kind]: wanted }).then((o) => {
+                if (gone || mine !== asking) return;
+                asking = 0;
+                if (!o.ok) wanted = null;
+                tell(o.ok ? '' : o.code === 'unknown' ? `${label} may not have changed` : `${label} not changed`);
+                draw();
+            });
+        });
+        function draw() {
+            const { list: all, at: current } = choices(kind, agent(), state[kind]);
+            const mine = wanted === null ? -1 : all.findIndex(([v]) => v === wanted);
+            const i = mine >= 0 ? mine : current;
+            const offered = can.has('set') && all.length > 1;
+            pick.hidden = !offered;
+            fact.hidden = offered || i < 0;
+            const [, name, small] = all[i] ?? ['', label, label];
+            for (const [e, t] of [[full, name], [factFull, name], [short, small], [factShort, small]]) if (e.textContent !== t) e.textContent = t;
+            // Left alone while nothing changed: an open list would close under the finger.
+            const key = JSON.stringify(all);
+            if (key !== drawn) {
+                drawn = key;
+                select.replaceChildren(...all.map(([v, t]) => {
+                    const o = make('option', '', t);
+                    o.value = v;
+                    return o;
+                }));
+                select.selectedIndex = i;
+            }
+            if (select.selectedIndex !== i) select.selectedIndex = i;
+        }
+        return { parts: [pick, fact], draw, settled: () => { if (asking === 0) wanted = null; } };
+    }
+
+    function listUpdate() {
+        if (!field.value.startsWith('/')) dismissed = false;
+        const token = can.has('command') && !dismissed && document.activeElement === field
+            ? slashToken(field.value, field.selectionEnd) : null;
+        const next = token === null ? [] : filterCommands(commands, token).slice(0, MAX_LISTED);
+        if (next.length === shown.length && next.every((c, i) => c === shown[i])) return;
+        shown = next;
+        at = 0;
+        list.replaceChildren(...shown.map((c, i) => {
+            const item = make('div', 'lem-box-item');
+            item.id = `${uid}-${i}`;
+            item.setAttribute('role', 'option');
+            item.append(make('span', '', `/${c.name}`), make('span', '', c.description));
+            item.addEventListener('click', () => pickCommand(c));
+            return item;
+        }));
+        list.hidden = shown.length === 0;
+        said.textContent = list.hidden ? '' : `${shown.length} ${shown.length === 1 ? 'command' : 'commands'}`;
+        if (!list.hidden) list.style.maxHeight = `${Math.max(96, Math.min(320, frame.getBoundingClientRect().top - 12))}px`;
+        mark();
+    }
+
+    function mark() {
+        [...list.children].forEach((e, i) => e.setAttribute('aria-selected', String(i === at)));
+        if (list.hidden) field.removeAttribute('aria-activedescendant');
+        else {
+            field.setAttribute('aria-activedescendant', `${uid}-${at}`);
+            list.children[at].scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    // As typed, so the browser's undo takes it back; only what is missing where the name was begun,
+    // so that after an undo the caret is where it was.
+    function pickCommand(c) {
+        const space = field.value.search(/\s/);
+        const end = space < 0 ? field.value.length : space;
+        const name = `/${c.name}`;
+        const from = name.startsWith(field.value.slice(0, end)) ? end : 0;
+        const text = `${name.slice(from)}${space < 0 ? ' ' : ''}`;
+        focus();
+        field.setSelectionRange(from, end);
+        if (text !== '' && !document.execCommand('insertText', false, text)) field.setRangeText(text, from, end, 'end');
+        field.setSelectionRange(name.length + 1, name.length + 1);
+        changed();
+    }
+
+    function onKey(e) {
+        if (composing || e.isComposing || e.keyCode === 229) return;
+        const open = !list.hidden;
+        const alone = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            if (open) {
+                dismissed = true;
+                listUpdate();
+            } else if (!e.repeat && state.status === 'busy') interrupt();
+        } else if (open && alone && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            at = (at + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length;
+            mark();
+        } else if (open && alone && (e.key === 'Tab' || (e.key === 'Enter' && field.value !== `/${shown[at].name}`))) {
+            e.preventDefault();
+            if (!e.repeat) pickCommand(shown[at]);
+        } else if (e.key === 'Enter') {
+            const means = enterMeans(e, coarse());
+            if (means === 'line') return;
+            e.preventDefault();
+            if (means === 'send') submit();
+        }
+    }
+
+    function render() {
+        const held = field.value !== '' || document.activeElement === field;
+        // A field with a draft or the keys in it stays, whatever the session takes now: taken away
+        // in mid-word, the rest of the word would go elsewhere.
+        root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt', 'set'].some((a) => can.has(a));
+        field.hidden = !writable() && !held;
+        send.hidden = !writable();
+        // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
+        send.setAttribute('aria-disabled', String(field.value.trim() === ''));
+        send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
+        stop.hidden = !can.has('interrupt') || !busy();
+        for (const entry of outbox) {
+            if (entry.again === null) continue;
+            entry.again.hidden = !writable();
+            entry.copy.hidden = writable() || typeof copy !== 'function';
+        }
+        rows.hidden = [...rows.children].every((r) => r.hidden);
+        const name = agent() === 'claude-code' ? 'Message Claude' : 'Message';
+        field.setAttribute('aria-label', name);
+        field.placeholder = `${name}…`;
+        model.draw();
+        mode.draw();
+        const used = contextPercent(state.context);
+        context.hidden = used === null;
+        percent.textContent = `${used}%`;
+    }
+
+    function drawQueue() {
+        const q = (Array.isArray(state.queue) ? state.queue : []).filter((x) => typeof x?.text === 'string').map((x) => plain(x.text));
+        const key = JSON.stringify(q);
+        if (key === queueKey) return;
+        queueKey = key;
+        for (const n of queued) n.remove();
+        queued = q.map((text) => {
+            const n = make('li', 'lem-box-row');
+            n.append(make('span', 'lem-box-state', 'Queued'), make('span', 'lem-box-text', text));
+            return n;
+        });
+        rows.prepend(...queued);
+    }
+
+    field.addEventListener('keydown', onKey);
+    field.addEventListener('input', () => {
+        // What was told was of the message before.
+        if (!note.hidden) tell('');
+        changed();
+    });
+    field.addEventListener('compositionstart', () => { composing = true; });
+    field.addEventListener('compositionend', (e) => {
+        composing = false;
+        // Some keyboards write the word they were on once more into the field emptied under them.
+        if (sentComposing !== null && e.data !== '' && field.value === e.data && sentComposing.endsWith(e.data)) setField('');
+        sentComposing = null;
+    });
+    for (const type of ['focus', 'blur']) {
+        field.addEventListener(type, () => {
+            listUpdate();
+            render();
+        });
+    }
+    for (const type of ['keyup', 'click']) field.addEventListener(type, listUpdate);
+    // A press on a button or the list leaves the keys, and a phone's keyboard, where they are.
+    root.addEventListener('mousedown', (e) => {
+        if (e.target !== field && !(e.target instanceof HTMLSelectElement)) e.preventDefault();
+    });
+    // What is typed here is the box's alone: no listener further out, the terminal's or an
+    // approval's, gets to see it.
+    for (const type of ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change', 'paste', 'copy', 'cut',
+        'compositionstart', 'compositionupdate', 'compositionend']) {
+        root.addEventListener(type, (e) => e.stopPropagation());
+    }
+    let width = 0;
+    const resized = new ResizeObserver(() => {
+        if (root.clientWidth === width) return;
+        width = root.clientWidth;
+        if (width > 0) grow();
+    });
+    resized.observe(root);
+
+    tell('');
+    render();
+
+    return {
+        element: root,
+        // Each member counts whole; one left out stays as it was.
+        update(next) {
+            if (next.can !== undefined) can = new Set(Array.isArray(next.can) ? next.can : []);
+            if (next.session !== undefined) session = next.session;
+            if (next.commands !== undefined) commands = cleanCommands(next.commands);
+            if (next.state !== undefined) {
+                state = next.state !== null && typeof next.state === 'object' ? next.state : {};
+                model.settled();
+                mode.settled();
+                drawQueue();
+            }
+            listUpdate();
+            render();
+        },
+        focus,
+        destroy() {
+            gone = true;
+            for (const entry of outbox) clearTimeout(entry.timer);
+            resized.disconnect();
+            root.remove();
+        },
+    };
+}

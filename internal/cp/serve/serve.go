@@ -330,7 +330,8 @@ var (
 			"ws-shim.js"}, sharedFiles...)),
 		// The row stream's reader and renderer: loaded only where term.js's developers' switch is on.
 		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
-			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js"},
+			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
+			"agent-box.js"},
 			sharedFiles...)),
 	}
 	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",
