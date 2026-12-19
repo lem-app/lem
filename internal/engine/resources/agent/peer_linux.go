@@ -5,6 +5,7 @@ package agent
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -30,6 +31,47 @@ func peer(c *net.UnixConn) (uid, pid int, err error) {
 		return -1, 0, gerr
 	}
 	return int(cred.Uid), int(cred.Pid), nil
+}
+
+// hold keeps the process that connected in hand: alive says whether it still runs, and while it
+// does its number is no other's. A nil alive is a kernel that cannot say.
+func hold(c *net.UnixConn) (alive func() bool, release func(), err error) {
+	rc, err := c.SyscallConn()
+	if err != nil {
+		return nil, nil, err
+	}
+	pidfd := -1
+	var gerr error
+	if err := rc.Control(func(fd uintptr) {
+		pidfd, gerr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PEERPIDFD)
+	}); err != nil {
+		return nil, nil, err
+	}
+	if errors.Is(gerr, unix.ENOPROTOOPT) {
+		return nil, func() {}, nil
+	}
+	if gerr != nil {
+		return nil, nil, gerr
+	}
+	return func() bool {
+		// Readable once the process has ended.
+		p := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
+		for {
+			n, err := unix.Poll(p, 0)
+			if !errors.Is(err, unix.EINTR) {
+				return err == nil && n == 0
+			}
+		}
+	}, func() { _ = unix.Close(pidfd) }, nil
+}
+
+// now is the time as status tells when a process began: in hundredths of a second since boot.
+func now() uint64 {
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts) != nil {
+		return 0 // before any process
+	}
+	return uint64(ts.Sec)*100 + uint64(ts.Nsec)/10_000_000
 }
 
 // status is the process that started pid, and when pid itself began: a number alone is given to

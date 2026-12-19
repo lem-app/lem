@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -464,6 +465,149 @@ func TestTerminalIsTheParents(t *testing.T) {
 		c.say(`{"t":"hello","v":1}`)
 		if got := c.hears(); got != want {
 			t.Errorf("the terminal of process %d: %q, not %q", pid, got, want)
+		}
+	}
+}
+
+// Planted: a program in another terminal connects, hands the socket on and ends, and its number
+// is given to a process of this terminal before the question is answered; or the number of its
+// parent is. None is taken for this terminal's.
+func TestNumberGivenToAnother(t *testing.T) {
+	const helper, agent = 1, 2
+	type proc struct {
+		parent int
+		start  uint64
+	}
+	const no, busy, linked = `{"t":"no","code":"no_terminal"}`, `{"t":"no","code":"busy"}`, `{"t":"linked"}`
+	for name, tc := range map[string]struct {
+		// Whether the kernel can keep the process in hand, and whether it had ended by then.
+		holds, ended bool
+		first        map[int]proc // until the holder has been asked
+		then         map[int]proc // after, where it differs
+		dies         bool         // while the holder is asked
+		want         string
+	}{
+		"nothing happens":                           {holds: true, want: linked},
+		"nothing happens, an older kernel":          {want: linked},
+		"it ended before":                           {holds: true, ended: true, want: no},
+		"it ends while the holder is asked":         {holds: true, dies: true, want: no},
+		"its number is newer than its connection":   {first: map[int]proc{helper: {agent, 101}}, want: busy},
+		"its number is as new as its connection":    {first: map[int]proc{helper: {agent, 100}}, want: busy},
+		"its number cannot be looked up":            {first: map[int]proc{helper: {}}, want: no},
+		"its number changes hands meanwhile":        {then: map[int]proc{helper: {agent, 101}}, want: no},
+		"its number is free afterwards":             {then: map[int]proc{helper: {}}, want: no},
+		"its parent's number changes hands":         {holds: true, then: map[int]proc{agent: {9, 101}}, want: no},
+		"its parent's number is free afterwards":    {holds: true, then: map[int]proc{agent: {}}, want: no},
+		"its parent ended and another took it over": {holds: true, then: map[int]proc{helper: {9, 50}}, want: no},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var alive, asked atomic.Bool
+			real := os.Getpid()
+			// One connection at a time, each from the beginning: the first is newRig's own.
+			var one sync.Mutex
+			r := newRig(t, func(cfg *Config) {
+				cfg.Terminal = func(_ context.Context, pid int) (string, error) {
+					asked.Store(true)
+					alive.Store(!tc.dies)
+					if pid != agent {
+						return "", ErrNoTerminal
+					}
+					return termA, nil
+				}
+				k := &kernel{now: func() uint64 { return 100 }}
+				k.hold = func(*net.UnixConn) (func() bool, func(), error) {
+					if tc.ended {
+						return nil, nil, net.ErrClosed
+					}
+					one.Lock()
+					asked.Store(false)
+					alive.Store(true)
+					if tc.holds {
+						return alive.Load, one.Unlock, nil
+					}
+					return nil, one.Unlock, nil
+				}
+				k.status = func(pid int) (int, uint64, bool) {
+					if pid == real {
+						pid = helper
+					}
+					p, ok := map[int]proc{helper: {agent, 50}, agent: {9, 40}}[pid]
+					if q, is := tc.first[pid]; is && !asked.Load() {
+						p = q
+					}
+					if q, is := tc.then[pid]; is && asked.Load() {
+						p = q
+					}
+					return p.parent, p.start, ok && p != proc{}
+				}
+				cfg.kernel = k
+			})
+			c := r.dial()
+			c.say(`{"t":"hello","v":1}`)
+			if got := c.hears(); got != tc.want {
+				t.Fatalf("%q, not %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The kernel's own word on the process that connected: there while it runs, and gone once it
+// has ended, though the connection is still open in another's hands.
+func TestKernelHoldsTheProcess(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "s")
+	if path := os.Getenv("LEM_TEST_DIAL"); path != "" {
+		c, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = c.Read(make([]byte, 1))
+		return
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	before := now()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestKernelHoldsTheProcess$")
+	cmd.Env = append(os.Environ(), "LEM_TEST_DIAL="+sock)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	end := func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
+	defer end()
+	nc, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	c := nc.(*net.UnixConn)
+	if _, pid, err := peer(c); err != nil || pid != cmd.Process.Pid {
+		t.Fatalf("the peer is %d, %v, not %d", pid, err, cmd.Process.Pid)
+	}
+	parent, start, ok := status(cmd.Process.Pid)
+	if !ok || parent != os.Getpid() || start < before || start > now() {
+		t.Fatalf("status: parent %d, start %d between %d and %d, %v", parent, start, before, now(), ok)
+	}
+	alive, release, err := hold(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if alive == nil {
+		t.Skip("this kernel cannot keep a peer in hand")
+	}
+	if !alive() {
+		t.Fatal("it runs, and is said to have ended")
+	}
+	end()
+	if alive() {
+		t.Fatal("it ended, and is said to run")
+	}
+	if late, release, err := hold(c); err == nil {
+		defer release()
+		if late == nil || late() {
+			t.Fatal("asked only after it ended, it is said to run")
 		}
 	}
 }

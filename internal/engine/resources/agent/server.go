@@ -44,6 +44,10 @@ const (
 // when it can never know.
 var ErrNoTerminal = errors.New("agent: not in a terminal of this engine's")
 
+// Not final, unlike ErrNoTerminal: a helper that connects in the moment it began is taken the
+// next time it tries.
+var errTooNew = errors.New("agent: the process began as it connected")
+
 // Config is what the socket's end needs.
 type Config struct {
 	Hub    *Hub
@@ -58,6 +62,14 @@ type Config struct {
 	uid     *int
 	silence time.Duration
 	apart   bool
+	// What the kernel says of processes, so that a test can have a number given to another.
+	kernel *kernel
+}
+
+type kernel struct {
+	hold   func(*net.UnixConn) (alive func() bool, release func(), err error)
+	status func(pid int) (parent int, start uint64, ok bool)
+	now    func() uint64
 }
 
 // message is one line on the socket, either way.
@@ -94,6 +106,9 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	if cfg.uid != nil {
 		uid = *cfg.uid
+	}
+	if cfg.kernel == nil {
+		cfg.kernel = &kernel{hold, status, now}
 	}
 	s := &server{cfg: cfg, uid: uid, conns: map[net.Conn]struct{}{}, linked: map[process]struct{}{}}
 	ctx, stop := context.WithCancel(ctx)
@@ -134,10 +149,11 @@ func Serve(ctx context.Context, cfg Config) error {
 			}
 			continue
 		}
+		at := cfg.kernel.now()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.serve(ctx, c.(*net.UnixConn))
+			s.serve(ctx, c.(*net.UnixConn), at)
 		}()
 	}
 }
@@ -176,7 +192,7 @@ func (s *server) closeAll() {
 	}
 }
 
-func (s *server) serve(ctx context.Context, c *net.UnixConn) {
+func (s *server) serve(ctx context.Context, c *net.UnixConn, at uint64) {
 	defer c.Close()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	// The directory's mode is checked once, at start; the kernel's word on who connected is
@@ -206,7 +222,7 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn) {
 		return
 	}
 	tctx, cancel := context.WithTimeout(ctx, helloWait)
-	agent, term, err := s.agentOf(tctx, pid)
+	agent, term, err := s.agentOf(tctx, c, pid, at)
 	cancel()
 	if errors.Is(err, ErrNoTerminal) {
 		s.refuse(c, codeNoTerminal)
@@ -251,21 +267,39 @@ func (s *server) serve(ctx context.Context, c *net.UnixConn) {
 // agentOf is the agent that started the helper pid, and the terminal it runs in. The agent is
 // the helper's parent and nothing further up: Claude Code gives every program it starts a
 // session of its own, so the helper itself is in no terminal's.
-func (s *server) agentOf(ctx context.Context, pid int) (agent process, term string, err error) {
-	parent, _, ok := status(pid)
+//
+// The kernel told a number, and gives it to another process once this one has ended, while the
+// socket may live on in other hands. So the helper has to be there still when all is answered,
+// or, where the kernel cannot say that, to have begun before its connection was taken (at); and
+// the number of its parent must have been the same process's all along.
+func (s *server) agentOf(ctx context.Context, c *net.UnixConn, pid int, at uint64) (process, string, error) {
+	k := s.cfg.kernel
+	alive, release, err := k.hold(c)
+	if err != nil {
+		return process{}, "", ErrNoTerminal
+	}
+	defer release()
+	parent, began, ok := k.status(pid)
 	if !ok || parent <= 1 {
 		return process{}, "", ErrNoTerminal
 	}
-	_, start, ok := status(parent)
+	if alive == nil && began >= at {
+		return process{}, "", errTooNew
+	}
+	_, start, ok := k.status(parent)
 	if !ok {
 		return process{}, "", ErrNoTerminal
 	}
-	term, err = s.cfg.Terminal(ctx, parent)
-	// Still its parent, so it lived all the while and its number was no other's.
-	if now, _, ok := status(pid); err == nil && (!ok || now != parent) {
+	term, err := s.cfg.Terminal(ctx, parent)
+	if err != nil {
+		return process{}, "", err
+	}
+	parent2, began2, ok := k.status(pid)
+	_, start2, ok2 := k.status(parent)
+	if !ok || !ok2 || parent2 != parent || began2 != began || start2 != start || alive != nil && !alive() {
 		return process{}, "", ErrNoTerminal
 	}
-	return process{parent, start}, term, err
+	return process{parent, start}, term, nil
 }
 
 func (s *server) write(c net.Conn, m message) error {

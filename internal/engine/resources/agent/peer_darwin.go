@@ -5,6 +5,7 @@ package agent
 
 import (
 	"net"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -30,6 +31,14 @@ func peer(c *net.UnixConn) (uid, pid int, err error) {
 	}
 	return int(cred.Uid), pid, nil
 }
+
+// hold has nothing to keep the process that connected by.
+func hold(*net.UnixConn) (alive func() bool, release func(), err error) {
+	return nil, func() {}, nil
+}
+
+// now is the time as status tells when a process began.
+func now() uint64 { return uint64(time.Now().UnixMicro()) }
 
 // status is the process that started pid, and when pid itself began: a number alone is given to
 // another process later.
