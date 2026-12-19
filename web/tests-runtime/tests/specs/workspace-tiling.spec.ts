@@ -514,6 +514,7 @@ test.describe('the fit rule, the drops, the keyboard', () => {
     await expect(sep).toHaveAttribute('aria-valuenow', '45');
     await page.waitForTimeout(400);
     await head(page, RES.termA).getByRole('button', { name: /^More:/ }).click();
+    await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Move right' }).click();
     await expect.poll(async () => (await boxOf(page, slot(page, RES.termA))).x).toBeGreaterThan((await boxOf(page, slot(page, RES.a1))).x);
     await head(page, RES.termA).getByTestId('pane-name').focus();
