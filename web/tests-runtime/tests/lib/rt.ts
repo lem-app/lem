@@ -70,7 +70,7 @@ export async function hostPrint(r: { id: string }, text: string): Promise<void> 
   expect(res.status).toBe(204);
 }
 
-export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list'): Promise<HostLine[]> {
+export async function hostLog(kind: 'syn' | 'upstream' | 'stdin' | 'resize' | 'scroll' | 'history' | 'view-in' | 'browser-candidates' | 'host-candidates' | 'rejections' | 'flood' | 'restarts' | 'dropped' | 'frames' | 'colours' | 'file' | 'read' | 'list' | 'agent'): Promise<HostLine[]> {
   const r = await fetch(`${HOST_API}/log?kind=${kind}`);
   return (await r.json()) as HostLine[];
 }

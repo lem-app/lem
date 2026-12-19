@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Screenshots for design review, not a test: scripts/preview.sh screens-agent-view. The agent
+// view on phones and a desktop, in a dark and a light look.
+
+import { expect, test } from '../lib/fixtures.ts';
+import { activateFrame, hostPrint, RES, signIn } from '../lib/rt.ts';
+import { STORY, agent, layoutButton, says, state, terminal, units, view } from '../lib/agent.ts';
+
+test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
+
+const OUT = './results/screens/preview';
+const WIDTHS = (process.env.RT_PREVIEW_WIDTHS || '320,390,1280').split(',').map(Number);
+
+test.beforeEach(() => agent.on());
+test.afterEach(() => agent.off());
+
+for (const w of WIDTHS) {
+  const phone = w < 600;
+  for (const theme of ['dark', 'light']) {
+    test.describe(`${w} px, ${theme}`, () => {
+      test.use({ viewport: { width: w, height: phone ? 720 : 800 }, deviceScaleFactor: phone ? 2 : 1, hasTouch: phone, isMobile: phone });
+      test(`the agent view at ${w} px, ${theme}`, async ({ page }) => {
+        const shot = (name: string) => page.screenshot({ path: `${OUT}/agent-${w}-${theme}-${name}.png` });
+        await signIn(page);
+        await page.evaluate((t) => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: t === 'light' ? 'lem-light' : 'lem-dark' })), theme);
+        await agent.session();
+        await agent.say(...STORY);
+        const f = await terminal(page);
+        await activateFrame(page, f, { tap: phone });
+        if (!phone) {
+          await shot('terminal');
+          await layoutButton(f, 'Both').click();
+          await expect(view(f)).toBeVisible();
+          await page.waitForTimeout(400);
+          await shot('both');
+          await layoutButton(f, 'Agent').click();
+        }
+        await expect(units(f).last()).toContainText('The login test passes');
+        await units(f).filter({ hasText: 'Ran the login tests' }).locator('.lem-agent-line').click();
+        await page.waitForTimeout(300);
+        await shot('agent');
+        await agent.say(
+          { kind: 'question', id: 'q', at: 1, tool: 'x', state: 'open', questions: [{ question: 'Which database should the test use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, gone after each test' }, { label: 'Postgres', description: 'The one in compose.yaml' }] }] },
+          { kind: 'approval', id: 'p', at: 1, tool: 'y', name: 'Bash', input: { command: 'npm test -- login --runInBand --reporter=verbose', description: 'Run the login tests' }, reason: '', state: 'open', choices: ['allow', 'deny'] },
+          state('waiting', { waiting_for: 'permission' }),
+        );
+        await page.waitForTimeout(300);
+        await shot('open');
+        await units(f).first().scrollIntoViewIfNeeded();
+        await agent.say(says('n1', 'One more thing.'), says('n2', 'And another.'));
+        await page.waitForTimeout(300);
+        await shot('scrolled');
+        await agent.session();
+        await agent.say(...STORY, state('waiting', { waiting_for: 'dialog' }));
+        await hostPrint(RES.termA, '\r\n Do you trust the files in this folder?\r\n\r\n > 1. Yes\r\n   2. No\r\n');
+        await page.waitForTimeout(900);
+        await shot('asking');
+      });
+    });
+  }
+}

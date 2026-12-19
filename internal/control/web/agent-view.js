@@ -1,0 +1,909 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// A coding agent's session drawn as a conversation, in the terminal's own frame: the same live
+// session as the terminal beneath, never started again or lost by looking.
+// Everything drawn is hostile text: what an agent wrote after reading anyone's files, and what
+// its tools printed. It becomes text nodes only; no markup, no class and no address comes of it,
+// and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
+// U+FFFD, so a command reads as it would run.
+
+import { AgentStream } from './agent-stream.js';
+
+// first, more: units drawn at once. keep, over: past `over` units drawn, while at the end, all
+// but `keep` are taken away again. lines: of a diff or an output, before "Show all".
+export const VIEW = Object.freeze({ first: 60, before: 10, more: 60, keep: 120, over: 400, lines: 40, label: 200, both: 720, askWait: 300, endWait: 1000 });
+export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
+const LAYOUT_KEY = 'lem.term.agent.v1';
+
+const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
+export const shownText = (s) => s.replace(/\r\n/g, '\n').replace(HIDDEN, '\ufffd');
+
+// One line of it, for a label.
+export function oneLine(s, max = VIEW.label) {
+    const line = shownText(s.slice(0, 4 * max)).replace(/\s+/g, ' ').trim();
+    return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const member = (input, ...names) => {
+    for (const n of names) if (isObject(input) && typeof input[n] === 'string' && input[n] !== '') return input[n];
+    return '';
+};
+export const shortPath = (path, cwd) => (cwd !== '' && cwd !== '/' && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path);
+
+const READS = new Set(['Read', 'NotebookRead', 'LS']);
+const SEARCHES = new Set(['Grep', 'Glob', 'WebSearch', 'ToolSearch']);
+const CHANGES = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+const AGENTS = new Set(['Task', 'Agent']);
+const quiet = (name) => READS.has(name) || SEARCHES.has(name) || name === 'WebFetch';
+const STATE_WORDS = { writing: 'writing', running: 'running', done: '', failed: 'failed', refused: 'refused', stopped: 'stopped' };
+const pathOf = (input) => member(input, 'file_path', 'notebook_path', 'path');
+
+// What a tool call did, in a line.
+export function toolLabel({ name, input }, cwd = '') {
+    const path = oneLine(shortPath(pathOf(input), cwd));
+    if (name === 'Bash') return `Ran ${oneLine(member(input, 'description', 'command')) || 'a command'}`;
+    if (CHANGES.has(name)) return `${name === 'Write' ? 'Wrote' : 'Edited'} ${path || 'a file'}`;
+    if (READS.has(name)) return `Read ${path || 'a file'}`;
+    if (name === 'WebFetch') return `Read ${oneLine(member(input, 'url')) || 'a page'}`;
+    if (SEARCHES.has(name)) return `Searched for ${oneLine(member(input, 'pattern', 'query')) || 'something'}`;
+    if (AGENTS.has(name)) return `Subagent: ${oneLine(member(input, 'description', 'prompt')) || 'working'}`;
+    const what = oneLine(isObject(input) ? Object.values(input).find((v) => typeof v === 'string' && v !== '') ?? '' : '');
+    return `${oneLine(name, 80)}${what === '' ? '' : `: ${what}`}`;
+}
+
+// Several reads and searches in a row, in a line.
+export function quietLabel(items, cwd = '') {
+    if (items.length === 1) return toolLabel(items[0], cwd);
+    const read = items.filter((i) => !SEARCHES.has(i.name));
+    const pages = read.filter((i) => i.name === 'WebFetch').length;
+    const files = read.length - pages;
+    const searches = items.length - read.length;
+    const n = (k, one, many) => (k === 0 ? [] : [`${k} ${k === 1 ? one : many}`]);
+    const readText = [...n(files, 'file', 'files'), ...n(pages, 'page', 'pages')].join(' and ');
+    const parts = [];
+    if (readText !== '') parts.push(`read ${readText}`);
+    if (searches > 0) parts.push(`searched ${searches === 1 ? 'once' : `${searches} times`}`);
+    const all = parts.join(', ');
+    return all[0].toUpperCase() + all.slice(1);
+}
+
+// A change as rows [mark, text], mark '+', '-', ' ' or '@' between its pieces. The patch the tool
+// gave, or, until there is one, what it was asked to put in place of what.
+export function diffRows({ name, input, patch }) {
+    if (patch !== null && patch !== undefined) {
+        return patch.flatMap((h, i) => [...(i > 0 ? [['@', '']] : []),
+            ...h.lines.map((l) => (l[0] === '+' || l[0] === '-' ? [l[0], l.slice(1)] : [' ', l.slice(1)]))]);
+    }
+    if (!isObject(input)) return [];
+    const lines = (s) => (s === '' ? [] : (s.endsWith('\n') ? s.slice(0, -1) : s).split('\n'));
+    if (name === 'Write') return lines(member(input, 'content')).map((l) => ['+', l]);
+    const swap = (e) => {
+        const a = lines(member(e, 'old_string'));
+        const b = lines(member(e, 'new_string', 'new_source'));
+        let head = 0;
+        while (head < a.length && head < b.length && a[head] === b[head]) head++;
+        let tail = 0;
+        while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+        return [...a.slice(0, head).map((l) => [' ', l]), ...a.slice(head, a.length - tail).map((l) => ['-', l]),
+            ...b.slice(head, b.length - tail).map((l) => ['+', l]), ...a.slice(a.length - tail).map((l) => [' ', l])];
+    };
+    const edits = Array.isArray(input.edits) ? input.edits.filter(isObject) : [input];
+    return edits.flatMap((e, i) => [...(i > 0 ? [['@', '']] : []), ...swap(e)]);
+}
+
+export function diffCounts(rows) {
+    let added = 0;
+    let removed = 0;
+    for (const [m] of rows) {
+        if (m === '+') added++;
+        else if (m === '-') removed++;
+    }
+    return { added, removed };
+}
+
+// A call's arguments as text, all of them but those named, which are shown some other way.
+export function inputText(input, but = []) {
+    if (input === null) return '';
+    if (!isObject(input)) return JSON.stringify(input, null, 2);
+    const rest = Object.entries(input).filter(([k]) => !but.includes(k));
+    return rest.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}`).join('\n');
+}
+
+// Where the keys, the conversation and the terminal are: null where there is no session to show.
+// `both` needs the width for two; `asking` is the terminal in place of the conversation while the
+// agent asks there.
+export function layoutNow({ present, choice, width, asking }) {
+    if (!present) return null;
+    const base = choice === 'both' && width < VIEW.both ? 'agent' : choice;
+    return base === 'agent' && asking ? 'asking' : base;
+}
+
+const AGENT_NAMES = new Map([['claude-code', 'Claude Code']]);
+const STATUS_WORDS = { idle: 'Ready', busy: 'Working', waiting: 'Needs you' };
+
+function make(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+}
+function button(cls, text, press) {
+    const b = make('button', cls, text);
+    b.type = 'button';
+    b.addEventListener('click', press);
+    return b;
+}
+
+// Words that may grow, as they are. The fixed Markdown renderer has the same members (el,
+// append), and goes in its place through AgentView's `words`.
+export function plainWords() {
+    const el = make('div', 'lem-agent-plain');
+    const node = document.createTextNode('');
+    el.append(node);
+    return { el, append: (t) => node.appendData(shownText(t)) };
+}
+
+// The first lines of a long text, and the rest for a press. draw(from, to) makes the rows.
+function clipped(box, total, draw, keep) {
+    box.append(draw(0, Math.min(total, VIEW.lines)));
+    if (total <= VIEW.lines) return;
+    const all = button('lem-agent-all', `Show all ${total.toLocaleString('en-US')} lines`, () => keep(all, () => {
+        box.append(draw(VIEW.lines, total));
+        all.remove();
+    }));
+    box.after(all);
+}
+
+function diffInto(box, rows, keep) {
+    const pre = make('div', 'lem-agent-diff');
+    box.append(pre);
+    clipped(pre, rows.length, (from, to) => {
+        const f = document.createDocumentFragment();
+        for (const [m, t] of rows.slice(from, to)) {
+            const row = make('div', { '+': 'lem-agent-add', '-': 'lem-agent-del', '@': 'lem-agent-gap' }[m] ?? '');
+            row.textContent = m === '@' ? '⋯' : `${m}${shownText(t)}`;
+            f.append(row);
+        }
+        return f;
+    }, keep);
+}
+
+function textInto(box, text, keep) {
+    const lines = shownText(text.endsWith('\n') ? text.slice(0, -1) : text).split('\n');
+    const pre = make('pre', 'lem-agent-pre');
+    box.append(pre);
+    clipped(pre, lines.length, (from, to) => document.createTextNode(`${from > 0 ? '\n' : ''}${lines.slice(from, to).join('\n')}`), keep);
+}
+
+const CUT = 'Shortened here. The terminal has all of it.';
+
+// The items in the order they are shown, some of them together: `units`, each one element on the
+// page. A lane is the conversation itself, or one subagent's part of it.
+class Lane {
+    constructor() {
+        this.units = [];
+        // The unit this lane is folded under, none for the conversation.
+        this.holder = null;
+        this.loose = false;
+        this.el = null;
+        this.steps = 0;
+    }
+}
+
+// host: what the terminal's page does for the view.
+//   resource()            the terminal's id
+//   link(address)         the address a link may open, null for none
+//   openLink(href, event) asks about a link that was pressed
+//   focusTerminal()       gives the terminal the keys, after a press
+//   leaveTerminal()       closes what lies over the grid
+//   laid()                the layout changed
+export class AgentView {
+    constructor({ host, words = plainWords, createBox = null }) {
+        this.host = host;
+        this.words = words;
+        this.createBox = createBox;
+        this.box = null;
+        this.stream = new AgentStream({ resource: host.resource, changed: (w) => this.changed(w), gone: () => this.gone() });
+        this.main = new Lane();
+        this.lanes = new Map();
+        this.at = new Map();       // an item's id to its unit
+        this.dirty = new Set();
+        this.frame = 0;
+        // The units on the page: [a, b) of main.units.
+        this.a = 0;
+        this.b = 0;
+        this.stick = true;
+        this.seen = 0;
+        this.drawn = false;
+        this.ended = false;
+        this.present = false;
+        this.opened = false;
+        this.endTimer = 0;
+        this.askTimer = 0;
+        this.asks = false;
+        this.dismissed = false;
+        this.peek = false;
+        this.inPane = false;
+        this.layout = null;
+        this.onScreen = true;
+        this.choice = null;
+        try {
+            const kept = localStorage.getItem(LAYOUT_KEY);
+            if (LAYOUTS.includes(kept)) this.choice = kept;
+        } catch (e) {
+        }
+        this.build();
+    }
+
+    get model() { return this.stream.model; }
+
+    build() {
+        this.bar = make('div', 'lem-agent-bar');
+        this.bar.hidden = true;
+        const title = make('div', 'lem-agent-title');
+        this.name = make('span', 'lem-agent-name');
+        this.status = make('span', 'lem-agent-status');
+        this.status.setAttribute('role', 'status');
+        title.append(this.name, this.status);
+        const group = make('div', 'lem-agent-switch');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', 'Layout');
+        this.buttons = new Map(LAYOUTS.map((l) => [l, button('', { agent: 'Agent', terminal: 'Terminal', both: 'Both' }[l], () => this.choose(l))]));
+        group.append(...this.buttons.values());
+        this.bar.append(title, group);
+
+        this.pane = make('div', 'lem-agent');
+        this.pane.hidden = true;
+        this.scroller = make('div', 'lem-agent-scroll');
+        this.scroller.tabIndex = 0;
+        this.scroller.setAttribute('role', 'region');
+        this.scroller.setAttribute('aria-label', 'Conversation');
+        this.list = make('div', 'lem-agent-list');
+        this.edge = make('div', 'lem-agent-edge');
+        this.unitsEl = make('div', 'lem-agent-units');
+        this.list.append(this.edge, this.unitsEl);
+        this.scroller.append(this.list);
+        const foot = make('div', 'lem-agent-foot');
+        this.down = button('lem-agent-down', '', () => this.goDown());
+        this.down.hidden = true;
+        foot.append(this.down);
+        this.ask = make('div', 'lem-agent-ask');
+        this.ask.hidden = true;
+        const askText = make('span', '', 'Claude is asking something in the terminal');
+        askText.setAttribute('role', 'status');
+        this.askOpen = button('', 'Open terminal', () => this.peekTerminal());
+        this.ask.append(askText, this.askOpen);
+        this.boxEl = make('div', 'lem-agent-box');
+        this.pane.append(this.scroller, foot, this.ask, this.boxEl);
+        document.body.append(this.bar, this.pane);
+
+        this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
+        this.scroller.addEventListener('keydown', (e) => this.key(e));
+        document.addEventListener('focusin', (e) => { this.inPane = this.owns(e.target); });
+        document.addEventListener('visibilitychange', () => this.showing());
+        new IntersectionObserver((seen) => {
+            this.onScreen = seen[seen.length - 1].isIntersecting;
+            this.showing();
+        }).observe(this.scroller);
+        addEventListener('resize', () => this.lay());
+        // Safari's keyboard covers the page and only the visual viewport shrinks.
+        const room = () => {
+            const v = window.visualViewport;
+            const below = v ? Math.max(0, Math.round(innerHeight - v.offsetTop - v.height)) : 0;
+            this.pane.style.setProperty('--lem-agent-below', `${below}px`);
+        };
+        window.visualViewport?.addEventListener('resize', room);
+        window.visualViewport?.addEventListener('scroll', room);
+        room();
+        if (this.createBox !== null) {
+            this.box = this.createBox({ act: (a) => this.stream.act(a), copy: (t) => this.host.copy(t) });
+            this.boxEl.append(this.box.element);
+        }
+    }
+
+    // --- The terminal's page ---
+
+    connect(swsp) { this.stream.connect(swsp); }
+    disconnect() { this.stream.disconnect(); }
+    // Not for this page any more: nothing of the session stays on it.
+    close() {
+        this.stream.close();
+        this.gone();
+    }
+
+    owns(node) { return node instanceof Node && (this.pane.contains(node) || this.bar.contains(node)); }
+    // Whether the terminal is out of sight behind the conversation.
+    get front() { return this.layout === 'agent'; }
+    // Whether the frame's keys are the view's.
+    get keys() { return this.front || (this.layout === 'both' && this.inPane); }
+    focus() {
+        // A field's focus raises a phone's keyboard, which only a press on it may.
+        if (this.box !== null && !matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
+        else if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
+    }
+    // Any colour is one the page has checked; each goes into a property, none into style text.
+    look(theme) {
+        const set = (k, v) => document.body.style.setProperty(`--lem-agent-${k}`, v);
+        const [r, g, b] = [1, 3, 5].map((i) => parseInt(theme.background.slice(i, i + 2), 16));
+        set('bg', theme.background);
+        set('text', theme.foreground);
+        // A terminal's own text colour can be faint; words are read for longer.
+        set('ink', 0.299 * r + 0.587 * g + 0.114 * b > 128 ? '#000000' : '#ffffff');
+        set('green', theme.green);
+        set('red', theme.red);
+        set('blue', theme.blue);
+    }
+    wheel(dy) { this.scroller.scrollTop += dy; }
+
+    // --- The layout ---
+
+    choose(layout) {
+        this.choice = layout;
+        this.peek = false;
+        this.dismissed = this.asks;
+        try {
+            localStorage.setItem(LAYOUT_KEY, layout);
+        } catch (e) {
+        }
+        if (this.ended && layout === 'terminal') this.present = false;
+        this.lay();
+        this.giveKeys();
+    }
+
+    peekTerminal() {
+        this.peek = true;
+        this.lay();
+        this.giveKeys();
+    }
+
+    // After a press only: the keys go where the press put the eyes.
+    giveKeys() {
+        if (this.layout === 'agent') this.focus();
+        else if (!matchMedia('(pointer: coarse)').matches) this.host.focusTerminal();
+    }
+
+    lay() {
+        const next = layoutNow({ present: this.present, choice: this.choice ?? 'terminal', width: innerWidth, asking: this.peek || (this.asks && !this.dismissed) });
+        const was = this.layout;
+        this.layout = next;
+        const wide = innerWidth >= VIEW.both;
+        this.buttons.get('both').hidden = !wide;
+        const pressed = next === 'asking' ? 'agent' : next;
+        for (const [l, b] of this.buttons) b.setAttribute('aria-pressed', String(l === pressed));
+        this.ask.hidden = next !== 'asking' && !this.asks;
+        this.askOpen.hidden = next !== 'agent';
+        if (next === was) return;
+        // Leaving the terminal: what lies over its grid goes with it.
+        if (next === 'agent') this.host.leaveTerminal();
+        // Asked before the terminal is hidden, which takes the keys from it.
+        const had = document.hasFocus() && next === 'agent' && !this.owns(document.activeElement);
+        if (next === null) delete document.body.dataset.agent;
+        else document.body.dataset.agent = next;
+        this.bar.hidden = next === null;
+        this.pane.hidden = next === null || next === 'terminal';
+        // Keys the frame has already stay in it; a frame without them never takes them here.
+        if (had) this.focus();
+        this.host.laid();
+        this.showing();
+    }
+
+    gone() {
+        clearTimeout(this.endTimer);
+        clearTimeout(this.askTimer);
+        this.present = this.opened = this.ended = this.asks = this.peek = false;
+        this.stream.forget();
+        this.reset();
+        this.unitsEl.replaceChildren();
+        this.lay();
+    }
+
+    // --- What the session says ---
+
+    changed(what) {
+        if (what === 'reset') this.reset();
+        else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
+        else if (typeof what === 'object') this.put(what.item, what.fresh);
+        if (what === 'ready') this.ready();
+        if (typeof what === 'string') this.say();
+        this.asked();
+        if (!this.model.loading) this.soon();
+        if (typeof what === 'string' && what !== 'link') this.tellBox();
+    }
+
+    tellBox() {
+        const { can, state, commands, session } = this.model;
+        this.box?.update({ can, state, commands, session });
+    }
+
+    ready() {
+        const session = this.model.session;
+        clearTimeout(this.endTimer);
+        if (session !== null) {
+            // A phone opens in the conversation, when one is there as the page opens. Never
+            // later: a session started in the terminal leaves the user where they type.
+            if (this.choice === null && !this.opened && innerWidth < 600 && matchMedia('(pointer: coarse)').matches) this.choice = 'agent';
+            this.ended = false;
+            this.present = true;
+        } else if (this.present) {
+            this.ended = true;
+            // Over the terminal alone the switch goes. Not at once: a session cleared or resumed
+            // ends and starts again, and each change of the row resizes the terminal.
+            this.endTimer = setTimeout(() => {
+                if (this.ended && this.layout === 'terminal') {
+                    this.present = false;
+                    this.lay();
+                }
+            }, VIEW.endWait);
+        }
+        this.opened = true;
+        this.lay();
+        this.say();
+        if (!this.drawn) this.openAt(this.main.units.length);
+    }
+
+    say() {
+        const { session, state } = this.model;
+        this.name.textContent = session === null && !this.ended ? '' : AGENT_NAMES.get(session?.agent) ?? (this.ended ? this.name.textContent : 'Agent');
+        this.status.textContent = this.ended ? 'Ended' : !this.stream.live ? 'Reconnecting' : state === null ? '' : STATUS_WORDS[state.status];
+        this.status.dataset.status = this.ended || !this.stream.live ? '' : state?.status ?? '';
+    }
+
+    // The agent waits for what no item shows. A moment is given to an item on its way.
+    asked() {
+        const now = this.model.asking;
+        if (this.peek && !this.model.loading && this.model.open.size === 0 && !now) {
+            this.peek = false;
+            this.lay();
+        }
+        if (now === this.asks && this.askTimer === 0) return;
+        if (!now) {
+            clearTimeout(this.askTimer);
+            this.askTimer = 0;
+            this.asks = this.dismissed = false;
+            this.lay();
+        } else if (!this.asks && this.askTimer === 0) {
+            this.askTimer = setTimeout(() => {
+                this.askTimer = 0;
+                this.asks = this.model.asking;
+                this.lay();
+            }, VIEW.askWait);
+        }
+    }
+
+    // --- Items to units ---
+
+    reset() {
+        this.main = new Lane();
+        this.lanes.clear();
+        this.at.clear();
+        this.dirty.clear();
+        this.seen = 0;
+        this.drawn = false;
+        this.stick = true;
+        this.a = this.b = 0;
+    }
+
+    laneOf(id) {
+        if (id === null) return this.main;
+        let lane = this.lanes.get(id);
+        if (lane === undefined) {
+            lane = new Lane();
+            this.lanes.set(id, lane);
+            const tool = this.model.items.get(id)?.kind === 'tool' ? this.at.get(id) : undefined;
+            if (tool !== undefined) lane.holder = tool;
+            else {
+                // The tool that started it is not held: its part is folded by itself.
+                lane.loose = true;
+                lane.holder = { kind: 'loose', ids: [], lane: this.main, of: id, el: null };
+                this.main.units.push(lane.holder);
+            }
+        }
+        return lane;
+    }
+
+    put(item, fresh) {
+        let unit = this.at.get(item.id);
+        if (unit === undefined) {
+            if (!fresh) return;
+            const lane = this.laneOf(item.agent);
+            lane.steps++;
+            const last = lane.units[lane.units.length - 1];
+            const kind = item.kind === 'tool' ? (quiet(item.name) ? 'quiet' : 'tool') : item.kind === 'message' && item.role === 'thinking' ? 'thinking' : item.kind;
+            if (kind === 'quiet' && last?.kind === 'quiet') unit = last;
+            else {
+                unit = { kind, ids: [], lane, el: null };
+                lane.units.push(unit);
+            }
+            unit.ids.push(item.id);
+            this.at.set(item.id, unit);
+        }
+        this.touch(unit);
+    }
+
+    touch(unit) {
+        // Up to the conversation itself: a fold says how many steps it holds.
+        for (let u = unit; u !== null && u !== undefined && !this.dirty.has(u); u = u.lane.holder) this.dirty.add(u);
+    }
+
+    dropped(ids) {
+        const lanes = new Set();
+        const was = { a: this.a, b: this.b, seen: this.seen };
+        for (const id of ids) {
+            const unit = this.at.get(id);
+            this.at.delete(id);
+            unit.ids.splice(unit.ids.indexOf(id), 1);
+            if (unit.ids.length === 0) lanes.add(unit.lane);
+            else this.touch(unit);
+        }
+        // The conversation last: a subagent with nothing left goes from it too.
+        lanes.delete(this.main);
+        for (const lane of [...lanes, this.main]) {
+            lane.units = lane.units.filter((u, i) => {
+                if (u.kind === 'loose' ? this.lanes.get(u.of).units.length > 0 : u.ids.length > 0) return true;
+                u.el?.remove();
+                this.dirty.delete(u);
+                if (lane === this.main) {
+                    if (i < was.a) this.a--;
+                    if (i < was.b) this.b--;
+                    if (i < was.seen) this.seen--;
+                }
+                return false;
+            });
+        }
+    }
+
+    // --- Drawing ---
+
+    get visible() { return !this.pane.hidden && this.layout !== 'asking' && this.onScreen && document.visibilityState === 'visible'; }
+
+    soon() {
+        if (this.frame !== 0 || !this.visible) return;
+        this.frame = requestAnimationFrame(() => {
+            this.frame = 0;
+            this.flush();
+        });
+    }
+
+    // The conversation came into sight or left it. Back at what was not seen yet, where the user
+    // had been at the end; where they were reading something older, still there.
+    showing() {
+        if (!this.visible || this.model.loading) return;
+        const units = this.main.units.length;
+        if (!this.drawn) this.openAt(units);
+        else if (this.stick && this.seen < units) this.openAt(this.seen);
+        else this.soon();
+    }
+
+    atEnd() { return this.b === this.main.units.length && Math.abs(this.scroller.scrollTop) <= 8; }
+
+    // Draws the units round `at` alone and puts that one at the top; past the last, the end.
+    openAt(at) {
+        if (!this.visible) return;
+        const units = this.main.units;
+        this.drawn = true;
+        this.dirty.clear();
+        for (const u of units.slice(this.a, this.b)) u.el = null;
+        this.a = Math.max(0, Math.min(at - VIEW.before, units.length - VIEW.first));
+        this.b = Math.min(units.length, this.a + VIEW.first);
+        this.unitsEl.replaceChildren(...units.slice(this.a, this.b).map((u) => this.draw(u)));
+        this.scroller.scrollTop = 0;
+        if (at < units.length) this.toTop(units[at]);
+        this.stick = this.atEnd();
+        this.fill();
+        this.settle();
+    }
+
+    toTop(unit) {
+        this.scroller.scrollTop += unit.el.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top - 12;
+    }
+
+    // Changes the page under fn with the first unit in sight, or `on`, kept where it is.
+    // The list hangs from its end (column-reverse): what grows above the view moves nothing.
+    hold(on, fn) {
+        const before = on?.getBoundingClientRect().top ?? 0;
+        fn();
+        if (on !== null && on.isConnected) this.scroller.scrollTop += on.getBoundingClientRect().top - before;
+    }
+
+    keep = (on, fn) => {
+        // What is under a press stays under it, at the end too.
+        const line = on.closest('.lem-agent-unit') ?? on;
+        this.hold(line, fn);
+        this.stick = this.atEnd();
+        this.settle();
+    };
+
+    firstInSight() {
+        const top = this.scroller.getBoundingClientRect().top;
+        const units = this.main.units;
+        let lo = this.a;
+        let hi = this.b - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (units[mid].el.getBoundingClientRect().bottom > top) hi = mid;
+            else lo = mid + 1;
+        }
+        return units[lo]?.el ?? null;
+    }
+
+    flush() {
+        if (!this.visible || this.model.loading) return;
+        if (!this.drawn) {
+            this.openAt(this.main.units.length);
+            return;
+        }
+        const units = this.main.units;
+        const draw = () => {
+            for (const u of this.dirty) if (u.el !== null) this.update(u);
+            this.dirty.clear();
+            if (this.stick && this.b < units.length) {
+                this.unitsEl.append(...units.slice(this.b).map((u) => this.draw(u)));
+                this.b = units.length;
+            }
+        };
+        if (this.stick) {
+            draw();
+            if (this.b - this.a > VIEW.over) {
+                for (const u of units.slice(this.a, this.b - VIEW.keep)) {
+                    u.el.remove();
+                    u.el = null;
+                }
+                this.a = this.b - VIEW.keep;
+            }
+            this.scroller.scrollTop = 0;
+        } else this.hold(this.firstInSight(), draw);
+        this.fill();
+        this.settle();
+    }
+
+    // Two views' height is drawn each way past what is in sight.
+    fill() {
+        const units = this.main.units;
+        const far = 2 * this.scroller.clientHeight;
+        if (far === 0) return;
+        const box = () => [this.unitsEl.getBoundingClientRect(), this.scroller.getBoundingClientRect()];
+        for (let [l, s] = box(); this.a > 0 && s.top - l.top < far; [l, s] = box()) {
+            const from = Math.max(0, this.a - VIEW.more);
+            this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u)));
+            this.a = from;
+        }
+        for (let [l, s] = box(); this.b < units.length && l.bottom - s.bottom < far; [l, s] = box()) {
+            const to = Math.min(units.length, this.b + VIEW.more);
+            this.hold(this.firstInSight(), () => this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u))));
+            this.b = to;
+        }
+    }
+
+    scrolled() {
+        if (!this.drawn || !this.visible) return;
+        this.fill();
+        this.stick = this.atEnd();
+        this.settle();
+    }
+
+    // What has been in sight counts as seen; the button says how much has not.
+    settle() {
+        const units = this.main.units;
+        if (this.stick) this.seen = units.length;
+        else {
+            const end = this.scroller.getBoundingClientRect().bottom;
+            while (this.seen < this.b && (this.seen < this.a || units[this.seen].el.getBoundingClientRect().top < end - 8)) this.seen++;
+        }
+        const fresh = units.length - this.seen;
+        // Nothing new, and the end all but in sight: no button over the words.
+        const below = this.unitsEl.getBoundingClientRect().bottom - this.scroller.getBoundingClientRect().bottom;
+        this.down.hidden = this.stick || (fresh === 0 && this.b === units.length && below < this.scroller.clientHeight / 2);
+        const text = fresh > 0 ? `${fresh} new` : 'Latest';
+        if (this.down.textContent !== text) this.down.textContent = text;
+        this.edge.textContent = this.a > 0 ? '' : this.model.cut ? 'Older messages are only in the terminal'
+            : units.length === 0 ? 'Nothing said yet' : '';
+    }
+
+    goDown() {
+        this.openAt(this.seen);
+        if (document.hasFocus()) this.scroller.focus({ preventScroll: true });
+    }
+
+    key(e) {
+        if (e.target !== this.scroller || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.key === 'Home') this.openAt(0);
+        else if (e.key === 'End') this.openAt(this.main.units.length);
+        else return;
+        e.preventDefault();
+    }
+
+    // --- One unit ---
+
+    draw(unit) {
+        unit.el = make('div', `lem-agent-unit lem-agent-${unit.kind}`);
+        unit.form = null;
+        this.update(unit);
+        return unit.el;
+    }
+
+    items(unit) { return unit.ids.map((id) => this.model.items.get(id)); }
+
+    update(unit) {
+        const items = this.items(unit);
+        const item = items[0];
+        if (unit.kind === 'message') this.message(unit, item);
+        else if (unit.kind === 'question' || unit.kind === 'approval') this.card(unit, item);
+        else this.fold(unit, items);
+    }
+
+    newWords() { return this.words({ link: (to) => this.host.link(to), open: (href, e) => this.host.openLink(href, e) }); }
+
+    // Adds what is new to words already on the page, or makes them again where they changed.
+    grow(unit, into, text, form) {
+        const f = unit.form;
+        if (f?.words !== undefined && text.startsWith(f.text)) f.words.append(text.slice(f.text.length));
+        else {
+            const words = form();
+            words.append(text);
+            into.replaceChildren(words.el);
+            unit.form = { ...f, words };
+        }
+        unit.form.text = text;
+    }
+
+    message(unit, item) {
+        const user = item.role === 'user';
+        unit.el.dataset.role = item.role;
+        if (unit.form === null) {
+            const body = make('div');
+            unit.el.append(...(user ? [make('div', 'lem-agent-who', 'You')] : []), body);
+            unit.form = { body };
+        }
+        // Nothing said: no gap for it either.
+        unit.el.hidden = item.text.trim() === '' && !user;
+        // The user's own words are as typed, never read as Markdown.
+        this.grow(unit, unit.form.body, item.text, () => (user ? plainWords() : this.newWords()));
+        this.cutNote(unit, item.cut);
+    }
+
+    cutNote(unit, cut) {
+        if (!cut || unit.form.cut) return;
+        unit.form.cut = true;
+        unit.el.append(make('div', 'lem-agent-cut', CUT));
+    }
+
+    // A line that opens. What is in it is made when it is opened, and again when it changes.
+    fold(unit, items) {
+        if (unit.form === null) {
+            const line = button('lem-agent-line', undefined, () => {
+                unit.opened = !unit.opened;
+                this.keep(line, () => this.foldBody(unit));
+            });
+            const label = make('span', 'lem-agent-label');
+            const meta = make('span', 'lem-agent-meta');
+            line.append(label, meta);
+            const body = make('div', 'lem-agent-body');
+            unit.el.append(line, body);
+            unit.form = { line, label, meta, body, said: null };
+        }
+        const f = unit.form;
+        const item = items[0];
+        const cwd = this.model.session?.cwd ?? '';
+        const change = unit.kind === 'tool' && CHANGES.has(item.name);
+        // A change is open until the user closes it.
+        unit.opened ??= change;
+        const lane = unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(item.id) : undefined;
+        const steps = lane?.steps ?? 0;
+        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'thinking' ? 'Thinking'
+            : unit.kind === 'quiet' ? quietLabel(items, cwd) : toolLabel(item, cwd);
+        f.meta.replaceChildren();
+        const say = (cls, text) => f.meta.append(make('span', cls, text));
+        if (steps > 0) say('', `${steps} ${steps === 1 ? 'step' : 'steps'}`);
+        if (change) {
+            const { added, removed } = diffCounts(diffRows(item));
+            if (added > 0) say('lem-agent-added', `+${added}`);
+            if (removed > 0) say('lem-agent-removed', `−${removed}`);
+        }
+        if (unit.kind === 'tool' || unit.kind === 'quiet') {
+            for (const state of ['writing', 'running', 'failed', 'refused', 'stopped']) {
+                const n = items.filter((i) => i.state === state).length;
+                if (n > 0) say(`lem-agent-state-${state}`, items.length > 1 ? `${n} ${STATE_WORDS[state]}` : STATE_WORDS[state]);
+            }
+        }
+        unit.el.hidden = unit.kind === 'thinking' && item.text.trim() === '';
+        this.foldBody(unit);
+    }
+
+    foldBody(unit) {
+        const f = unit.form;
+        f.line.setAttribute('aria-expanded', String(unit.opened));
+        f.body.hidden = !unit.opened;
+        if (!unit.opened) return;
+        const items = this.items(unit);
+        if (unit.kind === 'thinking') {
+            this.grow(unit, f.body, items[0].text, () => this.newWords());
+            return;
+        }
+        const lane = unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(items[0].id) : undefined;
+        // Its own steps are drawn once and added to; the call above them only when it changed.
+        const said = JSON.stringify(items.map((i) => [i.state, i.text.length, i.patch?.length, i.input === null]));
+        if (f.said !== said) {
+            f.said = said;
+            f.calls ??= f.body.appendChild(make('div'));
+            f.calls.replaceChildren(...items.map((i) => this.call(i, items.length > 1)));
+        }
+        if (lane !== undefined && (unit.kind === 'loose' || !lane.loose)) {
+            lane.el ??= make('div', 'lem-agent-units');
+            if (lane.el.parentNode !== f.body) {
+                // Drawn anew with the fold it is in.
+                for (const u of lane.units) u.el = null;
+                lane.el.replaceChildren();
+                f.body.append(lane.el);
+            }
+            lane.el.append(...lane.units.filter((u) => u.el === null).map((u) => this.draw(u)));
+        }
+    }
+
+    // One call: what it was given and what came of it.
+    call(item, many) {
+        const box = make('div', 'lem-agent-call');
+        const cwd = this.model.session?.cwd ?? '';
+        if (many) box.append(make('div', 'lem-agent-what', `${toolLabel(item, cwd)}${STATE_WORDS[item.state] === '' ? '' : `, ${STATE_WORDS[item.state]}`}`));
+        if (CHANGES.has(item.name)) diffInto(box, diffRows(item), this.keep);
+        else if (item.name === 'Bash') textInto(box, member(item.input, 'command'), this.keep);
+        else if (!quiet(item.name)) {
+            const given = inputText(item.input);
+            if (given !== '') textInto(box, given, this.keep);
+        }
+        // A change that worked has said it all.
+        if (item.text !== '' && !(CHANGES.has(item.name) && item.state === 'done')) textInto(box, item.text, this.keep);
+        if (item.cut || item.resultCut) box.append(make('div', 'lem-agent-cut', CUT));
+        return box;
+    }
+
+    // A question or an approval: whole while it is open, a line once it is not.
+    card(unit, item) {
+        const inside = unit.el.contains(document.activeElement);
+        unit.form = {};
+        unit.el.replaceChildren();
+        unit.el.dataset.state = item.state;
+        const cwd = this.model.session?.cwd ?? '';
+        if (item.kind === 'question') {
+            for (const q of item.questions) {
+                if (q.header !== '') unit.el.append(make('div', 'lem-agent-who', oneLine(q.header)));
+                unit.el.append(make('div', 'lem-agent-asked', shownText(q.question)));
+                if (item.state === 'open') {
+                    const list = make('ul');
+                    for (const o of q.options) {
+                        const li = make('li', '', shownText(o.label));
+                        if (o.description !== '') li.append(make('div', 'lem-agent-cut', shownText(o.description)));
+                        list.append(li);
+                    }
+                    unit.el.append(list);
+                } else unit.el.append(make('div', 'lem-agent-answer', item.state === 'gone' ? 'Not answered' : shownText((item.answers.get(q.question) ?? []).join(', '))));
+            }
+        } else {
+            const word = { open: '', allowed: 'Allowed: ', denied: 'Denied: ', gone: 'No longer asked: ' }[item.state];
+            const command = item.name === 'Bash' ? member(item.input, 'command') : '';
+            const change = CHANGES.has(item.name);
+            const asks = item.plan !== null ? 'Go ahead with this plan?' : command !== '' ? 'Run this command?'
+                : change ? `${item.name === 'Write' ? 'Write' : 'Edit'} ${oneLine(shortPath(pathOf(item.input), cwd)) || 'a file'}?` : `Use ${oneLine(item.name, 80)}?`;
+            if (item.state !== 'open') {
+                unit.el.append(make('div', 'lem-agent-answer', word + (item.plan !== null ? 'the plan' : command !== '' ? oneLine(command) : toolLabel(item, cwd))));
+            } else {
+                unit.el.append(make('div', 'lem-agent-asked', asks));
+                if (item.reason !== '') unit.el.append(make('div', 'lem-agent-cut', shownText(item.reason)));
+                const whole = (text) => unit.el.append(make('pre', 'lem-agent-pre', shownText(text)));
+                // All of the call is here, however it is drawn: what the drawing leaves out is
+                // in the members after it.
+                if (item.plan !== null) {
+                    const w = this.newWords();
+                    w.append(item.plan);
+                    unit.el.append(w.el);
+                } else if (command !== '') whole(command);
+                const rest = inputText(item.input, item.plan !== null ? ['plan'] : command !== '' ? ['command'] : []);
+                if (rest !== '') whole(rest);
+                if (item.cut) unit.el.append(make('div', 'lem-agent-cut', CUT));
+            }
+        }
+        if (item.state === 'open') unit.el.append(button('lem-agent-answer-there', 'Answer in the terminal', () => this.peekTerminal()));
+        if (inside && document.hasFocus()) this.scroller.focus({ preventScroll: true });
+    }
+}

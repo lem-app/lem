@@ -870,6 +870,17 @@ export function synList(payload) {
     }
 }
 
+// The SYN reply of the owner's typing attachment says this page may open the "agent" stream, what a
+// coding agent in this terminal says. A guest's never does.
+export function synAgent(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.agent === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 // The engine's bounds on a listing (wire.MaxListEntries, MaxListBytes): past them the page takes
 // none of it.
 export const LIST = Object.freeze({ maxEntries: 2000, maxBytes: 512 * 1024 });
@@ -1430,6 +1441,9 @@ export function taggedFrames(tag, bytes) {
 // What term-rows.js imports, and what that imports.
 export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-glyphs.js', './draw-gl.js', './draw-2d.js',
     './draw-dom.js', './draw-text.js', './draw-input.js'];
+
+// The agent view's files, asked for at once, and only where the engine offers its stream.
+export const AGENT_FILES = ['./agent-view.js', './agent-stream.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {
@@ -2950,8 +2964,11 @@ function terminal(frame, trip, early) {
     refit();
     term.write('Connecting…\r\n');
 
+    // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
+    let agentView = null;
+    let agentLoading = false;
     // The bar's bytes still go through onData and send(), whose view gates drop them.
-    const keyBarAllowed = () => !viewMode;
+    const keyBarAllowed = () => !viewMode && !agentKeys();
     // While find's field has the focus the bar's keys do nothing: a key
     // meant for the field never reaches the shell.
     const keybar = mountKeyBar({
@@ -2961,7 +2978,7 @@ function terminal(frame, trip, early) {
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
-        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys()) return;
+        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys() || agentKeys()) return;
         e.preventDefault();
         e.stopPropagation();
         findOpen();
@@ -3016,6 +3033,7 @@ function terminal(frame, trip, early) {
     let copied = false;
     document.addEventListener('copy', (e) => {
         if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
+        if (copying === null && agentKeys()) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -3285,7 +3303,8 @@ function terminal(frame, trip, early) {
         if (!dragHasFiles(e.dataTransfer)) return;
         // Never the browser's own: it would open the file in place of the terminal.
         e.preventDefault();
-        const on = filesOn();
+        // Behind the conversation nothing shows where its path would be typed.
+        const on = filesOn() && !agentFront();
         e.dataTransfer.dropEffect = on && gate.live ? 'copy' : 'none';
         if (!on) return;
         clearTimeout(dragTimer);
@@ -3312,7 +3331,7 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         const shown = dragFolder;
         dragEnd();
-        if (!filesOn()) return;
+        if (!filesOn() || agentFront()) return;
         const { files: list, folders } = droppedFiles(e.dataTransfer);
         if (folders > 0) say('Only files can be dropped, not folders');
         if (list.length > 0) putFiles(list, 'here', shown);
@@ -3726,6 +3745,58 @@ function terminal(frame, trip, early) {
             filesUp.click();
         }
     });
+
+    // The conversation of a coding agent in this terminal (agent-view.js), and what it needs of
+    // this page. Loaded the first time an engine offers its stream, never otherwise.
+    // Front: it is in the terminal's place. Keys: the frame's keys are its own.
+    function agentFront() { return agentView?.front === true; }
+    function agentKeys() { return agentView?.keys === true; }
+    function openAgent() {
+        if (agentView !== null) {
+            agentView.connect(stream.swsp);
+            return;
+        }
+        if (agentLoading) return;
+        agentLoading = true;
+        for (const f of AGENT_FILES) import(f).catch(() => {});
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = new URL('./agent.css', import.meta.url).href;
+        // Never shown without its styles: the grid beneath would be neither hidden nor moved.
+        const styled = new Promise((resolve, reject) => {
+            css.onload = resolve;
+            css.onerror = reject;
+        });
+        document.head.append(css);
+        Promise.all([import('./agent-view.js'), styled]).then(([m]) => {
+            agentView = new m.AgentView({
+                host: {
+                    resource: () => frame.resourceId,
+                    link: (uri) => localLink(uri)?.href ?? safeLink(uri),
+                    openLink: (uri, event) => {
+                        if (event?.isTrusted !== true) return;
+                        const local = localLink(uri);
+                        const href = local === null ? safeLink(uri) : local.href;
+                        if (href !== null) askLink(href, local, event);
+                    },
+                    copy: (text) => copyText(text),
+                    focusTerminal: () => focusGrid(),
+                    leaveTerminal: () => {
+                        if (menuOpen()) closeMenu();
+                        closeHistory(false);
+                        if (!findBar.hidden) findShut(false);
+                    },
+                    laid: () => keybar.update(),
+                },
+            });
+            agentView.look(look.theme);
+            // The stream may have ended, or become another's, meanwhile.
+            if (stream?.agent === true) agentView.connect(stream.swsp);
+        }).catch(() => {
+            agentLoading = false;
+            css.remove();
+        });
+    }
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
@@ -4729,6 +4800,10 @@ function terminal(frame, trip, early) {
     // history view, or the program, as its own mouse report. It arms no key.
     function turnWheel(m) {
         const at = document.elementFromPoint(m.x, m.y);
+        if (agentView?.owns(at)) {
+            agentView.wheel((m.up === true ? -1 : 1) * m.dy / 100 * (m.unit === 1 ? 16 : m.unit === 2 ? innerHeight : 1));
+            return;
+        }
         if (at === null || (!el.contains(at) && !hv.contains(at))) return;
         const x = m.left === true ? -1 : 1;
         const y = m.up === true ? -1 : 1;
@@ -4760,7 +4835,7 @@ function terminal(frame, trip, early) {
         if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
-        if (findBar.contains(e.target)) return;
+        if (findBar.contains(e.target) || agentView?.owns(e.target)) return;
         if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;
         const mine = e.target !== term.textarea;
         const sel = viewSelection();
@@ -4800,7 +4875,7 @@ function terminal(frame, trip, early) {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentView?.owns(e.target)) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -5014,6 +5089,8 @@ function terminal(frame, trip, early) {
             if (!viewer.contains(document.activeElement)) viewerKeys();
         } else if (filesKeys()) {
             // The panel keeps the keys it had.
+        } else if (agentKeys()) {
+            agentView.focus();
         } else if (findBar.hidden) term.focus();
         else if (document.activeElement !== findInput) findInput.focus();
     });
@@ -5022,7 +5099,7 @@ function terminal(frame, trip, early) {
         focusGrid: () => term.focus(),
         hasFocus: () => document.hasFocus(),
         idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys(),
+        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys() || agentKeys(),
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
@@ -5030,6 +5107,7 @@ function terminal(frame, trip, early) {
     function keysIn() {
         if (viewerOpen()) viewerKeys();
         else if (filesKeys()) return;
+        else if (agentKeys()) agentView.focus();
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
     }
@@ -5330,6 +5408,7 @@ function terminal(frame, trip, early) {
     const useLook = (l, settle) => {
         const was = look;
         look = l;
+        agentView?.look(l.theme);
         term.options.theme = l.theme;
         term.options.cursorStyle = l.cursorStyle;
         document.documentElement.style.backgroundColor = l.theme.background;
@@ -5459,6 +5538,7 @@ function terminal(frame, trip, early) {
             followed = null;
             document.body.classList.remove('lem-follow');
             setView(sessionMode(session) === 'view');
+            if (viewMode) agentView?.close();
             const swsp = session.swsp;
             const id = swsp.newStreamId();
             // A stream replaced with a snapshot half drawn would leave the grid hidden, whatever
@@ -5511,6 +5591,10 @@ function terminal(frame, trip, early) {
                 lister.onFrame(f);
                 return;
             }
+            if (agentView?.stream.owns(f.streamId)) {
+                agentView.stream.onFrame(f);
+                return;
+            }
             if (stream === null || f.streamId !== stream.id) return;
             stream.swsp.onArrived(f, false);
             if (f.flags & FLAG_SYN) {
@@ -5533,6 +5617,9 @@ function terminal(frame, trip, early) {
                     stream.files = !viewMode && synFiles(f.payload);
                     stream.read = !viewMode && synRead(f.payload);
                     stream.list = stream.read && synList(f.payload);
+                    stream.agent = !viewMode && synAgent(f.payload);
+                    if (stream.agent) openAgent();
+                    else agentView?.close();
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
                 }
                 stream.opened = true;
@@ -5568,6 +5655,10 @@ function terminal(frame, trip, early) {
                 lister.onReset(id, code);
                 return;
             }
+            if (agentView?.stream.owns(id)) {
+                agentView.stream.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -5581,6 +5672,7 @@ function terminal(frame, trip, early) {
             files.endAll();
             reads.endAll();
             lister.endAll();
+            agentView?.disconnect();
             sessionWaits = null;
             dropSize();
             closeHistory();

@@ -13,6 +13,7 @@ body:not(.lem-looked) #terminal { opacity: 0; }
  * An inset, not padding: the fit addon counts padding in the element's size, and the last row ran
  * past the frame.
  */
+#stage { position: absolute; inset: 0; }
 #terminal { position: absolute; inset: 4px; }
 #terminal { touch-action: none; }
 #terminal { -webkit-touch-callout: none; }
