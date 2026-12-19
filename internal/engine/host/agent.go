@@ -4,6 +4,7 @@
 package host
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/session"
 	"github.com/lem-app/lem/internal/engine/streamtype"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 // A stream of type "agent" reads the coding agent that runs in a terminal, for the owner's
@@ -23,14 +25,16 @@ import (
 //	{"type":"agent","resource":"trm_…","v":1[,"from":{"epoch":"0123456789abcdef","seq":812}]}
 //
 // The engine answers {"v":1}, then its DATs are one run of bytes: JSON objects, each on a line
-// of its own. "from" is what the page was last sent. The page sends nothing: what it sends is
-// refused.
+// of its own. "from" is what the page was last sent. The page sends its actions in the same form.
 type agentHandler struct {
 	hc  *hostConn
 	ref protocol.Ref
 
 	mu sync.Mutex
 	r  AgentRead
+
+	// The start of a line whose end is still to come.
+	line []byte
 }
 
 var _ streamtype.ResetHandler = (*agentHandler)(nil)
@@ -131,9 +135,38 @@ func (h *agentHandler) close() {
 	}
 }
 
-func (h *agentHandler) OnDAT(streamtype.Stream, []byte) error {
-	h.close()
-	return errAgentInput
+// OnDAT passes on the page's actions, one a line. What is none ends the stream. The reading is left
+// to OnReset to close: closed here, the pump could say first that the stream ended as it should.
+func (h *agentHandler) OnDAT(_ streamtype.Stream, p []byte) error {
+	h.mu.Lock()
+	r := h.r
+	h.mu.Unlock()
+	if r == nil {
+		return errAgentInput
+	}
+	for {
+		piece, rest, ended := bytes.Cut(p, []byte("\n"))
+		if h.line = append(h.line, piece...); len(h.line) >= wire.MaxAgentAction {
+			return errAgentInput
+		}
+		if !ended {
+			return nil
+		}
+		line := h.line
+		h.line, p = nil, rest
+		err := r.Do(line)
+		if err == nil {
+			continue
+		}
+		switch {
+		case errors.Is(err, agent.ErrAction):
+			return errAgentInput
+		case errors.Is(err, agent.ErrOff), errors.Is(err, agent.ErrBehind), errors.Is(err, agent.ErrClosed):
+			// The pump says why.
+			return nil
+		}
+		return refusalFor(err)
+	}
 }
 
 func (h *agentHandler) OnFIN(streamtype.Stream, []byte) error {

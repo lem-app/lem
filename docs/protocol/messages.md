@@ -526,17 +526,18 @@ SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no o
 coding agent that runs in the terminal, for the same permit only and only where the terminal's SYN
 reply said `"agent":true`, which it says whether or not one runs. The engine answers `{"v":1}`; its
 DATs are then one run of bytes, JSON objects of at most 1024 KiB each on a line of its own, and a DAT may
-end anywhere in one. The page sends nothing: a DAT of its is `invalid_argument`.
+end anywhere in one.
 
 | `kind` | Members | |
 |---|---|---|
 | start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
 | ready | | all there was has been sent |
-| message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant` or `thinking`; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
+| message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant`, `thinking`, or `summary`, the agent's own of what it no longer holds; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
 | delta | seq, id, text | more of message id |
 | tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
 | result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
-| state | seq, status, waiting_for?, model? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog` |
+| state | seq, status, waiting_for?, model?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
+| outcome | re, ok, code? | of the page's action re, once |
 
 A message or tool takes the place of the one with its id. seq grows within an epoch; `from` is the
 epoch and a seq up to which the page has everything, and is answered by what changed since. What
@@ -546,6 +547,27 @@ at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
 account has no agent view resets `not_found`, an open stream too.
+
+The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
+exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random
+bits: it is new each time and no other page's. epoch is that of the session it showed as the user
+acted.
+
+| `do` | Members | |
+|---|---|---|
+| send | id, epoch, text | a message: it starts a turn, or goes into the one that runs |
+| queue | id, epoch, text | a message that waits for the end of the turn that runs, and has no outcome until then |
+| interrupt | id, epoch | stops the turn that runs |
+
+Who may is asked anew for each. An action is done once or not at all, never again by itself, and has
+one outcome: ok once the agent has taken it, or the code of why it was not done: `invalid`,
+`unsupported` (not in can, or a message that begins with `/`), `gone` (that epoch is over, or no turn
+runs), `busy` (32 wait already, or the agent takes none), `stopped` (the user stopped the agent in the
+terminal, and it takes no message from elsewhere until one typed there starts a turn) or `failed`.
+`unknown`, or a start that is not resumed or the stream's end before the outcome, leaves open whether it
+was. Control
+characters but tab and newline are left out of a text. A line that is no action, or an id given
+before, resets `invalid_argument`.
 
 ### Agent setup stream
 

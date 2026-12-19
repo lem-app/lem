@@ -55,11 +55,11 @@ func (m *Manager) HasAgents() bool { return m.agentView() }
 // OpenAgent opens the reading of terminal ref's agent for the owner's typing permit, from what
 // the page was last sent. Anyone else, a guest who may type included, is refused as if the
 // terminal did not exist, and so is everyone while the switch is off.
-func (m *Manager) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (*agent.Sub, error) {
+func (m *Manager) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (*AgentPage, error) {
 	return m.openAgent(l, ref, epoch, seq)
 }
 
-func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64) (*agent.Sub, error) {
+func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64) (*AgentPage, error) {
 	if !m.agentView() {
 		return nil, resource.NotFound()
 	}
@@ -80,5 +80,25 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 		sub.Close()
 		unregister()
 	}()
-	return sub, nil
+	return &AgentPage{Sub: sub, m: m, l: l, ref: ref}, nil
+}
+
+// AgentPage is one page's reading of a terminal's agent, and its way to act in it.
+type AgentPage struct {
+	*agent.Sub
+	m   *Manager
+	l   lease
+	ref protocol.Ref
+}
+
+// Do passes one action on. Who may is asked for each: a permit or a switch that has gone stops
+// the next, whether or not the stream has been told yet.
+func (p *AgentPage) Do(line []byte) error {
+	if !p.m.agentView() {
+		return resource.NotFound()
+	}
+	if err := p.m.admitOwner(p.l, p.ref); err != nil {
+		return err
+	}
+	return p.Sub.Do(line)
 }

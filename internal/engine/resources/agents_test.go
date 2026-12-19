@@ -49,6 +49,47 @@ func TestAgentIsOpenedForTheOwnerAlone(t *testing.T) {
 	}
 }
 
+// Planted: the permit or the switch goes away with the stream still open and nobody told yet.
+// The next action is refused, and by who asks and not by what it says.
+func TestAgentActionIsAskedForEachTime(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	on := true
+	e.m.cfg.AgentView = func() bool { return on }
+	id := e.createTerminal("one")
+	const none = "no action"
+	for name, stop := range map[string]func(l *fakeLease) (undo func()){
+		"the permit ended": func(l *fakeLease) func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.live = false
+			return func() {}
+		},
+		"the permit is a guest's by now": func(l *fakeLease) func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.g.Principal = guest
+			return func() {}
+		},
+		"switched off": func(*fakeLease) func() { on = false; return func() { on = true } },
+	} {
+		l := e.lease(trm(id), protocol.ActTerminalAttach)
+		p, err := e.m.openAgent(l, trm(id), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Do([]byte(none)); err != agent.ErrAction {
+			t.Fatalf("%s: before: %v", name, err)
+		}
+		undo := stop(l)
+		if err := p.Do([]byte(none)); err == agent.ErrAction || resource.CodeOf(err) != resource.ErrNotFound {
+			t.Errorf("%s: %v", name, err)
+		}
+		undo()
+		p.Close()
+	}
+}
+
 type whoseIs struct {
 	provider.TerminalProvider
 	id  string

@@ -10,8 +10,12 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 )
 
 // Link is the helper between an agent's plugin, on in and out, and the engine's socket: a
@@ -20,7 +24,9 @@ import (
 // engine is bounded, and past the bound the link is dropped and made anew.
 //
 // The plugin is told {"t":"linked","n":N} and {"t":"unlinked"}, and answers each linked with
-// {"t":"begin","n":N,…}: what it sent for an earlier link is dropped here.
+// {"t":"begin","n":N,…}: what it sent for an earlier link is dropped here. In between
+// it is told {"t":"do",…}, an action of the page's, as the engine wrote it, and {"t":"alive"}, so
+// that it can tell a helper that hangs.
 type Link struct {
 	Socket string
 	// Between two tries, doubled up to Max. 0 is a second and thirty.
@@ -49,6 +55,19 @@ func (l Link) Run(ctx context.Context, in io.Reader, out io.Writer) {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	out = &lines{w: out}
+	go func() {
+		t := time.NewTicker(l.Alive)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				_, _ = out.Write(encode(message{T: "alive"}))
+			}
+		}
+	}()
 	q := &queue{max: l.Waiting, wake: make(chan struct{}, 1)}
 	go func() {
 		defer stop()
@@ -76,6 +95,33 @@ func (l Link) Run(ctx context.Context, in io.Reader, out io.Writer) {
 		}
 		wait = min(2*wait, l.Max)
 	}
+}
+
+// lines lets more than one write, each whole lines.
+type lines struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// ours says whether the engine at the other end of c is this user's, and the socket where no
+// other user could have put one: what it says is done in the agent as the user's own word. It
+// does not keep out the user's own programs, which could do as much without it.
+func ours(c *net.UnixConn, sock string, me int, peer func(*net.UnixConn) (uid, pid int, err error)) bool {
+	fi, err := os.Lstat(sock)
+	if err != nil || hostuser.CheckSocketDir("agent socket", sock, me, 0o077) != nil {
+		return false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != me || fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	uid, _, err := peer(c)
+	return err == nil && uid == me
 }
 
 // readLine is the next line, its end included; nil for one longer than the engine takes, which
@@ -108,6 +154,9 @@ func (l Link) once(ctx context.Context, q *queue, out io.Writer, n uint64) (fina
 		return false
 	}
 	defer c.Close()
+	if !ours(c.(*net.UnixConn), l.Socket, os.Geteuid(), peer) {
+		return false
+	}
 	unhook := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer unhook()
 	_ = c.SetDeadline(time.Now().Add(2 * helloWait))
@@ -130,10 +179,22 @@ func (l Link) once(ctx context.Context, q *queue, out io.Writer, n uint64) (fina
 	if _, err := out.Write(encode(message{T: "linked", N: n})); err != nil {
 		return true
 	}
-	// The engine says nothing more; its end is how a link that has nothing to send learns of it.
+	// Its end is also how a link that has nothing to send learns that the engine has gone.
 	go func() {
-		_, _ = io.Copy(io.Discard, r)
-		q.fail(n)
+		defer q.fail(n)
+		for {
+			line, err := readLine(r)
+			if err != nil {
+				return
+			}
+			var m message
+			if decode(line, &m) != nil || m.T != "do" {
+				continue
+			}
+			if _, err := out.Write(line); err != nil {
+				return
+			}
+		}
 	}()
 	alive := time.NewTicker(l.Alive)
 	defer alive.Stop()

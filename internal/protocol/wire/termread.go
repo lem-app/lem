@@ -28,4 +28,7 @@ const (
 	MaxAgentSession = 8 << 20
 	MaxAgentItems   = 4000
 	MaxAgentBehind  = 4 << 20
+	// One action of a page's, and how many may wait for their outcome.
+	MaxAgentAction = 256 << 10
+	MaxAgentWaits  = 32
 )

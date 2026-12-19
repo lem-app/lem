@@ -65,6 +65,13 @@ type Event struct {
 	Status     string `json:"status,omitempty"`
 	WaitingFor string `json:"waiting_for,omitempty"`
 	Model      string `json:"model,omitempty"`
+	// The messages that wait for the turn's end, by the actions that brought them.
+	Queue []Queued `json:"queue,omitempty"`
+}
+
+type Queued struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // Patch is what a tool changed in a file. Any tool may answer with something that goes by this
@@ -104,7 +111,7 @@ type Session struct {
 }
 
 // start opens a stream, and comes again whenever the session changes. Session is null when no
-// agent runs. Can names the actions the session takes: none yet.
+// agent runs. Can names the actions the session takes.
 type start struct {
 	Kind    string   `json:"kind"`
 	Epoch   string   `json:"epoch"`
@@ -191,7 +198,7 @@ func (e *Event) check() error {
 	switch e.Kind {
 	case "message":
 		rest.ID, rest.At, rest.Role, rest.Text, rest.Done, rest.Source, rest.Agent, rest.Cut = "", 0, "", nil, nil, "", "", false
-		ok = validID(e.ID) && oneOf(e.Role, "user", "assistant", "thinking") && e.Text != nil && e.Done != nil &&
+		ok = validID(e.ID) && oneOf(e.Role, "user", "assistant", "thinking", "summary") && e.Text != nil && e.Done != nil &&
 			(e.Source == "" || e.Role == "user" && oneOf(e.Source, "terminal", "lem", "other"))
 		if ok {
 			e.cut(maxText)
@@ -216,9 +223,12 @@ func (e *Event) check() error {
 			e.Patch, e.Cut = nil, true
 		}
 	case "state":
-		rest.Status, rest.WaitingFor, rest.Model = "", "", ""
+		rest.Status, rest.WaitingFor, rest.Model, rest.Queue = "", "", "", nil
 		ok = oneOf(e.Status, "idle", "busy", "waiting") && len(e.Model) <= maxName &&
-			(e.WaitingFor == "" || e.Status == "waiting" && oneOf(e.WaitingFor, "permission", "input", "dialog"))
+			(e.WaitingFor == "" || e.Status == "waiting" && oneOf(e.WaitingFor, "permission", "input", "dialog")) && len(e.Queue) <= maxQueued
+		for _, q := range e.Queue {
+			ok = ok && validID(q.ID) && len(q.Text) <= maxField
+		}
 	}
 	if !ok || e.At < 0 || e.Agent != "" && !validID(e.Agent) || !rest.empty() {
 		return errEvent
@@ -229,7 +239,7 @@ func (e *Event) check() error {
 func (e *Event) empty() bool {
 	return e.Kind == "" && e.Seq == 0 && e.ID == "" && e.At == 0 && e.Role == "" && e.Text == nil && e.Done == nil &&
 		e.Source == "" && e.Name == "" && e.Input == nil && e.State == "" && e.Patch == nil && e.Agent == "" && !e.Cut &&
-		e.Status == "" && e.WaitingFor == "" && e.Model == ""
+		e.Status == "" && e.WaitingFor == "" && e.Model == "" && e.Queue == nil
 }
 
 func patchSize(p Patch) int {
