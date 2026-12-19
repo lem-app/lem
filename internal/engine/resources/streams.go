@@ -90,6 +90,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	// Files are the owner's alone: a guest who may type gets none of it. Asked before the
 	// subscription, so nothing stands between it and the stream's first reader.
 	files := !guest && mode == provider.AttachControl && m.takesFiles(ctx)
+	filesRestart := !guest && mode == provider.AttachControl && !files && m.filesNeedRestart(ctx)
 	// The cap first: a SYN it refuses costs the holder nothing.
 	if m.capped(ref.ID, who) {
 		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", attachLimitMsg)
@@ -102,7 +103,7 @@ func (m *Manager) openTerminalCopies(ctx context.Context, l lease, ref protocol.
 	if err != nil {
 		return nil, err
 	}
-	s.files = files
+	s.files, s.filesRestart = files, filesRestart
 	unregister, ok := m.register(ref.ID, func() { _ = s.Close() })
 	if !ok {
 		_ = s.Close()

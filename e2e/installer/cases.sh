@@ -475,6 +475,18 @@ check "chain: current 0.3.0, previous 0.2.0, 0.1.0 removed after the health chec
   "test \"\$(readlink $LIB/current)\" = 0.3.0 -a \"\$(readlink $LIB/previous)\" = 0.2.0 -a ! -e $LIB/0.1.0"
 check "chain: the engine healthy on 0.3.0" engine_on 0.3.0
 check "chain: the shell survived" alive
+# What lem status and lem update tell a person to type for an older holder: the running engine
+# starts its own version's in its place. One holder and one shell again for the rest of the run.
+was="$hpid" wasshell="$hshell"
+as_user systemctl --user stop lem-pty-holder.service
+for _ in $(seq 1 150); do hpid="$(holder_pid)"; holder_up && [ "${hpid:-0}" -gt 0 ] && [ "$hpid" != "$was" ] && break; sleep 0.2; done
+check "chain: 0.1.0's holder stopped by hand ends with its shell, and the engine starts 0.3.0's [pid ${was:-none} -> ${hpid:-none}]" bash -c \
+  "test \"${hpid:-0}\" -gt 0 && test \"${hpid:-0}\" != \"${was:-0}\" && ! kill -0 ${wasshell:-none} 2>/dev/null && test \"$(exe_of "${hpid:-0}")\" = $LIB/0.3.0/lem"
+[ "${hpid:-0}" -gt 0 ] 2>/dev/null || hpid=""
+as_user lem-installer-fixture holder-term create
+hterm="$(cat "$OUT")"
+hshell="$(pgrep -P "${hpid:-none}" 2>/dev/null | head -n 1)"
+check "chain: a shell in 0.3.0's holder [${hterm:-no terminal}, shell pid ${hshell:-none}]" test "${hshell:-0}" -gt 0
 
 if as_user "$H/.local/bin/lem" update --rollback; then ok "chain: lem update --rollback"; else bad "chain: lem update --rollback"; dump 30; fi
 check "chain: the rollback says the terminal holder was left running" said "The terminal holder (pid $hpid) was left running"

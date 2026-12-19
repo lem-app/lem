@@ -439,7 +439,9 @@ a control stream it sends tag 7 (never on a view, which is sent it in any case),
 `"history":true` tag 6, `"copy":true` it carries program copies, `"colours":true` it takes tag 14 (never
 on a view), `"files":true` the page may put files on the machine through it (the owner's control
 stream only: below), and with it `"folder_checked":true` a dropped file's SYN must name the folder
-shown, `"read":true` it may read a file through it and `"list":true` list a folder (below),
+shown, `"read":true` it may read a file through it and `"list":true` list a folder (below);
+`"files_restart":true`, on the owner's control stream without `files`, says the only reason is a
+terminal service too old to say where a terminal works, which its restart replaces;
 `"agent_setup":true` the page may ask about the agent view's plugin (the owner's control stream
 only: below); empty, none of them.
 `"mode":"view"` (control v2) is read-only: the engine passes only tag 6 from the frame and drops

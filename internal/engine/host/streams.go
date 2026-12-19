@@ -76,6 +76,9 @@ type synReply struct {
 	// The owner's typing attachment: its page may ask about the agent view's plugin, and add or
 	// remove it, on streams of type "agent-setup" (agentsetup.go).
 	AgentSetup bool `json:"agent_setup,omitempty"`
+	// The owner's typing attachment, without files only because the terminal service is too
+	// old to say where a terminal works: its restart, not an engine update, brings them.
+	FilesRestart bool `json:"files_restart,omitempty"`
 	// The size the view attachment opened at: the window's, never the SYN's.
 	Cols uint16 `json:"cols,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -92,6 +95,10 @@ type terminalSizer interface {
 
 type terminalFiles interface {
 	CarriesFiles() bool
+}
+
+type terminalFilesRestart interface {
+	FilesNeedRestart() bool
 }
 
 type terminalFollows interface {
@@ -233,6 +240,8 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		reply.Read = true
 		reply.List = true
 		reply.FolderChecked = true
+	} else if f, ok := ts.(terminalFilesRestart); ok && h.mode != AttachView && !h.hc.guest() && f.FilesNeedRestart() {
+		reply.FilesRestart = true
 	}
 	if h.mode == AttachControl && !h.hc.guest() && h.hc.a.cfg.Resources.HasAgentSetup() {
 		reply.AgentSetup = true
