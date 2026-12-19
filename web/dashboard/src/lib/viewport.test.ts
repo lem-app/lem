@@ -251,14 +251,26 @@ describe('useKeyboardLayout', () => {
     expect(l.seen).toEqual(['0+328 away', 'none']);
   });
 
-  it('a keyboard that stays after all is laid out again', () => {
+  it('the focus leaving the terminal brings the chrome back in one layout, the keyboard still up', () => {
     const v = fakeViewport(390, 664);
     v.ios(328);
     const l = layouts(true);
     act(() => l.set(false));
-    expect(l.seen).toEqual(['0+328 away', 'none']);
+    expect(l.seen).toEqual(['0+328 away']);
     act(() => vi.advanceTimersByTime(KEYBOARD_QUIET + 20));
-    expect(l.seen).toEqual(['0+328 away', 'none', '0+328']);
+    expect(l.seen).toEqual(['0+328 away', '0+328']);
+  });
+
+  it('a rotation with the keyboard up is laid out at once', () => {
+    const v = fakeViewport(390, 664);
+    v.ios(328);
+    const l = layouts(true);
+    act(() => {
+      vi.stubGlobal('innerWidth', 664);
+      vi.stubGlobal('innerHeight', 390);
+      v.ios(190);
+    });
+    expect(l.seen).toEqual(['0+328 away', '0+190 away']);
   });
 
   it('the suggestions row going is one layout, with the chrome still away', () => {

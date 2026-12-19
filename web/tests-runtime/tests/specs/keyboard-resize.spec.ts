@@ -7,9 +7,10 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, go, hostLog, openButton, resourceFrame, signIn, tab, workspace } from '../lib/rt.ts';
+import { RES, activateFrame, go, hostLog, open, openButton, resourceFrame, signIn, splitOpen, tab, workspace } from '../lib/rt.ts';
 
 const PHONE = { width: 390, height: 664 };
+const TABLET = { width: 1106, height: 820 };
 const KB = 336;
 
 interface Sample {
@@ -107,6 +108,14 @@ async function safari(page: Page, covered: number[]): Promise<void> {
   }, covered);
 }
 
+/** Every frame told the device's screen: the harness tells a frame of another process the host's
+ * (Chromium) or the frame's own size (WebKit). */
+const onScreen = (page: Page, size: { width: number; height: number }) =>
+  page.addInitScript(({ width, height }) => {
+    Object.defineProperty(screen, 'width', { get: () => width });
+    Object.defineProperty(screen, 'height', { get: () => height });
+  }, size);
+
 const steps = (from: number, to: number, n = 8) => Array.from({ length: n }, (_, i) => Math.round(from + ((to - from) * (i + 1)) / n));
 
 const KINDS: Record<string, { up: (p: Page) => Promise<void>; down: (p: Page) => Promise<void> }> = {
@@ -164,6 +173,7 @@ test.describe('the keyboard, on a phone', () => {
     hasTouch: true,
     isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
   });
+  test.beforeEach(({ page }) => onScreen(page, PHONE));
 
   for (const [name, kb] of Object.entries(KINDS)) {
     test(`${name}: one resize as it opens, one as it closes, and nothing bare`, async ({ page }) => {
@@ -201,6 +211,55 @@ test.describe('the keyboard, on a phone', () => {
     await expect(f.locator('.lem-test-rows')).toContainText('x');
   });
 
+  /** One new size from act on, the keyboard going a while after the focus left. */
+  async function leaves(page: Page, f: Frame, act: () => Promise<void>): Promise<void> {
+    await phase(page, f, () => safari(page, steps(0, KB)));
+    const down = await phase(page, f, async () => {
+      await act();
+      await page.waitForTimeout(300);
+      await safari(page, steps(KB, 0));
+    });
+    expect(down.sent, down.sent.join(' ')).toHaveLength(1);
+    await expect(f.getByRole('toolbar', { name: 'Terminal keys' })).toBeHidden();
+    await expect(workspace(page)).not.toHaveAttribute('data-typing', /./);
+  }
+
+  test("the key bar's own Hide keyboard: one resize, though the keyboard goes later than the focus", async ({ page }) => {
+    const f = await shell(page);
+    await safari(page, [0]);
+    await leaves(page, f, () => f.getByRole('button', { name: 'Hide keyboard' }).tap());
+  });
+
+  test('the focus leaving for the dashboard: one resize, though the keyboard goes later', async ({ page }) => {
+    const f = await shell(page);
+    await safari(page, [0]);
+    await leaves(page, f, () => workspace(page).focus());
+  });
+
+  test("the pane's More tapped while typing: one resize, and the menu stays open", async ({ page }) => {
+    const f = await shell(page);
+    await safari(page, [0]);
+    await leaves(page, f, () => workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).tap());
+    await expect(page.getByRole('menu')).toBeVisible();
+  });
+
+  test('a rotation with the keyboard up: one resize each way', async ({ page }) => {
+    const f = await shell(page);
+    await safari(page, [0]);
+    await phase(page, f, () => safari(page, [KB]));
+    // The keyboard's height turns with the page.
+    await page.evaluate(() => {
+      window.addEventListener('resize', () => {
+        const k = (window as W).__kb;
+        if (k !== undefined) k.height = innerHeight - (innerWidth > innerHeight ? 200 : 336);
+      }, true);
+    });
+    const side = await phase(page, f, () => page.setViewportSize({ width: 844, height: 390 }));
+    expect(side.sent, side.sent.join(' ')).toHaveLength(1);
+    const back = await phase(page, f, () => page.setViewportSize(PHONE));
+    expect(back.sent, back.sent.join(' ')).toHaveLength(1);
+  });
+
   test('a phone on its side, its keyboard low: the key bar shows though the chrome gives the frame room in the same pass', async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     const f = await shell(page);
@@ -208,5 +267,45 @@ test.describe('the keyboard, on a phone', () => {
     const up = await phase(page, f, () => safari(page, steps(0, 162)));
     await expect(f.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
     expect(up.sent.length, up.sent.join(' ')).toBe(1);
+  });
+});
+
+test.describe('the keyboard, on a tablet', () => {
+  test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (no isMobile on Firefox)');
+  test.use({
+    viewport: TABLET,
+    hasTouch: true,
+    isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+  });
+
+  test('a pane that loses the keys to the one beside it gives up its key bar at once', async ({ page }) => {
+    await onScreen(page, TABLET);
+    await signIn(page, 'u1', '/workspaces');
+    await open(page, RES.termA);
+    await splitOpen(page, RES.termA, RES.termB);
+    const a = await resourceFrame(page, RES.termA);
+    const b = await resourceFrame(page, RES.termB);
+    await activateFrame(page, a, { tap: true });
+    await a.locator('.xterm').tap();
+    await safari(page, [0]);
+    await safari(page, [400]);
+    const bar = (f: Frame) => f.getByRole('toolbar', { name: 'Terminal keys' });
+    await expect(bar(a)).toBeVisible();
+    // Timed in the frame, from its blur to its bar's going.
+    const took = a.evaluate(
+      () =>
+        new Promise<number>((done) => {
+          let left = NaN;
+          addEventListener('blur', () => (left = performance.now()));
+          const el = document.querySelector('.lem-keybar');
+          new MutationObserver(() => {
+            if (el?.hasAttribute('hidden') === true) done(performance.now() - left);
+          }).observe(el as Element, { attributes: true });
+        }),
+    );
+    await activateFrame(page, b, { tap: true });
+    await b.locator('.xterm').tap();
+    expect(await took, 'ms from the blur to the bar gone').toBeLessThan(400);
+    await expect(bar(b)).toBeVisible();
   });
 });

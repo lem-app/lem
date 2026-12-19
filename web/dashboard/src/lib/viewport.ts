@@ -94,7 +94,8 @@ export function useCompact(): boolean {
 }
 
 // More than browser bars coming and going, less than any phone keyboard. KEYBAR.keyboard in
-// internal/control/web/keybar.js is less, by the room the chrome gives a frame as it leaves.
+// internal/control/web/keybar.js is the same, and less on a phone by the room the chrome gives a
+// frame as it leaves.
 export const KEYBOARD_MIN = 150;
 
 export interface KeyboardState {
@@ -226,6 +227,9 @@ export interface KeyboardLayout {
   kb: KeyboardViewport | null;
   // The chrome is out of the way of the typing.
   away: boolean;
+  // The page's width when the layout last came to rest. A rotation changes it, and is followed
+  // step by step until it stops: the page turns at once, whatever the layout waits for.
+  width: number;
 }
 
 // Safari's keyboard moves the visual viewport in steps. The layout waits until they stop, so a
@@ -240,10 +244,14 @@ export const KEYBOARD_GOING = 60;
 // What is laid out now: live, laid (the layout waits for the steps to stop), or the layout without
 // a keyboard as soon as it starts to go, so the steps uncover a layout already in place.
 export function keyboardLayout(laid: KeyboardLayout, live: KeyboardLayout): KeyboardLayout {
+  if (live.width !== laid.width) {
+    const still = live.kb?.top === laid.kb?.top && live.kb?.height === laid.kb?.height;
+    return still && live.away === laid.away ? laid : { ...live, width: laid.width };
+  }
   if (live.kb === null) return laid.kb === null && laid.away === live.away ? laid : live;
   if (laid.kb === null) return laid;
-  if ((laid.away && !live.away) || live.kb.height - laid.kb.height >= KEYBOARD_GOING)
-    return { kb: null, away: false };
+  const going = live.kb.height - laid.kb.height >= KEYBOARD_GOING;
+  if (going) return { kb: null, away: false, width: live.width };
   if (live.kb.height !== laid.kb.height || live.away !== laid.away) return laid;
   // Moved and not resized: followed at once.
   return live.kb.top === laid.kb.top ? laid : live;
@@ -252,22 +260,24 @@ export function keyboardLayout(laid: KeyboardLayout, live: KeyboardLayout): Keyb
 // The keyboard's room and the chrome's leaving in one pass.
 export function useKeyboardLayout(away = false): KeyboardLayout {
   const kb = useKeyboardViewport();
-  const [laid, setLaid] = useState<KeyboardLayout>({ kb, away });
-  const now = keyboardLayout(laid, { kb, away });
+  const width = useSyncExternalStore(subscribe, () => window.innerWidth);
+  const [laid, setLaid] = useState<KeyboardLayout>({ kb, away, width });
+  const now = keyboardLayout(laid, { kb, away, width });
   if (now !== laid) setLaid(now);
-  const waits = now.away !== away || now.kb?.height !== kb?.height;
+  const waits = now.away !== away || now.kb?.height !== kb?.height || now.width !== width;
   useEffect(() => {
     if (!waits) return;
     const from = performance.now();
     let frames = 0;
     const look = () => {
       frames++;
-      if (frames >= QUIET_FRAMES && performance.now() - from >= KEYBOARD_QUIET) setLaid({ kb, away });
+      const quiet = frames >= QUIET_FRAMES && performance.now() - from >= KEYBOARD_QUIET;
+      if (quiet) setLaid({ kb, away, width });
       else raf = requestAnimationFrame(look);
     };
     let raf = requestAnimationFrame(look);
     return () => cancelAnimationFrame(raf);
-  }, [waits, kb, away]);
+  }, [waits, kb, away, width]);
   return now;
 }
 
