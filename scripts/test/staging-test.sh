@@ -34,6 +34,30 @@ SBIN="$T/bin"
 export FX="$T/fx"
 mkdir -p "$SBIN"
 
+# Put the database first, with more names than fit in a pipe after it.
+backup_ok() (
+  . "$REPO/deploy/bin/lem-common.sh"
+  . "$REPO/deploy/bin/lem-deploy.sh"
+  lem_backup_ok "$1"
+)
+: >"$T/control.db"
+: >"$T/another-file-in-the-backup"
+awk 'BEGIN { for (i=0; i<50000; i++) print "another-file-in-the-backup" }' |
+  tar -C "$T" -cf "$T/long.tar" control.db -T -
+check "backup with a long listing after control.db is valid" backup_ok "$T/long.tar"
+head -c 768 "$T/long.tar" >"$T/short.tar"
+backup_ok "$T/short.tar"
+check "backup cut in the next header after control.db is refused" test "$?" != 0
+
+head -c 2048 /dev/zero >"$T/more"
+tar -C "$T" -cf "$T/data.tar" control.db more
+head -c 1536 "$T/data.tar" >"$T/cut.tar"
+backup_ok "$T/cut.tar"
+check "backup cut in a later entry at a block boundary is refused" test "$?" != 0
+tar -C "$T" -cf "$T/missing.tar" another-file-in-the-backup
+backup_ok "$T/missing.tar"
+check "backup without control.db is refused" test "$?" != 0
+
 # docker: the registry, local images, labels, schemas and lem-control's
 # container, each from a file in $FX.
 cat >"$SBIN/docker" <<'EOF'
