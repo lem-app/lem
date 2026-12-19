@@ -55,7 +55,7 @@ AGPL v3; its NOTICE requirement is met in §2.1.
 | filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause (added for `internal/protocol`: Ed25519 point decoding for the small-order and canonical-encoding checks on public keys) |
 | github.com/aymanbagabas/go-pty | v0.2.3 | MIT |
 | github.com/coreos/go-oidc/v3 | v3.21.0 | Apache-2.0 (added for `internal/cp/auth`: OIDC discovery, provider keys, id_token signature and standard claim checks; NOTICE in §2.1) |
-| github.com/creack/pty | v1.1.24 | MIT |
+| github.com/creack/pty | v1.1.25-0.20260601142114-9246436fffe8 | MIT |
 | github.com/dustin/go-humanize | v1.0.1 | MIT |
 | github.com/go-jose/go-jose/v4 | v4.1.4 | Apache-2.0; its `json` package is a fork of Go's `encoding/json`, BSD-3-Clause (required by go-oidc; no NOTICE file) |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |

@@ -8,6 +8,7 @@ package holdertest
 
 import (
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -68,7 +69,7 @@ func Start(t testing.TB) *Holder {
 	newScreen, done := ptyholder.Emulator(screen.Limits{})
 	served := make(chan error, 1)
 	go func() {
-		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.Client.Socket, NewScreen: newScreen,
+		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.Client.Socket, NewScreen: newScreen, Logf: log.Printf,
 			Env:  []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="},
 			User: hostuser.Account{UID: uint32(os.Getuid()), Home: home, Shell: "/bin/sh"}})
 	}()
