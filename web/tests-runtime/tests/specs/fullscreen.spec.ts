@@ -94,10 +94,11 @@ for (const [name, size] of Object.entries(SIZES)) {
     await page.setViewportSize(size);
     const f = await openTerminal(page);
     // Once the grid has its frame's size: the prompt can come while it still has xterm.js's first 24 rows.
+    // Those can also overflow a frame that has no size of its own yet, which is not filling it.
     await expect
       .poll(async () => {
         const { grid } = await measure(page, f);
-        return grid !== null && grid.cell > 0 && grid.vh - grid.bottom < grid.cell + 4;
+        return grid !== null && grid.cell > 0 && grid.bottom <= grid.vh && grid.vh - grid.bottom < grid.cell + 4;
       })
       .toBe(true);
     const before = (await measure(page, f)).grid?.rows ?? 0;
