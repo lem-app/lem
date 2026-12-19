@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel } from '../connection.js';
+import { ADAPT, FLAG_DAT, FLAG_FIN, FLAG_MORE, FLAG_SYN, PROXY_MAX_STREAMS, ProxyRequests, StreamCredit, SWSP_CHUNK_SIZE, SocketBridge, SwspChannel, startLabelWorker } from '../connection.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -710,4 +710,87 @@ test('a request the frame would refuse is refused at once, open channel or not',
     r.start(get({ url: 'https://b.example/x' }), p);
     assert.deepEqual(p.posted, [{ type: 'proxy_error', message: 'Refused request' }]);
     assert.equal(r.held.length, 0);
+});
+
+// A browser whose first registration hangs, and the storage two frames of one origin share.
+function hungBrowser(t) {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    t.mock.method(console, 'warn', () => {});
+    const asked = [];
+    let registration;
+    const kept = new Map();
+    const globals = {
+        localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) },
+        navigator: { serviceWorker: {
+            register() {
+                registration ??= { active: null, update: async () => {}, unregister: async () => { registration = undefined; return true; } };
+                const reg = registration;
+                return new Promise((resolve, reject) => asked.push({
+                    up() { reg.active = {}; resolve(reg); },
+                    fail() { registration = undefined; reject(new TypeError('no worker')); },
+                }));
+            },
+            getRegistration: async () => registration,
+            getRegistrations: async () => (registration ? [registration] : []),
+            ready: Promise.resolve(),
+        } },
+    };
+    for (const [k, value] of Object.entries(globals)) {
+        const was = Object.getOwnPropertyDescriptor(globalThis, k);
+        Object.defineProperty(globalThis, k, { value, configurable: true });
+        t.after(() => (was ? Object.defineProperty(globalThis, k, was) : delete globalThis[k]));
+    }
+    const pass = async (ms) => {
+        for (let i = 0; i < ms; i += 100) {
+            t.mock.timers.tick(100);
+            for (let n = 0; n < 10; n++) await Promise.resolve();
+        }
+    };
+    return { asked, pass, kept };
+}
+
+test('a worker whose registration hangs is registered again once that one ended, not behind it', async (t) => {
+    const b = hungBrowser(t);
+    const started = startLabelWorker();
+    await b.pass(50_000);
+    assert.equal(b.asked.length, 1, 'asked for while the first is pending');
+    b.asked[0].fail();
+    await b.pass(100);
+    assert.equal(b.asked.length, 2);
+    b.asked[1].up();
+    assert.ok((await started).active);
+    assert.equal(b.kept.size, 0);
+});
+
+test("a registration that comes up late is used, not dropped", async (t) => {
+    const b = hungBrowser(t);
+    const started = startLabelWorker();
+    await b.pass(20_000);
+    b.asked[0].up();
+    assert.ok((await started).active);
+    assert.equal(b.asked.length, 1);
+});
+
+test('a reloaded frame asks for no worker while the registration of the frame before it is pending', async (t) => {
+    const b = hungBrowser(t);
+    void startLabelWorker().catch(() => {});
+    await b.pass(5_000);
+    const second = startLabelWorker();
+    await b.pass(40_000);
+    assert.equal(b.asked.length, 1);
+    b.asked[0].up();
+    await b.pass(200);
+    assert.equal(b.asked.length, 2, 'asked for once the other is up');
+    b.asked[1].up();
+    assert.ok((await second).active);
+});
+
+test('a registration with no worker in it and none pending holds nobody up', async (t) => {
+    const b = hungBrowser(t);
+    void startLabelWorker().catch(() => {});
+    await b.pass(100);
+    b.kept.clear();
+    void startLabelWorker().catch(() => {});
+    await b.pass(100);
+    assert.equal(b.asked.length, 2);
 });
