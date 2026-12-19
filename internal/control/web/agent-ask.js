@@ -69,6 +69,7 @@ const BROKEN = {
     files: "The plugin's files are missing or were changed.",
     record: 'The plugin is there, and Lem has no record of adding it.',
 };
+const DONE = { Add: 'Added', Update: 'Updated', 'Turn on': 'Turned on', Repair: 'Repaired' };
 const WHAT = 'This plugin for Claude Code shows its sessions in Lem as a conversation.';
 
 // A yes is one press by a person who can have read what is shown: begun, not only ended, once it
@@ -325,7 +326,11 @@ export class AgentAsk {
             if (p.target !== undefined) where.append(', a link to ', this.path(p.target));
             const pre = make('pre', 'lem-ask-lines');
             for (const [mark, text] of changeRows(p.changes)) {
-                pre.append(make('div', mark === '+' ? 'lem-ask-in' : mark === '-' ? 'lem-ask-out' : '', `${mark} ${text}`));
+                const row = make('div', mark === '+' ? 'lem-ask-in' : mark === '-' ? 'lem-ask-out' : '', `${mark} ${text}`);
+                // What wraps goes on under the line's own text: never in the marks' column, where
+                // it would read as a line of its own.
+                row.style.setProperty('--in', String(2 + Math.min(text.search(/\S|$/), 12)));
+                pre.append(row);
             }
             parts.push(where, pre);
             if (p.deletes === true) parts.push('Nothing else is in the file, so it goes too.');
@@ -335,12 +340,12 @@ export class AgentAsk {
         parts.push(folder);
         const label = !install ? 'Remove' : a.state === 'outdated' ? 'Update' : a.state !== 'broken' ? 'Add' : a.why === 'off' ? 'Turn on' : 'Repair';
         this.draw(parts, [[label, (e) => {
-            if (this.guard.click(e)) void this.act(action, p.digest);
+            if (this.guard.click(e)) void this.act(action, p.digest, DONE[label]);
         }]], 'Cancel');
         this.guard.shown();
     }
 
-    async act(action, digest) {
+    async act(action, digest, done) {
         const a = await this.run(action, digest);
         if (a === null) return;
         if (a.error === 'changed') {
@@ -348,10 +353,10 @@ export class AgentAsk {
         } else if (a.error !== undefined) {
             this.say(setupFailure(a.error));
         } else if (action === 'remove') {
-            this.draw(['Removed. New Claude Code sessions do not have it.',
+            this.draw(['Removed. New Claude Code sessions no longer show up in the Agent view.',
                 'One that is already running keeps it until you type /reload-plugins there or start Claude Code again.'], []);
         } else {
-            this.draw(['Done. New Claude Code sessions have it.',
+            this.draw([`${done}. New Claude Code sessions show up in the Agent view.`,
                 'In one that is already running, type /reload-plugins or start Claude Code again.',
                 "If an organisation manages Claude Code's settings, they can still block it."], []);
         }

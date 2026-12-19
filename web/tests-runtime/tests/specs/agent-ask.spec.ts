@@ -93,7 +93,7 @@ test('a scripted click and a key held down add nothing', async ({ page }) => {
   expect((await asked(t0)).filter((a) => a.startsWith('install'))).toEqual([]);
   // And let go, then pressed, it is a yes.
   await page.keyboard.press('Enter');
-  await expect(box(f)).toContainText('Done.');
+  await expect(box(f)).toContainText('Added. New Claude Code sessions');
 });
 
 test('presses going on from the button before count for nothing in the first half second', async ({ page }) => {
@@ -145,7 +145,7 @@ test('settings that changed meanwhile are shown again, and need another yes', as
   await page.waitForTimeout(600);
   expect(await asked(t0)).toEqual(['state', 'plan-install', 'install a', 'plan-install']);
   await yes(page, f, 'Add');
-  await expect(box(f)).toContainText('Done.');
+  await expect(box(f)).toContainText('Added. New Claude Code sessions');
   expect((await asked(t0)).at(-1)).toBe('install c');
 });
 
@@ -167,7 +167,7 @@ test('what is there can be updated, turned on and removed, each shown first', as
   await press(f, 'Update…').click();
   await expect(box(f)).toContainText('settings stay as they are');
   await yes(page, f, 'Update');
-  await expect(box(f)).toContainText('Done.');
+  await expect(box(f)).toContainText('Updated. New Claude Code sessions');
   await press(f, 'Close').click();
 
   await openAsk(page, f);
@@ -183,7 +183,7 @@ test('what is there can be updated, turned on and removed, each shown first', as
   await expect(box(f)).toContainText('it goes too');
   await expect(box(f).locator('.lem-ask-in')).toHaveCount(0);
   await yes(page, f, 'Remove');
-  await expect(box(f)).toContainText('Removed.');
+  await expect(box(f)).toContainText('Removed. New Claude Code sessions no longer');
   expect(await asked(t0)).toEqual(['state', 'plan-remove', 'remove b']);
 });
 
@@ -224,4 +224,41 @@ test('paths and settings are text, whatever they hold', async ({ page }) => {
   const text = await box(f).evaluate((e) => e.textContent ?? '');
   expect(text).not.toMatch(/[\u202e\u200b]/);
   expect(text).toContain('\ufffd\ufffd/x');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
+
+  test('a line that wraps goes on under its own text, clear of the marks', async ({ page }) => {
+    // Spaces where the rows break, and what looks like a line of the question's own after them.
+    const long = `/home/rt/${'deep/'.repeat(12)}${'x'.repeat(90)} ${'+   "lem": true '.repeat(12)}`;
+    await setup({ ...FRESH, 'plan-install': { state: 'not_installed', plan: installPlan({
+      changes: [
+        { path: ['extraKnownMarketplaces', 'lem'], old: long, new: { source: { source: 'directory', path: long } } },
+        { path: ['enabledPlugins', long], new: true },
+      ],
+    }) } });
+    const f = await shell(page, { tap: true });
+    await openAsk(page, f);
+    await expect(press(f, 'Add')).toBeVisible();
+    // For each line: the rows it takes, where its text begins, and where its later rows do.
+    const lines = await box(f).locator('.lem-ask-lines > div').evaluateAll((rows) => rows.map((row) => {
+      const text = row.firstChild as Text;
+      const at = (i: number) => {
+        const r = document.createRange();
+        r.setStart(text, i);
+        r.setEnd(text, i + 1);
+        return r.getBoundingClientRect();
+      };
+      const first = at(0).top;
+      const own = at(2 + text.data.slice(2).search(/\S/)).left;
+      const later = [...text.data].map((_, i) => at(i)).filter((r) => r.width > 0 && r.top > first + 4).map((r) => r.left);
+      return { wraps: later.length > 0, own, later: Math.min(...later), wide: row.scrollWidth > row.clientWidth };
+    }));
+    expect(lines.filter((l) => l.wraps).length).toBeGreaterThanOrEqual(3);
+    for (const l of lines) {
+      expect(l.wide, 'a line runs out of the box').toBe(false);
+      if (l.wraps) expect(l.later, 'a wrapped line goes on left of its own text').toBeGreaterThanOrEqual(l.own - 1);
+    }
+  });
 });

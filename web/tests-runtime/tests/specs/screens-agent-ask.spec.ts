@@ -35,7 +35,7 @@ for (const w of WIDTHS) {
         await expect(press(f, 'Add')).toBeVisible();
         await shot('add');
         await yes(page, f, 'Add');
-        await expect(box(f)).toContainText('Done.');
+        await expect(box(f)).toContainText('Added.');
         await shot('done');
         await press(f, 'Close').click();
         await (await menu(page)).click();
