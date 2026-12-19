@@ -559,6 +559,37 @@ test('a message that waited past the end of its conversation is left out of the 
   assert.deepEqual([...new Set(c.events().filter(e => e.role === 'user').map(e => e.text))], ['same', 'SECRET', 'typed'])
 })
 
+// The user sends again what was left out: a running turn takes it before the one that waits for its
+// end, though that came first.
+test('a message sent again after its conversation ended is the one a running turn takes', async () => {
+  const c = await acting()
+  const go = {}
+  c.submits = a => new Promise(r => { go[a.wait === false ? 'send' : 'queue'] = () => r({ text: a.text }) })
+  const append = async (door, uuid, text) => {
+    let kept
+    const m = door === 'delivery' ? { type: 'attachment', name: 'queued_command' } : { type: 'user' }
+    await c.run('session.append', { door, uuid, origin: { kind: 'plugin', name: 'lem-agent', asUser: true }, message: { ...m, content: [{ type: 'text', text }] } }, x => (kept = x, x))
+    return kept.message.content[0].text
+  }
+  c.do('old', 'queue', 'SAME')
+  await settled()
+  await c.run('session.load', { messages: [] }, { id: 's2' })
+  await c.run('turn.start', { turnId: 't1', text: 'typed' })
+  await settled()
+  c.do('new', 'send', 'SAME', 2)
+  await settled()
+  assert.equal(await append('delivery', 'u1', 'The user sent: SAME'), 'The user sent: SAME')
+  go.send()
+  await settled()
+  assert.match(await append('prompt', 'u2', 'SAME'), /left out/)
+  await c.run('turn.start', { turnId: 't2', text: 'SAME' })
+  go.queue()
+  await settled()
+  assert.deepEqual(c.aborted, ['t2'])
+  assert.deepEqual(c.outcomes(), [['old', false, 'gone'], ['new', true, undefined]])
+  assert.deepEqual([...new Set(c.events().filter(e => e.role === 'user').map(e => e.id + ' ' + e.text))], ['u1 SAME'])
+})
+
 test('only so many messages wait', async () => {
   const c = await acting()
   c.submits = () => new Promise(() => {})

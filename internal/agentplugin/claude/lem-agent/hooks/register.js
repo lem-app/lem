@@ -71,7 +71,7 @@ let conversation = 1
 // The main conversation's running turn, null for none.
 let turn = null
 // The user's messages from Lem that Claude has not answered for yet, by the action that brought
-// each: its text, whether it is in a conversation (taken), and whether its own ended before that
+// each: how it was sent, its text, whether it is in a conversation (taken), and whether its own ended before that
 // (late). And which of them wait for the turn's end.
 const mine = new Map()
 const queued = new Set()
@@ -229,7 +229,7 @@ async function submit($, { do: how, id, text }) {
   // Claude Code refuses it from a plugin: it would be a command.
   if (/^\s*\//.test(text)) return 'unsupported'
   if (mine.size >= MAX_QUEUED) return 'busy'
-  const m = { text, taken: false, late: false }
+  const m = { how, text, taken: false, late: false }
   mine.set(id, m)
   let code
   try {
@@ -265,12 +265,12 @@ function leave() {
 }
 
 // taking finds which of the user's messages from Lem a row is, the one that came first of two that
-// are the same. Within a running turn its words are among Claude Code's own, and the longest is
-// it: the words of one message may be in another. Claude takes them in order, so a row whose words
-// another plugin changed is the first that waits.
+// are the same. Claude takes them in order, but a running turn passes over those that wait for its
+// end. There its words are among Claude Code's own, and the longest is it: the words of one message
+// may be in another. A row whose words another plugin changed is the first that can be it.
 function taking(m) {
   const words = textOf(m)
-  const waits = [...mine.values()].filter(x => !x.taken)
+  const waits = [...mine.values()].filter(x => !x.taken && (m.type !== 'attachment' || x.how === 'send'))
   const x = (m.type === 'attachment' ? waits.filter(x => words.includes(x.text)).sort((a, b) => b.text.length - a.text.length)[0]
     : waits.find(x => x.text === words)) || waits[0]
   if (x) x.taken = true
