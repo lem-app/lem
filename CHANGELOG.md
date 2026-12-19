@@ -8,7 +8,38 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
-## [0.2.2] - Unreleased
+## [0.2.3] - Unreleased
+
+**Linux: needs kernel 4.13 or later.** Check `uname -r` before updating from 0.2.2, whose own updater
+does not look: on an older kernel the update goes in and new terminals do not open. `lem update
+--rollback` goes back.
+
+### Added
+
+- **Markdown files open as documents** in a terminal's file viewer, with the source one press away.
+  JSON can be shown indented.
+- **A workspace and its open pane have an address.** A reload or a link returns to them, and Back and
+  Forward move between workspaces.
+- `lem update`, `lem status` and the page say when the machine's terminal service is older than Lem
+  Engine, and how to restart it.
+
+### Changed
+
+- Lem opens terminals with its own code instead of a library. The installer and `lem update` refuse
+  a Linux kernel older than 4.13.
+- A pane's movement commands are behind one Move row in its More menu.
+- The Files panel takes the terminal's colours, font and size.
+
+### Fixed
+
+- A new terminal could fail to open on a busy machine, about once in several thousand.
+- On a phone, the keyboard resizes a terminal once as it opens and once as it closes.
+- In Chrome, a terminal could open deaf to a pinch or a drag until it was pressed.
+- Enter held on Open no longer goes on into the app or terminal it opens.
+- A link to another port starts the wait of the Add button again, so a press meant for the first
+  port does not add the second.
+
+## [0.2.2] - 2026-12-19
 
 ### Added
 
