@@ -6,10 +6,10 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, pressChrome, resourceFrame, watchCsp } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, paneHead, pressChrome, resourceFrame, watchCsp } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view } from '../lib/agent.ts';
+import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
@@ -361,6 +361,10 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   await agent.say(state('waiting', { waiting_for: 'permission' }));
   await expect.poll(() => layout(f)).toBe('asking');
   expect(await bar()).toBeLessThan(middle);
+  // And follows the screen, as a dialog may be drawn after the bar.
+  await page.mouse.move(0, 0);
+  await hostPrint(RES.termA, '\x1b[2J\x1b[H > 1. Yes');
+  await expect.poll(bar).toBeGreaterThan(middle);
   await agent.say(state('busy'));
   await expect.poll(() => layout(f)).toBe('agent');
   // An approval shown here has the way to the terminal on it.
@@ -461,6 +465,200 @@ test('a call nested without end is said to be so, and holds up nothing after it'
   await agent.say(asked({ id: 'p1', name: 'mcp__x__y', input: { v: nest(4000) } }), asked({ id: 'p2', name: 'mcp__x__y', input: { v: nest(9000) } }), says('z', 'after it'));
   await expect(units(f).last()).toHaveText('after it', { timeout: 3000 });
   await expect(units(f)).toHaveCount(3);
+});
+
+// Every way a person's input has to the terminal, each leaving something in its log where the
+// terminal has the keys.
+const ROUTES: Record<string, (page: Page, f: Frame) => Promise<void>> = {
+  'a key': (page) => page.keyboard.type('k'),
+  'Enter': (page) => page.keyboard.press('Enter'),
+  'a key after the window came back': async (page, f) => {
+    await f.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.keyboard.type('w');
+  },
+  'a key after find closed': async (page) => {
+    await page.keyboard.press(FIND_KEY);
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('f');
+  },
+  'a key with the focus put on the grid': async (page, f) => {
+    await f.evaluate(() => (document.querySelector('.xterm-helper-textarea') as HTMLElement).focus());
+    await page.keyboard.type('g');
+  },
+  'a key at the field itself': (_, f) => f.evaluate(() => {
+    document.querySelector('.xterm-helper-textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true } as KeyboardEventInit));
+  }),
+  'an input method': (_, f) => f.evaluate(async () => {
+    const t = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement;
+    t.value = '';
+    t.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    t.value = 'ni';
+    t.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'ni', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    t.dispatchEvent(new CompositionEvent('compositionend', { data: 'ni', bubbles: true }));
+  }),
+  'a paste at the field': (_, f) => paste(f, '.xterm-helper-textarea'),
+  'the key bar, and whatever types for it': (_, f) => f.evaluate(() => (window as unknown as { __lemT: { term: { input: (s: string) => void } } }).__lemT.term.input('b')),
+  'the menu, and whatever pastes for it': (_, f) => f.evaluate(() => (window as unknown as { __lemT: { term: { paste: (s: string) => void } } }).__lemT.term.paste('m')),
+  'the wheel over a program that reads the mouse': (_, f) => f.evaluate(() => {
+    const s = document.querySelector('.xterm-screen') as HTMLElement;
+    const r = s.getBoundingClientRect();
+    for (let i = 0; i < 5; i++) s.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX: r.left + 30, clientY: r.top + 30, bubbles: true, cancelable: true }));
+  }),
+  'a file dropped': async (page, f) => {
+    await f.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['one'], 'notes.txt'));
+      for (const type of ['dragover', 'drop']) document.body.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(300);
+  },
+};
+const paste = (f: Frame, at: string) => f.evaluate((to) => {
+  const d = new DataTransfer();
+  d.setData('text/plain', 'PASTED');
+  document.querySelector(to)?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }));
+}, at);
+
+const asking = async (f: Frame) => {
+  await agent.say(state('waiting', { waiting_for: 'permission' }));
+  await expect.poll(() => layout(f)).toBe('asking');
+};
+// What holds the keys in each state, and the last press before it, on the bar or the pane.
+const HELD: Record<string, (page: Page) => Promise<Frame>> = {
+  'asking, after the connection came back': async (page) => {
+    const f = await opened(page);
+    await asking(f);
+    const t = Date.now();
+    await closeConnections(page);
+    await expect.poll(async () => (await agent.opens(t)).length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect(f.locator('.lem-agent-status')).toHaveText('Needs you');
+    return f;
+  },
+  'asking, with the history scrolled back and pressed': async (page) => {
+    const f = await terminal(page);
+    await activateFrame(page, f);
+    await f.locator('.xterm').click();
+    await page.keyboard.type('alt\r');
+    await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
+    await layoutButton(f, 'Agent').click();
+    await asking(f);
+    await f.locator('.xterm').hover({ position: { x: 200, y: 200 } });
+    await page.mouse.wheel(0, -600);
+    await expect(f.locator('.lem-history')).toBeVisible();
+    await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
+    await f.locator('.lem-agent-title').click();
+    return f;
+  },
+  // The grid had the keys when the dashboard took them, and the session came back meanwhile.
+  'asking, after a press on the pane': async (page) => {
+    const f = await opened(page);
+    await agent.break('not_found');
+    await expect.poll(() => layout(f)).toBe('none');
+    await f.locator('.xterm').click();
+    await pressChrome(page);
+    await closeConnections(page);
+    await expect.poll(() => layout(f), { timeout: 60_000 }).toBe('agent');
+    await asking(f);
+    await paneHead(page, RES.termA).click({ position: { x: 60, y: 8 } });
+    await page.waitForTimeout(300);
+    return f;
+  },
+  'the conversation': opened,
+  'both, opened by a press': async (page) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const f = await opened(page);
+    await layoutButton(f, 'Both').click();
+    return f;
+  },
+  'both, with a field of the conversation in use': async (page) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const f = await opened(page);
+    await layoutButton(f, 'Both').click();
+    await f.locator('.xterm').click();
+    await f.evaluate(() => document.querySelector('.lem-agent-box')?.append(document.createElement('textarea')));
+    await f.locator('.lem-agent-box textarea').click();
+    return f;
+  },
+};
+
+// Each route alone, so that a hole is named.
+async function sentBy(page: Page, f: Frame, skip: string[]): Promise<Record<string, boolean>> {
+  await hostPrint(RES.termA, '\x1b[?1000h\x1b[?1006h');
+  const sent: Record<string, boolean> = {};
+  for (const [name, go] of Object.entries(ROUTES)) {
+    if (skip.includes(name)) continue;
+    const t0 = Date.now();
+    await go(page, f);
+    await page.waitForTimeout(250);
+    sent[name] = (await typed(t0)) !== '';
+  }
+  return sent;
+}
+// Firefox gives a made-up paste no data.
+const unable = (browser: string) => (browser === 'firefox' ? ['a paste at the field'] : []);
+
+test('every route of input reaches the program where the terminal has the keys', async ({ page, browserName }) => {
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  const sent = await sentBy(page, f, unable(browserName));
+  expect(Object.entries(sent).filter(([, yes]) => !yes).map(([name]) => name)).toEqual([]);
+});
+
+for (const [name, held] of Object.entries(HELD)) {
+  test(`no route of input reaches the program: ${name}`, async ({ page, browserName }) => {
+    await agent.session();
+    await agent.say(...STORY);
+    const f = await held(page);
+    const sent = await sentBy(page, f, unable(browserName));
+    expect(Object.entries(sent).filter(([, yes]) => yes).map(([route]) => route)).toEqual([]);
+    // The terminal still answers for itself, or a program would hang.
+    const t0 = Date.now();
+    await hostPrint(RES.termA, '\x1b[5n\x1b[c');
+    await expect.poll(() => typed(t0)).toMatch(/^\x1b\[0n\x1b\[\?[\d;]+c$/);
+  });
+}
+
+test('a program is told that the terminal lost the focus, though the keys are held by then', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await asking(f);
+  await f.locator('.xterm').click();
+  await hostPrint(RES.termA, '\x1b[?1004h ready');
+  await expect(f.locator('.lem-test-rows')).toContainText('ready');
+  const t0 = Date.now();
+  await f.locator('.lem-agent-title').click();
+  await f.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await expect.poll(() => typed(t0)).toBe('\x1b[O');
+});
+
+test('thinking with nothing said takes no place and is not counted', async ({ page }) => {
+  const think = (id: string): Event => ({ kind: 'message', id, at: 1, role: 'thinking', text: '', done: true });
+  await agent.session();
+  await agent.say(...Array.from({ length: 1000 }, (_, i) => [user(`u${i}`, `Question ${i}`), think(`t${i}`), says(`a${i}`, `Answer ${i}\n`.repeat(4))]).flat());
+  const f = await opened(page);
+  await expect(units(f).last()).toContainText('Answer 999');
+  const most = await f.evaluate(async () => {
+    const s = document.querySelector('.lem-agent-scroll') as HTMLElement;
+    let n = 0;
+    for (let i = 0; i < 200; i++) {
+      s.scrollTop += i < 100 ? -400 : 400;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      n = Math.max(n, document.querySelectorAll('.lem-agent-unit').length);
+    }
+    return n;
+  });
+  expect(most, 'what was scrolled past stayed on the page').toBeLessThanOrEqual(250);
+  await expect(units(f).last()).toContainText('Answer 999');
+  // Back at the first new words, though a thinking came before them.
+  await layoutButton(f, 'Terminal').click();
+  await agent.say(think('t'), says('n0', 'new 0\n'.repeat(60)), says('n1', 'new 1\n'.repeat(60)), think('tt'));
+  await layoutButton(f, 'Agent').click();
+  const first = units(f).filter({ hasText: 'new 0' });
+  await expect.poll(() => first.evaluate((u) => Math.abs(u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12))).toBeLessThan(5);
+  await expect(f.locator('.lem-agent-down')).toHaveText('1 new');
 });
 
 test('a subagent goes on past the call that started it, dropped as too old', async ({ page }) => {

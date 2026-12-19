@@ -249,6 +249,7 @@ export class AgentView {
         this.peek = false;
         // The user's last press was on the grid, or on what leads to it.
         this.taken = false;
+        this.placing = 0;
         this.layout = null;
         this.onScreen = true;
         this.choice = null;
@@ -304,13 +305,14 @@ export class AgentView {
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
         this.scroller.addEventListener('keydown', (e) => this.key(e));
-        // Both: Safari moves no focus to a button that is pressed, and Tab presses nothing.
-        for (const type of ['pointerdown', 'focusin']) {
-            document.addEventListener(type, (e) => {
-                if (this.owns(e.target)) this.take(false);
-                else if (this.host.grid(e.target)) this.take(true);
-            }, true);
-        }
+        // Focus on the grid is no press: a browser puts it there by itself, with the window or
+        // with a key at nobody.
+        document.addEventListener('pointerdown', (e) => {
+            if (!e.isTrusted) return;
+            if (this.owns(e.target)) this.take(false);
+            else if (this.host.grid(e.target)) this.take(true);
+        }, true);
+        document.addEventListener('focusin', (e) => { if (this.owns(e.target)) this.take(false); }, true);
         document.addEventListener('visibilitychange', () => this.showing());
         new IntersectionObserver((seen) => {
             this.onScreen = seen[seen.length - 1].isIntersecting;
@@ -419,9 +421,7 @@ export class AgentView {
         this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
         this.askOpen.hidden = next === 'both';
         if (next === was) return;
-        // Over what is not the question: a dialog is the last thing on the screen, so the bar is
-        // under it where there is room, and else over the oldest lines.
-        if (next === 'asking') this.pane.classList.toggle('lem-agent-under', this.host.bare(VIEW.under));
+        if (next === 'asking') this.putAsk();
         // Leaving the terminal: what lies over its grid goes with it.
         if (next === 'agent') this.host.leaveTerminal();
         // Asked before the terminal is hidden, which takes the keys from it.
@@ -434,6 +434,19 @@ export class AgentView {
         if (had) this.focus();
         this.host.laid();
         this.showing();
+    }
+
+    // Over what is not the question: a dialog is the last thing on the screen, so the bar is
+    // under it where there is room, and else over the oldest lines.
+    putAsk() { this.pane.classList.toggle('lem-agent-under', this.host.bare(VIEW.under)); }
+
+    // The grid changed: the dialog may be drawn only now. Never from under a press.
+    place() {
+        if (this.layout !== 'asking' || this.taken || this.placing !== 0) return;
+        this.placing = requestAnimationFrame(() => {
+            this.placing = 0;
+            if (this.layout === 'asking' && !this.ask.matches(':hover, :active')) this.putAsk();
+        });
     }
 
     gone() {
@@ -795,7 +808,7 @@ export class AgentView {
             const end = this.scroller.getBoundingClientRect().bottom;
             while (this.seen < this.b && (this.seen < this.a || units[this.seen].el.getBoundingClientRect().top < end - 8)) this.seen++;
         }
-        const fresh = units.length - this.seen;
+        const fresh = units.slice(this.seen).filter((u) => !this.empty(u)).length;
         // Nothing new, and the end all but in sight: no button over the words.
         const below = this.unitsEl.getBoundingClientRect().bottom - this.scroller.getBoundingClientRect().bottom;
         this.down.hidden = this.stick || (fresh === 0 && this.b === units.length && below < this.scroller.clientHeight / 2);
@@ -825,6 +838,13 @@ export class AgentView {
         unit.form = null;
         this.update(unit);
         return unit.el;
+    }
+
+    // Nothing said, as yet or at all: an agent thinks without saying what.
+    empty(unit) {
+        if (unit.kind !== 'thinking' && unit.kind !== 'message') return false;
+        const item = this.model.items.get(unit.ids[0]);
+        return item.role !== 'user' && item.text.trim() === '';
     }
 
     items(unit) { return unit.ids.map((id) => this.model.items.get(id)); }
@@ -870,8 +890,7 @@ export class AgentView {
             unit.el.append(...(user ? [make('div', 'lem-agent-who', 'You')] : []), body);
             unit.form = { body };
         }
-        // Nothing said: no gap for it either.
-        unit.el.hidden = item.text.trim() === '' && !user;
+        unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         // The user's own words are as typed, never read as Markdown.
         this.grow(unit, unit.form.body, item.text, () => (user ? plainWords() : this.newWords()));
         this.cutNote(unit, item.cut);
@@ -921,7 +940,7 @@ export class AgentView {
                 if (n > 0) say(`lem-agent-state-${state}`, items.length > 1 ? `${n} ${STATE_WORDS[state]}` : STATE_WORDS[state]);
             }
         }
-        unit.el.hidden = unit.kind === 'thinking' && item.text.trim() === '';
+        unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         this.foldBody(unit);
     }
 

@@ -2967,15 +2967,15 @@ function terminal(frame, trip, early) {
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
     let agentLoading = false;
-    // Every way the page gives the grid the keys comes through here: a reconnect, a window come
-    // back to, a panel closed. None may while the agent view holds them.
+    // While the agent view holds the keys nothing typed is sent (send), and the page gives the
+    // grid no focus either: after a reconnect, a window come back to, a panel closed.
     const holdsKeys = () => agentView?.holds === true;
     const focusTerm = term.focus.bind(term);
     term.focus = () => {
         if (!holdsKeys()) focusTerm();
     };
     // The bar's bytes still go through onData and send(), whose view gates drop them.
-    const keyBarAllowed = () => !viewMode && !agentKeys();
+    const keyBarAllowed = () => !viewMode && !holdsKeys();
     // While find's field has the focus the bar's keys do nothing: a key
     // meant for the field never reaches the shell.
     const keybar = mountKeyBar({
@@ -3135,10 +3135,17 @@ function terminal(frame, trip, early) {
             },
         },
     }));
-    // The one gate every DAT passes: a view sends history requests only, whatever asked, and a
+    // What the terminal says of itself, which a program waits for and no person typed. Told by
+    // where it is made, never by its bytes: xterm answers a query while it parses the output that
+    // asked, and reports its focus inside that very event of its field.
+    const ownReport = () => parseWatch.parsing
+        || ((window.event?.type === 'focus' || window.event?.type === 'blur') && window.event.target === term.textarea);
+    // The one gate every DAT passes: whatever is typed, pasted, dropped, pressed on the key bar or
+    // pointed at ends here, and none of it goes while the agent view holds the keys. A view sends history requests only, whatever asked, and a
     // snapshot stream neither those nor scrolls.
     const send = (tag, bytes) => {
         if (stream === null || (viewMode && !viewSends(tag)) || (stream.snapshot && !snapshotSends(tag))) return;
+        if (tag === TAG_STDIN && holdsKeys() && !ownReport()) return;
         const s = stream;
         s.swsp.queueOnStream(s, s.id, taggedFrames(tag, bytes)).then((sent) => {
             // Not sent though this stream and its channel are still there: the channel would not
@@ -3291,6 +3298,7 @@ function terminal(frame, trip, early) {
         unshow();
         const text = paths.length > 0 ? typedPaths(paths) : '';
         if (text === null) failed = failed ?? 'Sent, but its path cannot be typed';
+        else if (text !== '' && holdsKeys()) failed = failed ?? 'Sent, but its path was not typed';
         else if (text !== '' && filesOn()) term.paste(cleanPaste(text));
         if (failed !== null) say(failed);
     }
@@ -3312,11 +3320,12 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         // Behind the conversation nothing shows where its path would be typed.
         const on = filesOn() && !agentFront();
-        e.dataTransfer.dropEffect = on && gate.live ? 'copy' : 'none';
+        const live = gate.live && !holdsKeys();
+        e.dataTransfer.dropEffect = on && live ? 'copy' : 'none';
         if (!on) return;
         clearTimeout(dragTimer);
         dragTimer = setTimeout(dragEnd, 1000);
-        if (!gate.live) {
+        if (!live) {
             show(CLICK_TO_TYPE);
             return;
         }
@@ -3339,6 +3348,10 @@ function terminal(frame, trip, early) {
         const shown = dragFolder;
         dragEnd();
         if (!filesOn() || agentFront()) return;
+        if (holdsKeys()) {
+            say(CLICK_TO_TYPE);
+            return;
+        }
         const { files: list, folders } = droppedFiles(e.dataTransfer);
         if (folders > 0) say('Only files can be dropped, not folders');
         if (list.length > 0) putFiles(list, 'here', shown);
@@ -3752,6 +3765,8 @@ function terminal(frame, trip, early) {
             filesUp.click();
         }
     });
+
+    term.onWriteParsed(() => agentView?.place());
 
     // The conversation of a coding agent in this terminal (agent-view.js), and what it needs of
     // this page. Loaded the first time an engine offers its stream, never otherwise.
@@ -4852,7 +4867,7 @@ function terminal(frame, trip, early) {
         if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
-        if (findBar.contains(e.target) || agentView?.owns(e.target) || agentKeys()) return;
+        if (findBar.contains(e.target) || agentView?.owns(e.target) || holdsKeys()) return;
         if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;
         const mine = e.target !== term.textarea;
         const sel = viewSelection();
@@ -4892,7 +4907,7 @@ function terminal(frame, trip, early) {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentView?.owns(e.target) || agentKeys()) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentView?.owns(e.target) || holdsKeys()) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();

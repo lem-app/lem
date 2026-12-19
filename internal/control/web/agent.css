@@ -65,6 +65,8 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 .lem-agent-unit { contain: layout style; padding: 4px 0; overflow-wrap: anywhere; }
 .lem-agent-unit[data-role] { padding: 8px 0; }
 .lem-agent-unit[data-role="user"] { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--ag-fill); }
+/* No height, but a place: what is drawn and what is in sight goes by where each one is. */
+.lem-agent-unit.lem-agent-empty { visibility: hidden; height: 0; margin: 0; padding: 0; overflow: hidden; }
 .lem-agent-who { color: var(--ag-mute); font-size: 12px; font-weight: 600; }
 .lem-agent-plain { white-space: pre-wrap; unicode-bidi: plaintext; }
 .lem-agent .lem-md { --lem-md-link: var(--ag-blue); }
