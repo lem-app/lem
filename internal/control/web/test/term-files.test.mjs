@@ -175,10 +175,10 @@ test('only an engine that says it checks the folder shown is sent one', async ()
     assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
 });
 
-test('files off behind an older terminal service ask for its restart, not an engine update', () => {
+test('files off behind an older terminal service point at lem status, not at an engine update', () => {
     assert.equal(synFilesRestart(enc({ files_restart: true })), true);
     for (const v of [{}, { files: true, files_restart: true }, { files_restart: 'true' }, null]) assert.equal(synFilesRestart(enc(v)), false);
-    assert.equal(noFilesNote(true, true), "Restart Lem's terminal service on this machine to browse its files");
+    assert.equal(noFilesNote(true, true), "To browse files, update this machine's terminal service: lem status there says how");
     assert.equal(noFilesNote(true, false), 'Update Lem Engine on this machine to browse its files');
     assert.equal(noFilesNote(false, true), 'Files are not available here');
 });

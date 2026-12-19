@@ -447,7 +447,7 @@ export function synFiles(payload) {
 }
 
 // The SYN reply of the owner's typing attachment says files are off only because the machine's
-// terminal service is older than its engine: its restart, not an update, brings them.
+// terminal service is older than its engine: an update of the engine does not bring them.
 export function synFilesRestart(payload) {
     try {
         const v = JSON.parse(new TextDecoder().decode(payload));
@@ -457,11 +457,12 @@ export function synFilesRestart(payload) {
     }
 }
 
-// Why the Files panel does not open: nowhere to browse here, a terminal service to restart, or
-// an engine from before files.
+// Why the Files panel does not open: nowhere to browse here, an older terminal service, or an
+// engine from before files. The service's update closes the terminal this is read in, and a
+// plain restart of it runs the old version again: lem status has the command and says the cost.
 export function noFilesNote(here, restart) {
     if (!here) return 'Files are not available here';
-    return restart ? "Restart Lem's terminal service on this machine to browse its files"
+    return restart ? "To browse files, update this machine's terminal service: lem status there says how"
         : 'Update Lem Engine on this machine to browse its files';
 }
 

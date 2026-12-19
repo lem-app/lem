@@ -115,10 +115,15 @@ func holderReport(dir *devstate.Dir, l install.Layout) []string {
 	info, err := (&ptyholder.Client{Socket: sock}).Hello(ctx)
 	var ve *ptyholder.VersionError
 	switch {
-	case err == nil && !info.Emulator:
-		return []string{fmt.Sprintf("terminal holder: answers, pid %d, and has no terminal emulator: it makes no terminals", info.PID)}
 	case err == nil:
-		return []string{fmt.Sprintf("terminal holder: answers, pid %d", info.PID)}
+		line := fmt.Sprintf("terminal holder: answers, pid %d", info.PID)
+		if !info.Emulator {
+			line += ", and has no terminal emulator: it makes no terminals"
+		}
+		if len(info.Lacks()) == 0 {
+			return []string{line}
+		}
+		return []string{line, "  It is older than this version of Lem. Stopping it closes the terminals open on this machine, and Lem Engine then starts the new one by itself: " + l.HolderStopCommand()}
 	case errors.As(err, &ve):
 		return []string{
 			fmt.Sprintf("terminal holder: from another version of Lem (it speaks protocol %d, this lem %d)", ve.Holder, ptyholder.Version),

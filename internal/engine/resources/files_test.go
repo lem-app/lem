@@ -560,7 +560,7 @@ func (oldHolder) TakesFolders(context.Context) bool       { return false }
 func (oldHolder) FoldersNeedRestart(context.Context) bool { return true }
 
 // Behind a holder an update left running, the owner's typing attachment takes no files and
-// says that the holder's restart brings them; a guest's says neither.
+// says that the holder's restart brings them; the owner's view and a guest's say neither.
 func TestFilesWaitForTheHoldersRestart(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -569,6 +569,13 @@ func TestFilesWaitForTheHoldersRestart(t *testing.T) {
 	id := e.createTerminal("old")
 	if s, _ := e.attach(id); s.CarriesFiles() || !s.FilesNeedRestart() {
 		t.Fatalf("the owner's attachment: files %v, restart %v", s.CarriesFiles(), s.FilesNeedRestart())
+	}
+	v, err := e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachView, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.CarriesFiles() || v.FilesNeedRestart() {
+		t.Fatal("the owner's view was told of files")
 	}
 	typist := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}
 	if e.grantShare(shrB, id, typist.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {

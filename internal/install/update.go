@@ -438,7 +438,7 @@ func (s *session) holderBehind(v string) {
 	case hs.Phase != "answers" || len(hs.Lacks) == 0:
 		return
 	}
-	in.say("Lem's terminal service is %s; to update it, run %s (this closes the terminals open on this machine).",
+	in.say("Lem's terminal service is %s; to update it, run %s (this closes the terminals open on this machine, and Lem Engine then starts the new one by itself).",
 		what, in.Layout.HolderStopCommand())
 }
 

@@ -126,7 +126,7 @@ func (e *echoTerminal) FilesNeedRestart() bool {
 }
 
 // Files off only because the holder is old: the owner's reply says its restart brings them,
-// and a guest's says nothing of it.
+// and a view's and a guest's say nothing of it.
 func TestTerminalReplySaysTheHolderWantsARestart(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
@@ -139,6 +139,14 @@ func TestTerminalReplySaysTheHolderWantsARestart(t *testing.T) {
 	var reply synReply
 	if err := json.Unmarshal(resp.Payload, &reply); err != nil || reply.Files || !reply.FilesRestart {
 		t.Fatalf("the owner's terminal SYN reply %q does not say the holder wants a restart", resp.Payload)
+	}
+	resp, reset = b.open(2, viewSYN(trmA))
+	if reset != nil {
+		t.Fatalf("the owner's view: %+v", reset)
+	}
+	reply = synReply{}
+	if len(resp.Payload) > 0 && json.Unmarshal(resp.Payload, &reply) != nil || reply.FilesRestart {
+		t.Fatalf("the owner's view SYN reply %q speaks of the holder", resp.Payload)
 	}
 	h.share(protocol.RoleTerminalTypist, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)})

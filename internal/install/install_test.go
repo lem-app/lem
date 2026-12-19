@@ -1408,7 +1408,7 @@ func TestUpdateSaysAnOlderHolderWantsARestart(t *testing.T) {
 				t.Fatalf("update: %v\n%s", err, m.Lines())
 			}
 			out := m.Out.String()
-			said := strings.Contains(out, stop) && strings.Contains(out, "closes the terminals open on this machine")
+			said := strings.Contains(out, stop) && strings.Contains(out, "closes the terminals open on this machine, and Lem Engine then starts the new one by itself")
 			if said != c.says {
 				t.Fatalf("said the restart: %v, want %v\n%s", said, c.says, out)
 			}
