@@ -21,8 +21,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 )
@@ -449,5 +451,57 @@ func TestUninstallFollowsNoSymlinkToRemoveADirectory(t *testing.T) {
 		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 			t.Errorf("%s was removed: %v", d, err)
 		}
+	}
+}
+
+// Uninstalling takes the plugin out of Claude's settings and leaves the rest of them; settings
+// it cannot change safely stay as they are, are named, and do not stop it.
+func TestUninstallTakesThePluginOutOfClaude(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		m := installed(t, "0.2.0")
+		file := filepath.Join(m.Home, ".claude", "settings.json")
+		mine := "{\n  \"theme\": \"dark\"\n}\n"
+		plant(t, file, mine)
+		set := agentsetup.Setup{Lib: m.L.Lib(), ConfigDir: filepath.Dir(file),
+			Plugin: fstest.MapFS{"lem-agent/hooks/register.js": {Data: []byte("//")}}}
+		p, err := set.Plan(agentsetup.Install)
+		if err == nil {
+			err = set.Apply(agentsetup.Install, p.Digest)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		declined := m.Installer().Uninstall(ctx, install.UninstallOptions{})
+		if declined == nil || !strings.Contains(m.Lines(), "out of Claude Code's settings, "+file) {
+			t.Errorf("broken %v: not said before the yes (%v)\n%s", broken, declined, m.Lines())
+		}
+		if broken {
+			mine = m.Read(".claude/settings.json") + "// mine\n"
+			plant(t, file, mine)
+		}
+		if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+			t.Fatalf("%v\n%s", err, m.Lines())
+		}
+		if got := m.Read(".claude/settings.json"); got != mine {
+			t.Errorf("broken %v: the settings are now\n%s", broken, got)
+		}
+		if said := strings.Contains(m.Lines(), "lem-agent@lem"); said != broken {
+			t.Errorf("broken %v: the user was told %v\n%s", broken, said, m.Lines())
+		}
+		if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("broken %v: %s is still there: %v", broken, m.L.Lib(), err)
+		}
+	}
+}
+
+// Someone who never had the plugin is told nothing of it, whatever is in their settings.
+func TestUninstallWithoutThePluginSaysNothingOfIt(t *testing.T) {
+	m := installed(t, "0.2.0")
+	plant(t, filepath.Join(m.Home, ".claude", "settings.json"), "{ // mine\n}")
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if strings.Contains(m.Lines(), "plugin") {
+		t.Errorf("%s", m.Lines())
 	}
 }

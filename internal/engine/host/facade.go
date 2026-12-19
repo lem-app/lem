@@ -53,6 +53,11 @@ type Resources interface {
 	HasAgents() bool
 	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)
 
+	// Whether the owner's pages may ask about the agent view's plugin, and one such ask
+	// (resources.AgentSetup): the answer's JSON document.
+	HasAgentSetup() bool
+	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error)
+
 	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
 }
 
@@ -132,6 +137,8 @@ const (
 	StreamRead      StreamType = "read"
 	StreamList      StreamType = "list"
 	StreamAgent     StreamType = "agent"
+
+	StreamAgentSetup StreamType = "agent-setup"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -235,4 +242,10 @@ func (r managerResources) OpenRead(ctx context.Context, l *protocol.ConnectionLe
 		return nil, err
 	}
 	return f, nil
+}
+
+func (r managerResources) HasAgentSetup() bool { return r.m.HasAgentSetup() }
+
+func (r managerResources) AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error) {
+	return r.m.AgentSetup(l, ref, do, digest)
 }

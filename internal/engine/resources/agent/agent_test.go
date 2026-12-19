@@ -287,6 +287,12 @@ func TestTheLastLinkedIsShown(t *testing.T) {
 		t.Fatalf("after the second's start: %v", got)
 	}
 	one.say(msg("c", "hidden", true))
+	// Two connections: the hub has the first's word before the second's is said.
+	r.until("the first's word", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return r.hub.terms[termA].sessions[0].byID["c"] != nil
+	})
 	two.say(msg("d", "shown", true))
 	if m := p.next(); m["text"] != "shown" {
 		t.Fatalf("of the one not shown: %v", m)
