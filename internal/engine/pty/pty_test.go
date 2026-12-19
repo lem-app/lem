@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// How many grants the kernel did not end, where it has them: on macOS.
+var notEnded = func() int64 { return 0 }
+
 // deep makes the goroutine's stack grow, so that the next collection has one to shrink.
 //
 //go:noinline
@@ -68,6 +71,7 @@ func TestTheTwoEndsAreOnePairWhileStacksMove(t *testing.T) {
 	}
 	defer first.Close()
 	defer slave.Close()
+	before := notEnded()
 	var opened atomic.Uint32
 	var openers sync.WaitGroup
 	end := time.Now().Add(time.Second)
@@ -98,7 +102,7 @@ func TestTheTwoEndsAreOnePairWhileStacksMove(t *testing.T) {
 	if opened.Load() == 0 {
 		t.Error("no pair was opened")
 	}
-	t.Logf("%d pairs", opened.Load())
+	t.Logf("%d pairs, grants not ended %d", opened.Load(), notEnded()-before)
 }
 
 // The program asks /dev/tty, which is its controlling terminal or nothing.
