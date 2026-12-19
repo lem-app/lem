@@ -29,6 +29,7 @@ import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { useKeyboardViewport } from '@/lib/viewport';
+import { useWorkspaceAddress } from '@/components/workspace/address';
 import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -91,6 +92,7 @@ function Layout() {
   useEffect(() => {
     if (onRoute === 'workspace') canonicalWorkspace();
   }, [onRoute]);
+  const settled = useWorkspaceAddress(route);
   const [prefs] = useViewPrefs();
   const workspaces = useSyncExternalStore(
     workspace.subscribe,
@@ -186,7 +188,7 @@ function Layout() {
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkspace} typing={away} />
+          <WorkspaceView visible={onWorkspace} settled={settled} typing={away} />
         </main>
       </div>
     </div>

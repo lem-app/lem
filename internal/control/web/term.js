@@ -446,6 +446,26 @@ export function synFiles(payload) {
     }
 }
 
+// The SYN reply of the owner's typing attachment says files are off only because the machine's
+// terminal service is older than its engine: an update of the engine does not bring them.
+export function synFilesRestart(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.files !== true && v.files_restart === true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Why the Files panel does not open: nowhere to browse here, an older terminal service, or an
+// engine from before files. The service's update closes the terminal this is read in, and a
+// plain restart of it runs the old version again: lem status has the command and says the cost.
+export function noFilesNote(here, restart) {
+    if (!here) return 'Files are not available here';
+    return restart ? "To browse files, update this machine's terminal service: lem status there says how"
+        : 'Update Lem Engine on this machine to browse its files';
+}
+
 // The engine writes a dropped file only in the folder the page showed, which the file's SYN
 // then names. An engine that does not say so takes no such member, and is sent none.
 export function synFolderChecked(payload) {
@@ -1080,6 +1100,35 @@ export function lookOf(look) {
         size: size ?? null,
         pad,
         colours: [fg, bg, cursor, ...ansi].map(rgbOf),
+    };
+}
+// The Files panel in the terminal's colours: its surfaces the background with a little of the
+// text's colour in it, and every word at 4.5:1 or better on the palest or darkest of them,
+// whatever the theme gives. A colour too close to its ground goes toward the text's, and the
+// text's own toward black or white.
+const mixed = (a, b, k) => hexColour(rgbOf(a).map((v, i) => Math.round(v + (rgbOf(b)[i] - v) * k)));
+const luminance = (h) => {
+    const [r, g, b] = rgbOf(h).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export function contrastOf(a, b) {
+    const [x, y] = [luminance(a), luminance(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const legible = (c, toward, ground) => {
+    for (let k = 0; k < 1; k += 0.1) {
+        const m = mixed(c, toward, k);
+        if (contrastOf(m, ground) >= 4.5) return m;
+    }
+    return toward;
+};
+export function panelColours({ background: bg, foreground: fg, blue }) {
+    const light = contrastOf(bg, '#000000') >= contrastOf(bg, '#ffffff');
+    const hover = mixed(bg, fg, 0.1);
+    const text = legible(fg, light ? '#000000' : '#ffffff', hover);
+    return {
+        scheme: light ? 'light' : 'dark', bg, bar: mixed(bg, fg, 0.05), hover, line: mixed(bg, fg, 0.25), text,
+        muted: legible(mixed(bg, fg, 0.6), text, hover), off: mixed(bg, fg, 0.4), accent: legible(blue, text, hover),
     };
 }
 // A change of the grid's measure (font, size, line height, weight, padding) is laid out once the
@@ -3661,8 +3710,7 @@ function terminal(frame, trip, early) {
     }
     function openFiles() {
         if (!listOn()) {
-            say(viewMode || stream === null || !stream.opened ? 'Files are not available here'
-                : 'Update Lem Engine on this machine to browse its files');
+            say(noFilesNote(!viewMode && stream !== null && stream.opened, stream?.filesRestart === true));
             return;
         }
         if (!filesOpen()) {
@@ -5335,6 +5383,11 @@ function terminal(frame, trip, early) {
         document.documentElement.style.backgroundColor = l.theme.background;
         document.body.style.backgroundColor = l.theme.background;
         document.body.classList.add('lem-looked');
+        const { scheme, ...colours } = panelColours(l.theme);
+        for (const [name, c] of Object.entries(colours)) filesPanel.style.setProperty(`--files-${name}`, c);
+        filesPanel.style.colorScheme = scheme;
+        filesPanel.style.setProperty('--files-font', l.fontFamily);
+        filesPanel.style.setProperty('--files-size', `${Math.min(16, Math.max(12, l.size ?? FONT.desktop))}px`);
         if (String(was.colours) !== String(l.colours)) tellColours();
         if (settle && was.fontFamily === l.fontFamily && was.fontWeight === l.fontWeight && was.lineHeight === l.lineHeight
             && was.size === l.size && was.pad === l.pad) return;
@@ -5534,6 +5587,7 @@ function terminal(frame, trip, early) {
                     stream.read = !viewMode && synRead(f.payload);
                     stream.list = stream.read && synList(f.payload);
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
+                    stream.filesRestart = !viewMode && synFilesRestart(f.payload);
                 }
                 stream.opened = true;
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);

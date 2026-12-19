@@ -110,6 +110,10 @@ func runEngine(stderr io.Writer) int {
 			}
 			return false
 		},
+		AgentView: func() bool {
+			a := engine.Load()
+			return a != nil && a.AgentView()
+		},
 		Store: store, Opened: opened, Journal: journal,
 		EngineUID:     uint32(os.Getuid()),
 		EngineVersion: runningVersion,
