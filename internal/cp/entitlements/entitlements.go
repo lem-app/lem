@@ -49,6 +49,9 @@ type Entitlements struct {
 	RelayBytes int64 // per UTC month
 	// Its own pool, so that a shared app cannot spend what the user's own machines need.
 	SharedRelayBytes int64
+
+	// Never a plan's: only an override turns it on, for one account.
+	AgentView bool
 }
 
 type Kind int
@@ -111,9 +114,14 @@ var Keys = []Key{
 	key("relay", Bytes, "relay to their own machines per UTC month (to cut a user, set relay_shared too)", func(e *Entitlements) *int64 { return &e.RelayBytes }),
 	key("relay_shared", Bytes, "relay for what is shared with them per UTC month",
 		func(e *Entitlements) *int64 { return &e.SharedRelayBytes }),
+	{Name: agentViewKey, Kind: Switch, Doc: "agent view (set per user, never by a plan)",
+		get: func(e *Entitlements) int64 { return boolInt(e.AgentView) },
+		set: func(e *Entitlements, v int64) { e.AgentView = v == 1 }},
 }
 
 func (k Key) IsRelay() bool { return k.Name == relayKey || k.Name == sharedRelayKey }
+
+func (k Key) IsAgentView() bool { return k.Name == agentViewKey }
 
 func boolInt(b bool) int64 {
 	if b {
@@ -258,10 +266,10 @@ func Unconfigured(relay int64) Entitlements {
 }
 
 func (e Entitlements) PlanValues() map[string]string {
-	out := make(map[string]string, len(Keys)-2)
+	out := make(map[string]string, len(Keys)-3)
 	for _, k := range Keys {
 		switch {
-		case k.IsRelay():
+		case k.IsRelay(), k.IsAgentView():
 		case k.Kind == Days:
 			out[k.Name] = strconv.FormatInt(k.Get(e), 10) // Format's "30d" is for people
 		default:
@@ -277,6 +285,7 @@ func KnownPlan(plan string) bool { return plan == Free }
 const (
 	relayKey       = "relay"
 	sharedRelayKey = "relay_shared"
+	agentViewKey   = "agent_view"
 )
 
 func parsePlan(name string, values map[string]string, relay, shared int64) (Entitlements, error) {
@@ -289,17 +298,19 @@ func parsePlan(name string, values map[string]string, relay, shared int64) (Enti
 			errs = append(errs, fmt.Errorf("plans.%s.relay: the relay allowance is turn.allowance, not a plan's", name))
 		} else if k == sharedRelayKey {
 			errs = append(errs, fmt.Errorf("plans.%s.relay_shared: the shared relay allowance is turn.shared_allowance, not a plan's", name))
+		} else if k == agentViewKey {
+			errs = append(errs, fmt.Errorf("plans.%s.agent_view: it is set per user (admin entitle), not by a plan", name))
 		} else if _, ok := KeyByName(k); !ok {
 			errs = append(errs, fmt.Errorf("plans.%s.%s: no such limit (keys: %s)", name, k, KeyNames()))
 		}
 	}
 	for _, k := range Keys {
-		if k.IsRelay() {
+		if k.IsRelay() || k.IsAgentView() {
 			continue
 		}
 		s, ok := values[k.Name]
 		if !ok {
-			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay and relay_shared", name, k.Name))
+			errs = append(errs, fmt.Errorf("plans.%s.%s is missing: a plan names every limit but relay, relay_shared and agent_view", name, k.Name))
 			continue
 		}
 		v, err := k.Parse(s)
@@ -374,6 +385,22 @@ func (l *Lookup) For(ctx context.Context, userID string) (Entitlements, error) {
 		return Entitlements{}, err
 	}
 	return l.resolve(rows), nil
+}
+
+// The one answer to whether the agent view is on for an account. Off when it cannot be read: a
+// failed read must neither turn it on nor fail the sign-in or connection that asked.
+func (l *Lookup) AgentView(ctx context.Context, userID string) bool {
+	if l == nil {
+		return false
+	}
+	e, err := l.For(ctx, userID)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("entitlements: agent view not read; off", "user_id", userID, "err", err)
+		}
+		return false
+	}
+	return e.AgentView
 }
 
 func (l *Lookup) ForUsers(ctx context.Context, ids []string) (map[string]Entitlements, error) {

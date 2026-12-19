@@ -1672,6 +1672,18 @@ func (t *term) folder() (string, bool) {
 	return "", false
 }
 
+// has says whether process pid is in the shell's session, asked while the shell is not
+// collected: afterwards its number may lead another session.
+func (t *term) has(pid int) bool {
+	t.life.Lock()
+	defer t.life.Unlock()
+	if t.reaped {
+		return false
+	}
+	sid, err := unix.Getsid(pid)
+	return err == nil && sid == t.pid
+}
+
 // sweep sends sigs to every process of the shell's session, and returns how many there are;
 // not listed when the session cannot be listed, and then the signals go to the two process
 // groups the kernel names, the shell's and the foreground job's. Not ours when the shell has
