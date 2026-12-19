@@ -451,6 +451,42 @@ func TestRelayPortStillHeld(t *testing.T) {
 	got.Release()
 }
 
+// The same collision for the allocations made without the TURN client.
+func TestRelayRawPortStillHeld(t *testing.T) {
+	setup(t)
+	c := selfMinted(t, "turn.test:3478", "rawportheldzzzzz", 2*time.Minute)
+	a, err := allocate(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := a.sock.LocalAddr().(*net.UDPAddr).Port
+	a.Abandon()
+	same := func() (net.Conn, error) {
+		return (&net.Dialer{LocalAddr: &net.UDPAddr{Port: port}}).Dial("udp4", c.Server)
+	}
+	conn, err := same()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, code, err := rawAllocateOn(c, conn, "udp", 4, 17)
+	conn.Close()
+	if err != nil || code != int(stun.CodeAllocMismatch) {
+		t.Fatalf("on the port coturn holds: %d %v, want 437: the test plants nothing", code, err)
+	}
+	first := true
+	r, code, err := rawAllocateFrom(c, func() (net.Conn, error) {
+		if first {
+			first = false
+			return same()
+		}
+		return net.Dial("udp4", c.Server)
+	}, "udp", 4, 17)
+	if err != nil || code != 0 {
+		t.Fatalf("a raw allocation, given the port coturn holds first: %d %v", code, err)
+	}
+	r.Release()
+}
+
 func TestRelayPoolsApart(t *testing.T) {
 	setup(t)
 	b := aliceFor(t)

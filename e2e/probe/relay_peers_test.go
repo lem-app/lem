@@ -233,10 +233,36 @@ type rawRelay struct {
 
 // A refusal is its error code with a nil error and a nil relay.
 func rawAllocate(c relayCred, network string, family int, transport byte) (*rawRelay, int, error) {
-	conn, err := net.Dial(network+"4", c.Server)
-	if err != nil {
-		return nil, 0, err
+	return rawAllocateFrom(c, func() (net.Conn, error) { return net.Dial(network+"4", c.Server) }, network, family, transport)
+}
+
+// rawAllocateFrom steps around a port the server still holds, as allocateFrom does: a
+// connection answered 437 is kept open while another is tried, which so gets another port.
+func rawAllocateFrom(c relayCred, dial func() (net.Conn, error), network string, family int, transport byte) (*rawRelay, int, error) {
+	var held []net.Conn
+	defer func() {
+		for _, h := range held {
+			h.Close()
+		}
+	}()
+	for {
+		conn, err := dial()
+		if err != nil {
+			return nil, 0, err
+		}
+		r, code, err := rawAllocateOn(c, conn, network, family, transport)
+		if err == nil && code == 0 {
+			return r, 0, nil
+		}
+		held = append(held, conn)
+		if err != nil || code != int(stun.CodeAllocMismatch) || len(held) > userQuota {
+			return nil, code, err
+		}
 	}
+}
+
+// rawAllocateOn leaves conn to the caller where nothing was granted.
+func rawAllocateOn(c relayCred, conn net.Conn, network string, family int, transport byte) (*rawRelay, int, error) {
 	r := &rawRelay{conn: conn, stream: network == "tcp", user: c.User, pass: c.Pass}
 	fam := byte(0x01)
 	if family == 6 {
@@ -251,31 +277,25 @@ func rawAllocate(c relayCred, network string, family int, transport byte) (*rawR
 		var realm stun.Realm
 		var nonce stun.Nonce
 		if err := realm.GetFrom(m); err != nil {
-			conn.Close()
 			return nil, 0, fmt.Errorf("401 without a realm: %w", err)
 		}
 		if err := nonce.GetFrom(m); err != nil {
-			conn.Close()
 			return nil, 0, fmt.Errorf("401 without a nonce: %w", err)
 		}
 		r.realm, r.nonce = realm.String(), nonce.String()
 		m, err = r.do(stun.MethodAllocate, attrs...)
 	}
 	if err != nil {
-		conn.Close()
 		return nil, 0, err
 	}
 	if code := errCode(m); code != 0 {
-		conn.Close()
 		return nil, code, nil
 	}
 	var relayed stun.XORMappedAddress
 	if err := relayed.GetFromAs(m, stun.AttrXORRelayedAddress); err != nil {
-		conn.Close()
 		return nil, 0, fmt.Errorf("Allocate: no relayed address: %w", err)
 	}
 	if (relayed.IP.To4() != nil) != (family == 4) {
-		conn.Close()
 		return nil, 0, fmt.Errorf("asked for an IPv%d relay, got %s", family, relayed.IP)
 	}
 	r.Relayed, r.RelayedPort = relayed.IP, relayed.Port
