@@ -83,6 +83,14 @@ type message struct {
 	Session *Session        `json:"session,omitempty"`
 	Cut     bool            `json:"cut,omitempty"`
 	Event   json.RawMessage `json:"event,omitempty"`
+	// Of begin: what the plugin calls this conversation, repeated with each action, so that none
+	// asked for in one conversation is done in the next; and the actions it takes.
+	Conv uint64   `json:"conv,omitempty"`
+	Can  []string `json:"can,omitempty"`
+	Do   *action  `json:"do,omitempty"`
+	// Of outcome.
+	Re string `json:"re,omitempty"`
+	OK *bool  `json:"ok,omitempty"`
 }
 
 // Serve takes links on the socket until ctx ends.
@@ -355,6 +363,10 @@ var (
 func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bool) error {
 	// next is the account whose history is on its way, while cur is still the one shown.
 	var cur, next *session
+	down := newLink()
+	ended := make(chan struct{})
+	defer close(ended)
+	go s.act(c, down, same, ended)
 	defer func() {
 		for _, x := range []*session{next, cur} {
 			if x != nil {
@@ -382,7 +394,8 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bo
 		if err := decode(in.Bytes(), &m); err != nil {
 			return err
 		}
-		if m.V != 0 || m.Code != "" || m.T != "begin" && (m.N != 0 || m.Session != nil || m.Cut) || m.T != "event" && m.Event != nil {
+		if m.V != 0 || m.Do != nil || m.T != "begin" && (m.N != 0 || m.Session != nil || m.Cut || m.Conv != 0 || m.Can != nil) ||
+			m.T != "outcome" && (m.Code != "" || m.Re != "" || m.OK != nil) || m.T != "event" && m.Event != nil {
 			return errEvent
 		}
 		switch m.T {
@@ -394,7 +407,7 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bo
 			if next != nil {
 				next.end()
 			}
-			next = s.cfg.Hub.begin(term, *m.Session, m.Cut)
+			next = s.cfg.Hub.begin(term, down, m)
 		case "live":
 			if next == nil {
 				return errOrder
@@ -424,6 +437,11 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bo
 			if err := to.event(e); err != nil {
 				return err
 			}
+		case "outcome":
+			if !validID(m.Re) || m.OK == nil || *m.OK != (m.Code == "") || !*m.OK && !oneOf(m.Code, refusals...) {
+				return errEvent
+			}
+			s.cfg.Hub.outcome(term, down, outcome{Re: m.Re, OK: *m.OK, Code: m.Code})
 		default:
 			return errEvent
 		}
@@ -435,4 +453,25 @@ func (s *server) read(c net.Conn, in *bufio.Scanner, term string, same func() bo
 		return errTooLong
 	}
 	return nil
+}
+
+// act writes a link's actions until ended. One that cannot be written ends the link, and with it
+// the session its page was shown.
+func (s *server) act(c net.Conn, l *link, same func() bool, ended <-chan struct{}) {
+	for {
+		select {
+		case <-ended:
+			return
+		case line := <-l.out:
+			// Asked again for each: an action is not for whoever has the socket now.
+			if s.cfg.Hub.on() && same() {
+				_ = c.SetWriteDeadline(time.Now().Add(helloWait))
+				if _, err := c.Write(line); err == nil {
+					continue
+				}
+			}
+			_ = c.Close()
+			return
+		}
+	}
 }

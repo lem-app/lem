@@ -287,6 +287,11 @@ func TestTheLastLinkedIsShown(t *testing.T) {
 		t.Fatalf("after the second's start: %v", got)
 	}
 	one.say(msg("c", "hidden", true))
+	r.until("the first's word", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		return r.hub.terms[termA].sessions[0].byID["c"] != nil
+	})
 	two.say(msg("d", "shown", true))
 	if m := p.next(); m["text"] != "shown" {
 		t.Fatalf("of the one not shown: %v", m)
@@ -798,10 +803,15 @@ func TestRefusedHelperTriesAgain(t *testing.T) {
 	r := newRig(t, func(c *Config) { c.apart = false })
 	first := r.link(begin, live)
 	_, out, _ := runLink(t, r.sock, 0)
-	select {
-	case got := <-out:
-		t.Fatalf("told %q beside another's link", got)
-	case <-time.After(200 * time.Millisecond):
+	for end, waits := time.After(200*time.Millisecond), true; waits; {
+		select {
+		case got := <-out.all:
+			if got != `{"t":"alive"}` {
+				t.Fatalf("told %q beside another's link", got)
+			}
+		case <-end:
+			waits = false
+		}
 	}
 	_ = first.Close()
 	out.want(t, `{"t":"linked","n":`)
@@ -857,28 +867,34 @@ func TestNothingIsTakenWhileOff(t *testing.T) {
 }
 
 // told is what the helper tells the plugin.
-type told chan string
+type told struct{ all chan string }
 
 func (l told) Write(p []byte) (int, error) {
-	l <- strings.TrimSpace(string(p))
+	l.all <- strings.TrimSpace(string(p))
 	return len(p), nil
 }
 
 func (l told) want(t *testing.T, s string) {
 	t.Helper()
-	select {
-	case got := <-l:
-		if !strings.HasPrefix(got, s) {
-			t.Fatalf("the plugin was told %q, not %q", got, s)
+	for end := time.After(10 * time.Second); ; {
+		select {
+		case got := <-l.all:
+			if got == `{"t":"alive"}` {
+				continue
+			}
+			if !strings.HasPrefix(got, s) {
+				t.Fatalf("the plugin was told %q, not %q", got, s)
+			}
+			return
+		case <-end:
+			t.Fatalf("the plugin was never told %q", s)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatalf("the plugin was never told %q", s)
 	}
 }
 
 func runLink(t *testing.T, sock string, waiting int) (in *io.PipeWriter, out told, done chan struct{}) {
 	r, w := io.Pipe()
-	out, done = make(told, 64), make(chan struct{})
+	out, done = told{make(chan string, 1024)}, make(chan struct{})
 	go func() {
 		defer close(done)
 		Link{Socket: sock, Min: 5 * time.Millisecond, Max: 20 * time.Millisecond, Alive: 100 * time.Millisecond, Waiting: waiting}.Run(context.Background(), r, out)
@@ -940,6 +956,9 @@ func TestHungEngineNeverHoldsThePlugin(t *testing.T) {
 	sock := filepath.Join(shortDir(t), "s")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	hung := make(chan struct{})

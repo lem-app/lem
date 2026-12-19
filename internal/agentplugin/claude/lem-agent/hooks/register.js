@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Tells Lem's engine, on this machine, what this session says and does. It only watches: every
-// hook passes on what it was given, waits for nothing of Lem's, and a fault in here is kept
-// from Claude (quiet). With Lem gone, switched off or not answering, nothing is sent.
+// Tells Lem's engine, on this machine, what this session says and does, and does here what the
+// user asks for in Lem (act). Every hook only watches: it passes on what it was given, waits for
+// nothing of Lem's, and a fault in here is kept from Claude (quiet). With Lem gone, switched off or not answering, nothing is sent.
 //
 // A plugin cannot open a socket, so the engine is reached through a program of Lem's that is
 // started once, `lem agent-link`: one JSON object a line, both ways.
@@ -23,7 +23,12 @@ const MAX_RECENT = 50
 const MAX_HISTORY = 4 * 1024 * 1024
 const MAX_HISTORY_EVENTS = 4000
 // The helper says little: what comes down without an end is none of its lines.
-const MAX_LINE = 64 * 1024
+const MAX_LINE = 1024 * 1024
+const CAN = ['send', 'queue', 'interrupt']
+const MAX_QUEUED = 32
+// A helper says it is alive every 10 s: one that is silent for five of these looks hangs.
+const LOOK = 10000
+const MAX_SILENT = 5
 const MIN_WAIT = 4000
 const MAX_WAIT = 30000
 const WAITING_FOR = { 'permission prompt': 'permission', 'input needed': 'input' }
@@ -39,6 +44,9 @@ let wait = MIN_WAIT
 let link = 0
 let live = false
 let run = 0
+// Looks since the helper was last heard; null until it says it is alive, which an older one never
+// does.
+let silent = null
 
 let waiting = []
 let waitingSize = 0
@@ -53,6 +61,18 @@ const startedBy = new Map()
 // conversation only within words of Claude Code's own.
 let typed = []
 let state = { kind: 'state', status: 'idle' }
+
+// Which conversation this is: what was asked for in one is not done in the next.
+let conversation = 1
+// The main conversation's running turn, null for none.
+let turn = null
+// The user's messages from Lem that Claude has not taken yet, by the action that brought each,
+// and which of them wait for the turn's end.
+const mine = new Map()
+const queued = new Set()
+// The summaries Claude wrote of what it compacted, and whose summary is the next row.
+const summaries = new Set()
+let compacting = null
 
 function quiet(f) {
   try {
@@ -110,28 +130,40 @@ function emit(event) {
   if (live) send({ t: 'event', event })
 }
 
+// watch closes a helper that hangs; helper then starts another. It counts looks and not time, or a
+// computer that slept would find every helper silent.
+async function watch($, to) {
+  while (child === to) {
+    await $.clock.sleep(LOOK)
+    if (child === to && silent !== null && ++silent > MAX_SILENT) return $.process.close({ token: to.token })
+  }
+}
+
 async function helper($) {
   if (child || opening) return
   opening = true
   let code = 1
   const began = Date.now()
   try {
-    const mine = await $.process.open({ argv: HELPER })
-    child = mine
-    quiet(() => sender($, mine))
+    const it = await $.process.open({ argv: HELPER })
+    child = it
+    silent = null
+    quiet(() => sender($, it))
+    quiet(() => watch($, it))
     let rest = ''
     for (;;) {
-      const p = await $.process.read({ token: mine.token })
+      const p = await $.process.read({ token: it.token })
       if (p.exit) {
         code = p.exit.code
         break
       }
+      if (silent !== null) silent = 0
       if (p.stream === 'stderr') continue
       const lines = (rest + p.text).split('\n')
       rest = lines.pop()
       if (rest.length > MAX_LINE) {
         code = 0
-        await $.process.close({ token: mine.token })
+        await $.process.close({ token: it.token })
         break
       }
       for (const l of lines) quiet(() => heard($, JSON.parse(l)))
@@ -161,13 +193,66 @@ function heard($, m) {
     link = 0
     drop()
   }
+  if (m.t === 'alive') silent = 0
+  if (m.t === 'do') return act($, m)
+}
+
+// --- what the user asks for in Lem ---
+
+// act does one thing, once, and says how it ended: ok only when Claude has taken it. Nothing here
+// is tried again.
+async function act($, { conv, do: a }) {
+  const code = conv !== conversation ? 'gone' : a.do === 'interrupt' ? await interrupt($) : await submit($, a)
+  send({ t: 'outcome', re: a.id, ok: code === undefined, code })
+}
+
+async function interrupt($) {
+  const was = turn
+  if (was === null) return 'gone'
+  try {
+    await $.turn.abort({ turnId: was })
+  } catch {
+    // It had ended, or it goes on.
+    return turn === was ? 'failed' : 'gone'
+  }
+}
+
+async function submit($, { do: how, id, text }) {
+  // Claude Code refuses it from a plugin: it would be a command.
+  if (/^\s*\//.test(text)) return 'unsupported'
+  if (mine.size >= MAX_QUEUED) return 'busy'
+  mine.set(id, text)
+  let code
+  try {
+    const taken = $.prompt.submit(how === 'queue' ? { text, asUser: true } : { text, asUser: true, wait: false })
+    if (how === 'queue') {
+      queued.add(id)
+      tellQueue()
+    }
+    const r = await taken
+    // Claude Code's words for a session that was stopped with Esc, before this came or while it
+    // waited.
+    if (typeof r.drop === 'string') code = /session was stopped|removed from the queue/.test(r.drop) ? 'stopped' : 'failed'
+  } catch {
+    code = 'unknown'
+  }
+  mine.delete(id)
+  if (queued.delete(id)) tellQueue()
+  return code
+}
+
+function tellQueue() {
+  const queue = [...queued].map(id => ({ id, text: mine.get(id).slice(0, 1000) }))
+  state = { ...state, queue: queue.length ? queue : undefined }
+  emit(state)
 }
 
 // --- the session from its start ---
 
 async function begin($) {
   if (!link) return
-  const mine = ++run
+  const my = ++run
+  const conv = conversation
   const before = state
   live = false
   const [id, version, cwd, model, info, read] = await Promise.all([
@@ -176,7 +261,7 @@ async function begin($) {
   const rows = Array.isArray(read) ? read : []
   const history = []
   await addRows($, history, rows, undefined, 0)
-  if (mine !== run || !link) return
+  if (my !== run || !link) return
   // What a hook heard while all this was read is newer.
   if (state === before) {
     if (info && info.state) state = stateOf(info.state)
@@ -191,7 +276,7 @@ async function begin($) {
     if (result) history.push(result)
   }
   const last = newest(history)
-  send({ t: 'begin', n: link, session: { agent: 'claude-code', version: String(version.version).slice(0, 80), id: name(id), cwd }, cut: rows.length >= MAX_ROWS || last.length < history.length })
+  send({ t: 'begin', n: link, session: { agent: 'claude-code', version: String(version.version).slice(0, 80), id: name(id), cwd }, conv, can: CAN, cut: rows.length >= MAX_ROWS || last.length < history.length })
   live = true
   for (const e of last) emit(e)
   emit(state)
@@ -224,7 +309,7 @@ function bytes(text) {
 async function addRows($, out, rows, agent, depth) {
   for (const [i, row] of rows.entries()) {
     if (row.text && !(row.toolResults && row.toolResults.length) && !(row.role === 'user' && notTyped(row.text))) {
-      out.push(message(row.uuid || `h${depth}.${out.length}.${i}`, row.role, row.text, true, agent))
+      out.push(message(row.uuid || `h${depth}.${out.length}.${i}`, summaries.has(row.uuid) ? 'summary' : row.role, row.text, true, agent))
     }
     for (const use of row.toolUses || []) {
       const answered = use.text !== undefined
@@ -288,7 +373,7 @@ function isHunk(h) {
 }
 
 function stateOf(s) {
-  return { kind: 'state', status: s.status, waiting_for: s.status === 'waiting' ? WAITING_FOR[s.waitingFor] || 'dialog' : undefined, model: state.model }
+  return { kind: 'state', status: s.status, waiting_for: s.status === 'waiting' ? WAITING_FOR[s.waitingFor] || 'dialog' : undefined, model: state.model, queue: state.queue }
 }
 
 // item sends one that began or changed, whole, and keeps it.
@@ -305,6 +390,22 @@ function item(event) {
     }
   }
   emit(event)
+}
+
+function textOf(m) {
+  return m.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
+}
+
+// A compaction appends its mark, then Claude's own summary as if the user had written it.
+function compaction(e, m) {
+  if (m.type === 'system') {
+    if (m.name === 'compact_boundary') compacting = { agent: e.agentId }
+    return
+  }
+  if (m.type !== 'user' || !compacting || compacting.agent !== e.agentId) return
+  compacting = null
+  summaries.add(e.uuid)
+  item(message(e.uuid, 'summary', textOf(m), true, whose(e.agentId)))
 }
 
 function settle(e) {
@@ -355,9 +456,11 @@ export function register(on) {
 
   // A conversation that was cleared, or left for another: the program goes on with the next.
   on('session.load', async ($, e, next) => {
+    conversation++
     const r = await next(e)
     quiet(() => {
       recent.clear()
+      summaries.clear()
       $.clock.after(0, () => quiet(() => begin($)))
     })
     return r
@@ -382,12 +485,18 @@ export function register(on) {
     const r = await next(e)
     quiet(() => {
       const m = e.message
+      if (e.door === 'compaction') return compaction(e, m)
       if (e.door !== 'prompt' && e.door !== 'delivery') return
-      let text = m.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
-      if (m.type === 'attachment') text = m.name === 'queued_command' && e.origin.kind === 'composer' ? typed.find(t => text.includes(t)) : ''
-      else if (m.type !== 'user' || m.isMeta || notTyped(text)) return
-      typed = typed.filter(t => t !== text)
-      if (text) item(message(e.uuid, 'user', text, true, whose(e.agentId), e.origin.kind === 'composer' ? 'terminal' : 'other'))
+      const source = e.origin.kind === 'composer' ? 'terminal' : e.origin.kind === 'plugin' && e.origin.name === 'lem-agent' ? 'lem' : 'other'
+      let text = textOf(m)
+      if (m.type === 'attachment') {
+        const sent = source === 'terminal' ? typed : source === 'lem' ? [...mine.values()] : []
+        // The longest: the words of one message may be in another.
+        const words = text
+        text = m.name === 'queued_command' ? sent.filter(t => words.includes(t)).sort((a, b) => b.length - a.length)[0] : ''
+      } else if (m.type !== 'user' || m.isMeta || notTyped(text)) return
+      if (source === 'terminal') typed = typed.filter(t => t !== text)
+      if (text) item(message(e.uuid, 'user', text, true, whose(e.agentId), source))
     })
     return r
   })
@@ -429,7 +538,13 @@ export function register(on) {
     return r
   })
 
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) turn = e.turnId
+    return next(e)
+  })
+
   on('turn.complete', ($, e, next) => {
+    if (e.turnId === turn) turn = null
     quiet(() => stopTools(e.agentId))
     return next(e)
   })

@@ -15,11 +15,11 @@ async function claude(o = {}) {
   register((name, f) => { hooks[name] = f })
   const pieces = []
   let read
-  const c = { sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
+  const c = { submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
   c.say = p => (read ? (read(p), (read = null)) : pieces.push(p))
   c.hear = m => c.say({ stream: 'stdout', text: JSON.stringify(m) + '\n' })
   const $ = {
-    clock: { after: (ms, f) => c.waits.push(ms) && setTimeout(f, o.fast ? ms / 1000 : ms).unref(), sleep: ms => new Promise(r => setTimeout(r, ms).unref()) },
+    clock: { after: (ms, f) => c.waits.push(ms) && setTimeout(f, o.fast ? ms / 1000 : ms).unref(), sleep: ms => new Promise(r => setTimeout(r, o.fast ? ms / 1000 : ms).unref()) },
     process: {
       open: async () => {
         c.opened++
@@ -36,6 +36,8 @@ async function claude(o = {}) {
         c.sending--
       },
     },
+    prompt: { submit: a => (c.submitted.push(a), c.submits(a)) },
+    turn: { abort: async a => { c.aborted.push(a.turnId); if (c.noAbort) throw new Error('no turn is running') } },
     session: {
       id: async () => c.id, version: async () => ({ version: '2.1.353' }), cwd: async () => '/w', model: async () => 'm1',
       info: async () => ({ state: c.state }),
@@ -87,7 +89,7 @@ test('the history is sent first, a subagent’s behind its call', async () => {
   c.agents.ag2 = [{ role: 'assistant', text: 'deep', toolUses: [], uuid: 'd1' }]
   await c.start()
   await c.link(3)
-  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, cut: false })
+  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt'], cut: false })
   assert.deepEqual(c.sent.at(-1), { t: 'live' })
   assert.deepEqual(c.events().map(e => [e.kind, e.id, e.agent]), [
     ['message', 'u1', undefined], ['message', 'a1', undefined], ['tool', 'toolu_1', undefined],
@@ -272,7 +274,7 @@ test('what another tool calls a patch is none', async () => {
 test('a helper that writes without end is closed, and no other started', async () => {
   const c = await claude()
   await c.start()
-  for (let i = 0; i < 5; i++) c.say({ stream: 'stdout', text: 'x'.repeat(20000) })
+  for (let i = 0; i < 5; i++) c.say({ stream: 'stdout', text: 'x'.repeat(300000) })
   await settled()
   assert.deepEqual([c.closed, c.opened], [1, 1])
 })
@@ -405,3 +407,153 @@ test('a patch that does not fit is left out', async () => {
   const e = c.events().at(-1)
   assert.ok(e.kind === 'result' && e.patch === undefined && e.cut)
 })
+
+// --- what the user asks for in Lem ---
+
+async function acting(o) {
+  const c = await claude(o)
+  await c.start()
+  await c.link()
+  c.sent.length = 0
+  c.do = (id, how, text, conv = 1) => c.hear({ t: 'do', conv, do: { do: how, id, text } })
+  c.outcomes = () => c.sent.filter(m => m.t === 'outcome').map(m => [m.re, m.ok, m.code])
+  c.queue = () => (c.events().filter(e => e.kind === 'state').at(-1).queue || []).map(q => [q.id, q.text])
+  return c
+}
+
+test('a message goes to Claude as the user’s bare words, once, and is ok when taken', async () => {
+  const c = await acting()
+  const go = []
+  c.submits = a => new Promise(r => go.push(() => r({ text: a.text })))
+  c.do('p1', 'send', ' two  spaces\n<b>')
+  c.do('p2', 'queue', 'later')
+  await settled()
+  assert.deepEqual(c.submitted, [{ text: ' two  spaces\n<b>', asUser: true, wait: false }, { text: 'later', asUser: true }])
+  assert.deepEqual(c.outcomes(), [])
+  assert.deepEqual(c.queue(), [['p2', 'later']])
+  go[0]()
+  await settled()
+  assert.deepEqual(c.outcomes(), [['p1', true, undefined]])
+  // What waits is still told when Claude says how it stands.
+  await c.run('session.state', { status: 'busy' })
+  await settled()
+  assert.deepEqual(c.queue(), [['p2', 'later']])
+  go[1]()
+  await settled()
+  assert.deepEqual(c.outcomes(), [['p1', true, undefined], ['p2', true, undefined]])
+  assert.deepEqual(c.queue(), [])
+  assert.equal(c.submitted.length, 2)
+  assert.equal(c.fromHook, 0)
+})
+
+test('what Claude does not take is never said to be sent', async () => {
+  const c = await acting()
+  for (const [i, [drop, code]] of [
+    ['the session was stopped and nobody has sent input since', 'stopped'], ['the prompt was removed from the queue before it ran', 'stopped'],
+    ['a hook said no', 'failed'], [null, 'unknown'],
+  ].entries()) {
+    c.submits = async () => { if (drop === null) throw new Error('x'); return { drop } }
+    c.do('p' + i, i % 2 ? 'queue' : 'send', 'x')
+    await settled()
+    assert.deepEqual(c.outcomes().at(-1), ['p' + i, false, code])
+  }
+  c.do('cmd', 'send', ' /clear')
+  await settled()
+  assert.deepEqual(c.outcomes().at(-1), ['cmd', false, 'unsupported'])
+  assert.equal(c.submitted.length, 4)
+})
+
+test('an interrupt stops the main turn that runs, and says when there is none', async () => {
+  const c = await acting()
+  c.do('i1', 'interrupt')
+  await c.run('turn.start', { turnId: 'sub', agentId: 'A', text: '' })
+  await settled()
+  c.do('i2', 'interrupt')
+  await settled()
+  assert.deepEqual([c.outcomes(), c.aborted], [[['i1', false, 'gone'], ['i2', false, 'gone']], []])
+  await c.run('turn.start', { turnId: 't1', text: 'x' })
+  await c.run('turn.complete', { turnId: 'sub', agentId: 'A' })
+  c.do('i3', 'interrupt')
+  await settled()
+  assert.deepEqual([c.outcomes().at(-1), c.aborted], [['i3', true, undefined], ['t1']])
+  c.noAbort = true
+  c.do('i4', 'interrupt')
+  await settled()
+  assert.deepEqual(c.outcomes().at(-1), ['i4', false, 'failed'])
+  await c.run('turn.complete', { turnId: 't1' })
+  c.do('i5', 'interrupt')
+  await settled()
+  assert.deepEqual([c.outcomes().at(-1), c.aborted.length], [['i5', false, 'gone'], 2])
+})
+
+// Planted: the conversation is cleared, or left for another, after the user pressed. What was
+// meant for the one before is not done in the next.
+test('what was asked in one conversation is not done in the next', async () => {
+  const c = await acting()
+  await c.run('session.load', { messages: [] }, async () => { c.do('p1', 'send', 'x'); await settled(); return { id: 's2' } })
+  c.do('p2', 'send', 'x')
+  await settled()
+  assert.deepEqual([c.outcomes(), c.submitted], [[['p1', false, 'gone'], ['p2', false, 'gone']], []])
+  assert.equal(c.sent.findLast(m => m.t === 'begin').conv, 2)
+  c.do('p3', 'send', 'x', 2)
+  await settled()
+  assert.deepEqual(c.outcomes().at(-1), ['p3', true, undefined])
+})
+
+test('only so many messages wait', async () => {
+  const c = await acting()
+  c.submits = () => new Promise(() => {})
+  for (let i = 0; i < 33; i++) c.do('p' + i, 'queue', 'x'.repeat(2000))
+  await settled()
+  assert.deepEqual([c.submitted.length, c.outcomes()], [32, [['p32', false, 'busy']]])
+  assert.ok(c.queue().length === 32 && c.queue()[0][1].length === 1000)
+})
+
+test('a message from Lem is shown as one, also in a running turn, and another’s is not', async () => {
+  const c = await acting()
+  c.submits = () => new Promise(() => {})
+  c.do('p1', 'send', 'yes')
+  c.do('p2', 'send', 'yes please')
+  await settled()
+  const row = (uuid, name, text) => ({ door: 'delivery', uuid, origin: { kind: 'plugin', name, asUser: true }, message: { type: 'attachment', name: 'queued_command', content: [{ type: 'text', text }] } })
+  await c.run('session.append', row('d1', 'lem-agent', '<system-reminder>The user sent:\nyes please\n</system-reminder>'))
+  await c.run('session.append', row('d2', 'lem-agent', '<system-reminder>The user sent:\nyes\n</system-reminder>'))
+  await c.run('session.append', row('d3', 'other', 'yes'))
+  const prompt = (uuid, name) => ({ door: 'prompt', uuid, origin: { kind: 'plugin', name, asUser: true }, message: { type: 'user', content: [{ type: 'text', text: 'hi' }] } })
+  await c.run('session.append', prompt('u1', 'lem-agent'))
+  await c.run('session.append', prompt('u2', 'another'))
+  await settled()
+  assert.deepEqual(c.events().filter(e => e.role === 'user').map(e => [e.id, e.text, e.source]), [['d1', 'yes please', 'lem'], ['d2', 'yes', 'lem'], ['u1', 'hi', 'lem'], ['u2', 'hi', 'other']])
+})
+
+test('Claude’s summary is not the user’s message', async () => {
+  const c = await acting()
+  const row = (uuid, type, text, o) => ({ door: 'compaction', uuid, origin: { kind: 'engine' }, message: { type, content: [{ type: 'text', text }], ...o } })
+  await c.run('session.append', row('k0', 'user', 'kept'))
+  await c.run('session.append', row('b', 'system', 'Conversation compacted', { name: 'compact_boundary' }))
+  await c.run('session.append', { ...row('k1', 'user', 'another’s'), agentId: 'A' })
+  await c.run('session.append', row('s', 'user', 'This session is being continued'))
+  await c.run('session.append', row('k2', 'user', '<local-command-stdout>Compacted</local-command-stdout>'))
+  await settled()
+  assert.deepEqual(c.events().filter(e => e.kind === 'message').map(e => [e.id, e.role, e.source]), [['s', 'summary', undefined]])
+  c.rows = [{ role: 'user', text: 'This session is being continued', toolUses: [], uuid: 's' }, { role: 'user', text: 'mine', toolUses: [], uuid: 'u' }]
+  c.sent.length = 0
+  await c.link(2)
+  assert.deepEqual([...new Set(c.events().filter(e => e.kind === 'message').map(e => e.id + ' ' + e.role))], ['s summary', 'u user'])
+})
+
+// Planted: the helper hangs. Only one that has said it is alive is held to it.
+for (const [what, alive, closed] of [['hangs', true, 1], ['of before, that never says it is alive', false, 0]]) {
+  test(`a helper that ${what}`, async () => {
+    const c = await claude({ fast: true })
+    await c.start()
+    await c.link()
+    for (let i = 0; i < 12; i++) {
+      if (alive) c.hear({ t: 'alive' })
+      await new Promise(r => setTimeout(r, 10))
+    }
+    assert.equal(c.closed, 0)
+    await new Promise(r => setTimeout(r, 150))
+    assert.ok(closed ? c.closed > 0 : c.closed === 0)
+  })
+}

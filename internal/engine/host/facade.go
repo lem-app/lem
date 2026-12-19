@@ -81,8 +81,10 @@ type FileRead interface {
 }
 
 // AgentRead is a page's reading of a terminal's agent: whole lines of JSON, until an error.
+// Do takes one line of the page's: an action, answered among the lines.
 type AgentRead interface {
 	Next() ([]byte, error)
+	Do(line []byte) error
 	Done() <-chan struct{}
 	Close()
 }

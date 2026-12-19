@@ -59,6 +59,10 @@ type item struct {
 type session struct {
 	h    *Hub
 	term string
+	link *link
+	// What the plugin calls the conversation, and the actions it takes in it.
+	conv uint64
+	can  []string
 
 	// Its history is whole, and pages may read it.
 	live  bool
@@ -99,10 +103,15 @@ func (t *terminal) shown() *session {
 }
 
 // begin adds a session to a terminal: its history follows, then goLive.
-func (h *Hub) begin(term string, who Session, cut bool) *session {
+func (h *Hub) begin(term string, l *link, m message) *session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := &session{h: h, term: term, who: who, epoch: newEpoch(), cut: cut, byID: map[string]*item{}}
+	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: newEpoch(), cut: m.Cut, byID: map[string]*item{}}
+	for _, do := range actions {
+		if oneOf(do, m.Can...) {
+			s.can = append(s.can, do)
+		}
+	}
 	t := h.terminal(term)
 	t.sessions = append(t.sessions, s)
 	return s
@@ -153,6 +162,8 @@ func (s *session) goLive() error {
 // restart sends every page of the terminal session s from its start; nil for none.
 func (t *terminal) restart(s *session) {
 	for sub := range t.subs {
+		// The page takes what it asked for and had no answer to as not known.
+		clear(sub.waits)
 		sub.put(snapshot(s, "", 0), false)
 	}
 }
@@ -165,7 +176,7 @@ func snapshot(s *session, epoch string, seq uint64) []any {
 	if s == nil {
 		return []any{st, Event{Kind: "ready"}}
 	}
-	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
+	st.Epoch, st.Cut, st.Session, st.Can = s.epoch, s.cut, &s.who, s.can
 	st.Resumed = epoch == s.epoch && seq <= s.seq
 	if !st.Resumed {
 		seq = 0
@@ -306,7 +317,9 @@ type Sub struct {
 	lines []any
 	// How many lines at the front are a session's start, and the bytes of the rest.
 	first, behind int
-	err           error
+	// The page's actions that have no outcome yet, and the link each went to.
+	waits map[string]*link
+	err   error
 }
 
 // Subscribe opens a page's reading of terminal term, from what it was last sent: epoch "" for
@@ -315,7 +328,7 @@ func (h *Hub) Subscribe(term, epoch string, seq uint64) *Sub {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.terminal(term)
-	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{}}
 	t.subs[sub] = struct{}{}
 	sub.put(snapshot(t.shown(), epoch, seq), false)
 	return sub
