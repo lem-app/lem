@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, paneHead, pressChrome, resourceFrame, watchCsp } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, workspace } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
@@ -619,6 +619,28 @@ for (const [name, held] of Object.entries(HELD)) {
     await expect.poll(() => typed(t0)).toMatch(/^\x1b\[0n\x1b\[\?[\d;]+c$/);
   });
 }
+
+test('behind the conversation, Insert path types nothing and says so; an Enter held on Open terminal is no answer', async ({ page }) => {
+  await agent.session();
+  await agent.say(...STORY);
+  const f = await opened(page);
+  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await menusSettled(page);
+  const t0 = Date.now();
+  await f.getByRole('button', { name: 'More: README.md', exact: true }).click();
+  await f.getByRole('button', { name: 'Insert path', exact: true }).click();
+  await expect(f.locator('.lem-note')).toHaveText('Open the terminal to insert a path');
+  await f.getByRole('button', { name: 'Close files' }).click();
+  await asking(f);
+  await f.getByRole('button', { name: 'Open terminal' }).focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter');
+  await page.waitForTimeout(200);
+  expect(await typed(t0)).toBe('');
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => typed(t0)).toBe('\r');
+});
 
 test('a program is told that the terminal lost the focus, though the keys are held by then', async ({ page }) => {
   await agent.session();
