@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NARROW_QUERY } from '@/lib/viewport';
 import {
   MENU_SETTLE_MS,
   MenuButton,
   closeMenus,
   menusSettled,
   placeMenu,
+  placeSubmenu,
   useMenuOpen,
   useMenuShield,
 } from './menu';
@@ -43,6 +45,21 @@ describe('placeMenu', () => {
   it('moved right to stay inside the window at the left edge, left at the right edge', () => {
     expect(placeMenu(at(10, 100), 200, 100, 1440, 900).left).toBe(8);
     expect(placeMenu(at(1430, 100, 24), 200, 100, 1440, 900).left).toBe(1440 - 8 - 200);
+  });
+});
+
+describe('placeSubmenu', () => {
+  it('on the right of the menu, level with its row; on the left, and moved up, where that has no room', () => {
+    expect(placeSubmenu({ top: 200 }, { left: 100, right: 260 }, 160, 200, 1440, 900)).toEqual({
+      left: 260,
+      top: 196,
+      maxHeight: 884,
+    });
+    expect(placeSubmenu({ top: 800 }, { left: 1200, right: 1400 }, 160, 200, 1440, 900)).toEqual({
+      left: 1040,
+      top: 692,
+      maxHeight: 884,
+    });
   });
 });
 
@@ -186,6 +203,124 @@ describe('MenuButton', () => {
       expect(screen.getByRole('menu').parentElement).toBe(fs);
     } finally {
       Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+    }
+  });
+});
+
+describe('a submenu', () => {
+  const setup = () => {
+    const picked = vi.fn();
+    render(
+      <MenuButton
+        aria-label="More"
+        menuLabel="More: shell"
+        items={[
+          { label: 'Rename…', onSelect: () => undefined },
+          {
+            label: 'Move',
+            items: [
+              { label: 'Move left', onSelect: picked },
+              { label: 'Move right', onSelect: () => undefined },
+            ],
+          },
+          { label: 'Close pane', onSelect: () => undefined },
+        ]}
+      >
+        …
+      </MenuButton>,
+    );
+    const button = screen.getByRole('button', { name: 'More' });
+    fireEvent.click(button);
+    return { picked, button };
+  };
+  const item = (name: string) => screen.getByRole('menuitem', { name });
+  const sub = () => screen.queryByRole('menu', { name: 'Move' });
+  const focused = () => document.activeElement?.textContent;
+  const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key });
+  const enter = (el: Element, pointerType = 'mouse') => {
+    const e = new MouseEvent('pointerover', { bubbles: true });
+    Object.defineProperty(e, 'pointerType', { value: pointerType });
+    fireEvent(el, e);
+  };
+
+  it('by pointer: a hover or a click opens it, another row closes it, an item in it closes all and acts', async () => {
+    const { picked, button } = setup();
+    expect(item('Move').getAttribute('aria-expanded')).toBe('false');
+    enter(item('Move'));
+    await waitFor(() => expect(sub()).not.toBeNull());
+    expect(item('Move').getAttribute('aria-expanded')).toBe('true');
+    expect(focused()).toBe('Move');
+    // Across another row on the way into it: it stays.
+    enter(item('Close pane'));
+    enter(item('Move left'));
+    await wait(250);
+    expect(sub()).not.toBeNull();
+    enter(item('Rename…'));
+    await waitFor(() => expect(sub()).toBeNull());
+    // A finger has no hover: its tap opens it.
+    enter(item('Move'), 'touch');
+    await wait(250);
+    expect(sub()).toBeNull();
+    fireEvent.click(item('Move'));
+    expect(focused()).toBe('Move left');
+    // A press inside it is not a press outside the menu.
+    fireEvent.pointerDown(item('Move left'));
+    fireEvent.pointerUp(item('Move left'));
+    fireEvent.click(item('Move left'));
+    expect(picked).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('by keyboard: the right arrow goes in, the left arrow and Escape go back to its row, Escape again closes the menu', () => {
+    const { button } = setup();
+    press('ArrowRight');
+    expect(sub()).toBeNull();
+    press('ArrowDown');
+    for (const back of ['ArrowLeft', 'Escape']) {
+      press('ArrowRight');
+      expect(focused()).toBe('Move left');
+      press('ArrowDown');
+      press('ArrowDown');
+      expect(focused()).toBe('Move left');
+      press(back);
+      expect(sub()).toBeNull();
+      expect(focused()).toBe('Move');
+    }
+    press('Escape');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('on a phone it takes the menu’s place, with Back on top; a double tap picks nothing in it', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    try {
+      const { picked } = setup();
+      const rows = () =>
+        within(screen.getByRole('menu'))
+          .getAllByRole('menuitem')
+          .map((e) => e.textContent);
+      fireEvent.click(item('Move'));
+      expect(rows()).toEqual(['Back', 'Move left', 'Move right']);
+      expect(focused()).toBe('Back');
+      fireEvent.click(item('Move left'), { detail: 2 });
+      expect(picked).not.toHaveBeenCalled();
+      fireEvent.click(item('Back'));
+      expect(rows()).toEqual(['Rename…', 'Move', 'Close pane']);
+      expect(focused()).toBe('Move');
+      fireEvent.click(item('Move'));
+      press('Escape');
+      expect(focused()).toBe('Move');
+      fireEvent.click(item('Move'));
+      fireEvent.click(item('Move left'), { detail: 1 });
+      expect(picked).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('menu')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
