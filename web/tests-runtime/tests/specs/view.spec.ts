@@ -321,6 +321,8 @@ test('a link in a view shows its target and opens only when asked', async ({ pag
   await expect(f.locator('#terminal')).toHaveAttribute('title', 'https://evil.test/landing\nCtrl+click to open');
   await link.click();
   await expect(ask).toBeVisible();
+  // Open answers only once the question has been there for half a second.
+  await page.waitForTimeout(600);
   const popup = context.waitForEvent('page');
   await ask.getByRole('button', { name: 'Open' }).click();
   const p = await popup;
