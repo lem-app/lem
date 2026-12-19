@@ -201,15 +201,24 @@ test('long messages are drawn a few at a time, as the view opens and as it is sc
   await agent.say(...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}\n\n${long}`)));
   const f = await terminal(page);
   await activateFrame(page, f);
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  // All that is ever drawn: what is too far is taken away again before a frame shows it.
+  await f.evaluate(() => {
+    const w = window as unknown as { drawn: number };
+    w.drawn = 0;
+    new MutationObserver((l) => { for (const m of l) w.drawn += m.addedNodes.length; }).observe(document.querySelector('.lem-agent-units')!, { childList: true });
+  });
+  const drawn = () => f.evaluate(() => (window as unknown as { drawn: number }).drawn);
   await layoutButton(f, 'Agent').click();
   await expect(units(f).last()).toContainText('message 59');
-  expect(await units(f).count()).toBeLessThanOrEqual(4);
+  await expect.poll(drawn).toBeGreaterThan(0);
+  expect(await drawn()).toBeLessThanOrEqual(4);
   await f.evaluate(() => {
     document.querySelector('.lem-agent-scroll')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
   });
   await expect(units(f).first()).toContainText('message 0');
   await expect(units(f).first()).toBeInViewport();
-  expect(await units(f).count()).toBeLessThanOrEqual(4);
+  expect(await drawn()).toBeLessThanOrEqual(8);
 });
 
 test('a conversation of 4,000 items opens at once, drawing only what is near', async ({ page }, info) => {
