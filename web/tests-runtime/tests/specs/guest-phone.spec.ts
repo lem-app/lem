@@ -54,7 +54,7 @@ const hitAt = (el: Locator) =>
     return at !== null && (at === n || n.contains(at));
   });
 
-/** After a resize the chrome steps aside 200 ms later, and WebKit then scrolls to the focused
+/** The chrome steps aside as the keyboard comes, and WebKit then scrolls to the focused
  * grid up to about 420 ms after; a box read or click aimed before that lands beside el. */
 async function settled(page: Page, el: Locator): Promise<void> {
   await expect

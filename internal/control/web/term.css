@@ -104,6 +104,8 @@ body:has(.lem-find:not([hidden])) .lem-notice { top: auto; bottom: 104px; }
     border: 0; border-radius: 4px; padding: 8px 14px; min-height: 36px; cursor: pointer;
 }
 .lem-link-offer .lem-link-target, .lem-file-offer .lem-link-target { word-break: break-all; font-family: Menlo, Monaco, "DejaVu Sans Mono", monospace; }
+/* However long the address, the question stays on the screen with its start and both buttons. */
+.lem-link-offer > span:first-child { max-height: 30vh; overflow-y: auto; }
 .lem-link-offer > span:last-child, .lem-file-offer > span:last-child { display: flex; flex: none; gap: 4px; }
 .lem-copy-offer button.lem-quiet { background: transparent; border: 1px solid #555; }
 
@@ -256,6 +258,7 @@ body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { displa
     flex: none; min-width: 36px; height: 36px; margin: 0; padding: 0 10px; border: 0; border-radius: 4px;
     font: 600 13px -apple-system, system-ui, sans-serif; color: #ddd; background: none; cursor: pointer;
 }
+.lem-viewer-bar button[hidden] { display: none; }
 .lem-viewer-bar button:last-child { font-size: 20px; font-weight: 400; }
 .lem-viewer-bar button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
 .lem-viewer-bar button:disabled { color: #666; cursor: default; }
@@ -280,6 +283,39 @@ body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { displa
 }
 .lem-viewer-plain { margin: 0; padding: 24px 16px; color: #aaa; }
 .lem-viewer-part { padding: 8px 16px 16px; }
+/* A file's document (markdown.js). Greys with alpha and the colour around it, so it fits a light or
+   a dark place. */
+.lem-viewer-body > .lem-md { padding: 16px 20px 32px; max-width: 800px; margin: 0 auto; box-sizing: border-box; }
+.lem-md { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.lem-md > :first-child { margin-top: 0; }
+.lem-md p, .lem-md ul, .lem-md ol, .lem-md pre, .lem-md blockquote, .lem-md-table { margin: 0 0 12px; }
+.lem-md h1, .lem-md h2, .lem-md h3, .lem-md h4, .lem-md h5, .lem-md h6 { margin: 20px 0 8px; font-size: 14px; line-height: 1.3; font-weight: 600; }
+.lem-md h1 { font-size: 22px; }
+.lem-md h2 { font-size: 18px; }
+.lem-md h3 { font-size: 16px; }
+.lem-md ul, .lem-md ol { padding-inline-start: 24px; }
+.lem-md li > ul, .lem-md li > ol { margin-bottom: 0; }
+.lem-md-task { list-style: none; }
+.lem-md-box { display: inline-block; width: 20px; margin-inline-start: -20px; }
+/* Stored order, as in the source: code reads as it runs. */
+.lem-md code {
+    padding: 1px 4px; border-radius: 4px; background: rgba(128, 128, 128, 0.2);
+    font: 13px/1.5 Menlo, Monaco, "DejaVu Sans Mono", monospace; direction: ltr; unicode-bidi: isolate-override;
+}
+.lem-md pre { padding: 8px 12px; border-radius: 6px; background: rgba(128, 128, 128, 0.15); overflow-x: auto; direction: ltr; }
+.lem-md pre code { display: block; width: max-content; min-width: 100%; padding: 0; background: none; white-space: pre; overflow-wrap: normal; tab-size: 4; }
+.lem-md blockquote { padding-inline-start: 12px; border-inline-start: 3px solid rgba(128, 128, 128, 0.5); opacity: 0.85; }
+.lem-md hr { margin: 20px 0; border: 0; border-top: 1px solid rgba(128, 128, 128, 0.4); }
+.lem-md-table { overflow-x: auto; }
+.lem-md table { border-collapse: collapse; overflow-wrap: normal; }
+.lem-md th, .lem-md td { padding: 4px 10px; border: 1px solid rgba(128, 128, 128, 0.4); text-align: start; vertical-align: top; }
+.lem-md .lem-md-right { text-align: right; }
+.lem-md .lem-md-center { text-align: center; }
+.lem-md-image { opacity: 0.7; }
+/* What a link says cannot turn round the text beside it. */
+.lem-md-link { color: var(--lem-md-link, #8ab4f8); text-decoration: underline; cursor: pointer; unicode-bidi: isolate; }
+/* The question a link in the document asks is over the viewer. */
+body:has(.lem-viewer:not([hidden])) .lem-link-offer { z-index: 21; }
 .lem-viewer-back { position: fixed; inset: 0; z-index: 19; background: rgba(0, 0, 0, 0.5); }
 .lem-viewer-back[hidden] { display: none; }
 @media (max-width: 599px) {

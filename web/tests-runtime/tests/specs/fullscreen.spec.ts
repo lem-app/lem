@@ -93,7 +93,13 @@ for (const [name, size] of Object.entries(SIZES)) {
     await noElementFullscreen(page);
     await page.setViewportSize(size);
     const f = await openTerminal(page);
-    await expect.poll(async () => (await measure(page, f)).grid?.rows ?? 0).toBeGreaterThan(0);
+    // Once the grid has its frame's size: the prompt can come while it still has xterm.js's first 24 rows.
+    await expect
+      .poll(async () => {
+        const { grid } = await measure(page, f);
+        return grid !== null && grid.cell > 0 && grid.vh - grid.bottom < grid.cell + 4;
+      })
+      .toBe(true);
     const before = (await measure(page, f)).grid?.rows ?? 0;
     await page.screenshot({ path: `${SHOTS}/fullscreen-terminal-${name}-normal.png` });
 

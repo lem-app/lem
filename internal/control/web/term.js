@@ -107,6 +107,9 @@ export function optionalAddon(term, make) {
     }
 }
 
+// How long the question a link asks must have been there before Open answers it.
+const LINK_ANSWER_MS = 500;
+
 export const ARM_MS = 1000;
 
 // Another frame can move the keys into a terminal with no act of the user's
@@ -758,6 +761,50 @@ export function viewOf(path, size, bytes, line = 0) {
     }
     if (text === null) return { kind: 'binary', text: `${byteSize(size)}, binary` };
     return { kind: 'text', ...shownLines(text, line) };
+}
+
+// Files with a second view: Markdown drawn as a document, JSON indented.
+const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
+const JSON_EXT = /\.json$/i;
+
+// JSON with a line for each value, or null where it is not JSON or would be over READ.viewMax.
+// Only white space outside strings changes: numbers, escapes, repeated keys and their order stay
+// as the file has them.
+export function prettyJson(text) {
+    try {
+        JSON.parse(text);
+        return indentJson(text);
+    } catch (e) {
+        // Not JSON, or nested or long past what the browser reads.
+        return null;
+    }
+}
+
+function indentJson(text) {
+    const out = [];
+    let size = 0;
+    let depth = 0;
+    const put = (s) => {
+        out.push(s);
+        size += s.length;
+    };
+    const line = () => put(`\n${'  '.repeat(Math.min(depth, 50))}`);
+    const TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],:]|[^\s"{}[\],:]+/g;
+    let before = '';
+    for (let m; (m = TOKEN.exec(text)) !== null;) {
+        const t = m[0];
+        const opened = before === '{' || before === '[';
+        if (t === '}' || t === ']') {
+            depth--;
+            if (!opened) line();
+        } else if (opened) line();
+        put(t === ':' ? ': ' : t);
+        if (t === '{' || t === '[') depth++;
+        else if (t === ',') line();
+        if (size > READ.viewMax) return null;
+        before = t;
+    }
+    return out.join('');
 }
 
 // A file's lines as they are stored: a control character, or one that reorders or hides text,
@@ -3392,9 +3439,12 @@ function terminal(frame, trip, early) {
         b.addEventListener('mousedown', (e) => e.preventDefault());
         return b;
     };
+    // Its label is the view a press gives; only a file with two has it.
+    const viewerToggle = viewerButton('Source');
+    viewerToggle.hidden = true;
     const viewerDownload = viewerButton('Download');
     const viewerClose = viewerButton('×', 'Close');
-    viewerBar.append(viewerName, viewerDownload, viewerClose);
+    viewerBar.append(viewerName, viewerToggle, viewerDownload, viewerClose);
     const viewerBody = document.createElement('div');
     viewerBody.className = 'lem-viewer-body';
     // The keys go to what scrolls, so the arrows and Page Up and Down move through the file.
@@ -3452,9 +3502,48 @@ function terminal(frame, trip, early) {
         code.append(mark);
         viewerBody.scrollTop = Math.max(0, at * lh - viewerBody.clientHeight / 3);
     };
+    // What draws each of the open file's two views.
+    let viewerViews = null;
+    const showView = (name) => {
+        viewer.dataset.view = name;
+        viewerToggle.textContent = name === 'source' ? 'Rendered' : 'Source';
+        viewerBody.scrollTop = 0;
+        viewerBody.scrollLeft = 0;
+        viewerViews[name]();
+    };
+    const noViews = () => {
+        viewerViews = null;
+        viewerToggle.hidden = true;
+        delete viewer.dataset.view;
+    };
+    viewerToggle.addEventListener('click', () => {
+        if (viewerViews === null) return;
+        showView(viewer.dataset.view === 'source' ? 'rendered' : 'source');
+        // What had them may be gone with the other view.
+        if (!viewer.contains(document.activeElement)) viewerKeys();
+    });
+    // A link in a document asks, with a mouse too: its text may name another address than its own.
+    const documentLink = (uri) => localLink(uri)?.href ?? safeLink(uri);
+    const openDocumentLink = (href, event) => {
+        if (event.isTrusted !== true) return;
+        askLink(href, localLink(href), event);
+        if (event.type === 'keydown' && !linkOffer.hidden) linkCancel.focus();
+    };
+    const showMarkdown = (markdown, text) => {
+        const md = markdown({ link: documentLink, open: openDocumentLink });
+        md.append(text);
+        viewerBody.replaceChildren(md.el);
+        if (!md.cut) return;
+        const part = document.createElement('p');
+        part.className = 'lem-viewer-plain lem-viewer-part';
+        part.textContent = 'Showing the start of the file';
+        viewerBody.append(part);
+    };
     function openFile(link) {
         if (!readOn()) return;
         closeFile(false);
+        noViews();
+        hideLink();
         if (!viewerOpen()) viewerHad = document.activeElement;
         viewerPath.textContent = link.path;
         viewer.setAttribute('aria-label', link.path);
@@ -3480,12 +3569,27 @@ function terminal(frame, trip, early) {
         viewing = r;
         r.done.then(async (v) => {
             const bytes = v.body === null ? null : new Uint8Array(await v.body.arrayBuffer());
+            // Asked for with the first document, not with every terminal. Without it, the source.
+            const md = MARKDOWN_EXT.test(v.path) && bytes !== null ? await import('./markdown.js').catch(() => null) : null;
             if (viewing !== r) return;
             viewing = null;
             const shown = viewOf(v.path, v.size, bytes, link.line);
             viewer.dataset.kind = shown.kind;
-            if (shown.kind === 'text') showLines(shown, link.line);
-            else plain(shown.text);
+            if (shown.kind !== 'text') {
+                plain(shown.text);
+                return;
+            }
+            const source = () => showLines(shown, link.line);
+            const text = new TextDecoder().decode(bytes);
+            const pretty = JSON_EXT.test(v.path) ? prettyJson(text) : null;
+            if (md === null && pretty === null) {
+                source();
+                return;
+            }
+            viewerViews = { source, rendered: md === null ? () => showLines(shownLines(pretty), 0) : () => showMarkdown(md.markdown, text) };
+            viewerToggle.hidden = false;
+            // A line that was asked for is a line of the source.
+            showView(md === null || link.line > 0 ? 'source' : 'rendered');
         }).catch((e) => {
             if (viewing !== r) return;
             viewing = null;
@@ -3502,6 +3606,8 @@ function terminal(frame, trip, early) {
         viewerBack.hidden = true;
         viewer.hidden = true;
         viewerBody.replaceChildren();
+        noViews();
+        hideLink();
         delete viewer.dataset.kind;
         delete viewer.dataset.path;
         // The keys go back where they were: find's field, or the grid.
@@ -3553,7 +3659,8 @@ function terminal(frame, trip, early) {
         if (e.key !== 'Escape') return;
         e.preventDefault();
         e.stopPropagation();
-        closeFile();
+        if (linkOffer.hidden) closeFile();
+        else hideLink();
     });
     // A path pressed with Ctrl (Cmd on a Mac), or tapped: the viewer opens at its line.
     function openPath(event, link) {
@@ -3936,19 +4043,40 @@ function terminal(frame, trip, early) {
         linkOffer.hidden = true;
         clearTimeout(linkTimer);
     };
+    let linkAt = 0;
     const offerLink = (href) => {
         linkHref = href;
         linkTarget.textContent = href;
         linkOffer.hidden = false;
+        // A long address scrolls in the line: its start, the host, is what is seen first.
+        linkLine.scrollTop = 0;
+        linkAt = performance.now();
         clearTimeout(linkTimer);
-        linkTimer = setTimeout(hideLink, 15000);
+        linkTimer = setTimeout(() => {
+            const had = linkOffer.contains(document.activeElement);
+            hideLink();
+            if (had && viewerOpen()) viewerKeys();
+        }, 15000);
     };
     linkOpen.addEventListener('click', () => {
+        // The second press of a double click on a link under the question is no answer to it.
+        if (performance.now() - linkAt < LINK_ANSWER_MS) return;
         const href = linkHref;
         hideLink();
         if (href !== null) window.open(href, '_blank', 'noopener,noreferrer');
+        if (viewerOpen()) viewerKeys();
     });
-    linkCancel.addEventListener('click', hideLink);
+    linkCancel.addEventListener('click', () => {
+        hideLink();
+        if (viewerOpen()) viewerKeys();
+    });
+    linkOffer.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !viewerOpen()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        hideLink();
+        viewerKeys();
+    });
 
     const findBar = document.createElement('div');
     findBar.className = 'lem-find';
@@ -5044,11 +5172,10 @@ function terminal(frame, trip, early) {
     // Safari's own pinch events: the page's zoom, cancelled.
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault());
 
-    let pending = 0;
     new ResizeObserver(() => {
-        cancelAnimationFrame(pending);
-        pending = requestAnimationFrame(refit);
-        // Not in the animation frame, which a hidden frame may not get.
+        // Before this paint: in the next animation frame, a grown frame would first show its bare
+        // background.
+        refit();
         pickRenderer();
     }).observe(el);
     pickRenderer();

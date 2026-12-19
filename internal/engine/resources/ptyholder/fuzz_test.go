@@ -84,6 +84,7 @@ func (r *reached) folder(string) (folderMsg, *Error) {
 	r.control++
 	return folderMsg{Folder: "/", Home: "/"}, nil
 }
+func (r *reached) whose(int) (idMsg, *Error) { r.control++; return idMsg{ID: fuzzTerm}, nil }
 func (r *reached) subscribe(_ io.ReadWriter, _ string, view, _ bool) (subscription, *Error) {
 	r.subscribed++
 	r.view = view

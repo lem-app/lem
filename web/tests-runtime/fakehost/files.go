@@ -86,6 +86,21 @@ func (s *session) fileData(id uint32, st *stream, flags uint16, payload []byte) 
 	s.send(id, flagFIN, b)
 }
 
+// What a project's own documents hold, and what a hostile one would.
+const (
+	fakeReadme = "# Checkout API\n\nTakes a basket and **makes an order**. See the [guide](https://docs.example/guide), " +
+		"the [notes](docs/notes.md) and `src/app.ts`.\n\n## Start\n\n```sh\nnpm install\nnpm run dev -- --port 5173\n```\n\n" +
+		"Then open [the app](http://localhost:5173/admin).\n\n- [x] Orders\n- [ ] Refunds\n  - by card\n  - by *voucher*\n\n" +
+		"| Route | Method | Time |\n|:--|:-:|--:|\n| `/orders` | POST | 12 ms |\n| `/orders/:id` | GET | 3 ms |\n\n" +
+		"> Prices are in cents.\n\n1. Build\n2. Test\n3. Ship\n\n---\n\n![Diagram](https://img.example/flow.png)\n"
+	fakeHostile = "<script>window.__planted = 1</script>\n\n<img src=x onerror=\"window.__planted = 2\">\n\n" +
+		"[run](javascript:window.__planted=3) [page](data:text/html,<script>1</script>) [tab](java\tscript:1)\n\n" +
+		"![pixel](https://evil.example/pixel.png)\n\n" +
+		"[https://bank.example](https://evil.example/login) [a\u202eb\x1b](https://evil.example/\u202egnp.exe) " +
+		"[user](https://bank.example@evil.example/)\n\n"
+	fakeJSON = "{\"id\":12345678901234567890,\"id\":2,\"list\":[1,{\"a\":[]}],\"s\":\"{,}\\u202e\"}"
+)
+
 // The engine's "read" stream, as the page sees it: a few fixed files, by the path the page
 // asks for, relative to fakeFolder or under ~/ as the engine reads them. The engine's own rules
 // for reading are tested in internal/engine/resources.
@@ -105,6 +120,16 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 			fmt.Fprintf(&b, "export const line%d = %d; // \u202eevil\n", i, i)
 		}
 		return abs, []byte(b.String()), b.Len(), ""
+	case fakeFolder + "/README.md":
+		return abs, []byte(fakeReadme), len(fakeReadme), ""
+	case fakeFolder + "/hostile.md":
+		b := fakeHostile + strings.Repeat("> ", 5000) + "deep\n\n" + strings.Repeat("*a _b [", 100000) + "\n\nThe end\n"
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/long-link.md":
+		b := "[x](https://evil.example/" + strings.Repeat("www.bank.example/login/", 400) + ") [short](https://evil.example/)\n"
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/data.json":
+		return abs, []byte(fakeJSON), len(fakeJSON), ""
 	case fakeFolder + "/logo.png":
 		return abs, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 10, ""
 	case fakeFolder + "/blank.txt":

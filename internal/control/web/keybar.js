@@ -10,13 +10,18 @@ export const KEYBAR = Object.freeze({
     repeatEvery: 50,
     slop: 10,
     // More than iPadOS's shortcut bar (about 55-70), less than any on-screen keyboard (about 160 on
-    // a
-    // landscape phone). Must match KEYBOARD_MIN in lib/viewport.ts.
+    // a landscape phone). Must match KEYBOARD_MIN in lib/viewport.ts. On a phone less: the
+    // dashboard's chrome leaves in the same pass and gives the frame its room.
     keyboard: 150,
-    // The dashboard hides its chrome while the keyboard is up, so the frame grows back by less than
-    // the keyboard.
+    keyboardPhone: 100,
+    // A phone's shorter side is under this; a tablet's chrome stays.
+    phoneSide: 500,
+    // The chrome may leave after the keyboard came, so the frame grows back by less than the
+    // keyboard.
     settle: 8,
     minTerminal: 48,
+    // The longest the bar waits for a keyboard that goes once the focus has left.
+    leave: 500,
     hideQuiet: 1000,
 });
 
@@ -250,7 +255,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
         }
     };
     const act = (k) => {
-        if (held()) return;
+        if (held() || leaving !== 0) return;
         if (k.kind === 'key') sendKey(k, on());
         else if (k.kind === 'char') sendChar(k.ch, on());
     };
@@ -262,6 +267,15 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
         used();
         win.setTimeout(() => { pasting = false; }, 0);
     }, true);
+
+    // The focus has left and the frame has not grown yet: the bar, dead, keeps its room until it
+    // does, so the terminal takes one new size for both. Not where the focus left the frame on a
+    // tablet: another pane beside this one may have the keys and the keyboard now.
+    let leaving = 0;
+    const leftNow = () => {
+        win.clearTimeout(leaving);
+        leaving = 0;
+    };
 
     let press = null;
     let lastTap = -Infinity;
@@ -300,6 +314,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
         win.addEventListener(type, () => { quietUntil = 0; }, { capture: true, passive: true });
     }
     const tapped = (b, byPointer = false) => {
+        if (leaving !== 0) return;
         if (b === hide) {
             reset();
             if (byPointer) quietUntil = performance.now() + KEYBAR.hideQuiet;
@@ -342,7 +357,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
         endPress();
         lastTap = performance.now();
         if (!repeated) tapped(b, true);
-        else keepFocus();
+        else if (leaving === 0) keepFocus();
     });
     for (const type of ['pointercancel', 'pointerleave']) {
         bar.addEventListener(type, (e) => {
@@ -368,14 +383,30 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
     };
     let kb = keyboardState(null, { width: win.innerWidth, height: win.visualViewport?.height ?? win.innerHeight, editing: false });
     let shown = false;
+    let at = { width: 0, height: 0 };
+    // By the window's own events: its blur comes after the field's focusout, where hasFocus() still
+    // says yes.
+    let away = false;
+    const phone = () => Math.min(win.screen.width, win.screen.height) < KEYBAR.phoneSide;
     const update = () => {
+        const was = kb.up;
+        const before = at;
         const vv = win.visualViewport;
         // In the dashboard's frame the keyboard ends the frame; on a page of its own on iOS it only
         // shrinks the
         // visual viewport, so its offset is the keyboard's top.
-        kb = keyboardState(kb, { width: win.innerWidth, height: vv ? vv.height : win.innerHeight, editing: editing() });
+        at = { width: win.innerWidth, height: vv ? vv.height : win.innerHeight };
+        kb = keyboardState(kb, { ...at, editing: editing() },
+            phone() ? KEYBAR.keyboardPhone : KEYBAR.keyboard);
+        if (kb.up || at.width !== before.width || at.height !== before.height) leftNow();
+        else if (shown && was && (phone() || !away)) {
+            leaving = win.setTimeout(() => {
+                leaving = 0;
+                update();
+            }, KEYBAR.leave);
+        }
         const below = vv ? Math.max(0, Math.round(win.innerHeight - (vv.offsetTop + vv.height))) : 0;
-        const want = enabled() && coarse.matches && kb.up;
+        const want = enabled() && coarse.matches && (kb.up || leaving !== 0);
         const h0 = held();
         bar.classList.toggle('lem-held', h0);
         if (h0) bar.setAttribute('aria-disabled', 'true');
@@ -395,7 +426,7 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
             doc.body.style.removeProperty('--lem-keybar-space');
         }
         doc.body.classList.toggle('lem-keybar-on', show);
-        if (shown && !show) {
+        if (shown && (!show || leaving !== 0)) {
             endPress();
             reset();
             row.scrollLeft = 0;
@@ -416,8 +447,15 @@ export function mountKeyBar({ term, el, enabled = () => true, onFind = () => {},
     win.visualViewport?.addEventListener('scroll', update);
     doc.addEventListener('focusin', soon);
     doc.addEventListener('focusout', soon);
-    win.addEventListener('focus', soon);
-    win.addEventListener('blur', soon);
+    win.addEventListener('focus', () => {
+        away = false;
+        soon();
+    });
+    win.addEventListener('blur', () => {
+        away = true;
+        if (!phone()) leftNow();
+        soon();
+    });
     coarse.addEventListener?.('change', update);
 
     return {
