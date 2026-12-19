@@ -314,6 +314,9 @@ func TestPreflightRefusals(t *testing.T) {
 		"root":                {func(m *installtest.Machine, in *install.Installer) { in.EUID = 0 }, install.ErrRoot},
 		"no user manager":     {func(m *installtest.Machine, in *install.Installer) { m.Sys.State = "offline" }, install.ErrNoUserManager},
 		"no manager socket":   {func(m *installtest.Machine, in *install.Installer) { in.Layout.RuntimeDir = m.T.TempDir() }, install.ErrNoUserManager},
+		"kernel 4.12":         {func(m *installtest.Machine, in *install.Installer) { m.Host.Kernel = "4.12.14-lp151\n" }, install.ErrKernel},
+		"kernel 3.10":         {func(m *installtest.Machine, in *install.Installer) { m.Host.Kernel = "3.10.0-1160.el7.x86_64\n" }, install.ErrKernel},
+		"kernel unknown":      {func(m *installtest.Machine, in *install.Installer) { m.Host.Kernel = "\n" }, install.ErrKernel},
 		"HOME differs":        {func(m *installtest.Machine, in *install.Installer) { m.Sys.Env["HOME"] = "/home/other" }, install.ErrEnvironment},
 		"XDG_STATE_HOME set":  {func(m *installtest.Machine, in *install.Installer) { m.Sys.Env["XDG_STATE_HOME"] = "/var/state" }, install.ErrEnvironment},
 		"config outside HOME": {func(m *installtest.Machine, in *install.Installer) { in.Layout.ConfigHome = "/etc/xdg" }, install.ErrLayout},
@@ -353,6 +356,39 @@ func TestPreflightRefusals(t *testing.T) {
 				t.Fatal("preflight changed HOME")
 			}
 		})
+	}
+}
+
+// The oldest kernel Lem's terminals run on installs, and is told by number, not by text. An
+// older one is refused a new version and may still go back to the version before.
+func TestKernelMinimum(t *testing.T) {
+	for _, k := range []string{"4.13.0-16-generic\n", "4.13\n", "4.100.1\n", "5.4.0\n", "10.0.0-rc1\n"} {
+		m := installtest.NewMachine(t)
+		m.Host.Kernel = k
+		if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+			t.Errorf("%q: %v", k, err)
+		}
+	}
+	m := installtest.NewMachine(t)
+	if err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatal(err)
+	}
+	m.Host.Kernel = "4.9.337-tegra\n"
+	err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0"))})
+	if !errors.Is(err, install.ErrKernel) || !strings.Contains(err.Error(), "needs Linux 4.13 or later; this kernel is 4.9.337-tegra") {
+		t.Errorf("an update: %v", err)
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{}); !errors.Is(err, install.ErrKernel) {
+		t.Errorf("an update that fetches: %v", err)
+	}
+	if m.Sys.Running() != "0.2.0" {
+		t.Errorf("running %q after the refusals", m.Sys.Running())
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{Rollback: true}); err != nil || m.Sys.Running() != "0.1.0" {
+		t.Errorf("a rollback: %v, running %q", err, m.Sys.Running())
 	}
 }
 

@@ -49,6 +49,8 @@ type Host interface {
 	SelfCgroup() ([]byte, error)
 	Exe(pid int) (string, error)
 	OSRelease() ([]byte, error)
+	// As uname -r says it.
+	KernelRelease() ([]byte, error)
 }
 
 // In a non-interactive run every question is answered no.

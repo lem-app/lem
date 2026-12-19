@@ -31,7 +31,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
 			"run lem install without --enable-linger; for a Mac that must come back after a reboot, turn on automatic login (it needs FileVault off)")
 	}
-	f, err := in.preflight(ctx, opt.CP)
+	f, err := in.preflightNew(ctx, opt.CP)
 	if err != nil {
 		return err
 	}

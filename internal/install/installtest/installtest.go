@@ -439,6 +439,7 @@ type Host struct {
 	Cgroup     string
 	Exes       map[int]string
 	OS         string
+	Kernel     string
 	Parents    []int
 	ParentsErr error
 	IsDetached bool
@@ -447,9 +448,10 @@ type Host struct {
 func (h *Host) Ancestors() ([]int, error) { return h.Parents, h.ParentsErr }
 func (h *Host) Detached() bool            { return h.IsDetached }
 
-func (h *Host) Mountinfo() ([]byte, error)  { return []byte(h.Mounts), nil }
-func (h *Host) SelfCgroup() ([]byte, error) { return []byte(h.Cgroup), nil }
-func (h *Host) OSRelease() ([]byte, error)  { return []byte(h.OS), nil }
+func (h *Host) Mountinfo() ([]byte, error)     { return []byte(h.Mounts), nil }
+func (h *Host) SelfCgroup() ([]byte, error)    { return []byte(h.Cgroup), nil }
+func (h *Host) OSRelease() ([]byte, error)     { return []byte(h.OS), nil }
+func (h *Host) KernelRelease() ([]byte, error) { return []byte(h.Kernel), nil }
 
 func (h *Host) Exe(pid int) (string, error) {
 	if p, ok := h.Exes[pid]; ok {
@@ -605,7 +607,7 @@ func NewMachine(t testing.TB) *Machine {
 	env := map[string]string{"HOME": home, "USER": "u", "PATH": bin + ":/nonexistent", "XDG_RUNTIME_DIR": rt}
 	m := &Machine{
 		T: t, Home: home, Env: env, L: install.LayoutFrom(env),
-		Host:   &Host{Mounts: "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n", Cgroup: "0::/user.slice/user-1000.slice/session-2.scope\n", Exes: map[int]string{}, OS: "ID=debian\n"},
+		Host:   &Host{Mounts: "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n", Cgroup: "0::/user.slice/user-1000.slice/session-2.scope\n", Exes: map[int]string{}, OS: "ID=debian\n", Kernel: "6.1.0-18-amd64\n"},
 		Runner: &Runner{TmuxVersion: "tmux 3.3a"},
 		Clock:  &Clock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)},
 		Prompt: &Prompter{},

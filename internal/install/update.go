@@ -35,7 +35,7 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.From == "" {
 		// Preflight and the lock before the fetch: no download for a machine preflight refuses, and
 		// no other run's cleanStaging can remove this staging directory while it downloads.
-		f, err := in.preflight(ctx, "")
+		f, err := in.preflightNew(ctx, "")
 		if err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (in *Installer) Update(ctx context.Context, opt UpdateOptions) error {
 	if opt.Check {
 		return in.check(rel)
 	}
-	f, err := in.preflight(ctx, "")
+	f, err := in.preflightNew(ctx, "")
 	if err != nil {
 		return err
 	}

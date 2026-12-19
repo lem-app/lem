@@ -36,6 +36,8 @@ func (DarwinHost) SelfCgroup() ([]byte, error) { return nil, nil }
 
 func (DarwinHost) OSRelease() ([]byte, error) { return nil, nil }
 
+func (DarwinHost) KernelRelease() ([]byte, error) { return nil, nil }
+
 var _ Ancestry = DarwinHost{}
 
 // A loop in what kern.proc reports would otherwise not end.
