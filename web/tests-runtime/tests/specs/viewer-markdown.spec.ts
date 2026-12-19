@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// A Markdown file opens in the viewer as a document, and its source is a press away; JSON opens as
+// it is stored and can be shown indented. The document is hostile: nothing in it runs, loads or
+// navigates, and a link asks first. What the renderer makes of each piece of Markdown is tested in
+// internal/control/web/test/markdown.test.mjs.
+
+import type { Frame, Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
+import { hostLog, watchCsp } from '../lib/rt.ts';
+import { ask, shell } from '../lib/local-link.ts';
+import { barOneRow, print, viewer } from '../lib/file-viewer.ts';
+import { clickText } from '../lib/term-hook.ts';
+
+const doc = (f: Frame) => f.locator('.lem-viewer .lem-md');
+const offer = (f: Frame) => f.locator('.lem-link-offer');
+
+async function openDoc(page: Page, f: Frame, path: string) {
+  await print(f, `\r\n${path}\r\n`, path);
+  await clickText(f, path, { mod: 'Control' });
+  await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
+}
+
+test('a Markdown file opens rendered, its source is a press away, and a line asked for opens the source', async ({ page }) => {
+  const f = await shell(page);
+  await openDoc(page, f, './README.md');
+  await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
+  await expect(doc(f).locator('h1')).toHaveText('Checkout API');
+  await expect(doc(f).locator('pre')).toContainText('npm run dev -- --port 5173');
+  await expect(doc(f).locator('tbody tr')).toHaveCount(2);
+  await expect(doc(f).locator('.lem-md-task')).toHaveCount(2);
+  await barOneRow(f);
+  await f.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(f.locator('.lem-viewer-text')).toContainText('# Checkout API');
+  await expect(doc(f)).toHaveCount(0);
+  await f.getByRole('button', { name: 'Rendered', exact: true }).click();
+  await expect(doc(f).locator('h1')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(viewer(f)).toBeHidden();
+
+  await openDoc(page, f, './README.md:7');
+  await expect(viewer(f)).toHaveAttribute('data-view', 'source');
+  await expect(f.locator('.lem-viewer-mark')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A file with one view has no such button.
+  await openDoc(page, f, 'src/app.ts:1');
+  await expect(f.getByRole('button', { name: /^(Source|Rendered)$/ })).toHaveCount(0);
+});
+
+test('nothing in a hostile document runs, loads or navigates', async ({ page, context }) => {
+  const csp = await watchCsp(context);
+  const asked: string[] = [];
+  context.on('request', (r) => asked.push(r.url()));
+  const f = await shell(page);
+  const url = f.url();
+  await openDoc(page, f, './hostile.md');
+  await expect(doc(f)).toContainText('<script>window.__planted = 1</script>');
+  await expect(doc(f)).toContainText('pixel (https://evil.example/pixel.png)');
+  await expect(doc(f)).toContainText('run (javascript:window.__planted=3)');
+  await expect(doc(f)).toContainText('The end');
+  const made = await doc(f).evaluate((el) => {
+    const nodes = [...el.querySelectorAll('*')];
+    let deep = 0;
+    for (const n of nodes) {
+      let d = 0;
+      for (let p: Element | null = n; p !== null && p !== el; p = p.parentElement) d++;
+      deep = Math.max(deep, d);
+    }
+    return {
+      loads: nodes.filter((n) => n.matches('img, script, iframe, object, embed, svg, style, link, video, audio, source, base, form, input')).length,
+      handlers: nodes.filter((n) => n.getAttributeNames().some((a) => a.startsWith('on') || ['href', 'src', 'style', 'srcset'].includes(a))).length,
+      links: nodes.filter((n) => n.matches('a')).map((n) => (n as HTMLElement).title),
+      planted: (window as unknown as { __planted?: number }).__planted,
+      hidden: /[\u202a-\u202e\u2066-\u2069\x1b]/.test(el.textContent ?? ''),
+      deep,
+    };
+  });
+  expect(made).toMatchObject({ loads: 0, handlers: 0, hidden: false });
+  expect(made.planted).toBeUndefined();
+  expect(made.deep).toBeLessThan(40);
+  expect(made.links).toEqual(['https://evil.example/login', expect.stringMatching(/^https:\/\/evil\.example\/%EF%BF%BDgnp\.exe$/)]);
+  // The text says the bank; the question says where it goes, and nothing opens before the answer.
+  const pages = context.pages().length;
+  const link = doc(f).locator('a').first();
+  await expect(link).toHaveText('https://bank.example');
+  for (const mod of [[], ['ControlOrMeta'], ['Shift']] as ('ControlOrMeta' | 'Shift')[][]) {
+    await link.click({ modifiers: mod });
+    await expect(offer(f)).toContainText('https://evil.example/login');
+    await offer(f).getByRole('button', { name: 'Cancel' }).click();
+    await expect(offer(f)).toBeHidden();
+  }
+  await link.click({ button: 'middle' });
+  // By the keyboard the question has the keys; Esc takes it away and leaves the document.
+  await link.press('Enter');
+  await expect(offer(f).getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(offer(f)).toBeHidden();
+  await expect(viewer(f)).toBeVisible();
+  expect(context.pages().length).toBe(pages);
+  expect(f.url()).toBe(url);
+  expect(asked.filter((u) => u.includes('evil.example'))).toEqual([]);
+  expect(csp).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(viewer(f)).toBeHidden();
+});
+
+test('a link to the machine asks as the terminal’s own do, and the keys stay out of the terminal', async ({ page }) => {
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './README.md');
+  await doc(f).getByRole('link', { name: 'the app' }).click();
+  await expect(ask(page)).toBeVisible();
+  await expect(offer(f)).toBeHidden();
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
+test('JSON opens as stored and can be shown indented, with every value as the file has it', async ({ page }) => {
+  const f = await shell(page);
+  await openDoc(page, f, './data.json');
+  await expect(viewer(f)).toHaveAttribute('data-view', 'source');
+  await expect(f.locator('.lem-viewer-nums')).toHaveText('1');
+  await f.getByRole('button', { name: 'Rendered', exact: true }).click();
+  await expect(f.locator('.lem-viewer-text')).toContainText('"id": 12345678901234567890,\n  "id": 2,');
+});
