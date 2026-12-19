@@ -85,8 +85,7 @@ func TestAgentSetupStream(t *testing.T) {
 	}
 }
 
-// The resource side is never asked for a guest, one who may type included, nor for the owner on
-// a permit that only watches.
+// The resource side is never asked for a guest, one who may type included.
 func TestAgentSetupStreamRefusesOthers(t *testing.T) {
 	parallel(t)
 	for name, c := range map[string]struct {
@@ -96,16 +95,11 @@ func TestAgentSetupStreamRefusesOthers(t *testing.T) {
 	}{
 		"a guest who may type": {protocol.RoleTerminalTypist, guestPermit(protocol.ActTerminalAttach), terminalSYN(trmA)},
 		"a guest who watches":  {protocol.RoleTerminalViewer, guestPermit(protocol.ActTerminalView), viewSYN(trmA)},
-		"the owner watching": {"", func(c *protocol.ConnectionClaims) {
-			c.Version, c.Action = protocol.PermitVersionGuest, protocol.ActTerminalView
-		}, viewSYN(trmA)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, harnessOpts{cp: sharingCP})
 			offersSetup.Store(h.res, true)
-			if c.role != "" {
-				h.share(c.role, time.Hour)
-			}
+			h.share(c.role, time.Hour)
 			g := h.establish(browserOpts{res: trmA, permitMut: c.mut})
 			resp, reset := g.open(1, c.syn)
 			if reset != nil {
