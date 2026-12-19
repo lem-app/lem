@@ -130,6 +130,7 @@ test('terminal status in the panes’ headers', async ({ page }) => {
   await shootPage(page, 'panes-headers');
   // termA alone in another workspace, ringing while not shown.
   await head(RES.termA).getByRole('button', { name: 'More: shell' }).click();
+  await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Move to new workspace' }).click();
   const entries = page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]');
   await expect(entries).toHaveCount(2);

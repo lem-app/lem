@@ -143,6 +143,15 @@ describe('A pane waiting for its turn to connect', () => {
   });
 });
 
+it('a pane with nowhere to move has no Move in its More', async () => {
+  keep([{ item: SHELL }]);
+  setup([SHELL]);
+  await waitFor(() => expect(status('trm_1')).toBe('open'));
+  fireEvent.click(screen.getByRole('button', { name: 'More: shell' }));
+  expect(screen.getByRole('menuitem', { name: 'Close pane' })).toBeTruthy();
+  expect(screen.queryByRole('menuitem', { name: 'Move' })).toBeNull();
+});
+
 describe("A pane's another-one-beside button", () => {
   function besideItem(label: string, name: string): HTMLElement | null {
     fireEvent.click(screen.getByRole('button', { name: `More: ${label}` }));
@@ -387,6 +396,7 @@ describe("A guest's pane beside the user's own", () => {
     expect(mine).toEqual(
       expect.arrayContaining(['Files', 'Agent view', 'New terminal on alpha', 'Rename…', 'Details']),
     );
+    expect(mine.filter((t) => /^Move|^Even sizes/.test(t))).toEqual(['Move']);
     const theirs = more(guest, 'theirs');
     expect(theirs).toContain('Close pane');
     for (const owners of [
