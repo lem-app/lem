@@ -254,6 +254,12 @@ func (m *Machine) Update() *Machine {
 	return m
 }
 
+func (m *Machine) AgentView() *Machine {
+	m.Update()
+	m.Proto = append(m.Proto, wire.VersionAgentView)
+	return m
+}
+
 func App(id string, port int) wire.InventoryItem {
 	published := false
 	return wire.InventoryItem{Ref: wire.Ref{Kind: "app", ID: id}, Label: "vite", CreatedAt: 1, UpdatedAt: 1,
