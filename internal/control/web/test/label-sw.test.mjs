@@ -91,6 +91,175 @@ function connectionFrame(w, reply) {
 
 const page = (w, path, id = `page-${path}`) => w.windows.push({ id, url: ORIGIN + path, focused: false, visibilityState: 'visible' });
 
+// A tab's connection frame: what it answers the worker's question (null: nothing), the documents it
+// holds, and the paths it carried.
+function tabFrame(w, id, { focused = true } = {}) {
+    const f = {
+        id, url: `${ORIGIN}/__bb/start`, focused, visibilityState: 'visible', connected: true, silent: false, documents: [], carried: [],
+        headers: { 'content-type': 'text/html' },
+        postMessage(msg, ports) {
+            if (msg.type === 'connection_state') {
+                if (!f.silent) ports[0].postMessage({ connected: f.connected, documents: f.documents });
+                return;
+            }
+            if (msg.type !== 'proxy_request') return;
+            f.carried.push(new URL(msg.url).pathname);
+            ports[0].postMessage({ type: 'proxy_headers', status: 200, headers: { ...f.headers } });
+            ports[0].postMessage({ type: 'proxy_end' });
+        },
+        // What the event of a document's preamble brings about (app-frame.js).
+        tell: (...documents) => {
+            f.documents = documents;
+            w.listeners.message({ data: { type: 'documents', documents }, source: { id } });
+        },
+    };
+    // As matchAll lists them: the one focused last comes first.
+    w.windows.unshift(f);
+    return f;
+}
+async function ask(w, o) {
+    const e = fetchEvent({ mode: 'cors', destination: '', ...o });
+    e.resultingClientId = o.resultingClientId ?? '';
+    w.listeners.fetch(e);
+    return (await e.responded).text();
+}
+const navigation = (path, id, o = {}) => ({ mode: 'navigate', destination: 'iframe', path, resultingClientId: id, referrer: `${ORIGIN}/__bb/start`, ...o });
+
+function twoTabs(w) {
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t1.tell('doc-1', 'doc-1-nested');
+    t2.tell('doc-2');
+    return [t1, t2];
+}
+
+test("with two tabs on one app, each tab's requests go over its own connection, whichever has the focus", async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    for (const [a, b] of [[true, true], [false, true], [true, false], [false, false]]) {
+        t1.focused = a;
+        t2.focused = b;
+        await ask(w, { path: '/d1', clientId: 'doc-1' });
+        await ask(w, { path: '/n1', clientId: 'doc-1-nested' });
+        await ask(w, { path: '/d2', clientId: 'doc-2' });
+    }
+    assert.deepEqual(t1.carried, Array(4).fill(['/d1', '/n1']).flat());
+    assert.deepEqual(t2.carried, Array(4).fill('/d2'));
+});
+
+test('a tab too busy to answer the worker keeps its own requests', async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    t1.silent = true;
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
+test('a tab whose connection is down has its requests carried by the other, and its own again once it is back', async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    t1.connected = false;
+    await ask(w, { path: '/down', clientId: 'doc-1' });
+    t1.connected = true;
+    await ask(w, { path: '/back', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/back'], ['/down']]);
+});
+
+test('a worker that started again learns the documents from the answers to its question', async () => {
+    const w = load();
+    const t1 = tabFrame(w, 'conn-1'), t2 = tabFrame(w, 'conn-2');
+    t1.documents = ['doc-1'];
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+});
+
+test('a document that takes the ID of one in another tab takes none of its requests: the focus decides, as for one with no ID', async () => {
+    const w = load();
+    const [t1, t2] = twoTabs(w);
+    t2.tell('doc-2', 'doc-1');
+    t2.focused = false;
+    await ask(w, { path: '/d1', clientId: 'doc-1' });
+    assert.deepEqual([t1.carried, t2.carried], [['/d1'], []]);
+    // Only a connection frame of this origin carries anything, whoever names the document.
+    w.listeners.message({ data: { type: 'documents', documents: ['doc-2'] }, source: { id: 'page' } });
+    w.windows.unshift({ id: 'page', url: `${ORIGIN}/`, focused: true, visibilityState: 'visible', postMessage() { throw new Error('asked'); } });
+    await ask(w, { path: '/d2', clientId: 'doc-2' });
+    assert.deepEqual(t2.carried, ['/d2']);
+});
+
+test('what is kept of the documents is what the frames last said, and nothing of a frame that is gone', async () => {
+    const w = load();
+    const [t1] = twoTabs(w);
+    t1.tell('doc-1b');
+    assert.deepEqual([...w.get(`documents.get('conn-1')`)], ['doc-1b']);
+    w.windows.splice(w.windows.indexOf(t1), 1);
+    await ask(w, { path: '/d2', clientId: 'doc-2' });
+    assert.deepEqual([...w.get('documents.keys()')], ['conn-2']);
+    for (const bad of [undefined, 'doc-2', { length: 1 }]) w.listeners.message({ data: { type: 'documents', documents: bad }, source: { id: 'conn-2' } });
+    assert.deepEqual([...w.get(`documents.get('conn-2')`)], ['doc-2']);
+});
+
+test("a document's first request waits for its frame to name it, and no longer", async () => {
+    // Its clock stands still: only the claim can end the wait.
+    const w = load({ timers: clock() });
+    const [t1, t2] = twoTabs(w);
+    const html = await ask(w, navigation('/next', 'doc-3'));
+    assert.match(html, /'__bbClient',\{value:"doc-3"\}/);
+    t1.carried.length = t2.carried.length = 0;
+    const early = ask(w, { path: '/early', clientId: 'doc-3' });
+    await settle();
+    assert.deepEqual([t1.carried, t2.carried], [[], []], 'sent before the claim');
+    t1.tell('doc-3');
+    await early;
+    assert.deepEqual([t1.carried, t2.carried], [['/early'], []]);
+});
+
+test('a document whose preamble did not run waits once, for a second, and then goes by focus', async () => {
+    const c = clock();
+    const w = load({ timers: c });
+    const [t1, t2] = twoTabs(w);
+    await ask(w, navigation('/next', 'doc-3'));
+    t1.carried.length = t2.carried.length = 0;
+    const early = [ask(w, { path: '/early', clientId: 'doc-3' }), ask(w, { path: '/early', clientId: 'doc-3' })];
+    await settle();
+    c.advance(999);
+    await settle();
+    assert.deepEqual([t1.carried, t2.carried], [[], []]);
+    c.advance(1);
+    await Promise.all(early);
+    await ask(w, { path: '/later', clientId: 'doc-3' });
+    assert.deepEqual([t1.carried, t2.carried], [[], ['/early', '/early', '/later']]);
+});
+
+test('one tab alone waits for nothing', async () => {
+    const c = clock();
+    const w = load({ timers: c });
+    const t = tabFrame(w, 'conn-1');
+    await ask(w, navigation('/', 'doc'));
+    await ask(w, { path: '/early', clientId: 'doc' });
+    assert.deepEqual(t.carried, ['/', '/early']);
+});
+
+test('no ID, and no wait, for a file that is not HTML, a sealed document or one another site framed', async () => {
+    const w = load();
+    const t = tabFrame(w, 'conn-1');
+    for (const [headers, o] of [
+        [{ 'content-type': 'image/png' }, {}],
+        [{ 'content-type': 'text/html', 'content-security-policy': 'sandbox allow-scripts' }, {}],
+        [{ 'content-type': 'text/html' }, { referrer: 'https://evil.test/' }],
+    ]) {
+        t.headers = headers;
+        assert.doesNotMatch(await ask(w, navigation('/x', 'doc', o)), /__bbClient/);
+        assert.equal(w.get('unclaimed.size'), 0);
+    }
+});
+
+test('the documents no frame named are bounded', () => {
+    const w = load();
+    w.get('for (let i = 0; i < 600; i++) expectClaim(`d${i}`)');
+    assert.equal(w.get('unclaimed.size'), 500);
+    assert.equal(w.get('unclaimed.has("d99")'), false);
+});
+
 test('Lem pages and runtime are never answered by the worker, navigations included', () => {
     const w = load();
     for (const e of [

@@ -90,6 +90,19 @@ function contentState(iframe) {
     }
 }
 
+// The client IDs the worker wrote into the documents below win (claimScript in label-sw.js), nested
+// ones too; not those this frame cannot read, nor what is below them.
+function documentIds(win, out = []) {
+    for (let i = 0; win[i]; i++) {
+        try {
+            const id = win[i].__bbClient;
+            if (typeof id === 'string') out.push(id);
+            documentIds(win[i], out);
+        } catch { /* another origin's */ }
+    }
+    return out;
+}
+
 // How often the content frame is looked at until its document has committed.
 const COMMIT_POLL_MS = 250;
 
@@ -200,8 +213,13 @@ function main() {
             if (event.data?.type === 'proxy_request' && event.ports[0]) {
                 requests.start(event.data, event.ports[0]);
             } else if (event.data?.type === 'connection_state' && event.ports[0]) {
-                event.ports[0].postMessage({ type: 'connection_state', connected: open });
+                event.ports[0].postMessage({ type: 'connection_state', connected: open, documents: documentIds(window) });
             }
+        });
+        // A document below has its ID: the worker sends its requests to this
+        // frame from now on, not to another tab's on this app.
+        window.addEventListener('bb-document', () => {
+            navigator.serviceWorker.controller?.postMessage({ type: 'documents', documents: documentIds(window) });
         });
         // ws-shim.js in the content frame. Exactly that window, from
         // exactly this origin.

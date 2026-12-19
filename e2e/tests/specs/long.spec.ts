@@ -5,7 +5,7 @@
 // 90 s still outlasts the paths' 60 s idle timeouts and the 2 GB download beside it.
 
 import { test, expect } from '../lib/fixtures.ts';
-import { FULL, contentFrame, download, machineId, open, connectApp, pressChrome, signIn, sseUntil, tab } from '../lib/lem.ts';
+import { FULL, contentFrame, download, machineId, open, connectApp, signIn, sseUntil, tab } from '../lib/lem.ts';
 
 const SEED = 0x0181;
 const TICKS = FULL ? 600 : 90;
@@ -46,11 +46,8 @@ test('two tabs on one app; one closed mid-download, the other carries on', async
   await t2.goto(t1.url());
   await open(t2, app);
   const f2 = await contentFrame(t2, app);
-  // The worker routes over the focused connection frame, and Playwright keeps every page
-  // focused, so tab 2's frame would carry tab 1's download and take it down on close.
-  // Pressing tab 2's chrome unfocuses its frame, as switching tabs does in a browser.
-  await pressChrome(t2);
-  await t1.bringToFront();
+  // Both tabs' frames read as focused here, tab 2's last: the worker can tell whose download it is
+  // only by the tab it came from.
   const d1 = download(f1, 300, SEED);
   const partial = await download(f2, 1024, SEED + 1, 20);
   expect(partial.firstBad).toBe(-1);

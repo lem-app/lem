@@ -135,6 +135,10 @@ self.addEventListener('message', async (event) => {
         if (typeof id === 'string') keepAlive(event, sweepSessionCookies(id));
         return;
     }
+    if (type === 'documents') {
+        noteDocuments(event.source?.id, event.data.documents);
+        return;
+    }
     if (type === 'alive') {
         keepAlive(event, noteAlive());
         return;
@@ -492,14 +496,62 @@ async function sweepSessionCookies(clientId) {
     await noteAlive();
 }
 
-async function pickConnection() {
+// The documents in each connection frame, by client ID, as the frame last said: each takes its ID
+// from the preamble, and the frame reads it there. In memory only, as every answer of the frame
+// names them again. A page can give itself another document's ID, but only a frame of this origin is
+// ever chosen, and an ID two frames name is nobody's.
+const documents = new Map();
+
+// Documents given an ID that no frame has named yet. The preamble has the frame name it before the
+// page's own script runs, but a preload can come sooner. After this long the request goes as one of
+// a document with no ID does, and so do the document's later ones: its preamble did not run.
+const CLAIM_WAIT_MS = 1000;
+const MAX_UNCLAIMED = 500;
+const unclaimed = new Map();
+
+function expectClaim(id) {
+    const claim = { timer: null };
+    claim.named = new Promise((resolve) => { claim.resolve = resolve; });
+    unclaimed.set(id, claim);
+    if (unclaimed.size > MAX_UNCLAIMED) unclaimed.delete(unclaimed.keys().next().value);
+}
+
+function claimed(id) {
+    const claim = unclaimed.get(id);
+    if (!claim) return null;
+    claim.timer ??= setTimeout(claim.resolve, CLAIM_WAIT_MS);
+    return claim.named;
+}
+
+function noteDocuments(frameId, ids) {
+    if (typeof frameId !== 'string' || !Array.isArray(ids)) return;
+    documents.set(frameId, new Set(ids));
+    for (const id of ids) {
+        unclaimed.get(id)?.resolve();
+        unclaimed.delete(id);
+    }
+}
+
+function ownerOf(id, frames) {
+    const named = id ? frames.filter((c) => documents.get(c.id)?.has(id)) : [];
+    return named.length === 1 ? named[0] : null;
+}
+
+// A tab's requests go over its own connection: over another tab's they would end when that one
+// closes, and the focus does not tell the tabs apart.
+async function pickConnection(clientId) {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const frames = all.filter(c => {
         try { return new URL(c.url).pathname === START_PATH; } catch { return false; }
     });
+    for (const id of documents.keys()) if (!frames.some((c) => c.id === id)) documents.delete(id);
     if (frames.length === 0) return null;
     if (frames.length === 1) return frames[0];
+    await claimed(clientId);
     const states = await Promise.all(frames.map(askState));
+    const own = ownerOf(clientId, frames);
+    // Silence is a busy page, not a lost connection: only its own word sends a request elsewhere.
+    if (own && states[frames.indexOf(own)].connected !== false) return own;
     const rank = (c, connected) => (connected ? 4 : 0) + (c.focused ? 2 : 0)
         + (c.visibilityState === 'visible' ? 1 : 0);
     let best = null, bestRank = -1;
@@ -510,13 +562,15 @@ async function pickConnection() {
     return best;
 }
 
+// connected is undefined from a frame that gave no answer.
 function askState(client) {
     return new Promise((resolve) => {
-        const none = { connected: false };
+        const none = {};
         const ch = new MessageChannel();
         const timer = setTimeout(() => resolve(none), 300);
         ch.port1.onmessage = (e) => {
             clearTimeout(timer);
+            noteDocuments(client.id, e.data?.documents);
             resolve({ connected: !!e.data?.connected });
         };
         try {
@@ -637,7 +691,7 @@ async function proxyToDevice(event, attributed) {
     const devicePath = url.pathname;
 
     // includeUncontrolled: Chrome may drop control after idle while the page is still alive.
-    const connection = await pickConnection();
+    const connection = await pickConnection(event.clientId);
     if (config.debug) console.log(`[label-sw] ${request.method} ${devicePath} -> connection: ${!!connection}`);
     if (!connection) {
         console.warn('[label-sw] no connection frame');
@@ -727,7 +781,10 @@ async function proxyToDevice(event, attributed) {
                 if (sealed) rememberSandboxed(event, request.url);
                 const html = ct.includes('text/html') && isNav;
                 const nonce = html ? appNonce(headers) : null;
-                const script = html ? preambleScript(attributed) : '';
+                // A sealed document's ID could not be read.
+                const id = html && attributed && !sealed ? event.resultingClientId : '';
+                if (id) expectClaim(id);
+                const script = html ? preambleScript(attributed, id) : '';
                 const preamble = html ? pagePreamble(nonce, script) : null;
                 const admit = html ? {
                     nonce,
@@ -929,9 +986,18 @@ function keepSetCookies(event, headers) {
 // An unattributed document mirrors no cookies.
 const SHIM_SCRIPTS = ['/__bitbang__/device-shim.js', '/__bitbang__/ws-shim.js'];
 
-function preambleScript(attributed) {
+// The document's ID, and a word to the connection frame above it, which reads it (app-frame.js): an
+// event, as it is handled before the next line of the page runs.
+function claimScript(id) {
+    if (!id) return '';
+    return `try{Object.defineProperty(window,'__bbClient',{value:${jsonForScript(id)}});`
+        + `for(let w=parent;w!==w.parent;w=w.parent)if(w.location.pathname===${jsonForScript(START_PATH)})`
+        + `{w.dispatchEvent(new Event('bb-document'));break}}catch{}`;
+}
+
+function preambleScript(attributed, id) {
     const cookieSync = config.noCookieJar || !attributed ? [] : mirrorStrings();
-    return `window.__bbJarKey=${jsonForScript(JAR_KEY)};window.__bbDebug=false;window.__bbCookies=${jsonForScript(cookieSync)};`;
+    return `window.__bbJarKey=${jsonForScript(JAR_KEY)};window.__bbDebug=false;window.__bbCookies=${jsonForScript(cookieSync)};${claimScript(id)}`;
 }
 
 function pagePreamble(nonce, script) {

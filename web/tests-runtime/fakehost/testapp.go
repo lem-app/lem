@@ -63,6 +63,13 @@ func testApp(app string) http.Handler {
 		http.Redirect(w, r, fmt.Sprintf("http://127.0.0.1:%d/landed", appPort), http.StatusFound)
 	})
 	mux.HandleFunc("/landed", func(w http.ResponseWriter, r *http.Request) { page(w, "Landed", "") })
+	mux.HandleFunc("/early", func(w http.ResponseWriter, r *http.Request) {
+		head := "<script>window.loaded = 0;</script>"
+		for i := range 3 {
+			head += fmt.Sprintf(`<script type=module src="/burst/m/%d.js?%s" onload="window.loaded++"></script>`, i, html.EscapeString(r.URL.RawQuery))
+		}
+		page(w, "Early", head)
+	})
 	mux.HandleFunc("/csp-nonce", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "script-src 'nonce-rtnonce1234'")
 		page(w, "Nonce CSP", `<script nonce="rtnonce1234">window.appInline = 1;</script>`)
