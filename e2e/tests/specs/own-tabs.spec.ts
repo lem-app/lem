@@ -163,7 +163,7 @@ async function share(owner: Page, grantee: Page, r: Res, role: RegExp): Promise<
 async function openShared(grantee: Page, r: Res): Promise<void> {
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
-  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
 }
 

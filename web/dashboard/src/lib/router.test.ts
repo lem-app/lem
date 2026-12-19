@@ -2,8 +2,16 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { canonicalWorkspace, machinePath, navigate, parseRoute, useRoute } from './router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  canonicalWorkspace,
+  machinePath,
+  navigate,
+  parseRoute,
+  setAddress,
+  useRoute,
+  workspacePath,
+} from './router';
 
 afterEach(() => {
   cleanup();
@@ -34,6 +42,46 @@ describe('parseRoute', () => {
 
   it('a machine path round-trips', () => {
     expect(parseRoute(machinePath('m 1'))).toEqual({ name: 'machine', machineId: 'm 1' });
+  });
+});
+
+describe('a workspace address', () => {
+  const W = 'work_0001';
+  const P = 'pane_0001';
+  it('round-trips a workspace, and its open pane', () => {
+    expect(parseRoute(workspacePath(W))).toEqual({ name: 'workspace', id: W });
+    expect(parseRoute(workspacePath(W, P))).toEqual({ name: 'workspace', id: W, pane: P });
+  });
+
+  it.each([
+    '/workspaces/',
+    '/workspaces/short',
+    `/workspaces/${'a'.repeat(33)}`,
+    '/workspaces/my%20project',
+    '/workspaces/work.0001',
+    `/workspaces/${W}/`,
+    `/workspaces/${W}/x`,
+    `/workspaces/${W}/${P}/`,
+    `/workspaces/${W}/${P}/${P}`,
+  ])('%s names none, so it is Home', (path) => {
+    expect(parseRoute(path)).toEqual({ name: 'home' });
+  });
+
+  it('the view asked for while it is shown adds no entry', () => {
+    history.replaceState(null, '', workspacePath(W, P));
+    const before = history.length;
+    navigate('/workspaces');
+    navigate('/workspace');
+    expect(location.pathname).toBe(workspacePath(W, P));
+    expect(history.length).toBe(before);
+  });
+
+  it('a browser that refuses the change is not an error', () => {
+    const refuse = vi.spyOn(history, 'replaceState').mockImplementation(() => {
+      throw new DOMException('too many', 'SecurityError');
+    });
+    expect(() => setAddress(workspacePath(W), 'replace')).not.toThrow();
+    refuse.mockRestore();
   });
 });
 
