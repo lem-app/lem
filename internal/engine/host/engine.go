@@ -85,6 +85,10 @@ type Engine struct {
 	conns      map[string]*hostConn
 	closedKept []*wire.ConnectionClosed
 
+	// The control plane's last word, held while there is no session so that an open view
+	// outlives a reconnect.
+	agentView atomic.Bool
+
 	policyGen atomic.Uint64
 	opsCtx    context.Context
 	opSlots   chan struct{}
@@ -218,6 +222,9 @@ func (a *Engine) CPNow() (time.Time, bool) { return a.verifier.CPNow() }
 
 // The resource side admits an app's guest only then, as the verifier does.
 func (a *Engine) AppSharing() bool { return a.verifier.AppSharing() }
+
+// Whether the owner's account has the agent view. It admits nobody: guests are refused by their grant.
+func (a *Engine) AgentView() bool { return a.agentView.Load() }
 
 func jitter(d time.Duration) time.Duration {
 	return time.Duration(float64(d) * (0.8 + 0.4*rand.Float64()))

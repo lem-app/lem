@@ -31,6 +31,15 @@ export function useLem(): Lem {
   return v;
 }
 
+// The one place the dashboard asks. It only decides what to show: the engine is told on its own.
+export function useAgentViewOn(): boolean {
+  return agentViewOn(useLem().session);
+}
+
+export function agentViewOn(session: MeResponse): boolean {
+  return session.agent_view === true;
+}
+
 export type Loaded<T> =
   { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; message: string };
 

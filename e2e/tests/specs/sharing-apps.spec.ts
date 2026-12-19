@@ -89,7 +89,7 @@ async function openSharedTab(grantee: Page, r: Res, clicked?: () => Promise<void
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
   if (clicked) await clicked();
-  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   await expect(workspace(grantee).getByTestId('guest-marker')).toHaveText('Shared with you');
 }

@@ -67,7 +67,7 @@ for (const udp of ['open', 'blocked'] as const) {
       // permit and TURN credential.
       const making = createTerminal(page, m);
       making.catch(() => {});
-      await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`), { timeout: 45_000 });
+      await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
       const start = Date.now();
       const t = await making;
       const ms = Date.now() - start;

@@ -198,6 +198,15 @@ func TestHeadersPerRole(t *testing.T) {
 	if r := get(t, h, cptest.Host, "/enroll", nil); r.status != 200 || !strings.Contains(r.body, "dashboard") {
 		t.Errorf("client route: %d %q", r.status, r.body)
 	}
+	// A workspace's address, and a malformed one, which the dashboard sends Home.
+	for _, p := range []string{"/workspaces/work_0001/pane_0001", "/workspaces/a.b"} {
+		if r := get(t, h, cptest.Host, p, nil); r.status != 200 || !strings.Contains(r.body, "dashboard") {
+			t.Errorf("%s: %d %q", p, r.status, r.body)
+		}
+	}
+	if r := get(t, h, cptest.Host, "/a.b", nil); r.status != 404 {
+		t.Errorf("a missing file: %d", r.status)
+	}
 	cfgD := get(t, h, cptest.Host, "/", nil)
 	if strings.Contains(cfgD.body, "__") || !strings.Contains(cfgD.body, `content="u.lem.test"`) ||
 		!strings.Contains(cfgD.body, `content="`+h.Core.Serve.Build()+`"`) {

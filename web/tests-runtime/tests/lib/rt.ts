@@ -221,7 +221,7 @@ export function workspace(page: Page) {
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
   await openFromMachine(page, r);
   // /workspace redirects to /workspaces.
-  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   if (!expectOpen) return;
   try {
     await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
@@ -233,8 +233,10 @@ export async function open(page: Page, r: Res, { expectOpen = true } = {}): Prom
 
 /** Gives r's pane the keys with a press on the focus guard's cover. The press
  * does nothing else, so a click meant for the frame must follow. A pane that
- * already has the keys has no cover. */
+ * already has the keys has no cover. Until a closed menu's shield lifts, that
+ * click would go to the Workspace behind the frame. */
 export async function activate(page: Page, r: Res): Promise<void> {
+  await menusSettled(page);
   const cover = page.getByTestId(`cover-${r.id}`);
   if ((await cover.count()) > 0) await cover.click();
   await expect(cover).toHaveCount(0);
@@ -242,6 +244,7 @@ export async function activate(page: Page, r: Res): Promise<void> {
 
 /** activate() for the pane holding frame f; `tap` presses as a touch. */
 export async function activateFrame(page: Page, f: Frame, { tap = false } = {}): Promise<void> {
+  await menusSettled(page);
   const top = f.parentFrame()?.parentFrame() === null ? f : (f.parentFrame() ?? f);
   const slot = await (await top.frameElement()).evaluate((e) => (e as Element).closest('[data-tab]')?.getAttribute('data-testid') ?? '');
   const cover = page.getByTestId(slot.replace(/^slot-/, 'cover-'));
