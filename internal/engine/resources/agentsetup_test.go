@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package resources
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/lem-app/lem/internal/agentsetup"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
+)
+
+func setupEnv(t *testing.T) (e *env, id, settings string) {
+	t.Helper()
+	e, id, home := fileEnv(t)
+	settings = filepath.Join(home, ".claude", "settings.json")
+	lib := filepath.Join(home, "lib")
+	for _, d := range []string{filepath.Dir(settings), lib} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, settings, "{}")
+	e.m.cfg.AgentSetup = &agentsetup.Setup{Lib: lib, ConfigDir: filepath.Dir(settings),
+		Plugin: fstest.MapFS{"lem-agent/hooks/register.js": {Data: []byte("//")}}}
+	e.m.cfg.AgentView = func() bool { return true }
+	return e, id, settings
+}
+
+func (e *env) setup(l lease, id, do, digest string) (a AgentSetupAnswer, err error) {
+	e.t.Helper()
+	b, err := e.m.agentSetup(l, trm(id), do, digest)
+	if err == nil {
+		if jerr := json.Unmarshal(b, &a); jerr != nil {
+			e.t.Fatal(jerr)
+		}
+	}
+	return a, err
+}
+
+func TestAgentSetupAsksThenInstalls(t *testing.T) {
+	parallel(t)
+	e, id, settings := setupEnv(t)
+	owner := e.lease(trm(id), protocol.ActTerminalAttach)
+	ask := func(do, digest string) AgentSetupAnswer {
+		t.Helper()
+		a, err := e.setup(owner, id, do, digest)
+		if err != nil {
+			t.Fatalf("%s: %v", do, err)
+		}
+		return a
+	}
+	if a := ask(SetupState, ""); a.State != agentsetup.NotInstalled || a.Plan != nil {
+		t.Fatalf("%+v", a)
+	}
+	plan := ask(SetupPlanInstall, "").Plan
+	if plan == nil || plan.Digest == "" || read(t, settings) != "{}" {
+		t.Fatalf("the plan is %+v, and the settings %q", plan, read(t, settings))
+	}
+	if a := ask(SetupInstall, strings.Repeat("0", 64)); a.Error != agentsetup.CodeChanged || a.State != agentsetup.NotInstalled || read(t, settings) != "{}" {
+		t.Fatalf("a yes to something else: %+v", a)
+	}
+	if a := ask(SetupInstall, plan.Digest); a.Error != "" || a.State != agentsetup.Installed {
+		t.Fatalf("%+v", a)
+	}
+	if a := ask(SetupRemove, ask(SetupPlanRemove, "").Plan.Digest); a.Error != "" || a.State != agentsetup.NotInstalled || read(t, settings) != "{}" {
+		t.Fatalf("%+v %q", a, read(t, settings))
+	}
+	for _, c := range [][2]string{{SetupInstall, ""}, {SetupRemove, ""}, {SetupState, plan.Digest}, {"else", ""}} {
+		if _, err := e.setup(owner, id, c[0], c[1]); resource.CodeOf(err) != resource.ErrInvalidArgument {
+			t.Fatalf("%v: %v", c, err)
+		}
+	}
+}
+
+// Each holds a digest that is good, so that only who asks is in the way. Every ask is refused
+// as for a terminal that does not exist, and nothing is written.
+func TestAgentSetupIsTheOwnersAlone(t *testing.T) {
+	parallel(t)
+	e, id, settings := setupEnv(t)
+	owner := e.lease(trm(id), protocol.ActTerminalAttach)
+	a, err := e.setup(owner, id, SetupPlanInstall, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := a.Plan.Digest
+	ended := e.lease(trm(id), protocol.ActTerminalAttach)
+	ended.end()
+	shared := e.lease(trm(id), protocol.ActTerminalAttach)
+	shared.g.Via = "shr_x"
+	other := e.createTerminal("other")
+	refused := func(who string, l lease) {
+		t.Helper()
+		for _, c := range [][2]string{{SetupState, ""}, {SetupPlanInstall, ""}, {SetupInstall, good}, {SetupRemove, good}} {
+			if _, err := e.setup(l, id, c[0], c[1]); resource.CodeOf(err) != resource.ErrNotFound {
+				t.Errorf("%s, %s: %v", who, c[0], err)
+			}
+		}
+		if read(t, settings) != "{}" {
+			t.Fatalf("%s wrote the settings", who)
+		}
+	}
+	typist := protocol.Principal{Issuer: e.m.cfg.Owner.Issuer, Subject: "u_typist", Tenant: e.m.cfg.Owner.Tenant}
+	if e.grantShare(shrB, id, typist.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	refused("a guest who may type", e.guestLease(typist, shrB, trm(id), protocol.ActTerminalAttach))
+	refused("the owner through a share", shared)
+	refused("the owner's view permit", e.lease(trm(id), protocol.ActTerminalView))
+	refused("another terminal's permit", e.lease(trm(other), protocol.ActTerminalAttach))
+	refused("a permit that ended", ended)
+	e.m.cfg.AgentView = func() bool { return false }
+	refused("the owner, switched off", owner)
+	e.m.cfg.AgentView = nil
+	refused("the owner, with no switch", owner)
+	if e.m.HasAgentSetup() {
+		t.Error("pages are told of it with no switch")
+	}
+}

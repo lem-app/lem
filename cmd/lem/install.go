@@ -50,7 +50,7 @@ var errTestBinary = errors.New("refusing to drive the real system from a test bi
 
 // Nothing below main reads the environment.
 var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-	"TMUX"}
+	"TMUX", "CLAUDE_CONFIG_DIR"}
 
 func layoutFrom(env map[string]string) install.Layout {
 	l := install.LayoutFrom(env)

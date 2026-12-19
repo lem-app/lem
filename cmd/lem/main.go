@@ -33,6 +33,7 @@ const usage = `usage:
   (without --cp: the hosted service, https://app.lem.gg; a self-hosted control plane needs --cp)
   lem update [--from DIR | --version vX.Y.Z] [--check] [--accept-format-change] | lem update --rollback
   lem uninstall [--yes] [--purge-state] [--disable-linger]
+  lem plugin [remove]
   lem version [--keys | --formats]
 `
 
@@ -94,6 +95,10 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		}
 	case "install", "update", "uninstall":
 		return runInstall(newDeps, args[0], args[1:], stdin, stdout, stderr)
+	case "plugin":
+		if len(args) == 1 || len(args) == 2 && args[1] == "remove" {
+			return runPlugin(agentSetup(environment()), len(args) == 2, stdout, stderr)
+		}
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "help", "-h", "--help":

@@ -98,6 +98,8 @@ type unitResources struct {
 	follows []bool // and whether it asked to follow
 }
 
+func (r *unitResources) HasAgentSetup() bool { return false }
+
 func (r *unitResources) OpenAppStream(context.Context, *protocol.ConnectionLease, protocol.Ref) (AppUpstream, error) {
 	return r.app, nil
 }

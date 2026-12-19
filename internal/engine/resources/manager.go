@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
@@ -34,6 +35,8 @@ type Config struct {
 	CPNow func() (time.Time, bool)
 	// Without it no guest is admitted to an app. Unset: never.
 	AppSharing func() bool
+	// Whether the owner's account has the agent view (agentView). Unset: no.
+	AgentView func() bool
 
 	Store   *state.Store
 	Opened  state.Opened
@@ -51,6 +54,9 @@ type Config struct {
 	// the engine's own rule (selfupdate.Check) passed. Either unset: machine.update is refused.
 	EngineVersion func() string
 	Update        func(ctx context.Context, version string) error
+
+	// What puts the agent view's plugin into the user's Claude Code (agentsetup.go). Unset: nothing does.
+	AgentSetup *agentsetup.Setup
 
 	ReconcileInterval time.Duration
 	Debounce          time.Duration
