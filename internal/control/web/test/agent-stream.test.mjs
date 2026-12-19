@@ -173,11 +173,16 @@ test('an action gets an id and one outcome; a broken stream says unknown and sen
     const sent = () => new TextDecoder().decode(swsp.dats.at(-1));
     const one = s.act({ do: 'send', text: 'é', id: 'mine' });
     const id = JSON.parse(sent()).id;
+    assert.deepEqual(JSON.parse(sent()), { do: 'send', text: 'é', id, epoch: START.epoch });
+    let told = null;
+    void s.act({ do: 'send', text: 'x' }, (n) => { told = n; });
+    assert.equal(told, JSON.parse(sent()).id, 'the caller was told another id than went out');
+    assert.notEqual(told, id);
     assert.match(id, /^[A-Za-z0-9_.:-]{1,64}$/);
     assert.notEqual(id, 'mine');
     assert.ok(sent().endsWith('\n'));
-    say({ kind: 'outcome', re: 'other', ok: true }, { kind: 'outcome', re: id, ok: false, code: 'gone', message: 'm' });
-    assert.deepEqual(await one, { ok: false, code: 'gone', message: 'm' });
+    say({ kind: 'outcome', re: 'other', ok: true }, { kind: 'outcome', re: id, ok: false, code: 'gone' });
+    assert.deepEqual(await one, { ok: false, code: 'gone' });
     assert.deepEqual(await s.act({ do: 'interrupt' }), { ok: false, code: 'unsupported' });
     assert.deepEqual(await s.act({ do: 'send', text: 'x'.repeat(AGENT.action) }), { ok: false, code: 'invalid' });
     const two = s.act({ do: 'send', text: '2' });

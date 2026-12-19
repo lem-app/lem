@@ -235,12 +235,28 @@ func (s *session) agentData(st *stream, flags uint16, payload []byte) {
 		for k, v := range a.outcome {
 			out[k] = v
 		}
+		if code := a.refuses(do); code != "" {
+			out = map[string]any{"kind": "outcome", "re": do["id"], "ok": false, "code": code}
+		}
 		for to := range a.streams {
 			if to.st == st {
 				a.tell(to, agentLines(out))
 			}
 		}
 	}
+}
+
+// Why the engine would take no such action, whatever the spec answers with.
+func (a *agentState) refuses(do map[string]any) string {
+	members := map[string]int{"send": 4, "queue": 4, "interrupt": 3}
+	n, known := members[str(do, "do")]
+	if text := strings.TrimSpace(str(do, "text")); !known || len(do) != n || str(do, "epoch") == "" || (n == 4 && text == "") {
+		return "invalid"
+	}
+	if str(do, "epoch") != a.epoch {
+		return "gone"
+	}
+	return ""
 }
 
 func agentReset() {

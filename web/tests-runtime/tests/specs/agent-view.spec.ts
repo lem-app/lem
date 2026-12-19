@@ -137,7 +137,9 @@ test('planted HTML, links and hidden characters are text, and nothing of it leav
   await expect(units(f)).toHaveCount(8);
   const shut = f.locator('.lem-agent-line[aria-expanded="false"]');
   while ((await shut.count()) > 0) await shut.first().click();
-  expect(await view(f).locator('img, script, style, iframe, svg, object, embed, form, input, .lem-agent-unit[style], .lem-agent-unit [style], [href], [src], [id]').count()).toBe(0);
+  // The message box draws its own icons and ids; nothing that loads or leads anywhere is in it either.
+  expect(await view(f).locator('img, script, style, iframe, object, embed, form, input, .lem-agent-unit[style], .lem-agent-unit [style], [href], [src]').count()).toBe(0);
+  expect(await view(f).locator('svg, [id]').evaluateAll((all) => all.filter((e) => e.closest('.lem-box') === null).length)).toBe(0);
   expect(await f.evaluate(() => (window as unknown as { pwned?: number }).pwned)).toBeUndefined();
   const text = (await view(f).textContent()) ?? '';
   expect(text).toContain('<img src="https://evil.test/x.png"');
@@ -168,11 +170,11 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   });
   await expect.poll(async () => { const a = await middle(); await page.waitForTimeout(100); return JSON.stringify(a) === JSON.stringify(await middle()); }).toBe(true);
   const before = await middle();
-  await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n`.repeat(40))));
+  await agent.say(...[0, 1, 2].map((i) => says(`n${i}`, `new ${i}\n\n`.repeat(40))));
   await expect(f.locator('.lem-agent-down')).toHaveText('3 new');
   // Many small pieces, each a chance to be a part of a pixel off.
   for (let i = 0; i < 25; i++) {
-    await agent.say(delta('n2', 'more\n'));
+    await agent.say(delta('n2', 'more\n\n'));
     await f.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   }
   const after = await middle();
@@ -185,7 +187,7 @@ test('scrolled up, nothing moves and the new ones are counted; the press goes to
   await page.keyboard.press('End');
   await expect(f.locator('.lem-agent-down')).toBeHidden();
   await layoutButton(f, 'Terminal').click();
-  await agent.say(...[3, 4].map((i) => says(`n${i}`, `new ${i}\n`.repeat(60))));
+  await agent.say(...[3, 4].map((i) => says(`n${i}`, `new ${i}\n\n`.repeat(60))));
   await layoutButton(f, 'Agent').click();
   await expect(units(f).last()).toContainText('new 4');
   await expect.poll(async () => Math.abs((await top('new 3')) - 12)).toBeLessThan(3);
@@ -418,7 +420,7 @@ test('beside the terminal, a copy is of what was selected in the conversation', 
   const f = await opened(page);
   await layoutButton(f, 'Both').click();
   await f.locator('.xterm').dblclick({ position: { x: 20, y: 8 } });
-  await units(f).last().locator('.lem-agent-plain').dblclick({ position: { x: 20, y: 10 } });
+  await units(f).last().locator('.lem-md').dblclick({ position: { x: 20, y: 10 } });
   await f.evaluate(() => {
     window.addEventListener('copy', (e) => { (window as unknown as { __copy: unknown }).__copy = [e.defaultPrevented, String(getSelection())]; });
   });
@@ -573,11 +575,12 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
   },
   'both, with a field of the conversation in use': async (page) => {
     await page.setViewportSize({ width: 1600, height: 900 });
+    await agent.can('send');
+    await agent.session();
     const f = await opened(page);
     await layoutButton(f, 'Both').click();
     await f.locator('.xterm').click();
-    await f.evaluate(() => document.querySelector('.lem-agent-box')?.append(document.createElement('textarea')));
-    await f.locator('.lem-agent-box textarea').click();
+    await f.locator('.lem-box-field').click();
     return f;
   },
 };
@@ -676,7 +679,7 @@ test('thinking with nothing said takes no place and is not counted', async ({ pa
   await expect(units(f).last()).toContainText('Answer 999');
   // Back at the first new words, though a thinking came before them.
   await layoutButton(f, 'Terminal').click();
-  await agent.say(think('t'), says('n0', 'new 0\n'.repeat(60)), says('n1', 'new 1\n'.repeat(60)), think('tt'));
+  await agent.say(think('t'), says('n0', 'new 0\n\n'.repeat(60)), says('n1', 'new 1\n\n'.repeat(60)), think('tt'));
   await layoutButton(f, 'Agent').click();
   const first = units(f).filter({ hasText: 'new 0' });
   await expect.poll(() => first.evaluate((u) => Math.abs(u.getBoundingClientRect().top - document.querySelector('.lem-agent-scroll')!.getBoundingClientRect().top - 12))).toBeLessThan(5);

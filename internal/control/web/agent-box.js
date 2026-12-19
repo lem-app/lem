@@ -30,6 +30,7 @@ const WHY = Object.freeze({
     failed: 'Not sent',
     gone: 'Not sent: the session has ended',
     busy: 'Not sent: the session is busy',
+    stopped: 'Not sent: Claude was stopped in the terminal. Type there to go on',
     invalid: 'Not sent: the session refused it',
     unsupported: 'Not sent: the session does not take this',
 });
@@ -264,7 +265,8 @@ function button(label, onClick) {
 
 let boxes = 0;
 
-// act(action) resolves to the action's outcome.
+// act(action, sent) resolves to the action's outcome; sent is told the id it went out with, which
+// the session's queue names it by.
 export function createBox({ act }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
@@ -338,10 +340,10 @@ export function createBox({ act }) {
         note.hidden = text === '';
     }
 
-    function ask(action) {
+    function ask(action, sent) {
         let p;
         try {
-            p = Promise.resolve(act(action));
+            p = Promise.resolve(act(action, sent));
         } catch (e) {
             p = Promise.reject(e);
         }
@@ -405,17 +407,17 @@ export function createBox({ act }) {
     }
 
     function post(text, action) {
-        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null };
+        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false };
         outbox.add(entry);
         entry.node.hidden = true;
         entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
         rows.append(entry.node);
         entry.timer = setTimeout(() => {
-            entry.node.hidden = false;
+            entry.node.hidden = entry.queued;
             render();
         }, SENDING_AFTER);
         render();
-        void ask(action).then((o) => {
+        void ask(action, (id) => { entry.id = id; }).then((o) => {
             clearTimeout(entry.timer);
             if (gone) return;
             const why = o.code === 'unknown' ? 'May not have been sent' : WHY[o.code];
@@ -657,7 +659,15 @@ export function createBox({ act }) {
     }
 
     function drawQueue() {
-        const q = (Array.isArray(state.queue) ? state.queue : []).filter((x) => typeof x?.text === 'string').map((x) => plain(x.text));
+        const all = (Array.isArray(state.queue) ? state.queue : []).filter((x) => typeof x?.text === 'string');
+        // One sent from here is shown as queued and no longer as on its way, for as long as it
+        // waits: its answer comes only when its turn does.
+        for (const entry of outbox) {
+            if (entry.again !== null || entry.id === null || !all.some((x) => x.id === entry.id)) continue;
+            entry.queued = true;
+            entry.node.hidden = true;
+        }
+        const q = all.map((x) => plain(x.text));
         const key = JSON.stringify(q);
         if (key === queueKey) return;
         queueKey = key;

@@ -13,7 +13,7 @@ import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 export const AGENT = Object.freeze({ line: 4 << 20, action: 256 << 10, items: 4000, spare: 500, retry: 500, retryMax: 15000 });
 
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
-const ROLES = ['user', 'assistant', 'thinking'];
+const ROLES = ['user', 'assistant', 'thinking', 'summary'];
 const TOOL_STATES = ['writing', 'running', 'done', 'failed', 'refused', 'stopped'];
 const QUESTION_STATES = ['open', 'answered', 'gone'];
 const APPROVAL_STATES = ['open', 'allowed', 'denied', 'gone'];
@@ -329,7 +329,7 @@ export class AgentStream {
             const done = this.waiting.get(e.re);
             if (done === undefined) return;
             this.waiting.delete(e.re);
-            done(e.ok === true ? { ok: true } : { ok: false, code: str(e.code, 'failed'), message: str(e.message) });
+            done(e.ok === true ? { ok: true } : { ok: false, code: str(e.code, 'failed') });
             return;
         }
         if (e.kind === 'start') {
@@ -364,22 +364,24 @@ export class AgentStream {
         if (gone !== null) this.changed({ gone });
     }
 
-    // Sends one action of the contract, its id made here; resolves to its outcome, and never
-    // rejects. 'unknown': the stream broke first, and it may have happened.
-    act(action) {
+    // Sends one action of the contract, for the session shown now; resolves to its outcome, and
+    // never rejects. 'unknown': the stream broke first, and it may have happened. sent is told
+    // the id made here, by which the session's own list of waiting messages names it.
+    act(action, sent = () => {}) {
         const no = (code) => Promise.resolve({ ok: false, code });
         if (!isObject(action) || !this.model.can.includes(action.do)) return no('unsupported');
         const s = this.s;
         if (s === null || !s.ready) return no('failed');
         const id = this.prefix + ++this.count;
-        const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id })}\n`);
+        const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id, epoch: this.epoch })}\n`);
         if (bytes.byteLength > AGENT.action) return no('invalid');
         const frames = [];
         for (let at = 0; at < bytes.byteLength; at += SWSP_CHUNK_SIZE) frames.push([FLAG_DAT, bytes.slice(at, at + SWSP_CHUNK_SIZE)]);
         return new Promise((resolve) => {
             this.waiting.set(id, resolve);
-            s.swsp.queueOnStream(s, s.id, frames).then((sent) => {
-                if (sent || this.s !== s) return;
+            sent(id);
+            s.swsp.queueOnStream(s, s.id, frames).then((whole) => {
+                if (whole || this.s !== s) return;
                 // A hole in what was sent: the stream is of no more use.
                 s.swsp.resetStream(s.id, 'cancelled', 'not sent');
                 this.lost(true);

@@ -8,7 +8,9 @@
 // and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
 // U+FFFD, so a command reads as it would run.
 
+import { createBox } from './agent-box.js';
 import { AgentStream } from './agent-stream.js';
+import { markdown } from './markdown.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
@@ -153,8 +155,7 @@ function button(cls, text, press) {
     return b;
 }
 
-// Words that may grow, as they are. The fixed Markdown renderer has the same members (el,
-// append), and goes in its place through AgentView's `words`.
+// Words that may grow, as they are; markdown() has the same members.
 export function plainWords() {
     const el = make('div', 'lem-agent-plain');
     const node = document.createTextNode('');
@@ -211,19 +212,15 @@ class Lane {
 
 // host: what the terminal's page does for the view.
 //   resource()            the terminal's id
-//   link(address)         the address a link may open, null for none
-//   openLink(href, event) asks about a link that was pressed
+//   link(address), open(href, event)   markdown()'s, with the terminal page's own rules
 //   focusTerminal()       gives the terminal the keys, after a press
 //   grid(node)            whether it is of the terminal's grid
 //   bare(px)              whether the grid shows nothing in its last px
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
 export class AgentView {
-    constructor({ host, words = plainWords, createBox = null }) {
+    constructor({ host }) {
         this.host = host;
-        this.words = words;
-        this.createBox = createBox;
-        this.box = null;
         this.stream = new AgentStream({ resource: host.resource, changed: (w) => this.changed(w), gone: () => this.gone() });
         this.main = new Lane();
         this.lanes = new Map();
@@ -328,10 +325,8 @@ export class AgentView {
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);
         room();
-        if (this.createBox !== null) {
-            this.box = this.createBox({ act: (a) => this.stream.act(a), copy: (t) => this.host.copy(t) });
-            this.boxEl.append(this.box.element);
-        }
+        this.box = createBox({ act: (action, sent) => this.stream.act(action, sent) });
+        this.boxEl.append(this.box.element);
     }
 
     // --- The terminal's page ---
@@ -361,8 +356,9 @@ export class AgentView {
     }
     focus() {
         // A field's focus raises a phone's keyboard, which only a press on it may.
-        if (this.box !== null && !matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
-        else if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
+        if (!matchMedia('(pointer: coarse)').matches && !this.boxEl.contains(document.activeElement)) this.box.focus();
+        // It takes none where the session takes no messages.
+        if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
     }
     // Any colour is one the page has checked; each goes into a property, none into style text.
     look(theme) {
@@ -458,6 +454,8 @@ export class AgentView {
         this.stream.forget();
         this.reset();
         this.unitsEl.replaceChildren();
+        // What the user wrote there is theirs, and stays.
+        this.box.update({ can: [], state: null, commands: [], session: null });
         this.lay();
     }
 
@@ -472,12 +470,12 @@ export class AgentView {
         if (typeof what === 'string') this.say();
         this.asked();
         if (!this.model.loading) this.soon();
-        if (typeof what === 'string' && what !== 'link' && what !== 'end') this.tellBox();
+        if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
     }
 
     tellBox() {
         const { can, state, commands, session } = this.model;
-        this.box?.update({ can, state, commands, session });
+        this.box.update({ can: this.ended ? [] : can, state, commands, session });
     }
 
     ready() {
@@ -590,7 +588,7 @@ export class AgentView {
             const lane = this.laneOf(item.agent);
             lane.steps++;
             const last = lane.units[lane.units.length - 1];
-            const kind = item.kind === 'tool' ? (quiet(item.name) ? 'quiet' : 'tool') : item.kind === 'message' && item.role === 'thinking' ? 'thinking' : item.kind;
+            const kind = item.kind === 'tool' ? (quiet(item.name) ? 'quiet' : 'tool') : item.kind === 'message' && (item.role === 'thinking' || item.role === 'summary') ? item.role : item.kind;
             if (kind === 'quiet' && last?.kind === 'quiet') unit = last;
             else {
                 unit = { kind, ids: [], lane, el: null };
@@ -867,7 +865,7 @@ export class AgentView {
         else this.fold(unit, items);
     }
 
-    newWords() { return this.words({ link: (to) => this.host.link(to), open: (href, e) => this.host.openLink(href, e) }); }
+    newWords() { return markdown({ link: this.host.link, open: this.host.open }); }
 
     // Adds what is new to words already on the page, or makes them again where they changed.
     grow(unit, into, text, form) {
@@ -880,6 +878,7 @@ export class AgentView {
             unit.form = { ...f, words };
         }
         unit.form.text = text;
+        if (unit.form.words.cut === true) this.cutNote(unit, true);
     }
 
     message(unit, item) {
@@ -924,7 +923,7 @@ export class AgentView {
         unit.opened ??= change;
         const lane = unit.kind === 'loose' ? this.lanes.get(unit.of) : unit.kind === 'tool' ? this.lanes.get(item.id) : undefined;
         const steps = lane?.steps ?? 0;
-        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'thinking' ? 'Thinking'
+        f.label.textContent = unit.kind === 'loose' ? 'Subagent' : unit.kind === 'thinking' ? 'Thinking' : unit.kind === 'summary' ? 'Conversation compacted'
             : unit.kind === 'quiet' ? quietLabel(items, cwd) : toolLabel(item, cwd);
         f.meta.replaceChildren();
         const say = (cls, text) => f.meta.append(make('span', cls, text));
@@ -950,7 +949,7 @@ export class AgentView {
         f.body.hidden = !unit.opened;
         if (!unit.opened) return;
         const items = this.items(unit);
-        if (unit.kind === 'thinking') {
+        if (unit.kind === 'thinking' || unit.kind === 'summary') {
             this.grow(unit, f.body, items[0].text, () => this.newWords());
             return;
         }
