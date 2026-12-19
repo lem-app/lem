@@ -4,6 +4,7 @@
 import {
   AppWindowIcon,
   ArrowsInSimpleIcon,
+  ArrowsOutCardinalIcon,
   ArrowsOutSimpleIcon,
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -47,7 +48,7 @@ import { SafariLine } from '@/components/own-tab/OwnTab';
 import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
 import { fieldText } from '@/components/ui/card';
-import { MenuButton, menusSettled, type MenuItem } from '@/components/ui/menu';
+import { MenuButton, menusSettled, type MenuItem, type Submenu } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
@@ -302,13 +303,39 @@ function Tiny({
   );
 }
 
-function moreItems(tab: Tab | null, a: PaneActions, resource: MenuItem[], ownTab: MenuItem[]): MenuItem[] {
+function moveItems(a: PaneActions): MenuItem[] {
   const nudges: [Side, string, typeof XIcon][] = [
     ['left', 'Move left', ArrowLeftIcon],
     ['right', 'Move right', ArrowRightIcon],
     ['top', 'Move up', ArrowUpIcon],
     ['bottom', 'Move down', ArrowDownIcon],
   ];
+  return [
+    ...(a.even === null
+      ? []
+      : [{ label: 'Even sizes', icon: <EqualsIcon aria-hidden="true" />, onSelect: a.even }]),
+    ...nudges.flatMap(([side, label, I]) => {
+      const run = a.nudge[side];
+      return run === undefined ? [] : [{ label, icon: <I aria-hidden="true" />, onSelect: run }];
+    }),
+    ...a.moveTo.map((m) => ({
+      label: `Move to ${m.label}`,
+      icon: <SquaresFourIcon aria-hidden="true" />,
+      onSelect: m.run,
+    })),
+    ...(a.moveNew === null
+      ? []
+      : [{ label: 'Move to new workspace', icon: <PlusIcon aria-hidden="true" />, onSelect: a.moveNew }]),
+  ];
+}
+
+function moreItems(
+  tab: Tab | null,
+  a: PaneActions,
+  resource: MenuItem[],
+  ownTab: MenuItem[],
+): (MenuItem | Submenu)[] {
+  const move = moveItems(a);
   return [
     ...(a.beside === null || a.beside.disabled
       ? []
@@ -329,21 +356,9 @@ function moreItems(tab: Tab | null, a: PaneActions, resource: MenuItem[], ownTab
       ? []
       : [{ label: 'Full screen', icon: <CornersOutIcon aria-hidden="true" />, onSelect: a.full }]),
     ...resource,
-    ...(a.even === null
+    ...(move.length === 0
       ? []
-      : [{ label: 'Even sizes', icon: <EqualsIcon aria-hidden="true" />, onSelect: a.even }]),
-    ...nudges.flatMap(([side, label, I]) => {
-      const run = a.nudge[side];
-      return run === undefined ? [] : [{ label, icon: <I aria-hidden="true" />, onSelect: run }];
-    }),
-    ...a.moveTo.map((m) => ({
-      label: `Move to ${m.label}`,
-      icon: <SquaresFourIcon aria-hidden="true" />,
-      onSelect: m.run,
-    })),
-    ...(a.moveNew === null
-      ? []
-      : [{ label: 'Move to new workspace', icon: <PlusIcon aria-hidden="true" />, onSelect: a.moveNew }]),
+      : [{ label: 'Move', icon: <ArrowsOutCardinalIcon aria-hidden="true" />, items: move }]),
     { label: 'Close pane', icon: <XIcon aria-hidden="true" />, onSelect: a.close },
   ];
 }

@@ -106,7 +106,7 @@ export async function openAsViewer(page: Page, { expectOpen = true, typist = fal
   await go(page, '/shared');
   await page.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${T.label}` }).click();
   // /workspace redirects to /workspaces.
-  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   if (expectOpen) await expect(tab(page, T)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
   return v;
 }

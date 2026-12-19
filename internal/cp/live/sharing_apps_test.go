@@ -184,7 +184,7 @@ func TestAppSharingNegotiatesV4(t *testing.T) {
 			t.Fatalf("apps off %v: me %+v", off, me)
 		}
 	}
-	if !slices.Equal(live.SharingProto, []int{1, 2, 3, 4, 5, 6}) {
+	if !slices.Equal(live.SharingProto, []int{1, 2, 3, 4, 5, 6, 7}) {
 		t.Fatalf("offered %v", live.SharingProto)
 	}
 }

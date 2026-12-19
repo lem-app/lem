@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, closeConnections, hostLog, hostPrint, watchCsp } from '../lib/rt.ts';
+import { RES, activateFrame, closeConnections, hostLog, hostPrint, open, watchCsp } from '../lib/rt.ts';
 import { SESSION, STORY, agent, delta, layoutButton, says, sent, state, terminal, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -67,6 +67,46 @@ test('two pages on one terminal send side by side, and neither loses its stream'
   await page.waitForTimeout(500);
   expect(await agent.opens(t0), 'a stream was reset and opened again').toEqual([]);
   for (const f of [one, two]) await expect(rows(f)).toHaveCount(0);
+});
+
+test('a terminal opened on two pages before either knew of the other keeps both frames, and what is written there', async ({ page, context }) => {
+  // The first page's save waits until the second has read; the second's, until there is a draft.
+  const gate = () => {
+    let pass = () => {};
+    const passed = new Promise<void>((r) => { pass = r; });
+    return { pass: () => pass(), passed };
+  };
+  const [read, drafted] = [gate(), gate()];
+  const other = await context.newPage();
+  for (const [p, g] of [[page, read], [other, drafted]] as const) {
+    await p.route('**/v1/workspace', async (r) => {
+      if (r.request().method() === 'PUT') await g.passed;
+      await r.continue();
+    });
+  }
+  const saves: number[] = [];
+  other.on('response', (r) => {
+    if (!r.url().endsWith('/v1/workspace')) return;
+    if (r.request().method() === 'PUT') saves.push(r.status());
+    else read.pass();
+  });
+  await opened(page);
+  // By this one the second page shows that it took in what the first had stored.
+  const stored = page.waitForResponse((r) => r.request().method() === 'PUT' && r.ok() && (r.request().postData() ?? '').includes(RES.termB.id));
+  await open(page, RES.termB);
+  const two = await terminal(other);
+  await activateFrame(other, two);
+  await layoutButton(two, 'Agent').click();
+  const t0 = Date.now();
+  await field(two).fill('half a thought');
+  await stored;
+  await expect(other.locator('[data-ws-entry]')).toHaveCount(1);
+  drafted.pass();
+  await expect.poll(() => saves[0], 'precondition: the second page wrote over what it had not read').toBe(409);
+  await expect(other.locator('[data-ws-entry]')).toHaveCount(2);
+  expect(two.isDetached(), 'the frame was replaced').toBe(false);
+  await expect(field(two)).toHaveValue('half a thought');
+  expect(await agent.opens(t0)).toEqual([]);
 });
 
 test('a message and a stop come to an end when the connection is lost or the session changes', async ({ page }) => {

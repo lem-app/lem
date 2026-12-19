@@ -26,8 +26,10 @@ import { FrameHost } from './frame-host';
 import {
   MAX_WORKSPACES,
   MINTED_MACHINE,
+  freshId,
   leaf,
   leaves,
+  panesOf,
   split,
   workspaceOf,
   type Item,
@@ -285,6 +287,8 @@ export class Workspaces {
     tiles: null,
   };
   private readonly opening = new Map<string, Promise<string>>();
+  // Every tab ID this page has had.
+  private readonly had = new Set<string>();
   private readonly besides = new Map<string, Promise<string>>();
   private readonly activating = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -317,6 +321,7 @@ export class Workspaces {
   private model: Model = V2.empty;
   private current = '';
   private currentAt = 0;
+  private adopted = false;
   private autos = 0;
   private autoNext = false;
   private lastShared: Loaded<ShareItem[]> | null = null;
@@ -646,6 +651,11 @@ export class Workspaces {
     return this.v2 ? this.current : '';
   }
 
+  // The stored workspaces have been read: before that, one that is not here may still exist.
+  get loaded(): boolean {
+    return this.adopted;
+  }
+
   get workspaceIds(): string[] {
     return this.v2 ? this.model.workspaces.map((w) => w.id) : [];
   }
@@ -658,6 +668,33 @@ export class Workspaces {
     if (id === this.current) return true;
     this.setCurrent(id, at);
     this.update({});
+    return true;
+  }
+
+  // What the page's address names. False, with nothing changed, when there is no such workspace; a
+  // pane that is not in it is ignored.
+  goTo(id: string, paneId: string | null): boolean {
+    if (!this.v2 || this.signal.aborted) return false;
+    const at = this.model.workspaces.findIndex((w) => w.id === id);
+    const w = this.model.workspaces[at];
+    if (w === undefined) return false;
+    const panes = panesOf(w.root);
+    const pane = paneId !== null && panes.includes(paneId) ? paneId : null;
+    if (id === this.current && (pane === null || pane === this.tilesOf().selected)) return true;
+    this.setCurrent(id, at);
+    if (pane !== null) {
+      this.selectedIn.set(id, pane);
+      if (this.zoomIn.get(id) !== pane) this.zoomIn.delete(id);
+    }
+    const full = this.view.full !== null && panes.includes(this.view.full) ? this.view.full : null;
+    // A framed app can call history.back() too, and the page cannot tell that from the person's
+    // press: the keys go to no pane.
+    this.auto();
+    try {
+      this.update({ full });
+    } finally {
+      this.autoDone();
+    }
     return true;
   }
 
@@ -961,6 +998,17 @@ export class Workspaces {
     return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
   }
 
+  // Two pages that open one terminal before either has read the other's document give its pane the
+  // same ID: with two, the merge would drop one, and with it a live frame and what was typed there.
+  // Never an ID this page had before, or a close stored elsewhere would close a pane opened again.
+  private idFor(machineId: string, ref: ResourceRef, guest: GuestInfo | undefined): string {
+    if (!this.v2 || ref.kind !== 'terminal' || guest !== undefined) return newTabId();
+    return freshId(
+      `${machineId}/${ref.id}`,
+      new Set([...this.had, ...this.model.panes.map((p) => p.id), ...this.model.workspaces.map((w) => w.id)]),
+    );
+  }
+
   private async openNew(
     machineId: string,
     machineAlias: string,
@@ -970,9 +1018,16 @@ export class Workspaces {
     guest?: GuestInfo,
     place?: PlaceAt,
   ): Promise<string> {
-    const id = newTabId();
+    const id = this.idFor(machineId, resource.ref, guest);
     const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
+    // Another page's, adopted meanwhile.
+    if (this.view.tabs.some((t) => t.id === id)) {
+      framed.conn.close('user');
+      this.show(id);
+      return id;
+    }
+    this.had.add(id);
     const tab: FramedTab = {
       id,
       seq: ++this.seq,
@@ -1486,6 +1541,7 @@ export class Workspaces {
 
   adoptLayout(l: Model, selected?: string | null): void {
     if (this.signal.aborted) return;
+    this.adopted = true;
     this.model = l;
     let focus = this.view.focus;
     if (selected !== undefined && selected !== null) {
@@ -1518,6 +1574,7 @@ export class Workspaces {
     const d = sanitize(doc);
     const since = stamp();
     const have = new Map(this.view.tabs.map((t) => [t.id, t]));
+    for (const k of d.tabs) this.had.add(k.id);
     const tabs: Tab[] = d.tabs.map((k): Tab => {
       const t = have.get(k.id);
       const share = shares?.get(k.id);

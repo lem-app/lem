@@ -68,7 +68,8 @@ test('a version-1 workspace is migrated by the first page that reads it, and a s
   });
   expect(put.status()).toBe(200);
 
-  await one.reload();
+  // Not a reload: the address names the empty workspace, which that layout does not have.
+  await one.goto(`${D}/workspace`);
   const wb = workspace(one);
   await expect(wb).toHaveAttribute('data-layout', 'split');
   await expect(wb.getByTestId('pane-head')).toHaveCount(2);
