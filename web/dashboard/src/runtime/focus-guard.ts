@@ -277,15 +277,22 @@ export class FocusGuard {
 
   // A frame's new document takes the window's focus away for a moment on Chromium. A give made then
   // lands in the frame, and the window's focus, coming back after it, puts the document on its body:
-  // the frame has the keys and stays covered. Give once more, after this event.
+  // the frame has the keys and stays covered. Give once more, after this event, unless another give
+  // came or the window's focus went again meanwhile.
   private readonly onFocus = (): void => {
     const g = this.unfocused;
-    this.unfocused = null;
     this.check();
-    if (!this.lateLanding || g === null || this.now() - g.at >= LAND_MS) return;
+    if (g === null) return;
+    if (!this.lateLanding || this.now() - g.at >= LAND_MS) {
+      this.unfocused = null;
+      return;
+    }
     this.later(() => {
+      if (this.unfocused !== g || !this.doc.hasFocus()) return;
       const f = this.frames.find((x) => x.el === g.el && x.shown);
       if (f !== undefined && this.doc.activeElement === this.doc.body) this.hooks.give(f.id);
+      // After the give, which would name itself here: once is once.
+      this.unfocused = null;
     }, 0);
   };
 
