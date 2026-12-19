@@ -251,7 +251,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true, Whose: true}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -399,6 +399,7 @@ type backend interface {
 	status(id string) (TermInfo, bool)
 	stats() Stats
 	folder(id string) (folderMsg, *Error)
+	whose(pid int) (idMsg, *Error)
 	// subscribe attaches c to a terminal. A viewer's subscription is never asked for anything
 	// but to leave. guest: the engine said the attachment is a guest's.
 	subscribe(c io.ReadWriter, id string, view, guest bool) (subscription, *Error)
@@ -514,6 +515,13 @@ func control(c io.ReadWriter, b backend) {
 				break
 			}
 			out, e = b.folder(m.ID)
+		case msgWhose:
+			var m pidMsg
+			if json.Unmarshal(body, &m) != nil || m.PID <= 1 {
+				e = errf(CodeInvalid, "bad process id")
+				break
+			}
+			out, e = b.whose(m.PID)
 		default:
 			e = errf(CodeInvalid, "not a control message")
 		}
@@ -602,6 +610,24 @@ func (s *Server) folder(id string) (folderMsg, *Error) {
 		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder has a name that is not text")
 	}
 	return folderMsg{Folder: dir, Home: s.cfg.User.Home}, nil
+}
+
+// whose answers msgWhose: the terminal whose shell leads the session process pid is in. Only
+// the holder can say so surely: a session has its leader's process ID, and that number is the
+// shell's alone for as long as the holder has not collected it.
+func (s *Server) whose(pid int) (idMsg, *Error) {
+	s.mu.Lock()
+	terms := make([]*term, 0, len(s.terms))
+	for _, t := range s.terms {
+		terms = append(terms, t)
+	}
+	s.mu.Unlock()
+	for _, t := range terms {
+		if t.has(pid) {
+			return idMsg{ID: t.id}, nil
+		}
+	}
+	return idMsg{}, errf(CodeNotFound, "no such terminal")
 }
 
 // The login shell is run directly, as [shell, "-l"], never through another shell, in a
