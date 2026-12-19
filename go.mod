@@ -4,9 +4,7 @@ go 1.26.0
 
 require (
 	filippo.io/edwards25519 v1.2.0
-	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/stun/v3 v3.1.7
@@ -43,7 +41,6 @@ require (
 	github.com/pion/transport/v4 v4.1.0 // indirect
 	github.com/pion/turn/v5 v5.1.3 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/u-root/u-root v0.16.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/time v0.14.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

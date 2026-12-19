@@ -24,9 +24,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 
+	"github.com/lem-app/lem/internal/engine/pty"
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/screen"
@@ -55,7 +55,7 @@ type Config struct {
 	mixedGuests bool
 	// The host's processes and the terminal's size; the kernel's unless a test says otherwise.
 	procs   *procTable
-	setsize func(*os.File, *pty.Winsize) error
+	setsize func(*os.File, *unix.Winsize) error
 }
 
 // procTable is what the holder asks of the host about processes it did not start itself.
@@ -84,7 +84,7 @@ type Server struct {
 	env     []string
 	uid     int
 	procs   procTable
-	setsize func(*os.File, *pty.Winsize) error
+	setsize func(*os.File, *unix.Winsize) error
 
 	mu    sync.Mutex
 	terms map[string]*term
@@ -703,7 +703,7 @@ func (s *Server) start(m createMsg, shell, cwd string) (t *term, e *Error) {
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = cwd
 	cmd.Env = s.env
-	f, err := pty.StartWithAttrs(cmd, &pty.Winsize{Rows: m.Rows, Cols: m.Cols}, &syscall.SysProcAttr{Setsid: true, Setctty: true})
+	f, err := pty.Start(cmd, m.Cols, m.Rows)
 	if err != nil {
 		scr.Close()
 		return nil, s.noStart(m.ID, err)

@@ -90,9 +90,10 @@ ENV GOTOOLCHAIN=local \
 USER user
 WORKDIR /src
 COPY --chown=user:user go.mod go.sum ./
-RUN go mod download github.com/creack/pty github.com/tetratelabs/wazero golang.org/x/sys
+RUN go mod download github.com/tetratelabs/wazero golang.org/x/sys
 COPY --chown=user:user internal/vtfidelity ./internal/vtfidelity
 # The package under test, and what it imports.
+COPY --chown=user:user internal/engine/pty ./internal/engine/pty
 COPY --chown=user:user internal/engine/resources/screen ./internal/engine/resources/screen
 COPY --chown=user:user internal/engine/resources/internal ./internal/engine/resources/internal
 # The recorder copies these into a new working directory for each session.
@@ -138,8 +139,9 @@ ENV GOTOOLCHAIN=local \
     GOFLAGS=-mod=readonly
 WORKDIR /src/lem
 COPY go.mod go.sum ./
-RUN go mod download github.com/creack/pty github.com/tetratelabs/wazero golang.org/x/sys
+RUN go mod download github.com/tetratelabs/wazero golang.org/x/sys
 COPY internal/vtfidelity ./internal/vtfidelity
+COPY internal/engine/pty ./internal/engine/pty
 COPY internal/engine/resources/screen ./internal/engine/resources/screen
 COPY internal/engine/resources/internal ./internal/engine/resources/internal
 RUN --network=none wasm2go -unsafe -nanbox -pkg vtfidelity -tags vtw2g \

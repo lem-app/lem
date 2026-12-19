@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/lem-app/lem/internal/engine/resources/internal/hostuser"
 	"github.com/lem-app/lem/internal/engine/resources/screen"
@@ -499,7 +499,7 @@ func TestFailedScreenIsClosed(t *testing.T) {
 // with a size its snapshots do not have.
 func TestResizeNeitherSideTakesBack(t *testing.T) {
 	h, _ := serveHere(t, func(cfg *Config) {
-		cfg.setsize = func(*os.File, *pty.Winsize) error { return syscall.EIO }
+		cfg.setsize = func(*os.File, *unix.Winsize) error { return syscall.EIO }
 		cfg.NewScreen = func(cols, rows uint16) (Screen, error) {
 			n := 0
 			return &hooked{standIn: newStandIn(cols, rows), resize: func(uint16, uint16) error {

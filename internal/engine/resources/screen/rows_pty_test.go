@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
+	"github.com/lem-app/lem/internal/engine/pty"
 )
 
 // The child of TestRowsPTYFlood: "y" and a newline, one write each, for ever.
@@ -77,7 +77,7 @@ func ptyFlood(t *testing.T, cmd *exec.Cmd, readers int) (mbs, rps, per, fps, p50
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: benchCols, Rows: benchRows})
+	f, err := pty.Start(cmd, benchCols, benchRows)
 	if err != nil {
 		t.Fatal(err)
 	}
