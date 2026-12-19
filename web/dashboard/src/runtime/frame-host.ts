@@ -190,9 +190,10 @@ export class FrameHost implements FrameHostLike {
         }
         return;
       }
-      // From terminal frames only: whether the menu has the entry.
+      // From terminal frames only: whether the menu has the entry. Not from a document that is
+      // stopped or not begun, as with agent below.
       if (t === 'agent_setup') {
-        if (this.kind === 'terminal') this.setAgentSetup((e.data as { on: boolean }).on);
+        if (this.kind === 'terminal' && this.inited) this.setAgentSetup((e.data as { on: boolean }).on);
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
