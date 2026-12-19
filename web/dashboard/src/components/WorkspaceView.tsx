@@ -229,13 +229,14 @@ export function WorkspaceView({
     was.current = view.full;
     if (before === view.full) return;
     const t = view.tabs.find((x) => x.id === (view.full ?? before));
-    if (t?.host?.el.isConnected === true) t.host.focus();
+    // Leaving the page ends full screen too, and the pane is then hidden: not given the keys.
+    if (visible && t?.host?.el.isConnected === true) t.host.focus();
     setSaid(
       view.full !== null && t !== undefined
         ? `${t.label} on ${t.machineAlias}, full screen. The exit button is at the top right.`
         : 'Full screen ended.',
     );
-  }, [view.full, view.tabs]);
+  }, [view.full, view.tabs, visible]);
 
   const enter = (tab: Tab) => {
     // In the click's own task: the browser asks for a user activation.
