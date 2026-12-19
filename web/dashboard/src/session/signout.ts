@@ -219,7 +219,7 @@ export async function clearPending(
   const one = async (e: OriginEntry) => {
     // Its user may have opened it again since this pass began: it is theirs then.
     if (!pendingClears(deps.storage).some((p) => same(p, e))) return;
-    let ok = false;
+    let ok: boolean;
     try {
       ok = await deps.clearOrigin(e);
     } catch {
@@ -338,7 +338,7 @@ export async function clearRecorded(
     while (i < todo.length) {
       const e = todo[i++];
       if (e === undefined) return;
-      let ok = false;
+      let ok: boolean;
       try {
         ok = await deps.clearOrigin(e);
       } catch {

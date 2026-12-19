@@ -12,7 +12,7 @@
 #   scripts/vt-bench.sh           # the benchmark table
 
 # The golang:1.27-bookworm digest docker/go.Dockerfile pins.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS fetch
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS fetch
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends minisign xz-utils >/dev/null && \
     rm -rf /var/lib/apt/lists/*
@@ -78,7 +78,7 @@ COPY --from=fetch /dl/licenses /licenses
 
 # Where the corpus is recorded. The user, home and host name (the script's
 # --hostname) are fixed, so a recording names nothing of the machine.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS record
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS record
 RUN apt-get update -qq && \
     apt-get install -y -qq --no-install-recommends vim htop less >/dev/null && \
     rm -rf /var/lib/apt/lists/* && \
