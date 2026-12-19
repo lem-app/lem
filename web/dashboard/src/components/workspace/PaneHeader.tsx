@@ -38,7 +38,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { InventoryItem, MachineSummary } from '@/api/types';
+import type { AgentBar, AgentLayout, InventoryItem, MachineSummary } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
@@ -103,7 +103,7 @@ export interface PaneActions {
 export const onHandle = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[data-no-drag]') === null;
 
-function ConnChip({ tab, small }: { tab: Tab; small: boolean }) {
+function ConnChip({ tab, small, brief }: { tab: Tab; small: boolean; brief: boolean }) {
   const s = useConn(tab);
   const open = useConnectionOpen(tab);
   if (s.status === 'elsewhere') return null;
@@ -115,7 +115,9 @@ function ConnChip({ tab, small }: { tab: Tab; small: boolean }) {
       aria-label={`Connection: ${tab.label}`}
       title={s.detail !== '' ? `${statusLabel(s)}. ${s.detail}` : statusLabel(s)}
       className={cn(
-        'inline-flex min-w-0 shrink-[8] items-center gap-1.5 whitespace-nowrap rounded-full font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'inline-flex shrink-[8] items-center gap-1.5 whitespace-nowrap rounded-full font-medium transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        // The dot keeps its place where the name gives way.
+        brief ? 'min-w-4' : 'min-w-0',
         small ? 'px-1 py-0.5' : cn('border px-2 py-0.5', chipTone[t]),
       )}
       onPointerDown={open.onPointerDown}
@@ -133,12 +135,14 @@ function PaneName({
   small,
   compact,
   dim,
+  brief,
   onEnter,
 }: {
   tab: Tab;
   small: boolean;
   compact: boolean;
   dim: boolean;
+  brief: boolean;
   onEnter: () => void;
 }) {
   const sig = useShownSignals(tab, useConn(tab));
@@ -157,15 +161,104 @@ function PaneName({
         data-tab-select={tab.id}
       >
         <PaneIcon tab={tab} />
-        <span className="truncate">
-          <span className={cn(!dim && 'font-medium')}>{tab.label}</span>
-          <span className="text-muted-foreground"> on {tab.machineAlias}</span>
-        </span>
+        {brief ? (
+          <BriefName label={tab.label} />
+        ) : (
+          <span className="truncate">
+            <span className={cn(!dim && 'font-medium')}>{tab.label}</span>
+            <span className="text-muted-foreground"> on {tab.machineAlias}</span>
+          </span>
+        )}
       </button>
-      <ConnChip tab={tab} small={small} />
+      <ConnChip tab={tab} small={small} brief={brief} />
       <TabMarks signals={sig} />
-      <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />
+      {!brief && <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />}
     </>
+  );
+}
+
+const BRIEF = 6;
+
+// The name where the bar has little room: at least its first six characters, or none of it. The
+// first span, unseen, is as wide as those; where that does not fit, the name is on a second line,
+// past the edge of a box one line high.
+function BriefName({ label }: { label: string }) {
+  const chars = [...label];
+  return (
+    <span className="flex h-5 min-w-0 flex-wrap overflow-hidden leading-5" aria-hidden="true">
+      <span className="h-5 w-0" />
+      <span className="grid min-w-min flex-[1_1_0] font-medium" data-testid="pane-brief">
+        <span className="invisible h-0 whitespace-nowrap">
+          {chars.length > BRIEF ? `${chars.slice(0, BRIEF).join('')}…` : label}
+        </span>
+        <span className="line-clamp-1 break-all">{label}</span>
+      </span>
+    </span>
+  );
+}
+
+const AGENT_WORD: Record<AgentBar['state'], string> = {
+  none: '',
+  idle: 'Ready',
+  busy: 'Working',
+  waiting: 'Needs you',
+  ended: 'Ended',
+  reconnecting: 'Reconnecting',
+};
+const AGENT_LAYOUT: [AgentLayout, string][] = [
+  ['agent', 'Agent'],
+  ['terminal', 'Terminal'],
+];
+
+const unwatched = () => () => {};
+
+// What the terminal's frame says of its coding agent, on a phone: null everywhere else.
+function useAgentBar(tab: Tab | null): AgentBar | null {
+  const host = tab?.ref.kind === 'terminal' ? tab.host : null;
+  return useSyncExternalStore(host?.onAgent ?? unwatched, () => host?.agent() ?? null);
+}
+
+function AgentState({ state, width }: { state: AgentBar['state']; width: number }) {
+  return (
+    <span
+      role="status"
+      className={cn(
+        'shrink-0 whitespace-nowrap',
+        state === 'waiting' ? 'text-foreground' : 'text-muted-foreground',
+        width < 340 && state !== 'waiting' && 'sr-only',
+      )}
+      data-testid="agent-state"
+    >
+      {AGENT_WORD[state]}
+    </span>
+  );
+}
+
+// In place of the frame's own bar, which the frame leaves out for as long as this is here.
+function AgentSwitch({ host, layout }: { host: NonNullable<Tab['host']>; layout: AgentLayout }) {
+  useLayoutEffect(() => {
+    host.agentShown(true);
+    return () => host.agentShown(false);
+  }, [host]);
+  return (
+    <span role="group" aria-label="Layout" className="flex shrink-0 self-stretch">
+      {AGENT_LAYOUT.map(([l, label]) => (
+        <button
+          key={l}
+          type="button"
+          aria-pressed={l === layout}
+          className={cn(
+            'min-w-11 border-y-2 border-transparent px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+            l === layout ? 'border-b-foreground text-foreground' : 'text-muted-foreground',
+          )}
+          // The keys stay in the frame that has them, as a press on its own bar would leave them.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => host.agentLayout(l)}
+        >
+          {label}
+        </button>
+      ))}
+    </span>
   );
 }
 
@@ -333,6 +426,8 @@ export function PaneHeader({
     // onHeight is the parent's, new each render: the element is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const said = useAgentBar(tab);
+  const agent = paneStatus === null ? said : null;
   const name = tab === null ? 'Empty pane' : tab.label;
   const group =
     tab === null
@@ -381,7 +476,14 @@ export function PaneHeader({
       <div className={cn('flex min-w-0 items-center gap-1.5', compact ? 'h-6 px-1.5' : 'h-8 px-2')}>
         {keyed && <span className="sr-only">Has the keyboard.</span>}
         {tab !== null ? (
-          <PaneName tab={tab} small={small} compact={compact} dim={tone === 'dim'} onEnter={onEnter} />
+          <PaneName
+            tab={tab}
+            small={small}
+            compact={compact}
+            dim={tone === 'dim'}
+            brief={agent !== null}
+            onEnter={onEnter}
+          />
         ) : (
           <button
             type="button"
@@ -399,6 +501,7 @@ export function PaneHeader({
             </span>
           </button>
         )}
+        {agent !== null && <AgentState state={agent.state} width={width} />}
         {paneStatus !== null ? (
           <span
             role="status"
@@ -411,7 +514,11 @@ export function PaneHeader({
             {paneStatus.text}
           </span>
         ) : (
-          <span className="ml-auto flex shrink-0 items-center gap-0.5" data-no-drag="">
+          <span
+            className={cn('ml-auto flex shrink-0 items-center gap-0.5', agent !== null && 'self-stretch')}
+            data-no-drag=""
+          >
+            {agent !== null && tab?.host != null && <AgentSwitch host={tab.host} layout={agent.layout} />}
             {!narrow && !tight && (
               <>
                 <Tiny

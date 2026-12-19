@@ -755,17 +755,16 @@ test.describe('on a phone', () => {
     const f = await terminal(page);
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
-    const bar = f.locator('.lem-agent-bar');
-    expect((await bar.boundingBox())?.height).toBe(44);
-    expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('span, button')].filter((c) => (c as HTMLElement).offsetParent !== null).every((c) => c.getBoundingClientRect().height <= 44))).toBe(true);
-    await expect(layoutButton(f, 'Both')).toBeHidden();
+    // The pane's own row has the switch.
+    await expect(f.locator('.lem-agent-bar')).toBeHidden();
+    const chosen = (name: string) => paneHead(page, RES.termA).getByRole('button', { name, exact: true });
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(f.locator('.lem-keybar')).toBeHidden();
     await activateFrame(page, f, { tap: true });
     const t0 = Date.now();
-    await layoutButton(f, 'Terminal').tap();
+    await chosen('Terminal').tap();
     await expect(f.locator('.xterm')).toBeVisible();
-    await layoutButton(f, 'Agent').tap();
+    await chosen('Agent').tap();
     await expect(view(f)).toBeVisible();
     expect(await resizes(t0)).toEqual([]);
   });

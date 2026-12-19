@@ -1014,7 +1014,7 @@ describe("a guest's sign-in step", () => {
       idle: null,
       conn,
       // The pane header keeps a framed tab's signals by its host.
-      host: {},
+      host: { agent: () => null, onAgent: () => () => {} },
     } as unknown as Tab;
     const api = fakeApi({ sharedPresence: vi.fn(async () => ({ online: true, attached_by: [] })) });
     await render(

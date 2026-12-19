@@ -19,6 +19,7 @@ body[data-agent] {
     --ag-blue: color-mix(in srgb, var(--lem-agent-blue) 65%, var(--lem-agent-ink));
 }
 @media (pointer: coarse) { body[data-agent] { --bar: 44px; } }
+body[data-agent].lem-agent-barless { --bar: 0px; }
 body[data-agent] #stage { top: var(--bar); }
 body[data-agent="agent"] #stage { visibility: hidden; }
 body[data-agent="both"] #stage { left: 50%; }
