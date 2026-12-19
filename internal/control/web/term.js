@@ -181,6 +181,31 @@ export function gridFocuser(env) {
     };
 }
 
+// An Enter or Space that chose this terminal in the dashboard, and is still held when the terminal
+// gets the keys: only its repeats come here, and they are no typing of the user's. One that went
+// down here repeats as ever. device-shim.js does the same for an app's page.
+export class CarriedPress {
+    constructor() {
+        this.here = new Set();
+    }
+
+    // Whether the keydown is to be dropped.
+    down(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return false;
+        if (e.repeat) return !this.here.has(e.key);
+        this.here.add(e.key);
+        return false;
+    }
+
+    up(e) {
+        this.here.delete(e.key);
+    }
+
+    blur() {
+        this.here.clear();
+    }
+}
+
 // Untrusted events never count. Ctrl+Space (NUL) and Shift+Space stay the program's.
 export function paneChord(e) {
     if (e.type !== 'keydown' || e.isTrusted !== true || e.isComposing) return false;
@@ -2567,6 +2592,14 @@ function terminal(frame, trip, early) {
     for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'paste', 'drop', 'compositionstart', 'compositionupdate', 'compositionend']) {
         window.addEventListener(type, gated, true);
     }
+    const carried = new CarriedPress();
+    window.addEventListener('keydown', (e) => {
+        if (!carried.down(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('keyup', (e) => carried.up(e), true);
+    window.addEventListener('blur', () => carried.blur());
     // Right after the gate and before everything else, so a viewer can leave too and no program
     // gets it.
     // Output never makes a trusted key event, so no program can send it.
