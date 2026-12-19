@@ -37,8 +37,8 @@ export const GIVE_WAIT_MS = 10_000;
 
 let waiting: { host: FrameHost; at: number } | null = null;
 
-export function dropWaitingGive(): void {
-  waiting = null;
+export function dropWaitingGive(host?: FrameHost): void {
+  if (host === undefined || waiting?.host === host) waiting = null;
 }
 
 const AGENT_STATES: ReadonlySet<unknown> = new Set([
@@ -372,7 +372,11 @@ export class FrameHost implements FrameHostLike {
 
   private give(andMessage = true): void {
     markGiven(this.el);
-    this.el.contentWindow?.focus();
+    const w = this.el.contentWindow;
+    w?.focus();
+    // On into the app's own window, in the same act. Handed on by the frame when it hears of it, the
+    // keys could by then be elsewhere, which the browser tells that frame late: it took them back.
+    if (this.kind === 'app' && w !== null && w.length > 0) w[0]?.focus();
     if (andMessage) this.post({ v: 1, t: 'focus' });
   }
 

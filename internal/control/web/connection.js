@@ -1142,7 +1142,8 @@ export class ContentFrame {
     // Trusted only together with the origin check: source alone is not enough.
     isFrom(source) { return !!this.el && source === this.el.contentWindow; }
 
-    create(path = '/') {
+    // Empty until open().
+    create() {
         if (this.el) return;
         const iframe = this.el = document.createElement('iframe');
         iframe.id = 'app-frame';
@@ -1152,7 +1153,8 @@ export class ContentFrame {
         // Camera, microphone and clipboard-read are deliberately not granted.
         iframe.allow = 'clipboard-write; fullscreen';
         iframe.className = 'app';
-        iframe.src = path;
         document.body.appendChild(iframe);
     }
+
+    open(path = '/') { this.el.src = path; }
 }

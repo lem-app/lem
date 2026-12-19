@@ -5,6 +5,26 @@
 (function() {
     if (window.parent === window) return;
 
+    // An app opened for the first time is given the keys while this window is still empty, and has
+    // them as its page comes; except in WebKit, which moves them for no call from outside. There the
+    // page takes them itself, by its element's own focus(), and again for a while: a page only just
+    // parsed may get nothing yet. Only keys the frame around holds: in an app opened and left
+    // meanwhile they are elsewhere, and a page takes none by coming up. Never in Chromium (the one
+    // with this policy): an element focused in Lem's frame has it put the keys back as that frame is
+    // hidden. Not in a frame of the app's own, nor in a document that may not read its parent.
+    function takeKeys(tries) {
+        try {
+            var around = window.parent, frame = window.frameElement;
+            if (document.featurePolicy || around.location.pathname !== '/__bb/start'
+                || !around.document.hasFocus() || around.document.activeElement === frame) return;
+            frame.focus();
+            if (around.document.activeElement !== frame && tries > 1) setTimeout(takeKeys, 50, tries - 1);
+        } catch (e) {}
+    }
+    // Not in the event: a page busy until then has not been told yet of keys that went elsewhere
+    // meanwhile, and would take them.
+    document.addEventListener('DOMContentLoaded', function() { setTimeout(takeKeys, 0, 20); });
+
     // The worker's jar is the truth. document.cookie reads this mirror, never the browser's own,
     // which another
     // device's page could plant through a parent Domain (cookie tossing). A mirror write must never

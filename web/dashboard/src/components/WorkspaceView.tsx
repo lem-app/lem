@@ -359,6 +359,10 @@ export function WorkspaceView({
     const auto = mark !== autoSeen.current;
     autoSeen.current = mark;
     guard.setFrames(guarded, { auto });
+    // A frame left before its page was up is not given the keys when it is: the user has them
+    // elsewhere by then.
+    for (const t of slots)
+      if (t.idle === null && guarded.some((f) => f.id === t.id && !f.shown)) dropWaitingGive(t.host);
   });
   // The guard follows a reloaded frame at once, or it takes the next give to it for an unknown
   // frame's grab.

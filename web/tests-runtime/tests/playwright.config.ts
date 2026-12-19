@@ -15,9 +15,9 @@ const chromiumArgs = [
 // Firefox and WebKit run only the specs where engines differ (the focus guard, what the worker is
 // told of a navigation; for WebKit also Safari's touch and layout cases); RT_ALL_ENGINES=1 runs
 // every spec on them.
-const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|baseline|focus-guard|two-tabs)\.spec\.ts$/;
+const otherEngines = process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|baseline|focus-guard|app-first-keys|two-tabs)\.spec\.ts$/;
 const webkitSpecs =
-  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|baseline|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-burst|two-tabs)\.spec\.ts$/;
+  process.env.RT_ALL_ENGINES === '1' ? /\.spec\.ts$/ : /(agent-box|baseline|touch-paste|touch-keys|keybar|layout|first-load|focus-guard|app-first-keys|app-burst|two-tabs)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: './specs',
