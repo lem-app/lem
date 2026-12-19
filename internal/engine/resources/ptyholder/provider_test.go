@@ -163,3 +163,24 @@ func TestProviderStartsTheHolderWhenItDoesNotAnswer(t *testing.T) {
 		t.Errorf("create when the holder cannot be started: %v", err)
 	}
 }
+
+// A holder that answers and cannot say where a terminal works is one an update left running:
+// its restart brings folders. One that says it can, or does not answer, is not.
+func TestFoldersNeedRestartOnlyForAnOlderHolder(t *testing.T) {
+	c := context.Background()
+	p := &Provider{Client: &Client{Socket: "/nonexistent/holder.sock"}}
+	if p.FoldersNeedRestart(c) {
+		t.Fatal("a holder that does not answer was called old")
+	}
+	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion})
+	if !p.FoldersNeedRestart(c) || p.TakesFolders(c) {
+		t.Fatal("a holder without folders was not called old")
+	}
+	if got := p.Client.last.Load().Lacks(); !slices.Equal(got, []string{"folders"}) {
+		t.Fatalf("lacks %q", got)
+	}
+	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Folders: true})
+	if p.FoldersNeedRestart(c) || len(p.Client.last.Load().Lacks()) != 0 {
+		t.Fatal("a holder with folders was called old")
+	}
+}

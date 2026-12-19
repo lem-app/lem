@@ -695,6 +695,11 @@ func (m *Machine) WriteStatus(pid int, control string, since time.Time) {
 	m.stateFile("status.json", map[string]any{"pid": pid, "control": control, "since": since.UnixMilli(), "connections": 0})
 }
 
+// WriteHolder is the engine's holder.json: what engine pid last knew of the holder.
+func (m *Machine) WriteHolder(pid int, phase string, lacks []string) {
+	m.stateFile("holder.json", map[string]any{"pid": pid, "phase": phase, "lacks": lacks})
+}
+
 func (m *Machine) Read(rel string) string {
 	b, err := os.ReadFile(filepath.Join(m.Home, rel))
 	if err != nil {

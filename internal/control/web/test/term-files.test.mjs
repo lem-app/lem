@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import {
-    FILES, FileSender, droppedFiles, fileFailure, homeShort, insertedPath, pastedPicture, quotePath, synFiles, synFolderChecked, typeablePath, typedPaths,
+    FILES, FileSender, droppedFiles, fileFailure, homeShort, insertedPath, noFilesNote, pastedPicture, quotePath, synFiles, synFilesRestart,
+    synFolderChecked, typeablePath, typedPaths,
 } from '../term.js';
 import { FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from '../connection.js';
 
@@ -204,4 +205,12 @@ test('only an engine that says it checks the folder shown is sent one', async ()
     // An engine that checks it: the folder shown.
     await assert.rejects(fs.send(ch, new File([blob(1)], 'a'), 'here', '/home/u/dev'));
     assert.equal(JSON.parse(ch.sent[1].payload).folder, '/home/u/dev');
+});
+
+test('files off behind an older terminal service point at lem status, not at an engine update', () => {
+    assert.equal(synFilesRestart(enc({ files_restart: true })), true);
+    for (const v of [{}, { files: true, files_restart: true }, { files_restart: 'true' }, null]) assert.equal(synFilesRestart(enc(v)), false);
+    assert.equal(noFilesNote(true, true), "To browse files, update this machine's terminal service: lem status there says how");
+    assert.equal(noFilesNote(true, false), 'Update Lem Engine on this machine to browse its files');
+    assert.equal(noFilesNote(false, true), 'Files are not available here');
 });
