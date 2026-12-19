@@ -11,6 +11,25 @@ import { ALL, BUSY, COMMANDS, IDLE, SESSION, mountBox } from '../lib/agent-box.t
 const OK = { ok: true };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+/** The contrast of an element's text with what it lies on, by WCAG's formula. */
+const contrast = (page: Page, selector: string, pseudo?: string) =>
+  page.evaluate(
+    ([selector, pseudo]) => {
+      const light = (css: string) => {
+        const n = css.match(/[\d.]+/g)!.map(Number).slice(0, 3);
+        const [r, g, b] = n.map((v) => (css.startsWith('color(') ? v : v / 255)).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const e = document.querySelector(selector!)!;
+      let under: Element | null = e;
+      const ground = (x: Element) => getComputedStyle(x).backgroundColor;
+      while (under !== null && /^(transparent|rgba\(.*, 0\))$/.test(ground(under))) under = under.parentElement;
+      const [a, b] = [light(getComputedStyle(e, pseudo).color), light(ground(under!))].sort((x, y) => y - x);
+      return (a! + 0.05) / (b! + 0.05);
+    },
+    [selector, pseudo],
+  );
+
 async function onPhone(browser: import('@playwright/test').Browser, run: (page: Page) => Promise<void>, height = 568) {
   const c = await browser.newContext({ viewport: { width: 320, height }, isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
   try {
@@ -299,8 +318,44 @@ test('the chosen command stays chosen when the session sends its commands again'
   await expect(context).toHaveAttribute('aria-selected', 'true');
   await b.update({ commands: [{ name: 'agents', description: '' }, ...COMMANDS] });
   await expect(context).toHaveAttribute('aria-selected', 'true');
+  // Gone: none is chosen, so Enter and Tab pick none, whatever lies there now; back, it is again.
+  await b.update({ commands: COMMANDS.filter((c) => c.name !== 'context') });
+  await expect(b.list.getByRole('option')).toHaveCount(3);
+  await expect(b.list.locator('[aria-selected="true"]')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(b.field).toHaveValue('/');
+  await b.update({ commands: [] });
+  await b.update({ commands: COMMANDS });
+  await expect(context).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(b.field).toHaveValue('/context ');
+  expect(await b.acts()).toEqual([]);
+  await b.field.fill('');
+  await page.keyboard.type('/');
+  await b.update({ commands: COMMANDS.slice(1) });
+  await page.keyboard.press('ArrowUp');
+  await expect(b.list.getByRole('option').last()).toHaveAttribute('aria-selected', 'true');
+});
+
+test('what carries meaning is as readable as the terminal itself in each theme', async ({ page }) => {
+  const THEMES = [
+    ['Catppuccin Latte', '#4c4f69', '#eff1f5'],
+    ['One Dark', '#abb2bf', '#21252b'],
+    ['Solarized Dark', '#839496', '#002b36'],
+    ['Solarized Light', '#657b83', '#fdf6e3'],
+  ] as const;
+  for (const [name, fg, bg] of THEMES) {
+    const b = await mountBox(page, { look: [fg, bg], state: { ...BUSY, queue: [{ id: 'q', text: 'next' }] } });
+    await b.field.click();
+    const placeholder = await contrast(page, '.lem-box-field', '::placeholder');
+    await page.keyboard.type('/');
+    const own = await contrast(page, '.lem-box-field');
+    for (const what of ['.lem-box-state', '.lem-box-text', '.lem-box-pick .lem-box-full', '.lem-box-context', '.lem-box-item:last-child span:last-child'])
+      expect(await contrast(page, what), `${what} in ${name}`).toBeGreaterThanOrEqual(Math.min(4.5, own));
+    // The Solarized pair is under 4.5 by its own colours.
+    if (!name.startsWith('Solarized')) expect(placeholder, `the placeholder in ${name}`).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 test('the list keeps to the room above the box, and with none there is no list to choose from', async ({ page }) => {
@@ -379,7 +434,10 @@ test('Stop asks once while it waits, and Esc leaves an open question alone', asy
   await expect(page.locator('.lem-box-note')).toHaveText('May not have stopped');
   await expect(page.getByRole('status')).toHaveText('May not have stopped');
   await expect(b.field).toBeFocused();
-  // Reached with the keys, and gone under them.
+});
+
+test('Stop, reached with the keys and gone when the turn ends, leaves the keys to the field', async ({ page }) => {
+  const b = await mountBox(page, { state: BUSY });
   await button(page, 'Stop').focus();
   await b.update({ state: IDLE });
   await expect(b.field).toBeFocused();

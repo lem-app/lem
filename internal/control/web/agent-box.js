@@ -145,7 +145,7 @@ export function choices(kind, agent, current) {
 const CSS = `
 .lem-box {
     --fg: var(--lem-agent-fg, CanvasText); --bg: var(--lem-agent-bg, Canvas);
-    --soft: color-mix(in srgb, var(--fg) 85%, var(--bg)); --line: color-mix(in srgb, var(--fg) 24%, var(--bg));
+    --soft: color-mix(in srgb, var(--fg) 90%, var(--bg)); --line: color-mix(in srgb, var(--fg) 24%, var(--bg));
     --lift: color-mix(in srgb, var(--fg) 7%, var(--bg)); --press: color-mix(in srgb, var(--fg) 15%, var(--bg));
     container-type: inline-size; box-sizing: border-box; width: 100%; padding: 8px; color: var(--fg);
     padding-bottom: max(8px, env(safe-area-inset-bottom));
@@ -208,7 +208,7 @@ const CSS = `
 .lem-box-item[aria-selected="true"] { background: var(--press); }
 .lem-box-item span { overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
 .lem-box-item span:first-child { flex: 0 0 auto; max-width: 60%; }
-.lem-box-item span:last-child { flex: 1 1 0; min-width: 0; color: var(--soft); }
+.lem-box-item span:last-child { flex: 1 1 0; min-width: 0; }
 .lem-box-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @container (max-width: 480px) {
     .lem-box-full { display: none; }
@@ -277,10 +277,12 @@ export function createBox({ act }) {
     let sentComposing = null;
     let stopping = false;
     let gone = false;
-    // The list: what it shows, which is chosen, and whether Esc closed it for this message.
+    // The list: what it shows, for which beginning, the command chosen and its place (-1: the
+    // session no longer has it), and whether Esc closed it for this message.
     let shown = [];
-    let at = 0;
     let listed = null;
+    let choice;
+    let at = 0;
     let dismissed = false;
     const outbox = new Set();
     let queued = [];
@@ -531,7 +533,10 @@ export function createBox({ act }) {
     }
 
     function listUpdate() {
-        if (!field.value.startsWith('/')) dismissed = false;
+        if (!field.value.startsWith('/')) {
+            dismissed = false;
+            listed = null;
+        }
         let token = can.has('command') && !dismissed && document.activeElement === field
             ? slashToken(field.value, field.selectionEnd) : null;
         if (token !== null) {
@@ -541,15 +546,20 @@ export function createBox({ act }) {
             if (room < 52) token = null;
         }
         const next = token === null ? [] : filterCommands(commands, token).slice(0, MAX_LISTED);
-        // The session may send its commands again at any time: the choice stays on its command.
-        const chosen = token === listed ? shown[at]?.name : undefined;
-        listed = token;
-        if (next.length === shown.length && next.every((c, i) => c.name === shown[i].name && c.description === shown[i].description)) {
-            shown = next;
+        // The session may send its commands at any time, between the look at the list and the press
+        // of Enter: the choice stays on its command, and goes to no other by itself.
+        if (token !== null && token !== listed) {
+            listed = token;
+            choice = undefined;
+        }
+        const same = next.length === shown.length && next.every((c, i) => c.name === shown[i].name && c.description === shown[i].description);
+        shown = next;
+        choice ??= shown[0]?.name;
+        at = shown.findIndex((c) => c.name === choice);
+        if (same) {
+            mark();
             return;
         }
-        shown = next;
-        at = Math.max(0, shown.findIndex((c) => c.name === chosen));
         list.replaceChildren(...shown.map((c, i) => {
             const item = make('div', 'lem-box-item');
             item.id = `${uid}-${i}`;
@@ -565,7 +575,7 @@ export function createBox({ act }) {
 
     function mark() {
         [...list.children].forEach((e, i) => e.setAttribute('aria-selected', String(i === at)));
-        if (list.hidden) field.removeAttribute('aria-activedescendant');
+        if (list.hidden || at < 0) field.removeAttribute('aria-activedescendant');
         else {
             field.setAttribute('aria-activedescendant', `${uid}-${at}`);
             list.children[at].scrollIntoView({ block: 'nearest' });
@@ -602,11 +612,12 @@ export function createBox({ act }) {
             } else if (!e.repeat && state.status === 'busy') interrupt();
         } else if (open && alone && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault();
-            at = (at + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length;
+            at = e.key === 'ArrowDown' ? (at + 1) % shown.length : (at < 1 ? shown.length : at) - 1;
+            choice = shown[at].name;
             mark();
-        } else if (open && alone && (e.key === 'Tab' || (e.key === 'Enter' && field.value !== `/${shown[at].name}`))) {
+        } else if (open && alone && (e.key === 'Tab' || (e.key === 'Enter' && field.value !== `/${shown[at]?.name}`))) {
             e.preventDefault();
-            if (!e.repeat) pickCommand(shown[at]);
+            if (!e.repeat && at >= 0) pickCommand(shown[at]);
         } else if (e.key === 'Enter') {
             const means = enterMeans(e, coarse());
             if (means === 'line') return;
