@@ -82,6 +82,7 @@ test('the history is sent first, a subagent’s behind its call', async () => {
   c.rows = [
     { role: 'user', text: 'hello', toolUses: [], uuid: 'u1' },
     { role: 'user', text: '<system-reminder>x</system-reminder>', toolUses: [], uuid: 'u2' },
+    { role: 'user', text: '[A message from Lem was left out: it was for the conversation before this one]', toolUses: [], uuid: 'u4' },
     { role: 'assistant', text: 'hi', toolUses: [{ tool_use_id: 'toolu_1', tool: 'Agent', input: { prompt: 'p' }, text: 'done', agentId: 'ag1' }], uuid: 'a1' },
     { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'toolu_1' }], uuid: 'u3' },
   ]
@@ -471,6 +472,12 @@ test('an interrupt stops the main turn that runs, and says when there is none', 
   c.do('i2', 'interrupt')
   await settled()
   assert.deepEqual([c.outcomes(), c.aborted], [[['i1', false, 'gone'], ['i2', false, 'gone']], []])
+  // One runs that began before the mod was loaded.
+  await c.run('session.state', { status: 'busy' })
+  c.do('i0', 'interrupt')
+  await settled()
+  assert.deepEqual(c.outcomes().at(-1), ['i0', false, 'failed'])
+  await c.run('session.state', { status: 'idle' })
   await c.run('turn.start', { turnId: 't1', text: 'x' })
   await c.run('turn.complete', { turnId: 'sub', agentId: 'A' })
   c.do('i3', 'interrupt')
@@ -498,6 +505,58 @@ test('what was asked in one conversation is not done in the next', async () => {
   c.do('p3', 'send', 'x', 2)
   await settled()
   assert.deepEqual(c.outcomes().at(-1), ['p3', true, undefined])
+})
+
+// Planted: /clear while messages wait in Claude, which keeps them and takes them in the next
+// conversation. Their words do not get there; a turn of nothing else is stopped, and one with
+// other words in it goes on.
+test('a message that waited past the end of its conversation is left out of the next', async () => {
+  const c = await acting()
+  const go = []
+  c.submits = a => new Promise(r => go.push(() => r({ text: a.text })))
+  const lem = { kind: 'plugin', name: 'lem-agent', asUser: true }
+  const append = async (uuid, text, more) => {
+    let kept
+    await c.run('session.append', { door: 'prompt', uuid, origin: lem, message: { type: 'user', content: [{ type: 'text', text }] }, ...more }, x => (kept = x, x))
+    return kept.message.content[0].text
+  }
+  c.do('p1', 'queue', 'same')
+  c.do('p2', 'send', 'into')
+  c.do('p3', 'queue', 'SECRET')
+  c.do('p4', 'queue', 'changed')
+  await settled()
+  // Taken before the end: it was in its own conversation.
+  assert.equal(await append('u1', 'same'), 'same')
+  await c.run('turn.start', { turnId: 't1', text: 'same' })
+  assert.deepEqual(c.aborted, [])
+  const told = c.sent.length
+  await c.run('session.load', { messages: [] }, { id: 's2' })
+  await settled()
+  assert.deepEqual(c.sent.slice(told).filter(m => m.t !== 'event').map(m => m.re || m.t).slice(0, 4), ['p2', 'p3', 'p4', 'begin'])
+  // Claude has not answered for the one it took yet.
+  assert.deepEqual(c.queue(), [['p1', 'same']])
+  c.do('p5', 'queue', 'SECRET', 2)
+  await settled()
+  assert.match(await append('u2', '', { door: 'delivery', message: { type: 'attachment', name: 'queued_command', content: [{ type: 'text', text: 'The user sent: into' }] } }), /left out/)
+  assert.match(await append('u3', 'SECRET'), /left out/)
+  assert.match(await append('u4', 'CHANGED by another'), /left out/)
+  await c.run('turn.start', { turnId: 't2', text: 'x' })
+  assert.deepEqual(c.aborted, ['t2'])
+  assert.equal(await append('u5', 'SECRET'), 'SECRET')
+  await c.run('turn.start', { turnId: 't3', text: 'SECRET' })
+  for (const g of go) g()
+  await settled()
+  const late = ['p2', 'p3', 'p4'].map(id => [id, false, 'gone'])
+  assert.deepEqual(c.outcomes(), [...late, ['p1', true, undefined], ['p5', true, undefined]])
+  c.do('p6', 'queue', 'late', 2)
+  await settled()
+  await c.run('session.load', { messages: [] }, { id: 's3' })
+  assert.match(await append('u6', 'late'), /left out/)
+  assert.equal(await append('u7', 'typed', { origin: { kind: 'composer' } }), 'typed')
+  await c.run('turn.start', { turnId: 't4', text: 'typed' })
+  await settled()
+  assert.deepEqual(c.aborted, ['t2'])
+  assert.deepEqual([...new Set(c.events().filter(e => e.role === 'user').map(e => e.text))], ['same', 'SECRET', 'typed'])
 })
 
 test('only so many messages wait', async () => {
@@ -553,7 +612,8 @@ for (const [what, alive, closed] of [['hangs', true, 1], ['of before, that never
       await new Promise(r => setTimeout(r, 10))
     }
     assert.equal(c.closed, 0)
-    await new Promise(r => setTimeout(r, 150))
-    assert.ok(closed ? c.closed > 0 : c.closed === 0)
+    // A busy computer looks less often than it should.
+    for (let i = 0; i < (closed ? 1000 : 15) && !c.closed; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(c.closed > 0, closed === 1)
   })
 }

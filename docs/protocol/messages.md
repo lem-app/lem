@@ -549,8 +549,9 @@ the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 
 account has no agent view resets `not_found`, an open stream too.
 
 The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
-exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, and new each time;
-epoch is that of the session it showed as the user acted.
+exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random
+bits: it is new each time and no other page's. epoch is that of the session it showed as the user
+acted.
 
 | `do` | Members | |
 |---|---|---|

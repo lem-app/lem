@@ -112,7 +112,7 @@ func (l *lines) Write(p []byte) (int, error) {
 // ours says whether the engine at the other end of c is this user's, and the socket where no
 // other user could have put one: what it says is done in the agent as the user's own word. It
 // does not keep out the user's own programs, which could do as much without it.
-func ours(c *net.UnixConn, sock string, me int) bool {
+func ours(c *net.UnixConn, sock string, me int, peer func(*net.UnixConn) (uid, pid int, err error)) bool {
 	fi, err := os.Lstat(sock)
 	if err != nil || hostuser.CheckSocketDir("agent socket", sock, me, 0o077) != nil {
 		return false
@@ -154,7 +154,7 @@ func (l Link) once(ctx context.Context, q *queue, out io.Writer, n uint64) (fina
 		return false
 	}
 	defer c.Close()
-	if !ours(c.(*net.UnixConn), l.Socket, os.Geteuid()) {
+	if !ours(c.(*net.UnixConn), l.Socket, os.Geteuid(), peer) {
 		return false
 	}
 	unhook := context.AfterFunc(ctx, func() { _ = c.Close() })

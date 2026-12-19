@@ -3,7 +3,9 @@
 
 // Tells Lem's engine, on this machine, what this session says and does, and does here what the
 // user asks for in Lem (act). Every hook only watches: it passes on what it was given, waits for
-// nothing of Lem's, and a fault in here is kept from Claude (quiet). With Lem gone, switched off or not answering, nothing is sent.
+// nothing of Lem's, and a fault in here is kept from Claude (quiet). The one exception is a message
+// of Lem's own that Claude would take in a later conversation than its own (taking). With Lem gone,
+// switched off or not answering, nothing is sent.
 //
 // A plugin cannot open a socket, so the engine is reached through a program of Lem's that is
 // started once, `lem agent-link`: one JSON object a line, both ways.
@@ -24,6 +26,8 @@ const MAX_HISTORY = 4 * 1024 * 1024
 const MAX_HISTORY_EVENTS = 4000
 // The helper says little: what comes down without an end is none of its lines.
 const MAX_LINE = 1024 * 1024
+// What stands in a conversation for a message that was not for it.
+const LATE = '[A message from Lem was left out: it was for the conversation before this one]'
 const CAN = ['send', 'queue', 'interrupt']
 const MAX_QUEUED = 32
 // A helper says it is alive every 10 s: one that is silent for five of these looks hangs.
@@ -66,13 +70,16 @@ let state = { kind: 'state', status: 'idle' }
 let conversation = 1
 // The main conversation's running turn, null for none.
 let turn = null
-// The user's messages from Lem that Claude has not taken yet, by the action that brought each,
-// and which of them wait for the turn's end.
+// The user's messages from Lem that Claude has not answered for yet, by the action that brought
+// each: its text, whether it is in a conversation (taken), and whether its own ended before that
+// (late). And which of them wait for the turn's end.
 const mine = new Map()
 const queued = new Set()
 // The summaries Claude wrote of what it compacted, and whose summary is the next row.
 const summaries = new Set()
 let compacting = null
+// What the turn about to start has of messages: late ones, and any other.
+let coming = { late: false, other: false }
 
 function quiet(f) {
   try {
@@ -203,12 +210,13 @@ function heard($, m) {
 // is tried again.
 async function act($, { conv, do: a }) {
   const code = conv !== conversation ? 'gone' : a.do === 'interrupt' ? await interrupt($) : await submit($, a)
-  send({ t: 'outcome', re: a.id, ok: code === undefined, code })
+  if (code !== null) send({ t: 'outcome', re: a.id, ok: code === undefined, code })
 }
 
 async function interrupt($) {
   const was = turn
-  if (was === null) return 'gone'
+  // A turn that began before this was loaded is not known, and cannot be stopped from here.
+  if (was === null) return state.status === 'idle' ? 'gone' : 'failed'
   try {
     await $.turn.abort({ turnId: was })
   } catch {
@@ -221,7 +229,8 @@ async function submit($, { do: how, id, text }) {
   // Claude Code refuses it from a plugin: it would be a command.
   if (/^\s*\//.test(text)) return 'unsupported'
   if (mine.size >= MAX_QUEUED) return 'busy'
-  mine.set(id, text)
+  const m = { text, taken: false, late: false }
+  mine.set(id, m)
   let code
   try {
     const taken = $.prompt.submit(how === 'queue' ? { text, asUser: true } : { text, asUser: true, wait: false })
@@ -238,11 +247,38 @@ async function submit($, { do: how, id, text }) {
   }
   mine.delete(id)
   if (queued.delete(id)) tellQueue()
-  return code
+  // Told when its conversation ended.
+  return m.late ? null : code
+}
+
+// leave gives up what still waits as a conversation ends. Claude keeps it and would take it in the
+// next, where its words are then left out (taking): so it is told now, while the page still shows
+// the conversation it was for.
+function leave() {
+  for (const [id, m] of mine) {
+    if (m.taken || m.late) continue
+    m.late = true
+    queued.delete(id)
+    send({ t: 'outcome', re: id, ok: false, code: 'gone' })
+  }
+  tellQueue()
+}
+
+// taking finds which of the user's messages from Lem a row is, the one that came first of two that
+// are the same. Within a running turn its words are among Claude Code's own, and the longest is
+// it: the words of one message may be in another. Claude takes them in order, so a row whose words
+// another plugin changed is the first that waits.
+function taking(m) {
+  const words = textOf(m)
+  const waits = [...mine.values()].filter(x => !x.taken)
+  const x = (m.type === 'attachment' ? waits.filter(x => words.includes(x.text)).sort((a, b) => b.text.length - a.text.length)[0]
+    : waits.find(x => x.text === words)) || waits[0]
+  if (x) x.taken = true
+  return x
 }
 
 function tellQueue() {
-  const queue = [...queued].map(id => ({ id, text: mine.get(id).slice(0, 1000) }))
+  const queue = [...queued].map(id => ({ id, text: mine.get(id).text.slice(0, 1000) }))
   state = { ...state, queue: queue.length ? queue : undefined }
   emit(state)
 }
@@ -328,7 +364,7 @@ async function addRows($, out, rows, agent, depth) {
 
 // What Claude Code itself puts in a conversation as the user's.
 function notTyped(text) {
-  return /^\s*(<(system-reminder|command-[a-z]+|local-command-[a-z]+|task-notification|bash-(stdout|stderr))>|\[Request interrupted by user)/.test(text)
+  return text.startsWith(LATE) || /^\s*(<(system-reminder|command-[a-z]+|local-command-[a-z]+|task-notification|bash-(stdout|stderr))>|\[Request interrupted by user)/.test(text)
 }
 
 // --- events ---
@@ -457,6 +493,7 @@ export function register(on) {
   // A conversation that was cleared, or left for another: the program goes on with the next.
   on('session.load', async ($, e, next) => {
     conversation++
+    quiet(leave)
     const r = await next(e)
     quiet(() => {
       recent.clear()
@@ -482,18 +519,26 @@ export function register(on) {
   })
 
   on('session.append', async ($, e, next) => {
+    let source, sent
+    quiet(() => {
+      if (e.door !== 'prompt' && e.door !== 'delivery') return
+      source = e.origin.kind === 'composer' ? 'terminal' : e.origin.kind === 'plugin' && e.origin.name === 'lem-agent' ? 'lem' : 'other'
+      if (e.agentId !== undefined) return
+      if (source === 'lem') sent = taking(e.message)
+      if (e.door === 'prompt') coming[sent && sent.late ? 'late' : 'other'] = true
+    })
+    if (sent && sent.late) return next({ ...e, message: { ...e.message, content: [{ type: 'text', text: LATE }] } })
     const r = await next(e)
     quiet(() => {
       const m = e.message
       if (e.door === 'compaction') return compaction(e, m)
       if (e.door !== 'prompt' && e.door !== 'delivery') return
-      const source = e.origin.kind === 'composer' ? 'terminal' : e.origin.kind === 'plugin' && e.origin.name === 'lem-agent' ? 'lem' : 'other'
       let text = textOf(m)
       if (m.type === 'attachment') {
-        const sent = source === 'terminal' ? typed : source === 'lem' ? [...mine.values()] : []
-        // The longest: the words of one message may be in another.
         const words = text
-        text = m.name === 'queued_command' ? sent.filter(t => words.includes(t)).sort((a, b) => b.length - a.length)[0] : ''
+        if (m.name !== 'queued_command') text = ''
+        else if (source === 'terminal') text = typed.filter(t => words.includes(t)).sort((a, b) => b.length - a.length)[0]
+        else text = sent ? sent.text : ''
       } else if (m.type !== 'user' || m.isMeta || notTyped(text)) return
       if (source === 'terminal') typed = typed.filter(t => t !== text)
       if (text) item(message(e.uuid, 'user', text, true, whose(e.agentId), source))
@@ -538,9 +583,21 @@ export function register(on) {
     return r
   })
 
-  on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) turn = e.turnId
-    return next(e)
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    turn = e.turnId
+    const { late, other } = coming
+    coming = { late: false, other: false }
+    const r = await next(e)
+    if (late && !other) {
+      // There is nothing to answer. With something else in the turn, that is answered.
+      try {
+        await $.turn.abort({ turnId: e.turnId })
+      } catch {
+        // It is answered, without the words.
+      }
+    }
+    return r
   })
 
   on('turn.complete', ($, e, next) => {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -466,6 +467,34 @@ func (r *offRead) Next() ([]byte, error) {
 func (r *offRead) Done() <-chan struct{} { return r.done }
 func (r *offRead) Do([]byte) error       { return nil }
 func (r *offRead) Close()                {}
+
+// refusedRead takes no action, and knows whether it was closed.
+type refusedRead struct {
+	offRead
+	err    error
+	closed bool
+}
+
+func (r *refusedRead) Do([]byte) error { return r.err }
+func (r *refusedRead) Close()          { r.closed = true }
+
+// A refusal ends the stream with its own code. Had the reading been closed before it was returned,
+// the page could be told that its terminal ended.
+func TestAgentRefusalIsNotAnEnd(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line string
+		err  error
+	}{
+		"no action":   {"{}\n", agent.ErrAction},
+		"no permit":   {"{}\n", errors.New("x")},
+		"no line end": {strings.Repeat("x", wire.MaxAgentAction), nil},
+	} {
+		r := &refusedRead{err: tc.err}
+		if err := (&agentHandler{r: r}).OnDAT(nil, []byte(tc.line)); err == nil || r.closed {
+			t.Errorf("%s: %v, closed %v", name, err, r.closed)
+		}
+	}
+}
 
 // An agent's words wait while the connection holds more than readBuffered, so that a terminal's
 // output never queues behind them. Switched off meanwhile, the stream is told all the same.

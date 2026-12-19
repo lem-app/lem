@@ -135,7 +135,8 @@ func (h *agentHandler) close() {
 	}
 }
 
-// OnDAT passes on the page's actions, one a line. What is none ends the stream.
+// OnDAT passes on the page's actions, one a line. What is none ends the stream. The reading is left
+// to OnReset to close: closed here, the pump could say first that the stream ended as it should.
 func (h *agentHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	h.mu.Lock()
 	r := h.r
@@ -146,7 +147,6 @@ func (h *agentHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	for {
 		piece, rest, ended := bytes.Cut(p, []byte("\n"))
 		if h.line = append(h.line, piece...); len(h.line) >= wire.MaxAgentAction {
-			h.close()
 			return errAgentInput
 		}
 		if !ended {
@@ -158,7 +158,6 @@ func (h *agentHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 		if err == nil {
 			continue
 		}
-		h.close()
 		switch {
 		case errors.Is(err, agent.ErrAction):
 			return errAgentInput

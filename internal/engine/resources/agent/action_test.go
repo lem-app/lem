@@ -345,7 +345,11 @@ func TestHelperChecksTheEnginesUser(t *testing.T) {
 	}
 	defer c.Close()
 	me := os.Geteuid()
-	if !ours(c.(*net.UnixConn), r.sock, me) || ours(c.(*net.UnixConn), r.sock, me+1) {
+	says := func(uid int, err error) func(*net.UnixConn) (int, int, error) {
+		return func(*net.UnixConn) (int, int, error) { return uid, 1, err }
+	}
+	if !ours(c.(*net.UnixConn), r.sock, me, peer) || ours(c.(*net.UnixConn), r.sock, me+1, says(me+1, nil)) ||
+		ours(c.(*net.UnixConn), r.sock, me, says(me+1, nil)) || ours(c.(*net.UnixConn), r.sock, me, says(me, net.ErrClosed)) {
 		t.Fatal("whose the engine is, is not looked at")
 	}
 	uid, _, err := peer(c.(*net.UnixConn))
