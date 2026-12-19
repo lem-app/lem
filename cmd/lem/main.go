@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lem-app/lem/internal/engine/display"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/release"
 )
@@ -39,6 +41,9 @@ const usage = `usage:
 
 // Run by the engine, never typed: the process that owns the shells' terminals.
 const holderCommand = "pty-holder"
+
+// Run by a coding agent's plugin, never typed: its line to the engine.
+const agentLinkCommand = "agent-link"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -89,6 +94,13 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 		newScreen, done := ptyholder.Emulator(lim)
 		defer done()
 		return ptyholder.Main(rest, stderr, newScreen)
+	case agentLinkCommand:
+		if sock := layoutFrom(environment()).AgentSock(); len(args) == 1 && sock != "" {
+			boundProcs()
+			agent.Link{Socket: sock}.Run(context.Background(), stdin, stdout)
+			return 0
+		}
+		return 2
 	case "status":
 		if len(args) == 1 {
 			return runStatus(stdout, stderr)

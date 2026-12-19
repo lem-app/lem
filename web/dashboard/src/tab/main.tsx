@@ -18,7 +18,7 @@ const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
 const view = createRoot(root);
 
-let cfg: TabConfig | null = null;
+let cfg: TabConfig | null;
 try {
   cfg = readTabConfig();
 } catch {

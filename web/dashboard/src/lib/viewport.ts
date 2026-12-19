@@ -93,8 +93,9 @@ export function useCompact(): boolean {
   return useSyncExternalStore(subscribeCompact, compactNow);
 }
 
-// Must stay in step with KEYBAR.keyboard in internal/control/web/keybar.js, so the two agree on
-// whether a keyboard is up: more than browser bars coming and going, less than any phone keyboard.
+// More than browser bars coming and going, less than any phone keyboard. KEYBAR.keyboard in
+// internal/control/web/keybar.js is the same, and less on a phone by the room the chrome gives a
+// frame as it leaves.
 export const KEYBOARD_MIN = 150;
 
 export interface KeyboardState {
@@ -222,21 +223,62 @@ export function chromeAway(s: {
   return s.onWorkspace && !s.full && s.compact && s.keyboard && s.terminal;
 }
 
-// The frame first shrinks by the keyboard (its key bar shows), then grows by the chrome leaving;
-// keybar.js keeps the bar while it stays shorter.
-export const CHROME_AWAY_AFTER = 200;
+export interface KeyboardLayout {
+  kb: KeyboardViewport | null;
+  // The chrome is out of the way of the typing.
+  away: boolean;
+  // The page's width when the layout last came to rest. A rotation changes it, and is followed
+  // step by step until it stops: the page turns at once, whatever the layout waits for.
+  width: number;
+}
 
-export function useHeld(want: boolean, ms: number): boolean {
-  const [held, setHeld] = useState(false);
+// Safari's keyboard moves the visual viewport in steps. The layout waits until they stop, so a
+// terminal takes one new size; the keyboard covers the old layout meanwhile. In drawn frames too: a
+// step comes with a frame, and a slow phone draws few in that time.
+export const KEYBOARD_QUIET = 100;
+const QUIET_FRAMES = 4;
+
+// The visible part growing by more than the keyboard's suggestions row: the keyboard is going.
+export const KEYBOARD_GOING = 60;
+
+// What is laid out now: live, laid (the layout waits for the steps to stop), or the layout without
+// a keyboard as soon as it starts to go, so the steps uncover a layout already in place.
+export function keyboardLayout(laid: KeyboardLayout, live: KeyboardLayout): KeyboardLayout {
+  if (live.width !== laid.width) {
+    const still = live.kb?.top === laid.kb?.top && live.kb?.height === laid.kb?.height;
+    return still && live.away === laid.away ? laid : { ...live, width: laid.width };
+  }
+  if (live.kb === null) return laid.kb === null && laid.away === live.away ? laid : live;
+  if (laid.kb === null) return laid;
+  const going = live.kb.height - laid.kb.height >= KEYBOARD_GOING;
+  if (going) return { kb: null, away: false, width: live.width };
+  if (live.kb.height !== laid.kb.height || live.away !== laid.away) return laid;
+  // Moved and not resized: followed at once.
+  return live.kb.top === laid.kb.top ? laid : live;
+}
+
+// The keyboard's room and the chrome's leaving in one pass.
+export function useKeyboardLayout(away = false): KeyboardLayout {
+  const kb = useKeyboardViewport();
+  const width = useSyncExternalStore(subscribe, () => window.innerWidth);
+  const [laid, setLaid] = useState<KeyboardLayout>({ kb, away, width });
+  const now = keyboardLayout(laid, { kb, away, width });
+  if (now !== laid) setLaid(now);
+  const waits = now.away !== away || now.kb?.height !== kb?.height || now.width !== width;
   useEffect(() => {
-    if (!want) return;
-    const t = window.setTimeout(() => setHeld(true), ms);
-    return () => {
-      window.clearTimeout(t);
-      setHeld(false);
+    if (!waits) return;
+    const from = performance.now();
+    let frames = 0;
+    const look = () => {
+      frames++;
+      const quiet = frames >= QUIET_FRAMES && performance.now() - from >= KEYBOARD_QUIET;
+      if (quiet) setLaid({ kb, away, width });
+      else raf = requestAnimationFrame(look);
     };
-  }, [want, ms]);
-  return want && held;
+    let raf = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(raf);
+  }, [waits, kb, away, width]);
+  return now;
 }
 
 // A touch or pen tap sends its mousedown and click in a later task than its pointerup, so the press
@@ -371,7 +413,7 @@ export function watchPress(fn: (pressing: boolean) => void): () => void {
 
 // The chrome coming back at a pointerdown moved the pressed button away and its click was lost
 // (WebKit).
-export function useStillWhilePressed(v: boolean): boolean {
+export function useStillWhilePressed<T>(v: T): T {
   const pressing = useSyncExternalStore(subscribePress, () => pressUnderWay);
   const [kept, setKept] = useState(v);
   const out = pressing ? kept : v;

@@ -134,6 +134,28 @@ func TestFramesAttachments(t *testing.T) {
 	plain.mu.Unlock()
 }
 
+// A view's frame is owed its ack before its last piece is handed on: the connection may write
+// that piece, and say so, before the reader runs again, and a word that finds no frame owed is
+// lost, after which the holder sends the view nothing more.
+func TestAViewsFrameIsOwedItsAckBeforeItIsHandedOn(t *testing.T) {
+	// Nobody takes the piece, so the reader stays at handing it on.
+	s := &TermStream{view: true, out: make(chan []byte), done: make(chan struct{})}
+	s.fr.head, s.fr.pending = true, 7
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		s.frame(ptyholder.Event{Kind: ptyholder.EventRows, Last: true, Data: []byte("the last piece")})
+	}()
+	defer func() { close(s.done); <-ended }()
+	if !eventually(5*time.Second, func() bool {
+		s.fr.vmu.Lock()
+		defer s.fr.vmu.Unlock()
+		return slices.Equal(s.fr.viewed, []uint64{7})
+	}) {
+		t.Fatal("a frame being handed on is not owed its ack")
+	}
+}
+
 // History through the engine: an ask on a stream of frames goes to the holder, and its answer
 // comes back on tag 6 in pieces, a view's as well.
 func TestFramesHistoryThroughTheEngine(t *testing.T) {

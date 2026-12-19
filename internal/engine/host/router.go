@@ -80,7 +80,7 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	case string(StreamHTTP), string(StreamWebSocket):
 		ref, act = protocol.Ref{Kind: protocol.KindApp, ID: head.resource}, protocol.ActAppOpen
-	case string(StreamFile), string(StreamFolder), string(StreamRead), string(StreamList), string(StreamAgentSetup):
+	case string(StreamFile), string(StreamFolder), string(StreamRead), string(StreamList), string(StreamAgent), string(StreamAgentSetup):
 		ref, act = protocol.Ref{Kind: protocol.KindTerminal, ID: head.resource}, protocol.ActTerminalAttach
 	default:
 		return nil, protocol.Ref{}, "", refuseNotFound
@@ -94,11 +94,11 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	mode := AttachMode(head.mode)
-	// Files and the agent view's plugin are the owner's alone, a guest who may type refused as
-	// anyone else is; they have no mode.
+	// Files, agents and the agent view's plugin are the owner's alone, a guest who may type
+	// refused as anyone else is; they have no mode.
 	files := false
 	switch StreamType(head.typ) {
-	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgentSetup:
+	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgent, StreamAgentSetup:
 		files = true
 	}
 	if files && (g.Principal != owner || hc.guest() || head.mode != "") {
@@ -133,6 +133,8 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return &readHandler{hc: hc, ref: ref}, ref, act, nil
 	case StreamList:
 		return &listHandler{hc: hc, ref: ref, done: make(chan struct{})}, ref, act, nil
+	case StreamAgent:
+		return &agentHandler{hc: hc, ref: ref}, ref, act, nil
 	case StreamAgentSetup:
 		return &agentSetupHandler{hc: hc, ref: ref}, ref, act, nil
 	}

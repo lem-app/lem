@@ -524,6 +524,31 @@ never where it points. A name that is not UTF-8 or has a control or format chara
 and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more is true. The engine sends
 a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
+SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
+coding agent that runs in the terminal, for the same permit only and only where the terminal's SYN
+reply said `"agent":true`, which it says whether or not one runs. The engine answers `{"v":1}`; its
+DATs are then one run of bytes, JSON objects of at most 1024 KiB each on a line of its own, and a DAT may
+end anywhere in one. The page sends nothing: a DAT of its is `invalid_argument`.
+
+| `kind` | Members | |
+|---|---|---|
+| start | epoch (16 hexadecimal digits), resumed, cut, can, session | first, and again whenever the session changes: unless resumed, all that came before is void. session is `{agent,version,id,cwd}`, or null while no agent runs; can names the actions it takes; cut says older items are missing |
+| ready | | all there was has been sent |
+| message | seq, id, at, role, text, done, source?, agent?, cut? | a whole message: role `user`, `assistant` or `thinking`; not done, deltas follow; source, of a user's, `terminal`, `lem` or `other`; agent, the id of the tool whose subagent it is of, or of that subagent where the tool is not known |
+| delta | seq, id, text | more of message id |
+| tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
+| result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
+| state | seq, status, waiting_for?, model? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog` |
+
+A message or tool takes the place of the one with its id. seq grows within an epoch; `from` is the
+epoch and a seq up to which the page has everything, and is answered by what changed since. What
+comes before ready is in the order of the conversation and not of seq, so it counts only once ready
+has come: a page cut off before that opens without from. A message's text is cut
+at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is then true); of a session
+the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
+`unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
+account has no agent view resets `not_found`, an open stream too.
+
 ### Agent setup stream
 
 Adds Lem's plugin to the user's Claude Code on this machine, or removes it: its files in Lem's own

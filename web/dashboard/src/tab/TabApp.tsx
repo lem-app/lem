@@ -37,7 +37,7 @@ import { useArming } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
-import { useKeyboardViewport } from '@/lib/viewport';
+import { useKeyboardLayout } from '@/lib/viewport';
 import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
 import type { ProgramCopy } from '@/runtime/program-copy';
@@ -507,7 +507,7 @@ function Live({
   workspace: string;
 }) {
   const area = useRef<HTMLDivElement>(null);
-  const kb = useKeyboardViewport();
+  const { kb } = useKeyboardLayout();
   useEffect(() => {
     // Once per connection: a second start would post init (an app's path with it) and connect
     // again.

@@ -34,7 +34,7 @@ export function beginRunning(
       // the safe side.
     }
   };
-  let found = false;
+  let found: boolean;
   try {
     // The browser itself says when it took the page away to save memory.
     found = store.getItem(KEY) !== null && doc.wasDiscarded !== true;

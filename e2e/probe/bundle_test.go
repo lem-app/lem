@@ -139,6 +139,10 @@ func TestBundleTLS(t *testing.T) {
 	// nginx gives P-384 by a HelloRetryRequest though the key share is X25519 or
 	// P-256; coturn sets no preference, so its result is only logged.
 	t.Run("classical-p384", func(t *testing.T) {
+		// Go 1.27.5 puts P-384 first and would send its key share, and then a server
+		// that only follows the client's share gives P-384 too. This is Go's setting
+		// for the earlier order; an older Go ignores it.
+		t.Setenv("GODEBUG", "tlsdemote256ecc=0")
 		for _, curves := range [][]tls.CurveID{
 			{tls.X25519, tls.CurveP256, tls.CurveP384}, // an X25519 key share
 			{tls.CurveP256, tls.CurveP384},             // a P-256 key share
@@ -148,8 +152,11 @@ func TestBundleTLS(t *testing.T) {
 				if err != nil {
 					t.Fatalf("TLS 1.3 to %s offering %v: %v", e.name, curves, err)
 				}
-				if got := c.ConnectionState().CurveID; got != tls.CurveP384 {
-					t.Errorf("%s: a classical client offering %v got %s; want P-384 (ssl_ecdh_curve's second tuple)", e.name, curves, got)
+				cs := c.ConnectionState()
+				if cs.CurveID != tls.CurveP384 {
+					t.Errorf("%s: a classical client offering %v got %s; want P-384 (ssl_ecdh_curve's second tuple)", e.name, curves, cs.CurveID)
+				} else if !cs.HelloRetryRequest {
+					t.Errorf("%s: a classical client offering %v got P-384 without a HelloRetryRequest: it sent a P-384 key share, so this shows no preference of the server's", e.name, curves)
 				}
 				c.Close()
 			}

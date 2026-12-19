@@ -502,7 +502,8 @@ func (s *Server) Dashboard(w http.ResponseWriter, r *http.Request) {
 	file := filepath.Join(s.o.DashboardDir, filepath.FromSlash(clean))
 	fi, err := os.Stat(file)
 	if err != nil || fi.IsDir() {
-		if path.Ext(clean) != "" {
+		// No file is ever under /workspaces/: whatever follows is an ID, which the dashboard judges.
+		if path.Ext(clean) != "" && !strings.HasPrefix(clean, "/workspaces/") {
 			http.NotFound(w, r)
 			return
 		}

@@ -229,6 +229,22 @@ func (c *Client) takesFolders(ctx context.Context) bool {
 	return err == nil && info.Folders
 }
 
+// Whose is the terminal process pid runs in; CodeNotFound when it is none of this holder's, and
+// CodeUnsupported from a holder that cannot say. It is said of the process that has the number
+// now: the caller sees to it that this is still the process it means.
+func (c *Client) Whose(ctx context.Context, pid int) (string, error) {
+	info, err := c.Hello(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !info.Whose {
+		return "", errf(CodeUnsupported, "this holder cannot say whose a process is")
+	}
+	var m idMsg
+	_, err = c.call(ctx, msgWhose, pidMsg{PID: pid}, &m)
+	return m.ID, err
+}
+
 // oldForFolders says whether the holder answers and does not answer msgFolder: one that an
 // update left running from an older release. A holder that does not answer is not old.
 func (c *Client) oldForFolders(ctx context.Context) bool {

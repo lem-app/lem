@@ -462,7 +462,7 @@ export interface Making {
 
 async function created(page: Page, machine: string, dialog: Locator, kind: Res['kind'], name: string, { wait = true }: Making): Promise<Res> {
   try {
-    await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`), { timeout: 45_000 });
+    await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`), { timeout: 45_000 });
   } catch (e) {
     const said = await dialog.innerText().catch(() => '');
     throw new Error(`${(e as Error).message}\nthe dialog says: ${said}`);
@@ -524,7 +524,7 @@ export async function openFromMachine(page: Page, r: Res): Promise<void> {
 
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
   await openFromMachine(page, r);
-  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   if (!expectOpen) return;
   try {
     await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });

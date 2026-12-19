@@ -99,7 +99,7 @@ func (h *holder) within(d time.Duration, what string, ok func() bool) {
 func (h *holder) create(id string) {
 	h.t.Helper()
 	if _, _, err := h.c.Create(context.Background(), id, "", 80, 24); err != nil {
-		h.t.Fatalf("create: %v", err)
+		h.t.Fatalf("create: %v; the holder's log: %q", err, h.logged())
 	}
 }
 

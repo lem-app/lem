@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -153,7 +154,7 @@ func (h *testHolder) start() {
 	newScreen, done := ptyholder.Emulator(screen.Limits{})
 	served := make(chan error, 1)
 	go func() {
-		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.sock, NewScreen: newScreen, Limits: h.lim,
+		served <- ptyholder.Serve(ctx, ptyholder.Config{Socket: h.sock, NewScreen: newScreen, Limits: h.lim, Logf: log.Printf,
 			Env:  []string{"PATH=" + os.Getenv("PATH"), "PS1=$ ", "ENV="},
 			User: hostuser.Account{UID: uint32(os.Getuid()), Home: h.home, Shell: "/bin/sh"}})
 	}()

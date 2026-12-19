@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/agentsetup"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
@@ -35,6 +36,8 @@ type Config struct {
 	CPNow func() (time.Time, bool)
 	// Without it no guest is admitted to an app. Unset: never.
 	AppSharing func() bool
+	// Where the agents' helpers find the engine; "" takes none.
+	AgentSocket string
 	// Whether the owner's account has the agent view. Unset: no.
 	AgentView func() bool
 
@@ -156,6 +159,8 @@ type Manager struct {
 	resolveMu sync.Mutex
 	progs     map[string][]progEntry
 
+	agents *agent.Hub
+
 	hooks hooks
 }
 
@@ -260,6 +265,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		origins:   cfg.Origins,
 		closeWait: closeWait,
 	}
+	m.agents = agent.NewHub(m.agentView)
 	if m.apps == nil {
 		m.apps = loopback.Resolver{ProcRoot: cfg.ProcRoot}
 	}
@@ -308,6 +314,11 @@ func (noHolder) Adopt(context.Context, string) (resource.TerminalStatus, error) 
 }
 
 func (m *Manager) Run(ctx context.Context) {
+	if m.cfg.AgentSocket != "" {
+		served := make(chan struct{})
+		go func() { defer close(served); m.serveAgents(ctx) }()
+		defer func() { <-served }()
+	}
 	t := time.NewTicker(m.cfg.ReconcileInterval)
 	defer t.Stop()
 	lastPrune := time.Time{}

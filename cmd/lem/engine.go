@@ -289,6 +289,7 @@ func holderArgs() []string {
 func openResources(ctx context.Context, logger *log.Logger, dir *devstate.Dir, cfg resources.Config) (m *resources.Manager, closing func(), err error) {
 	holder := newHolderSupervisor(logger, dir, layoutFrom(environment()), holderArgs())
 	cfg.Holder = holder
+	cfg.AgentSocket = layoutFrom(environment()).AgentSock()
 	m, err = resources.New(ctx, cfg)
 	if err != nil {
 		return nil, nil, err

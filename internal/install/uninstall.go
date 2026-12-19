@@ -251,6 +251,15 @@ func (s *session) removeAll() (kept int, err error) {
 			return kept, err
 		}
 	}
+	// What an engine that was killed left in its own directory, which then would not go.
+	if l.darwin() {
+		if d, err := s.lib.sub(runDir); err == nil {
+			if st, ok, _ := d.lstat(agentSock); ok && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+				_ = d.unlink(agentSock)
+			}
+			d.close()
+		}
+	}
 	// Reached from the library's descriptor one component at a time without following a symlink,
 	// so a hostile record naming Lib/x/y with Lib/x a symlink to HOME reaches nothing outside.
 	computed := l.createdDirs()

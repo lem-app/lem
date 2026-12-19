@@ -266,12 +266,12 @@ function serveDashboard(req, res, url) {
         'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()',
         'Referrer-Policy': 'same-origin',
     };
-    // As serve.go: a missing path with an extension is 404, without one index.html.
+    // As serve.go: a missing path with an extension is 404, without one (or under /workspaces/) index.html.
     let rel = url.pathname.replace(/^\/+/, '');
     let isFile = false;
     try { isFile = rel !== '' && !rel.includes('..') && statSync(join(DASH, rel)).isFile(); } catch { isFile = false; }
     if (!isFile) {
-        if (extname(rel) !== '') return send(res, 404, 'not found', headers);
+        if (extname(rel) !== '' && !rel.startsWith('workspaces/')) return send(res, 404, 'not found', headers);
         rel = 'index.html';
     }
     // Only index.html is read as text: a UTF-8 round trip would corrupt fonts and images.

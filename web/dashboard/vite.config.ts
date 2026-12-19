@@ -82,18 +82,20 @@ export default defineConfig({
     // script-src 'self'; style-src 'self'.
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
+    // The licence notices of what is bundled ship in the bundle: no other file carries them.
+    rolldownOptions: { output: { comments: { legal: true } } },
   },
   test: {
     environment: 'jsdom',
     // The icon package's index loads thousands of modules, which every test
     // file that draws an icon would load one by one, seconds a file: bundled
     // once for the run, they load as one.
-    deps: { optimizer: { web: { enabled: true, include: ['@phosphor-icons/react'] } } },
+    deps: { optimizer: { client: { enabled: true, include: ['@phosphor-icons/react'] } } },
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
     // Node 25 and later define their own globalThis.localStorage (undefined
     // without --localstorage-file), which shadows jsdom's. The tests use
     // jsdom's, so the workers run without Node's Web Storage.
-    poolOptions: { forks: { execArgv: ['--no-experimental-webstorage'] } },
+    execArgv: ['--no-experimental-webstorage'],
   },
 });

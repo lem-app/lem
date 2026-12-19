@@ -28,7 +28,8 @@ import { InventoryContext, InventoryStore } from '@/lib/inventory';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
 import { canonicalWorkspace, navigate, useRoute, type Route } from '@/lib/router';
 import { cn } from '@/lib/utils';
-import { useKeyboardViewport } from '@/lib/viewport';
+import { useKeyboardLayout, useStillWhilePressed } from '@/lib/viewport';
+import { useWorkspaceAddress } from '@/components/workspace/address';
 import { ActivitySources } from '@/components/dialogs/ActivityDialog';
 import { Sidebar, SidebarRail } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -91,6 +92,7 @@ function Layout() {
   useEffect(() => {
     if (onRoute === 'workspace') canonicalWorkspace();
   }, [onRoute]);
+  const settled = useWorkspaceAddress(route);
   const [prefs] = useViewPrefs();
   const workspaces = useSyncExternalStore(
     workspace.subscribe,
@@ -101,8 +103,7 @@ function Layout() {
   const rail = !focusView && !prefs.sidebar;
   const full =
     useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.full !== null) && onWorkspace;
-  const kb = useKeyboardViewport();
-  const away = useChromeAway(onWorkspace, full);
+  const { kb, away } = useStillWhilePressed(useKeyboardLayout(useChromeAway(onWorkspace, full)));
   const inventory = useContext(InventoryContext);
   const page = route.name === 'machine' ? `machine:${route.machineId}` : route.name;
   useEffect(() => inventory?.refresh(), [page, inventory]);
@@ -186,7 +187,7 @@ function Layout() {
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>
             <Page route={route} />
           </div>
-          <WorkspaceView visible={onWorkspace} typing={away} />
+          <WorkspaceView visible={onWorkspace} settled={settled} typing={away} />
         </main>
       </div>
     </div>
