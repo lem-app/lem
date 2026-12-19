@@ -11,7 +11,7 @@ import { FLAG_FIN, FLAG_SYN } from './connection.js';
 
 export const ASK = Object.freeze({ settle: 500, maxBytes: 256 * 1024 });
 
-const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
+const HIDDEN = /[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]|\udb40[\udc00-\udfff]/g;
 export const plainText = (s) => s.replace(HIDDEN, '\ufffd');
 
 const STATES = new Set(['no_claude', 'not_installed', 'installed', 'outdated', 'broken']);
@@ -73,16 +73,15 @@ const DONE = { Add: 'Added', Update: 'Updated', 'Turn on': 'Turned on', Repair: 
 const WHAT = 'This plugin for Claude Code shows its sessions in Lem as a conversation.';
 
 // A yes is one press by a person who can have read what is shown: begun, not only ended, once it
-// had been there for a moment, by no script, and not a key still held from before.
+// had been there for a moment, by no script, and not a key still held from before. By the time of
+// the press itself: its event comes late where the page is busy.
 export class PressGuard {
-    constructor(now) {
-        this.now = now;
-        this.at = Infinity;
-        this.began = null;
-    }
+    constructor() { this.hidden(); }
 
-    shown() {
-        this.at = this.now();
+    hidden() { this.shown(Infinity); }
+
+    shown(at) {
+        this.at = at;
         this.began = null;
     }
 
@@ -95,11 +94,11 @@ export class PressGuard {
     }
 
     press(e) {
-        if (e.isTrusted) this.began = this.now();
+        if (e.isTrusted) this.began = e.timeStamp;
     }
 
     click(e) {
-        const began = this.began ?? this.now();
+        const began = this.began ?? e.timeStamp;
         this.began = null;
         return e.isTrusted === true && began - this.at >= ASK.settle;
     }
@@ -180,23 +179,36 @@ const make = (tag, cls, text) => {
 
 /**
  * host: resource() the terminal's id; offer(on) tells the dashboard whether there is something to
- * ask about; closed() gives the keys back.
+ * ask about; closed() gives the keys back; say(text) tells the user something once the dialog
+ * is gone.
  */
 export class AgentAsk {
-    constructor({ host, now = () => performance.now() }) {
+    constructor({ host }) {
         this.host = host;
         this.stream = new SetupStream(host.resource);
-        this.guard = new PressGuard(now);
+        this.guard = new PressGuard();
+        this.asks = false;
+        this.armed = 0;
+        this.acting = false;
         this.offered = false;
         this.turn = 0;
-        this.styled = null;
         this.box = make('dialog', 'lem-ask');
         this.box.tabIndex = -1;
         this.box.setAttribute('aria-label', 'Agent view');
+        // One element for the dialog's life: a screen reader reads out what changes in it, not one
+        // that arrives with its words.
+        this.body = make('div', 'lem-ask-body');
+        this.body.id = 'lem-ask-body';
+        this.body.setAttribute('role', 'status');
+        this.box.setAttribute('aria-describedby', this.body.id);
+        this.foot = make('div', 'lem-ask-foot');
+        this.box.append(make('h2', '', 'Agent view'), this.body, this.foot);
         this.box.addEventListener('close', () => {
-            this.turn++;
-            this.box.replaceChildren();
+            this.gone();
             this.host.closed();
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (this.asks) this.arm();
         });
         // In the capture: before any button's own.
         this.box.addEventListener('keydown', (e) => {
@@ -204,6 +216,19 @@ export class AgentAsk {
         }, true);
         this.box.addEventListener('pointerdown', (e) => this.guard.press(e), true);
         document.body.append(this.box);
+        // Ahead of the question, which then opens in the user's own press. Without it the words are
+        // all there.
+        const css = make('link', '');
+        css.rel = 'stylesheet';
+        css.href = new URL('./agent-ask.css', import.meta.url).href;
+        document.head.append(css);
+    }
+
+    gone() {
+        this.turn++;
+        this.draw([], []);
+        if (this.acting) this.host.say('The change to Claude Code may still be made. Agent view in the menu says what is there.');
+        this.acting = false;
     }
 
     get keys() { return this.box.open; }
@@ -239,25 +264,30 @@ export class AgentAsk {
     stop() {
         this.disconnect();
         this.offer(false);
-        if (this.box.open) this.box.close();
+        if (!this.box.open) return;
+        if (document.hasFocus()) {
+            this.box.close();
+            return;
+        }
+        // Closing puts the keys back in this page, out of the one the user is typing in.
+        this.box.remove();
+        this.box.removeAttribute('open');
+        document.body.append(this.box);
+        this.gone();
     }
 
-    async open() {
-        if (this.box.open) return;
-        this.styled ??= new Promise((resolve, reject) => {
-            const css = make('link', '');
-            css.rel = 'stylesheet';
-            css.href = new URL('./agent-ask.css', import.meta.url).href;
-            css.onload = resolve;
-            css.onerror = () => {
-                css.remove();
-                this.styled = null;
-                reject(codeError('failed'));
-            };
-            document.head.append(css);
-        });
-        // Shown without its styles at worst: the words are all there.
-        await this.styled.catch(() => {});
+    // From when the question can be seen: the second frame comes once the first is on the screen,
+    // and none while the page is hidden.
+    arm() {
+        const n = ++this.armed;
+        this.guard.hidden();
+        if (document.visibilityState !== 'visible') return;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (n === this.armed && document.visibilityState === 'visible') this.guard.shown(performance.now());
+        }));
+    }
+
+    open() {
         if (this.box.open) return;
         this.box.showModal();
         this.draw([], []);
@@ -342,12 +372,17 @@ export class AgentAsk {
         this.draw(parts, [[label, (e) => {
             if (this.guard.click(e)) void this.act(action, p.digest, DONE[label]);
         }]], 'Cancel');
-        this.guard.shown();
+        this.asks = true;
+        this.arm();
     }
 
     async act(action, digest, done) {
+        // It is on its way: leaving takes nothing back any more.
+        this.acting = true;
+        this.foot.firstChild.textContent = 'Close';
         const a = await this.run(action, digest);
         if (a === null) return;
+        this.acting = false;
         if (a.error === 'changed') {
             void this.plan(action, true);
         } else if (a.error !== undefined) {
@@ -366,10 +401,10 @@ export class AgentAsk {
     say(text) { this.draw([text], []); }
 
     draw(parts, actions, leave = 'Close') {
-        const body = make('div', 'lem-ask-body');
-        body.setAttribute('role', 'status');
-        body.append(...parts.map((p) => (typeof p === 'string' ? make('p', '', p) : p)));
-        const foot = make('div', 'lem-ask-foot');
+        this.asks = false;
+        this.armed++;
+        this.guard.hidden();
+        this.body.replaceChildren(...parts.map((p) => (typeof p === 'string' ? make('p', '', p) : p)));
         const button = (text, press, acts) => {
             const b = make('button', '', text);
             b.type = 'button';
@@ -377,9 +412,9 @@ export class AgentAsk {
             b.addEventListener('click', press);
             return b;
         };
-        foot.append(button(leave, () => this.box.close(), false), ...actions.map(([text, press]) => button(text, press, true)));
-        this.box.replaceChildren(make('h2', '', 'Agent view'), body, foot);
-        // On the dialog, never on a button: a key on its way presses nothing.
-        this.box.focus({ preventScroll: true });
+        this.foot.replaceChildren(button(leave, () => this.box.close(), false), ...actions.map(([text, press]) => button(text, press, true)));
+        // On the dialog, never on a button: a key on its way presses nothing. Not while the user is
+        // in another page: it would take the keys from there, and gets them when the user is back.
+        if (this.box.open && document.hasFocus()) this.box.focus({ preventScroll: true });
     }
 }

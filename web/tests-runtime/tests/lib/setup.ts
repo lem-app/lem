@@ -68,6 +68,8 @@ export async function openAsk(page: Page, f: Frame): Promise<void> {
 /** Presses as a person who has read what is there. */
 export async function yes(page: Page, f: Frame, name: string): Promise<void> {
   await expect(press(f, name)).toBeEnabled();
+  // On the screen first: the half second runs from there.
+  await f.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
   await page.waitForTimeout(600);
   await press(f, name).click();
 }

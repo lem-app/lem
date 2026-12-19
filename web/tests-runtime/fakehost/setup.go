@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 )
 
 var (
@@ -31,7 +32,7 @@ func withSetup(reply []byte) []byte {
 	return append(bytes.TrimSuffix(reply, []byte("}")), `,"agent_setup":true}`...)
 }
 
-// An answer {"reset":code} resets the stream.
+// An answer {"reset":code} resets the stream; one with "wait" comes that many milliseconds later.
 func (s *session) openSetup(id uint32, st *stream) {
 	do := str(st.syn, "do")
 	logbook.add("setup", map[string]any{"terminal": s.claims.Res, "do": do, "digest": str(st.syn, "digest")})
@@ -44,7 +45,10 @@ func (s *session) openSetup(id uint32, st *stream) {
 		}
 	}
 	setupMu.Unlock()
-	var no struct{ Reset string }
+	var no struct {
+		Reset string
+		Wait  int
+	}
 	if body == nil {
 		no.Reset = "not_found"
 	} else {
@@ -54,6 +58,7 @@ func (s *session) openSetup(id uint32, st *stream) {
 		s.sendControl(map[string]any{"type": "stream_reset", "stream_id": id, "code": no.Reset, "message": "refused"})
 		return
 	}
+	time.Sleep(time.Duration(no.Wait) * time.Millisecond)
 	s.send(id, flagSYN, nil)
 	for len(body) > 0 {
 		n := min(len(body), 1000)

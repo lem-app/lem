@@ -7,7 +7,8 @@
 
 import { expect, test } from '../lib/fixtures.ts';
 import { shell } from '../lib/local-link.ts';
-import { RES, hostLog } from '../lib/rt.ts';
+import { addTerminals, resetTerminals, showWorkspace, storeWorkspaces } from '../lib/panes.ts';
+import { HOST_API, RES, activateFrame, hostLog, resourceFrame, signIn } from '../lib/rt.ts';
 import { FOLDER, FRESH, SETTINGS, asked, box, digest, installPlan, menu, openAsk, press, removePlan, setup, yes } from '../lib/setup.ts';
 
 test.afterEach(() => setup(null));
@@ -129,6 +130,133 @@ test('presses going on from the button before count for nothing in the first hal
   expect((presses[0] ?? Infinity) - shown, 'no press came in its first moment').toBeLessThan(450);
   expect((presses.at(-1) ?? 0) - shown, 'a press in its first moment counted').toBeGreaterThanOrEqual(495);
 });
+
+test('a press made before the question is on the screen, or while it is out of sight, is no yes', async ({ page }) => {
+  await setup({ ...FRESH, state: { state: 'outdated' }, 'plan-install': { state: 'outdated', plan: installPlan() } });
+  const f = await shell(page);
+  const t0 = Date.now();
+  const installs = async () => (await asked(t0)).filter((a) => a.startsWith('install'));
+  await openAsk(page, f);
+  await press(f, 'Update…').click();
+  const at = await press(f, 'Update').boundingBox();
+  if (at === null) throw new Error('no button');
+  await press(f, 'Cancel').click();
+  await openAsk(page, f);
+  // The page is busy from the moment the button is there, as under much output: nothing is drawn,
+  // and the press waits.
+  await f.evaluate(() => {
+    const w = window as unknown as { pressed: number };
+    w.pressed = 0;
+    document.addEventListener('click', (e) => {
+      if ((e.target as Element).textContent === 'Update') w.pressed++;
+    }, true);
+    const seen = new MutationObserver(() => {
+      if (![...document.querySelectorAll('.lem-ask button')].some((b) => b.textContent === 'Update')) return;
+      seen.disconnect();
+      const until = performance.now() + 1200;
+      while (performance.now() < until);
+    });
+    seen.observe(document.querySelector('.lem-ask') as Node, { childList: true, subtree: true });
+  });
+  await press(f, 'Update…').click();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  // Pressed until one lands on the button: that one waited.
+  await expect(async () => {
+    await page.mouse.down();
+    await page.mouse.up();
+    expect(await f.evaluate(() => (window as unknown as { pressed: number }).pressed)).toBeGreaterThan(0);
+  }).toPass({ intervals: [20], timeout: 10000 });
+  await page.waitForTimeout(200);
+  expect(await installs()).toEqual([]);
+
+  const see = (state: string) =>
+    f.evaluate((v) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await page.waitForTimeout(600);
+  await see('hidden');
+  await press(f, 'Update').click();
+  await see('visible');
+  await press(f, 'Update').click();
+  await page.waitForTimeout(200);
+  expect(await installs()).toEqual([]);
+  await yes(page, f, 'Update');
+  await expect(box(f)).toContainText('Updated.');
+  expect(await installs()).toEqual(['install a']);
+});
+
+test('once the yes is sent there is no Cancel, and leaving says that it may still be done', async ({ page }) => {
+  await setup({ ...FRESH, install: { ...FRESH.install, wait: 1500 } });
+  const f = await shell(page);
+  for (const leave of [() => press(f, 'Close').click(), () => page.keyboard.press('Escape')]) {
+    await openAsk(page, f);
+    await yes(page, f, 'Add');
+    await expect(press(f, 'Add')).toBeDisabled();
+    await expect(press(f, 'Cancel')).toHaveCount(0);
+    await leave();
+    await expect(box(f)).toBeHidden();
+    await expect(f.locator('.lem-note')).toContainText('may still be made');
+  }
+});
+
+test('the words change in one live region, which describes the dialog', async ({ page }) => {
+  await setup(FRESH);
+  const f = await shell(page);
+  await openAsk(page, f);
+  await expect(press(f, 'Add')).toBeVisible();
+  const live = await box(f).getByRole('status').elementHandle();
+  expect(await box(f).getAttribute('aria-describedby')).toBe(await live?.getAttribute('id'));
+  await yes(page, f, 'Add');
+  await expect(box(f)).toContainText('Added.');
+  expect(await live?.evaluate((e) => e.isConnected && (e.textContent ?? '').startsWith('Added.'))).toBe(true);
+});
+
+for (const how of ['an answer that comes late', 'the end of the offer']) {
+  test(`${how} takes no keys from another terminal`, async ({ page }) => {
+    const late = how.startsWith('an answer');
+    await setup({ ...FRESH, install: { ...FRESH.install, wait: late ? 1500 : 60000 } });
+    await page.setViewportSize({ width: 2000, height: 1200 });
+    await signIn(page, 'u1', '/workspace');
+    const [termB] = await addTerminals(page, 1);
+    if (termB === undefined) throw new Error('no terminal');
+    try {
+      await storeWorkspaces(page, [[RES.termA, termB]]);
+      await page.reload();
+      await showWorkspace(page, 0);
+      const a = await resourceFrame(page, RES.termA);
+      const b = await resourceFrame(page, termB);
+      await expect(a.locator('.lem-test-rows')).toContainText('$');
+      await expect(b.locator('.lem-test-rows')).toContainText('$');
+      await activateFrame(page, a);
+      await openAsk(page, a);
+      await yes(page, a, 'Add');
+      await activateFrame(page, b);
+      await a.evaluate(() => {
+        const w = window as unknown as { took: number };
+        w.took = 0;
+        window.addEventListener('focus', () => w.took++);
+      });
+      if (late) {
+        await expect(box(a)).toContainText('Added.');
+      } else {
+        // Both terminals connect again, the first with nothing more to ask about.
+        await setup(null);
+        expect((await fetch(`${HOST_API}/restart?do=cut`)).status).toBe(204);
+        await expect(box(a)).toBeHidden({ timeout: 60000 });
+      }
+      // Whatever takes focus late has done so by then.
+      await page.waitForTimeout(300);
+      expect(await a.evaluate(() => [(window as unknown as { took: number }).took, document.hasFocus()])).toEqual([0, false]);
+      const t0 = Date.now();
+      const typed = async () => (await hostLog('stdin')).filter((l) => l.at >= t0 && l['terminal'] === termB.id).map((l) => String(l['data'])).join('');
+      await page.keyboard.type('abc');
+      await expect.poll(typed).toBe('abc');
+    } finally {
+      await resetTerminals(page);
+    }
+  });
+}
 
 test('settings that changed meanwhile are shown again, and need another yes', async ({ page }) => {
   await setup({

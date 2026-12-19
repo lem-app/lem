@@ -18,7 +18,7 @@
 .lem-ask-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 0; -webkit-user-select: text; user-select: text; }
 .lem-ask-body p { margin: 8px 0; }
 .lem-ask-file { color: var(--mute); overflow-wrap: anywhere; }
-.lem-ask-path { color: var(--fg); font: 13px Menlo, Monaco, "DejaVu Sans Mono", monospace; unicode-bidi: isolate; }
+.lem-ask-path { color: var(--fg); font: 13px Menlo, Monaco, "DejaVu Sans Mono", monospace; unicode-bidi: isolate; white-space: pre-wrap; }
 /* In the order it is stored, never reordered. */
 .lem-ask-lines {
     margin: 8px 0; padding: 8px 0; border: 1px solid var(--edge); border-radius: 6px; direction: ltr; unicode-bidi: isolate-override;

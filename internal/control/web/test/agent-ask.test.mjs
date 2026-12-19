@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ASK, PressGuard, SetupStream, changeRows, setupAnswer, setupFailure } from '../agent-ask.js';
+import { ASK, PressGuard, SetupStream, changeRows, plainText, setupAnswer, setupFailure } from '../agent-ask.js';
 import { synAgentSetup } from '../term.js';
 
 const plan = { action: 'install', settings: '/s', folder: '/f', changes: [{ path: ['a', 'b'], new: true }], digest: 'a'.repeat(64) };
@@ -26,30 +26,36 @@ test('rows say what comes, what goes and where, with nothing hidden', () => {
         [[' ', '"p": {'], ['-', '  "k": false'], ['+', '  "k": {'], ['+', '    "a": "x\ufffdy"'], ['+', '  }'], [' ', '}']]);
 });
 
+test('what cannot be seen in a path is marked, and nothing else', () => {
+    for (const c of ['\t', '\n', '\u00ad', '\u034f', '\u3164', '\u202e', '\u200b', '\ufe0f', '\u{e0100}', '\u{e0041}']) {
+        assert.equal(plainText(`/a${c}b`), '/a\ufffdb', c.codePointAt(0).toString(16));
+    }
+    assert.equal(plainText('/home/é 日本/😀 b'), '/home/é 日本/😀 b');
+});
+
 test('every refusal of the engine has words of its own', () => {
     const codes = ['busy', 'no_claude', 'old_claude', 'not_installed', 'settings_invalid', 'settings_unsafe', 'conflict', 'not_found', 'disconnected', 'failed'];
     assert.equal(new Set(codes.map(setupFailure)).size, codes.length);
 });
 
 test('a yes is a trusted press begun once the question had been there for a moment', () => {
-    let now = 1000;
-    const g = new PressGuard(() => now);
-    const real = { isTrusted: true };
-    const enter = { isTrusted: true, key: 'Enter', repeat: false };
-    assert.equal(g.click(real), false, 'nothing shown yet');
-    g.shown();
-    now += ASK.settle - 1;
-    assert.equal(g.click(real), false, 'too soon');
-    g.press(real);
-    now += 400;
-    assert.equal(g.click(real), false, 'begun too soon');
-    assert.equal(g.click({ isTrusted: false }), false, 'a script');
+    const g = new PressGuard();
+    const real = (after) => ({ isTrusted: true, timeStamp: 1000 + after });
+    const enter = { ...real(900), key: 'Enter', repeat: false };
+    assert.equal(g.click(real(900)), false, 'nothing shown yet');
+    g.shown(1000);
+    assert.equal(g.click(real(ASK.settle - 1)), false, 'too soon');
+    g.press(real(ASK.settle - 1));
+    assert.equal(g.click(real(900)), false, 'begun too soon');
+    g.press(real(-5));
+    assert.equal(g.click(real(900)), false, 'begun before it was shown');
+    assert.equal(g.click({ isTrusted: false, timeStamp: 1900 }), false, 'a script');
     assert.equal(g.key({ ...enter, repeat: true }), false, 'a key held down');
     assert.equal(g.key({ key: 'a', repeat: true }), true);
     assert.equal(g.key(enter), true);
-    assert.equal(g.click(real), true);
-    g.shown();
-    assert.equal(g.click(real), false, 'shown anew');
+    assert.equal(g.click(real(950)), true);
+    g.hidden();
+    assert.equal(g.click(real(5000)), false, 'out of sight');
 });
 
 test('the stream: one ask each, its parts joined, its end and its refusals', async () => {

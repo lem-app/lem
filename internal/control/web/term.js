@@ -3755,6 +3755,7 @@ function terminal(frame, trip, early) {
                 resource: () => frame.resourceId,
                 offer: (on) => frame.post({ v: 1, t: 'agent_setup', on }),
                 closed: () => keysIn(),
+                say: (text) => say(text),
             } });
             agentAsk.look(look.theme);
             // The stream may have ended, or become another's, meanwhile.
@@ -5469,7 +5470,7 @@ function terminal(frame, trip, early) {
         onAgentAsk() {
             gate.give();
             window.focus();
-            if (stream?.agentSetup === true && agentAsk !== null) void agentAsk.open();
+            if (stream?.agentSetup === true && agentAsk !== null) agentAsk.open();
             else say('The Agent view is not available here');
         },
         onTimings(reset) {
