@@ -113,7 +113,7 @@ observe() {
   local img digest commit proc now why oc od os ol
   img="$(lem_env_get LEM_CONTROL_IMAGE)" digest="${img##*@}" now="$(lem_now)"
   read -r oc od os ol <<<"$(runs_open)" || true
-  if why="$(lem_health_once "$img")" && commit="$(lem_image_commit "$img")" &&
+  if why="$(lem_health_once "$img" existing)" && commit="$(lem_image_commit "$img")" &&
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] && proc="$(control_started)" && [ -n "$proc" ]; then
     if [ "${oc:-}" = "$commit" ] && [ "${od:-}" = "$digest" ] && [ "$(state_get run_proc)" = "$proc" ] &&
       [ "$now" -ge "$ol" ] && [ $((now - ol)) -le "$RUNS_GAP" ]; then
