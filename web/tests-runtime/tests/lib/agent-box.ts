@@ -28,7 +28,6 @@ interface BoxWindow {
   answers: ((o: unknown) => void)[];
   auto: unknown;
   outside: string[];
-  copied: string[];
 }
 
 const CSP =
@@ -61,7 +60,7 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
   await page.evaluate(
     async ({ auto, look, next }) => {
       const w = window as unknown as BoxWindow;
-      Object.assign(w, { acts: [], answers: [], outside: [], copied: [], auto });
+      Object.assign(w, { acts: [], answers: [], outside: [], auto });
       const [fg, bg] = look as [string, string];
       document.documentElement.style.cssText = `--lem-agent-fg:${fg};--lem-agent-bg:${bg};background:${bg};color:${fg}`;
       for (let i = 1; i <= 40; i++) document.getElementById('talk')!.append(Object.assign(document.createElement('p'), { textContent: `Line ${i} of the answer.` }));
@@ -77,7 +76,6 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
           w.acts.push(a);
           return w.auto !== undefined ? Promise.resolve(w.auto) : new Promise((r) => w.answers.push(r));
         },
-        copy: (t: string) => w.copied.push(t),
       });
       document.getElementById('approval')!.append(w.box.element);
       w.box.update(next);
@@ -97,6 +95,5 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
       }, o),
     acts: () => page.evaluate(() => (window as unknown as BoxWindow).acts),
     outside: () => page.evaluate(() => (window as unknown as BoxWindow).outside),
-    copied: () => page.evaluate(() => (window as unknown as BoxWindow).copied),
   };
 }

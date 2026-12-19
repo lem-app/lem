@@ -149,17 +149,70 @@ test('a draft outlives a layout switch and a reconnect, and the field stays unde
   expect(await b.acts()).toEqual([{ do: 'queue', text: 'half a thought' }]);
 });
 
-test('a message the session can take no more is there to copy', async ({ page }) => {
-  const b = await mountBox(page);
-  await b.field.fill('keep me');
+test('a message the session can take no more comes back whole, at its full height', async ({ page }) => {
+  for (const can of [[], ['interrupt'], ['set']]) {
+    const b = await mountBox(page);
+    await b.field.fill('keep\nme');
+    const full = await b.field.evaluate((f) => f.clientHeight);
+    await b.field.press('Enter');
+    await b.field.blur();
+    await b.update({ can, session: null });
+    await b.answer({ ok: false, code: 'gone' });
+    await expect(b.field).toHaveValue('keep\nme');
+    await expect(b.field).toBeVisible();
+    expect(await b.field.evaluate((f) => f.clientHeight)).toBe(full);
+  }
+});
+
+test('no control comes to lie where another was when what the session takes changes', async ({ page }) => {
+  const b = await mountBox(page, { state: BUSY });
+  await b.field.fill('one');
   await b.field.press('Enter');
-  await b.update({ can: [], session: null });
   await b.answer('break');
-  await expect(button(page, 'Send again')).toHaveCount(0);
-  await button(page, 'Copy').click();
-  expect(await b.copied()).toEqual(['keep me']);
-  await button(page, 'Dismiss').click();
-  await expect(page.getByText('keep me')).toHaveCount(0);
+  await b.field.fill('two');
+  const places = async () => {
+    const out: Record<string, number> = {};
+    for (const n of ['Stop', 'Queue', 'Send again', 'Edit', 'Dismiss']) {
+      const at = button(page, n);
+      if ((await at.count()) > 0) out[n] = (await at.boundingBox())!.x;
+    }
+    return out;
+  };
+  const before = await places();
+  expect(Object.keys(before)).toHaveLength(5);
+  await b.update({ can: ['interrupt'] });
+  const { Queue: _q, 'Send again': _s, ...rest } = before;
+  expect(await places()).toEqual(rest);
+  await b.update({ can: ALL });
+  expect(await places()).toEqual(before);
+});
+
+// Chromium alone lets a test compose as a keyboard does.
+test('sent or completed in mid-composition, the next words and keys work as before', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium has a protocol call that composes');
+  const b = await mountBox(page, { auto: OK });
+  const cdp = await page.context().newCDPSession(page);
+  const compose = (text: string) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await b.field.click();
+  await page.keyboard.type('say ');
+  await compose('hello');
+  await button(page, 'Send').click();
+  await expect(b.field).toHaveValue('');
+  await compose('hello');
+  await cdp.send('Input.insertText', { text: 'hello' });
+  await expect(b.field).toHaveValue('hello');
+  await page.keyboard.press('Enter');
+  await compose('ok');
+  await button(page, 'Send').click();
+  await page.keyboard.type('plain');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/');
+  await compose('comp');
+  await b.list.getByRole('option', { name: '/compact' }).click();
+  await expect(b.field).toHaveValue('/compact ');
+  await page.keyboard.press('Enter');
+  await expect(b.field).toHaveValue('');
+  expect((await b.acts()).map((a) => a.text ?? a.name)).toEqual(['say hello', 'hello', 'ok', 'plain', 'compact']);
 });
 
 test('a long paste goes whole, one past the limit stays in the field', async ({ page }) => {

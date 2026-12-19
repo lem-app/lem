@@ -262,8 +262,8 @@ function button(label, onClick) {
 
 let boxes = 0;
 
-// act(action) resolves to the action's outcome. copy(text) puts text on the clipboard.
-export function createBox({ act, copy }) {
+// act(action) resolves to the action's outcome.
+export function createBox({ act }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -271,7 +271,7 @@ export function createBox({ act, copy }) {
     let commands = [];
     let session = null;
     let composing = false;
-    // What was sent in mid-composition, until that composition ends.
+    // What was sent in mid-composition, until that composition ends or the next begins.
     let sentComposing = null;
     let stopping = false;
     let gone = false;
@@ -344,6 +344,8 @@ export function createBox({ act, copy }) {
     // The frame keeps its height meanwhile: were it shorter for a moment, a conversation above,
     // read at its end, would be scrolled away from it.
     function grow() {
+        // Not laid out, it would measure as nothing; render and the observer come back to it.
+        if (field.offsetWidth === 0) return;
         if (field.value.length > MEASURE_UP_TO) {
             field.style.height = '100vh';
             return;
@@ -357,12 +359,14 @@ export function createBox({ act, copy }) {
     }
 
     function changed() {
+        render();
         grow();
         listUpdate();
-        render();
     }
 
+    // Chromium drops a composition whose field is written to, and never says that it ended.
     function setField(value) {
+        composing = false;
         field.value = value;
         dismissed = false;
         changed();
@@ -394,7 +398,7 @@ export function createBox({ act, copy }) {
     }
 
     function post(text, action) {
-        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, copy: null };
+        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null };
         outbox.add(entry);
         entry.node.hidden = true;
         entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
@@ -433,7 +437,6 @@ export function createBox({ act, copy }) {
             back();
             post(entry.text, action);
         });
-        entry.copy = button('Copy', () => copy(entry.text));
         const edit = button('Edit', () => {
             drop(entry);
             setField(field.value === '' ? entry.text : `${entry.text}\n\n${field.value}`);
@@ -446,7 +449,7 @@ export function createBox({ act, copy }) {
         const label = make('span', 'lem-box-state', why);
         label.setAttribute('role', 'status');
         entry.node.dataset.state = 'asks';
-        entry.node.replaceChildren(make('span', 'lem-box-text', plain(entry.text)), label, entry.again, entry.copy, edit, forget);
+        entry.node.replaceChildren(make('span', 'lem-box-text', plain(entry.text)), label, entry.again, edit, forget);
         entry.node.hidden = false;
         render();
         rows.scrollTop = entry.node.offsetTop - rows.offsetTop;
@@ -563,7 +566,10 @@ export function createBox({ act, copy }) {
         const text = `${name.slice(from)}${space < 0 ? ' ' : ''}`;
         focus();
         field.setSelectionRange(from, end);
-        if (text !== '' && !document.execCommand('insertText', false, text)) field.setRangeText(text, from, end, 'end');
+        // In mid-composition the value is written instead: typed into, the composition would go on,
+        // and take the next Enter for its own.
+        if (composing) setField(`${name}${field.value.slice(end) || ' '}`);
+        else if (text !== '' && !document.execCommand('insertText', false, text)) field.setRangeText(text, from, end, 'end');
         field.setSelectionRange(name.length + 1, name.length + 1);
         changed();
     }
@@ -598,17 +604,16 @@ export function createBox({ act, copy }) {
         // A field with a draft or the keys in it stays, whatever the session takes now: taken away
         // in mid-word, the rest of the word would go elsewhere.
         root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt', 'set'].some((a) => can.has(a));
+        const wasHidden = field.hidden;
         field.hidden = !writable() && !held;
-        send.hidden = !writable();
+        if (wasHidden && !field.hidden) grow();
+        // These two keep their place: another control moved into it would take a press meant for them.
+        send.style.visibility = writable() ? '' : 'hidden';
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
         send.setAttribute('aria-disabled', String(field.value.trim() === ''));
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
         stop.hidden = !can.has('interrupt') || !busy();
-        for (const entry of outbox) {
-            if (entry.again === null) continue;
-            entry.again.hidden = !writable();
-            entry.copy.hidden = writable() || typeof copy !== 'function';
-        }
+        for (const { again } of outbox) if (again !== null) again.style.visibility = writable() ? '' : 'hidden';
         rows.hidden = [...rows.children].every((r) => r.hidden);
         const name = agent() === 'claude-code' ? 'Message Claude' : 'Message';
         field.setAttribute('aria-label', name);
@@ -640,7 +645,10 @@ export function createBox({ act, copy }) {
         if (!note.hidden) tell('');
         changed();
     });
-    field.addEventListener('compositionstart', () => { composing = true; });
+    field.addEventListener('compositionstart', () => {
+        composing = true;
+        sentComposing = null;
+    });
     field.addEventListener('compositionend', (e) => {
         composing = false;
         // Some keyboards write the word they were on once more into the field emptied under them.
