@@ -274,7 +274,7 @@ func TestHelperPassesActions(t *testing.T) {
 }
 
 // Planted: a socket another user could have put there. The helper says nothing to it and takes
-// nothing from it.
+// nothing from it. From the user's own it passes on actions, and nothing else that is said there.
 func TestHelperChecksTheSocket(t *testing.T) {
 	for name, modes := range map[string][2]os.FileMode{
 		"the user's own":   {0o700, 0o600},
@@ -305,7 +305,7 @@ func TestHelperChecksTheSocket(t *testing.T) {
 					if err != nil {
 						return
 					}
-					_, _ = io.WriteString(c, "{\"t\":\"linked\"}\n{\"t\":\"do\",\"do\":{\"do\":\"send\",\"id\":\"x\",\"text\":\"SECRET\"}}\n")
+					_, _ = io.WriteString(c, "{\"t\":\"linked\"}\n{\"t\":\"linked\",\"n\":9}\n{\"t\":\"do\",\"x\":1}\nx\n{\"t\":\"do\",\"do\":{\"do\":\"send\",\"id\":\"x\",\"text\":\"SECRET\"}}\n")
 					_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 					n, _ := io.Copy(io.Discard, c)
 					said.Add(n)
