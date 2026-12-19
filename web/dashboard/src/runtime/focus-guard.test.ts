@@ -407,6 +407,40 @@ describe('a give with D’s window blurred (the reads while it is under way)', (
     expect(w.strikes).toEqual([]);
   });
 
+  /** The window's focus coming back leaves the document on its body. */
+  function refocused(): void {
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(0);
+  }
+
+  it('a give undone by the window’s focus coming back (Chromium, a frame’s new document): given once more, or the pane stays covered', () => {
+    const w = blurred();
+    markGiven(w.term, Date.now());
+    refocused();
+    expect(w.gives, 'the pane stayed covered').toEqual(['term']);
+    refocused();
+    expect(w.gives, 'given again with no give before it').toEqual(['term']);
+  });
+
+  it('the window’s focus coming back gives nothing: no give, one LAND_MS old, one to a frame not shown, or the user in a field', () => {
+    const w = blurred();
+    refocused();
+    focused = false;
+    markGiven(w.term, Date.now());
+    vi.advanceTimersByTime(LAND_MS);
+    refocused();
+    focused = false;
+    markGiven(w.hiddenApp, Date.now());
+    refocused();
+    focused = false;
+    markGiven(w.term, Date.now());
+    w.field.focus();
+    refocused();
+    expect(w.gives).toEqual([]);
+    expect(document.activeElement).toBe(w.field);
+  });
+
   it('no give under way: the reads stay stopped, and a frame named meanwhile is not granted', () => {
     const w = blurred();
     const read = namedSilently(w.app);

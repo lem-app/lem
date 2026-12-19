@@ -112,6 +112,8 @@ export class FocusGuard {
   // D's own focus call under way: its focusin is not where the user was.
   private reclaiming = false;
   private leaving: { el: HTMLIFrameElement; at: number } | null = null;
+  // The last give, if made while the window was without the focus (onFocus).
+  private unfocused: { el: HTMLIFrameElement; at: number } | null = null;
   private stopped = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private timerMs = 0;
@@ -222,7 +224,9 @@ export class FocusGuard {
   }
 
   gave(): void {
-    if (!this.stopped) this.schedule();
+    if (this.stopped) return;
+    this.unfocused = this.doc.hasFocus() ? null : given;
+    this.schedule();
   }
 
   start(): () => void {
@@ -246,7 +250,7 @@ export class FocusGuard {
     doc.addEventListener('visibilitychange', this.check);
     for (const k of keys) win?.addEventListener(k, this.onKey, true);
     win?.addEventListener('blur', this.onBlur);
-    win?.addEventListener('focus', this.check);
+    win?.addEventListener('focus', this.onFocus);
     this.check();
     return () => {
       this.stopped = true;
@@ -256,7 +260,7 @@ export class FocusGuard {
       doc.removeEventListener('visibilitychange', this.check);
       for (const k of keys) win?.removeEventListener(k, this.onKey, true);
       win?.removeEventListener('blur', this.onBlur);
-      win?.removeEventListener('focus', this.check);
+      win?.removeEventListener('focus', this.onFocus);
       this.stopTimer();
       for (const t of this.pending) clearTimeout(t);
       this.pending.clear();
@@ -269,6 +273,20 @@ export class FocusGuard {
   // while the document names its own element (Chromium, WebKit).
   private readonly onBlur = (): void => {
     this.later(this.check, 0);
+  };
+
+  // A frame's new document takes the window's focus away for a moment on Chromium. A give made then
+  // lands in the frame, and the window's focus, coming back after it, puts the document on its body:
+  // the frame has the keys and stays covered. Give once more, after this event.
+  private readonly onFocus = (): void => {
+    const g = this.unfocused;
+    this.unfocused = null;
+    this.check();
+    if (!this.lateLanding || g === null || this.now() - g.at >= LAND_MS) return;
+    this.later(() => {
+      const f = this.frames.find((x) => x.el === g.el && x.shown);
+      if (f !== undefined && this.doc.activeElement === this.doc.body) this.hooks.give(f.id);
+    }, 0);
   };
 
   private readonly onKey = (e: KeyboardEvent): void => {
