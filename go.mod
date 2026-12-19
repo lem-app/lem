@@ -6,7 +6,7 @@ require (
 	filippo.io/edwards25519 v1.2.0
 	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/stun/v3 v3.1.7
