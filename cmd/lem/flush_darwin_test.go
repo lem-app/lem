@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
+
+	"github.com/lem-app/lem/internal/engine/pty"
 )
 
 // _IOR('f', 127, int) from <sys/filio.h>; x/sys does not define it for darwin.

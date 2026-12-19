@@ -22,9 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
-
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/pty"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/protocol"

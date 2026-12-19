@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
+
+	"github.com/lem-app/lem/internal/engine/pty"
 )
 
 const (
@@ -300,7 +302,7 @@ func record(t *testing.T, s session) (recording, []byte) {
 		"PATH=/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HISTFILE=/dev/null",
 		`PS1=\[\e[1;32m\]user@box\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ `,
 	}
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(s.Cols), Rows: uint16(s.Rows)})
+	f, err := pty.Start(cmd, uint16(s.Cols), uint16(s.Rows))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +349,7 @@ func record(t *testing.T, s session) (recording, []byte) {
 	for _, st := range s.steps {
 		if st.cols != 0 {
 			at := settle()
-			if err := pty.Setsize(f, &pty.Winsize{Cols: uint16(st.cols), Rows: uint16(st.rows)}); err != nil {
+			if err := unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(st.cols), Row: uint16(st.rows)}); err != nil {
 				t.Fatal(err)
 			}
 			rec.Resizes = append(rec.Resizes, resize{At: at, Cols: st.cols, Rows: st.rows})
