@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, closeConnections, hostLog, watchCsp } from '../lib/rt.ts';
+import { RES, activateFrame, closeConnections, hostLog, hostPrint, watchCsp } from '../lib/rt.ts';
 import { STORY, agent, delta, layoutButton, says, state, terminal, units, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -97,8 +97,6 @@ test('copy, paste, find and keys in the box are the box\'s, with the terminal sc
   await expect(f.locator('.lem-test-rows')).toContainText('alt screen');
   await page.mouse.wheel(0, -600);
   await expect(f.locator('.lem-history')).toBeVisible();
-  // Something selected there, which a copy here must not be.
-  await f.locator('.lem-history').dblclick();
   await field(f).click();
   const t0 = Date.now();
   await page.keyboard.type('words here');
@@ -111,6 +109,7 @@ test('copy, paste, find and keys in the box are the box\'s, with the terminal sc
   });
   await page.keyboard.press('ControlOrMeta+C');
   await expect.poll(() => f.evaluate(() => (window as unknown as { __copy: unknown }).__copy)).toEqual([false, 'words here']);
+  await expect(f.locator('.lem-history')).toBeVisible();
   if (browserName !== 'firefox') {
     const left = await field(f).evaluate((t) => {
       const d = new DataTransfer();
@@ -127,6 +126,25 @@ test('copy, paste, find and keys in the box are the box\'s, with the terminal sc
   await expect(field(f)).toHaveValue('words here!');
   await expect(f.locator('.lem-history')).toBeVisible();
   expect(await typed(t0)).toBe('');
+});
+
+test('a copy in the box is of the box, with something selected in the terminal', async ({ page, browserName }) => {
+  test.skip(browserName === 'firefox', 'a made copy event has no clipboard there');
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const f = await opened(page);
+  await hostPrint(RES.termA, `\x1b[2J\x1b[H${'terminalword '.repeat(400)}`);
+  await layoutButton(f, 'Both').click();
+  await f.locator('.xterm').dblclick({ position: { x: 60, y: 60 } });
+  const copied = () => f.evaluate(() => {
+    const d = new DataTransfer();
+    document.activeElement?.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true }));
+    return d.getData('text/plain');
+  });
+  expect(await copied(), 'nothing was selected in the terminal').toContain('terminalword');
+  await field(f).click();
+  await page.keyboard.type('words here');
+  await page.keyboard.press('ControlOrMeta+A');
+  expect(await copied(), 'the copy was taken from the box').toBe('');
 });
 
 test('the draft stays through every layout and the end of the session', async ({ page }) => {
