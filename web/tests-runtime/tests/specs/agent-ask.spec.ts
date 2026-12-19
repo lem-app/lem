@@ -6,10 +6,10 @@
 // writes, and whom it answers, is tested in internal/agentsetup and internal/engine.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { STORY, agent, layoutButton, state } from '../lib/agent.ts';
+import { STORY, agent, layoutButton, state, terminal, view } from '../lib/agent.ts';
 import { shell } from '../lib/local-link.ts';
 import { addTerminals, resetTerminals, showWorkspace, storeWorkspaces } from '../lib/panes.ts';
-import { HOST_API, RES, activateFrame, hostLog, resourceFrame, signIn } from '../lib/rt.ts';
+import { HOST_API, RES, activateFrame, hostLog, paneHead, resourceFrame, signIn } from '../lib/rt.ts';
 import { FOLDER, FRESH, SETTINGS, asked, box, digest, installPlan, menu, openAsk, press, removePlan, settled, setup, yes } from '../lib/setup.ts';
 
 test.afterEach(() => setup(null));
@@ -451,4 +451,65 @@ test.describe('on a phone', () => {
       if (l.wraps) expect(l.later, 'a wrapped line goes on left of its own text').toBeGreaterThanOrEqual(l.own - 1);
     }
   });
+});
+
+test.describe('with the switch in the pane\'s own bar', () => {
+  // A phone's width and touch, without isMobile, which Firefox does not have.
+  test.use({ viewport: { width: 390, height: 720 }, hasTouch: true });
+  test.afterEach(() => agent.off());
+
+  for (const [to, from, how] of [['Terminal', 'Agent', 'Add'], ['Agent', 'Terminal', 'Cancel']] as const) {
+    test(`${to} pressed there under the question gives the terminal no keys, then or at ${how}`, async ({ page }) => {
+      await setup(FRESH);
+      await agent.on();
+      await agent.session();
+      await agent.say(...STORY);
+      const f = await terminal(page);
+      await activateFrame(page, f, { tap: true });
+      const head = paneHead(page, RES.termA);
+      const layout = (name: string) => head.getByRole('group', { name: 'Layout' }).getByRole('button', { name });
+      const bars = async () => [await head.getByRole('group', { name: 'Layout' }).count(), (await f.locator('.lem-agent-bar').isVisible()) ? 1 : 0];
+      const t0 = Date.now();
+      const typed = async () => (await hostLog('stdin')).filter((l) => l.at >= t0).map((l) => String(l['data'])).join('');
+      await expect(view(f)).toBeVisible();
+      if (from === 'Terminal') {
+        await layout('Terminal').tap();
+        await f.locator('.xterm').tap();
+        await page.keyboard.type('k');
+        await expect.poll(typed).toBe('k');
+      }
+      const before = await typed();
+
+      await openAsk(page, f);
+      await settled(page, f, 'Add');
+      await layout(to).tap();
+      await expect(layout(to)).toHaveAttribute('aria-pressed', 'true');
+      await expect(box(f)).toBeVisible();
+      expect(await bars()).toEqual([1, 0]);
+      await page.keyboard.type('x');
+      // As a browser may put it there by itself.
+      await f.evaluate(() => {
+        window.focus();
+        (document.querySelector('.xterm-helper-textarea') as HTMLElement).focus();
+      });
+      await page.keyboard.type('y');
+      expect((await asked(t0)).filter((a) => a.startsWith('install'))).toEqual([]);
+
+      await press(f, how).tap();
+      if (how === 'Add') {
+        await expect(box(f)).toContainText('Added. New Claude Code sessions');
+        await press(f, 'Close').tap();
+      }
+      await expect(box(f)).toBeHidden();
+      await expect(view(f)).toBeVisible({ visible: to === 'Agent' });
+      expect(await bars()).toEqual([1, 0]);
+      await page.keyboard.type('z');
+      // One that went through would be there before what is typed after a press on the grid.
+      if (to === 'Agent') await layout('Terminal').tap();
+      await f.locator('.xterm').tap();
+      await page.keyboard.type('g');
+      await expect.poll(typed).toBe(`${before}g`);
+      expect((await asked(t0)).filter((a) => a.startsWith('install'))).toEqual(how === 'Add' ? ['install a'] : []);
+    });
+  }
 });
