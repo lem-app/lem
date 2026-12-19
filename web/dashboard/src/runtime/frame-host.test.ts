@@ -594,6 +594,18 @@ describe("FrameHost: a terminal's agent bar", () => {
     expect(told).toHaveBeenCalledTimes(4);
   });
 
+  it('is dropped from a document stopped or not begun', () => {
+    const f = frame();
+    f.deliver(WAITING);
+    expect(f.host.agent()).toBeNull();
+    f.host.post(INIT);
+    f.deliver(WAITING);
+    expect(f.host.agent()).not.toBeNull();
+    f.host.blank();
+    f.deliver(WAITING);
+    expect(f.host.agent()).toBeNull();
+  });
+
   it('is dropped where either field is not one of its words', () => {
     const f = inited();
     for (const m of [

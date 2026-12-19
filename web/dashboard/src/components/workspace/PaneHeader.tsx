@@ -437,7 +437,7 @@ export function PaneHeader({
         }`;
   const words = !compact && !narrow && width >= 760;
   const small = compact || narrow || width < 420;
-  const tight = !narrow && width < 300;
+  const tight = !narrow && width < (agent === null ? 300 : 360);
   return (
     <div
       ref={ref}

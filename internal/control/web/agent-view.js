@@ -402,7 +402,8 @@ export class AgentView {
     // Asked for by the pane's own bar, outside the frame: a layout and no keys. The terminal has
     // them at a press on its grid, as while the agent asks.
     turn(layout) {
-        if (this.layout === null) return;
+        // Pressed where it is already: whoever types there goes on.
+        if (this.layout === null || (layout === 'terminal' && this.layout === 'terminal')) return;
         this.turned = true;
         this.taken = false;
         this.set(layout);
@@ -455,8 +456,11 @@ export class AgentView {
         if (next === 'agent') this.host.leaveTerminal();
         // Asked before the terminal is hidden, which takes the keys from it.
         const had = document.hasFocus() && (next === 'agent' || next === 'both') && !this.owns(document.activeElement);
-        if (next === null) delete document.body.dataset.agent;
-        else document.body.dataset.agent = next;
+        if (next === null) {
+            // The press was of that session: the next one finds the user typing in the terminal.
+            this.turned = false;
+            delete document.body.dataset.agent;
+        } else document.body.dataset.agent = next;
         this.pane.hidden = next === null || next === 'terminal';
         // Keys the frame has already stay in it; a frame without them never takes them here.
         // Not in the box: no press asked for that, and an Enter meant for the terminal would send

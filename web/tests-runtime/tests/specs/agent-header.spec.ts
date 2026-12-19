@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, hostLog, paneHead } from '../lib/rt.ts';
+import { RES, activateFrame, hostLog, paneHead, splitOpen } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -119,6 +119,38 @@ test.describe('on a phone', () => {
       expect(await typed(t0)).toBe('k');
     });
 
+    test('Terminal pressed again in the pane\'s bar leaves the keys with who types there', async ({ page }) => {
+      const f = await opened(page);
+      await layouts(page).getByRole('button', { name: 'Terminal' }).tap();
+      await f.locator('.xterm').tap();
+      const t0 = Date.now();
+      await page.keyboard.type('ab');
+      await expect.poll(() => typed(t0)).toBe('ab');
+      await layouts(page).getByRole('button', { name: 'Terminal' }).tap();
+      await page.keyboard.type('cd');
+      await expect.poll(() => typed(t0)).toBe('abcd');
+    });
+
+    test('a session that starts under the hands of who types in the shell leaves them the keys', async ({ page }) => {
+      const f = await opened(page);
+      await layouts(page).getByRole('button', { name: 'Terminal' }).tap();
+      await agent.session(null);
+      await expect(layouts(page)).toHaveCount(0, { timeout: 15_000 });
+      // A press on the grid would give them anyway: these are a keyboard's of its own.
+      await f.evaluate(() => {
+        window.focus();
+        (document.querySelector('.xterm-helper-textarea') as HTMLElement).focus();
+      });
+      const t0 = Date.now();
+      await page.keyboard.type('claude');
+      await expect.poll(() => typed(t0)).toBe('claude');
+      await agent.session();
+      await agent.say(...STORY);
+      await expect(layouts(page)).toBeVisible();
+      await page.keyboard.type('more');
+      await expect.poll(() => typed(t0)).toBe('claudemore');
+    });
+
     test('a dashboard that does not know the message leaves the frame its own bar', async ({ page }) => {
       await page.addInitScript(() => {
         if (window !== window.top) return;
@@ -151,6 +183,39 @@ test.describe('on a phone', () => {
       await agent.session(null);
       await expect.poll(bars, { timeout: 15_000 }).toEqual([0, 0]);
     });
+  });
+});
+
+test.describe('on a tablet', () => {
+  test.use({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
+
+  test('the bar of a narrow pane holds all its controls, whatever the state', async ({ page }) => {
+    await agent.session();
+    await agent.say(...STORY, state('waiting', { waiting_for: 'dialog' }));
+    const f = await terminal(page);
+    await splitOpen(page, RES.termA, RES.termB);
+    const width = async () => Math.round((await head(page).boundingBox().catch(() => null))?.width ?? 0);
+    // Two panes beside the sidebar; under 840 px the workspace has room for one.
+    for (let w = 840; w <= 1060; w += 20) {
+      await page.setViewportSize({ width: w, height: 820 });
+      await expect.poll(width).toBe(w / 2 - 132);
+      await expect(layouts(page)).toBeVisible();
+      for (const [sent, text] of [['waiting', 'Needs you'], ['reconnecting', 'Reconnecting']] as const) {
+        await f.evaluate((s) => window.parent.postMessage({ v: 1, t: 'agent', state: s, layout: 'agent' }, '*'), sent);
+        await expect(word(page)).toHaveText(text);
+        await expect
+          .poll(() =>
+            head(page).evaluate((h) => {
+              const row = [...h.children].find((c) => c.querySelector('[data-testid="pane-name"]') !== null)!;
+              const end = h.getBoundingClientRect().right;
+              const over = [...h.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > end + 0.5);
+              const at = [...row.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 1);
+              return over.length + at.filter((r, i) => i > 0 && r.left < at[i - 1]!.right - 0.5).length;
+            }),
+          { message: `${text} in a pane of ${w / 2 - 132} px` })
+          .toBe(0);
+      }
+    }
   });
 });
 

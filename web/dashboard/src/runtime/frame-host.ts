@@ -188,9 +188,10 @@ export class FrameHost implements FrameHostLike {
         }
         return;
       }
-      // From terminal frames only; display only, in this page's own words.
+      // From terminal frames only; display only, in this page's own words. Not from a document that
+      // is stopped or not begun: one on its way as the pane is blanked still has its window.
       if (t === 'agent') {
-        if (this.kind !== 'terminal') return;
+        if (this.kind !== 'terminal' || !this.inited) return;
         const { state, layout } = e.data as { state: unknown; layout: unknown };
         if (!AGENT_STATES.has(state) || (layout !== 'none' && !AGENT_LAYOUTS.has(layout))) return;
         this.agentGate.offer(layout === 'none' ? null : ({ state, layout } as AgentBar));
