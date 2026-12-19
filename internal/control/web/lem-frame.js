@@ -29,6 +29,8 @@
  *                    reset drops them first
  *           files    a terminal: the user chose Files in its pane's menu
  *                    (term.js); carries nothing
+ *           agent_ask  a terminal: the user chose Agent view there (agent-ask.js);
+ *                    carries nothing
  *   F -> D  ready    on load, with the build stamp
  *           fp       answer to prepare
  *           answer   the answer made with that certificate
@@ -38,6 +40,8 @@
  *                    never restarts on) | closed | failed; open again, with
  *                    the path, once ICE is back
  *           copy_ask a terminal: ask the user (no text; it grants nothing)
+ *           agent_setup  a terminal: whether there is a plugin to ask about
+ *                    (agent-ask.js), for the pane's menu
  *           copy_supported  a terminal: its engine carries program copies
  *                    (the SYN reply said so); D shows the machine's setting
  *           view_size  a view (term.js): the size it draws at, display only
@@ -182,7 +186,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_bar', 'agent_layout', 'wheel', 'look']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'wheel', 'look']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -206,6 +210,8 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onTimings(reset)        a terminal: D asks for its speed figures; returns
  *                           the timings message's members, or null
  *   onFiles()               a terminal: D asks it to open its Files panel
+ *   onAgentAsk()            a terminal: D asks it to open its question about the
+ *                           Claude Code plugin
  */
 export class ResourceFrame {
     constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS, retireGraceMs = RETIRE_GRACE_MS }) {
@@ -332,6 +338,7 @@ export class ResourceFrame {
         else if (t === 'wheel' && this.kind === 'terminal') this.hooks.onWheel?.(msg);
         else if (t === 'look' && this.kind === 'terminal') this.hooks.onLook?.(msg.look);
         else if (t === 'files' && this.kind === 'terminal') this.hooks.onFiles?.();
+        else if (t === 'agent_ask' && this.kind === 'terminal') this.hooks.onAgentAsk?.();
         else if (t === 'agent_bar' && this.kind === 'terminal') this.hooks.onAgentBar?.(msg.on);
         else if (t === 'agent_layout' && this.kind === 'terminal') this.hooks.onAgentLayout?.(msg.layout);
         else if (t === 'timings_ask' && this.kind === 'terminal') {

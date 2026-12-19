@@ -750,6 +750,45 @@
       "note": "one version per channel"
     },
     {
+      "id": "agent_ask-ok",
+      "name": "agent_ask",
+      "json": "{\"v\":1,\"t\":\"agent_ask\"}",
+      "ok": true
+    },
+    {
+      "id": "agent_ask-unknown-member",
+      "name": "agent_ask",
+      "json": "{\"v\":1,\"t\":\"agent_ask\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_ask-missing-v",
+      "name": "agent_ask",
+      "json": "{\"t\":\"agent_ask\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_ask-missing-t",
+      "name": "agent_ask",
+      "json": "{\"v\":1}",
+      "ok": false
+    },
+    {
+      "id": "agent_ask-case-folded-duplicate",
+      "name": "agent_ask",
+      "json": "{\"v\":1,\"t\":\"agent_ask\",\"T\":\"agent_ask\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_ask-other-version",
+      "name": "agent_ask",
+      "json": "{\"v\":2,\"t\":\"agent_ask\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
       "id": "agent_bar-on",
       "name": "agent_bar",
       "json": "{\"v\":1,\"t\":\"agent_bar\",\"on\":true}",
@@ -1405,6 +1444,57 @@
       "json": "{\"v\":2,\"t\":\"copy_supported\"}",
       "ok": false,
       "note": "one version per channel"
+    },
+    {
+      "id": "agent_setup-on",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"t\":\"agent_setup\",\"on\":true}",
+      "ok": true
+    },
+    {
+      "id": "agent_setup-unknown-member",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"t\":\"agent_setup\",\"on\":true,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "agent_setup-missing-v",
+      "name": "agent_setup",
+      "json": "{\"t\":\"agent_setup\",\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_setup-missing-t",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"on\":true}",
+      "ok": false
+    },
+    {
+      "id": "agent_setup-missing-on",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"t\":\"agent_setup\"}",
+      "ok": false
+    },
+    {
+      "id": "agent_setup-case-folded-duplicate",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"t\":\"agent_setup\",\"on\":true,\"On\":true}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "agent_setup-other-version",
+      "name": "agent_setup",
+      "json": "{\"v\":2,\"t\":\"agent_setup\",\"on\":true}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "agent_setup-off",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"t\":\"agent_setup\",\"on\":false}",
+      "ok": true
     },
     {
       "id": "title-ok",
@@ -2854,6 +2944,20 @@
       "json": "{\"v\":1,\"t\":\"timings\",\"r\":\"xterm\",\"key\":{\"n\":0,\"p50\":0,\"p95\":0},\"open\":{\"n\":0,\"p50\":0,\"p95\":0},\"back\":{\"n\":0,\"p50\":0,\"p95\":0},\"opening\":{\"files\":5,\"host\":\"x\"}}",
       "ok": false,
       "note": "the opening carries its four steps' numbers only, never what was typed or shown"
+    },
+    {
+      "id": "agent-ask-do",
+      "name": "agent_ask",
+      "json": "{\"v\":1,\"t\":\"agent_ask\",\"do\":\"install\"}",
+      "ok": false,
+      "note": "agent_ask carries nothing: only a press in the frame adds the plugin"
+    },
+    {
+      "id": "agent-setup-path",
+      "name": "agent_setup",
+      "json": "{\"v\":1,\"t\":\"agent_setup\",\"on\":true,\"path\":\"/home/u\"}",
+      "ok": false,
+      "note": "whether there is something to ask, and nothing of the machine"
     },
     {
       "id": "files-path",

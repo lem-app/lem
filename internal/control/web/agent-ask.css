@@ -1,0 +1,37 @@
+/*
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (c) 2025 Lem
+ */
+
+.lem-ask {
+    --fg: color-mix(in srgb, var(--lem-ask-text, #ddd) 45%, var(--lem-ask-ink, #fff));
+    --mute: color-mix(in srgb, var(--fg) 72%, var(--lem-ask-bg, #161616));
+    --edge: color-mix(in srgb, var(--fg) 22%, var(--lem-ask-bg, #161616));
+    box-sizing: border-box; width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
+    margin: auto; padding: 0; border: 1px solid var(--edge); border-radius: 10px; outline: none;
+    background: var(--lem-ask-bg, #161616); color: var(--fg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    font: 14px/1.5 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+.lem-ask[open] { display: flex; flex-direction: column; }
+.lem-ask::backdrop { background: rgba(0, 0, 0, 0.45); }
+.lem-ask h2 { flex: none; margin: 0; padding: 14px 16px 0; font-size: 15px; font-weight: 600; }
+.lem-ask-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 0; -webkit-user-select: text; user-select: text; }
+.lem-ask-body p { margin: 8px 0; }
+.lem-ask-file { color: var(--mute); overflow-wrap: anywhere; }
+.lem-ask-path { color: var(--fg); font: 13px Menlo, Monaco, "DejaVu Sans Mono", monospace; unicode-bidi: isolate; white-space: pre-wrap; }
+/* In the order it is stored, never reordered. */
+.lem-ask-lines {
+    margin: 8px 0; padding: 8px 0; border: 1px solid var(--edge); border-radius: 6px; direction: ltr; unicode-bidi: isolate-override;
+    font: 12px/1.5 Menlo, Monaco, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.lem-ask-lines > div { padding: 0 10px 0 calc(10px + var(--in) * 1ch); text-indent: calc(var(--in) * -1ch); }
+.lem-ask-in { background: color-mix(in srgb, var(--lem-ask-green, #4e9a06) 22%, transparent); }
+.lem-ask-out { background: color-mix(in srgb, var(--lem-ask-red, #cc0000) 22%, transparent); }
+.lem-ask-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 14px; }
+.lem-ask button {
+    min-height: 32px; margin: 0; padding: 0 14px; border: 1px solid var(--edge); border-radius: 6px; background: none;
+    color: inherit; font: 600 13px -apple-system, system-ui, sans-serif; cursor: pointer; touch-action: manipulation;
+}
+.lem-ask button:disabled { opacity: 0.5; cursor: default; }
+.lem-ask button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+@media (pointer: coarse) { .lem-ask button { min-height: 44px; } }

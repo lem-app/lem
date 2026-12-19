@@ -144,6 +144,8 @@ export class FrameHost implements FrameHostLike {
     for (const fn of [...this.agentWatchers]) fn();
   });
   private inited = false;
+  private agentSetup = false;
+  private readonly setupWatchers = new Set<() => void>();
 
   static title(kind: FrameKind, label: string): string {
     return `${kind === 'app' ? 'App' : 'Terminal'}: ${label}`;
@@ -186,6 +188,12 @@ export class FrameHost implements FrameHostLike {
           const { r, key, open, back, opening } = e.data as TerminalTimings;
           this.onTimings?.(opening === undefined ? { r, key, open, back } : { r, key, open, back, opening });
         }
+        return;
+      }
+      // From terminal frames only: whether the menu has the entry. Not from a document that is
+      // stopped or not begun, as with agent below.
+      if (t === 'agent_setup') {
+        if (this.kind === 'terminal' && this.inited) this.setAgentSetup((e.data as { on: boolean }).on);
         return;
       }
       // From terminal frames only; display only, in this page's own words. Not from a document that
@@ -279,6 +287,7 @@ export class FrameHost implements FrameHostLike {
   reload(): void {
     this.inited = false;
     resetSignals(this);
+    this.setAgentSetup(false);
     this.agentGone();
     const old = this.frameEl;
     // An element swapped while unmounted would read as never mounted (start() would run again).
@@ -299,6 +308,7 @@ export class FrameHost implements FrameHostLike {
     this.inited = false;
     if (waiting?.host === this) waiting = null;
     resetSignals(this);
+    this.setAgentSetup(false);
     this.agentGone();
     this.el.src = 'about:blank';
   }
@@ -325,6 +335,27 @@ export class FrameHost implements FrameHostLike {
     if (this.kind !== 'terminal' || !this.inited) return;
     this.give(false);
     this.post({ v: 1, t: 'files' });
+  }
+
+  // Whether this terminal's frame has a question about the Claude Code plugin to ask.
+  readonly hasAgentSetup = (): boolean => this.agentSetup;
+
+  readonly onAgentSetup = (fn: () => void): (() => void) => {
+    this.setupWatchers.add(fn);
+    return () => this.setupWatchers.delete(fn);
+  };
+
+  private setAgentSetup(on: boolean): void {
+    if (on === this.agentSetup) return;
+    this.agentSetup = on;
+    for (const fn of [...this.setupWatchers]) fn();
+  }
+
+  // That question, chosen from the pane's menu: the frame takes the keys for it.
+  askAgent(): void {
+    if (this.kind !== 'terminal' || !this.inited) return;
+    this.give(false);
+    this.post({ v: 1, t: 'agent_ask' });
   }
 
   rearm(): void {

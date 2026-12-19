@@ -385,13 +385,28 @@ describe("A guest's pane beside the user's own", () => {
   };
 
   it("a guest's pane's More offers nothing of the owner's: no files, another one beside, rename, details or share", async () => {
-    const { own, guest } = await both();
+    const { ws, own, guest } = await both();
+    // Even where a guest's frame claims there is something to ask about.
+    act(() => {
+      const tabs = ws.snapshot.tabs as unknown as { host: { setAgentSetup(on: boolean): void } }[];
+      for (const t of tabs) t.host.setAgentSetup(true);
+    });
     const mine = more(own, 'shell');
-    expect(mine).toEqual(expect.arrayContaining(['Files', 'New terminal on alpha', 'Rename…', 'Details']));
+    expect(mine).toEqual(
+      expect.arrayContaining(['Files', 'Agent view', 'New terminal on alpha', 'Rename…', 'Details']),
+    );
     expect(mine.filter((t) => /^Move|^Even sizes/.test(t))).toEqual(['Move']);
     const theirs = more(guest, 'theirs');
     expect(theirs).toContain('Close pane');
-    for (const owners of ['Files', 'New terminal on', 'Rename…', 'Details', 'Share…', 'Stop sharing'])
+    for (const owners of [
+      'Files',
+      'Agent view',
+      'New terminal on',
+      'Rename…',
+      'Details',
+      'Share…',
+      'Stop sharing',
+    ])
       expect(
         theirs.some((t) => t.startsWith(owners)),
         `${owners} on a guest's pane`,
