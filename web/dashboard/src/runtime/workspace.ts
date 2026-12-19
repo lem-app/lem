@@ -28,6 +28,7 @@ import {
   MINTED_MACHINE,
   leaf,
   leaves,
+  panesOf,
   split,
   workspaceOf,
   type Item,
@@ -317,6 +318,7 @@ export class Workspaces {
   private model: Model = V2.empty;
   private current = '';
   private currentAt = 0;
+  private adopted = false;
   private autos = 0;
   private autoNext = false;
   private lastShared: Loaded<ShareItem[]> | null = null;
@@ -646,6 +648,11 @@ export class Workspaces {
     return this.v2 ? this.current : '';
   }
 
+  // The stored workspaces have been read: before that, one that is not here may still exist.
+  get loaded(): boolean {
+    return this.adopted;
+  }
+
   get workspaceIds(): string[] {
     return this.v2 ? this.model.workspaces.map((w) => w.id) : [];
   }
@@ -658,6 +665,33 @@ export class Workspaces {
     if (id === this.current) return true;
     this.setCurrent(id, at);
     this.update({});
+    return true;
+  }
+
+  // What the page's address names. False, with nothing changed, when there is no such workspace; a
+  // pane that is not in it is ignored.
+  goTo(id: string, paneId: string | null): boolean {
+    if (!this.v2 || this.signal.aborted) return false;
+    const at = this.model.workspaces.findIndex((w) => w.id === id);
+    const w = this.model.workspaces[at];
+    if (w === undefined) return false;
+    const panes = panesOf(w.root);
+    const pane = paneId !== null && panes.includes(paneId) ? paneId : null;
+    if (id === this.current && (pane === null || pane === this.tilesOf().selected)) return true;
+    this.setCurrent(id, at);
+    if (pane !== null) {
+      this.selectedIn.set(id, pane);
+      if (this.zoomIn.get(id) !== pane) this.zoomIn.delete(id);
+    }
+    const full = this.view.full !== null && panes.includes(this.view.full) ? this.view.full : null;
+    // A framed app can call history.back() too, and the page cannot tell that from the person's
+    // press: the keys go to no pane.
+    this.auto();
+    try {
+      this.update({ full });
+    } finally {
+      this.autoDone();
+    }
     return true;
   }
 
@@ -1486,6 +1520,7 @@ export class Workspaces {
 
   adoptLayout(l: Model, selected?: string | null): void {
     if (this.signal.aborted) return;
+    this.adopted = true;
     this.model = l;
     let focus = this.view.focus;
     if (selected !== undefined && selected !== null) {
