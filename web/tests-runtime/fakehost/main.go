@@ -560,7 +560,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 	switch st.kind {
 	case "http", "websocket":
 		ok = ok && strings.HasPrefix(res, "app_") && s.claims.Act == "app.open"
-	case "terminal", "file", "folder", "read", "list":
+	case "terminal", "file", "folder", "read", "list", "agent-setup":
 		ok = ok && strings.HasPrefix(res, "trm_") && s.claims.Act == "terminal.attach"
 	default:
 		ok = false
@@ -576,6 +576,8 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		s.openRead(id, st)
 	case "list":
 		s.openList(id, st)
+	case "agent-setup":
+		s.openSetup(id, st)
 	case "http":
 		if !s.admitApp(id) {
 			return
@@ -628,7 +630,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 				if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
 					reply = `{"frames":{"v":1},"colours":true,"copy":true,"files":true,"folder_checked":true,"read":true,"list":true}`
 				}
-				s.send(id, flagSYN, []byte(reply))
+				s.send(id, flagSYN, withSetup([]byte(reply)))
 				termOpened(s, id, res)
 				s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 				return
@@ -639,7 +641,7 @@ func (s *session) open(id uint32, st *stream, fin bool) {
 		if s.c.m.id == "m_01JDX5Q0Z8K3M4N5P6R7S8T9MA" {
 			reply = []byte(`{"scroll":true,"history":true,"copy":true,"files":true,"folder_checked":true,"read":true,"list":true}`)
 		}
-		s.send(id, flagSYN, reply)
+		s.send(id, flagSYN, withSetup(reply))
 		termOpened(s, id, res)
 		s.termWrite(id, fmt.Sprintf("lem-rt shell %s on %s\r\n$ ", res, s.c.m.id))
 	}

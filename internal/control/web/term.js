@@ -870,6 +870,17 @@ export function synList(payload) {
     }
 }
 
+// The SYN reply of the owner's typing attachment says this page may ask about the Claude Code
+// plugin ("agent-setup" streams, agent-ask.js). A guest's never does.
+export function synAgentSetup(payload) {
+    try {
+        const v = JSON.parse(new TextDecoder().decode(payload));
+        return v !== null && typeof v === 'object' && v.agent_setup === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 // The engine's bounds on a listing (wire.MaxListEntries, MaxListBytes): past them the page takes
 // none of it.
 export const LIST = Object.freeze({ maxEntries: 2000, maxBytes: 512 * 1024 });
@@ -2265,6 +2276,7 @@ export class EarlyHooks {
             onTimings: (...args) => this.real?.onTimings?.(...args) ?? null,
             // Not held: a panel asked for before the terminal is drawn has nothing to list from.
             onFiles: (...args) => this.real?.onFiles?.(...args),
+            onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
         };
     }
 
@@ -2961,7 +2973,7 @@ function terminal(frame, trip, early) {
 
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     window.addEventListener('keydown', (e) => {
-        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys()) return;
+        if (searcher === null || !findKey(e, mac) || viewerOpen() || filesKeys() || askKeys()) return;
         e.preventDefault();
         e.stopPropagation();
         findOpen();
@@ -3015,7 +3027,7 @@ function terminal(frame, trip, early) {
     let copying = null;
     let copied = false;
     document.addEventListener('copy', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentAsk?.owns(e.target)) return;
         const text = copying ?? viewSelection() ?? (term.hasSelection() ? term.getSelection() : null);
         if (text === null || !e.clipboardData) return;
         e.clipboardData.setData('text/plain', text);
@@ -3726,6 +3738,29 @@ function terminal(frame, trip, early) {
             filesUp.click();
         }
     });
+
+    // The question about the Claude Code plugin (agent-ask.js), loaded where an engine offers it.
+    let agentAsk = null;
+    let askLoading = false;
+    function askKeys() { return agentAsk?.keys === true; }
+    function offerAsk() {
+        if (agentAsk !== null) {
+            agentAsk.connect(stream.swsp);
+            return;
+        }
+        if (askLoading) return;
+        askLoading = true;
+        import('./agent-ask.js').then(({ AgentAsk }) => {
+            agentAsk = new AgentAsk({ host: {
+                resource: () => frame.resourceId,
+                offer: (on) => frame.post({ v: 1, t: 'agent_setup', on }),
+                closed: () => keysIn(),
+            } });
+            agentAsk.look(look.theme);
+            // The stream may have ended, or become another's, meanwhile.
+            if (stream?.agentSetup === true) agentAsk.connect(stream.swsp);
+        }).catch(() => { askLoading = false; });
+    }
 
     // The engine's notices (who joined a shared terminal, program copy paused): a line of their
     // own, where no note a program can cause replaces it, and not in the grid, where a program
@@ -4760,7 +4795,7 @@ function terminal(frame, trip, early) {
         if (hist === null || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
         // A key at nobody (the body, the view not clicked) is nobody's: what was typed for find
         // must not reach the shell.
-        if (findBar.contains(e.target)) return;
+        if (findBar.contains(e.target) || askKeys()) return;
         if (e.target !== term.textarea && !hv.contains(e.target) && !histClicked) return;
         const mine = e.target !== term.textarea;
         const sel = viewSelection();
@@ -4800,7 +4835,7 @@ function terminal(frame, trip, early) {
     term.textarea?.addEventListener('blur', compositionDone);
     // A paste while the view is stale goes live and no further, whatever it is aimed at.
     document.addEventListener('paste', (e) => {
-        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target)) return;
+        if (findBar.contains(e.target) || viewer.contains(e.target) || filesPanel.contains(e.target) || agentAsk?.owns(e.target)) return;
         if (viewMode) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -5010,7 +5045,9 @@ function terminal(frame, trip, early) {
     });
     el.addEventListener('click', () => term.focus());
     window.addEventListener('focus', () => {
-        if (viewerOpen()) {
+        if (askKeys()) {
+            agentAsk.focus();
+        } else if (viewerOpen()) {
             if (!viewer.contains(document.activeElement)) viewerKeys();
         } else if (filesKeys()) {
             // The panel keeps the keys it had.
@@ -5022,13 +5059,14 @@ function terminal(frame, trip, early) {
         focusGrid: () => term.focus(),
         hasFocus: () => document.hasFocus(),
         idle: () => document.activeElement === document.body,
-        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys(),
+        findOpen: () => !findBar.hidden || viewerOpen() || filesKeys() || askKeys(),
         now: () => performance.now(),
         setTimeout: (fn, ms, ...a) => setTimeout(fn, ms, ...a),
         clearTimeout: (t) => clearTimeout(t),
     });
     function keysIn() {
-        if (viewerOpen()) viewerKeys();
+        if (askKeys()) agentAsk.focus();
+        else if (viewerOpen()) viewerKeys();
         else if (filesKeys()) return;
         else if (findBar.hidden) focusGrid();
         else findInput.focus();
@@ -5330,6 +5368,7 @@ function terminal(frame, trip, early) {
     const useLook = (l, settle) => {
         const was = look;
         look = l;
+        agentAsk?.look(l.theme);
         term.options.theme = l.theme;
         term.options.cursorStyle = l.cursorStyle;
         document.documentElement.style.backgroundColor = l.theme.background;
@@ -5427,6 +5466,12 @@ function terminal(frame, trip, early) {
             window.focus();
             openFiles();
         },
+        onAgentAsk() {
+            gate.give();
+            window.focus();
+            if (stream?.agentSetup === true && agentAsk !== null) void agentAsk.open();
+            else say('The Agent view is not available here');
+        },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());
@@ -5511,6 +5556,10 @@ function terminal(frame, trip, early) {
                 lister.onFrame(f);
                 return;
             }
+            if (agentAsk?.stream.owns(f.streamId)) {
+                agentAsk.stream.onFrame(f);
+                return;
+            }
             if (stream === null || f.streamId !== stream.id) return;
             stream.swsp.onArrived(f, false);
             if (f.flags & FLAG_SYN) {
@@ -5534,6 +5583,9 @@ function terminal(frame, trip, early) {
                     stream.read = !viewMode && synRead(f.payload);
                     stream.list = stream.read && synList(f.payload);
                     stream.folderChecked = stream.files && synFolderChecked(f.payload);
+                    stream.agentSetup = !viewMode && synAgentSetup(f.payload);
+                    if (stream.agentSetup) offerAsk();
+                    else agentAsk?.stop();
                 }
                 stream.opened = true;
                 canScroll = viewMode || stream.snapshot ? false : touchScroll(synScroll(f.payload), byVersion);
@@ -5568,6 +5620,10 @@ function terminal(frame, trip, early) {
                 lister.onReset(id, code);
                 return;
             }
+            if (agentAsk?.stream.owns(id)) {
+                agentAsk.stream.onReset(id, code);
+                return;
+            }
             if (stream !== null && id === stream.id) {
                 dropSize();
                 closeHistory();
@@ -5581,6 +5637,7 @@ function terminal(frame, trip, early) {
             files.endAll();
             reads.endAll();
             lister.endAll();
+            agentAsk?.disconnect();
             sessionWaits = null;
             dropSize();
             closeHistory();

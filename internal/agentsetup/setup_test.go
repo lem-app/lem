@@ -757,10 +757,10 @@ func (b *box) claude(version string) string {
 func TestClaudesVersion(t *testing.T) {
 	b := newBox(t)
 	b.write(b.file(), "{}")
-	old, recent := b.claude("2.1.286"), b.claude("2.1.1000")
+	old, recent := b.claude("2.1.335"), b.claude("2.1.1000")
 	pkg := filepath.Join(b.home, "lib/node_modules/@anthropic-ai/claude-code")
 	_ = os.MkdirAll(filepath.Join(pkg, "bin"), 0o700)
-	b.write(filepath.Join(pkg, "package.json"), `{"name":"@anthropic-ai/claude-code","version":"2.1.287"}`)
+	b.write(filepath.Join(pkg, "package.json"), `{"name":"@anthropic-ai/claude-code","version":"2.1.336"}`)
 	npm := filepath.Join(pkg, "bin/claude.exe")
 	b.write(npm, "")
 	_ = os.Chmod(npm, 0o755)
@@ -772,8 +772,8 @@ func TestClaudesVersion(t *testing.T) {
 		want     claude
 	}{
 		{nil, claude{}},
-		{[]string{old}, claude{found: true, old: true, version: "2.1.286"}},
-		{[]string{npm}, claude{found: true, version: "2.1.287"}},
+		{[]string{old}, claude{found: true, old: true, version: "2.1.335"}},
+		{[]string{npm}, claude{found: true, version: "2.1.336"}},
 		{[]string{old, recent}, claude{found: true, version: "2.1.1000"}},
 		{[]string{old, script}, claude{found: true}},
 	} {

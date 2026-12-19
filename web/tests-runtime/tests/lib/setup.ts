@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The question about the Claude Code plugin: what the fake host answers (fakehost/setup.go), and
+// the way to it.
+
+import type { Frame, Page } from '@playwright/test';
+import { expect } from './fixtures.ts';
+import { HOST_API, RES, hostLog, workspace } from './rt.ts';
+
+export const FOLDER = '/home/rt/.local/lib/lem/agent/claude';
+export const SETTINGS = '/home/rt/.claude/settings.json';
+const MARKET = { source: { source: 'directory', path: FOLDER } };
+export const digest = (c: string) => c.repeat(64);
+
+export const installPlan = (more: object = {}) => ({
+  action: 'install',
+  settings: SETTINGS,
+  changes: [
+    { path: ['extraKnownMarketplaces', 'lem'], new: MARKET },
+    { path: ['enabledPlugins', 'lem-agent@lem'], new: true },
+  ],
+  folder: FOLDER,
+  files: [{ name: 'lem-agent/hooks/register.js', size: 10, sha256: digest('0') }],
+  digest: digest('a'),
+  ...more,
+});
+export const removePlan = (more: object = {}) => ({
+  ...installPlan(),
+  action: 'remove',
+  changes: [
+    { path: ['enabledPlugins', 'lem-agent@lem'], old: true },
+    { path: ['extraKnownMarketplaces', 'lem'], old: MARKET },
+  ],
+  digest: digest('b'),
+  ...more,
+});
+
+/** What each ask is answered with, in turn; the last answer stays. */
+export async function setup(answers: Record<string, object | object[]> | null): Promise<void> {
+  const body = Object.fromEntries(Object.entries(answers ?? {}).map(([k, v]) => [k, Array.isArray(v) ? v : [v]]));
+  const r = await fetch(`${HOST_API}/setup?on=${answers === null ? 0 : 1}`, { method: 'POST', body: JSON.stringify(body) });
+  expect(r.status).toBe(204);
+}
+
+export const FRESH = {
+  state: { state: 'not_installed', claude: '2.1.353' },
+  'plan-install': { state: 'not_installed', claude: '2.1.353', plan: installPlan() },
+  install: { state: 'installed', claude: '2.1.353' },
+};
+
+export const asked = async (t0: number) =>
+  (await hostLog('setup')).filter((l) => l.at >= t0).map((l) => (l['digest'] === '' ? String(l['do']) : `${String(l['do'])} ${String(l['digest']).slice(0, 1)}`));
+
+export const box = (f: Frame) => f.locator('.lem-ask');
+export const press = (f: Frame, name: string) => box(f).getByRole('button', { name, exact: true });
+
+export async function menu(page: Page) {
+  await workspace(page).getByRole('button', { name: `More: ${RES.termA.label}`, exact: true }).click();
+  return page.getByRole('menuitem', { name: 'Agent view' });
+}
+
+export async function openAsk(page: Page, f: Frame): Promise<void> {
+  await (await menu(page)).click();
+  await expect(box(f)).toBeVisible();
+}
+
+/** Presses as a person who has read what is there. */
+export async function yes(page: Page, f: Frame, name: string): Promise<void> {
+  await expect(press(f, name)).toBeEnabled();
+  await page.waitForTimeout(600);
+  await press(f, name).click();
+}

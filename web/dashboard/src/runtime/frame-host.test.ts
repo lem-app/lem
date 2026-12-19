@@ -231,6 +231,29 @@ describe('FrameHost and the keys (runtime/focus-guard.ts)', () => {
     expect(apost).not.toHaveBeenCalled();
   });
 
+  it('agent_setup shows the menu entry for a terminal only, until its document goes; askAgent() asks as files() does', () => {
+    const f = frame();
+    const seen: boolean[] = [];
+    f.host.onAgentSetup(() => seen.push(f.host.hasAgentSetup()));
+    f.deliver({ v: 1, t: 'agent_setup', on: true });
+    f.deliver({ v: 1, t: 'agent_setup', on: true });
+    f.deliver({ v: 1, t: 'agent_setup', on: 'no' });
+    expect(seen).toEqual([true]);
+    const w = f.host.el.contentWindow;
+    if (w === null) throw new Error('no frame window');
+    const post = vi.spyOn(w, 'postMessage');
+    f.host.askAgent();
+    expect(post).not.toHaveBeenCalled();
+    f.host.post(INIT);
+    f.host.askAgent();
+    expect(post).toHaveBeenLastCalledWith({ v: 1, t: 'agent_ask' }, ORIGIN);
+    f.host.blank();
+    expect(seen).toEqual([true, false]);
+    const app = frame('app');
+    app.deliver({ v: 1, t: 'agent_setup', on: true });
+    expect(app.host.hasAgentSetup()).toBe(false);
+  });
+
   it('a terminal’s keys message goes to onKeys, not onMessage; rearm() sends focus alone, and nothing before init', () => {
     const f = frame();
     const keys: boolean[] = [];

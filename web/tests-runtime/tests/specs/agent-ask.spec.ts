@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The question about the Claude Code plugin: chosen from a terminal pane's menu, it shows the
+// file and the lines that would change, and only a person's press adds them. What the engine
+// writes, and whom it answers, is tested in internal/agentsetup and internal/engine.
+
+import { expect, test } from '../lib/fixtures.ts';
+import { shell } from '../lib/local-link.ts';
+import { RES, hostLog } from '../lib/rt.ts';
+import { FOLDER, FRESH, SETTINGS, asked, box, digest, installPlan, menu, openAsk, press, removePlan, setup, yes } from '../lib/setup.ts';
+
+test.afterEach(() => setup(null));
+
+test('the plugin is shown, added on a press and only then, and the keys go back to the terminal', async ({ page }) => {
+  await setup(FRESH);
+  const t0 = Date.now();
+  const f = await shell(page);
+  await openAsk(page, f);
+  await expect(box(f).locator('.lem-ask-lines > div')).toHaveText([
+    '  "extraKnownMarketplaces": {', '+   "lem": {', '+     "source": {', '+       "source": "directory",', `+       "path": "${FOLDER}"`, '+     }', '+   }', '  }',
+    '  "enabledPlugins": {', '+   "lem-agent@lem": true', '  }',
+  ]);
+  await expect(box(f)).toContainText(`In ${SETTINGS}`);
+  await expect(box(f)).toContainText(`The plugin goes into ${FOLDER}`);
+  // Typing here reaches no program.
+  await page.keyboard.type('xyz');
+  expect(await asked(t0)).toEqual(['state', 'state', 'plan-install']);
+  await yes(page, f, 'Add');
+  await expect(box(f)).toContainText('/reload-plugins');
+  expect(await asked(t0)).toEqual(['state', 'state', 'plan-install', 'install a']);
+  await press(f, 'Close').click();
+  await expect(box(f)).toBeHidden();
+  await page.keyboard.type('z');
+  const typed = async () => (await hostLog('stdin')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id).map((l) => String(l['data'])).join('');
+  await expect.poll(typed).toBe('z');
+});
+
+test('Cancel and Esc write nothing', async ({ page }) => {
+  await setup(FRESH);
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openAsk(page, f);
+  await press(f, 'Cancel').click();
+  await expect(box(f)).toBeHidden();
+  await openAsk(page, f);
+  await expect(press(f, 'Add')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(box(f)).toBeHidden();
+  expect((await asked(t0)).filter((a) => a.startsWith('install'))).toEqual([]);
+});
+
+for (const [name, answers] of [
+  ['Claude Code is not there', { state: { state: 'no_claude' } }],
+  ['the engine does not offer it', null],
+] as const) {
+  test(`the menu has no entry where ${name}`, async ({ page }) => {
+    await setup(answers);
+    const t0 = Date.now();
+    await shell(page);
+    if (answers !== null) await expect.poll(() => asked(t0)).toEqual(['state']);
+    const entry = await menu(page);
+    await expect(page.getByRole('menuitem', { name: 'Files' })).toBeVisible();
+    await expect(entry).toHaveCount(0);
+  });
+}
+
+test('a scripted click and a key held down add nothing', async ({ page }) => {
+  await setup(FRESH);
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openAsk(page, f);
+  await expect(press(f, 'Add')).toBeVisible();
+  await page.waitForTimeout(600);
+  await press(f, 'Add').evaluate((b: HTMLButtonElement) => {
+    b.click();
+    b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  // Held since before the button had the keys: its repeats press nothing.
+  await page.keyboard.down('Enter');
+  await press(f, 'Add').focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await page.waitForTimeout(300);
+  await expect(press(f, 'Add')).toBeEnabled();
+  expect((await asked(t0)).filter((a) => a.startsWith('install'))).toEqual([]);
+  // And let go, then pressed, it is a yes.
+  await page.keyboard.press('Enter');
+  await expect(box(f)).toContainText('Done.');
+});
+
+test('presses going on from the button before count for nothing in the first half second', async ({ page }) => {
+  await setup({ ...FRESH, state: { state: 'outdated' }, 'plan-install': { state: 'outdated', plan: installPlan() } });
+  const f = await shell(page);
+  const t0 = Date.now();
+  // Where the button comes; then again, pressed there from its first moment.
+  await openAsk(page, f);
+  await press(f, 'Update…').click();
+  const at = await press(f, 'Update').boundingBox();
+  if (at === null) throw new Error('no button');
+  await press(f, 'Cancel').click();
+  await openAsk(page, f);
+  await f.evaluate(() => {
+    const w = window as unknown as { seen: { shown: number; presses: number[] } };
+    w.seen = { shown: 0, presses: [] };
+    const find = () => [...document.querySelectorAll('.lem-ask button')].find((b) => b.textContent === 'Update');
+    new MutationObserver(() => {
+      if (w.seen.shown === 0 && find() !== undefined) w.seen.shown = performance.now();
+    }).observe(document.querySelector('.lem-ask') as Node, { childList: true, subtree: true });
+    document.addEventListener('pointerdown', (e) => {
+      if (e.target === find()) w.seen.presses.push(performance.now());
+    }, true);
+  });
+  await press(f, 'Update…').click();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(async () => {
+    await page.mouse.down();
+    await page.mouse.up();
+    expect((await asked(t0)).filter((a) => a.startsWith('install'))).toEqual(['install a']);
+  }).toPass({ intervals: [20], timeout: 10000 });
+  const { shown, presses } = await f.evaluate(() => (window as unknown as { seen: { shown: number; presses: number[] } }).seen);
+  expect((presses[0] ?? Infinity) - shown, 'no press came in its first moment').toBeLessThan(450);
+  expect((presses.at(-1) ?? 0) - shown, 'a press in its first moment counted').toBeGreaterThanOrEqual(495);
+});
+
+test('settings that changed meanwhile are shown again, and need another yes', async ({ page }) => {
+  await setup({
+    ...FRESH,
+    'plan-install': [FRESH['plan-install'], { state: 'not_installed', plan: installPlan({ target: '/home/rt/dotfiles/claude.json', digest: digest('c') }) }],
+    install: [{ state: 'not_installed', error: 'changed' }, FRESH.install],
+  });
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openAsk(page, f);
+  await yes(page, f, 'Add');
+  await expect(box(f)).toContainText('Something changed meanwhile');
+  await expect(box(f)).toContainText('a link to /home/rt/dotfiles/claude.json');
+  await page.waitForTimeout(600);
+  expect(await asked(t0)).toEqual(['state', 'plan-install', 'install a', 'plan-install']);
+  await yes(page, f, 'Add');
+  await expect(box(f)).toContainText('Done.');
+  expect((await asked(t0)).at(-1)).toBe('install c');
+});
+
+test('what is there can be updated, turned on and removed, each shown first', async ({ page }) => {
+  await setup({
+    // The first answers the page's own ask, when the terminal opens.
+    state: [{ state: 'outdated' }, { state: 'outdated' }, { state: 'broken', why: 'off' }, { state: 'installed' }],
+    'plan-install': [
+      { state: 'outdated', plan: installPlan({ changes: [] }) },
+      { state: 'broken', why: 'off', plan: installPlan({ changes: [{ path: ['enabledPlugins', 'lem-agent@lem'], old: false, new: true }] }) },
+    ],
+    'plan-remove': { state: 'installed', plan: removePlan({ deletes: true }) },
+    install: { state: 'installed' },
+    remove: { state: 'not_installed' },
+  });
+  const f = await shell(page);
+  await openAsk(page, f);
+  await expect(box(f)).toContainText('another version of Lem Engine');
+  await press(f, 'Update…').click();
+  await expect(box(f)).toContainText('settings stay as they are');
+  await yes(page, f, 'Update');
+  await expect(box(f)).toContainText('Done.');
+  await press(f, 'Close').click();
+
+  await openAsk(page, f);
+  await expect(box(f)).toContainText('switched off');
+  await press(f, 'Turn on…').click();
+  await expect(box(f).locator('.lem-ask-out')).toHaveText('-   "lem-agent@lem": false');
+  await expect(box(f).locator('.lem-ask-in')).toHaveText('+   "lem-agent@lem": true');
+  await press(f, 'Cancel').click();
+
+  const t0 = Date.now();
+  await openAsk(page, f);
+  await press(f, 'Remove…').click();
+  await expect(box(f)).toContainText('it goes too');
+  await expect(box(f).locator('.lem-ask-in')).toHaveCount(0);
+  await yes(page, f, 'Remove');
+  await expect(box(f)).toContainText('Removed.');
+  expect(await asked(t0)).toEqual(['state', 'plan-remove', 'remove b']);
+});
+
+test('a refusal is said in words, with nothing left to press but Close', async ({ page }) => {
+  await setup(FRESH);
+  const f = await shell(page);
+  for (const [answer, words] of [
+    [{ state: 'not_installed', error: 'old_claude' }, 'too old'],
+    [{ state: 'broken', why: 'settings', error: 'settings_invalid' }, 'not plain JSON'],
+    [{ state: 'not_installed', error: 'settings_unsafe' }, 'read-only'],
+    [{ state: 'not_installed', error: 'conflict' }, 'something else called lem'],
+    [{ reset: 'not_found' }, 'not available'],
+    [{ state: 'not_installed', plan: installPlan({ digest: 'short' }) }, 'did not work'],
+    [{ state: 'not_installed', plan: removePlan() }, 'did not work'],
+  ] as const) {
+    await setup({ ...FRESH, 'plan-install': answer });
+    await openAsk(page, f);
+    await expect(box(f)).toContainText(words);
+    await expect(box(f).getByRole('button')).toHaveText(['Close']);
+    await press(f, 'Close').click();
+  }
+});
+
+test('paths and settings are text, whatever they hold', async ({ page }) => {
+  const evil = '/home/rt/<img src=x onerror="window.hit=1">\u202e\u200b/x';
+  await setup({
+    ...FRESH,
+    'plan-install': { state: 'not_installed', plan: installPlan({
+      settings: evil, target: evil, folder: evil,
+      changes: [{ path: [evil, evil], old: { [evil]: evil }, new: evil }],
+    }) },
+  });
+  const f = await shell(page);
+  await openAsk(page, f);
+  await expect(box(f).locator('.lem-ask-lines')).toContainText('<img src=x');
+  await expect(box(f).locator('img')).toHaveCount(0);
+  expect(await f.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined();
+  const text = await box(f).evaluate((e) => e.textContent ?? '');
+  expect(text).not.toMatch(/[\u202e\u200b]/);
+  expect(text).toContain('\ufffd\ufffd/x');
+});

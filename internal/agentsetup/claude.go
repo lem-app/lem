@@ -14,7 +14,7 @@ import (
 )
 
 // The first Claude Code that loads a plugin of this kind.
-const minClaude = "2.1.287"
+const minClaude = "2.1.336"
 
 type claude struct {
 	found   bool

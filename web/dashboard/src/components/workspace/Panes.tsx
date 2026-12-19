@@ -9,6 +9,7 @@ import {
   ArrowSquareInIcon,
   ArrowSquareOutIcon,
   ArrowsInSimpleIcon,
+  ChatTextIcon,
   CircleNotchIcon,
   EyeSlashIcon,
   FolderOpenIcon,
@@ -27,7 +28,7 @@ import {
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
@@ -73,6 +74,9 @@ export interface BesideAction {
   disabled: boolean;
   run: () => void;
 }
+
+const never = () => () => {};
+const no = () => false;
 
 export function usePaneMenu(tab: Tab): {
   more: MenuItem[];
@@ -129,10 +133,17 @@ export function usePaneMenu(tab: Tab): {
       : [];
   // The owner's own terminal only: a guest's frame lists nothing.
   const host = tab.ref.kind === 'terminal' ? tab.host : null;
+  const asks = useSyncExternalStore(host?.onAgentSetup ?? never, host?.hasAgentSetup ?? no);
   const files: MenuItem[] =
     host === null
       ? []
       : [{ label: 'Files', icon: <FolderOpenIcon aria-hidden="true" />, onSelect: () => host.files() }];
+  if (host !== null && asks)
+    files.push({
+      label: 'Agent view',
+      icon: <ChatTextIcon aria-hidden="true" />,
+      onSelect: () => host.askAgent(),
+    });
   const more: MenuItem[] = guest
     ? look
     : [

@@ -1009,6 +1009,13 @@ type FramePong struct{ FrameEnvelope }
 
 type FrameFiles struct{ FrameEnvelope }
 
+type FrameAgentAsk struct{ FrameEnvelope }
+
+type FrameAgentSetup struct {
+	FrameEnvelope
+	On bool `json:"on"`
+}
+
 type FrameWheel struct {
 	FrameEnvelope
 	X     int   `json:"x"`

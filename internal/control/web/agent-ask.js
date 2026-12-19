@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Asks whether Lem's plugin may go into this machine's Claude Code, or come out of it: shows the
+// file and the lines that would change, as the engine says them, and passes a person's yes back
+// with the digest of exactly that. The engine decides who may ask and what is written.
+// Paths and settings are text from another machine: text nodes only, and what hides or reorders
+// text shows as U+FFFD.
+
+import { FLAG_FIN, FLAG_SYN } from './connection.js';
+
+export const ASK = Object.freeze({ settle: 500, maxBytes: 256 * 1024 });
+
+const HIDDEN = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/g;
+export const plainText = (s) => s.replace(HIDDEN, '\ufffd');
+
+const STATES = new Set(['no_claude', 'not_installed', 'installed', 'outdated', 'broken']);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isText = (v) => typeof v === 'string';
+
+// The engine's answer, or null for anything that is not one: what is shown and agreed to must be
+// whole.
+export function setupAnswer(text) {
+    let v;
+    try {
+        v = JSON.parse(text);
+    } catch (e) {
+        return null;
+    }
+    if (!isObject(v) || !STATES.has(v.state) || ![v.why, v.claude, v.error].every((x) => x === undefined || isText(x))) return null;
+    if (v.plan === undefined) return v;
+    const p = v.plan;
+    const ok = isObject(p) && ['install', 'remove'].includes(p.action) && isText(p.settings) && isText(p.folder)
+        && (p.target === undefined || isText(p.target)) && isText(p.digest) && /^[0-9a-f]{64}$/.test(p.digest)
+        && Array.isArray(p.changes) && p.changes.every((c) => isObject(c) && Array.isArray(c.path) && c.path.length === 2 && c.path.every(isText));
+    return ok ? v : null;
+}
+
+// What changes in the settings, as rows [mark, text]: '+' comes, '-' goes, ' ' is where.
+export function changeRows(changes) {
+    const entry = (key, v) => `${JSON.stringify(key)}: ${JSON.stringify(v, null, 2)}`.split('\n').map((l) => `  ${l}`);
+    return changes.flatMap(({ path: [outer, key], old, new: now }) => [
+        [' ', `${JSON.stringify(outer)}: {`],
+        ...(old === undefined ? [] : entry(key, old).map((l) => ['-', l])),
+        ...(now === undefined ? [] : entry(key, now).map((l) => ['+', l])),
+        [' ', '}'],
+    ]).map(([mark, l]) => [mark, plainText(l)]);
+}
+
+// Why nothing was done, by the engine's code.
+export function setupFailure(code) {
+    switch (code) {
+    case 'busy': return 'Another change to the plugin is under way. Try again in a moment.';
+    case 'no_claude': return 'Claude Code was not found on this machine.';
+    case 'old_claude': return 'Claude Code on this machine is too old for the Agent view. Update Claude Code, then open this again.';
+    case 'not_installed': return 'The plugin is not installed.';
+    case 'settings_invalid': return "Claude Code's settings file is not plain JSON, so Lem leaves it alone. A comment or a stray comma is enough.";
+    case 'settings_unsafe': return "Claude Code's settings file is read-only, or not a plain file of yours alone, so Lem leaves it alone.";
+    case 'conflict': return "Claude Code's settings already have something else called lem.";
+    case 'not_found': return 'The Agent view is not available in this terminal.';
+    case 'disconnected': return 'The connection dropped. Open this again to see what was done.';
+    default: return 'This did not work. On the machine, lem plugin says what is there.';
+    }
+}
+
+const BROKEN = {
+    off: 'The plugin is switched off in Claude Code.',
+    settings: "Claude Code's settings cannot be read, or name only part of the plugin.",
+    files: "The plugin's files are missing or were changed.",
+    record: 'The plugin is there, and Lem has no record of adding it.',
+};
+const WHAT = 'This plugin for Claude Code shows its sessions in Lem as a conversation.';
+
+// A yes is one press by a person who can have read what is shown: begun, not only ended, once it
+// had been there for a moment, by no script, and not a key still held from before.
+export class PressGuard {
+    constructor(now) {
+        this.now = now;
+        this.at = Infinity;
+        this.began = null;
+    }
+
+    shown() {
+        this.at = this.now();
+        this.began = null;
+    }
+
+    // False for a key held down, whose click must not come.
+    key(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return true;
+        if (e.repeat) return false;
+        this.press(e);
+        return true;
+    }
+
+    press(e) {
+        if (e.isTrusted) this.began = this.now();
+    }
+
+    click(e) {
+        const began = this.began ?? this.now();
+        this.began = null;
+        return e.isTrusted === true && began - this.at >= ASK.settle;
+    }
+}
+
+const codeError = (code) => Object.assign(new Error(code), { code });
+
+// The page's end of the "agent-setup" stream: one ask a stream, an empty SYN, the answer's JSON
+// as DATs, a FIN; a reset says why not.
+export class SetupStream {
+    constructor(resource) {
+        this.resource = resource;
+        this.open = new Map();
+        this.swsp = null;
+    }
+
+    owns(id) { return this.open.has(id); }
+
+    ask(what, digest) {
+        const swsp = this.swsp;
+        if (swsp === null) return Promise.reject(codeError('disconnected'));
+        const id = swsp.newStreamId();
+        return new Promise((resolve, reject) => {
+            this.open.set(id, { swsp, parts: [], got: 0, resolve, reject });
+            swsp.openCredit(id);
+            const syn = { type: 'agent-setup', resource: this.resource(), do: what, ...(digest === undefined ? {} : { digest }) };
+            if (!swsp.send(id, FLAG_SYN, JSON.stringify(syn))) this.fail(id, 'disconnected');
+        });
+    }
+
+    onFrame(f) {
+        const s = this.open.get(f.streamId);
+        s.swsp.onArrived(f, true);
+        if (!(f.flags & FLAG_SYN) && f.payload.byteLength > 0) {
+            s.got += f.payload.byteLength;
+            if (s.got > ASK.maxBytes) {
+                s.swsp.resetStream(f.streamId, 'cancelled', 'setup stopped');
+                this.fail(f.streamId, 'failed');
+                return;
+            }
+            s.parts.push(new Uint8Array(f.payload));
+        }
+        if (!(f.flags & FLAG_FIN)) return;
+        const all = new Uint8Array(s.got);
+        let at = 0;
+        for (const p of s.parts) {
+            all.set(p, at);
+            at += p.byteLength;
+        }
+        const answer = setupAnswer(new TextDecoder().decode(all));
+        if (answer === null) this.fail(f.streamId, 'failed');
+        else this.end(f.streamId).resolve(answer);
+    }
+
+    onReset(id, code) { this.fail(id, code || 'failed'); }
+
+    end(id) {
+        const s = this.open.get(id);
+        this.open.delete(id);
+        s.swsp.dropCredit(id);
+        return s;
+    }
+
+    fail(id, code) { this.end(id).reject(codeError(code)); }
+
+    endAll() {
+        this.swsp = null;
+        for (const id of [...this.open.keys()]) this.fail(id, 'disconnected');
+    }
+}
+
+const make = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls !== '') n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+};
+
+/**
+ * host: resource() the terminal's id; offer(on) tells the dashboard whether there is something to
+ * ask about; closed() gives the keys back.
+ */
+export class AgentAsk {
+    constructor({ host, now = () => performance.now() }) {
+        this.host = host;
+        this.stream = new SetupStream(host.resource);
+        this.guard = new PressGuard(now);
+        this.offered = false;
+        this.turn = 0;
+        this.styled = null;
+        this.box = make('dialog', 'lem-ask');
+        this.box.tabIndex = -1;
+        this.box.setAttribute('aria-label', 'Agent view');
+        this.box.addEventListener('close', () => {
+            this.turn++;
+            this.box.replaceChildren();
+            this.host.closed();
+        });
+        // In the capture: before any button's own.
+        this.box.addEventListener('keydown', (e) => {
+            if (!this.guard.key(e)) e.preventDefault();
+        }, true);
+        this.box.addEventListener('pointerdown', (e) => this.guard.press(e), true);
+        document.body.append(this.box);
+    }
+
+    get keys() { return this.box.open; }
+    owns(node) { return this.box.open && this.box.contains(node); }
+
+    focus() {
+        if (!this.box.contains(document.activeElement)) this.box.focus({ preventScroll: true });
+    }
+
+    look(theme) {
+        const n = parseInt(theme.background.slice(1), 16);
+        const light = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 140;
+        for (const [k, v] of Object.entries({ bg: theme.background, text: theme.foreground, green: theme.green, red: theme.red, ink: light ? '#000000' : '#ffffff' })) {
+            this.box.style.setProperty(`--lem-ask-${k}`, v);
+        }
+    }
+
+    // A connection whose engine takes these asks: the menu has the entry where Claude Code is.
+    connect(swsp) {
+        this.stream.swsp = swsp;
+        this.stream.ask('state').then((a) => this.offer(a.state !== 'no_claude'), () => this.offer(false));
+    }
+
+    offer(on) {
+        if (on === this.offered) return;
+        this.offered = on;
+        this.host.offer(on);
+    }
+
+    disconnect() { this.stream.endAll(); }
+
+    // This terminal's page may not ask, or no longer.
+    stop() {
+        this.disconnect();
+        this.offer(false);
+        if (this.box.open) this.box.close();
+    }
+
+    async open() {
+        if (this.box.open) return;
+        this.styled ??= new Promise((resolve, reject) => {
+            const css = make('link', '');
+            css.rel = 'stylesheet';
+            css.href = new URL('./agent-ask.css', import.meta.url).href;
+            css.onload = resolve;
+            css.onerror = () => {
+                css.remove();
+                this.styled = null;
+                reject(codeError('failed'));
+            };
+            document.head.append(css);
+        });
+        // Shown without its styles at worst: the words are all there.
+        await this.styled.catch(() => {});
+        if (this.box.open) return;
+        this.box.showModal();
+        this.draw([], []);
+        void this.begin();
+    }
+
+    // Whatever is asked, only the latest is drawn, and only while the dialog is the same one.
+    async run(what, digest) {
+        const turn = ++this.turn;
+        this.box.setAttribute('aria-busy', 'true');
+        for (const b of this.box.querySelectorAll('button[data-acts]')) b.disabled = true;
+        let answer;
+        try {
+            answer = await this.stream.ask(what, digest);
+        } catch (e) {
+            answer = { state: 'not_installed', error: e.code ?? 'failed' };
+        }
+        if (turn !== this.turn || !this.box.open) return null;
+        this.box.removeAttribute('aria-busy');
+        return answer;
+    }
+
+    async begin() {
+        const a = await this.run('state');
+        if (a === null) return;
+        if (a.error !== undefined) {
+            this.say(setupFailure(a.error));
+            return;
+        }
+        const remove = ['Remove…', () => this.plan('remove')];
+        switch (a.state) {
+        case 'no_claude':
+            this.say(setupFailure('no_claude'));
+            break;
+        case 'installed':
+            this.draw([WHAT, 'It is installed.'], [remove]);
+            break;
+        case 'outdated':
+            this.draw([WHAT, 'The one on this machine is from another version of Lem Engine.'], [remove, ['Update…', () => this.plan('install')]]);
+            break;
+        case 'broken':
+            this.draw([WHAT, BROKEN[a.why] ?? BROKEN.files], [remove, [a.why === 'off' ? 'Turn on…' : 'Repair…', () => this.plan('install')]]);
+            break;
+        default:
+            void this.plan('install');
+        }
+    }
+
+    async plan(action, changed = false) {
+        const a = await this.run(`plan-${action}`);
+        if (a === null) return;
+        const p = a.plan;
+        if (a.error !== undefined || p === undefined || p.action !== action) {
+            this.say(setupFailure(a.error ?? 'failed'));
+            return;
+        }
+        const install = action === 'install';
+        const parts = [];
+        if (changed) parts.push('Something changed meanwhile, and nothing was written. This is what would change now.');
+        parts.push(install ? WHAT : 'This takes the plugin out of Claude Code.');
+        if (p.changes.length === 0) {
+            parts.push("Claude Code's settings stay as they are.");
+        } else {
+            const where = make('p', 'lem-ask-file');
+            where.append(p.creates === true ? 'New file ' : 'In ', this.path(p.settings));
+            if (p.target !== undefined) where.append(', a link to ', this.path(p.target));
+            const pre = make('pre', 'lem-ask-lines');
+            for (const [mark, text] of changeRows(p.changes)) {
+                pre.append(make('div', mark === '+' ? 'lem-ask-in' : mark === '-' ? 'lem-ask-out' : '', `${mark} ${text}`));
+            }
+            parts.push(where, pre);
+            if (p.deletes === true) parts.push('Nothing else is in the file, so it goes too.');
+        }
+        const folder = make('p', 'lem-ask-file');
+        folder.append(install ? 'The plugin goes into ' : 'Deleted: ', this.path(p.folder));
+        parts.push(folder);
+        const label = !install ? 'Remove' : a.state === 'outdated' ? 'Update' : a.state !== 'broken' ? 'Add' : a.why === 'off' ? 'Turn on' : 'Repair';
+        this.draw(parts, [[label, (e) => {
+            if (this.guard.click(e)) void this.act(action, p.digest);
+        }]], 'Cancel');
+        this.guard.shown();
+    }
+
+    async act(action, digest) {
+        const a = await this.run(action, digest);
+        if (a === null) return;
+        if (a.error === 'changed') {
+            void this.plan(action, true);
+        } else if (a.error !== undefined) {
+            this.say(setupFailure(a.error));
+        } else if (action === 'remove') {
+            this.draw(['Removed. New Claude Code sessions do not have it.',
+                'One that is already running keeps it until you type /reload-plugins there or start Claude Code again.'], []);
+        } else {
+            this.draw(['Done. New Claude Code sessions have it.',
+                'In one that is already running, type /reload-plugins or start Claude Code again.',
+                "If an organisation manages Claude Code's settings, they can still block it."], []);
+        }
+    }
+
+    path(s) { return make('bdi', 'lem-ask-path', plainText(s)); }
+    say(text) { this.draw([text], []); }
+
+    draw(parts, actions, leave = 'Close') {
+        const body = make('div', 'lem-ask-body');
+        body.setAttribute('role', 'status');
+        body.append(...parts.map((p) => (typeof p === 'string' ? make('p', '', p) : p)));
+        const foot = make('div', 'lem-ask-foot');
+        const button = (text, press, acts) => {
+            const b = make('button', '', text);
+            b.type = 'button';
+            if (acts) b.dataset.acts = '';
+            b.addEventListener('click', press);
+            return b;
+        };
+        foot.append(button(leave, () => this.box.close(), false), ...actions.map(([text, press]) => button(text, press, true)));
+        this.box.replaceChildren(make('h2', '', 'Agent view'), body, foot);
+        // On the dialog, never on a button: a key on its way presses nothing.
+        this.box.focus({ preventScroll: true });
+    }
+}
