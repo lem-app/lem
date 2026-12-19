@@ -384,10 +384,20 @@ describe("A guest's pane beside the user's own", () => {
       for (const t of tabs) t.host.setAgentSetup(true);
     });
     const mine = more(own, 'shell');
-    expect(mine).toEqual(expect.arrayContaining(['Files', 'Agent view', 'New terminal on alpha', 'Rename…', 'Details']));
+    expect(mine).toEqual(
+      expect.arrayContaining(['Files', 'Agent view', 'New terminal on alpha', 'Rename…', 'Details']),
+    );
     const theirs = more(guest, 'theirs');
     expect(theirs).toContain('Close pane');
-    for (const owners of ['Files', 'Agent view', 'New terminal on', 'Rename…', 'Details', 'Share…', 'Stop sharing'])
+    for (const owners of [
+      'Files',
+      'Agent view',
+      'New terminal on',
+      'Rename…',
+      'Details',
+      'Share…',
+      'Stop sharing',
+    ])
       expect(
         theirs.some((t) => t.startsWith(owners)),
         `${owners} on a guest's pane`,
