@@ -215,11 +215,12 @@ case "${1:-check}" in
     lem_turn_addresses
     if [ "$LEM_ROLE" = turn ] && [ "$stopped" = 1 ]; then byte_lift; fi
     if [ "$LEM_ROLE" = turn ]; then fw_lift; fi
+    # Read the meter before moving the log. It may sample the gap before coturn reopens it.
+    reasons="$(warnings)"
     if lem_meter_on; then
       done_="$(lem_rotate_coturn_log "$LEM_COTURN_LOG_MAX_MB")"
       [ -z "$done_" ] || lem_say "selfcheck: $done_"
     fi
-    reasons="$(warnings)"
     if [ -n "$reasons" ]; then lem_say "WARNING: $reasons"; fi
     signal "$reasons"
     notice="$(notices || true)"
