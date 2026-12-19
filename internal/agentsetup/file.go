@@ -108,7 +108,7 @@ func (s *settings) replace(body []byte) error {
 		return err
 	}
 	if !s.same(now) {
-		return errChanged
+		return ErrChanged
 	}
 	if body == nil {
 		err = os.Remove(s.real)
@@ -135,7 +135,10 @@ func (s *settings) write(tmp string, body []byte) error {
 		return err
 	}
 	if s.gid >= 0 {
-		_ = f.Chown(-1, s.gid) // a group the user is not in cannot be given
+		// The mode is the old group's: with another one it would let others read the file.
+		if err := f.Chown(-1, s.gid); err != nil {
+			return err
+		}
 	}
 	if err := f.Chmod(s.mode); err != nil {
 		return err

@@ -545,14 +545,23 @@ The engine answers an empty SYN, a JSON document as DATs, and a FIN:
   file itself comes or goes. Each of `changes` is `{"path":[key,key][,"old"][,"new"]}`, an absent
   member an entry that is not there. `folder` is the plugin's, with `files`, each
   `{"name","size","sha256"}`, written whole or removed. Nothing else of the settings is told.
-- `error`, when the ask was refused: `changed` (this is no longer what would change: ask for the plan
-  and show it again), `busy`, `no_claude`, `old_claude`, `not_installed`, `settings_invalid` (not plain
+- `error`, when the ask was refused: `changed` (this is not what was last shown on this connection, or
+  no longer what would change: ask for the plan and show it again), `busy`, `no_claude`, `old_claude`, `not_installed`, `settings_invalid` (not plain
   JSON, comments among it), `settings_unsafe` (not a regular file of this user's alone, or not
   writable), `conflict` (an entry of another `lem` is there), or `failed`.
 
 The digest covers the settings file's whole text and mode, the new text, and the plugin's files:
-when any of it is different at the `install` or `remove`, nothing is written. A Claude Code
+when any of it is different at the `install` or `remove`, nothing is written. It is good for one
+`install` or `remove`, whatever comes of it, on the connection that asked for the plan, and until
+the engine is asked for another plan. A Claude Code
 session that is already running loads or drops the plugin on `/reload-plugins`; a new one by itself.
+
+An engine that starts after an update replaces the plugin's files with its own where they and the
+record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.
+
+Two things the engine does not see, and `installed` is said all the same: settings an organisation
+manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
+only in the user's shell, where Claude reads other settings than the ones the engine changes.
 
 ### Terminal stream: a snapshot stream
 

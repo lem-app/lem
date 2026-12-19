@@ -4,6 +4,7 @@
 package main
 
 import (
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -11,7 +12,18 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/agentsetup"
+	"github.com/lem-app/lem/internal/install/installtest"
 )
+
+type writeWhileAsked struct {
+	*installtest.Prompter
+	do func()
+}
+
+func (p *writeWhileAsked) Confirm(q string) (bool, error) {
+	p.do()
+	return p.Prompter.Confirm(q)
+}
 
 // The embedded plugin goes where Lem's own folder is, and lem plugin says so and takes it out;
 // nothing at the command line adds it.
@@ -63,14 +75,43 @@ func TestLemPlugin(t *testing.T) {
 	says("broken (files)")
 	refreshAgentPlugin(log.New(os.Stderr, "", 0), s)
 	says("plugin: installed\n")
-	if code, out, errs := lem(t, "plugin", "remove"); code != 0 || !strings.Contains(out, file) {
+	before, _ := os.ReadFile(file)
+	ask := &installtest.Prompter{Tty: true, Answers: []bool{false, true, true}}
+	deps := func(io.Reader, io.Writer, string) (*installDeps, error) { return &installDeps{prompt: ask}, nil }
+	shown := func(out string) {
+		t.Helper()
+		for _, want := range []string{file, `enabledPlugins: {"lem-agent@lem": true}`, `extraKnownMarketplaces: {"lem": {`, `"directory"`, s.Lib + "/agent/claude"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("not shown: %s in %s", want, out)
+			}
+		}
+	}
+	code, out, errs := lemWith(deps, "plugin", "remove")
+	if b, _ := os.ReadFile(file); code != 1 || len(ask.Asked) != 1 || string(b) != string(before) {
+		t.Fatalf("declined: %d %q %q %s", code, out, errs, b)
+	}
+	shown(out)
+	// Changed while the question stands.
+	slow := &writeWhileAsked{Prompter: ask, do: func() { _ = os.WriteFile(file, append(before, '\n'), 0o600) }}
+	late := func(io.Reader, io.Writer, string) (*installDeps, error) { return &installDeps{prompt: slow}, nil }
+	if code, out, _ := lemWith(late, "plugin", "remove"); code != 1 {
+		t.Fatalf("other settings than shown: %d %q", code, out)
+	}
+	if b, _ := os.ReadFile(file); string(b) != string(before)+"\n" {
+		t.Fatalf("%q", b)
+	}
+	if err := os.WriteFile(file, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs = lemWith(deps, "plugin", "remove"); code != 0 {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
+	shown(out)
 	says("not installed")
 	if b, _ := os.ReadFile(file); string(b) != "{}\n" {
 		t.Fatalf("%q", b)
 	}
-	if code, _, errs := lem(t, "plugin", "remove"); code != 1 || !strings.Contains(errs, "not installed") {
+	if code, _, errs := lem(t, "plugin", "remove", "--yes"); code != 1 || !strings.Contains(errs, "not installed") {
 		t.Fatalf("%d %q", code, errs)
 	}
 }

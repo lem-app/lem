@@ -70,8 +70,31 @@ func TestAgentSetupAsksThenInstalls(t *testing.T) {
 	if a := ask(SetupInstall, plan.Digest); a.Error != "" || a.State != agentsetup.Installed {
 		t.Fatalf("%+v", a)
 	}
+	// Taken out by hand, so that everything is as it was when that yes was given: it is spent.
+	lib := e.m.cfg.AgentSetup.Lib
+	if err := os.RemoveAll(filepath.Join(lib, "agent")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, settings, "{}")
+	if a := ask(SetupInstall, plan.Digest); a.Error != agentsetup.CodeChanged || read(t, settings) != "{}" {
+		t.Fatalf("the same yes a second time: %+v", a)
+	}
+	if a := ask(SetupInstall, ask(SetupPlanInstall, "").Plan.Digest); a.Error != "" || a.State != agentsetup.Installed {
+		t.Fatalf("a new yes: %+v", a)
+	}
 	if a := ask(SetupRemove, ask(SetupPlanRemove, "").Plan.Digest); a.Error != "" || a.State != agentsetup.NotInstalled || read(t, settings) != "{}" {
 		t.Fatalf("%+v %q", a, read(t, settings))
+	}
+	// A yes is good where it was shown, for the last thing shown.
+	again := ask(SetupPlanInstall, "").Plan.Digest
+	if a, err := e.setup(e.lease(trm(id), protocol.ActTerminalAttach), id, SetupInstall, again); err != nil || a.Error != agentsetup.CodeChanged || read(t, settings) != "{}" {
+		t.Fatalf("shown on another connection: %+v, %v", a, err)
+	}
+	if a := ask(SetupPlanRemove, ""); a.Error != agentsetup.CodeNotInstalled {
+		t.Fatalf("%+v", a)
+	}
+	if a := ask(SetupInstall, again); a.Error != agentsetup.CodeChanged || read(t, settings) != "{}" {
+		t.Fatalf("asked about something else since: %+v", a)
 	}
 	for _, c := range [][2]string{{SetupInstall, ""}, {SetupRemove, ""}, {SetupState, plan.Digest}, {"else", ""}} {
 		if _, err := e.setup(owner, id, c[0], c[1]); resource.CodeOf(err) != resource.ErrInvalidArgument {

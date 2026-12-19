@@ -6,6 +6,7 @@ package resources
 import (
 	"encoding/json"
 	"log"
+	"sync"
 
 	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -28,6 +29,30 @@ type AgentSetupAnswer struct {
 	agentsetup.Status
 	Plan  *agentsetup.Plan `json:"plan,omitempty"`
 	Error agentsetup.Code  `json:"error,omitempty"`
+}
+
+// shownPlan is the last plan a page was shown. A yes is to that one, on the connection it was
+// shown on, and once: the digest alone would be good again whenever everything is as it was.
+type shownPlan struct {
+	mu     sync.Mutex
+	to     lease
+	digest string
+}
+
+func (s *shownPlan) set(to lease, digest string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.to, s.digest = to, digest
+}
+
+func (s *shownPlan) take(to lease, digest string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.to != to || s.digest == "" || s.digest != digest {
+		return false
+	}
+	s.to, s.digest = nil, ""
+	return true
 }
 
 // HasAgentSetup says whether pages of the owner's may ask about the agent view's plugin.
@@ -53,18 +78,32 @@ func (m *Manager) agentSetup(l lease, ref protocol.Ref, do, digest string) ([]by
 	if writes != (digest != "") {
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "a digest goes with a change and nothing else", "")
 	}
+	plan := func(of agentsetup.Action) (*agentsetup.Plan, error) {
+		m.shown.set(nil, "")
+		p, err := s.Plan(of)
+		if err == nil {
+			m.shown.set(l, p.Digest)
+		}
+		return p, err
+	}
+	apply := func(of agentsetup.Action) error {
+		if !m.shown.take(l, digest) {
+			return agentsetup.ErrChanged
+		}
+		return s.Apply(of, digest)
+	}
 	var a AgentSetupAnswer
 	var err error
 	switch do {
 	case SetupState:
 	case SetupPlanInstall:
-		a.Plan, err = s.Plan(agentsetup.Install)
+		a.Plan, err = plan(agentsetup.Install)
 	case SetupPlanRemove:
-		a.Plan, err = s.Plan(agentsetup.Remove)
+		a.Plan, err = plan(agentsetup.Remove)
 	case SetupInstall:
-		err = s.Apply(agentsetup.Install, digest)
+		err = apply(agentsetup.Install)
 	case SetupRemove:
-		err = s.Apply(agentsetup.Remove, digest)
+		err = apply(agentsetup.Remove)
 	default:
 		return nil, resource.Errorf(resource.ErrInvalidArgument, "no such ask", "")
 	}

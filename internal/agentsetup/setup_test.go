@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -225,7 +226,7 @@ func TestSettingsThatCannotBeChangedSafelyAreLeft(t *testing.T) {
 		"not an object":        {`{"enabledPlugins":["a"]}`, CodeSettingsInvalid},
 		"null":                 {`{"extraKnownMarketplaces":null}`, CodeSettingsInvalid},
 		"another lem":          {`{"extraKnownMarketplaces":{"lem":{"source":{"source":"github","repo":"x/lem"}}}}`, CodeConflict},
-		"ours and more":        {`{"extraKnownMarketplaces":{"lem":{"source":{"source":"directory","path":"LIB/agent/claude"},"autoUpdate":true}}}`, CodeConflict},
+		"ours and more":        {`{"extraKnownMarketplaces":{"lem":{"source":{"source":"directory","path":"LIB/agent/claude","ref":"x"}}}}`, CodeConflict},
 		"another value":        {`{"enabledPlugins":{"lem-agent@lem":"1.0"}}`, CodeConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -268,6 +269,12 @@ func TestFilesThatAreNotPlainlyTheUsersAreLeft(t *testing.T) {
 		}
 		b := newBox(t)
 		_ = os.Symlink("/etc/passwd", b.file())
+		b.refused(Install, CodeSettingsUnsafe)
+	})
+	t.Run("read-only", func(t *testing.T) {
+		b := newBox(t)
+		b.write(b.file(), "{}")
+		_ = os.Chmod(b.file(), 0o444)
 		b.refused(Install, CodeSettingsUnsafe)
 	})
 	t.Run("too large", func(t *testing.T) {
@@ -507,6 +514,50 @@ func TestAnothersMarketplaceStays(t *testing.T) {
 	}
 }
 
+// Claude's own switch for updating a marketplace writes into the entry: it is still Lem's.
+func TestClaudeWritesIntoTheEntry(t *testing.T) {
+	b := newBox(t)
+	b.write(b.file(), `{"a":1}`)
+	b.do(Install)
+	touched := strings.Replace(b.read(b.file()), `"lem":{`, `"lem":{"autoUpdate":true,`, 1)
+	if !strings.Contains(touched, "autoUpdate") {
+		t.Fatalf("nothing was planted: %s", touched)
+	}
+	b.write(b.file(), touched)
+	b.state(Installed, "")
+	b.Plugin = pluginV("2")
+	if done, err := b.Refresh(); err != nil || !done {
+		t.Fatalf("refreshed %v, %v", done, err)
+	}
+	if b.do(Install); b.read(b.file()) != touched {
+		t.Fatalf("installing again wrote %s", b.read(b.file()))
+	}
+	if p := b.do(Remove); !strings.Contains(string(p.Changes[1].Old), "autoUpdate") {
+		t.Fatalf("the plan does not show all that goes: %s", p.Changes[1].Old)
+	}
+	if got := b.read(b.file()); got != `{"a":1}` {
+		t.Fatalf("left %s", got)
+	}
+}
+
+// A file whose group cannot be given to the new one is left: its mode would let another group read it.
+func TestAGroupThatCannotBeKept(t *testing.T) {
+	groups, _ := os.Getgroups()
+	if os.Geteuid() == 0 || os.Getegid() == 0 || slices.Contains(groups, 0) {
+		t.Skip("needs a group this user is not in")
+	}
+	b := newBox(t)
+	b.write(b.file(), "{}")
+	s, err := readSettings(b.file())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.gid = 0
+	if err := s.write(filepath.Join(b.home, "new"), []byte("{}")); err == nil {
+		t.Fatal("written with another group")
+	}
+}
+
 // With only the alias there, a canonical key beside it would switch the user's own
 // marketplaces off.
 func TestTheMarketplacesOtherName(t *testing.T) {
@@ -522,6 +573,19 @@ func TestTheMarketplacesOtherName(t *testing.T) {
 	b.do(Remove)
 	if got := b.read(b.file()); got != in {
 		t.Fatalf("%s", got)
+	}
+}
+
+// The canonical key added by hand since: what Lem put under the other one goes all the same.
+func TestTheOtherNameIsLeftBehind(t *testing.T) {
+	b := newBox(t)
+	in := `{"additionalMarketplaces":{"y":{"source":{"source":"github","repo":"a/b"}}}}`
+	b.write(b.file(), in)
+	b.do(Install)
+	b.write(b.file(), strings.Replace(b.read(b.file()), "{", `{"extraKnownMarketplaces":{},`, 1))
+	b.do(Remove)
+	if got, want := b.read(b.file()), strings.Replace(in, "{", `{"extraKnownMarketplaces":{},`, 1); got != want {
+		t.Fatalf("left %s", got)
 	}
 }
 
@@ -603,8 +667,15 @@ func TestRefreshNeverInstalls(t *testing.T) {
 		b.write(b.file(), s)
 		refresh(false)
 	}
-	// Settings that name it, and no record of a yes.
+	// The plugin's folder deleted: that is the user's to undo.
 	b.write(b.file(), settings)
+	_ = os.RemoveAll(filepath.Join(b.Lib, claudeDir))
+	refresh(false)
+	b.state(Broken, WhyFiles)
+	b.Plugin = pluginV("1")
+	b.do(Install)
+	b.Plugin = pluginV("3")
+	// Settings that name it, and no record of a yes.
 	b.write(filepath.Join(b.Lib, recordFile), "{}")
 	refresh(false)
 	_ = os.Remove(filepath.Join(b.Lib, recordFile))
@@ -627,6 +698,28 @@ func TestThePlanHoldsNoOtherSetting(t *testing.T) {
 	}
 	if len(p.Changes) != 2 || string(p.Changes[1].Old) != "false" || string(p.Changes[1].New) != "true" || len(p.Files) != 3 {
 		t.Fatalf("%s", doc)
+	}
+}
+
+// The net under the editing: a text that says anything but the old one and the changes shown is
+// refused.
+func TestATextThatSaysSomethingElse(t *testing.T) {
+	before := []byte(`{"a":1,"enabledPlugins":{"x@y":true}}`)
+	p := Plan{Changes: []Change{{Path: []string{keyPlugins, plugin}, New: json.RawMessage("true")}}}
+	for after, good := range map[string]bool{
+		`{"a":1,"enabledPlugins":{"x@y":true,"lem-agent@lem":true}}`:       true,
+		`{"a":2,"enabledPlugins":{"x@y":true,"lem-agent@lem":true}}`:       false,
+		`{"enabledPlugins":{"x@y":true,"lem-agent@lem":true}}`:             false,
+		`{"a":1,"enabledPlugins":{"lem-agent@lem":true}}`:                  false,
+		`{"a":1,"b":0,"enabledPlugins":{"x@y":true,"lem-agent@lem":true}}`: false,
+		`{"a":1,"enabledPlugins":{"x@y":true,"lem-agent@lem":false}}`:      false,
+		`{"a":1,"enabledPlugins":{"x@y":true}}`:                            false,
+		`{"a":1,"enabledPlugins":{"x@y":true,"lem-agent@lem":true}`:        false,
+	} {
+		p.after = []byte(after)
+		if err := p.check(before); (err == nil) != good {
+			t.Errorf("%s: %v", after, err)
+		}
 	}
 }
 

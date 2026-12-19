@@ -4,6 +4,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"io"
 	"io/fs"
 	"log"
@@ -38,20 +40,65 @@ func refreshAgentPlugin(logger *log.Logger, s *agentsetup.Setup) {
 	}
 }
 
+// What is taken out is what was shown: settings that changed while the question stood are left.
+func removePlugin(newDeps depsFunc, s *agentsetup.Setup, yes bool, stdin io.Reader, stdout io.Writer) error {
+	p, err := s.Plan(agentsetup.Remove)
+	if err != nil {
+		return err
+	}
+	if len(p.Changes) > 0 {
+		sayTo(stdout, "This takes out of %s:\n", p.Settings)
+	}
+	for _, c := range p.Changes {
+		sayTo(stdout, "  %s: {%q: %s}\n", c.Path[0], c.Path[1], c.Old)
+	}
+	if p.Deletes {
+		sayTo(stdout, "and the file itself, which Lem made and holds nothing else.\n")
+	}
+	sayTo(stdout, "It deletes %s.\n", p.Folder)
+	if !yes {
+		d, err := newDeps(stdin, stdout, "plugin")
+		if err != nil {
+			return err
+		}
+		ok, err := d.prompt.Confirm("Remove the plugin?")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("not removed; without a terminal: lem plugin remove --yes")
+		}
+	}
+	if err := s.Apply(agentsetup.Remove, p.Digest); err != nil {
+		return err
+	}
+	sayTo(stdout, "removed\n")
+	return nil
+}
+
 // Adding the plugin is the dashboard's alone: it shows the change and asks, and knows whether
 // the account has the agent view. Taking it out is always the user's to do here.
-func runPlugin(s *agentsetup.Setup, remove bool, stdout, stderr io.Writer) int {
-	if remove {
-		p, err := s.RemoveNow()
-		if err != nil {
-			sayTo(stderr, "lem plugin remove: %v\n", err)
-			return 1
+func runPlugin(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	s := agentSetup(environment())
+	if len(args) > 0 && args[0] == "remove" {
+		fs := flag.NewFlagSet("plugin remove", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		yes := fs.Bool("yes", false, "confirm without a prompt")
+		if fs.Parse(args[1:]) != nil {
+			return 2
 		}
-		for _, c := range p.Changes {
-			sayTo(stdout, "removed %s, %s from %s\n", c.Path[0], c.Path[1], p.Settings)
+		if fs.NArg() == 0 {
+			if err := removePlugin(newDeps, s, *yes, stdin, stdout); err != nil {
+				sayTo(stderr, "lem plugin remove: %v\n", err)
+				return 1
+			}
+			return 0
 		}
-		sayTo(stdout, "removed %s\n", p.Folder)
-		return 0
+		args = fs.Args()
+	}
+	if len(args) > 0 {
+		sayTo(stderr, "%s", usage)
+		return 2
 	}
 	st, err := s.Look()
 	if err != nil {

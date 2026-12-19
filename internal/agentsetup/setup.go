@@ -104,7 +104,8 @@ func CodeOf(err error) Code {
 	return CodeFailed
 }
 
-var errChanged = fail(CodeChanged, "this is no longer what would be changed", nil)
+// ErrChanged refuses a yes to something other than what would be done.
+var ErrChanged = fail(CodeChanged, "this is no longer what would be changed", nil)
 
 type Setup struct {
 	Lib       string   // Lem's own folder, the installer's
@@ -232,9 +233,15 @@ type found struct {
 	filesErr error
 }
 
-func (f *found) ours(s *Setup) bool {
-	var m source
-	return f.market != nil && strictly(f.market, &m) && m == s.market()
+func (f *found) ours(s *Setup) bool { return s.isOurs(f.market) }
+
+// isOurs goes by where a marketplace is and nothing else of its entry: Claude keeps its own
+// settings beside that, such as whether it updates by itself.
+func (s *Setup) isOurs(market json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	var from map[string]any
+	return json.Unmarshal(market, &m) == nil && json.Unmarshal(m["source"], &from) == nil &&
+		reflect.DeepEqual(from, map[string]any{"source": "directory", "path": s.folder()})
 }
 
 func strictly(b []byte, v any) bool {
@@ -383,6 +390,10 @@ func (s *Setup) plan(r *os.Root, a Action) (*Plan, error) {
 	if f.set.real != f.set.path {
 		p.Target = f.set.real
 	}
+	if (p.Deletes || len(p.Changes) > 0) && f.set.mode&0o200 == 0 {
+		// Replacing it would go past that: only its folder has to be writable.
+		return nil, fail(CodeSettingsUnsafe, f.set.real+" is read-only", nil)
+	}
 	if !p.Deletes {
 		if err := p.check(f.body()); err != nil {
 			return nil, err
@@ -493,7 +504,13 @@ func (s *Setup) planInstall(f *found) (*Plan, error) {
 }
 
 func (s *Setup) planRemove(f *found) (*Plan, error) {
-	ours := f.ours(s)
+	// Under either name: Claude reads one, and which one may have changed since.
+	market, _, ok1 := lookup(f.body(), keyMarkets, marketplace)
+	alias, _, ok2 := lookup(f.body(), keyMarketsAlias, marketplace)
+	if !ok1 || !ok2 {
+		return nil, fail(CodeSettingsInvalid, f.set.real+" cannot be changed safely", nil)
+	}
+	ours := s.isOurs(market) || s.isOurs(alias)
 	// Switched on by Lem, or from a marketplace that is Lem's: otherwise it is not Lem's entry.
 	enabled := f.enabled != nil && (ours || f.rec != nil)
 	if !ours && !enabled && f.rec == nil && f.files == nil && f.filesErr == nil {
@@ -513,7 +530,8 @@ func (s *Setup) planRemove(f *found) (*Plan, error) {
 		ours, made bool
 	}{
 		{keyPlugins, plugin, f.enabled, enabled, rec.MadePlugins},
-		{f.key, marketplace, f.market, ours, rec.MadeMarkets},
+		{keyMarkets, marketplace, market, s.isOurs(market), rec.MadeMarkets},
+		{keyMarketsAlias, marketplace, alias, s.isOurs(alias), false}, // Lem never makes that one
 	} {
 		if !e.ours {
 			continue
@@ -539,7 +557,7 @@ func (s *Setup) Apply(a Action, agreed string) error {
 			return err
 		}
 		if agreed == "" || agreed != p.Digest {
-			return errChanged
+			return ErrChanged
 		}
 		return s.apply(r, p)
 	})
@@ -557,10 +575,21 @@ func (s *Setup) RemoveNow() (*Plan, error) {
 	return p, err
 }
 
-// HasFiles says whether anything of it is in Lem's own folder, as it is from the yes on.
-func (s *Setup) HasFiles() bool {
-	_, err := os.Lstat(filepath.Join(s.Lib, agentDir))
-	return err == nil
+// SettingsFile is the file of Claude's that a removal would change, and empty when nothing of
+// the plugin is in Lem's own folder, as it is from the yes on.
+func (s *Setup) SettingsFile() string {
+	r, err := s.open()
+	if err != nil {
+		return ""
+	}
+	defer r.Close()
+	if _, err := r.Lstat(agentDir); err != nil {
+		return ""
+	}
+	if f := s.look(r); f.rec != nil {
+		return f.rec.Settings
+	}
+	return filepath.Join(s.ConfigDir, "settings.json")
 }
 
 // RemoveFiles removes Lem's own part and leaves Claude's settings, for an uninstall that could
@@ -580,6 +609,9 @@ func (s *Setup) Refresh() (bool, error) {
 		f := s.look(r)
 		if f.rec == nil || f.setErr != nil || !f.ours(s) || !f.on() {
 			return nil
+		}
+		if f.filesErr == nil && len(f.files) == 0 {
+			return nil // deleted by the user, which a new yes undoes and nothing else
 		}
 		want, err := tree(s.Plugin, ".")
 		if err != nil || len(want) == 0 {

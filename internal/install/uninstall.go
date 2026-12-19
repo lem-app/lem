@@ -49,6 +49,9 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	} else {
 		warning += " If this machine is reachable only through Lem, this removes that access."
 	}
+	if file := in.agentSetup().SettingsFile(); file != "" {
+		warning += " It also takes Lem's plugin out of Claude Code's settings, " + file + "."
+	}
 	in.say("%s", warning)
 	if !opt.Yes {
 		ok, err := in.Prompt.Confirm("Uninstall Lem?")
@@ -146,11 +149,15 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	return in.purge(purge)
 }
 
+func (in *Installer) agentSetup() *agentsetup.Setup {
+	return &agentsetup.Setup{Lib: in.Layout.Lib(), ConfigDir: filepath.Join(in.Layout.Home, ".claude")}
+}
+
 // Claude's settings first, as they name files that go. Settings that cannot be changed safely
 // are left as they are, which is said, and the rest of the uninstall goes on.
 func (in *Installer) removeAgentPlugin() {
-	set := agentsetup.Setup{Lib: in.Layout.Lib(), ConfigDir: filepath.Join(in.Layout.Home, ".claude")}
-	had := set.HasFiles()
+	set := in.agentSetup()
+	had := set.SettingsFile() != ""
 	p, err := set.RemoveNow()
 	switch {
 	case err == nil && len(p.Changes) > 0:

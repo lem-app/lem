@@ -82,6 +82,7 @@ type Holder interface {
 
 type Manager struct {
 	cfg       Config
+	shown     shownPlan
 	terminals provider.TerminalProvider
 	apps      provider.UpstreamResolver
 

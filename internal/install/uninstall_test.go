@@ -471,6 +471,10 @@ func TestUninstallTakesThePluginOutOfClaude(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		declined := m.Installer().Uninstall(ctx, install.UninstallOptions{})
+		if declined == nil || !strings.Contains(m.Lines(), "out of Claude Code's settings, "+file) {
+			t.Errorf("broken %v: not said before the yes (%v)\n%s", broken, declined, m.Lines())
+		}
 		if broken {
 			mine = m.Read(".claude/settings.json") + "// mine\n"
 			plant(t, file, mine)
