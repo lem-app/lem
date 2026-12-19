@@ -62,7 +62,7 @@ async function setup(page: Page, size = { width: 1440, height: 900 }) {
   await holdable(page);
   await page.setViewportSize(size);
   await signIn(page, 'u1', '/workspaces');
-  await expect(page).toHaveURL(/\/workspaces$/);
+  await expect(page).toHaveURL(/\/workspaces\/[\w-]+(\/[\w-]+)?$/);
   await open(page, RES.termA);
   await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
   await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
@@ -536,7 +536,7 @@ test.describe('the fit rule, the drops, the keyboard', () => {
 
   test('/workspace goes to /workspaces with the switch on', async ({ page }) => {
     await signIn(page, 'u1', '/workspace');
-    await expect(page).toHaveURL(/\/workspaces$/);
+    await expect(page).toHaveURL(/\/workspaces\/[\w-]+(\/[\w-]+)?$/);
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Workspaces/ })).toBeVisible();
   });
 });

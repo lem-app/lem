@@ -151,8 +151,9 @@ test('a reload brings the workspace back as it was left, and connects only the p
   for (const r of [RES.termA, RES.a1, RES.a2]) expect(local, 'a pane kept in the browser').not.toContain(r.id);
   const before = await made(RES.termA, RES.a1, RES.a2);
 
+  const address = page.url();
   await page.reload();
-  await expect(page).toHaveURL(`${D}/workspaces`);
+  await expect(page).toHaveURL(address);
   const wb = workspace(page);
   await expect(entries(page)).toHaveCount(2);
   await expect(wb.getByTestId('pane-head')).toHaveCount(2);

@@ -221,7 +221,7 @@ export function workspace(page: Page) {
 export async function open(page: Page, r: Res, { expectOpen = true } = {}): Promise<void> {
   await openFromMachine(page, r);
   // /workspace redirects to /workspaces.
-  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(page).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   if (!expectOpen) return;
   try {
     await expect(tab(page, r)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
