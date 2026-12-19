@@ -41,7 +41,7 @@ const bare = (name) => (name.startsWith('/') ? name.slice(1) : name);
 
 // One line of somebody else's text, without what would reorder the words around it.
 export function plain(text, max = 300) {
-    return text.slice(0, max).replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+    return text.slice(0, max).replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim();
 }
 
 // A name with a space, a control or an invisible character could not be told from another.
