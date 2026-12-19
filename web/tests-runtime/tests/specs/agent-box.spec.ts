@@ -338,6 +338,19 @@ test('the chosen command stays chosen when the session sends its commands again'
   await expect(b.list.getByRole('option').last()).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a list scrolled by hand stays where it is while the session reports its state', async ({ page }) => {
+  const commands = Array.from({ length: 60 }, (_, i) => ({ name: `command-${i}`, description: '' }));
+  const b = await mountBox(page, { state: BUSY, commands });
+  await b.field.click();
+  await page.keyboard.type('/');
+  await b.list.evaluate((l) => l.scrollTo(0, 900));
+  await b.update({ state: { ...BUSY, context: { used: 90000, max: 200000 } } });
+  await b.update({ commands });
+  expect(await b.list.evaluate((l) => l.scrollTop)).toBe(900);
+  await page.keyboard.press('ArrowDown');
+  await expect(b.list.getByRole('option', { name: '/command-1', exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 test('what carries meaning is as readable as the terminal itself in each theme', async ({ page }) => {
   const THEMES = [
     ['Catppuccin Latte', '#4c4f69', '#eff1f5'],

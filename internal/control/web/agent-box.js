@@ -555,9 +555,11 @@ export function createBox({ act }) {
         const same = next.length === shown.length && next.every((c, i) => c.name === shown[i].name && c.description === shown[i].description);
         shown = next;
         choice ??= shown[0]?.name;
+        const was = at;
         at = shown.findIndex((c) => c.name === choice);
         if (same) {
-            mark();
+            // Marking scrolls to the choice: with nothing changed, a list being read stays put.
+            if (at !== was) mark();
             return;
         }
         list.replaceChildren(...shown.map((c, i) => {
