@@ -1430,5 +1430,5 @@ test('the Files panel takes the theme\'s colours, and every word in it can be re
         }
     }
     // A colour that can be read is the theme's own.
-    assert.equal(panelColours({ background: '#282a36', foreground: '#f8f8f2', blue: '#bd93f9' }).accent, '#bd93f9');
+    assert.equal(panelColours({ background: '#000000', foreground: '#ffffff', blue: '#8ab4f8' }).accent, '#8ab4f8');
 });
