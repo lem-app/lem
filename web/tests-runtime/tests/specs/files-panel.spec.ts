@@ -274,6 +274,33 @@ test('Insert path types the path, relative and quoted, with no Enter; a planted 
   }
 });
 
+for (const how of ['Insert path', 'Ctrl+Enter', 'Close files'] as const) {
+  test(`Enter held down on ${how} never reaches the shell; pressed again it does`, async ({ page }) => {
+    const f = await shell(page);
+    await openFiles(page, f);
+    const t0 = Date.now();
+    if (how === 'Ctrl+Enter') {
+      await f.locator('.lem-files-filter').fill('README');
+      await page.keyboard.down('Control');
+    } else {
+      await f.getByRole('button', { name: 'More: README.md', exact: true }).click();
+      await f.getByRole('button', { name: how, exact: true }).focus();
+    }
+    const want = how === 'Close files' ? '' : 'README.md ';
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 12; i++) {
+      await page.waitForTimeout(50);
+      await page.keyboard.down('Enter');
+    }
+    // The grid had the keys for the later ones.
+    await expect(f.locator('.xterm-helper-textarea')).toBeFocused();
+    await page.keyboard.up('Enter');
+    if (how === 'Ctrl+Enter') await page.keyboard.up('Control');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => typed(t0)).toBe(`${want}\r`);
+  });
+}
+
 test('Copy path puts the whole path on the clipboard and types nothing', async ({ page }) => {
   await page.context().addInitScript(() => {
     const set = DataTransfer.prototype.setData;

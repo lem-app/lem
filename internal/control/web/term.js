@@ -3680,18 +3680,36 @@ function terminal(frame, trip, early) {
         clearTimeout(folderTimer);
         folderTimer = setTimeout(askFolder, Math.max(500, folderAsked + 3000 - performance.now()));
     };
+    // An Enter held down as the keys come back to the grid, from Insert path or a close button,
+    // repeats there, and would run what was just typed: one first pressed outside it is not the
+    // grid's until it is pressed again.
+    let enterOutside = false;
+    window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        const grid = el.contains(e.target);
+        if (!e.repeat) enterOutside = !grid;
+        else if (enterOutside && grid) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    }, true);
+    // One at a time: a held Enter presses the button again before the folder is known.
+    let inserting = false;
     async function insertPath(path) {
+        if (inserting) return;
         const s = stream;
         if (!listOn()) {
             say(listFailure('disconnected'));
             return;
         }
+        inserting = true;
         // The folder of now, which a relative path is read from; the whole path where it is not known.
         let folder = null;
         try {
             ({ folder } = await files.folder(s.swsp));
         } catch (e) {
         }
+        inserting = false;
         if (stream !== s || !listOn()) {
             say(listFailure('disconnected'));
             return;
@@ -3906,6 +3924,7 @@ function terminal(frame, trip, early) {
         if (e.key === 'Enter' && (mac ? e.metaKey : e.ctrlKey)) {
             // The row the keys are on, or from the filter the first.
             e.preventDefault();
+            if (e.repeat) return;
             const path = (document.activeElement.closest('.lem-files-row') ?? filesList.firstElementChild)?.dataset.path;
             if (path !== undefined) insertPath(path);
             return;
