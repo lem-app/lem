@@ -23,8 +23,13 @@ test('the plugin is shown, added on a press and only then, and the keys go back 
   ]);
   await expect(box(f)).toContainText(`In ${SETTINGS}`);
   await expect(box(f)).toContainText(`The plugin goes into ${FOLDER}`);
-  // Typing here reaches no program.
+  // Typing here, or a file dropped here, reaches no program.
   await page.keyboard.type('xyz');
+  await f.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['one'], 'notes.txt'));
+    for (const k of ['dragover', 'drop']) document.querySelector('.lem-ask')?.dispatchEvent(new DragEvent(k, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
   expect(await asked(t0)).toEqual(['state', 'state', 'plan-install']);
   await yes(page, f, 'Add');
   await expect(box(f)).toContainText('/reload-plugins');
@@ -34,6 +39,7 @@ test('the plugin is shown, added on a press and only then, and the keys go back 
   await page.keyboard.type('z');
   const typed = async () => (await hostLog('stdin')).filter((l) => l.at >= t0 && l['terminal'] === RES.termA.id).map((l) => String(l['data'])).join('');
   await expect.poll(typed).toBe('z');
+  expect((await hostLog('file')).filter((l) => l.at >= t0)).toEqual([]);
 });
 
 test('Cancel and Esc write nothing', async ({ page }) => {

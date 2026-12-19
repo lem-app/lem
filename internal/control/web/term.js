@@ -3297,7 +3297,7 @@ function terminal(frame, trip, early) {
         if (!dragHasFiles(e.dataTransfer)) return;
         // Never the browser's own: it would open the file in place of the terminal.
         e.preventDefault();
-        const on = filesOn();
+        const on = filesOn() && !askKeys();
         e.dataTransfer.dropEffect = on && gate.live ? 'copy' : 'none';
         if (!on) return;
         clearTimeout(dragTimer);
@@ -3324,7 +3324,7 @@ function terminal(frame, trip, early) {
         e.preventDefault();
         const shown = dragFolder;
         dragEnd();
-        if (!filesOn()) return;
+        if (!filesOn() || askKeys()) return;
         const { files: list, folders } = droppedFiles(e.dataTransfer);
         if (folders > 0) say('Only files can be dropped, not folders');
         if (list.length > 0) putFiles(list, 'here', shown);
