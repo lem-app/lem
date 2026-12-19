@@ -240,3 +240,7 @@ func (ProcHost) OSRelease() ([]byte, error) {
 	}
 	return b, nil
 }
+
+func (ProcHost) KernelRelease() ([]byte, error) {
+	return os.ReadFile("/proc/sys/kernel/osrelease")
+}

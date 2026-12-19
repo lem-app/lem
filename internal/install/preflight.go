@@ -20,6 +20,44 @@ import (
 // What preflight found that later steps use; nothing yet.
 type facts struct{}
 
+// preflightNew is the preflight of a version that is about to be put in: what it needs of the
+// machine is looked at too. Not for a rollback, which may be to a version that needs less.
+func (in *Installer) preflightNew(ctx context.Context, cp string) (*facts, error) {
+	f, err := in.preflight(ctx, cp)
+	if err != nil {
+		return nil, err
+	}
+	if !in.Layout.darwin() {
+		if err := in.checkKernel(); err != nil {
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+var kernelRelease = regexp.MustCompile(`^([0-9]{1,4})\.([0-9]{1,4})([^0-9]|$)`)
+
+// The terminals' other ends are opened with TIOCGPTPEER, which is in Linux since 4.13: on an
+// older kernel Lem would run and no terminal would open.
+func (in *Installer) checkKernel() error {
+	b, err := in.Host.KernelRelease()
+	if err != nil {
+		return fmt.Errorf("install: reading the kernel's version: %w", err)
+	}
+	have := strings.TrimSpace(string(b))
+	m := kernelRelease.FindStringSubmatch(have)
+	if m == nil {
+		return refuse(ErrKernel, fmt.Sprintf("Lem needs Linux 4.13 or later, and this kernel's version is not understood: %q", have), "")
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major < 4 || major == 4 && minor < 13 {
+		return refuse(ErrKernel, fmt.Sprintf("Lem needs Linux 4.13 or later; this kernel is %s", have),
+			"update the kernel (a newer release of the distribution has one), restart the machine, then rerun")
+	}
+	return nil
+}
+
 func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 	if in.EUID == 0 {
 		return nil, refuse(ErrRoot, "lem install refuses to run as root: Lem installs for one user, in that user's home",

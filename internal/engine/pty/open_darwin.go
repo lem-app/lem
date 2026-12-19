@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -23,7 +24,10 @@ const (
 	grantTries = 5
 )
 
-var errNoName = errors.New("the kernel gave the terminal no name")
+var errGrant = errors.New("the grant did not end")
+
+// Counted for the tests: nothing else shows that the kernel did it.
+var grantsNotEnded atomic.Int64
 
 func openPtmx() (int, error) {
 	return unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
@@ -57,14 +61,15 @@ func openMaster(ptmx func() (int, error)) (int, error) {
 }
 
 // grant makes the program's end the user's with ask; until then it is root's. When it returns
-// errNoName, m is closed.
+// errGrant, m is closed.
 //
 // A terminal that closes, of any program's, frees its slot just before its name under /dev is
 // removed. One opened in that gap takes the slot and gets no name, for as long as it is open,
-// and the open does not say so. The grant then never returns: the kernel has the thread make the same
-// call again, for ever, and a signal does not end it. But each time it looks the descriptor up
-// again, so closing it does. Should the number be another file's by the next look, that file
-// refuses the call, or is a terminal that is being granted to the same user anyway.
+// and the open does not say so. The grant then never returns: the kernel has the thread make
+// the same call again, for ever, and a signal does not end it. But each time it looks the
+// descriptor up again, so closing it does. Should the number be another file's by the next
+// look, that file refuses the call, or is another terminal of this process: it is granted to
+// the same user once more, and loses no more than a mode its program gave it (mesg n).
 func grant(m int, ask func(int) error) error {
 	closed := make(chan struct{})
 	late := time.AfterFunc(grantTime, func() {
@@ -74,7 +79,8 @@ func grant(m int, ask func(int) error) error {
 	err := ask(m)
 	if !late.Stop() {
 		<-closed
-		return errNoName
+		grantsNotEnded.Add(1)
+		return errGrant
 	}
 	return os.NewSyscallError("TIOCPTYGRANT", err)
 }
@@ -87,7 +93,7 @@ func openPair(ptmx func() (int, error), ask func(int) error) (master, slave int,
 		if err != nil {
 			return -1, -1, err
 		}
-		if err := grant(m, ask); err == errNoName {
+		if err := grant(m, ask); err == errGrant {
 			continue
 		} else if err != nil {
 			_ = unix.Close(m)
@@ -100,7 +106,7 @@ func openPair(ptmx func() (int, error), ask func(int) error) (master, slave int,
 		}
 		return m, s, nil
 	}
-	return -1, -1, os.NewSyscallError("TIOCPTYGRANT", errNoName)
+	return -1, -1, os.NewSyscallError("TIOCPTYGRANT", errGrant)
 }
 
 func openSlave(m int) (int, error) {

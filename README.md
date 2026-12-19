@@ -28,7 +28,7 @@ The installer signs the machine in to your account at [app.lem.gg](https://app.l
 starts it. Then open the dashboard from any browser.
 
 Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs with macOS 15 or later (see
-[macOS](#macos)). On Linux it needs a `systemd --user` session, and OpenSSL 3 or `minisign` for the
+[macOS](#macos)). On Linux it needs kernel 4.13 or later, a `systemd --user` session, and OpenSSL 3 or `minisign` for the
 installer's check; a home directory on a network file system is refused. Without
 linger (the installer asks), Lem and its shells stop when you log out. To use your own control plane
 instead of the hosted one, add `-s -- --cp https://your.host` and see

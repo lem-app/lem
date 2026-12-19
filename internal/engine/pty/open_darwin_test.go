@@ -16,8 +16,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func init() { notEnded = grantsNotEnded.Load }
+
 // What one process of TestDarwinManyOpensAtOnce saw, as it prints it.
-const openedFormat = "opened %d, ENXIO %d, without a name %d, most tries for one %d\n"
+const openedFormat = "opened %d, ENXIO %d, grants not ended %d, most tries for one %d\n"
 
 // Programs that know nothing of each other open and close terminals all at once, as several
 // on a Mac do. Every open has its terminal, and the log says what it met on the way. A run may
@@ -40,11 +42,11 @@ func TestDarwinManyOpensAtOnce(t *testing.T) {
 				return
 			}
 			_, said, _ := strings.Cut(string(out), "opened ")
-			var opened, refused, nameless, most int
-			if _, err := fmt.Sscanf("opened "+said, openedFormat, &opened, &refused, &nameless, &most); err != nil || opened == 0 {
+			var opened, refused, stuck, most int
+			if _, err := fmt.Sscanf("opened "+said, openedFormat, &opened, &refused, &stuck, &most); err != nil || opened == 0 {
 				t.Errorf("a program opened nothing (%v): %s", err, out)
 			}
-			t.Logf(strings.TrimSpace(openedFormat), opened, refused, nameless, most)
+			t.Logf(strings.TrimSpace(openedFormat), opened, refused, stuck, most)
 		})
 	}
 	wg.Wait()
@@ -56,7 +58,7 @@ func TestDarwinOpener(t *testing.T) {
 		t.Skip("run by TestDarwinManyOpensAtOnce")
 	}
 	var mu sync.Mutex
-	var opened, refused, nameless, most int
+	var opened, refused, most int
 	var wg sync.WaitGroup
 	end := time.Now().Add(3 * time.Second)
 	for i := range 4 {
@@ -81,7 +83,7 @@ func TestDarwinOpener(t *testing.T) {
 					return fd, err
 				}, askGrant)
 				mu.Lock()
-				opened, refused, nameless, most = opened+1, refused+no, nameless+tries-no-1, max(most, tries)
+				opened, refused, most = opened+1, refused+no, max(most, tries)
 				mu.Unlock()
 				if err != nil {
 					t.Errorf("after %d tries: %v", tries, err)
@@ -96,7 +98,7 @@ func TestDarwinOpener(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	fmt.Printf("\n"+openedFormat, opened, refused, nameless, most)
+	fmt.Printf("\n"+openedFormat, opened, refused, grantsNotEnded.Load(), most)
 }
 
 func TestDarwinPtmxErrors(t *testing.T) {
@@ -127,6 +129,7 @@ func TestDarwinPtmxErrors(t *testing.T) {
 // a later one has its name and with an error when none has, and leaves no descriptor.
 func TestDarwinGrantThatNeverEnds(t *testing.T) {
 	for _, nameless := range []int{1, grantTries} {
+		before := grantsNotEnded.Load()
 		var masters []int
 		m, s, err := openPair(func() (int, error) {
 			fd, err := openPtmx()
@@ -146,8 +149,11 @@ func TestDarwinGrantThatNeverEnds(t *testing.T) {
 			}
 			_ = unix.Close(s)
 			_ = unix.Close(m)
-		} else if !errors.Is(err, errNoName) || len(masters) != grantTries {
+		} else if !errors.Is(err, errGrant) || len(masters) != grantTries {
 			t.Errorf("none with a name: %v after %d terminals", err, len(masters))
+		}
+		if n := grantsNotEnded.Load() - before; n != int64(nameless) {
+			t.Errorf("%d grants counted that did not end, of %d", n, nameless)
 		}
 		for _, fd := range masters {
 			if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil {

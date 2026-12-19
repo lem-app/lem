@@ -8,6 +8,7 @@ import "errors"
 var (
 	ErrRoot              = errors.New("running as root")
 	ErrNoUserManager     = errors.New("no systemd user manager")
+	ErrKernel            = errors.New("the Linux kernel is too old")
 	ErrTmux              = errors.New("tmux missing or too old")
 	ErrEnvironment       = errors.New("the shell and the user manager disagree")
 	ErrNetworkHome       = errors.New("home or state directory on a network file system")

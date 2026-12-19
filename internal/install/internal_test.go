@@ -226,10 +226,11 @@ func TestInsideLem(t *testing.T) {
 
 type cgroupHost string
 
-func (c cgroupHost) Mountinfo() ([]byte, error)  { return nil, nil }
-func (c cgroupHost) SelfCgroup() ([]byte, error) { return []byte(c), nil }
-func (c cgroupHost) Exe(int) (string, error)     { return "", os.ErrNotExist }
-func (c cgroupHost) OSRelease() ([]byte, error)  { return nil, nil }
+func (c cgroupHost) Mountinfo() ([]byte, error)     { return nil, nil }
+func (c cgroupHost) SelfCgroup() ([]byte, error)    { return []byte(c), nil }
+func (c cgroupHost) Exe(int) (string, error)        { return "", os.ErrNotExist }
+func (c cgroupHost) OSRelease() ([]byte, error)     { return nil, nil }
+func (c cgroupHost) KernelRelease() ([]byte, error) { return nil, nil }
 
 func TestRecordSchema(t *testing.T) {
 	if _, err := parseRecord([]byte(`{"schema":2,"something_new":1}`)); !errors.Is(err, ErrNewerRecord) {
