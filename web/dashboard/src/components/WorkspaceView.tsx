@@ -182,7 +182,17 @@ export function useChromeAway(onWorkspace: boolean, full: boolean): boolean {
   );
 }
 
-export function WorkspaceView({ visible, typing = false }: { visible: boolean; typing?: boolean }) {
+export function WorkspaceView({
+  visible,
+  settled = true,
+  typing = false,
+}: {
+  visible: boolean;
+  // False while the address names a workspace not found yet: the one kept in its place connects
+  // nothing.
+  settled?: boolean;
+  typing?: boolean;
+}) {
   const { workspace } = useLem();
   const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
   const section = useRef<HTMLElement>(null);
@@ -200,8 +210,8 @@ export function WorkspaceView({ visible, typing = false }: { visible: boolean; t
     if (!visible) workspace.restore();
   }, [visible, workspace]);
   useEffect(() => {
-    workspace.setShown(visible);
-  }, [visible, workspace]);
+    workspace.setShown(visible && settled);
+  }, [visible, settled, workspace]);
   useEffect(() => {
     workspace.reconcile(inv);
   }, [inv, workspace]);

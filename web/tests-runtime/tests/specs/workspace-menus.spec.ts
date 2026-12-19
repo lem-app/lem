@@ -215,6 +215,15 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await check(page, page.getByRole('button', { name: 'Navigation' }), 'phone, navigation');
     await check(page, page.getByRole('button', { name: /^Workspace: / }), 'phone, workspaces');
     await check(page, workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }), 'phone, the pane');
+    // Move takes the menu's place; Back returns to its row.
+    await workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }).click();
+    const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
+    await expect(menu).toHaveAccessibleName('Move');
+    await expect(menu.getByRole('menuitem', { name: 'Move to new workspace' })).toBeVisible();
+    expect(await unseen(menu), 'phone, Move: the submenu is not seen').toEqual([]);
+    await menu.getByRole('menuitem', { name: 'Back', exact: true }).click();
+    await expect(menu.getByRole('menuitem', { name: 'Move', exact: true })).toBeFocused();
   });
 });
 
@@ -290,7 +299,12 @@ test.describe('a menu over a hostile app', () => {
         await expect(menu).toBeVisible();
         await expect(menu).toHaveAttribute('data-layer', layer);
         expect(await unseen(menu)).toEqual([]);
-        const ib = await boxOf(menu.getByRole('menuitem', { name: 'Even sizes' }));
+        await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
+        const sub = page.getByRole('menu', { name: 'Move', exact: true });
+        await expect(sub).toHaveAttribute('data-layer', layer);
+        await expect(sub.getByRole('menuitem').first()).toBeFocused();
+        expect(await unseen(sub), 'the open submenu is not seen').toEqual([]);
+        const ib = await boxOf(sub.getByRole('menuitem', { name: 'Even sizes' }));
         expect(over(ib), 'the item lies over the app').toBe(true);
         expect(await page.evaluate(() => document.activeElement?.tagName), 'the open menu gave a frame the keys').not.toBe(
           'IFRAME',

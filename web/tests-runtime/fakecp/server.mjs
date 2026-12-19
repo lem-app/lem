@@ -87,7 +87,7 @@ const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.j
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
 const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
-    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js']);
+    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'markdown.js']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
 const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
@@ -266,12 +266,12 @@ function serveDashboard(req, res, url) {
         'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()',
         'Referrer-Policy': 'same-origin',
     };
-    // As serve.go: a missing path with an extension is 404, without one index.html.
+    // As serve.go: a missing path with an extension is 404, without one (or under /workspaces/) index.html.
     let rel = url.pathname.replace(/^\/+/, '');
     let isFile = false;
     try { isFile = rel !== '' && !rel.includes('..') && statSync(join(DASH, rel)).isFile(); } catch { isFile = false; }
     if (!isFile) {
-        if (extname(rel) !== '') return send(res, 404, 'not found', headers);
+        if (extname(rel) !== '' && !rel.startsWith('workspaces/')) return send(res, 404, 'not found', headers);
         rel = 'index.html';
     }
     // Only index.html is read as text: a UTF-8 round trip would corrupt fonts and images.

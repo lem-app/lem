@@ -117,7 +117,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
   const permits = permitRequests(grantee);
   await go(grantee, '/shared');
   await grantee.getByRole('list', { name: 'Shared with you' }).getByRole('button', { name: `Open ${r.label}` }).click({ timeout: 30_000 });
-  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?$`));
+  await expect(grantee).toHaveURL(new RegExp(`^${D}/workspaces?(?:/|$)`));
   await expect(tab(grantee, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
   const ws = workspace(grantee);
   await expect(ws.getByTestId('guest-marker')).toHaveText('Shared with you');
