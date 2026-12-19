@@ -230,7 +230,8 @@ func (c *Client) takesFolders(ctx context.Context) bool {
 }
 
 // Whose is the terminal process pid runs in; CodeNotFound when it is none of this holder's, and
-// CodeUnsupported from a holder that cannot say.
+// CodeUnsupported from a holder that cannot say. It is said of the process that has the number
+// now: the caller sees to it that this is still the process it means.
 func (c *Client) Whose(ctx context.Context, pid int) (string, error) {
 	info, err := c.Hello(ctx)
 	if err != nil {
