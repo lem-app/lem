@@ -256,6 +256,12 @@ func (p *Provider) Whose(ctx context.Context, pid int) (string, error) {
 // TakesFolders says whether the holder can say where a terminal works (Folder).
 func (p *Provider) TakesFolders(ctx context.Context) bool { return p.Client.takesFolders(ctx) }
 
+// FoldersNeedRestart says whether the holder is too old to say where a terminal works: its
+// restart, not an update of the engine, brings one that can.
+func (p *Provider) FoldersNeedRestart(ctx context.Context) bool {
+	return p.Client.oldForFolders(ctx)
+}
+
 // Folder is where the terminal's program in front works, its shell's when that cannot be read,
 // and the user's home; both absolute.
 func (p *Provider) Folder(ctx context.Context, id string) (folder, home string, err error) {
