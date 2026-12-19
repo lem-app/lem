@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, closeConnections, hostLog, hostPrint, watchCsp } from '../lib/rt.ts';
-import { SESSION, STORY, agent, delta, layoutButton, says, state, terminal, units, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, delta, layoutButton, says, sent, state, terminal, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -120,15 +120,15 @@ test('a queued message is shown once while it waits, and why it was not taken', 
   await expect(field(f)).toHaveValue('something else');
 });
 
-test('a queued message is one row after the connection was lost and came back', async ({ page }) => {
+/** One message queued, the connection lost, and the stream on again with the message still queued. */
+async function queuedThenBack(page: Page): Promise<{ f: Frame; queue: object[] }> {
   const f = await opened(page, ...STORY, state('busy'));
   await agent.outcome(null);
   const t0 = Date.now();
   await field(f).fill('then this');
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
-  const id = (await agent.actions(t0))[0]?.['id'];
-  const queue = [{ id, text: 'then this' }];
+  const queue = [{ id: (await agent.actions(t0))[0]?.['id'], text: 'then this' }];
   await agent.say(state('busy', { queue }));
   await expect(rows(f)).toHaveText(['Queuedthen this']);
   const t1 = Date.now();
@@ -138,9 +138,43 @@ test('a queued message is one row after the connection was lost and came back', 
   await agent.say(state('busy', { queue, model: 'claude-opus-5-5' }));
   await expect(f.locator('.lem-box')).toContainText('Opus 5.5');
   await expect(rows(f)).toHaveText(['Queuedthen this']);
-  // Its turn came.
-  await agent.say(state('busy', { queue: [] }));
+  return { f, queue };
+}
+
+for (const first of ['message', 'queue'] as const) {
+  test(`a queued message is one row after the connection was lost and came back, until it is in the conversation (${first} first)`, async ({ page }) => {
+    const { f } = await queuedThenBack(page);
+    const its = [sent('q1', 'then this'), state('busy', { queue: [] })];
+    await agent.say(...(first === 'message' ? its : its.reverse()));
+    await expect(units(f).last()).toContainText('then this');
+    await expect(rows(f)).toHaveCount(0);
+  });
+}
+
+test('a queued message refused after the connection was lost stays, whatever else is said in its words', async ({ page }) => {
+  const { f, queue } = await queuedThenBack(page);
+  await agent.say(state('idle', { queue: [] }), { kind: 'outcome', re: (queue[0] as { id: string }).id, ok: false, code: 'stopped' });
+  await expect(rows(f)).toContainText(['then thisMay not have been sent']);
+  await agent.say(user('q1', 'then this'), sent('q2', 'then that'));
+  await expect(units(f).last()).toContainText('then that');
+  await expect(rows(f)).toContainText(['then thisMay not have been sent']);
+  // It had gone in after all.
+  await agent.say(sent('q3', 'then this'));
   await expect(rows(f)).toHaveCount(0);
+});
+
+test('a queued message stays when the stream is refused and offered again, and the history has the same words', async ({ page }) => {
+  const { f } = await queuedThenBack(page);
+  await agent.break('not_found');
+  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await agent.session();
+  await agent.say(sent('old', 'then this'), state('idle'));
+  const t0 = Date.now();
+  await closeConnections(page);
+  await expect.poll(async () => (await agent.opens(t0)).length, { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await layoutButton(f, 'Agent').click();
+  await expect(rows(f)).toContainText(['then thisMay not have been sent']);
 });
 
 test('lost before the queue was told, it is queued once the session says so; another session leaves it open', async ({ page }) => {

@@ -16,7 +16,7 @@ import { markdown } from './markdown.js';
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
 // lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
 // bar take at the end of the grid, and some.
-export const VIEW = Object.freeze({ first: 60, before: 10, more: 20, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
+export const VIEW = Object.freeze({ more: 20, words: 20000, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 
@@ -242,6 +242,7 @@ export class AgentView {
         this.drawn = false;
         this.ended = false;
         this.present = false;
+        this.retold = false;
         this.opened = false;
         this.endTimer = 0;
         this.askTimer = 0;
@@ -466,17 +467,26 @@ export class AgentView {
         this.reset();
         this.unitsEl.replaceChildren();
         // What the user wrote there is theirs, and stays.
-        this.box.update({ can: [], state: null, commands: [], session: null });
+        this.box.update({ can: [], state: null, commands: [], session: null, epoch: null });
         this.lay();
     }
 
     // --- What the session says ---
 
     changed(what) {
-        if (what === 'reset') this.reset();
-        else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
-        else if (typeof what === 'object') this.put(what.item, what.fresh);
-        if (what === 'ready') this.ready();
+        if (what === 'reset') {
+            this.reset();
+            this.retold = true;
+        } else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
+        else if (typeof what === 'object') {
+            this.put(what.item, what.fresh);
+            // Told from the start again, the same words may be of long ago.
+            if (what.fresh && !this.retold && what.item.role === 'user' && what.item.source === 'lem') this.box.came(what.item.text);
+        }
+        if (what === 'ready') {
+            this.retold = false;
+            this.ready();
+        }
         if (what === 'end') this.finish();
         if (typeof what === 'string') this.say();
         this.asked();
@@ -691,15 +701,33 @@ export class AgentView {
         this.drawn = true;
         this.dirty.clear();
         for (const u of units.slice(this.a, this.b)) u.el = null;
-        this.a = Math.max(0, Math.min(at - VIEW.before, units.length - VIEW.first));
-        this.b = Math.min(units.length, this.a + VIEW.first);
+        this.a = at < units.length ? at : this.step(units.length, -1);
+        this.b = at < units.length ? this.step(at, 1) : units.length;
         this.padTo(0);
         this.unitsEl.replaceChildren(...units.slice(this.a, this.b).map((u) => this.draw(u)));
         this.scroller.scrollTop = 0;
-        if (at < units.length) this.toTop(units[at]);
+        if (at < units.length) {
+            // Too little may be below it yet for it to be at the top: in sight first, or fill
+            // would take it away as too far, and then at its place.
+            this.toTop(units[at]);
+            this.fill();
+            this.toTop(units[at]);
+        }
         this.stick = this.atEnd();
         this.fill();
         this.settle();
+    }
+
+    // How far to draw from i in one go, before what came of it is measured: one at least, and only
+    // so many words, which take their time.
+    step(i, by) {
+        const units = this.main.units;
+        let words = 0;
+        for (let n = 0; n < VIEW.more && words < VIEW.words && (by > 0 ? i < units.length : i > 0); n++, i += by) {
+            const unit = units[by > 0 ? i : i - 1];
+            if (unit.kind === 'message') words += this.model.items.get(unit.ids[0]).text.length;
+        }
+        return i;
     }
 
     toTop(unit) {
@@ -800,12 +828,12 @@ export class AgentView {
             units[i].el = null;
         };
         while (this.a > 0 && s.top - rect(this.a).top < near) {
-            const from = Math.max(0, this.a - VIEW.more);
+            const from = this.step(this.a, -1);
             this.unitsEl.prepend(...units.slice(from, this.a).map((u) => this.draw(u)));
             this.a = from;
         }
         while (this.b < units.length && rect(this.b - 1).bottom - s.bottom < near) {
-            const to = Math.min(units.length, this.b + VIEW.more);
+            const to = this.step(this.b, 1);
             this.hold(this.firstInSight(), () => {
                 const end = rect(this.b - 1).bottom;
                 this.unitsEl.append(...units.slice(this.b, to).map((u) => this.draw(u)));

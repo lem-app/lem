@@ -33,6 +33,9 @@ const WHY = Object.freeze({
 
 const UNKNOWN = 'May not have been sent';
 
+// A message as the session has it: the engine takes the other control characters out.
+const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+
 // Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
 export function messageText(value) {
     return value.replace(/^\s*\n/, '').trimEnd();
@@ -413,7 +416,7 @@ export function createBox({ act }) {
     }
 
     function post(text, action) {
-        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false, epoch, lost: false };
+        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false, epoch, lost: false, came: false };
         outbox.add(entry);
         entry.node.hidden = true;
         entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
@@ -431,7 +434,7 @@ export function createBox({ act }) {
                 return;
             }
             const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
-            if (o.ok) drop(entry);
+            if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry);
             else if (o.code !== 'unknown' && field.value === '' && !composing) {
                 drop(entry);
                 setField(text);
@@ -444,6 +447,20 @@ export function createBox({ act }) {
         outbox.delete(entry);
         entry.node.remove();
         render();
+    }
+
+    // A message sent from a Lem page is in the conversation. That alone says that one whose answer
+    // was lost has come; one that still has its answer ahead takes the words first, so that they
+    // never stand for another with the same ones.
+    function came(text) {
+        const same = [...outbox].filter((x) => !x.came && asTaken(messageText(x.text)) === asTaken(text));
+        const entry = same.find((x) => x.again === null && !x.lost) ?? same.find((x) => x.again === null || x.unsure);
+        if (entry === undefined) return;
+        if (entry.again === null) entry.came = true;
+        else {
+            if (said.textContent === UNKNOWN) said.textContent = '';
+            drop(entry);
+        }
     }
 
     // Nothing is sent again but by the user's press.
@@ -681,6 +698,8 @@ export function createBox({ act }) {
         // waits: its answer comes only when its turn does.
         for (const entry of [...outbox]) {
             if (waits(entry)) {
+                // The same words were another's.
+                entry.came = false;
                 if (entry.again !== null && !entry.unsure) continue;
                 // It came, though the connection was lost before its answer.
                 if (entry.again !== null) entry.lost = true;
@@ -689,8 +708,8 @@ export function createBox({ act }) {
                 entry.node.hidden = true;
             } else if (entry.lost) {
                 entry.lost = false;
-                // Taken out of the queue by the session that had it; with another session, who knows.
-                if (entry.epoch === epoch) drop(entry);
+                // Out of the queue is taken or refused, and the answer that tells them apart is lost.
+                if (entry.came) drop(entry);
                 else choose(entry, UNKNOWN);
             }
         }
@@ -772,6 +791,7 @@ export function createBox({ act }) {
             listUpdate();
             render();
         },
+        came,
         focus,
         // Whether the user is at a message: a draft, or the keys in the field.
         get writing() { return field.value !== '' || document.activeElement === field; },
