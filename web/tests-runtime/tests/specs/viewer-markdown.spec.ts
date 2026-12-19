@@ -175,6 +175,83 @@ test('a link to the machine asks as the terminal’s own do, and the keys stay o
   expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
 });
 
+// Longer than a pointer press vouches for a link, so only the key itself can.
+const pressOver = (page: Page) => page.waitForTimeout(1100);
+
+test('Enter on a link to the machine asks as a click does; a scripted, modified or held one does not', async ({ page }) => {
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './README.md');
+  const link = doc(f).getByRole('link', { name: 'the app' });
+  const cancel = ask(page).getByRole('button', { name: /^(Cancel|Dismiss)$/ });
+  const asksNot = async (why: string) => {
+    await page.waitForTimeout(300);
+    await expect(ask(page), why).toHaveCount(0);
+    await expect(offer(f), why).toBeHidden();
+  };
+  await pressOver(page);
+  // The link does not have the focus.
+  await page.keyboard.press('Enter');
+  await asksNot('Enter in the document');
+  await link.focus();
+  await link.evaluate((a) => {
+    a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true } as KeyboardEventInit));
+  });
+  await asksNot('a scripted Enter');
+  for (const key of ['Space', 'Shift+Enter', 'Control+Enter', 'Alt+Enter', 'Meta+Enter']) {
+    await link.press(key);
+    await asksNot(key);
+  }
+  // Held since before the link had the focus, as the Enter that opened the viewer may be.
+  await f.locator('.lem-viewer-body').focus();
+  await page.keyboard.down('Enter');
+  await link.focus();
+  await page.keyboard.down('Enter');
+  await asksNot('an Enter held since before');
+  await page.keyboard.up('Enter');
+
+  await page.keyboard.down('Enter');
+  await expect(ask(page)).toContainText(/port 5173/i);
+  await expect(offer(f)).toBeHidden();
+  // Held past the time the question's buttons wait, it answers nothing.
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(200);
+    await page.keyboard.down('Enter');
+  }
+  await expect(ask(page)).toBeVisible();
+  await page.keyboard.up('Enter');
+  await expect(ask(page)).toBeVisible();
+  await cancel.click();
+  await expect(ask(page)).toHaveCount(0);
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
+test('an Enter held on a link does not answer the question it asks, and one that answered asks nothing', async ({ page, context }) => {
+  const f = await shell(page);
+  const t0 = Date.now();
+  await openDoc(page, f, './README.md');
+  const pages = context.pages().length;
+  await pressOver(page);
+  await doc(f).getByRole('link', { name: 'guide' }).focus();
+  await page.keyboard.down('Enter');
+  const cancel = offer(f).getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(offer(f)).toBeVisible();
+  await expect(offer(f)).toContainText('https://docs.example/guide');
+  // A press of its own answers; held on, it opens no link the keys come to.
+  await page.keyboard.down('Enter');
+  await expect(offer(f)).toBeHidden();
+  await doc(f).getByRole('link', { name: 'the app' }).focus();
+  await page.keyboard.down('Enter');
+  await page.waitForTimeout(300);
+  await expect(ask(page)).toHaveCount(0);
+  await page.keyboard.up('Enter');
+  expect(context.pages().length).toBe(pages);
+  expect((await hostLog('stdin')).filter((l) => l.at >= t0)).toEqual([]);
+});
+
 test('JSON opens as stored and can be shown indented, with every value as the file has it', async ({ page }) => {
   const f = await shell(page);
   await openDoc(page, f, './data.json');
