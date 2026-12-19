@@ -64,7 +64,10 @@ case "$1" in
   inspect)
     img="$(cat "$FX/running")"
     echo "true $(cat "$FX/restarts.${img##*@}" 2>/dev/null || echo 0) $img 2026-12-09T00:00:00Z" ;;
-  logs) echo '{"level":"INFO","msg":"lem-control: listening","addr":"0.0.0.0:8082"}' ;;
+  logs)
+    echo '{"level":"INFO","msg":"lem-control: listening","addr":"0.0.0.0:8082"}'
+    # More than a pipe holds: a reader that leaves at the first match breaks this writer.
+    head -c 200000 /dev/zero | tr '\0' '\n' || exit ;;
 esac
 exit 0
 EOF
