@@ -17,11 +17,13 @@ import (
 )
 
 // What one process of TestDarwinManyOpensAtOnce saw, as it prints it.
-const openedFormat = "opened %d, ENXIO %d, most tries for one %d\n"
+const openedFormat = "opened %d, ENXIO %d, without a name %d, most tries for one %d\n"
 
 // Programs that know nothing of each other open and close terminals all at once, as several
-// on a Mac do, and hold more and then fewer of them, so that the kernel's table is full again
-// and again as one is closed. Every open has its terminal; the log says how many tries it took.
+// on a Mac do. Every open has its terminal, and the log says what it met on the way. A run may
+// meet neither fault: the kernel's table only ever grows, so it is full as one is closed only
+// in the first run after a start that needs so many, and a terminal seldom misses its name.
+// TestDarwinPtmxErrors and TestDarwinGrantThatNeverEnds plant them.
 func TestDarwinManyOpensAtOnce(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -38,11 +40,11 @@ func TestDarwinManyOpensAtOnce(t *testing.T) {
 				return
 			}
 			_, said, _ := strings.Cut(string(out), "opened ")
-			var opened, refused, most int
-			if _, err := fmt.Sscanf("opened "+said, openedFormat, &opened, &refused, &most); err != nil || opened == 0 {
+			var opened, refused, nameless, most int
+			if _, err := fmt.Sscanf("opened "+said, openedFormat, &opened, &refused, &nameless, &most); err != nil || opened == 0 {
 				t.Errorf("a program opened nothing (%v): %s", err, out)
 			}
-			t.Logf(strings.TrimSpace(openedFormat), opened, refused, most)
+			t.Logf(strings.TrimSpace(openedFormat), opened, refused, nameless, most)
 		})
 	}
 	wg.Wait()
@@ -54,7 +56,7 @@ func TestDarwinOpener(t *testing.T) {
 		t.Skip("run by TestDarwinManyOpensAtOnce")
 	}
 	var mu sync.Mutex
-	var opened, refused, most int
+	var opened, refused, nameless, most int
 	var wg sync.WaitGroup
 	end := time.Now().Add(3 * time.Second)
 	for i := range 4 {
@@ -70,27 +72,22 @@ func TestDarwinOpener(t *testing.T) {
 			defer release()
 			for time.Now().Before(end) {
 				tries, no := 0, 0
-				m, err := openMaster(func() (int, error) {
+				m, s, err := openPair(func() (int, error) {
 					tries++
 					fd, err := openPtmx()
 					if err == unix.ENXIO {
 						no++
 					}
 					return fd, err
-				})
+				}, askGrant)
 				mu.Lock()
-				opened, refused, most = opened+1, refused+no, max(most, tries)
+				opened, refused, nameless, most = opened+1, refused+no, nameless+tries-no-1, max(most, tries)
 				mu.Unlock()
 				if err != nil {
 					t.Errorf("after %d tries: %v", tries, err)
 					return
 				}
 				held = append(held, m)
-				s, err := openSlave(m)
-				if err != nil {
-					t.Error(err)
-					return
-				}
 				_ = unix.Close(s)
 				if len(held) >= 7+i {
 					release()
@@ -99,7 +96,7 @@ func TestDarwinOpener(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	fmt.Printf("\n"+openedFormat, opened, refused, most)
+	fmt.Printf("\n"+openedFormat, opened, refused, nameless, most)
 }
 
 func TestDarwinPtmxErrors(t *testing.T) {
@@ -121,6 +118,41 @@ func TestDarwinPtmxErrors(t *testing.T) {
 		})
 		if tries != c.tries || !errors.Is(err, c.want) {
 			t.Errorf("%s: %v after %d tries; want %v after %d", c.name, err, tries, c.want, c.tries)
+		}
+	}
+}
+
+// The planted fault: a grant that is asked again for as long as the descriptor is there, as the
+// kernel does for a terminal without a name. The control: the open ends, with a terminal when
+// a later one has its name and with an error when none has, and leaves no descriptor.
+func TestDarwinGrantThatNeverEnds(t *testing.T) {
+	for _, nameless := range []int{1, grantTries} {
+		var masters []int
+		m, s, err := openPair(func() (int, error) {
+			fd, err := openPtmx()
+			masters = append(masters, fd)
+			return fd, err
+		}, func(m int) error {
+			for len(masters) <= nameless {
+				if _, err := unix.FcntlInt(uintptr(m), unix.F_GETFD, 0); err != nil {
+					return err
+				}
+			}
+			return askGrant(m)
+		})
+		if nameless < grantTries {
+			if err != nil || len(masters) != nameless+1 {
+				t.Fatalf("%d without a name: %v after %d terminals", nameless, err, len(masters))
+			}
+			_ = unix.Close(s)
+			_ = unix.Close(m)
+		} else if !errors.Is(err, errNoName) || len(masters) != grantTries {
+			t.Errorf("none with a name: %v after %d terminals", err, len(masters))
+		}
+		for _, fd := range masters {
+			if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil {
+				t.Errorf("descriptor %d is left open", fd)
+			}
 		}
 	}
 }
