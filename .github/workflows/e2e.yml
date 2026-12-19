@@ -30,8 +30,16 @@ on:
         type: string
         default: strict
 
-# No concurrency group: no push run may replace another; a call runs under
-# gate.yml's.
+# On a push to main only the newest commit's full run is worth the runners: a
+# newer push cancels an older push's run, queued or running. A cancelled run
+# is never green (deploy/bin/lem-green, scripts/ci-full-green.sh), so staging
+# passes over that commit for the newer one, and a release of it needs its run
+# re-run. A re-run, the nightly and a manual run, and gate.yml's call (it runs
+# under gate.yml's group) each get a group of their own: none of them cancels
+# a push's run or is cancelled by one.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('e2e-push-{0}', github.ref) || format('e2e-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
 
 permissions:
   contents: read
