@@ -24,7 +24,10 @@ import (
 
 func (r *fakeResources) HasAgents() bool { return false }
 
-func (r *fakeResources) OpenAgent(*protocol.ConnectionLease, protocol.Ref, string, uint64) (AgentRead, error) {
+func (r *fakeResources) OpenAgent(_ *protocol.ConnectionLease, ref protocol.Ref, _ string, _ uint64) (AgentRead, error) {
+	r.mu.Lock()
+	r.opens = append(r.opens, openCall{ref: ref, kind: "agent"})
+	r.mu.Unlock()
 	return nil, resource.NotFound()
 }
 
@@ -406,5 +409,20 @@ func TestAgentWaitsForTheConnection(t *testing.T) {
 	case <-s.done:
 	default:
 		t.Fatal("the stream was neither reset nor ended")
+	}
+}
+
+// A guest's SYN, one who may type included, is refused before the resource side is asked.
+func TestAgentStreamGuestRefused(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{cp: sharingCP})
+	h.share(protocol.RoleTerminalTypist, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)})
+	before := h.res.openCount()
+	if _, reset := g.open(1, agentSYN(trmA)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
+		t.Fatalf("a guest's agent SYN: %+v", reset)
+	}
+	if h.res.openCount() != before {
+		t.Fatal("a guest's agent SYN reached the resource side")
 	}
 }
