@@ -26,6 +26,7 @@ import { FrameHost } from './frame-host';
 import {
   MAX_WORKSPACES,
   MINTED_MACHINE,
+  freshId,
   leaf,
   leaves,
   panesOf,
@@ -286,6 +287,8 @@ export class Workspaces {
     tiles: null,
   };
   private readonly opening = new Map<string, Promise<string>>();
+  // Every tab ID this page has had.
+  private readonly had = new Set<string>();
   private readonly besides = new Map<string, Promise<string>>();
   private readonly activating = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -995,6 +998,17 @@ export class Workspaces {
     return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
   }
 
+  // Two pages that open one terminal before either has read the other's document give its pane the
+  // same ID: with two, the merge would drop one, and with it a live frame and what was typed there.
+  // Never an ID this page had before, or a close stored elsewhere would close a pane opened again.
+  private idFor(machineId: string, ref: ResourceRef, guest: GuestInfo | undefined): string {
+    if (!this.v2 || ref.kind !== 'terminal' || guest !== undefined) return newTabId();
+    return freshId(
+      `${machineId}/${ref.id}`,
+      new Set([...this.had, ...this.model.panes.map((p) => p.id), ...this.model.workspaces.map((w) => w.id)]),
+    );
+  }
+
   private async openNew(
     machineId: string,
     machineAlias: string,
@@ -1004,9 +1018,16 @@ export class Workspaces {
     guest?: GuestInfo,
     place?: PlaceAt,
   ): Promise<string> {
-    const id = newTabId();
+    const id = this.idFor(machineId, resource.ref, guest);
     const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
+    // Another page's, adopted meanwhile.
+    if (this.view.tabs.some((t) => t.id === id)) {
+      framed.conn.close('user');
+      this.show(id);
+      return id;
+    }
+    this.had.add(id);
     const tab: FramedTab = {
       id,
       seq: ++this.seq,
@@ -1553,6 +1574,7 @@ export class Workspaces {
     const d = sanitize(doc);
     const since = stamp();
     const have = new Map(this.view.tabs.map((t) => [t.id, t]));
+    for (const k of d.tabs) this.had.add(k.id);
     const tabs: Tab[] = d.tabs.map((k): Tab => {
       const t = have.get(k.id);
       const share = shares?.get(k.id);

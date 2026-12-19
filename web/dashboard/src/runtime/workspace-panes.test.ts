@@ -5,10 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ShareItem } from '@/api/types';
 import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
-import { L, apane, app, layoutOf, machine, pid, row, shareId, tpane, wid } from '@/test-layout';
+import { L, apane, app, layoutOf, machine, pid, row, shareId, terminal, tpane, wid } from '@/test-layout';
+import { mergeLayouts } from './layout/merge';
 import { leaf, panesOf, split, type Layout } from './layout/model';
 import { writeElsewhere } from './persist';
-import { Workspaces } from './workspace';
+import { shareItem, Workspaces } from './workspace';
+import { V2 } from './workspace-format';
 
 vi.mock('./connection', () => ({
   ResourceConnection: class {
@@ -253,6 +255,43 @@ describe('openShared: one pane per shared resource', () => {
     ws.reconcileShares(listed(share({ state: 'revoked' })));
     ws.reconcileShares(listed());
     expect(tabOf(ws, a)).toBe(t);
+  });
+});
+
+describe('one terminal opened on two pages before either read the other', () => {
+  const T = shareItem(share({ role: 'terminal.typist', resource: terminal(1) }), 'shell');
+  const open = (ws: Workspaces) => ws.open(machine(1), 'nas', T);
+
+  it('the merge keeps the frame each has', async () => {
+    const [one, two] = [workspaces(), workspaces()];
+    await open(one);
+    const id = await open(two);
+    const t = tabOf(two, id);
+    const merged = mergeLayouts(V2.empty, two.toLayout(), one.toLayout()).layout;
+    two.adoptLayout(merged);
+    expect(merged.panes).toHaveLength(1);
+    expect(tabOf(two, merged.panes[0]?.id ?? '')).toBe(t);
+    expect(t?.conn?.close).not.toHaveBeenCalled();
+  });
+
+  it('closed and opened again it is another pane, which a close stored elsewhere leaves alone', async () => {
+    const ws = workspaces();
+    const was = await open(ws);
+    const stored = ws.toLayout();
+    ws.close(was);
+    const id = await open(ws);
+    expect(id).not.toBe(was);
+    ws.adoptLayout(mergeLayouts(stored, ws.toLayout(), V2.empty).layout);
+    expect(tabOf(ws, id)?.conn?.close).not.toHaveBeenCalled();
+  });
+
+  it('adopted while its own frame was on the way, it is there once', async () => {
+    const [one, two] = [workspaces(), workspaces()];
+    await open(one);
+    const opening = open(two);
+    two.adoptLayout(one.toLayout());
+    const id = await opening;
+    expect(two.snapshot.tabs.map((t) => t.id)).toEqual([id]);
   });
 });
 
