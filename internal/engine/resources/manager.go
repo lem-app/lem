@@ -37,6 +37,8 @@ type Config struct {
 	AppSharing func() bool
 	// Where the agents' helpers find the engine; "" takes none.
 	AgentSocket string
+	// Whether the owner's account has the agent view. Unset: no.
+	AgentView func() bool
 
 	Store   *state.Store
 	Opened  state.Opened

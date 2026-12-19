@@ -82,6 +82,7 @@ export interface MeResponse {
   sharing?: boolean;
   app_sharing?: boolean;
   own_tab?: boolean;
+  agent_view?: boolean;
 }
 
 export type SharingLimit =

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 func (r *fakeResources) HasAgents() bool { return false }
@@ -138,10 +138,24 @@ func (p *agentPage) whole() (lines []map[string]any) {
 	}
 }
 
-func newAgentHarness(t *testing.T, log io.Writer) (*harness, *atomic.Bool) {
-	on := new(atomic.Bool)
-	on.Store(true)
-	return newHarness(t, harnessOpts{cp: sharingCP, real: true, agents: on, logTo: log}), on
+// newAgentHarness is an engine whose owner's account has the agent view, by the control plane's
+// word.
+func newAgentHarness(t *testing.T, log io.Writer) *harness {
+	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log,
+		cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAgentView }})
+	h.agentView(true)
+	return h
+}
+
+// agentView has the control plane tell the engine the account's switch.
+func (h *harness) agentView(on bool) {
+	h.t.Helper()
+	h.session().send(&wire.AgentView{Envelope: env(), On: on})
+	for end := time.Now().Add(10 * time.Second); h.engine.AgentView() != on; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			h.t.Fatalf("the engine never took the switch: %v", on)
+		}
+	}
 }
 
 // From a helper in a real shell, over the socket, the engine and a data channel to the page:
@@ -150,7 +164,7 @@ func newAgentHarness(t *testing.T, log io.Writer) (*harness, *atomic.Bool) {
 func TestAgentStreamEndToEnd(t *testing.T) {
 	parallel(t)
 	var log syncBuffer
-	h, _ := newAgentHarness(t, &log)
+	h := newAgentHarness(t, &log)
 	a, b := h.realTerminal(), h.realTerminalNamed("other")
 	say, dir := h.agentIn(a, "SECRET-a")
 	h.agentIn(b, "SECRET-b")
@@ -209,7 +223,7 @@ func TestAgentStreamEndToEnd(t *testing.T) {
 // A process of the same user in none of the engine's terminals is given no link.
 func TestAgentOutsideATerminalIsRefused(t *testing.T) {
 	parallel(t)
-	h, _ := newAgentHarness(t, nil)
+	h := newAgentHarness(t, nil)
 	h.realTerminal()
 	in, w := io.Pipe()
 	defer w.Close()
@@ -243,7 +257,7 @@ func TestAgentIsTheOwnersAlone(t *testing.T) {
 		{"a guest who may type", protocol.RoleTerminalTypist, protocol.ActTerminalAttach, terminalSYN},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h, _ := newAgentHarness(t, nil)
+			h := newAgentHarness(t, nil)
 			id := h.realTerminal()
 			h.agentIn(id, "SECRET")
 			h.realShare(id, c.role)
@@ -256,7 +270,7 @@ func TestAgentIsTheOwnersAlone(t *testing.T) {
 			}
 		})
 	}
-	h, _ := newAgentHarness(t, nil)
+	h := newAgentHarness(t, nil)
 	id, other := h.realTerminal(), h.realTerminalNamed("other")
 	h.agentIn(id, "SECRET")
 	b := h.establish(browserOpts{res: other})
@@ -268,15 +282,31 @@ func TestAgentIsTheOwnersAlone(t *testing.T) {
 	}
 }
 
+// The switch by the control plane's word: off until it says otherwise, then on, then off again
+// with a link and a stream open.
 func TestAgentSwitchedOff(t *testing.T) {
 	parallel(t)
-	h, on := newAgentHarness(t, nil)
+	h := newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAgentView }})
 	id := h.realTerminal()
-	say, _ := h.agentIn(id, "x")
+	off := func() {
+		t.Helper()
+		b := h.establish(browserOpts{res: id})
+		if _, reset := b.open(1, agentSYN(id)); reset == nil || reset.Code != "not_found" {
+			t.Fatalf("opened while off: %+v", reset)
+		}
+		if reply := b.termOpen(3, terminalSYN(id)); reply["agent"] != nil {
+			t.Fatalf("offered while off: %v", reply)
+		}
+	}
+	off()
+	h.agentView(false)
+	off()
+	h.agentView(true)
+	say, dir := h.agentIn(id, "x")
 	b := h.establish(browserOpts{res: id})
 	p := b.agentOpen(1, agentSYN(id))
 	p.whole()
-	on.Store(false)
+	h.agentView(false)
 	say(`{"t":"event","event":{"kind":"message","id":"n","at":2,"role":"assistant","text":"SECRET","done":true}}`)
 	for {
 		l, ended := p.next()
@@ -287,11 +317,15 @@ func TestAgentSwitchedOff(t *testing.T) {
 			t.Fatalf("switched off: %v, ended %q", l, ended)
 		}
 	}
-	if _, reset := b.open(3, agentSYN(id)); reset == nil || reset.Code != "not_found" {
-		t.Fatalf("opened while off: %+v", reset)
-	}
-	if reply := b.termOpen(5, terminalSYN(id)); reply["agent"] != nil {
-		t.Fatalf("offered while off: %v", reply)
+	off()
+	// The link ended as well: the helper is told so, and gets no other.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if out, _ := os.ReadFile(filepath.Join(dir, "out")); strings.HasSuffix(string(out), "{\"t\":\"unlinked\"}\n") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the link outlived the switch")
+		}
 	}
 }
 
@@ -311,7 +345,7 @@ func TestAgentViewIsOffByDefault(t *testing.T) {
 
 func TestAgentStreamTakesNothing(t *testing.T) {
 	parallel(t)
-	h, _ := newAgentHarness(t, nil)
+	h := newAgentHarness(t, nil)
 	id := h.realTerminal()
 	b := h.establish(browserOpts{res: id})
 	stream := uint32(1)

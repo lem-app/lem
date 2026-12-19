@@ -45,8 +45,10 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 		Holder: hold, EngineUID: uint32(os.Getuid()),
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
 	}
-	if h.o.agents != nil {
-		cfg.AgentView, cfg.AgentSocket = h.o.agents.Load, filepath.Join(filepath.Dir(hold.Client.Socket), "agents", "agent.sock")
+	if h.o.agents {
+		// As the engine program wires it: the manager is there before the engine is.
+		cfg.AgentView = func() bool { a := h.running.Load(); return a != nil && a.AgentView() }
+		cfg.AgentSocket = filepath.Join(filepath.Dir(hold.Client.Socket), "agents", "agent.sock")
 	}
 	m, err := resources.New(context.Background(), cfg)
 	if err != nil {
@@ -57,7 +59,7 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 		m.PlantFault(f)
 	}
 	h.real = &realTerminals{m: m, hold: hold, agentSock: cfg.AgentSocket}
-	if h.o.agents != nil {
+	if h.o.agents {
 		ctx, cancel := context.WithCancel(context.Background())
 		ran := make(chan struct{})
 		go func() { defer close(ran); m.Run(ctx) }()

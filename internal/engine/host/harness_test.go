@@ -900,8 +900,8 @@ type harnessOpts struct {
 	// it taken away.
 	real   bool
 	faults []resources.Fault
-	// With real: the account's agent view, and the engine takes agents' links (agentSock).
-	agents *atomic.Bool
+	// With real: the engine takes agents' links (agentSock), by the account's switch.
+	agents bool
 }
 
 type harness struct {
@@ -915,6 +915,9 @@ type harness struct {
 	key    *devstate.DeviceKey
 	engine *Engine
 	stop   func()
+
+	// The engine as its resource side sees it.
+	running atomic.Pointer[Engine]
 
 	runReturned func(d time.Duration) (returned bool, err error)
 
@@ -1045,6 +1048,7 @@ func (h *harness) start() {
 	}
 	h.mu.Lock()
 	h.engine = a
+	h.running.Store(a)
 	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	exited := make(chan struct{})

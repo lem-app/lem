@@ -174,7 +174,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
-		LatestEngineVersion: EngineRelease(cfg, o.Version),
+		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView,
 	})
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged
