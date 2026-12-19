@@ -24,7 +24,7 @@ const MODES = Object.freeze({
 // The codes that say for sure it did not happen.
 const WHY = Object.freeze({
     failed: 'Not sent',
-    gone: 'Not sent: the session has ended',
+    gone: 'Not sent: the conversation has ended',
     busy: 'Not sent: the session is busy',
     stopped: 'Not sent. Claude takes messages again once something is typed in the terminal',
     invalid: 'Not sent: the session refused it',

@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, closeConnections, hostLog, hostPrint, watchCsp } from '../lib/rt.ts';
-import { STORY, agent, delta, layoutButton, says, state, terminal, units, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, delta, layoutButton, says, state, terminal, units, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -118,6 +118,28 @@ test('a queued message is shown once while it waits, and why it was not taken', 
   await agent.say({ kind: 'outcome', re: (await agent.actions(t1))[0]?.['id'], ok: false, code: 'stopped' });
   await expect(rows(f)).toContainText([`then this${STOPPED}`]);
   await expect(field(f)).toHaveValue('something else');
+});
+
+test('a message that waited as the conversation was cleared is back in the box', async ({ page }) => {
+  const f = await opened(page, ...STORY, state('busy'));
+  await agent.outcome(null);
+  const t0 = Date.now();
+  await field(f).fill('then this');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
+  const id = (await agent.actions(t0))[0]?.['id'];
+  await agent.say(state('busy', { queue: [{ id, text: 'then this' }] }));
+  await expect(rows(f)).toHaveText(['Queuedthen this']);
+  // All at once, as the engine says it: the answer, and the next conversation, empty.
+  await agent.say(
+    { kind: 'outcome', re: id, ok: false, code: 'gone' },
+    { kind: 'start', epoch: 'fedcba9876543210', resumed: false, cut: false, can: ['send', 'queue', 'interrupt'], session: { ...SESSION, id: 'next' } },
+    { kind: 'ready' },
+  );
+  await expect(units(f)).toHaveCount(0);
+  await expect(field(f)).toHaveValue('then this');
+  await expect(f.locator('.lem-box-note')).toHaveText('Not sent: the conversation has ended');
+  await expect(rows(f)).toHaveCount(0);
 });
 
 test('copy, paste, find and keys in the box are the box\'s, with the terminal scrolled back beside it', async ({ page, browserName }) => {
