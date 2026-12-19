@@ -83,6 +83,10 @@ func testApp(app string) http.Handler {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		page(w, "XFO", "")
 	})
+	mux.HandleFunc("/isolated", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts")
+		page(w, "Isolated", "<input id=grab>")
+	})
 	mux.HandleFunc("/sandboxed", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms")
 		page(w, "Sandboxed", `<meta name=referrer content=unsafe-url>`+

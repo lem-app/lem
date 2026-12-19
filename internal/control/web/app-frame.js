@@ -272,9 +272,13 @@ function main() {
             // the keys in the app's page already, unless it did not land; and
             // a focus of the element now would be outside the act (and may
             // take them off the app's own field).
+            // By the content frame's window, never by its element: an element
+            // focused here is one Chromium takes the focus off when D hides
+            // this frame, and that puts the keys back in this window, unasked,
+            // which D counts as the app taking them.
             onFocus() {
                 if (!content.el) window.focus();
-                else if (!document.hasFocus() || document.activeElement !== content.el) content.el.focus();
+                else if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
             },
             async onSession(session) {
                 open = true;

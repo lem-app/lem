@@ -16,6 +16,7 @@ import {
   go,
   hostLog,
   open,
+  paneHead,
   resourceFrame,
   signIn,
   splitOpen,
@@ -387,6 +388,67 @@ test.describe('the keyboard stays where the user put it', () => {
     await expect(tab(page, RES.a1), 'grabs 11 s apart never added up').toHaveCount(0);
   });
 
+  test('an app that takes the keys as the user leaves the page: struck each time, closed by the third', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'Firefox refuses the grab into a hidden frame');
+    const w = await setup(page);
+    for (let i = 0; i < 3 && (await tab(page, RES.a1).count()) > 0; i++) {
+      await activate(page, RES.termA);
+      await go(page, `/machines/${RES.termA.machine}`);
+      // The third closes the app's tab: its frame goes with it.
+      await w.a1.evaluate(() => parent.focus()).catch(() => {});
+      await expect(notes(page).filter({ hasText: 'without a click from you' }).first(), 'the grab was not struck').toBeVisible();
+      await go(page, '/workspaces');
+    }
+    await expect(tab(page, RES.a1), 'the app is still open').toHaveCount(0);
+  });
+
+  // A press lasts no longer than the keys do: the app has its one press, then loads itself again,
+  // and from there takes the keys once, just after it is hidden.
+  test('an app pressed into once that reloads itself, then takes the keys at each leave, is closed', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'Firefox refuses the grab into a hidden frame');
+    const w = await setup(page);
+    await activate(page, RES.a1);
+    await w.a1.locator('#grab').click();
+    await activate(page, RES.termA);
+    await w.a1.evaluate(() => void setTimeout(() => location.reload(), 0));
+    await expect.poll(async () => await (await contentFrame(page, RES.a1)).locator('#grab').count()).toBe(0);
+    const app = await contentFrame(page, RES.a1);
+    for (let i = 0; i < 6 && (await tab(page, RES.a1).count()) > 0; i++) {
+      await activate(page, RES.termA);
+      await app.evaluate(() => {
+        const seen = new IntersectionObserver((e) => {
+          if (e.at(-1)?.isIntersecting !== false) return;
+          seen.disconnect();
+          parent.focus();
+        });
+        seen.observe(document.documentElement);
+      });
+      await go(page, `/machines/${RES.termA.machine}`);
+      await sleep(400);
+      await go(page, '/workspaces');
+    }
+    await expect(tab(page, RES.a1), 'the app is still open').toHaveCount(0);
+  });
+
+  test('an app the user pressed into that takes the keys again and again as they leave the page is closed', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'Firefox refuses the grab into a hidden frame');
+    const w = await setup(page);
+    await activate(page, RES.a1);
+    await w.a1.locator('#grab').click();
+    await w.a1.evaluate(() => addEventListener('blur', () => setInterval(() => parent.focus(), 10), { once: true }));
+    await go(page, `/machines/${RES.termA.machine}`);
+    await expect(notes(page).filter({ hasText: 'Lem closed your app' }).first()).toBeVisible();
+  });
+
+  test('an app that takes the keys as the user closes the pane beside it is struck', async ({ page }) => {
+    const w = await setup(page);
+    await paneHead(page, RES.termA).getByRole('button', { name: `More: ${RES.termA.label}` }).click();
+    await page.getByRole('menuitem', { name: 'Close pane', exact: true }).click();
+    await expect(tab(page, RES.termA)).toHaveCount(0);
+    await w.a1.evaluate(() => document.getElementById('grab')?.focus());
+    await expect(notes(page).filter({ hasText: 'without a click from you' }).first()).toBeVisible();
+  });
+
   test('the keys pushed into the shown terminal again and again: it is never closed or blamed', async ({ page }) => {
     const w = await setup(page);
     const iA = await frameIndex(page, RES.termA);
@@ -436,6 +498,49 @@ test.describe('what the user does still works', () => {
     await activate(page, RES.termA);
     expect((await type(w, 'pwd')).termA).toBe('pwd');
   });
+
+  for (const where of ['its page', 'a frame in its page', 'a sandboxed frame in its page', 'a page it isolates with a CSP sandbox'])
+    test(`leaving an app pressed into in ${where}, again and again: no note, the app stays open`, async ({ page }) => {
+      const w = await setup(page);
+      let at = w.a1;
+      if (where.includes('CSP')) {
+        const conn = w.a1.parentFrame()!;
+        await w.a1.evaluate(() => void setTimeout(() => (location.href = '/isolated'), 0));
+        await expect.poll(() => conn.childFrames()[0]?.url() ?? '').toContain('/isolated');
+        at = conn.childFrames()[0]!;
+        expect(await conn.evaluate(() => document.querySelector('iframe')?.contentDocument ?? null), 'the page is not isolated').toBeNull();
+      } else if (where.includes('frame')) {
+        await w.a1.evaluate((sandboxed) => {
+          const f = document.createElement('iframe');
+          if (sandboxed) f.setAttribute('sandbox', 'allow-scripts');
+          f.srcdoc = '<input id=grab>';
+          document.body.prepend(f);
+        }, where.includes('sandboxed'));
+        await expect.poll(() => w.a1.childFrames().length).toBe(1);
+        at = w.a1.childFrames()[0]!;
+      }
+      const entries = page.getByTestId('workspace-list-sidebar').locator('[data-ws-entry]');
+      const quiet = async () => {
+        // Past every late landing (the guard's LAND_MS).
+        await sleep(400);
+        await expect(notes(page), 'the app was struck for the user leaving').toHaveCount(0);
+      };
+      for (let i = 0; i < 3; i++) {
+        await activate(page, RES.a1);
+        await at.locator('#grab').click();
+        await go(page, `/machines/${RES.termA.machine}`);
+        await quiet();
+        await go(page, '/workspaces');
+        await activate(page, RES.a1);
+        await at.locator('#grab').click();
+        await entries.first().getByRole('button').first().click();
+        await quiet();
+        await entries.last().getByRole('button').first().click();
+      }
+      await expect(tab(page, RES.a1)).toHaveCount(1);
+      await activate(page, RES.termA);
+      expect((await type(w, 'pwd')).termA).toBe('pwd');
+    });
 
   test('presses on panes, a tab switch: the cover goes from the pane given the keys only; no note, the ring follows', async ({ page }) => {
     const w = await setup(page);
