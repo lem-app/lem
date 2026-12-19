@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, closeConnections, hostLog, pressChrome, resourceFrame, watchCsp } from '../lib/rt.ts';
+import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, pressChrome, resourceFrame, watchCsp } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view } from '../lib/agent.ts';
@@ -323,6 +323,10 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   await agent.say(state('waiting', { waiting_for: 'permission' }));
   await expect(f.getByText('Claude is asking something in the terminal')).toBeVisible();
   await expect(f.locator('.xterm')).toBeVisible();
+  // Where the question is, at the top of a screen with little on it, the bar is not.
+  const bar = async () => (await f.locator('.lem-agent-ask').boundingBox())?.y ?? 0;
+  const middle = ((await f.locator('.xterm').boundingBox())?.y ?? 0) + ((await f.locator('.xterm').boundingBox())?.height ?? 0) / 2;
+  expect(await bar()).toBeGreaterThan(middle);
   await page.keyboard.press('Enter');
   await page.keyboard.type('y');
   // Nor by any other way to the keys than a press: the window come back to, a panel closed, a
@@ -349,6 +353,14 @@ test('what only the terminal shows is answered there, and no key typed meanwhile
   await expect(f.getByText('Claude is asking something in the terminal')).toBeHidden();
   await page.keyboard.type('1');
   await expect.poll(() => typed(t0)).toBe('1');
+  await agent.say(state('busy'));
+  await expect.poll(() => layout(f)).toBe('agent');
+  // On a full screen it is at the end, and the bar over the oldest lines.
+  await hostPrint(RES.termA, 'line\r\n'.repeat(80) + ' > 1. Yes');
+  await expect(f.locator('.lem-test-rows')).toContainText('> 1. Yes');
+  await agent.say(state('waiting', { waiting_for: 'permission' }));
+  await expect.poll(() => layout(f)).toBe('asking');
+  expect(await bar()).toBeLessThan(middle);
   await agent.say(state('busy'));
   await expect.poll(() => layout(f)).toBe('agent');
   // An approval shown here has the way to the terminal on it.

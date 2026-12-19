@@ -49,6 +49,8 @@ body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) 
 }
 body[data-agent="both"] .lem-agent { right: 50%; border-right: 1px solid var(--ag-edge); }
 body[data-agent="asking"] .lem-agent { bottom: auto; }
+body[data-agent="asking"] .lem-agent-under { top: auto; bottom: 0; }
+body[data-agent="asking"].lem-keybar-on .lem-agent-under { bottom: var(--lem-keybar-space, 0px); }
 body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 
 /* column-reverse: it hangs from its end, and what is put in above moves nothing in sight. */

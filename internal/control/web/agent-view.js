@@ -12,8 +12,9 @@ import { AgentStream } from './agent-stream.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
-// lines: of a diff or an output, before "Show all".
-export const VIEW = Object.freeze({ first: 60, before: 10, more: 20, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, endWait: 1000 });
+// lines: of a diff or an output, before "Show all". under: what the ask bar and a phone's key
+// bar take at the end of the grid, and some.
+export const VIEW = Object.freeze({ first: 60, before: 10, more: 20, near: 2, far: 5, lines: 40, label: 200, both: 720, askWait: 300, under: 120, endWait: 1000 });
 export const LAYOUTS = Object.freeze(['agent', 'terminal', 'both']);
 const LAYOUT_KEY = 'lem.term.agent.v1';
 
@@ -214,6 +215,7 @@ class Lane {
 //   openLink(href, event) asks about a link that was pressed
 //   focusTerminal()       gives the terminal the keys, after a press
 //   grid(node)            whether it is of the terminal's grid
+//   bare(px)              whether the grid shows nothing in its last px
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
 export class AgentView {
@@ -351,7 +353,7 @@ export class AgentView {
     take(taken) {
         if (this.taken === taken) return;
         this.taken = taken;
-        // It lies over the top of the grid, so that asking resizes nothing: gone at the press.
+        // It lies over the grid, so that asking resizes nothing: gone at the press.
         if (this.layout === 'asking') this.ask.hidden = taken;
         this.host.laid();
     }
@@ -417,6 +419,9 @@ export class AgentView {
         this.ask.hidden = next === 'asking' ? this.taken : !this.asks;
         this.askOpen.hidden = next === 'both';
         if (next === was) return;
+        // Over what is not the question: a dialog is the last thing on the screen, so the bar is
+        // under it where there is room, and else over the oldest lines.
+        if (next === 'asking') this.pane.classList.toggle('lem-agent-under', this.host.bare(VIEW.under));
         // Leaving the terminal: what lies over its grid goes with it.
         if (next === 'agent') this.host.leaveTerminal();
         // Asked before the terminal is hidden, which takes the keys from it.

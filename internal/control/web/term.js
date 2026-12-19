@@ -3789,6 +3789,15 @@ function terminal(frame, trip, early) {
                     copy: (text) => copyText(text),
                     focusTerminal: () => focusGrid(),
                     grid: (node) => el.contains(node) || hv.contains(node),
+                    bare: (px) => {
+                        const b = term.buffer.active;
+                        const n = Math.ceil(px / (el.clientHeight / term.rows));
+                        for (let y = Math.max(0, term.rows - n); y < term.rows; y++) {
+                            const line = b.getLine(b.viewportY + y);
+                            for (let x = 0; x < term.cols; x++) if ((line?.getCell(x)?.getChars() ?? '').trim() !== '') return false;
+                        }
+                        return true;
+                    },
                     leaveTerminal: () => {
                         if (menuOpen()) closeMenu();
                         closeHistory(false);
