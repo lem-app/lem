@@ -366,8 +366,9 @@ func Catalogue() []byte {
 	w("one outcome: ok once the agent has taken it, or the code of why it was not done: `invalid`,\n")
 	w("`unsupported` (not in can, or a message that begins with `/`), `gone` (that epoch is over, or no turn\n")
 	w("runs), `busy` (%d wait already, or the agent takes none), `stopped` (the user stopped the agent in the\n", MaxAgentWaits)
-	w("terminal, and it takes no message from elsewhere until one is typed there) or `failed`. `unknown`, or a\n")
-	w("start that is not resumed or the stream's end before the outcome, leaves open whether it was. Control\n")
+	w("terminal, and it takes no message from elsewhere until one typed there starts a turn) or `failed`.\n")
+	w("`unknown`, or a start that is not resumed or the stream's end before the outcome, leaves open whether it\n")
+	w("was. Control\n")
 	w("characters but tab and newline are left out of a text. A line that is no action, or an id given\n")
 	w("before, resets `invalid_argument`.\n")
 

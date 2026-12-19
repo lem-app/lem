@@ -131,9 +131,6 @@ func (sub *Sub) Do(line []byte) error {
 	if sub.err != nil {
 		return sub.err
 	}
-	if _, waits := sub.waits[a.ID]; waits {
-		return ErrAction
-	}
 	s := h.terms[sub.term].shown()
 	if s != nil {
 		if _, seen := s.link.seen[a.ID]; seen {

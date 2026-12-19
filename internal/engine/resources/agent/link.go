@@ -24,8 +24,9 @@ import (
 // engine is bounded, and past the bound the link is dropped and made anew.
 //
 // The plugin is told {"t":"linked","n":N} and {"t":"unlinked"}, and answers each linked with
-// {"t":"begin","n":N,…}: what it sent for an earlier link is dropped here. In between it is told {"t":"do",…}, an action of
-// the page's, as the engine wrote it, and {"t":"alive"}, so that it can tell a helper that hangs.
+// {"t":"begin","n":N,…}: what it sent for an earlier link is dropped here. In between
+// it is told {"t":"do",…}, an action of the page's, as the engine wrote it, and {"t":"alive"}, so
+// that it can tell a helper that hangs.
 type Link struct {
 	Socket string
 	// Between two tries, doubled up to Max. 0 is a second and thirty.
