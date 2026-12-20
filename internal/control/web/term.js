@@ -1623,7 +1623,7 @@ export const ROWS_FILES = ['./rows.js', './draw.js', './draw-cells.js', './draw-
     './draw-dom.js', './draw-text.js', './draw-input.js'];
 
 // The agent view's files, asked for at once, and only where the engine offers its stream.
-export const AGENT_FILES = ['./agent-view.js', './agent-stream.js', './agent-box.js', './markdown.js'];
+export const AGENT_FILES = ['./agent-view.js', './agent-stream.js', './agent-box.js', './agent-decide.js', './markdown.js'];
 
 // Tag 4's payload: cols u16, rows u16.
 export function resizePayload(cols, rows) {

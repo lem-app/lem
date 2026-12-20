@@ -187,3 +187,49 @@ body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-b
 }
 /* The app's field: its surface and its input's line. The terminal's look keeps the box's own. */
 body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent-box { --lem-agent-lift: var(--ag-lift); --lem-agent-line: var(--ag-control); }
+
+/*
+ * What the agent asks, laid on the message box: never taller than half of what is in sight above
+ * a phone's keyboard, and scrolled within, so that neither the question nor the box is covered.
+ */
+.lem-agent-decide {
+    flex: none; box-sizing: border-box; width: 100%; max-width: 820px; margin: 0 auto; padding: 0 12px;
+    max-height: calc(var(--lem-agent-room, 100vh) * 0.5); display: flex; flex-direction: column; overflow: hidden; overflow-wrap: anywhere;
+}
+.lem-agent-decide[hidden] { display: none; }
+.lem-agent-decide-card { display: flex; flex-direction: column; min-height: 0; margin: 8px 0; padding: 12px; border: 1px solid var(--ag-mute); border-radius: 8px; background: var(--ag-fill); }
+/* The answer stays in reach however long what is asked: what is above it scrolls. */
+.lem-agent-decide-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.lem-agent-decide-row {
+    flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; padding: 6px 0;
+    background: var(--ag-fill);
+}
+.lem-agent-decide-row button, .lem-agent-option {
+    min-height: 36px; padding: 0 14px; border: 1px solid var(--ag-mute); border-radius: 6px; background: none; font-size: 14px !important; font-weight: 600 !important;
+}
+.lem-agent-decide .lem-agent-allow { border-color: var(--ag-blue); background: color-mix(in srgb, var(--lem-agent-blue) 22%, var(--lem-agent-bg)); }
+.lem-agent-decide button:disabled { opacity: 0.5; cursor: default; }
+.lem-agent-decide-options { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.lem-agent-option { display: block; max-width: 100%; padding: 6px 12px; text-align: left; white-space: pre-wrap; unicode-bidi: plaintext; }
+.lem-agent-option[aria-pressed="true"] { border-color: var(--ag-blue); background: color-mix(in srgb, var(--lem-agent-blue) 22%, var(--lem-agent-bg)); }
+.lem-agent-option-about { margin: 2px 0 0 2px; color: var(--ag-mute); font-size: 13px; white-space: pre-wrap; unicode-bidi: plaintext; }
+.lem-agent-decide-more { flex: 1 1 auto; align-self: center; color: var(--ag-mute); font-size: 13px; }
+/* A card in the place of another shows that it is new, for the moment its buttons wait. */
+.lem-agent-decide-new { animation: lem-agent-decide-new 1s ease-out; }
+@keyframes lem-agent-decide-new { from { border-color: var(--ag-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lem-agent-blue) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .lem-agent-decide-new { animation: none; } }
+.lem-agent-decide-other, .lem-agent-decide-comment {
+    box-sizing: border-box; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--ag-edge); border-radius: 6px;
+    background: var(--lem-agent-bg); color: var(--ag-fg); font: 16px/1.4 -apple-system, system-ui, sans-serif; resize: vertical;
+}
+.lem-agent-decide-status { color: var(--ag-mute); font-size: 13px; }
+.lem-agent-decide-status:empty { display: none; }
+@media (pointer: coarse) { .lem-agent-decide-row button, .lem-agent-option { min-height: 44px; } }
+
+/* In the panel nothing of a plan scrolls sideways, where a yes would not see it. */
+.lem-agent-decide .lem-md pre { overflow-x: visible; }
+.lem-agent-decide .lem-md pre code { white-space: pre-wrap; width: auto; min-width: 0; overflow-wrap: anywhere; }
+.lem-agent-decide .lem-md-table { overflow-x: visible; }
+.lem-agent-decide .lem-md table { table-layout: fixed; width: 100%; overflow-wrap: anywhere; }
+/* What the panel asks, folded in the conversation to its first line. */
+.lem-agent-deciding .lem-agent-unit[data-state="open"] > :not(:first-child, .lem-agent-answer-there) { display: none; }

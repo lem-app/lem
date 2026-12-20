@@ -543,12 +543,15 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 | delta | seq, id, text | more of message id |
 | tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
 | result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
+| question | seq, id, at, tool, state, questions, answers?, by? | what the agent asks the person about its call of tool id: questions is a list of `{question,header,multi,options}`, each option `{label,description}`; state `open`, `answered` or `gone`; answers, once answered, the labels or words given to each question, by its words; by `terminal` or `lem` |
+| approval | seq, id, at, tool, name, input?, reason, state, choices, plan?, by?, cut? | whether the agent may make its call of tool id, as name and input: state `open`, `allowed`, `denied` or `gone`; choices of `allow` and `deny`; plan, Markdown, when it is a plan. One that cannot be shown whole, its input past 64 KiB (a plan's included) or nested deeper than 32, is cut, without the input, and offers `deny` alone; its plan is kept up to 128 KiB. An open one sent again under its id asks the same, or the link ends |
 | state | seq, status, waiting_for?, model?, mode?, context?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; mode is the permission mode by the agent's name for it; context is `{used,max}`, the tokens of the last request and of the window, used possibly above max; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
 | commands | seq, commands | the last one counts: the slash commands the session has, each `{name,description}`, at most 1000 |
 | choices | seq, models, modes | the last one counts: the models and permission modes the session takes, each `{name,label}`, at most 64 of each |
 | outcome | re, ok, code? | of the page's action re, once |
 
-A message or tool takes the place of the one with its id. seq grows within an epoch; `from` is the
+A message, tool, question or approval takes the place of the one with its id; a question or approval
+that is no longer open stays so. seq grows within an epoch; `from` is the
 epoch and a seq up to which the page has everything, and is answered by what changed since. What
 comes before ready is in the order of the conversation and not of seq, so it counts only once ready
 has come: a page cut off before that opens without from. A message's text is cut
@@ -568,6 +571,8 @@ acted.
 | send | id, epoch, text, files? | a message: it starts a turn, or goes into the one that runs |
 | queue | id, epoch, text, files? | a message that waits for the end of the turn that runs, and has no outcome until then |
 | interrupt | id, epoch | stops the turn that runs |
+| decide | id, epoch, approval, allow, comment? | answers an open approval, with words for the agent when it is not allowed |
+| decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has |
 
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
@@ -579,6 +584,10 @@ typed, and nothing is sent. The check keeps guests from handing the agent files 
 paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
 agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
 given each path on a line of its own after the message's text.
+
+decide is the terminal owner's alone: anyone else's is `unsupported`, and their start's can never names it. The
+agent's own dialog in the terminal stays open beside it, and the first answer counts: an answer after
+the other, or for a card that is not open, is `gone`.
 
 Who may is asked anew for each. An action is done once or not at all, never again by itself, and has
 one outcome: ok once the agent has taken it, or the code of why it was not done: `invalid`,

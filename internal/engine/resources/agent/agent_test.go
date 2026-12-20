@@ -164,7 +164,7 @@ type page struct {
 }
 
 func (r *rig) page(term, epoch string, seq uint64) *page {
-	p := &page{r.t, r.hub.Subscribe(term, epoch, seq)}
+	p := &page{r.t, r.hub.Subscribe(term, epoch, seq, true)}
 	r.t.Cleanup(p.sub.Close)
 	return p
 }

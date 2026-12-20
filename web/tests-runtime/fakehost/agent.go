@@ -261,8 +261,12 @@ func (s *session) agentData(st *stream, flags uint16, payload []byte) {
 
 // Why the engine would take no such action, whatever the spec answers with.
 func (a *agentState) refuses(do map[string]any) string {
-	members := map[string]int{"send": 4, "queue": 4, "interrupt": 3}
+	members := map[string]int{"send": 4, "queue": 4, "interrupt": 3, "decide": 5}
 	n, known := members[str(do, "do")]
+	// An approval's answer may have words with it.
+	if _, words := do["comment"]; words && str(do, "do") == "decide" {
+		n = 6
+	}
 	if text := strings.TrimSpace(str(do, "text")); !known || len(do) != n || str(do, "epoch") == "" || (n == 4 && text == "") {
 		return "invalid"
 	}

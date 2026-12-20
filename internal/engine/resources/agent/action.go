@@ -33,7 +33,7 @@ var ErrAction = errors.New("agent: not an action")
 // The codes of an outcome that say the action was not done. Only the last leaves it open.
 var refusals = []string{"invalid", "unsupported", "gone", "busy", "stopped", "failed", "unknown"}
 
-var actions = []string{"send", "queue", "interrupt"}
+var actions = []string{"send", "queue", "interrupt", "decide"}
 
 // What a session may say it takes beside its actions: "attach", files named in a message.
 var takes = append(actions[:len(actions):len(actions)], "attach")
@@ -45,6 +45,14 @@ type action struct {
 	Text string `json:"text,omitempty"`
 	// Files already on the machine that go with the message, each by its absolute path.
 	Files []string `json:"files,omitempty"`
+
+	// decide: an approval allowed or not, with words for the agent when it is not; or a question's
+	// answers, by the question's words.
+	Approval string              `json:"approval,omitempty"`
+	Allow    *bool               `json:"allow,omitempty"`
+	Comment  string              `json:"comment,omitempty"`
+	Question string              `json:"question,omitempty"`
+	Answers  map[string][]string `json:"answers,omitempty"`
 
 	// The session the page showed as it was asked for.
 	epoch string
@@ -81,7 +89,13 @@ func parseAction(line []byte) (a action, code string, err error) {
 	}
 	a.Do = do
 	want := 3
-	if do != "interrupt" {
+	switch do {
+	case "interrupt":
+	case "decide":
+		if want, ok = decision(m, &a); !ok {
+			return a, "invalid", nil
+		}
+	default:
 		want = 4
 		if raw, there := m["files"]; there {
 			want = 5
@@ -118,6 +132,46 @@ func paths(raw json.RawMessage) ([]string, bool) {
 	return list, true
 }
 
+// decision reads what a decide says, and how many members it has with that.
+func decision(m map[string]json.RawMessage, a *action) (want int, ok bool) {
+	str := func(raw json.RawMessage) (s string, ok bool) {
+		return s, len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &s) == nil
+	}
+	if raw, there := m["approval"]; there {
+		a.Approval, ok = str(raw)
+		allow := string(m["allow"])
+		if !ok || !validID(a.Approval) || allow != "true" && allow != "false" {
+			return 0, false
+		}
+		yes := allow == "true"
+		a.Allow = &yes
+		raw, there := m["comment"]
+		if !there {
+			return 5, true
+		}
+		words, ok := str(raw)
+		if a.Comment = typed(words); !ok || strings.TrimSpace(a.Comment) == "" || len(a.Comment) > maxText {
+			return 0, false
+		}
+		return 6, true
+	}
+	a.Question, ok = str(m["question"])
+	var answers map[string][]string
+	if !ok || !validID(a.Question) || json.Unmarshal(m["answers"], &answers) != nil || len(answers) == 0 || len(answers) > maxQuestions {
+		return 0, false
+	}
+	a.Answers = map[string][]string{}
+	for q, said := range answers {
+		if len(said) == 0 || len(said) > maxOptions+1 {
+			return 0, false
+		}
+		for _, s := range said {
+			a.Answers[q] = append(a.Answers[q], typed(s))
+		}
+	}
+	return 5, true
+}
+
 // typed is a message as a keyboard could have written it. Anything else that controls a terminal
 // is left out: pasted with the rest, it shows nowhere, and Claude Code draws the message in one.
 func typed(s string) string {
@@ -148,10 +202,14 @@ func (l *link) remember(id string) {
 	}
 }
 
-// Do hands one action of the page's to the session it names, if that is still the one shown. It
+// Do hands one action of the page's on, with the rights the page was opened with.
+func (sub *Sub) Do(line []byte) error { return sub.DoAs(line, sub.owner) }
+
+// DoAs hands one action of the page's to the session it names, if that is still the one shown. It
 // is written to that session's link once or not at all, and is answered by one outcome, unless
-// the page is sent a new start first: whether it was done is then not known.
-func (sub *Sub) Do(line []byte) error {
+// the page is sent a new start first: whether it was done is then not known. owner is whether the
+// one who asks now is the terminal's owner, who alone decides.
+func (sub *Sub) DoAs(line []byte, owner bool) error {
 	a, code, err := parseAction(line)
 	if err != nil {
 		return err
@@ -177,10 +235,15 @@ func (sub *Sub) Do(line []byte) error {
 	}
 	switch {
 	case code != "":
+	// Whatever the page shows: a guest is refused before anything of the session is looked at.
+	case a.Do == "decide" && !owner:
+		code = "unsupported"
 	case s == nil || s.epoch != a.epoch:
 		code = "gone"
 	case !oneOf(a.Do, s.can...), len(a.Files) > 0 && !oneOf("attach", s.can...):
 		code = "unsupported"
+	case a.Do == "decide" && s.undecidable(a) != "":
+		code = s.undecidable(a)
 	case len(sub.waits) >= maxWaits:
 		code = "busy"
 	default:
@@ -195,6 +258,32 @@ func (sub *Sub) Do(line []byte) error {
 	}
 	sub.answer(outcome{Re: a.ID, Code: code})
 	return nil
+}
+
+// undecidable is why decision a cannot be passed on, "" when it can: it answers a card of this
+// session's that is still open, with one of the choices that card offers. Anything else, an id
+// of another kind of item included, is no card any more.
+func (s *session) undecidable(a action) string {
+	id := a.Approval + a.Question
+	it := s.byID[id]
+	kind := "approval"
+	if a.Question != "" {
+		kind = "question"
+	}
+	if it == nil || it.ev.Kind != kind || it.ev.State != "open" {
+		return "gone"
+	}
+	if kind == "question" {
+		if !it.ev.answersOK(a.Answers) {
+			return "invalid"
+		}
+		return ""
+	}
+	// The agent takes words only with a refusal.
+	if *a.Allow && (a.Comment != "" || !oneOf("allow", it.ev.Choices...)) || !*a.Allow && !oneOf("deny", it.ev.Choices...) {
+		return "unsupported"
+	}
+	return ""
 }
 
 func (sub *Sub) answer(o outcome) {
