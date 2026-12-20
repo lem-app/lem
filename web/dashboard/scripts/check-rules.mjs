@@ -20,7 +20,13 @@
 //      React's error-message links, Tailwind's licence comment, the
 //      `https://a${core}` template that builds app origins, and
 //      http://localhost, the device's own address that a localhost link in a
-//      terminal opens on when the user asks for it there.
+//      terminal opens on when the user asks for it there. One more, in one
+//      form only: the pattern, its dots escaped, that says a browser's push
+//      endpoint is at https://web.push.apple.com (PUSH_ENDPOINT). The page
+//      never connects there, and its content security policy forbids it: the
+//      pattern is compared with the address the browser's own push
+//      subscription gives. The same address written as a URL is refused, and
+//      so is the pattern of any other host.
 //   5. testonly: no build reaches a test-only file (TEST_ONLY: the
 //      *.test.ts(x) files and the src/test-*.ts(x) helpers). CI plans the
 //      dashboard check alone for a change to them (scripts/ci-paths.sh), so
@@ -56,6 +62,9 @@ import { dirname, join, normalize, relative } from 'node:path';
 const CSS_ENTRIES = ['src/index.css', 'src/theme.css'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-admin', '.git']);
 const ORIGINS_ALLOWED = new Set(['www.w3.org', 'react.dev', 'tailwindcss.com', 'a', 'localhost']);
+// The push service's origin as a pattern writes it, each dot behind the
+// backslashes of however many string literals it sits in, up to its path.
+const PUSH_ENDPOINT = /https:\/\/web\\+\.push\\+\.apple\\+\.com\//g;
 const NOTICES = ['react', 'react-jsx-runtime', 'react-dom', 'react-dom-client', 'scheduler'];
 const OFF_RULES = ['@typescript-eslint/no-explicit-any', '@typescript-eslint/no-non-null-assertion'];
 
@@ -137,7 +146,7 @@ export function checkOrigins(root) {
   const failures = [];
   const dist = join(root, 'dist');
   for (const f of walk(dist)) {
-    const text = readFileSync(join(dist, f), 'latin1');
+    const text = readFileSync(join(dist, f), 'latin1').replace(PUSH_ENDPOINT, '');
     for (const m of text.matchAll(/https?:\/\/([a-zA-Z0-9.-]+)/g))
       if (!ORIGINS_ALLOWED.has(m[1] ?? '')) failures.push(`dist/${f} references ${m[0]}`);
   }
@@ -317,7 +326,9 @@ function selfTest() {
     'dist/assets/index.js': notices.join('x();\n'),
     'dist/__lem/tab/assets/tab.js': notices.join('x();\n'),
     'dist-admin/assets/admin.js': notices.join('x();\n'),
-    'dist/index.js': 'x="http://www.w3.org/2000/svg";y=`https://a${core}`;z="https://react.dev/errors/1"',
+    'dist/index.js':
+      'x="http://www.w3.org/2000/svg";y=`https://a${core}`;z="https://react.dev/errors/1";' +
+      'p="^https://web\\\\.push\\\\.apple\\\\.com/[a-z]+$";q=/^https:\\/\\/web\\.push\\.apple\\.com\\//',
     'index.html': '<script type="module" src="/src/main.tsx"></script>\n',
     'src/main.tsx': "import { a } from '@/lib/a';\nimport('./lazy');\n",
     'src/lib/a.ts': "export { b } from './b';\n",
@@ -339,6 +350,12 @@ function selfTest() {
     ['tsc', { Dockerfile: 'CMD ["sh", "-c", "pnpm exec tsc --noEmit; pnpm exec eslint ."]\n' }],
     ['origins', { 'dist/assets/x.js': 'fetch("https://cdn.example.com/x.js")' }],
     ['origins', { 'dist/index.html': '<link href="http://fonts.googleapis.com/css">' }],
+    // The push service's address as a URL the page could use is no pattern.
+    ['origins', { 'dist/assets/x.js': 'fetch("https://web.push.apple.com/abc")' }],
+    // Any other push host, written the same way, and a host that only begins like the one.
+    ['origins', { 'dist/assets/x.js': 'p="^https://fcm\\\\.googleapis\\\\.com/"' }],
+    ['origins', { 'dist/assets/x.js': 'p="^https://api\\\\.push\\\\.apple\\\\.com/"' }],
+    ['origins', { 'dist/assets/x.js': 'p="^https://web\\\\.push\\\\.apple\\\\.com\\\\.evil\\\\.example/"' }],
     ['notices', { 'dist/assets/index.js': 'x();\n' }],
     ['notices', { 'dist/__lem/tab/assets/tab.js': 'x();\n' }],
     ['notices', { 'dist-admin/assets/admin.js': 'x();\n' }],
