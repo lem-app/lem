@@ -180,5 +180,10 @@ body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-b
     --lem-agent-fg: var(--ag-fg); --lem-agent-bg: var(--ag-bg); --lem-agent-ring: var(--ag-ring);
     --lem-agent-font: var(--ag-font); --lem-agent-size: var(--ag-size);
 }
+/* A rule written against the terminal's colours by name draws in the view's own. */
+.lem-agent, .lem-agent-bar {
+    --lem-agent-bg: var(--ag-bg); --lem-agent-text: var(--ag-fg); --lem-agent-green: var(--ag-green);
+    --lem-agent-red: var(--ag-red); --lem-agent-blue: var(--ag-blue);
+}
 /* The app's field: its surface and its input's line. The terminal's look keeps the box's own. */
 body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent-box { --lem-agent-lift: var(--ag-lift); --lem-agent-line: var(--ag-control); }

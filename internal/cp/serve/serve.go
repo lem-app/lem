@@ -234,6 +234,10 @@ func Refusal(w http.ResponseWriter) {
 }
 
 func contentType(name string) string {
+	// Not in every Go's own table, and a font served as anything else is refused by nosniff.
+	if path.Ext(name) == ".woff2" {
+		return "font/woff2"
+	}
 	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
 		return t
 	}

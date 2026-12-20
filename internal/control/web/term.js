@@ -1237,7 +1237,7 @@ export const AGENT_LOOK = Object.freeze({ scheme: 'light', size: 14, mono: false
 const AGENT_SCHEMES = ['light', 'dark', 'terminal'];
 function agentLookOf(a) {
     if (a === undefined) return AGENT_LOOK;
-    if (a === null || typeof a !== 'object' || Object.keys(a).some((k) => !(k in AGENT_LOOK))) return null;
+    if (a === null || typeof a !== 'object' || Object.keys(a).some((k) => !Object.hasOwn(AGENT_LOOK, k))) return null;
     const { scheme, size, mono } = a;
     if (!AGENT_SCHEMES.includes(scheme) || !Number.isInteger(size) || size < 12 || size > 20 || typeof mono !== 'boolean') return null;
     return { scheme, size, mono };

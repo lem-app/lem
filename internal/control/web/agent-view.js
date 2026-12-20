@@ -416,7 +416,13 @@ export class AgentView {
     // Any colour or font is one the page has checked (term.js lookOf); each goes into a property,
     // none into style text. The app's light and dark are agent.css's own; the terminal's colours
     // are set whatever the scheme, for the one that draws in them.
-    look({ theme, agent, fontFamily }) {
+    // Given a theme alone (a caller that knows only the terminal's colours), the Agent view's own
+    // look stays as it was last given.
+    look(l) {
+        const given = l?.theme !== undefined;
+        const theme = given ? l.theme : l;
+        if (given) this.agentLook = { agent: l.agent, fontFamily: l.fontFamily };
+        const { agent, fontFamily } = this.agentLook ?? { agent: { scheme: 'light', size: 14, mono: false }, fontFamily: '' };
         const set = (k, v) => document.body.style.setProperty(`--lem-agent-${k}`, v);
         document.body.dataset['agentLook'] = agent.scheme;
         set('size', `${agent.size}px`);

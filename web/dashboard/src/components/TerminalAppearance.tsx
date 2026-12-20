@@ -379,7 +379,8 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
         onClick={() => {
           setOtherOpen(false);
           setOther('');
-          onChange(DEFAULT_PREFS);
+          // The Agent view's choice is its own section's: this resets the terminal's look only.
+          onChange({ ...DEFAULT_PREFS, agent: value.agent });
         }}
       >
         Reset to default

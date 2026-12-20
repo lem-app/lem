@@ -3,8 +3,8 @@
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { prefsNow, resetLookStore } from '@/runtime/term-look';
-import { AppearancePanel } from './TerminalAppearance';
+import { DEFAULT_PREFS, prefsNow, resetLookStore, savedPrefs, savePrefs } from '@/runtime/term-look';
+import { AppearancePanel, AppearanceSettings } from './TerminalAppearance';
 
 afterEach(() => {
   cleanup();
@@ -49,5 +49,16 @@ describe('the Appearance panel', () => {
     panel();
     expect(screen.getByLabelText('Line height').getAttribute('aria-valuetext')).toBe('1.00');
     expect(screen.getByLabelText('Padding').getAttribute('aria-valuetext')).toBe('4 px');
+  });
+});
+
+describe('the terminal appearance in Settings', () => {
+  it("Reset to default resets the terminal only, and keeps the Agent view's choice", () => {
+    const agent = { theme: 'dark' as const, size: 18, mono: true };
+    savePrefs({ ...DEFAULT_PREFS, theme: 'dracula', agent });
+    render(<AppearanceSettings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
+    expect(savedPrefs()).toEqual({ ...DEFAULT_PREFS, agent });
+    localStorage.clear();
   });
 });
