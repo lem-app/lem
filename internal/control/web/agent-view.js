@@ -205,8 +205,9 @@ const WORD_NODES = 12000;
 
 const CUT = 'Shortened here. The terminal has all of it.';
 
-// Who wrote a user's message is not known, only where: so it is named by that.
-const WHO = { terminal: 'From the terminal', lem: 'From Lem', other: 'From elsewhere' };
+// Over a user's message this page did not send, while someone else may type here: it may be
+// theirs. Who wrote it is not known, so it says only what this page knows.
+const NOT_MINE = 'Not sent from this page';
 // This page's sends still looked for: a few at most, the oldest let go first.
 const SENDING_MAX = 8;
 
@@ -355,13 +356,13 @@ export class AgentView {
         this.placing = 0;
         // A message carries where it was written, not by whom: a guest who may type writes from a
         // Lem page and in the terminal as the owner does. So while someone else may type here,
-        // "You" is only for the words this page sent (sending, until the session's copy comes
-        // back), the ids of those copies in mine; others, and this page's own after a reload, are
-        // named by where they came from.
+        // only the words this page sent (sending, until the session's copy comes back; the ids of
+        // those copies in mine) go unmarked; every other, and this page's own after a reload, says
+        // it was not sent from this page.
         this.sending = [];
         this.mine = new Set();
         // Whether someone else may type here. Until the dashboard says so, every user message is
-        // this user's own, as it is in a terminal nobody else types in.
+        // this user's own, as it is in a terminal nobody else types in, and carries no mark.
         this.others = false;
         this.restTimer = 0;
         this.layout = null;
@@ -1190,7 +1191,11 @@ export class AgentView {
             unit.el.append(...(who === null ? [] : [who]), body);
             unit.form = { body, who };
         }
-        if (unit.form.who !== null) unit.form.who.textContent = !this.others || this.mine.has(item.id) ? 'You' : (WHO[item.source] ?? WHO.other);
+        if (unit.form.who !== null) {
+            const theirs = this.others && !this.mine.has(item.id);
+            unit.form.who.hidden = !theirs;
+            unit.form.who.textContent = theirs ? NOT_MINE : '';
+        }
         unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         // The user's own words are as typed, never read as Markdown.
         this.grow(unit, unit.form.body, item.text, () => (user ? plainWords() : this.newWords()));

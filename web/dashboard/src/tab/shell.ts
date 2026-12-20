@@ -9,6 +9,7 @@ import { ProblemError } from '@/api/client';
 import { SignalingSocket } from '@/api/signaling';
 import type { InventoryItem, PresenceResponse, TabMeResponse, TabShare } from '@/api/types';
 import { SCHEMA } from '@/api/wire';
+import { marksOthers, typistFact, type TypistFact } from '@/lib/agent-others';
 import { PresenceStore } from '@/lib/presence-store';
 import { plain } from '@/lib/sharing';
 import { ResourceConnection } from '@/runtime/connection';
@@ -150,10 +151,19 @@ export function sharesFor(
   return p.shares ?? [];
 }
 
-// Whether someone other than this tab's user may type in its terminal: the owner, to a guest; to
-// the owner, a guest of an active share that may type, as the tab's presence names them.
-export function othersTypeIn(me: Pick<TabMeResponse, 'share_id'>, shares: readonly TabShare[]): boolean {
-  return me.share_id !== undefined || shares.some((s) => s.role === 'terminal.typist');
+// What the owner's tab's presence says of its terminal, by the dashboard's rule: a presence that
+// was not read is not known.
+export function presenceFact(p: Pick<PresenceResponse, 'shares' | 'typist_connected'> | null): TypistFact {
+  if (p === null) return 'unknown';
+  return typistFact(
+    p.typist_connected,
+    (p.shares ?? []).some((s) => s.role === 'terminal.typist'),
+  );
+}
+
+// Whether this tab's Agent view marks the messages it did not send.
+export function othersTypeIn(me: Pick<TabMeResponse, 'share_id'>, fact: TypistFact): boolean {
+  return marksOthers(me.share_id !== undefined, fact);
 }
 
 // Held to the wire schema here, as the frame will hold it.
@@ -184,6 +194,8 @@ export class TabShell {
   copy: ProgramCopy | null = null;
   presence: PresenceStore | null = null;
   shares: readonly TabShare[] = [];
+  // Of the owner's tab's terminal; none until its presence is first read.
+  private fact: TypistFact = 'none';
   readonly session: TabSession;
   private socket: SignalingSocket | null = null;
   private readonly listeners = new Set<() => void>();
@@ -228,8 +240,13 @@ export class TabShell {
       JSON.stringify(l.map((s) => [s.id, s.grantee_id, s.grantee_name ?? '']));
     if (key(next) === key(this.shares)) return;
     this.shares = next;
-    if (this.me?.kind === 'terminal') this.host?.agentOthers(othersTypeIn(this.me, next));
     for (const fn of [...this.shareListeners]) fn();
+  }
+
+  private setFact(next: TypistFact): void {
+    if (next === this.fact) return;
+    this.fact = next;
+    if (this.me?.kind === 'terminal') this.host?.agentOthers(othersTypeIn(this.me, next));
   }
 
   // Only a share the tab's own presence named; the CP refuses any other.
@@ -388,8 +405,15 @@ export class TabShell {
       this.copy.set(me.machine_id, me.copy);
     }
     const read = async () => {
-      const p = await this.session.presence();
+      let p: PresenceResponse;
+      try {
+        p = await this.session.presence();
+      } catch (e) {
+        this.setFact(presenceFact(null));
+        throw e;
+      }
       this.setShares(sharesFor(me, p));
+      this.setFact(presenceFact(p));
       return p;
     };
     this.presence = new PresenceStore({ machinePresence: read, sharedPresence: read }, me.user_id);
@@ -411,7 +435,7 @@ export class TabShell {
     };
     this.rearm = rearm;
     this.host = host;
-    if (me.kind === 'terminal') host.agentOthers(othersTypeIn(me, this.shares));
+    if (me.kind === 'terminal') host.agentOthers(othersTypeIn(me, this.fact));
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,
@@ -479,6 +503,7 @@ export class TabShell {
     this.presence?.close();
     this.presence = null;
     this.setShares([]);
+    this.fact = 'none';
     this.copy?.close();
     this.copy = null;
   }

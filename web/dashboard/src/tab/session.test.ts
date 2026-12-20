@@ -6,7 +6,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
-import type { TabSessionRequest, TabShare } from '@/api/types';
+import type { ShareItem, TabSessionRequest, TabShare } from '@/api/types';
+import type { Loaded } from '@/app-context';
+import { othersType } from '@/components/workspace/AgentOthers';
 import { originCore } from '@lem/runtime/lem-label.js';
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { Landing } from './address';
@@ -25,6 +27,7 @@ import {
   frameOriginFor,
   pathFits,
   othersTypeIn,
+  presenceFact,
   sharesFor,
   waitWords,
 } from './shell';
@@ -552,6 +555,12 @@ describe("Stop sharing in the owner's tab", () => {
     id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S2',
     grantee_id: 'u_01JDX5Q0Z8K3M4N5P6R7S8T9U3',
   };
+  const CAROL_ITEM = {
+    id: CAROL.id,
+    machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA',
+    resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA',
+    role: 'terminal.typist',
+  } as ShareItem;
 
   it("takes shares in the owner's own tab only, never in a guest's, whatever the answer holds", () => {
     expect(sharesFor({}, { shares: [BOB, CAROL] })).toEqual([BOB, CAROL]);
@@ -559,11 +568,43 @@ describe("Stop sharing in the owner's tab", () => {
     expect(sharesFor({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' }, { shares: [BOB] })).toEqual([]);
   });
 
-  it('tells the frame someone else may type: a guest always; the owner with a typing share only', () => {
-    expect(othersTypeIn({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' }, [])).toBe(true);
-    expect(othersTypeIn({}, [])).toBe(false);
-    expect(othersTypeIn({}, [{ ...BOB, role: 'terminal.viewer' }])).toBe(false);
-    expect(othersTypeIn({}, [{ ...BOB, role: 'terminal.viewer' }, CAROL])).toBe(true);
+  it('tells the frame someone else may have typed: a guest always; the owner once a typist connected', () => {
+    const guest = { share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' };
+    expect(othersTypeIn(guest, presenceFact({ typist_connected: false }))).toBe(true);
+    // A share that may type nobody has used: nothing marked; used, even after it ended: marked.
+    expect(othersTypeIn({}, presenceFact({ shares: [CAROL], typist_connected: false }))).toBe(false);
+    expect(othersTypeIn({}, presenceFact({ typist_connected: true }))).toBe(true);
+    expect(
+      othersTypeIn(
+        {},
+        presenceFact({ shares: [{ ...BOB, role: 'terminal.viewer' }], typist_connected: false }),
+      ),
+    ).toBe(false);
+    // Not said (an older control plane): as before, a typing share marks; not read: marked.
+    expect(othersTypeIn({}, presenceFact({}))).toBe(false);
+    expect(othersTypeIn({}, presenceFact({ shares: [{ ...BOB, role: 'terminal.viewer' }] }))).toBe(false);
+    expect(othersTypeIn({}, presenceFact({ shares: [{ ...BOB, role: 'terminal.viewer' }, CAROL] }))).toBe(
+      true,
+    );
+    expect(othersTypeIn({}, presenceFact(null))).toBe(true);
+  });
+
+  it('follows the dashboard: the same answers give the same marks', () => {
+    for (const [connected, live] of [
+      [undefined, false],
+      [undefined, true],
+      [false, true],
+      [true, false],
+    ] as const) {
+      const shares = live ? [CAROL] : [];
+      const owned: Loaded<ShareItem[]> = {
+        state: 'ok',
+        value: [{ ...CAROL_ITEM, typist_connected: connected, state: live ? 'active' : 'revoked' }],
+      };
+      expect(othersTypeIn({}, presenceFact({ shares, typist_connected: connected }))).toBe(
+        othersType(false, owned, CAROL_ITEM.machine_id, CAROL_ITEM.resource),
+      );
+    }
   });
 
   it('revokes the one share it is given, signed, and refuses one its presence did not name', async () => {

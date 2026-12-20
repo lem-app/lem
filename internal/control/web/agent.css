@@ -112,6 +112,8 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 /* No height, but a place: what is drawn and what is in sight goes by where each one is. */
 .lem-agent-unit.lem-agent-empty { visibility: hidden; height: 0; margin: 0; padding: 0; overflow: hidden; }
 .lem-agent-who { color: var(--ag-mute); font-size: calc(var(--ag-size) - 2px); font-weight: 600; }
+/* The user's own words stand at the right, apart from what the agent says. */
+.lem-agent-unit[data-role="user"] { box-sizing: border-box; width: fit-content; max-width: 85%; margin-left: auto; }
 .lem-agent-plain { white-space: pre-wrap; unicode-bidi: plaintext; }
 .lem-agent .lem-md { --lem-md-link: var(--ag-blue); }
 .lem-agent .lem-md > :last-child { margin-bottom: 0; }

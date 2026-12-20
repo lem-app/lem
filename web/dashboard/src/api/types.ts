@@ -295,6 +295,8 @@ export interface ShareItem {
   email?: string;
   addressed?: boolean;
   joined_notice?: boolean;
+  /** The owner's list only: a guest has connected under this terminal share while it let them type. */
+  typist_connected?: boolean;
   owner_id: string;
   owner_name: string;
   owner_email?: string;
@@ -355,6 +357,8 @@ export interface PresenceResponse {
   online: boolean;
   attached_by: PresenceEntry[];
   shares?: TabShare[];
+  /** The owner's own tab only: a guest has connected under a share of its terminal while it let them type. */
+  typist_connected?: boolean;
 }
 
 export interface TabShare {

@@ -40,6 +40,10 @@ func ReaderSQL(r *Reader) *sql.DB { return r.db }
 
 func MachineNoticesSQL() string { return machineNoticesSQL }
 
+func TypistConnectedSQL() string { return typistConnectedSQL }
+
+func TypistConnectedOnSQL() string { return typistConnectedOnSQL }
+
 func Migrate(ctx context.Context, db *sql.DB, steps []Migration) error {
 	m := make([]migration, len(steps))
 	for i, s := range steps {
