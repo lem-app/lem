@@ -9,30 +9,48 @@ export function readoutAsked(search: string): boolean {
   return new URLSearchParams(search).get('readout') === 'keyboard';
 }
 
-const span = (el: Element | null): string => {
-  if (el === null) return 'none';
-  const r = el.getBoundingClientRect();
-  return `${Math.round(r.top)}..${Math.round(r.bottom)}`;
-};
+type Span = readonly [number, number];
+interface Seen {
+  now: number;
+  old: Span;
+  cur: Span;
+}
 
-export function keyboardReadoutText(win: Window = window): string {
+function numbers(win: Window): Record<string, number> {
   const doc = win.document;
   const v = win.visualViewport;
-  const frames = [...doc.querySelectorAll('iframe')]
-    .filter((f) => f.getBoundingClientRect().height > 0)
-    .map(span)
-    .join(' ');
-  const n = Math.round;
-  const chrome = doc.querySelector('[data-chrome]') === null ? 'here' : 'away';
-  const view =
-    v === null
-      ? 'vv none'
-      : `vv h ${n(v.height)} top ${n(v.offsetTop)} page ${n(v.pageTop)} scale ${v.scale.toFixed(2)}`;
+  const end = (el: Element | null | undefined) => el?.getBoundingClientRect().bottom ?? NaN;
+  const frame = [...doc.querySelectorAll('iframe')].find((f) => f.getBoundingClientRect().height > 0);
+  return {
+    inner: win.innerHeight,
+    scroll: win.scrollY,
+    vvh: v?.height ?? NaN,
+    vvtop: v?.offsetTop ?? NaN,
+    shell: end(doc.querySelector('#root > div')),
+    panes: end(doc.querySelector('[data-testid="panes"]')),
+    top: frame?.getBoundingClientRect().top ?? NaN,
+    end: end(frame),
+  };
+}
+
+// Each number with the least and the most it has been in the last five to ten seconds: what moves
+// for one key press and comes back is gone between two looks at a clock, and what the keyboard did
+// as it came up is forgotten by the time a key is pressed.
+export function keyboardReadoutText(seen: ReadonlyMap<string, Seen>, win: Window = window): string {
+  const doc = win.document;
+  const n = (k: string): string => {
+    const s = seen.get(k);
+    if (s === undefined) return '?';
+    const min = Math.min(s.old[0], s.cur[0]);
+    const max = Math.max(s.old[1], s.cur[1]);
+    return min === max ? `${s.now}` : `${s.now} (${min}..${max})`;
+  };
   return [
-    `page inner ${win.innerHeight} client ${doc.documentElement.clientHeight} scroll ${n(win.scrollY)}`,
-    view,
-    `shell ${span(doc.querySelector('#root > div'))} chrome ${chrome}`,
-    `panes ${span(doc.querySelector('[data-testid="panes"]'))} frames ${frames === '' ? 'none' : frames}`,
+    `page inner ${n('inner')} scroll ${n('scroll')}`,
+    `vv h ${n('vvh')} top ${n('vvtop')} scale ${(win.visualViewport?.scale ?? 1).toFixed(2)}`,
+    `shell end ${n('shell')} chrome ${doc.querySelector('[data-chrome]') === null ? 'here' : 'away'}`,
+    `panes end ${n('panes')}`,
+    `frame ${n('top')} to ${n('end')}`,
     `focus ${doc.activeElement?.tagName ?? 'none'}`,
   ].join('\n');
 }
@@ -47,10 +65,26 @@ export function keyboardReadout(win: Window = window): void {
     'font:11px/1.3 ui-monospace,Menlo,monospace;white-space:pre',
   ].join(';');
   win.document.body.append(out);
+  const seen = new Map<string, Seen>();
+  let turned = win.performance.now();
+  const look = () => {
+    const at = win.performance.now();
+    const turn = at - turned >= 5000;
+    if (turn) turned = at;
+    for (const [k, raw] of Object.entries(numbers(win))) {
+      if (Number.isNaN(raw)) continue;
+      const now = Math.round(raw);
+      const was = seen.get(k) ?? { now, old: [now, now], cur: [now, now] };
+      const old = turn ? was.cur : was.old;
+      const cur: Span = turn ? [now, now] : [Math.min(now, was.cur[0]), Math.max(now, was.cur[1])];
+      seen.set(k, { now, old, cur });
+    }
+    win.requestAnimationFrame(look);
+  };
+  look();
   const draw = () => {
-    out.textContent = keyboardReadoutText(win);
+    out.textContent = keyboardReadoutText(seen, win);
   };
   draw();
-  // The numbers that matter change without an event the page is told of: looked at on a clock.
   win.setInterval(draw, 250);
 }

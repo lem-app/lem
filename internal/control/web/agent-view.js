@@ -242,31 +242,62 @@ function keyboardReadout(pane, scroller, box) {
     let presses = [];
     let out = null;
     let timer = 0;
-    let most = 0;
-    const span = (el) => {
-        const r = el.getBoundingClientRect();
-        return `${Math.round(r.top)}..${Math.round(r.bottom)}`;
+    let frame = 0;
+    // Each number with the least and the most it has been in the last five to ten seconds, looked
+    // at every frame: a box that shows for one key press moves or hides between two looks at a
+    // clock, and what the keyboard did as it came up is forgotten by the time a key is pressed.
+    let seen = new Map();
+    let turned = 0;
+    const look = (at) => {
+        const v = window.visualViewport;
+        const p = pane.getBoundingClientRect();
+        const b = box.getBoundingClientRect();
+        const now = {
+            inner: innerHeight, scroll: scrollY, vvh: v?.height ?? NaN, vvtop: v?.offsetTop ?? NaN,
+            pane: p.bottom, top: b.top, end: b.bottom, below: parseInt(pane.style.getPropertyValue('--lem-agent-below'), 10) || 0,
+        };
+        const turn = at - turned >= 5000;
+        if (turn) turned = at;
+        for (const [k, raw] of Object.entries(now)) {
+            if (Number.isNaN(raw)) continue;
+            const n = Math.round(raw);
+            const was = seen.get(k) ?? { old: [n, n], cur: [n, n] };
+            const old = turn ? was.cur : was.old;
+            const cur = turn ? [n, n] : [Math.min(n, was.cur[0]), Math.max(n, was.cur[1])];
+            seen.set(k, { now: n, old, cur });
+        }
+        frame = requestAnimationFrame(look);
+    };
+    const n = (k) => {
+        const s = seen.get(k);
+        if (s === undefined) return '?';
+        const min = Math.min(s.old[0], s.cur[0]);
+        const max = Math.max(s.old[1], s.cur[1]);
+        return min === max ? `${s.now}` : `${s.now} (${min}..${max})`;
     };
     const draw = () => {
-        const v = window.visualViewport;
-        const below = pane.style.getPropertyValue('--lem-agent-below');
-        most = Math.max(most, parseInt(below, 10) || 0);
+        const b = box.getBoundingClientRect();
+        // What a press in the middle of the box would land on: something lying over it shows here.
+        const over = b.height === 0 ? null : document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
         out.textContent = [
-            `frame inner ${innerHeight} client ${document.documentElement.clientHeight} scroll ${Math.round(scrollY)}`,
-            v ? `vv h ${Math.round(v.height)} top ${Math.round(v.offsetTop)} page ${Math.round(v.pageTop)} scale ${v.scale.toFixed(2)}` : 'vv none',
-            `pane ${span(pane)} box ${span(box)}`,
-            `below ${below} most ${most}px room ${pane.style.getPropertyValue('--lem-agent-room')}`,
-            `focus ${document.activeElement?.tagName ?? 'none'}`,
+            `frame inner ${n('inner')} scroll ${n('scroll')}`,
+            `vv h ${n('vvh')} top ${n('vvtop')} scale ${(window.visualViewport?.scale ?? 1).toFixed(2)}`,
+            `pane end ${n('pane')}`,
+            `box ${n('top')} to ${n('end')}`,
+            `below ${n('below')} room ${pane.style.getPropertyValue('--lem-agent-room')}`,
+            `layout ${document.body.dataset.agent ?? 'none'} focus ${document.activeElement?.tagName ?? 'none'}`,
+            `over ${over === null ? 'nothing' : `${over.tagName}.${over.classList[0] ?? ''}`}`,
         ].join('\n');
     };
     scroller.addEventListener('pointerdown', (e) => {
         if (!e.isTrusted) return;
-        const now = performance.now();
-        presses = [...presses.filter((t) => now - t < 2000), now];
+        const at = performance.now();
+        presses = [...presses.filter((t) => at - t < 2000), at];
         if (presses.length < 5) return;
         presses = [];
         if (out !== null) {
             clearInterval(timer);
+            cancelAnimationFrame(frame);
             out.remove();
             out = null;
             return;
@@ -276,9 +307,10 @@ function keyboardReadout(pane, scroller, box) {
         out.style.cssText = 'position:fixed;top:48px;left:8px;z-index:20;margin:0;padding:4px 6px;border-radius:4px;'
             + 'background:rgba(0,0,0,.8);color:#fff;font:11px/1.3 ui-monospace,Menlo,monospace;pointer-events:none;white-space:pre';
         document.body.append(out);
-        most = 0;
+        seen = new Map();
+        turned = performance.now();
+        look(turned);
         draw();
-        // The numbers that matter change without an event of this page's: looked at on a clock.
         timer = setInterval(draw, 250);
     });
 }
