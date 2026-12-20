@@ -182,3 +182,28 @@ test('sanitizeText drops what the text format refuses and cuts at a character bo
     assert.equal(sanitizeText('ab\u{1f600}', 5), 'ab');
     assert.equal(sanitizeText('', 5), '');
 });
+
+test('a body without an envelope and a lone type are checked at the newest version, as Go checks them', () => {
+    // The contract file says version 1; a member or alternative of a later version is valid here.
+    const contract = Object.freeze({
+        version: 1,
+        max_depth: 4,
+        types: {
+            either: { one_of: [{ type: 'integer' }, { since: 2, type: 'string' }] },
+        },
+        channels: {
+            http: {
+                max_bytes: 1024,
+                messages: {
+                    body: { fields: { a: { type: 'integer' }, b: { since: 2, type: 'boolean' } }, optional: ['b'] },
+                },
+            },
+        },
+    });
+    assert.equal(validate(contract, 'http', 'body', { a: 1, b: true }), 'body');
+    assert.equal(validate(contract, 'http', 'body', { a: 1 }), 'body');
+    assert.throws(() => validate(contract, 'http', 'body', { a: 1, b: 1 }), WireError);
+    assert.equal(validateType(contract, 'either', 'x'), 'either');
+    assert.equal(validateType(contract, 'either', 3), 'either');
+    assert.throws(() => validateType(contract, 'either', true), WireError);
+});
