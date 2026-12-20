@@ -16,18 +16,24 @@ import (
 	"github.com/lem-app/lem/internal/protocol"
 )
 
-// The resource side asks for the owner's own typing permit by itself, whatever the streams'
-// router let through, and ends a reading with the connection it came over.
-func TestAgentIsOpenedForTheOwnerAlone(t *testing.T) {
+// The resource side asks for a typing permit by itself, the owner's or a guest's, whatever the
+// streams' router let through, and ends a reading with the connection it came over.
+func TestAgentIsOpenedForThoseWhoType(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	e.m.cfg.AgentView = func() bool { return true }
 	id := e.createTerminal("one")
-	if e.grantShare(shrB, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+	watcher := protocol.Principal{Issuer: owner.Issuer, Subject: "u_watcher", Tenant: owner.Tenant}
+	if e.grantShare(shrA, id, watcher.Subject, protocol.RoleTerminalViewer, time.Hour, "Wim").State != resource.OpSucceeded ||
+		e.grantShare(shrB, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
 		t.Fatal("share.grant")
 	}
 	for name, l := range map[string]*fakeLease{
-		"a guest who may type":    e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach),
+		"a guest who watches":     e.guestLease(watcher, shrA, trm(id), protocol.ActTerminalView),
+		"one asking to type":      e.guestLease(watcher, shrA, trm(id), protocol.ActTerminalAttach),
+		"by another's share":      e.guestLease(watcher, shrB, trm(id), protocol.ActTerminalAttach),
+		"a typing guest's view":   e.guestLease(guest, shrB, trm(id), protocol.ActTerminalView),
+		"a guest by no share":     e.guestLease(guest, "", trm(id), protocol.ActTerminalAttach),
 		"the owner by a share":    e.guestLease(owner, shrB, trm(id), protocol.ActTerminalAttach),
 		"the owner's view permit": e.lease(trm(id), protocol.ActTerminalView),
 		"another terminal's":      e.lease(trm(resource.NewID(resource.PrefixTerminal, time.Now())), protocol.ActTerminalAttach),
@@ -36,16 +42,46 @@ func TestAgentIsOpenedForTheOwnerAlone(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	l := e.lease(trm(id), protocol.ActTerminalAttach)
-	sub, err := e.m.openAgent(l, trm(id), "", 0)
+	for name, l := range map[string]*fakeLease{
+		"the owner":            e.lease(trm(id), protocol.ActTerminalAttach),
+		"a guest who may type": e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach),
+	} {
+		sub, err := e.m.openAgent(l, trm(id), "", 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		l.end()
+		select {
+		case <-sub.Done():
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the reading outlived its connection", name)
+		}
+	}
+}
+
+// Planted: a guest's share is taken back with the stream still open and nobody told yet. The
+// next action is refused.
+func TestAgentGuestActionNeedsTheShare(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	if o := e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace"); o.State != resource.OpSucceeded {
+		t.Fatal(o.Error)
+	}
+	p, err := e.m.openAgent(e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.end()
-	select {
-	case <-sub.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the reading outlived its connection")
+	defer p.Close()
+	if err := p.Do([]byte("no action")); err != agent.ErrAction {
+		t.Fatalf("before: %v", err)
+	}
+	if err := e.m.RevokeShares([]string{shrA}, e.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Do([]byte("no action")); resource.CodeOf(err) != resource.ErrNotFound {
+		t.Fatalf("after: %v", err)
 	}
 }
 

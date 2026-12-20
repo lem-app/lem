@@ -991,8 +991,8 @@ export function synAgentSetup(payload) {
     }
 }
 
-// The SYN reply of the owner's typing attachment says this page may open the "agent" stream, what a
-// coding agent in this terminal says. A guest's never does.
+// The SYN reply of a typing attachment, a guest's too, says this page may open the "agent" stream,
+// what a coding agent in this terminal says. A view's never does.
 export function synAgent(payload) {
     try {
         const v = JSON.parse(new TextDecoder().decode(payload));

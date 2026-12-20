@@ -528,10 +528,10 @@ and counted in unnamed. At most 2000 names and 512 KiB in all: past either, more
 a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
 SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
-coding agent that runs in the terminal, for the same permit only and only where the terminal's SYN
-reply said `"agent":true`, which it says whether or not one runs. The engine answers `{"v":1}`; its
-DATs are then one run of bytes, JSON objects of at most 1024 KiB each on a line of its own, and a DAT may
-end anywhere in one.
+coding agent that runs in the terminal, for a permit to type in it, the owner's or a guest's, and
+only where the terminal's SYN reply said `"agent":true`, which it says whether or not one runs. The
+engine answers `{"v":1}`; its DATs are then one run of bytes, JSON objects of at most 1024 KiB each on
+a line of its own, and a DAT may end anywhere in one.
 
 | `kind` | Members | |
 |---|---|---|
@@ -551,7 +551,7 @@ has come: a page cut off before that opens without from. A message's text is cut
 at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is then true); of a session
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
-account has no agent view resets `not_found`, an open stream too.
+owner's account has no agent view resets `not_found`, an open stream too.
 
 The page's DATs are one run of bytes the same way, each line an action of at most 256 KiB with
 exactly these members. id is the page's own, 1 to 64 of `A-Z a-z 0-9 _ - . :`, with at least 64 random

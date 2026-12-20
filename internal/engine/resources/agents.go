@@ -49,12 +49,25 @@ func (m *Manager) terminalOf(ctx context.Context, pid int) (string, error) {
 	return id, nil
 }
 
-// HasAgents says whether pages of the owner's may ask for a terminal's agent.
+// HasAgents says whether pages that may type in a terminal may ask for its agent.
 func (m *Manager) HasAgents() bool { return m.agentView() }
 
-// OpenAgent opens the reading of terminal ref's agent for the owner's typing permit, from what
-// the page was last sent. Anyone else, a guest who may type included, is refused as if the
-// terminal did not exist, and so is everyone while the switch is off.
+// admitAgent admits a typing permit of terminal ref, the owner's own or a guest's: who may type
+// there already has the agent's whole conversation and its prompt. A guest who may only watch
+// does not, and is refused.
+func (m *Manager) admitAgent(l lease, ref protocol.Ref) error {
+	g, live := l.Grant()
+	_, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
+	if err == nil && g.Principal == m.cfg.Owner && g.Via != "" {
+		err = resource.NotFound()
+	}
+	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
+	return err
+}
+
+// OpenAgent opens the reading of terminal ref's agent for a permit to type in it, from what the
+// page was last sent. Anyone else is refused as if the terminal did not exist, and so is
+// everyone while the switch of the machine's owner is off.
 func (m *Manager) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (*AgentPage, error) {
 	return m.openAgent(l, ref, epoch, seq)
 }
@@ -63,7 +76,7 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 	if !m.agentView() {
 		return nil, resource.NotFound()
 	}
-	if err := m.admitOwner(l, ref); err != nil {
+	if err := m.admitAgent(l, ref); err != nil {
 		return nil, err
 	}
 	sub := m.agents.Subscribe(ref.ID, epoch, seq)
@@ -97,7 +110,7 @@ func (p *AgentPage) Do(line []byte) error {
 	if !p.m.agentView() {
 		return resource.NotFound()
 	}
-	if err := p.m.admitOwner(p.l, p.ref); err != nil {
+	if err := p.m.admitAgent(p.l, p.ref); err != nil {
 		return err
 	}
 	return p.Sub.Do(line)
