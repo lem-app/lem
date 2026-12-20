@@ -36,4 +36,5 @@ const (
 	MaxAgentCommands = 1000
 	MaxAgentChoices  = 64
 	MaxAgentAbout    = 1024
+	MaxAgentName     = 256
 )

@@ -29,7 +29,7 @@ const (
 	maxInput   = wire.MaxAgentInput
 	maxPatch   = wire.MaxAgentInput
 	maxID      = 128
-	maxName    = 256
+	maxName    = wire.MaxAgentName
 	maxField   = 4096
 	maxSession = wire.MaxAgentSession
 	maxItems   = wire.MaxAgentItems
@@ -281,6 +281,11 @@ func (e *Event) check() error {
 	if !ok || e.At < 0 || e.Agent != "" && !validID(e.Agent) || !rest.empty() {
 		return errEvent
 	}
+	// A list is sent on whole and never cut, and the encoder writes some characters longer than
+	// they came (U+2028 as six bytes): one that would go to a page past a line is refused here.
+	if (e.Kind == "commands" || e.Kind == "choices") && len(encode(e))+seqRoom > MaxLine {
+		return errEvent
+	}
 	return nil
 }
 
@@ -290,6 +295,9 @@ func (e *Event) empty() bool {
 		e.Status == "" && e.WaitingFor == "" && e.Model == "" && e.Mode == "" && e.Context == nil && e.Queue == nil &&
 		e.Commands == nil && e.Models == nil && e.Modes == nil
 }
+
+// What the number the engine gives an event adds to its line, at most.
+const seqRoom = len(`,"seq":18446744073709551615`)
 
 // The largest count of tokens taken as one: beyond any context window there is, and exact in a
 // page's numbers.

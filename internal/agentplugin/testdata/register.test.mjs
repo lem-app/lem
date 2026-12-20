@@ -13,10 +13,13 @@ async function claude(o = {}) {
   // A module of its own a session, as each has in Claude Code.
   const { register } = await import(`../claude/lem-agent/hooks/register.js?${++loaded}`)
   // A hook may be given a matcher before it.
-  register((name, ...a) => { hooks[name] = a.at(-1) })
+  register((name, ...a) => {
+    if (o.refuse && o.refuse.includes(name)) throw new Error(`no such event: ${name}`)
+    hooks[name] = a.at(-1)
+  })
   const pieces = []
   let read
-  const c = { submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
+  const c = { lists: 0, submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
   c.say = p => (read ? (read(p), (read = null)) : pieces.push(p))
   c.hear = m => c.say({ stream: 'stdout', text: JSON.stringify(m) + '\n' })
   const $ = {
@@ -39,7 +42,7 @@ async function claude(o = {}) {
     },
     prompt: { submit: a => (c.submitted.push(a), c.submits(a)) },
     turn: { abort: async a => { c.aborted.push(a.turnId); if (c.noAbort) throw new Error('no turn is running') } },
-    command: { list: async () => c.commands },
+    command: { list: async () => (c.lists++, c.listing ? c.listing.then(() => c.commands) : c.commands) },
     config: { list: async () => c.config },
     state: { get: async ref => (assert.deepEqual(ref, { plugin: 'engine', key: 'mode' }), { value: c.mode, version: 1 }) },
     session: {
@@ -754,4 +757,50 @@ test('an older Claude without these says nothing of them', async () => {
   await c.start()
   await c.link()
   assert.deepEqual(c.events().map(e => e.kind), ['state'])
+})
+
+// Planted: an older Claude Code that knows none of these events; slices 1 and 2 work as before.
+test('a Claude that refuses the newer hooks still has the rest of the mod', async () => {
+  const c = await claude({ refuse: ['state.set', 'config.set', 'command.run'] })
+  steering(c)
+  await c.start()
+  await c.link()
+  assert.deepEqual(c.events().filter(e => e.kind !== 'state').map(e => e.kind), ['commands', 'choices'])
+  await c.run('session.append', { door: 'prompt', uuid: 'u9', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text: 'do it' }] } })
+  c.hear({ t: 'do', conv: 1, do: { do: 'send', id: 'a1', text: 'hello' } })
+  await settled()
+  assert.deepEqual(c.submitted, [{ text: 'hello', asUser: true, wait: false }])
+  assert.ok(c.sent.some(m => m.t === 'outcome' && m.re === 'a1' && m.ok))
+  assert.ok(c.events().some(e => e.kind === 'message' && e.id === 'u9'))
+})
+
+test('one look at a time, and one more for all asked during it', async () => {
+  const c = await claude()
+  steering(c)
+  await c.start()
+  await c.link()
+  const before = c.lists
+  let go
+  c.listing = new Promise(r => { go = r })
+  c.commands = [{ name: 'first', description: '' }]
+  for (let i = 0; i < 5; i++) await c.run('command.run', { command: 'x', args: '' }, { text: '' })
+  await settled()
+  assert.equal(c.lists - before, 1)
+  c.commands = [{ name: 'last', description: '' }]
+  go()
+  await settled()
+  assert.equal(c.lists - before, 2)
+  // The newest list is the one that stands.
+  assert.deepEqual(c.events().filter(e => e.kind === 'commands').at(-1).commands, [{ name: 'last', description: '' }])
+})
+
+test('a list measured as it goes on the line', async () => {
+  const c = await claude()
+  steering(c)
+  // Each character is written as six on the line.
+  c.commands = Array.from({ length: 1000 }, (_, i) => ({ name: 'n' + i, description: '\u0001'.repeat(300) }))
+  await c.start()
+  await c.link()
+  const line = JSON.stringify(c.sent.find(m => m.event && m.event.kind === 'commands'))
+  assert.ok(Buffer.byteLength(line) <= 512 * 1024 + 4096, `${Buffer.byteLength(line)} bytes`)
 })

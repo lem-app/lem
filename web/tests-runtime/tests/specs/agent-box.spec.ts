@@ -427,7 +427,7 @@ test('only what the session takes is shown', async ({ page }) => {
 const READ_ONLY = { can: ['send', 'queue', 'interrupt'], choices: CHOICES, state: { ...IDLE, mode: 'auto', context: { used: 76000, max: 200000 } } };
 
 test('with nothing to set, model, mode and context are statuses', async ({ page }) => {
-  const { can, state } = READ_ONLY;
+  const { state } = READ_ONLY;
   const b = await mountBox(page, READ_ONLY);
   const bar = page.locator('.lem-box-bar');
   await expect(bar).toContainText('Opus 5.5');
@@ -442,7 +442,6 @@ test('with nothing to set, model, mode and context are statuses', async ({ page 
   await b.update({ state: { ...state, mode: 'plan', model: 'claude-sonnet-5-5' } });
   await expect(bar).toContainText('Sonnet 5.5');
   await expect(bar).toContainText('Plan');
-  expect(can).not.toContain('set');
 });
 
 test('with nothing to set, the bar is one row on a phone', async ({ browser, browserName }) => {

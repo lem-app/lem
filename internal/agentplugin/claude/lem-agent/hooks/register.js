@@ -526,8 +526,30 @@ function hasAfresh($) {
   })
 }
 
-// has reads what the session has now and sends what changed.
-async function has($) {
+// has looks at what the session has, one look at a time: one asked for during a look is made
+// once after it, so no older reading is sent after a newer one.
+let looked = null
+let again = false
+function has($) {
+  if (looked) {
+    again = true
+    return looked
+  }
+  looked = (async () => {
+    try {
+      do {
+        again = false
+        await look($)
+      } while (again)
+    } finally {
+      looked = null
+    }
+  })()
+  return looked
+}
+
+// look reads what the session has now and sends what changed.
+async function look($) {
   if (!live) return
   const [commands, rows, mode, usage, model] = await Promise.all([
     soft(() => $.command.list()), soft(() => $.config.list()), soft(() => $.state.get({ plugin: 'engine', key: 'mode' })),
@@ -566,7 +588,8 @@ function commandsOf(list) {
     const name = named(c && c.name)
     if (!name || out.length >= MAX_COMMANDS) continue
     const description = typeof c.description === 'string' ? c.description.slice(0, MAX_ABOUT) : ''
-    size += bytes(name) + bytes(description) + 32
+    // As it goes on the line: escaping can make it longer than its characters.
+    size += bytes(JSON.stringify({ name, description })) + 1
     if (size > MAX_COMMANDS_SIZE) break
     out.push({ name, description })
   }
@@ -711,23 +734,39 @@ export function register(on) {
     return next(e)
   })
 
+  // A Claude Code that does not know one of these refuses it; the rest of the mod goes on, and
+  // the look every 15 s sees the change.
   // The permission mode changed: by Shift+Tab, a command, a plan's end. Its name must be written
   // here as it is: Claude lists what a mod reads of its own.
-  on('state.set', { plugin: 'engine', key: 'mode' }, ($, e, next) => {
-    $.clock.after(0, () => quiet(() => has($)))
-    return next(e)
-  })
+  // Each is called as a statement of its own: Claude reads the module and refuses an on() whose
+  // value is passed on.
+  try {
+    on('state.set', { plugin: 'engine', key: 'mode' }, ($, e, next) => {
+      quiet(() => $.clock.after(0, () => quiet(() => has($))))
+      return next(e)
+    })
+  } catch {
+    // Seen at the next look.
+  }
 
   // A model chosen with /model or in /config; a command may also add commands or change a list.
-  on('config.set', async ($, e, next) => {
-    const r = await next(e)
-    quiet(() => has($))
-    return r
-  })
+  try {
+    on('config.set', async ($, e, next) => {
+      const r = await next(e)
+      quiet(() => has($))
+      return r
+    })
+  } catch {
+    // Seen at the next look.
+  }
 
-  on('command.run', async ($, e, next) => {
-    const r = await next(e)
-    quiet(() => has($))
-    return r
-  })
+  try {
+    on('command.run', async ($, e, next) => {
+      const r = await next(e)
+      quiet(() => has($))
+      return r
+    })
+  } catch {
+    // Seen at the next look.
+  }
 }

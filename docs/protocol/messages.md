@@ -542,7 +542,7 @@ JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end an
 | delta | seq, id, text | more of message id |
 | tool | seq, id, at, name, input?, state, agent?, cut? | a tool's call: state `writing`, `running`, `done`, `failed`, `refused` or `stopped` |
 | result | seq, id, state, text, patch?, cut? | of tool id, with its new state; patch is a list of `{oldStart,oldLines,newStart,newLines,lines}` |
-| state | seq, status, waiting_for?, model?, mode?, context?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; mode is the permission mode by the agent's name for it; context is `{used,max}`, the tokens of the last request and of the window; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
+| state | seq, status, waiting_for?, model?, mode?, context?, queue? | the last one counts: status `idle`, `busy` or `waiting`, then for `permission`, `input` or `dialog`; mode is the permission mode by the agent's name for it; context is `{used,max}`, the tokens of the last request and of the window, used possibly above max; queue is what waits for the turn's end, `{id,text}` by the action that brought it, its text's beginning alone |
 | commands | seq, commands | the last one counts: the slash commands the session has, each `{name,description}`, at most 1000 |
 | choices | seq, models, modes | the last one counts: the models and permission modes the session takes, each `{name,label}`, at most 64 of each |
 | outcome | re, ok, code? | of the page's action re, once |
@@ -552,7 +552,7 @@ epoch and a seq up to which the page has everything, and is answered by what cha
 comes before ready is in the order of the conversation and not of seq, so it counts only once ready
 has come: a page cut off before that opens without from. A message's text is cut
 at 128 KiB, a result's at 64 KiB and a tool's input left out past 64 KiB (cut is then true); a name or label is
-at most 256 bytes and a command's description 1 KiB; of a session
+at most 256 bytes and a command's description 1 KiB, and a list is refused whole past a line; of a session
 the engine keeps 8192 KiB and 4000 items, in memory only. A page with more than 4096 KiB waiting for it is reset
 `unavailable`. Everything in an event is the agent's own text, to be drawn as text. An engine whose
 owner's account has no agent view resets `not_found`, an open stream too.

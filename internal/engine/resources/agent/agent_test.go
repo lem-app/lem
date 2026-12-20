@@ -360,6 +360,7 @@ func TestMalformedEndsTheLink(t *testing.T) {
 		"choice of no name":     event(`{"kind":"choices","models":[],"modes":[{"name":"","label":"x"}]}`),
 		"long label":            event(`{"kind":"choices","models":[{"name":"a","label":"` + strings.Repeat("a", maxName+1) + `"}],"modes":[]}`),
 		"choice member":         event(`{"kind":"choices","models":[{"name":"a","label":"a","set":true}],"modes":[]}`),
+		"a list past a line":    event(`{"kind":"commands","commands":[` + strings.Repeat(`{"name":"a","description":"`+strings.Repeat("\u2028", maxAbout/3)+`"},`, 700) + `{"name":"a","description":""}]}`),
 	} {
 		c := r.link(begin, event(`{"kind":"tool","id":"tool","name":"Bash","state":"running"}`), msg("msg", "x", false), live)
 		r.linked()
@@ -465,6 +466,13 @@ func TestCommandsAndChoices(t *testing.T) {
 	if ctx := got[2]["context"].(map[string]any); got[2]["mode"] != "plan" || ctx["used"] != float64(76000) || ctx["max"] != float64(200000) {
 		t.Fatalf("state: %v", got[2])
 	}
+	// A request may hold more than the window says, as a compaction is on its way.
+	c.say(event(`{"kind":"state","status":"idle","context":{"used":300000,"max":200000}}`))
+	if m := p.next(); m["context"].(map[string]any)["used"] != float64(300000) {
+		t.Fatalf("used above max: %v", m)
+	}
+	c.say(event(`{"kind":"state","status":"idle","model":"claude-opus-5-5","mode":"plan","context":{"used":76000,"max":200000}}`))
+	p.next()
 	// An empty list says there are none, and replaces what came before.
 	c.say(event(`{"kind":"commands","commands":[]}`))
 	if m := p.next(); m["kind"] != "commands" || m["commands"] == nil || len(m["commands"].([]any)) != 0 {
