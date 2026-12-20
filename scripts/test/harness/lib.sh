@@ -34,6 +34,8 @@ mkdir -p "$BIN" "$FAKE"
 cat >"$BIN/git" <<'EOF'
 #!/usr/bin/env bash
 [ "$*" = "rev-parse --show-toplevel" ] && { echo /work/repo; exit 0; }
+# go-test.sh's gofmt check: no Go files in the fake repository.
+[ "${1:-}" = ls-files ] && exit 0
 echo "fake git: $*" >&2; exit 1
 EOF
 # The fake docker answers from files in $FAKE, logs every call (removals as
