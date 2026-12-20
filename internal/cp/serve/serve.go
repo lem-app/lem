@@ -6,6 +6,7 @@ package serve
 
 import (
 	"bytes"
+	"errors"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -65,16 +66,28 @@ type Server struct {
 	dashCSP string
 	frameD  string
 	splice  *strings.Replacer
-	// The runtime's files as the release holds them, before any splice: the manifest's hashes.
-	raw      map[string][32]byte
-	manifest []byte
+	// The list ManifestPath serves, or why there is none.
+	manifest    []byte
+	manifestErr error
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
 
 func New(o Options) (*Server, error) {
-	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, raw: map[string][32]byte{},
-		frameD: o.PublicOrigin}
+	s, err := newServer(o)
+	if err != nil {
+		return nil, err
+	}
+	if o.DashboardDir == "" || o.RuntimeDir == "" {
+		s.manifestErr = errors.New("this control plane serves no dashboard or no frame runtime")
+	} else {
+		s.manifest, s.manifestErr = s.deployedManifest()
+	}
+	return s, nil
+}
+
+func newServer(o Options) (*Server, error) {
+	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, frameD: o.PublicOrigin}
 	if o.RuntimeDir != "" {
 		if err := s.loadRuntime(); err != nil {
 			return nil, err
@@ -95,11 +108,6 @@ func New(o Options) (*Server, error) {
 		"connect-src 'self' wss://" + strings.TrimPrefix(o.PublicOrigin, "https://") + "; " +
 		"frame-src https://*." + o.Suffix + port + "; worker-src 'none'; object-src 'none'; base-uri 'none'; " +
 		"form-action 'self'; frame-ancestors 'none'"
-	m, err := s.deployedManifest()
-	if err != nil {
-		return nil, err
-	}
-	s.manifest = m
 	return s, nil
 }
 
@@ -112,7 +120,6 @@ func (s *Server) loadRuntime() error {
 	for _, n := range names {
 		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
 		h.Write(files[n])
-		s.raw[n] = sha256.Sum256(files[n])
 	}
 	s.build = hex.EncodeToString(h.Sum(nil))[:12]
 	s.splice = s.replacer()

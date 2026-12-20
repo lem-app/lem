@@ -237,6 +237,8 @@ if [ -n "$DASH" ]; then
   source_file "$d/SOURCE"
   normalize "$d"
   tarball "$OUT/lem-control_${V}_linux_amd64.tar.gz" "$d" lem-control
+  tar -tzf "$OUT/lem-control_${V}_linux_amd64.tar.gz" | grep -x lem-control/share/served-manifest.txt >/dev/null ||
+    die "the control-plane tarball carries no share/served-manifest.txt"
   names+=("lem-control_${V}_linux_amd64.tar.gz")
 fi
 
