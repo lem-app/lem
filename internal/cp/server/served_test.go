@@ -206,7 +206,7 @@ func TestServedManifestIsWhatIsServed(t *testing.T) {
 	}
 	for _, want := range []string{"header d:/ Content-Security-Policy default-src 'self'; script-src 'self';",
 		"header r:/__bb/term Content-Security-Policy default-src 'none'; script-src 'self';",
-		"frame-ancestors https://__LEM_PUBLIC_HOST____LEM_TAB_ANCESTOR__\n", "frame-src https://*.__LEM_ORIGIN_SUFFIX____LEM_COLON_PORT__;"} {
+		"header r:/__bitbang__/term.js Content-Type text/javascript; charset=utf-8\n", "frame-ancestors https://__LEM_PUBLIC_HOST____LEM_TAB_ANCESTOR__\n", "frame-src https://*.__LEM_ORIGIN_SUFFIX____LEM_COLON_PORT__;"} {
 		if !strings.Contains(string(rel), want) {
 			t.Errorf("the list holds no %q", want)
 		}
@@ -237,7 +237,8 @@ func TestServedManifestRoute(t *testing.T) {
 		}
 	}
 	bare := cptest.New(t)
-	if resp := bare.Do(cptest.Request{Method: http.MethodGet, Path: serve.ManifestPath}); resp.Status != http.StatusNotFound {
+	resp := bare.Do(cptest.Request{Method: http.MethodGet, Path: serve.ManifestPath})
+	if resp.Status != http.StatusNotFound || string(resp.Body) != "This control plane publishes no list of what it serves.\n" {
 		t.Errorf("no dashboard: %d %q", resp.Status, resp.Body)
 	}
 }
@@ -257,6 +258,13 @@ func TestReleaseManifestRefusesAPartialTree(t *testing.T) {
 	if _, err := serve.ReleaseManifest(servedDash(t), rt); err == nil || !strings.Contains(err.Error(), "r:/__bb/term") {
 		t.Errorf("a runtime without term.html: %v", err)
 	}
+	ico := servedDash(t)
+	if err := os.WriteFile(filepath.Join(ico, "favicon.ico"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := serve.ReleaseManifest(ico, runtimeDir); err == nil || !strings.Contains(err.Error(), "no fixed content type") {
+		t.Errorf("an extension with no fixed type: %v", err)
+	}
 	if _, err := serve.ReleaseManifest("", runtimeDir); err == nil {
 		t.Error("no dashboard: no error")
 	}
@@ -273,6 +281,9 @@ type checkerFixture struct {
 	key      *releasetest.Key
 	pub      string
 }
+
+// A hook sets it to header lines sent as they are, one a line.
+const rawLines = "X-Test-Raw-Lines"
 
 type hook func(r *http.Request, h http.Header, body []byte) []byte
 
@@ -301,6 +312,26 @@ func newChecker(t *testing.T, change hook) *checkerFixture {
 			hd := rec.Result().Header
 			body := change(r, hd, rec.Body.Bytes())
 			hd.Del("Content-Length")
+			if raw := hd.Get(rawLines); raw != "" {
+				// Header lines net/http would refuse to write: on the connection itself.
+				hd.Del(rawLines)
+				conn, buf, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				fmt.Fprintf(buf, "HTTP/1.1 %d %s\r\n", rec.Code, http.StatusText(rec.Code))
+				for k, vs := range hd {
+					for _, v := range vs {
+						fmt.Fprintf(buf, "%s: %s\r\n", k, v)
+					}
+				}
+				fmt.Fprintf(buf, "%s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", strings.ReplaceAll(raw, "\n", "\r\n"), len(body))
+				_, _ = buf.Write(body)
+				_ = buf.Flush()
+				return
+			}
 			for k, v := range hd {
 				w.Header()[k] = v
 			}
@@ -335,10 +366,10 @@ func (f *checkerFixture) writePub(k *releasetest.Key) string {
 }
 
 type releaseOpts struct {
-	tamper   func(share string)         // the tarball's files, before the list is made
-	header   string                     // the manifest's first line
-	sign     func(m []byte) []byte      // the signature file
-	afterSig func(dir, tarball string)  // the directory, once signed
+	tamper   func(share string)        // the tarball's files, before the list is made
+	header   string                    // the manifest's first line
+	sign     func(m []byte) []byte     // the signature file
+	afterSig func(dir, tarball string) // the directory, once signed
 }
 
 // A release of version 9.9.9 whose control-plane tarball holds the fixture's directories.
@@ -570,6 +601,17 @@ func TestVerifyServed(t *testing.T) {
 		out, code := f.check(releaseOpts{})
 		verdict(t, out, code, 1, "DIFFERS: the deployment lists other files or headers than release 9.9.9")
 	})
+	t.Run("a NUL in the list", func(t *testing.T) {
+		t.Parallel()
+		f := newChecker(t, func(r *http.Request, _ http.Header, body []byte) []byte {
+			if isList(r) {
+				return []byte(strings.Replace(string(body), "\nvar __LEM_STAGING__ ", "\nvar __LEM_STAGING__ \x00", 1))
+			}
+			return body
+		})
+		out, code := f.check(releaseOpts{})
+		verdict(t, out, code, 1, "DIFFERS: ")
+	})
 	t.Run("a list over 1 MiB", func(t *testing.T) {
 		t.Parallel()
 		f := newChecker(t, func(r *http.Request, _ http.Header, body []byte) []byte {
@@ -639,6 +681,29 @@ func TestVerifyServed(t *testing.T) {
 				h.Set("Content-Security-Policy-Report-Only", "default-src *")
 			}
 		}, "DIFFERS: t:/ (plain): Content-Security-Policy-Report-Only"},
+		"speculation rules": {func(r *http.Request, h http.Header) {
+			if onHost(r, "a") && r.URL.Path == "/" {
+				h.Set("Speculation-Rules", "\"/rules.json\"")
+			}
+		}, "DIFFERS: a:/ (plain): Speculation-Rules is"},
+		// A blank before the colon, or a folded line, once hid a header from the comparison.
+		"a Refresh with a blank before its colon": {func(r *http.Request, h http.Header) {
+			if r.Host == cptest.Host && r.URL.Path == "/" {
+				h.Set(rawLines, "Refresh : 0;url=https://evil.test/")
+			}
+		}, "DIFFERS: d:/ (plain): a header line with a malformed name"},
+		"a second COOP with a blank before its colon": {func(r *http.Request, h http.Header) {
+			if r.Host == cptest.Host && r.URL.Path == "/" {
+				h.Set(rawLines, "Cross-Origin-Opener-Policy : unsafe-none")
+			}
+		}, "DIFFERS: d:/ (plain): a header line with a malformed name"},
+		"a folded CSP": {func(r *http.Request, h http.Header) {
+			if r.Host == cptest.Host && r.URL.Path == "/" {
+				csp := h.Get("Content-Security-Policy")
+				h.Del("Content-Security-Policy")
+				h.Set(rawLines, "Content-Security-Policy: "+csp+"\n , script-src *")
+			}
+		}, "DIFFERS: d:/ (plain): a folded header line"},
 	} {
 		t.Run("headers: "+name, func(t *testing.T) {
 			t.Parallel()

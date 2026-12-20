@@ -164,7 +164,8 @@ bad=0
 fail() { echo "DIFFERS: $*"; bad=1; }
 refuse() { echo "DIFFERS: $*"; echo "DIFFERENT: $ORIGIN's list is refused" >&2; exit 1; }
 # A tab or a carriage return would let a value be read as more than one.
-! grep -q '[[:cntrl:]]' "$W/dep" || refuse "$ORIGIN's list holds a control character"
+tr -d '\000' <"$W/dep" | cmp -s - "$W/dep" || refuse "$ORIGIN's list holds a NUL"
+! grep -aq '[[:cntrl:]]' "$W/dep" || refuse "$ORIGIN's list holds a control character"
 NAMES="__BB_BUILD__ __BB_FILES__ __LEM_PUBLIC_ORIGIN__ __LEM_ORIGIN_SUFFIX__ __LEM_ORIGIN_PORT__ __LEM_OWN_TAB__ __LEM_PROVIDERS__ __LEM_INSTALL__ __LEM_SITE__ __LEM_STAGING__"
 declare -A VAL=()
 while IFS= read -r l; do
@@ -174,9 +175,9 @@ while IFS= read -r l; do
   [ -z "${VAL[$n]+x}" ] || refuse "$ORIGIN's list names $n twice"
   [ -n "${BASH_REMATCH[2]}" ] || refuse "$ORIGIN publishes no value for $n"
   VAL[$n]="${BASH_REMATCH[3]}"
-done < <(grep '^var' "$W/dep" || :)
+done < <(grep -a '^var' "$W/dep" || :)
 for n in $NAMES; do [ -n "${VAL[$n]+x}" ] || refuse "$ORIGIN's list has no value for $n"; done
-grep -v '^var' "$W/dep" >"$W/claimed" || :
+grep -av '^var' "$W/dep" >"$W/claimed" || :
 if ! cmp -s "$LIST" "$W/claimed"; then
   fail "the deployment lists other files or headers than release $V:"
   diff "$LIST" "$W/claimed" | sed -n 's/^< /  release:    /p; s/^> /  deployment: /p' | head -n 50 || :
@@ -247,11 +248,16 @@ splice "$W/hvars" "$W/htmpl" "$W/hexp"
 PINNED="$(sed -n 's/^pinned //p' "$LIST")"
 [ -n "$PINNED" ] || die "release $V's list pins no header"
 headers_differ() { # WHERE HEADERS: one line for each pinned header that is not the release's
-  awk -v w="$1" -v pinned="$PINNED" '
+  # A name is a token: a blank before the colon, or a folded line, would hide a header from a
+  # comparison by name that a browser may still read.
+  awk -v w="$1" -v pinned="$PINNED" -v token='^[A-Za-z0-9!#$%&'"'"'*+.^_`|~-]+$' '
     FNR == NR { if ($2 == w) { v = $0; sub(/^header [^ ]+ [^ ]+ /, "", v); want[tolower($3)] = v }; next }
     /^HTTP\// { split("", got); split("", cnt); next }
     {
-      sub(/\r$/, ""); i = index($0, ":"); if (!i) next
+      sub(/\r$/, ""); if ($0 == "") next
+      if ($0 ~ /^[ \t]/) { print "a folded header line: " $0; next }
+      i = index($0, ":")
+      if (!i || substr($0, 1, i - 1) !~ token) { print "a header line with a malformed name: " $0; next }
       n = tolower(substr($0, 1, i - 1)); v = substr($0, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
       got[n] = v; cnt[n]++
     }

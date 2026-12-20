@@ -6,14 +6,13 @@ package serve
 
 import (
 	"bytes"
-	"errors"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io/fs"
-	"mime"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -66,9 +65,8 @@ type Server struct {
 	dashCSP string
 	frameD  string
 	splice  *strings.Replacer
-	// The list ManifestPath serves, or why there is none.
-	manifest    []byte
-	manifestErr error
+	// The list ManifestPath serves, nil when there is none.
+	manifest []byte
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
@@ -78,10 +76,12 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if o.DashboardDir == "" || o.RuntimeDir == "" {
-		s.manifestErr = errors.New("this control plane serves no dashboard or no frame runtime")
-	} else {
-		s.manifest, s.manifestErr = s.deployedManifest()
+	if o.DashboardDir != "" && o.RuntimeDir != "" {
+		var err error
+		if s.manifest, err = s.deployedManifest(); err != nil {
+			// Served all the same: a checker is told there is no list, and the log says why.
+			slog.Warn("serve: no list of what is served at "+ManifestPath, "err", err)
+		}
 	}
 	return s, nil
 }
@@ -268,12 +268,20 @@ func Refusal(w http.ResponseWriter) {
 		"<p>This address only works inside the Lem dashboard.</p>\n"))
 }
 
+// The types of every file a control plane serves, fixed here rather than taken from the
+// machine's MIME tables, so that the pinned Content-Type of a release is the one every
+// deployment sends. A file of another extension makes no release list (ReleaseManifest).
+var contentTypes = map[string]string{
+	".css":   "text/css; charset=utf-8",
+	".html":  "text/html; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".png":   "image/png",
+	".svg":   "image/svg+xml",
+	".woff2": "font/woff2",
+}
+
 func contentType(name string) string {
-	// Not in every Go's own table, and a font served as anything else is refused by nosniff.
-	if path.Ext(name) == ".woff2" {
-		return "font/woff2"
-	}
-	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
+	if t, ok := contentTypes[path.Ext(name)]; ok {
 		return t
 	}
 	return "application/octet-stream"

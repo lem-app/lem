@@ -64,7 +64,7 @@ var uncovered = []string{
 var pinned = []string{"Cache-Control", "Content-Security-Policy", "Content-Security-Policy-Report-Only", "Content-Type",
 	"Cross-Origin-Embedder-Policy", "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Link",
 	"Origin-Agent-Cluster", "Permissions-Policy", "Referrer-Policy", "Refresh", "Service-Worker-Allowed", "Set-Cookie",
-	"X-Content-Type-Options", "X-Frame-Options", "X-Robots-Tag"}
+	"Speculation-Rules", "X-Content-Type-Options", "X-Frame-Options", "X-Robots-Tag"}
 
 // The headers are rendered with these values, then each is replaced by its placeholder, the
 // tab's frame ancestor first: it holds the others.
@@ -180,6 +180,9 @@ func entries(dashboardDir string, runtime map[string][32]byte) ([]entry, error) 
 		}
 		rel, _ := filepath.Rel(dashboardDir, p)
 		rel = filepath.ToSlash(rel)
+		if _, ok := contentTypes[path.Ext(rel)]; !ok {
+			return fmt.Errorf("%q: no fixed content type for its extension", rel)
+		}
 		for _, c := range []byte(rel) {
 			// A line is split at spaces, and the checker builds URLs of these names.
 			if c <= ' ' || c >= 0x7f {
@@ -276,7 +279,7 @@ func (s *Server) Manifest(w http.ResponseWriter, r *http.Request) {
 	h.Set("Access-Control-Allow-Origin", "*")
 	if s.manifest == nil {
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = fmt.Fprintf(w, "no list of what is served: %v\n", s.manifestErr)
+		_, _ = w.Write([]byte("This control plane publishes no list of what it serves.\n"))
 		return
 	}
 	if r.Method == http.MethodHead {
