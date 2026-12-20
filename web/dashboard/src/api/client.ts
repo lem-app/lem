@@ -9,6 +9,7 @@ import type {
   EnrollmentLookupResponse,
   HttpBodies,
   InvitationRef,
+  LinkHello,
   MachineListResponse,
   OperationCreateResponse,
   PresenceResponse,
@@ -89,6 +90,12 @@ export interface Api {
   createTab(req: TabCreateRequest): Promise<string>;
   // Never raises: the contract takes only off and ask.
   lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void>;
+
+  // The link ceremony's meeting point (device/link.ts): rid only, never the line's secret.
+  openLink(rid: string): Promise<void>;
+  // Null while no machine has answered.
+  linkHello(rid: string): Promise<LinkHello | null>;
+  replyLink(rid: string, mac: string, sealed: string): Promise<void>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -155,6 +162,8 @@ export class HttpApi implements Api {
     okStatus: number,
     body?: { name: string; value: object },
     signal?: AbortSignal,
+    // A status that means "nothing yet": its empty body is null.
+    emptyStatus?: number,
   ): Promise<HttpBodies[K] | null> {
     const init: RequestInit = {
       method,
@@ -172,6 +181,10 @@ export class HttpApi implements Api {
     const res = await this.fetch(path, init);
     const text = await res.text();
     if (text.length > MAX_BODY) throw new Error('response too large');
+    if (emptyStatus !== undefined && res.status === emptyStatus) {
+      if (text !== '') throw new Error(`unexpected body from ${path}`);
+      return null;
+    }
     if (res.status !== okStatus) {
       let problem: Problem;
       try {
@@ -430,6 +443,29 @@ export class HttpApi implements Api {
         value: req,
       }),
     ).url;
+  }
+
+  async openLink(rid: string): Promise<void> {
+    await this.call('POST', '/v1/links', null, 204, { name: 'link.open.request', value: { rid } });
+  }
+
+  async linkHello(rid: string): Promise<LinkHello | null> {
+    return this.call(
+      'GET',
+      `/v1/links/${encodeURIComponent(rid)}`,
+      'link.hello.response',
+      200,
+      undefined,
+      undefined,
+      204,
+    );
+  }
+
+  async replyLink(rid: string, mac: string, sealed: string): Promise<void> {
+    await this.call('POST', `/v1/links/${encodeURIComponent(rid)}/reply`, null, 204, {
+      name: 'link.reply.request',
+      value: { mac, sealed },
+    });
   }
 
   async lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void> {

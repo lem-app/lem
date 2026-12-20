@@ -12,6 +12,8 @@ export type DialogRequest =
   | { kind: 'resource'; machineId: string; ref: ResourceRef }
   | { kind: 'rename'; machineId: string; ref: ResourceRef }
   | { kind: 'rename-machine'; machineId: string }
+  // Linking a machine to this browser; machineId: the one whose panes wait for it.
+  | { kind: 'link-machine'; machineId?: string }
   // keys: its frame had the keys by D's give when the press opened it; they go back to it as the
   // dialog closes, unless it was struck since.
   | { kind: 'connection'; tabId: string; keys?: { struck: number } }

@@ -329,7 +329,7 @@ func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Acti
 	for i, b := range fp {
 		parts[i] = fmt.Sprintf("%02X", b)
 	}
-	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 " + strings.Join(parts, ":") + "\r\n"); err != nil {
+	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 "+strings.Join(parts, ":")+"\r\n", ve.dev.Prove(l)); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.CheckPeerCertificate(der); err != nil {

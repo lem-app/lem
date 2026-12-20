@@ -38,7 +38,7 @@ func newHost(t *testing.T, replay func(*opHost) OperationReplay, named bool) *op
 	cfg := VerifierConfig{
 		CPOrigin: h.owner.Issuer, MachineID: "m_1", KeyVersion: 1, Owner: h.owner,
 		Policy: &fakePolicy{revoked: map[string]bool{}}, Resources: func(r Ref) bool { return h.exists[r] },
-		Clock: &fakeClock{},
+		Devices: newTestDevice(), Clock: &fakeClock{},
 	}
 	if replay != nil {
 		cfg.Replay = replay(h)

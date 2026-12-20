@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+import {
+  decodeBase64Url,
+  encodeBase64Url,
+  encodeHostProof,
+  parseSdpFingerprint,
+  permitHash,
+} from '@lem/runtime/lem-protocol.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { SignalingOut } from '@/api/types';
+import { deviceProofMessage } from '@/device/codec';
+import { SIG } from '@/device/device';
+import { NO_KEY_TEXT, OUTDATED_TEXT, ResourceConnection, UNLINKED_TEXT } from './connection';
+import { must } from '@/test-device';
+import { BUILD, base, connected, flush, FP, refusal, sdpWith, setup, terminal } from '@/test-connection';
+
+type Answer = Extract<SignalingOut, { type: 'connection.answer' }>;
+const answers = (s: { sent: SignalingOut[] }) =>
+  s.sent.filter((m): m is Answer => m.type === 'connection.answer');
+
+async function verifies(
+  s: ReturnType<typeof setup>,
+  a: Answer,
+  over: { cid: string; res?: string; act?: 'terminal.attach' | 'app.open'; fpH?: Uint8Array },
+): Promise<boolean> {
+  const id = await s.device.identity();
+  const m = deviceProofMessage({
+    cpOrigin: base.cp_origin,
+    cid: over.cid,
+    machineId: base.machine_id,
+    keyVersion: base.key_version,
+    permitHash: await permitHash(base.permit),
+    res: over.res ?? terminal.ref.id,
+    act: over.act ?? 'terminal.attach',
+    fpH: over.fpH ?? parseSdpFingerprint(base.offer_sdp),
+    fpB: FP,
+    dk: decodeBase64Url(a.dk),
+    rosterSeq: a.rs,
+    head: decodeBase64Url(a.rh),
+  });
+  return crypto.subtle.verify(SIG, id.keys.publicKey, decodeBase64Url(a.dp), m);
+}
+
+async function answered(s: ReturnType<typeof setup>, cid = base.cid) {
+  s.signal(cid, { type: 'connection.offer', cid, sdp: base.offer_sdp, hp: base.proof });
+  await flush();
+  s.frame({ v: 1, t: 'answer', cid, sdp: sdpWith(FP) });
+  await flush();
+}
+
+describe('ResourceConnection: this browser proves itself to the machine', () => {
+  it('the answer carries dk, dp, rs and rh, and dp verifies over this connection with the stored key', async () => {
+    const s = await connected(base);
+    await answered(s);
+    const [a] = answers(s);
+    expect(a).toBeDefined();
+    const id = await s.device.identity();
+    expect(a).toMatchObject({
+      type: 'connection.answer',
+      cid: base.cid,
+      dk: encodeBase64Url(id.dk),
+      rs: 0,
+      rh: encodeBase64Url(id.head),
+    });
+    expect(await verifies(s, must(a), { cid: base.cid })).toBe(true);
+    // Not a proof for anything else: another resource, another action.
+    expect(await verifies(s, must(a), { cid: base.cid, res: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VX' })).toBe(false);
+    expect(await verifies(s, must(a), { cid: base.cid, act: 'app.open' })).toBe(false);
+  });
+
+  it("an app's proof names app.open and the app", async () => {
+    const s = await connected(base, { kind: 'app' });
+    await answered(s);
+    const [a] = answers(s);
+    expect(
+      await verifies(s, must(a), { cid: base.cid, res: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW', act: 'app.open' }),
+    ).toBe(true);
+  });
+
+  it("a second connection's proof is its own: it verifies for its cid only", async () => {
+    const s = await connected(base);
+    await answered(s);
+    s.signal(base.cid, { type: 'connection.closed', cid: base.cid, reason: 'peer' });
+    await flush();
+    expect(s.creates).toHaveLength(2);
+    const cid2 = encodeBase64Url(new Uint8Array(16).fill(2));
+    // The vector's offer proof is for its own cid: the second offer needs one of its own, so the
+    // second proof is checked as made, by hand, before the frame would see it.
+    const [first] = answers(s);
+    expect(await verifies(s, must(first), { cid: cid2 })).toBe(false);
+    const p2 = await s.device.prove({
+      cpOrigin: base.cp_origin,
+      cid: cid2,
+      machineId: base.machine_id,
+      keyVersion: base.key_version,
+      permit: base.permit,
+      res: terminal.ref.id,
+      act: 'terminal.attach',
+      fpH: parseSdpFingerprint(base.offer_sdp),
+      fpB: FP,
+    });
+    const second: Answer = { type: 'connection.answer', cid: cid2, sdp: '', ...p2 };
+    expect(second.dp).not.toBe(must(first).dp);
+    expect(await verifies(s, second, { cid: cid2 })).toBe(true);
+    expect(await verifies(s, second, { cid: base.cid })).toBe(false);
+  });
+
+  it("an ICE restart's answer carries a proof of its own, as valid as the first", async () => {
+    const s = await connected(base);
+    await answered(s);
+    s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await flush();
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: [] });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    expect(s.posted.filter((m) => m.t === 'restart')).toHaveLength(1);
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    const [first, again] = answers(s);
+    expect(again).toBeDefined();
+    expect(must(again).dp, 'signed again').not.toBe(must(first).dp);
+    expect(await verifies(s, must(again), { cid: base.cid })).toBe(true);
+    expect(s.creates).toHaveLength(1);
+  });
+
+  it('no answer without the proof having been made after the offer checked out', async () => {
+    const s = await connected(base);
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    expect(answers(s)).toHaveLength(0);
+  });
+});
+
+describe('ResourceConnection: the machine key is the one this browser pinned', () => {
+  async function attackerOffer(): Promise<{ pub: string; sdp: string; hp: string }> {
+    const k = (await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])) as CryptoKeyPair;
+    const pub = new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
+    const msg = encodeHostProof({
+      cpOrigin: base.cp_origin,
+      cid: base.cid,
+      machineId: base.machine_id,
+      keyVersion: base.key_version,
+      permitHash: await permitHash(base.permit),
+      hostFingerprint: parseSdpFingerprint(base.offer_sdp),
+    });
+    const hp = new Uint8Array(await crypto.subtle.sign('Ed25519', k.privateKey, msg));
+    return { pub: encodeBase64Url(pub), sdp: base.offer_sdp, hp: encodeBase64Url(hp) };
+  }
+
+  it('an offer signed by a key the CP put in is refused, even when the create response names that key', async () => {
+    const evil = await attackerOffer();
+    const s = await connected(base, { hostKey: { pub: evil.pub, key_version: base.key_version } });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: evil.sdp, hp: evil.hp });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('identity_failed');
+    expect(
+      s.posted.some((m) => m.t === 'offer'),
+      'the frame saw the offer',
+    ).toBe(false);
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    expect(answers(s), 'an answer or a proof was sent').toHaveLength(0);
+    expect(s.sent).toContainEqual({
+      type: 'connection.client_error',
+      cid: base.cid,
+      code: 'host_identity_check_failed',
+    });
+  });
+
+  it('no pin: no permit is asked for, and the pane says to link the machine', async () => {
+    const s = await connected(base, { pinned: false });
+    expect(s.creates).toHaveLength(0);
+    expect(s.posted.some((m) => m.t === 'prepare')).toBe(false);
+    expect(s.conn.snapshot).toMatchObject({ status: 'unlinked', detail: UNLINKED_TEXT });
+    const left = s.limiter.left(s.key);
+    await s.conn.reconnect();
+    await flush();
+    expect(s.creates).toHaveLength(0);
+    expect(s.limiter.left(s.key), 'a reconnect was spent on nothing').toBe(left);
+    // Linked since: it connects, against the new pin.
+    await s.device.setPin(base.machine_id, {
+      pub: base.host_key,
+      key_version: base.key_version,
+      hostname: 'box',
+    });
+    s.conn.linked();
+    await flush();
+    expect(s.creates).toHaveLength(1);
+    await answered(s);
+    expect(answers(s)).toHaveLength(1);
+  });
+
+  it('an engine too old to carry the proof: said so, in fixed words', async () => {
+    const s = setup(base);
+    s.refuseCreate.push(refusal(409, 'engine_outdated'));
+    void s.conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: OUTDATED_TEXT });
+  });
+});
+
+describe("ResourceConnection: a resource's own tab has no key of this browser", () => {
+  it('fails closed before any permit request', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup(base);
+      const deps = { ...s.deps, device: undefined };
+      s.conn.close();
+      const conn = new ResourceConnection(deps);
+      void conn.start(document.createElement('div'));
+      s.frame({ v: 1, t: 'ready', build: BUILD });
+      await flush();
+      expect(s.creates).toHaveLength(0);
+      expect(conn.snapshot).toMatchObject({ status: 'failed', detail: NO_KEY_TEXT.tab });
+      await conn.reconnect();
+      await flush();
+      expect(s.creates).toHaveLength(0);
+      conn.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

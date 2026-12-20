@@ -36,7 +36,7 @@ func withOwnTabs(s *cptest.Setup) {
 
 func tabWorld(t *testing.T, opts ...func(*cptest.Setup)) *sworld {
 	t.Helper()
-	return appSetup(t, wire.VersionAppSharing, false, append([]func(*cptest.Setup){withOwnTabs}, opts...)...)
+	return appSetup(t, wire.VersionRestart, false, append([]func(*cptest.Setup){withOwnTabs}, opts...)...)
 }
 
 type tabKey struct {
@@ -437,7 +437,7 @@ func TestTabMint(t *testing.T) {
 // Same-site frames turn own tabs off altogether, an owner's app included.
 func TestTabMintSameSiteApp(t *testing.T) {
 	parallel(t)
-	w := appSetup(t, wire.VersionAppSharing, true, func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true })
+	w := appSetup(t, wire.VersionRestart, true, func(s *cptest.Setup) { s.Config.OwnTabsEnabled = true })
 	if r, _ := tryMint(t, w.alice, w.aliceID, w.m.ID, app1, "", ""); r.Error() != "not_found" {
 		t.Fatalf("same-site mint %d", r.Status)
 	}

@@ -36,7 +36,16 @@ type VerifierConfig struct {
 	Replay OperationReplay
 	// nil admits the owner alone.
 	Shares ShareStore
-	Clock  Clock
+	// The roster this machine pinned in its own terminal. A permit admits nobody without a
+	// signature from a browser on it.
+	Devices DeviceRoster
+	Clock   Clock
+}
+
+// Called with a lease's lock held: must not call back into the verifier.
+type DeviceRoster interface {
+	// false while no roster is pinned: the machine then admits nobody.
+	RosterHead() (RosterHead, bool)
 }
 
 type Session struct {
@@ -83,8 +92,8 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 		return nil, fieldErr("key_version", "must be at least 1")
 	case cfg.Owner.Issuer != cfg.CPOrigin || !validStr16(cfg.Owner.Subject) || !validStr16(cfg.Owner.Tenant):
 		return nil, fieldErr("owner", "must be {cp_origin, user_id, tenant_id}")
-	case cfg.Policy == nil || cfg.Resources == nil || cfg.Clock == nil:
-		return nil, fieldErr("config", "Policy, Resources and Clock are required")
+	case cfg.Policy == nil || cfg.Resources == nil || cfg.Clock == nil || cfg.Devices == nil:
+		return nil, fieldErr("config", "Policy, Resources, Devices and Clock are required")
 	}
 	return &PermitVerifier{
 		cfg:    cfg,
@@ -168,6 +177,10 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	sess, rerr := v.currentSession()
 	if rerr != nil {
 		return nil, rerr
+	}
+	// Before anything of the permit is read: with no roster there is nobody a permit could be for.
+	if _, ok := v.cfg.Devices.RosterHead(); !ok {
+		return nil, reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
 	}
 	jws, rerr := verifyJWS(evidence, TypConnection, sess.Anchors)
 	if rerr != nil {
@@ -544,6 +557,16 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 	return nil
 }
 
+// A browser taken off the roster, or a roster replaced, ends its connections.
+func (v *PermitVerifier) deviceKnown(d DeviceID) bool {
+	head, ok := v.cfg.Devices.RosterHead()
+	if !ok {
+		return false
+	}
+	_, ok = head.Member(d)
+	return ok
+}
+
 // The engine ends a guest's connection at not_after and at a revocation with
 // no word from the CP.
 func (v *PermitVerifier) shareLive(g Grant) bool {
@@ -631,9 +654,12 @@ type ConnectionLease struct {
 	localFP    Fingerprint
 	transport  Transport
 
-	mu          sync.Mutex
-	until       time.Duration
-	deadline    time.Duration
+	mu       sync.Mutex
+	until    time.Duration
+	deadline time.Duration
+	// The browser whose proof the answer carried; set with answered.
+	device      DeviceID
+	forDevice   bool
 	answered    bool
 	established bool
 	restarting  bool
@@ -665,6 +691,17 @@ func (l *ConnectionLease) Grant() (Grant, bool) {
 	return g, true
 }
 
+// Whether the lease ended over the device proof or the roster: the reason its end is reported
+// with, whichever of the engine's goroutines sees the end first.
+func (l *ConnectionLease) EndedForDevice() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.forDevice
+}
+
 func (l *ConnectionLease) Done() <-chan struct{} {
 	if l == nil || l.done == nil {
 		return closedChan
@@ -688,8 +725,59 @@ func (l *ConnectionLease) HostProof() HostProof {
 	}
 }
 
+// The signature is over values this lease holds itself, never ones the answer brought: the
+// permit as verified, this connection's own certificate, the permit's cnf, and the pinned head.
+// So a proof made for another connection, certificate, resource, action, machine or roster does
+// not verify here, and a permit with no proof is a permit for nobody.
+func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
+	head, ok := l.v.cfg.Devices.RosterHead()
+	if !ok {
+		return reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
+	}
+	switch {
+	case ev.RosterSeq > head.Seq:
+		return reject(ReasonDevice, "the proof names a later roster than this machine holds")
+	case ev.RosterSeq < head.Seq:
+		return reject(ReasonDevice, "the proof names an earlier roster head")
+	case ev.RosterHead != head.Hash:
+		return reject(ReasonDevice, "roster fork: another head at this machine's sequence")
+	}
+	m, ok := head.Member(ev.Device)
+	if !ok {
+		return reject(ReasonDevice, "the proof is from a browser this machine does not know")
+	}
+	if len(l.grant.Scopes) != 1 || len(l.grant.Scopes[0].Actions) != 1 {
+		return reject(ReasonDevice, "the lease names no single action")
+	}
+	msg, err := l.DeviceProof(ev.Device, head).Encode()
+	if err != nil || !VerifyP256(m.Sig[:], msg, ev.Signature) {
+		return reject(ReasonDevice, "the device proof does not verify")
+	}
+	return nil
+}
+
+// What a browser on head signs for this connection. Built only from verified values.
+func (l *ConnectionLease) DeviceProof(device DeviceID, head RosterHead) DeviceProof {
+	p := DeviceProof{
+		CPOrigin:           l.v.cfg.CPOrigin,
+		CID:                l.cid,
+		MachineID:          l.v.cfg.MachineID,
+		KeyVersion:         l.v.cfg.KeyVersion,
+		PermitHash:         l.permitHash,
+		HostFingerprint:    l.localFP,
+		BrowserFingerprint: l.cnf,
+		Device:             device,
+		RosterSeq:          head.Seq,
+		RosterHead:         head.Hash,
+	}
+	if len(l.grant.Scopes) == 1 && len(l.grant.Scopes[0].Actions) == 1 {
+		p.Resource, p.Action = l.grant.Scopes[0].Resource.ID, l.grant.Scopes[0].Actions[0]
+	}
+	return p
+}
+
 // The liveness check closes the handshake-time revocation race.
-func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
+func (l *ConnectionLease) AcceptAnswer(answerSDP string, ev DeviceEvidence) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked() {
@@ -704,6 +792,12 @@ func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
 		l.closeLocked()
 		return reject(ReasonLease, "answer fingerprint is not the permit's cnf")
 	}
+	if rerr := l.checkDeviceLocked(ev); rerr != nil {
+		l.forDevice = true
+		l.closeLocked()
+		return rerr
+	}
+	l.device = ev.Device
 	l.answered = true
 	return nil
 }
@@ -735,7 +829,8 @@ func (l *ConnectionLease) BeginRestart() error {
 	return nil
 }
 
-func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string) error {
+// A restart is proven again, by the browser that proved the connection.
+func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string, ev DeviceEvidence) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked() || !l.established {
@@ -749,6 +844,16 @@ func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string) error {
 	if err != nil || !fp.Equal(l.cnf) {
 		l.closeLocked()
 		return reject(ReasonLease, "restart answer fingerprint is not the permit's cnf")
+	}
+	if ev.Device != l.device {
+		l.forDevice = true
+		l.closeLocked()
+		return reject(ReasonDevice, "restart proof is from another browser")
+	}
+	if rerr := l.checkDeviceLocked(ev); rerr != nil {
+		l.forDevice = true
+		l.closeLocked()
+		return rerr
 	}
 	l.restarting = false
 	return nil
@@ -790,6 +895,11 @@ func (l *ConnectionLease) liveLocked() bool {
 		return false
 	}
 	now := l.v.cfg.Clock.Now()
+	if l.answered && !l.v.deviceKnown(l.device) {
+		l.forDevice = true
+		l.closeLocked()
+		return false
+	}
 	switch {
 	case now >= l.until,
 		!l.established && now >= l.deadline,

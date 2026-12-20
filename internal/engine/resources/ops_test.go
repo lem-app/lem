@@ -23,6 +23,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -67,6 +68,7 @@ type verifierEnv struct {
 	kid  string
 	priv ed25519.PrivateKey
 	now  time.Time
+	dev  *devicetest.Device
 }
 
 type monoClock struct{}
@@ -83,15 +85,16 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dev := devicetest.New()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Named: e.m.ResourceNamed, Replay: e.m.OperationReplay, Clock: monoClock{},
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Named: e.m.ResourceNamed, Replay: e.m.OperationReplay, Clock: monoClock{}, Devices: dev,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
-	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.now()}
+	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.now(), dev: dev}
 }
 
 func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action, res string, request []byte, epoch uint64) []byte {
@@ -182,13 +185,13 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	anchors, _ := protocol.NewAnchorSet(map[string][]byte{old.kid: old.priv.Public().(ed25519.PublicKey)})
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Replay: e.m.OperationReplay, Clock: monoClock{},
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Replay: e.m.OperationReplay, Clock: monoClock{}, Devices: old.dev,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
-	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
+	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now, dev: old.dev}
 }
 
 func TestWriteAheadAndRestart(t *testing.T) {

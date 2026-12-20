@@ -16,6 +16,7 @@ import type { AppItem, InventoryItem, MachineSummary, TerminalItem } from '@/api
 import { useLem } from '@/app-context';
 import { CommandBox, PageHeader } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
+import { LinkMachineButton, usePin } from '@/components/dialogs/LinkMachineDialog';
 import { useListNotice } from '@/components/dialogs/operate';
 import { EngineVersion, MachineStatus } from '@/components/MachineRows';
 import { UpdateButton, UpdateStatus } from '@/components/UpdateMachine';
@@ -159,6 +160,7 @@ export function MachineView({ machineId }: { machineId: string }) {
   const [removing, setRemoving] = useState(false);
   const { notice, clear } = useListNotice(machineId);
   const waiting = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot.waiting);
+  const pin = usePin(workspace.device, machineId);
 
   const machine = inv.machine(machineId);
   const alias = machine?.alias ?? machineId;
@@ -231,6 +233,9 @@ export function MachineView({ machineId }: { machineId: string }) {
           }
           actions={
             <>
+              {present && machine !== undefined && pin === null && (
+                <LinkMachineButton machineId={machineId} />
+              )}
               {present && machine !== undefined && (
                 <Button
                   variant="outline"

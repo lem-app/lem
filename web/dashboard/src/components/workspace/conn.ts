@@ -89,6 +89,7 @@ export const STATUS_TEXT: Record<TabStatus, string> = {
   closed: 'closed',
   failed: 'failed',
   identity_failed: 'host identity check failed',
+  unlinked: 'not linked',
   limited: 'reconnect limit',
   stale: 'reload needed',
   stopped: 'stopped',
@@ -116,6 +117,7 @@ export function tone(s: TabSnapshot): Tone {
     case 'connecting':
       return 'amber';
     case 'closed':
+    case 'unlinked':
     case 'idle':
     case 'offline':
     case 'elsewhere':
@@ -156,6 +158,7 @@ export function statusLabel(s: TabSnapshot): string {
   if (s.status === 'failed') return "Couldn't connect";
   if (s.status === 'closed') return 'Disconnected';
   if (s.status === 'identity_failed') return 'Host identity check failed';
+  if (s.status === 'unlinked') return 'Not linked to this browser';
   if (s.status === 'limited') return 'Reconnect limit reached';
   if (s.status === 'stopped') return 'Stopped';
   if (s.status === 'idle') return 'Not connected yet';

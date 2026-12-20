@@ -64,6 +64,7 @@ var (
 	closePeer   = closeReason{wire: "peer", audit: protocol.ReasonLease}
 	closeFailed = closeReason{wire: "failed", audit: protocol.ReasonLease}
 	closeLease  = closeReason{wire: "lease", audit: protocol.ReasonLease}
+	closeDevice = closeReason{wire: "lease", audit: protocol.ReasonDevice}
 )
 
 type hostConn struct {
@@ -123,6 +124,8 @@ func (hc *hostConn) guest() bool {
 
 // The permit is verified before any PeerConnection exists, so a refused permit gathers nothing.
 func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
+	// An approval made a moment ago in this machine's terminal counts already.
+	a.rosterChanged()
 	cert, fp, err := newCertificate()
 	if err != nil {
 		a.logf("connection %s: certificate: %v", m.CID, err)
@@ -474,6 +477,8 @@ func (hc *hostConn) watch() {
 	hc.mu.Unlock()
 	pol := hc.a.cfg.Policy
 	switch {
+	case hc.lease.EndedForDevice():
+		hc.close(closeDevice)
 	case est && (pol.Revoked(g.PermitID) || g.PolicyEpoch < pol.PolicyEpochMax()):
 		hc.close(closeReason{wire: "revoked", audit: protocol.ReasonRevoked})
 	case !est && hc.a.policyGen.Load() != hc.startGen:
@@ -499,13 +504,35 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		hc.close(closeLease)
 		return
 	}
+	// The answer is applied only once a browser on this machine's roster signed for this very
+	// connection: until then the peer is whoever the control plane says it is.
+	seq := uint64(1) << 32
+	if m.RS != nil {
+		seq = uint64(*m.RS)
+	}
+	ev, err := protocol.ParseDeviceEvidence(m.DK, m.DP, seq, m.RH)
+	if err != nil {
+		a.logf("connection %s: answer refused: no device proof (%v)", m.CID, err)
+		hc.close(closeDevice)
+		return
+	}
+	a.rosterChanged()
 	accept := hc.lease.AcceptAnswer
 	if restart {
 		accept = hc.lease.AcceptRestartAnswer
 	}
-	if err := accept(m.SDP); err != nil {
-		a.logf("connection %s: answer refused: %v", m.CID, err)
-		hc.close(closeLease)
+	if err := accept(m.SDP, ev); err != nil {
+		why := closeLease
+		var re *protocol.RejectError
+		if errors.As(err, &re) {
+			if re.Reason == protocol.ReasonDevice {
+				why = closeDevice
+			}
+			a.logf("connection %s: answer refused: %s (%s)", m.CID, re.Reason, re.Detail)
+		} else {
+			a.logf("connection %s: answer refused: %v", m.CID, err)
+		}
+		hc.close(why)
 		return
 	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: m.SDP}); err != nil {

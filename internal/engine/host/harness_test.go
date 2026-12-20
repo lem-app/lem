@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -40,6 +41,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -743,7 +745,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		beforeAck(s)
 	}
 	if proto == 0 {
-		proto = 1
+		proto = wire.MaxVersion
 	}
 	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch, OriginSuffix: "u.lem.test"})
 	s.proto.Store(int32(proto))
@@ -914,6 +916,11 @@ type harnessOpts struct {
 	faults []resources.Fault
 	// With real: the engine takes agents' links (agentSock), by the account's switch.
 	agents bool
+	// Nobody ran lem approve on the machine.
+	noRoster bool
+	// As shipped: no guest is admitted. Without it the harness switches the guest paths on,
+	// which no engine outside a test does.
+	noGuests bool
 }
 
 type harness struct {
@@ -925,6 +932,7 @@ type harness struct {
 	clock  *fakeClock
 	dir    *devstate.Dir
 	key    *devstate.DeviceKey
+	dev    *devicetest.Device // the owner's browser, approved on the machine unless noRoster
 	engine *Engine
 	stop   func()
 
@@ -977,8 +985,11 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{
-		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key,
+		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key, dev: devicetest.New(),
 		browsers: map[string]*browser{}, events: make(chan any, 4096),
+	}
+	if !o.noRoster {
+		h.approve(h.dev)
 	}
 	if o.turn {
 		h.turnURL = startTURN(t)
@@ -988,6 +999,14 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	}
 	h.start()
 	return h
+}
+
+// What lem approve leaves behind for this browser.
+func (h *harness) approve(d *devicetest.Device) {
+	h.t.Helper()
+	if err := h.dir.SaveTrust(devstate.NewTrust(testMachine, d.Head, nil)); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func (h *harness) start() {
@@ -1009,6 +1028,10 @@ func (h *harness) start() {
 	h.res.mu.Unlock()
 	pol := store
 	hk := h.o.hooks
+	hk.guests = !h.o.noGuests
+	if hk.trustPoll == 0 {
+		hk.trustPoll = 20 * time.Millisecond
+	}
 	prevPC := hk.onNewPeerConnection
 	hk.onNewPeerConnection = func() {
 		h.pcs.Add(1)
@@ -1301,6 +1324,11 @@ type browserOpts struct {
 	noAnswer        bool                  // never answer
 	relayOnly       bool                  // the browser gathers relay only
 	mangleCandidate func(string) string
+	noProof         bool                         // the answer as the control plane alone could send it
+	device          *devicetest.Device           // signs instead of the approved browser
+	proofMut        func(*protocol.DeviceProof)  // signs for other values than this connection's
+	evidenceMut     func(*wire.ConnectionAnswer) // signaling rewrites the proof's members
+	signOwnFP       bool                         // with permitFP: the page signs its own certificate, as a real one does
 }
 
 type browser struct {
@@ -1311,6 +1339,7 @@ type browser struct {
 	permit  string
 	certDER []byte
 	fp      protocol.Fingerprint
+	res     string
 	pc      *webrtc.PeerConnection
 
 	mu        sync.Mutex
@@ -1335,7 +1364,7 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 	}
 	cert, der := mustCert(t)
 	b := &browser{
-		h: h, o: o, certDER: der, fp: protocol.CertificateFingerprint(der),
+		h: h, o: o, certDER: der, fp: protocol.CertificateFingerprint(der), res: o.res,
 		frames: make(chan swsp.Frame, 256), opened: make(chan struct{}),
 		verifyErr: make(chan error, 1), answered: make(chan struct{}),
 	}
@@ -1450,7 +1479,7 @@ func (b *browser) answer(sdp string) {
 	if b.o.mangleAnswer != nil {
 		asdp = b.o.mangleAnswer(asdp)
 	}
-	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp})
+	h.session().send(b.proven(sdp, asdp))
 	b.mu.Lock()
 	b.answers++
 	first := b.answers == 1
@@ -1458,6 +1487,55 @@ func (b *browser) answer(sdp string) {
 	if first {
 		close(b.answered)
 	}
+}
+
+// The answer with the browser's device proof over this connection: what the page signs once it
+// has verified the offer.
+func (b *browser) proven(offerSDP, answerSDP string) *wire.ConnectionAnswer {
+	m := &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: answerSDP}
+	if b.o.noProof {
+		return m
+	}
+	d := b.o.device
+	if d == nil {
+		d = b.h.dev
+	}
+	fpH, err := protocol.ParseSDPFingerprint(offerSDP)
+	if err != nil {
+		b.h.t.Errorf("the offer has no fingerprint: %v", err)
+	}
+	// What the page asked the permit for, which is what it signs.
+	fpB := b.fp
+	if b.o.permitFP != nil && !b.o.signOwnFP {
+		fpB = *b.o.permitFP
+	}
+	act := protocol.ActTerminalAttach
+	if strings.HasPrefix(b.res, "app_") {
+		act = protocol.ActAppOpen
+	}
+	// The action is the permit's, which a test may have changed.
+	if b.o.permitMut != nil {
+		var c protocol.ConnectionClaims
+		c.Action, c.Resource = act, b.res
+		b.o.permitMut(&c)
+		act = c.Action
+	}
+	p := protocol.DeviceProof{
+		CPOrigin: b.h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
+		PermitHash: sha256.Sum256([]byte(b.permit)), Resource: b.res, Action: act,
+		HostFingerprint: fpH, BrowserFingerprint: fpB, Device: d.ID, RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash,
+	}
+	if b.o.proofMut != nil {
+		b.o.proofMut(&p)
+	}
+	ev := d.Sign(p)
+	seq := ev.RosterSeq
+	m.DK, m.DP = protocol.EncodeBase64URL(ev.Device[:]), protocol.EncodeBase64URL(ev.Signature)
+	m.RS, m.RH = &seq, protocol.EncodeBase64URL(ev.RosterHead[:])
+	if b.o.evidenceMut != nil {
+		b.o.evidenceMut(m)
+	}
+	return m
 }
 
 func (b *browser) onRemoteICE(m *wire.ConnectionICE) {

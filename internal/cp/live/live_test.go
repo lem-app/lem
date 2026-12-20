@@ -160,7 +160,7 @@ func TestEndToEnd(t *testing.T) {
 	if o := cptest.Expect[wire.ConnectionOffer](t, sig, wait); o.CID != cr.CID || o.SDP != "v=0\r\n" {
 		t.Fatalf("offer %+v", o)
 	}
-	sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n"})
+	sig.Send(cptest.Answer(cr.CID))
 	cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait)
 	w.ctl.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: cr.CID, Candidate: "candidate:1 1 udp 1 192.0.2.10 5000 typ host"})
 	cptest.Expect[wire.ConnectionICE](t, sig, wait)

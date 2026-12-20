@@ -29,6 +29,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/link"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/reports"
@@ -50,6 +51,7 @@ type Core struct {
 	Authz        authz.Authorizer
 	Signer       signing.Service
 	Enroll       *enroll.Handlers
+	Link         *link.Handlers
 	Hub          *live.Hub
 	Relay        *relay.Ledger
 	Serve        *serve.Server
@@ -181,6 +183,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
 		Enroll:       enroll.New(cfg, db, az, a, signer, now, eo),
+		Link:         link.New(now, cfg.TrustProxyHeaders),
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
@@ -312,6 +315,12 @@ func (c *Core) routes() {
 	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)
 	c.HandleEngine("POST /v1/enrollments/exchange", c.Enroll.Exchange)
 	c.HandleEngine("POST /v1/enrollments/confirm", c.Enroll.Confirm)
+
+	c.HandleCookie("POST /v1/links", c.Link.Open)
+	c.HandleCookie("GET /v1/links/{rid}", c.Link.HelloFor)
+	c.HandleCookie("POST /v1/links/{rid}/reply", c.Link.Reply)
+	c.HandleEngine("POST /v1/link/hello", c.Link.Hello)
+	c.HandleEngine("POST /v1/link/reply", c.Link.ReplyFor)
 
 	// An engine still on v0.1.3 is told this endpoint is gone, not that nothing is there.
 	c.mux.HandleFunc(retiredEnginePath, retiredEngine)

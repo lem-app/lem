@@ -20,6 +20,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 )
 
 const origin = "https://app.lem.test"
@@ -199,7 +200,7 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: cptest.Origin, MachineID: c.MachineID, KeyVersion: c.KeyVersion,
 		Owner:  protocol.Principal{Issuer: cptest.Origin, Subject: p.User.ID, Tenant: p.Tenant.ID},
-		Policy: policy{}, Resources: resources, Clock: clock,
+		Policy: policy{}, Resources: resources, Clock: clock, Devices: devicetest.New(),
 	})
 	if err != nil {
 		t.Fatal(err)

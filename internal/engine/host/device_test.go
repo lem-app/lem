@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package host
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Refused before the answer is applied: nothing of the peer the control plane named is taken.
+func (h *harness) refusedForDevice(b *browser) {
+	h.t.Helper()
+	if e := h.expectConnError(b.cid); e.Reason != string(protocol.ReasonDevice) {
+		h.t.Fatalf("connection.error %+v", e)
+	}
+	if slices.Contains(h.sent(b.cid), "established") {
+		h.t.Fatal("established")
+	}
+	if h.res.openCount() != 0 {
+		h.t.Fatal("a stream was admitted")
+	}
+}
+
+// The control plane signs permits and carries the signaling: on its own it can mint a valid
+// permit for its own certificate and answer the machine's offer. That opens nothing.
+func TestPermitAloneOpensNothing(t *testing.T) {
+	parallel(t)
+	for _, res := range []string{trmA, appA} {
+		h := newHarness(t, harnessOpts{})
+		b := h.newBrowser(browserOpts{res: res, noProof: true})
+		h.refusedForDevice(b)
+		if h.srds.Load() != 0 {
+			t.Fatalf("%s: the answer of a peer nobody approved was applied", res)
+		}
+	}
+}
+
+// A proof is for one connection: this permit, these two certificates, this resource and action,
+// this machine and key, and the roster the machine holds. Signed over anything else, or by a
+// browser the machine does not know, it is not one.
+func TestDeviceProofForAnotherConnectionRefused(t *testing.T) {
+	parallel(t)
+	other := protocol.Fingerprint{1, 2, 3}
+	stranger := devicetest.New()
+	one := uint32(1)
+	cases := map[string]browserOpts{
+		"another connection":                           {proofMut: func(p *protocol.DeviceProof) { p.CID = "AAAAAAAAAAAAAAAAAAAAAA" }},
+		"another permit":                               {proofMut: func(p *protocol.DeviceProof) { p.PermitHash[0] ^= 1 }},
+		"another host certificate":                     {proofMut: func(p *protocol.DeviceProof) { p.HostFingerprint = other }},
+		"another browser certificate":                  {proofMut: func(p *protocol.DeviceProof) { p.BrowserFingerprint = other }},
+		"another resource":                             {proofMut: func(p *protocol.DeviceProof) { p.Resource = trmB }},
+		"another action":                               {proofMut: func(p *protocol.DeviceProof) { p.Action = protocol.ActAppOpen }},
+		"another machine":                              {proofMut: func(p *protocol.DeviceProof) { p.MachineID = "m_01J0000000000000000000000Z" }},
+		"another key version":                          {proofMut: func(p *protocol.DeviceProof) { p.KeyVersion = 2 }},
+		"another control plane":                        {proofMut: func(p *protocol.DeviceProof) { p.CPOrigin = "https://lem.example" }},
+		"another roster head":                          {proofMut: func(p *protocol.DeviceProof) { p.RosterHead[0] ^= 1 }},
+		"a later roster":                               {proofMut: func(p *protocol.DeviceProof) { p.RosterSeq = 1 }},
+		"a browser the machine does not know":          {device: stranger},
+		"a stranger naming the approved browser's key": {device: stranger},
+		"the head rewritten in signaling":              {evidenceMut: func(m *wire.ConnectionAnswer) { m.RS = &one }},
+		"no signature":                                 {evidenceMut: func(m *wire.ConnectionAnswer) { m.DP = "" }},
+		"no key":                                       {evidenceMut: func(m *wire.ConnectionAnswer) { m.DK = "" }},
+		"no head":                                      {evidenceMut: func(m *wire.ConnectionAnswer) { m.RS, m.RH = nil, "" }},
+	}
+	for name, o := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, harnessOpts{})
+			if name == "a stranger naming the approved browser's key" {
+				dk := protocol.EncodeBase64URL(h.dev.ID[:])
+				o.evidenceMut = func(m *wire.ConnectionAnswer) { m.DK = dk }
+			}
+			o.res = trmA
+			h.refusedForDevice(h.newBrowser(o))
+			if h.srds.Load() != 0 {
+				t.Fatal("the answer was applied")
+			}
+			// The machine still admits the approved browser.
+			h.establish(browserOpts{res: trmA})
+		})
+	}
+}
+
+// What the approved browser signed for one connection, taken from signaling and sent as the
+// proof of another: a second connection to the same terminal, with a permit of its own.
+func TestDeviceProofReplayedOnAnotherConnection(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	var mu sync.Mutex
+	var seen *wire.ConnectionAnswer
+	h.establish(browserOpts{res: trmA, evidenceMut: func(m *wire.ConnectionAnswer) {
+		mu.Lock()
+		c := *m
+		seen = &c
+		mu.Unlock()
+	}})
+	b := h.newBrowser(browserOpts{res: trmA, evidenceMut: func(m *wire.ConnectionAnswer) {
+		mu.Lock()
+		m.DK, m.DP, m.RS, m.RH = seen.DK, seen.DP, seen.RS, seen.RH
+		mu.Unlock()
+	}})
+	h.refusedForDevice(b)
+}
+
+// The control plane puts its own certificate in the permit and in the answer, to be the peer
+// itself. The browser signed for the certificate it holds, so the machine refuses.
+func TestSubstitutedBrowserFingerprintRefused(t *testing.T) {
+	parallel(t)
+	_, der, _ := newCertificateDER()
+	cnf := protocol.CertificateFingerprint(der)
+	h := newHarness(t, harnessOpts{hooks: hooks{disablePionFingerprintCheck: true}})
+	b := h.newBrowser(browserOpts{res: trmA, permitFP: &cnf, signOwnFP: true,
+		mangleAnswer: func(sdp string) string { return replaceFingerprint(sdp, cnf) }})
+	h.refusedForDevice(b)
+	if h.srds.Load() != 0 {
+		t.Fatal("the answer was applied")
+	}
+}
+
+// Nobody ran lem approve: the machine admits nobody, whatever the control plane signs, and its
+// log says what to do. An approval counts from the next connection, with no restart.
+func TestNoRosterAdmitsNobody(t *testing.T) {
+	parallel(t)
+	var logs syncBuffer
+	h := newHarness(t, harnessOpts{noRoster: true, logTo: &logs})
+	for _, o := range []browserOpts{{res: trmA}, {res: appA}, {res: trmA, noProof: true}} {
+		b := h.newBrowser(o)
+		h.refusedForDevice(b)
+		if slices.Contains(h.sent(b.cid), "offer") {
+			t.Fatal("an offer went out from a machine nobody approved")
+		}
+	}
+	if !strings.Contains(logs.String(), "lem approve") {
+		t.Fatalf("the log does not say to run lem approve:\n%s", logs.String())
+	}
+	h.approve(h.dev)
+	h.establish(browserOpts{res: trmA})
+}
+
+// lem approve --replace: the browsers the machine knew are out, their connections with them.
+func TestRosterReplacedEndsItsConnections(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	old := h.establish(browserOpts{res: trmA})
+	next := devicetest.New()
+	h.approve(next)
+	if got := h.waitClosed(old.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("the replaced browser's connection: %s", got)
+	}
+	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA}))
+	h.establish(browserOpts{res: trmA, device: next})
+}
+
+// A roster file that is damaged, or was pinned for another enrollment, is no roster.
+func TestUnusableRosterAdmitsNobody(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	h.establish(browserOpts{res: trmA})
+	if err := h.dir.SaveTrust(devstate.NewTrust("m_01J0000000000000000000000Z", h.dev.Head, nil)); err != nil {
+		t.Fatal(err)
+	}
+	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA}))
+	if err := h.dir.WriteFile(devstate.TrustFile, []byte(`{"schema":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA}))
+}
+
+// As shipped, with a control plane that offers every version and a share the resource side
+// holds: no guest permit is admitted and share.grant is refused. The owner is untouched.
+func TestGuestsAndShareGrantRefused(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{noGuests: true})
+	if h.engine.verifier.Sharing() || h.engine.AppSharing() {
+		t.Fatal("the session admits guests")
+	}
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
+	h.expectConnError(g.cid)
+	if s := h.sent(g.cid); slices.Contains(s, "offer") || slices.Contains(s, "established") {
+		t.Fatalf("a guest got %v", s)
+	}
+	h.shareApp(time.Hour)
+	ga := h.newBrowser(browserOpts{res: appA, permitMut: guestPermit(protocol.ActAppOpen)})
+	h.expectConnError(ga.cid)
+	if s := h.sent(ga.cid); slices.Contains(s, "offer") || slices.Contains(s, "established") {
+		t.Fatalf("an app guest got %v", s)
+	}
+	args := fmt.Sprintf(`{"grant_id":%q,"grantee":{"kind":"user","sub":%q},"role":%q,"not_after":%d}`,
+		shareID, guestSub, protocol.RoleTerminalViewer, h.cp.cpNow().Add(time.Hour).UnixMilli())
+	if r := h.operate(protocol.ActShareGrant, protocol.Ref{Kind: protocol.KindTerminal, ID: trmA}, args, nil); r.State == "succeeded" {
+		t.Fatalf("share.grant: %+v", r)
+	}
+	owner := h.establish(browserOpts{res: trmA})
+	if _, reset := owner.open(1, viewSYN(trmA)); reset == nil {
+		t.Fatal("a view stream on a machine that admits no guest")
+	}
+}
+
+// A restart's answer is the same peer saying so again: without the approved browser's
+// signature over it the connection ends, and with it the session goes on.
+func TestRestartAnswerNeedsTheProof(t *testing.T) {
+	parallel(t)
+	stranger := devicetest.New()
+	cases := map[string]func(h *harness, m *wire.ConnectionAnswer){
+		"no proof": func(_ *harness, m *wire.ConnectionAnswer) { m.DK, m.DP, m.RS, m.RH = "", "", nil, "" },
+		"another browser's key": func(_ *harness, m *wire.ConnectionAnswer) {
+			m.DK = protocol.EncodeBase64URL(stranger.ID[:])
+		},
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, harnessOpts{cp: restartCP})
+			var mu sync.Mutex
+			n := 0
+			b := h.establish(browserOpts{res: trmA, evidenceMut: func(m *wire.ConnectionAnswer) {
+				mu.Lock()
+				n++
+				second := n > 1
+				mu.Unlock()
+				if second {
+					mut(h, m)
+				}
+			}})
+			h.askRestart(b, nil)
+			if got := h.waitClosed(b.cid); !strings.HasPrefix(got, "closed:") {
+				t.Fatalf("after a restart answer nobody approved: %s", got)
+			}
+			if h.established(b.cid) != 1 {
+				t.Fatal("established again")
+			}
+		})
+	}
+}

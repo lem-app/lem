@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// The byte strings this browser signs or authenticates. Each must match the engine's encoder byte
+// for byte: a single differing byte is a proof the engine refuses.
+
+import { encodeDomain, encodeStr16, validateOrigin } from '@lem/runtime/lem-protocol.js';
+
+export const ZERO32 = new Uint8Array(32);
+export const ZERO65 = new Uint8Array(65);
+
+export function concat(parts: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+export function u16(n: number): Uint8Array {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffff) throw new Error('u16 out of range');
+  return Uint8Array.of(n >> 8, n & 0xff);
+}
+
+export function u32(n: number): Uint8Array {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new Error('u32 out of range');
+  return Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
+}
+
+export function ascii(s: string): Uint8Array {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c > 0x7f) throw new Error('not ASCII');
+    out[i] = c;
+  }
+  return out;
+}
+
+function exact(b: Uint8Array, n: number, what: string): Uint8Array {
+  if (b.length !== n) throw new Error(`${what}: ${b.length} bytes, want ${n}`);
+  return b;
+}
+
+export async function sha256(b: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', b));
+}
+
+// The first member of a roster: a browser adding itself. The box key and boxes are empty until
+// browsers share an account key.
+export function rosterGenesisMessage(root: Uint8Array, pub: Uint8Array, dk: Uint8Array): Uint8Array {
+  return concat([
+    encodeDomain('lem-roster-v1'),
+    exact(root, 32, 'root'),
+    u32(0),
+    ZERO32,
+    encodeStr16('add'),
+    u16(1),
+    exact(pub, 65, 'device key'),
+    ZERO65,
+    u32(0),
+    u16(0),
+    exact(dk, 32, 'by'),
+  ]);
+}
+
+export interface DeviceProofFields {
+  cpOrigin: string;
+  cid: string;
+  machineId: string;
+  keyVersion: number;
+  permitHash: Uint8Array;
+  res: string;
+  act: 'terminal.attach' | 'app.open';
+  fpH: Uint8Array;
+  fpB: Uint8Array;
+  dk: Uint8Array;
+  rosterSeq: number;
+  head: Uint8Array;
+}
+
+export function deviceProofMessage(f: DeviceProofFields): Uint8Array {
+  validateOrigin(f.cpOrigin);
+  if (!Number.isInteger(f.keyVersion) || f.keyVersion < 1) throw new Error('key_version below 1');
+  return concat([
+    encodeDomain('lem-connect-device-v1'),
+    encodeStr16(f.cpOrigin),
+    encodeStr16(f.cid),
+    encodeStr16(f.machineId),
+    u32(f.keyVersion),
+    exact(f.permitHash, 32, 'permit hash'),
+    encodeStr16(f.res),
+    encodeStr16(f.act),
+    Uint8Array.of(0x01),
+    exact(f.fpH, 32, 'fp_H'),
+    Uint8Array.of(0x01),
+    exact(f.fpB, 32, 'fp_B'),
+    exact(f.dk, 32, 'dk'),
+    u32(f.rosterSeq),
+    exact(f.head, 32, 'roster head'),
+  ]);
+}
+
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+// What a person compares between this page and a terminal: the first 60 bits of dk.
+export function keyFingerprint(dk: Uint8Array): string {
+  let s = '';
+  let acc = 0;
+  let bits = 0;
+  for (const b of dk.subarray(0, 8)) {
+    acc = ((acc << 8) | b) & 0xffff;
+    bits += 8;
+    while (bits >= 5 && s.length < 12) {
+      bits -= 5;
+      s += B32[(acc >> bits) & 31];
+    }
+  }
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
+}
+
+// Text a person reads as a name: no control characters, and short enough for one terminal line.
+export function isNameText(s: string, maxBytes = 64): boolean {
+  const n = new TextEncoder().encode(s).length;
+  // eslint-disable-next-line no-control-regex
+  return n >= 1 && n <= maxBytes && !/[\u0000-\u001f\u007f-\u009f]/.test(s);
+}
+
+// This browser's name for itself, from what it says it is. Only a label for the person approving
+// in a terminal: nothing is decided on it.
+export function browserName(ua: string): string {
+  const browser = /Edg(e|A|iOS)?\//.test(ua)
+    ? 'Edge'
+    : /OPR\/|Opera/.test(ua)
+      ? 'Opera'
+      : /Firefox\/|FxiOS\//.test(ua)
+        ? 'Firefox'
+        : /Chrome\/|CriOS\/|Chromium\//.test(ua)
+          ? 'Chrome'
+          : /Safari\//.test(ua)
+            ? 'Safari'
+            : 'Browser';
+  const os = /iPhone|iPod/.test(ua)
+    ? 'iPhone'
+    : /iPad/.test(ua)
+      ? 'iPad'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /CrOS/.test(ua)
+          ? 'ChromeOS'
+          : /Windows/.test(ua)
+            ? 'Windows'
+            : /Mac OS X|Macintosh/.test(ua)
+              ? 'macOS'
+              : /Linux/.test(ua)
+                ? 'Linux'
+                : null;
+  return os === null ? browser : `${browser} on ${os}`;
+}

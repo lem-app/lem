@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package approve
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+const machineID = "m_01J00000000000000000000000"
+
+// The control plane as the relay it is, with the browser behind it: the browser holds the
+// token's secret, the relay does not.
+type relay struct {
+	t      *testing.T
+	srv    *httptest.Server
+	token  string
+	link   protocol.LinkSecret
+	dev    *devicetest.Device
+	name   string
+	roster []protocol.RosterEntry
+
+	// What a hostile relay does to the browser's reply before the machine gets it.
+	forge func(mac, sealed string) (status int, body []byte)
+
+	mu    sync.Mutex
+	hello *wire.LinkHelloRequest
+	// What the browser learned of the machine.
+	pinned   protocol.MachineKeys
+	hostname string
+}
+
+func newRelay(t *testing.T, dev *devicetest.Device) *relay {
+	var rid, secret [16]byte
+	_, _ = rand.Read(rid[:])
+	_, _ = rand.Read(secret[:])
+	link, err := protocol.NewLinkSecret(rid, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &relay{t: t, token: protocol.LinkToken(rid, secret), link: link, dev: dev, name: "Firefox on Linux",
+		roster: []protocol.RosterEntry{dev.Genesis}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/link/hello", f.onHello)
+	mux.HandleFunc("POST /v1/link/reply", f.onPoll)
+	f.srv = httptest.NewTLSServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *relay) problem(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	p, _ := wire.NewProblem(code)
+	b, _ := wire.Encode(wire.ChanHTTP, p)
+	_, _ = w.Write(b)
+}
+
+func (f *relay) onHello(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	v, err := wire.Decode(wire.ChanHTTP, "link.hello.request", raw)
+	if err != nil {
+		f.t.Errorf("hello: %v", err)
+		f.problem(w, 400, "bad_request")
+		return
+	}
+	req := v.(*wire.LinkHelloRequest)
+	if req.RID != protocol.EncodeBase64URL(f.link.RID[:]) {
+		f.problem(w, 404, "not_found")
+		return
+	}
+	f.mu.Lock()
+	f.hello = req
+	f.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *relay) onPoll(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	hello := f.hello
+	f.mu.Unlock()
+	if hello == nil {
+		f.problem(w, 400, "authorization_pending")
+		return
+	}
+	keys, _ := protocol.DecodeBase64URL(hello.Keys)
+	mac, _ := protocol.DecodeBase64URL(hello.MAC)
+	sealed, _ := protocol.DecodeBase64URL(hello.Sealed)
+	mk, hostname, err := f.link.OpenMachineHello(protocol.LinkHello{Kind: hello.Kind, Keys: keys, MAC: mac, Sealed: sealed})
+	if err != nil {
+		f.t.Errorf("the browser refused the machine's hello: %v", err)
+		f.problem(w, 404, "not_found")
+		return
+	}
+	f.mu.Lock()
+	f.pinned, f.hostname = mk, hostname
+	f.mu.Unlock()
+	rep, err := f.link.Reply(keys, f.name, f.dev.ID, f.roster)
+	if err != nil {
+		f.t.Errorf("reply: %v", err)
+	}
+	m, s := protocol.EncodeBase64URL(rep.MAC), protocol.EncodeBase64URL(rep.Sealed)
+	status, body := 200, []byte(nil)
+	if f.forge != nil {
+		status, body = f.forge(m, s)
+	}
+	if body == nil {
+		body, _ = json.Marshal(map[string]string{"mac": m, "sealed": s})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+type machine struct {
+	dir *devstate.Dir
+	key *devstate.DeviceKey
+}
+
+func newMachine(t *testing.T, origin string) *machine {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("the state directory checks need a non-root user")
+	}
+	dir, err := devstate.Open(filepath.Join(t.TempDir(), "lem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := devstate.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.SaveKey(key); err != nil {
+		t.Fatal(err)
+	}
+	ak, err := devstate.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor := ak.Public()
+	if err := dir.SaveEnrollment(&devstate.Enrollment{
+		CPOrigin: origin, MachineID: machineID, KeyVersion: 3,
+		Owner:           devstate.Owner{Iss: origin, Sub: "u_owner", Ten: "t_owner"},
+		PermitAnchors:   []devstate.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor[:])}},
+		ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return &machine{dir: dir, key: key}
+}
+
+func (m *machine) run(t *testing.T, f *relay, typed string, mut func(*Config)) (Result, string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	c := Config{
+		Dir: m.dir, Token: f.token, Hostname: "workbench",
+		In: strings.NewReader(typed), Out: &out, Interactive: true,
+		HTTP: f.srv.Client(), Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+	}
+	if mut != nil {
+		mut(&c)
+	}
+	res, err := Run(context.Background(), c)
+	return res, out.String(), err
+}
+
+func (m *machine) head(t *testing.T) (*devstate.Trust, bool) {
+	t.Helper()
+	tr, err := m.dir.LoadTrust()
+	if errors.Is(err, devstate.ErrNotExist) {
+		return nil, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tr, true
+}
+
+func TestApprovePinsTheBrowserAPersonConfirmed(t *testing.T) {
+	t.Parallel()
+	dev := devicetest.New()
+	f := newRelay(t, dev)
+	m := newMachine(t, f.srv.URL)
+	res, out, err := m.run(t, f, "yes\n", nil)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if res.Fingerprint != dev.ID.Fingerprint() || res.Name != "Firefox on Linux" {
+		t.Fatalf("approved %+v", res)
+	}
+	if !strings.Contains(out, "Firefox on Linux") || !strings.Contains(out, dev.ID.Fingerprint()) {
+		t.Fatalf("the terminal did not show who is approved:\n%s", out)
+	}
+	tr, ok := m.head(t)
+	if !ok {
+		t.Fatal("nothing pinned")
+	}
+	h, err := tr.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Hash != dev.Head.Hash || h.Root != dev.Head.Root || len(h.Members) != 1 || h.Members[0].ID() != dev.ID || tr.MachineID != machineID {
+		t.Fatalf("pinned %+v", tr)
+	}
+	// The browser pins the machine from the same exchange: its key, id and key version.
+	if f.pinned.Pub != m.key.Public() || f.pinned.MachineID != machineID || f.pinned.KeyVersion != 3 || f.hostname != "workbench" {
+		t.Fatalf("the browser learned %+v %q", f.pinned, f.hostname)
+	}
+	// The same line again changes nothing and asks nothing.
+	f2 := newRelay(t, dev)
+	m.repoint(t, f2.srv.URL)
+	if res, out, err := m.run(t, f2, "", nil); err != nil || !res.Already {
+		t.Fatalf("again: %+v %v\n%s", res, err, out)
+	}
+}
+
+// The enrollment names the control plane the ceremony goes through; a second relay in a test is
+// a second origin.
+func (m *machine) repoint(t *testing.T, origin string) {
+	t.Helper()
+	e, err := m.dir.LoadEnrollment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.CPOrigin, e.Owner.Iss = origin, origin
+	if err := m.dir.SaveEnrollment(e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApproveNeedsTheWordYes(t *testing.T) {
+	t.Parallel()
+	for _, typed := range []string{"", "\n", "y\n", "YES\n", "no\n", "yes please\n"} {
+		f := newRelay(t, devicetest.New())
+		m := newMachine(t, f.srv.URL)
+		if _, _, err := m.run(t, f, typed, nil); !errors.Is(err, ErrDeclined) {
+			t.Fatalf("%q: %v", typed, err)
+		}
+		if _, ok := m.head(t); ok {
+			t.Fatalf("%q pinned a roster", typed)
+		}
+	}
+}
+
+// The control plane carries the reply and can put anything in its place. Whatever it sends that
+// the token's secret did not make changes nothing, and none of its words reach the terminal.
+func TestApproveBelievesOnlyTheToken(t *testing.T) {
+	t.Parallel()
+	other := devicetest.New()
+	forged := func(t *testing.T, name string) (string, string) {
+		var rid, secret [16]byte
+		_, _ = rand.Read(rid[:])
+		_, _ = rand.Read(secret[:])
+		l, _ := protocol.NewLinkSecret(rid, secret)
+		rep, err := l.Reply([]byte("keys"), name, other.ID, []protocol.RosterEntry{other.Genesis})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return protocol.EncodeBase64URL(rep.MAC), protocol.EncodeBase64URL(rep.Sealed)
+	}
+	flip := func(s string) string {
+		b, _ := protocol.DecodeBase64URL(s)
+		b[len(b)/2] ^= 1
+		return protocol.EncodeBase64URL(b)
+	}
+	body := func(v map[string]any) []byte { b, _ := json.Marshal(v); return b }
+	cases := map[string]func(t *testing.T, mac, sealed string) []byte{
+		"its own browser, sealed under its own secret": func(t *testing.T, _, _ string) []byte {
+			m, s := forged(t, "Host's browser")
+			return body(map[string]any{"mac": m, "sealed": s})
+		},
+		"its own sealed under the real mac": func(t *testing.T, mac, _ string) []byte {
+			_, s := forged(t, "Host's browser")
+			return body(map[string]any{"mac": mac, "sealed": s})
+		},
+		"a flipped bit in sealed": func(t *testing.T, mac, sealed string) []byte {
+			return body(map[string]any{"mac": mac, "sealed": flip(sealed)})
+		},
+		"a flipped bit in mac": func(t *testing.T, mac, sealed string) []byte {
+			return body(map[string]any{"mac": flip(mac), "sealed": sealed})
+		},
+		"a name beside the reply": func(t *testing.T, mac, sealed string) []byte {
+			return body(map[string]any{"mac": mac, "sealed": sealed, "name": "Host's browser", "fingerprint": "AAAA-AAAA-AAAA"})
+		},
+	}
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRelay(t, devicetest.New())
+			f.forge = func(mac, sealed string) (int, []byte) { return 200, mk(t, mac, sealed) }
+			m := newMachine(t, f.srv.URL)
+			_, out, err := m.run(t, f, "yes\n", nil)
+			if err == nil {
+				t.Fatalf("approved:\n%s", out)
+			}
+			if _, ok := m.head(t); ok {
+				t.Fatal("a roster was pinned")
+			}
+			if strings.Contains(out, "Host") || strings.Contains(out, "AAAA-AAAA") || strings.Contains(out, other.ID.Fingerprint()) {
+				t.Fatalf("the relay's words reached the terminal:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestApproveUnknownBrowserNeedsReplace(t *testing.T) {
+	t.Parallel()
+	first := devicetest.New()
+	f := newRelay(t, first)
+	m := newMachine(t, f.srv.URL)
+	if _, out, err := m.run(t, f, "yes\n", nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	before, _ := m.head(t)
+
+	// A token from a browser that is not on the roster: what a phished line would be.
+	stranger := devicetest.New()
+	f2 := newRelay(t, stranger)
+	f2.name = "Stranger"
+	m.repoint(t, f2.srv.URL)
+	_, out, err := m.run(t, f2, "yes\nreplace\n", nil)
+	if !errors.Is(err, ErrUnknown) {
+		t.Fatalf("a stranger's token: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, UnknownBrowser) {
+		t.Fatalf("the refusal did not say why:\n%s", out)
+	}
+	if after, _ := m.head(t); after.HeadHash != before.HeadHash || len(after.Replaced) != 0 {
+		t.Fatalf("the roster changed: %+v", after)
+	}
+
+	// With --replace, a person who types anything but the word changes nothing.
+	f3 := newRelay(t, stranger)
+	m.repoint(t, f3.srv.URL)
+	if _, _, err := m.run(t, f3, "yes\n", func(c *Config) { c.Replace = true }); !errors.Is(err, ErrDeclined) {
+		t.Fatalf("replace answered with yes: %v", err)
+	}
+	if after, _ := m.head(t); after.HeadHash != before.HeadHash {
+		t.Fatal("the roster changed")
+	}
+	// Nor does it run with nobody at the terminal.
+	f4 := newRelay(t, stranger)
+	m.repoint(t, f4.srv.URL)
+	if _, _, err := m.run(t, f4, "replace\n", func(c *Config) {
+		c.Replace, c.Interactive, c.ExpectFingerprint = true, false, stranger.ID.Fingerprint()
+	}); !errors.Is(err, ErrNeedTTY) {
+		t.Fatalf("replace without a terminal: %v", err)
+	}
+
+	f5 := newRelay(t, stranger)
+	f5.name = "Stranger"
+	m.repoint(t, f5.srv.URL)
+	now := time.UnixMilli(1_800_000_000_000)
+	res, out, err := m.run(t, f5, "replace\n", func(c *Config) { c.Replace = true; c.Now = func() time.Time { return now } })
+	if err != nil || !res.Replaced {
+		t.Fatalf("replace: %+v %v\n%s", res, err, out)
+	}
+	for _, want := range []string{"stop admitting every browser", "Firefox on Linux", first.ID.Fingerprint(), "Stranger", stranger.ID.Fingerprint()} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the warning lacks %q:\n%s", want, out)
+		}
+	}
+	after, _ := m.head(t)
+	h, _ := after.Head()
+	if h.Hash != stranger.Head.Hash || len(h.Members) != 1 || h.Members[0].ID() != stranger.ID {
+		t.Fatalf("pinned %+v", after)
+	}
+	want := devstate.TrustReplaced{At: now.UnixMilli(), OldHead: before.HeadHash, NewHead: after.HeadHash}
+	if len(after.Replaced) != 1 || after.Replaced[0] != want {
+		t.Fatalf("the replacement was recorded as %+v", after.Replaced)
+	}
+}
+
+func TestApproveUnattended(t *testing.T) {
+	t.Parallel()
+	dev := devicetest.New()
+	f := newRelay(t, dev)
+	m := newMachine(t, f.srv.URL)
+	if _, _, err := m.run(t, f, "yes\n", func(c *Config) { c.Interactive = false }); !errors.Is(err, ErrNeedTTY) {
+		t.Fatalf("no terminal, no fingerprint: %v", err)
+	}
+	if _, _, err := m.run(t, f, "yes\n", func(c *Config) { c.Interactive, c.ExpectFingerprint = false, devicetest.New().ID.Fingerprint() }); !errors.Is(err, ErrExpect) {
+		t.Fatalf("another browser's fingerprint: %v", err)
+	}
+	if _, ok := m.head(t); ok {
+		t.Fatal("a roster was pinned")
+	}
+	f2 := newRelay(t, dev)
+	m.repoint(t, f2.srv.URL)
+	if _, out, err := m.run(t, f2, "", func(c *Config) { c.Interactive, c.ExpectFingerprint = false, dev.ID.Fingerprint() }); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, ok := m.head(t); !ok {
+		t.Fatal("nothing pinned")
+	}
+}
+
+func TestApproveRefusals(t *testing.T) {
+	t.Parallel()
+	f := newRelay(t, devicetest.New())
+	m := newMachine(t, f.srv.URL)
+	for _, tok := range []string{"", "lem1_", "lem1_AAAA", "lem2_" + f.token[5:], f.token + "A", "https://lem.example/approve"} {
+		if _, _, err := m.run(t, f, "yes\n", func(c *Config) { c.Token = tok }); !errors.Is(err, ErrToken) {
+			t.Fatalf("token %q: %v", tok, err)
+		}
+	}
+	// A token nobody opened, or one that ran out: the relay does not know it.
+	other := newRelay(t, devicetest.New())
+	if _, _, err := m.run(t, f, "yes\n", func(c *Config) { c.Token = other.token }); !errors.Is(err, ErrExpired) {
+		t.Fatalf("an unknown token: %v", err)
+	}
+	f.forge = func(string, string) (int, []byte) {
+		p, _ := wire.NewProblem("not_found")
+		b, _ := wire.Encode(wire.ChanHTTP, p)
+		return 404, b
+	}
+	if _, _, err := m.run(t, f, "yes\n", nil); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired while waiting: %v", err)
+	}
+	if _, ok := m.head(t); ok {
+		t.Fatal("a roster was pinned")
+	}
+}

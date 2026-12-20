@@ -146,7 +146,7 @@ func (p *agentPage) whole() (lines []map[string]any) {
 // word.
 func newAgentHarness(t *testing.T, log io.Writer) *harness {
 	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log,
-		cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAgentView }})
+		cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
 	h.agentView(true)
 	return h
 }
@@ -293,7 +293,7 @@ func TestAgentIsForThoseWhoType(t *testing.T) {
 // with a link and a stream open.
 func TestAgentSwitchedOff(t *testing.T) {
 	parallel(t)
-	h := newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAgentView }})
+	h := newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
 	id := h.realTerminal()
 	off := func() {
 		t.Helper()

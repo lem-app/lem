@@ -4,6 +4,7 @@
 package cptest
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"errors"
 	"net/http"
@@ -162,6 +163,13 @@ func Expect[T any](t testing.TB, s *Socket, d time.Duration) *T {
 				continue
 			}
 		}
+		// The account's switch for the agent view comes on its own, to every engine that takes it.
+		if _, av := v.(*wire.AgentView); av {
+			var zero T
+			if _, want := any(&zero).(*wire.AgentView); !want {
+				continue
+			}
+		}
 		m, ok := v.(*T)
 		if !ok {
 			var zero T
@@ -213,6 +221,14 @@ func (s *Socket) Drain() {
 
 func (s *Socket) Close() { _ = s.ws.Close() }
 
+// A page's answer with a device proof's members: the control plane carries them and checks
+// only their shape, so any bytes of the right lengths do.
+func Answer(cid string) *wire.BrowserConnectionAnswer {
+	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n",
+		DK: protocol.EncodeBase64URL(bytes.Repeat([]byte{1}, 32)), DP: protocol.EncodeBase64URL(bytes.Repeat([]byte{2}, 64)),
+		RS: 0, RH: protocol.EncodeBase64URL(bytes.Repeat([]byte{3}, 32))}
+}
+
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
 
 type Machine struct {
@@ -222,10 +238,16 @@ type Machine struct {
 	ContinuityToken string
 	StateID         string
 	EngineVersion   string
-	// nil means [1], an engine that predates sharing.
+	// nil means every version; a helper below names an older engine.
 	Proto      []int
 	Negotiated int
 	Degraded   string
+}
+
+// An engine that predates everything after the first version.
+func (m *Machine) First() *Machine {
+	m.Proto = []int{wire.Version}
+	return m
 }
 
 func (m *Machine) Sharing() *Machine {
@@ -324,7 +346,9 @@ func (m *Machine) Hello() *wire.Hello {
 	}
 	proto := m.Proto
 	if proto == nil {
-		proto = []int{wire.Version}
+		for v := wire.Version; v <= wire.MaxVersion; v++ {
+			proto = append(proto, v)
+		}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
@@ -364,7 +388,7 @@ func (m *Machine) SnapshotV2(t testing.TB, s *Socket, seq uint64, grants []wire.
 		switch v := s.Recv(time.Until(deadline)).(type) {
 		case *wire.PolicyRevoke:
 			revoked = append(revoked, v.Grants...)
-		case *wire.LeaseExtend:
+		case *wire.LeaseExtend, *wire.AgentView:
 		case *wire.InventoryAck:
 			if v.Seq != seq {
 				t.Fatalf("ack seq %d, want %d", v.Seq, seq)

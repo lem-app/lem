@@ -159,8 +159,8 @@ func Catalogue() []byte {
 	w("  not list closes %d too.\n", CloseVersion)
 	w("- A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.\n")
 	w("  What is marked \"from vN\" is refused, like an unknown member, in a message of an earlier version.\n")
-	w("- Versions are cumulative: the CP offers 2 to %d together, and only with sharing on, since offering\n", MaxVersion)
-	w("  any of them alone would admit sharing's messages too.\n")
+	w("- Versions are cumulative, and the CP offers every one up to %d: an engine admits no connection\n", MaxVersion)
+	w("  on a session below %d, where the device proof cannot be carried.\n", VersionDeviceProof)
 	w("- An operation document carries no `v`: it is checked at the version of the session that carries\n")
 	w("  it (`wire.ValidateOperationAt`), and without one (`wire.Validate`) at the newest.\n\n")
 	w("| Version | For | Marked \"from vN\" |\n|---|---|---|\n")
@@ -191,6 +191,50 @@ func Catalogue() []byte {
 	w("  document with the operation channel's schema before minting its permit; it relays the bytes\n")
 	w("  unchanged.\n")
 
+	w("\n## The device proof (control v%d)\n\n", VersionDeviceProof)
+	w("A permit says what the control plane allows; it opens nothing by itself. A machine admits a\n")
+	w("connection only when one of the owner's own browsers also signed for it, with a key that never\n")
+	w("leaves that browser and that the machine learned in its own terminal (`lem approve`).\n\n")
+	w("- **Device key.** ECDSA P-256 with SHA-256, the signature as r ‖ s (64 bytes). `dk` is SHA-256 of\n")
+	w("  the uncompressed public key (0x04 ‖ X ‖ Y). A person is shown the first 8 bytes of `dk` in\n")
+	w("  base32, the first 12 characters in groups of four.\n")
+	w("- **Roster.** The account's list of its browsers: a chain of entries, each\n")
+	w("  `{root, seq, prev, op, device {sig, box}, epoch, boxes, by, sig}`, signed over\n")
+	w("  `%s` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 k ‖ k × (sig[65] ‖ box[65]) ‖\n", protocol.DomainRoster)
+	w("  u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]; an entry's hash is SHA-256 of\n")
+	w("  those bytes and the signature. The first entry has seq 0, a zero prev, op `add`, and is signed by\n")
+	w("  the browser it adds. A browser with no encryption key yet carries 65 zero bytes as `box`. This\n")
+	w("  version reads a roster of one browser: a longer chain is refused.\n")
+	w("- **M_dev** = `%s` ‖ 0x00 ‖ str16 cp_origin ‖ str16 cid ‖ str16 machine_id ‖ u32 mkv ‖\n", protocol.DomainConnectDevice)
+	w("  SHA-256(permit)[32] ‖ str16 res ‖ str16 act ‖ fp_H ‖ fp_B ‖ dk[32] ‖ u32 roster_seq ‖\n")
+	w("  hash(head)[32], the fingerprints as in M_host (0x01 and 32 bytes). `connection.answer` carries\n")
+	w("  `dk`, `dp` (the signature), `rs` and `rh` (the head signed under).\n")
+	w("- **The host's check**, before it applies the answer: a roster is pinned; `rs` and `rh` are its\n")
+	w("  pinned head (a later or earlier sequence is refused, another hash at the same sequence is a\n")
+	w("  fork and refused); `dk` is on it; `dp` verifies over M_dev built from the host's own values. So\n")
+	w("  a proof for another connection, certificate, resource, action, machine or roster is refused,\n")
+	w("  and a machine with no roster refuses every `connection.request` (`reason: device`).\n")
+	w("- **The browser's check** of `hp` uses the machine key and key version it pinned at the ceremony,\n")
+	w("  never a key the CP sends; with no pin it asks for no connection.\n")
+	w("- A machine admits no guest permit and no `share.grant`: a guest holds no key the machine has seen.\n")
+
+	w("\n## Linking a machine\n\n")
+	w("The browser shows `lem approve %s<base64url(rid[16] ‖ s[16])>`; the person runs it in the\n", protocol.LinkTokenPrefix)
+	w("machine's terminal. `rid` names the meeting point at the CP (`link.*`), `s` never reaches it.\n\n")
+	w("- k_mac, k_enc = HKDF-SHA-256(s, salt rid, info `lem-link-v1 mac` | `lem-link-v1 enc`), 32 bytes each.\n")
+	w("- Sealing is AES-256-GCM under k_enc: nonce[12] ‖ ciphertext and tag, the associated data the\n")
+	w("  sender's label (below) ‖ rid.\n")
+	w("- **Machine → browser** (`link.hello.request`): keys = E[32] ‖ str16 machine_id ‖ u32 mkv; sealed =\n")
+	w("  `{hostname}`; mac = HMAC-SHA-256(k_mac, `lem-link-v1 responder` ‖ rid ‖ str16 kind ‖ keys ‖\n")
+	w("  SHA-256(sealed)). The browser pins E and mkv for machine_id.\n")
+	w("- **Browser → machine** (`link.reply.request`): sealed = `{name, dk, roster, floors}` (the roster's\n")
+	w("  entries; floors empty for a machine); mac = HMAC-SHA-256(k_mac, `lem-link-v1 initiator` ‖ rid ‖\n")
+	w("  keys ‖ root[32] ‖ u32 head_seq ‖ hash(head)[32] ‖ dk[32] ‖ SHA-256(sealed)).\n")
+	w("- The terminal shows the browser's name and fingerprint from that message, asks, and pins the\n")
+	w("  roster's head. A token from a browser that is not on the roster already pinned is refused;\n")
+	w("  `lem approve --replace` lists the browsers it drops and asks for the word `replace`.\n")
+	w("- Vectors: `protocol/device-v1-vectors.json`.\n")
+
 	w("\n## ICE restart\n\n")
 	w("An established connection's ICE path is replaced without a new connection: DTLS, SCTP and the data\n")
 	w("channel stay, nothing in flight is lost and no permit is spent. The host stays the only offerer.\n\n")
@@ -208,7 +252,8 @@ func Catalogue() []byte {
 	w("- The host paces restarts a second shorter (9 s, 4 s), so it never refuses one the CP accepted; any\n")
 	w("  refusal ends the connection. It keeps its certificate and transport policy, and sends a new\n")
 	w("  `connection.offer` with the same fp_H and a fresh `hp`. The dashboard checks both; the host takes\n")
-	w("  one `connection.answer` whose fp_B is `cnf` and ends the connection on any other.\n")
+	w("  one `connection.answer` whose fp_B is `cnf` and whose device proof is by the same browser, and\n")
+	w("  ends the connection on any other.\n")
 	w("- The offer, the answer and up to 100 candidates each way are counted again from each restart.\n")
 	w("- The host then sends stream-0 `session.ping`; on its `session.pong` it checks again that the\n")
 	w("  peer's certificate is `cnf` and, for relay only, that the selected pair is relayed, and only then\n")
@@ -833,12 +878,13 @@ var SignalingCloses = []CloseCode{
 }
 
 var versionNames = map[int]string{
-	VersionSharing:    "sharing between Lem users",
-	VersionDiscovery:  "app discovery",
-	VersionAppSharing: "sharing apps",
-	VersionRestart:    "the ICE restart",
-	VersionUpdate:     "updating the engine from the dashboard",
-	VersionAgentView:  "the agent view",
+	VersionSharing:     "sharing between Lem users",
+	VersionDiscovery:   "app discovery",
+	VersionAppSharing:  "sharing apps",
+	VersionRestart:     "the ICE restart",
+	VersionUpdate:      "updating the engine from the dashboard",
+	VersionAgentView:   "the agent view",
+	VersionDeviceProof: "the device proof: a connection opens only with a signature from one of the owner's browsers",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

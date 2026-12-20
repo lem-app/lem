@@ -17,6 +17,7 @@ import {
   HourglassIcon,
   InfoIcon,
   KeyIcon,
+  LinkIcon,
   PaletteIcon,
   PencilSimpleIcon,
   PlugsIcon,
@@ -35,6 +36,7 @@ import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
 import { useActiveShares, useStopSharing } from '@/components/sharing/actions';
 import { FullPresence, GuestBar, useSharedByMe } from '@/components/sharing/Presence';
 import { useDialogs } from '@/components/dialogs/controller';
+import { LinkMachineButton } from '@/components/dialogs/LinkMachineDialog';
 import { Button } from '@/components/ui/button';
 import { useMenuShield, type MenuItem } from '@/components/ui/menu';
 import { StillLoading } from '@/components/workspace/StillLoading';
@@ -264,6 +266,7 @@ const STATE_ICON: Partial<Record<TabStatus, Icon>> = {
   failed: PlugsIcon,
   closed: PlugsIcon,
   identity_failed: ShieldWarningIcon,
+  unlinked: LinkIcon,
   limited: HourglassIcon,
   stopped: ProhibitIcon,
   stale: ArrowClockwiseIcon,
@@ -524,13 +527,13 @@ export function PaneState({ tab, place = '', area }: { tab: Tab; place?: string;
           </Button>
         ) : s.status === 'stopped' ? (
           <ReloadPane tab={tab} conn={conn} left={s.reconnectsLeft} />
+        ) : s.status === 'unlinked' || s.status === 'identity_failed' ? (
+          <LinkMachineButton machineId={tab.machineId} />
         ) : (
-          s.status !== 'identity_failed' && (
-            <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
-              <ArrowClockwiseIcon aria-hidden="true" />
-              Try again
-            </Button>
-          )
+          <Button size="sm" onClick={() => void conn.reconnect()} disabled={s.reconnectsLeft === 0}>
+            <ArrowClockwiseIcon aria-hidden="true" />
+            Try again
+          </Button>
         )}
       </div>
     </div>

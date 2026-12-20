@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package main
+
+import (
+	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/asn1"
+	"encoding/base32"
+	"encoding/binary"
+	"fmt"
+	"math/big"
+)
+
+// Built from the standard library alone: internal/protocol and the dashboard must each reproduce
+// every message, and verify or refuse every signature and MAC, as the case says.
+
+type deviceFile struct {
+	Comment string        `json:"$comment"`
+	Device  deviceKeyCase `json:"device"`
+	Other   deviceKeyCase `json:"other_device"`
+	Roster  rosterCase    `json:"roster"`
+	Proofs  []proofCase   `json:"proofs"`
+	Link    linkCase      `json:"link"`
+}
+
+type deviceKeyCase struct {
+	D           string `json:"d_hex"`
+	Pub         string `json:"pub_hex"`
+	DK          string `json:"dk_hex"`
+	Fingerprint string `json:"fingerprint"`
+	priv        *ecdsa.PrivateKey
+	pub         []byte
+	dk          [32]byte
+}
+
+type rosterCase struct {
+	Root    string         `json:"root_hex"`
+	Entry   string         `json:"entry_json"`
+	Message string         `json:"message_hex"`
+	Sig     string         `json:"sig_hex"`
+	Hash    string         `json:"hash_hex"`
+	Refused []rosterRefuse `json:"refused"`
+}
+
+type rosterRefuse struct {
+	ID    string `json:"id"`
+	Note  string `json:"note"`
+	Entry string `json:"entry_json"`
+}
+
+type proofCase struct {
+	ID         string `json:"id"`
+	Note       string `json:"note,omitempty"`
+	CPOrigin   string `json:"cp_origin"`
+	CID        string `json:"cid"`
+	MachineID  string `json:"machine_id"`
+	KeyVersion uint32 `json:"key_version"`
+	Permit     string `json:"permit"`
+	Resource   string `json:"res"`
+	Action     string `json:"act"`
+	FPH        string `json:"fp_h_hex"`
+	FPB        string `json:"fp_b_hex"`
+	DK         string `json:"dk_hex"`
+	RosterSeq  uint32 `json:"roster_seq"`
+	RosterHead string `json:"roster_head_hex"`
+	Message    string `json:"message_hex"`
+	Pub        string `json:"pub_hex"`
+	Sig        string `json:"sig_hex"`
+	OK         bool   `json:"ok"`
+}
+
+type linkCase struct {
+	RID      string       `json:"rid_hex"`
+	Secret   string       `json:"secret_hex"`
+	Token    string       `json:"token"`
+	KMac     string       `json:"k_mac_hex"`
+	KEnc     string       `json:"k_enc_hex"`
+	Machine  linkMachine  `json:"machine"`
+	Browser  linkBrowser  `json:"browser"`
+	Refused  []linkRefuse `json:"refused"`
+	Comment  string       `json:"note"`
+	Hostname string       `json:"hostname"`
+}
+
+type linkMachine struct {
+	Pub        string `json:"pub_hex"`
+	MachineID  string `json:"machine_id"`
+	KeyVersion uint32 `json:"key_version"`
+	Keys       string `json:"keys_hex"`
+	Nonce      string `json:"nonce_hex"`
+	Plaintext  string `json:"plaintext"`
+	Sealed     string `json:"sealed_hex"`
+	MAC        string `json:"mac_hex"`
+}
+
+type linkBrowser struct {
+	Name      string `json:"name"`
+	Nonce     string `json:"nonce_hex"`
+	Plaintext string `json:"plaintext"`
+	Sealed    string `json:"sealed_hex"`
+	MAC       string `json:"mac_hex"`
+}
+
+type linkRefuse struct {
+	ID     string `json:"id"`
+	Note   string `json:"note"`
+	Side   string `json:"side"`
+	Keys   string `json:"keys_hex"`
+	Sealed string `json:"sealed_hex"`
+	MAC    string `json:"mac_hex"`
+}
+
+func p256Signer(label string) (deviceKeyCase, error) {
+	d := seedOf(label)
+	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), d)
+	if err != nil {
+		return deviceKeyCase{}, err
+	}
+	pub, err := priv.PublicKey.Bytes()
+	if err != nil {
+		return deviceKeyCase{}, err
+	}
+	dk := sha256.Sum256(pub)
+	fp := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(dk[:8])
+	return deviceKeyCase{D: hx(d), Pub: hx(pub), DK: hx(dk[:]), Fingerprint: fp[0:4] + "-" + fp[4:8] + "-" + fp[8:12],
+		priv: priv, pub: pub, dk: dk}, nil
+}
+
+// RFC 6979: the same bytes on every run.
+func p1363(k *ecdsa.PrivateKey, msg []byte) ([]byte, error) {
+	h := sha256.Sum256(msg)
+	der, err := k.Sign(nil, h[:], crypto.SHA256)
+	if err != nil {
+		return nil, err
+	}
+	var rs struct{ R, S *big.Int }
+	if _, err := asn1.Unmarshal(der, &rs); err != nil {
+		return nil, err
+	}
+	out := make([]byte, 64)
+	rs.R.FillBytes(out[:32])
+	rs.S.FillBytes(out[32:])
+	return out, nil
+}
+
+func u16(v int) []byte { return binary.BigEndian.AppendUint16(nil, uint16(v)) }
+
+func fpBytes(f [32]byte) []byte { return append([]byte{1}, f[:]...) }
+
+func genesisJSON(root, pub, by, sig []byte, seq int, op string) string {
+	return fmt.Sprintf(`{"root":%q,"seq":%d,"prev":%q,"op":%q,"device":{"sig":%q,"box":%q},"epoch":0,"boxes":[],"by":%q,"sig":%q}`,
+		b64(root), seq, b64(make([]byte, 32)), op, b64(pub), b64(make([]byte, 65)), b64(by), b64(sig))
+}
+
+func deviceVectors() (*deviceFile, error) {
+	dev, err := p256Signer("lem test vectors: device key")
+	if err != nil {
+		return nil, err
+	}
+	other, err := p256Signer("lem test vectors: other device key")
+	if err != nil {
+		return nil, err
+	}
+	f := &deviceFile{
+		Comment: "The device proof, the roster's first entry and the link ceremony. Signatures are ECDSA P-256 over SHA-256 as r ‖ s, made deterministically (RFC 6979) so the file is stable; a verifier accepts any valid signature. Messages must be reproduced byte for byte.",
+		Device:  dev, Other: other,
+	}
+
+	root := seedOf("lem test vectors: roster root")
+	zero32, zero65 := make([]byte, 32), make([]byte, 65)
+	msg := cat(dTag("lem-roster-v1"), root, u32(0), zero32, str16("add"), u16(1), dev.pub, zero65, u32(0), u16(0), dev.dk[:])
+	sig, err := p1363(dev.priv, msg)
+	if err != nil {
+		return nil, err
+	}
+	head := sha256.Sum256(cat(msg, sig))
+	entry := genesisJSON(root, dev.pub, dev.dk[:], sig, 0, "add")
+	otherSig, err := p1363(other.priv, msg)
+	if err != nil {
+		return nil, err
+	}
+	f.Roster = rosterCase{Root: hx(root), Entry: entry, Message: hx(msg), Sig: hx(sig), Hash: hx(head[:]), Refused: []rosterRefuse{
+		{ID: "signed-by-another", Note: "the first entry is signed by the browser it adds", Entry: genesisJSON(root, dev.pub, dev.dk[:], otherSig, 0, "add")},
+		{ID: "by-another", Note: "by names the browser it adds", Entry: genesisJSON(root, dev.pub, other.dk[:], sig, 0, "add")},
+		{ID: "seq-1", Note: "the first entry is sequence 0", Entry: genesisJSON(root, dev.pub, dev.dk[:], sig, 1, "add")},
+		{ID: "remove", Note: "the first entry adds", Entry: genesisJSON(root, dev.pub, dev.dk[:], sig, 0, "remove")},
+		{ID: "another-root", Note: "the root is signed", Entry: genesisJSON(seedOf("another root"), dev.pub, dev.dk[:], sig, 0, "add")},
+		{ID: "another-key", Note: "the key is signed", Entry: genesisJSON(root, other.pub, other.dk[:], sig, 0, "add")},
+	}}
+
+	permit := baseConnToken()
+	type in struct {
+		origin, cid, machine string
+		kv                   uint32
+		permit               string
+		res, act             string
+		fpH, fpB             [32]byte
+		dk                   [32]byte
+		seq                  uint32
+		head                 [32]byte
+	}
+	build := func(x in) []byte {
+		h := sha256.Sum256([]byte(x.permit))
+		return cat(dTag("lem-connect-device-v1"), str16(x.origin), str16(x.cid), str16(x.machine), u32(x.kv), h[:],
+			str16(x.res), str16(x.act), fpBytes(x.fpH), fpBytes(x.fpB), x.dk[:], u32(x.seq), x.head[:])
+	}
+	good := in{cpOrigin, cid, machineID, 1, permit, termID, "terminal.attach", fpH, fpB, dev.dk, 0, head}
+	goodMsg := build(good)
+	goodSig, err := p1363(dev.priv, goodMsg)
+	if err != nil {
+		return nil, err
+	}
+	add := func(id, note string, x in, pub, sig []byte, ok bool) {
+		f.Proofs = append(f.Proofs, proofCase{ID: id, Note: note, CPOrigin: x.origin, CID: x.cid, MachineID: x.machine, KeyVersion: x.kv,
+			Permit: x.permit, Resource: x.res, Action: x.act, FPH: hx(x.fpH[:]), FPB: hx(x.fpB[:]), DK: hx(x.dk[:]),
+			RosterSeq: x.seq, RosterHead: hx(x.head[:]), Message: hx(build(x)), Pub: hx(pub), Sig: hx(sig), OK: ok})
+	}
+	add("terminal", "", good, dev.pub, goodSig, true)
+	app := good
+	app.res, app.act = appID, "app.open"
+	appSig, err := p1363(dev.priv, build(app))
+	if err != nil {
+		return nil, err
+	}
+	add("app", "", app, dev.pub, appSig, true)
+	// Each of these carries the good signature over a message with one value changed.
+	for _, c := range []struct {
+		id, note string
+		mut      func(*in)
+	}{
+		{"another-connection", "a proof is for one cid", func(x *in) { x.cid = randomID("another cid") }},
+		{"another-origin", "", func(x *in) { x.origin = "https://app.lem.invalid" }},
+		{"another-machine", "", func(x *in) { x.machine = otherMach }},
+		{"another-key-version", "", func(x *in) { x.kv = 2 }},
+		{"another-permit", "the permit is hashed whole", func(x *in) { x.permit = permit + "A" }},
+		{"another-resource", "", func(x *in) { x.res = missingTrm }},
+		{"another-action", "", func(x *in) { x.res, x.act = appID, "app.open" }},
+		{"another-host-certificate", "the host's certificate is new for every connection", func(x *in) { x.fpH = fpOther }},
+		{"another-browser-certificate", "a permit minted for another certificate", func(x *in) { x.fpB = fpOther }},
+		{"another-device", "", func(x *in) { x.dk = other.dk }},
+		{"another-roster-sequence", "", func(x *in) { x.seq = 1 }},
+		{"another-roster-head", "", func(x *in) { x.head = sha256.Sum256([]byte("another head")) }},
+	} {
+		x := good
+		c.mut(&x)
+		add(c.id, c.note, x, dev.pub, goodSig, false)
+	}
+	otherGood, err := p1363(other.priv, goodMsg)
+	if err != nil {
+		return nil, err
+	}
+	add("signed-by-another-key", "a valid signature by a key that is not the named device's", good, dev.pub, otherGood, false)
+	flipped := append([]byte(nil), goodSig...)
+	flipped[63] ^= 1
+	add("signature-bit", "", good, dev.pub, flipped, false)
+
+	rid, secret := seedOf("lem test vectors: link rid")[:16], seedOf("lem test vectors: link secret")[:16]
+	kMac, err := hkdf.Key(sha256.New, secret, rid, "lem-link-v1 mac", 32)
+	if err != nil {
+		return nil, err
+	}
+	kEnc, err := hkdf.Key(sha256.New, secret, rid, "lem-link-v1 enc", 32)
+	if err != nil {
+		return nil, err
+	}
+	seal := func(label string, nonce, pt []byte) ([]byte, error) {
+		block, err := aes.NewCipher(kEnc)
+		if err != nil {
+			return nil, err
+		}
+		a, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		return a.Seal(append([]byte(nil), nonce...), nonce, pt, cat([]byte(label), rid)), nil
+	}
+	mac := func(parts ...[]byte) []byte {
+		h := hmac.New(sha256.New, kMac)
+		h.Write(cat(parts...))
+		return h.Sum(nil)
+	}
+	sum := func(b []byte) []byte { h := sha256.Sum256(b); return h[:] }
+
+	const hostname = "build-box"
+	keys := cat(deviceKey.pub(), str16(machineID), u32(1))
+	nonceR := seedOf("lem test vectors: link nonce responder")[:12]
+	ptR := []byte(`{"hostname":"` + hostname + `"}`)
+	sealedR, err := seal("lem-link-v1 responder", nonceR, ptR)
+	if err != nil {
+		return nil, err
+	}
+	macR := mac([]byte("lem-link-v1 responder"), rid, str16("machine"), keys, sum(sealedR))
+
+	const name = "Firefox on Linux"
+	nonceI := seedOf("lem test vectors: link nonce initiator")[:12]
+	ptI := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[]}`, name, b64(dev.dk[:]), entry))
+	sealedI, err := seal("lem-link-v1 initiator", nonceI, ptI)
+	if err != nil {
+		return nil, err
+	}
+	macI := mac([]byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head[:], dev.dk[:], sum(sealedI))
+
+	f.Link = linkCase{
+		Comment: "k_mac and k_enc are HKDF-SHA-256(secret, salt rid). A sealed value is nonce ‖ AES-256-GCM ciphertext and tag, the associated data the sender's label ‖ rid.",
+		RID:     hx(rid), Secret: hx(secret), Token: "lem1_" + b64(cat(rid, secret)), KMac: hx(kMac), KEnc: hx(kEnc), Hostname: hostname,
+		Machine: linkMachine{Pub: hx(deviceKey.pub()), MachineID: machineID, KeyVersion: 1, Keys: hx(keys), Nonce: hx(nonceR),
+			Plaintext: string(ptR), Sealed: hx(sealedR), MAC: hx(macR)},
+		Browser: linkBrowser{Name: name, Nonce: hx(nonceI), Plaintext: string(ptI), Sealed: hx(sealedI), MAC: hx(macI)},
+	}
+	// A relay that swaps in its own machine key, or its own browser, has no MAC for it.
+	swapped := cat(otherKey.pub(), str16(machineID), u32(1))
+	reflected, err := seal("lem-link-v1 responder", nonceI, ptI)
+	if err != nil {
+		return nil, err
+	}
+	ptOther := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[]}`, name, b64(other.dk[:]), entry))
+	sealedOther, err := seal("lem-link-v1 initiator", nonceI, ptOther)
+	if err != nil {
+		return nil, err
+	}
+	f.Link.Refused = []linkRefuse{
+		{ID: "machine-key-swapped", Side: "machine", Note: "the relay's own machine key under the machine's MAC", Keys: hx(swapped), Sealed: hx(sealedR), MAC: hx(macR)},
+		{ID: "machine-name-swapped", Side: "machine", Note: "a sealed value the MAC does not cover", Keys: hx(keys), Sealed: hx(append(append([]byte(nil), sealedR[:len(sealedR)-1]...), sealedR[len(sealedR)-1]^1)), MAC: hx(macR)},
+		{ID: "reply-for-other-keys", Side: "browser", Note: "a reply is bound to the hello it answers: the machine checks it against the keys it sent, here the relay's", Keys: hx(swapped), Sealed: hx(sealedI), MAC: hx(macI)},
+		{ID: "reply-wrong-direction", Side: "browser", Note: "sealed as a machine's message", Keys: hx(keys), Sealed: hx(reflected),
+			MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head[:], dev.dk[:], sum(reflected)))},
+		{ID: "reply-names-a-stranger", Side: "browser", Note: "dk is not on the roster it comes with", Keys: hx(keys), Sealed: hx(sealedOther),
+			MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head[:], other.dk[:], sum(sealedOther)))},
+	}
+	return f, nil
+}

@@ -232,7 +232,9 @@ describe('ResourceConnection', () => {
     await flush();
     good.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
-    expect(good.sent).toContainEqual({ type: 'connection.answer', cid: base.cid, sdp: sdpWith(FP) });
+    expect(good.sent).toContainEqual(
+      expect.objectContaining({ type: 'connection.answer', cid: base.cid, sdp: sdpWith(FP) }),
+    );
 
     const bad = await connected(base);
     bad.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
@@ -281,7 +283,9 @@ describe('ResourceConnection', () => {
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(held()) });
     await flush();
     expect(s.sent.some((m) => m.type === 'connection.client_error')).toBe(false);
-    expect(s.sent).toContainEqual({ type: 'connection.answer', cid: base.cid, sdp: sdpWith(held()) });
+    expect(s.sent).toContainEqual(
+      expect.objectContaining({ type: 'connection.answer', cid: base.cid, sdp: sdpWith(held()) }),
+    );
     expect(s.conn.snapshot.status).toBe('connecting');
   });
 

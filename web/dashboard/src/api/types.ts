@@ -175,10 +175,17 @@ export interface TabResolveResponse {
 export interface ConnectionCreateResponse {
   cid: string;
   permit: string;
-  host_key: { pub: string; key_version: number };
   ice_servers: IceServer[];
   relay?: 'exhausted' | 'unavailable';
   mode?: 'control' | 'view';
+}
+
+// A machine's first message in the link ceremony, relayed as it came.
+export interface LinkHello {
+  kind: 'machine';
+  keys: string;
+  mac: string;
+  sealed: string;
 }
 
 export interface RelayPoolUsage {
@@ -517,6 +524,7 @@ export interface HttpBodies {
   'report.create.response': ReportCreateResponse;
   'tab.create.response': TabCreateResponse;
   'tab.resolve.response': TabResolveResponse;
+  'link.hello.response': LinkHello;
   problem: Problem;
 }
 
@@ -554,7 +562,8 @@ export type SignalingOut =
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
-  | { type: 'connection.answer'; cid: string; sdp: string }
+  // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts).
+  | { type: 'connection.answer'; cid: string; sdp: string; dk: string; dp: string; rs: number; rh: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
       type: 'connection.client_error';

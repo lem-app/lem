@@ -4,6 +4,8 @@
 package protocol
 
 import (
+	"crypto/ecdsa"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -123,3 +125,69 @@ func (p *fakePolicy) revoke(epoch uint64, ids ...string) {
 		p.revoked[id] = true
 	}
 }
+
+// A browser on a roster of one, pinned by every test verifier unless the test pins another.
+type testDevice struct {
+	key  *ecdsa.PrivateKey
+	pub  []byte
+	id   DeviceID
+	head RosterHead
+
+	mu     sync.Mutex
+	pinned *RosterHead
+}
+
+func newTestDevice() *testDevice {
+	key, pub, err := GenerateP256()
+	if err != nil {
+		panic(err)
+	}
+	var root [32]byte
+	_, _ = rand.Read(root[:])
+	e, err := NewRosterGenesis(rand.Reader, key, root)
+	if err != nil {
+		panic(err)
+	}
+	head, err := VerifyGenesis(e)
+	if err != nil {
+		panic(err)
+	}
+	d := &testDevice{key: key, pub: pub, id: e.By, head: head}
+	d.pinned = &d.head
+	return d
+}
+
+func (d *testDevice) pin(h *RosterHead) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pinned = h
+}
+
+func (d *testDevice) RosterHead() (RosterHead, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pinned == nil {
+		return RosterHead{}, false
+	}
+	return *d.pinned, true
+}
+
+func (d *testDevice) sign(m DeviceProof) DeviceEvidence {
+	msg, err := m.Encode()
+	if err != nil {
+		panic(err)
+	}
+	sig, err := SignP256(rand.Reader, d.key, msg)
+	if err != nil {
+		panic(err)
+	}
+	return DeviceEvidence{Device: m.Device, Signature: sig, RosterSeq: m.RosterSeq, RosterHead: m.RosterHead}
+}
+
+// The proof l's connection needs, by the browser its verifier pins.
+func proofFor(l *ConnectionLease) DeviceEvidence {
+	d := deviceOf(l)
+	return d.sign(l.DeviceProof(d.id, d.head))
+}
+
+func deviceOf(l *ConnectionLease) *testDevice { return l.v.cfg.Devices.(*testDevice) }

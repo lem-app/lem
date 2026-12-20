@@ -265,10 +265,27 @@ type ConnectionOffer struct {
 	HP  string `json:"hp"`
 }
 
+// DK, DP, RS and RH are the browser's device proof. RS is a pointer because 0 is a sequence.
 type ConnectionAnswer struct {
+	Envelope
+	CID string  `json:"cid"`
+	SDP string  `json:"sdp"`
+	DK  string  `json:"dk,omitempty"`
+	DP  string  `json:"dp,omitempty"`
+	RS  *uint32 `json:"rs,omitempty"`
+	RH  string  `json:"rh,omitempty"`
+}
+
+// The browser's answer always carries its proof; on the control channel the same members are
+// optional only because sessions below the proof's version exist.
+type BrowserConnectionAnswer struct {
 	Envelope
 	CID string `json:"cid"`
 	SDP string `json:"sdp"`
+	DK  string `json:"dk"`
+	DP  string `json:"dp"`
+	RS  uint32 `json:"rs"`
+	RH  string `json:"rh"`
 }
 
 type ConnectionICE struct {
@@ -434,15 +451,42 @@ type ConnectionCreateRequest struct {
 	Replaces  string `json:"replaces,omitempty"`
 }
 
-type HostKey struct {
-	Pub        string `json:"pub"`
-	KeyVersion uint32 `json:"key_version"`
+type LinkOpenRequest struct {
+	RID string `json:"rid"`
+}
+
+type LinkHelloRequest struct {
+	RID    string `json:"rid"`
+	Kind   string `json:"kind"`
+	Keys   string `json:"keys"`
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkHelloResponse struct {
+	Kind   string `json:"kind"`
+	Keys   string `json:"keys"`
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkReplyRequest struct {
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkReplyPollRequest struct {
+	RID string `json:"rid"`
+}
+
+type LinkReplyResponse struct {
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
 }
 
 type ConnectionCreateResponse struct {
 	CID        string      `json:"cid"`
 	Permit     string      `json:"permit"`
-	HostKey    HostKey     `json:"host_key"`
 	ICEServers []ICEServer `json:"ice_servers"`
 	Relay      string      `json:"relay,omitempty"`
 	Mode       string      `json:"mode,omitempty"`

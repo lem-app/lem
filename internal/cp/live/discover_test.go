@@ -90,18 +90,13 @@ func TestSealedOnlyOnAppDiscover(t *testing.T) {
 
 func TestAppDiscoverRefusals(t *testing.T) {
 	parallel(t)
-	for name, proto := range map[string][]int{"v2 engine": {wire.Version, wire.VersionSharing}, "v1 engine": nil} {
+	for name, proto := range map[string][]int{"v2 engine": {wire.Version, wire.VersionSharing}, "v1 engine": {wire.Version}} {
 		w := discoverWorld(t, proto)
 		if r := postOp(w.b, w.m.ID, discoverDoc(t, "dk-1", w.m.ID)); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
 			t.Errorf("%s: %d %s", name, r.Status, r.Body)
 		}
 		w.ctl.Quiet(200 * time.Millisecond)
 	}
-	off := setup(t) // sharing off: the session stays at 1 whatever the engine speaks
-	if r := postOp(off.b, off.m.ID, discoverDoc(t, "dk-1", off.m.ID)); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
-		t.Errorf("sharing off: %d %s", r.Status, r.Body)
-	}
-
 	w := discoverWorld(t, []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery})
 	bob := w.h.NewBrowser()
 	bob.Login("idp", cptest.Bob.Subject)

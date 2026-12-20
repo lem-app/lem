@@ -10,6 +10,8 @@ import { resolve } from 'node:path';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
+import { Device, type MachinePin } from '@/device/device';
+import { MemoryDeviceStore } from '@/device/store';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
 import { ResourceConnection } from '@/runtime/connection';
@@ -83,6 +85,8 @@ export function setup(
     mode,
     kind = 'terminal',
     liveness = false,
+    pinned = true,
+    hostKey,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -100,8 +104,16 @@ export function setup(
     mode?: 'control' | 'view';
     /** The connection pings its frame, as a pane's does. */
     liveness?: boolean;
+    /** This browser linked the machine: its key is the vector's. */
+    pinned?: boolean;
+    /** The create response also names this machine key, as a CP standing between would. */
+    hostKey?: { pub: string; key_version: number };
   } = {},
 ) {
+  const store = new MemoryDeviceStore();
+  const pin: MachinePin = { pub: v.host_key, key_version: v.key_version, hostname: 'box' };
+  if (pinned) store.pinned.set('u_1', new Map([[v.machine_id, pin]]));
+  const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
   const posted: FrameOut[] = [];
   let reloads = 0;
   let blanks = 0;
@@ -168,7 +180,7 @@ export function setup(
         // vectorOn: which permit gets the vector's cid, so that its offer verifies; 0: every one.
         cid: vectorOn === 0 || n === vectorOn ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
         permit: v.permit,
-        host_key: { pub: v.host_key, key_version: v.key_version },
+        ...(hostKey === undefined ? {} : { host_key: hostKey }),
         // relay: the CP handed out a relay, as the hosted service does.
         ice_servers: relay
           ? [
@@ -226,6 +238,7 @@ export function setup(
     ...(rows !== undefined ? { rows } : {}),
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
     ...(liveness ? { liveness: true as const } : {}),
+    device,
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -257,6 +270,8 @@ export function setup(
     // What the limiter counts this connection's resource under.
     key: resourceKey(v.machine_id, (kind === 'app' ? app : terminal).ref.id),
     blanks: () => blanks,
+    device,
+    store,
   };
 }
 
@@ -270,6 +285,8 @@ export async function connected(
     mode?: 'control' | 'view';
     kind?: 'terminal' | 'app';
     liveness?: boolean;
+    pinned?: boolean;
+    hostKey?: { pub: string; key_version: number };
   } = {},
 ) {
   const s = setup(v, opts);
