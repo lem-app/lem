@@ -318,13 +318,19 @@ func guestBudget(cfg Config, kind string) *session.Budget {
 	}
 }
 
-func (a *Engine) guestBudgets(id, sub string) ([]*session.Budget, []string) {
+// A terminal's guests are kept out of the engine-wide guest budget as its owner is out of the
+// engine's, so that no app's guests can refuse them.
+func (a *Engine) guestBudgets(id, sub string, app bool) ([]*session.Budget, []string) {
 	if a.cfg.hooks.noGuestBudgets {
 		return nil, nil
 	}
 	appKey, personKey := "guests\x00"+id, "guest\x00"+id+"\x00"+sub
-	return []*session.Budget{a.guests, a.heldBudget(appKey, func() *session.Budget { return guestBudget(a.cfg, "app") }),
-		a.heldBudget(personKey, func() *session.Budget { return guestBudget(a.cfg, "person") })}, []string{appKey, personKey}
+	b := []*session.Budget{a.heldBudget(appKey, func() *session.Budget { return guestBudget(a.cfg, "app") }),
+		a.heldBudget(personKey, func() *session.Budget { return guestBudget(a.cfg, "person") })}
+	if app {
+		b = append(b, a.guests)
+	}
+	return b, []string{appKey, personKey}
 }
 
 type resourceEntry struct {

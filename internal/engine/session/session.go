@@ -160,6 +160,10 @@ type Resetter interface {
 	Reset(code, message string)
 }
 
+type Ender interface {
+	End()
+}
+
 func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool) {
 	if s.Admit != nil {
 		handler, refusal := s.Admit(frame.Payload)
@@ -316,6 +320,19 @@ func (s *streamCtx) Reset(code, message string) {
 	}
 }
 
+// End says the stream has nothing more to carry: what it relayed has gone, or the peer has
+// finished with it. From then on a write the peer's window cannot take at once resets the stream
+// instead of waiting for credit, and the stream is over once the engine's FIN is sent, without
+// waiting for the peer's.
+func (s *streamCtx) End() {
+	s.session.mu.Lock()
+	st := s.session.streams[s.id]
+	s.session.mu.Unlock()
+	if st != nil {
+		s.session.end(st)
+	}
+}
+
 func (s *streamCtx) BufferedAmount() uint64 {
 	if s.session.DC == nil {
 		return 0
@@ -326,4 +343,5 @@ func (s *streamCtx) BufferedAmount() uint64 {
 var (
 	_ streamtype.Stream = (*streamCtx)(nil)
 	_ Resetter          = (*streamCtx)(nil)
+	_ Ender             = (*streamCtx)(nil)
 )

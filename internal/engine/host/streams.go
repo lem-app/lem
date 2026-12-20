@@ -156,6 +156,15 @@ func reset(s streamtype.Stream, r *session.Refusal) {
 	}
 }
 
+// end gives stream s's slot back as soon as the engine is done with it, whatever the page does
+// next: a page that grants no credit, or never finishes its side, would otherwise hold it for
+// as long as its connection lasts.
+func end(s streamtype.Stream) {
+	if e, ok := s.(session.Ender); ok {
+		e.End()
+	}
+}
+
 type terminalHandler struct {
 	hc   *hostConn
 	ref  protocol.Ref
@@ -274,6 +283,14 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return nil
 	}
 	go h.pump(s, ts)
+	// An attachment ended by anything but its shell's exit leaves nothing the page is still owed.
+	// One whose shell exited has its last output and the exit to hand on, and the pump ends it.
+	go func() {
+		<-ts.Done()
+		if ts.Exit() == nil {
+			end(s)
+		}
+	}()
 	if final {
 		_ = ts.Close()
 	}
@@ -295,6 +312,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 		}
 		h.closeHistory()
 		_ = s.WriteFIN(ts.Exit())
+		end(s)
 		return
 	}
 	r, ok := ts.(io.Reader)
@@ -319,6 +337,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 	}
 	h.closeHistory()
 	_ = s.WriteFIN(ts.Exit())
+	end(s)
 }
 
 func (h *terminalHandler) stream() TerminalStream {
@@ -393,12 +412,14 @@ func clampCells(n uint16) uint16 {
 	return min(max(n, minTermCells), maxTermCells)
 }
 
-// A browser FIN ends only the attachment: the shell and its terminal stay.
-func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
+// A browser FIN ends only the attachment: the shell and its terminal stay. The page wants
+// nothing more of it, the exit of a shell that has just exited included.
+func (h *terminalHandler) OnFIN(s streamtype.Stream, _ []byte) error {
 	h.closeHistory()
 	if ts := h.stream(); ts != nil {
 		_ = ts.Close()
 	}
+	end(s)
 	return nil
 }
 
