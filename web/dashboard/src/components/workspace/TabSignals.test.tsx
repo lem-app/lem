@@ -3,7 +3,7 @@
 
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fakeClock, resetVisibility, setVisibility } from '@/test-notify';
+import { fakeClock, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 import { signalsOf } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 import type { TabSnapshot } from './conn';
@@ -54,6 +54,7 @@ function Probe({ t, active = false, conn = OPEN }: { t: Tab; active?: boolean; c
 beforeEach(() => {
   localStorage.clear();
   setVisibility('visible');
+  setFocus(true);
 });
 afterEach(() => {
   resetVisibility();

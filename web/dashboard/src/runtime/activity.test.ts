@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import type { SharingSnapshot } from '@/lib/share-store';
-import { fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
+import { fakeClock, hide, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 import { shareN } from '@/test-sharing';
 import {
   ActivityStore,
@@ -51,6 +51,7 @@ function store() {
 beforeEach(() => {
   localStorage.clear();
   setVisibility('visible');
+  setFocus(true);
 });
 afterEach(resetVisibility);
 

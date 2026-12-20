@@ -207,6 +207,7 @@ export class ActivityStore {
   private readonly listeners = new Set<() => void>();
   private readonly news = new Set<(i: ActivityItem) => void>();
   private readonly opens = new Set<() => void>();
+  private readonly gos = new Set<(tabId: string) => void>();
   // Each source's first answer only primes it: nothing is new at a load.
   private readonly known = new Set<string>();
   private readonly primed = { owned: false, shared: false, notices: false, sessions: false };
@@ -239,6 +240,16 @@ export class ActivityStore {
 
   requestOpen(): void {
     for (const fn of this.opens) fn();
+  }
+
+  // A press on a terminal's notification: whoever shows terminals takes the user to it.
+  onGoRequest(fn: (tabId: string) => void): () => void {
+    this.gos.add(fn);
+    return () => this.gos.delete(fn);
+  }
+
+  requestGo(tabId: string): void {
+    for (const fn of this.gos) fn(tabId);
   }
 
   opened(): void {
@@ -386,7 +397,15 @@ export function activityFor(userId: string): ActivityStore {
         ? memoryRecord()
         : { read: () => readSignins(storage, userId), write: (ids) => writeSignins(storage, userId, ids) };
     const store = new ActivityStore(Date.now, record);
-    store.onNew((i) => void notifierFor(userId).notify(i, () => store.requestOpen()));
+    store.onNew(
+      (i) =>
+        void notifierFor(userId).notify(
+          i,
+          () => store.requestOpen(),
+          (tabId) => store.requestGo(tabId),
+          () => store.snapshot().needsYou.some((n) => n.id === i.id),
+        ),
+    );
     stores.set(userId, store);
     a = store;
   }

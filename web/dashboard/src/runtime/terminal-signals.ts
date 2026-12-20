@@ -184,8 +184,12 @@ export class SignalStore {
     if (meta !== null && !meta.guest) activityFor(meta.userId).attended(meta.tabId);
   }
 
+  // A window that shows but is not the one in use is not looked at: its user is in another program.
   lookedAt(): boolean {
-    return this.shown && (typeof document === 'undefined' || document.visibilityState === 'visible');
+    return (
+      this.shown &&
+      (typeof document === 'undefined' || (document.visibilityState === 'visible' && document.hasFocus()))
+    );
   }
 
   setShown(shown: boolean): void {

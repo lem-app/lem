@@ -280,6 +280,11 @@ export function programStatus(data) {
     return PROGRAM_STATES.includes(state) ? state : null;
 }
 
+// The one state a terminal's tab is told: its agent's session's while it has one, else its program's.
+export function shownStatus(program, agent) {
+    return PROGRAM_STATES.includes(agent) ? agent : program;
+}
+
 export function latestSender(send, every, { now = () => performance.now(), later = (fn, ms) => setTimeout(fn, ms) } = {}) {
     let sent;
     let has = false;
@@ -2612,6 +2617,8 @@ function terminal(frame, trip, early) {
     let tellLink = () => {};
     let pressedAt = -Infinity;
     let resendStatus = () => {};
+    // What a coding agent's session says of its state (agent-view.js), once the status is wired.
+    let tellAgentStatus = () => {};
     const CLICK_TO_TYPE = 'Click here to type';
     const gate = new KeyGate({
         now: () => performance.now(),
@@ -4330,6 +4337,7 @@ function terminal(frame, trip, early) {
                     },
                     laid: () => keybar.update(),
                     tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
+                    mark: (s) => tellAgentStatus(s),
                     files: agentFiles,
                 },
             });
@@ -6327,9 +6335,21 @@ function terminal(frame, trip, early) {
         lastTitle = s;
         sendTitle(s);
     };
+    // An agent's session knows its state better than anything its program prints: while it says
+    // one, that is the terminal's.
+    let programSaid = 'none';
+    let agentSaid = 'none';
+    const tellShown = () => {
+        lastStatus = shownStatus(programSaid, agentSaid);
+        sendStatus(lastStatus);
+    };
     const tellStatus = (s) => {
-        lastStatus = s;
-        sendStatus(s);
+        programSaid = s;
+        tellShown();
+    };
+    tellAgentStatus = (s) => {
+        agentSaid = s;
+        tellShown();
     };
     // The program does not tell an OSC 7501 state again, so a new attachment resends the latest
     // once.

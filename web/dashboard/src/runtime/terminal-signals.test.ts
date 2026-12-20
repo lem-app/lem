@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FrameIn } from '@/api/types';
-import { fakeApi, fakeClock, hide, resetVisibility, setVisibility } from '@/test-notify';
+import { fakeApi, fakeClock, hide, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 import { FrameHost, type FrameKind } from './frame-host';
 import { notifierFor, notifyKey } from './notify';
 import {
@@ -247,6 +247,29 @@ describe('SignalStore', () => {
     expect(s.snapshot).toEqual(NO_SIGNALS);
     c.advance(5000);
     expect(s.snapshot).toEqual(NO_SIGNALS);
+  });
+
+  it('a window that shows but is not in use is not looked at: its terminal is marked and its user told', () => {
+    const shown: string[] = [];
+    const n = notifierFor('u-away');
+    Object.assign(n, { api: fakeApi('granted', shown) });
+    localStorage.setItem(notifyKey('u-away'), 'on');
+    const s = new SignalStore(fakeClock());
+    s.meta = { userId: 'u-away', tabId: 'a1', label: 'api', machine: 'box', guest: false };
+    s.setShown(true);
+    setFocus(true);
+    s.take({ v: 1, t: 'status', s: 'blocked' });
+    expect(s.snapshot.attention).toBe(false);
+    expect(shown).toEqual([]);
+    setFocus(false);
+    s.take({ v: 1, t: 'status', s: 'working' });
+    s.take({ v: 1, t: 'status', s: 'blocked' });
+    expect(s.snapshot.attention).toBe(true);
+    expect(shown).toEqual(['Lem|api on box: Needs you']);
+    // Back in the window, it has been seen.
+    setFocus(true);
+    s.setShown(true);
+    expect(s.snapshot.attention).toBe(false);
   });
 
   it('a shared terminal (any role) never raises a notification, even with Notifications on', () => {

@@ -10,7 +10,7 @@
 
 import { asTaken, createBox, isSent } from './agent-box.js';
 import { createDecide } from './agent-decide.js';
-import { AgentStream } from './agent-stream.js';
+import { AgentStream, TurnMark } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
@@ -232,6 +232,7 @@ class Lane {
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
 //   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
+//   mark(status)          the session's state for the terminal's tab, one of a program status's words
 /*
  * A diagnostic, to be removed once a phone's keyboard is understood: this page's own numbers for
  * where the keyboard leaves the message box, drawn over the conversation. Off until five presses
@@ -317,6 +318,8 @@ export class AgentView {
         // The pane's own bar shows what this one does.
         this.there = false;
         this.told = 'none none';
+        this.turnMark = new TurnMark();
+        this.marked = 'none';
         this.placing = 0;
         // A message carries where it was written, not by whom: a guest who may type writes from a
         // Lem page and in the terminal as the owner does. So while someone else may type here,
@@ -632,6 +635,7 @@ export class AgentView {
         // What the user wrote there is theirs, and stays.
         this.box.update({ can: [], state: null, commands: [], choices: null, session: null, epoch: null });
         this.lay();
+        this.mark();
     }
 
     // --- What the session says ---
@@ -662,6 +666,15 @@ export class AgentView {
         this.decide.update({ model: this.model, can: this.ended ? [] : this.model.can, epoch: this.stream.epoch });
         // The card answered from the panel is not asked twice: in the conversation it is folded.
         this.pane.classList.toggle('lem-agent-deciding', !this.decide.element.hidden);
+        this.mark();
+    }
+
+    // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.
+    mark() {
+        const said = this.turnMark.next({ model: this.model, whole: this.stream.live, ended: this.ended });
+        if (said === this.marked) return;
+        this.marked = said;
+        this.host.mark?.(said);
     }
 
     othersType(on) {

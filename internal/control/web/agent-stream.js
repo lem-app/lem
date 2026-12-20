@@ -201,6 +201,36 @@ export class AgentModel {
     }
 }
 
+// What a session's state is to the mark on its terminal's tab, in the words a program's own
+// status has there (term.js programStatus): none, idle, working, blocked, done. Only the state
+// goes into it, never a word the session said. Blocked is said only to a page that may answer
+// (`can` has decide, which the engine gives the terminal's owner alone): what the agent asks of
+// the owner must never call a guest. Done is a turn this page saw at work come to its end, so a
+// session found idle as the page opens says idle, and one with messages still waiting is not
+// done.
+export class TurnMark {
+    constructor() {
+        this.worked = false;
+        this.said = 'none';
+    }
+
+    // whole: the stream is open and has told everything up to now. Until then the last word stays.
+    next({ model, whole, ended }) {
+        if (model.session === null || ended) {
+            this.worked = false;
+            this.said = 'none';
+        } else if (whole && !model.loading && model.state !== null) {
+            const { status, queue } = model.state;
+            if (status === 'idle' && queue.length === 0) this.said = this.worked ? 'done' : 'idle';
+            else {
+                this.worked = true;
+                this.said = status === 'waiting' && model.can.includes('decide') ? 'blocked' : 'working';
+            }
+        }
+        return this.said;
+    }
+}
+
 // changed(what) is told of each change of `model` (AgentModel.take), {gone} with the ids of items
 // dropped as too old, 'link' when the stream is lost, and 'end' when it ended with its terminal.
 // gone() is told when the engine offers the stream no more.

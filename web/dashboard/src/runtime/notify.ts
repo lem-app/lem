@@ -60,17 +60,21 @@ export class Notifier {
   private memo = false;
   private readonly lastFor = new Map<string, number>();
   private readonly shownAt: number[] = [];
+  private readonly later: (fn: () => void, ms: number) => unknown;
+  private readonly waiting = new Set<string>();
 
   constructor(
     userId: string,
     storage: Storage | null = pageStorage(),
     api: NotificationApi | null = browserApi(),
     now: () => number = () => performance.now(),
+    later: (fn: () => void, ms: number) => unknown = (fn, ms) => setTimeout(fn, ms),
   ) {
     this.userId = userId;
     this.storage = storage;
     this.api = api;
     this.now = now;
+    this.later = later;
   }
 
   private chosen(): boolean {
@@ -128,14 +132,38 @@ export class Notifier {
     this.changed();
   }
 
-  show(about: NotifyAbout, why: Attention): boolean {
-    return this.raise(`term:${about.tabId}`, notificationText(about, why), `lem-${about.tabId}`, () =>
-      keysToTab(about.tabId),
-    );
+  // go takes the user to the terminal; the keys then go to its tab's button, never into its frame.
+  // still: for a terminal that waits on the user and came within the rate of its last one. It is
+  // asked once, when the rate allows, and the notification is shown then if it still waits: a
+  // second question soon after the first must not go unsaid.
+  show(about: NotifyAbout, why: Attention, go?: (tabId: string) => void, still?: () => boolean): boolean {
+    const key = `term:${about.tabId}`;
+    const raise = () =>
+      this.raise(key, notificationText(about, why), `lem-${about.tabId}`, () => {
+        go?.(about.tabId);
+        keysToTab(about.tabId);
+      });
+    if (raise()) return true;
+    const wait = this.heldFor(key);
+    if (why === 'blocked' && still !== undefined && wait > 0 && !this.waiting.has(key)) {
+      this.waiting.add(key);
+      this.later(() => {
+        this.waiting.delete(key);
+        if (still()) raise();
+      }, wait);
+    }
+    return false;
   }
 
-  notify(item: NotifyItem, open: () => void): boolean {
-    if (item.about !== undefined && item.why !== undefined) return this.show(item.about, item.why);
+  // How long this key's own rate still holds a notification back; 0 when it does not.
+  private heldFor(key: string): number {
+    const last = this.lastFor.get(key);
+    if (this.state !== 'on' || last === undefined) return 0;
+    return Math.max(0, last + NOTIFY_RATE.perTab - this.now());
+  }
+
+  notify(item: NotifyItem, open: () => void, go?: (tabId: string) => void, still?: () => boolean): boolean {
+    if (item.about !== undefined && item.why !== undefined) return this.show(item.about, item.why, go, still);
     const text = accountText(item.kind);
     if (text === null) return false;
     return this.raise(item.id, text, `lem-${item.id}`, () => {
