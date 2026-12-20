@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -117,6 +118,44 @@ func TestConsoleSource(t *testing.T) {
 	if f, err := openControllingTTY(); err == nil {
 		_ = f.Close()
 		t.Fatal("a test binary opened /dev/tty")
+	}
+}
+
+// Two opens of one terminal, as a shell gives a program, for a command that may not open /dev/tty.
+// The name is what the macOS job selects its tests by.
+func TestOneTerminalIsAConsoleOnDarwinToo(t *testing.T) {
+	open := func() (*os.File, *os.File) {
+		m, s, err := pty.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Close(); _ = s.Close() })
+		return m, s
+	}
+	_, tty := open()
+	_, other := open()
+	fd, err := syscall.Dup(int(tty.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := os.NewFile(uintptr(fd), "tty")
+	t.Cleanup(func() { _ = again.Close() })
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = null.Close() })
+	for _, cmd := range []string{"uninstall", "update"} {
+		if c := openConsole(tty, again, ttyOpenerFor(cmd)); !c.interactive {
+			t.Errorf("lem %s at a terminal asks nothing", cmd)
+		}
+		for what, f := range map[string][2]*os.File{
+			"two terminals": {tty, other}, "</dev/null": {null, tty}, ">/dev/null": {tty, null}, "/dev/null twice": {null, null},
+		} {
+			if c := openConsole(f[0], f[1], ttyOpenerFor(cmd)); c.interactive {
+				t.Errorf("lem %s, %s: taken for a person at a terminal", cmd, what)
+			}
+		}
 	}
 }
 

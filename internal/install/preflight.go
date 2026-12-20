@@ -96,7 +96,8 @@ func (in *Installer) preflight(ctx context.Context, cp string) (*facts, error) {
 }
 
 func (in *Installer) checkControlPlane(cp string) error {
-	if cp != "" {
+	// A removed machine is enrolled nowhere: connected again, it may go to another control plane.
+	if cp != "" && !in.revokedOnDisk() {
 		have, err := in.enrolledTo()
 		if err != nil {
 			return err

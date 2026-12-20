@@ -277,7 +277,7 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 	code, _, stderr := lem(t, "engine", "run")
-	if code != exitRevoked || !strings.Contains(stderr, "run lem enroll") {
+	if code != exitRevoked || !strings.Contains(stderr, "curl -fsSL https://lem.gg/install.sh | sh") {
 		t.Fatalf("engine run on a revoked machine: %d %q", code, stderr)
 	}
 }

@@ -180,6 +180,9 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	switch c := rel.Manifest.Version.Compare(curMan.Version); {
 	case c == 0 && sum(curRaw) == sum(rel.Raw):
 		in.say("version %s is already installed", v)
+		if in.revokedOnDisk() {
+			in.say("%s %s", removedWhat, reconnectHow(""))
+		}
 		if err := s.clearSettledLegacyResult(); err != nil {
 			return err
 		}
@@ -208,7 +211,8 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 		}
 		downgrade = true
 	}
-	if ch := in.formatChanges(curMan, rel.Manifest); len(ch) > 0 {
+	// A removed machine's files are set aside, not read by the new version.
+	if ch := in.formatChanges(curMan, rel.Manifest); len(ch) > 0 && !s.reconnect {
 		in.say("This update changes a persisted format (%s) and cannot be rolled back automatically; if this machine is reachable only through Lem, make sure you have another way in.", strings.Join(ch, ", "))
 		if !fl.acceptFormat {
 			if !in.Prompt.Interactive() {
@@ -319,7 +323,8 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 	if err != nil {
 		return err
 	}
-	if legacyOn && in.Layout.darwin() {
+	// Placed and not started, it would read as turned off in Login Items.
+	if legacyOn && in.Layout.darwin() && !s.reconnect {
 		if _, err := s.placeEnginePlist(p.To); err != nil {
 			return err
 		}
@@ -337,6 +342,10 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 		// An engine turned off in Login Items (read before this run touched the job) is left off,
 		// with the plist updated.
 		enabled = s.enginePlistPlaced()
+	}
+	if s.reconnect {
+		// Started once the machine is enrolled again: on the old state it would only stop.
+		enabled = false
 	}
 	off := enabled && p.EngineOff
 	healthy := false
@@ -364,7 +373,7 @@ func (s *session) finishUpdate(f *facts, force bool) error {
 		if err := s.health(p.To, p.OldConnected); err != nil {
 			if errors.Is(err, ErrRevoked) {
 				s.rec.Pending = nil
-				s.rec.Result = "the owner removed this machine during the update to " + p.To
+				s.rec.Result = removedResult + " during the update to " + p.To
 				_ = s.save()
 				return err
 			}
@@ -582,6 +591,12 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 		herr = s.health(target, p.OldConnected)
 	}
 	s.rec.Pending = nil
+	if errors.Is(herr, ErrRevoked) && in.revokedOnDisk() {
+		// Not a failed rollback: no version of the engine would start.
+		s.rec.Result = fmt.Sprintf("%s during the rollback from %s to %s (%s)", removedResult, failed, target, reason)
+		_ = s.save()
+		return herr
+	}
 	if herr != nil {
 		s.rec.Result = fmt.Sprintf("update to %s failed (%s); the rollback to %s failed too (%s)", failed, reason, target, reasonOf(herr))
 		_ = s.save()

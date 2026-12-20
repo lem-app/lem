@@ -151,6 +151,12 @@ machine already enrolled to your control plane stays there when `lem install` ru
 own control plane changes the one constant `DefaultCPOrigin` in
 `internal/engine/enroll/enroll.go`.
 
+**A machine you removed in the dashboard** is connected again by the same install line, in a terminal.
+It asks first, and on a yes it ends the terminals still open in Lem there, renames the old state
+directory to `lem.purged-<time>` beside it (with the old key; delete it when you are sure) and enrolls
+the machine as a new one, with a new key and a new approval. Without `--cp` it goes to the control
+plane it was enrolled to before; a different `--cp` is accepted here.
+
 ## What is not covered
 
 - A port other than 443 for the dashboard (not built).

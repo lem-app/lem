@@ -19,6 +19,11 @@ const reasonNotConnected = "Lem Engine did not connect to the control plane, and
 
 const exitRevoked = 3
 
+func errRemoved() error {
+	return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
+		"This is not rolled back. "+reconnectHow(""))
+}
+
 // An engine that exits 3 (revoked) is reported as such, not as unhealthy: it is not rolled back.
 func (s *session) health(v string, needConnected bool) error {
 	in := s.in
@@ -43,15 +48,12 @@ func (s *session) health(v string, needConnected bool) error {
 			reason = "systemctl --user show failed: " + err.Error()
 		case darwin && u.MainPID <= 0 && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked && in.revokedOnDisk():
 			// Status 3 alone could be a crash-looping release; the engine's own record says revoked.
-			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
-				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+			return errRemoved()
 		case darwin && u.LoadState != "loaded" && in.revokedOnDisk():
 			// The job was bootstrapped for this check, so only the revoked engine removed it.
-			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
-				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+			return errRemoved()
 		case (u.ActiveState == "failed" || u.ActiveState == "inactive") && u.ExecMainCode == 1 && u.ExecMainStatus == exitRevoked:
-			return refuse(ErrRevoked, "Lem Engine exited with status 3: the owner removed this machine in the dashboard",
-				"enroll it again with a fresh state directory (see lem status); this is not rolled back")
+			return errRemoved()
 		case u.ActiveState == "failed":
 			// With Restart=on-failure, "failed" means no restart is coming; waiting out 60 s gains nothing, and the
 			// rollback would start inside the start limit's window, which reset-failed clears.
