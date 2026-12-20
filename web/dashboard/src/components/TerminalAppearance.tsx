@@ -12,6 +12,7 @@ import { FONT_NAME, readGhostty, readNothing } from '@/lib/ghostty';
 import { installedFonts } from '@/lib/fonts';
 import { THEMES, contrast, type Colours } from '@/lib/term-themes';
 import { cn } from '@/lib/utils';
+import { TerminalPreview } from './TerminalPreview';
 import {
   BOUNDS,
   CUSTOM,
@@ -19,6 +20,7 @@ import {
   coloursIn,
   customOf,
   deviceDark,
+  lookOf,
   onLookChange,
   previewPrefs,
   savedPrefs,
@@ -386,18 +388,22 @@ export function AppearanceForm({ value, onChange }: { value: LookPrefs; onChange
   );
 }
 
-// Settings: kept as it changes.
+// Settings: kept as it changes, with a sample drawn from the look terminals are sent.
 export function AppearanceSettings() {
   const [value, setValue] = useState(savedPrefs);
+  const dark = useDeviceDark();
   useEffect(() => onLookChange(() => setValue(savedPrefs())), []);
   return (
-    <AppearanceForm
-      value={value}
-      onChange={(p) => {
-        setValue(p);
-        savePrefs(p);
-      }}
-    />
+    <div className="flex flex-col gap-4">
+      <TerminalPreview look={lookOf(value, dark)} />
+      <AppearanceForm
+        value={value}
+        onChange={(p) => {
+          setValue(p);
+          savePrefs(p);
+        }}
+      />
+    </div>
   );
 }
 
