@@ -454,6 +454,33 @@ test('with nothing to set, the bar is one row on a phone', async ({ browser, bro
   });
 });
 
+// As Claude Code 2.1.353 gives them: models by their names alone, and no mode it lets be set.
+const STEER = {
+  can: ALL,
+  choices: { models: ['default', 'sonnet', 'opus', 'haiku', 'fable', 'best', 'sonnet[1m]', 'opus[1m]', 'fable[1m]', 'opusplan'].map((name) => ({ name, label: name })), modes: [] },
+  state: { ...IDLE, mode: 'default' },
+};
+
+test('the model is chosen in the bar, the mode stays a status, one row on a phone', async ({ browser, browserName }) => {
+  test.skip(browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
+  const c = await browser.newContext({ viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
+  try {
+    const page = await c.newPage();
+    const b = await mountBox(page, STEER);
+    const bar = page.locator('.lem-box-bar');
+    const model = page.getByRole('combobox', { name: 'Model' });
+    await expect(model).toBeAttached();
+    await expect(page.getByRole('combobox', { name: 'Mode', exact: true })).toHaveCount(0);
+    await expect(bar.locator('.lem-box-fact:not([hidden])', { hasText: 'Ask' })).toBeVisible();
+    const rows = await page.locator('.lem-box-bar > :not([hidden])').evaluateAll((all) => new Set(all.map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })).size);
+    expect(rows).toBe(1);
+    await model.selectOption('sonnet[1m]');
+    expect(await b.acts()).toEqual([{ do: 'set', model: 'sonnet[1m]' }]);
+  } finally {
+    await c.close();
+  }
+});
+
 test('model and mode: what is chosen is asked for, and what was refused goes back', async ({ page }) => {
   const b = await mountBox(page);
   const model = page.getByRole('combobox', { name: 'Model' });

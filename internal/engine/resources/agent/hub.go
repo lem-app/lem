@@ -181,9 +181,9 @@ func (sub *Sub) snapshot(s *session, epoch string, seq uint64) []any {
 	}
 	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
 	// Only a page that may send files is told that the session takes them, and only the owner's
-	// that it takes decisions.
+	// that it takes decisions, a model and commands.
 	for _, do := range s.can {
-		if (do != "attach" || sub.offer) && (do != "decide" || sub.owner) {
+		if (do != "attach" || sub.offer) && (!oneOf(do, ownersOnly...) || sub.owner) {
 			st.Can = append(st.Can, do)
 		}
 	}
@@ -232,8 +232,24 @@ func (s *session) event(e Event) error {
 	case "state":
 		s.state = &e
 	case "commands":
+		// Nor a command no page may run.
+		commands := []Command{}
+		for _, c := range *e.Commands {
+			if !changesMode(c.Name) {
+				commands = append(commands, c)
+			}
+		}
+		e.Commands = &commands
 		s.commands = &e
 	case "choices":
+		// A page offers what it is told: a mode no page may set is not told.
+		modes := []Choice{}
+		for _, c := range *e.Modes {
+			if oneOf(c.Name, settableModes...) {
+				modes = append(modes, c)
+			}
+		}
+		e.Modes = &modes
 		s.choices = &e
 	case "message", "tool", "question", "approval":
 		it := s.byID[e.ID]

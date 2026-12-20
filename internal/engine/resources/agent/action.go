@@ -24,6 +24,7 @@ const (
 	// The actions a link remembers, so that none is taken twice.
 	maxSeen   = 4096
 	maxQueued = wire.MaxAgentWaits
+	maxArgs   = wire.MaxAgentArgs
 )
 
 // ErrAction is an action that is none: it has no name of its own to be answered by, or one that
@@ -33,7 +34,26 @@ var ErrAction = errors.New("agent: not an action")
 // The codes of an outcome that say the action was not done. Only the last leaves it open.
 var refusals = []string{"invalid", "unsupported", "gone", "busy", "stopped", "failed", "unknown"}
 
-var actions = []string{"send", "queue", "interrupt", "decide"}
+var actions = []string{"send", "queue", "interrupt", "decide", "set", "command"}
+
+// The actions only the terminal's owner may take: what the agent may do without asking, and what
+// it runs, is theirs to change. Anyone else's is refused before the session is looked at.
+var ownersOnly = []string{"decide", "set", "command"}
+
+// The permission modes a page may set. Claude Code's plugin interface reaches the running
+// session's mode only by its /plan command, and while planning a shell command can be approved by
+// auto mode's classifier instead of the person: none is at or below asking before each edit, so
+// none is offered.
+var settableModes = []string{}
+
+// Commands that change the permission mode, refused for the same reason as the modes themselves.
+var modeCommands = []string{"plan"}
+
+// changesMode says whether a command is one of those, however the session writes its name: with
+// its slash or without, in any case.
+func changesMode(name string) bool {
+	return oneOf(strings.ToLower(strings.TrimPrefix(name, "/")), modeCommands...)
+}
 
 // What a session may say it takes beside its actions: "attach", files named in a message.
 var takes = append(actions[:len(actions):len(actions)], "attach")
@@ -53,6 +73,14 @@ type action struct {
 	Comment  string              `json:"comment,omitempty"`
 	Question string              `json:"question,omitempty"`
 	Answers  map[string][]string `json:"answers,omitempty"`
+
+	// set: one of a model or a permission mode, by the session's own name for it.
+	Model string `json:"model,omitempty"`
+	Mode  string `json:"mode,omitempty"`
+
+	// command: one of the session's slash commands, without its slash, and what follows its name.
+	Name string `json:"name,omitempty"`
+	Args string `json:"args,omitempty"`
 
 	// The session the page showed as it was asked for.
 	epoch string
@@ -95,6 +123,34 @@ func parseAction(line []byte) (a action, code string, err error) {
 		if want, ok = decision(m, &a); !ok {
 			return a, "invalid", nil
 		}
+	case "set":
+		want = 4
+		model, isModel := m["model"]
+		mode, isMode := m["mode"]
+		switch {
+		case isModel && !isMode:
+			a.Model, ok = name(model)
+		case isMode && !isModel:
+			a.Mode, ok = name(mode)
+		default:
+			ok = false
+		}
+		if !ok {
+			return a, "invalid", nil
+		}
+	case "command":
+		want = 4
+		if a.Name, ok = name(m["name"]); !ok {
+			return a, "invalid", nil
+		}
+		if _, there := m["args"]; there {
+			want = 5
+			words, ok := text("args")
+			// Sent as data and never typed: no character of it can end the command or begin another.
+			if a.Args = typed(words); !ok || len(a.Args) > maxArgs {
+				return a, "invalid", nil
+			}
+		}
 	default:
 		want = 4
 		if raw, there := m["files"]; there {
@@ -113,6 +169,16 @@ func parseAction(line []byte) (a action, code string, err error) {
 		return a, "invalid", nil
 	}
 	return a, "", nil
+}
+
+// name reads a name of the session's own, a model's, a mode's or a command's, as it must be to be
+// one: a string the session could have sent, and so nothing that is not one byte for byte.
+func name(raw json.RawMessage) (string, bool) {
+	var s string
+	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, s != "" && len(s) <= maxName && utf8.ValidString(s) && typed(s) == s && !strings.ContainsAny(s, "\n\t")
 }
 
 // paths reads the files of a message: 1 to MaxAgentFiles absolute paths, each as clean as
@@ -236,7 +302,7 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 	switch {
 	case code != "":
 	// Whatever the page shows: a guest is refused before anything of the session is looked at.
-	case a.Do == "decide" && !owner:
+	case oneOf(a.Do, ownersOnly...) && !owner:
 		code = "unsupported"
 	case s == nil || s.epoch != a.epoch:
 		code = "gone"
@@ -244,6 +310,8 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 		code = "unsupported"
 	case a.Do == "decide" && s.undecidable(a) != "":
 		code = s.undecidable(a)
+	case (a.Do == "set" || a.Do == "command") && !s.offers(a):
+		code = "unsupported"
 	case len(sub.waits) >= maxWaits:
 		code = "busy"
 	default:
@@ -284,6 +352,39 @@ func (s *session) undecidable(a action) string {
 		return "unsupported"
 	}
 	return ""
+}
+
+// offers says whether a set or a command names what the session itself last said it has, byte
+// for byte: the page's choice is passed on only when the session offered it, never a name of the
+// page's own. A mode must also be one the engine lets a page set.
+func (s *session) offers(a action) bool {
+	var names []string
+	want := a.Model
+	switch {
+	case a.Do == "command":
+		if changesMode(a.Name) || s.commands == nil {
+			return false
+		}
+		for _, c := range *s.commands.Commands {
+			names = append(names, c.Name)
+		}
+		want = a.Name
+	case s.choices == nil:
+		return false
+	case a.Mode != "":
+		if !oneOf(a.Mode, settableModes...) {
+			return false
+		}
+		for _, c := range *s.choices.Modes {
+			names = append(names, c.Name)
+		}
+		want = a.Mode
+	default:
+		for _, c := range *s.choices.Models {
+			names = append(names, c.Name)
+		}
+	}
+	return oneOf(want, names...)
 }
 
 func (sub *Sub) answer(o outcome) {

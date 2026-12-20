@@ -19,7 +19,7 @@ async function claude(o = {}) {
   })
   const pieces = []
   let read
-  const c = { lists: 0, submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0, holds: 0, released: 0 }
+  const c = { ran: [], configSet: [], lists: 0, submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0, holds: 0, released: 0 }
   c.say = p => (read ? (read(p), (read = null)) : pieces.push(p))
   c.hear = m => c.say({ stream: 'stdout', text: JSON.stringify(m) + '\n' })
   const $ = {
@@ -47,8 +47,23 @@ async function claude(o = {}) {
     },
     prompt: { submit: a => (c.submitted.push(a), c.submits(a)) },
     turn: { abort: async a => { c.aborted.push(a.turnId); if (c.noAbort) throw new Error('no turn is running') } },
-    command: { list: async () => (c.lists++, c.listing ? c.listing.then(() => c.commands) : c.commands) },
-    config: { list: async () => c.config },
+    command: {
+      list: async () => (c.lists++, c.listing ? c.listing.then(() => c.commands) : c.commands),
+      run: async a => {
+        c.ran.push(a)
+        if (c.runFails) throw new Error('no command named /' + a.command)
+        return {}
+      },
+    },
+    config: {
+      list: async () => c.config,
+      set: async a => {
+        c.configSet.push(a)
+        if (c.setThrows) throw new Error('gone')
+        const row = c.config.find(r => r.key === a.key)
+        return row && row.options.includes(a.value) ? { value: a.value } : { deny: 'takes one of: ' + row.options.join(', ') }
+      },
+    },
     state: { get: async ref => (assert.deepEqual(ref, { plugin: 'engine', key: 'mode' }), { value: c.mode, version: 1 }) },
     session: {
       id: async () => c.id, version: async () => ({ version: '2.1.353' }), cwd: async () => '/w', model: async () => c.model || 'm1',
@@ -105,7 +120,7 @@ test('the history is sent first, a subagent’s behind its call', async () => {
   c.agents.ag2 = [{ role: 'assistant', text: 'deep', toolUses: [], uuid: 'd1' }]
   await c.start()
   await c.link(3)
-  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt', 'attach', 'decide'], cut: false })
+  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt', 'attach', 'decide', 'set', 'command'], cut: false })
   assert.deepEqual(c.sent.at(-1), { t: 'live' })
   assert.deepEqual(c.events().map(e => [e.kind, e.id, e.agent]), [
     ['message', 'u1', undefined], ['message', 'a1', undefined], ['tool', 'toolu_1', undefined],
@@ -685,7 +700,8 @@ test('what the session has is sent whole on a link, then only what changed', asy
   assert.deepEqual(has(), [
     { kind: 'commands', commands: [{ name: 'compact', description: 'Clear the history but keep a summary' }, { name: 'zz', description: '' }] },
     { kind: 'choices', models: [{ name: 'default', label: 'default' }, { name: 'sonnet', label: 'sonnet' }, { name: 'opus', label: 'opus' }],
-      modes: ['default', 'plan', 'acceptEdits', 'auto', 'dontAsk'].map(name => ({ name, label: name })) },
+      // The settings' modes are new sessions' default, and none is offered.
+      modes: [] },
     // No context before the conversation's first answer.
     { kind: 'state', status: 'idle', model: 'm1', mode: 'auto' },
   ])
@@ -1224,4 +1240,86 @@ test('a conversation read again after the person answered there closes the card'
   // The conversation sent again does not offer it.
   assert.ok(c.sent.some(m => m.t === 'begin'))
   assert.deepEqual(c.cards().filter(e => e.id === card.id && e.state === 'open'), [])
+})
+
+// set and command, as Claude Code 2.1.353 takes them from a plugin.
+async function steered() {
+  const c = await claude()
+  steering(c)
+  await c.start()
+  await c.link()
+  c.sent.length = 0
+  c.act = (id, a, conv = 1) => c.hear({ t: 'do', conv, do: { id, ...a } })
+  c.outcome = async id => {
+    for (let i = 0; i < 100; i++) {
+      const o = c.sent.find(m => m.t === 'outcome' && m.re === id)
+      if (o) return o
+      await settled()
+    }
+  }
+  return c
+}
+
+test('a model is set only as one Claude itself lists now', async () => {
+  const c = await steered()
+  c.act('m1', { do: 'set', model: 'sonnet' })
+  assert.deepEqual(await c.outcome('m1'), { t: 'outcome', re: 'm1', ok: true })
+  assert.deepEqual(c.configSet, [{ key: 'model', value: 'sonnet' }])
+  // The engine was told an older list: Claude's own now has no such model.
+  c.act('m2', { do: 'set', model: 'fable' })
+  assert.deepEqual(await c.outcome('m2'), { t: 'outcome', re: 'm2', ok: false, code: 'unsupported' })
+  // Claude refuses it after all, or the call ends with no word.
+  c.config = c.config.map(r => (r.key === 'model' ? { ...r, options: [...r.options, 'odd'] } : r))
+  c.act('m3', { do: 'set', model: 'odd' })
+  assert.deepEqual(await c.outcome('m3'), { t: 'outcome', re: 'm3', ok: true })
+  c.setThrows = true
+  c.act('m4', { do: 'set', model: 'opus' })
+  assert.deepEqual(await c.outcome('m4'), { t: 'outcome', re: 'm4', ok: false, code: 'unknown' })
+  // Of a conversation that is over.
+  c.setThrows = false
+  c.act('m5', { do: 'set', model: 'opus' }, 0)
+  assert.deepEqual(await c.outcome('m5'), { t: 'outcome', re: 'm5', ok: false, code: 'gone' })
+  assert.deepEqual(c.configSet.map(a => a.value), ['sonnet', 'odd', 'opus'])
+})
+
+// Planted: a mode, even one Claude's settings list, is never set; the settings' row is the default
+// of new sessions and would loosen every later one.
+test('no permission mode is set, nor /plan run', async () => {
+  const c = await steered()
+  for (const [id, mode] of [['p1', 'acceptEdits'], ['p2', 'default'], ['p3', 'plan'], ['p4', 'bypassPermissions']]) {
+    c.act(id, { do: 'set', mode })
+    assert.deepEqual(await c.outcome(id), { t: 'outcome', re: id, ok: false, code: 'unsupported' })
+  }
+  c.commands = [...c.commands, ...['plan', '/plan', 'Plan'].map(name => ({ name, description: 'Plan', source: 'builtin' }))]
+  for (const [id, name] of [['p5', 'plan'], ['p6', '/plan'], ['p7', 'Plan']]) {
+    c.act(id, { do: 'command', name })
+    assert.deepEqual(await c.outcome(id), { t: 'outcome', re: id, ok: false, code: 'unsupported' })
+  }
+  // Nor is any of them offered: the list looked at again is still the one told.
+  c.sent.length = 0
+  const looks = c.lists
+  await c.run('turn.complete', { turnId: 't' })
+  await settled()
+  assert.ok(c.lists > looks)
+  assert.deepEqual(c.events().filter(e => e.kind === 'commands'), [])
+  assert.deepEqual(c.configSet, [])
+  assert.deepEqual(c.ran, [])
+})
+
+test('a command runs only as one Claude lists, its words given as they are', async () => {
+  const c = await steered()
+  const words = 'a "b" $(id) `x`; c\n/clear'
+  c.act('c1', { do: 'command', name: 'zz', args: words })
+  assert.deepEqual(await c.outcome('c1'), { t: 'outcome', re: 'c1', ok: true })
+  c.act('c2', { do: 'command', name: 'compact' })
+  assert.deepEqual(await c.outcome('c2'), { t: 'outcome', re: 'c2', ok: true })
+  assert.deepEqual(c.ran, [{ command: 'zz', args: words }, { command: 'compact' }])
+  c.act('c3', { do: 'command', name: 'gone-now' })
+  assert.deepEqual(await c.outcome('c3'), { t: 'outcome', re: 'c3', ok: false, code: 'unsupported' })
+  c.runFails = true
+  c.act('c4', { do: 'command', name: 'zz' })
+  assert.deepEqual(await c.outcome('c4'), { t: 'outcome', re: 'c4', ok: false, code: 'failed' })
+  c.act('c5', { do: 'command', name: 'zz' }, 7)
+  assert.deepEqual(await c.outcome('c5'), { t: 'outcome', re: 'c5', ok: false, code: 'gone' })
+  assert.equal(c.ran.length, 3)
 })
