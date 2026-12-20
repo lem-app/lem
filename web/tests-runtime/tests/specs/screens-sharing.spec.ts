@@ -576,3 +576,29 @@ test('sharing: stopping a shared terminal', async ({ page }) => {
   await expect(d.getByTestId('stop-ends-sharing')).toBeVisible();
   await dialogShot(page, '91-stop-shared-terminal');
 });
+
+test('sharing: a blank pane offers what is Shared with me', async ({ page }) => {
+  await page.unroute(`${D}/v1/me`);
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    if (!res.ok()) return r.fulfill({ response: res });
+    return json(r, res.status(), { ...((await res.json()) as Record<string, unknown>), sharing: true, app_sharing: true });
+  });
+  const ALICE_OWNS = { owner_id: 'u_alice', owner_name: 'Alice Martin', owner_provider: 'Google', machine_alias: 'studio' };
+  await grantee(page, [
+    share(1, { ...ALICE_OWNS, state: 'active', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZA', resource_label: 'deploy' }),
+    share(2, { ...ALICE_OWNS, state: 'active', role: 'app.user', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9ZB', resource_label: 'grafana' }),
+    share(3, { owner_id: 'u_frank', owner_name: 'Frank', owner_provider: 'Google', state: 'revoked', resource_label: 'old logs', ended_at: Date.now() - day }),
+  ]);
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.termA);
+  await workspace(page).getByTestId('pane-head').first().getByRole('button', { name: 'Split right' }).click();
+  const blank = workspace(page).getByTestId('empty-pane');
+  await expect(blank.getByRole('list', { name: 'Shared with me' })).toBeVisible();
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 800 });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/blank-pane-shared-${width}.png` });
+  }
+});
