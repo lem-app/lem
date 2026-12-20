@@ -99,8 +99,225 @@ main() {
 	# a Mac is told at once rather than after brew.
 	macos_builds=yes
 
-	say() { printf 'lem install.sh: %s\n' "$*" >&2; }
+	# ---- what a person at a terminal sees -----------------------------------
+	# At a terminal that can show it: Lem's logo wiped in left to right, then
+	# a line per step, a spinner while its work runs that settles into a
+	# mark. Anywhere else (output to a pipe or a file, CI, NO_COLOR,
+	# TERM=dumb or linux, a locale that is not UTF-8, a terminal too small
+	# for the drawing or of a size stty cannot tell): the plain lines, with
+	# no escape sequence. The motion never adds
+	# time: the logo and the spinners are drawn by a background painter while
+	# the download runs, and a step's end stops the painter at once.
+	fancy=no
+	cols=0
+	if [ -t 1 ] && [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ -z "${CI:-}" ]; then
+		case "${TERM:-dumb}/${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+		dumb/* | unknown/* | linux/*) ;;
+		*/*[Uu][Tt][Ff]-8* | */*[Uu][Tt][Ff]8*)
+			# The size of the terminal this is written to; stty reads
+			# the size of its standard input, whatever its mode. The
+			# logo and a step line need ten rows: on fewer, moving up
+			# over the logo would stop at the top and garble it.
+			cols="$(stty size <&2 2>/dev/null)"
+			rows="${cols%% *}"
+			cols="${cols##* }"
+			case "$rows" in '' | *[!0-9]*) rows=0 ;; esac
+			case "$cols" in '' | *[!0-9]*) cols=0 ;; esac
+			[ "$cols" -lt 30 ] || [ "$rows" -lt 10 ] || fancy=yes
+			;;
+		esac
+	fi
+	e="$(printf '\033')"
+	c_ok="${e}[32m" c_bad="${e}[31m" c_note="${e}[33m" c_dim="${e}[2m" c_off="${e}[0m"
+	m_ok="$(printf '\342\234\223')" m_bad="$(printf '\342\234\227')" m_go="$(printf '\342\226\270')" m_note='!'
+	m_more="$(printf '\342\200\246')"
+	spin="$(printf '\342\240\213 \342\240\231 \342\240\271 \342\240\270 \342\240\274 \342\240\264 \342\240\246 \342\240\247 \342\240\207 \342\240\217')"
+	# The logo (docs/assets/lem-*.svg on a 64-unit grid, 31 by 13 units,
+	# two units a character cell high), shown once, by the first spinner;
+	# a terminal narrower than it gets none.
+	intro_due=no
+	[ "$fancy" = no ] || [ "$cols" -lt 36 ] || intro_due=yes
+	# Lines said while the logo is due, drawn under it.
+	held=''
+	paint_pid='' ui_hidden=no
+	# logo FROM [exec]: the logo, wiped in from column FROM by three columns a
+	# frame, or at once from 99. Each frame is one write that starts with the
+	# cursor under the logo and ends there, so stopping it between frames
+	# leaves the screen whole; the \r first puts a ^C the terminal echoed
+	# there out of its way. With exec, awk is the process itself, so that
+	# stopping a background logo stops its drawing.
+	logo() {
+		# shellcheck disable=SC2086 # empty, or the word exec
+		${2:-} awk -v k0="$1" -v e="$e" -v full="$(printf '\342\226\210')" -v top="$(printf '\342\226\200')" -v bot="$(printf '\342\226\204')" \
+			-v bm='####.....########.############# ####.....########.############# ####.....########.############# ####.....########.############# ####.....####.....####.###.#### ########.########.####.###.#### ########.########.####.###.#### ########.########.####.###.#### ########.####.....####.###.#### ########.########.####.###.#### ########.########.####.###.#### ########.########.####.###.#### ########.########.####.###.####' '
+			function on(y, x) { return y <= 13 && substr(R[y], x, 1) == "#" }
+			function frame(k,   r, x, t, b, s, d, pd, out) {
+				out = "\r" e "[7A"
+				for (r = 0; r < 7; r++) {
+					s = "  "; pd = 0
+					for (x = 1; x <= 31; x++) {
+						t = on(2 * r + 1, x); b = on(2 * r + 2, x); d = 0
+						if (x > k) { t = 0; b = 0 } else if (x > k - 3) d = 1
+						if (d != pd) { s = s e (d ? "[2m" : "[0m"); pd = d }
+						s = s (t && b ? full : t ? top : b ? bot : " ")
+					}
+					out = out s e "[0m" e "[K\n"
+				}
+				printf "%s", out
+				fflush()
+			}
+			BEGIN {
+				split(bm, R, " ")
+				for (k = k0; k <= 33; k += 3) { frame(k); system("sleep 0.02 2>/dev/null") }
+				frame(99)
+			}' >&2
+	}
+	# fit TEXT WIDTH: TEXT (ASCII) cut to WIDTH columns.
+	fit() {
+		if [ "${#1}" -le "$2" ]; then
+			printf '%s' "$1"
+		else
+			printf "%.$(($2 - 1))s%s" "$1" "$m_more"
+		fi
+	}
+	# paint_end SIGNAL: the painter stopped, TERM to finish what it owes
+	# (the logo whole, the held lines), USR1 to stop where it is.
+	paint_end() {
+		[ -n "$paint_pid" ] || return 0
+		kill -s "$1" "$paint_pid" 2>/dev/null
+		wait "$paint_pid" 2>/dev/null
+		paint_pid='' intro_due=no held=''
+	}
+	# ui_stop: nothing drawing, everything owed on the screen, the cursor
+	# back; before anything is said.
+	ui_stop() {
+		[ "$fancy" = yes ] || return 0
+		paint_end TERM
+		if [ "$intro_due" = yes ]; then
+			printf '\n\n\n\n\n\n\n\n' >&2
+			logo 99
+		fi
+		printf '%s' "$held" >&2
+		intro_due=no held=''
+		if [ "$ui_hidden" = yes ]; then
+			printf '%s%s[?25h' "$c_off" "$e" >&2
+			ui_hidden=no
+		fi
+	}
+	# ui_abort: as ui_stop, but nothing more is drawn (an interrupt, an exit).
+	# shellcheck disable=SC2317,SC2329 # the traps call it
+	ui_abort() {
+		[ "$fancy" = yes ] || return 0
+		paint_end USR1
+		intro_due=no held=''
+		if [ "$ui_hidden" = yes ]; then
+			printf '%s%s[?25h' "$c_off" "$e" >&2
+			ui_hidden=no
+		fi
+	}
+	# ui_run LABEL: a spinner beside LABEL, under the logo when it is due,
+	# until the next line is said.
+	ui_run() {
+		[ "$fancy" = yes ] || return 0
+		paint_end TERM
+		if [ "$ui_hidden" = no ]; then
+			printf '%s[?25l' "$e" >&2
+			ui_hidden=yes
+		fi
+		run_label="$(fit "$1" $((cols - 5)))"
+		# The painter. Its signals are noted and end whatever it waits on
+		# (a frame of the logo, a spinner's pause), and it acts on them
+		# between writes, so the screen is never left half drawn. As an
+		# asynchronous list it ignores the terminal's Ctrl-C; this script's
+		# trap stops it.
+		(
+			stop='' child=''
+			trap 'stop=finish; [ -z "$child" ] || kill "$child" 2>/dev/null' TERM
+			trap 'stop=abort; [ -z "$child" ] || kill "$child" 2>/dev/null' USR1
+			if [ "$intro_due" = yes ]; then
+				printf '\n\n\n\n\n\n\n\n' >&2
+				logo 3 exec &
+				child=$!
+				wait "$child" 2>/dev/null
+				child=''
+				[ "$stop" = abort ] && exit 0
+				# Cut short: the logo whole, at once.
+				[ -z "$stop" ] || logo 99
+			fi
+			printf '%s' "$held" >&2
+			# shellcheck disable=SC2086 # the frames are words
+			set -- $spin
+			# Gone with this script, however it ended.
+			while [ -z "$stop" ] && kill -0 "$$" 2>/dev/null; do
+				printf '\r  %s%s%s %s%s[K' "$c_dim" "$1" "$c_off" "$run_label" "$e" >&2
+				f="$1"
+				shift
+				set -- "$@" "$f"
+				sleep 0.08 2>/dev/null &
+				child=$!
+				# A sleep without fractions: whole seconds, as interruptible.
+				if ! wait "$child" 2>/dev/null && [ -z "$stop" ]; then
+					sleep 1 &
+					child=$!
+					wait "$child" 2>/dev/null
+				fi
+				child=''
+			done
+			printf '\r%s[K' "$e" >&2
+			# The script ended without its trap (Ctrl-\, kill -9): the cursor
+			# it hid is shown again here.
+			[ -n "$stop" ] || printf '%s%s[?25h' "$c_off" "$e" >&2
+		) &
+		paint_pid=$!
+		intro_due=no held=''
+	}
+	# ui_ok LABEL [DETAIL]: a step done; DETAIL dim beside it, or under it
+	# when the two do not fit the width. Held while the logo is still due.
+	ui_ok() {
+		[ "$fancy" = yes ] || return 0
+		room=$((cols - 5))
+		ok_line="$(
+			printf '  %s%s%s %s' "$c_ok" "$m_ok" "$c_off" "$(fit "$1" "$room")"
+			if [ -n "${2:-}" ]; then
+				if [ $((${#1} + 2 + ${#2})) -le "$room" ]; then
+					printf '  %s%s%s' "$c_dim" "$2" "$c_off"
+				else
+					printf '\n    %s%s%s' "$c_dim" "$(fit "$2" "$room")" "$c_off"
+				fi
+			fi
+			printf '.'
+		)"
+		ok_line="${ok_line%.}
+"
+		if [ -z "$paint_pid" ] && [ "$intro_due" = yes ]; then
+			held="$held$ok_line"
+		else
+			ui_stop
+			printf '%s' "$ok_line" >&2
+		fi
+	}
+	# ui_mark COLOUR MARK TEXT: a line said in full, wrapped by the terminal.
+	ui_mark() {
+		ui_stop
+		printf '  %s%s%s %s\n' "$1" "$2" "$c_off" "$3" >&2
+	}
+
+	say() {
+		if [ "$fancy" = yes ]; then
+			ui_mark "$c_note" "$m_note" "$*"
+		else
+			printf 'lem install.sh: %s\n' "$*" >&2
+		fi
+	}
+	# info: a step's plain line, which the step lines stand for at a terminal.
+	info() { [ "$fancy" = yes ] || say "$@"; }
 	die() {
+		if [ "$fancy" = yes ]; then
+			ui_mark "$c_bad" "$m_bad" "$*"
+			cleanup
+			printf '    nothing was installed.\n' >&2
+			exit 1
+		fi
 		say "$*"
 		cleanup
 		say "nothing was installed."
@@ -130,7 +347,8 @@ main() {
 		[ "$made_local" = no ] || rmdir -- "$HOME/.local" 2>/dev/null || true
 		made_lib=no made_locallib=no made_local=no
 	}
-	trap 'cleanup; exit 130' INT TERM HUP
+	trap 'ui_abort; cleanup; exit 130' INT TERM HUP
+	trap 'ui_abort' EXIT
 
 	# ---- 1. who and where ------------------------------------------------
 	if [ "$(id -u)" = 0 ]; then
@@ -317,6 +535,8 @@ main() {
 	bytes() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null; }
 	size() { wc -c <"$1" | tr -d ' '; }
 
+	ui_ok "checked this machine" "$goos/$goarch, $verifier"
+
 	# ---- the pinned key ----------------------------------------------------
 	# Decoded once, before anything is downloaded.
 	key_hex="$(printf '%s' "$release_key" | b64d | hex)" || die "the pinned key does not decode"
@@ -402,13 +622,15 @@ main() {
 		fi
 		[ "$(cat "$stage/fetch.rc" 2>/dev/null)" = 0 ] || die "could not download $base/$1"
 	}
-	say "fetching the release manifest from $base"
+	info "fetching the release manifest from $base"
+	ui_run "fetching the release manifest"
 	fetch lem-release.txt 16384
 	fetch lem-release.txt.minisig 4096
 	m="$stage/lem-release.txt"
 	s="$stage/lem-release.txt.minisig"
 
 	# ---- verify the manifest (nothing in it is read before this passes) --
+	ui_run "verifying its signature"
 	[ "$(wc -l <"$s" | tr -d ' ')" = 4 ] || die "the signature file is not four lines"
 	[ "$(tr -d '\n' <"$s" | wc -c | tr -d ' ')" -eq "$(($(size "$s") - 4))" ] || die "the signature file is malformed"
 	l1="$(sed -n 1p "$s")"
@@ -482,7 +704,8 @@ main() {
 		*-*) die "$base holds the release candidate $version, which is installed only when asked for: pass --version v$version" ;;
 		esac
 	fi
-	say "verified release $version ($date), signed by key $key_id_print"
+	info "verified release $version ($date), signed by key $key_id_print"
+	ui_ok "verified release $version" "$date, key $key_id_print"
 	tarball="lem_${version}_${goos}_${goarch}.tar.gz"
 	no_build="no build for $goarch?"
 	[ "$goos" = linux ] || no_build="release $version has no macOS build"
@@ -495,11 +718,13 @@ main() {
 	[ "$want_size" -le 134217728 ] || die "$tarball is larger than 128 MiB"
 
 	# ---- the tarball: its size and hash before anything is extracted ------
-	say "fetching $tarball"
+	info "fetching $tarball"
+	ui_run "fetching $tarball"
 	fetch "$tarball" "$want_size"
 	[ "$(size "$stage/$tarball")" = "$want_size" ] || die "$tarball does not have the signed size: refusing it"
 	got_sha="$(sha256 <"$stage/$tarball" | cut -c1-64)"
 	[ "$got_sha" = "$want_sha" ] || die "$tarball does not have the signed SHA-256: refusing it"
+	ui_ok "fetched lem $version for $goos/$goarch" "the signed size and SHA-256"
 
 	# ---- 4. extract only lem, and hand over ----------------------------------
 	tar -x -z -f "$stage/$tarball" -C "$stage" lem || die "cannot extract lem from $tarball"
@@ -518,7 +743,11 @@ main() {
 	if [ -e "$old_tmux" ]; then
 		say "this machine runs the terminal server of an earlier Lem ($old_tmux): once the new engine is healthy, lem install stops and removes it, which ends the shells still open in it. Lem cannot reach them after the update anyway."
 	fi
-	say "running $stage/lem install --release-dir $stage $*"
+	info "running $stage/lem install --release-dir $stage $*"
+	if [ "$fancy" = yes ]; then
+		ui_mark "$c_dim" "$m_go" "lem install $*"
+		printf '\n' >&2
+	fi
 	# From here on the staging directory is lem install's: it removes it
 	# when done, and any marked leftover on its next run.
 	trap - INT TERM HUP
@@ -532,7 +761,10 @@ main() {
 	fi
 	rc=$?
 	case "$rc" in
-	0) ;;
+	0)
+		# No duration: it would count the time spent at lem install's questions.
+		[ "$fancy" = no ] || printf '\n  %s%s%s Lem %s\n' "$c_ok" "$m_ok" "$c_off" "$version" >&2
+		;;
 	3)
 		# Installed; the machine is not enrolled yet (lem install's
 		# exitEnrollPending). It printed the one command that finishes it.
