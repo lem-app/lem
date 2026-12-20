@@ -27,12 +27,11 @@ curl -fsSL https://lem.gg/install.sh | sh
 The installer signs the machine in to your account at [app.lem.gg](https://app.lem.gg) and
 starts it. Then open the dashboard from any browser.
 
-Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs with macOS 15 or later (see
-[macOS](#macos)). On Linux it needs kernel 4.13 or later, a `systemd --user` session, and OpenSSL 3 or `minisign` for the
-installer's check; a home directory on a network file system is refused. Without
-linger (the installer asks), Lem and its shells stop when you log out. To use your own control plane
-instead of the hosted one, add `-s -- --cp https://your.host` and see
-[self-hosting](./docs/operations/self-host.md).
+Lem runs on Linux (amd64, arm64) and on Apple-silicon Macs (see [macOS](#macos)). On Linux it needs
+kernel 4.13 or later, a `systemd --user` session, and OpenSSL 3 or `minisign` for the installer's
+check; a home directory on a network file system is refused. Without linger (the installer asks), Lem
+and its shells stop when you log out. To use your own control plane instead of the hosted one, add
+`-s -- --cp https://your.host` and see [self-hosting](./docs/operations/self-host.md).
 
 ## How it works
 
@@ -47,18 +46,16 @@ bytes where it does not. The data plane is a fork of
   [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal emulation library;
   the browser draws it with [xterm.js](https://xtermjs.org).
 - **Your web apps**, each on its own browser origin, isolated from the dashboard and from each
-  other. Cookies,
-  WebSocket, SSE and large transfers work, direct or relayed.
+  other. Cookies, WebSocket, SSE, uploads and large downloads work, direct or relayed.
 - **Signed, short-lived permits** for every connection, checked by the engine, and per-connection
   TURN credentials. Each account sees only its own machines.
 - **Revoke a machine** from the dashboard at any time.
 - **Signed releases.** Every release and `install.sh` is signed with minisign (see
   [Release key](#release-key)).
 
-The end-to-end gate (`scripts/e2e.sh`) proves all of this on Chromium, Firefox and WebKit
-against the real control plane, coturn and engines on an isolated Docker network, including
-hostile-app tests: an app's script cannot reach the dashboard, other apps, terminals or other
-machines.
+The end-to-end tests (`scripts/e2e.sh`) run the real control plane, coturn and engines with
+Chromium, Firefox and WebKit, including hostile-app tests: an app's script cannot reach the
+dashboard, other apps, terminals or other machines.
 
 **Not yet:** Compose/OCI app installs and a local API. Safari and iOS are not in the automated tests
 (WebKit is), and the peer-binding protocol has had no external review.
@@ -68,8 +65,7 @@ machines.
 - **Connections need the browser and the control plane.** A connection ends within about 5 minutes
   when the tab is suspended (a phone in the background) or the control plane is unreachable. The
   terminal itself keeps running, and the page reconnects when it can.
-- **Apps.** Most web apps work, including cookies, WebSocket, SSE, uploads and large downloads. Not
-  supported: an app's own service worker, cross-origin isolation (COOP and COEP), sign-in callbacks
+- **Apps.** Not supported: an app's own service worker, cross-origin isolation (COOP and COEP), sign-in callbacks
   to the app itself, camera, microphone, geolocation, WebAuthn and payments, and apps that build
   absolute URLs from the `Host` header.
 - **Program copy** (a program in a terminal writing your clipboard, such as `"+y` in Neovim) is set
@@ -82,9 +78,8 @@ machines.
 
 ## macOS
 
-Lem runs on **Apple-silicon Macs with macOS 15 or later** (not Intel Macs, not under Rosetta),
-installed per user like on Linux. Install the
-prerequisite with [Homebrew](https://brew.sh), then the same command:
+Lem runs on **Apple-silicon Macs with macOS 15 or later** (not Intel Macs, not under Rosetta).
+Install the prerequisite with [Homebrew](https://brew.sh), then Lem:
 
 ```sh
 brew install minisign
@@ -94,9 +89,9 @@ curl -fsSL https://lem.gg/install.sh | sh
 What is different on a Mac:
 
 - **Lem runs while you are logged in.** Its LaunchAgent (`gg.lem.engine`) and the terminal holder
-  it starts live in your login session: a locked screen or fast user switching keeps them running, logging out
-  stops them, and after a reboot they start when you log in. macOS has no linger. A Mac that must
-  stay reachable after a reboot needs automatic login, which needs FileVault off.
+  it starts live in your login session: a locked screen or fast user switching keeps them running,
+  logging out stops them, and after a reboot they start when you log in. A Mac that must stay
+  reachable after a reboot needs automatic login, which needs FileVault off.
 - **Background Items Added** (on macOS 26, "App Background Activity"): macOS lists the
   LaunchAgent under System Settings > General > Login Items as `lem`. Turning it off there stops
   Lem. The notice comes again after each `lem update` and each rollback.
@@ -121,7 +116,7 @@ Everything builds and runs in Docker: see [CONTRIBUTING.md](./CONTRIBUTING.md#ch
 ## Documentation
 
 - [Wire messages](./docs/protocol/messages.md)
-- [Self-hosting](./docs/operations/self-host.md) · [Operating coturn](./docs/operations/coturn.md)
+- [Self-hosting](./docs/operations/self-host.md) · [Upgrading](./docs/operations/upgrade.md) · [Operating coturn](./docs/operations/coturn.md)
 - [Releases: building, signing, verifying](./docs/release/README.md) · [Changelog](./CHANGELOG.md)
 - [Security model](./SECURITY.md#security-model)
 - [End-to-end harness](./e2e/README.md) · [Browser runtime harness](./web/tests-runtime/README.md)

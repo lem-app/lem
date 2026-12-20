@@ -1,8 +1,7 @@
 # Backups, the restore and the drill
 
 The targets: an RPO of 24 hours and an RTO of about 30 minutes, one CP instance, no off-host audit
-record. Commands assume [`lightsail.md`](lightsail.md) step
-0's variables.
+record. Commands assume [`lightsail.md`](lightsail.md) step 0's variables.
 
 ## What is copied, where, for how long
 
@@ -93,9 +92,8 @@ Two barriers keep nginx and lem-control down on a restored instance:
    `lem-gate.service` closes the gate at boot; `/etc/lem/RESTORE-IN-PROGRESS` says why.
    `lem-restore` reopens the gate and records the new id.
 2. **The restore launch script** ([`deploy/host/restore-user-data.yaml`](../../deploy/host/restore-user-data.yaml)),
-   the same in cloud-init's `bootcmd`. Pass it anyway. The console's "create from snapshot"
-   offers a launch-script field; whether it pre-fills one is not documented, so the CLI form below is
-   the one to use.
+   the same in cloud-init's `bootcmd`. Pass it anyway, with the CLI form below: whether the console's
+   "create from snapshot" pre-fills a launch script is not documented.
 
 **A false closure.** The gate also closes, failing closed, when cloud-init's file is missing or
 unreadable on a normal boot of `lem-cp` itself. Then do not run `lem-restore` (it signs everyone out
@@ -177,9 +175,9 @@ decrypting it (`age -d -i ~/.age/lem.key lem-<date>.tar.age | ssh … 'sudo tee 
 
 ## Rebuilding the TURN instance
 
-The TURN instance holds no user data, so it is rebuilt, not restored. The new
-instance takes a **new name** (Lightsail names are unique, and the old instance should run until
-the new one does): from `lem-turn`, say, to `lem-turn-2`. Below, `OLD` and `NEW` are the two names. What keeps its name: the static IP
+The TURN instance holds no user data, so it is rebuilt, not restored. The new instance takes a **new
+name** (Lightsail names are unique, and the old instance should run until the new one does): from
+`lem-turn`, say, to `lem-turn-2`. Below, `OLD` and `NEW` are the two names. What stays: the static IP
 `lem-turn-ip` (and so `TURN_IP`, the A record `turn.example.org`, the `lem-turn-warning` health check's
 address and the CP's `LEM_TURN_REPORT_FROM`), the health checks, the compose project `lem-turn`.
 

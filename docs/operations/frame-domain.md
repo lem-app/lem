@@ -13,18 +13,15 @@ the other:
   residual exists. **Sharing apps with other people, and opening resources in their own tab, need
   this**, and the control plane turns them on only then.
 
-A deployment on one domain keeps working as it is, with app sharing and own tabs off. The rest of this page is for moving the frames to a domain of
-their own. The examples move them from `*.u.example.org` to `*.example-frames.net`; put your own
-names in their place.
+The rest of this page moves the frames to a domain of their own. The examples move them from
+`*.u.example.org` to `*.example-frames.net`; put your own names in their place.
 
 ## What users notice
 
 - **Every app is signed out once.** An app's cookie jar, IndexedDB, `localStorage` and service
   worker belong to its origin, and the origin's host changes (`a<core>.u.example.org` →
-  `a<core>.example-frames.net`; the core, and so which app is which, stays). Whatever the old
-  origins kept stays in the browser, unused: nothing can clear another origin's storage without
-  serving it, and the old hosts are no longer served (below). Terminals keep nothing there except
-  the pinch-zoomed font size, which goes back to the default.
+  `a<core>.example-frames.net`; the core, and so which app is which, stays). Terminals keep nothing
+  there except the pinch-zoomed font size, which goes back to the default.
 - **Every connection drops once**, as at any `lem-up` that changes `control.json`: terminals and
   apps reconnect by themselves. Engines reconnect too and take the new suffix from the control
   plane's `hello_ack`: nothing to do on any machine.
@@ -39,12 +36,11 @@ names in their place.
 - **Sign-out cannot clear what the old origins kept.** Signing out clears every frame origin the
   dashboard has used by loading its `/__bb/clear`, which needs the origin served. After the move
   the old hosts are not, so an app's session that was in an old jar stays in that browser,
-  unreachable: nothing serves it, and it comes back to life only if those hosts are served again
-  (a rollback). Clearing the browser's data for the old domain removes it. This is the move's one
-  residual; it does not grow afterwards. **If the old suffix was a domain of its own, keep it
-  registered** for this reason, so that nobody else can ever serve those origins.
-- Nothing else: the dashboard's name, sign-in, machines, sharing and the Workspace layout are as
-  before (`lem.origins.v1` is keyed by the core, not the host).
+  unreachable unless those hosts are served again (a rollback). Clearing the browser's data for the
+  old domain removes it. **If the old suffix was a domain of its own, keep it
+  registered**, so that nobody else can ever serve those origins.
+
+The dashboard's name, sign-in, machines, sharing and the Workspace layout do not change.
 
 ## Before: the domain and its records
 
@@ -224,7 +220,5 @@ again, because the old origins' data is still in browsers.
 
 ## Your DNS provider
 
-`LEM_ORIGIN_ACME_CNAME` names a name of the shape `<label>.acme.<zone>` in the zone lego's DNS
-provider already writes (the dashboard's), used for nothing else, with the frames' CAA in place as
-above. Without it, lego writes `_acme-challenge.<suffix>` itself, which works only when your DNS
-provider's credentials can reach the frames' zone too.
+Without `LEM_ORIGIN_ACME_CNAME`, lego writes `_acme-challenge.<suffix>` itself, which works only when
+your DNS provider's credentials can reach the frames' zone too.

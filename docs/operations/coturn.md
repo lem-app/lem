@@ -6,12 +6,12 @@ coturn that [`deploy/pins.env`](../../deploy/pins.env) pins (4.19.2).
 ## How the credentials work
 
 - coturn and the control plane share one secret: coturn's `static-auth-secret`, and the control
-  plane's `turn.secret` or `turn.secret_file` (or `LEM_TURN_SECRET`). Rotating it changes every
-  user's relay handle; coturn's restart, which a rotation needs, resets the quotas anyway.
-- Lifetime: `turn.ttl`, default `10m`, from `1m` to `1h`. coturn checks it once, at the first
-  allocation (see *Sessions longer than the credential*).
+  plane's `turn.secret` or `turn.secret_file` (or `LEM_TURN_SECRET`).
+- Lifetime: `turn.ttl`, default `10m`, from `1m` to `1h`, or to `2m` with a relay allowance
+  (`turn.allowance`). The bundle sets `1m`. coturn checks it once, at the first allocation (see
+  *Sessions longer than the credential*).
 
-The control plane configuration:
+The control plane configuration, without the bundle:
 
 ```json
 "turn": {
@@ -38,7 +38,7 @@ other credential of the same user. The template bounds what they can do together
 | `max-bps` | 625 000 B/s | Per socket and per direction (5 Mbit/s). A relayed connection moves at most `max-bps` each way. |
 | no `bps-capacity` | unset | It would be a second admission limit hidden behind `total-quota`. |
 | `max-allocate-lifetime` | 120 s | Bounds how long an abandoned allocation holds its user's quota: 120 s, or **600 s** after a request that asked for less than 600 s, whatever this is set to. |
-| `denied-peer-ip` | private, link-local, metadata, documentation, multicast and reserved ranges, IPv4 and IPv6 | A relay must never reach inward: a harvested credential would be an SSRF pivot into your networks. **Add your own networks.** In a range of your own, use neither `::` nor `0.0.0.0` as either end, and never mix families: coturn reads an all-zero end as no bound on that side, and sorts every IPv4 address below every IPv6 one, so `::-<IPv6>` matches every IPv4 peer (in an `allowed-peer-ip`, it allows them all). Write an IPv4-mapped end as IPv4. The bundle's entrypoint refuses such ranges. |
+| `denied-peer-ip` | private, link-local, metadata, documentation, multicast and reserved ranges, IPv4 and IPv6 | A relay must never reach inward: a harvested credential would be an SSRF pivot into your networks. **Add your own networks.** In a range of your own, use neither `::` nor `0.0.0.0` as either end, and never mix families: coturn reads an all-zero end as no bound on that side, and sorts every IPv4 address below every IPv6 one, so `::-<IPv6>` matches every IPv4 peer (in an `allowed-peer-ip`, it allows them all). Write an IPv4-mapped end as IPv4. The bundle's entrypoint refuses such ranges, and coturn does not start: the log names the entry. |
 | `no-multicast-peers`, `no-tcp-relay` | on | WebRTC needs neither. |
 | `min-port`, `max-port` | 49160–49999 | Open exactly this range in the firewall. |
 | no `cli`, no `web-admin` | unset | No management listener. With a relay allowance the bundle's entrypoint adds `cli` and a `cli-password` (127.0.0.1:5766) for the relay meter ([`deploy.md`](deploy.md), "The relay allowance"). The CLI can stop coturn and change its quotas: keep its password as you keep the TURN secret. |
@@ -88,7 +88,8 @@ lifetime before `max-allocate-lifetime` caps it.
   `turns:` is the only relay path on a network that blocks UDP. Do not set `ec-curve-name`: it makes
   one classical curve the only group, and the post-quantum hybrid is gone.
 - `static-auth-secret` sits in the configuration file. Keep it mode 0600, owned by the coturn user.
-  Rotate it together with the control plane's secret, and restart coturn.
+  Rotate it together with the control plane's secret ([`deploy.md`](deploy.md), "Rotating the TURN
+  secret").
 
 ## Sessions longer than the credential
 
@@ -105,7 +106,7 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe"
 ## Checking it
 
 - `turnutils_uclient -u "$(($(date +%s)+600)):test" -w <credential> turn.example.org` with a
-  credential computed from the secret allocates.
+  credential computed from the secret (`deploy/coturn/turnserver.conf`, its header) allocates.
 - The same with an expired username is refused.
 - Seventeen allocations for one username suffix (`<any expiry>:test`) at once: the seventeenth is refused
   with 486.
@@ -114,6 +115,3 @@ E2E_CONTROL_CONFIG=control-ttl1m.json LEM_E2E_TURN_MEASURE=13 E2E_PHASES="probe"
 - With `-e 1.1.1.1` (any public address), the permission is granted, and coturn's log has no
   `A peer IP 1.1.1.1 denied` line. A template that refuses it relays only to what an
   `allowed-peer-ip` covers and to its own address.
-
-A relay set up from the template of v0.1.10 or earlier refuses **every** IPv4 peer: see
-[`upgrade.md`](upgrade.md), "The relay's peer list".

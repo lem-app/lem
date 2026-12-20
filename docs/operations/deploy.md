@@ -34,16 +34,15 @@ unset s
 1. Copy the bundle of the release tag and its variables file:
 
    ```sh
-   git archive --format=tar --prefix=lem/ v0.1.0 | ssh ubuntu@HOST 'sudo tar -C /opt -xf -'
+   git archive --format=tar --prefix=lem/ vX.Y.Z | ssh ubuntu@HOST 'sudo tar -C /opt -xf -'
    ssh ubuntu@HOST 'sudo install -d -m 0755 /etc/lem && sudo install -m 0600 /opt/lem/deploy/lem.env.example /etc/lem/lem.env'
    ssh -t ubuntu@HOST sudoedit /etc/lem/lem.env
    ```
 
    `LEM_ROLE=cp` on the CP instance, `turn` on the TURN instance. On Lightsail the values are the
-   example's, except three: `LEM_BYTE_STOP_GB=1800` on the TURN instance (a `micro_3_0`, 2 TB of
-   transfer a month; the example's 900 is for a 1 TB instance), and
-   `LEM_TURN_ALLOWANCE=7GB` (both) with `LEM_TURN_REPORT_FROM` (CP), set as "The relay allowance"
-   below says, once the instances run. Fill in `LEM_ACME_EMAIL`, the two client ids,
+   example's, except `LEM_BYTE_STOP_GB=1800` on the TURN instance (a `micro_3_0`, 2 TB of
+   transfer a month; the example's 900 is for a 1 TB instance). Set the relay allowance later, as
+   "The relay allowance" below says, once the instances run. Fill in `LEM_ACME_EMAIL`, the two client ids,
    `LEM_AWS_HOSTED_ZONE_ID` and `LEM_CP_PUBLIC_IP` (CP), leave `LEM_CONTROL_IMAGE` for later and
    `LEM_TURN_PUBLIC_IP`/`LEM_TURN_PRIVATE_IP` empty (TURN: they come from the instance metadata).
    `LEM_PRIVATE_DROP=172.26.0.0/16` is Lightsail's private network.
@@ -67,12 +66,10 @@ sudo /opt/lem/deploy/bin/lem-up
 sudo /opt/lem/deploy/bin/lem-admin list                              # one entry, not yet bound
 ```
 
-**What `systemctl` shows.** After a hand-run `lem-up`, `systemctl is-active lem-stack` says
-`inactive` while the containers run: expected (`Type=oneshot`, enabled for the next boot only).
-After a boot it says `active (exited)`, or `failed` if that `lem-up` failed (`journalctl -b -u
-lem-stack`). It is no health check: the containers (`sudo docker ps`) and `/healthz` are. Once it
-is active, `systemctl start lem-stack` does nothing, so after any change run `lem-up` itself (or
-`systemctl restart lem-stack`).
+**`systemctl is-active lem-stack` is no health check**: it tells only how the last boot's `lem-up`
+ended (`journalctl -b -u lem-stack`), and says `inactive` after a hand-run one. Look at the
+containers (`sudo docker ps`) and `/healthz`. After any change run `lem-up` itself: once the unit is
+active, `systemctl start lem-stack` does nothing.
 
 On the TURN instance: `sudo /opt/lem/deploy/bin/lem-up`, then `sudo ss -ulpn` and `sudo ss -tlpn`:
 only coturn's sockets on 3478, 443 and the relay range, sshd, and Docker's 9201.
@@ -142,8 +139,8 @@ open tab reconnects once, without a click, if it is over within a lease. Never
 
 ### The relay allowance
 
-The hosted service sets `LEM_TURN_ALLOWANCE=7GB` on **both** instances; `lem.env.example`
-leaves it empty, for self-hosters.
+Each user's relayed bytes a month. The hosted service sets `LEM_TURN_ALLOWANCE=7GB` on **both**
+instances; empty, relay is unlimited and no meter runs.
 
 **Two allowances per user**: `relay=` for their own machines, `relay_shared=` for what is shared
 with them (`LEM_TURN_SHARED_ALLOWANCE`, CP only; empty, the hosted service's choice, is the same
@@ -151,15 +148,9 @@ size as `LEM_TURN_ALLOWANCE`). **To restrict a
 user, set both**: `relay=0` alone leaves them relaying through anything a second account shares
 with them, at the shared allowance.
 
-The shared allowance's default, the own one's size, gives an account a second allowance once
-anyone shares with it: two accounts sharing with each other relay 4 × the allowance a month, not
-2 ×. Set `LEM_TURN_SHARED_ALLOWANCE` smaller (`2GB`, say) to bound that; the admin Relay page's
+With the default, two accounts sharing with each other relay 4 × the allowance a month, not 2 ×.
+Set `LEM_TURN_SHARED_ALLOWANCE` smaller (`2GB`, say) to bound that; the admin Relay page's
 projection sums both pools.
-
-**Restart coturn once after the CP update that brings the two pools** (`sudo docker compose -p
-lem-turn restart coturn` on the TURN instance, after the CP is up): coturn checks a credential
-only at a session's first allocation, so an allocation made before the update stays charged to the
-guest's own allowance until it ends. The restart drops every allocation.
 
 **Fail closed.** The CP refuses relay to everyone (`relay: fail closed` at Warn) when no report has
 arrived for 60 s, or when over 50 MB of unattributed relayed usage was reported in 5 minutes. It
@@ -172,13 +163,9 @@ is off for everyone.
 
 **Turning it on** (both instances, back to back: from about 20 s after step 2's restart of
 `control` until step 3's meter reports, the CP fails closed, so new connections are direct only;
-coturn's restart in step 3 makes every relayed tab reconnect once). When it comes with a new
-release, upgrade the CP first as [`upgrade.md`](upgrade.md)
-says (the snapshot, the image, the bundle, `lem-up`, its checks) with `LEM_TURN_ALLOWANCE` still
-empty, load the same image on the TURN instance then too, and only then turn it on: a failure is
-then either the release's or the allowance's, never both. A `lem.env` made from an older
-`lem.env.example` has no `LEM_TURN_ALLOWANCE` or `LEM_TURN_REPORT_FROM` line: add them (keep a copy
-first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
+coturn's restart in step 3 makes every relayed tab reconnect once). Do not combine it with an
+upgrade: upgrade both instances first ([`upgrade.md`](upgrade.md)), check, then turn it on. Keep a
+copy of each `lem.env` first (`sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-allowance`).
 
 1. Make the CLI password on the TURN instance itself, the only host that reads it (it is never
    printed, and never leaves the host):
@@ -194,8 +181,8 @@ first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
    you will set as `LEM_TURN_REPORT_FROM`.
 
 2. CP instance: in `/etc/lem/lem.env` set `LEM_TURN_ALLOWANCE=7GB` and `LEM_TURN_REPORT_FROM=` the
-   TURN instance's static IPv4; update the bundle to the release, then `sudo
-   /opt/lem/deploy/bin/lem-up`. Check (lem-control and the meter log to stderr: hence `2>&1`):
+   TURN instance's static IPv4, then `sudo /opt/lem/deploy/bin/lem-up`. Check
+   (lem-control and the meter log to stderr: hence `2>&1`):
 
    ```sh
    curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://app.example.org/v1/relay/report   # 403: not from the TURN address
@@ -216,8 +203,8 @@ first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
      sudo install -m 0600 -o 64534 -g 64534 /dev/stdin /etc/lem/secrets/turn/turn-meter-key
    ```
 
-   Update the bundle to the release (`/opt/lem`), then `sudo /opt/lem/deploy/host/provision.sh`
-   (it lists anything missing) and `sudo /opt/lem/deploy/bin/lem-up`: coturn restarts with its log in
+   Then `sudo /opt/lem/deploy/host/provision.sh` (it lists anything missing) and
+   `sudo /opt/lem/deploy/bin/lem-up`: coturn restarts with its log in
    `/var/log/lem-coturn` and its CLI on loopback, and `meter` starts. Check:
 
    ```sh
@@ -240,11 +227,11 @@ first, `sudo cp -p /etc/lem/lem.env /etc/lem/lem.env.pre-<version>`).
 
    The next `lem-selfcheck` run (every 5 minutes, `journalctl -t lem --since -10min`) logs no
    `WARNING`, and the `lem-turn-warning` health check stays green.
-4. From a browser: the sidebar shows "Relay usage" with "Your machines" (and "Shared with you"); a relay-only terminal opens.
+4. From a browser: the sidebar shows "Relay usage", and a relay-only terminal opens.
 
 **Turning it off**: empty `LEM_TURN_ALLOWANCE` on the CP first (`lem-up`: no allowance, no report
 route), then on the TURN instance (`lem-up`, which recreates coturn without `cli`, `cli-password`
-and `verbose`, and without the log file: coturn 4.19.2 writes its container log either way; then
+and `verbose`, and logs to the container log only; then
 `sudo docker compose -p lem-turn --profile meter stop meter`). Usage already counted stays in the database.
 
 **The meter's state.** `/var/lib/lem/meter/state.json` is the meter's place in coturn's log. If it
@@ -265,14 +252,13 @@ unknown-handle reports at Warn.
 
 ### Limits and abuse reports
 
-The bundle writes the `plans` block of `control.json` from `LEM_PLANS` in `lem.env`. **The hosted deployment sets
-`LEM_PLANS=free`.**
+The bundle writes the `plans` block of `control.json` from `LEM_PLANS` in `lem.env`; the hosted
+deployment sets `LEM_PLANS=free`.
 
 **Recovering from a bad block.** While the block is refused, `lem-control` does not start and no
 `lem-admin` command runs: each prints the reason (`config: plans.free.shares ...`) and exits.
-Correct `LEM_PLANS` in `lem.env` (or, for a hand-edited `control.json`, the block itself) and run
-`sudo /opt/lem/deploy/bin/lem-up`, which renders `control.json` again and restarts `lem-control`;
-`lem-admin` works again at once. Nothing in the database depends on the block.
+Correct `LEM_PLANS` in `lem.env` and run `sudo /opt/lem/deploy/bin/lem-up`, which renders
+`control.json` again and restarts `lem-control`. Nothing in the database depends on the block.
 
 The operator changes one limit for one user with an **override**, which a running control
 plane reads at the user's next connection (for relay, also at the meter's next report, which ends
@@ -288,14 +274,13 @@ sudo docker logs lem-cp-control-1 2>&1 | grep 'WARNING: abuse reports:'
 # ... level=WARN msg="WARNING: abuse reports: the daily cap of 500 is reached: further reports are refused until it frees" cap=500
 ```
 
-These lines do not reach the alarm mail yet: `lem-selfcheck` does not read the control plane's log,
-so `/healthz` stays `ok`. Until then, read the reports or the log by hand.
+These lines do not reach the alarm mail, and `/healthz` stays `ok`: read the reports
+(`lem-admin reports`) or the log by hand.
 
 ### Rotating the TURN secret
 
 After a suspected leak, or with the coturn CLI password (relay allowance). It ends every relayed session
-and changes every user's relay handle; coturn's restart resets the
-quotas anyway.
+and changes every user's relay handle.
 
 1. Make the new secret and install it on both hosts, as in "Secrets" above (the same value), and,
    with a relay allowance, derive the meter's `turn-meter-key` from it again on the TURN instance
@@ -330,11 +315,9 @@ Anything else: stop here, the running nginx still serves the old configuration.
 sudo /opt/lem/deploy/bin/lem-renew --renew-force   # must end "a new certificate (...)" and "nginx reloaded"
 ```
 
-Route 53's checker offers TLS 1.2 or
-older (its documentation), and with a P-384 certificate a TLS 1.2 client must list P-384. If the
-`lem-app-https` check turns red now and nothing else explains it, that is the reason, and it is a false alarm,
-not an outage: no DNS record uses the health check (it only feeds the alarm), and browsers and
-engines are served.
+Route 53's checker offers TLS 1.2 or older, and with a P-384 certificate a TLS 1.2 client must list
+P-384. If `lem-app-https` turns red right after a change to P-384 and nothing else explains it, it is
+a false alarm: the check only feeds the alarm, and browsers and engines are served.
 
 ### The byte stop tripped
 
@@ -343,7 +326,7 @@ The mail: the `lem-turn-tls` health check's alarm (coturn stopped, so TCP 443 re
 instance:
 
 ```sh
-sudo /opt/lem/deploy/bin/lem-selfcheck status   # this month (<month>): 1800 GB of 1800 GB; byte stop: holding
+sudo /opt/lem/deploy/bin/lem-selfcheck status   # "this month (<month>): 1800 GB of 1800 GB", then "byte stop: holding"
 journalctl -t lem | grep 'BYTE STOP'              # when, and the count
 sudo docker logs lem-turn-coturn-1 2>&1 | grep 'allocation new' | sed -n 's/.*username=<[0-9]*:\([a-z2-7]*\)>.*/\1/p' | sort | uniq -c | sort -rn | head
 ```
@@ -351,10 +334,8 @@ sudo docker logs lem-turn-coturn-1 2>&1 | grep 'allocation new' | sed -n 's/.*us
 The last line counts allocations per relay handle: one handle far above the rest is one user's app.
 coturn is also the only STUN server, so relay and STUN are both off, for everyone, until the month
 ends (UTC) or you act: a connection works only where the browser reaches the machine at its own
-address (one network, or a machine with a public address), and the CP's self-check logs a notice
-that STUN does not answer (`journalctl -t lem | grep NOTICE`; [`self-host.md`](self-host.md), "Relay
-and STUN"). The notice leaves the CP's `/healthz` alone, so `lem-app-https` still means the control
-plane itself. Act:
+address (one network, or a machine with a public address). The CP's self-check logs a notice that
+STUN does not answer (`journalctl -t lem | grep NOTICE`), which leaves its `/healthz` alone. Act:
 
 - A hostile or broken app: find its user (`lem-admin list` shows users; the handle is
   HMAC(secret, user id), so compare with a handle the CP mints for each suspect, or ask), then
@@ -365,9 +346,8 @@ plane itself. Act:
   1900) and run `lem-selfcheck`: it starts coturn again, and stops it again at the new figure. At the next month coturn starts by itself.
 - Never stop the self-check timer to get relay back: it is the cost bound.
 
-A rebuilt TURN instance starts counting from zero, but Lightsail's count for the month does not
-reset: seeding it is a step of the rebuild ([`backup-restore.md`](backup-restore.md) "Rebuilding the
-TURN instance"), with `sudo /opt/lem/deploy/bin/lem-selfcheck seed <GB>`.
+A rebuilt TURN instance starts counting from zero, so its count is seeded
+([`backup-restore.md`](backup-restore.md) "Rebuilding the TURN instance", step 4).
 
 ### Reading the alarms
 

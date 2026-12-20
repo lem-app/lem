@@ -46,8 +46,7 @@ git checkout -b fix/short-description
 scripts/go-test.sh        # proves the setup works: Go build, vet and tests in Docker
 ```
 
-[AGENTS.md](./AGENTS.md) holds the layout and the project's rules for people and AI assistants
-alike. New code comes with tests.
+[AGENTS.md](./AGENTS.md) holds the layout and the project's rules. New code comes with tests.
 
 ## Checks
 
@@ -60,8 +59,7 @@ alike. New code comes with tests.
 1. Push your branch to your fork and open a pull request against `main`, titled
    `area: what changed` (for example `terminal: paste on Ctrl+V`).
 2. Fill in the template.
-3. Sign the CLA if CLA Assistant asks.
-4. CI must pass, and a maintainer reviews it.
+3. CI must pass, and a maintainer reviews it.
 
 Keep a pull request to one change, and update the docs it affects in it.
 

@@ -62,7 +62,7 @@ permit-signing key alone mints permits but cannot deliver them to a machine.
 
 The engine opens no TCP listener and uses no fixed or well-known port; while a connection is open
 it holds ordinary ephemeral UDP sockets for that connection only. It connects out to the one
-control plane it enrolled with and checks every permit itself, whatever the control plane says: the signature against the keys it
+control plane it enrolled with and checks every permit itself: the signature against the keys it
 pinned at enrolment, that the permit names this machine, your account and the exact resource, its
 expiry (permits live 60 seconds, with 30 seconds of clock tolerance), and that it has not been
 revoked. Each connection is bound to the browser's own WebRTC certificate, so a permit is useless
@@ -79,8 +79,8 @@ format without someone at a terminal. So whoever controls the control plane can 
 machine install a genuine, newer Lem release.
 
 Anything running as your user on the machine has your authority there: it can connect to Lem's
-terminal holder and read the engine's key and state. That includes a container that mounts your home or runtime
-directory.
+terminal holder and read the engine's key and state. That includes a container that mounts your home or
+runtime directory.
 
 ### Browser isolation
 

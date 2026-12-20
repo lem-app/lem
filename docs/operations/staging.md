@@ -1,14 +1,11 @@
 # Staging, and promoting to production
 
-Staging is a second control-plane instance that runs the newest commit of main
-whose tests all passed, by itself, a few minutes after it passes. Production changes only when a
-person runs `lem-promote` on it, and then takes exactly an image staging ran healthy for its soak,
-even after staging moved on.
+Staging is a second control-plane instance that deploys the newest commit of main whose full tier is
+green, by itself, within minutes. Production changes only when a person runs `lem-promote` on it, and
+then takes exactly an image staging ran healthy for its soak.
 
-Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks: the
-relay host is also the only STUN server, so without it nothing connects from outside the machine's
-own network. The bundle has no one-host mode, so run a small coturn beside the control plane,
-outside the bundle.
+Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks. The bundle
+has no one-host mode, so run a small coturn beside the control plane, outside the bundle.
 
 Staging holds nothing of production's: no AWS key, DNS key, TURN secret, OAuth secret or SSH key
 of production's. Its `lem.env` says `LEM_STAGING=on`, which production's never does.
@@ -74,8 +71,8 @@ newest 200 lines are kept. A copy in `/etc/lem/control/staging-runs` is what lem
 As [`lightsail.md`](lightsail.md) and [`deploy.md`](deploy.md) "Provisioning" describe, with these
 differences in `/etc/lem/lem.env`: `LEM_STAGING=on`, `LEM_APP_HOST=staging.example.org`,
 `LEM_ORIGIN_SUFFIX=staging.example-frames.net`, `LEM_TURN_HOST` naming staging's own STUN and relay
-server, staging's own OAuth client id and zone, and `LEM_CONTROL_IMAGE` set to a development image by digest (any
-recent one: the first run moves on from it). Then, on the staging host only, the second mark, by
+server, staging's own OAuth client id and zone, and `LEM_CONTROL_IMAGE` set to a development image by
+digest (any recent one: the first run moves on from it). Then, on the staging host only, the second mark, by
 hand:
 
 ```sh
@@ -83,8 +80,9 @@ echo staging.example.org | sudo tee /etc/lem/staging-instance >/dev/null   # its
 sudo chmod 0644 /etc/lem/staging-instance
 ```
 
-Never on production. The GHCR
-package `lem-control` must be public, so the host pulls without a token.
+Never on production. Run `provision.sh` again after it: only then does it enable
+`lem-staging-pull.timer`. The GHCR package `lem-control` must be public, so the host pulls without a
+token.
 
 ## Promoting to production
 
@@ -113,27 +111,23 @@ sudo /opt/lem/deploy/bin/lem-promote --newest             # the latest commit th
 that passes; when none does, production stays as it is and it exits 0. `--force-untested` skips the
 record, and only with a named commit.
 
-What production takes from staging is its record, over HTTPS from `LEM_STAGING_URL`, as it took
-staging's page before: anyone who can change the record could already change that page. The record
-says only how long an image ran healthy. Whether the commit is on main and later than production's,
-its full tier and the image's digest and signature, production checks itself, from git, GitHub and
-the registry, and the record's digest must be the one it verified.
-
-A database migration still waits for a person: `lem-promote` runs only by hand, and it backs up the
-database before the switch.
+Production takes only the record from staging, over HTTPS from `LEM_STAGING_URL`: how long an image
+ran healthy. It checks everything else itself, from git, GitHub and the registry, and the record's
+digest must be the one it verified. It backs up the database before the switch.
 
 Set `LEM_STAGING_URL` to your staging dashboard's URL, such as `https://staging.example.org`; the
 default is the hosted service's.
 
-Unhealthy, and the record proves no migration can have run, it reverts by itself. Otherwise production stays on the new commit, DOWN, and it prints the two ways on: fix forward
+If production is unhealthy after the switch and no migration can have run, `lem-promote` reverts by
+itself. Otherwise production stays on the new commit, DOWN, and it prints the two ways on: fix forward
 through staging (`lem-promote --fix-forward`), or restore the backup
 ([`backup-restore.md`](backup-restore.md)) with the kept `lem.env` and bundle. A promotion cut short
-(a reboot) is finished or put back by the next `lem-promote`. A snapshot of the host before a promotion that migrates is still wise
-([`upgrade.md`](upgrade.md) step 2).
+(a reboot) is finished or put back by the next `lem-promote`. Take a snapshot of the host before a
+promotion that migrates ([`upgrade.md`](upgrade.md) step 2).
 
 The relay meter on the TURN instance runs the lem-control image too. After a promotion, `lem-promote`
-prints what to do there: set its `LEM_CONTROL_IMAGE` to the same digest, bring its bundle to the
-commit, and run `lem-up` ([`upgrade.md`](upgrade.md) step 5).
+prints the image to set there; follow [`upgrade.md`](upgrade.md) step 5 with that digest in place of
+the loaded tar.
 
 ## Checking an image by hand
 

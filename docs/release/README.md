@@ -1,8 +1,8 @@
 # Releasing Lem
 
-The maintainer's runbook: the release key, the per-release steps, and how `install.sh` and the release key reach `https://lem.gg`. Nothing here runs in CI with a
-write token: CI rebuilds and compares (`release-check.yml`) and checks what was published
-(`release-verify.yml`); signing and publishing happen on the maintainer's machine.
+The maintainer's runbook. Nothing here runs in CI with a write token: CI rebuilds and compares
+(`release-check.yml`) and checks what was published (`release-verify.yml`); signing and publishing
+happen on the maintainer's machine.
 
 **Build once, promote.** A release candidate `vX.Y.Z-rc.N` is built; the stable release `vX.Y.Z`
 is not. It is the candidate's files, byte for byte, under the stable version's names, with a new
@@ -10,9 +10,7 @@ manifest that differs from the candidate's in its version alone, signed by the m
 binaries carry their commit and no version: `lem` and `lem-control` read their version from the
 signed manifest kept beside them (the installer keeps it in the version's directory, the
 control plane's release image beside `lem-control`). A binary with no manifest of its own beside
-it, or one that does not verify with its pinned key or names another commit, says `unknown`. The
-manifest format is unchanged (`lem-release v3`), so every installer and `lem update` already out
-there reads a promoted release as any other.
+it, or one that does not verify with its pinned key or names another commit, says `unknown`.
 
 Everything that builds runs in the pinned containers (`docker/release.Dockerfile`); the host needs
 Docker, `git`, `gh` and `minisign`, and runs no code of the repository.
@@ -77,9 +75,6 @@ pinning both keys. A rotation needs those scripts changed first.
    `lem-release.pub` (key ID `7203A5CFE7822481`, its first line), which the binary and `install.sh`
    pin. If it fails (minisign names a key ID mismatch or a bad signature), do not tag:
    find the right secret key, or make the key again.
-
-The public key is now published in two places. Anyone can compare
-`https://lem.gg/lem-release.pub` with `lem-release.pub` in this repository and the README.
 
 ## 2. A release
 
@@ -178,8 +173,7 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
    The manifest's comment is its first line (`lem-release v3`) and the version; `release-build.sh`
    and `release-promote.sh` print both commands with the right strings. A promotion signs the
    candidate's `install.sh` again: the bytes are the same, the trusted comment names the stable
-   version. A release from before Lem's terminals left tmux was
-   `lem-release v2`: build such a release from its own tree, and sign it with its own line.
+   version.
 
    minisign writes `lem-release.txt.minisig` and `install.sh.minisig` next to the files. (The
    default `minisign -S` is the prehashed `ED` algorithm; never pass `-l`.)
@@ -257,9 +251,10 @@ one, `release-build.sh` refuses the stable tag and names the promotion instead.
 7. **The dashboard's Update**, for a stable release (never a candidate): on the production CP
    instance set `LEM_ENGINE_RELEASE=vX.Y.Z` in `/etc/lem/lem.env` and run
    `sudo /opt/lem/deploy/bin/lem-up`. The Machines page then offers the release to machines whose
-   engine is older and can update itself; until this step it offers the release set before, or
-   none. The engine still installs only a signed release newer than its own, whatever the setting
-   says. A candidate is refused there.
+   engine is older and can update itself; until this step it offers the release set before or,
+   with the setting empty, the release its own image was built as (none for a source build). The
+   engine still installs only a signed release newer than its own, whatever the setting says. A
+   candidate is refused there.
 
 Advisories: GitHub Security Advisories on `lem-app/lem` and the release notes; a
 fix release names the advisory.
@@ -298,9 +293,8 @@ tarball downloaded in a browser is quarantined and its `lem` is blocked: after t
 ## 4. lem.gg
 
 `https://lem.gg` is the homepage: an S3 bucket behind CloudFront, deployed from its own repository.
-The release adds three files to it, and the homepage repository owns how they get there: today a
-pull request copies them into its `public/` ([A release](#2-a-release), step 6). Nothing in this
-repository holds AWS credentials or touches AWS.
+A pull request there copies the release files into its `public/` ([A release](#2-a-release), step 6).
+Nothing in this repository holds AWS credentials or touches AWS.
 
 lem.gg is not presented as a second, independent channel for the key: that would need the
 homepage's deploy (its AWS credentials) and its copy of the key to be out of reach of the GitHub
@@ -312,11 +306,8 @@ account that publishes releases (below).
 | `https://lem.gg/install.sh.minisig` | its signature | the GitHub release asset |
 | `https://lem.gg/lem-release.pub` | the release public key | **the homepage repository's own committed copy** ([The release key](#1-the-release-key), step 4), never the release |
 
-The pull request ([A release](#2-a-release), step 6) holds the release's `install.sh` and
-`install.sh.minisig`, verified with the homepage's own `public/lem-release.pub` before they are
-committed, and nothing else. Once it is merged, the homepage repository's deploy workflow
-builds the site and copies the three files from `public/` to the bucket, uncached
-(`no-cache`), and invalidates CloudFront. Step 6 then compares what lem.gg serves with the release.
+Once the pull request is merged, the homepage repository's deploy workflow builds the site, copies
+the three files from `public/` to the bucket, uncached (`no-cache`), and invalidates CloudFront.
 
 Rules for the homepage's release files:
 
