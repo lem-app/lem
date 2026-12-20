@@ -234,6 +234,10 @@ func Refusal(w http.ResponseWriter) {
 }
 
 func contentType(name string) string {
+	// Not in every Go's own table, and a font served as anything else is refused by nosniff.
+	if path.Ext(name) == ".woff2" {
+		return "font/woff2"
+	}
 	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
 		return t
 	}
@@ -333,10 +337,12 @@ var (
 		// The agent view: loaded only where the engine offers the agent stream.
 		// agent-ask.js, the question about the Claude Code plugin: only where it offers that.
 		// markdown.js: loaded with the first document the viewer opens.
+		// The app's typeface, for the Agent view in the app's look: the page takes fonts from its own
+		// origin only.
 		"r": fileSet(append([]string{"term.js", "keybar.js", "term.css", "rows.js", "draw.js", "draw-cells.js",
 			"draw-glyphs.js", "draw-gl.js", "draw-2d.js", "draw-dom.js", "draw-text.js", "draw-input.js", "term-rows.js",
 			"agent-view.js", "agent-stream.js", "agent-box.js", "markdown.js", "agent.css",
-			"agent-ask.js", "agent-ask.css"},
+			"agent-ask.js", "agent-ask.css", "fonts/InstrumentSans-Regular.woff2", "fonts/InstrumentSans-SemiBold.woff2"},
 			sharedFiles...)),
 	}
 	rVendor = []string{"vendor/xterm-6.0.0/", "vendor/addon-fit-0.11.0/", "vendor/addon-webgl-0.19.0/",

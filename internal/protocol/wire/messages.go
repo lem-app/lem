@@ -935,17 +935,25 @@ type FrameInit struct {
 
 // TermLook is how this browser draws a terminal (schema type term_look).
 type TermLook struct {
-	BG     string   `json:"bg"`
-	FG     string   `json:"fg"`
-	Cursor string   `json:"cursor"`
-	Sel    string   `json:"sel"`
-	ANSI   []string `json:"ansi"`
-	Font   string   `json:"font,omitempty"`
-	Size   *int     `json:"size,omitempty"`
-	LH     int      `json:"lh"`
-	Weight int      `json:"weight"`
-	Pad    int      `json:"pad"`
-	Shape  string   `json:"shape"`
+	BG     string     `json:"bg"`
+	FG     string     `json:"fg"`
+	Cursor string     `json:"cursor"`
+	Sel    string     `json:"sel"`
+	ANSI   []string   `json:"ansi"`
+	Font   string     `json:"font,omitempty"`
+	Size   *int       `json:"size,omitempty"`
+	LH     int        `json:"lh"`
+	Weight int        `json:"weight"`
+	Pad    int        `json:"pad"`
+	Shape  string     `json:"shape"`
+	Agent  *AgentLook `json:"agent,omitempty"`
+}
+
+// AgentLook is how a terminal's Agent view is drawn (term_look's agent).
+type AgentLook struct {
+	Scheme string `json:"scheme"`
+	Size   int    `json:"size"`
+	Mono   bool   `json:"mono"`
 }
 
 type FrameLook struct {

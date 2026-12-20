@@ -1254,6 +1254,31 @@ test('lookOf: nothing that could leave a font name or a colour reaches xterm.js 
     assert.equal(lookOf('look'), null);
 });
 
+test('lookOf: the Agent view is the app\'s light at 14 px unless the look names another', () => {
+    assert.deepEqual(lookOf(PAGE_LOOK).agent, { scheme: 'light', size: 14, mono: false });
+    for (const scheme of ['light', 'dark', 'terminal']) {
+        assert.deepEqual(lookOf({ ...PAGE_LOOK, agent: { scheme, size: 20, mono: true } }).agent, { scheme, size: 20, mono: true });
+    }
+});
+
+test('lookOf: an Agent view\'s look is names and numbers, never a colour or CSS', () => {
+    const ok = { scheme: 'dark', size: 14, mono: false };
+    const bad = [
+        null, 'dark', [],
+        { ...ok, scheme: 'url(//evil.test/x)' },
+        { ...ok, scheme: '#000000' },
+        { ...ok, scheme: 'Dark' },
+        { ...ok, bg: '#000000' },
+        { ...ok, bg: 'url(//evil.test/x)' },
+        { ...ok, size: '14px' }, { ...ok, size: 11 }, { ...ok, size: 21 }, { ...ok, size: 14.5 },
+        { ...ok, mono: 'yes' },
+        { scheme: 'dark', size: 14 },
+    ];
+    for (const agent of bad) assert.equal(lookOf({ ...PAGE_LOOK, agent }), null, JSON.stringify(agent));
+    assert.throws(() => validateFrameMessage({ v: 1, t: 'look', look: { ...PAGE_LOOK, ansi: [...PAGE_LOOK.ansi], agent: { ...ok, scheme: 'url(x)' } } }));
+    assert.equal(validateFrameMessage({ v: 1, t: 'look', look: { ...PAGE_LOOK, ansi: [...PAGE_LOOK.ansi], agent: ok } }), 'look');
+});
+
 test('the look message: the schema takes a look and refuses a font name that is CSS', () => {
     const look = { ...PAGE_LOOK, ansi: [...PAGE_LOOK.ansi], font: 'Fira Code', size: 15 };
     assert.equal(validateFrameMessage({ v: 1, t: 'look', look }), 'look');

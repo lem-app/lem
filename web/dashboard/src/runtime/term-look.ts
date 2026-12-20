@@ -6,7 +6,7 @@
 // the page's own font and size: what terminals looked like before it. A preview (the Appearance
 // panel over a live terminal) is drawn without being kept, until it is saved or cancelled.
 
-import type { TermLook } from '@/api/types';
+import type { AgentLook, TermLook } from '@/api/types';
 import { FONT_NAME, type GhosttyRead } from '@/lib/ghostty';
 import { LEM_DARK, themeById, type Colours } from '@/lib/term-themes';
 
@@ -14,6 +14,18 @@ export const LOOK_KEY = 'lem.terminal.look.v1';
 export const CUSTOM = 'custom';
 
 export type Shape = TermLook['shape'];
+
+// The Agent view's own appearance, kept with the terminal's. app: the app's light or dark, by the
+// device's setting; terminal: the terminal's colours.
+export type AgentTheme = 'app' | 'light' | 'dark' | 'terminal';
+export interface AgentPrefs {
+  theme: AgentTheme;
+  size: number;
+  // Code in the terminal's font, else the app's monospace.
+  mono: boolean;
+}
+export const AGENT_THEMES: readonly AgentTheme[] = ['app', 'light', 'dark', 'terminal'];
+export const DEFAULT_AGENT: AgentPrefs = Object.freeze({ theme: 'app', size: 14, mono: false });
 
 export interface LookPrefs {
   // A theme's id, or CUSTOM.
@@ -34,6 +46,7 @@ export interface LookPrefs {
   weight: number;
   pad: number;
   shape: Shape;
+  agent: AgentPrefs;
 }
 
 export const DEFAULT_PREFS: LookPrefs = Object.freeze({
@@ -50,6 +63,7 @@ export const DEFAULT_PREFS: LookPrefs = Object.freeze({
   weight: 400,
   pad: 4,
   shape: 'block',
+  agent: DEFAULT_AGENT,
 });
 
 export const BOUNDS = {
@@ -57,6 +71,7 @@ export const BOUNDS = {
   lh: [100, 200],
   weight: [100, 900],
   pad: [0, 32],
+  agentSize: [12, 20],
 } as const;
 
 const COLOUR = /^#[0-9a-f]{6}$/;
@@ -75,6 +90,19 @@ function cleanColours(v: unknown): Colours | null {
     cursor: c.cursor as string,
     sel: c.sel,
     ansi: [...(c.ansi as string[])],
+  };
+}
+
+function cleanAgent(v: unknown): AgentPrefs {
+  const a = v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  const [lo, hi] = BOUNDS.agentSize;
+  return {
+    theme: AGENT_THEMES.includes(a.theme as AgentTheme) ? (a.theme as AgentTheme) : DEFAULT_AGENT.theme,
+    size:
+      Number.isInteger(a.size) && (a.size as number) >= lo && (a.size as number) <= hi
+        ? (a.size as number)
+        : DEFAULT_AGENT.size,
+    mono: a.mono === true,
   };
 }
 
@@ -103,6 +131,7 @@ export function cleanPrefs(v: unknown): LookPrefs {
     weight: int(p.weight, BOUNDS.weight, d.weight),
     pad: int(p.pad, BOUNDS.pad, d.pad),
     shape: SHAPES.includes(p.shape as Shape) ? (p.shape as Shape) : d.shape,
+    agent: cleanAgent(p.agent),
   };
 }
 
@@ -129,6 +158,11 @@ export function coloursIn(p: LookPrefs, dark: boolean): Colours {
   return coloursOf(p, slotIn(p, dark));
 }
 
+export function agentLookOf(a: AgentPrefs, dark: boolean): AgentLook {
+  const scheme = a.theme === 'app' ? (dark ? 'dark' : 'light') : a.theme;
+  return { scheme, size: a.size, mono: a.mono };
+}
+
 export function lookOf(p: LookPrefs, dark: boolean): TermLook {
   const c = coloursIn(p, dark);
   return {
@@ -143,6 +177,7 @@ export function lookOf(p: LookPrefs, dark: boolean): TermLook {
     weight: p.weight,
     pad: p.pad,
     shape: p.shape,
+    agent: agentLookOf(p.agent, dark),
   };
 }
 

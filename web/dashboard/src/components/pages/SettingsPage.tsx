@@ -4,7 +4,8 @@
 import { CircleNotchIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
 import type { MachineNotice } from '@/api/types';
-import { useLem, useLoad } from '@/app-context';
+import { useAgentViewOn, useLem, useLoad } from '@/app-context';
+import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { PageHeader } from '@/components/brand';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
 import { AppearanceSettings } from '@/components/TerminalAppearance';
@@ -55,6 +56,7 @@ function Loading({ label }: { label: string }) {
 
 export function SettingsPage() {
   const { api, cfg, session, signOut, signOutEverywhere } = useLem();
+  const agentView = useAgentViewOn();
   const [list] = useLoad(() => api.sessions(), 'sessions');
   const relay = useRelayUsage();
   const [asking, setAsking] = useState(false);
@@ -162,6 +164,14 @@ export function SettingsPage() {
           <AppearanceSettings />
         </Card>
       </Section>
+
+      {agentView && (
+        <Section title="Agent view">
+          <Card className="p-5">
+            <AgentAppearanceSettings />
+          </Card>
+        </Section>
+      )}
 
       {cfg.staging && (
         <Section title="This device">

@@ -1526,6 +1526,11 @@ func examples() map[string][]example {
 				l := *lookExample()
 				l.Font, l.Size, l.Sel, l.Shape = "JetBrainsMono Nerd Font", ptr(28), "#ffffff4d", "underline"
 				return l
+			}()}),
+			ex("agent", wire.FrameLook{FrameEnvelope: fenv(), Look: func() wire.TermLook {
+				l := *lookExample()
+				l.Agent = &wire.AgentLook{Scheme: "dark", Size: 20, Mono: true}
+				return l
 			}()})},
 		"frame/wheel": {ex("ok", wire.FrameWheel{FrameEnvelope: fenv(), X: 320, Y: 200, DY: 12000, WX: ptr(0), WY: ptr(120)}),
 			ex("lines", wire.FrameWheel{FrameEnvelope: fenv(), DX: 150, DY: 300, Unit: 1, Left: ptr(true), Up: ptr(true), Shift: ptr(true), Alt: ptr(true)})},
@@ -1949,6 +1954,10 @@ func handRejects(channel string) []Case {
 			rj("look-pad-negative", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":-1,"shape":"block"}}`, "integers are never negative"),
 			rj("look-shape-other", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"blink"}}`, "a cursor is block, bar or underline"),
 			rj("look-extra", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","css":"x"}}`, "a look carries its members only"),
+			rj("look-agent-scheme-css", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","agent":{"scheme":"url(x)","size":14,"mono":false}}}`, "an Agent view's colours are named, never given"),
+			rj("look-agent-colour", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","agent":{"scheme":"dark","size":14,"mono":false,"bg":"#000000"}}}`, "an Agent view's colours are the frame's own"),
+			rj("look-agent-size-px", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","agent":{"scheme":"dark","size":"14px","mono":false}}}`, "a size is a number"),
+			rj("look-agent-size-big", "look", `{"v":1,"t":"look","look":{"bg":"#000000","fg":"#ffffff","cursor":"#ffffff","sel":"#44475a","ansi":["#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000","#000000"],"lh":100,"weight":400,"pad":4,"shape":"block","agent":{"scheme":"dark","size":21,"mono":false}}}`, "a size the view is made for"),
 			rj("wheel-fraction", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":1.5,"unit":0}`, "whole numbers only"),
 			rj("wheel-negative", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":-100,"unit":0}`, "the way back is up"),
 			rj("wheel-unit-3", "wheel", `{"v":1,"t":"wheel","x":1,"y":1,"dx":0,"dy":100,"unit":3}`, "unit is a deltaMode"),

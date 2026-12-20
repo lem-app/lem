@@ -662,6 +662,15 @@ export interface TermLook {
   weight: number;
   pad: number;
   shape: 'block' | 'bar' | 'underline';
+  agent?: AgentLook;
+}
+
+// How a terminal's Agent view is drawn: the app's light or dark, or the terminal's colours; its
+// text size; whether code is in the terminal's font.
+export interface AgentLook {
+  scheme: 'light' | 'dark' | 'terminal';
+  size: number;
+  mono: boolean;
 }
 
 export type FrameOut =

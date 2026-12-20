@@ -100,10 +100,10 @@ describe('the tab address', () => {
 
   it('a malicious look sets no more than a look the user could choose, and none is kept from a bad one', () => {
     const evil = at(
-      `/__lem/tab/start#w=${I}&look=1.evil.1.x.y.zz.zz.zz.${btoa('a";}*{x:url(//e)}')}.99.1.1.1.<b>`,
+      `/__lem/tab/start#w=${I}&look=2.evil.1.x.y.zz.zz.zz.${btoa('a";}*{x:url(//e)}')}.99.1.1.1.<b>`,
     );
     expect(readLook(evil)).toBeNull();
-    const odd = readLook(at(`/__lem/tab/start#look=1.nope.7.nope.nope.....500.150.950.99.bar`));
+    const odd = readLook(at(`/__lem/tab/start#look=2.nope.7.nope.nope.....500.150.950.99.bar.`));
     expect(odd).toEqual({ ...DEFAULT_PREFS, lh: 150, shape: 'bar' });
     expect(readAddress(evil)).toEqual({ kind: 'start', w: I });
   });

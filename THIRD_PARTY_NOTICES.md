@@ -373,6 +373,9 @@ Instrument Sans Project Authors. The licence text is kept beside the fonts
 files carry their copyright and licence notice in their own name table, as
 upstream built them. Lem does not modify, rename or sell the fonts.
 `third_party/vendored.sha256` lists the same file hashes.
+The terminal frame serves byte-identical copies of the Regular and SemiBold
+files, with `OFL.txt` beside them, from `internal/control/web/fonts/` for the
+Agent view, since its page takes fonts from its own origin only.
 
 | Vendored file (under `web/dashboard/src/assets/fonts/instrument-sans/`) | Upstream path | SHA-256 |
 |---|---|---|

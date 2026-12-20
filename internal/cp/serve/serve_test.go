@@ -59,6 +59,9 @@ func serving(t *testing.T) *cptest.Harness {
 		"device-shim.js":          "// device shim",
 		"sw.js":                   "// a file on no list",
 		"test/lem-frame.test.mjs": "// not served",
+
+		"fonts/InstrumentSans-Regular.woff2":  "wOF2 regular",
+		"fonts/InstrumentSans-SemiBold.woff2": "wOF2 semibold",
 	})
 	write(t, dash, map[string]string{"index.html": `<!doctype html><meta name="lem-origin-suffix" content="__LEM_ORIGIN_SUFFIX__">` +
 		`<meta name="lem-origin-port" content="__LEM_ORIGIN_PORT__"><meta name="lem-build" content="__BB_BUILD__">` +
@@ -237,6 +240,23 @@ func TestHeadersPerRole(t *testing.T) {
 	}
 	if strings.Contains(start.body, "__BB_BUILD__") {
 		t.Error("build not stamped")
+	}
+}
+
+// The Agent view's typeface comes from the terminal frame's own origin, as a font the browser
+// may not sniff into anything else, and from no app frame.
+func TestAgentFontsServedToTerminalsOnly(t *testing.T) {
+	h := serving(t)
+	app, term := labelHosts(t)
+	for _, name := range []string{"InstrumentSans-Regular.woff2", "InstrumentSans-SemiBold.woff2"} {
+		r := get(t, h, term, "/__bitbang__/fonts/"+name, nil)
+		if r.status != 200 || r.h.Get("Content-Type") != "font/woff2" || r.h.Get("X-Content-Type-Options") != "nosniff" ||
+			r.h.Get("Cross-Origin-Resource-Policy") != "same-origin" || !strings.HasPrefix(r.body, "wOF2") {
+			t.Errorf("%s to a terminal: %d %v", name, r.status, r.h)
+		}
+		if r := get(t, h, app, "/__bitbang__/fonts/"+name, nil); r.status == 200 || strings.HasPrefix(r.body, "wOF2") {
+			t.Errorf("%s to an app: %d", name, r.status)
+		}
 	}
 }
 

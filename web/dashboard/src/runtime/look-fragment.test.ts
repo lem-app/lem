@@ -32,6 +32,7 @@ const longest = (): LookPrefs => {
     weight: BOUNDS.weight[1],
     pad: BOUNDS.pad[1],
     shape: 'underline',
+    agent: { theme: 'terminal', size: BOUNDS.agentSize[1], mono: true },
   };
 };
 
@@ -68,7 +69,8 @@ describe('the look handed to an own tab', () => {
     const good = encodeLook(longest());
     for (const s of [
       '',
-      '2' + good.slice(1),
+      '3' + good.slice(1),
+      '1' + good.slice(1).split('.').slice(0, -1).join('.'),
       good + '.x',
       good.split('.').slice(0, -1).join('.'),
       good.replace('.', '%2E'),
@@ -76,6 +78,14 @@ describe('the look handed to an own tab', () => {
       '1.lem-dark.0.lem-light.lem-dark....<script>....block',
     ])
       expect(decodeLook(s)).toBeNull();
+  });
+
+  it("keeps the Agent view's choice, and an Agent view's value it does not take is its default", () => {
+    const p = { ...DEFAULT_PREFS, agent: { theme: 'dark' as const, size: 18, mono: true } };
+    expect(decodeLook(encodeLook(p))?.agent).toEqual(p.agent);
+    const at = (agent: string) => [...encodeLook(DEFAULT_PREFS).split('.').slice(0, -1), agent].join('.');
+    expect(decodeLook(at('url-x_99_1'))?.agent).toEqual({ ...DEFAULT_PREFS.agent, mono: true });
+    expect(decodeLook(at(''))?.agent).toEqual(DEFAULT_PREFS.agent);
   });
 
   it('a malicious member is its default, never trusted: no script, no CSS, no other setting', () => {
