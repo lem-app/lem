@@ -15,16 +15,17 @@ export const CUSTOM = 'custom';
 
 export type Shape = TermLook['shape'];
 
-// The Agent view's own appearance, kept with the terminal's. app: the app's light or dark, by the
-// device's setting; terminal: the terminal's colours.
-export type AgentTheme = 'app' | 'light' | 'dark' | 'terminal';
+// The Agent view's own appearance, kept with the terminal's. app: the app's colours, light while
+// the app has no dark, whatever the device's setting; terminal: the terminal's colours. A value
+// kept by an earlier build (light, dark) is not one of these, so it reads as app.
+export type AgentTheme = 'app' | 'terminal';
 export interface AgentPrefs {
   theme: AgentTheme;
   size: number;
   // Code in the terminal's font, else the app's monospace.
   mono: boolean;
 }
-export const AGENT_THEMES: readonly AgentTheme[] = ['app', 'light', 'dark', 'terminal'];
+export const AGENT_THEMES: readonly AgentTheme[] = ['app', 'terminal'];
 export const DEFAULT_AGENT: AgentPrefs = Object.freeze({ theme: 'app', size: 14, mono: false });
 
 export interface LookPrefs {
@@ -158,9 +159,8 @@ export function coloursIn(p: LookPrefs, dark: boolean): Colours {
   return coloursOf(p, slotIn(p, dark));
 }
 
-export function agentLookOf(a: AgentPrefs, dark: boolean): AgentLook {
-  const scheme = a.theme === 'app' ? (dark ? 'dark' : 'light') : a.theme;
-  return { scheme, size: a.size, mono: a.mono };
+export function agentLookOf(a: AgentPrefs): AgentLook {
+  return { scheme: a.theme === 'terminal' ? 'terminal' : 'light', size: a.size, mono: a.mono };
 }
 
 export function lookOf(p: LookPrefs, dark: boolean): TermLook {
@@ -177,7 +177,7 @@ export function lookOf(p: LookPrefs, dark: boolean): TermLook {
     weight: p.weight,
     pad: p.pad,
     shape: p.shape,
-    agent: agentLookOf(p.agent, dark),
+    agent: agentLookOf(p.agent),
   };
 }
 

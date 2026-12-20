@@ -54,7 +54,7 @@ describe('the Appearance panel', () => {
 
 describe('the terminal appearance in Settings', () => {
   it("Reset to default resets the terminal only, and keeps the Agent view's choice", () => {
-    const agent = { theme: 'dark' as const, size: 18, mono: true };
+    const agent = { theme: 'terminal' as const, size: 18, mono: true };
     savePrefs({ ...DEFAULT_PREFS, theme: 'dracula', agent });
     render(<AppearanceSettings />);
     fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));

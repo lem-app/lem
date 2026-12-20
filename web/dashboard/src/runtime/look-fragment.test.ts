@@ -81,7 +81,7 @@ describe('the look handed to an own tab', () => {
   });
 
   it("keeps the Agent view's choice, and an Agent view's value it does not take is its default", () => {
-    const p = { ...DEFAULT_PREFS, agent: { theme: 'dark' as const, size: 18, mono: true } };
+    const p = { ...DEFAULT_PREFS, agent: { theme: 'terminal' as const, size: 18, mono: true } };
     expect(decodeLook(encodeLook(p))?.agent).toEqual(p.agent);
     const at = (agent: string) => [...encodeLook(DEFAULT_PREFS).split('.').slice(0, -1), agent].join('.');
     expect(decodeLook(at('url-x_99_1'))?.agent).toEqual({ ...DEFAULT_PREFS.agent, mono: true });
