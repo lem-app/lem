@@ -162,6 +162,7 @@ type TermStream struct {
 	ended        bool
 	exit         []byte
 	release      func()
+	vacate       func()
 	tokens       float64
 	lastCopy     time.Time
 	userInputAt  time.Time
@@ -185,17 +186,17 @@ func refused(err error) error {
 // what the attachment is told is what the holder said, never what was asked for. cols and
 // rows are the size of a typist's frame, which is asked of the terminal first; a view's are
 // not looked at.
-func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, rows uint16, guest, copies, follow bool, acquire func() (func(), string)) (*TermStream, error) {
+func (m *Manager) openStream(ctx context.Context, id string, view bool, cols, rows uint16, guest, copies, follow bool, acquire func() (func(), func(), string)) (*TermStream, error) {
 	subs, ok := m.terminals.(subscriber)
 	if !ok {
 		return nil, resource.Errorf(resource.ErrUnsupported, "this terminal service takes no attachments", "")
 	}
-	release, msg := acquire()
+	release, vacate, msg := acquire()
 	if release == nil {
 		return nil, resource.Errorf(resource.ErrUnavailable, "terminal attachment refused", msg)
 	}
 	s := &TermStream{m: m, id: id, view: view, guest: guest, copies: copies, follow: follow && !view, out: make(chan []byte, streamQueue), notes: make(chan []byte, noticeQueue),
-		done: make(chan struct{}), sizeCh: make(chan struct{}, 1), release: release, asked: [2]uint16{cols, rows}, tokens: CopyBurst}
+		done: make(chan struct{}), sizeCh: make(chan struct{}, 1), release: release, vacate: vacate, asked: [2]uint16{cols, rows}, tokens: CopyBurst}
 	// Only the owner's attachments are sent frames for now: reading frames of a very large or
 	// very colourful screen can use up the terminal library's memory, and a guest must not be
 	// able to make the owner's terminal start again empty. A guest's is answered as an engine
@@ -964,7 +965,13 @@ func (s *TermStream) Close() error {
 	if next != nil {
 		_ = next.Close()
 	}
-	return sub.Close()
+	err := sub.Close()
+	// The place under the cap is given back now, with the subscription closed, so that one
+	// opened at once after this is not refused while the pump is still winding down.
+	if s.vacate != nil {
+		s.vacate()
+	}
+	return err
 }
 
 func (s *TermStream) Done() <-chan struct{} { return s.done }

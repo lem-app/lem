@@ -6,6 +6,7 @@ package resources
 import (
 	"context"
 	"net/netip"
+	"sync"
 
 	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
@@ -154,13 +155,17 @@ func (m *Manager) cappedLocked(id string, who presence) bool {
 	return guests >= m.cfg.MaxAttachments-OwnerReserve || mine >= MaxGuestStreams
 }
 
-func (m *Manager) acquire(id string, who presence) func() (func(), string) {
-	return func() (func(), string) {
+// acquire takes a place under the cap. Of the two funcs it gives, release ends the
+// attachment for good; vacate only gives the place back, and is what Close calls, so a
+// place is free as soon as its attachment is known closed rather than once its pump has
+// wound down. release vacates too, once.
+func (m *Manager) acquire(id string, who presence) func() (func(), func(), string) {
+	return func() (func(), func(), string) {
 		// The closed check and attWG.Add share the lock under which Close sets closed, so no Add races Close's Wait.
 		m.strMu.Lock()
 		if m.closed {
 			m.strMu.Unlock()
-			return nil, "engine is closing"
+			return nil, nil, "engine is closing"
 		}
 		m.attWG.Add(1)
 		m.strMu.Unlock()
@@ -168,7 +173,7 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		if m.cappedLocked(id, who) {
 			m.attMu.Unlock()
 			m.attWG.Done()
-			return nil, attachLimitMsg
+			return nil, nil, attachLimitMsg
 		}
 		m.attached[id]++
 		m.whoSeq++
@@ -186,6 +191,28 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 		if first {
 			m.notice(id, wire.NoticeCopyPaused)
 		}
+		var vacated sync.Once
+		vacate := func() {
+			vacated.Do(func() {
+				m.attMu.Lock()
+				if m.attached[id]--; m.attached[id] <= 0 {
+					delete(m.attached, id)
+				}
+				delete(m.who[id], key)
+				if len(m.who[id]) == 0 {
+					delete(m.who, id)
+				}
+				m.announceLocked(id, who, false)
+				var left []*agent.Sub
+				if typist {
+					left = m.agentsLeftLocked(id, who.sub)
+				}
+				m.attMu.Unlock()
+				for _, sub := range left {
+					sub.Close()
+				}
+			})
+		}
 		return func() {
 			defer m.attWG.Done()
 			if typist {
@@ -194,25 +221,9 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 			if m.hooks.release != nil {
 				m.hooks.release()
 			}
-			m.attMu.Lock()
-			if m.attached[id]--; m.attached[id] <= 0 {
-				delete(m.attached, id)
-			}
-			delete(m.who[id], key)
-			if len(m.who[id]) == 0 {
-				delete(m.who, id)
-			}
-			m.announceLocked(id, who, false)
-			var left []*agent.Sub
-			if typist {
-				left = m.agentsLeftLocked(id, who.sub)
-			}
-			m.attMu.Unlock()
-			for _, sub := range left {
-				sub.Close()
-			}
+			vacate()
 			m.touchAttached(id, false)
-		}, ""
+		}, vacate, ""
 	}
 }
 
