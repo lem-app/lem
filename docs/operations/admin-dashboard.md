@@ -72,7 +72,7 @@ curl -H "Lem-Admin: $(ssh ubuntu@<CP_IP> cat /var/lib/lem/admin/admin.token)" ht
 | the page answers 421 | the browser asked for another name: open `http://127.0.0.1:8445/admin/` (`localhost` and `[::1]` work too), not a hosts-file alias or the server's name |
 | the API answers 401 to `curl` | the request lacks the current token in `Lem-Admin` |
 | `https://app.example.org/admin/` answers 404 | as designed: the public name never serves the admin pages |
-| "the UI is not installed" | the lem-control image predates the admin pages (a release without `share/admin`): the API still answers; upgrade ([`upgrade.md`](upgrade.md)) |
+| "The admin dashboard's pages are not installed" | the lem-control image holds no admin pages; the API still answers. Use a release's image ([`upgrade.md`](upgrade.md)) |
 
 ## The residual risk: your own laptop
 

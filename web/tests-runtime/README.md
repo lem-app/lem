@@ -7,7 +7,7 @@ Playwright on Chromium, Firefox and WebKit. It covers the frame-isolation checks
 engine.
 
 ```bash
-scripts/runtime-e2e.sh                                   # every spec on Chromium; Firefox and WebKit the subset in tests/playwright.config.ts
+scripts/runtime-e2e.sh                                   # every spec on Chromium, the subsets in tests/playwright.config.ts on Firefox and WebKit
 RT_ALL_ENGINES=1 scripts/runtime-e2e.sh                  # every spec on every engine
 scripts/runtime-e2e.sh --project=chromium -g 'an app URL opened top-level'
 RT_SCREENS=1 scripts/runtime-e2e.sh --project=chromium screens   # screenshots of every page and dialog: out/playwright/screens/
@@ -20,8 +20,7 @@ scripts/rt-box.sh own-tab-shell keybar                   # the inner loop: in se
 ```
 
 The fakes are not the control plane or the engine. The fake CP signs nothing (permits are
-JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits. The
-fake CP is an executable reference for the headers and host rules.
+JWS-shaped, unsigned) and signs in with one redirect; the fake host does not verify permits.
 
 ## Skips
 

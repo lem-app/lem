@@ -1,10 +1,9 @@
 # End-to-end harness
 
-Part of the merge gate: the
-real control plane and engines, built from this checkout, on a self-contained
-Docker network, with machines enrolled through the real flow. Lanes, phases
-and the variables that pick them are in [`scripts/e2e.sh`](../scripts/e2e.sh);
-the topology is [`compose.yaml`](compose.yaml).
+Part of the merge gate: the real control plane and engines, built from this checkout, on a
+self-contained Docker network, with machines enrolled through the real flow. Lanes, phases and the
+variables that pick them are in [`scripts/e2e.sh`](../scripts/e2e.sh); the topology is
+[`compose.yaml`](compose.yaml).
 
 ```bash
 E2E_LANES="chromium:2/4 probe:1/3" scripts/e2e.sh       # shards (lane:i/n), each its own topology
@@ -34,13 +33,10 @@ removal of the `RuntimeDirectory` when a unit stops, `NoNewPrivileges`,
 login session). Those need a real `systemd --user`.
 
 **`lem-proto3` is not a genuine old binary**: only the negotiated version is
-old. It still reads this checkout's state, app shares included (schema 3),
-and sends its inventory, so the control plane reconciles it and ends its app
-shares `lost_on_machine`. A real engine from before sharing apps would open
-that state as `newer_schema`, refuse everything and send no inventory, so
-its app shares would stay `active` (still refused: every guest gate checks
-the session's version). "Ends `lost_on_machine`" describes `lem-proto3`, not
-a real downgrade.
+old. It reads this checkout's state and sends its inventory, so the control
+plane ends its app shares `lost_on_machine`. A real engine without app
+sharing would refuse that state (`newer_schema`) and send no inventory, so
+its app shares would stay `active`, still refused to guests.
 
 ## Terminal measurements
 
@@ -58,22 +54,18 @@ scripts/term-bench.sh --relay                     # keys, queries and throughput
 
 It reaches a terminal only through the dashboard, the terminal frame
 ([`tests/bench/`](tests/bench/term.bench.ts)) and a program run in the terminal
-([`termload/`](termload/main.go)), and it sorts the machine's processes by their names, so it
-measures whatever keeps the terminals on the machine without a change. The report
+([`termload/`](termload/main.go)). The report
 (`e2e/bench-out/playwright-bench/term-bench/report.md`, or under `TERM_BENCH_OUT`) says what
 starts and stops each clock, how many runs were thrown away and kept, and the load the machine
-was under just before the first section. Its directory is its own and not the suite's output
-directory, which `scripts/e2e.sh` empties at each start. The sizes (`TERM_BENCH_MB`, `TERM_BENCH_TERMINALS` and
+was under just before the first section. The sizes (`TERM_BENCH_MB`, `TERM_BENCH_TERMINALS` and
 the others the script's header lists) have bounds, and a size outside them is refused.
 
-The query figure is of the terminal server, not of the path to the browser. The report counts
-the requests the browser's xterm was handed: with the terminal holder there are none, as its
-emulator answers a program's cursor position request on the machine itself, so the figure is the
-same direct and relayed. It compares one terminal server with another.
+The query figure is of the machine's terminal holder, not of the path to the browser: the holder
+answers a program's cursor position request itself, so the figure is the same direct and relayed.
 
 What it does not measure: the time from the frame's paint to light on a display (the browser is
 headless); packet loss; more than one browser on a terminal. The browser, the engine and the
-terminal server share one host, so no figure includes a network.
+terminal holder share one host, so no figure includes a network.
 
 ## What the browser suite does not prove
 

@@ -1,24 +1,24 @@
 # Self-hosting Lem with the same bundle
 
-A self-hoster runs exactly what the hosted service runs: the bundle in
-[`deploy/`](../../deploy), the same images, the same scripts. Only `/etc/lem/lem.env`, the secrets
-and your DNS differ. Everything in [`deploy.md`](deploy.md) applies; this page says what changes.
-The read-only admin pages work the same way, with your own SSH user: [`admin-dashboard.md`](admin-dashboard.md).
+A self-hoster runs what the hosted service runs: the bundle in [`deploy/`](../../deploy). Only
+`/etc/lem/lem.env`, the secrets and your DNS differ. Everything in [`deploy.md`](deploy.md) applies,
+the [admin pages](admin-dashboard.md) included; this page says what changes.
 
 ## What you bring
 
-- **Two Linux hosts** with public IPv4 addresses: one for the control plane (1 GB of RAM), one for
-  the relay (512 MB). Ubuntu 24.04 if you want `deploy/host/provision.sh` to set them up; any
+- **Two Linux hosts** with public IPv4 addresses and 1 GB of RAM each: one for the control plane, one
+  for the relay. Ubuntu 24.04 if you want `deploy/host/provision.sh` to set them up; any
   distribution with Docker Engine and the compose plugin otherwise (do its steps by hand: Docker
   with `deploy/host/daemon.json`, the nftables table from `deploy/host/nftables.nft.template`, the
   units in `deploy/host/systemd/`, the directories `deploy/host/provision.sh` creates).
   Open inbound: CP TCP 80, 443; relay TCP 80, 443, UDP 3478, UDP 49160-49999 (and 9201 if you use
-  an external TCP check). Running the relay on the control plane's host is not what this bundle
-  does: coturn and nginx both want 443, and a TURN compromise there would become a control-plane
-  compromise.
+  an external TCP check). The relay cannot share the control plane's host: coturn and nginx both want
+  443, and a TURN compromise there would become a control-plane compromise.
 - **A domain** with three names: the dashboard (`app.example.org`), a dedicated suffix whose
-  wildcard one level down holds the apps (`*.u.example.org`; never on the Public Suffix List), and
-  the relay (`turn.example.org`). The dashboard's name is permanent once a machine enrolls.
+  wildcard one level down holds the terminals and apps (`*.u.example.org`; not on the
+  Public Suffix List), and the relay (`turn.example.org`). The dashboard's name is permanent once a
+  machine enrolls. Sharing apps with other people needs the suffix on a domain of its own
+  ([`frame-domain.md`](frame-domain.md)).
 - **DNS that lego can drive for DNS-01**: the wildcard needs it. Any provider `lego dnshelp` lists.
 - **A sign-in provider**: Google, a GitHub App, or any OpenID Connect issuer with a confidential
   client (Keycloak, Authentik, Microsoft, ...). Its redirect URI is
@@ -37,12 +37,11 @@ machine's firewall drops unsolicited inbound UDP, such connections go through th
 so a setup without a relay needs inbound UDP to the engine's machine allowed from the local
 network.
 
-**The bundle needs the relay host**, for STUN as much as for relay: `LEM_TURN_HOST` must resolve to
-it, coturn must run there, and UDP 3478 must be open to it. When it does not answer, `lem-up` on the
-control plane says so (`WARNING: STUN at …`) and `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
-`journalctl -t lem`) every 5 minutes until it answers. Neither changes
-`/healthz`: the byte stop (`LEM_BYTE_STOP_GB`) stops
-coturn on purpose, and takes STUN with it until the month ends.
+The relay host is also the only STUN server: without it nothing connects from outside a machine's own
+network. `LEM_TURN_HOST` must resolve to it, coturn must run there, and UDP 3478 must be open to it.
+When it does not answer, `lem-up` on the control plane says so (`WARNING: STUN at …`) and `lem-selfcheck` logs a notice (`NOTICE: STUN at …`,
+`journalctl -t lem`) every 5 minutes until it answers. Neither changes `/healthz`: the byte stop
+(`LEM_BYTE_STOP_GB`) stops coturn, and STUN with it, until the month ends.
 
 **`lem-control` accepts a STUN-only list** (`"turn": {"urls": ["stun:stun.example.org:3478"]}`), but
 the bundle does not render one: `lem-up` writes `control.json` from `lem.env` at every start, so a
@@ -69,8 +68,7 @@ that credential to the two `_acme-challenge` TXT records if your provider can.
     current browser and the engine), but P-384 is then a preference in name only: a classical client
     gets the group it sent a key share for, X25519 for most.
   - On an OpenSSL older than 3.5, `ssl_ecdh_curve secp384r1:X25519:prime256v1`, or no line at all:
-    no hybrid, so no protection of recorded sessions against a future quantum computer, which is
-    what this setting is for.
+    no hybrid, so no protection of recorded sessions against a future quantum computer.
 - **The certificates.** lego asks for P-384 keys (`LEGO_KEY_TYPE: EC384` in both compose files), so
   your ACME CA (`LEM_ACME_SERVER`) must issue P-384 leaves; Let's Encrypt does. If yours does not,
   set `EC256` in both compose files (a local change: keep it across bundle updates) and run
@@ -159,9 +157,9 @@ plane it was enrolled to before; a different `--cp` is accepted here.
 
 ## What is not covered
 
-- A port other than 443 for the dashboard (not built).
+- A port other than 443 for the dashboard.
 - A LAN-only install with your own CA: lego needs a public ACME server. Put your own certificate
   and key in `/var/lib/lem/lego/certificates/cp.crt`, `cp.key` (0600, owner 64101) and `turn.crt`,
   `turn.key` (0600, owner 64534), skip `lem-renew`, and give the engines `LEM_CA_FILE`.
 - A deployment with every upstream name (`lem.gg`, `bitba.ng`, `cdn.jsdelivr.net`, `github.com`,
-  `ghcr.io`) blocked at run time: not yet measured.
+  `ghcr.io`) blocked at run time: not measured.

@@ -1,8 +1,7 @@
 # Lem on AWS Lightsail: every resource, and how to create it
 
-The AWS resources a Lem deployment on Lightsail uses, in the order to create them, with the AWS CLI
-commands. The bundle that runs on the two instances is `deploy/` (see
-[`deploy.md`](deploy.md)); this page is only the AWS side of it. The examples use the zone
+The AWS resources a Lem deployment on Lightsail uses, in the order to create them. The bundle that
+runs on the two instances is in [`deploy.md`](deploy.md). The examples use the zone
 `example.org` with the dashboard at `app.example.org`, the frames under `u.example.org` and the
 relay at `turn.example.org`; step 0 sets them as variables.
 
@@ -15,14 +14,12 @@ a duplicate; check with the `get`/`list` command given before running it again).
 
 Give Lem an AWS account of its own (AWS Organizations, with consolidated billing, keeps one bill).
 Everything here is named `lem-*` and tagged `project=lem` where the service takes tags, and nothing
-here lists, changes or deletes anything else, so it also works in an account you share. What
-sharing an account means:
+here changes or deletes anything else, so it also works in an account you share. What to know:
 
 - **Cost.** Three signals, of which two are guards:
   - **the guard: a Lightsail budget** (`lem-lightsail`, step 1), filtered by *service*, not by tag.
-    It sees every Lightsail charge, the transfer overage included, whatever the tags say, and so
-    also the account's other Lightsail use: size it for Lem's two instances plus whatever else
-    step 1's check finds;
+    It sees every Lightsail charge, the transfer overage included, and so also the account's other
+    Lightsail use;
   - **the guard: Cost Anomaly Detection** on the account's AWS-services monitor, mailing a daily
     summary (free). It catches spend that escapes both budgets, after its 10 days of history, up to
     24 hours after the usage. It does not analyse Route 53;
@@ -43,9 +40,7 @@ sharing an account means:
   delete the snapshots (and deleting `lem-cp` deletes its automatic snapshots too). The account's
   other principals are therefore inside Lem's trust boundary.
 
-Not created: the frames' own domain (added later, by [`frame-domain.md`](frame-domain.md)),
-anything at the zone's apex, MX or SPF, a load balancer, any IPv6 address, an off-host audit log, a
-second region.
+Not created here: the frames' own domain ([`frame-domain.md`](frame-domain.md)).
 
 ## 0. Variables, and what is already in your zone (re-runnable)
 
@@ -77,9 +72,7 @@ aws route53 list-resource-record-sets --hosted-zone-id "$ZONE_ID" --query "Resou
 ```
 
 Every Lem record below is made with `CREATE`, which fails if the record set exists, so nothing of
-anyone else's can be replaced. One consequence to know: if a wildcard `*.$ZONE_NAME` exists (it
-must not, by the check above), a CAA at `$SUFFIX` would make `$SUFFIX` an existing name and the
-wildcard would stop answering for `x.$SUFFIX`.
+anyone else's can be replaced.
 
 Check the bundles (prices and sizes change rarely, but check):
 
@@ -87,14 +80,14 @@ Check the bundles (prices and sizes change rarely, but check):
 aws lightsail get-bundles --query "bundles[?bundleId=='micro_3_0'].[bundleId,price,ramSizeInGb,diskSizeInGb,transferPerMonthInGb]" --output table
 ```
 
-Expected: `micro_3_0` 7.0, 1.0, 40, 2048 (not `nano_3_0`: 512 MB without swap runs out of memory during apt jobs). If the id differs, pick the bundle with exactly those
-figures (IPv4 included, not an `_ipv6_` bundle).
+Expected: `micro_3_0` 7.0, 1.0, 40, 2048 (not `nano_3_0`: 512 MB without swap runs out of memory
+during apt jobs). If the id differs, pick the bundle with exactly those figures (IPv4 included, not
+an `_ipv6_` bundle).
 
 ## 1. Cost guards and contacts
 
-**First, check what else in the account uses Lightsail** (re-runnable, read-only). The
-Lightsail budget below counts every Lightsail charge, so it must be known what else it counts, in any
-region:
+**First, check what else in the account uses Lightsail** (re-runnable, read-only), in any region: the
+Lightsail budget below counts it too.
 
 ```sh
 for r in $(aws lightsail get-regions --query 'regions[].name' --output text); do
@@ -156,11 +149,6 @@ aws ce create-anomaly-subscription --anomaly-subscription '{"SubscriptionName":"
   "MonitorArnList":["'"$MON"'"],"Subscribers":[{"Type":"EMAIL","Address":"'"$ALERT_EMAIL"'"}],"Frequency":"DAILY",
   "ThresholdExpression":{"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","Values":["10"],"MatchOptions":["GREATER_THAN_OR_EQUAL"]}}}'
 ```
-
-No `update-anomaly-*` call appears anywhere in this page. The monitor needs about 10 days of
-history before it reports, reports up to 24 hours after the usage, and leaves out Route 53. A
-shared monitor is the account's: Lem's subscription only adds Lem's address to it, and the removal
-at the end deletes the subscription, and the monitor only if this step created it.
 
 The alert topic (`create-topic` is re-runnable; `subscribe` sends a new confirmation each time):
 
@@ -229,7 +217,7 @@ aws budgets create-budget --account-id "$ACCOUNT_ID" \
 
 A day or two later, check that it shows the instances' cost (`aws budgets describe-budget
 --account-id "$ACCOUNT_ID" --budget-name lem-monthly --query Budget.CalculatedSpend`). It is a
-report of Lem's tagged share; the guards are step 1's.
+report; the guards are step 1's.
 
 ## 3. Static IPs, instance metadata, transfer alarms
 
@@ -289,22 +277,21 @@ aws lightsail put-instance-public-ports --instance-name lem-turn --port-infos '[
 for name in lem-cp lem-turn; do aws lightsail get-instance-port-states --instance-name "$name" --output table; done
 ```
 
-The Lightsail
-firewall does not filter the private network between the two instances, nor anything outbound:
-the hosts' own nftables table does the former (`LEM_PRIVATE_DROP` set to the region's Lightsail
-private range, `172.26.0.0/16`).
+The Lightsail firewall does not filter the private network between the two instances, nor anything
+outbound: the hosts' own nftables table does the former (`LEM_PRIVATE_DROP` set to the region's
+Lightsail private range, `172.26.0.0/16`).
 
 ## 5. Provision both instances (on each, over SSH)
 
 Follow [`deploy.md`](deploy.md) "Provisioning" for each instance: copy the bundle to `/opt/lem`,
-write `/etc/lem/lem.env`, run `sudo /opt/lem/deploy/host/provision.sh`. On the CP instance `lem.env` holds `LEM_AWS_HOSTED_ZONE_ID=$ZONE_ID` and
-`LEM_CP_PUBLIC_IP=$CP_IP`.
+write `/etc/lem/lem.env`, run `sudo /opt/lem/deploy/host/provision.sh`. On the CP instance `lem.env`
+holds `LEM_AWS_HOSTED_ZONE_ID=$ZONE_ID` and `LEM_CP_PUBLIC_IP=$CP_IP`.
 
 ## 6. The IAM user and its scoped Route 53 policy (CP instance only)
 
 The CP's lego writes TXT records at the two `_acme-challenge` names and nothing else, and only from
-the CP's static IP. Render the policy on the CP instance
-(the zone id, the two names and the address come from `lem.env`) and bring it back:
+the CP's static IP. Render the policy on the CP instance (its values come from `lem.env`) and bring
+it back:
 
 ```sh
 ssh ubuntu@"$CP_IP" sudo /opt/lem/deploy/bin/lem-render iam-policy > route53-acme-policy.json

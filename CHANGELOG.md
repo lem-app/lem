@@ -8,7 +8,7 @@ Every release is signed with the release key (see the [README](./README.md#relea
 machine with `lem update`, or by running the installer again. Self-hosters: read
 [upgrading](./docs/operations/upgrade.md) before moving the control plane.
 
-## [0.2.3] - Unreleased
+## [0.2.3] - 2026-12-20
 
 **Linux: needs kernel 4.13 or later.** Check `uname -r` before updating from 0.2.2, whose own updater
 does not look: on an older kernel the update goes in and new terminals do not open. `lem update

@@ -28,7 +28,7 @@ not here:
   `lightsail.md` step 8;
 - IMDSv2, the hop limit, the instance id cloud-init writes (the test stands in for the metadata
   service with a fake `curl`), `enable_ip_masquerade=false`;
-- a release signed by the real key (`7203A5CFE7822481`): the test never holds it;
+- a release signed by the real key;
 - a real browser's load through the production nginx (the test replays what one loads);
 - real IAM (the fake evaluates the rendered policy as IAM documents it, but it is a
   re-implementation), Route 53, Lightsail's NAT, snapshots, alarms, budgets.
