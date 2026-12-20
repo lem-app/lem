@@ -46,13 +46,16 @@ var ownersOnly = []string{"decide", "set", "command"}
 // none is offered.
 var settableModes = []string{}
 
-// Commands that change the permission mode, refused for the same reason as the modes themselves.
-var modeCommands = []string{"plan"}
+// Commands that change what Claude may do without asking, refused for the same reason as the modes
+// themselves: /plan turns on plan mode, and /sandbox's auto-allow, set with no dialog by
+// "/sandbox auto", lets shell commands run unasked. The plugin refuses the same list (askingCommands
+// in its register.js); a test holds the two equal.
+var askingCommands = []string{"plan", "sandbox"}
 
-// changesMode says whether a command is one of those, however the session writes its name: with
-// its slash or without, in any case.
-func changesMode(name string) bool {
-	return oneOf(strings.ToLower(strings.TrimPrefix(name, "/")), modeCommands...)
+// changesAsking says whether a command is one of those, however the session writes its name: with
+// its slash or without, in any case, whatever its arguments.
+func changesAsking(name string) bool {
+	return oneOf(strings.ToLower(strings.TrimPrefix(name, "/")), askingCommands...)
 }
 
 // What a session may say it takes beside its actions: "attach", files named in a message.
@@ -362,7 +365,7 @@ func (s *session) offers(a action) bool {
 	want := a.Model
 	switch {
 	case a.Do == "command":
-		if changesMode(a.Name) || s.commands == nil {
+		if changesAsking(a.Name) || s.commands == nil {
 			return false
 		}
 		for _, c := range *s.commands.Commands {

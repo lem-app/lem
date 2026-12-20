@@ -1283,18 +1283,22 @@ test('a model is set only as one Claude itself lists now', async () => {
 })
 
 // Planted: a mode, even one Claude's settings list, is never set; the settings' row is the default
-// of new sessions and would loosen every later one.
-test('no permission mode is set, nor /plan run', async () => {
+// of new sessions and would loosen every later one. Nor is /plan or /sandbox run, which let Claude
+// do more without asking.
+test('no permission mode is set, nor /plan or /sandbox run', async () => {
   const c = await steered()
   for (const [id, mode] of [['p1', 'acceptEdits'], ['p2', 'default'], ['p3', 'plan'], ['p4', 'bypassPermissions']]) {
     c.act(id, { do: 'set', mode })
     assert.deepEqual(await c.outcome(id), { t: 'outcome', re: id, ok: false, code: 'unsupported' })
   }
-  c.commands = [...c.commands, ...['plan', '/plan', 'Plan'].map(name => ({ name, description: 'Plan', source: 'builtin' }))]
-  for (const [id, name] of [['p5', 'plan'], ['p6', '/plan'], ['p7', 'Plan']]) {
-    c.act(id, { do: 'command', name })
-    assert.deepEqual(await c.outcome(id), { t: 'outcome', re: id, ok: false, code: 'unsupported' })
+  const refused = ['plan', '/plan', 'Plan', 'sandbox', '/sandbox', 'Sandbox']
+  c.commands = [...c.commands, ...refused.map(name => ({ name, description: name, source: 'builtin' }))]
+  for (const [i, name] of refused.entries()) {
+    c.act('p' + (5 + i), { do: 'command', name })
+    assert.deepEqual(await c.outcome('p' + (5 + i)), { t: 'outcome', re: 'p' + (5 + i), ok: false, code: 'unsupported' })
   }
+  c.act('p11', { do: 'command', name: 'sandbox', args: 'auto' })
+  assert.deepEqual(await c.outcome('p11'), { t: 'outcome', re: 'p11', ok: false, code: 'unsupported' })
   // Nor is any of them offered: the list looked at again is still the one told.
   c.sent.length = 0
   const looks = c.lists

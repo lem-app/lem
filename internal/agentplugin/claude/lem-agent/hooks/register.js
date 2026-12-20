@@ -247,17 +247,19 @@ async function setModel($, a) {
   return r && typeof r.deny === 'string' ? 'failed' : undefined
 }
 
-// Commands that change the permission mode, which Lem does not change (setModel), however Claude
-// writes their names.
-const MODE_COMMANDS = ['plan']
-const changesMode = name => MODE_COMMANDS.includes(name.replace(/^\//, '').toLowerCase())
+// Commands that change what Claude may do without asking, which Lem does not change (setModel),
+// however Claude writes their names: /plan turns on plan mode, and /sandbox's auto-allow, set with
+// no dialog by "/sandbox auto", lets shell commands run unasked. The engine refuses the same list,
+// and a test of its own holds the two equal.
+const askingCommands = ['plan', 'sandbox']
+const changesAsking = name => askingCommands.includes(name.replace(/^\//, '').toLowerCase())
 
 // command runs one of the session's slash commands as if the person typed it, its arguments given
 // as they are: Claude Code hands them to the command, and nothing here types them or gives them to
 // a shell. A command does with them what it does when typed. It waits, as a typed one does, for
 // the turn that runs.
 async function command($, { name: called, args }) {
-  if (typeof called !== 'string' || changesMode(called) || (args !== undefined && typeof args !== 'string')) return 'unsupported'
+  if (typeof called !== 'string' || changesAsking(called) || (args !== undefined && typeof args !== 'string')) return 'unsupported'
   const list = await soft(() => $.command.list())
   if (!Array.isArray(list) || !list.some(c => c && c.name === called)) return 'unsupported'
   try {
@@ -651,7 +653,7 @@ function commandsOf(list) {
   for (const c of list) {
     const name = named(c && c.name)
     // Not offered, as no mode is (setModel).
-    if (!name || changesMode(name) || out.length >= MAX_COMMANDS) continue
+    if (!name || changesAsking(name) || out.length >= MAX_COMMANDS) continue
     const description = typeof c.description === 'string' ? c.description.slice(0, MAX_ABOUT) : ''
     // As it goes on the line: escaping can make it longer than its characters.
     size += bytes(JSON.stringify({ name, description })) + 1

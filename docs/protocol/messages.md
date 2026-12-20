@@ -589,7 +589,8 @@ given each path on a line of its own after the message's text.
 
 set and command are the terminal owner's alone too, and name what the session offered byte for byte:
 anything else is `unsupported`. No permission mode is offered: choices' modes is always empty, and a
-command that changes the mode (`plan`) is `unsupported`.
+command that lets the agent do more without asking (`plan`, `sandbox`) is left out of commands and is
+`unsupported`, with or without its slash, in any case, whatever its arguments.
 
 decide is the terminal owner's alone: anyone else's is `unsupported`, and their start's can never names it. The
 agent's own dialog in the terminal stays open beside it, and the first answer counts: an answer after
