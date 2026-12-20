@@ -33,6 +33,7 @@ import {
   toastName,
   timeLeft,
 } from './sharing';
+import { parseRoute } from './router';
 
 const share = (over: Partial<ShareItem> = {}) => base({ owner_name: 'Alice', ...over });
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VX';
@@ -117,11 +118,35 @@ describe('limits: which one, from the lists', () => {
 });
 
 describe('the invitation link', () => {
-  it('puts the token in the fragment only', () => {
-    const link = invitationLink('https://app.lem.test', TOKEN);
-    expect(link).toBe(`https://app.lem.test/i#${TOKEN}`);
+  it('puts the token in the fragment only, the share ID in the path for the preview', () => {
+    const id = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
+    const link = invitationLink('https://app.lem.test', TOKEN, id);
+    expect(link).toBe(`https://app.lem.test/i/${id}#${TOKEN}`);
     expect(new URL(link).search).toBe('');
-    expect(() => invitationLink('https://app.lem.test', 'short')).toThrow();
+    expect(new URL(link).pathname).not.toContain(TOKEN);
+    expect(() => invitationLink('https://app.lem.test', 'short', id)).toThrow();
+    expect(() => invitationLink('https://app.lem.test', TOKEN, '../x')).toThrow();
+  });
+
+  it('the page takes the token from a link with the share ID, and drops both from the address bar', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      setItem: (k: string, v: string) => void store.set(k, v),
+      getItem: (k: string) => store.get(k) ?? null,
+      removeItem: (k: string) => void store.delete(k),
+    };
+    const replaceState = vi.fn();
+    expect(
+      captureInvitation(
+        { pathname: '/i/shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW', hash: `#${TOKEN}`, search: '' },
+        { replaceState },
+        storage,
+      ),
+    ).toBe(true);
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/i');
+    expect(invitationToken(storage)).toBe(TOKEN);
+    expect(parseRoute('/i/shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW')).toEqual({ name: 'invitation' });
+    expect(parseRoute('/i/a/b')).toEqual({ name: 'not-found' });
   });
 
   it('the page takes the token into this tab and drops it from the address bar', () => {

@@ -21,7 +21,7 @@ import {
 import type { DashboardConfig, Provider } from '@/lib/config';
 import { NoticesStore } from '@/lib/notices';
 import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
-import { forgetOnSignOut, INVITATION_PATH, tabStorage } from '@/lib/sharing';
+import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
@@ -107,7 +107,7 @@ export function SignedOut({
     };
   }, [retryClears]);
   const enrolling = location.pathname === '/enroll';
-  const invited = location.pathname === INVITATION_PATH;
+  const invited = isInvitationPath(location.pathname);
   return (
     <Viewport className="px-4 py-10">
       <div className="flex w-full max-w-[400px] flex-col gap-6">

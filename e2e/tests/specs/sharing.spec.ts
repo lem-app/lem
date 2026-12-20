@@ -80,7 +80,7 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
     await resumed.getByRole('button', { name: 'Invite' }).click();
   }
   const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
-  expect(link.startsWith(`${D}/i#`), link).toBe(true);
+  expect(link.startsWith(`${D}/i/shr_`) && link.includes('#'), link).toBe(true);
   await expect(created.getByTestId('created-next')).toContainText('They get access as soon as they accept');
   await owner.keyboard.press('Escape');
   await expect(created).toBeHidden();
@@ -188,7 +188,7 @@ test('a link invitation still waits for the owner: accept, then Review in Activi
   await d.getByRole('button', { name: 'Create link' }).click();
   const created = owner.getByRole('dialog', { name: 'Send this invitation link' });
   const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
-  expect(link.startsWith(`${D}/i#`), link).toBe(true);
+  expect(link.startsWith(`${D}/i/shr_`) && link.includes('#'), link).toBe(true);
   await owner.keyboard.press('Escape');
   await expect(created).toBeHidden();
 

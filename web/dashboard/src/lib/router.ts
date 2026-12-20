@@ -14,7 +14,7 @@ export type Route =
   | { name: 'enroll' }
   | { name: 'settings' }
   | { name: 'shared' }
-  /** An invitation's link (/i#<token>; the token never reaches a server). */
+  /** An invitation's link (/i/<share id>#<token>; the token never reaches a server). */
   | { name: 'invitation' }
   /** A resource opened in its own tab: the shell's bounce. The
    * label is checked by the page, not here. */
@@ -45,6 +45,8 @@ export function parseRoute(path: string): Route {
   const page = PAGES[path];
   if (page !== undefined) return page;
   if (path.startsWith('/tab/')) return { name: 'tab', label: path.slice('/tab/'.length) };
+  // The share's ID is for the link's preview only; the page goes by the token.
+  if (/^\/i\/[^/]+$/.test(path)) return { name: 'invitation' };
   if (path.startsWith(`${WORKSPACES_PATH}/`)) {
     const [, id, pane] = WORKSPACE_RE.exec(path) ?? [];
     // No workspace has such an ID, so it goes where an unknown one does.

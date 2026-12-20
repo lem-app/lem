@@ -348,9 +348,17 @@ export const isToken = (t: string): boolean => TOKEN_RE.test(t);
  * log ever has it. */
 export const INVITATION_PATH = '/i';
 
-export function invitationLink(cpOrigin: string, token: string): string {
+/** The share's ID in the path names only the link's preview (who shares what), which
+ * a message app shows without running the page; the token stays in the fragment. */
+export function invitationLink(cpOrigin: string, token: string, shareId: string): string {
   if (!isToken(token)) throw new Error('not an invitation token');
-  return `${cpOrigin}${INVITATION_PATH}#${token}`;
+  if (!isShareId(shareId)) throw new Error('not a share ID');
+  return `${cpOrigin}${INVITATION_PATH}/${shareId}#${token}`;
+}
+
+/** The invitation page, with or without the share's ID after it. */
+export function isInvitationPath(path: string): boolean {
+  return path === INVITATION_PATH || /^\/i\/[^/]+$/.test(path);
 }
 
 const TOKEN_KEY = 'lem-invitation';
@@ -363,7 +371,7 @@ export function captureInvitation(
   hist: Pick<History, 'replaceState'>,
   store: Pick<Storage, 'setItem' | 'removeItem'> | null,
 ): boolean {
-  if (loc.pathname !== INVITATION_PATH || loc.hash === '') return false;
+  if (!isInvitationPath(loc.pathname) || loc.hash === '') return false;
   const token = loc.hash.slice(1);
   let kept = false;
   try {

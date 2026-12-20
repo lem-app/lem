@@ -175,7 +175,11 @@ export function ShareDialog({ request, close }: DialogProps<'share'>) {
       });
       void store?.refresh('owned');
       if (live.current)
-        setStep({ name: 'created', share: out.share, link: invitationLink(cfg.cpOrigin, out.token) });
+        setStep({
+          name: 'created',
+          share: out.share,
+          link: invitationLink(cfg.cpOrigin, out.token, out.share.id),
+        });
     } catch (err) {
       if (!live.current) return;
       const before = renewed ? "The old link was cancelled, but a new one couldn't be made. " : '';
