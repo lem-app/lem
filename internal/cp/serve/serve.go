@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -536,4 +537,66 @@ func (s *Server) Dashboard(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "no-cache")
 	}
 	http.ServeContent(w, r, "", fi.ModTime(), bytes.NewReader(b))
+}
+
+// InvitationPrefix is where an invitation's link points: /i/<share id>#<token>.
+const InvitationPrefix = "/i/"
+
+const previewDescription = "Your terminals and apps, from any browser."
+
+// The built page names the bundled icon by its hashed path.
+var touchIcon = regexp.MustCompile(`<link\s[^>]*rel="apple-touch-icon"[^>]*\shref="(/assets/[A-Za-z0-9._-]+\.png)"`)
+
+// Invitation serves the dashboard's page with what a message app shows of a
+// pasted link: they run no scripts, so it is in the HTML. sentence is "" for
+// the generic page, which every link that names no live invitation gets alike.
+// The sentence holds a person's display name and a name they chose: escaped
+// here for the text and the attributes alike.
+func (s *Server) Invitation(w http.ResponseWriter, r *http.Request, sentence string) {
+	s.DashboardHeaders(w.Header())
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.o.DashboardDir == "" {
+		http.Error(w, "the dashboard is not installed on this control plane", http.StatusServiceUnavailable)
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(s.o.DashboardDir, "index.html"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	page := s.splice.Replace(string(b))
+	title := "Lem"
+	if sentence != "" {
+		title = sentence
+	}
+	t := html.EscapeString(title)
+	head := "<title>" + t + "</title>\n" +
+		`    <meta property="og:title" content="` + t + `" />` + "\n" +
+		`    <meta property="og:description" content="` + previewDescription + `" />` + "\n" +
+		`    <meta property="og:site_name" content="Lem" />` + "\n" +
+		`    <meta property="og:type" content="website" />` + "\n"
+	if m := touchIcon.FindStringSubmatch(page); m != nil {
+		head += `    <meta property="og:image" content="` + html.EscapeString(s.o.PublicOrigin+m[1]) + `" />` + "\n"
+	}
+	head += `    <meta name="twitter:card" content="summary" />` + "\n" +
+		`    <meta name="robots" content="noindex" />`
+	if i := strings.Index(page, "<title>Lem</title>"); i >= 0 {
+		page = page[:i] + head + page[i+len("<title>Lem</title>"):]
+	} else {
+		page = strings.Replace(page, "</head>", head+"\n</head>", 1)
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	// The page names a person for as long as the invitation lasts: no cache keeps it, and
+	// the path, which names the share, goes nowhere in a Referer.
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Robots-Tag", "noindex")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write([]byte(page))
 }

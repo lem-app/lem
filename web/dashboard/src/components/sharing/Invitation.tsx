@@ -329,6 +329,14 @@ export function InvitationPage() {
     | { name: 'answered'; outcome: Outcome; share: ShareItem }
   >(token === null ? { name: 'refused', refusal: { kind: 'text', text: '' } } : { name: 'loading' });
 
+  // The control plane titles the link's page after the invitation; the rest of the dashboard is Lem.
+  useEffect(
+    () => () => {
+      document.title = 'Lem';
+    },
+    [],
+  );
+
   useEffect(() => {
     if (token === null) return;
     let live = true;

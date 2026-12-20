@@ -186,7 +186,7 @@ describe('Share dialog: inviting', () => {
       lifetime: 7 * 86400,
     });
     expect((within(ready).getByLabelText('Invitation link') as HTMLInputElement).value).toBe(
-      `https://app.lem.test/i#${TOKEN}`,
+      `https://app.lem.test/i/${created.id}#${TOKEN}`,
     );
     expect(ready.textContent).toContain(
       "Lem doesn't send it for you, and you can't see this link again after you close this. It works once, until",

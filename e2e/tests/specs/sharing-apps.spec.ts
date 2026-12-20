@@ -68,7 +68,7 @@ async function shareByEmail(owner: Page, grantee: Page, r: Res): Promise<void> {
     await resumed.getByRole('button', { name: 'Invite' }).click();
   }
   const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
-  expect(link.startsWith(`${D}/i#`), link).toBe(true);
+  expect(link.startsWith(`${D}/i/shr_`) && link.includes('#'), link).toBe(true);
   await owner.keyboard.press('Escape');
   await expect(created).toBeHidden();
 

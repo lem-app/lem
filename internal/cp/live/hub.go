@@ -137,6 +137,7 @@ type Hub struct {
 	stepUpFresh func(store.Session) bool
 	sessionAs   func(ctx context.Context, sid, user string) (auth.Principal, error)
 	inviteFails *ratelimit.Window
+	previews    *ratelimit.Window
 
 	connectsUser     *ratelimit.Window
 	connectsMachine  *ratelimit.Window
@@ -266,6 +267,7 @@ func New(o Options) *Hub {
 		cfg: o.Config, db: o.DB, az: o.Authz, signer: o.Signer, turn: o.TURN, relay: o.Relay, now: now, t: t,
 		ents: o.Entitlements, reports: o.Reports, stepUpFresh: o.StepUpFresh, sessionAs: o.SessionPrincipal,
 		inviteFails:      ratelimit.New(InvitationFailures, InvitationFailureWindow),
+		previews:         ratelimit.New(PreviewsPerAddr, time.Minute),
 		confirming:       map[string]confirmHold{},
 		heldSeen:         map[string]uint64{},
 		granting:         map[string]bool{},

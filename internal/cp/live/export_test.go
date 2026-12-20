@@ -313,3 +313,13 @@ func EncodeGrantAt(proto int, kind, resource string, role protocol.Role, repin b
 	s := store.Share{ID: "shr_01JDX5Q0Z8K3M4N5P6R7S8T9Z1", ResourceKind: kind, ResourceID: resource, Role: role}
 	return encodeGrant(proto, grantDocument(s, store.User{ID: "u_bob"}, time.Unix(1_900_000_000, 0), repin))
 }
+
+const PreviewKeys = previewKeys
+
+// As n requests from n addresses would.
+func (h *Hub) FillPreviewAddrs(n int) {
+	now := h.now()
+	for i := 0; i < n; i++ {
+		h.previews.AllowBounded(fmt.Sprintf("fill-%d", i), now, previewKeys)
+	}
+}

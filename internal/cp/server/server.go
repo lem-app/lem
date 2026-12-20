@@ -387,6 +387,14 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.mux.ServeHTTP(w, r)
 			return
 		}
+		if id, ok := strings.CutPrefix(r.URL.Path, serve.InvitationPrefix); ok && !strings.Contains(id, "/") {
+			sentence := ""
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				sentence = c.Hub.InvitationPreview(r, id)
+			}
+			c.Serve.Invitation(w, r, sentence)
+			return
+		}
 		c.Serve.Dashboard(w, r)
 	case c.labelHost(r.Host):
 		// No label host has a Lem cookie: none is read there, whatever an edge passes.
