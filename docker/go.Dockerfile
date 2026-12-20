@@ -44,6 +44,7 @@ COPY --chown=lem:lem protocol ./protocol
 COPY --chown=lem:lem docs/protocol ./docs/protocol
 COPY --chown=lem:lem install.sh ./install.sh
 COPY --chown=lem:lem scripts/release/package.sh ./scripts/release/package.sh
+COPY --chown=lem:lem scripts/verify-served.sh ./scripts/verify-served.sh
 COPY --chown=lem:lem deploy/bin/lem-render ./deploy/bin/lem-render
 COPY --chown=lem:lem deploy/turn/coturn-entrypoint.sh ./deploy/turn/coturn-entrypoint.sh
 COPY --chown=lem:lem lem-release.pub README.md ./

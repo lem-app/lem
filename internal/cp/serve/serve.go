@@ -65,12 +65,16 @@ type Server struct {
 	dashCSP string
 	frameD  string
 	splice  *strings.Replacer
+	// The runtime's files as the release holds them, before any splice: the manifest's hashes.
+	raw      map[string][32]byte
+	manifest []byte
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
 
 func New(o Options) (*Server, error) {
-	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, frameD: o.PublicOrigin}
+	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, raw: map[string][32]byte{},
+		frameD: o.PublicOrigin}
 	if o.RuntimeDir != "" {
 		if err := s.loadRuntime(); err != nil {
 			return nil, err
@@ -91,43 +95,24 @@ func New(o Options) (*Server, error) {
 		"connect-src 'self' wss://" + strings.TrimPrefix(o.PublicOrigin, "https://") + "; " +
 		"frame-src https://*." + o.Suffix + port + "; worker-src 'none'; object-src 'none'; base-uri 'none'; " +
 		"form-action 'self'; frame-ancestors 'none'"
+	m, err := s.deployedManifest()
+	if err != nil {
+		return nil, err
+	}
+	s.manifest = m
 	return s, nil
 }
 
 func (s *Server) loadRuntime() error {
-	h := sha256.New()
-	var names []string
-	files := map[string][]byte{}
-	err := filepath.WalkDir(s.o.RuntimeDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(s.o.RuntimeDir, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "test" || rel == "plugins" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !runtimeExt[path.Ext(rel)] || strings.HasSuffix(rel, ".d.ts") {
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		files[rel] = b
-		names = append(names, rel)
-		return nil
-	})
+	files, names, err := readRuntime(s.o.RuntimeDir)
 	if err != nil {
-		return fmt.Errorf("serve: runtime: %w", err)
+		return err
 	}
-	sort.Strings(names)
+	h := sha256.New()
 	for _, n := range names {
 		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
 		h.Write(files[n])
+		s.raw[n] = sha256.Sum256(files[n])
 	}
 	s.build = hex.EncodeToString(h.Sum(nil))[:12]
 	s.splice = s.replacer()
@@ -159,8 +144,51 @@ func (s *Server) loadRuntime() error {
 	return nil
 }
 
+// The files of a runtime directory the server loads, by their slash-separated names, sorted.
+func readRuntime(dir string) (map[string][]byte, []string, error) {
+	var names []string
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "test" || rel == "plugins" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !runtimeExt[path.Ext(rel)] || strings.HasSuffix(rel, ".d.ts") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files[rel] = b
+		names = append(names, rel)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("serve: runtime: %w", err)
+	}
+	sort.Strings(names)
+	return files, names, nil
+}
+
 // Every value is validated configuration, so none needs escaping in HTML or a JS string.
 func (s *Server) replacer() *strings.Replacer {
+	var args []string
+	for _, v := range s.vars() {
+		args = append(args, v[0], v[1])
+	}
+	return strings.NewReplacer(args...)
+}
+
+// The placeholders and what is spliced in for each, in the order the manifest names them.
+func (s *Server) vars() [][2]string {
 	port := ""
 	if s.o.Port != 0 {
 		port = strconv.Itoa(s.o.Port)
@@ -169,11 +197,11 @@ func (s *Server) replacer() *strings.Replacer {
 	if s.o.OwnTab {
 		ownTab = "on"
 	}
-	return strings.NewReplacer("__BB_BUILD__", s.build, "__BB_FILES__", s.files, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
-		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port, "__LEM_OWN_TAB__", ownTab,
-		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
-		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)),
-		"__LEM_SITE__", Site(s.o.PublicOrigin), "__LEM_STAGING__", html.EscapeString(s.o.Staging))
+	return [][2]string{{"__BB_BUILD__", s.build}, {"__BB_FILES__", s.files}, {"__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin},
+		{"__LEM_ORIGIN_SUFFIX__", s.o.Suffix}, {"__LEM_ORIGIN_PORT__", port}, {"__LEM_OWN_TAB__", ownTab},
+		{"__LEM_PROVIDERS__", providersAttr(s.o.Providers)},
+		{"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin))},
+		{"__LEM_SITE__", Site(s.o.PublicOrigin)}, {"__LEM_STAGING__", html.EscapeString(s.o.Staging)}}
 }
 
 // Must match the URL in install.sh's own header.

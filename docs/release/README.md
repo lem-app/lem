@@ -290,6 +290,13 @@ Without OpenSSL 3, `install.sh` verifies with `minisign` when it is installed
 tarball downloaded in a browser is quarantined and its `lem` is blocked: after the checks above,
 `xattr -d com.apple.quarantine lem`.
 
+The code a control plane sends to browsers is checked against a release from outside: the
+control-plane tarball carries `share/served-manifest.txt`, the hash of every file served to
+browsers, and a control plane publishes its own list at `/.well-known/lem-served-manifest`.
+`scripts/verify-served.sh https://app.lem.gg --release vX.Y.Z` fetches every listed file as a
+browser does and prints each difference; its `uncovered` lines say what it does not check. It
+runs curl, sha256sum, tar, awk and minisign, nothing else of the repository.
+
 ## 4. lem.gg
 
 `https://lem.gg` is the homepage: an S3 bucket behind CloudFront, deployed from its own repository.

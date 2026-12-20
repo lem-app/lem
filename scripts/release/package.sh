@@ -229,6 +229,8 @@ if [ -n "$DASH" ]; then
   [ -z "$ADMIN" ] || cp -a "$ADMIN" "$d/share/admin"
   cp -a internal/control/web/. "$d/share/runtime/"
   rm -rf "$d/share/runtime/test" # the runtime's tests are not served
+  # What it serves to browsers, hashed: scripts/verify-served.sh compares a deployment with it.
+  "$TOOL" served -dashboard "$d/share/dashboard" -runtime "$d/share/runtime" -o "$d/share/served-manifest.txt"
   # shellcheck disable=SC2046
   "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$d/licenses" $(mods ./cmd/lem-control amd64)
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
