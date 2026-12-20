@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"regexp"
 	"sort"
 	"strconv"
@@ -23,6 +22,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/entitlements"
+	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -322,22 +322,7 @@ func rcNum(s string, i int) int {
 	return n
 }
 
-func network(addr string) string {
-	if p, err := netip.ParsePrefix(addr); err == nil {
-		addr = p.Addr().String()
-	}
-	a, err := netip.ParseAddr(addr)
-	if err != nil {
-		return ""
-	}
-	a = a.Unmap()
-	bits := 48
-	if a.Is4() {
-		bits = 24
-	}
-	p, _ := a.Prefix(bits)
-	return p.String()
-}
+func network(addr string) string { return httpx.Network(addr, 24, 48) }
 
 // No page shows a person's address, only its network.
 func networks(es []adminview.AuditEvent) []adminview.AuditEvent {

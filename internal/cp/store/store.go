@@ -21,6 +21,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/httpx"
 )
 
 // ErrNotFound covers both "absent" and "not visible in this state" so callers
@@ -197,6 +198,8 @@ func insertAudit(ctx context.Context, ex execer, at time.Time, e audit.Event) er
 	if err := e.Validate(); err != nil {
 		return err
 	}
+	// The audit needs where a request came from, not who sent it: the network only.
+	e.ClientIP = httpx.Network(e.ClientIP, 24, 48)
 	_, err := ex.ExecContext(ctx, `INSERT INTO audit_events
 		(at, type, actor_user_id, tenant_id, machine_id, enrollment_id, session_sid, kid, allowlist_id, client_ip, reason,
 		 alias, previous_alias, grant_id, grantee_user_id, resource_id)
@@ -1061,7 +1064,8 @@ func (d *DB) ApproveEnrollment(ctx context.Context, a Approval, ev audit.Event) 
 
 func (d *DB) DenyEnrollment(ctx context.Context, id string, now time.Time, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE enrollments SET status = 'denied', consumed_at = ?
+		res, err := tx.ExecContext(ctx, `UPDATE enrollments SET status = 'denied', consumed_at = ?,
+			hint_hostname = '', start_ip = ''
 			WHERE id = ? AND status IN ('pending', 'approved') AND consumed_at IS NULL`, unix(now), id)
 		if err != nil {
 			return err
@@ -1074,8 +1078,10 @@ func (d *DB) DenyEnrollment(ctx context.Context, id string, now time.Time, ev au
 }
 
 // A variable only so that TestConcurrentConfirm can replace it and show that the
-// unique key alone still yields one machine.
-var consumeEnrollmentSQL = `UPDATE enrollments SET consumed_at = ?, status = 'confirmed'
+// unique key alone still yields one machine. The hostname and address served only
+// the approval page; a confirmed row is kept for good, so they go here.
+var consumeEnrollmentSQL = `UPDATE enrollments SET consumed_at = ?, status = 'confirmed',
+	hint_hostname = '', start_ip = ''
 	WHERE id = ? AND status = 'approved' AND consumed_at IS NULL AND expires_at > ?`
 
 type Confirmation struct {
