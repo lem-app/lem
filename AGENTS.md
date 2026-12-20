@@ -2,6 +2,19 @@
 
 For coding agents and people. When a check refuses something, its message says why and what to do.
 
+## What Lem is
+
+A private network for your own machines, built on identity and the browser.
+Sign in, and any browser reaches your terminals and apps. No VPN, no client software.
+
+- **The network is the product.** Sharing, the Agent view and everything else expose it.
+- **The user owns their machines, apps and data.** Connections are peer to peer, else an
+  end-to-end encrypted relay.
+- **The host arranges connections and sees only what that takes.** Nothing from inside a
+  session, not even its timing.
+- **Access is decided at the grant.** Whoever is given a terminal has the machine.
+- **Anything a check can enforce is a check,** not a sentence here.
+
 ## Layout
 
 - `cmd/lem`, `internal/engine/`: Lem Engine, the software on a machine (Go)
@@ -42,7 +55,6 @@ Docker globally. Several agents at once: one worktree and one scratch folder eac
 - A fix is the smallest change that removes the cause. Say so when a change is a patch over a deeper
   problem.
 - Upstream BitBang changes are pulled by hand, as their own reviewed change, never automatically.
-- Go code is `gofmt`ed.
 - No names or email addresses of people in commits, pull requests or docs.
 - Out of scope: a scheduler, a plugin system, a public edge, native QUIC, an own identity provider.
 

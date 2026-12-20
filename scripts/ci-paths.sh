@@ -95,7 +95,7 @@ INERT='(^|/)\.gitignore$|^docs/assets/'
 # import of one from any other file. Keep in step with its TEST_ONLY.
 DASH_TEST_ONLY='^web/dashboard/src/(([^/]+/)*[^/]+\.test\.tsx?|test-[^/]+\.tsx?)$'
 
-GO='^(e2e|web/tests-runtime)/.*\.go$|^(go\.(mod|sum)$|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/go\.Dockerfile)'
+GO='\.go$|^(go\.(mod|sum)$|cmd/|internal/|protocol/|install\.sh$|lem-release\.pub$|scripts/|deploy/bin/|docker/go\.Dockerfile)'
 # The runtime and e2e suites' code too: only the dashboard check runs
 # check-rules, which refuses their import of a dashboard test.
 DASH='^(web/dashboard/|internal/control/web/|internal/protocol/wire/schema\.json$|protocol/|(web/tests-runtime|e2e)/.*\.(ts|tsx|js|jsx|mjs|cjs)$)'

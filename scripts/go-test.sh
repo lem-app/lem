@@ -40,6 +40,7 @@
 #
 #   scripts/go-test.sh              # the full run
 #   scripts/go-test.sh -v           # the same; extra arguments go to `go test`
+#   scripts/go-test.sh --gofmt      # rewrite every tracked Go file gofmt would change, then stop
 #   scripts/go-test.sh -run Foo ./internal/cp/
 #                                   # the inner loop: builds and runs only that selection
 #                                   # (./... when no package is named; ./... alone is the full run)
@@ -114,9 +115,11 @@ HOST_NAME="$(hostname 2>/dev/null || uname -n)"
 # ./... names the whole module, which is no selection.
 SELECT=0
 PKGS=0
+GOFMT_WRITE=0
 args=()
 for a in "$@"; do
   case "$a" in
+    --gofmt) GOFMT_WRITE=1; continue ;;
     ./... | github.com/lem-app/lem/...) continue ;;
     -run | -run=* | -test.run | -test.run=*) SELECT=1 ;;
     . | ./* | ../* | github.com/lem-app/lem | github.com/lem-app/lem/*) SELECT=1 PKGS=1 ;;
@@ -158,6 +161,31 @@ IMAGE_ID="$(cat "$IIDFILE")"
 rm -f "$IIDFILE"
 lem_after_build
 echo "==> image $IMAGE $IMAGE_ID"
+
+# gofmt over every tracked Go file, the e2e and runtime harnesses' too, which
+# the image does not hold: they go in as a tar stream. --gofmt sends back the
+# files it rewrote. Every run but the race passes checks: those run beside a
+# job that does.
+if [ "$GOFMT_WRITE" = 1 ] || { [ "$RACE" != cp ] && [ "$RACE" != engine ] && [ "$RACE" != holder ]; }; then
+  echo "==> gofmt -l (every tracked Go file)"
+  gofmt_run() { # the script for the container's sh, on the tar of every tracked Go file
+    git ls-files -z -- '*.go' | tar --null -T - -cf - |
+      docker run --rm -i --network none --label "$LEM_LABEL=go-test" \
+        --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" --security-opt no-new-privileges \
+        "${SCRATCH[@]}" "$IMAGE_ID" sh -c "d=\"\$(mktemp -d)\"; tar -xf - -C \"\$d\"; cd \"\$d\"; $1"
+  }
+  if [ "$GOFMT_WRITE" = 1 ]; then
+    gofmt_run 'f="$(gofmt -l .)"; [ -z "$f" ] || { gofmt -w $f; tar -cf - $f; }' | tar -xvf - -C "$REPO_ROOT"
+    exit 0
+  fi
+  unformatted="$(gofmt_run 'gofmt -l .')"
+  if [ -n "$unformatted" ]; then
+    echo "go-test: gofmt would change these files:" >&2
+    printf '  %s\n' $unformatted >&2
+    echo "go-test: format them with: scripts/go-test.sh --gofmt" >&2
+    exit 1
+  fi
+fi
 
 # The daemon's count, which is what it holds --cpus to; a daemon that does
 # not say gets this machine's.
@@ -341,7 +369,7 @@ if [ "$SELECT" = 1 ]; then
     --env TEST_TIMEOUT="$TEST_TIMEOUT" \
     "$IMAGE_ID" \
     sh -c "$PRELUDE"'set -e
-      echo "==> inner loop (a test selection): skipped gofmt, go vet, darwin/arm64, node --test, the race and test-key passes; run without a selection for all"
+      echo "==> inner loop (a test selection): skipped go vet, darwin/arm64, node --test, the race and test-key passes; run without a selection for all"
       echo "==> go build ./..."; go build ./...
       echo "==> go test $*"; go test -count=1 -timeout "$TEST_TIMEOUT" "$@"' \
     go-test "$@"
@@ -362,7 +390,6 @@ docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --env TEST_TIMEOUT="$TEST_TIMEOUT" \
   "$IMAGE_ID" \
   sh -c 'set -e
-    echo "==> gofmt -l (installer)"; out="$(gofmt -l cmd/lem internal/release internal/install)"; echo "$out"; test -z "$out"
     echo "==> go build ./..."; go build ./...
     echo "==> go vet ./...";   go vet ./...
     go vet -tags lem_testkeys ./internal/release/... ./cmd/lem/...

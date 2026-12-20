@@ -55,7 +55,6 @@ const (
 	screenPanicsPages  = "PANIC1PAGES"
 )
 
-
 func countedScreens(emulator NewScreen) NewScreen {
 	return func(cols, rows uint16) (Screen, error) {
 		s, err := emulator(cols, rows)

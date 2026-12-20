@@ -296,7 +296,9 @@ func TestCSAMNeverRefusedByAGlobalCap(t *testing.T) {
 // networks share NetworkOverflow an hour.
 func TestNetworkTableBounded(t *testing.T) {
 	ctx := context.Background()
-	in, db, c := setup(t, func(_ context.Context, id, _ string, _ []byte) (bool, error) { return strings.HasPrefix(id, "shr_ok"), nil })
+	in, db, c := setup(t, func(_ context.Context, id, _ string, _ []byte) (bool, error) {
+		return strings.HasPrefix(id, "shr_ok"), nil
+	})
 	mine := "2001:db8:ffff::/48"
 	for i := 0; i < reports.PerNetwork; i++ { // no such grant: refused, but the network is charged
 		if _, err := in.Submit(ctx, reports.Submission{Network: mine, SubjectGrantID: "shr_x", Reason: "spam"}); !errors.Is(err, reports.ErrNoSuchGrant) {

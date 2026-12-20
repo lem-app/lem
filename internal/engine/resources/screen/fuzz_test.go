@@ -39,7 +39,7 @@ func fuzzSeeds(t testing.TB) [][]byte {
 	}
 	// What fuzzing found.
 	for _, in := range []string{
-		"\xc20", // the offset stood between a character that broke off and the byte that broke it
+		"\xc20",  // the offset stood between a character that broke off and the byte that broke it
 		"0\xce0", // the same, between two ASCII characters
 		"\xc2\u009d52;c;QUJD\u009c\x9d52;c;QUJD\u009c", // halves of an opener met where a string was removed
 	} {

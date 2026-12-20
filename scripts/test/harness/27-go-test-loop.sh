@@ -20,7 +20,7 @@ check "go-test: no arguments: no inner loop" not_called "inner loop"
 gorun -v
 check "go-test: flags without a selection: still the full run" called "go vet ./..."
 gorun -run TestFoo ./internal/cp/
-check "go-test: -run and a package: the inner loop, saying what it skipped" called "skipped gofmt, go vet, darwin/arm64"
+check "go-test: -run and a package: the inner loop, saying what it skipped" called "skipped go vet, darwin/arm64"
 check "go-test: the inner loop runs no vet" not_called "go vet ./..."
 check "go-test: the inner loop keeps -count=1" called 'go test -count=1 -timeout "$TEST_TIMEOUT" "$@"'
 check "go-test: the inner loop tests the named package, not ./..." \
