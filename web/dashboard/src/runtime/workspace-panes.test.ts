@@ -7,7 +7,7 @@ import type { Loaded } from '@/app-context';
 import type { DashboardConfig } from '@/lib/config';
 import { L, apane, app, layoutOf, machine, pid, row, shareId, terminal, tpane, wid } from '@/test-layout';
 import { mergeLayouts } from './layout/merge';
-import { leaf, panesOf, split, type Layout } from './layout/model';
+import { leaf, leaves, panesOf, split, type Layout } from './layout/model';
 import { writeElsewhere } from './persist';
 import { shareItem, Workspaces } from './workspace';
 import { V2 } from './workspace-format';
@@ -255,6 +255,39 @@ describe('openShared: one pane per shared resource', () => {
     ws.reconcileShares(listed(share({ state: 'revoked' })));
     ws.reconcileShares(listed());
     expect(tabOf(ws, a)).toBe(t);
+  });
+});
+
+describe('openShared from a blank pane', () => {
+  const T = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9T6';
+  const s = share({ resource: T, resource_label: 'deploy', role: 'terminal.typist', upstream: undefined });
+  const names = { label: 'deploy', machine: "Owner's nas", owner: 'Owner' };
+  const panesIn = (ws: Workspaces, w: string) => {
+    const r = ws.toLayout().workspaces.find((x) => x.id === w)?.root;
+    return r === undefined ? [] : leaves(r).map((x) => x.pane);
+  };
+
+  // A workspace holds at most one blank pane (normalise keeps one empty leaf, and a split is refused
+  // while there is one), and a pane opened without a place fills it: the blank pane chosen from.
+  it('fills that very pane, where it stands, and adds none', async () => {
+    const ws = workspaces();
+    ws.adoptLayout(layoutOf(row(L(1), L(null), L(2))));
+    const id = await ws.openShared(s, names);
+    expect(panesIn(ws, wid(0))).toEqual([pid(1), id, pid(2)]);
+    expect(ws.toLayout().panes).toHaveLength(3);
+  });
+
+  it('a share already open elsewhere is shown there, and the blank pane is left as it was', async () => {
+    const ws = workspaces();
+    const id = await ws.openShared(s, names);
+    ws.adoptLayout({
+      ...ws.toLayout(),
+      workspaces: [...ws.toLayout().workspaces, { id: wid(9), root: row(L(null)) }],
+    });
+    ws.switchTo(wid(9));
+    expect(await ws.openShared(s, names)).toBe(id);
+    expect(panesIn(ws, wid(9))).toEqual([null]);
+    expect(ws.toLayout().panes).toHaveLength(1);
   });
 });
 
