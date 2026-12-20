@@ -7,7 +7,7 @@
 
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, type Res, U1, U2, accountMenu, activityDialog, go, open, screenshotPage, signIn, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -575,4 +575,69 @@ test('sharing: stopping a shared terminal', async ({ page }) => {
   await d.getByRole('button', { name: 'Stop terminal' }).click();
   await expect(d.getByTestId('stop-ends-sharing')).toBeVisible();
   await dialogShot(page, '91-stop-shared-terminal');
+});
+
+test('sharing: a blank pane offers what is Shared with me', async ({ page }) => {
+  await page.unroute(`${D}/v1/me`);
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    if (!res.ok()) return r.fulfill({ response: res });
+    return json(r, res.status(), { ...((await res.json()) as Record<string, unknown>), sharing: true, app_sharing: true });
+  });
+  const ALICE_OWNS = { owner_id: 'u_alice', owner_name: 'Alice Martin', owner_provider: 'Google', machine_alias: 'studio' };
+  await grantee(page, [
+    share(1, { ...ALICE_OWNS, state: 'active', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9ZA', resource_label: 'deploy' }),
+    share(2, { ...ALICE_OWNS, state: 'active', role: 'app.user', resource: 'app_01JDX5Q0Z8K3M4N5P6R7S8T9ZB', resource_label: 'grafana' }),
+    share(3, { owner_id: 'u_frank', owner_name: 'Frank', owner_provider: 'Google', state: 'revoked', resource_label: 'old logs', ended_at: Date.now() - day }),
+  ]);
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.termA);
+  await workspace(page).getByTestId('pane-head').first().getByRole('button', { name: 'Split right' }).click();
+  const blank = workspace(page).getByTestId('empty-pane');
+  await expect(blank.getByRole('list', { name: 'Shared with me' })).toBeVisible();
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 800 });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}/blank-pane-shared-${width}.png` });
+  }
+});
+
+test('sharing: a share chosen in a blank pane opens in that pane', async ({ page }) => {
+  await grantee(page, [
+    share(1, {
+      owner_id: 'u_alice', owner_name: 'Alice Martin', owner_provider: 'Google', state: 'active', role: 'terminal.typist',
+      machine_id: RES.termB.machine, machine_alias: 'studio', resource: RES.termB.id, resource_label: 'deploy',
+    }),
+  ]);
+  // Sent on to the fake's own terminal without the share, answered with its mode.
+  await page.route(`${D}/v1/connections`, async (r) => {
+    const body = JSON.parse(r.request().postData() ?? '{}') as Record<string, unknown>;
+    if (body.share_id === undefined) return r.fallback();
+    delete body.share_id;
+    const res = await r.fetch({ postData: JSON.stringify(body) });
+    const out = (await res.json()) as Record<string, unknown>;
+    return json(r, res.status(), res.ok() ? { ...out, mode: 'control' } : out);
+  });
+  await signIn(page, 'u1', '/workspaces');
+  await open(page, RES.termA);
+  const heads = workspace(page).getByTestId('pane-head');
+  const blank = workspace(page).getByTestId('empty-pane');
+  await heads.filter({ has: tab(page, RES.termA) }).getByRole('button', { name: 'Split right' }).click();
+  await open(page, RES.a1);
+  // The blank pane between the two, not the last.
+  await heads.filter({ has: tab(page, RES.termA) }).getByRole('button', { name: 'Split right' }).click();
+  await expect(blank).toBeVisible();
+  const spot = await blank.boundingBox();
+  // By keyboard, as the user's own rows open.
+  await blank.getByRole('list', { name: 'Shared with me' }).getByRole('button', { name: /deploy/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(tab(page, RES.termB)).toHaveAttribute('data-status', 'open', { timeout: 30_000 });
+  await expect(blank).toHaveCount(0);
+  await expect(heads).toHaveCount(3);
+  const x = async (r: Res) => (await heads.filter({ has: tab(page, r) }).boundingBox())?.x ?? NaN;
+  const [a, b, c] = [await x(RES.termA), await x(RES.termB), await x(RES.a1)];
+  expect(a).toBeLessThan(b);
+  expect(b).toBeLessThan(c);
+  expect(Math.abs(b - (spot?.x ?? NaN))).toBeLessThan(40);
 });

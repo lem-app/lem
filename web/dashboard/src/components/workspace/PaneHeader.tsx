@@ -32,6 +32,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import {
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -39,17 +40,21 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { AgentBar, AgentLayout, InventoryItem, MachineSummary } from '@/api/types';
+import type { AgentBar, AgentLayout, InventoryItem, MachineSummary, ShareItem } from '@/api/types';
 import { useLem } from '@/app-context';
 import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { GuestMarker, SharedLine } from '@/components/sharing/Presence';
+import { canOpenShared, openShared } from '@/components/sharing/SharedPage';
+import { matches } from '@/components/dialogs/SearchDialog';
 import { SafariLine } from '@/components/own-tab/OwnTab';
 import { AccountMenu } from '@/components/shell/AccountMenu';
 import { Button } from '@/components/ui/button';
 import { fieldText } from '@/components/ui/card';
 import { MenuButton, menusSettled, type MenuItem, type Submenu } from '@/components/ui/menu';
 import { navigate, WORKSPACES_PATH } from '@/lib/router';
+import { useSharing } from '@/lib/share-store';
+import { isAppShare, ownersMachine, plain, resourceName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
@@ -597,6 +602,84 @@ function useOpenHere(): (machine: MachineSummary, item: InventoryItem) => void {
   };
 }
 
+// Only shares in force are offered: one that ended, or still waits for access, opens nothing.
+function useSharedHere(query: string): ShareItem[] {
+  const { shared } = useSharing();
+  if (shared.state !== 'ok') return [];
+  const q = query.trim();
+  return shared.value.filter(
+    (s) =>
+      s.state === 'active' &&
+      (q === '' ||
+        matches(
+          {
+            text: `${resourceName(s)} ${ownersMachine(s)} ${isAppShare(s) ? 'app' : 'terminal'}`.toLowerCase(),
+          },
+          q,
+        )),
+  );
+}
+
+function SharedRows({ shares, openIds }: { shares: ShareItem[]; openIds: ReadonlySet<string> }) {
+  const { workspace } = useLem();
+  // More than one pane can be blank at once.
+  const heading = useId();
+  const row = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm';
+  return (
+    <>
+      <h3 id={heading} className="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+        Shared with me
+      </h3>
+      <ul className="flex flex-col" aria-labelledby={heading}>
+        {shares.map((s) => {
+          const I = isAppShare(s) ? AppWindowIcon : TerminalWindowIcon;
+          const inner = (
+            <>
+              <I className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{plain(resourceName(s))}</span>
+              {openIds.has(s.resource) && (
+                <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                  open
+                </span>
+              )}
+              <span className="min-w-0 shrink truncate text-xs text-muted-foreground">
+                {plain(ownersMachine(s))}
+              </span>
+            </>
+          );
+          return (
+            <li key={s.id} data-share={s.id}>
+              {canOpenShared(s) ? (
+                <button
+                  type="button"
+                  className={cn(
+                    row,
+                    'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  )}
+                  onClick={() => {
+                    openShared(workspace, s).catch((e: unknown) => {
+                      if (e instanceof WorkspaceFull || e instanceof DOMException) return;
+                      throw e;
+                    });
+                  }}
+                >
+                  {inner}
+                </button>
+              ) : (
+                // The share holds, but its app is not on the owner's machine now: nothing to open.
+                <div className={cn(row, 'text-muted-foreground')}>
+                  {inner}
+                  <span className="shrink-0 text-xs">Offline</span>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export function EmptyPane({
   style,
   compact,
@@ -611,6 +694,7 @@ export function EmptyPane({
   const open = useOpenHere();
   const [query, setQuery] = useState('');
   const listing = useResourceGroups(query);
+  const shares = useSharedHere(query);
   const flat = listing.groups.flatMap((g) => g.items.map((item) => ({ machine: g.machine, item })));
   return (
     <div
@@ -681,6 +765,7 @@ export function EmptyPane({
             </button>
           </li>
         </ul>
+        {shares.length > 0 && <SharedRows shares={shares} openIds={openIds} />}
       </div>
     </div>
   );
