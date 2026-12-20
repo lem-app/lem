@@ -299,15 +299,24 @@ async function submit($, { do: how, id, text = '', files }) {
   return m.late ? null : code
 }
 
-// attached is a message with the files that came with it, each by its absolute path on a line of
-// its own, in the user's words: a plugin's prompt carries no pictures and Claude Code expands no
-// @ mention in it, so Claude reads each file itself. A line holds a path with spaces whole, where
-// a mention would end at the first. Lem's engine let through only paths it checked, none with a
-// line break in it. The Agent view takes these lines off again to know the message as written.
+// attached is a message with the files that came with it: their absolute paths after its words,
+// each one word as a shell reads it and a space between, as a terminal types a file dropped on
+// it. A plugin's prompt carries no pictures and Claude Code expands no @ mention in it, so Claude
+// reads each file itself. A prompt that begins with / would run as a command: a path that would
+// begin one is quoted. Lem's engine let through only paths it checked, none with a line break or
+// a control in it. The Agent view reads these paths back off the end to show them as files.
 function attached(text, files) {
   if (!Array.isArray(files) || !files.length) return text
-  const list = 'I attached these files:\n' + files.map(p => `- ${p}`).join('\n')
-  return text.trim() ? `${text}\n\n${list}` : list
+  const list = files.map(shellWord)
+  if (!text.trim()) return list.map((p, i) => (i === 0 && p.startsWith('/') ? `'${p}'` : p)).join(' ')
+  return `${text.trimEnd()} ${list.join(' ')}`
+}
+
+// A path as one word to a shell, as the terminal of the Lem page quotes one it types: as it is
+// when nothing in it is special, else in single quotes, with a quote, a backslash and a ! each
+// outside them behind a backslash.
+function shellWord(p) {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/['\\!]/g, c => `'\\${c}'`)}'`
 }
 
 // leave gives up what still waits as a conversation ends. Claude keeps it and would take it in the

@@ -828,16 +828,30 @@ test('a list measured as it goes on the line', async () => {
   assert.ok(Buffer.byteLength(line) <= 512 * 1024 + 4096, `${Buffer.byteLength(line)} bytes`)
 })
 
-test('files go with a message as their paths, a line each, and alone are a message', async () => {
+test('files go with a message as their paths after its words, as a terminal types a drop, and alone are a message', async () => {
   const c = await acting()
   c.submits = a => Promise.resolve({ text: a.text })
-  c.hear({ t: 'do', conv: 1, do: { do: 'send', id: 'f1', text: 'what is this?', files: ['/h/.lem/pasted/paste-1.png', '/w/my shot.png'] } })
-  // As the engine sends it: no text member at all.
-  c.hear({ t: 'do', conv: 1, do: { do: 'queue', id: 'f2', files: ['/w/a.txt'] } })
+  const send = (id, text, files) => c.hear({ t: 'do', conv: 1, do: { do: 'send', id, ...(text === undefined ? {} : { text }), files } })
+  send('f1', 'what is this?', ['/h/.lem/pasted/paste-20261220-190244.png'])
+  send('f2', 'compare', ['/h/.lem/pasted/paste-1.png', '/w/a.txt'])
+  send('f3', 'and', ["/w/my shot.png", "/w/it's!.txt", '/w/a\\b'])
+  // As the engine sends it: no text member at all. Never a command: the first path is quoted.
+  c.hear({ t: 'do', conv: 1, do: { do: 'queue', id: 'f4', files: ['/w/a.txt', '/w/b.txt'] } })
+  send('f5', '  ', ['/w/my shot.png'])
+  send('f6', 'look\n\n', ['/w/a.txt'])
+  // A message that is a command stays one, whatever goes with it.
+  send('f7', '/review', ['/w/a.txt'])
   await settled()
   assert.deepEqual(c.submitted.map(s => s.text), [
-    'what is this?\n\nI attached these files:\n- /h/.lem/pasted/paste-1.png\n- /w/my shot.png', 'I attached these files:\n- /w/a.txt'])
-  assert.deepEqual(c.outcomes(), [['f1', true, undefined], ['f2', true, undefined]])
+    'what is this? /h/.lem/pasted/paste-20261220-190244.png',
+    'compare /h/.lem/pasted/paste-1.png /w/a.txt',
+    "and '/w/my shot.png' '/w/it'\\''s'\\!'.txt' '/w/a'\\\\'b'",
+    "'/w/a.txt' /w/b.txt",
+    "'/w/my shot.png'",
+    'look /w/a.txt',
+  ])
+  assert.deepEqual(c.outcomes().sort(), [['f1', true, undefined], ['f2', true, undefined], ['f3', true, undefined], ['f4', true, undefined],
+    ['f5', true, undefined], ['f6', true, undefined], ['f7', false, 'unsupported']])
 })
 
 // --- what Claude asks the person ---

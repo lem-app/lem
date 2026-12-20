@@ -8,7 +8,7 @@
 // and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
 // U+FFFD, so a command reads as it would run.
 
-import { asTaken, createBox, isSent } from './agent-box.js';
+import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-box.js';
 import { createDecide } from './agent-decide.js';
 import { AgentStream, TurnMark } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
@@ -361,6 +361,9 @@ export class AgentView {
         // it was not sent from this page.
         this.sending = [];
         this.mine = new Set();
+        // The files this page sent with a message of mine, by the message's id: shown as files, a
+        // picture as itself. A page that did not send them knows only what the words say.
+        this.attached = new Map();
         // Whether someone else may type here. Until the dashboard says so, every user message is
         // this user's own, as it is in a terminal nobody else types in, and carries no mark.
         this.others = false;
@@ -421,8 +424,12 @@ export class AgentView {
             body: (el, item) => this.approvalBody(el, item),
             words: (el, text) => { el.textContent = proseText(text); },
         });
-        this.pane.append(this.scroller, foot, this.ask, this.decide.element, this.boxEl);
+        // Over the whole conversation while files are dragged on it, where they may go with a message.
+        this.dropping = make('div', 'lem-agent-drop', 'Drop files to attach');
+        this.dropping.hidden = true;
+        this.pane.append(this.scroller, foot, this.ask, this.decide.element, this.boxEl, this.dropping);
         document.body.append(this.bar, this.pane);
+        this.drops();
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
         this.scroller.addEventListener('keydown', (e) => this.key(e));
@@ -456,8 +463,9 @@ export class AgentView {
         room();
         keyboardReadout(this.pane, this.scroller, this.boxEl);
         this.box = createBox({
-            act: (action, sent) => {
-                const rec = typeof action?.text === 'string' ? { id: null, text: asTaken(action.text), files: (action.files?.length ?? 0) > 0, landed: false } : null;
+            act: (action, sent, files = []) => {
+                const rec = typeof action?.text === 'string'
+                    ? { id: null, text: asTaken(action.text), paths: action.files ?? [], files, landed: false } : null;
                 if (rec !== null) {
                     this.sending.push(rec);
                     if (this.sending.length > SENDING_MAX) this.sending.shift();
@@ -480,6 +488,49 @@ export class AgentView {
             files: this.host.files ?? null,
         });
         this.boxEl.append(this.box.element);
+    }
+
+    // Files dropped anywhere on the conversation go with the next message, on the owner's page
+    // only; elsewhere they do nothing, and nothing shows. A drop here is never the terminal's, nor
+    // the browser's, which would open the file in place of the page. Text dropped in the box's
+    // field is written there, as the browser does; anywhere else it goes nowhere.
+    drops() {
+        let timer = 0;
+        const hide = () => {
+            clearTimeout(timer);
+            this.dropping.hidden = true;
+        };
+        const files = (dt) => Array.from(dt?.types ?? []).includes('Files');
+        const inField = (t) => t instanceof HTMLTextAreaElement && this.boxEl.contains(t);
+        this.pane.addEventListener('dragover', (e) => {
+            e.stopPropagation();
+            if (!files(e.dataTransfer)) {
+                if (inField(e.target)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'none';
+                return;
+            }
+            e.preventDefault();
+            const on = this.box.attachable;
+            e.dataTransfer.dropEffect = on ? 'copy' : 'none';
+            this.dropping.hidden = !on;
+            // A drag that leaves the frame may say nothing of it.
+            clearTimeout(timer);
+            timer = setTimeout(hide, 1000);
+        });
+        this.pane.addEventListener('dragleave', (e) => {
+            if (!(e.relatedTarget instanceof Node && this.pane.contains(e.relatedTarget))) hide();
+        });
+        this.pane.addEventListener('drop', (e) => {
+            e.stopPropagation();
+            hide();
+            if (!files(e.dataTransfer)) {
+                if (!inField(e.target)) e.preventDefault();
+                return;
+            }
+            e.preventDefault();
+            if (this.box.attachable) this.box.drop(e.dataTransfer);
+        });
     }
 
     // --- The terminal's page ---
@@ -680,7 +731,13 @@ export class AgentView {
         } else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
         else if (typeof what === 'object') {
             const item = what.item;
-            if (what.fresh && !this.retold && item.kind === 'message' && item.role === 'user' && item.source === 'lem' && this.unsend(asTaken(item.text))) this.mine.add(item.id);
+            if (what.fresh && !this.retold && item.kind === 'message' && item.role === 'user' && item.source === 'lem') {
+                const rec = this.unsend(asTaken(item.text));
+                if (rec !== undefined) {
+                    this.mine.add(item.id);
+                    if (rec.files.length > 0) this.attached.set(item.id, rec.files);
+                }
+            }
             this.put(item, what.fresh);
             // Told from the start again, the same words may be of long ago.
             if (what.fresh && !this.retold && what.item.role === 'user' && what.item.source === 'lem') this.box.came(what.item.text);
@@ -717,11 +774,10 @@ export class AgentView {
         this.soon();
     }
 
-    // Takes one of this page's sent words off the list; whether they were there.
+    // Takes one of this page's sent words off the list: the record of it, undefined when not there.
     unsend(text) {
-        const i = this.sending.findIndex((r) => isSent(r.text, r.files, text));
-        if (i >= 0) this.sending.splice(i, 1);
-        return i >= 0;
+        const i = this.sending.findIndex((r) => isSent(r.text, r.paths, text));
+        return i >= 0 ? this.sending.splice(i, 1)[0] : undefined;
     }
 
     forgetSent(rec) {
@@ -806,6 +862,7 @@ export class AgentView {
 
     reset() {
         this.mine.clear();
+        this.attached.clear();
         this.sending = [];
         this.main = new Lane();
         this.lanes.clear();
@@ -874,6 +931,7 @@ export class AgentView {
             const unit = this.at.get(id);
             this.at.delete(id);
             this.mine.delete(id);
+            this.attached.delete(id);
             if (this.lanes.get(id)?.loose === false) orphans.push(id);
             unit.ids.splice(unit.ids.indexOf(id), 1);
             if (unit.ids.length === 0) lanes.add(unit.lane);
@@ -1197,9 +1255,36 @@ export class AgentView {
             unit.form.who.textContent = theirs ? NOT_MINE : '';
         }
         unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
-        // The user's own words are as typed, never read as Markdown.
-        this.grow(unit, unit.form.body, item.text, () => (user ? plainWords() : this.newWords()));
+        // The user's own words are as typed, never read as Markdown; the files that end them are
+        // shown as files, above them, as they were in the box.
+        const { words, files } = user ? shownMessage(item.text, this.attached.get(item.id) ?? null) : { words: item.text, files: [] };
+        if (user) this.files(unit, files);
+        this.grow(unit, unit.form.body, words, () => (user ? plainWords() : this.newWords()));
         this.cutNote(unit, item.cut);
+    }
+
+    files(unit, files) {
+        const key = files.map((f) => f.path).join('\n');
+        if (unit.form.files?.key === key) return;
+        unit.form.files?.el.remove();
+        unit.form.files = null;
+        if (files.length === 0) return;
+        const el = make('div', 'lem-agent-files');
+        el.setAttribute('role', 'list');
+        el.setAttribute('aria-label', 'Files');
+        for (const f of files) {
+            const chip = make('div', 'lem-agent-file');
+            chip.setAttribute('role', 'listitem');
+            chip.title = f.path;
+            const c = make('canvas');
+            c.setAttribute('aria-hidden', 'true');
+            c.width = c.height = Math.round(40 * Math.min(3, window.devicePixelRatio || 1));
+            c.hidden = f.into !== 'paste' || !drawPicture(c, f.file);
+            chip.append(c, make('span', '', f.name));
+            el.append(chip);
+        }
+        unit.form.body.before(el);
+        unit.form.files = { key, el };
     }
 
     cutNote(unit, cut) {

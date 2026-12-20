@@ -3545,6 +3545,7 @@ function terminal(frame, trip, early) {
             return go;
         },
         why: (code, name, done) => (code === 'cancelled' ? 'Not sent' : fileFailure(code, name, done)),
+        dropped: droppedFiles,
     };
     // Over the terminal the pane says where a drop goes; a pane that does not have the keys says
     // to click it first, as for a key. The drop goes to the folder this drag was told of, and

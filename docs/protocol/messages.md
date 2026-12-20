@@ -585,7 +585,9 @@ terminal service does not say in time where the terminal works or that folder's 
 typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the
 paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
 agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
-given each path on a line of its own after the message's text.
+given the paths after the message's text, each one word as a shell reads it, as a terminal types a
+file dropped on it; a path that would begin the message is quoted, as a message that begins with `/`
+would be a command.
 
 set and command are the terminal owner's alone too, and name what the session offered byte for byte:
 anything else is `unsupported`. No permission mode is offered: choices' modes is always empty, and a
