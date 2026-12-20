@@ -3,9 +3,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AGENT, AgentStream } from '../agent-stream.js';
+import { AGENT, AgentModel, AgentStream, TurnMark } from '../agent-stream.js';
 import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLabel, shownText, toolLabel } from '../agent-view.js';
-import { synAgent } from '../term.js';
+import { shownStatus, synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
 
 let drawn = 0;
@@ -295,4 +295,70 @@ test('the layout: none without a session, both only with room, the terminal whil
     assert.equal(layoutNow({ ...on, choice: 'both' }), 'agent');
     assert.equal(layoutNow({ ...on, choice: 'both', width: 1200, asking: true }), 'both');
     assert.equal(layoutNow({ ...on, choice: 'terminal', asking: true }), 'terminal');
+});
+
+// A session as a page holds it: the events in order, and the mark after each.
+function marks(can, events) {
+    const model = new AgentModel();
+    const mark = new TurnMark();
+    const session = { agent: 'claude-code', version: '1', id: 's', cwd: '/' };
+    model.take({ kind: 'start', epoch: 'e', resumed: false, can, session });
+    return events.map((e) => {
+        if (e === 'ready') model.take({ kind: 'ready' });
+        else if (e === 'end') model.take({ kind: 'start', epoch: 'e', resumed: false, can: [], session: null });
+        else if (e === 'again') model.take({ kind: 'start', epoch: 'e', resumed: true, can, session });
+        else if (typeof e === 'string') model.take({ kind: 'state', seq: 1, status: e, ...(e === 'waiting' ? { waiting_for: 'permission' } : {}) });
+        else model.take({ kind: 'state', seq: 1, ...e });
+        return mark.next({ model, whole: true, ended: false });
+    });
+}
+
+test('the mark: the owner\'s page is called when the agent waits, and told a turn it saw is done', () => {
+    assert.deepEqual(marks(['send', 'decide'], ['ready', 'idle', 'busy', 'waiting', 'busy', 'idle', 'busy']),
+        ['none', 'idle', 'working', 'blocked', 'working', 'done', 'working']);
+});
+
+test('the mark: a guest\'s page is never called for what the agent asks the owner', () => {
+    // The engine leaves decide out of a guest's `can`; without it waiting is only work going on.
+    const guest = marks(['send', 'queue'], ['ready', 'busy', 'waiting', 'idle']);
+    assert.deepEqual(guest, ['none', 'working', 'working', 'done']);
+    assert.ok(!marks([], ['ready', 'waiting']).includes('blocked'));
+});
+
+test('the mark: nothing is done that this page did not see at work, nor while messages wait', () => {
+    // History told before ready is not a turn ending now.
+    assert.deepEqual(marks(['decide'], ['busy', 'idle', 'ready']), ['none', 'none', 'idle']);
+    assert.deepEqual(marks(['decide'], ['ready', 'busy', { status: 'idle', queue: [{ id: 'a', text: 'next' }] }, 'idle']),
+        ['none', 'working', 'working', 'done']);
+    // A session that ended says nothing, and the next one starts clean.
+    assert.deepEqual(marks(['decide'], ['ready', 'busy', 'end', 'ready']), ['none', 'working', 'none', 'none']);
+});
+
+test('the mark: holds its last word while the stream is not whole', () => {
+    const model = new AgentModel();
+    const mark = new TurnMark();
+    model.take({ kind: 'start', epoch: 'e', resumed: false, can: ['decide'], session: { agent: 'a', version: '1', id: 's', cwd: '/' } });
+    model.take({ kind: 'ready' });
+    model.take({ kind: 'state', seq: 1, status: 'waiting', waiting_for: 'permission' });
+    assert.equal(mark.next({ model, whole: true, ended: false }), 'blocked');
+    model.take({ kind: 'state', seq: 2, status: 'idle' });
+    assert.equal(mark.next({ model, whole: false, ended: false }), 'blocked');
+    assert.equal(mark.next({ model, whole: true, ended: false }), 'done');
+    assert.equal(mark.next({ model, whole: true, ended: true }), 'none');
+});
+
+test('the mark carries a fixed word only, and the agent\'s goes before the program\'s', () => {
+    const words = ['none', 'idle', 'working', 'blocked', 'done'];
+    const model = new AgentModel();
+    const mark = new TurnMark();
+    model.take({ kind: 'start', epoch: 'e', resumed: false, can: ['decide'], session: { agent: 'SECRET', version: 'SECRET', id: 'SECRET', cwd: '/SECRET' } });
+    model.take({ kind: 'ready' });
+    model.take({ kind: 'approval', seq: 1, id: 'p', at: 1, tool: 't', name: 'Bash', input: { command: 'SECRET' }, reason: 'SECRET', state: 'open', choices: ['allow', 'deny'] });
+    model.take({ kind: 'state', seq: 2, status: 'waiting', waiting_for: 'SECRET', model: 'SECRET', mode: 'SECRET' });
+    assert.ok(words.includes(mark.next({ model, whole: true, ended: false })));
+    assert.equal(shownStatus('error', 'blocked'), 'blocked');
+    assert.equal(shownStatus('working', 'none'), 'working');
+    // Anything but a status word from the view changes nothing.
+    assert.equal(shownStatus('working', 'SECRET'), 'working');
+    assert.equal(shownStatus('none', undefined), 'none');
 });

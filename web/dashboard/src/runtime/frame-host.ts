@@ -393,6 +393,8 @@ export class FrameHost implements FrameHostLike {
   unmount(): void {
     if (waiting?.host === this) waiting = null;
     window.removeEventListener('message', this.listener);
+    // Nothing of a closed tab goes on calling the user: its mark, and what it had waiting.
+    resetSignals(this);
     terminals.delete(this);
     // about:blank first so the frame's PC and app script stop at once.
     this.el.src = 'about:blank';

@@ -22,6 +22,8 @@ export const TITLE_MAX = 120;
 
 export const MARKS_MAX = 2;
 
+export const LOOK_MS = 500;
+
 export interface Signals {
   readonly title: string;
   readonly state: ProgramState | null;
@@ -148,6 +150,7 @@ export class SignalStore {
   private readonly bell = new RateGate();
   private readonly listeners = new Set<() => void>();
   private shown = false;
+  private looking: unknown = null;
   private live = true;
   meta: SignalMeta | null = null;
 
@@ -157,7 +160,9 @@ export class SignalStore {
     });
     this.status = new LatestGate(clock, (state) => {
       if (state === this.snap.state) return;
+      const asked = this.snap.state === 'blocked';
       this.set({ state });
+      if (asked && state !== 'done' && state !== 'error') this.answered();
       if (state === 'blocked' || state === 'done' || state === 'error') this.attend(state);
     });
   }
@@ -184,13 +189,44 @@ export class SignalStore {
     if (meta !== null && !meta.guest) activityFor(meta.userId).attended(meta.tabId);
   }
 
-  lookedAt(): boolean {
-    return this.shown && (typeof document === 'undefined' || document.visibilityState === 'visible');
+  // A window that shows but is not the one in use is not looked at: its user is in another program.
+  private answered(): void {
+    const meta = this.meta;
+    if (meta !== null && !meta.guest) activityFor(meta.userId).answered(meta.tabId);
   }
 
+  // Back in a window whose keys stayed in a terminal's frame, this page may hear nothing: no focus
+  // event, no change of visibility. So while a mark is on the pane that is shown, in a page that is
+  // visible, it is looked for on a clock, and no longer than that.
+  private watch(): void {
+    if (this.looking !== null) return;
+    if (!this.snap.attention || !this.shown) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    this.looking = this.clock.later(() => {
+      this.looking = null;
+      if (this.snap.attention && this.lookedAt()) this.set({ attention: false });
+      else this.watch();
+    }, LOOK_MS);
+  }
+
+  private unwatch(): void {
+    if (this.looking !== null) this.clock.cancel(this.looking);
+    this.looking = null;
+  }
+
+  lookedAt(): boolean {
+    return (
+      this.shown &&
+      (typeof document === 'undefined' || (document.visibilityState === 'visible' && document.hasFocus()))
+    );
+  }
+
+  // Also the page's own word that it is visible again, or its window in use.
   setShown(shown: boolean): void {
     this.shown = shown;
     if (this.snap.attention && this.lookedAt()) this.set({ attention: false });
+    if (!shown) this.unwatch();
+    this.watch();
   }
 
   setLive(live: boolean): void {
@@ -200,6 +236,7 @@ export class SignalStore {
   reset(): void {
     this.title.drop();
     this.status.drop();
+    this.unwatch();
     if (this.snap === NO_SIGNALS) return;
     if (this.snap.attention) this.attended();
     this.snap = NO_SIGNALS;
@@ -228,6 +265,7 @@ export class SignalStore {
   private attend(why: Attention): void {
     if (this.lookedAt()) return;
     if (!this.snap.attention) this.set({ attention: true });
+    this.watch();
     const meta = this.meta;
     // Never for someone else's terminal: its owner's program could raise the guest's notifications.
     if (meta === null || meta.guest) return;

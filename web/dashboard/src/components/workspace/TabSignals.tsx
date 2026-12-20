@@ -77,7 +77,11 @@ export function useTabSignals(tab: Tab, active: boolean, conn: TabSnapshot): Sig
     const look = () => store.setShown(active);
     look();
     document.addEventListener('visibilitychange', look);
-    return () => document.removeEventListener('visibilitychange', look);
+    window.addEventListener('focus', look);
+    return () => {
+      document.removeEventListener('visibilitychange', look);
+      window.removeEventListener('focus', look);
+    };
   }, [store, active]);
   useEffect(() => {
     if (store !== null && !isLive) store.reset();

@@ -6,6 +6,7 @@ import { useId, useState, type ReactNode } from 'react';
 import type { MachineNotice } from '@/api/types';
 import { useAgentViewOn, useLem, useLoad } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
+import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { PageHeader } from '@/components/brand';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
 import { AppearanceSettings } from '@/components/TerminalAppearance';
@@ -162,6 +163,12 @@ export function SettingsPage() {
       <Section title="Terminal">
         <Card className="p-5">
           <AppearanceSettings />
+        </Card>
+      </Section>
+
+      <Section title="Notifications" description="When a terminal needs you or finishes, while Lem is open.">
+        <Card className="p-5">
+          <BrowserNotifications absent />
         </Card>
       </Section>
 

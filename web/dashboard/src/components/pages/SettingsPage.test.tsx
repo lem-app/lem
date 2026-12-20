@@ -2,12 +2,15 @@
 // Copyright (c) 2025 Lem
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
 import { HttpApi, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
+import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
 import { noticeText } from '@/components/MachineNotices';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
+import { notifierFor } from '@/runtime/notify';
+import { fakeApi } from '@/test-notify';
 import { SettingsPage } from './SettingsPage';
 
 const NOW = Date.now();
@@ -81,6 +84,32 @@ function renderWith({
 afterEach(cleanup);
 
 describe('Settings & security', () => {
+  it('Notifications: the browser is asked only as the switch is pressed, never as the page opens', async () => {
+    const api = fakeApi('default', []);
+    Object.assign(notifierFor('u_1'), { api });
+    renderWith();
+    const section = screen.getByRole('region', { name: 'Notifications' });
+    const sw = within(section).getByRole('switch', { name: 'Browser notifications' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(api.requestPermission).not.toHaveBeenCalled();
+    api.requestPermission = vi.fn(() => {
+      Object.assign(api, { permission: 'granted' });
+      return Promise.resolve('granted' as const);
+    });
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
+    expect(api.requestPermission).toHaveBeenCalledTimes(1);
+    notifierFor('u_1').turnOff();
+  });
+
+  it('Notifications: where the browser has none for the page, it says so and offers no switch', () => {
+    Object.assign(notifierFor('u_1'), { api: null });
+    renderWith();
+    const section = screen.getByRole('region', { name: 'Notifications' });
+    expect(within(section).queryByRole('switch')).toBeNull();
+    expect(within(section).getByText(NO_NOTIFICATIONS)).toBeTruthy();
+  });
+
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {
     const calls: string[] = [];
     renderWith({

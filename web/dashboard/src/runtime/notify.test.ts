@@ -3,7 +3,16 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { forgetWorkspaces } from './persist';
-import { accountText, Notifier, NOTIFY_RATE, notifyKey } from './notify';
+import {
+  accountText,
+  ATTENTION_WORD,
+  forgetNotifications,
+  notificationText,
+  Notifier,
+  notifierFor,
+  NOTIFY_RATE,
+  notifyKey,
+} from './notify';
 import { fakeApi, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 
 const ABOUT = { tabId: 't1', label: 'build', machine: 'alpha' };
@@ -104,6 +113,77 @@ describe('Notifier', () => {
     if (typeof onclick !== 'function') throw new Error('no onclick');
     (onclick as () => void)();
     expect(opened).toBeGreaterThan(0);
+  });
+
+  it("a press on a terminal's notification goes to that terminal", async () => {
+    const made: { onclick: unknown; close(): void }[] = [];
+    const n = new Notifier('u1', localStorage, fakeApi('granted', [], made), () => 0);
+    await n.turnOn();
+    const went: string[] = [];
+    expect(n.show(ABOUT, 'blocked', (tabId) => went.push(tabId))).toBe(true);
+    expect(went).toEqual([]);
+    const onclick = made[0]?.onclick;
+    if (typeof onclick !== 'function') throw new Error('no onclick');
+    (onclick as () => void)();
+    expect(went).toEqual(['t1']);
+  });
+
+  it('a terminal that needs the user again within the rate is said when the rate allows, if it still does', async () => {
+    const shown: string[] = [];
+    let now = 0;
+    const timers: { fn: () => void; ms: number }[] = [];
+    const later = (fn: () => void, ms: number) => timers.push({ fn, ms });
+    const n = new Notifier('u1', localStorage, fakeApi('granted', shown), () => now, later);
+    await n.turnOn();
+    let waits = true;
+    const still = () => waits;
+    expect(n.show(ABOUT, 'blocked', undefined, still)).toBe(true);
+    now = 10_000;
+    expect(n.show(ABOUT, 'blocked', undefined, still)).toBe(false);
+    // Asked once however often it comes, and never for what does not wait on the user.
+    expect(n.show(ABOUT, 'blocked', undefined, still)).toBe(false);
+    expect(n.show(ABOUT, 'done', undefined, still)).toBe(false);
+    expect(timers.map((t) => t.ms)).toEqual([NOTIFY_RATE.perTab - 10_000]);
+    now = NOTIFY_RATE.perTab;
+    timers[0]?.fn();
+    expect(shown).toEqual(['Lem|build on alpha: Needs you', 'Lem|build on alpha: Needs you']);
+    // Answered meanwhile: nothing.
+    now += 1000;
+    expect(n.show(ABOUT, 'blocked', undefined, still)).toBe(false);
+    waits = false;
+    now += NOTIFY_RATE.perTab;
+    timers[1]?.fn();
+    expect(shown.length).toBe(2);
+  });
+
+  it("signing out drops a notification that waits on the rate: it would name the last user's terminal", async () => {
+    const shown: string[] = [];
+    let now = 0;
+    const timers: (() => void)[] = [];
+    // The one the page keeps for the user, as sign-out finds it.
+    const n = notifierFor('u-out');
+    Object.assign(n, {
+      api: fakeApi('granted', shown),
+      now: () => now,
+      later: (fn: () => void) => timers.push(fn),
+    });
+    await n.turnOn();
+    expect(n.show(ABOUT, 'blocked', undefined, () => true)).toBe(true);
+    now = 10_000;
+    expect(n.show(ABOUT, 'blocked', undefined, () => true)).toBe(false);
+    expect(timers.length).toBe(1);
+    forgetNotifications();
+    now = NOTIFY_RATE.perTab;
+    timers[0]?.();
+    expect(shown.length).toBe(1);
+  });
+
+  it("a terminal's notification is its name, its machine and a fixed word: nothing a session said can be in it", () => {
+    for (const why of ['bell', 'blocked', 'done', 'error'] as const)
+      expect(notificationText(ABOUT, why)).toEqual({
+        title: 'Lem',
+        body: `build on alpha: ${ATTENTION_WORD[why]}`,
+      });
   });
 
   it("an account notification carries none of anyone's text, whatever the item holds", async () => {

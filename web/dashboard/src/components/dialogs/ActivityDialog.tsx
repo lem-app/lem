@@ -21,8 +21,8 @@ import { NOT_YOU } from '@/components/SecurityLists';
 import { canOpenShared, openShared } from '@/components/sharing/SharedPage';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
+import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Switch } from '@/components/ui/switch';
 import { STATE_ICON } from '@/components/workspace/TabSignals';
 import { pollWhileHidden } from '@/lib/hidden-poll';
 import { REFRESH_MS, useNotices } from '@/lib/notices';
@@ -30,7 +30,8 @@ import { navigate } from '@/lib/router';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import { cn, since } from '@/lib/utils';
 import { activityFor, type ActivityItem, type ActivitySnapshot } from '@/runtime/activity';
-import { keysToTab, notifierFor } from '@/runtime/notify';
+import { watchAttention } from '@/runtime/attention-count';
+import { keysToTab } from '@/runtime/notify';
 import { useDialogs, type DialogProps } from './controller';
 
 export const RECENT_MAX = 20;
@@ -45,7 +46,7 @@ export function useUnseen(): number {
 }
 
 export function ActivitySources() {
-  const { api, session, machineNotices } = useLem();
+  const { api, session, machineNotices, workspace } = useLem();
   const store = activityFor(session.user.id);
   const sharing = useSharing();
   const sharingStore = useSharingStore();
@@ -84,6 +85,18 @@ export function ActivitySources() {
     };
   }, [api, store, machineNotices, sharingStore]);
   useEffect(() => store.onOpenRequest(() => dialogs.open({ kind: 'activity' })), [store, dialogs]);
+  // A press on a terminal's notification shows that terminal, wherever the page was. The keys
+  // go to its tab's button (the notifier's own step), never into its frame.
+  useEffect(
+    () =>
+      store.onGoRequest((tabId) => {
+        workspace.show(tabId);
+        workspace.dropKeys();
+        navigate('/workspace');
+      }),
+    [store, workspace],
+  );
+  useEffect(() => watchAttention(store), [store]);
   return null;
 }
 
@@ -164,32 +177,6 @@ function Row({
         </div>
       )}
     </li>
-  );
-}
-
-function BrowserNotifications() {
-  const lem = useLem();
-  const notifier = notifierFor(lem.session.user.id);
-  const state = useSyncExternalStore(notifier.subscribe, notifier.snapshot);
-  const id = useId();
-  if (state === 'unsupported') return <span />;
-  const blocked = state === 'blocked' ? 'Notifications are blocked in this browser' : undefined;
-  return (
-    <div className="flex items-center gap-2.5" title={blocked}>
-      <Switch
-        aria-labelledby={id}
-        checked={state === 'on'}
-        disabled={state === 'blocked'}
-        title={blocked}
-        onCheckedChange={(on) => {
-          if (on) void notifier.turnOn();
-          else notifier.turnOff();
-        }}
-      />
-      <span id={id} className={cn('text-sm', blocked !== undefined && 'text-muted-foreground')}>
-        Browser notifications
-      </span>
-    </div>
   );
 }
 
