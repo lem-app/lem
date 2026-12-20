@@ -33,6 +33,10 @@ does not look: on an older kernel the update goes in and new terminals do not op
 ### Fixed
 
 - A new terminal could fail to open on a busy machine, about once in several thousand.
+- With one app open in two tabs, a request or a download could go over the other tab's connection.
+- An app that takes the focus again by itself is no longer closed for it.
+- What is typed right after an app opens goes to the app, without a click first.
+- In Safari, an app opened for the first time could stay blocked after a reload.
 - On a phone, the keyboard resizes a terminal once as it opens and once as it closes.
 - In Chrome, a terminal could open deaf to a pinch or a drag until it was pressed.
 - Enter held on Open no longer goes on into the app or terminal it opens.
