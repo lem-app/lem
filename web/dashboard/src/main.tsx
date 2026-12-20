@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { readConfig } from './lib/config';
 import { IconDefaults } from './lib/icons';
+import { keyboardReadout } from './lib/keyboard-readout';
 import { lockRoot } from './lib/root-lock';
 import { captureTabOpen } from './lib/own-tab';
 import { captureInvitation, tabStorage } from './lib/sharing';
@@ -16,6 +17,8 @@ captureTabOpen(location, history);
 
 // Safari's keyboard and touches left the page offset and pannable on an iPad.
 lockRoot();
+// Read before the router changes the address.
+keyboardReadout();
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
