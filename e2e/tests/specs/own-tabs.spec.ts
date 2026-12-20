@@ -174,9 +174,15 @@ async function stopSharing(owner: Page, r: Res): Promise<void> {
   await (await paneMenuItem(owner, r, 'Stop sharing')).click();
 }
 
+// A resource's own tab holds no browser key, so it connects to nothing: the flows that need it to
+// wait for own tabs with browser keys, and the describe after them shows the refusal.
+const NO_KEY = 'own tabs connect to nothing until they work with browser keys';
+const NO_KEY_TAB = "This tab can't connect on its own. Open it from your Lem dashboard.";
+
 test.describe('own tabs on (cross-site lanes)', () => {
   test.skip(!OWN_TABS, OFF);
   test.skip(({ browserName }) => browserName === 'webkit', WEBKIT_SWAP);
+  test.fixme(true, NO_KEY);
 
   test('the owner opens a terminal in its own tab from the Workspace, types, and reads its output', async ({ people: { owner } }) => {
     const a = await machineId(owner, 'a');
@@ -720,6 +726,40 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await pc.screenshot({ path: test.info().outputPath('tab-bar-390.png') });
     expect(fromC, "the tab's dialog called the dashboard's cookie origin").toEqual([]);
     await pc.close();
+  });
+});
+
+test.describe('own tabs while a tab holds no browser key (cross-site lanes)', () => {
+  test.skip(!OWN_TABS, OFF);
+  test.skip(({ browserName }) => browserName === 'webkit', WEBKIT_SWAP);
+
+  test('a terminal opened in its own tab says it cannot connect on its own, and nothing connects', async ({ people: { owner } }) => {
+    const a = await machineId(owner, 'a');
+    const r = await createTerminal(owner, a, uniq('nokey'));
+    const item = await ownTabItem(owner, r);
+    await expect(item).toBeEnabled({ timeout: 15_000 });
+    const asked = watchRequests(owner.context());
+    const opened = owner.context().waitForEvent('page');
+    await item.click();
+    const p = await opened;
+    await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 45_000 });
+    expect(new URL(p.url()).origin, "the tab is not on r's own t host").toBe(await tabOriginOf(owner, r));
+    await expect(p.getByTestId('tab-down-text')).toHaveText(NO_KEY_TAB, { timeout: 45_000 });
+    await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'failed');
+    await expect(p.getByTestId('tab-down').getByRole('button', { name: 'Reconnect' })).toHaveCount(0);
+    await sleep(2000);
+    const fromTab = asked.filter((q) => {
+      try {
+        return q.frame().page() === p;
+      } catch {
+        return false;
+      }
+    });
+    expect(
+      fromTab.filter((q) => q.method() === 'POST' && (q.url() === `${D}/v1/connections` || new URL(q.url()).pathname === '/__lem/tab/connections')).map((q) => q.url()),
+      'the tab asked for a connection',
+    ).toEqual([]);
+    await expect(p.getByTestId('tab-status'), 'the tab connected later').toHaveAttribute('data-status', 'failed');
   });
 });
 

@@ -193,6 +193,8 @@ func TestICERestartAnswerMustCarryTheCertificate(t *testing.T) {
 var fpLine = regexp.MustCompile(`a=fingerprint:sha-256 [0-9A-Fa-f:]+`)
 
 func TestICERestartOrphanEndsWithItsShare(t *testing.T) {
+	// A guest's connection is refused while guests hold no browser key (TestGuestIsRefused).
+	t.Skip(guestsRefused)
 	setup(t)
 	owner := NewBrowser(t, top)
 	owner.Login(alice)

@@ -23,6 +23,21 @@ default shortens them. Only durations and sizes depend on it, never which tests 
 Under CI the Playwright suites retry a failed test once; one that passes only on its retry fails
 the run except in the merge queue and on main ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
+### Browsers
+
+A machine admits only browsers on the roster a person approved in its terminal, and a roster
+holds 32 browsers. So each person signing in is one fixed browser for the whole run: its key and
+roster come from [`devseed/`](devseed/main.go) (built into the Playwright image; the probe derives
+the same ones), and every Playwright context is seeded with them, and with the machine keys pinned
+so far, before a test's pages load ([`tests/lib/device.ts`](tests/lib/device.ts)). The enroll
+phase links the machines to alice's browser through the Link this machine dialog: machine a at a
+terminal with the fingerprint typed, b and c with `lem approve --expect-key`. It writes the pins to
+`/logs/device-pins.json`; a lane without that phase has the probe link the machines itself. Only
+[`browsers.spec.ts`](tests/specs/browsers.spec.ts) adds a browser of its own, one a lane.
+
+Guests and a resource's own tab hold no browser key and connect to nothing for now: the specs and
+probe tests that need them are parked, each with one test that it fails closed.
+
 ### Machines
 
 What [`userd/`](userd/main.go), the stand-in for `systemd --user`, does

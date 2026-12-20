@@ -29,7 +29,6 @@ import (
 
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -627,13 +626,11 @@ func (c *Conn) signal() *Signal {
 	return c.s
 }
 
-// The machine keys this process pinned, by machine id, and its one browser key. Nothing fills
-// the pins yet: the stack's machines have to be linked (lem approve) before a probe connects.
+// The machine keys this process pinned, by machine id: from the link ceremony (LinkMachine) or
+// the enroll phase's pins file (LoadPins).
 var (
 	pinMu sync.Mutex
 	pins  = map[string]protocol.MachineKeys{}
-	// One key for the process, as a browser profile has one.
-	Device = devicetest.New()
 )
 
 // Pin records a machine's key as a ceremony gave it.
@@ -670,11 +667,12 @@ func (c *Conn) proven(answerSDP string) *wire.BrowserConnectionAnswer {
 	if strings.HasPrefix(c.Resource, "app_") {
 		act = protocol.ActAppOpen
 	}
-	ev := Device.Sign(protocol.DeviceProof{
+	d := DeviceOf(c.signal().b.Sub)
+	ev := d.Sign(protocol.DeviceProof{
 		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: max(pin.KeyVersion, 1),
 		PermitHash: sha256.Sum256([]byte(c.Permit)), Resource: c.Resource, Action: act,
-		HostFingerprint: c.fpH, BrowserFingerprint: c.fp, Device: Device.ID,
-		RosterSeq: Device.Head.Seq, RosterHead: Device.Head.Hash,
+		HostFingerprint: c.fpH, BrowserFingerprint: c.fp, Device: d.ID,
+		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash,
 	})
 	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answerSDP,
 		DK: protocol.EncodeBase64URL(ev.Device[:]), DP: protocol.EncodeBase64URL(ev.Signature),

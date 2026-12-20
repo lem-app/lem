@@ -2,11 +2,15 @@
 // Copyright (c) 2025 Lem
 
 // Machine a enrols interactively (the harness types its yes), b and c
-// unattended (c behind its NAT). Every later spec uses them.
+// unattended (c behind its NAT). Then each is linked to alice's one browser of
+// the run (lib/device.ts) through the Link this machine dialog: a by a person at
+// its terminal typing the fingerprint the dialog shows, b and c by lem approve
+// --expect-key. Every later spec uses them, with the pins this writes.
 
 import { appendFileSync, closeSync, constants, openSync, writeSync } from 'node:fs';
 import { test, expect } from '../lib/fixtures.ts';
-import { D, ENROLL_SESSION, MACHINES, log, machines, signIn, type MachineName } from '../lib/lem.ts';
+import { knownUsers, pinsOf, savePins, seedOf } from '../lib/device.ts';
+import { D, ENROLL_SESSION, MACHINES, ask, log, machineId, machines, signIn, type MachineName } from '../lib/lem.ts';
 
 function enrollCode(m: MachineName): { code: string; fingerprint: string; host: string } {
   const s = log(`${m}-enroll.log`);
@@ -54,6 +58,42 @@ test('the machines enrol: approved on the dashboard showing name and key fingerp
   await page.goto(D);
   const list = page.getByRole('list', { name: 'Machines' });
   for (const m of [MACHINES.a, MACHINES.b, MACHINES.c]) await expect(list.getByRole('listitem').filter({ hasText: m })).toContainText('online');
+
+  const alice = seedOf('alice');
+  const me = knownUsers().alice;
+  expect(me, 'the sign-in learnt alice\'s user id').toBeTruthy();
+  for (const m of ['a', 'b', 'c'] as const) {
+    await page.goto(`${D}/machines/${await machineId(page, m)}`);
+    await page.getByRole('button', { name: 'Link this machine' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Link this machine' });
+    const line = dialog.getByText(/^lem approve lem1_/);
+    await expect(line).toBeVisible();
+    const token = /lem1_[A-Za-z0-9_-]+/.exec((await line.textContent()) ?? '')?.[0] ?? '';
+    await expect(dialog.getByTestId('this-browser')).toContainText(alice.fingerprint);
+    const host = log(`${m}-hostname`).replace('machine hostname:', '').trim();
+    if (m === 'a') {
+      await ask(`approve-tty a ${token}`);
+      await expect.poll(() => log('a-approve-tty.log'), { timeout: 60_000 }).toContain('Type the fingerprint Lem shows in your browser');
+      await expect(dialog.getByRole('status').filter({ hasText: 'Machine:' })).toContainText(`Machine: ${host}`);
+      const shown = /([A-Z2-7]{4}(?:-[A-Z2-7]{4})+)\s*$/.exec((await dialog.getByTestId('this-browser').textContent()) ?? '')?.[1] ?? '';
+      expect(shown, 'the dialog shows the run\'s browser').toBe(alice.fingerprint);
+      const fd = openSync('/logs/a-approve.answer', constants.O_WRONLY);
+      writeSync(fd, `${shown}\n`);
+      closeSync(fd);
+      await expect.poll(() => log('a-approve-tty.log'), { timeout: 60_000 }).toContain('It can open this machine now.');
+    } else {
+      await ask(`approve ${m} ${alice.dk} ${token}`, 180_000);
+      await expect(dialog.getByRole('status').filter({ hasText: 'Machine:' })).toContainText(`Machine: ${host}`);
+      expect(log(`${m}-approve.log`)).toContain('It can open this machine now.');
+    }
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Link this machine' })).toHaveCount(0);
+  }
+  const pins = (await pinsOf(page)).filter((p) => p.user === me);
+  expect(pins.map((p) => p.hostname).sort()).toEqual([MACHINES.a, MACHINES.b, MACHINES.c]);
+  savePins(pins);
+  await page.goto(D);
   appendFileSync('/logs/enrolled', `${Date.now()}\n`);
   // This session approves again in the revoke phase, by then past the
   // 10-minute re-authentication window.

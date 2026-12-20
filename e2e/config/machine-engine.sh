@@ -12,6 +12,10 @@
 #                       the FIFO /logs/<M>-enroll.answer, where the harness
 #                       types the person's "yes" after reading the approver
 #   ENROLL=unattended   lem enroll --expect-issuer --expect-account
+#
+# An enrolled engine admits no browser until lem approve has run here: the
+# harness runs it in this container when a test asks (scripts/e2e.sh,
+# "approve" and "approve-tty"), with the line a signed-in page shows.
 set -euo pipefail
 : "${MACHINE:?}" "${ENROLL:?}" "${CP:?}"
 log=/logs/${MACHINE}-enroll.log

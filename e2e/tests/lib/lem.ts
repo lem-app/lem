@@ -3,6 +3,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
+import { knownUsers, rememberUser, seedContext } from './device.ts';
 import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
@@ -271,6 +272,17 @@ export async function openSettings(page: Page): Promise<void> {
 }
 
 export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
+  await signInOnce(page, who, returnTo, provider);
+  if (knownUsers()[who] !== undefined) return;
+  // A person's first sign-in of the run: this context could not be their browser before their
+  // user id was known (lib/device.ts), so it becomes it now, and the page loads it.
+  rememberUser(who, (await me(page)).user.id);
+  await seedContext(page.context(), { again: true });
+  await page.reload();
+  await expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
+}
+
+async function signInOnce(page: Page, who: Person | 'alice-gh', returnTo: string, provider: ProviderName): Promise<void> {
   // The workspace lives on the CP and outlives the browser, so the first sign-in of each
   // attempt empties it from Home, where nothing of it connects; later ones keep it.
   const attempt = `${test.info().testId}:${test.info().retry}`;

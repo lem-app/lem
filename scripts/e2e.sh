@@ -276,6 +276,36 @@ serve_requests() {
             "${COMPOSE[@]}" exec -T dns sh -c 'cat >/logs/control-meter.log.tmp && mv /logs/control-meter.log.tmp /logs/control-meter.log'; then
             res=ok
           else res="failed"; fi ;;
+        "approve "[abc]" "*)
+          # The machine runs the line a signed-in page's Link this machine dialog shows, for
+          # the browser whose whole key is given; that page answers while it waits.
+          say "asked: ${action%% lem1_*} lem1_..."
+          read -r _ m key token <<<"$action"
+          if [[ $key =~ ^[A-Za-z0-9_-]{43}$ && $token =~ ^lem1_[A-Za-z0-9_-]{43}$ ]] &&
+            "${COMPOSE[@]}" exec -T "$m-engine" sh -c 'timeout 150 lem approve --expect-key "$1" "$2" >>"/logs/$3-approve.log" 2>&1' \
+              sh "$key" "$token" "$m"; then res=ok; else res="failed"; fi ;;
+        "approve-tty "[abc]" "*)
+          # As a person would: on a terminal (script(1)), its output in /logs/<M>-approve-tty.log
+          # and its input from the FIFO /logs/<M>-approve.answer, where the test types the
+          # fingerprint the page shows. Answered once it started: it waits for the page and the
+          # fingerprint.
+          say "asked: ${action%% lem1_*} lem1_..."
+          read -r _ m token <<<"$action"
+          if [[ $token =~ ^lem1_[A-Za-z0-9_-]{43}$ ]]; then
+            "${COMPOSE[@]}" exec -T "$m-engine" sh -c '
+              f=/logs/$1-approve.answer l=/logs/$1-approve-tty.log
+              rm -f "$f" "$l" && mkfifo -m 0622 "$f" || exit 1
+              exec 3<>"$f"
+              timeout 300 script -qfec "lem approve $2" "$l" <"$f" >/dev/null' sh "$m" "$token" >/dev/null 2>&1 &
+            res=ok
+          else res="failed"; fi ;;
+        "status "[abc])
+          # What `lem status` says on the machine, into the logs volume.
+          say "asked: $action"
+          m="${action#status }"
+          if "${COMPOSE[@]}" exec -T "$m-engine" sh -c 'lem status >"/logs/$1-status.log.tmp" 2>&1; mv "/logs/$1-status.log.tmp" "/logs/$1-status.log"' sh "$m"; then
+            res=ok
+          else res="failed"; fi ;;
         "reenrol b-engine")
           # The state directory moved aside, as lem install does when the person says yes.
           say "asked: $action"

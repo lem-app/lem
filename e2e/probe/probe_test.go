@@ -40,6 +40,7 @@ var (
 		aliceID   string
 		machines  map[string]string
 		enrollErr string
+		linkErr   string
 	}
 )
 
@@ -118,6 +119,47 @@ func setup(t *testing.T) {
 	if world.alice == nil || len(world.machines) != len(machineNames()) {
 		t.Fatal("setup did not complete")
 	}
+	linkOnce.Do(func() { world.linkErr = linkMachines(t) })
+	if world.linkErr != "" {
+		t.Fatal(world.linkErr)
+	}
+}
+
+var linkOnce sync.Once
+
+// A machine admits only browsers a person approved at its terminal: the machines the enroll
+// phase linked to alice's browser of the run are in its pins file; any other is linked here, as
+// in a lane without that phase. The bundle's world has no harness to run lem approve, and its
+// tests open no connection.
+func linkMachines(t *testing.T) string {
+	if os.Getenv("LEM_E2E_BUNDLE") != "" {
+		return ""
+	}
+	rows, err := top.LoadPins()
+	if err != nil {
+		return err.Error()
+	}
+	b := aliceFor(t)
+	linked := false
+	for _, name := range machineNames() {
+		if Pinned(world.machines[name]) {
+			continue
+		}
+		row, err := b.LinkMachine(name)
+		if err != nil {
+			return fmt.Sprintf("linking machine %s: %v", name, err)
+		}
+		rows, linked = append(rows, row), true
+	}
+	// Written only when this process linked one: the enroll phase's file belongs to the browser
+	// suite's user, which the sticky log volume keeps this one from replacing.
+	if !linked {
+		return ""
+	}
+	if err := top.SavePins(rows); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // The bundle's world (deploy/test/world.yaml) has no machine c.
