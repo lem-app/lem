@@ -277,7 +277,7 @@ serve_requests() {
             res=ok
           else res="failed"; fi ;;
         "reenrol b-engine")
-          # The state directory moved aside, as ErrRevoked tells the user.
+          # The state directory moved aside, as lem install does when the person says yes.
           say "asked: $action"
           if "${COMPOSE[@]}" exec -T b-engine sh -c 'mv "$XDG_STATE_HOME/lem" "$XDG_STATE_HOME/lem.removed"' &&
             "${COMPOSE[@]}" restart b-engine >/dev/null 2>&1; then res=ok; else res="failed"; fi ;;

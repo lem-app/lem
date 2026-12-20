@@ -40,7 +40,16 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]")
 		return 2
 	}
-	origin, line, err := enrollOrigin(*cp)
+	layout := layoutFrom(environment())
+	kept := ""
+	if *cp == "" {
+		var err error
+		if kept, err = install.ReconnectTo(layout); err != nil {
+			printRefusal(stderr, "lem enroll: ", err)
+			return 1
+		}
+	}
+	origin, line, err := enrollOrigin(*cp, kept)
 	if err != nil {
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 2
@@ -61,6 +70,9 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case errors.Is(err, enroll.ErrNeedExpect):
 		fmt.Fprintln(stderr, "lem enroll: no terminal to confirm the approver on: run it in a terminal, or pass both --expect-issuer and --expect-account")
 		return 2
+	case errors.Is(err, enroll.ErrRevokedState):
+		sayTo(stderr, "lem enroll: this machine was removed by its owner. %s\n", reconnectHow(*cp))
+		return 1
 	case errors.Is(err, enroll.ErrDeclined):
 		fmt.Fprintln(stderr, "lem enroll: nothing was enrolled: the account that approved this machine's code was not accepted here.")
 		fmt.Fprintln(stderr, "  If you did not approve the code yourself, someone else saw it: do not try again until you know who.")
@@ -69,7 +81,10 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem enroll: %v\n", err)
 		return 1
 	}
-	sayTo(stdout, "%s\n", afterEnroll(layoutFrom(environment())))
+	if err := install.ForgetReconnect(layout); err != nil {
+		sayTo(stderr, "lem enroll: note: %v\n", err)
+	}
+	sayTo(stdout, "%s\n", afterEnroll(layout))
 	return 0
 }
 
@@ -121,7 +136,19 @@ func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account
 	}
 }
 
-func enrollOrigin(cp string) (origin, line string, err error) {
+// On one line: it goes to a log and to lem status too.
+func reconnectHow(cp string) string {
+	return "To connect it again as a new machine, run this in a terminal and answer yes: " + install.InstallLine(runningVersion(), cp, "")
+}
+
+// kept is the control plane of a machine being connected again, for when cp names none.
+func enrollOrigin(cp, kept string) (origin, line string, err error) {
+	if cp == "" && kept != "" {
+		if kept, err = cpFlag(kept); err != nil {
+			return "", "", fmt.Errorf("the control plane kept from before this machine was removed is unusable, name one: %w", err)
+		}
+		return kept, "Enrolling this machine to " + kept + ", kept from before it was removed (for another control plane, stop and pass --cp https://<yours>).", nil
+	}
 	if cp == "" {
 		return enroll.DefaultCPOrigin, "Enrolling this machine to " + enroll.DefaultCPOrigin +
 			", the hosted service (the default: for your own control plane, stop and pass --cp https://<yours>).", nil

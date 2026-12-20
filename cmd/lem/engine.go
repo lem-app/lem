@@ -60,7 +60,7 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "%v", err)
 		return 1
 	} else if revoked {
-		say(logger, "%v (state directory %s)", host.ErrRevoked, dir.Path())
+		say(logger, "%v (state directory %s). %s", host.ErrRevoked, dir.Path(), reconnectHow(""))
 		return exitRevoked
 	}
 	key, err := dir.LoadKey()
@@ -239,7 +239,7 @@ func runStatus(stdout, stderr io.Writer) int {
 		sayTo(stdout, "  key:            %s\n", key.Fingerprint())
 	}
 	if revoked, _ := dir.Revoked(); revoked {
-		sayTo(stdout, "  REMOVED by its owner: %v\n", host.ErrRevoked)
+		sayTo(stdout, "  REMOVED by its owner. %s\n", reconnectHow(""))
 	}
 	st, err := dir.LoadStatus()
 	switch {

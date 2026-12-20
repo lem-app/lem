@@ -16,5 +16,3 @@ const fread = 0x1
 
 // Typed-ahead input must not answer a prompt. BSD has TIOCFLUSH where Linux has TCFLSH.
 func flushInput(f *os.File) { _ = unix.IoctlSetPointerInt(int(f.Fd()), unix.TIOCFLUSH, fread) }
-
-func sameTerminal(_, _ *os.File) bool { return false }

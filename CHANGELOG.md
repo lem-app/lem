@@ -42,6 +42,9 @@ does not look: on an older kernel the update goes in and new terminals do not op
 - Enter held on Open no longer goes on into the app or terminal it opens.
 - A link to another port starts the wait of the Add button again, so a press meant for the first
   port does not add the second.
+- A machine removed in the dashboard can be connected again: run the install line in a terminal and
+  answer yes. It becomes a new machine on the same control plane; the old state is kept aside.
+- macOS: `lem uninstall` and `lem update` ask their questions instead of taking them as a no.
 
 ## [0.2.2] - 2026-12-19
 

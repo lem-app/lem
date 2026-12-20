@@ -88,7 +88,7 @@ func TestInstallCommands(t *testing.T) {
 	if code, _, stderr := lemWith(d, "update"); code != 1 || !strings.Contains(stderr, "--from DIR") {
 		t.Fatalf("update without --from: %d %q", code, stderr)
 	}
-	if code, _, stderr := lemWith(d, "uninstall"); code != 1 || !strings.Contains(stderr, "not uninstalled") {
+	if code, _, stderr := lemWith(d, "uninstall"); code != 1 || !strings.Contains(stderr, "not uninstalled: there is no terminal here to ask on") || !strings.Contains(stderr, "lem uninstall --yes") {
 		t.Fatalf("uninstall unattended without --yes: %d %q", code, stderr)
 	}
 	if code, _, stderr := lemWith(d, "uninstall", "--yes"); code != 0 {

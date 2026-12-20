@@ -71,14 +71,26 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	s.tmuxNotice()
-	if err := s.resume(f); err != nil {
+	v := rel.Manifest.Version.String()
+	err = s.resume(f)
+	if err == nil && in.revokedOnDisk() {
+		// Before anything is put in place: on a no, nothing changed.
+		err = refuse(ErrRevoked, removedWhat, ReconnectHow(v, opt.CP, opt.CAFile))
+		if in.Layout.darwin() {
+			u, serr := in.Systemd.Show(ctx, plistEngine)
+			if serr != nil {
+				return serr
+			}
+			s.engineWasOff = s.engineOff(u)
+		}
+	}
+	if err = s.offerReconnect(err, opt, v); err != nil {
 		return err
 	}
 	cur, err := s.versionLink(currentLink)
 	if err != nil {
 		return err
 	}
-	v := rel.Manifest.Version.String()
 	force := false
 	if opt.Force {
 		if force, err = in.Prompt.Confirm("Replace unit files you changed with the release's?"); err != nil {
@@ -90,7 +102,12 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		if err := s.update(rel, opt.From, f, updateFlags{
 			allowDowngrade: opt.AllowDowngrade, acceptFormat: opt.AcceptFormatChange, ca: ca, force: force,
 		}); err != nil {
-			return err
+			if now, lerr := s.versionLink(currentLink); lerr != nil || now != v {
+				return err // rolled back: this run's version is not the one to go on with
+			}
+			if err = s.offerReconnect(err, opt, v); err != nil {
+				return err
+			}
 		}
 	} else {
 		st, err := s.stage(rel, opt.From)
@@ -141,15 +158,15 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	if err := s.in.step("units placed"); err != nil {
 		return err
 	}
-	if err := s.enrollStep(opt); err != nil {
-		return err
-	}
-	if _, _, err := s.retireLegacy(); err != nil {
-		return err
-	}
-	off, err := s.startEngine(v, engineUnitChanged)
+	off, err := s.enrollAndStart(opt, v, engineUnitChanged)
 	if err != nil {
-		return err
+		// The engine may be the first to hear of the removal. The second time round it is not asked.
+		if err = s.offerReconnect(err, opt, v); err != nil {
+			return err
+		}
+		if off, err = s.enrollAndStart(opt, v, false); err != nil {
+			return err
+		}
 	}
 	s.forgetLegacyOn()
 	if !off {
@@ -172,6 +189,16 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	in.say("Lem %s is installed and running. lem status shows the machine.", v)
 	in.pathNote()
 	return nil
+}
+
+func (s *session) enrollAndStart(opt InstallOptions, v string, unitChanged bool) (off bool, err error) {
+	if err := s.enrollStep(opt); err != nil {
+		return false, err
+	}
+	if _, _, err := s.retireLegacy(); err != nil {
+		return false, err
+	}
+	return s.startEngine(v, unitChanged)
 }
 
 func (s *session) binLink() error {
@@ -220,18 +247,32 @@ func (s *session) putCA(ca []byte) error {
 // An existing enrollment always wins over the default control plane.
 func (s *session) enrollStep(opt InstallOptions) error {
 	in := s.in
+	if s.reconnect {
+		if err := s.setAside(opt.CP); err != nil {
+			return err
+		}
+	}
 	have, err := in.enrolledTo()
 	if err != nil {
 		return err
 	}
 	if have != "" {
+		s.forgetReconnect()
 		in.say("enrolled to %s", have)
 		return nil
 	}
-	cp := opt.CP
+	cp, def := opt.CP, in.DefaultCP
+	if cp == "" {
+		if cp, err = ReconnectTo(in.Layout); err != nil {
+			return err
+		}
+		if cp != "" {
+			def = cp
+		}
+	}
 	if opt.NoEnroll {
 		return refuse(ErrEnrollPending, "Lem is installed, not enrolled (--no-enroll); Lem Engine starts once this machine is enrolled.",
-			"To enrol it and start Lem, run in a terminal (without --cp it enrols to "+defaultCPHint(in.DefaultCP)+"):\n\n    "+s.resumeCommand(opt, "")+"\n")
+			"To enrol it and start Lem, run in a terminal (without --cp it enrols to "+defaultCPHint(def)+"):\n\n    "+s.resumeCommand(opt, "")+"\n")
 	}
 	switch {
 	case cp != "":
@@ -269,7 +310,11 @@ func (s *session) enrollStep(opt InstallOptions) error {
 		return refuse(ErrEnrollFailed, "Lem is installed, but enrolling this machine failed: "+err.Error(),
 			"To try again, run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
 	}
-	return s.in.step("enrolled")
+	if err := s.in.step("enrolled"); err != nil {
+		return err
+	}
+	s.forgetReconnect()
+	return nil
 }
 
 // A later run may remove the staging directory the resume command names; then the way on is the
@@ -281,12 +326,13 @@ func (in *Installer) stagingGone(opt InstallOptions) error {
 	if _, err := os.Lstat(opt.From); !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	line := "curl -fsSL https://lem.gg/install.sh | sh"
-	if opt.CP != "" {
-		line += " -s -- --cp " + shellQuote(opt.CP)
+	cur := ""
+	if d, err := openDir(in.Layout.Lib()); err == nil {
+		cur, _, _ = d.readlink(currentLink)
+		d.close()
 	}
 	return refuse(ErrLayout, "the release directory "+opt.From+" is gone: a later lem install or install.sh run removed it",
-		"run the install line again, which fetches and verifies the release afresh:\n\n    "+line+"\n")
+		"run the install line again, which fetches and verifies the release afresh:\n\n    "+InstallLine(cur, opt.CP, opt.CAFile)+"\n")
 }
 
 // lem by absolute path: ~/.local/bin may not be on PATH yet.

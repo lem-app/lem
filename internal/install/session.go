@@ -63,6 +63,10 @@ type session struct {
 	lock    *os.File
 	rec     *record
 	offSaid bool
+	// The person said yes to connecting a removed machine again (reconnect.go).
+	reconnect bool
+	// With reconnect: the engine was off in Login Items before this run touched it.
+	engineWasOff bool
 	// tmuxFor's, resolved once per run.
 	tmux           string
 	tmuxNoticeSaid bool

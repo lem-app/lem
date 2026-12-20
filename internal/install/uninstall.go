@@ -54,12 +54,15 @@ func (in *Installer) Uninstall(ctx context.Context, opt UninstallOptions) error 
 	}
 	in.say("%s", warning)
 	if !opt.Yes {
+		if !in.Prompt.Interactive() {
+			return refuse(ErrNotConfirmed, "not uninstalled: there is no terminal here to ask on", "to uninstall without a terminal: lem uninstall --yes")
+		}
 		ok, err := in.Prompt.Confirm("Uninstall Lem?")
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return refuse(ErrNotConfirmed, "not uninstalled", "to uninstall without a terminal: lem uninstall --yes")
+			return refuse(ErrNotConfirmed, "not uninstalled", "")
 		}
 	}
 	purge := false
@@ -245,6 +248,7 @@ func (s *session) removeAll() (kept int, err error) {
 	}
 	s.removeLegacyMarker()
 	s.forgetLegacyOn()
+	s.forgetReconnect()
 	// The engine wrote it, so it has no recorded hash.
 	if st, ok, _ := s.lib.lstat(stoppedName); ok && st.Mode&unix.S_IFMT == unix.S_IFREG {
 		if err := s.lib.unlink(stoppedName); err != nil {

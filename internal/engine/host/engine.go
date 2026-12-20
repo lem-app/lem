@@ -22,7 +22,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-var ErrRevoked = errors.New("this machine was removed by its owner; to use it again, move the state directory aside and run lem enroll")
+var ErrRevoked = errors.New("this machine was removed by its owner")
 
 type Config struct {
 	Dir           *devstate.Dir

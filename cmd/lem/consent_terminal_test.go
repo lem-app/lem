@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -117,6 +118,44 @@ func TestConsoleSource(t *testing.T) {
 	if f, err := openControllingTTY(); err == nil {
 		_ = f.Close()
 		t.Fatal("a test binary opened /dev/tty")
+	}
+}
+
+// Two opens of one terminal, as a shell gives a program, for a command that may not open /dev/tty.
+// The name is what the macOS job selects its tests by.
+func TestOneTerminalIsAConsoleOnDarwinToo(t *testing.T) {
+	open := func() (*os.File, *os.File) {
+		m, s, err := pty.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Close(); _ = s.Close() })
+		return m, s
+	}
+	_, tty := open()
+	_, other := open()
+	fd, err := syscall.Dup(int(tty.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := os.NewFile(uintptr(fd), "tty")
+	t.Cleanup(func() { _ = again.Close() })
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = null.Close() })
+	for _, cmd := range []string{"uninstall", "update"} {
+		if c := openConsole(tty, again, ttyOpenerFor(cmd)); !c.interactive {
+			t.Errorf("lem %s at a terminal asks nothing", cmd)
+		}
+		for what, f := range map[string][2]*os.File{
+			"two terminals": {tty, other}, "</dev/null": {null, tty}, ">/dev/null": {tty, null}, "/dev/null twice": {null, null},
+		} {
+			if c := openConsole(f[0], f[1], ttyOpenerFor(cmd)); c.interactive {
+				t.Errorf("lem %s, %s: taken for a person at a terminal", cmd, what)
+			}
+		}
 	}
 }
 
@@ -424,6 +463,41 @@ func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 	}
 	if !strings.Contains(out, "curl -fsSL https://lem.gg/install.sh | sh") {
 		t.Fatalf("after enrolling an uninstalled machine: %q", out)
+	}
+}
+
+// After a reconnection that was not finished, a bare lem enroll goes to the machine's own control plane.
+func TestEnrollUsesTheKeptControlPlane(t *testing.T) {
+	stateHome(t)
+	cp := newFakeEnrollCP(t)
+	lib := layoutFrom(environment()).Lib()
+	if err := os.MkdirAll(lib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(lib, "reconnect-to")
+	if err := os.Symlink("elsewhere", kept); err != nil {
+		t.Fatal(err)
+	}
+	enrollIt := func() (int, string, string) {
+		master, tty := newPTY(t)
+		person(t, master, "yes")
+		return lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return tty, nil })
+	}
+	if code, out, stderr := enrollIt(); code != 1 || !strings.Contains(stderr, "--cp") || strings.Contains(out, "Enrolling") {
+		t.Fatalf("unreadable: exit %d\n%s\n%s", code, out, stderr)
+	}
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte(cp.srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := enrollIt()
+	if dec, _ := cp.got(); code != 0 || len(dec) != 1 || !strings.Contains(out, "Enrolling this machine to "+cp.srv.URL+", kept from before it was removed") {
+		t.Fatalf("exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	}
+	if _, err := os.Lstat(kept); err == nil {
+		t.Fatal("still kept once enrolled: a later enrollment would go there")
 	}
 }
 

@@ -68,6 +68,7 @@ type Systemd struct {
 	LingerOn          bool
 	LingerErr         error
 	KillHard          bool
+	Unstoppable       map[string]bool
 	OnStop            func(version string)
 	Calls             []string
 	Transient         [][]string
@@ -126,6 +127,9 @@ func (s *Systemd) DisableNow(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.call("disable --now %s", name)
+	if s.Unstoppable[name] {
+		return fmt.Errorf("stopping %s timed out", name)
+	}
 	s.u(name).enabled = false
 	s.stop(name)
 	return nil
@@ -163,6 +167,9 @@ func (s *Systemd) Stop(_ context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.call("stop %s", name)
+	if s.Unstoppable[name] {
+		return fmt.Errorf("stopping %s timed out", name)
+	}
 	s.stop(name)
 	if s.Launchd {
 		s.u(name).enabled = false
