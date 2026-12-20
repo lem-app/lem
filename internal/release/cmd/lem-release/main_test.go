@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/release"
 	"github.com/lem-app/lem/internal/release/releasetest"
 )
@@ -226,5 +227,30 @@ func TestManifestChecksTheTarballs(t *testing.T) {
 	}
 	if _, err := build(tmpl.Engine, releasetest.ELF("amd64", "lem")); !errors.Is(err, release.ErrArchive) {
 		t.Errorf("an amd64 binary in the arm64 tarball: %v", err)
+	}
+}
+
+// The release build writes the list the control plane's own code makes of the same directories.
+func TestServedWritesTheControlPlanesList(t *testing.T) {
+	dash, rt, out := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "served-manifest.txt")
+	for p, body := range map[string]string{filepath.Join(dash, "index.html"): "__BB_BUILD__",
+		filepath.Join(rt, "term.html"): "term", filepath.Join(rt, "term.js"): "// term"} {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run([]string{"served", "-dashboard", dash, "-runtime", rt, "-o", out}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := serve.ReleaseManifest(dash, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) || !strings.Contains(string(got), " r:/__bb/term runtime/term.html spliced\n") {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }

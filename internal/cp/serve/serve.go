@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"html"
 	"io/fs"
-	"mime"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -65,11 +65,28 @@ type Server struct {
 	dashCSP string
 	frameD  string
 	splice  *strings.Replacer
+	// The list ManifestPath serves, nil when there is none.
+	manifest []byte
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
 
 func New(o Options) (*Server, error) {
+	s, err := newServer(o)
+	if err != nil {
+		return nil, err
+	}
+	if o.DashboardDir != "" && o.RuntimeDir != "" {
+		var err error
+		if s.manifest, err = s.deployedManifest(); err != nil {
+			// Served all the same: a checker is told there is no list, and the log says why.
+			slog.Warn("serve: no list of what is served at "+ManifestPath, "err", err)
+		}
+	}
+	return s, nil
+}
+
+func newServer(o Options) (*Server, error) {
 	s := &Server{o: o, runtime: map[string][]byte{}, gz: map[string][]byte{}, frameD: o.PublicOrigin}
 	if o.RuntimeDir != "" {
 		if err := s.loadRuntime(); err != nil {
@@ -95,36 +112,11 @@ func New(o Options) (*Server, error) {
 }
 
 func (s *Server) loadRuntime() error {
-	h := sha256.New()
-	var names []string
-	files := map[string][]byte{}
-	err := filepath.WalkDir(s.o.RuntimeDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(s.o.RuntimeDir, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "test" || rel == "plugins" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !runtimeExt[path.Ext(rel)] || strings.HasSuffix(rel, ".d.ts") {
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		files[rel] = b
-		names = append(names, rel)
-		return nil
-	})
+	files, names, err := readRuntime(s.o.RuntimeDir)
 	if err != nil {
-		return fmt.Errorf("serve: runtime: %w", err)
+		return err
 	}
-	sort.Strings(names)
+	h := sha256.New()
 	for _, n := range names {
 		fmt.Fprintf(h, "%s\x00%d\x00", n, len(files[n]))
 		h.Write(files[n])
@@ -159,8 +151,51 @@ func (s *Server) loadRuntime() error {
 	return nil
 }
 
+// The files of a runtime directory the server loads, by their slash-separated names, sorted.
+func readRuntime(dir string) (map[string][]byte, []string, error) {
+	var names []string
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "test" || rel == "plugins" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !runtimeExt[path.Ext(rel)] || strings.HasSuffix(rel, ".d.ts") {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files[rel] = b
+		names = append(names, rel)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("serve: runtime: %w", err)
+	}
+	sort.Strings(names)
+	return files, names, nil
+}
+
 // Every value is validated configuration, so none needs escaping in HTML or a JS string.
 func (s *Server) replacer() *strings.Replacer {
+	var args []string
+	for _, v := range s.vars() {
+		args = append(args, v[0], v[1])
+	}
+	return strings.NewReplacer(args...)
+}
+
+// The placeholders and what is spliced in for each, in the order the manifest names them.
+func (s *Server) vars() [][2]string {
 	port := ""
 	if s.o.Port != 0 {
 		port = strconv.Itoa(s.o.Port)
@@ -169,11 +204,11 @@ func (s *Server) replacer() *strings.Replacer {
 	if s.o.OwnTab {
 		ownTab = "on"
 	}
-	return strings.NewReplacer("__BB_BUILD__", s.build, "__BB_FILES__", s.files, "__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin,
-		"__LEM_ORIGIN_SUFFIX__", s.o.Suffix, "__LEM_ORIGIN_PORT__", port, "__LEM_OWN_TAB__", ownTab,
-		"__LEM_PROVIDERS__", providersAttr(s.o.Providers),
-		"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin)),
-		"__LEM_SITE__", Site(s.o.PublicOrigin), "__LEM_STAGING__", html.EscapeString(s.o.Staging))
+	return [][2]string{{"__BB_BUILD__", s.build}, {"__BB_FILES__", s.files}, {"__LEM_PUBLIC_ORIGIN__", s.o.PublicOrigin},
+		{"__LEM_ORIGIN_SUFFIX__", s.o.Suffix}, {"__LEM_ORIGIN_PORT__", port}, {"__LEM_OWN_TAB__", ownTab},
+		{"__LEM_PROVIDERS__", providersAttr(s.o.Providers)},
+		{"__LEM_INSTALL__", html.EscapeString(InstallCommand(s.o.PublicOrigin))},
+		{"__LEM_SITE__", Site(s.o.PublicOrigin)}, {"__LEM_STAGING__", html.EscapeString(s.o.Staging)}}
 }
 
 // Must match the URL in install.sh's own header.
@@ -233,12 +268,20 @@ func Refusal(w http.ResponseWriter) {
 		"<p>This address only works inside the Lem dashboard.</p>\n"))
 }
 
+// The types of every file a control plane serves, fixed here rather than taken from the
+// machine's MIME tables, so that the pinned Content-Type of a release is the one every
+// deployment sends. A file of another extension makes no release list (ReleaseManifest).
+var contentTypes = map[string]string{
+	".css":   "text/css; charset=utf-8",
+	".html":  "text/html; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".png":   "image/png",
+	".svg":   "image/svg+xml",
+	".woff2": "font/woff2",
+}
+
 func contentType(name string) string {
-	// Not in every Go's own table, and a font served as anything else is refused by nosniff.
-	if path.Ext(name) == ".woff2" {
-		return "font/woff2"
-	}
-	if t := mime.TypeByExtension(path.Ext(name)); t != "" {
+	if t, ok := contentTypes[path.Ext(name)]; ok {
 		return t
 	}
 	return "application/octet-stream"

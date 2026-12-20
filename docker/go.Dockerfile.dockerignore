@@ -7,7 +7,8 @@
 # deploy/bin/lem-render (whose plans blocks internal/cp/entitlements's
 # TestBundlePlans ties to lem-control's figures), and
 # deploy/turn/coturn-entrypoint.sh (whose total-quota guard internal/cp/turn's
-# TestEntrypointTotalQuota runs).
+# TestEntrypointTotalQuota runs), and scripts/verify-served.sh (which
+# internal/cp/server's TestVerifyServedScript runs against a control plane).
 # Everything else in the repository (node_modules, Python venvs, .env files)
 # stays out.
 *
@@ -21,5 +22,6 @@
 !lem-release.pub
 !README.md
 !scripts/release/package.sh
+!scripts/verify-served.sh
 !deploy/bin/lem-render
 !deploy/turn/coturn-entrypoint.sh

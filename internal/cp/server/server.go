@@ -373,6 +373,11 @@ func (c *Core) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.stagingRuns(w)
 		return
 	}
+	if r.URL.Path == serve.ManifestPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		strings.EqualFold(r.Host, c.Config.PublicHost()) {
+		c.Serve.Manifest(w, r)
+		return
+	}
 	if AdminPath(r.URL.Path) {
 		// The admin dashboard is served on its own socket only; here its paths are not
 		// found, before the dashboard's fallback could answer them with its page.

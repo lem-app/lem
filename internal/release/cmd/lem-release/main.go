@@ -39,6 +39,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/release"
 )
 
@@ -71,6 +72,8 @@ func run(args []string, stdout io.Writer) error {
 		return verifyGate(DarwinReleased, args[1:], stdout)
 	case "key-id":
 		return keyID(args[1:])
+	case "served":
+		return served(args[1:])
 	}
 	return errUsage
 }
@@ -80,7 +83,28 @@ const usage = `usage:
   lem-release manifest -version V -commit SHA -date D -formats FILE -units DIR -dir DIR -o FILE NAME...
   lem-release verify (-pinned | -pub FILE) [-list] DIR
   lem-release key-id (-pub FILE | -installsh FILE)
+  lem-release served -dashboard DIR -runtime DIR -o FILE
 `
+
+// The list of what a control plane with these directories serves to browsers, for the
+// control-plane tarball: the signed manifest holds the tarball's hash, so it holds this list's.
+func served(args []string) error {
+	fs := flag.NewFlagSet("served", flag.ContinueOnError)
+	dash := fs.String("dashboard", "", "the built dashboard, as the tarball carries it")
+	rt := fs.String("runtime", "", "the runtime directory, as the tarball carries it")
+	out := fs.String("o", "", "the list to write")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *dash == "" || *rt == "" || *out == "" || fs.NArg() != 0 {
+		return errors.New("-dashboard, -runtime and -o are required")
+	}
+	b, err := serve.ReleaseManifest(*dash, *rt)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(*out, b, 0o644)
+}
 
 var licenceFileRE = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|patents|unlicense)([._-].*)?$`)
 

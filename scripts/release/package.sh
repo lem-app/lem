@@ -229,12 +229,16 @@ if [ -n "$DASH" ]; then
   [ -z "$ADMIN" ] || cp -a "$ADMIN" "$d/share/admin"
   cp -a internal/control/web/. "$d/share/runtime/"
   rm -rf "$d/share/runtime/test" # the runtime's tests are not served
+  # What it serves to browsers, hashed: scripts/verify-served.sh compares a deployment with it.
+  "$TOOL" served -dashboard "$d/share/dashboard" -runtime "$d/share/runtime" -o "$d/share/served-manifest.txt"
   # shellcheck disable=SC2046
   "$TOOL" licenses -vendor "$B/vendor" -goroot "$(go env GOROOT)" -o "$d/licenses" $(mods ./cmd/lem-control amd64)
   cp LICENSE THIRD_PARTY_NOTICES.md "$d/"
   source_file "$d/SOURCE"
   normalize "$d"
   tarball "$OUT/lem-control_${V}_linux_amd64.tar.gz" "$d" lem-control
+  tar -tzf "$OUT/lem-control_${V}_linux_amd64.tar.gz" | grep -x lem-control/share/served-manifest.txt >/dev/null ||
+    die "the control-plane tarball carries no share/served-manifest.txt"
   names+=("lem-control_${V}_linux_amd64.tar.gz")
 fi
 
