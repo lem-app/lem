@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+//go:build linux
+
+package herdr
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// inPane starts a process that leads a session of its own, as a pane's shell does, with env.
+func inPane(t *testing.T, env ...string) int {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Skip("cannot start a process:", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
+}
+
+func processInfo(pane string, shell int) string {
+	return fmt.Sprintf(`{"id":"lem","result":{"type":"pane_process_info","process_info":{"pane_id":%q,"shell_pid":%d,"foreground_process_group_id":%d,"foreground_processes":[]}}}`+"\n", pane, shell, shell)
+}
+
+func self(t *testing.T) Server {
+	t.Helper()
+	start, ok := procStart(os.Getpid())
+	if !ok {
+		t.Fatal("no start of this process")
+	}
+	return Server{os.Getpid(), start}
+}
+
+// herdr's word that the pane's shell leads the process's session makes it the pane's, and the
+// server is the process the kernel says listens.
+func TestPaneOfAProcessInAPane(t *testing.T) {
+	var shellPID atomic.Int64
+	got := make(chan string, 1)
+	sock := fakeServer(t, func(req string) string {
+		got <- req
+		return processInfo("w1:p2", int(shellPID.Load()))
+	})
+	shell := inPane(t, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+sock, "HERDR_PANE_ID=w1:p2")
+	shellPID.Store(int64(shell))
+	srv, pane, ok := PaneOf(context.Background(), shell)
+	if !ok || pane != "w1:p2" || srv != self(t) {
+		t.Fatalf("got %+v %q %v", srv, pane, ok)
+	}
+	if asked := <-got; asked != `{"id":"lem","method":"pane.process_info","params":{"pane_id":"w1:p2"}}`+"\n" {
+		t.Fatalf("asked %q", asked)
+	}
+}
+
+// Planted: a process that names a pane in its environment, and is not in it. herdr's answer and
+// the kernel's decide, never the environment.
+func TestPaneOfRefusesWhatHerdrAndTheKernelDoNotSay(t *testing.T) {
+	var answer atomic.Value
+	sock := fakeServer(t, func(string) string { return answer.Load().(string) })
+	shell := inPane(t, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+sock, "HERDR_PANE_ID=w1:p2")
+	// The pane's shell is another process: this one only says it is in the pane.
+	other := inPane(t)
+	answer.Store(processInfo("w1:p2", other))
+	if _, _, ok := PaneOf(context.Background(), shell); ok {
+		t.Fatal("a process not in the pane was taken for the pane's")
+	}
+	for name, a := range map[string]string{
+		"another pane":   processInfo("w1:p3", shell),
+		"no shell":       `{"id":"lem","result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2"}}}` + "\n",
+		"another type":   strings.Replace(processInfo("w1:p2", shell), "pane_process_info", "pane_info", 1),
+		"another id":     strings.Replace(processInfo("w1:p2", shell), `"id":"lem"`, `"id":"x"`, 1),
+		"an error":       `{"id":"lem","error":{"code":"pane_not_found","message":"pane not found"}}` + "\n",
+		"the shell is 1": processInfo("w1:p2", 1),
+		"over the size":  strings.Replace(processInfo("w1:p2", shell), `"foreground_processes":[]`, `"x":"`+strings.Repeat("x", maxAnswer)+`"`, 1),
+		"not JSON":       "hello\n",
+		"no line's end":  strings.TrimSuffix(processInfo("w1:p2", shell), "\n"),
+	} {
+		answer.Store(a)
+		if _, _, ok := PaneOf(context.Background(), shell); ok {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	answer.Store(processInfo("w1:p2", shell))
+	if _, _, ok := PaneOf(context.Background(), shell); !ok {
+		t.Fatal("the control: the right answer was not taken")
+	}
+	// An environment that is not herdr's.
+	for name, env := range map[string][]string{
+		"not in herdr":      {"HERDR_SOCKET_PATH=" + sock, "HERDR_PANE_ID=w1:p2"},
+		"no pane":           {"HERDR_ENV=1", "HERDR_SOCKET_PATH=" + sock},
+		"a bad pane":        {"HERDR_ENV=1", "HERDR_SOCKET_PATH=" + sock, "HERDR_PANE_ID=w1:p2\"}"},
+		"a relative socket": {"HERDR_ENV=1", "HERDR_SOCKET_PATH=x.sock", "HERDR_PANE_ID=w1:p2"},
+	} {
+		p := inPane(t, env...)
+		answer.Store(processInfo("w1:p2", p))
+		if _, _, ok := PaneOf(context.Background(), p); ok {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
+// A server of another user's is not asked which pane a process is in.
+func TestPaneOfOnlyTheUsersServer(t *testing.T) {
+	var shellPID atomic.Int64
+	sock := fakeServer(t, func(string) string { return processInfo("w1:p2", int(shellPID.Load())) })
+	shell := inPane(t, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+sock, "HERDR_PANE_ID=w1:p2")
+	shellPID.Store(int64(shell))
+	was := euid
+	defer func() { euid = was }()
+	euid = func() int { return was() + 1 }
+	if _, _, ok := PaneOf(context.Background(), shell); ok {
+		t.Fatal("another user's server was believed")
+	}
+}
+
+// A server that does not answer, and a read of the process that never ends, are given up on
+// within Wait.
+func TestPaneOfIsBounded(t *testing.T) {
+	sock := fakeServer(t, func(string) string { return "" })
+	shell := inPane(t, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+sock, "HERDR_PANE_ID=w1:p2")
+	start := time.Now()
+	if _, _, ok := PaneOf(context.Background(), shell); ok {
+		t.Fatal("taken")
+	}
+	if took := time.Since(start); took > Wait+time.Second {
+		t.Fatalf("a silent server: took %v", took)
+	}
+	stuck, returned := make(chan struct{}), make(chan struct{})
+	was := readProc
+	readProc = func(int, string, int) ([]byte, bool) {
+		defer close(returned)
+		<-stuck
+		return nil, false
+	}
+	start = time.Now()
+	_, _, ok := PaneOf(context.Background(), shell)
+	took := time.Since(start)
+	close(stuck)
+	<-returned
+	readProc = was
+	if ok || took > Wait+time.Second {
+		t.Fatalf("a stuck read: %v after %v", ok, took)
+	}
+}
+
+func plantHerdr(t *testing.T, pid int, comm string, env ...string) {
+	t.Helper()
+	d := filepath.Join(procRoot, strconv.Itoa(pid))
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"comm": comm + "\n", "cmdline": "herdr\x00", "environ": strings.Join(env, "\x00") + "\x00",
+	} {
+		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// fakeProc shows planted processes, and this one's own stat, as the kernel would.
+func fakeProc(t *testing.T) {
+	t.Helper()
+	was := procRoot
+	root := t.TempDir()
+	me := filepath.Join(root, strconv.Itoa(os.Getpid()))
+	if err := os.MkdirAll(me, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(was, strconv.Itoa(os.Getpid()), "stat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(me, "stat"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	procRoot = root
+	t.Cleanup(func() { procRoot = was })
+}
+
+// The pane in focus, of the server the client in front is attached to; only a process named herdr
+// is asked, and only a focused pane with an id as herdr makes them is taken.
+func TestFocusOfAHerdrClient(t *testing.T) {
+	var answer atomic.Value
+	answer.Store(paneAnswer(`"focused":true,"cwd":"/w"`))
+	sock := fakeServer(t, func(string) string { return answer.Load().(string) })
+	fakeProc(t)
+	plantHerdr(t, 100, "herdr", "HERDR_SOCKET_PATH="+sock)
+	plantHerdr(t, 101, "bash", "HERDR_SOCKET_PATH="+sock)
+	srv, pane, ok := Focus(context.Background(), 100, "/home/u")
+	if !ok || pane != "w1:p2" || srv.PID != os.Getpid() {
+		t.Fatalf("got %+v %q %v", srv, pane, ok)
+	}
+	if _, _, ok := Focus(context.Background(), 101, "/home/u"); ok {
+		t.Fatal("a process not named herdr was asked")
+	}
+	for name, a := range map[string]string{
+		"not focused": paneAnswer(`"focused":false`),
+		"a bad id":    strings.Replace(paneAnswer(`"focused":true`), `"w1:p2"`, `"w1 p2"`, 1),
+		"no id":       strings.Replace(paneAnswer(`"focused":true`), `"pane_id":"w1:p2",`, ``, 1),
+	} {
+		answer.Store(a)
+		if _, p, ok := Focus(context.Background(), 100, "/home/u"); ok {
+			t.Errorf("%s: took %q", name, p)
+		}
+	}
+}
+
+// eventServer acknowledges a subscription, then sends what comes on send, one line each.
+func eventServer(t *testing.T, ack string, send <-chan string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "herdr.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if req, err := bufio.NewReader(c).ReadString('\n'); err != nil || req != subscribe {
+			return
+		}
+		_, _ = c.Write([]byte(ack))
+		for line := range send {
+			if _, err := c.Write([]byte(line)); err != nil {
+				return
+			}
+		}
+	}()
+	return sock
+}
+
+const ack = `{"id":"lem","result":{"type":"subscription_started"}}` + "\n"
+
+// Each event tells of a change; the watch ends with ctx, with the server, and at a line over the
+// bound.
+func TestChangesTellOfEachEvent(t *testing.T) {
+	fakeProc(t)
+	send := make(chan string)
+	plantHerdr(t, 100, "herdr", "HERDR_SOCKET_PATH="+eventServer(t, ack, send))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv, changed, ok := Changes(ctx, 100, "/home/u")
+	if !ok || srv.PID != os.Getpid() {
+		t.Fatalf("got %+v %v", srv, ok)
+	}
+	send <- `{"event":"pane_focused","data":{"type":"pane_focused","pane_id":"w1:p3","workspace_id":"w1"}}` + "\n"
+	if _, open := <-changed; !open {
+		t.Fatal("closed at an event")
+	}
+	send <- `{"event":"pane_focused","data":{"x":"` + strings.Repeat("x", maxAnswer) + `"}}` + "\n"
+	select {
+	case _, open := <-changed:
+		if open {
+			// The first event's wake may come late; the next must be the end.
+			if _, open = <-changed; open {
+				t.Fatal("not ended at a line over the bound")
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("not ended at a line over the bound")
+	}
+	close(send)
+
+	// Ended with ctx.
+	send2 := make(chan string)
+	defer close(send2)
+	plantHerdr(t, 102, "herdr", "HERDR_SOCKET_PATH="+eventServer(t, ack, send2))
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	_, changed2, ok := Changes(ctx2, 102, "/home/u")
+	if !ok {
+		t.Fatal("no watch")
+	}
+	cancel2()
+	select {
+	case <-changed2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not ended with its context")
+	}
+
+	// No acknowledgement, another user's server: no watch.
+	send3 := make(chan string)
+	defer close(send3)
+	plantHerdr(t, 103, "herdr", "HERDR_SOCKET_PATH="+eventServer(t, `{"id":"lem","error":{"code":"x","message":"y"}}`+"\n", send3))
+	if _, _, ok := Changes(context.Background(), 103, "/home/u"); ok {
+		t.Fatal("a refused subscription was taken")
+	}
+	send4 := make(chan string)
+	defer close(send4)
+	plantHerdr(t, 104, "herdr", "HERDR_SOCKET_PATH="+eventServer(t, ack, send4))
+	was := euid
+	euid = func() int { return was() + 1 }
+	_, _, ok = Changes(context.Background(), 104, "/home/u")
+	euid = was
+	if ok {
+		t.Fatal("another user's server was watched")
+	}
+}

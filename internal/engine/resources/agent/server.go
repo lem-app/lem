@@ -57,7 +57,11 @@ type Config struct {
 	// Terminal says which terminal process pid runs in, by the kernel's word and the terminals'
 	// holder's: nothing a peer says counts.
 	Terminal func(ctx context.Context, pid int) (string, error)
-	Logf     func(format string, args ...any)
+	// Pane, asked only of a process in no terminal, says which pane of a terminal multiplexer it
+	// runs in, by the multiplexer's word checked against the kernel's: a key no terminal id is,
+	// whose session terminals show while they have that pane in focus (Hub.Follow). Nil: none.
+	Pane func(ctx context.Context, pid int) (string, error)
+	Logf func(format string, args ...any)
 
 	// For tests: the only user whose connections are taken, the engine's own if nil; how long a
 	// link may be silent, 0 for maxSilence; and each link an agent's of its own.
@@ -331,6 +335,9 @@ func (s *server) agentOf(ctx context.Context, c *net.UnixConn, pid int, at uint6
 		return process{}, "", nil, release, ErrNoTerminal
 	}
 	term, err = s.cfg.Terminal(ctx, parent)
+	if errors.Is(err, ErrNoTerminal) && s.cfg.Pane != nil {
+		term, err = s.cfg.Pane(ctx, parent)
+	}
 	if err != nil {
 		return process{}, "", nil, release, err
 	}

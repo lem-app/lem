@@ -148,6 +148,10 @@ type Manager struct {
 	whoSeq uint64
 	// Guests' readings of a terminal's agent, by whom, under attMu.
 	guestAgents map[string]map[*agent.Sub]string
+	// The terminals whose multiplexer's focus is followed, while a page reads their agent. Taken
+	// before the hub's lock.
+	followMu sync.Mutex
+	follows  map[string]*follower
 
 	// Taken after attMu when both are held.
 	noteMu sync.Mutex
@@ -268,6 +272,7 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		closeWait: closeWait,
 
 		guestAgents: map[string]map[*agent.Sub]string{},
+		follows:     map[string]*follower{},
 	}
 	m.agents = agent.NewHub(m.agentView)
 	if m.apps == nil {

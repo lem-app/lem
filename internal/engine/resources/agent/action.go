@@ -296,7 +296,7 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 	if sub.err != nil {
 		return sub.err
 	}
-	s := h.terms[sub.term].shown()
+	s := h.shownIn(h.terms[sub.term])
 	if s != nil {
 		if _, seen := s.link.seen[a.ID]; seen {
 			return ErrAction
@@ -400,14 +400,13 @@ func (sub *Sub) answer(o outcome) {
 func (h *Hub) outcome(term string, l *link, o outcome) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	t := h.terms[term]
-	if t == nil {
-		return
-	}
-	for sub := range t.subs {
-		if sub.waits[o.Re] == l {
-			delete(sub.waits, o.Re)
-			sub.answer(o)
+	// The page that asked may be one of a terminal that follows term: the link names the action.
+	for _, t := range h.terms {
+		for sub := range t.subs {
+			if sub.waits[o.Re] == l {
+				delete(sub.waits, o.Re)
+				sub.answer(o)
+			}
 		}
 	}
 }

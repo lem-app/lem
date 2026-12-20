@@ -35,11 +35,15 @@ type Hub struct {
 	terms map[string]*terminal
 }
 
-// terminal is what the hub has of one terminal. The session linked last is the one shown; when
-// it ends, the one before it is.
+// terminal is what the hub has of one terminal, or of one pane of a terminal multiplexer: an
+// agent in a pane is in no terminal's session. The session linked last is the one shown; when it
+// ends, the one before it is.
 type terminal struct {
 	sessions []*session
 	subs     map[*Sub]struct{}
+	// The pane whose session this terminal shows before its own, while its multiplexer has that
+	// pane in focus; "" for none (Follow).
+	follow string
 }
 
 // NewHub makes a hub that passes on nothing while on says no.
@@ -104,6 +108,58 @@ func (t *terminal) shown() *session {
 	return nil
 }
 
+// shownIn is the session the pages of t read: that of the pane t follows, else its own.
+func (h *Hub) shownIn(t *terminal) *session {
+	if t.follow != "" {
+		if p := h.terms[t.follow]; p != nil {
+			if s := p.shown(); s != nil {
+				return s
+			}
+		}
+	}
+	return t.shown()
+}
+
+// affected is what each terminal whose pages could read a session of key shows now: key's own,
+// and every terminal that follows key.
+func (h *Hub) affected(key string) map[*terminal]*session {
+	was := map[*terminal]*session{}
+	for id, t := range h.terms {
+		if id == key || t.follow == key {
+			was[t] = h.shownIn(t)
+		}
+	}
+	return was
+}
+
+// reshow sends the pages of each terminal of was its session from the start, where that is
+// another session now.
+func (h *Hub) reshow(was map[*terminal]*session) {
+	for t, s := range was {
+		if now := h.shownIn(t); now != s {
+			t.restart(now)
+		}
+	}
+}
+
+// Follow has terminal term show the session of pane key before its own, "" for none: its
+// multiplexer has that pane in focus. Its pages start again when what they read changes, so an
+// action asked for the session shown before goes nowhere: it names that session's epoch. Nothing
+// is kept for a terminal no page reads.
+func (h *Hub) Follow(term, key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t := h.terms[term]
+	if t == nil || t.follow == key {
+		return
+	}
+	was := h.shownIn(t)
+	t.follow = key
+	if now := h.shownIn(t); now != was {
+		t.restart(now)
+	}
+}
+
 // begin adds a session to a terminal: its history follows, then goLive.
 func (h *Hub) begin(term string, l *link, m message) *session {
 	h.mu.Lock()
@@ -127,16 +183,14 @@ func (s *session) end() {
 	if t == nil {
 		return
 	}
-	was := t.shown()
+	was := h.affected(s.term)
 	for i, o := range t.sessions {
 		if o == s {
 			t.sessions = append(t.sessions[:i:i], t.sessions[i+1:]...)
 			break
 		}
 	}
-	if now := t.shown(); now != was {
-		t.restart(now)
-	}
+	h.reshow(was)
 	h.tidy(s.term)
 }
 
@@ -153,11 +207,9 @@ func (s *session) goLive() error {
 	if s.live {
 		return errOrder
 	}
+	was := s.h.affected(s.term)
 	s.live = true
-	t := s.h.terms[s.term]
-	if t.shown() == s {
-		t.restart(s)
-	}
+	s.h.reshow(was)
 	return nil
 }
 
@@ -350,15 +402,23 @@ func (s *session) weigh(it *item) {
 
 // pass sends lines to the terminal's pages when this is the session they read.
 func (s *session) pass(lines ...any) {
-	t := s.h.terms[s.term]
-	if !s.live || t.shown() != s {
+	if !s.live {
 		return
 	}
-	for i, l := range lines {
-		lines[i] = encode(l)
-	}
-	for sub := range t.subs {
-		sub.put(lines, true)
+	encoded := false
+	for id, t := range s.h.terms {
+		if id != s.term && t.follow != s.term || len(t.subs) == 0 || s.h.shownIn(t) != s {
+			continue
+		}
+		if !encoded {
+			for i, l := range lines {
+				lines[i] = encode(l)
+			}
+			encoded = true
+		}
+		for sub := range t.subs {
+			sub.put(lines, true)
+		}
 	}
 }
 
@@ -405,7 +465,7 @@ func (h *Hub) SubscribeAttach(term, epoch string, seq uint64, attach Attach, own
 	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{},
 		attach: attach, offer: owner && attach != nil, owner: owner}
 	t.subs[sub] = struct{}{}
-	sub.put(sub.snapshot(t.shown(), epoch, seq), false)
+	sub.put(sub.snapshot(h.shownIn(t), epoch, seq), false)
 	return sub
 }
 

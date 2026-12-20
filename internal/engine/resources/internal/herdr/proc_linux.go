@@ -56,21 +56,41 @@ var readProc = func(pid int, name string, max int) ([]byte, bool) {
 	return b, true
 }
 
-// peerUID is the user the kernel recorded for the process that listens on the other end.
-func peerUID(c *net.UnixConn) (int, error) {
+// peerOf is the user and the process the kernel recorded for the other end: the one listening.
+func peerOf(c *net.UnixConn) (uid, pid int, err error) {
 	rc, err := c.SyscallConn()
 	if err != nil {
-		return -1, err
+		return -1, 0, err
 	}
-	uid := -1
+	var cred *unix.Ucred
 	var gerr error
 	if err := rc.Control(func(fd uintptr) {
-		var cred *unix.Ucred
-		if cred, gerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); gerr == nil {
-			uid = int(cred.Uid)
-		}
+		cred, gerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil {
-		return -1, err
+		return -1, 0, err
 	}
-	return uid, gerr
+	if gerr != nil {
+		return -1, 0, gerr
+	}
+	return int(cred.Uid), int(cred.Pid), nil
+}
+
+// procStart is when process pid began, in the kernel's ticks since boot: with the number, it names
+// one process, as the number alone is given again.
+func procStart(pid int) (uint64, bool) {
+	b, ok := readProc(pid, "stat", 4096)
+	if !ok {
+		return 0, false
+	}
+	// The second field is the program's name between brackets, and may hold anything.
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return 0, false
+	}
+	f := bytes.Fields(b[i+1:])
+	if len(f) < 20 {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(string(f[19]), 10, 64)
+	return n, err == nil
 }

@@ -252,10 +252,8 @@ func TestFolderOfAHerdrClient(t *testing.T) {
 	sock := fakeServer(t, func(string) string {
 		return paneAnswer(`"focused":true,"cwd":"/work/pane"`)
 	})
-	root := t.TempDir()
-	was := procRoot
-	defer func() { procRoot = was }()
-	procRoot = root
+	fakeProc(t)
+	root := procRoot
 	plant := func(pid int, comm string, argv, env []string) {
 		d := filepath.Join(root, strconv.Itoa(pid))
 		if err := os.MkdirAll(d, 0o700); err != nil {
