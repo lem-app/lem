@@ -208,6 +208,25 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "approved:       Firefox on Linux ("+dev.ID.Fingerprint()+")\n") {
 		t.Fatalf("status with an approved browser: %q", out)
 	}
+	// A second browser the first added is listed too, and a fork the engine recorded is said
+	// in words a person cannot miss.
+	second := devicetest.NewKey()
+	dev.Add(second)
+	two := devstate.NewTrust("m_1", dev.Chain, map[protocol.DeviceID]string{dev.ID: "Firefox on Linux"})
+	if err := d.SaveTrust(two); err != nil {
+		t.Fatal(err)
+	}
+	want := "approved:       Firefox on Linux (" + dev.ID.Fingerprint() + "), a browser (" + second.ID.Fingerprint() + ")\n"
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, want) {
+		t.Fatalf("status with two approved browsers: %q", out)
+	}
+	two.SawFork(devstate.TrustFork{At: 1, Seq: 1, Theirs: protocol.EncodeBase64URL(make([]byte, 32)), By: protocol.EncodeBase64URL(second.ID[:])})
+	if err := d.SaveTrust(two); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "ROSTER FORK") {
+		t.Fatalf("status after a recorded fork: %q", out)
+	}
 	// A roster pinned for another enrollment admits nobody, and status does not show it as approved.
 	if err := d.SaveTrust(devstate.NewTrust("m_2", dev.Chain, nil)); err != nil {
 		t.Fatal(err)
