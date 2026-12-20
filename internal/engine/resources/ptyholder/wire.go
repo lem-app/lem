@@ -178,6 +178,10 @@ func (i Info) Lacks() []string {
 type folderMsg struct {
 	Folder string `json:"folder"`
 	Home   string `json:"home"`
+	// The process ID of the foreground job's leader when Folder is its folder; none when it is
+	// the shell's, and from a holder older than this field. The engine asks a program it knows,
+	// a terminal multiplexer, where its own pane in front is.
+	Front int `json:"front,omitempty"`
 }
 
 type createMsg struct {

@@ -1654,21 +1654,25 @@ func (t *term) signalTo(name string) *Error {
 // be read. The job is named by its group's number, which is its leader's process ID; the
 // leader may have exited and its number gone to a process of another session, so a process
 // counts only while it is in the shell's session. Not while the shell is collected, or may be.
-func (t *term) folder() (string, bool) {
+// front is the job's leader when the folder is its, and 0 when it is the shell's.
+func (t *term) folder() (dir string, front int, ok bool) {
 	t.life.Lock()
 	defer t.life.Unlock()
 	if t.reaped {
-		return "", false
+		return "", 0, false
 	}
 	for _, pid := range []int{t.foreground(), t.pid} {
 		if pid <= 1 {
 			continue
 		}
 		if dir, ok := workingDir(pid, t.pid); ok {
-			return dir, true
+			if pid == t.pid {
+				pid = 0
+			}
+			return dir, pid, true
 		}
 	}
-	return "", false
+	return "", 0, false
 }
 
 // has says whether process pid is in the shell's session, asked while the shell is not

@@ -176,21 +176,38 @@ func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref)
 	return m.folderOf(ctx, ref)
 }
 
+// fronter says, with the folder, which program in front works there (innerFolder).
+type fronter interface {
+	FolderInFront(ctx context.Context, id string) (folder, home string, front int, err error)
+}
+
 // folderOf is where terminal ref works and the user's home, as the holder says.
 func (m *Manager) folderOf(ctx context.Context, ref protocol.Ref) (folder, home string, err error) {
+	folder, home, _, err = m.folderInFront(ctx, ref)
+	return folder, home, err
+}
+
+// folderInFront is folderOf and the process ID of the program in front whose folder it is: 0
+// when it is the shell's, or the holder does not say.
+func (m *Manager) folderInFront(ctx context.Context, ref protocol.Ref) (folder, home string, front int, err error) {
 	f, ok := m.terminals.(folderer)
 	if !ok {
-		return "", "", resource.Errorf(resource.ErrUnsupported, "this terminal service cannot say where a terminal is", "")
+		return "", "", 0, resource.Errorf(resource.ErrUnsupported, "this terminal service cannot say where a terminal is", "")
 	}
-	if folder, home, err = f.Folder(ctx, ref.ID); err != nil {
-		return "", "", err
+	if ff, ok := m.terminals.(fronter); ok {
+		folder, home, front, err = ff.FolderInFront(ctx, ref.ID)
+	} else {
+		folder, home, err = f.Folder(ctx, ref.ID)
+	}
+	if err != nil {
+		return "", "", 0, err
 	}
 	// The page types the path it is given: one that is not text, or would act as a key, is
 	// refused before anything is written.
 	if !typeable(folder) || !typeable(home) {
-		return "", "", resource.Errorf(resource.ErrUnsupported, "the folder's name cannot be typed", "")
+		return "", "", 0, resource.Errorf(resource.ErrUnsupported, "the folder's name cannot be typed", "")
 	}
-	return folder, home, nil
+	return folder, home, front, nil
 }
 
 func fileErr(err error) error {
