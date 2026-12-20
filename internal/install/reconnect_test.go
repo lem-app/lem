@@ -20,7 +20,7 @@ import (
 const (
 	hostedCP    = "https://app.lem.gg"
 	askAgain    = "This machine was removed from your Lem account. Connect it again as a new machine?"
-	askClosing  = "This machine was removed from your Lem account. Any terminals still open in Lem on it will close. Connect it again as a new machine?"
+	askClosing  = "This machine was removed from your Lem account. Any terminals still open in Lem on it may close. Connect it again as a new machine?"
 	installSh   = "\n    curl -fsSL https://lem.gg/install.sh | sh\n"
 	reconnectTo = "reconnect-to"
 )
@@ -441,7 +441,7 @@ func TestReconnectAfterAnInterruptedRollback(t *testing.T) {
 	connectedAgain(t, m, "0.2.0", "after the rollback")
 }
 
-func TestRemovedMachineIsToldTheInstallLine(t *testing.T) {
+func TestRemovedIsToldTheInstallLine(t *testing.T) {
 	m := installed(t, "0.1.0")
 	removedBy(t, m)
 	m.Prompt.Tty = true
@@ -550,4 +550,72 @@ func TestReconnectNotAfterAFailedUpdate(t *testing.T) {
 		t.Fatalf("%v\n%s", err, m.Lines())
 	}
 	connectedAgain(t, m, "0.2.0", "after the failed update")
+}
+
+// The install line takes the latest stable release, which a candidate refuses: a candidate is named.
+func TestReconnectOnACandidate(t *testing.T) {
+	const rc = "0.3.0-rc.2"
+	named := "install.sh | sh -s -- --version v" + rc
+	setup := func() *installtest.Machine {
+		m := installed(t, rc)
+		removedBy(t, m)
+		return m
+	}
+	m := setup()
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.3.0-rc.3"))}); !errors.Is(err, install.ErrRevoked) ||
+		!strings.Contains(err.Error(), "install.sh | sh -s -- --version v0.3.0-rc.3\n") {
+		t.Fatalf("lem update: %v", err)
+	}
+	m = setup()
+	recorded(t, m, "lem-engine.service")
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec(rc))}); err != nil || !strings.Contains(m.Lines(), named+"\n") {
+		t.Fatalf("lem update, nothing newer: %v\n%s", err, m.Lines())
+	}
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, caPEM(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec(rc)), CP: cp, CAFile: ca})
+	if !errors.Is(err, install.ErrRevoked) || !strings.Contains(err.Error(), named+" --cp "+cp+" --ca-file "+ca+"\n") {
+		t.Fatalf("no terminal: %v", err)
+	}
+	err = m.Installer().Install(ctx, install.InstallOptions{From: lib(m, ".staging-0123456789abcdef01234567")})
+	if err == nil || !strings.Contains(err.Error(), named+"\n") {
+		t.Fatalf("the staging directory gone: %v", err)
+	}
+	// What the bare line would install, from a terminal: refused before anything is asked.
+	m.Prompt.Tty = true
+	before := m.Snapshot()
+	err = m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.2.0"))})
+	if !errors.Is(err, install.ErrDowngrade) || !strings.Contains(err.Error(), named+"\n") || asked(m) != 0 || !maps.Equal(before, m.Snapshot()) {
+		t.Fatalf("an older release: %v, asked %q", err, m.Prompt.Asked)
+	}
+}
+
+// A control plane that was kept and cannot be read is not the default one.
+func TestReconnectKeptControlPlaneUnreadable(t *testing.T) {
+	for what, spoil := range map[string]func(p string) error{
+		"a symlink": func(p string) error { return os.Symlink("elsewhere", p) },
+		"too large": func(p string) error { return os.WriteFile(p, make([]byte, 8<<10), 0o600) },
+		"no access": func(p string) error { return os.WriteFile(p, []byte(cp), 0) },
+		"empty":     func(p string) error { return os.WriteFile(p, nil, 0o600) },
+	} {
+		m := installed(t, "0.1.0")
+		if err := os.RemoveAll(m.L.StateDir()); err != nil {
+			t.Fatal(err)
+		}
+		if err := spoil(lib(m, reconnectTo)); err != nil {
+			t.Fatal(err)
+		}
+		m.Enroll.Origins = nil
+		in := m.Installer()
+		in.DefaultCP = hostedCP
+		from := m.Release(spec("0.1.0"))
+		if err := in.Install(ctx, install.InstallOptions{From: from}); err == nil || !strings.Contains(err.Error(), "--cp") || len(m.Enroll.Origins) != 0 {
+			t.Fatalf("%s: %v, enrolled to %q", what, err, m.Enroll.Origins)
+		}
+		if err := in.Install(ctx, install.InstallOptions{From: from, CP: cp}); err != nil || !slices.Equal(m.Enroll.Origins, []string{cp}) {
+			t.Fatalf("%s, with --cp: %v, enrolled to %q", what, err, m.Enroll.Origins)
+		}
+	}
 }

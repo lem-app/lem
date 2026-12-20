@@ -93,14 +93,17 @@ func TestEnrollOrigin(t *testing.T) {
 		"https://lem.example":  "https://lem.example",
 		"https://lem.example/": "https://lem.example",
 	} {
-		got, line, err := enrollOrigin(in)
+		got, line, err := enrollOrigin(in, "")
 		if err != nil || got != want || !strings.Contains(line, want) {
 			t.Errorf("%q: %q %q %v", in, got, line, err)
 		}
 	}
 	for _, bad := range []string{"http://lem.example", "lem.example", "https://lem.example/x"} {
-		if _, _, err := enrollOrigin(bad); err == nil {
+		if _, _, err := enrollOrigin(bad, ""); err == nil {
 			t.Errorf("%q accepted", bad)
+		}
+		if _, _, err := enrollOrigin("", bad); err == nil {
+			t.Errorf("%q, kept, accepted", bad)
 		}
 	}
 }
@@ -273,11 +276,22 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 	if err := d.MarkRevoked(); err != nil {
 		t.Fatal(err)
 	}
-	if _, out, _ := lem(t, "status"); !strings.Contains(out, "REMOVED") {
-		t.Fatalf("%q", out)
-	}
-	code, _, stderr := lem(t, "engine", "run")
-	if code != exitRevoked || !strings.Contains(stderr, "curl -fsSL https://lem.gg/install.sh | sh") {
-		t.Fatalf("engine run on a revoked machine: %d %q", code, stderr)
+	saved := releaseVersion
+	t.Cleanup(func() { releaseVersion = saved })
+	for v, line := range map[string]string{
+		"v0.2.3":      "curl -fsSL https://lem.gg/install.sh | sh\n",
+		"v0.2.3-rc.2": "curl -fsSL https://lem.gg/install.sh | sh -s -- --version v0.2.3-rc.2\n",
+	} {
+		releaseVersion = func() string { return v }
+		if _, out, _ := lem(t, "status"); !strings.Contains(out, "REMOVED") || !strings.Contains(out, line) {
+			t.Fatalf("%s, status: %q", v, out)
+		}
+		code, _, stderr := lem(t, "engine", "run")
+		if code != exitRevoked || !strings.Contains(stderr, line) {
+			t.Fatalf("%s, engine run on a revoked machine: %d %q", v, code, stderr)
+		}
+		if code, _, stderr := lem(t, "enroll", "--expect-issuer", "https://accounts.google.com", "--expect-account", "a@example.com"); code != 1 || !strings.Contains(stderr, line) {
+			t.Fatalf("%s, enroll on a revoked machine: %d %q", v, code, stderr)
+		}
 	}
 }

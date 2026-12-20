@@ -71,10 +71,11 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return err
 	}
 	s.tmuxNotice()
+	v := rel.Manifest.Version.String()
 	err = s.resume(f)
 	if err == nil && in.revokedOnDisk() {
 		// Before anything is put in place: on a no, nothing changed.
-		err = refuse(ErrRevoked, removedWhat, reconnectHow(opt.CP))
+		err = refuse(ErrRevoked, removedWhat, ReconnectHow(v, opt.CP, opt.CAFile))
 		if in.Layout.darwin() {
 			u, serr := in.Systemd.Show(ctx, plistEngine)
 			if serr != nil {
@@ -83,14 +84,13 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			s.engineWasOff = s.engineOff(u)
 		}
 	}
-	if err = s.offerReconnect(err, opt); err != nil {
+	if err = s.offerReconnect(err, opt, v); err != nil {
 		return err
 	}
 	cur, err := s.versionLink(currentLink)
 	if err != nil {
 		return err
 	}
-	v := rel.Manifest.Version.String()
 	force := false
 	if opt.Force {
 		if force, err = in.Prompt.Confirm("Replace unit files you changed with the release's?"); err != nil {
@@ -105,7 +105,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			if now, lerr := s.versionLink(currentLink); lerr != nil || now != v {
 				return err // rolled back: this run's version is not the one to go on with
 			}
-			if err = s.offerReconnect(err, opt); err != nil {
+			if err = s.offerReconnect(err, opt, v); err != nil {
 				return err
 			}
 		}
@@ -161,7 +161,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	off, err := s.enrollAndStart(opt, v, engineUnitChanged)
 	if err != nil {
 		// The engine may be the first to hear of the removal. The second time round it is not asked.
-		if err = s.offerReconnect(err, opt); err != nil {
+		if err = s.offerReconnect(err, opt, v); err != nil {
 			return err
 		}
 		if off, err = s.enrollAndStart(opt, v, false); err != nil {
@@ -263,7 +263,10 @@ func (s *session) enrollStep(opt InstallOptions) error {
 	}
 	cp, def := opt.CP, in.DefaultCP
 	if cp == "" {
-		if cp = s.reconnectTo(); cp != "" {
+		if cp, err = ReconnectTo(in.Layout); err != nil {
+			return err
+		}
+		if cp != "" {
 			def = cp
 		}
 	}
@@ -323,8 +326,13 @@ func (in *Installer) stagingGone(opt InstallOptions) error {
 	if _, err := os.Lstat(opt.From); !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	cur := ""
+	if d, err := openDir(in.Layout.Lib()); err == nil {
+		cur, _, _ = d.readlink(currentLink)
+		d.close()
+	}
 	return refuse(ErrLayout, "the release directory "+opt.From+" is gone: a later lem install or install.sh run removed it",
-		"run the install line again, which fetches and verifies the release afresh:\n\n    "+installLine(opt.CP)+"\n")
+		"run the install line again, which fetches and verifies the release afresh:\n\n    "+InstallLine(cur, opt.CP, opt.CAFile)+"\n")
 }
 
 // lem by absolute path: ~/.local/bin may not be on PATH yet.

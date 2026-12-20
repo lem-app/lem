@@ -9,7 +9,11 @@ package install
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/lem-app/lem/internal/release"
 )
 
 const (
@@ -21,43 +25,64 @@ const (
 	removedWhat   = "This machine was removed from your Lem account."
 )
 
-func installLine(cp string) string {
-	line := "curl -fsSL https://lem.gg/install.sh | sh"
-	if cp != "" {
-		line += " -s -- --cp " + shellQuote(cp)
+// InstallLine is the command that installs Lem over version. The line alone takes the latest stable
+// release, which is older than a release candidate and refused over one, so a candidate is named.
+func InstallLine(version, cp, caFile string) string {
+	args := ""
+	if v, err := release.ParseVersion(version); err == nil && v.RC != 0 {
+		args += " --version v" + v.String()
 	}
-	return line
+	if cp != "" {
+		args += " --cp " + shellQuote(cp)
+	}
+	if caFile != "" {
+		args += " --ca-file " + shellQuote(caFile)
+	}
+	if args != "" {
+		args = " -s --" + args
+	}
+	return "curl -fsSL https://lem.gg/install.sh | sh" + args
 }
 
-func reconnectHow(cp string) string {
-	return "To connect it again as a new machine, run this in a terminal and answer yes:\n\n    " + installLine(cp) + "\n"
+func ReconnectHow(version, cp, caFile string) string {
+	return "To connect it again as a new machine, run this in a terminal and answer yes:\n\n    " + InstallLine(version, cp, caFile) + "\n"
 }
 
 // offerReconnect turns a run stopped by the removal into one that goes on, once the person says yes:
 // nil, and enrollStep then sets the old state aside. Any other error comes back as it is. Only the
-// engine's own record counts: exit status 3 alone could be a crash.
-func (s *session) offerReconnect(err error, opt InstallOptions) error {
+// engine's own record counts: exit status 3 alone could be a crash. v is the version this run installs.
+func (s *session) offerReconnect(err error, opt InstallOptions, v string) error {
 	in := s.in
 	if !errors.Is(err, ErrRevoked) || s.reconnect || opt.NoEnroll || !in.revokedOnDisk() {
 		return err
 	}
+	cur, lerr := s.versionLink(currentLink)
+	if lerr != nil {
+		return lerr
+	}
+	if older(v, cur) && !opt.AllowDowngrade {
+		// The update would refuse it, after the yes.
+		return refuse(ErrDowngrade, fmt.Sprintf("%s Release %s is older than the installed %s; refused.", removedWhat, v, cur),
+			ReconnectHow(cur, opt.CP, opt.CAFile))
+	}
+	how := ReconnectHow(v, opt.CP, opt.CAFile)
 	if !in.Prompt.Interactive() {
-		return refuse(ErrRevoked, removedWhat+" There is no terminal here to ask whether to connect it again.", reconnectHow(opt.CP))
+		return refuse(ErrRevoked, removedWhat+" There is no terminal here to ask whether to connect it again.", how)
 	}
 	if in.insideLem(s.ctx) {
 		return refuse(ErrRevoked, removedWhat+" Connecting it again closes Lem's terminals, and this command runs in one.",
-			"In a terminal outside Lem, run:\n\n    "+installLine(opt.CP)+"\n")
+			"In a terminal outside Lem, run:\n\n    "+InstallLine(v, opt.CP, opt.CAFile)+"\n")
 	}
 	q := removedWhat
 	if s.terminalsOpen() {
-		q += " Any terminals still open in Lem on it will close."
+		q += " Any terminals still open in Lem on it may close."
 	}
 	yes, err := in.Prompt.ConfirmDefaultYes(q + " Connect it again as a new machine?")
 	if err != nil {
 		return err
 	}
 	if !yes {
-		return refuse(ErrRevoked, "This machine stays removed from your Lem account.", reconnectHow(opt.CP))
+		return refuse(ErrRevoked, "This machine stays removed from your Lem account.", how)
 	}
 	s.reconnect = true
 	if strings.HasPrefix(s.rec.Result, removedResult) {
@@ -65,6 +90,12 @@ func (s *session) offerReconnect(err error, opt InstallOptions) error {
 		return s.save()
 	}
 	return nil
+}
+
+func older(v, than string) bool {
+	a, aerr := release.ParseVersion(v)
+	b, berr := release.ParseVersion(than)
+	return aerr == nil && berr == nil && a.Compare(b) < 0
 }
 
 // Unknown counts as open.
@@ -150,12 +181,38 @@ func (s *session) gone(unit string) error {
 	return nil
 }
 
-func (s *session) reconnectTo() string {
-	b, ok, err := s.lib.readFile(reconnectName, 4<<10)
-	if err != nil || !ok {
-		return ""
+// ReconnectTo is the control plane kept for a machine that is to be connected again, "" when none is.
+// One that is there and cannot be read is an error: the default would be someone else's.
+func ReconnectTo(l Layout) (string, error) {
+	lib, err := openDir(l.Lib())
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	return strings.TrimSpace(string(b))
+	if err != nil {
+		return "", err
+	}
+	defer lib.close()
+	b, ok, err := lib.readFile(reconnectName, 4<<10)
+	if err == nil && !ok {
+		return "", nil
+	}
+	cp := strings.TrimSpace(string(b))
+	if err == nil && cp == "" {
+		err = errors.New("it is empty")
+	}
+	if err != nil {
+		return "", refuse(ErrLayout, fmt.Sprintf("%s names the control plane this machine was on, and cannot be read: %v", lib.join(reconnectName), err),
+			"name the control plane with --cp https://<control plane>")
+	}
+	return cp, nil
+}
+
+// ForgetReconnect is for a machine enrolled without the installer.
+func ForgetReconnect(l Layout) error {
+	if err := os.Remove(filepath.Join(l.Lib(), reconnectName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (s *session) forgetReconnect() {

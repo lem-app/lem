@@ -181,7 +181,7 @@ func (s *session) update(rel *release.Release, from string, f *facts, fl updateF
 	case c == 0 && sum(curRaw) == sum(rel.Raw):
 		in.say("version %s is already installed", v)
 		if in.revokedOnDisk() {
-			in.say("%s %s", removedWhat, reconnectHow(""))
+			in.say("%s %s", removedWhat, ReconnectHow(v, "", ""))
 		}
 		if err := s.clearSettledLegacyResult(); err != nil {
 			return err

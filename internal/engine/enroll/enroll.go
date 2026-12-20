@@ -32,7 +32,7 @@ var (
 	ErrNeedExpect      = errors.New("enroll: non-interactive enrollment needs both --expect-issuer and --expect-account")
 	ErrDenied          = errors.New("enroll: enrollment denied")
 	ErrDeclined        = fmt.Errorf("%w here: the approving account was not accepted on this machine", ErrDenied)
-	ErrRevokedState    = errors.New("enroll: this machine was removed by its owner; to connect it again as a new machine, run this in a terminal and answer yes: curl -fsSL https://lem.gg/install.sh | sh")
+	ErrRevokedState    = errors.New("enroll: this machine was removed by its owner")
 )
 
 type Config struct {

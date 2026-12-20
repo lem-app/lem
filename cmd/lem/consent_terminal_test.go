@@ -466,6 +466,41 @@ func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
 	}
 }
 
+// After a reconnection that was not finished, a bare lem enroll goes to the machine's own control plane.
+func TestEnrollUsesTheKeptControlPlane(t *testing.T) {
+	stateHome(t)
+	cp := newFakeEnrollCP(t)
+	lib := layoutFrom(environment()).Lib()
+	if err := os.MkdirAll(lib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(lib, "reconnect-to")
+	if err := os.Symlink("elsewhere", kept); err != nil {
+		t.Fatal(err)
+	}
+	enrollIt := func() (int, string, string) {
+		master, tty := newPTY(t)
+		person(t, master, "yes")
+		return lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return tty, nil })
+	}
+	if code, out, stderr := enrollIt(); code != 1 || !strings.Contains(stderr, "--cp") || strings.Contains(out, "Enrolling") {
+		t.Fatalf("unreadable: exit %d\n%s\n%s", code, out, stderr)
+	}
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte(cp.srv.URL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := enrollIt()
+	if dec, _ := cp.got(); code != 0 || len(dec) != 1 || !strings.Contains(out, "Enrolling this machine to "+cp.srv.URL+", kept from before it was removed") {
+		t.Fatalf("exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	}
+	if _, err := os.Lstat(kept); err == nil {
+		t.Fatal("still kept once enrolled: a later enrollment would go there")
+	}
+}
+
 func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
 	path := stateHome(t)
 	cp := newFakeEnrollCP(t)
