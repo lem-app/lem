@@ -31,12 +31,19 @@ for (const asked of [false, true]) {
       await expect(its).toHaveCount(0);
       return;
     }
-    await expect(mine).toContainText(/page inner 664 .*\n.*\nshell 0\.\.664 chrome here\npanes \d+\.\.\d+ frames \d+\.\.\d+/);
-    await expect(its).toContainText(/frame inner \d+ .*\n.*\npane 0\.\.\d+ box \d+\.\.\d+\nbelow 0px most 0px/);
+    await expect(mine).toContainText(/page inner 664 scroll 0\nvv h 664 top 0 scale 1\.00\nshell end 664 chrome here\npanes end 656\nframe \d+ to 655\nfocus/, { timeout: 15_000 });
+    await expect(its).toContainText(/frame inner \d+ scroll 0\nvv h \d+ top 0 scale 1\.00\npane end \d+\nbox \d+ to \d+\nbelow 0 room \d+px\nlayout agent focus \w+\nover \w+\.lem-box/);
     // The box is still pressed through it.
     await f.locator('.lem-agent-box textarea').tap();
     await expect(its).toContainText('focus TEXTAREA');
+    // What a number was a moment ago stays to be read for a while: here the box grown by three lines.
+    await f.locator('.lem-agent-box textarea').fill('one\ntwo\nthree');
+    await expect(its).toContainText(/box \d+ \(\d+\.\.\d+\) to \d+\n/);
     for (let i = 0; i < 5; i++) await scroller.tap({ position: { x: 20, y: 150 } });
     await expect(its).toHaveCount(0);
+    // The page's own, last: a pane whose frame was just resized takes the presses for a moment
+    // itself, and none follows here.
+    await page.setViewportSize({ width: 390, height: 500 });
+    await expect(mine).toContainText('page inner 500 (500..664)');
   });
 }
