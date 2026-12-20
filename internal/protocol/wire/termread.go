@@ -31,4 +31,10 @@ const (
 	// One action of a page's, and how many may wait for their outcome.
 	MaxAgentAction = 256 << 10
 	MaxAgentWaits  = 32
+	// What a session says it has: its slash commands, and the models and permission modes it
+	// takes, each a name and a line about it.
+	MaxAgentCommands = 1000
+	MaxAgentChoices  = 64
+	MaxAgentAbout    = 1024
+	MaxAgentName     = 256
 )

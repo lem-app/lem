@@ -75,6 +75,8 @@ type session struct {
 	order []*item
 	byID  map[string]*item
 	state *Event
+	// What the session last said it has; each is whole.
+	commands, choices *Event
 }
 
 func (h *Hub) terminal(id string) *terminal {
@@ -187,8 +189,10 @@ func snapshot(s *session, epoch string, seq uint64) []any {
 			out = append(out, it.lines()...)
 		}
 	}
-	if s.state != nil && s.state.Seq > seq {
-		out = append(out, *s.state)
+	for _, e := range []*Event{s.commands, s.choices, s.state} {
+		if e != nil && e.Seq > seq {
+			out = append(out, *e)
+		}
 	}
 	return append(out, Event{Kind: "ready"})
 }
@@ -219,6 +223,10 @@ func (s *session) event(e Event) error {
 	switch e.Kind {
 	case "state":
 		s.state = &e
+	case "commands":
+		s.commands = &e
+	case "choices":
+		s.choices = &e
 	case "message", "tool":
 		it := s.byID[e.ID]
 		if it == nil {

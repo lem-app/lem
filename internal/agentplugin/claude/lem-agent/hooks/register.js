@@ -317,6 +317,7 @@ async function begin($) {
   for (const e of last) emit(e)
   emit(state)
   if (live) send({ t: 'live' })
+  quiet(() => hasAfresh($))
 }
 
 // newest is as much of the end of a history as is told.
@@ -409,7 +410,7 @@ function isHunk(h) {
 }
 
 function stateOf(s) {
-  return { kind: 'state', status: s.status, waiting_for: s.status === 'waiting' ? WAITING_FOR[s.waitingFor] || 'dialog' : undefined, model: state.model, queue: state.queue }
+  return { kind: 'state', status: s.status, waiting_for: s.status === 'waiting' ? WAITING_FOR[s.waitingFor] || 'dialog' : undefined, model: state.model, mode: state.mode, context: state.context, queue: state.queue }
 }
 
 // item sends one that began or changed, whole, and keeps it.
@@ -482,6 +483,132 @@ function stopTools(agentId) {
   for (const r of [...recent.values()]) {
     if (r.event.kind === 'tool' && !r.result && r.event.agent === agent) settle({ ...result(r.event.id, {}), state: 'stopped' })
   }
+}
+
+// --- what the session has: its commands, the models and modes it takes, its context ---
+
+// What the engine takes of each (wire.MaxAgentCommands and the like): a list past them would end
+// the link, so less is sent.
+const MAX_COMMANDS = 1000
+const MAX_CHOICES = 64
+const MAX_NAME = 256
+const MAX_ABOUT = 300
+// A line is at most 1 MiB, and the list of commands is one line.
+const MAX_COMMANDS_SIZE = 512 * 1024
+// Nothing says when a command is added or Claude's lists change: they are looked at this often,
+// and sent only when they did.
+const LOOK_HAS = 15000
+
+// The lists as last sent on this link, so that only a change is sent.
+let told = { commands: null, choices: null }
+let looking = 0
+
+// soft is what f resolves to, or undefined where it cannot be read: an older Claude has none of
+// it.
+function soft(f) {
+  try {
+    return Promise.resolve(f()).catch(() => undefined)
+  } catch {
+    return Promise.resolve(undefined)
+  }
+}
+
+// hasAfresh sends all of it again on a new link or conversation, and looks at it from then on.
+function hasAfresh($) {
+  told = { commands: null, choices: null }
+  const me = ++looking
+  quiet(async () => {
+    await has($)
+    while (me === looking && link) {
+      await $.clock.sleep(LOOK_HAS)
+      if (me === looking && live) await has($)
+    }
+  })
+}
+
+// has looks at what the session has, one look at a time: one asked for during a look is made
+// once after it, so no older reading is sent after a newer one.
+let looked = null
+let again = false
+function has($) {
+  if (looked) {
+    again = true
+    return looked
+  }
+  looked = (async () => {
+    try {
+      do {
+        again = false
+        await look($)
+      } while (again)
+    } finally {
+      looked = null
+    }
+  })()
+  return looked
+}
+
+// look reads what the session has now and sends what changed.
+async function look($) {
+  if (!live) return
+  const [commands, rows, mode, usage, model] = await Promise.all([
+    soft(() => $.command.list()), soft(() => $.config.list()), soft(() => $.state.get({ plugin: 'engine', key: 'mode' })),
+    soft(() => $.session.usage()), soft(() => $.session.model()),
+  ])
+  if (!live) return
+  if (Array.isArray(commands)) tell('commands', { kind: 'commands', commands: commandsOf(commands) })
+  if (Array.isArray(rows)) tell('choices', { kind: 'choices', models: choicesOf(rows, 'model'), modes: choicesOf(rows, 'permissionMode') })
+  const now = { ...state }
+  if (mode && typeof mode.value === 'string') now.mode = named(mode.value)
+  if (typeof model === 'string') now.model = model.slice(0, 80)
+  if (usage) now.context = contextOf(usage)
+  if (now.mode !== state.mode || now.model !== state.model || JSON.stringify(now.context) !== JSON.stringify(state.context)) {
+    state = now
+    emit(state)
+  }
+}
+
+function tell(kind, event) {
+  const text = JSON.stringify(event)
+  if (told[kind] === text) return
+  told[kind] = text
+  emit(event)
+}
+
+// named is a name of Claude's as the engine takes one: never cut, as a part of it would be
+// another name.
+function named(s) {
+  return typeof s === 'string' && s && bytes(s) <= MAX_NAME ? s : undefined
+}
+
+function commandsOf(list) {
+  const out = []
+  let size = 0
+  for (const c of list) {
+    const name = named(c && c.name)
+    if (!name || out.length >= MAX_COMMANDS) continue
+    const description = typeof c.description === 'string' ? c.description.slice(0, MAX_ABOUT) : ''
+    // As it goes on the line: escaping can make it longer than its characters.
+    size += bytes(JSON.stringify({ name, description })) + 1
+    if (size > MAX_COMMANDS_SIZE) break
+    out.push({ name, description })
+  }
+  return out
+}
+
+// choicesOf is what a row of Claude's settings takes. Claude gives each value by its name alone,
+// which is then its label too.
+function choicesOf(rows, key) {
+  const row = rows.find(r => r && r.key === key)
+  const options = row && Array.isArray(row.options) ? row.options : []
+  return options.map(named).filter(Boolean).slice(0, MAX_CHOICES).map(name => ({ name, label: name }))
+}
+
+// contextOf is the window's fill, unknown before the conversation's first answer.
+function contextOf(usage) {
+  const c = usage.context
+  if (!c || !Number.isSafeInteger(c.tokens) || c.tokens < 0 || !Number.isSafeInteger(c.window) || c.window <= 0) return undefined
+  return { used: c.tokens, max: c.window }
 }
 
 export function register(on) {
@@ -603,6 +730,43 @@ export function register(on) {
   on('turn.complete', ($, e, next) => {
     if (e.turnId === turn) turn = null
     quiet(() => stopTools(e.agentId))
+    if (e.agentId === undefined) quiet(() => has($))
     return next(e)
   })
+
+  // A Claude Code that does not know one of these refuses it; the rest of the mod goes on, and
+  // the look every 15 s sees the change.
+  // The permission mode changed: by Shift+Tab, a command, a plan's end. Its name must be written
+  // here as it is: Claude lists what a mod reads of its own.
+  // Each is called as a statement of its own: Claude reads the module and refuses an on() whose
+  // value is passed on.
+  try {
+    on('state.set', { plugin: 'engine', key: 'mode' }, ($, e, next) => {
+      quiet(() => $.clock.after(0, () => quiet(() => has($))))
+      return next(e)
+    })
+  } catch {
+    // Seen at the next look.
+  }
+
+  // A model chosen with /model or in /config; a command may also add commands or change a list.
+  try {
+    on('config.set', async ($, e, next) => {
+      const r = await next(e)
+      quiet(() => has($))
+      return r
+    })
+  } catch {
+    // Seen at the next look.
+  }
+
+  try {
+    on('command.run', async ($, e, next) => {
+      const r = await next(e)
+      quiet(() => has($))
+      return r
+    })
+  } catch {
+    // Seen at the next look.
+  }
 }

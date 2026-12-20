@@ -332,6 +332,35 @@ func TestMalformedEndsTheLink(t *testing.T) {
 		"long name":             event(`{"kind":"tool","id":"t","name":"` + strings.Repeat("a", maxName+1) + `","state":"running"}`),
 		"long model":            event(`{"kind":"state","status":"idle","model":"` + strings.Repeat("a", maxName+1) + `"}`),
 		"a time before any":     event(`{"kind":"message","id":"a","at":-1,"role":"user","text":"x","done":true}`),
+		"long mode":             event(`{"kind":"state","status":"idle","mode":"` + strings.Repeat("a", maxName+1) + `"}`),
+		"mode not a text":       event(`{"kind":"state","status":"idle","mode":["plan"]}`),
+		"context without max":   event(`{"kind":"state","status":"idle","context":{"used":1}}`),
+		"context without used":  event(`{"kind":"state","status":"idle","context":{"max":1}}`),
+		"context of no window":  event(`{"kind":"state","status":"idle","context":{"used":0,"max":0}}`),
+		"context below none":    event(`{"kind":"state","status":"idle","context":{"used":-1,"max":10}}`),
+		"context past counting": event(`{"kind":"state","status":"idle","context":{"used":1,"max":9007199254740993}}`),
+		"context in parts":      event(`{"kind":"state","status":"idle","context":{"used":1.5,"max":10}}`),
+		"context member":        event(`{"kind":"state","status":"idle","context":{"used":1,"max":10,"percent":0}}`),
+		"commands in a state":   event(`{"kind":"state","status":"idle","commands":[]}`),
+		"no commands":           event(`{"kind":"commands"}`),
+		"null commands":         event(`{"kind":"commands","commands":null}`),
+		"commands not a list":   event(`{"kind":"commands","commands":{"name":"a","description":""}}`),
+		"too many commands":     event(`{"kind":"commands","commands":[` + strings.Repeat(`{"name":"a","description":""},`, maxCommands) + `{"name":"a","description":""}]}`),
+		"command without name":  event(`{"kind":"commands","commands":[{"name":"","description":"x"}]}`),
+		"command, no about":     event(`{"kind":"commands","commands":[{"name":"a"}]}`),
+		"long command name":     event(`{"kind":"commands","commands":[{"name":"` + strings.Repeat("a", maxName+1) + `","description":""}]}`),
+		"long description":      event(`{"kind":"commands","commands":[{"name":"a","description":"` + strings.Repeat("a", maxAbout+1) + `"}]}`),
+		"command member":        event(`{"kind":"commands","commands":[{"name":"a","description":"","source":"user"}]}`),
+		"a state's member":      event(`{"kind":"commands","commands":[],"status":"idle"}`),
+		"choices without modes": event(`{"kind":"choices","models":[]}`),
+		"choices, no models":    event(`{"kind":"choices","modes":[]}`),
+		"too many models":       event(`{"kind":"choices","modes":[],"models":[` + strings.Repeat(`{"name":"a","label":"a"},`, maxChoices) + `{"name":"a","label":"a"}]}`),
+		"too many modes":        event(`{"kind":"choices","models":[],"modes":[` + strings.Repeat(`{"name":"a","label":"a"},`, maxChoices) + `{"name":"a","label":"a"}]}`),
+		"choice without label":  event(`{"kind":"choices","models":[{"name":"opus"}],"modes":[]}`),
+		"choice of no name":     event(`{"kind":"choices","models":[],"modes":[{"name":"","label":"x"}]}`),
+		"long label":            event(`{"kind":"choices","models":[{"name":"a","label":"` + strings.Repeat("a", maxName+1) + `"}],"modes":[]}`),
+		"choice member":         event(`{"kind":"choices","models":[{"name":"a","label":"a","set":true}],"modes":[]}`),
+		"a list past a line":    event(`{"kind":"commands","commands":[` + strings.Repeat(`{"name":"a","description":"`+strings.Repeat("\u2028", maxAbout/3)+`"},`, 700) + `{"name":"a","description":""}]}`),
 	} {
 		c := r.link(begin, event(`{"kind":"tool","id":"tool","name":"Bash","state":"running"}`), msg("msg", "x", false), live)
 		r.linked()
@@ -410,6 +439,57 @@ func TestBounds(t *testing.T) {
 	}
 	if all := r.whole(); len(all) != 1+maxItems+2 || all[1]["id"] != "n10" {
 		t.Fatalf("%d lines of a session of many items, from %v", len(all), all[1]["id"])
+	}
+}
+
+// What a session has is held whole, the last word counting, and a page that opens or comes back
+// is told it; each list may be as long as its bound and no longer (TestMalformedEndsTheLink).
+func TestCommandsAndChoices(t *testing.T) {
+	r := newRig(t, nil)
+	c := r.link(begin, event(`{"kind":"commands","commands":[{"name":"old","description":""}]}`), live)
+	r.linked()
+	p := r.page(termA, "", 0)
+	if got := p.until("ready"); len(got) != 3 || got[1]["kind"] != "commands" {
+		t.Fatalf("the history: %v", got)
+	}
+	most := strings.Repeat(`{"name":"c","description":"d"},`, maxCommands-1) + `{"name":"` + strings.Repeat("n", maxName) + `","description":"` + strings.Repeat("d", maxAbout) + `"}`
+	choices := `{"kind":"choices","models":[` + strings.Repeat(`{"name":"opus","label":"Opus"},`, maxChoices-1) + `{"name":"sonnet","label":"` + strings.Repeat("l", maxName) + `"}],"modes":[]}`
+	c.say(event(`{"kind":"commands","commands":[`+most+`]}`), event(choices),
+		event(`{"kind":"state","status":"idle","model":"claude-opus-5-5","mode":"plan","context":{"used":76000,"max":200000}}`))
+	got := p.until("state")
+	if n := len(got[0]["commands"].([]any)); got[0]["kind"] != "commands" || n != maxCommands {
+		t.Fatalf("%v with %d commands", got[0]["kind"], n)
+	}
+	if got[1]["kind"] != "choices" || len(got[1]["models"].([]any)) != maxChoices || got[1]["modes"] == nil || len(got[1]["modes"].([]any)) != 0 {
+		t.Fatalf("choices: %v", got[1]["kind"])
+	}
+	if ctx := got[2]["context"].(map[string]any); got[2]["mode"] != "plan" || ctx["used"] != float64(76000) || ctx["max"] != float64(200000) {
+		t.Fatalf("state: %v", got[2])
+	}
+	// A request may hold more than the window says, as a compaction is on its way.
+	c.say(event(`{"kind":"state","status":"idle","context":{"used":300000,"max":200000}}`))
+	if m := p.next(); m["context"].(map[string]any)["used"] != float64(300000) {
+		t.Fatalf("used above max: %v", m)
+	}
+	c.say(event(`{"kind":"state","status":"idle","model":"claude-opus-5-5","mode":"plan","context":{"used":76000,"max":200000}}`))
+	p.next()
+	// An empty list says there are none, and replaces what came before.
+	c.say(event(`{"kind":"commands","commands":[]}`))
+	if m := p.next(); m["kind"] != "commands" || m["commands"] == nil || len(m["commands"].([]any)) != 0 {
+		t.Fatalf("no commands: %v", m)
+	}
+	all := r.whole()
+	var kinds []string
+	for _, m := range all {
+		kinds = append(kinds, m["kind"].(string))
+	}
+	if strings.Join(kinds, " ") != "start commands choices state ready" || len(all[1]["commands"].([]any)) != 0 || all[3]["mode"] != "plan" {
+		t.Fatalf("a late page: %v", kinds)
+	}
+	epoch := all[0]["epoch"].(string)
+	seq := uint64(all[1]["seq"].(float64))
+	if back := r.page(termA, epoch, seq).until("ready"); len(back) != 2 || back[0]["resumed"] != true {
+		t.Fatalf("a page that has it all: %v", back)
 	}
 }
 

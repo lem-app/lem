@@ -91,6 +91,10 @@ test('models, modes and context as they are shown', () => {
     assert.deepEqual(choices('mode', 'claude-code', 'default', null), { list: [['default', 'Ask before edits', 'Ask']], at: 0, offered: false });
     assert.deepEqual(choices('mode', 'constructor', 'x'), { list: [['x', 'x', 'x']], at: 0, offered: false });
     assert.deepEqual(choices('mode', 'codex', undefined, { modes: 'x' }), { list: [], at: -1, offered: false });
+    // Claude Code names its modes and gives no label but the name.
+    const bare = { models: [], modes: ['default', 'acceptEdits', 'auto', 'odd'].map((name) => ({ name, label: name })) };
+    assert.deepEqual(choices('mode', 'claude-code', 'acceptEdits', bare).list,
+        [['default', 'Ask before edits', 'Ask'], ['acceptEdits', 'Accept edits', 'Edits'], ['auto', 'Auto', 'Auto'], ['odd', 'odd', 'odd']]);
     assert.equal(contextPercent({ used: 76000, max: 200000 }), 38);
     for (const c of [undefined, null, {}, { used: 1, max: 0 }, { used: '1', max: 2 }]) assert.equal(contextPercent(c), null);
     assert.equal(plain('a\u0000\nb\u2066c'), 'a b c');

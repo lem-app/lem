@@ -215,6 +215,23 @@ test('commands are names and words, or not there', () => {
     assert.deepEqual(s.model.commands, []);
 });
 
+test('the models and modes the session takes are held whole, and replaced whole', () => {
+    const { s, say } = setup();
+    say(START, READY);
+    assert.equal(s.model.choices, null);
+    const opus = { name: 'opus', label: 'Opus' };
+    say({ kind: 'choices', seq: 1, models: [opus, null, { name: 'x' }, { name: '', label: 'y' }, { name: 'sonnet', label: 'Sonnet', html: '<b>' }], modes: [{ name: 'plan', label: 'plan' }] });
+    assert.deepEqual(s.model.choices, { models: [opus, { name: 'sonnet', label: 'Sonnet' }], modes: [{ name: 'plan', label: 'plan' }] });
+    say({ kind: 'commands', seq: 2, commands: [{ name: 'compact', description: 'C' }] }, { kind: 'choices', seq: 3, models: [opus], modes: 'x' });
+    assert.deepEqual(s.model.choices, { models: [opus], modes: [] });
+    assert.deepEqual(s.model.commands, [{ name: 'compact', description: 'C' }]);
+    // Another session's start drops them; one that comes back keeps them.
+    say({ ...START, resumed: true }, READY);
+    assert.deepEqual([s.model.choices.models, s.model.commands.length], [[opus], 1]);
+    say({ ...START, epoch: 'cccccccccccccccc' }, READY);
+    assert.deepEqual([s.model.choices, s.model.commands], [null, []]);
+});
+
 test('asking: waited for, and nothing here shows what', () => {
     const { s, say } = setup();
     say(START, READY, { kind: 'state', seq: 1, status: 'waiting', waiting_for: 'permission' });

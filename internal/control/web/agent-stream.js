@@ -71,7 +71,7 @@ function itemOf(e) {
 }
 
 // What the session has said so far: the items by id, in the order they came (a Map keeps it, and
-// an item put again keeps its place), and the last state, commands and session.
+// an item put again keeps its place), and the last state, commands, choices and session.
 export class AgentModel {
     constructor() {
         this.items = new Map();
@@ -80,12 +80,14 @@ export class AgentModel {
         this.cut = false;
         this.state = null;
         this.commands = [];
+        // The models and modes the session takes, { models, modes }; null until it says.
+        this.choices = null;
         // Between a start and its ready: what is held is not whole yet.
         this.loading = true;
         this.open = new Set();
     }
 
-    // Takes one event; says what changed: 'reset', 'ready', 'session', 'state', 'commands',
+    // Takes one event; says what changed: 'reset', 'ready', 'session', 'state', 'commands', 'choices',
     // {item, fresh} for an item, or null for nothing.
     take(e) {
         switch (e.kind) {
@@ -101,6 +103,7 @@ export class AgentModel {
                 if (this.session === null) {
                     this.state = null;
                     this.commands = [];
+                    this.choices = null;
                 }
                 return 'session';
             }
@@ -108,6 +111,7 @@ export class AgentModel {
             this.open.clear();
             this.state = null;
             this.commands = [];
+            this.choices = null;
             return 'reset';
         }
         case 'ready':
@@ -126,6 +130,12 @@ export class AgentModel {
             this.commands = objects(e.commands).filter((c) => str(c.name) !== '')
                 .map((c) => ({ name: c.name, description: str(c.description) }));
             return 'commands';
+        case 'choices': {
+            const named = (v) => objects(v).filter((c) => str(c.name) !== '' && str(c.label) !== '')
+                .map((c) => ({ name: c.name, label: c.label }));
+            this.choices = { models: named(e.models), modes: named(e.modes) };
+            return 'choices';
+        }
         case 'delta': {
             const it = this.items.get(e.id);
             if (it === undefined || it.kind !== 'message' || typeof e.text !== 'string') return null;

@@ -422,6 +422,38 @@ test('only what the session takes is shown', async ({ page }) => {
   await expect(page.getByRole('listitem')).toHaveText('Queuedthen the docs');
 });
 
+// Choices and context arrive before the session takes a set: model, mode and context are then
+// facts, not controls, and stay one row on a phone.
+const READ_ONLY = { can: ['send', 'queue', 'interrupt'], choices: CHOICES, state: { ...IDLE, mode: 'auto', context: { used: 76000, max: 200000 } } };
+
+test('with nothing to set, model, mode and context are statuses', async ({ page }) => {
+  const { state } = READ_ONLY;
+  const b = await mountBox(page, READ_ONLY);
+  const bar = page.locator('.lem-box-bar');
+  await expect(bar).toContainText('Opus 5.5');
+  await expect(bar).toContainText('Auto');
+  await expect(bar).toContainText('38%context');
+  await expect(page.getByRole('combobox')).toHaveCount(0);
+  await expect(bar.locator('.lem-box-pick')).toHaveCount(2);
+  for (const pick of await bar.locator('.lem-box-pick').all()) await expect(pick).toBeHidden();
+  for (const fact of await bar.locator('.lem-box-fact').all()) {
+    expect(await fact.evaluate((e) => [getComputedStyle(e).cursor, e.closest('button, a, select, [role="button"]'), e.querySelector('svg')])).toEqual(['auto', null, null]);
+  }
+  await b.update({ state: { ...state, mode: 'plan', model: 'claude-sonnet-5-5' } });
+  await expect(bar).toContainText('Sonnet 5.5');
+  await expect(bar).toContainText('Plan');
+});
+
+test('with nothing to set, the bar is one row on a phone', async ({ browser, browserName }) => {
+  test.skip(browserName === 'firefox', 'Firefox is no phone here: it has no isMobile');
+  await onPhone(browser, async (phone) => {
+    await mountBox(phone, READ_ONLY);
+    const rows = await phone.locator('.lem-box-bar > :not([hidden])').evaluateAll((all) => new Set(all.map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })).size);
+    expect(rows).toBe(1);
+    await expect(phone.locator('.lem-box-bar')).toContainText('38%');
+  });
+});
+
 test('model and mode: what is chosen is asked for, and what was refused goes back', async ({ page }) => {
   const b = await mountBox(page);
   const model = page.getByRole('combobox', { name: 'Model' });
