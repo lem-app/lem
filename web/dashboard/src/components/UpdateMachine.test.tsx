@@ -125,6 +125,25 @@ describe('updating a machine from the machines page', () => {
       cleanup();
     }
   });
+
+  it('the hover covers the whole row, the Update column too, with or without the button', async () => {
+    renderSignedIn(<MachinesSection />, {
+      api: {
+        machines: async () => ({
+          machines: [alpha(), machine('m_2', 'beta', { engine_version: 'lem-0.2.2', online: false })],
+        }),
+        resources: async (id: string) => list(id, []),
+      },
+      lem: { session: session('v0.2.3') },
+    });
+    await screen.findByRole('button', { name: 'Update' });
+    const rows = within(screen.getByRole('list', { name: 'Machines' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.className).toContain('hover:bg-subtle');
+      expect(within(row).getByRole('link').className).not.toContain('hover:bg-');
+    }
+  });
 });
 
 describe('the machine page', () => {

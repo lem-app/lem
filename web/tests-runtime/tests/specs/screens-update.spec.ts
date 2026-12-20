@@ -27,6 +27,11 @@ for (const width of [320, 1280]) {
     const row = page.getByRole('list', { name: 'Machines' }).getByRole('listitem').filter({ hasText: 'alpha' });
     await expect(row.getByRole('button', { name: 'Update' })).toBeVisible();
     await snap(page, `${width}-list`);
+    // beta's engine is too old for the button: its hover must still reach the right edge.
+    await page.getByRole('list', { name: 'Machines' }).getByRole('listitem').filter({ hasText: 'beta' }).hover();
+    await snap(page, `${width}-hover-row`);
+    await row.getByRole('button', { name: 'Update' }).hover();
+    await snap(page, `${width}-hover-button`);
     await row.getByRole('button', { name: 'Update' }).click();
     const d = page.getByRole('dialog', { name: 'Update alpha' });
     await expect(d).toBeVisible();

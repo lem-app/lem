@@ -98,11 +98,16 @@ export function MachineRows({
           const href = machinePath(m.machine_id);
           const revoked = m.status === 'revoked';
           return (
-            <li key={m.machine_id} className="flex flex-wrap items-center">
+            // The hover is the row's, so it also covers the Update column beside the link; over
+            // the button the row lets go, and the button's own hover is the one that shows.
+            <li
+              key={m.machine_id}
+              className="flex flex-wrap items-center transition-colors hover:bg-subtle has-[button:hover]:bg-transparent"
+            >
               <a
                 href={href}
                 className={cn(
-                  'group flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  'group flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   columns,
                 )}
                 onClick={(e) => {
