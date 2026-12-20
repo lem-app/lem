@@ -17,9 +17,7 @@ import {
 } from '@/runtime/term-look';
 
 const THEMES: readonly (readonly [AgentTheme, string])[] = [
-  ['app', 'Automatic'],
-  ['light', 'Light'],
-  ['dark', 'Dark'],
+  ['app', 'Match the app'],
   ['terminal', 'Match the terminal'],
 ];
 

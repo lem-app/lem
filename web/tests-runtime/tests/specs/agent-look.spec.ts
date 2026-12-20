@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The Agent view's own appearance: the app's light or dark by default, the terminal's look when
-// chosen, kept on the device with the terminal's, and only names and numbers from outside.
+// The Agent view's own appearance: the app's light by default, on a light or a dark device alike,
+// since the app has no dark yet; the terminal's look when chosen, kept on the device with the terminal's, and only names and numbers from outside.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
@@ -14,7 +14,6 @@ test.afterEach(() => agent.off());
 
 const KEY = 'lem.terminal.look.v1';
 const LIGHT = 'rgb(252, 251, 247)';
-const DARK = 'rgb(10, 10, 10)';
 
 async function opened(page: Page): Promise<Frame> {
   const f = await terminal(page);
@@ -72,10 +71,16 @@ test.describe('on a light device', () => {
 
 test.describe('on a dark device', () => {
   test.use({ colorScheme: 'dark' });
-  test('by default it follows the device into the app\'s dark', async ({ page }) => {
+  test('by default it stays the app\'s light', async ({ page }) => {
     const f = await opened(page);
-    await expect.poll(async () => (await drawn(f)).bg).toBe(DARK);
-    expect(await drawn(f)).toMatchObject({ look: 'dark' });
+    await expect.poll(async () => (await drawn(f)).look).toBe('light');
+    expect((await drawn(f)).bg).toBe(LIGHT);
+  });
+  test('a Dark kept by an earlier build reads as the app\'s light', async ({ page }) => {
+    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ agent: { theme: 'dark', size: 14, mono: false } })), KEY);
+    const f = await opened(page);
+    await expect.poll(async () => (await drawn(f)).look).toBe('light');
+    expect((await drawn(f)).bg).toBe(LIGHT);
   });
 });
 
@@ -136,13 +141,17 @@ test('chosen in Settings, it changes an open Agent view at once, and a reload ke
   await setHooks(settings, ['agent-view']);
   await settings.goto(new URL('/settings', page.url()).toString());
   const section = settings.getByRole('region', { name: 'Agent view' });
-  await section.getByLabel('Theme').selectOption({ label: 'Dark' });
+  const theme = section.getByLabel('Theme');
+  // Read through an assertion, not allTextContents(): the latter, then selectOption, crashes the
+  // page in Playwright's Firefox, with or without an open Agent view.
+  await expect(theme.locator('option')).toHaveText(['Match the app', 'Match the terminal']);
+  await theme.selectOption({ label: 'Match the terminal' });
   await section.getByRole('slider', { name: 'Text size' }).fill('17');
-  await expect.poll(async () => (await drawn(f)).bg, 'the open view did not change').toBe(DARK);
+  await expect.poll(async () => (await drawn(f)).look, 'the open view did not change').toBe('terminal');
   await expect.poll(async () => (await drawn(f)).size).toBe('17px');
   await settings.close();
   await page.reload();
   const g = await opened(page);
-  await expect.poll(async () => (await drawn(g)).bg).toBe(DARK);
+  await expect.poll(async () => (await drawn(g)).look).toBe('terminal');
   expect((await drawn(g)).size).toBe('17px');
 });

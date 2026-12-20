@@ -31,26 +31,32 @@ describe('term look', () => {
       weight: 400,
       pad: 4,
       shape: 'block',
-      agent: { scheme: 'dark', size: 14, mono: false },
+      agent: { scheme: 'light', size: 14, mono: false },
     });
     expect(loadPrefs(store(null))).toEqual(DEFAULT_PREFS);
   });
 
-  it("the Agent view follows the app's light or dark by default, and its own choice otherwise", () => {
+  it("the Agent view is the app's light on a light or dark device, or the terminal's when chosen", () => {
     expect(lookOf(DEFAULT_PREFS, false).agent).toEqual({ scheme: 'light', size: 14, mono: false });
-    expect(lookOf(DEFAULT_PREFS, true).agent).toEqual({ scheme: 'dark', size: 14, mono: false });
-    for (const theme of ['light', 'dark', 'terminal'] as const) {
-      const p = { ...DEFAULT_PREFS, agent: { theme, size: 18, mono: true } };
-      expect(lookOf(p, true).agent).toEqual({ scheme: theme, size: 18, mono: true });
-      expect(lookOf(p, false).agent).toEqual({ scheme: theme, size: 18, mono: true });
+    expect(lookOf(DEFAULT_PREFS, true).agent).toEqual({ scheme: 'light', size: 14, mono: false });
+    const p = { ...DEFAULT_PREFS, agent: { theme: 'terminal' as const, size: 18, mono: true } };
+    expect(lookOf(p, true).agent).toEqual({ scheme: 'terminal', size: 18, mono: true });
+    expect(lookOf(p, false).agent).toEqual({ scheme: 'terminal', size: 18, mono: true });
+  });
+
+  it('an earlier Automatic, Light or Dark reads as the app', () => {
+    for (const theme of ['automatic', 'light', 'dark']) {
+      const p = loadPrefs(store(JSON.stringify({ agent: { theme, size: 16, mono: true } })));
+      expect(p.agent).toEqual({ theme: 'app', size: 16, mono: true });
+      expect(lookOf(p, true).agent).toEqual({ scheme: 'light', size: 16, mono: true });
     }
   });
 
   it('keeps no Agent view value it does not take', () => {
     const bad = { theme: 'url(x)', size: '14px', mono: 'yes', bg: '#000000' };
     expect(loadPrefs(store(JSON.stringify({ agent: bad }))).agent).toEqual(DEFAULT_PREFS.agent);
-    expect(loadPrefs(store(JSON.stringify({ agent: { theme: 'dark', size: 21 } }))).agent).toEqual({
-      theme: 'dark',
+    expect(loadPrefs(store(JSON.stringify({ agent: { theme: 'terminal', size: 21 } }))).agent).toEqual({
+      theme: 'terminal',
       size: 14,
       mono: false,
     });
