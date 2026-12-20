@@ -686,7 +686,7 @@ export class FileSender {
     // the folder the user was shown when folder is one (the engine said it checks it), which the
     // engine writes in only while it is still the terminal's. progress(fraction) after each
     // piece. A failure rejects with a FileError whose code says why; nothing of the file is left.
-    async send(swsp, file, into, folder, progress = () => {}) {
+    async send(swsp, file, into, folder, progress = () => {}, signal = null) {
         const where = into === 'here' && folder !== null ? { into, folder } : { into };
         const s = this.open(swsp, { type: 'file', rest: { ...where, name: file.name || '', size: file.size } });
         const id = s.id;
@@ -697,6 +697,8 @@ export class FileSender {
                 const end = Math.min(file.size, sent + FILES.piece);
                 const buf = new Uint8Array(await file.slice(sent, end).arrayBuffer());
                 for (let i = 0; i < buf.byteLength; i += SWSP_CHUNK_SIZE) {
+                    // Given up by the page: the reset below has the engine keep nothing.
+                    if (signal?.aborted) throw new FileError('cancelled');
                     while (!s.over && swsp.open && swsp.bufferedAmount > FILES.keysFirst) await this.sleep(10);
                     if (s.over) break;
                     if (!(await swsp.sendOnStream(id, FLAG_DAT, buf.subarray(i, i + SWSP_CHUNK_SIZE)))) throw new FileError('disconnected');
@@ -3429,14 +3431,15 @@ function terminal(frame, trip, early) {
     relayButtons.append(relayCancel, relaySend);
     relayOffer.append(relayLine, relayButtons);
     document.body.append(relayOffer);
-    const askRelay = (bytes) => new Promise((resolve) => {
+    // back: where the keys go after the answer, the terminal's grid unless said.
+    const askRelay = (bytes, back = () => term.focus()) => new Promise((resolve) => {
         relayLine.textContent = `Send ${sizeText(bytes)} over a relayed connection?`;
         relayOffer.hidden = false;
         const answer = (yes) => {
             relayOffer.hidden = true;
             relaySend.onclick = null;
             relayCancel.onclick = null;
-            term.focus();
+            back();
             resolve(yes);
         };
         relaySend.onclick = () => answer(true);
@@ -3490,6 +3493,38 @@ function terminal(frame, trip, early) {
         else if (text !== '' && filesOn()) term.paste(cleanPaste(text));
         if (failed !== null) say(failed);
     }
+    // The Agent view's files go by the same streams, one at a time behind the terminal's own, and
+    // only where the terminal takes files: the owner's typing stream. Their paths go with the
+    // message, never typed here.
+    // What the Agent view sent over a relayed connection since the user was last asked: the ask is
+    // for what goes together, as for a drop of many files.
+    let agentRelayed = 0;
+    const agentFiles = {
+        can: () => filesOn(),
+        send: (file, into, progress, signal) => {
+            const go = filesQueue.then(async () => {
+                if (!filesOn()) throw new FileError('disconnected');
+                if (signal?.aborted) throw new FileError('cancelled');
+                if (file.size > FILES.max) throw new FileError('too_large');
+                let folder = null;
+                if (into === 'here' && stream.folderChecked === true) ({ folder } = await files.folder(stream.swsp));
+                if (frame.pc !== null && (await selectedPath(frame.pc)) === 'relay') {
+                    agentRelayed += file.size;
+                    if (agentRelayed > FILES.relayAsk) {
+                        if (!(await askRelay(agentRelayed, () => agentView?.focus()))) {
+                            agentRelayed -= file.size;
+                            throw new FileError('cancelled');
+                        }
+                        agentRelayed = 0;
+                    }
+                }
+                return files.send(stream.swsp, file, into, folder, progress, signal);
+            });
+            filesQueue = go.catch(() => {});
+            return go;
+        },
+        why: (code, name, done) => (code === 'cancelled' ? 'Not sent' : fileFailure(code, name, done)),
+    };
     // Over the terminal the pane says where a drop goes; a pane that does not have the keys says
     // to click it first, as for a key. The drop goes to the folder this drag was told of, and
     // nowhere else.
@@ -4281,6 +4316,7 @@ function terminal(frame, trip, early) {
                     },
                     laid: () => keybar.update(),
                     tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
+                    files: agentFiles,
                 },
             });
             agentView.look(look.theme);

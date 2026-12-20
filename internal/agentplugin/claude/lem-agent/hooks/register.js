@@ -28,7 +28,7 @@ const MAX_HISTORY_EVENTS = 4000
 const MAX_LINE = 1024 * 1024
 // What stands in a conversation for a message that was not for it.
 const LATE = '[A message from Lem was left out: it was for the conversation before this one]'
-const CAN = ['send', 'queue', 'interrupt']
+const CAN = ['send', 'queue', 'interrupt', 'attach']
 const MAX_QUEUED = 32
 // A helper says it is alive every 10 s: one that is silent for five of these looks hangs.
 const LOOK = 10000
@@ -225,7 +225,9 @@ async function interrupt($) {
   }
 }
 
-async function submit($, { do: how, id, text }) {
+// The engine leaves out a text that is empty: files alone are a message.
+async function submit($, { do: how, id, text = '', files }) {
+  text = attached(text, files)
   // Claude Code refuses it from a plugin: it would be a command.
   if (/^\s*\//.test(text)) return 'unsupported'
   if (mine.size >= MAX_QUEUED) return 'busy'
@@ -249,6 +251,17 @@ async function submit($, { do: how, id, text }) {
   if (queued.delete(id)) tellQueue()
   // Told when its conversation ended.
   return m.late ? null : code
+}
+
+// attached is a message with the files that came with it, each by its absolute path on a line of
+// its own, in the user's words: a plugin's prompt carries no pictures and Claude Code expands no
+// @ mention in it, so Claude reads each file itself. A line holds a path with spaces whole, where
+// a mention would end at the first. Lem's engine let through only paths it checked, none with a
+// line break in it. The Agent view takes these lines off again to know the message as written.
+function attached(text, files) {
+  if (!Array.isArray(files) || !files.length) return text
+  const list = 'I attached these files:\n' + files.map(p => `- ${p}`).join('\n')
+  return text.trim() ? `${text}\n\n${list}` : list
 }
 
 // leave gives up what still waits as a conversation ends. Claude keeps it and would take it in the

@@ -109,7 +109,7 @@ func (h *Hub) begin(term string, l *link, m message) *session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := &session{h: h, term: term, link: l, conv: m.Conv, can: []string{}, who: *m.Session, epoch: newEpoch(), cut: m.Cut, byID: map[string]*item{}}
-	for _, do := range actions {
+	for _, do := range takes {
 		if oneOf(do, m.Can...) {
 			s.can = append(s.can, do)
 		}
@@ -166,19 +166,25 @@ func (t *terminal) restart(s *session) {
 	for sub := range t.subs {
 		// The page takes what it asked for and had no answer to as not known.
 		clear(sub.waits)
-		sub.put(snapshot(s, "", 0), false)
+		sub.put(sub.snapshot(s, "", 0), false)
 	}
 }
 
 // snapshot is what a page is sent first: everything, or what changed since it was sent seq of
 // the same epoch. Its lines are still to be encoded, so that a long session neither holds the
 // hub up nor is in memory once more for every page that opens it.
-func snapshot(s *session, epoch string, seq uint64) []any {
+func (sub *Sub) snapshot(s *session, epoch string, seq uint64) []any {
 	st := start{Kind: "start", Can: []string{}, Epoch: "0000000000000000"}
 	if s == nil {
 		return []any{st, Event{Kind: "ready"}}
 	}
-	st.Epoch, st.Cut, st.Session, st.Can = s.epoch, s.cut, &s.who, s.can
+	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
+	// Only a page that may send files is told that the session takes them.
+	for _, do := range s.can {
+		if do != "attach" || sub.offer {
+			st.Can = append(st.Can, do)
+		}
+	}
 	st.Resumed = epoch == s.epoch && seq <= s.seq
 	if !st.Resumed {
 		seq = 0
@@ -328,17 +334,33 @@ type Sub struct {
 	// The page's actions that have no outcome yet, and the link each went to.
 	waits map[string]*link
 	err   error
+
+	// What says, for each action that names files, whether they may go with it: "" when they
+	// may, else the outcome's code. None: no files. offer: the page is told the session takes them.
+	attach Attach
+	offer  bool
 }
 
+// Attach checks the files an action names, for its page, as it comes: "" when they may go with
+// it, else the code of the outcome that refuses it.
+type Attach func(paths []string) (code string)
+
 // Subscribe opens a page's reading of terminal term, from what it was last sent: epoch "" for
-// everything.
+// everything. Its actions name no files.
 func (h *Hub) Subscribe(term, epoch string, seq uint64) *Sub {
+	return h.SubscribeAttach(term, epoch, seq, nil, false)
+}
+
+// SubscribeAttach is Subscribe for a page whose actions may name files, each checked by attach.
+// offer says whether the page is told that the session takes them.
+func (h *Hub) SubscribeAttach(term, epoch string, seq uint64, attach Attach, offer bool) *Sub {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.terminal(term)
-	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{}}
+	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{},
+		attach: attach, offer: offer && attach != nil}
 	t.subs[sub] = struct{}{}
-	sub.put(snapshot(t.shown(), epoch, seq), false)
+	sub.put(sub.snapshot(t.shown(), epoch, seq), false)
 	return sub
 }
 

@@ -98,7 +98,7 @@ test('the history is sent first, a subagent’s behind its call', async () => {
   c.agents.ag2 = [{ role: 'assistant', text: 'deep', toolUses: [], uuid: 'd1' }]
   await c.start()
   await c.link(3)
-  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt'], cut: false })
+  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt', 'attach'], cut: false })
   assert.deepEqual(c.sent.at(-1), { t: 'live' })
   assert.deepEqual(c.events().map(e => [e.kind, e.id, e.agent]), [
     ['message', 'u1', undefined], ['message', 'a1', undefined], ['tool', 'toolu_1', undefined],
@@ -803,4 +803,16 @@ test('a list measured as it goes on the line', async () => {
   await c.link()
   const line = JSON.stringify(c.sent.find(m => m.event && m.event.kind === 'commands'))
   assert.ok(Buffer.byteLength(line) <= 512 * 1024 + 4096, `${Buffer.byteLength(line)} bytes`)
+})
+
+test('files go with a message as their paths, a line each, and alone are a message', async () => {
+  const c = await acting()
+  c.submits = a => Promise.resolve({ text: a.text })
+  c.hear({ t: 'do', conv: 1, do: { do: 'send', id: 'f1', text: 'what is this?', files: ['/h/.lem/pasted/paste-1.png', '/w/my shot.png'] } })
+  // As the engine sends it: no text member at all.
+  c.hear({ t: 'do', conv: 1, do: { do: 'queue', id: 'f2', files: ['/w/a.txt'] } })
+  await settled()
+  assert.deepEqual(c.submitted.map(s => s.text), [
+    'what is this?\n\nI attached these files:\n- /h/.lem/pasted/paste-1.png\n- /w/my shot.png', 'I attached these files:\n- /w/a.txt'])
+  assert.deepEqual(c.outcomes(), [['f1', true, undefined], ['f2', true, undefined]])
 })

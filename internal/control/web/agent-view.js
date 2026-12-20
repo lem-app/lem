@@ -8,7 +8,7 @@
 // and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
 // U+FFFD, so a command reads as it would run.
 
-import { asTaken, createBox } from './agent-box.js';
+import { asTaken, createBox, isSent } from './agent-box.js';
 import { AgentStream } from './agent-stream.js';
 import { markdown } from './markdown.js';
 
@@ -357,7 +357,7 @@ export class AgentView {
         room();
         this.box = createBox({
             act: (action, sent) => {
-                const rec = typeof action?.text === 'string' ? { id: null, text: asTaken(action.text), landed: false } : null;
+                const rec = typeof action?.text === 'string' ? { id: null, text: asTaken(action.text), files: (action.files?.length ?? 0) > 0, landed: false } : null;
                 if (rec !== null) {
                     this.sending.push(rec);
                     if (this.sending.length > SENDING_MAX) this.sending.shift();
@@ -377,6 +377,7 @@ export class AgentView {
             },
             // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
             dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
+            files: this.host.files ?? null,
         });
         this.boxEl.append(this.box.element);
     }
@@ -593,7 +594,7 @@ export class AgentView {
 
     // Takes one of this page's sent words off the list; whether they were there.
     unsend(text) {
-        const i = this.sending.findIndex((r) => r.text === text);
+        const i = this.sending.findIndex((r) => isSent(r.text, r.files, text));
         if (i >= 0) this.sending.splice(i, 1);
         return i >= 0;
     }

@@ -36,6 +36,16 @@ const WHY = Object.freeze({
 
 const UNKNOWN = 'May not have been sent';
 
+// The words a message from here was written with: the session's plugin adds a line for each
+// file that went with it, after them.
+export function ownWords(text) {
+    return text.replace(/(?:^|\n\n)I attached these files:(?:\n- [^\n]+)+$/, '');
+}
+
+// Whether the session's copy of a message is one this page sent with these words, and with files
+// or without: only one with files has the plugin's lines to take off.
+export const isSent = (words, withFiles, copy) => asTaken(words) === asTaken(withFiles ? ownWords(copy) : copy);
+
 // A message as the session has it: the engine takes the other control characters out.
 export const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
 
@@ -90,8 +100,13 @@ export function filterCommands(commands, token) {
 
 // What a message becomes. `queue` while the session is idle starts a turn as `send` does, so it is
 // used whatever this page believes: a page that is a moment behind would else push the message
-// into a turn that has just begun.
-export function messageAction(text, can, commands) {
+// into a turn that has just begun. files are the paths of what goes with it: never a command.
+export function messageAction(text, can, commands, files = []) {
+    if (files.length > 0) {
+        if (!can.has('attach')) return null;
+        const to = can.has('queue') ? 'queue' : can.has('send') ? 'send' : null;
+        return to === null ? null : { do: to, text, files };
+    }
     if (can.has('command')) {
         const m = /^\/(\S+)(?:\s+([^]*))?$/.exec(text);
         const c = m === null ? undefined : commands.find((x) => x.name === m[1]);
@@ -100,6 +115,21 @@ export function messageAction(text, can, commands) {
     if (can.has('queue')) return { do: 'queue', text };
     if (can.has('send')) return { do: 'send', text };
     return null;
+}
+
+// At most this many files go with one message, as the engine takes.
+export const MAX_FILES = 16;
+
+// Where a file goes on the machine: a picture to Lem's paste folder, like one pasted in the
+// terminal, anything else to the terminal's folder, like one dropped there.
+export const fileInto = (file) => (typeof file?.type === 'string' && file.type.startsWith('image/') ? 'paste' : 'here');
+
+// The pictures a paste carries when it carries no text: text, when there is any, is pasted as text.
+export function pastedFiles(cd) {
+    if (!cd) return [];
+    const text = cd.getData('text/plain');
+    if (typeof text === 'string' && text !== '') return [];
+    return Array.from(cd.items ?? []).filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter((f) => f !== null);
 }
 
 export const tooLong = (action) => new TextEncoder().encode(JSON.stringify(action)).length > MAX_ACTION;
@@ -225,6 +255,19 @@ const CSS = `
 .lem-box-item span { overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
 .lem-box-item span:first-child { flex: 0 0 auto; max-width: 60%; }
 .lem-box-item span:last-child { flex: 1 1 0; min-width: 0; }
+.lem-box-files { display: flex; gap: 8px; padding: 8px 8px 0; overflow-x: auto; overscroll-behavior: contain; }
+.lem-box-file {
+    position: relative; display: flex; align-items: center; gap: 6px; flex: none; max-width: 200px; height: 48px;
+    padding: 0 2px 0 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+}
+.lem-box-file canvas { flex: none; width: 40px; height: 40px; border-radius: 6px; }
+.lem-box-file-text { display: flex; flex-direction: column; min-width: 0; font-size: 12px; line-height: 16px; }
+.lem-box-file-text span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
+.lem-box-file-text span + span { color: var(--soft); }
+.lem-box-file[data-state="sending"] canvas { opacity: 0.5; }
+.lem-box button.lem-box-x { min-width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.lem-box button.lem-box-add { display: grid; place-items: center; width: 32px; padding: 0; border-radius: 50%; }
+.lem-box-pickfile { display: none; }
 .lem-box-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @container (max-width: 480px) {
     .lem-box-full { display: none; }
@@ -234,7 +277,8 @@ const CSS = `
 }
 @media (pointer: coarse) {
     .lem-box button { min-width: 44px; height: 44px; }
-    .lem-box button.lem-box-send, .lem-box button.lem-box-stop { width: 44px; }
+    .lem-box button.lem-box-send, .lem-box button.lem-box-stop, .lem-box button.lem-box-add { width: 44px; }
+    .lem-box button.lem-box-x { min-width: 44px; height: 44px; }
     .lem-box-pick, .lem-box-fact { height: 44px; }
     .lem-box-pick { min-width: 44px; }
     .lem-box-item { min-height: 44px; }
@@ -283,7 +327,10 @@ let boxes = 0;
 // act(action, sent) resolves to the action's outcome; sent is told the id it went out with, which
 // the session's queue names it by.
 // dropped(id) is told of a row let go of that is not in the conversation.
-export function createBox({ act, dropped = () => {} }) {
+// files, where the page may send them: { can() whether it may now, send(file, into, progress)
+// resolving to the file's path on the machine or rejecting with { code }, why(code, name, done)
+// the words for a failure }.
+export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -307,6 +354,9 @@ export function createBox({ act, dropped = () => {} }) {
     let queued = [];
     let queueKey = '[]';
     let epoch = null;
+    // The files that go with the next message, in order: each { file, name, into, state ('sending',
+    // 'sent' or 'failed'), path, why, node }.
+    let attached = [];
 
     const root = make('div', 'lem-box');
     root.setAttribute('role', 'group');
@@ -343,13 +393,41 @@ export function createBox({ act, dropped = () => {} }) {
     const send = button('', submit);
     send.className = 'lem-box-send';
     send.append(icon(16, 'M8 13V3M3.5 7.5 8 3l4.5 4.5', false));
-    bar.append(...model.parts, ...mode.parts, context, make('span', 'lem-box-gap'), stop, send);
-    frame.append(list, field, bar);
+    // The browser's own chooser, made at the press and gone once it answered: the box holds no
+    // field of the browser's but its own. No accept list: a phone then offers its photos, its
+    // camera and its files.
+    let pickFile = null;
+    const add = button('', () => {
+        pickFile?.remove();
+        const pick = make('input', 'lem-box-pickfile');
+        pick.type = 'file';
+        pick.multiple = true;
+        pick.tabIndex = -1;
+        pick.setAttribute('aria-hidden', 'true');
+        pick.addEventListener('change', () => {
+            attach(Array.from(pick.files ?? []));
+            pick.remove();
+            back();
+        });
+        pick.addEventListener('cancel', () => pick.remove());
+        pickFile = pick;
+        root.append(pick);
+        pick.click();
+    });
+    add.className = 'lem-box-add';
+    add.setAttribute('aria-label', 'Attach');
+    add.append(icon(16, 'M8 3v10M3 8h10', false));
+    const shelf = make('div', 'lem-box-files');
+    shelf.setAttribute('role', 'list');
+    shelf.setAttribute('aria-label', 'Files');
+    bar.append(add, ...model.parts, ...mode.parts, context, make('span', 'lem-box-gap'), stop, send);
+    frame.append(list, shelf, field, bar);
     root.append(rows, note, said, frame);
 
     const coarse = () => matchMedia('(pointer: coarse)').matches;
     const agent = () => (typeof session?.agent === 'string' ? session.agent : '');
     const writable = () => can.has('send') || can.has('queue');
+    const attachable = () => writable() && can.has('attach') && uploads !== null && uploads.can() === true;
     const busy = () => state.status === 'busy' || state.status === 'waiting';
 
     function tell(text) {
@@ -408,10 +486,18 @@ export function createBox({ act, dropped = () => {} }) {
     function submit() {
         const raw = field.value;
         const text = messageText(raw);
-        if (text === '') return;
-        const action = messageAction(text, can, commands);
+        if (text === '' && attached.length === 0) return;
+        if (attached.some((a) => a.state === 'sending')) {
+            tell('Sending the files first');
+            return;
+        }
+        if (attached.some((a) => a.state === 'failed')) {
+            tell('Remove the files that were not sent, or send them again');
+            return;
+        }
+        const action = messageAction(text, can, commands, attached.map((a) => a.path));
         if (action === null) {
-            tell('The session takes no messages now');
+            tell(attached.length > 0 ? 'The session takes no files now' : 'The session takes no messages now');
             return;
         }
         if (tooLong(action)) {
@@ -420,15 +506,16 @@ export function createBox({ act, dropped = () => {} }) {
         }
         tell('');
         sentComposing = composing ? text : null;
+        const files = takeFiles();
         setField('');
-        post(raw, action);
+        post(raw, action, files);
     }
 
-    function post(text, action) {
-        const entry = { text, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false, epoch, lost: false, came: false };
+    function post(text, action, files = []) {
+        const entry = { text, files, node: make('li', 'lem-box-row'), timer: 0, again: null, id: null, queued: false, epoch, lost: false, came: false };
         outbox.add(entry);
         entry.node.hidden = true;
-        entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', plain(text)));
+        entry.node.append(make('span', 'lem-box-state', 'Sending'), make('span', 'lem-box-text', rowText(entry)));
         rows.append(entry.node);
         entry.timer = setTimeout(() => {
             entry.node.hidden = entry.queued;
@@ -444,8 +531,9 @@ export function createBox({ act, dropped = () => {} }) {
             }
             const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
             if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
-            else if (o.code !== 'unknown' && field.value === '' && !composing) {
+            else if (o.code !== 'unknown' && field.value === '' && !composing && attached.length === 0) {
                 drop(entry);
+                putFiles(entry.files);
                 setField(text);
                 tell(why);
             } else choose(entry, why);
@@ -464,7 +552,8 @@ export function createBox({ act, dropped = () => {} }) {
     // was lost has come; one that still has its answer ahead takes the words first, so that they
     // never stand for another with the same ones.
     function came(text) {
-        const same = [...outbox].filter((x) => !x.came && asTaken(messageText(x.text)) === asTaken(text));
+        // Only a message of ours that had files has the lines the plugin added for them.
+        const same = [...outbox].filter((x) => !x.came && isSent(messageText(x.text), x.files.length > 0, text));
         const entry = same.find((x) => x.again === null && !x.lost) ?? same.find((x) => x.again === null || x.unsure);
         if (entry === undefined) return;
         if (entry.again === null) entry.came = true;
@@ -479,14 +568,15 @@ export function createBox({ act, dropped = () => {} }) {
         entry.unsure = why === UNKNOWN;
         entry.again = button('Send again', () => {
             if (!outbox.has(entry)) return;
-            const action = messageAction(messageText(entry.text), can, commands);
+            const action = messageAction(messageText(entry.text), can, commands, entry.files.map((a) => a.path));
             if (action === null) return;
             drop(entry);
             back();
-            post(entry.text, action);
+            post(entry.text, action, entry.files);
         });
         const edit = button('Edit', () => {
             drop(entry);
+            putFiles(entry.files);
             setField(field.value === '' ? entry.text : `${entry.text}\n\n${field.value}`);
             focus();
         });
@@ -497,7 +587,7 @@ export function createBox({ act, dropped = () => {} }) {
         const label = make('span', 'lem-box-state', why);
         said.textContent = why;
         entry.node.dataset.state = 'asks';
-        entry.node.replaceChildren(make('span', 'lem-box-text', plain(entry.text)), label, entry.again, edit, forget);
+        entry.node.replaceChildren(make('span', 'lem-box-text', rowText(entry)), label, entry.again, edit, forget);
         entry.node.hidden = false;
         render();
         rows.scrollTop = entry.node.offsetTop - rows.offsetTop;
@@ -507,6 +597,127 @@ export function createBox({ act, dropped = () => {} }) {
     // would bring the keyboard up.
     function back() {
         if (!coarse()) focus();
+    }
+
+    // What a row of the outbox says of a message: its words, or the files it is.
+    function rowText(entry) {
+        const words = plain(entry.text);
+        if (words !== '' || entry.files.length === 0) return words;
+        return entry.files.length === 1 ? plain(entry.files[0].name) : `${entry.files.length} files`;
+    }
+
+    // Each file goes to the machine at once, one after another, and the message names it once it
+    // is there. A failure keeps it in the shelf, to send again or remove; the draft is never touched.
+    function attach(list) {
+        if (!attachable()) {
+            if (list.length > 0) tell('The session takes no files now');
+            return;
+        }
+        for (const file of list) {
+            if (attached.length >= MAX_FILES) {
+                tell(`At most ${MAX_FILES} files go with a message`);
+                break;
+            }
+            const a = { file, name: typeof file.name === 'string' && file.name !== '' ? file.name : 'Picture', into: fileInto(file), state: 'sending', path: null, why: '', done: 0, node: null, stop: null };
+            attached.push(a);
+            draw(a);
+            upload(a);
+        }
+        render();
+    }
+
+    let sending = Promise.resolve();
+    function upload(a) {
+        a.state = 'sending';
+        a.done = 0;
+        draw(a);
+        sending = sending.then(async () => {
+            if (!attached.includes(a)) return;
+            a.stop = new AbortController();
+            try {
+                a.path = await uploads.send(a.file, a.into, (p) => {
+                    a.done = p;
+                    draw(a);
+                }, a.stop.signal);
+                a.state = typeof a.path === 'string' ? 'sent' : 'failed';
+            } catch (e) {
+                a.state = 'failed';
+                a.why = uploads.why?.(e?.code, a.name, a.done) ?? 'Not sent';
+            }
+            if (gone) return;
+            draw(a);
+            render();
+        });
+    }
+
+    function draw(a) {
+        if (a.node === null) {
+            a.node = make('div', 'lem-box-file');
+            a.node.setAttribute('role', 'listitem');
+            const words = make('span', 'lem-box-file-text');
+            a.words = [make('span', '', plain(a.name, 120)), make('span')];
+            words.append(...a.words);
+            a.again = button('Send again', () => upload(a));
+            const x = button('', () => {
+                unattach(a);
+                back();
+            });
+            x.className = 'lem-box-x';
+            x.setAttribute('aria-label', `Remove ${plain(a.name, 120)}`);
+            x.append(icon(12, 'M4 4l8 8M12 4l-8 8', false));
+            a.node.append(thumb(a), words, a.again, x);
+        }
+        a.node.dataset.state = a.state;
+        a.again.hidden = a.state !== 'failed';
+        const now = a.state === 'sending' ? `Sending ${Math.floor(a.done * 100)}%` : a.state === 'failed' ? a.why || 'Not sent' : '';
+        if (a.words[1].textContent !== now) a.words[1].textContent = now;
+        if (!shelf.contains(a.node)) shelf.append(a.node);
+    }
+
+    // A picture as a small drawing of itself. The frame loads no image by address, and needs none:
+    // the bytes are the user's own, decoded here.
+    function thumb(a) {
+        const c = make('canvas');
+        c.setAttribute('aria-hidden', 'true');
+        const px = Math.round(40 * Math.min(3, window.devicePixelRatio || 1));
+        c.width = px;
+        c.height = px;
+        // Not an SVG: a drawing of shapes is no picture of its own to show, and Firefox would draw it.
+        if (a.into !== 'paste' || a.file.type === 'image/svg+xml' || typeof createImageBitmap !== 'function') {
+            c.hidden = true;
+            return c;
+        }
+        // Decoded at the size it is shown, however large the picture.
+        createImageBitmap(a.file, { resizeWidth: px, resizeHeight: px, resizeQuality: 'medium' }).then((img) => {
+            c.getContext('2d')?.drawImage(img, 0, 0, px, px);
+            img.close();
+        }, () => {
+            c.hidden = true;
+        });
+        return c;
+    }
+
+    function unattach(a) {
+        // One still on its way stops there, and the engine keeps nothing of it.
+        if (a.state === 'sending') a.stop?.abort();
+        attached = attached.filter((x) => x !== a);
+        a.node?.remove();
+        render();
+    }
+
+    // The shelf's files, which then go with a message.
+    function takeFiles() {
+        const files = attached;
+        attached = [];
+        for (const a of files) a.node?.remove();
+        return files;
+    }
+
+    function putFiles(files) {
+        for (const a of files) {
+            attached.push(a);
+            draw(a);
+        }
     }
 
     function interrupt() {
@@ -670,7 +881,7 @@ export function createBox({ act, dropped = () => {} }) {
     }
 
     function render() {
-        const held = field.value !== '' || document.activeElement === field;
+        const held = field.value !== '' || attached.length > 0 || document.activeElement === field;
         // A field with a draft or the keys in it stays, whatever the session takes now: taken away
         // in mid-word, the rest of the word would go elsewhere.
         root.hidden = !held && outbox.size === 0 && !['send', 'queue', 'interrupt'].some((a) => can.has(a))
@@ -681,7 +892,9 @@ export function createBox({ act, dropped = () => {} }) {
         // These two keep their place: another control moved into it would take a press meant for them.
         send.style.visibility = writable() ? '' : 'hidden';
         // aria-disabled, not disabled: a disabled button drops the keys it has to the page.
-        send.setAttribute('aria-disabled', String(field.value.trim() === ''));
+        send.setAttribute('aria-disabled', String(field.value.trim() === '' && attached.length === 0));
+        add.hidden = !attachable();
+        shelf.hidden = attached.length === 0;
         send.setAttribute('aria-label', busy() && can.has('queue') ? 'Queue' : 'Send');
         const stopHad = document.activeElement === stop;
         stop.hidden = !can.has('interrupt') || !busy();
@@ -738,6 +951,13 @@ export function createBox({ act, dropped = () => {} }) {
     }
 
     field.addEventListener('keydown', onKey);
+    field.addEventListener('paste', (e) => {
+        if (!attachable()) return;
+        const pictures = pastedFiles(e.clipboardData);
+        if (pictures.length === 0) return;
+        e.preventDefault();
+        attach(pictures);
+    });
     field.addEventListener('input', () => {
         // What was told was of the message before.
         if (!note.hidden) tell('');
@@ -805,7 +1025,7 @@ export function createBox({ act, dropped = () => {} }) {
         came,
         focus,
         // Whether the user is at a message: a draft, or the keys in the field.
-        get writing() { return field.value !== '' || document.activeElement === field; },
+        get writing() { return field.value !== '' || attached.length > 0 || document.activeElement === field; },
         destroy() {
             gone = true;
             for (const entry of outbox) clearTimeout(entry.timer);
