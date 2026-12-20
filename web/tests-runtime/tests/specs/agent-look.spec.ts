@@ -142,7 +142,9 @@ test('chosen in Settings, it changes an open Agent view at once, and a reload ke
   await settings.goto(new URL('/settings', page.url()).toString());
   const section = settings.getByRole('region', { name: 'Agent view' });
   const theme = section.getByLabel('Theme');
-  expect(await theme.locator('option').allTextContents()).toEqual(['Match the app', 'Match the terminal']);
+  // Read through an assertion, not allTextContents(): the latter, then selectOption, crashes the
+  // page in Playwright's Firefox, with or without an open Agent view.
+  await expect(theme.locator('option')).toHaveText(['Match the app', 'Match the terminal']);
   await theme.selectOption({ label: 'Match the terminal' });
   await section.getByRole('slider', { name: 'Text size' }).fill('17');
   await expect.poll(async () => (await drawn(f)).look, 'the open view did not change').toBe('terminal');
