@@ -306,10 +306,22 @@ func (h *Hub) listShares(w http.ResponseWriter, r *http.Request, p auth.Principa
 		httpx.Internal(w, r, err)
 		return
 	}
+	// The Agent view marks the messages a guest may have sent only once one who may type has
+	// connected: read from the control plane's own record of each connection it made.
+	typed, err := h.db.TypistConnected(r.Context(), p.User.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
 	vs := h.views(r.Context())
 	out := wire.ShareListResponse{Shares: make([]wire.ShareView, 0, len(ss))}
 	for _, s := range ss {
-		out.Shares = append(out.Shares, vs.view(s, true))
+		v := vs.view(s, true)
+		if s.ResourceKind == store.KindTerminal {
+			c := typed[s.ID]
+			v.TypistConnected = &c
+		}
+		out.Shares = append(out.Shares, v)
 	}
 	httpx.Reply(w, r, http.StatusOK, "share.list.response", out)
 }
@@ -997,9 +1009,21 @@ func (h *Hub) createGuestConnection(w http.ResponseWriter, r *http.Request, p au
 		return
 	}
 	ip, _ := httpx.ClientAddr(r, h.cfg.TrustProxyHeaders)
-	h.audit(ctx, audit.Event{Type: audit.ShareConnected, ActorID: p.User.ID, TenantID: s.TenantID, MachineID: s.MachineID,
+	connected := audit.Event{Type: audit.ShareConnected, ActorID: p.User.ID, TenantID: s.TenantID, MachineID: s.MachineID,
 		GrantID: s.ID, GranteeID: p.User.ID, ResourceID: s.ResourceID, Reason: string(s.Role), SessionSID: p.Session.SID,
-		ClientIP: ip})
+		ClientIP: ip}
+	if s.Role == protocol.RoleTerminalTypist {
+		// The owner's Agent view marks what a guest may have sent once this row exists: a guest
+		// who may type does not connect unrecorded.
+		if err := h.db.RecordAt(ctx, h.now(), connected); err != nil {
+			h.forget(issued.CID)
+			h.revokePermits(req.MachineID, []string{issued.PermitID})
+			httpx.Internal(w, r, err)
+			return
+		}
+	} else {
+		h.audit(ctx, connected)
+	}
 	httpx.Reply(w, r, http.StatusCreated, "connection.create.response", wire.ConnectionCreateResponse{
 		CID: issued.CID, Permit: issued.Permit, ICEServers: ice, Relay: note, Mode: mode,
 		HostKey: wire.HostKey{Pub: protocol.EncodeBase64URL(t.Machine.PublicKey), KeyVersion: t.Machine.KeyVersion},

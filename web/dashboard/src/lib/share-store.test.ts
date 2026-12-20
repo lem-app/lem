@@ -62,6 +62,26 @@ describe('SharingStore', () => {
     expect(s.getSnapshot().owned.state).toBe('ok');
   });
 
+  it('a poll of the owner list that fails after a good one keeps the list and says it failed, until one succeeds', async () => {
+    const kept = [share({ id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' })];
+    const api = {
+      shares: vi
+        .fn()
+        .mockResolvedValueOnce({ shares: kept })
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ shares: kept }),
+      shared: vi.fn(),
+    };
+    const s = new SharingStore(api, ON);
+    await s.refresh('owned');
+    expect(s.getSnapshot().ownedFailed).toBe(false);
+    await s.refresh('owned');
+    expect(s.getSnapshot().owned).toEqual({ state: 'ok', value: kept });
+    expect(s.getSnapshot().ownedFailed).toBe(true);
+    await s.refresh('owned');
+    expect(s.getSnapshot().ownedFailed).toBe(false);
+  });
+
   it('what changed for the user: accepted (owner); invited and given (Shared with me)', () => {
     const inv = share({ state: 'invited' });
     const acc = { ...inv, state: 'accepted' as const, grantee_id: 'u_2' };

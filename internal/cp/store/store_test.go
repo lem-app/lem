@@ -434,3 +434,41 @@ func TestAuditRefusesFreeText(t *testing.T) {
 		t.Fatalf("%v %v", evs, err)
 	}
 }
+
+// Runs on every poll of the owner's share list: from the owner's shares, each through its own
+// audit rows, never over every owner's connections.
+func TestTypistConnectedUsesTheIndexes(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	plan(t, db, store.TypistConnectedSQL(), "shares_owner", "u_1", "share.connected", "terminal.typist")
+	// The tab's, for one terminal, on every poll of its presence.
+	plan(t, db, store.TypistConnectedOnSQL(), "shares_", "u_1", "m_1", "trm_1", "share.connected", "terminal.typist")
+}
+
+func plan(t *testing.T, db *store.DB, q, sharesIndex string, args ...any) {
+	t.Helper()
+	rows, err := db.SQL().Query(`EXPLAIN QUERY PLAN `+q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	all := strings.Join(plan, "\n")
+	for _, want := range []string{sharesIndex, "audit_events_grant"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("the query does not read through %s: %v", want, plan)
+		}
+	}
+	for _, d := range plan {
+		if strings.HasPrefix(d, "SCAN") && !strings.Contains(d, "USING") && d != "SCAN CONSTANT ROW" || strings.Contains(d, "TEMP B-TREE") {
+			t.Fatalf("the query scans or sorts: %v", plan)
+		}
+	}
+}

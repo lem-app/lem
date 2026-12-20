@@ -38,6 +38,7 @@ function sharing(over: Partial<SharingSnapshot> = {}): SharingSnapshot {
     shared: { state: 'ok', value: [] },
     sharedMore: 0,
     seenAt: 0,
+    ownedFailed: false,
     ...over,
   };
 }
