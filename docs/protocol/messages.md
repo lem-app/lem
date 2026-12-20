@@ -619,7 +619,7 @@ terminal. Reloading plugins alone does not start a session.
 An engine that starts after an update replaces the plugin's files with its own where they and the
 record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.
 
-Two things the engine does not see, and `installed` is said all the same: settings an organisation
+Two things the engine does not see, and `installed` is said all the same: settings an organization
 manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set
 only in the user's shell, where Claude reads other settings than the ones the engine changes.
 

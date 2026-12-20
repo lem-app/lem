@@ -422,7 +422,7 @@ func Catalogue() []byte {
 	w("An engine that starts after an update replaces the plugin's files with its own where they and the\n")
 	w("record of the yes are still there and the plugin is on in Claude; it writes nothing otherwise.\n")
 	w("\n")
-	w("Two things the engine does not see, and `installed` is said all the same: settings an organisation\n")
+	w("Two things the engine does not see, and `installed` is said all the same: settings an organization\n")
 	w("manages for Claude Code, which can block the marketplace or the plugin; and a `CLAUDE_CONFIG_DIR` set\n")
 	w("only in the user's shell, where Claude reads other settings than the ones the engine changes.\n")
 	w("\n### Terminal stream: a snapshot stream\n\n")

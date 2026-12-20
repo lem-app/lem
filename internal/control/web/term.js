@@ -3685,26 +3685,22 @@ function terminal(frame, trip, early) {
         part.textContent = 'Showing the start of the file';
         viewerBody.append(part);
     };
-    function openFile(link) {
+    // A failure that says the text was no file at all: a slash command, a word, a folder. A press
+    // on text there does what it did before paths were links, nothing, rather than open an error.
+    // One in the Files panel was a file a moment ago, and says what became of it.
+    const NOT_A_FILE = new Set(['not_found', 'invalid_argument', 'unsupported']);
+    // The read asked for by the last press, until the engine says what it opened: only then does
+    // the viewer show, so text that names no file opens nothing.
+    let probing = null;
+    function openFile(link, { fromText = false } = {}) {
         if (!readOn()) return;
-        closeFile(false);
-        noViews();
-        hideLink();
-        if (!viewerOpen()) viewerHad = document.activeElement;
-        viewerPath.textContent = link.path;
-        viewer.setAttribute('aria-label', link.path);
-        viewer.dataset.path = link.path;
-        viewerDownload.disabled = true;
-        plain('Opening\u2026');
-        viewerBack.hidden = false;
-        viewer.hidden = false;
-        viewerKeys();
-        // A press on the grid gives xterm the keys once it is over: they come back here.
-        setTimeout(() => {
-            if (viewerOpen() && !viewer.contains(document.activeElement)) viewerKeys();
-        }, 0);
+        if (probing !== null) reads.cancel(probing.id);
         const r = reads.read(stream.swsp, link.path, {
             started: (head) => {
+                if (probing === r) {
+                    probing = null;
+                    showFile(link, r);
+                }
                 if (viewing !== r) return;
                 viewerPath.textContent = homeShort(head.path, head.home);
                 viewer.dataset.path = head.path;
@@ -3712,7 +3708,7 @@ function terminal(frame, trip, early) {
                 viewerDownload.disabled = false;
             },
         });
-        viewing = r;
+        probing = r;
         r.done.then(async (v) => {
             const bytes = v.body === null ? null : new Uint8Array(await v.body.arrayBuffer());
             // Asked for with the first document, not with every terminal. Without it, the source.
@@ -3737,14 +3733,45 @@ function terminal(frame, trip, early) {
             // A line that was asked for is a line of the source.
             showView(md === null || link.line > 0 ? 'source' : 'rendered');
         }).catch((e) => {
+            if (probing === r) {
+                probing = null;
+                if (e.code === 'cancelled' || (fromText && NOT_A_FILE.has(e.code))) return;
+                // A file there that cannot be read: the viewer says why.
+                showFile(link, r);
+            }
             if (viewing !== r) return;
             viewing = null;
             viewer.dataset.kind = 'failed';
             plain(readFailure(e.code));
         });
     }
+    // The viewer, for the read r of link: what was open in it closes.
+    function showFile(link, r) {
+        closeFile(false);
+        noViews();
+        hideLink();
+        if (!viewerOpen()) viewerHad = document.activeElement;
+        viewerPath.textContent = link.path;
+        viewer.setAttribute('aria-label', link.path);
+        viewer.dataset.path = link.path;
+        viewerDownload.disabled = true;
+        plain('Opening\u2026');
+        viewerBack.hidden = false;
+        viewer.hidden = false;
+        viewerKeys();
+        // A press on the grid gives xterm the keys once it is over: they come back here.
+        setTimeout(() => {
+            if (viewerOpen() && !viewer.contains(document.activeElement)) viewerKeys();
+        }, 0);
+        viewing = r;
+    }
     function closeFile(keys = true) {
         if (viewing !== null) reads.cancel(viewing.id);
+        // A press whose file has not opened yet is let go with the viewer.
+        if (keys && probing !== null) {
+            reads.cancel(probing.id);
+            probing = null;
+        }
         viewing = null;
         if (!keys || !viewerOpen()) return;
         // A download is the open file's: it ends with it.
@@ -3813,11 +3840,11 @@ function terminal(frame, trip, early) {
         // A touch's own mouse events: the tap has opened it already.
         if (performance.now() - touchedAt < 1000) return;
         if (event?.isTrusted !== true || linkAction(event, { mac, touch: coarse(), view: viewMode }) === null) return;
-        openFile(link);
+        openFile(link, { fromText: true });
     }
     function pathHover(link) {
         el.title = linkTitle(link.path, { mac, touch: coarse() });
-        if (tapping && tapEvent?.isTrusted === true && readOn()) openFile(link);
+        if (tapping && tapEvent?.isTrusted === true && readOn()) openFile(link, { fromText: true });
     }
 
     // The Files panel: the folders of the machine, from the terminal's own, read only. Opened
