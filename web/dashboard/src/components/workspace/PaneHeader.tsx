@@ -177,7 +177,8 @@ function PaneName({
         )}
       </button>
       <ConnChip tab={tab} small={small} brief={brief} />
-      <TabMarks signals={sig} />
+      {/* Beside the agent's own word for its state the icon would say it twice, in a row with no room. */}
+      <TabMarks signals={brief ? { ...sig, state: null } : sig} />
       {!brief && <TabTitle title={sig.title} className={cn(compact && 'text-[11px]')} />}
     </>
   );
