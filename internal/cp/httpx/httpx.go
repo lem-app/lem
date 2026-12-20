@@ -138,11 +138,16 @@ func EmptyBody(w http.ResponseWriter, r *http.Request, name string) bool {
 	return true
 }
 
+// Accepts an address or a network; a network is narrowed to the given bits.
 func Network(ip string, v4Bits, v6Bits int) string {
+	if p, err := netip.ParsePrefix(ip); err == nil {
+		ip = p.Addr().String()
+	}
 	a, err := netip.ParseAddr(ip)
 	if err != nil {
 		return ""
 	}
+	a = a.Unmap()
 	bits := v6Bits
 	if a.Is4() {
 		bits = v4Bits

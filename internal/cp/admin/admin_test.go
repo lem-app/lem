@@ -446,12 +446,12 @@ func TestSignUpRefusalsAreBounded(t *testing.T) {
 	db := h.Core.DB
 	for i := range 10 {
 		if err := db.RecordSignUpRefused(t.Context(), audit.Event{Type: audit.SignUpRefused, Reason: "not_invited",
-			ClientIP: fmt.Sprintf("192.0.2.%d", i)}, 3); err != nil {
+			ClientIP: fmt.Sprintf("192.0.%d.1", i)}, 3); err != nil {
 			t.Fatal(err)
 		}
 	}
 	evs := audits(t, h, audit.SignUpRefused)
-	if len(evs) != 3 || evs[0].ClientIP != "192.0.2.7" || evs[2].ClientIP != "192.0.2.9" {
+	if len(evs) != 3 || evs[0].ClientIP != "192.0.7.0/24" || evs[2].ClientIP != "192.0.9.0/24" {
 		t.Fatalf("refusals kept: %+v", evs)
 	}
 	if err := db.Record(t.Context(), audit.Event{Type: audit.UserCreated}); err != nil {

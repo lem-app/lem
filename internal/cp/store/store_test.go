@@ -288,7 +288,7 @@ func approvedEnrollment(t *testing.T, db *store.DB, now time.Time) ed25519.Publi
 	h := func(s string) []byte { x := sha256.Sum256([]byte(s)); return x[:] }
 	if err := db.CreateEnrollment(ctx, store.Enrollment{
 		ID: "e_1", DeviceCodeHash: h("dc"), UserCodeHash: h("uc"), DevicePub: pub, EnrollChallenge: h("ch"),
-		StartIP: "192.0.2.1", StartNet: "192.0.2.1", PollInterval: 5 * time.Second, CreatedAt: now,
+		HintHostname: "laptop", StartIP: "192.0.2.1", StartNet: "192.0.2.1", PollInterval: 5 * time.Second, CreatedAt: now,
 		ExpiresAt: now.Add(10 * time.Minute),
 	}, 3, audit.Event{Type: audit.EnrollmentStarted}); err != nil {
 		t.Fatal(err)
@@ -432,6 +432,66 @@ func TestAuditRefusesFreeText(t *testing.T) {
 	evs, err := db.AuditEvents(ctx, "")
 	if err != nil || len(evs) != 2 {
 		t.Fatalf("%v %v", evs, err)
+	}
+}
+
+func hostnameAndAddress(t *testing.T, db *store.DB) (host, ip string) {
+	t.Helper()
+	if err := db.SQL().QueryRow(`SELECT hint_hostname, start_ip FROM enrollments WHERE id = 'e_1'`).Scan(&host, &ip); err != nil {
+		t.Fatal(err)
+	}
+	return host, ip
+}
+
+// The approval page needs them; a finished enrollment does not, and a
+// confirmed one is never pruned.
+func TestFinishedEnrollmentKeepsNoHostnameOrAddress(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	t.Run("confirmed", func(t *testing.T) {
+		db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+		approvedEnrollment(t, db, now)
+		if h, ip := hostnameAndAddress(t, db); h != "laptop" || ip != "192.0.2.1" {
+			t.Fatalf("approved row: %q %q", h, ip)
+		}
+		if _, err := db.ConfirmEnrollment(context.Background(), store.Confirmation{
+			EnrollmentID: "e_1", NewMachineID: "m_1", ContinuityHash: []byte{1}, Now: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if h, ip := hostnameAndAddress(t, db); h != "" || ip != "" {
+			t.Fatalf("confirmed row keeps %q %q", h, ip)
+		}
+	})
+	t.Run("denied", func(t *testing.T) {
+		db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+		approvedEnrollment(t, db, now)
+		if err := db.DenyEnrollment(context.Background(), "e_1", now, audit.Event{Type: audit.EnrollmentDenied}); err != nil {
+			t.Fatal(err)
+		}
+		if h, ip := hostnameAndAddress(t, db); h != "" || ip != "" {
+			t.Fatalf("denied row keeps %q %q", h, ip)
+		}
+	})
+}
+
+func TestAuditKeepsTheNetworkNotTheAddress(t *testing.T) {
+	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
+	ctx := context.Background()
+	for ip, want := range map[string]string{
+		"198.51.100.7":    "198.51.100.0/24",
+		"2001:db8:1:2::5": "2001:db8:1::/48",
+		"198.51.100.0/24": "198.51.100.0/24",
+	} {
+		if err := db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "id_token.nonce", ClientIP: ip}); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.SQL().QueryRow(`SELECT client_ip FROM audit_events ORDER BY id DESC LIMIT 1`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s stored as %q, want %q", ip, got, want)
+		}
 	}
 }
 
