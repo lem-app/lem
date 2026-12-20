@@ -8,7 +8,7 @@
 // and nothing of it leaves the frame, is stored or logged. What hides or reorders text shows as
 // U+FFFD, so a command reads as it would run.
 
-import { createBox } from './agent-box.js';
+import { asTaken, createBox } from './agent-box.js';
 import { AgentStream } from './agent-stream.js';
 import { markdown } from './markdown.js';
 
@@ -201,6 +201,9 @@ const WORD_NODES = 12000;
 
 const CUT = 'Shortened here. The terminal has all of it.';
 
+// Who wrote a user's message is not known, only where: so it is named by that.
+const WHO = { terminal: 'From the terminal', lem: 'From Lem', other: 'From elsewhere' };
+
 // The items in the order they are shown, some of them together: `units`, each one element on the
 // page. A lane is the conversation itself, or one subagent's part of it.
 class Lane {
@@ -258,6 +261,12 @@ export class AgentView {
         this.there = false;
         this.told = 'none none';
         this.placing = 0;
+        // A message carries where it was written, not by whom: a guest who may type writes from a
+        // Lem page and in the terminal as the owner does. So "You" is only for the words this page
+        // sent (sending, until the session's copy comes back), the ids of those copies in mine.
+        // Others, and this page's own after a reload, are named by where they came from.
+        this.sending = [];
+        this.mine = new Set();
         this.restTimer = 0;
         this.layout = null;
         this.onScreen = true;
@@ -340,7 +349,17 @@ export class AgentView {
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);
         room();
-        this.box = createBox({ act: (action, sent) => this.stream.act(action, sent) });
+        this.box = createBox({
+            act: (action, sent) => {
+                const text = typeof action?.text === 'string' ? asTaken(action.text) : null;
+                if (text !== null) this.sending.push(text);
+                return this.stream.act(action, sent).then((o) => {
+                    // Refused: it will not come back. Unknown: it may yet.
+                    if (text !== null && !o.ok && o.code !== 'unknown') this.unsend(text);
+                    return o;
+                });
+            },
+        });
         this.boxEl.append(this.box.element);
     }
 
@@ -528,7 +547,9 @@ export class AgentView {
             this.retold = true;
         } else if (typeof what === 'object' && what.gone !== undefined) this.dropped(what.gone);
         else if (typeof what === 'object') {
-            this.put(what.item, what.fresh);
+            const item = what.item;
+            if (what.fresh && !this.retold && item.kind === 'message' && item.role === 'user' && item.source === 'lem' && this.unsend(asTaken(item.text))) this.mine.add(item.id);
+            this.put(item, what.fresh);
             // Told from the start again, the same words may be of long ago.
             if (what.fresh && !this.retold && what.item.role === 'user' && what.item.source === 'lem') this.box.came(what.item.text);
         }
@@ -541,6 +562,13 @@ export class AgentView {
         this.asked();
         if (!this.model.loading) this.soon();
         if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
+    }
+
+    // Takes one of this page's sent words off the list; whether they were there.
+    unsend(text) {
+        const i = this.sending.indexOf(text);
+        if (i >= 0) this.sending.splice(i, 1);
+        return i >= 0;
     }
 
     tellBox() {
@@ -620,6 +648,7 @@ export class AgentView {
     // --- Items to units ---
 
     reset() {
+        this.mine.clear();
         this.main = new Lane();
         this.lanes.clear();
         this.at.clear();
@@ -999,9 +1028,11 @@ export class AgentView {
         unit.el.dataset.role = item.role;
         if (unit.form === null) {
             const body = make('div');
-            unit.el.append(...(user ? [make('div', 'lem-agent-who', 'You')] : []), body);
-            unit.form = { body };
+            const who = user ? make('div', 'lem-agent-who') : null;
+            unit.el.append(...(who === null ? [] : [who]), body);
+            unit.form = { body, who };
         }
+        if (unit.form.who !== null) unit.form.who.textContent = this.mine.has(item.id) ? 'You' : (WHO[item.source] ?? WHO.other);
         unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         // The user's own words are as typed, never read as Markdown.
         this.grow(unit, unit.form.body, item.text, () => (user ? plainWords() : this.newWords()));

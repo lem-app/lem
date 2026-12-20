@@ -19,7 +19,17 @@ export function linkTaken(f: {
   el: Element;
   doc: Pick<Document, 'activeElement' | 'hasFocus'>;
 }): boolean {
-  if (f.kind !== 'terminal' || f.guest) return false;
+  if (f.guest) return false;
+  return linkPressed(f);
+}
+
+// The same press, by a guest's frame too: a guest is told where the link leads, and is given nothing.
+export function linkPressed(f: {
+  kind: 'terminal' | 'app';
+  el: Element;
+  doc: Pick<Document, 'activeElement' | 'hasFocus'>;
+}): boolean {
+  if (f.kind !== 'terminal') return false;
   return f.doc.hasFocus() && f.doc.activeElement === f.el;
 }
 

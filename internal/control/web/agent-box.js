@@ -34,7 +34,7 @@ const WHY = Object.freeze({
 const UNKNOWN = 'May not have been sent';
 
 // A message as the session has it: the engine takes the other control characters out.
-const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+export const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
 
 // Without the blank lines around it; the first line keeps its indent, as pasted code needs it.
 export function messageText(value) {
