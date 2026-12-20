@@ -424,7 +424,7 @@ export class AgentAsk {
         } else {
             this.draw([`${done}. New Claude Code sessions show up in the Agent view.`,
                 RESTART,
-                "If an organisation manages Claude Code's settings, they can still block it."], []);
+                "If an organization manages Claude Code's settings, they can still block it."], []);
         }
     }
 

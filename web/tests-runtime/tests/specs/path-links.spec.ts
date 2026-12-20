@@ -76,6 +76,23 @@ test('a file that cannot be shown says why, and what it is', async ({ page }) =>
   await expect(viewer(f)).toBeHidden();
 });
 
+test('text that names no file, a slash command, opens nothing', async ({ page }) => {
+  const f = await shell(page);
+  await print(f, '\r\n> /compact ./gone.txt src/app.ts:1\r\n', 'src/app.ts:1');
+  const t0 = Date.now();
+  // The engine is asked, and says there is no such file: nothing shows.
+  for (const [text, asked] of [['/compact', 1], ['./gone.txt', 2]] as const) {
+    await clickText(f, text, { mod: 'Control' });
+    await expect.poll(async () => (await since('read', t0)).length).toBe(asked);
+    await page.waitForTimeout(300);
+    await expect(viewer(f), text).toBeHidden();
+  }
+  // A file is opened as before.
+  await clickText(f, 'src/app.ts:1', { mod: 'Control' });
+  await expect(viewer(f)).toHaveAttribute('data-kind', 'text');
+  await expect(f.locator('.lem-viewer-name')).toHaveText('~/dev/api/src/app.ts');
+});
+
 test('Download reads the whole file and saves it under its own name', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'one browser is enough for the save');
   const f = await shell(page);
