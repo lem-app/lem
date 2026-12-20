@@ -31,13 +31,15 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
 			"run lem install without --enable-linger; for a Mac that must come back after a reboot, turn on automatic login (it needs FileVault off)")
 	}
-	if opt.CAFile != "" {
-		// The file is named again in lines printed to run later, perhaps from another folder.
-		abs, err := filepath.Abs(opt.CAFile)
+	if opt.CAFile != "" && !filepath.IsAbs(opt.CAFile) {
+		// The file is named again in lines printed to run later, perhaps from another folder. Not
+		// cleaned: ".." after a symlinked folder is resolved by the kernel, and cleaning would name
+		// another file than the one read.
+		wd, err := os.Getwd()
 		if err != nil {
 			return refuse(ErrLayout, "--ca-file: "+err.Error(), "")
 		}
-		opt.CAFile = abs
+		opt.CAFile = wd + string(filepath.Separator) + opt.CAFile
 	}
 	f, err := in.preflightNew(ctx, opt.CP)
 	if err != nil {

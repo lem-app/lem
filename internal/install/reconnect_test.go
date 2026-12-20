@@ -641,6 +641,30 @@ func TestReconnectCAFileAbsolute(t *testing.T) {
 	}
 }
 
+// The printed path names the file that was read: ".." after a symlinked folder is the kernel's, not
+// a cleaned path's.
+func TestReconnectCAFileThroughASymlink(t *testing.T) {
+	m := installed(t, "0.1.0")
+	removedBy(t, m)
+	recorded(t, m, "lem-engine.service")
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "real", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("real", "sub"), filepath.Join(dir, "certs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "real", "ca.pem"), caPEM(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	err := m.Installer().Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp, CAFile: "certs/../ca.pem"})
+	want := " --ca-file " + dir + "/certs/../ca.pem\n"
+	if !errors.Is(err, install.ErrRevoked) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("want %q in: %v", want, err)
+	}
+}
+
 // With --allow-downgrade, a release that cannot read the files on disk is refused before the person
 // is asked to connect the machine again, not after the yes.
 func TestReconnectDowngradeReadsTheDiskFirst(t *testing.T) {
