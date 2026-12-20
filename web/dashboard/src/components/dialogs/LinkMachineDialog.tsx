@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { CircleNotchIcon, LinkIcon } from '@phosphor-icons/react';
+import { BrowsersIcon, CircleNotchIcon, LinkIcon } from '@phosphor-icons/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLem } from '@/app-context';
 import { CommandBox } from '@/components/brand';
@@ -29,39 +29,57 @@ export function usePin(given: Device | null | undefined, machineId: string): Mac
   );
 }
 
+// What heads a machine: the name it gave itself in its own terminal at the link ceremony, which
+// the relay could not change, once this browser linked it; the account's alias, which the control
+// plane supplies, otherwise. alias: the account's name too, when it says something else.
+export function useMachineName(machineId: string, alias: string): { name: string; alias: string | null } {
+  const { workspace } = useLem();
+  const pin = usePin(workspace.device, machineId);
+  if (pin === null || pin === undefined) return { name: alias, alias: null };
+  return { name: pin.hostname, alias: alias !== pin.hostname && alias !== machineId ? alias : null };
+}
+
 export function LinkMachineButton({ machineId, size = 'sm' }: { machineId: string; size?: 'sm' | 'xs' }) {
   const dialogs = useDialogs();
   return (
-    <Button size={size} onClick={() => dialogs.open({ kind: 'link-machine', machineId })}>
-      <LinkIcon aria-hidden="true" />
-      Link this machine
-    </Button>
+    <>
+      <Button size={size} onClick={() => dialogs.open({ kind: 'link-machine', machineId })}>
+        <LinkIcon aria-hidden="true" />
+        Link this machine
+      </Button>
+      <Button size={size} variant="outline" onClick={() => dialogs.open({ kind: 'join-browser', machineId })}>
+        <BrowsersIcon aria-hidden="true" />
+        Use another browser
+      </Button>
+    </>
   );
 }
 
-function useFlow(device: Device | null, round: number): LinkFlow | null {
+export function useFlow(
+  device: Device | null,
+  round: number,
+  opts: { kind: 'machine' | 'browser'; machineId?: string },
+): LinkFlow | null {
   const { api } = useLem();
   const [flow, setFlow] = useState<LinkFlow | null>(null);
+  const { kind, machineId } = opts;
   useEffect(() => {
     if (device === null) return;
-    const f = new LinkFlow(api, device);
+    const f = new LinkFlow(api, device, undefined, machineId === undefined ? { kind } : { kind, machineId });
     setFlow(f);
     void f.start();
     return () => f.stop();
-  }, [api, device, round]);
+  }, [api, device, round, kind, machineId]);
   return flow;
 }
 
-const OPENING: LinkState = { s: 'opening' };
-
-export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'>) {
-  const { workspace } = useLem();
-  const device = workspace.device ?? null;
-  const [round, setRound] = useState(0);
-  const flow = useFlow(device, round);
-  const state = useSyncExternalStore(flow === null ? noop : (fn) => flow.subscribe(fn), () =>
+export function useFlowState(flow: LinkFlow | null): LinkState {
+  return useSyncExternalStore(flow === null ? noop : (fn) => flow.subscribe(fn), () =>
     flow === null ? OPENING : flow.snapshot,
   );
+}
+
+export function useFingerprint(device: Device | null): string | null {
   const [fingerprint, setFingerprint] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -73,6 +91,22 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
       live = false;
     };
   }, [device]);
+  return fingerprint;
+}
+
+const OPENING: LinkState = { s: 'opening' };
+
+export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'>) {
+  const { workspace } = useLem();
+  const device = workspace.device ?? null;
+  const [round, setRound] = useState(0);
+  const flow = useFlow(
+    device,
+    round,
+    request.machineId === undefined ? { kind: 'machine' } : { kind: 'machine', machineId: request.machineId },
+  );
+  const state = useFlowState(flow);
+  const fingerprint = useFingerprint(device);
 
   // Closing retries what waited for this machine: its panes connect now that it knows this browser.
   const done = () => {
@@ -101,6 +135,17 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
             {state.s === 'waiting' && (
               <>
                 <CommandBox command={state.command} />
+                {fingerprint !== null && (
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-sm">When the terminal asks, type this browser&apos;s fingerprint:</p>
+                    <CommandBox
+                      command={fingerprint}
+                      prompt={false}
+                      copyLabel="Copy fingerprint"
+                      className="self-start"
+                    />
+                  </div>
+                )}
                 <Pending>Waiting for the machine…</Pending>
               </>
             )}
@@ -110,9 +155,10 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
                   <span className="text-muted-foreground">Machine: </span>
                   <span className="font-medium">{state.hostname}</span>
                 </p>
-                <p>In that terminal, check that it shows this browser as below, then answer yes.</p>
+                <p>In that terminal, type this browser&apos;s fingerprint when it asks.</p>
               </div>
             )}
+            {state.s === 'elsewhere' && <Alert variant="destructive">{LINK_TEXT.elsewhere}</Alert>}
             {state.s === 'expired' && <Alert role="status">This line expired.</Alert>}
             {state.s === 'bad' && <Alert variant="destructive">{LINK_TEXT.bad}</Alert>}
             {state.s === 'failed' && <Alert variant="destructive">{state.text}</Alert>}
@@ -130,7 +176,7 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
         )}
       </DialogBody>
       <DialogFooter>
-        {(state.s === 'expired' || state.s === 'bad' || state.s === 'failed') && (
+        {(state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'elsewhere') && (
           <Button variant="outline" onClick={again}>
             New line
           </Button>
@@ -143,7 +189,7 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
   );
 }
 
-function Pending({ children }: { children: string }) {
+export function Pending({ children }: { children: string }) {
   return (
     <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
       <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />

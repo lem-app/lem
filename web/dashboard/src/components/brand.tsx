@@ -78,7 +78,18 @@ export function Eyebrow({ className, ...props }: ComponentProps<'p'>) {
   );
 }
 
-export function CommandBox({ command, className }: { command: string; className?: string }) {
+// prompt: a line to run in a terminal; without it, text to copy as it is.
+export function CommandBox({
+  command,
+  className,
+  prompt = true,
+  copyLabel = 'Copy command',
+}: {
+  command: string;
+  className?: string;
+  prompt?: boolean;
+  copyLabel?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const code = useRef<HTMLElement>(null);
@@ -113,9 +124,11 @@ export function CommandBox({ command, className }: { command: string; className?
         className,
       )}
     >
-      <span aria-hidden="true" className="select-none font-mono text-sm text-[#8d877b]">
-        $
-      </span>
+      {prompt && (
+        <span aria-hidden="true" className="select-none font-mono text-sm text-[#8d877b]">
+          $
+        </span>
+      )}
       <code
         ref={code}
         className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-[13px]"
@@ -128,7 +141,7 @@ export function CommandBox({ command, className }: { command: string; className?
         variant="ghost"
         className="text-[#d8d3c8] hover:bg-white/10 hover:text-white"
         onClick={copy}
-        aria-label={copied ? 'Copied' : 'Copy command'}
+        aria-label={copied ? 'Copied' : copyLabel}
       >
         {copied ? <CheckIcon /> : <CopyIcon />}
         <span aria-hidden="true">{copied ? 'Copied' : 'Copy'}</span>

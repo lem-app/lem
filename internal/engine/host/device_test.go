@@ -4,6 +4,7 @@
 package host
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"slices"
@@ -295,6 +296,27 @@ func TestRosterEntriesNobodyApprovedSigned(t *testing.T) {
 			if err != nil {
 				h.t.Fatal(err)
 			}
+			stranger.Chain = append(append([]protocol.RosterEntry(nil), h.dev.Chain...), e)
+			hash, _ := e.Hash()
+			stranger.Head = protocol.RosterHead{Root: genesis.Root, Seq: 1, Hash: hash}
+			return browserOpts{device: stranger}
+		},
+		// The same, naming the approved browser as the one that added it: the name is free to
+		// write, the signature under it is not.
+		"a stranger adds itself in a member's name": func(h *harness) browserOpts {
+			stranger := devicetest.NewKey()
+			genesis, _ := protocol.VerifyRoster(h.dev.Chain)
+			e := protocol.RosterEntry{Root: genesis.Root, Seq: 1, Prev: genesis.Hash, Op: protocol.RosterAdd,
+				Devices: []protocol.RosterDevice{{Sig: [protocol.P256PublicKeyLen]byte(stranger.Pub)}}, By: h.dev.ID}
+			m, err := e.Message()
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			sig, err := protocol.SignP256(rand.Reader, stranger.Key, m)
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			e.Sig = [protocol.P256SignatureLen]byte(sig)
 			stranger.Chain = append(append([]protocol.RosterEntry(nil), h.dev.Chain...), e)
 			hash, _ := e.Hash()
 			stranger.Head = protocol.RosterHead{Root: genesis.Root, Seq: 1, Hash: hash}

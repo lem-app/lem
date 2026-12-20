@@ -21,7 +21,7 @@ import {
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
-import type { ConnectionDevice, DeviceProof, MachinePin } from '@/device/device';
+import { RosterRefused, type ConnectionDevice, type DeviceProof, type MachinePin } from '@/device/device';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
@@ -175,6 +175,11 @@ export const UNLINKED_TEXT = 'Link this machine to this browser to connect to it
 export const OUTDATED_TEXT =
   'This machine runs an older Lem Engine. Update Lem Engine on it, then try again.';
 export const KEY_FAILED_TEXT = "This browser couldn't use its key. Reload the page and try again.";
+// The machine's roster cannot be this browser's: fixed words, as the roster came through the relay.
+export const ROSTER_TEXT = {
+  foreign: 'This machine is linked to a different set of browsers. Nothing was sent to it.',
+  fork: 'Roster conflict: this machine and this browser hold different lists of browsers. Nothing was sent to it.',
+} as const;
 export const IDENTITY_TEXT = "This machine's key does not match the one this browser linked. Link it again.";
 
 // Fixed words, never the engine's.
@@ -845,11 +850,12 @@ export class ResourceConnection {
         if (a !== this.attempt || a.offerSent) return;
         let proof: DeviceProof;
         try {
-          proof = await this.prove(a, fpH);
-        } catch {
+          proof = await this.prove(a, fpH, m.rc);
+        } catch (e) {
           if (a !== this.attempt) return;
           this.endAttempt('error');
-          this.set({ status: 'failed', path: null, detail: KEY_FAILED_TEXT });
+          const detail = e instanceof RosterRefused ? ROSTER_TEXT[e.why] : KEY_FAILED_TEXT;
+          this.set({ status: 'failed', path: null, detail });
           return;
         }
         if (a !== this.attempt || a.offerSent) return;
@@ -1083,10 +1089,13 @@ export class ResourceConnection {
     };
   }
 
-  private prove(a: Attempt, fpH: Uint8Array): Promise<DeviceProof> {
+  // chain: the roster the first offer carried. A restart's proof is made under the head this
+  // browser holds and carries no entries.
+  private prove(a: Attempt, fpH: Uint8Array, chain?: readonly string[]): Promise<DeviceProof> {
     const device = this.d.device;
     if (device === undefined) throw new Error('no device key');
     return device.prove({
+      ...(chain === undefined ? {} : { chain }),
       cpOrigin: this.d.cpOrigin,
       cid: a.cid,
       machineId: this.d.machineId,

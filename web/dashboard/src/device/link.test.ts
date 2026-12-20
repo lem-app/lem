@@ -10,12 +10,17 @@ import type { LinkHello } from '@/api/types';
 import { ascii, concat, sha256 } from './codec';
 import { Device } from './device';
 import {
+  buildBrowserHello,
   buildReply,
+  checkBrowserHello,
+  checkBrowserReply,
   checkHello,
+  JoinFlow,
   LINK_MS,
   LinkFlow,
   linkKeys,
   linkToken,
+  parseLinkToken,
   POLL_MS,
   replyPlaintext,
   seal,
@@ -120,7 +125,7 @@ describe('link ceremony: the shared vectors', () => {
       root: fromHex(R.root_hex),
       seq: 0,
       head: fromHex(R.hash_hex),
-      entry: R.entry_json,
+      entries: [R.entry_json],
     };
     expect(replyPlaintext(id)).toBe(L.browser.plaintext);
     const reply = await buildReply(
@@ -147,7 +152,10 @@ describe('LinkFlow: linking a machine from this page', () => {
     for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
   };
 
-  function harness(hello: LinkHello | null, opts: { rid?: Uint8Array; refuseOpen?: ProblemError } = {}) {
+  function harness(
+    hello: LinkHello | null,
+    opts: { rid?: Uint8Array; refuseOpen?: ProblemError; machineId?: string } = {},
+  ) {
     const store = new MemoryDeviceStore();
     const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
     const replies: { rid: string; mac: string; sealed: string }[] = [];
@@ -167,15 +175,22 @@ describe('LinkFlow: linking a machine from this page', () => {
       },
     };
     const draws = [opts.rid ?? rid, secret];
-    const flow = new LinkFlow(api, device, () => draws.shift() ?? new Uint8Array(16));
+    const flow = new LinkFlow(
+      api,
+      device,
+      () => draws.shift() ?? new Uint8Array(16),
+      opts.machineId === undefined ? {} : { machineId: opts.machineId },
+    );
     return { flow, store, device, replies, opened, polls: () => polls };
   }
 
-  // Until the flow leaves waiting: WebCrypto's work completes on the real event loop.
+  // Until the flow leaves waiting: WebCrypto's work completes on the real event loop, in its own
+  // time, so the bound is generous and a flow that has moved on ends the wait at once.
   const run = async (h: ReturnType<typeof harness>) => {
     await h.flow.start();
-    for (let i = 0; i < 20 && ['opening', 'waiting'].includes(h.flow.snapshot.s); i++) {
-      await vi.advanceTimersByTimeAsync(POLL_MS);
+    for (let i = 0; i < 2000 && ['opening', 'waiting'].includes(h.flow.snapshot.s); i++) {
+      // The clock moves only until the hello has been handed over: the rest is real work.
+      if (h.polls() < 2) await vi.advanceTimersByTimeAsync(POLL_MS);
       await settle();
     }
   };
@@ -215,7 +230,7 @@ describe('LinkFlow: linking a machine from this page', () => {
     expect(body).toEqual({
       name: 'Firefox on Linux',
       dk: encodeBase64Url(id.dk),
-      roster: [JSON.parse(id.entry)],
+      roster: id.entries.map((e) => JSON.parse(e) as unknown),
       floors: [],
     });
     const msg = concat([
@@ -279,6 +294,21 @@ describe('LinkFlow: linking a machine from this page', () => {
     });
   }
 
+  it('opened for one machine, run on another: nothing pinned, no reply, and it says so', async () => {
+    const h = harness(goodHello, { machineId: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ' });
+    await run(h);
+    expect(h.flow.snapshot).toEqual({ s: 'elsewhere', hostname: L.hostname });
+    expect(h.store.pinned.size).toBe(0);
+    expect(h.replies).toHaveLength(0);
+  });
+
+  it('opened for the machine that answers: pinned as usual', async () => {
+    const h = harness(goodHello, { machineId: L.machine.machine_id });
+    await run(h);
+    expect(h.flow.snapshot).toMatchObject({ s: 'approve' });
+    expect(h.replies).toHaveLength(1);
+  });
+
   it('ten minutes with no hello: expired, and asking stops', async () => {
     const h = harness(null);
     await h.flow.start();
@@ -297,5 +327,267 @@ describe('LinkFlow: linking a machine from this page', () => {
     await run(h);
     expect(h.flow.snapshot).toMatchObject({ s: 'failed' });
     expect(h.polls()).toBe(0);
+  });
+});
+
+describe('adding a browser: the shared vectors', () => {
+  const A = L.added_browser;
+  const keys = fromHex(A.keys_hex);
+  const selfDk = fromHex(deviceVectors.other_device.dk_hex);
+  const browserHello: LinkHello = {
+    kind: 'browser',
+    keys: b64(A.keys_hex),
+    mac: b64(A.hello_mac_hex),
+    sealed: b64(A.hello_sealed_hex),
+  };
+
+  it("the new browser's hello, with the vector's nonce, byte for byte", async () => {
+    const k = await linkKeys(rid, secret);
+    const h = await buildBrowserHello(k, rid, keys, A.name, fromHex(A.hello_nonce_hex));
+    expect(toHex(h.sealed)).toBe(A.hello_sealed_hex);
+    expect(toHex(h.mac)).toBe(A.hello_mac_hex);
+  });
+
+  it('the browser on the roster reads the hello: its keys, name and fingerprint', async () => {
+    const ok = await checkBrowserHello(await linkKeys(rid, secret), rid, browserHello);
+    expect(ok?.name).toBe(A.name);
+    expect(toHex(must(ok).dk)).toBe(deviceVectors.other_device.dk_hex);
+    expect(ok?.fingerprint).toBe(deviceVectors.other_device.fingerprint);
+  });
+
+  it('a hello of the other kind is refused by each dialog', async () => {
+    const k = await linkKeys(rid, secret);
+    expect(await checkBrowserHello(k, rid, goodHello)).toBeNull();
+    expect(await checkHello(k, rid, browserHello)).toBeNull();
+    // Relabelled: the kind is under the MAC.
+    expect(await checkBrowserHello(k, rid, { ...goodHello, kind: 'browser' })).toBeNull();
+    expect(await checkHello(k, rid, { ...browserHello, kind: 'machine' })).toBeNull();
+    // Each made whole for its own kind, with keys and a name the other dialog would read: the kind
+    // alone refuses it.
+    const as = async (
+      kind: 'machine' | 'browser',
+      keys: Uint8Array,
+      plaintext: string,
+    ): Promise<LinkHello> => {
+      const sealed = await seal(k, 'responder', rid, new TextEncoder().encode(plaintext));
+      const msg = concat([
+        ascii('lem-link-v1 responder'),
+        rid,
+        encodeStr16(kind),
+        keys,
+        await sha256(sealed),
+      ]);
+      const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, msg));
+      return {
+        kind,
+        keys: encodeBase64Url(keys),
+        mac: encodeBase64Url(mac),
+        sealed: encodeBase64Url(sealed),
+      };
+    };
+    const machineShaped = await as('browser', fromHex(L.machine.keys_hex), '{"hostname":"build-box"}');
+    expect(await checkHello(k, rid, machineShaped)).toBeNull();
+    const browserShaped = await as('machine', keys, '{"name":"Safari on iPhone"}');
+    expect(await checkBrowserHello(k, rid, browserShaped)).toBeNull();
+  });
+
+  it("the new browser takes the vector's reply: the roster, its sender and the machines", async () => {
+    const ok = await checkBrowserReply(await linkKeys(rid, secret), rid, keys, selfDk, {
+      mac: b64(A.reply_mac_hex),
+      sealed: b64(A.reply_sealed_hex),
+    });
+    expect(ok?.name).toBe('Firefox on Linux');
+    expect(toHex(must(ok).head.hash)).toBe(R.add.hash_hex);
+    expect(ok?.entries).toEqual([R.entry_json, R.add.entry_json]);
+    expect(ok?.machines).toEqual([
+      [
+        L.machine.machine_id,
+        { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname },
+      ],
+    ]);
+  });
+
+  for (const r of A.refused) {
+    it(`refused ${r.side} ${r.id}`, async () => {
+      const k = await linkKeys(rid, secret);
+      if (r.side === 'hello') {
+        const h: LinkHello = {
+          kind: 'browser',
+          keys: b64(r.keys_hex),
+          mac: b64(r.mac_hex),
+          sealed: b64(r.sealed_hex),
+        };
+        expect(await checkBrowserHello(k, rid, h)).toBeNull();
+      } else {
+        const reply = { mac: b64(r.mac_hex), sealed: b64(r.sealed_hex) };
+        expect(await checkBrowserReply(k, rid, fromHex(r.keys_hex), selfDk, reply)).toBeNull();
+      }
+    });
+  }
+
+  it('a reply is refused by a browser that is not on its roster', async () => {
+    const reply = { mac: b64(A.reply_mac_hex), sealed: b64(A.reply_sealed_hex) };
+    const stranger = new Uint8Array(32).fill(9);
+    expect(await checkBrowserReply(await linkKeys(rid, secret), rid, keys, stranger, reply)).toBeNull();
+  });
+
+  it('the token is read from a bare token, a pasted link, or neither', () => {
+    expect(parseLinkToken(L.token)).toEqual({ rid, secret });
+    expect(parseLinkToken(`  https://lem.example/#add-browser=${L.token}\n`)).toEqual({ rid, secret });
+    expect(parseLinkToken('lem1_AAAA')).toBeNull();
+    expect(parseLinkToken('hello')).toBeNull();
+  });
+});
+
+describe('adding a browser: the two pages, through a relay', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The control plane's rid: one hello, one reply, each given once.
+  function relay() {
+    let hello: LinkHello | null = null;
+    let reply: { mac: string; sealed: string } | null = null;
+    const r = {
+      tamperReply: null as null | ((x: { mac: string; sealed: string }) => { mac: string; sealed: string }),
+      tamperHello: null as null | ((x: LinkHello) => LinkHello),
+      api: {
+        openLink: async () => {},
+        linkHello: async () => hello,
+        replyLink: async (_: string, mac: string, sealed: string) => {
+          reply = r.tamperReply === null ? { mac, sealed } : r.tamperReply({ mac, sealed });
+        },
+        sendLinkHello: async (_: string, h: LinkHello) => {
+          if (hello !== null)
+            throw new ProblemError({ type: 'about:blank', title: 'x', status: 409, code: 'conflict' });
+          hello = r.tamperHello === null ? h : r.tamperHello(h);
+        },
+        linkReply: async () => {
+          const v = reply;
+          reply = null;
+          return v;
+        },
+      },
+    };
+    return r;
+  }
+
+  const until = async (cond: () => boolean) => {
+    for (let i = 0; i < 40 && !cond(); i++) {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      for (let j = 0; j < 40; j++) await new Promise((x) => setImmediate(x));
+    }
+  };
+
+  async function pages() {
+    const trustedStore = new MemoryDeviceStore();
+    const trusted = new Device('u_1', trustedStore, { locks: null, name: 'Firefox on Linux' });
+    await trusted.identity();
+    await trusted.setPin('m_1', { pub: b64(L.machine.pub_hex), key_version: 1, hostname: 'build-box' });
+    const newStore = new MemoryDeviceStore();
+    const added = new Device('u_1', newStore, { locks: null, name: 'Safari on iPhone' });
+    await added.identity();
+    const r = relay();
+    const shown = new LinkFlow(r.api, trusted, undefined, { kind: 'browser' });
+    const join = new JoinFlow(r.api, added);
+    return { trusted, trustedStore, added, newStore, r, shown, join };
+  }
+
+  it('shown, pasted, compared and added: both hold one roster, and the new one trusts the machines', async () => {
+    const p = await pages();
+    await p.shown.start();
+    const w = p.shown.snapshot;
+    if (w.s !== 'waiting') throw new Error(w.s);
+    void p.join.start(w.token);
+    await until(() => p.shown.snapshot.s === 'confirm');
+    const own = await p.added.identity();
+    expect(p.shown.snapshot).toEqual({
+      s: 'confirm',
+      name: 'Safari on iPhone',
+      fingerprint: own.fingerprint,
+    });
+    // Nothing is added before the person says so.
+    expect(must(p.trustedStore.ids.get('u_1')).entries).toHaveLength(1);
+    await p.shown.confirm();
+    expect(p.shown.snapshot).toMatchObject({ s: 'added', name: 'Safari on iPhone' });
+    await until(() => p.join.snapshot.s === 'joined');
+    expect(p.join.snapshot).toEqual({ s: 'joined', name: 'Firefox on Linux' });
+    const t = must(p.trustedStore.ids.get('u_1'));
+    expect(t.entries).toHaveLength(2);
+    expect(must(p.newStore.ids.get('u_1')).entries).toEqual(t.entries);
+    expect(await p.added.pin('m_1')).toEqual({
+      pub: b64(L.machine.pub_hex),
+      key_version: 1,
+      hostname: 'build-box',
+    });
+  });
+
+  it('a hello whose keys the relay swapped: nothing added, no reply', async () => {
+    const p = await pages();
+    const swapped = must(L.added_browser.refused.find((x) => x.id === 'hello-key-swapped'));
+    p.r.tamperHello = (h) => ({ ...h, keys: b64(swapped.keys_hex) });
+    await p.shown.start();
+    const w = p.shown.snapshot;
+    if (w.s !== 'waiting') throw new Error(w.s);
+    void p.join.start(w.token);
+    await until(() => p.shown.snapshot.s !== 'waiting');
+    expect(p.shown.snapshot).toEqual({ s: 'bad' });
+    expect(must(p.trustedStore.ids.get('u_1')).entries).toHaveLength(1);
+  });
+
+  it('a reply the relay changed: the new browser keeps its own roster and pins nothing', async () => {
+    const p = await pages();
+    p.r.tamperReply = (x) => {
+      const m = decodeBase64Url(x.mac);
+      m[0] = must(m[0]) ^ 1;
+      return { ...x, mac: encodeBase64Url(m) };
+    };
+    const before = must(p.newStore.ids.get('u_1')).entries;
+    await p.shown.start();
+    const w = p.shown.snapshot;
+    if (w.s !== 'waiting') throw new Error(w.s);
+    void p.join.start(w.token);
+    await until(() => p.shown.snapshot.s === 'confirm');
+    await p.shown.confirm();
+    await until(() => p.join.snapshot.s !== 'waiting' && p.join.snapshot.s !== 'sending');
+    expect(p.join.snapshot).toEqual({ s: 'bad' });
+    expect(must(p.newStore.ids.get('u_1')).entries).toEqual(before);
+    expect(p.newStore.pinned.size).toBe(0);
+  });
+
+  it('the machine dialog refuses a browser hello, and the add-browser dialog a machine hello', async () => {
+    const p = await pages();
+    const asMachine = new LinkFlow(
+      { ...p.r.api, linkHello: async () => ({ ...goodHello }) },
+      p.trusted,
+      () => new Uint8Array(16),
+      { kind: 'browser' },
+    );
+    await asMachine.start();
+    await until(() => asMachine.snapshot.s !== 'waiting');
+    expect(asMachine.snapshot).toEqual({ s: 'bad' });
+    const k = await linkKeys(rid, secret);
+    const h = await buildBrowserHello(k, rid, fromHex(L.added_browser.keys_hex), 'x');
+    const draws = [rid, secret];
+    const asBrowser = new LinkFlow(
+      {
+        ...p.r.api,
+        linkHello: async () => ({
+          kind: 'browser',
+          keys: b64(L.added_browser.keys_hex),
+          mac: encodeBase64Url(h.mac),
+          sealed: encodeBase64Url(h.sealed),
+        }),
+      },
+      p.trusted,
+      () => draws.shift() ?? new Uint8Array(16),
+    );
+    await asBrowser.start();
+    await until(() => asBrowser.snapshot.s !== 'waiting');
+    expect(asBrowser.snapshot).toEqual({ s: 'bad' });
+    expect(must(p.trustedStore.ids.get('u_1')).entries).toHaveLength(1);
   });
 });

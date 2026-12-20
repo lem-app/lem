@@ -10,9 +10,18 @@
 import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
 import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
-import type { LinkHello } from '@/api/types';
-import { ascii, concat, isNameText, sha256, u32 } from './codec';
-import type { Device, MachinePin } from './device';
+import type { LinkHello, LinkReply } from '@/api/types';
+import { ascii, concat, isNameText, keyFingerprint, sha256, u32, ZERO65 } from './codec';
+import type { Device, Identity, MachinePin } from './device';
+import {
+  isMember,
+  p256Key,
+  verifyRoster,
+  entryJson,
+  parseEntry,
+  MAX_ENTRIES,
+  type RosterHead,
+} from './roster';
 
 export const LINK_MS = 600_000;
 export const POLL_MS = 1_000;
@@ -65,11 +74,17 @@ export async function seal(
   return concat([nonce, new Uint8Array(ct)]);
 }
 
-async function open(k: LinkKeys, rid: Uint8Array, sealed: Uint8Array): Promise<Uint8Array | null> {
+async function open(
+  k: LinkKeys,
+  rid: Uint8Array,
+  sealed: Uint8Array,
+  label: 'responder' | 'initiator' = 'responder',
+): Promise<Uint8Array | null> {
   if (sealed.length < NONCE + TAG) return null;
   try {
+    const ad = concat([ascii(label === 'responder' ? RESPONDER : INITIATOR), rid]);
     const pt = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: sealed.subarray(0, NONCE), additionalData: concat([ascii(RESPONDER), rid]) },
+      { name: 'AES-GCM', iv: sealed.subarray(0, NONCE), additionalData: ad },
       k.enc,
       sealed.subarray(NONCE),
     );
@@ -77,6 +92,25 @@ async function open(k: LinkKeys, rid: Uint8Array, sealed: Uint8Array): Promise<U
   } catch {
     return null;
   }
+}
+
+// Strict JSON with exactly these members, or null.
+function sealedObject(
+  pt: Uint8Array,
+  keys: readonly string[],
+  depth: number,
+): Record<string, unknown> | null {
+  let v: unknown;
+  try {
+    v = parseStrictJSON(new TextDecoder('utf-8', { fatal: true }).decode(pt), depth);
+  } catch {
+    return null;
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const have = Object.keys(o);
+  if (have.length !== keys.length || !keys.every((x) => Object.hasOwn(o, x))) return null;
+  return o;
 }
 
 export interface MachineKeys {
@@ -130,16 +164,58 @@ export async function checkHello(k: LinkKeys, rid: Uint8Array, h: LinkHello): Pr
   if (machine === null) return null;
   const pt = await open(k, rid, sealed);
   if (pt === null) return null;
-  let v: unknown;
-  try {
-    v = parseStrictJSON(new TextDecoder('utf-8', { fatal: true }).decode(pt), 2);
-  } catch {
-    return null;
-  }
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
-  const o = v as Record<string, unknown>;
-  if (Object.keys(o).length !== 1 || typeof o.hostname !== 'string' || !isNameText(o.hostname)) return null;
+  const o = sealedObject(pt, ['hostname'], 2);
+  if (o === null || typeof o.hostname !== 'string' || !isNameText(o.hostname)) return null;
   return { keys, machine, hostname: o.hostname };
+}
+
+export interface CheckedBrowser {
+  keys: Uint8Array;
+  sig: Uint8Array;
+  box: Uint8Array;
+  dk: Uint8Array;
+  name: string;
+  fingerprint: string;
+}
+
+// The hello of a browser being added: its signing key and box key, and its name for itself. Null
+// for anything else, a machine's hello included. Nothing is read before its MAC is checked.
+export async function checkBrowserHello(
+  k: LinkKeys,
+  rid: Uint8Array,
+  h: LinkHello,
+): Promise<CheckedBrowser | null> {
+  if (h.kind !== 'browser') return null;
+  const keys = bytesOf(h.keys);
+  const mac = bytesOf(h.mac);
+  const sealed = bytesOf(h.sealed);
+  if (keys === null || mac === null || sealed === null || mac.length !== 32) return null;
+  const msg = concat([ascii(RESPONDER), rid, encodeStr16('browser'), keys, await sha256(sealed)]);
+  if (!(await crypto.subtle.verify('HMAC', k.mac, mac, msg))) return null;
+  if (keys.length !== 130) return null;
+  const sig = keys.slice(0, 65);
+  const box = keys.slice(65);
+  if ((await p256Key(sig)) === null) return null;
+  if (!box.every((b, i) => b === ZERO65[i]) && (await p256Key(box)) === null) return null;
+  const pt = await open(k, rid, sealed);
+  if (pt === null) return null;
+  const o = sealedObject(pt, ['name'], 2);
+  if (o === null || typeof o.name !== 'string' || !isNameText(o.name)) return null;
+  const dk = await sha256(sig);
+  return { keys, sig, box, dk, name: o.name, fingerprint: keyFingerprint(dk) };
+}
+
+// A browser's own hello, to the link another browser of the account shows.
+export async function buildBrowserHello(
+  k: LinkKeys,
+  rid: Uint8Array,
+  keys: Uint8Array,
+  name: string,
+  nonce?: Uint8Array,
+): Promise<{ mac: Uint8Array; sealed: Uint8Array }> {
+  const sealed = await seal(k, 'responder', rid, new TextEncoder().encode(JSON.stringify({ name })), nonce);
+  const msg = concat([ascii(RESPONDER), rid, encodeStr16('browser'), keys, await sha256(sealed)]);
+  return { mac: new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, msg)), sealed };
 }
 
 export interface ReplyIdentity {
@@ -148,16 +224,45 @@ export interface ReplyIdentity {
   root: Uint8Array;
   seq: number;
   head: Uint8Array;
-  entry: string;
+  entries: readonly string[];
 }
 
-export function replyPlaintext(id: Pick<ReplyIdentity, 'name' | 'dk' | 'entry'>): string {
+export interface PinnedMachine extends MachinePin {
+  machine_id: string;
+}
+
+// To a machine: who this browser is and the roster. To a browser being added, also the machines it
+// is to trust, each as this browser pinned it.
+export function replyPlaintext(
+  id: Pick<ReplyIdentity, 'name' | 'dk' | 'entries'>,
+  machines?: readonly PinnedMachine[],
+): string {
   return JSON.stringify({
     name: id.name,
     dk: encodeBase64Url(id.dk),
-    roster: [JSON.parse(id.entry) as unknown],
+    roster: id.entries.map((e) => JSON.parse(e) as unknown),
     floors: [],
+    ...(machines === undefined
+      ? {}
+      : {
+          machines: machines.map((m) => ({
+            machine_id: m.machine_id,
+            pub: m.pub,
+            key_version: m.key_version,
+            hostname: m.hostname,
+          })),
+        }),
   });
+}
+
+function replyMac(
+  rid: Uint8Array,
+  keys: Uint8Array,
+  head: { root: Uint8Array; seq: number; head: Uint8Array },
+  dk: Uint8Array,
+  sealedHash: Uint8Array,
+): Uint8Array {
+  return concat([ascii(INITIATOR), rid, keys, head.root, u32(head.seq), head.head, dk, sealedHash]);
 }
 
 export async function buildReply(
@@ -166,20 +271,95 @@ export async function buildReply(
   keys: Uint8Array,
   id: ReplyIdentity,
   nonce?: Uint8Array,
+  machines?: readonly PinnedMachine[],
 ): Promise<{ mac: Uint8Array; sealed: Uint8Array }> {
-  const sealed = await seal(k, 'initiator', rid, new TextEncoder().encode(replyPlaintext(id)), nonce);
-  const msg = concat([
-    ascii(INITIATOR),
-    rid,
-    keys,
-    id.root,
-    u32(id.seq),
-    id.head,
-    id.dk,
-    await sha256(sealed),
-  ]);
+  const pt = new TextEncoder().encode(replyPlaintext(id, machines));
+  const sealed = await seal(k, 'initiator', rid, pt, nonce);
+  const msg = replyMac(rid, keys, id, id.dk, await sha256(sealed));
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, msg));
   return { mac, sealed };
+}
+
+export const MAX_MACHINES = 128;
+
+export interface CheckedReply {
+  name: string;
+  dk: Uint8Array;
+  entries: string[];
+  head: RosterHead;
+  machines: [string, MachinePin][];
+}
+
+function machineOf(v: unknown): PinnedMachine | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const keys = ['machine_id', 'pub', 'key_version', 'hostname'];
+  if (Object.keys(o).length !== keys.length || !keys.every((x) => Object.hasOwn(o, x))) return null;
+  const { machine_id: id, pub, key_version: kv, hostname } = o;
+  if (typeof id !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(id)) return null;
+  if (typeof pub !== 'string' || bytesOf(pub)?.length !== 32) return null;
+  if (typeof kv !== 'number' || !Number.isInteger(kv) || kv < 1 || kv > 0xffffffff) return null;
+  if (typeof hostname !== 'string' || !isNameText(hostname)) return null;
+  return { machine_id: id, pub, key_version: kv, hostname };
+}
+
+// The reply a browser being added takes, or null. keys: the ones its own hello sent; self: its dk.
+// It must open, say exactly what a reply says, carry a roster that verifies with both the browser
+// that replied and this one on it, and its MAC must cover that very roster's head.
+export async function checkBrowserReply(
+  k: LinkKeys,
+  rid: Uint8Array,
+  keys: Uint8Array,
+  self: Uint8Array,
+  r: LinkReply,
+): Promise<CheckedReply | null> {
+  const mac = bytesOf(r.mac);
+  const sealed = bytesOf(r.sealed);
+  if (mac === null || sealed === null || mac.length !== 32) return null;
+  const pt = await open(k, rid, sealed, 'initiator');
+  if (pt === null) return null;
+  const o = sealedObject(pt, ['name', 'dk', 'roster', 'floors', 'machines'], 6);
+  if (o === null || typeof o.name !== 'string' || !isNameText(o.name) || typeof o.dk !== 'string')
+    return null;
+  const dk = bytesOf(o.dk);
+  if (dk === null || dk.length !== 32) return null;
+  if (!Array.isArray(o.floors) || o.floors.length !== 0) return null;
+  if (!Array.isArray(o.roster) || o.roster.length < 1 || o.roster.length > MAX_ENTRIES) return null;
+  if (!Array.isArray(o.machines) || o.machines.length > MAX_MACHINES) return null;
+  const machines: [string, MachinePin][] = [];
+  for (const v of o.machines) {
+    const m = machineOf(v);
+    if (m === null || machines.some(([id]) => id === m.machine_id)) return null;
+    machines.push([m.machine_id, { pub: m.pub, key_version: m.key_version, hostname: m.hostname }]);
+  }
+  let entries: string[];
+  let head: RosterHead;
+  try {
+    // Kept in this page's own spelling: what is signed is the bytes the entry stands for.
+    entries = o.roster.map((e) => entryJson(parseEntry(JSON.stringify(e))));
+    head = await verifyRoster(entries);
+  } catch {
+    return null;
+  }
+  const msg = replyMac(
+    rid,
+    keys,
+    { root: head.root, seq: head.seq, head: head.hash },
+    dk,
+    await sha256(sealed),
+  );
+  if (!(await crypto.subtle.verify('HMAC', k.mac, mac, msg))) return null;
+  if (!isMember(head, dk) || !isMember(head, self)) return null;
+  return { name: o.name, dk, entries, head, machines };
+}
+
+// lem1_ and 32 bytes, from a bare token or anything carrying one, a link included.
+export function parseLinkToken(text: string): { rid: Uint8Array; secret: Uint8Array } | null {
+  const m = /lem1_([A-Za-z0-9_-]+)/.exec(text.trim());
+  if (m?.[1] === undefined) return null;
+  const b = bytesOf(m[1]);
+  if (b === null || b.length !== 32) return null;
+  return { rid: b.slice(0, 16), secret: b.slice(16) };
 }
 
 export interface LinkApi {
@@ -190,8 +370,14 @@ export interface LinkApi {
 
 export type LinkState =
   | { s: 'opening' }
-  | { s: 'waiting'; command: string }
+  | { s: 'waiting'; command: string; token: string }
   | { s: 'approve'; hostname: string; machineId: string }
+  // Linking was started for one machine and the line was run on another.
+  | { s: 'elsewhere'; hostname: string }
+  // A browser asks to be added: shown for the person to compare, added only when they say so.
+  | { s: 'confirm'; name: string; fingerprint: string }
+  | { s: 'adding'; name: string; fingerprint: string }
+  | { s: 'added'; name: string; fingerprint: string }
   | { s: 'expired' }
   | { s: 'bad' }
   | { s: 'failed'; text: string };
@@ -199,12 +385,19 @@ export type LinkState =
 // Fixed words: the relay changed or made up what came back, so nothing of it is shown.
 export const LINK_TEXT = {
   bad: "The machine's answer did not check out. Nothing was linked. Start again with a new line.",
+  badBrowser: "The other browser's answer did not check out. Nothing was added. Start again with a new link.",
   limit: 'Too many links are open. Wait a few minutes and try again.',
   failed: 'Lem could not start linking. Try again.',
   replyFailed: 'Lem could not send this browser to the machine. Start again with a new line.',
+  addFailed: 'Lem could not add that browser. Start again with a new link.',
+  elsewhere: 'That line was run on another machine. Nothing was linked. Run a new line on this machine.',
 } as const;
 
-// One line, one machine: once it is used, expired or refused, a new flow makes a new line.
+type LinkDevice = Pick<Device, 'current' | 'setPin' | 'name' | 'addBrowser' | 'allPins'>;
+
+// One line, one machine or browser: once it is used, expired or refused, a new flow makes a new
+// line. kind says which this line is for: a hello of the other kind is refused. machineId, when
+// given, is the only machine this line may link.
 export class LinkFlow {
   private state: LinkState = { s: 'opening' };
   private readonly listeners = new Set<() => void>();
@@ -212,15 +405,21 @@ export class LinkFlow {
   private deadline: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private started = false;
+  private pending: { k: LinkKeys; rid: Uint8Array; ridText: string; hello: CheckedBrowser } | null = null;
 
   constructor(
     private readonly api: LinkApi,
-    private readonly device: Pick<Device, 'identity' | 'setPin' | 'name'>,
+    private readonly device: LinkDevice,
     private readonly random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
+    private readonly opts: { kind?: 'machine' | 'browser'; machineId?: string } = {},
   ) {}
 
   get snapshot(): LinkState {
     return this.state;
+  }
+
+  private get kind(): 'machine' | 'browser' {
+    return this.opts.kind ?? 'machine';
   }
 
   subscribe(fn: () => void): () => void {
@@ -260,7 +459,8 @@ export class LinkFlow {
       return;
     }
     if (this.stopped) return;
-    this.set({ s: 'waiting', command: `lem approve ${linkToken(rid, secret)}` });
+    const token = linkToken(rid, secret);
+    this.set({ s: 'waiting', command: `lem approve ${token}`, token });
     this.deadline = setTimeout(() => this.end({ s: 'expired' }), LINK_MS);
     const poll = async (): Promise<void> => {
       this.timer = null;
@@ -280,7 +480,8 @@ export class LinkFlow {
         this.timer = setTimeout(() => void poll(), POLL_MS);
         return;
       }
-      await this.answer(k, rid, ridText, h);
+      if (this.kind === 'browser') await this.browserHello(k, rid, ridText, h);
+      else await this.answer(k, rid, ridText, h);
     };
     this.timer = setTimeout(() => void poll(), POLL_MS);
   }
@@ -293,7 +494,13 @@ export class LinkFlow {
       this.end({ s: 'bad' });
       return;
     }
-    const id = await this.device.identity();
+    // The line was made for this machine: a hello from any other, however genuine, is not pinned
+    // and gets no reply, so a line copied to the wrong terminal links nothing.
+    if (this.opts.machineId !== undefined && ok.machine.machineId !== this.opts.machineId) {
+      this.end({ s: 'elsewhere', hostname: ok.hostname });
+      return;
+    }
+    const id = await this.device.current();
     const pin: MachinePin = {
       pub: encodeBase64Url(ok.machine.pub),
       key_version: ok.machine.keyVersion,
@@ -308,5 +515,192 @@ export class LinkFlow {
       return;
     }
     this.end({ s: 'approve', hostname: ok.hostname, machineId: ok.machine.machineId });
+  }
+
+  private async browserHello(k: LinkKeys, rid: Uint8Array, ridText: string, h: LinkHello): Promise<void> {
+    const ok = await checkBrowserHello(k, rid, h);
+    if (this.stopped) return;
+    if (ok === null) {
+      this.end({ s: 'bad' });
+      return;
+    }
+    // Nothing is added until the person compares the fingerprint and says so.
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    this.pending = { k, rid, ridText, hello: ok };
+    this.set({ s: 'confirm', name: ok.name, fingerprint: ok.fingerprint });
+  }
+
+  // The person compared the new browser's fingerprint: add it, and send it the roster and machines.
+  async confirm(): Promise<void> {
+    const p = this.pending;
+    if (p === null || this.stopped || this.state.s !== 'confirm') return;
+    this.pending = null;
+    const shown = { name: p.hello.name, fingerprint: p.hello.fingerprint };
+    this.set({ s: 'adding', ...shown });
+    let id: Identity;
+    let machines: PinnedMachine[];
+    try {
+      id = await this.device.addBrowser(p.hello.sig, p.hello.box);
+      machines = [...(await this.device.allPins())].map(([machine_id, pin]) => ({ machine_id, ...pin }));
+    } catch {
+      this.end({ s: 'failed', text: LINK_TEXT.addFailed });
+      return;
+    }
+    const reply = await buildReply(
+      p.k,
+      p.rid,
+      p.hello.keys,
+      { name: this.device.name, ...id },
+      undefined,
+      machines,
+    );
+    try {
+      await this.api.replyLink(p.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
+    } catch {
+      this.end({ s: 'failed', text: LINK_TEXT.addFailed });
+      return;
+    }
+    this.end({ s: 'added', ...shown });
+  }
+}
+
+export interface JoinApi {
+  sendLinkHello(rid: string, hello: LinkHello): Promise<void>;
+  linkReply(rid: string): Promise<LinkReply | null>;
+}
+
+export type JoinState =
+  | { s: 'idle' }
+  | { s: 'sending' }
+  | { s: 'waiting' }
+  | { s: 'joined'; name: string }
+  | { s: 'invalid' }
+  | { s: 'used' }
+  | { s: 'expired' }
+  | { s: 'bad' }
+  | { s: 'failed' };
+
+export const JOIN_TEXT = {
+  invalid: 'That is not a Lem link. Copy it again from the other browser.',
+  used: 'That link was already used. Make a new one in the other browser.',
+  expired: 'That link expired or is for another account. Make a new one in the other browser.',
+  bad: "The other browser's answer did not check out. Nothing was changed. Start again with a new link.",
+  failed: 'Lem could not add this browser. Try again with a new link.',
+} as const;
+
+type JoinDevice = Pick<Device, 'identity' | 'name' | 'joinRoster'>;
+
+// This browser asks to be added to the roster of a browser the account already uses, with the link
+// that browser shows. What comes back is taken only if it checks out against that link's secret.
+export class JoinFlow {
+  private state: JoinState = { s: 'idle' };
+  private readonly listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private deadline: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
+  private started = false;
+
+  constructor(
+    private readonly api: JoinApi,
+    private readonly device: JoinDevice,
+  ) {}
+
+  get snapshot(): JoinState {
+    return this.state;
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private set(s: JoinState): void {
+    if (this.stopped) return;
+    this.state = s;
+    for (const fn of this.listeners) fn();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.deadline !== null) clearTimeout(this.deadline);
+  }
+
+  private end(s: JoinState): void {
+    this.set(s);
+    this.stop();
+  }
+
+  async start(text: string, nonce?: Uint8Array): Promise<void> {
+    if (this.started) return;
+    const t = parseLinkToken(text);
+    if (t === null) {
+      this.set({ s: 'invalid' });
+      return;
+    }
+    this.started = true;
+    this.set({ s: 'sending' });
+    const { rid, secret } = t;
+    const ridText = encodeBase64Url(rid);
+    let k: LinkKeys;
+    let keys: Uint8Array;
+    let self: Uint8Array;
+    try {
+      k = await linkKeys(rid, secret);
+      const id = await this.device.identity();
+      keys = concat([id.pub, ZERO65]);
+      self = id.dk;
+      const hello = await buildBrowserHello(k, rid, keys, this.device.name, nonce);
+      await this.api.sendLinkHello(ridText, {
+        kind: 'browser',
+        keys: encodeBase64Url(keys),
+        mac: encodeBase64Url(hello.mac),
+        sealed: encodeBase64Url(hello.sealed),
+      });
+    } catch (e) {
+      const code = e instanceof ProblemError ? e.problem.code : null;
+      this.end(
+        code === 'conflict' ? { s: 'used' } : code === 'not_found' ? { s: 'expired' } : { s: 'failed' },
+      );
+      return;
+    }
+    if (this.stopped) return;
+    this.set({ s: 'waiting' });
+    this.deadline = setTimeout(() => this.end({ s: 'expired' }), LINK_MS);
+    const poll = async (): Promise<void> => {
+      this.timer = null;
+      if (this.stopped) return;
+      let r: LinkReply | null;
+      try {
+        r = await this.api.linkReply(ridText);
+      } catch (e) {
+        if (e instanceof ProblemError && e.problem.code === 'not_found') {
+          this.end({ s: 'expired' });
+          return;
+        }
+        r = null;
+      }
+      if (this.stopped) return;
+      if (r === null) {
+        this.timer = setTimeout(() => void poll(), POLL_MS);
+        return;
+      }
+      // The reply is given once: whatever it is, this link is done.
+      const ok = await checkBrowserReply(k, rid, keys, self, r);
+      if (this.stopped) return;
+      if (ok === null) {
+        this.end({ s: 'bad' });
+        return;
+      }
+      try {
+        await this.device.joinRoster(ok.entries, ok.machines);
+      } catch {
+        this.end({ s: 'failed' });
+        return;
+      }
+      this.end({ s: 'joined', name: ok.name });
+    };
+    this.timer = setTimeout(() => void poll(), POLL_MS);
   }
 }

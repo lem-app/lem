@@ -180,10 +180,17 @@ export interface ConnectionCreateResponse {
   mode?: 'control' | 'view';
 }
 
-// A machine's first message in the link ceremony, relayed as it came.
+// The first message in the link ceremony, relayed as it came: a machine's, or a browser's being
+// added to the account's roster.
 export interface LinkHello {
-  kind: 'machine';
+  kind: 'machine' | 'browser';
   keys: string;
+  mac: string;
+  sealed: string;
+}
+
+// The reply to a browser's hello, relayed as the browser on the roster sent it.
+export interface LinkReply {
   mac: string;
   sealed: string;
 }
@@ -525,6 +532,7 @@ export interface HttpBodies {
   'tab.create.response': TabCreateResponse;
   'tab.resolve.response': TabResolveResponse;
   'link.hello.response': LinkHello;
+  'link.reply.response': LinkReply;
   problem: Problem;
 }
 
@@ -534,8 +542,9 @@ interface Envelope {
 }
 
 export type SignalingIn = Envelope &
+  // rc: the roster the machine holds, first entry first; not under hp, and needs no trust.
   (
-    | { type: 'connection.offer'; cid: string; sdp: string; hp: string }
+    | { type: 'connection.offer'; cid: string; sdp: string; hp: string; rc?: string[] }
     | { type: 'connection.ice'; cid: string; candidate: string }
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
@@ -562,8 +571,18 @@ export type SignalingOut =
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
-  // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts).
-  | { type: 'connection.answer'; cid: string; sdp: string; dk: string; dp: string; rs: number; rh: string }
+  // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts); rc: the roster
+  // entries the machine lacks.
+  | {
+      type: 'connection.answer';
+      cid: string;
+      sdp: string;
+      dk: string;
+      dp: string;
+      rs: number;
+      rh: string;
+      rc?: string[];
+    }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
       type: 'connection.client_error';

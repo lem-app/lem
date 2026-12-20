@@ -71,12 +71,16 @@ describe('LinkMachineDialog', () => {
       ),
     );
     expect(screen.getByRole('button', { name: 'Copy command' })).toBeTruthy();
+    // Typed in the terminal when it asks: shown beside the line, and copied whole.
+    expect(screen.getByText(/type this browser's fingerprint/)).toBeTruthy();
+    expect(screen.getAllByText(id.fingerprint).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Copy fingerprint' })).toBeTruthy();
     const made = await machineHello(line.textContent ?? '', 'build<b>box</b>');
     hello = made.hello;
     await waitFor(() => expect(replies).toHaveLength(1), { timeout: 3000 });
     // The machine's own name, as text.
     expect(await screen.findByText('build<b>box</b>')).toBeTruthy();
-    expect(screen.getByText(/answer yes/)).toBeTruthy();
+    expect(screen.getByText(/type this browser's fingerprint when it asks/)).toBeTruthy();
     expect(await device.pin('m_1')).toEqual({
       pub: encodeBase64Url(made.pub),
       key_version: 1,
@@ -84,5 +88,28 @@ describe('LinkMachineDialog', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(workspace.linked).toHaveBeenCalledWith('m_1');
+  });
+
+  it('the line run on another machine: nothing pinned, no reply, and it says so', async () => {
+    const store = new MemoryDeviceStore();
+    const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+    let hello: LinkHello | null = null;
+    const replyLink = vi.fn(async () => {});
+    const api: Partial<Api> = {
+      openLink: vi.fn(async () => {}),
+      linkHello: vi.fn(async () => hello),
+      replyLink,
+    };
+    const workspace = { ...fakeWorkspace(), device, linked: vi.fn() };
+    renderSignedIn(<OpenDialog request={{ kind: 'link-machine', machineId: 'm_2' }} />, {
+      api,
+      lem: { workspace } as never,
+    });
+    const line = await screen.findByText(/^lem approve lem1_/);
+    hello = (await machineHello(line.textContent ?? '', 'other-box')).hello;
+    expect(await screen.findByText(/run on another machine/, undefined, { timeout: 3000 })).toBeTruthy();
+    expect(replyLink).not.toHaveBeenCalled();
+    expect(await device.pin('m_1')).toBeNull();
+    expect(store.pinned.size).toBe(0);
   });
 });

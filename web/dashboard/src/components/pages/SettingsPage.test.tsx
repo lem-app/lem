@@ -4,6 +4,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LemContext, type Lem } from '@/app-context';
+import { DialogsContext, type DialogRequest } from '@/components/dialogs/controller';
+import { Device } from '@/device/device';
+import { MemoryDeviceStore } from '@/device/store';
 import { HttpApi, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
 import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
@@ -51,6 +54,8 @@ function renderWith({
   signOutEverywhere = async () => {},
   email = 'ada@example.com' as string | null,
   staging = false,
+  device = null as Device | null,
+  open = (() => {}) as (d: DialogRequest) => void,
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
@@ -58,6 +63,8 @@ function renderWith({
   signOutEverywhere?: () => Promise<void>;
   email?: string | null;
   staging?: boolean;
+  device?: Device | null;
+  open?: (d: DialogRequest) => void;
 } = {}) {
   const lem = {
     api: { sessions, relayUsage } as unknown as Api,
@@ -73,10 +80,13 @@ function renderWith({
     },
     signOut,
     signOutEverywhere,
+    workspace: { device },
   } as unknown as Lem;
   return render(
     <LemContext.Provider value={lem}>
-      <SettingsPage />
+      <DialogsContext.Provider value={{ current: null, open, close: () => {} }}>
+        <SettingsPage />
+      </DialogsContext.Provider>
     </LemContext.Provider>,
   );
 }
@@ -137,6 +147,27 @@ describe('Settings & security', () => {
     expect(items[1]?.textContent).toMatch(/^Machine laptop approved /);
     expect(screen.getByText('The 2 most recent.')).toBeTruthy();
     expect(screen.getByText(/^Not you\? Remove the machine, sign out everywhere/)).toBeTruthy();
+  });
+});
+
+describe('Browsers', () => {
+  it('shows this browser and its fingerprint, and Add browser opens its dialog', async () => {
+    const device = new Device('u_1', new MemoryDeviceStore(), { locks: null, name: 'Firefox on Linux' });
+    const open = vi.fn();
+    renderWith({ device, open });
+    const fp = (await device.identity()).fingerprint;
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-this-browser').textContent).toBe(
+        `This browser: Firefox on Linux · ${fp}`,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add browser' }));
+    expect(open).toHaveBeenCalledWith({ kind: 'add-browser' });
+  });
+
+  it('not shown where this page has no key of its own', () => {
+    renderWith();
+    expect(screen.queryByRole('button', { name: 'Add browser' })).toBeNull();
   });
 });
 

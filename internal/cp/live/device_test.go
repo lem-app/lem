@@ -5,7 +5,9 @@ package live_test
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
@@ -26,11 +28,24 @@ func TestAnswerCarriesTheDeviceProof(t *testing.T) {
 	cr := cptest.Body[wire.ConnectionCreateResponse](t, resp, "connection.create.response")
 	sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
 	cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait)
-	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64))})
-	cptest.Expect[wire.ConnectionOffer](t, sig, wait)
+	// The roster's entries pass each way as text, untouched: the two ends check them, and an
+	// entry reworded on the way would no longer be the one that was signed.
+	entry := func(seq int) string {
+		return fmt.Sprintf(`{"root":"r","seq":%d,  "by":"spaced as its signer wrote it"}`, seq)
+	}
+	w.ctl.Send(&wire.ConnectionOffer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n", HP: protocol.EncodeBase64URL(make([]byte, 64)),
+		RC: []string{entry(0), entry(1)}})
+	offer := cptest.Expect[wire.ConnectionOffer](t, sig, wait)
+	if !slices.Equal(offer.RC, []string{entry(0), entry(1)}) {
+		t.Fatalf("the page got the roster %q", offer.RC)
+	}
 	sent := cptest.Answer(cr.CID)
+	sent.RC = []string{entry(2)}
 	sig.Send(sent)
 	got := cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait)
+	if !slices.Equal(got.RC, sent.RC) {
+		t.Fatalf("the machine got the entries %q", got.RC)
+	}
 	if got.DK != sent.DK || got.DP != sent.DP || got.RS == nil || *got.RS != sent.RS || got.RH != sent.RH || got.SDP != sent.SDP {
 		t.Fatalf("the machine got %+v, the page sent %+v", got, sent)
 	}

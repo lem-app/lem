@@ -12,8 +12,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SignalingOut } from '@/api/types';
 import { deviceProofMessage } from '@/device/codec';
 import { SIG } from '@/device/device';
-import { NO_KEY_TEXT, OUTDATED_TEXT, ResourceConnection, UNLINKED_TEXT } from './connection';
-import { must } from '@/test-device';
+import { ZERO65 } from '@/device/codec';
+import { Device } from '@/device/device';
+import { MemoryDeviceStore } from '@/device/store';
+import { NO_KEY_TEXT, OUTDATED_TEXT, ResourceConnection, ROSTER_TEXT, UNLINKED_TEXT } from './connection';
+import { branch, must, newPub } from '@/test-device';
 import { BUILD, base, connected, flush, FP, refusal, sdpWith, setup, terminal } from '@/test-connection';
 
 type Answer = Extract<SignalingOut, { type: 'connection.answer' }>;
@@ -223,5 +226,118 @@ describe("ResourceConnection: a resource's own tab has no key of this browser", 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ResourceConnection: the machine's roster on the offer", () => {
+  async function offered(rc: (s: ReturnType<typeof setup>) => Promise<string[]>) {
+    const s = await connected(base);
+    await s.device.identity();
+    const chain = await rc(s);
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rc: chain,
+    });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    return s;
+  }
+  const stored = (s: ReturnType<typeof setup>) => must(s.store.ids.get('u_1')).entries;
+
+  it('the same roster: the answer carries no rc', async () => {
+    const s = await offered(async (x) => (await x.device.identity()).entries);
+    const [a] = answers(s);
+    expect(a).toBeDefined();
+    expect(a).not.toHaveProperty('rc');
+    expect(must(a).rs).toBe(0);
+  });
+
+  it('the machine is ahead: this browser takes the longer roster and proves under its head', async () => {
+    let longer: string[] = [];
+    const s = await offered(async (x) => {
+      longer = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+      return longer;
+    });
+    expect(stored(s)).toEqual(longer);
+    const [a] = answers(s);
+    const id = await s.device.identity();
+    expect(a).toMatchObject({ rs: 1, rh: encodeBase64Url(id.head) });
+    expect(a).not.toHaveProperty('rc');
+    expect(await verifies(s, must(a), { cid: base.cid })).toBe(true);
+  });
+
+  it('the machine is behind: the answer carries exactly the entries it lacks', async () => {
+    let first: string[] = [];
+    const s = await offered(async (x) => {
+      first = (await x.device.identity()).entries;
+      await x.device.addBrowser(await newPub(), ZERO65);
+      await x.device.addBrowser(await newPub(), ZERO65);
+      return first;
+    });
+    const [a] = answers(s);
+    expect(must(a).rc).toEqual(stored(s).slice(1));
+    expect(must(a).rc).toHaveLength(2);
+    expect(must(a).rs).toBe(2);
+  });
+
+  const refusedCases: [string, (s: ReturnType<typeof setup>) => Promise<string[]>, string][] = [
+    [
+      'a fork',
+      async (x) => {
+        // Both grow from this browser's first entry, each by another browser.
+        const other = branch(x.store);
+        await x.device.addBrowser(await newPub(), ZERO65);
+        return (await other.addBrowser(await newPub(), ZERO65)).entries;
+      },
+      ROSTER_TEXT.fork,
+    ],
+    [
+      'another root',
+      async () => (await new Device('u_1', new MemoryDeviceStore(), { locks: null }).identity()).entries,
+      ROSTER_TEXT.foreign,
+    ],
+    [
+      'an entry that does not verify',
+      async (x) => {
+        const e = (await branch(x.store).addBrowser(await newPub(), ZERO65)).entries;
+        return [must(e[0]), must(e[1]).replace('"epoch":0', '"epoch":1')];
+      },
+      ROSTER_TEXT.foreign,
+    ],
+  ];
+  for (const [what, rc, text] of refusedCases) {
+    it(`${what}: no answer, said so, and the stored roster is unchanged`, async () => {
+      let before: string[] = [];
+      const s = await offered(async (x) => {
+        const chain = await rc(x);
+        before = [...stored(x)];
+        return chain;
+      });
+      expect(answers(s)).toHaveLength(0);
+      expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: text });
+      expect(stored(s)).toEqual(before);
+    });
+  }
+});
+
+describe('ResourceConnection: what only a view takes from its frame', () => {
+  it('a view_size and a stream_end on a connection that is not a view change nothing', async () => {
+    const s = await connected(base);
+    await answered(s);
+    s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await flush();
+    const before = { ...s.conn.snapshot };
+    s.frame({ v: 1, t: 'view_size', cid: base.cid, cols: 132, rows: 50 });
+    s.frame({ v: 1, t: 'stream_end', cid: base.cid, reason: 'refused' });
+    await flush();
+    expect(s.conn.snapshot.viewSize).toBeUndefined();
+    expect(s.conn.snapshot.viewEnd).toBeUndefined();
+    expect(s.conn.snapshot.status).toBe(before.status);
+    expect(s.conn.snapshot.status).toBe('open');
   });
 });

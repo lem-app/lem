@@ -6,7 +6,7 @@
 // the two in the machine's terminal: the control plane can relay, and can neither stand in for the
 // browser nor for the machine.
 
-import { encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
+import { bytesEqual, encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
 import {
   browserName,
   concat,
@@ -17,7 +17,17 @@ import {
   ZERO32,
   ZERO65,
 } from './codec';
-import type { DeviceStore, MachinePin, StoredIdentity } from './store';
+import {
+  chainHashes,
+  entryJson,
+  entryMessage,
+  extendRoster,
+  isMember,
+  standing,
+  verifyRoster,
+  type RosterEntry,
+} from './roster';
+import type { DeviceStore, MachinePin, StoredChain, StoredIdentity } from './store';
 
 export type { MachinePin } from './store';
 
@@ -32,7 +42,8 @@ export interface Identity {
   root: Uint8Array;
   seq: number;
   head: Uint8Array;
-  entry: string;
+  // The roster, first entry first, each text as signed.
+  entries: string[];
   fingerprint: string;
 }
 
@@ -46,14 +57,25 @@ export interface ProofInput {
   act: 'terminal.attach' | 'app.open';
   fpH: Uint8Array;
   fpB: Uint8Array;
+  // The roster the machine holds, as its offer carried it; absent when it carried none.
+  chain?: readonly string[];
 }
 
-// As the answer carries it.
+// As the answer carries it. rc: the entries the machine lacks, when it is behind this browser.
 export interface DeviceProof {
   dk: string;
   dp: string;
   rs: number;
   rh: string;
+  rc?: string[];
+}
+
+// The machine holds a roster this browser cannot take: another account's set of browsers
+// ('foreign'), or one that went another way from the same start ('fork').
+export class RosterRefused extends Error {
+  constructor(readonly why: 'foreign' | 'fork') {
+    super(why === 'foreign' ? 'the machine holds another roster' : 'roster conflict');
+  }
 }
 
 // What a connection needs of this browser.
@@ -90,7 +112,13 @@ export async function newIdentity(): Promise<StoredIdentity> {
   const root = crypto.getRandomValues(new Uint8Array(32));
   const m = rosterGenesisMessage(root, pub, dk);
   const sig = await signP1363(keys.privateKey, m);
-  return { keys, entry: genesisEntry(root, pub, dk, sig), root, head: await sha256(concat([m, sig])) };
+  return {
+    keys,
+    entries: [genesisEntry(root, pub, dk, sig)],
+    root,
+    seq: 0,
+    head: await sha256(concat([m, sig])),
+  };
 }
 
 async function loaded(s: StoredIdentity): Promise<Identity> {
@@ -101,9 +129,9 @@ async function loaded(s: StoredIdentity): Promise<Identity> {
     pub,
     dk,
     root: s.root,
-    seq: 0,
+    seq: s.seq,
     head: s.head,
-    entry: s.entry,
+    entries: [...s.entries],
     fingerprint: keyFingerprint(dk),
   };
 }
@@ -148,6 +176,120 @@ export class Device implements ConnectionDevice {
     return this.id;
   }
 
+  private underLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.locks === null ? fn() : this.locks.request(ROSTER_LOCK, fn);
+  }
+
+  private async remember(s: StoredIdentity): Promise<Identity> {
+    const v = await loaded(s);
+    this.id = Promise.resolve(v);
+    this.emit();
+    return v;
+  }
+
+  // The roster as stored now: another tab may have grown it since this page read it.
+  async current(): Promise<Identity> {
+    const id = await this.identity();
+    const s = await this.store.identity(this.userId);
+    if (s === null || bytesEqual(s.head, id.head)) return id;
+    return this.remember(s);
+  }
+
+  private async replace(from: Identity, to: StoredChain): Promise<Identity> {
+    if (!(await this.store.replaceChain(this.userId, from.head, to))) {
+      throw new Error('the roster changed in another tab');
+    }
+    const s = await this.store.identity(this.userId);
+    if (s === null) throw new Error('the roster was not stored');
+    return this.remember(s);
+  }
+
+  // The machine's roster against this browser's: the same, or one a prefix of the other. A longer
+  // one is taken; what the machine lacks is returned for the answer to carry.
+  async reconcile(chain: readonly string[]): Promise<{ id: Identity; rc?: string[] }> {
+    let theirs;
+    try {
+      theirs = await verifyRoster(chain);
+    } catch {
+      throw new RosterRefused('foreign');
+    }
+    const theirHashes = await chainHashes(chain);
+    const settle = async (id: Identity): Promise<{ id: Identity; rc?: string[]; behind?: true }> => {
+      if (!bytesEqual(theirs.root, id.root)) throw new RosterRefused('foreign');
+      switch (standing(await chainHashes(id.entries), theirHashes)) {
+        case 'same':
+          return { id };
+        case 'ahead':
+          return { id, rc: id.entries.slice(chain.length) };
+        case 'fork':
+          throw new RosterRefused('fork');
+        case 'behind':
+          return { id, behind: true };
+      }
+    };
+    const first = await settle(await this.current());
+    if (first.behind !== true) return first;
+    // Read again under the lock: another tab may be growing the same roster.
+    return this.underLock(async () => {
+      const again = await settle(await this.current());
+      if (again.behind !== true) return again;
+      const id = await this.replace(again.id, {
+        entries: [...chain],
+        root: theirs.root,
+        seq: theirs.seq,
+        head: theirs.hash,
+      });
+      return { id };
+    });
+  }
+
+  // Adds another browser's key to this browser's roster, signed by this browser. Under the lock and
+  // on the stored chain, so two tabs adding at once make one chain, not two entries of one seq.
+  async addBrowser(sig: Uint8Array, box: Uint8Array): Promise<Identity> {
+    await this.identity();
+    return this.underLock(async () => {
+      const cur = await this.current();
+      const head = await verifyRoster(cur.entries);
+      const e: Omit<RosterEntry, 'sig'> = {
+        root: cur.root,
+        seq: cur.seq + 1,
+        prev: cur.head,
+        op: 'add',
+        device: { sig, box },
+        epoch: head.epoch,
+        boxes: [],
+        by: cur.dk,
+      };
+      const text = entryJson({ ...e, sig: await signP1363(cur.keys.privateKey, await entryMessage(e)) });
+      // Refuses a key already on it, a full roster or a key that is not a point.
+      const next = await extendRoster(head, [text]);
+      return this.replace(cur, {
+        entries: [...cur.entries, text],
+        root: next.root,
+        seq: next.seq,
+        head: next.hash,
+      });
+    });
+  }
+
+  // This browser joins another browser's roster: the one place a chain is replaced by one that
+  // does not extend it. Its own roster of one is dropped; the machines it is given are pinned.
+  async joinRoster(entries: readonly string[], machines: readonly [string, MachinePin][]): Promise<Identity> {
+    const head = await verifyRoster(entries);
+    const own = await this.identity();
+    if (!isMember(head, own.dk)) throw new Error('this browser is not on that roster');
+    const id = await this.underLock(async () =>
+      this.replace(await this.current(), {
+        entries: [...entries],
+        root: head.root,
+        seq: head.seq,
+        head: head.hash,
+      }),
+    );
+    for (const [machineId, pin] of machines) await this.setPin(machineId, pin);
+    return id;
+  }
+
   private loadPins(): Promise<Map<string, MachinePin>> {
     if (this.pinned !== null) return Promise.resolve(this.pinned);
     this.loading ??= this.store.pins(this.userId).then(
@@ -167,6 +309,10 @@ export class Device implements ConnectionDevice {
 
   async pin(machineId: string): Promise<MachinePin | null> {
     return (await this.loadPins()).get(machineId) ?? null;
+  }
+
+  async allPins(): Promise<Map<string, MachinePin>> {
+    return new Map(await this.loadPins());
   }
 
   // Undefined until the pins were read.
@@ -194,8 +340,10 @@ export class Device implements ConnectionDevice {
     for (const fn of this.listeners) fn();
   }
 
+  // Signed under the head this browser holds once the machine's roster, if it sent one, was taken
+  // into account; throws RosterRefused when it cannot be.
   async prove(p: ProofInput): Promise<DeviceProof> {
-    const id = await this.identity();
+    const { id, rc } = p.chain === undefined ? { id: await this.current() } : await this.reconcile(p.chain);
     const msg = deviceProofMessage({
       cpOrigin: p.cpOrigin,
       cid: p.cid,
@@ -211,6 +359,12 @@ export class Device implements ConnectionDevice {
       head: id.head,
     });
     const dp = await signP1363(id.keys.privateKey, msg);
-    return { dk: encodeBase64Url(id.dk), dp: encodeBase64Url(dp), rs: id.seq, rh: encodeBase64Url(id.head) };
+    return {
+      dk: encodeBase64Url(id.dk),
+      dp: encodeBase64Url(dp),
+      rs: id.seq,
+      rh: encodeBase64Url(id.head),
+      ...(rc === undefined || rc.length === 0 ? {} : { rc }),
+    };
   }
 }

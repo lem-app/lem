@@ -326,11 +326,13 @@ func TestApproveBelievesOnlyTheToken(t *testing.T) {
 	for name, mk := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// The person types what the relay would like them to: its own browser's fingerprint.
-			f := newRelay(t, devicetest.New())
+			// The person does their part right: they type their own browser's fingerprint. What
+			// the relay changed is stopped by the token's secret alone.
+			dev := devicetest.New()
+			f := newRelay(t, dev)
 			f.forge = func(mac, sealed string) (int, []byte) { return 200, mk(t, mac, sealed) }
 			m := newMachine(t, f.srv.URL)
-			_, out, err := m.run(t, f, fp(other), nil)
+			_, out, err := m.run(t, f, fp(dev), nil)
 			if err == nil {
 				t.Fatalf("approved:\n%s", out)
 			}

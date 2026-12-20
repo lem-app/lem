@@ -7,8 +7,10 @@ import { decodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import { concat, deviceProofMessage, keyFingerprint, rosterGenesisMessage, sha256 } from './codec';
 import { Device, genesisEntry, ROSTER_LOCK, SIG } from './device';
+import { verifyRoster } from './roster';
 import { MemoryDeviceStore } from './store';
-import { deviceVectors, fakeLocks, fromHex, toHex } from '@/test-device';
+import { branch, deviceVectors, fakeLocks, fromHex, must, newPub, toHex } from '@/test-device';
+import { ZERO65 } from './codec';
 
 const importPub = (raw: Uint8Array) =>
   crypto.subtle.importKey('raw', raw, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']);
@@ -77,7 +79,10 @@ describe('Device: this browser’s key', () => {
   it('the roster of one is a valid first entry: signed by this key, naming it, its head the hash of it', async () => {
     const d = new Device('u_1', new MemoryDeviceStore(), { locks: null });
     const id = await d.identity();
-    const e = JSON.parse(id.entry) as Record<string, unknown> & { device: { sig: string }; sig: string };
+    const e = JSON.parse(id.entries[0] ?? '') as Record<string, unknown> & {
+      device: { sig: string };
+      sig: string;
+    };
     expect(Object.keys(e)).toEqual(['root', 'seq', 'prev', 'op', 'device', 'epoch', 'boxes', 'by', 'sig']);
     expect(e).toMatchObject({ seq: 0, op: 'add', epoch: 0, boxes: [] });
     expect(decodeBase64Url(e.device.sig)).toEqual(id.pub);
@@ -95,7 +100,7 @@ describe('Device: this browser’s key', () => {
       new Device('u_1', store, { locks }).identity(),
     ]);
     expect(toHex(a.dk)).toBe(toHex(b.dk));
-    expect(a.entry).toBe(b.entry);
+    expect(a.entries).toEqual(b.entries);
     expect(locks.names).toEqual([ROSTER_LOCK, ROSTER_LOCK]);
   });
 
@@ -109,7 +114,7 @@ describe('Device: this browser’s key', () => {
     expect(a.keys.privateKey).toBe(b.keys.privateKey);
     // A page loaded later uses the same.
     const c = await new Device('u_1', store, { locks: null }).identity();
-    expect(c.entry).toBe(a.entry);
+    expect(c.entries).toEqual(a.entries);
   });
 
   it('each user of the profile has a key of their own', async () => {
@@ -128,5 +133,82 @@ describe('Device: this browser’s key', () => {
     expect(d.pinNow('m_1')).toEqual({ pub: 'x', key_version: 2, hostname: 'box' });
     expect(await new Device('u_2', store, { locks: null }).pin('m_1')).toBeNull();
     expect(await new Device('u_1', store, { locks: null }).pin('m_1')).toMatchObject({ key_version: 2 });
+  });
+});
+
+describe('Device: the roster grows', () => {
+  it('adding a browser: one entry signed by this key, the chain verifies with both on it', async () => {
+    const store = new MemoryDeviceStore();
+    const d = new Device('u_1', store, { locks: fakeLocks() });
+    const before = await d.identity();
+    const pub = await newPub();
+    const id = await d.addBrowser(pub, ZERO65);
+    expect(id.seq).toBe(1);
+    expect(id.entries[0]).toBe(before.entries[0]);
+    const h = await verifyRoster(id.entries);
+    expect(toHex(h.hash)).toBe(toHex(id.head));
+    expect(h.members.map((m) => toHex(m.sig))).toEqual([toHex(before.pub), toHex(pub)]);
+    expect(must(store.ids.get('u_1')).entries).toEqual(id.entries);
+    // A key already on it is not added again.
+    await expect(d.addBrowser(pub, ZERO65)).rejects.toThrow();
+    expect(must(store.ids.get('u_1')).seq).toBe(1);
+  });
+
+  it('two tabs adding at once make one chain: each appends to what the other stored', async () => {
+    const store = new MemoryDeviceStore();
+    const locks = fakeLocks();
+    const a = new Device('u_1', store, { locks });
+    await a.identity();
+    const b = new Device('u_1', store, { locks });
+    await b.identity();
+    const [p1, p2] = [await newPub(), await newPub()];
+    await Promise.all([a.addBrowser(p1, ZERO65), b.addBrowser(p2, ZERO65)]);
+    const kept = must(store.ids.get('u_1'));
+    expect(kept.entries).toHaveLength(3);
+    const h = await verifyRoster(kept.entries);
+    expect(h.members).toHaveLength(3);
+    expect(toHex(h.hash)).toBe(toHex(kept.head));
+  });
+
+  it("joining another browser's roster: its chain replaces this one's, and its machines are pinned", async () => {
+    const trusted = new Device('u_1', new MemoryDeviceStore(), { locks: null });
+    const store = new MemoryDeviceStore();
+    const joining = new Device('u_1', store, { locks: null });
+    const own = await joining.identity();
+    const t = await trusted.addBrowser(own.pub, ZERO65);
+    const pin = { pub: 'A'.repeat(43), key_version: 1, hostname: 'box' };
+    const id = await joining.joinRoster(t.entries, [['m_1', pin]]);
+    expect(id.entries).toEqual(t.entries);
+    expect(toHex(id.root)).toBe(toHex(t.root));
+    expect(toHex(id.dk)).toBe(toHex(own.dk));
+    expect(await joining.pin('m_1')).toEqual(pin);
+    // A roster this browser is not on is not joined.
+    const other = new Device('u_1', new MemoryDeviceStore(), { locks: null });
+    await expect(joining.joinRoster((await other.identity()).entries, [])).rejects.toThrow();
+    expect(must(store.ids.get('u_1')).entries).toEqual(t.entries);
+  });
+
+  it("the machine's roster: the same, behind, ahead, another root or a fork", async () => {
+    const store = new MemoryDeviceStore();
+    const d = new Device('u_1', store, { locks: fakeLocks() });
+    const first = await d.identity();
+    const ahead = await branch(store).addBrowser(await newPub(), ZERO65);
+    const forked = await branch(store).addBrowser(await newPub(), ZERO65);
+    expect(await d.reconcile(first.entries)).toEqual({ id: first });
+    // Behind: the longer chain is taken and stored.
+    const r = await d.reconcile(ahead.entries);
+    expect(r.rc).toBeUndefined();
+    expect(r.id.entries).toEqual(ahead.entries);
+    expect(must(store.ids.get('u_1')).entries).toEqual(ahead.entries);
+    // Now the machine is behind: it is given what it lacks.
+    expect((await d.reconcile(first.entries)).rc).toEqual(ahead.entries.slice(1));
+    // A fork and another roster: refused, nothing stored.
+    await expect(d.reconcile(forked.entries)).rejects.toMatchObject({ why: 'fork' });
+    const stranger = await new Device('u_1', new MemoryDeviceStore(), { locks: null }).identity();
+    await expect(d.reconcile(stranger.entries)).rejects.toMatchObject({ why: 'foreign' });
+    const bad = [...ahead.entries];
+    bad[1] = (bad[1] ?? '').replace('"epoch":0', '"epoch":1');
+    await expect(d.reconcile(bad)).rejects.toMatchObject({ why: 'foreign' });
+    expect(must(store.ids.get('u_1')).entries).toEqual(ahead.entries);
   });
 });

@@ -8,12 +8,31 @@
 
 export const DB_NAME = 'lem-device';
 
-export interface StoredIdentity {
+// The roster as this browser holds it: every entry, first first, each text exactly as signed, and
+// where it stands. Written only after the whole chain verified.
+export interface StoredChain {
+  entries: string[];
+  root: Uint8Array;
+  seq: number;
+  head: Uint8Array;
+}
+
+export interface StoredIdentity extends StoredChain {
   keys: CryptoKeyPair;
-  // The roster's first entry, as signed: sent verbatim in the link ceremony.
+}
+
+// A browser that stored its key before the roster could grow kept its one entry as `entry`.
+interface OneEntryIdentity {
+  keys: CryptoKeyPair;
   entry: string;
   root: Uint8Array;
   head: Uint8Array;
+}
+
+function current(v: StoredIdentity | OneEntryIdentity | undefined): StoredIdentity | null {
+  if (v === undefined) return null;
+  if ('entries' in v) return v;
+  return { keys: v.keys, entries: [v.entry], root: v.root, seq: 0, head: v.head };
 }
 
 // A machine's key, written only by the link ceremony in this browser.
@@ -27,6 +46,9 @@ export interface DeviceStore {
   identity(userId: string): Promise<StoredIdentity | null>;
   // First wins: what another tab stored first is kept and returned, and this one is dropped.
   keepIdentity(userId: string, id: StoredIdentity): Promise<StoredIdentity>;
+  // Replaces the chain only while the stored head is still `from`: false, and nothing written,
+  // when another tab changed it since it was read. The key is never replaced.
+  replaceChain(userId: string, from: Uint8Array, to: StoredChain): Promise<boolean>;
   pins(userId: string): Promise<Map<string, MachinePin>>;
   setPin(userId: string, machineId: string, pin: MachinePin): Promise<void>;
 }
@@ -44,6 +66,12 @@ export class MemoryDeviceStore implements DeviceStore {
     this.ids.set(userId, id);
     return Promise.resolve(id);
   }
+  replaceChain(userId: string, from: Uint8Array, to: StoredChain): Promise<boolean> {
+    const had = this.ids.get(userId);
+    if (had === undefined || !sameBytes(had.head, from)) return Promise.resolve(false);
+    this.ids.set(userId, { keys: had.keys, ...copyChain(to) });
+    return Promise.resolve(true);
+  }
   pins(userId: string): Promise<Map<string, MachinePin>> {
     return Promise.resolve(new Map(this.pinned.get(userId)));
   }
@@ -53,6 +81,14 @@ export class MemoryDeviceStore implements DeviceStore {
     this.pinned.set(userId, m);
     return Promise.resolve();
   }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+function copyChain(c: StoredChain): StoredChain {
+  return { entries: [...c.entries], root: c.root.slice(), seq: c.seq, head: c.head.slice() };
 }
 
 const IDENTITY = 'identity';
@@ -101,8 +137,8 @@ export class IdbDeviceStore implements DeviceStore {
   async identity(userId: string): Promise<StoredIdentity | null> {
     const db = await this.open();
     const v = (await req(db.transaction(IDENTITY).objectStore(IDENTITY).get(userId))) as
-      StoredIdentity | undefined;
-    return v ?? null;
+      StoredIdentity | OneEntryIdentity | undefined;
+    return current(v);
   }
 
   // One readwrite transaction: IndexedDB runs those over the same store one at a time, across tabs
@@ -118,6 +154,22 @@ export class IdbDeviceStore implements DeviceStore {
     const kept = await this.identity(userId);
     if (kept === null) throw new Error('the device key was not stored');
     return kept;
+  }
+
+  // One readwrite transaction, as keepIdentity: the check and the write cannot interleave with
+  // another tab's.
+  async replaceChain(userId: string, from: Uint8Array, to: StoredChain): Promise<boolean> {
+    const db = await this.open();
+    const tx = db.transaction(IDENTITY, 'readwrite');
+    const s = tx.objectStore(IDENTITY);
+    const had = current((await req(s.get(userId))) as StoredIdentity | OneEntryIdentity | undefined);
+    const ok = had !== null && sameBytes(had.head, from);
+    if (ok) {
+      const row: StoredIdentity = { keys: had.keys, ...copyChain(to) };
+      s.put(row, userId);
+    }
+    await done(tx);
+    return ok;
   }
 
   async pins(userId: string): Promise<Map<string, MachinePin>> {

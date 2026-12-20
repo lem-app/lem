@@ -178,7 +178,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 			if a := h.engine(c.machineID); a != nil {
 				// The browser's proof goes to the machine as it came: the machine checks it, and
 				// nothing here could make one.
-				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP, DK: m.DK, DP: m.DP, RS: &m.RS, RH: m.RH})
+				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP, DK: m.DK, DP: m.DP, RS: &m.RS, RH: m.RH, RC: m.RC})
 			}
 		}
 	case *wire.ConnectionICE:

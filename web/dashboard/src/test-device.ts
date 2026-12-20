@@ -5,6 +5,8 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { Device } from '@/device/device';
+import { MemoryDeviceStore } from '@/device/store';
 
 export interface Proof {
   id: string;
@@ -37,7 +39,16 @@ export const deviceVectors = JSON.parse(
 ) as {
   device: Key;
   other_device: Key;
-  roster: { root_hex: string; entry_json: string; message_hex: string; sig_hex: string; hash_hex: string };
+  roster: {
+    root_hex: string;
+    entry_json: string;
+    message_hex: string;
+    sig_hex: string;
+    hash_hex: string;
+    refused: { id: string; entry_json: string }[];
+    add: { entry_json: string; message_hex: string; sig_hex: string; hash_hex: string };
+    chain_refused: { id: string; entries_json: string[] }[];
+  };
   proofs: Proof[];
   link: LinkVectors;
 };
@@ -89,6 +100,37 @@ export interface LinkVectors {
     sealed_hex: string;
     mac_hex: string;
   }[];
+  added_browser: {
+    name: string;
+    keys_hex: string;
+    hello_nonce_hex: string;
+    hello_plaintext: string;
+    hello_sealed_hex: string;
+    hello_mac_hex: string;
+    reply_nonce_hex: string;
+    reply_plaintext: string;
+    reply_sealed_hex: string;
+    reply_mac_hex: string;
+    refused: { id: string; side: 'hello' | 'reply'; keys_hex: string; sealed_hex: string; mac_hex: string }[];
+  };
+}
+
+// A browser's public key, as another browser would bring it.
+export async function newPub(): Promise<Uint8Array> {
+  const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+    'sign',
+    'verify',
+  ]);
+  return new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
+}
+
+// The same browser's key and roster in a store of its own: a roster grown there is another
+// branch of this one, as a tab of a profile that went its own way would make.
+export function branch(store: MemoryDeviceStore, userId = 'u_1'): Device {
+  const id = must(store.ids.get(userId), 'stored identity');
+  const other = new MemoryDeviceStore();
+  other.ids.set(userId, { ...id, entries: [...id.entries] });
+  return new Device(userId, other, { locks: null, name: 'Firefox on Linux' });
 }
 
 export function must<T>(v: T | undefined | null, what = 'a value'): T {

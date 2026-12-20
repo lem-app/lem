@@ -757,6 +757,70 @@ func TestRosterGrowsOnlyByItsMembers(t *testing.T) {
 	})
 }
 
+// Entries built here, not parsed: what a holder checks of an entry does not rest on the parser
+// having refused it first.
+func TestRosterOnlyAdds(t *testing.T) {
+	first, second := newTestDevice(), newTestKey()
+	sign := func(e RosterEntry) RosterEntry {
+		m, err := e.Message()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, err := SignP256(rand.Reader, first.key, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Sig = [P256SignatureLen]byte(sig)
+		return e
+	}
+	base := RosterEntry{Root: first.head.Root, Seq: 1, Prev: first.head.Hash, Op: RosterAdd,
+		Devices: []RosterDevice{{Sig: [P256PublicKeyLen]byte(second.pub)}}, By: first.id}
+	if _, err := ExtendRoster(first.head, []RosterEntry{sign(base)}); err != nil {
+		t.Fatalf("a member's add: %v", err)
+	}
+	for name, mut := range map[string]func(e *RosterEntry){
+		"remove":     func(e *RosterEntry) { e.Op = RosterRemove },
+		"checkpoint": func(e *RosterEntry) { e.Op = RosterCheckpoint },
+		"two devices": func(e *RosterEntry) {
+			e.Devices = append(e.Devices, RosterDevice{Sig: [P256PublicKeyLen]byte(newTestKey().pub)})
+		},
+		"another epoch": func(e *RosterEntry) { e.Epoch = 1 },
+		"a box for somebody else": func(e *RosterEntry) {
+			e.Boxes = []RosterBox{{To: first.id, Sealed: []byte{1}}}
+		},
+		"two boxes": func(e *RosterEntry) {
+			e.Boxes = []RosterBox{{To: second.id, Sealed: []byte{1}}, {To: second.id, Sealed: []byte{2}}}
+		},
+		"a box key that is no key": func(e *RosterEntry) { e.Devices[0].Box[0] = 4 },
+	} {
+		e := base
+		e.Devices = append([]RosterDevice(nil), base.Devices...)
+		mut(&e)
+		if _, err := ExtendRoster(first.head, []RosterEntry{sign(e)}); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	// One box, for the browser being added: taken unopened.
+	boxed := base
+	boxed.Boxes = []RosterBox{{To: second.id, Sealed: []byte{1, 2, 3}}}
+	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err != nil {
+		t.Errorf("an add with a box for the added browser: %v", err)
+	}
+	// Full: the bound on a roster's browsers holds at the last place.
+	d := newTestDevice()
+	for len(d.head.Members) < MaxRosterMembers {
+		d.add(newTestKey())
+	}
+	over := newTestKey()
+	e, err := NewRosterAdd(rand.Reader, d.key, d.head, RosterDevice{Sig: [P256PublicKeyLen]byte(over.pub)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExtendRoster(d.head, []RosterEntry{e}); err == nil {
+		t.Error("a browser past the bound was added")
+	}
+}
+
 func mustHash(t *testing.T, e RosterEntry) [32]byte {
 	t.Helper()
 	h, err := e.Hash()
