@@ -81,6 +81,7 @@ func TestInvitationPreviewNamesSharerAndThing(t *testing.T) {
 		`<meta property="og:description" content="`,
 		`<meta property="og:image" content="` + cptest.Origin + `/assets/apple-touch-icon-Ab12Cd34.png" />`,
 		`<meta name="twitter:card" content="summary" />`,
+		`<meta name="robots" content="noindex" />`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("no %q in %s", want, body)
@@ -95,7 +96,8 @@ func TestInvitationPreviewNamesSharerAndThing(t *testing.T) {
 	}
 	h := r.Header
 	if h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "no-referrer" ||
-		h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Set-Cookie") != "" {
+		h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Set-Cookie") != "" ||
+		h.Get("X-Robots-Tag") != "noindex" {
 		t.Fatalf("headers %v", h)
 	}
 	// The dashboard's own policy, not a looser one.
@@ -118,7 +120,12 @@ func TestInvitationPreviewChangesNothing(t *testing.T) {
 	for i, ip := range []string{"198.51.100.21", "198.51.100.21", "203.0.113.9", "2001:db8::7"} {
 		previewTitle(t, preview(w, sv.ID, ip))
 		if i == 0 {
-			w.h.Do(cptest.Request{Method: http.MethodHead, Path: "/i/" + sv.ID})
+			hr := w.h.Do(cptest.Request{Method: http.MethodHead, Path: "/i/" + sv.ID,
+				Header: http.Header{"X-Real-IP": {ip}}})
+			if hr.Status != http.StatusOK || len(hr.Body) != 0 || hr.Header.Get("Cache-Control") != "no-store" ||
+				hr.Header.Get("Referrer-Policy") != "no-referrer" || hr.Header.Get("Set-Cookie") != "" {
+				t.Fatalf("HEAD: %d %v %q", hr.Status, hr.Header, hr.Body)
+			}
 		}
 	}
 	after, err := w.h.Core.DB.ShareByID(ctx, sv.ID)
@@ -241,5 +248,92 @@ func TestInvitationPreviewRateLimited(t *testing.T) {
 	}
 	if got := previewTitle(t, preview(w, sv.ID, "198.51.100.61")); got == "Lem" {
 		t.Fatal("another address was limited too")
+	}
+}
+
+// The generic page, byte for byte, as for an id that never existed.
+func sameAsUnknown(t *testing.T, w *sworld, what, id, ip string) {
+	t.Helper()
+	unknown, r := preview(w, noShare, ip), preview(w, id, ip)
+	if previewTitle(t, unknown) != "Lem" || r.Status != unknown.Status || string(r.Body) != string(unknown.Body) {
+		t.Fatalf("%s differs from an unknown id: %d %s", what, r.Status, r.Body)
+	}
+	for _, k := range []string{"Content-Type", "Cache-Control", "Referrer-Policy", "Content-Security-Policy",
+		"Content-Length", "X-Robots-Tag"} {
+		if r.Header.Get(k) != unknown.Header.Get(k) {
+			t.Fatalf("%s: %s %q, unknown %q", what, k, r.Header.Get(k), unknown.Header.Get(k))
+		}
+	}
+}
+
+// Chosen: an email invitation's preview names the sharer and the thing, as a link
+// invitation's does, and never the address it was sent to or any other.
+func TestInvitationPreviewEmailInvitationNamesOnly(t *testing.T) {
+	parallel(t)
+	w := sharingSetup(t, false, withPreviewDashboard(t))
+	w.alice.StepUp(cptest.Alice.Subject)
+	sv, _ := w.invite(trm, "terminal.viewer", cptest.Bob.Email)
+	if sv.State != string(store.ShareInvited) {
+		t.Fatalf("state %q", sv.State)
+	}
+	r := preview(w, sv.ID, "198.51.100.70")
+	if got := previewTitle(t, r); got != "Alice is sharing shell with you on Lem" {
+		t.Fatalf("title %q", got)
+	}
+	for _, never := range []string{cptest.Bob.Email, cptest.Alice.Email, "@", w.bobID, sv.ID} {
+		if strings.Contains(string(r.Body), never) {
+			t.Fatalf("the preview carries %q: %s", never, r.Body)
+		}
+	}
+}
+
+func TestInvitationPreviewOwnerNotActive(t *testing.T) {
+	parallel(t)
+	w := sharingSetup(t, false, withPreviewDashboard(t))
+	sv, _ := w.invite(trm, "terminal.viewer", "")
+	if _, err := w.h.Core.DB.SQL().Exec(`UPDATE users SET status = 'disabled' WHERE id = ?`, w.aliceID); err != nil {
+		t.Fatal(err)
+	}
+	sameAsUnknown(t, w, "a disabled owner's", sv.ID, "198.51.100.71")
+}
+
+// A second control plane on the same database, configured otherwise.
+func sameDatabase(t *testing.T, w *sworld, opts ...func(*cptest.Setup)) *sworld {
+	t.Helper()
+	db, key := w.h.Core.Config.DatabasePath, w.h.Core.Config.PermitKeyFile
+	opts = append([]func(*cptest.Setup){withPreviewDashboard(t),
+		func(s *cptest.Setup) { s.Config.DatabasePath, s.Config.PermitKeyFile = db, key }}, opts...)
+	return &sworld{t: t, h: cptest.New(t, opts...)}
+}
+
+func TestInvitationPreviewSharingOff(t *testing.T) {
+	parallel(t)
+	w := sharingSetup(t, false, withPreviewDashboard(t))
+	sv, _ := w.invite(trm, "terminal.viewer", "")
+	if previewTitle(t, preview(w, sv.ID, "198.51.100.72")) == "Lem" {
+		t.Fatal("named nothing with sharing on")
+	}
+	sameAsUnknown(t, sameDatabase(t, w), "sharing off", sv.ID, "198.51.100.72")
+}
+
+func TestInvitationPreviewAppSharingOff(t *testing.T) {
+	parallel(t)
+	w := appSetup(t, wire.VersionAppSharing, false, withPreviewDashboard(t))
+	sv, _ := w.invite(app1, "app.user", "")
+	if previewTitle(t, preview(w, sv.ID, "198.51.100.73")) == "Lem" {
+		t.Fatal("named nothing with app sharing on")
+	}
+	// Sharing on, the frames on the dashboard's site: app sharing off.
+	sameAsUnknown(t, sameDatabase(t, w, cptest.WithSharing), "app sharing off", sv.ID, "198.51.100.73")
+}
+
+// A full table of addresses gives a new one the generic page; none is evicted for it.
+func TestInvitationPreviewKeyTableBounded(t *testing.T) {
+	parallel(t)
+	w := sharingSetup(t, false, withPreviewDashboard(t))
+	sv, _ := w.invite(trm, "terminal.viewer", "")
+	w.h.Core.Hub.FillPreviewAddrs(live.PreviewKeys)
+	if got := previewTitle(t, preview(w, sv.ID, "198.51.100.74")); got != "Lem" {
+		t.Fatalf("a new address past a full table: %q", got)
 	}
 }

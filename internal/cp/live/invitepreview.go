@@ -42,6 +42,10 @@ func (h *Hub) InvitationPreview(r *http.Request, id string) string {
 	if err != nil || s.State != store.ShareInvited || !h.now().Before(s.InviteExpiresAt) {
 		return ""
 	}
+	// An invitation sent to an email address previews as a link invitation does, by
+	// the maintainer's choice: whoever holds the link's path sees the two names even
+	// when the invitation is for someone else, and nothing more; accepting it still
+	// takes that address's account.
 	if s.ResourceKind == store.KindApp && !h.appSharing() {
 		return ""
 	}
@@ -62,8 +66,11 @@ func previewSharer(u store.User) string {
 	return n
 }
 
-// The name the owner gave the terminal or app, as the control plane already
-// holds it; never a terminal's title, which the control plane does not keep.
+// The resource's label as the machine's inventory reports it and the control
+// plane already holds it: a terminal's is the name it was created or renamed
+// with, never its title, which the control plane does not keep; an app's may be
+// the name the engine suggested from the app's own page title or process when it
+// was found, so it is text from the app, not always from the owner.
 func (h *Hub) previewThing(r *http.Request, s store.Share) string {
 	generic := "a terminal"
 	if s.ResourceKind == store.KindApp {
