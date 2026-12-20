@@ -650,8 +650,29 @@ export const FRAME_CONTRACT = Object.freeze({
       "type": "string"
     },
     "term_look": {
-      "doc": "how a terminal is drawn, as this browser keeps it: the background, text, cursor and selection colours (the selection's with an alpha where it lets the text show through) and the 16 of the palette; a font's name, tried before the page's own monospace fonts, letters, digits, spaces and . _ + - only, so that it never ends the quotes it is put in; the size in pixels (absent: the page's own, which a phone fits to its width), the line height in hundredths, the weight, the padding round the grid in pixels, and the cursor's shape. The frame sets each through xterm.js's options and the style properties of its own elements, never into style text",
+      "doc": "how a terminal is drawn, as this browser keeps it: the background, text, cursor and selection colours (the selection's with an alpha where it lets the text show through) and the 16 of the palette; a font's name, tried before the page's own monospace fonts, letters, digits, spaces and . _ + - only, so that it never ends the quotes it is put in; the size in pixels (absent: the page's own, which a phone fits to its width), the line height in hundredths, the weight, the padding round the grid in pixels, and the cursor's shape; agent, how its Agent view is drawn: in the app's light or dark colours, or in the terminal's (scheme), its text size in pixels, and whether code is in the terminal's font (mono); absent, the app's light at 14 pixels. Only names and numbers: the colours of light and dark are the frame's own. The frame sets each through xterm.js's options and the style properties of its own elements, never into style text",
       "fields": {
+        "agent": {
+          "fields": {
+            "mono": {
+              "type": "boolean"
+            },
+            "scheme": {
+              "enum": [
+                "light",
+                "dark",
+                "terminal"
+              ],
+              "type": "string"
+            },
+            "size": {
+              "max": 20,
+              "min": 12,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "ansi": {
           "items": "colour",
           "max_items": 16,
@@ -700,7 +721,8 @@ export const FRAME_CONTRACT = Object.freeze({
       },
       "optional": [
         "font",
-        "size"
+        "size",
+        "agent"
       ],
       "type": "object"
     },

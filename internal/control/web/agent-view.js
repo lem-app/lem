@@ -413,9 +413,15 @@ export class AgentView {
         // It takes none where the session takes no messages.
         if (!this.pane.contains(document.activeElement)) this.scroller.focus({ preventScroll: true });
     }
-    // Any colour is one the page has checked; each goes into a property, none into style text.
-    look(theme) {
+    // Any colour or font is one the page has checked (term.js lookOf); each goes into a property,
+    // none into style text. The app's light and dark are agent.css's own; the terminal's colours
+    // are set whatever the scheme, for the one that draws in them.
+    look({ theme, agent, fontFamily }) {
         const set = (k, v) => document.body.style.setProperty(`--lem-agent-${k}`, v);
+        document.body.dataset['agentLook'] = agent.scheme;
+        set('size', `${agent.size}px`);
+        if (agent.mono) set('code', fontFamily);
+        else document.body.style.removeProperty('--lem-agent-code');
         const [r, g, b] = [1, 3, 5].map((i) => parseInt(theme.background.slice(i, i + 2), 16));
         set('bg', theme.background);
         set('text', theme.foreground);

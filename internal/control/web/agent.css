@@ -8,15 +8,56 @@
  * with that out of the keys' reach; it is given another size only to stand beside or under
  * something.
  */
+/* The app's typeface, from this page's own origin: it takes no font from anywhere else. */
+@font-face {
+    font-family: 'Instrument Sans'; font-weight: 400; font-style: normal; font-display: swap;
+    src: url('fonts/InstrumentSans-Regular.woff2') format('woff2');
+}
+@font-face {
+    font-family: 'Instrument Sans'; font-weight: 600; font-style: normal; font-display: swap;
+    src: url('fonts/InstrumentSans-SemiBold.woff2') format('woff2');
+}
+
+/*
+ * The colours, as the device keeps them (data-agent-look): the app's light and dark, or the
+ * terminal's own. --lem-agent-size and --lem-agent-code are the text's size and the terminal's
+ * font where code follows it, set by the page from values it has checked.
+ */
 body[data-agent] {
     --bar: 36px;
+    --ag-bg: var(--lem-agent-bg);
     --ag-fg: color-mix(in srgb, var(--lem-agent-text) 45%, var(--lem-agent-ink));
-    --ag-mute: color-mix(in srgb, var(--ag-fg) 68%, var(--lem-agent-bg));
-    --ag-edge: color-mix(in srgb, var(--ag-fg) 18%, var(--lem-agent-bg));
-    --ag-fill: color-mix(in srgb, var(--ag-fg) 7%, var(--lem-agent-bg));
+    --ag-mute: color-mix(in srgb, var(--ag-fg) 68%, var(--ag-bg));
+    --ag-edge: color-mix(in srgb, var(--ag-fg) 18%, var(--ag-bg));
+    --ag-fill: color-mix(in srgb, var(--ag-fg) 7%, var(--ag-bg));
+    --ag-control: var(--ag-mute);
     --ag-green: color-mix(in srgb, var(--lem-agent-green) 65%, var(--lem-agent-ink));
     --ag-red: color-mix(in srgb, var(--lem-agent-red) 65%, var(--lem-agent-ink));
     --ag-blue: color-mix(in srgb, var(--lem-agent-blue) 65%, var(--lem-agent-ink));
+    --ag-add: color-mix(in srgb, var(--lem-agent-green) 18%, transparent);
+    --ag-del: color-mix(in srgb, var(--lem-agent-red) 18%, transparent);
+    --ag-ring: var(--ag-blue);
+    --ag-font: -apple-system, system-ui, sans-serif;
+    --ag-mono: var(--lem-agent-code, Menlo, Monaco, "DejaVu Sans Mono", monospace);
+    --ag-size: var(--lem-agent-size, 14px);
+}
+body[data-agent]:is([data-agent-look="light"], [data-agent-look="dark"]) {
+    --ag-font: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --ag-mono: var(--lem-agent-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    --ag-ring: #ff4900;
+}
+/* The dashboard's own: cream, near black, its border and input lines; links in a darker orange,
+   since its orange is too faint for small text on cream. */
+body[data-agent][data-agent-look="light"] {
+    --ag-bg: #fcfbf7; --ag-fg: #0c0c0c; --ag-mute: #606060; --ag-edge: #e4dfd4; --ag-fill: #f6f4ee; --ag-control: #cac4b7;
+    --ag-green: #2e7d32; --ag-red: #c0392b; --ag-blue: #c2410c;
+    --ag-add: #2e7d3224; --ag-del: #c0392b24; --ag-lift: #ffffff;
+}
+/* The website's dark. */
+body[data-agent][data-agent-look="dark"] {
+    --ag-bg: #0a0a0a; --ag-fg: #fafafa; --ag-mute: #a3a3a3; --ag-edge: #262626; --ag-fill: #161616; --ag-control: #404040;
+    --ag-green: #4ade80; --ag-red: #f87171; --ag-blue: #fb923c;
+    --ag-add: #4ade8029; --ag-del: #f8717129; --ag-lift: #161616;
 }
 @media (pointer: coarse) { body[data-agent] { --bar: 44px; } }
 body[data-agent].lem-agent-barless { --bar: 0px; }
@@ -28,8 +69,8 @@ body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) 
 .lem-agent-bar {
     position: fixed; top: 0; left: 0; right: 0; z-index: 8; box-sizing: border-box; height: var(--bar);
     display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px 0 12px;
-    background: var(--lem-agent-bg); color: var(--ag-fg); border-bottom: 1px solid var(--ag-edge);
-    font: 13px -apple-system, system-ui, sans-serif; white-space: nowrap;
+    background: var(--ag-bg); color: var(--ag-fg); border-bottom: 1px solid var(--ag-edge);
+    font: 13px var(--ag-font); white-space: nowrap;
 }
 .lem-agent-title { display: flex; gap: 8px; min-width: 0; overflow: hidden; }
 .lem-agent-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
@@ -40,13 +81,13 @@ body[data-agent] .lem-find, body[data-agent] .lem-notice { top: calc(var(--bar) 
     height: 100%; margin: 0; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-top: 2px solid transparent;
     background: none; color: var(--ag-mute); font: inherit; cursor: pointer;
 }
-.lem-agent-switch button[aria-pressed="true"] { color: var(--ag-fg); border-bottom-color: var(--ag-blue); }
+.lem-agent-switch button[aria-pressed="true"] { color: var(--ag-fg); border-bottom-color: var(--ag-ring); }
 .lem-agent-switch button:hover { color: var(--ag-fg); }
 
 .lem-agent {
     position: fixed; top: var(--bar); left: 0; right: 0; bottom: var(--lem-agent-below, 0px); z-index: 8;
-    display: flex; flex-direction: column; background: var(--lem-agent-bg); color: var(--ag-fg);
-    font: 14px/1.55 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+    display: flex; flex-direction: column; background: var(--ag-bg); color: var(--ag-fg);
+    font: var(--ag-size)/1.55 var(--ag-font); -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
 /* Beside the Files panel kept open, as the terminal is. */
 body.lem-files-docked :is(.lem-agent, .lem-agent-bar) { right: var(--files-dock); }
@@ -64,22 +105,26 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 }
 /* Short of a screen it starts at the top, as a page does. */
 .lem-agent-list { flex: none; box-sizing: border-box; width: 100%; max-width: 820px; min-height: 100%; margin: 0 auto; padding: 12px 16px 20px; }
-.lem-agent-edge { color: var(--ag-mute); text-align: center; font-size: 13px; }
+.lem-agent-edge { color: var(--ag-mute); text-align: center; font-size: calc(var(--ag-size) - 1px); }
 .lem-agent-unit { contain: layout style; padding: 4px 0; overflow-wrap: anywhere; }
 .lem-agent-unit[data-role] { padding: 8px 0; }
 .lem-agent-unit[data-role="user"] { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: var(--ag-fill); }
 /* No height, but a place: what is drawn and what is in sight goes by where each one is. */
 .lem-agent-unit.lem-agent-empty { visibility: hidden; height: 0; margin: 0; padding: 0; overflow: hidden; }
-.lem-agent-who { color: var(--ag-mute); font-size: 12px; font-weight: 600; }
+.lem-agent-who { color: var(--ag-mute); font-size: calc(var(--ag-size) - 2px); font-weight: 600; }
 .lem-agent-plain { white-space: pre-wrap; unicode-bidi: plaintext; }
 .lem-agent .lem-md { --lem-md-link: var(--ag-blue); }
 .lem-agent .lem-md > :last-child { margin-bottom: 0; }
+.lem-agent .lem-md { font-size: var(--ag-size); }
+.lem-agent .lem-md code { font-family: var(--ag-mono); font-size: calc(var(--ag-size) - 1px); }
+body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md :is(th, td, hr, blockquote) { border-color: var(--ag-edge); }
+body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent .lem-md :is(pre, code) { background: var(--ag-fill); }
 
 .lem-agent button { font: inherit; color: inherit; margin: 0; cursor: pointer; touch-action: manipulation; }
-.lem-agent button:focus-visible, .lem-agent-switch button:focus-visible { outline: 2px solid var(--ag-blue); outline-offset: -2px; }
+.lem-agent button:focus-visible, .lem-agent-switch button:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
 .lem-agent-line {
     display: flex; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; padding: 2px 0; border: 0;
-    background: none; text-align: left; font-size: 13px !important;
+    background: none; text-align: left; font-size: calc(var(--ag-size) - 1px) !important;
 }
 .lem-agent-line::before { content: '▸'; flex: none; width: 10px; color: var(--ag-mute); }
 .lem-agent-line[aria-expanded="true"]::before { content: '▾'; }
@@ -89,35 +134,35 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 .lem-agent-added { color: var(--ag-green); }
 .lem-agent-removed, .lem-agent-state-failed, .lem-agent-state-refused { color: var(--ag-red); }
 .lem-agent-body { padding: 4px 0 4px 18px; }
-.lem-agent-what { font-size: 13px; color: var(--ag-mute); }
+.lem-agent-what { font-size: calc(var(--ag-size) - 1px); color: var(--ag-mute); }
 .lem-agent-thinking .lem-agent-body { color: var(--ag-mute); }
 /* Commands, outputs and code in the order they are stored: never reordered. */
 .lem-agent-pre, .lem-agent-diff {
     margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: var(--ag-fill); direction: ltr; unicode-bidi: isolate-override;
-    font: 12px/1.5 Menlo, Monaco, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+    font: calc(var(--ag-size) - 2px)/1.5 var(--ag-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
 }
 .lem-agent-diff { padding: 8px 0; }
 .lem-agent-diff > div { padding: 0 10px; min-height: 1.5em; }
-.lem-agent-add { background: color-mix(in srgb, var(--lem-agent-green) 18%, transparent); }
-.lem-agent-del { background: color-mix(in srgb, var(--lem-agent-red) 18%, transparent); }
+.lem-agent-add { background: var(--ag-add); }
+.lem-agent-del { background: var(--ag-del); }
 .lem-agent-gap { color: var(--ag-mute); }
-.lem-agent-cut { color: var(--ag-mute); font-size: 13px; white-space: pre-wrap; }
-.lem-agent-all { padding: 4px 0; border: 0; background: none; color: var(--ag-blue) !important; font-size: 13px !important; }
+.lem-agent-cut { color: var(--ag-mute); font-size: calc(var(--ag-size) - 1px); white-space: pre-wrap; }
+.lem-agent-all { padding: 4px 0; border: 0; background: none; color: var(--ag-blue) !important; font-size: calc(var(--ag-size) - 1px) !important; }
 
 .lem-agent-question, .lem-agent-approval { margin: 8px 0; }
 .lem-agent-unit[data-state="open"] { padding: 12px; border: 1px solid var(--ag-edge); border-radius: 8px; }
 .lem-agent-asked { font-weight: 600; white-space: pre-wrap; unicode-bidi: plaintext; }
-.lem-agent-answer { color: var(--ag-mute); font-size: 13px; }
+.lem-agent-answer { color: var(--ag-mute); font-size: calc(var(--ag-size) - 1px); }
 .lem-agent-question ul { margin: 8px 0; padding-left: 20px; }
 .lem-agent-answer-there, .lem-agent-ask button {
-    min-height: 32px; padding: 0 12px; border: 1px solid var(--ag-mute); border-radius: 6px; background: none; font-size: 13px !important; font-weight: 600 !important;
+    min-height: 32px; padding: 0 12px; border: 1px solid var(--ag-control); border-radius: 8px; background: none; font-size: 13px !important; font-weight: 600 !important;
 }
 .lem-agent-answer-there { margin-top: 8px !important; }
 
 .lem-agent-foot { flex: none; position: relative; }
 .lem-agent-down {
     position: absolute; right: 16px; bottom: 12px; min-height: 32px; padding: 0 14px; border: 1px solid var(--ag-edge); border-radius: 8px;
-    background: color-mix(in srgb, var(--ag-fg) 14%, var(--lem-agent-bg)); font-size: 13px !important; font-weight: 600 !important;
+    background: color-mix(in srgb, var(--ag-fg) 14%, var(--ag-bg)); font-size: 13px !important; font-weight: 600 !important;
 }
 .lem-agent-ask {
     flex: none; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -130,4 +175,10 @@ body[data-agent="asking"] .lem-agent-ask { height: 44px; border-top: 0; border-b
     .lem-agent-all, .lem-agent-answer-there, .lem-agent-ask button, .lem-agent-down { min-height: 44px; }
 }
 /* The message box takes its colours from where it is put. */
-.lem-agent-box { flex: none; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box; --lem-agent-fg: var(--ag-fg); }
+.lem-agent-box {
+    flex: none; width: 100%; max-width: 820px; margin: 0 auto; box-sizing: border-box;
+    --lem-agent-fg: var(--ag-fg); --lem-agent-bg: var(--ag-bg); --lem-agent-ring: var(--ag-ring);
+    --lem-agent-font: var(--ag-font); --lem-agent-size: var(--ag-size);
+}
+/* The app's field: its surface and its input's line. The terminal's look keeps the box's own. */
+body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent-box { --lem-agent-lift: var(--ag-lift); --lem-agent-line: var(--ag-control); }

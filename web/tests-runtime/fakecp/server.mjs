@@ -79,6 +79,8 @@ function splice(text) {
 }
 
 function runtimeFile(name) {
+    // A font as its bytes: only text is spliced.
+    if (extname(name) === '.woff2') return readFileSync(join(RUNTIME, name));
     return splice(readFileSync(join(RUNTIME, name), 'utf8'));
 }
 
@@ -87,7 +89,8 @@ const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.j
 const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
 const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
-    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css']);
+    'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
+    'fonts/InstrumentSans-Regular.woff2', 'fonts/InstrumentSans-SemiBold.woff2']);
 const R_VENDOR = ['vendor/xterm-6.0.0/', 'vendor/addon-fit-0.11.0/', 'vendor/addon-webgl-0.19.0/',
     'vendor/addon-search-0.16.0/', 'vendor/addon-web-links-0.12.0/', 'vendor/addon-unicode-graphemes-0.4.0/'];
 const allowed = (kind, name) => (kind === 'app' ? A_FILES.has(name) : R_FILES.has(name) || R_VENDOR.some((v) => name.startsWith(v)));
@@ -330,6 +333,8 @@ async function api(req, res, url) {
                 step_up_fresh: now() - s.auth_time <= 600_000, cp_origin: CP, session_id: sessionDiscriminator(s.sid),
                 ...(ownTab() ? { own_tab: true } : {}),
                 ...(latest === undefined ? {} : { latest_engine_version: latest }),
+                // Session hook agent-view: the account's switch for the Agent view is on.
+                ...(s.hooks.has('agent-view') ? { agent_view: true } : {}),
                 panes: true });
         }
         if (p === '/v1/machines' && req.method === 'GET') {

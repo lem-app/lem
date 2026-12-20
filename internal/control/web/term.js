@@ -1206,7 +1206,7 @@ export const PAGE_LOOK = Object.freeze({
 });
 export function lookOf(look) {
     if (look === null || typeof look !== 'object') return null;
-    const { bg, fg, cursor, sel, ansi, font, size, lh, weight, pad, shape } = look;
+    const { bg, fg, cursor, sel, ansi, font, size, lh, weight, pad, shape, agent } = look;
     const colour = (c) => typeof c === 'string' && LOOK_COLOUR.test(c);
     const int = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
     if (![bg, fg, cursor].every(colour) || typeof sel !== 'string' || !LOOK_SEL.test(sel)) return null;
@@ -1214,6 +1214,8 @@ export function lookOf(look) {
     if (font !== undefined && (typeof font !== 'string' || !LOOK_FONT.test(font))) return null;
     if (size !== undefined && !int(size, FONT.min, FONT.max)) return null;
     if (!int(lh, 100, 200) || !int(weight, 100, 900) || !int(pad, 0, 32) || !LOOK_SHAPES.includes(shape)) return null;
+    const agentLook = agentLookOf(agent);
+    if (agentLook === null) return null;
     return {
         theme: {
             background: bg, foreground: fg, cursor, cursorAccent: bg, selectionBackground: sel,
@@ -1226,7 +1228,19 @@ export function lookOf(look) {
         size: size ?? null,
         pad,
         colours: [fg, bg, cursor, ...ansi].map(rgbOf),
+        agent: agentLook,
     };
+}
+// The Agent view's own: names and numbers only, so no colour or font of it comes from outside the
+// page. Absent, the app's light at the size it was made for.
+export const AGENT_LOOK = Object.freeze({ scheme: 'light', size: 14, mono: false });
+const AGENT_SCHEMES = ['light', 'dark', 'terminal'];
+function agentLookOf(a) {
+    if (a === undefined) return AGENT_LOOK;
+    if (a === null || typeof a !== 'object' || Object.keys(a).some((k) => !(k in AGENT_LOOK))) return null;
+    const { scheme, size, mono } = a;
+    if (!AGENT_SCHEMES.includes(scheme) || !Number.isInteger(size) || size < 12 || size > 20 || typeof mono !== 'boolean') return null;
+    return { scheme, size, mono };
 }
 // The Files panel in the terminal's colours: its surfaces the background with a little of the
 // text's colour in it, and every word at 4.5:1 or better on the palest or darkest of them,
@@ -4283,7 +4297,7 @@ function terminal(frame, trip, early) {
                     tell: (state, layout) => frame.post({ v: 1, t: 'agent', state, layout }),
                 },
             });
-            agentView.look(look.theme);
+            agentView.look(look);
             agentView.othersType(agentOthers);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
@@ -5953,7 +5967,7 @@ function terminal(frame, trip, early) {
     const useLook = (l, settle) => {
         const was = look;
         look = l;
-        agentView?.look(l.theme);
+        agentView?.look(l);
         agentAsk?.look(l.theme);
         term.options.theme = l.theme;
         term.options.cursorStyle = l.cursorStyle;

@@ -7,17 +7,18 @@
 // cleanPrefs like anything read from storage: at worst it sets a look the user could have chosen.
 //
 // One member, look=, of dot-separated fields in a fixed order, each in [A-Za-z0-9_-]:
-//   1 . theme . follow . light . dark . custom . customLight . customDark . font . size . lh .
-//   weight . pad . shape
+//   2 . theme . follow . light . dark . custom . customLight . customDark . font . size . lh .
+//   weight . pad . shape . agent
 // A colour set is its hex without # (bg fg cursor, the 16 ansi, then sel, 6 or 8), empty for none;
-// the font is base64url of its name, empty for the page's own; size is empty for the page's own.
+// the font is base64url of its name, empty for the page's own; size is empty for the page's own;
+// agent is the Agent view's theme _ size _ mono (1 or 0).
 
 import { CUSTOM, cleanPrefs, type LookPrefs } from './term-look';
 import type { Colours } from '@/lib/term-themes';
 
 export const LOOK_MEMBER = 'look';
-const VERSION = '1';
-const FIELDS = 14;
+const VERSION = '2';
+const FIELDS = 15;
 // The largest valid prefs encode to under 560 characters; more is not ours.
 export const MAX_LOOK = 640;
 const SAFE = /^[A-Za-z0-9_.-]*$/;
@@ -40,6 +41,11 @@ function readColours(s: string): unknown {
     ansi: Array.from({ length: 16 }, (_, i) => at(3 + i)),
     sel: `#${s.slice(19 * 6)}`,
   };
+}
+
+function readAgent(s: string): unknown {
+  const [theme, size, mono] = s.split('_');
+  return { theme, size: size !== undefined && NUM.test(size) ? Number(size) : undefined, mono: mono === '1' };
 }
 
 const toB64Url = (ascii: string) => btoa(ascii).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -70,6 +76,7 @@ export function encodeLook(p: LookPrefs): string {
     String(c.weight),
     String(c.pad),
     c.shape,
+    [c.agent.theme, c.agent.size, c.agent.mono ? '1' : '0'].join('_'),
   ].join('.');
 }
 
@@ -96,6 +103,7 @@ export function decodeLook(s: string): LookPrefs | null {
     weight: num(f(11)),
     pad: num(f(12)),
     shape: f(13),
+    agent: readAgent(f(14)),
   });
 }
 

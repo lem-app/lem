@@ -23,7 +23,7 @@ for (const w of WIDTHS) {
   const phone = w < 600;
   for (const theme of ['dark', 'light']) {
     test.describe(`${w} px, ${theme}`, () => {
-      test.use({ viewport: { width: w, height: phone ? 720 : 800 }, deviceScaleFactor: phone ? 2 : 1, hasTouch: phone, isMobile: phone });
+      test.use({ viewport: { width: w, height: phone ? 720 : 800 }, deviceScaleFactor: phone ? 2 : 1, hasTouch: phone, isMobile: phone, colorScheme: theme as 'dark' | 'light' });
       test(`the agent view at ${w} px, ${theme}`, async ({ page }) => {
         const shot = (name: string) => page.screenshot({ path: `${OUT}/agent-${w}-${theme}-${name}.png` });
         await signIn(page);

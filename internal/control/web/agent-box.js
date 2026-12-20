@@ -4,7 +4,8 @@
 // The message box of the Agent view. It knows nothing of the terminal or the connection: what it
 // wants done goes through act, and what it shows comes through update.
 //
-// The page that mounts it sets --lem-agent-fg and --lem-agent-bg to the terminal's two colours,
+// The page that mounts it sets --lem-agent-fg and --lem-agent-bg to its two colours (and may set
+// --lem-agent-ring, --lem-agent-font, --lem-agent-size, --lem-agent-lift and --lem-agent-line),
 // and keeps this one element for as long as the terminal is open: the draft lives in it and
 // nowhere else, so another layout moves the element and never makes a second.
 
@@ -153,11 +154,11 @@ export function choices(kind, agent, current, given) {
 const CSS = `
 .lem-box {
     --fg: var(--lem-agent-fg, CanvasText); --bg: var(--lem-agent-bg, Canvas);
-    --soft: color-mix(in srgb, var(--fg) 90%, var(--bg)); --line: color-mix(in srgb, var(--fg) 24%, var(--bg));
-    --lift: color-mix(in srgb, var(--fg) 7%, var(--bg)); --press: color-mix(in srgb, var(--fg) 15%, var(--bg));
+    --soft: color-mix(in srgb, var(--fg) 90%, var(--bg)); --line: var(--lem-agent-line, color-mix(in srgb, var(--fg) 24%, var(--bg)));
+    --lift: var(--lem-agent-lift, color-mix(in srgb, var(--fg) 7%, var(--bg))); --press: color-mix(in srgb, var(--fg) 15%, var(--bg));
     container-type: inline-size; box-sizing: border-box; width: 100%; padding: 8px; color: var(--fg);
     padding-bottom: max(8px, env(safe-area-inset-bottom));
-    font: 14px/20px -apple-system, system-ui, sans-serif; touch-action: manipulation;
+    font: var(--lem-agent-size, 14px)/1.43 var(--lem-agent-font, -apple-system, system-ui, sans-serif); touch-action: manipulation;
 }
 .lem-box * { box-sizing: border-box; }
 .lem-box[hidden], .lem-box [hidden] { display: none !important; }
@@ -166,7 +167,7 @@ const CSS = `
     font: inherit; color: var(--fg); background: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .lem-box button:hover { background: var(--press); }
-.lem-box button:focus-visible, .lem-box-pick:focus-within { outline: 2px solid #4c9aff; outline-offset: 1px; }
+.lem-box button:focus-visible, .lem-box-pick:focus-within { outline: 2px solid var(--lem-agent-ring, #4c9aff); outline-offset: 1px; }
 .lem-box-rows { list-style: none; margin: 0; padding: 0 4px; max-height: 30vh; max-height: 30dvh; overflow: auto; overscroll-behavior: contain; }
 .lem-box-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .lem-box-state { flex: none; }
@@ -180,7 +181,7 @@ const CSS = `
 .lem-box-field {
     display: block; width: 100%; max-height: 40vh; max-height: min(40dvh, 15rem); margin: 0; padding: 10px 12px 4px;
     border: 0; outline: none; resize: none; overflow: auto; overscroll-behavior: contain;
-    font: 15px/22px -apple-system, system-ui, sans-serif;
+    font: calc(var(--lem-agent-size, 14px) + 1px)/1.47 var(--lem-agent-font, -apple-system, system-ui, sans-serif);
     color: var(--fg); caret-color: var(--fg); background: none; -webkit-appearance: none; appearance: none;
 }
 .lem-box-field::placeholder { color: var(--soft); opacity: 1; }
@@ -231,7 +232,7 @@ const CSS = `
     .lem-box-pick { min-width: 44px; }
     .lem-box-item { min-height: 44px; }
     /* iOS zooms into a focused field set any smaller than 16 px. */
-    .lem-box-field { font-size: 16px; }
+    .lem-box-field { font-size: max(16px, calc(var(--lem-agent-size, 14px) + 1px)); }
 }
 `;
 
