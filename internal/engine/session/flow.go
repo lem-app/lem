@@ -301,7 +301,7 @@ func (s *Session) failStream(st *streamState, code, message string, notifyPeer b
 		return
 	}
 
-	stream := newStreamCtx(s, st.id)
+	stream := newStreamCtx(s, st)
 	go func() {
 		// The local sink first, so a blocked handler is released even if the reset cannot be sent promptly.
 		if resetHandler, ok := st.handler.(streamtype.ResetHandler); ok {
@@ -480,7 +480,7 @@ func (s *Session) Close() {
 				continue
 			}
 			if resetHandler, ok := st.handler.(streamtype.ResetHandler); ok {
-				go resetHandler.OnReset(newStreamCtx(s, st.id), "session_closed", "session closed")
+				go resetHandler.OnReset(newStreamCtx(s, st), "session_closed", "session closed")
 			}
 		}
 	})

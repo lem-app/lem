@@ -87,7 +87,8 @@ func (h *agentHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error 
 		return nil
 	}
 	go pumpAgent(s, r)
-	// A reading that has gone, as when its guest's attachment ended, leaves the page nothing.
+	// A reading that has gone, closed by the page's FIN or as its guest's attachment ended,
+	// leaves the page nothing.
 	go func() {
 		<-r.Done()
 		end(s)
@@ -110,7 +111,6 @@ func pumpAgent(s streamtype.Stream, r AgentRead) {
 			return
 		case err != nil:
 			_ = s.WriteFIN(nil)
-			end(s)
 			return
 		}
 	rest:
@@ -175,9 +175,8 @@ func (h *agentHandler) OnDAT(_ streamtype.Stream, p []byte) error {
 	}
 }
 
-func (h *agentHandler) OnFIN(s streamtype.Stream, _ []byte) error {
+func (h *agentHandler) OnFIN(streamtype.Stream, []byte) error {
 	h.close()
-	end(s)
 	return nil
 }
 

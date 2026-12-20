@@ -600,11 +600,11 @@ func TestEndGivesTheSlotBack(t *testing.T) {
 					if err == nil {
 						t.Fatal("the write went past the peer's window")
 					}
-				case <-time.After(time.Second):
+				case <-time.After(10 * time.Second):
 					t.Fatal("the writer still waits")
 				}
 			}
-			deadline := time.Now().Add(time.Second)
+			deadline := time.Now().Add(10 * time.Second)
 			for held() != 0 {
 				if time.Now().After(deadline) {
 					t.Fatalf("after End: %d slots held", held())

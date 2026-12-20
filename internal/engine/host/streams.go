@@ -142,6 +142,10 @@ type terminalFramer interface {
 	NextDAT() ([]byte, error)
 }
 
+type terminalSelfEnded interface {
+	EndedItself() bool
+}
+
 type terminalCopier interface {
 	CarriesCopies() bool
 }
@@ -283,11 +287,13 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return nil
 	}
 	go h.pump(s, ts)
-	// An attachment ended by anything but its shell's exit leaves nothing the page is still owed.
-	// One whose shell exited has its last output and the exit to hand on, and the pump ends it.
+	// An attachment closed from outside, by the page, the engine or a stall, has nothing more
+	// to hand on. One that ended itself, as when its shell exited or its terminal went, still
+	// owes the page its last output, its exit or the notice of its end: the pump hands that on
+	// as the page's window allows, and then ends the stream.
 	go func() {
 		<-ts.Done()
-		if ts.Exit() == nil {
+		if e, ok := ts.(terminalSelfEnded); !ok || !e.EndedItself() {
 			end(s)
 		}
 	}()
@@ -412,14 +418,12 @@ func clampCells(n uint16) uint16 {
 	return min(max(n, minTermCells), maxTermCells)
 }
 
-// A browser FIN ends only the attachment: the shell and its terminal stay. The page wants
-// nothing more of it, the exit of a shell that has just exited included.
-func (h *terminalHandler) OnFIN(s streamtype.Stream, _ []byte) error {
+// A browser FIN ends only the attachment: the shell and its terminal stay.
+func (h *terminalHandler) OnFIN(streamtype.Stream, []byte) error {
 	h.closeHistory()
 	if ts := h.stream(); ts != nil {
 		_ = ts.Close()
 	}
-	end(s)
 	return nil
 }
 

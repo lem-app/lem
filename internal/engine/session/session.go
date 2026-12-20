@@ -196,7 +196,7 @@ func (s *Session) dispatch(frame protocol.Frame) (streamtype.StreamHandler, bool
 }
 
 func (s *Session) runStream(st *streamState) {
-	stream := newStreamCtx(s, st.id)
+	stream := newStreamCtx(s, st)
 	for {
 		select {
 		case <-s.done:
@@ -285,10 +285,13 @@ func (s *Session) sendStreamError(streamID uint32, message string) {
 type streamCtx struct {
 	id      uint32
 	session *Session
+	// The stream itself, so that what acts on it once its id has been reused never touches the
+	// stream that reused it.
+	st *streamState
 }
 
-func newStreamCtx(s *Session, id uint32) *streamCtx {
-	return &streamCtx{id: id, session: s}
+func newStreamCtx(s *Session, st *streamState) *streamCtx {
+	return &streamCtx{id: st.id, session: s, st: st}
 }
 
 func (s *streamCtx) ID() uint32 { return s.id }
@@ -324,14 +327,7 @@ func (s *streamCtx) Reset(code, message string) {
 // finished with it. From then on a write the peer's window cannot take at once resets the stream
 // instead of waiting for credit, and the stream is over once the engine's FIN is sent, without
 // waiting for the peer's.
-func (s *streamCtx) End() {
-	s.session.mu.Lock()
-	st := s.session.streams[s.id]
-	s.session.mu.Unlock()
-	if st != nil {
-		s.session.end(st)
-	}
-}
+func (s *streamCtx) End() { s.session.end(s.st) }
 
 func (s *streamCtx) BufferedAmount() uint64 {
 	if s.session.DC == nil {
