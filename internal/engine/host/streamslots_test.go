@@ -6,6 +6,8 @@ package host
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -413,15 +415,16 @@ func TestStalledSnapshotGivesTheSlotBack(t *testing.T) {
 	id := h.realTerminal()
 	h.realShare(id, protocol.RoleTerminalViewer)
 	o := newSlotsPage(h.establish(browserOpts{res: id}), true)
-	if ok, refused := o.open(1, fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":500,"rows":400}`, id)); !ok {
+	if ok, refused := o.open(1, fmt.Sprintf(`{"type":"terminal","resource":%q,"mode":"control","cols":300,"rows":250}`, id)); !ok {
 		t.Fatalf("the owner's stream: %s", refused)
 	}
-	o.b.send(1, swsp.FlagDAT, resize(500, 400))
+	o.b.send(1, swsp.FlagDAT, resize(300, 250))
 	// Cells of two colours, one after the other: a snapshot of them is several windows long.
-	o.b.send(1, swsp.FlagDAT, stdin(`yes "$(printf '\033[38;2;1;2;3mx\033[38;2;200;100;50my')" | head -n 120000 | tr -d '\n'; echo; echo PAINT''ED`+"\n"))
-	if !h.real.waitShown(t, id, "PAINTED", waitLong) {
-		t.Fatal("the screen was never painted")
-	}
+	// The shell says it is done in a file, not on the screen: a snapshot of a screen that size,
+	// asked for again and again while it is drawn, is itself the load that slows the holder.
+	done := filepath.Join(t.TempDir(), "painted")
+	o.b.send(1, swsp.FlagDAT, stdin(`yes "$(printf '\033[38;2;1;2;3mx\033[38;2;200;100;50my')" | head -n 40000 | tr -d '\n'; touch `+done+"\n"))
+	waitUntil(t, "the screen to be painted", func() bool { _, err := os.Stat(done); return err == nil })
 	o.b.send(1, swsp.FlagFIN, nil)
 	heldIs(t, held, 0)
 	g := newSlotsPage(h.establish(browserOpts{res: id, permitMut: guestPermit(protocol.ActTerminalView)}), false)
@@ -429,10 +432,15 @@ func TestStalledSnapshotGivesTheSlotBack(t *testing.T) {
 		t.Fatalf("the guest's stream: %s", refused)
 	}
 	waitUntil(t, "the snapshot to fill the window", func() bool {
-		_, _, got := g.state(1)
+		_, ended, got := g.state(1)
+		if ended != "" && got+swsp.MaxChunkSize <= swsp.InitialStreamWindow {
+			t.Fatalf("the guest's stream ended with %q after %d bytes, before the window was full", ended, got)
+		}
 		return got+swsp.MaxChunkSize > swsp.InitialStreamWindow
 	})
 	heldIs(t, held, 0)
+	// The slot is given back first; the reset follows on the connection.
+	waitUntil(t, "the guest's stream to end", func() bool { _, ended, _ := g.state(1); return ended != "" })
 	if _, ended, _ := g.state(1); ended != session.EndedCode {
 		t.Fatalf("the guest's stream ended with %q", ended)
 	}
@@ -464,9 +472,7 @@ func TestAgentOutOfCreditGivesTheSlotBack(t *testing.T) {
 	})
 	g.b.send(1, swsp.FlagFIN, nil)
 	heldIs(t, held, 1)
-	if _, ended, _ := g.state(3); ended == "" {
-		t.Fatal("the guest's agent stream did not end")
-	}
+	waitUntil(t, "the guest's agent stream to end", func() bool { _, ended, _ := g.state(3); return ended != "" })
 }
 
 // A typing guest's page that takes everything and never finishes its side: the shell exits,
