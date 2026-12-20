@@ -8,6 +8,7 @@ import { useAgentViewOn, useLem, useLoad } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
 import { PageHeader } from '@/components/brand';
+import { PushNotifications } from '@/components/PushNotifications';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
 import { AppearanceSettings } from '@/components/TerminalAppearance';
 import { MachineChangeList, NOT_YOU, SessionList } from '@/components/SecurityLists';
@@ -166,9 +167,12 @@ export function SettingsPage() {
         </Card>
       </Section>
 
-      <Section title="Notifications" description="When a terminal needs you or finishes, while Lem is open.">
+      <Section title="Notifications" description="When a terminal needs you or finishes.">
         <Card className="p-5">
-          <BrowserNotifications absent />
+          <div className="flex flex-col gap-4">
+            <BrowserNotifications absent />
+            <PushNotifications />
+          </div>
         </Card>
       </Section>
 

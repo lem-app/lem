@@ -31,6 +31,12 @@ var (
 // Hub has the sessions of this machine's terminals and the pages that read them.
 type Hub struct {
 	on func() bool
+	// Set before any session begins, never changed: who is told that a session calls for its
+	// terminal's owner, and the clock that decides when.
+	attention func(term, why string)
+	pusher    Pusher
+	now       func() time.Time
+	after     func(time.Duration, func()) (stop func())
 
 	mu    sync.Mutex
 	terms map[string]*terminal
@@ -54,7 +60,83 @@ type terminal struct {
 var clock = time.Now
 
 // NewHub makes a hub that passes on nothing while on says no.
-func NewHub(on func() bool) *Hub { return &Hub{on: on, terms: map[string]*terminal{}} }
+func NewHub(on func() bool) *Hub {
+	return &Hub{on: on, terms: map[string]*terminal{}, now: time.Now, after: func(d time.Duration, f func()) func() {
+		t := time.AfterFunc(d, f)
+		return func() { t.Stop() }
+	}}
+}
+
+// A person at the terminal answers within moments, and a short turn is over before anyone has
+// looked away: neither is worth a phone's buzz.
+const (
+	WaitedBeforeAttention = 10 * time.Second
+	TurnWorthAttention    = 30 * time.Second
+)
+
+// Why a session calls for its terminal's owner.
+const (
+	NeedsYou = "needs_you"
+	Done     = "done"
+)
+
+// OnAttention sets who is told when a terminal's shown session has waited for an approval or
+// an answer for WaitedBeforeAttention, or has ended a turn longer than TurnWorthAttention. It is
+// told the terminal and which of the two, never anything the session said. Call it before the
+// hub serves.
+func (h *Hub) OnAttention(f func(term, why string)) { h.attention = f }
+
+// tell runs outside the hub's lock: the one told may write to a socket.
+func (h *Hub) tell(term, why string) {
+	if h.attention != nil && h.on() {
+		go h.attention(term, why)
+	}
+}
+
+// attend follows a live session's states for what its owner is to be told. The caller holds the
+// hub's lock.
+func (s *session) attend(e *Event) {
+	h := s.h
+	waiting := e.Status == "waiting"
+	if waiting != s.waiting {
+		s.waiting = waiting
+		s.unwait()
+		if waiting {
+			s.waitGen++
+			gen := s.waitGen
+			s.stopWait = h.after(WaitedBeforeAttention, func() {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				// Still the same wait, of the session the terminal's pages show.
+				if t := h.terms[s.term]; t != nil && s.waiting && s.waitGen == gen && t.shown() == s {
+					h.tell(s.term, NeedsYou)
+				}
+			})
+		}
+	}
+	switch {
+	case e.Status != "idle":
+		if s.turnFrom.IsZero() {
+			s.turnFrom = h.now()
+		}
+	case len(e.Queue) == 0:
+		// With messages still queued the work goes on: the turn that matters ends with the last.
+		from := s.turnFrom
+		s.turnFrom = time.Time{}
+		if t := h.terms[s.term]; !from.IsZero() && h.now().Sub(from) > TurnWorthAttention && t != nil && t.shown() == s {
+			h.tell(s.term, Done)
+		}
+	}
+}
+
+// unwait ends a wait's count. The caller holds the hub's lock.
+func (s *session) unwait() {
+	s.waitGen++
+	if s.stopWait != nil {
+		s.stopWait()
+		s.stopWait = nil
+	}
+}
 
 // item is a message, or a tool's call with its result.
 type item struct {
@@ -88,6 +170,13 @@ type session struct {
 	state *Event
 	// What the session last said it has; each is whole.
 	commands, choices *Event
+
+	// For telling the owner (attend): whether it waits, which wait it is, and when the turn
+	// under way began; zero for none.
+	waiting  bool
+	waitGen  uint64
+	stopWait func()
+	turnFrom time.Time
 }
 
 func (h *Hub) terminal(id string) *terminal {
@@ -192,6 +281,8 @@ func (s *session) end() {
 		return
 	}
 	was := h.affected(s.term)
+	s.waiting = false
+	s.unwait()
 	for i, o := range t.sessions {
 		if o == s {
 			t.sessions = append(t.sessions[:i:i], t.sessions[i+1:]...)
@@ -291,6 +382,10 @@ func (s *session) event(e Event) error {
 	switch e.Kind {
 	case "state":
 		s.state = &e
+		// Only what happens now: a history being read in tells of waits long over.
+		if s.live {
+			s.attend(&e)
+		}
 	case "commands":
 		// Nor a command no page may run.
 		commands := []Command{}

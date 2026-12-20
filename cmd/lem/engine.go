@@ -17,6 +17,7 @@ import (
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/host"
+	"github.com/lem-app/lem/internal/engine/push"
 	"github.com/lem-app/lem/internal/engine/resources"
 	"github.com/lem-app/lem/internal/engine/resources/screen"
 	"github.com/lem-app/lem/internal/engine/resources/state"
@@ -95,6 +96,9 @@ func runEngine(stderr io.Writer) int {
 	var engine atomic.Pointer[host.Engine]
 	journal := state.OpenJournal(path)
 	defer journal.Close()
+	// The engine sends its owner's push notifications itself, to browsers the owner's page
+	// gave it inside its own connection: the control plane has no part in it.
+	pushes := push.Open(push.Options{Files: dir, Origin: enr.CPOrigin, Logf: logger.Printf})
 	m, closeResources, err := openResources(ctx, logger, dir, resources.Config{
 		MachineID: enr.MachineID,
 		Owner:     enr.Principal(),
@@ -114,7 +118,9 @@ func runEngine(stderr io.Writer) int {
 			a := engine.Load()
 			return a != nil && a.AgentView()
 		},
-		Store: store, Opened: opened, Journal: journal,
+		Attention: pushes.Attention,
+		Push:      pushes,
+		Store:     store, Opened: opened, Journal: journal,
 		EngineUID:     uint32(os.Getuid()),
 		EngineVersion: runningVersion,
 		Update:        newUpdateStarter(),

@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -39,11 +40,25 @@ var ErrAction = errors.New("agent: not an action")
 // The codes of an outcome that say the action was not done. Only the last leaves it open.
 var refusals = []string{"invalid", "unsupported", "gone", "busy", "stopped", "failed", "unknown"}
 
-var actions = []string{"send", "queue", "interrupt", "decide", "set", "command"}
+var actions = []string{"send", "queue", "interrupt", "decide", "set", "command", "push", "unpush"}
+
+// The actions that are the machine's to take and no session's: a browser of the owner's to
+// tell, with the browser closed, that an agent waits (push), and to tell no more (unpush).
+var machines = []string{"push", "unpush"}
+
+// Pusher keeps the browsers the machine tells. Subscribe answers "" or an outcome's code.
+type Pusher interface {
+	Subscribe(endpoint string, p256dh, auth, key []byte) string
+	Unsubscribe(endpoint string)
+}
+
+// OnPush sets who keeps the owner's browsers. Without it the two actions are unsupported. Call
+// it before the hub serves.
+func (h *Hub) OnPush(p Pusher) { h.pusher = p }
 
 // The actions only the terminal's owner may take: what the agent may do without asking, and what
 // it runs, is theirs to change. Anyone else's is refused before the session is looked at.
-var ownersOnly = []string{"decide", "set", "command"}
+var ownersOnly = []string{"decide", "set", "command", "push", "unpush"}
 
 // The permission modes a page may set. Claude Code's plugin interface reaches the running
 // session's mode only by its /plan command, and while planning a shell command can be approved by
@@ -64,7 +79,7 @@ func changesAsking(name string) bool {
 }
 
 // What a session may say it takes beside its actions: "attach", files named in a message.
-var takes = append(actions[:len(actions):len(actions)], "attach")
+var takes = []string{"send", "queue", "interrupt", "decide", "set", "command", "attach"}
 
 // action is what a page wants done, as the plugin is told it.
 type action struct {
@@ -89,6 +104,12 @@ type action struct {
 	// command: one of the session's slash commands, without its slash, and what follows its name.
 	Name string `json:"name,omitempty"`
 	Args string `json:"args,omitempty"`
+
+	// push, unpush: the browser's subscription, as the browser has it.
+	Endpoint string `json:"endpoint,omitempty"`
+	P256DH   string `json:"p256dh,omitempty"`
+	Auth     string `json:"auth,omitempty"`
+	Key      string `json:"key,omitempty"`
 
 	// The session the page showed as it was asked for.
 	epoch string
@@ -126,6 +147,26 @@ func parseAction(line []byte) (a action, code string, err error) {
 	a.Do = do
 	want := 3
 	switch do {
+	case "push", "unpush":
+		// Of no session: no epoch.
+		want = 3
+		if a.Endpoint, ok = text("endpoint"); !ok || len(a.Endpoint) > 512 {
+			return a, "invalid", nil
+		}
+		if do == "push" {
+			want = 6
+			var ok1, ok2, ok3 bool
+			a.P256DH, ok1 = text("p256dh")
+			a.Auth, ok2 = text("auth")
+			a.Key, ok3 = text("key")
+			if !ok1 || !ok2 || !ok3 || len(a.P256DH) != 87 || len(a.Auth) != 22 || len(a.Key) != 43 {
+				return a, "invalid", nil
+			}
+		}
+		if len(m) != want {
+			return a, "invalid", nil
+		}
+		return a, "", nil
 	case "interrupt":
 	case "decide":
 		if want, ok = decision(m, &a); !ok {
@@ -296,6 +337,17 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 		}
 	}
 	h := sub.h
+	if code == "" && oneOf(a.Do, machines...) {
+		// Before the hub's lock: it writes a file. A guest is refused before anything is kept.
+		code = h.pushed(a, owner)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if sub.err != nil {
+			return sub.err
+		}
+		sub.answer(outcome{Re: a.ID, OK: code == "", Code: code})
+		return nil
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if sub.err != nil {
@@ -417,4 +469,22 @@ func (h *Hub) outcome(term string, l *link, o outcome) {
 			}
 		}
 	}
+}
+
+// pushed keeps or forgets a browser of the owner's, and answers "" or the outcome's code.
+func (h *Hub) pushed(a action, owner bool) string {
+	if !owner || h.pusher == nil {
+		return "unsupported"
+	}
+	if a.Do == "unpush" {
+		h.pusher.Unsubscribe(a.Endpoint)
+		return ""
+	}
+	p256dh, err1 := base64.RawURLEncoding.Strict().DecodeString(a.P256DH)
+	secret, err2 := base64.RawURLEncoding.Strict().DecodeString(a.Auth)
+	key, err3 := base64.RawURLEncoding.Strict().DecodeString(a.Key)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return "invalid"
+	}
+	return h.pusher.Subscribe(a.Endpoint, p256dh, secret, key)
 }

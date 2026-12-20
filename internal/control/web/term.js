@@ -2469,6 +2469,13 @@ export class EarlyHooks {
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
             // A setting: it may come right after init, before the terminal is built.
             onAgentOthers: hold('onAgentOthers'),
+            onAgentPush: hold('onAgentPush'),
+            // Not held, and it ends a held subscription: there is no machine to tell yet.
+            onAgentUnpush: (...args) => {
+                if (this.real !== null) return this.real.onAgentUnpush?.(...args);
+                this.held.delete('onAgentPush');
+                return undefined;
+            },
         };
     }
 
@@ -2630,6 +2637,7 @@ function terminal(frame, trip, early) {
     let agentView = null;
     // Whether the dashboard said someone else may type here: until it does, no one.
     let agentOthers = false;
+    let agentPush = null;
     let boxHeld = null;
     const gated = (e) => {
         if (gate.live) {
@@ -4344,6 +4352,7 @@ function terminal(frame, trip, early) {
             });
             agentView.look(look);
             agentView.othersType(agentOthers);
+            if (agentPush !== null) agentView.push(agentPush);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
         }).catch(() => {
@@ -6128,6 +6137,14 @@ function terminal(frame, trip, early) {
         onAgentOthers(on) {
             agentOthers = on;
             agentView?.othersType(on);
+        },
+        onAgentPush(sub) {
+            agentPush = sub;
+            agentView?.push(sub);
+        },
+        onAgentUnpush(endpoint) {
+            if (agentPush?.endpoint === endpoint) agentPush = null;
+            agentView?.unpush(endpoint);
         },
         onTimings(reset) {
             if (reset) trip.reset();

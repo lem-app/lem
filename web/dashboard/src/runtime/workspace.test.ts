@@ -276,3 +276,72 @@ describe('Workspace: a terminal shared with the user', () => {
     expect(t?.machineAlias).toBe("Alice's laptop");
   });
 });
+
+describe('the browser’s push subscription', () => {
+  const SUB = {
+    endpoint: 'https://web.push.apple.com/abc',
+    p256dh: `B${'A'.repeat(86)}`,
+    auth: 'AAECAwQFBgcICQoLDA0ODw',
+    key: 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA',
+  };
+  const SHARE: ShareItem = {
+    id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9AC',
+    machine_id: 'm_owner',
+    machine_alias: 'laptop',
+    resource: 'trm_shared',
+    resource_label: 'build',
+    role: 'terminal.typist',
+    state: 'active',
+    lifetime: 3600,
+    created_at: 0,
+    invite_expires_at: 0,
+    owner_id: 'u_owner',
+    owner_name: 'Alice',
+    owner_provider: 'Google',
+  };
+
+  // A guest's terminal, typing rights and all, and an app are planted beside the user's own
+  // terminal: the key that notifies this browser goes into the own terminal's frame alone.
+  it('goes into the frames of the user’s own terminals, never a guest’s or an app’s', async () => {
+    const { endPush, setPush } = await import('./frame-host');
+    const ws = new Workspaces(CFG, {} as never, {} as never, 'u_1', undefined, { panes: false });
+    const own = await ws.open('m_1', 'alpha', term('trm_own'));
+    const app = await ws.open('m_1', 'alpha', APP);
+    const shared = await ws.openShared(SHARE, { label: 'build', machine: 'Alice’s laptop', owner: 'Alice' });
+    const sent = new Map<string, unknown[]>();
+    const hosts: { post(m: unknown): void }[] = [];
+    const parents: HTMLElement[] = [];
+    for (const [name, id] of [
+      ['own', own],
+      ['app', app],
+      ['shared', shared],
+    ] as const) {
+      const host = ws.snapshot.tabs.find((t) => t.id === id)?.host;
+      if (host == null) throw new Error(`no host for ${name}`);
+      const parent = document.createElement('div');
+      document.body.appendChild(parent);
+      parents.push(parent);
+      host.mount(parent);
+      hosts.push(host as unknown as { post(m: unknown): void });
+      const list: unknown[] = [];
+      sent.set(name, list);
+      vi.spyOn(host.el.contentWindow as Window, 'postMessage').mockImplementation(
+        (m: unknown) => void list.push(m),
+      );
+      host.post({ v: 1, t: 'ping' });
+      // Stands for init: only then is anything else sent.
+      (host as unknown as { inited: boolean }).inited = true;
+    }
+    setPush(SUB);
+    // A frame loaded again is told again as its init goes: the same frames, and no others.
+    for (const h of hosts) h.post({ v: 1, t: 'init' });
+    endPush(SUB.endpoint);
+    const kinds = (name: string) => (sent.get(name) ?? []).map((m) => (m as { t: string }).t);
+    expect(kinds('own')).toEqual(['ping', 'agent_push', 'init', 'agent_push', 'agent_unpush']);
+    expect(sent.get('own')?.[1]).toEqual({ v: 1, t: 'agent_push', ...SUB });
+    expect(kinds('shared')).toEqual(['ping', 'init']);
+    expect(kinds('app')).toEqual(['ping', 'init']);
+    ws.closeAll();
+    for (const p of parents) p.remove();
+  });
+});

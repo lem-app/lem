@@ -22,6 +22,14 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
+// A browser's push subscription and the key its page made for it, for the examples.
+const (
+	pushEndpoint = "https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A"
+	pushP256DH   = "BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo"
+	pushAuth     = "AAECAwQFBgcICQoLDA0ODw"
+	pushSigning  = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+)
+
 func main() {
 	root := flag.String("root", ".", "repository root")
 	flag.Parse()
@@ -1541,6 +1549,8 @@ func examples() map[string][]example {
 		"frame/agent_bar":    {ex("on", wire.FrameAgentBar{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentBar{FrameEnvelope: fenv()})},
 		"frame/agent_others": {ex("on", wire.FrameAgentOthers{FrameEnvelope: fenv(), On: true}), ex("off", wire.FrameAgentOthers{FrameEnvelope: fenv()})},
 		"frame/agent_layout": {ex("agent", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "agent"}), ex("terminal", wire.FrameAgentLayout{FrameEnvelope: fenv(), Layout: "terminal"})},
+		"frame/agent_push":   {ex("ok", wire.FrameAgentPush{FrameEnvelope: fenv(), Endpoint: pushEndpoint, P256DH: pushP256DH, Auth: pushAuth, Key: pushSigning})},
+		"frame/agent_unpush": {ex("ok", wire.FrameAgentUnpush{FrameEnvelope: fenv(), Endpoint: pushEndpoint})},
 		"frame/timings_ask":  {ex("ok", wire.FrameTimingsAsk{FrameEnvelope: fenv()}), ex("reset", wire.FrameTimingsAsk{FrameEnvelope: fenv(), Reset: ptr(true)})},
 		"frame/timings": {ex("xterm", wire.FrameTimings{FrameEnvelope: fenv(), R: "xterm", Key: wire.Timing{N: 40, P50: 12, P95: 31}, Open: wire.Timing{N: 1, P50: 840, P95: 840}, Back: wire.Timing{N: 3, P50: 95, P95: 410}}),
 			ex("none", wire.FrameTimings{FrameEnvelope: fenv(), R: "rows"}),
@@ -1893,6 +1903,22 @@ func handRejects(channel string) []Case {
 			rj("init-app-copy-off", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"copy_off":true}`, "copy_off is a terminal's only"),
 			rj("init-copy-off-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","copy_off":"true"}`, "copy_off is a boolean"),
 			rj("init-app-rows", "init", `{"v":1,"t":"init","kind":"app","user_id":"u","machine_id":"m","resource_id":"`+appID+`","upstream":{"port":80,"family":"v4"},"rows":true}`, "rows is a terminal's only"),
+			rj("agent-push-another-host", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://api.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "the push service's one host"),
+			rj("agent-push-any-host", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://evil.example/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "not the push service"),
+			rj("agent-push-http", "agent_push", `{"v":1,"t":"agent_push","endpoint":"http://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "https only"),
+			rj("agent-push-port", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com:8443/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "no port"),
+			rj("agent-push-user", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com@evil.example/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "the host is another"),
+			rj("agent-push-query", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc?to=x","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "no query"),
+			rj("agent-push-fragment", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc#x","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "no fragment"),
+			rj("agent-push-no-path", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "names no browser"),
+			rj("agent-push-short-auth", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"AAECAwQFBgcICQoLDA0OD","key":"`+pushSigning+`"}`, "auth is 16 bytes"),
+			rj("agent-push-auth-padded", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"AAECAwQFBgcICQoLDA0ODw==","key":"`+pushSigning+`"}`, "base64url without padding"),
+			rj("agent-push-short-key", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHy"}`, "key is 32 bytes"),
+			rj("agent-push-extra", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`","key":"`+pushSigning+`","text":"hi"}`, "no other member"),
+			rj("agent-push-no-key", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushP256DH+`","auth":"`+pushAuth+`"}`, "key is required"),
+			rj("agent-push-private-for-public", "agent_push", `{"v":1,"t":"agent_push","endpoint":"https://web.push.apple.com/abc","p256dh":"`+pushSigning+`","auth":"`+pushAuth+`","key":"`+pushSigning+`"}`, "p256dh is a public key"),
+			rj("agent-unpush-another-host", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://evil.example/abc"}`, "not the push service"),
+			rj("agent-unpush-keys", "agent_unpush", `{"v":1,"t":"agent_unpush","endpoint":"https://web.push.apple.com/abc","key":"`+pushSigning+`"}`, "the endpoint alone"),
 			rj("agent-others-string", "agent_others", `{"v":1,"t":"agent_others","on":"true"}`, "on is a boolean"),
 			rj("agent-others-null", "agent_others", `{"v":1,"t":"agent_others","on":null}`, "on is a boolean, never null"),
 			rj("init-rows-string", "init", `{"v":1,"t":"init","kind":"terminal","user_id":"u","machine_id":"m","resource_id":"`+termID+`","rows":"on"}`, "rows is a boolean"),

@@ -5,6 +5,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { DashboardConfig } from './lib/config';
+import { pushEnv } from './runtime/push';
 import { captureInvitation, invitationToken } from './lib/sharing';
 import { LOGOUT_KEY, SESSION_CHANNEL } from './session/signout';
 import { SHR, TOKEN } from './test-sharing';
@@ -121,6 +122,30 @@ describe('a tab signed out any way forgets what it kept for sharing', () => {
     render(<App cfg={CFG} invitationCaptured={captured} />);
     await waitFor(() => expect(kept()).toEqual(NONE));
     expect(location.hash).toBe('');
+  });
+
+  // A phone left subscribed would go on being told of the sessions of whoever was signed in.
+  it('no session on load: this browser’s push subscription is ended and its key deleted', async () => {
+    const unsubscribe = vi.fn(() => Promise.resolve(true));
+    const clear = vi.fn(() => Promise.resolve());
+    const was = pushEnv.deps;
+    pushEnv.deps = () => ({
+      ...was(),
+      manager: {
+        getSubscription: () =>
+          Promise.resolve({ endpoint: 'https://web.push.apple.com/abc', getKey: () => null, unsubscribe }),
+        subscribe: () => Promise.reject(new Error('not asked')),
+      },
+      store: { get: () => Promise.resolve(null), put: () => Promise.resolve(), clear },
+    });
+    try {
+      serve(async () => problem(401, 'unauthenticated'));
+      render(<App cfg={CFG} />);
+      await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(clear).toHaveBeenCalled());
+    } finally {
+      pushEnv.deps = was;
+    }
   });
 
   it("another tab's sign-out", async () => {

@@ -1230,3 +1230,31 @@ test('a PeerConnection of a tier given up on never takes a restart', async () =>
     udp.oniceconnectionstatechange?.();
     assert.ok(!s.posted.some((p) => p.msg.t === 'state' && p.msg.s === 'disconnected'), 'the retired PC says nothing');
 });
+
+test('agent_push: only a terminal takes the browser\'s subscription, whole and from its origin; an app frame makes nothing of it', async () => {
+    const sub = { endpoint: 'https://web.push.apple.com/abc', p256dh: `B${'A'.repeat(86)}`, auth: 'AAECAwQFBgcICQoLDA0ODw', key: 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA' };
+    for (const kind of ['terminal', 'app']) {
+        const got = [];
+        const s = setup({
+            kind, host: byId(kind === 'app' ? 'base-app' : 'terminal').host,
+            hooks: { onAgentPush: (v) => got.push(v), onAgentUnpush: (e) => got.push(e) },
+        });
+        s.send({ v: 1, t: 'agent_push', ...sub });
+        await settle();
+        s.send(initFor(kind === 'app' ? 'base-app' : 'terminal', kind));
+        await settle();
+        s.send({ v: 1, t: 'agent_push', ...sub }, { origin: 'https://evil.test' });
+        s.send({ v: 1, t: 'agent_push', ...sub }, { source: { postMessage() {} } });
+        s.send({ v: 1, t: 'agent_push', ...sub, endpoint: 'https://evil.test/abc' });
+        s.send({ v: 1, t: 'agent_push', ...sub, endpoint: 'https://api.push.apple.com/abc' });
+        s.send({ v: 1, t: 'agent_push', ...sub, key: undefined });
+        s.send({ v: 1, t: 'agent_push', ...sub, more: 1 });
+        s.send({ v: 1, t: 'agent_unpush', endpoint: 'https://evil.test/abc' });
+        await settle();
+        assert.deepEqual(got, [], 'before init, another origin, another source, another host, or not whole');
+        s.send({ v: 1, t: 'agent_push', ...sub });
+        s.send({ v: 1, t: 'agent_unpush', endpoint: sub.endpoint });
+        await settle();
+        assert.deepEqual(got, kind === 'terminal' ? [sub, sub.endpoint] : [], kind);
+    }
+});
