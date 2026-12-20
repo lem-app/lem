@@ -23,21 +23,25 @@ async function opened(page: Page): Promise<Frame> {
   await activateFrame(page, f);
   await layoutButton(f, 'Agent').click();
   await expect(view(f)).toBeVisible();
+  // The last message, with its code, is drawn some time after the view: what is read is there.
+  await expect(code(f)).toBeVisible();
   return f;
 }
+
+const code = (f: Frame) => f.locator('.lem-agent .lem-md code').last();
 
 /** What the view is drawn in. */
 const drawn = (f: Frame) =>
   f.evaluate(() => {
     const v = document.querySelector('.lem-agent') as HTMLElement;
     const s = getComputedStyle(v);
-    const code = document.querySelector('.lem-agent-pre, .lem-agent .lem-md code');
+    const code = [...document.querySelectorAll('.lem-agent .lem-md code')].at(-1);
     return {
       look: document.body.dataset['agentLook'] ?? null,
       bg: s.backgroundColor,
       font: s.fontFamily,
       size: s.fontSize,
-      code: code === null ? null : getComputedStyle(code).fontFamily,
+      code: code === undefined ? null : getComputedStyle(code).fontFamily,
     };
   });
 
