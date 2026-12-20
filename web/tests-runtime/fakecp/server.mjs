@@ -219,6 +219,11 @@ async function loadHostKeys() {
     }
 }
 
+// Harness only: what a browser would have pinned at the link ceremony for each fake machine, so
+// the specs can store it in their browser contexts. A machine's alias stands in for its hostname.
+const machineKeys = () => Object.fromEntries(Object.entries(MACHINES).filter(([id]) => hostKeys[id] !== undefined)
+    .map(([id, m]) => [id, { pub: hostKeys[id], key_version: 1, hostname: m.alias }]));
+
 const problem = (res, status, code, title) => send(res, status,
     JSON.stringify({ type: 'about:blank', title, status, code }), { 'Content-Type': 'application/problem+json' });
 const json = (res, status, name, body) => {
@@ -438,7 +443,7 @@ function createConnection(res, s, text, via = 'dashboard') {
     const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
     conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
     log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
-    return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
+    return json(res, 201, 'connection.create.response', { cid, permit, ice_servers });
 }
 
 async function workspace(req, res, s) {
@@ -549,6 +554,14 @@ function toHost(machine, msg) {
     h.send(JSON.stringify(full));
 }
 
+// As the CP: the browser's device proof goes to the engine unchanged. Its fields are of control
+// version 8, so the relayed message says so; the fake host checks neither.
+function answerToHost(cid, msg) {
+    const out = { v: 8, type: 'connection.answer', cid, sdp: msg.sdp, dk: msg.dk, dp: msg.dp, rs: msg.rs, rh: msg.rh };
+    if (msg.rc !== undefined) out.rc = msg.rc;
+    return out;
+}
+
 function signalingSocket(s, ws) {
     s.sockets.add(ws);
     ws.onclose = () => s.sockets.delete(ws);
@@ -565,7 +578,7 @@ function signalingSocket(s, ws) {
             c.socket = ws;
             later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
         } else if (type === 'connection.answer') {
-            toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
+            toHost(c.machine, answerToHost(c.cid, msg));
         } else if (type === 'connection.ice') {
             toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         } else if (type === 'connection.client_error') {
@@ -739,7 +752,7 @@ async function testApi(req, res, url) {
         return done === null ? send(res, 404, 'not found') : done;
     }
     if (url.pathname === '/__rt/state') {
-        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys) }), { 'Content-Type': 'application/json' });
+        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), machine_keys: machineKeys() }), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/hooks' && req.method === 'POST') {
         const s = session(req);
@@ -808,7 +821,7 @@ async function testApi(req, res, url) {
 
 // Lem's real tab shell on t hosts, instead of the fixture.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
-const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
+const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, TURN, log, TYPES, answerToHost,
     send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
     originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
 

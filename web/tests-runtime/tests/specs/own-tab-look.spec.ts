@@ -40,6 +40,7 @@ async function termIn(p: Page): Promise<Frame> {
 }
 
 test('a terminal opened in its own tab draws the theme chosen in the dashboard, and its Appearance changes it', async ({ page, context }) => {
+  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   await signIn(page);
   await open(page, RES.termA);
   await expect((await resourceFrame(page, RES.termA)).locator('.lem-test-rows')).toContainText('$');

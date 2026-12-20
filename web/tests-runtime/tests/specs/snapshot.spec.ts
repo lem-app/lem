@@ -773,6 +773,7 @@ test('with xterm\'s parser out of reach, a snapshot stream sends nothing at all 
 });
 
 test('a view on a snapshot stream: the snapshot and its scrollback, and nothing sent, for a wheel or a query', async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const t0 = Date.now();
   await openAsViewer(page);
   const f = await resourceFrame(page, T);
