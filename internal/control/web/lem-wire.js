@@ -350,6 +350,10 @@ function versioned(contract, value, version) {
     return Object.create(contract, { version: { value: Number.isInteger(v) ? v : undefined } });
 }
 
+// A body without an envelope, and a type checked on its own, have no version of their own: they
+// are checked at the newest, as the Go side does, never at the contract file's own version.
+const newest = (contract) => Object.create(contract, { version: { value: undefined } });
+
 export function validate(contract, channel, name, value, version) {
     const c = contract.channels[channel];
     if (c === undefined) fail(channel, 'unknown channel');
@@ -358,7 +362,7 @@ export function validate(contract, channel, name, value, version) {
         if (m === undefined) fail(channel, `unknown body ${name}`);
         if (m.empty) fail(name, 'body must be empty');
         if (!isPlainObject(value)) fail(name, 'not an object');
-        checkMessage(contract, Object.create(null), m, value, name);
+        checkMessage(newest(contract), Object.create(null), m, value, name);
         return name;
     }
     if (!isPlainObject(value)) fail(channel, 'not an object');
@@ -380,7 +384,7 @@ export function validateType(contract, typeName, value) {
     if (typeof typeName !== 'string' || !Object.prototype.hasOwnProperty.call(contract.types, typeName)) {
         fail(String(typeName), 'unknown type');
     }
-    check(contract, typeName, value, typeName);
+    check(newest(contract), typeName, value, typeName);
     return typeName;
 }
 
