@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/netip"
 
+	"github.com/lem-app/lem/internal/engine/resources/agent"
 	"github.com/lem-app/lem/internal/engine/resources/internal/loopback"
 	"github.com/lem-app/lem/internal/engine/resources/provider"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
@@ -202,7 +203,14 @@ func (m *Manager) acquire(id string, who presence) func() (func(), string) {
 				delete(m.who, id)
 			}
 			m.announceLocked(id, who, false)
+			var left []*agent.Sub
+			if typist {
+				left = m.agentsLeftLocked(id, who.sub)
+			}
 			m.attMu.Unlock()
+			for _, sub := range left {
+				sub.Close()
+			}
 			m.touchAttached(id, false)
 		}, ""
 	}

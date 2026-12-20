@@ -48,7 +48,7 @@ type Resources interface {
 	// listing's JSON document.
 	ListFolder(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string) ([]byte, error)
 
-	// Whether the owner's pages may ask for a terminal's agent, and such a page's reading of it
+	// Whether pages that may type may ask for a terminal's agent, and such a page's reading of it
 	// (resources.OpenAgent).
 	HasAgents() bool
 	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)

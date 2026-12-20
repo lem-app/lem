@@ -19,8 +19,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A stream of type "agent" reads the coding agent that runs in a terminal, for the owner's
-// typing permit only (router.go):
+// A stream of type "agent" reads the coding agent that runs in a terminal, for a typing
+// permit only, the owner's or a guest's (router.go):
 //
 //	{"type":"agent","resource":"trm_…","v":1[,"from":{"epoch":"0123456789abcdef","seq":812}]}
 //

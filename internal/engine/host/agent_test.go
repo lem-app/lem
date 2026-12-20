@@ -247,18 +247,20 @@ func TestAgentOutsideATerminalIsRefused(t *testing.T) {
 	}
 }
 
-// Planted: those who may see the terminal, or type in it, or hold a permit of another, ask for
-// its agent. All are refused as for a terminal that does not exist, and told of nothing.
-func TestAgentIsTheOwnersAlone(t *testing.T) {
+// A guest who may type is offered the terminal's agent as the owner is. Planted: those who may
+// only see the terminal, or hold a permit of another, ask for it. They are refused as for a
+// terminal that does not exist, and told of nothing.
+func TestAgentIsForThoseWhoType(t *testing.T) {
 	parallel(t)
 	for _, c := range []struct {
 		name string
 		role protocol.Role
 		act  protocol.Action
 		syn  func(string) string
+		may  bool
 	}{
-		{"a guest who may view", protocol.RoleTerminalViewer, protocol.ActTerminalView, viewSYN},
-		{"a guest who may type", protocol.RoleTerminalTypist, protocol.ActTerminalAttach, terminalSYN},
+		{"a guest who may view", protocol.RoleTerminalViewer, protocol.ActTerminalView, viewSYN, false},
+		{"a guest who may type", protocol.RoleTerminalTypist, protocol.ActTerminalAttach, terminalSYN, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newAgentHarness(t, nil)
@@ -266,10 +268,11 @@ func TestAgentIsTheOwnersAlone(t *testing.T) {
 			h.agentIn(id, "SECRET")
 			h.realShare(id, c.role)
 			g := h.establish(browserOpts{res: id, permitMut: guestPermit(c.act)})
-			if reply := g.termOpen(1, c.syn(id)); reply["agent"] != nil {
+			reply := g.termOpen(1, c.syn(id))
+			if (reply["agent"] == true) != c.may || reply["agent_setup"] != nil || reply["files"] != nil {
 				t.Fatalf("SYN reply: %v", reply)
 			}
-			if _, reset := g.open(3, agentSYN(id)); reset == nil || reset.Code != "not_found" {
+			if _, reset := g.open(3, agentSYN(id)); (reset == nil) != c.may || reset != nil && reset.Code != "not_found" {
 				t.Fatalf("the agent's stream: %+v", reset)
 			}
 		})
@@ -383,9 +386,10 @@ func TestAgentStreamTakesNothing(t *testing.T) {
 	}
 }
 
-// The owner's action goes to the agent in the page's terminal, wherever its DATs end, and is
-// answered; a guest's bytes, and those sent once the switch is off, reach nothing. None of the
-// words is in the log or at the control plane.
+// An action goes to the agent in the page's terminal, the owner's wherever its DATs end and a
+// typing guest's too, and is answered to the page that asked; one sent once the switch is off
+// reaches nothing, and ends the guest's stream as the owner's. None of the words is in the log
+// or at the control plane.
 func TestAgentActionEndToEnd(t *testing.T) {
 	parallel(t)
 	var log syncBuffer
@@ -410,21 +414,27 @@ func TestAgentActionEndToEnd(t *testing.T) {
 	act := func(id, text string) string {
 		return fmt.Sprintf(`{"do":"send","id":%q,"epoch":%q,"text":%q}`+"\n", id, start["epoch"], text)
 	}
-	if _, reset := g.open(1, agentSYN(id)); reset == nil || reset.Code != "not_found" {
-		t.Fatalf("a guest's stream: %+v", reset)
+	g.termOpen(1, terminalSYN(id))
+	gp := g.agentOpen(3, agentSYN(id))
+	for s := gp.whole()[0]; s["session"] == nil; {
+		s = gp.whole()[0]
 	}
-	g.send(1, swsp.FlagDAT, []byte(act("g1", "SECRET-guest")))
+	g.send(3, swsp.FlagDAT, []byte(act("g1", "SECRET-guest")))
 	two := act("p1", "SECRET-one é") + act("p2", "SECRET-two")
 	cut := strings.Index(two, "é") + 1
 	b.send(1, swsp.FlagDAT, []byte(two[:cut]))
 	b.send(1, swsp.FlagDAT, []byte(two[cut:]))
-	for end := time.Now().Add(10 * time.Second); !strings.Contains(told(), "SECRET-two"); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(told(), "SECRET-two") || !strings.Contains(told(), "SECRET-guest"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the plugin was told %s", told())
 		}
 	}
 	say(`{"t":"outcome","re":"p2","ok":false,"code":"stopped"}`)
 	say(`{"t":"outcome","re":"p1","ok":true}`)
+	say(`{"t":"outcome","re":"g1","ok":true}`)
+	if l, ended := gp.next(); fmt.Sprint(l) != "map[kind:outcome ok:true re:g1]" {
+		t.Fatalf("the guest is told %v, %q", l, ended)
+	}
 	for _, want := range []string{"map[code:stopped kind:outcome ok:false re:p2]", "map[kind:outcome ok:true re:p1]"} {
 		if l, ended := p.next(); fmt.Sprint(l) != want {
 			t.Fatalf("%v, %q, not %s", l, ended, want)
@@ -435,12 +445,15 @@ func TestAgentActionEndToEnd(t *testing.T) {
 	if l, ended := p.next(); ended != "not_found" {
 		t.Fatalf("switched off: %v, %q", l, ended)
 	}
+	if l, ended := gp.next(); ended != "not_found" {
+		t.Fatalf("switched off, the guest's: %v, %q", l, ended)
+	}
 	for end := time.Now().Add(10 * time.Second); !strings.HasSuffix(told(), "{\"t\":\"unlinked\"}\n"); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the link outlived the switch")
 		}
 	}
-	if got := told(); strings.Count(got, "SECRET") != 2 || !strings.Contains(got, `"text":"SECRET-one é"`) {
+	if got := told(); strings.Count(got, "SECRET") != 3 || !strings.Contains(got, `"text":"SECRET-one é"`) {
 		t.Fatalf("the plugin was told %s", got)
 	}
 	h.mu.Lock()
@@ -520,12 +533,12 @@ func TestAgentWaitsForTheConnection(t *testing.T) {
 	}
 }
 
-// A guest's SYN, one who may type included, is refused before the resource side is asked.
-func TestAgentStreamGuestRefused(t *testing.T) {
+// The SYN of a guest who may only watch is refused before the resource side is asked.
+func TestAgentStreamWatcherRefused(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{cp: sharingCP})
-	h.share(protocol.RoleTerminalTypist, time.Hour)
-	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalAttach)})
+	h.share(protocol.RoleTerminalViewer, time.Hour)
+	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	before := h.res.openCount()
 	if _, reset := g.open(1, agentSYN(trmA)); reset == nil || reset.Code != "not_found" || reset.Message != "not found" {
 		t.Fatalf("a guest's agent SYN: %+v", reset)

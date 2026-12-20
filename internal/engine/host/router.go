@@ -94,15 +94,17 @@ func (hc *hostConn) admitSteps(syn []byte) (streamtype.StreamHandler, protocol.R
 		return nil, ref, act, refuseNotFound
 	}
 	mode := AttachMode(head.mode)
-	// Files, agents and the agent view's plugin are the owner's alone, a guest who may type
-	// refused as anyone else is; they have no mode.
-	files := false
+	// Files and the agent view's plugin are the owner's alone, a guest who may type refused as
+	// anyone else is. The agent is for whoever may type. None has a mode.
 	switch StreamType(head.typ) {
-	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgent, StreamAgentSetup:
-		files = true
-	}
-	if files && (g.Principal != owner || hc.guest() || head.mode != "") {
-		return nil, ref, act, refuseNotFound
+	case StreamFile, StreamFolder, StreamRead, StreamList, StreamAgentSetup:
+		if g.Principal != owner || hc.guest() || head.mode != "" {
+			return nil, ref, act, refuseNotFound
+		}
+	case StreamAgent:
+		if head.mode != "" {
+			return nil, ref, act, refuseNotFound
+		}
 	}
 	if head.typ == "terminal" {
 		switch mode {
