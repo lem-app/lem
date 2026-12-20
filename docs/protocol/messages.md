@@ -20,9 +20,9 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 | [control](#control) | 25 | 256 KiB | `v: 1` in every message |
 | [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 54 | 256 KiB | `/v1/` in the path |
-| [frame](#frame) | 38 | 80 KiB | `v: 1` in every message |
+| [frame](#frame) | 39 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **142** | | |
+| **total** | **143** | | |
 
 ## control
 
@@ -169,6 +169,7 @@ Envelope: `t` (the message name), `v` `1`, beside the message's own members.
 | `files` | D→frame | a terminal's: the user chose Files in its pane's menu. The frame opens its Files panel and takes the keys for it, but only on the owner's typing stream whose SYN reply offers listings (list); otherwise it says it cannot. It carries nothing and grants nothing: what the panel may list is the engine's to decide | none | — |
 | `agent_ask` | D→frame | a terminal's: the user chose Agent view in its pane's menu. The frame opens its question about the Claude Code plugin and takes the keys for it, but only on the owner's typing stream whose SYN reply offers it (agent_setup). It carries nothing and grants nothing: only a person's press on the frame's own question, with the digest of what it showed, makes the engine change anything | none | — |
 | `agent_bar` | D→frame | a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it | `on` boolean | — |
+| `agent_others` | D→frame | a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab, and in the owner's while the terminal has a share that may type and is not over (invited, accepted or active, as share.list.response has it). Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing | `on` boolean | — |
 | `agent_layout` | D→frame | a terminal's: the user pressed Agent or Terminal in the pane's own bar. It changes the layout and nothing more: it gives no keys, and the terminal takes none until a press on its grid | `layout` `"agent"` \| `"terminal"` | — |
 | `ready` | frame→D | the frame loaded; on a build mismatch D reloads it once | `build` `build` | — |
 | `fp` | frame→D | answer to prepare; accepted only while D awaits it | `fp_b` `b64_32` | — |

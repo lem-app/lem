@@ -404,6 +404,9 @@ export class TabShell {
     };
     this.rearm = rearm;
     this.host = host;
+    // A guest's own tab: the owner may type there too. The owner's own tab has no list of its
+    // shares, so its Agent view says "You" as in a terminal nobody else types in.
+    if (me.kind === 'terminal' && guest) host.agentOthers(true);
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,

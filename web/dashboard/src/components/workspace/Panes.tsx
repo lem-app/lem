@@ -62,6 +62,7 @@ import {
   type TabStatus,
 } from './conn';
 import { CopyAsk } from './CopyAsk';
+import { AgentOthers } from './AgentOthers';
 import { LinkAsk } from './LinkAsk';
 import { tapGive } from './tiling/drag';
 
@@ -737,6 +738,7 @@ export function FrameSlot({
       {tab.ref.kind === 'terminal' && tab.guest === undefined && <CopyAsk tab={tab} />}
       {/* It refuses a guest's links itself: a share of a terminal shares no ports. */}
       {tab.ref.kind === 'terminal' && <LinkAsk tab={tab} />}
+      {tab.ref.kind === 'terminal' && <AgentOthers tab={tab} />}
     </div>
   );
 }

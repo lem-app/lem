@@ -2,12 +2,13 @@
 // Copyright (c) 2025 Lem
 
 // The Agent view with two people on one terminal: the owner and a guest who may type. A message
-// says where it was written, never by whom, and a link to the owner's machine is the owner's.
+// says where it was written, never by whom: alone, every one is the user's own; with someone else
+// who may type, "You" is only what this page sent. A link to the owner's machine is the owner's.
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { RES, activateFrame, resourceFrame, tab } from '../lib/rt.ts';
-import { openAsViewer } from '../lib/viewer.ts';
+import { D, RES, activateFrame, resourceFrame, tab } from '../lib/rt.ts';
+import { VIEW_SHARE, openAsViewer } from '../lib/viewer.ts';
 import { agent, layoutButton, says, sent, terminal, units, user } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -34,12 +35,34 @@ async function guest(page: Page): Promise<Frame> {
   return inView(page, f);
 }
 
-for (const [name, open] of [['the owner', owner], ['a guest who may type', guest]] as const) {
-  test(`${name}: "You" only for what this page sent, and after a reload where it came from`, async ({ page }) => {
+const ALL_YOU = ['You', 'You', 'You', 'You', 'You'];
+const BY_SOURCE = ['From the terminal', 'From Lem', 'From elsewhere', 'You', 'From Lem'];
+const BY_SOURCE_RELOADED = ['From the terminal', 'From Lem', 'From elsewhere', 'From Lem', 'From Lem'];
+
+/** The owner has shared termA with someone who may type. */
+async function typistShare(page: Page): Promise<void> {
+  await page.route(`${D}/v1/me`, async (r) => {
+    const res = await r.fetch();
+    if (!res.ok()) return r.fulfill({ response: res });
+    return r.fulfill({ response: res, json: { ...((await res.json()) as Record<string, unknown>), sharing: true } });
+  });
+  await page.route(`${D}/v1/shares`, (r) => r.fulfill({ json: { shares: [{ ...VIEW_SHARE, role: 'terminal.typist', state: 'active' }] } }));
+  await page.route(`${D}/v1/shared`, (r) => r.fulfill({ json: { shares: [], invitations_total: 0 } }));
+}
+
+const cases = [
+  ['the owner alone', owner, ALL_YOU, ALL_YOU],
+  ['the owner, with a share that may type', async (page: Page) => (await typistShare(page), owner(page)), BY_SOURCE, BY_SOURCE_RELOADED],
+  ['a guest who may type', guest, BY_SOURCE, BY_SOURCE_RELOADED],
+] as const;
+
+for (const [name, open, labels, reloaded] of cases) {
+  test(`${name}: who each user message is said to be from, before and after a reload`, async ({ page }) => {
     await agent.session();
     await agent.say(user('u1', 'typed in the terminal'), sent('u2', 'sent from another page'), { ...user('u3', 'from a script'), source: 'other' });
     const f = await open(page);
-    await expect(who(f)).toHaveText(['From the terminal', 'From Lem', 'From elsewhere']);
+    await expect(units(f)).toHaveCount(3);
+    await expect(who(f)).toHaveText(labels.slice(0, 3));
     // The other person sends the same words as this page has on its way: the first copy back is
     // taken as this page's, as the box takes it.
     await field(f).click();
@@ -48,12 +71,12 @@ for (const [name, open] of [['the owner', owner], ['a guest who may type', guest
     await expect(field(f)).toHaveValue('');
     await agent.say(sent('u4', 'Run it again'), says('a1', 'Done.'), sent('u5', 'Run it again'));
     await expect(units(f)).toHaveCount(6);
-    await expect(who(f)).toHaveText(['From the terminal', 'From Lem', 'From elsewhere', 'You', 'From Lem']);
-    // A reload forgets what this page sent: none of it is "You" any more.
+    await expect(who(f)).toHaveText([...labels]);
+    // A reload forgets what this page sent.
     await page.reload();
     const g = await resourceFrame(page, RES.termA);
     await expect(units(g)).toHaveCount(6);
-    await expect(who(g)).toHaveText(['From the terminal', 'From Lem', 'From elsewhere', 'From Lem', 'From Lem']);
+    await expect(who(g)).toHaveText([...reloaded]);
   });
 }
 

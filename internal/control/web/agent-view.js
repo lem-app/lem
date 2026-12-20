@@ -262,11 +262,15 @@ export class AgentView {
         this.told = 'none none';
         this.placing = 0;
         // A message carries where it was written, not by whom: a guest who may type writes from a
-        // Lem page and in the terminal as the owner does. So "You" is only for the words this page
-        // sent (sending, until the session's copy comes back), the ids of those copies in mine.
-        // Others, and this page's own after a reload, are named by where they came from.
+        // Lem page and in the terminal as the owner does. So while someone else may type here,
+        // "You" is only for the words this page sent (sending, until the session's copy comes
+        // back), the ids of those copies in mine; others, and this page's own after a reload, are
+        // named by where they came from.
         this.sending = [];
         this.mine = new Set();
+        // Whether someone else may type here. Until the dashboard says so, every user message is
+        // this user's own, as it is in a terminal nobody else types in.
+        this.others = false;
         this.restTimer = 0;
         this.layout = null;
         this.onScreen = true;
@@ -562,6 +566,13 @@ export class AgentView {
         this.asked();
         if (!this.model.loading) this.soon();
         if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
+    }
+
+    othersType(on) {
+        if (on === this.others) return;
+        this.others = on;
+        for (const unit of this.at.values()) if (unit.kind === 'message') this.touch(unit);
+        this.soon();
     }
 
     // Takes one of this page's sent words off the list; whether they were there.
@@ -1032,7 +1043,7 @@ export class AgentView {
             unit.el.append(...(who === null ? [] : [who]), body);
             unit.form = { body, who };
         }
-        if (unit.form.who !== null) unit.form.who.textContent = this.mine.has(item.id) ? 'You' : (WHO[item.source] ?? WHO.other);
+        if (unit.form.who !== null) unit.form.who.textContent = !this.others || this.mine.has(item.id) ? 'You' : (WHO[item.source] ?? WHO.other);
         unit.el.classList.toggle('lem-agent-empty', this.empty(unit));
         // The user's own words are as typed, never read as Markdown.
         this.grow(unit, unit.form.body, item.text, () => (user ? plainWords() : this.newWords()));
