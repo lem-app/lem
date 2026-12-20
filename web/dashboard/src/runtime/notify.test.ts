@@ -3,7 +3,16 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { forgetWorkspaces } from './persist';
-import { accountText, ATTENTION_WORD, notificationText, Notifier, NOTIFY_RATE, notifyKey } from './notify';
+import {
+  accountText,
+  ATTENTION_WORD,
+  forgetNotifications,
+  notificationText,
+  Notifier,
+  notifierFor,
+  NOTIFY_RATE,
+  notifyKey,
+} from './notify';
 import { fakeApi, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 
 const ABOUT = { tabId: 't1', label: 'build', machine: 'alpha' };
@@ -116,7 +125,7 @@ describe('Notifier', () => {
     const onclick = made[0]?.onclick;
     if (typeof onclick !== 'function') throw new Error('no onclick');
     (onclick as () => void)();
-    expect(new Set(went)).toEqual(new Set(['t1']));
+    expect(went).toEqual(['t1']);
   });
 
   it('a terminal that needs the user again within the rate is said when the rate allows, if it still does', async () => {
@@ -145,6 +154,28 @@ describe('Notifier', () => {
     now += NOTIFY_RATE.perTab;
     timers[1]?.fn();
     expect(shown.length).toBe(2);
+  });
+
+  it("signing out drops a notification that waits on the rate: it would name the last user's terminal", async () => {
+    const shown: string[] = [];
+    let now = 0;
+    const timers: (() => void)[] = [];
+    // The one the page keeps for the user, as sign-out finds it.
+    const n = notifierFor('u-out');
+    Object.assign(n, {
+      api: fakeApi('granted', shown),
+      now: () => now,
+      later: (fn: () => void) => timers.push(fn),
+    });
+    await n.turnOn();
+    expect(n.show(ABOUT, 'blocked', undefined, () => true)).toBe(true);
+    now = 10_000;
+    expect(n.show(ABOUT, 'blocked', undefined, () => true)).toBe(false);
+    expect(timers.length).toBe(1);
+    forgetNotifications();
+    now = NOTIFY_RATE.perTab;
+    timers[0]?.();
+    expect(shown.length).toBe(1);
   });
 
   it("a terminal's notification is its name, its machine and a fixed word: nothing a session said can be in it", () => {

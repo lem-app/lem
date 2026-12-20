@@ -8,6 +8,7 @@
 // so every tab drops its frames and releases lem-frames before origins are cleared.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
+import { forgetNotifications } from '@/runtime/notify';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { appOrigin, FRAMED_KEY, readOrigins, writeOrigins, type OriginEntry } from './origins';
 
@@ -160,6 +161,7 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   deps.storage.removeItem(FRAMED_KEY);
   // Again at the end too: another tab may write before it hears the broadcast.
   forgetWorkspaces(deps.storage);
+  forgetNotifications();
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
@@ -364,6 +366,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
   const signedOut = outcome.kind === 'done' || outcome.kind === 'pending' || outcome.kind === 'gave-up';
   if (signedOut) {
     forgetWorkspaces(deps.storage);
+    forgetNotifications();
     deps.broadcast();
     deps.teardownLocal();
   }

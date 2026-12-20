@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MachineNotice, SessionInfo } from '@/api/types';
 import type { SharingSnapshot } from '@/lib/share-store';
-import { fakeClock, hide, resetVisibility, setFocus, setVisibility } from '@/test-notify';
+import { fakeApi, fakeClock, hide, resetVisibility, setFocus, setVisibility } from '@/test-notify';
 import { shareN } from '@/test-sharing';
 import {
   ActivityStore,
@@ -14,6 +14,8 @@ import {
   SIGNIN_TITLE,
   type ActivityItem,
 } from './activity';
+import { attentionCount } from './attention-count';
+import { notifierFor, NOTIFY_RATE, notifyKey } from './notify';
 import { SignalStore } from './terminal-signals';
 
 const T0 = 1_800_000_000_000;
@@ -210,6 +212,51 @@ describe('ActivityStore', () => {
     own.reset();
     expect(a.snapshot().needsYou).toEqual([]);
     h2.restore();
+  });
+});
+
+describe('a question answered elsewhere', () => {
+  it('no longer waits on the user, is not counted, and is never said late', () => {
+    const shown: string[] = [];
+    const timers: (() => void)[] = [];
+    let now = 0;
+    Object.assign(notifierFor('u-ans'), {
+      api: fakeApi('granted', shown),
+      now: () => now,
+      later: (fn: () => void) => timers.push(fn),
+    });
+    localStorage.setItem(notifyKey('u-ans'), 'on');
+    const a = activityFor('u-ans');
+    const h = hide();
+    const s = new SignalStore(fakeClock());
+    s.meta = { userId: 'u-ans', tabId: 'q1', label: 'api', machine: 'box', guest: false };
+    s.take({ v: 1, t: 'status', s: 'blocked' });
+    expect(shown).toEqual(['Lem|api on box: Needs you']);
+    expect(a.snapshot().needsYou.length).toBe(1);
+    s.take({ v: 1, t: 'status', s: 'working' });
+    expect(a.snapshot().needsYou).toEqual([]);
+    expect(attentionCount(a.snapshot())).toBe(0);
+    // Asked again within the rate, and answered again before it allows.
+    now = 10_000;
+    s.take({ v: 1, t: 'status', s: 'blocked' });
+    expect(timers.length).toBe(1);
+    s.take({ v: 1, t: 'status', s: 'working' });
+    now = NOTIFY_RATE.perTab;
+    timers[0]?.();
+    h.restore();
+    expect(shown.length).toBe(1);
+    expect(attentionCount(a.snapshot())).toBe(0);
+  });
+
+  it('a failure still waits on the user when its program goes on', () => {
+    const a = activityFor('u-err');
+    const h = hide();
+    const s = new SignalStore(fakeClock());
+    s.meta = { userId: 'u-err', tabId: 'e1', label: 'api', machine: 'box', guest: false };
+    s.take({ v: 1, t: 'status', s: 'error' });
+    s.take({ v: 1, t: 'status', s: 'working' });
+    h.restore();
+    expect(a.snapshot().needsYou.map((i) => i.kind)).toEqual(['failed']);
   });
 });
 

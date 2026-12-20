@@ -347,6 +347,14 @@ export class ActivityStore {
     this.emit([item]);
   }
 
+  // The terminal no longer asks: answered in another window, on another device or in the terminal.
+  // A failure stays: its program going on does not make it seen.
+  answered(tabId: string): void {
+    const before = this.termNeeds.length;
+    this.termNeeds = this.termNeeds.filter((t) => t.id !== `term-need:${tabId}` || t.why !== 'blocked');
+    if (this.termNeeds.length !== before) this.rebuild();
+  }
+
   attended(tabId: string): void {
     const before = this.termNeeds.length;
     this.termNeeds = this.termNeeds.filter((t) => t.id !== `term-need:${tabId}`);

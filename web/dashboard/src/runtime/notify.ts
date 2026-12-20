@@ -62,6 +62,7 @@ export class Notifier {
   private readonly shownAt: number[] = [];
   private readonly later: (fn: () => void, ms: number) => unknown;
   private readonly waiting = new Set<string>();
+  private era = 0;
 
   constructor(
     userId: string,
@@ -139,20 +140,31 @@ export class Notifier {
   show(about: NotifyAbout, why: Attention, go?: (tabId: string) => void, still?: () => boolean): boolean {
     const key = `term:${about.tabId}`;
     const raise = () =>
-      this.raise(key, notificationText(about, why), `lem-${about.tabId}`, () => {
-        go?.(about.tabId);
-        keysToTab(about.tabId);
-      });
+      this.raise(
+        key,
+        notificationText(about, why),
+        `lem-${about.tabId}`,
+        () => keysToTab(about.tabId),
+        () => go?.(about.tabId),
+      );
     if (raise()) return true;
     const wait = this.heldFor(key);
     if (why === 'blocked' && still !== undefined && wait > 0 && !this.waiting.has(key)) {
       this.waiting.add(key);
+      const era = this.era;
       this.later(() => {
+        if (era !== this.era) return;
         this.waiting.delete(key);
         if (still()) raise();
       }, wait);
     }
     return false;
+  }
+
+  // The user is signing out: what waits on the rate names their terminal, and is never shown.
+  forget(): void {
+    this.era++;
+    this.waiting.clear();
   }
 
   // How long this key's own rate still holds a notification back; 0 when it does not.
@@ -177,6 +189,7 @@ export class Notifier {
     text: { title: string; body: string },
     tag: string,
     onClick: () => void,
+    go?: () => void,
   ): boolean {
     if (this.state !== 'on' || this.api === null) return false;
     if (!away()) return false;
@@ -193,6 +206,9 @@ export class Notifier {
         // Keys to the dashboard first, never back to a frame: the returning window would hand them
         // to the
         // terminal that had them, and the user's next "y" and Enter would land there.
+        // Where the press leads is done once; only the keys are placed again, after the window has
+        // them.
+        go?.();
         onClick();
         window.focus();
         onClick();
@@ -250,6 +266,10 @@ export function keysToTab(tabId: string): void {
 }
 
 const notifiers = new Map<string, Notifier>();
+
+export function forgetNotifications(): void {
+  for (const n of notifiers.values()) n.forget();
+}
 
 export function notifierFor(userId: string): Notifier {
   let n = notifiers.get(userId);

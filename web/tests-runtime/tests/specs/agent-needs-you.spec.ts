@@ -8,20 +8,21 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, notificationsOn, open, resourceFrame, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, notificationsOn, open, resourceFrame, tab, workspace } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 import { agent, state, terminal, type Event } from '../lib/agent.ts';
 
 interface Spy {
   notes: string[];
   hidden: boolean;
+  focused: boolean;
 }
 
 async function standIns(page: Page): Promise<void> {
   await page.context().addInitScript((d) => {
     if (location.origin !== d) return;
     const w = window as unknown as { __spy: Spy; __made: N[] };
-    w.__spy = { notes: [], hidden: false };
+    w.__spy = { notes: [], hidden: false, focused: true };
     w.__made = [];
     class N {
       onclick: (() => void) | null = null;
@@ -37,6 +38,10 @@ async function standIns(page: Page): Promise<void> {
     }
     Object.defineProperty(window, 'Notification', { value: N, configurable: true });
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (w.__spy.hidden ? 'hidden' : 'visible') });
+    // The window in use or not, as the test says, and with no event: a headless browser's window
+    // is always the one in use.
+    const real = document.hasFocus.bind(document);
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => w.__spy.focused && real() });
   }, D);
 }
 
@@ -46,6 +51,11 @@ const setHidden = (page: Page, hidden: boolean) =>
     (window as unknown as { __spy: Spy }).__spy.hidden = h;
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
+
+const setFocused = (page: Page, focused: boolean) =>
+  page.evaluate((v) => {
+    (window as unknown as { __spy: Spy }).__spy.focused = v;
+  }, focused);
 
 const head = (page: Page, r: typeof RES.termA | typeof RES.termB) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
@@ -100,6 +110,50 @@ test("the owner: the pane says working, needs you and done; away, the terminal a
   await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
   await agent.say(state('idle'));
   await expect(stateOf(page)).toHaveAttribute('data-state', 'done');
+});
+
+test('away and back with the keys left in the terminal, and no event told to the page: the mark, the count and the badge go', async ({ page }) => {
+  await standIns(page);
+  await agent.can('send', 'queue', 'interrupt', 'decide');
+  await agent.session();
+  const f = await terminal(page);
+  await activateFrame(page, f);
+  await f.locator('.xterm').click();
+  await agent.say(state('busy'));
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
+  // In another program, the window still showing.
+  await setFocused(page, false);
+  await agent.say(approval, waiting);
+  const mark = head(page, RES.termA).getByTestId('term-attention');
+  await expect(mark).toBeVisible();
+  await expect.poll(() => page.title()).toBe('(1) Lem');
+  // Back: the browser gives the keys to the frame that had them, and tells the page nothing.
+  await setFocused(page, true);
+  await expect(mark).toHaveCount(0);
+  await expect.poll(() => page.title()).toBe('Lem');
+});
+
+test('a question answered elsewhere no longer counts, and a closed terminal takes its count with it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await standIns(page);
+  await agent.can('send', 'queue', 'interrupt', 'decide');
+  await agent.session();
+  await terminal(page);
+  await agent.say(state('busy'));
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
+  await setHidden(page, true);
+  await agent.say(approval, waiting);
+  await expect.poll(() => page.title()).toBe('(1) Lem');
+  // Allowed on another device: the session goes on.
+  await agent.say({ ...approval, state: 'allowed' }, state('busy'));
+  await expect.poll(() => page.title()).toBe('Lem');
+  await agent.say({ ...approval, id: 'p2' }, waiting);
+  await expect.poll(() => page.title()).toBe('(1) Lem');
+  await setHidden(page, false);
+  await head(page, RES.termA).getByRole('button', { name: /^More/ }).click();
+  await page.getByRole('menuitem', { name: 'Close pane', exact: true }).click();
+  await expect(tab(page, RES.termA)).toHaveCount(0);
+  await expect.poll(() => page.title()).toBe('Lem');
 });
 
 test('a guest who may type is never called for what the agent asks the owner: no needs you, no mark, no notification', async ({ page }) => {
