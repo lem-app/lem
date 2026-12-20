@@ -28,7 +28,7 @@ const MAX_HISTORY_EVENTS = 4000
 const MAX_LINE = 1024 * 1024
 // What stands in a conversation for a message that was not for it.
 const LATE = '[A message from Lem was left out: it was for the conversation before this one]'
-const CAN = ['send', 'queue', 'interrupt', 'attach', 'decide']
+const CAN = ['send', 'queue', 'interrupt', 'attach', 'decide', 'set', 'command']
 const MAX_QUEUED = 32
 // A helper says it is alive every 10 s: one that is silent for five of these looks hangs.
 const LOOK = 10000
@@ -212,7 +212,8 @@ function heard($, m) {
 // act does one thing, once, and says how it ended: ok only when Claude has taken it. Nothing here
 // is tried again.
 async function act($, { conv, do: a }) {
-  const code = conv !== conversation ? 'gone' : a.do === 'interrupt' ? await interrupt($) : a.do === 'decide' ? await decide(a) : await submit($, a)
+  const code = conv !== conversation ? 'gone' : a.do === 'interrupt' ? await interrupt($) : a.do === 'decide' ? await decide(a)
+    : a.do === 'set' ? await setModel($, a) : a.do === 'command' ? await command($, a) : await submit($, a)
   if (code !== null) send({ t: 'outcome', re: a.id, ok: code === undefined, code })
 }
 
@@ -226,6 +227,46 @@ async function interrupt($) {
     // It had ended, or it goes on.
     return turn === was ? 'failed' : 'gone'
   }
+}
+
+// setModel changes the session's model as /model does: Claude Code saves it as the default for new
+// sessions too, which no plugin can avoid. A permission mode is not taken: the only way a plugin has
+// to the running session's mode is /plan, and planning may let auto mode's classifier approve shell
+// commands that would otherwise be put to the person.
+async function setModel($, a) {
+  // Claude's own list, now, and not what the engine was told: the name may no longer be in it.
+  const rows = await soft(() => $.config.list())
+  if (!Array.isArray(rows) || !choicesOf(rows, 'model').some(c => c.name === a.model)) return 'unsupported'
+  let r
+  try {
+    r = await $.config.set({ key: 'model', value: a.model })
+  } catch {
+    return 'unknown'
+  }
+  quiet(() => has($))
+  return r && typeof r.deny === 'string' ? 'failed' : undefined
+}
+
+// Commands that change the permission mode, which Lem does not change (setModel), however Claude
+// writes their names.
+const MODE_COMMANDS = ['plan']
+const changesMode = name => MODE_COMMANDS.includes(name.replace(/^\//, '').toLowerCase())
+
+// command runs one of the session's slash commands as if the person typed it, its arguments given
+// as they are: Claude Code hands them to the command, and nothing here types them or gives them to
+// a shell. A command does with them what it does when typed. It waits, as a typed one does, for
+// the turn that runs.
+async function command($, { name: called, args }) {
+  if (typeof called !== 'string' || changesMode(called) || (args !== undefined && typeof args !== 'string')) return 'unsupported'
+  const list = await soft(() => $.command.list())
+  if (!Array.isArray(list) || !list.some(c => c && c.name === called)) return 'unsupported'
+  try {
+    await $.command.run(args ? { command: called, args } : { command: called })
+  } catch {
+    // Claude Code refused it: unknown by now, or it takes none from a plugin at this moment.
+    return 'failed'
+  }
+  quiet(() => has($))
 }
 
 // The engine leaves out a text that is empty: files alone are a message.
@@ -578,7 +619,9 @@ async function look($) {
   ])
   if (!live) return
   if (Array.isArray(commands)) tell('commands', { kind: 'commands', commands: commandsOf(commands) })
-  if (Array.isArray(rows)) tell('choices', { kind: 'choices', models: choicesOf(rows, 'model'), modes: choicesOf(rows, 'permissionMode') })
+  // The settings' permission mode is the default of new sessions, not this one's: no mode is
+  // offered (setModel).
+  if (Array.isArray(rows)) tell('choices', { kind: 'choices', models: choicesOf(rows, 'model'), modes: [] })
   const now = { ...state }
   if (mode && typeof mode.value === 'string') now.mode = named(mode.value)
   if (typeof model === 'string') now.model = model.slice(0, 80)
@@ -607,7 +650,8 @@ function commandsOf(list) {
   let size = 0
   for (const c of list) {
     const name = named(c && c.name)
-    if (!name || out.length >= MAX_COMMANDS) continue
+    // Not offered, as no mode is (setModel).
+    if (!name || changesMode(name) || out.length >= MAX_COMMANDS) continue
     const description = typeof c.description === 'string' ? c.description.slice(0, MAX_ABOUT) : ''
     // As it goes on the line: escaping can make it longer than its characters.
     size += bytes(JSON.stringify({ name, description })) + 1

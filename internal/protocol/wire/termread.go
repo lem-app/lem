@@ -42,4 +42,6 @@ const (
 	// The files one message may name, and the longest path of one.
 	MaxAgentFiles = 16
 	MaxAgentPath  = 4096
+	// What may follow a slash command's name: as much as a line typed after it.
+	MaxAgentArgs = 16 << 10
 )

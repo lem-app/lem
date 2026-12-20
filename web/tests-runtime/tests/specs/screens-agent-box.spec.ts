@@ -5,7 +5,7 @@
 // box in its states, on a desktop and on a phone with the keyboard up, light and dark.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { BUSY, mountBox } from '../lib/agent-box.ts';
+import { BUSY, CHOICES, mountBox } from '../lib/agent-box.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -22,7 +22,8 @@ for (const [look, colours] of Object.entries(LOOKS)) {
       });
       const page = await c.newPage();
       const shot = (name: string) => page.screenshot({ path: `${OUT}/agent-box-${size}-${look}-${name}.png` });
-      const b = await mountBox(page, { look: colours });
+      // The model is chosen here; no permission mode is offered to be set.
+      const b = await mountBox(page, { look: colours, choices: { models: CHOICES.models, modes: [] } });
       await shot('empty');
       await b.field.click();
       await b.field.fill('Run the login test again.\nThen show me the diff.');

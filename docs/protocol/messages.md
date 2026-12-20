@@ -573,6 +573,8 @@ acted.
 | interrupt | id, epoch | stops the turn that runs |
 | decide | id, epoch, approval, allow, comment? | answers an open approval, with words for the agent when it is not allowed |
 | decide | id, epoch, question, answers | answers an open question: answers has each of its questions, by its words, with one label or the person's own words, or for a question with multi as many as it has |
+| set | id, epoch, model or mode | changes the session's model to one of those its last choices named; mode is a member of the form, and no mode is offered (below) |
+| command | id, epoch, name, args? | runs one of the slash commands its last commands named, without the slash; args, at most 16 KiB, is handed to the agent's own command runner as data: Lem types nothing and runs no shell, and a command does with its args what it does when typed |
 
 files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
 put on the machine first over the file stream; with files, text may be empty. Only the owner's
@@ -584,6 +586,10 @@ typed, and nothing is sent. The check keeps guests from handing the agent files 
 paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
 agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
 given each path on a line of its own after the message's text.
+
+set and command are the terminal owner's alone too, and name what the session offered byte for byte:
+anything else is `unsupported`. No permission mode is offered: choices' modes is always empty, and a
+command that changes the mode (`plan`) is `unsupported`.
 
 decide is the terminal owner's alone: anyone else's is `unsupported`, and their start's can never names it. The
 agent's own dialog in the terminal stays open beside it, and the first answer counts: an answer after
