@@ -46,6 +46,7 @@ func serving(t *testing.T) *cptest.Harness {
 		"term.js":                         "// terminal",
 		"keybar.js":                       "// key bar",
 		"agent-box.js":                    "// message box",
+		"agent-decide.js":                 "// what the agent asks",
 		"clear.js":                        "// clear",
 		"vendor/xterm-6.0.0/lib/xterm.js": "// xterm",
 		"vendor/addon-webgl-0.19.0/lib/addon-webgl.js":                        "// webgl",

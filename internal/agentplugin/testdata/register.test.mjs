@@ -19,19 +19,24 @@ async function claude(o = {}) {
   })
   const pieces = []
   let read
-  const c = { lists: 0, submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
+  const c = { lists: 0, submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0, holds: 0, released: 0 }
   c.say = p => (read ? (read(p), (read = null)) : pieces.push(p))
   c.hear = m => c.say({ stream: 'stdout', text: JSON.stringify(m) + '\n' })
   const $ = {
     clock: { after: (ms, f) => c.waits.push(ms) && setTimeout(f, o.fast ? ms / 1000 : ms).unref(), sleep: ms => new Promise(r => setTimeout(r, o.fast ? ms / 1000 : ms).unref()) },
     process: {
-      open: async () => {
+      open: async a => {
+        // The mod's own wait for an answer, which is not the helper.
+        if (a.argv[0] === '/bin/cat') {
+          if (o.noHold) throw new Error('no such program')
+          return { token: 'hold' + ++c.holds, pid: 2 }
+        }
         c.opened++
         if (o.noHelper) throw new Error('no such program')
         return { token: 't', pid: 1 }
       },
-      read: () => (pieces.length ? Promise.resolve(pieces.shift()) : new Promise(r => { read = r })),
-      close: async () => { c.closed++ },
+      read: ({ token }) => (token !== 't' ? new Promise(() => {}) : pieces.length ? Promise.resolve(pieces.shift()) : new Promise(r => { read = r })),
+      close: async ({ token }) => { if (token === 't') c.closed++; else c.released++ },
       send: async ({ text }) => {
         c.most = Math.max(c.most, ++c.sending)
         if (c.inHook) c.fromHook++
@@ -57,6 +62,8 @@ async function claude(o = {}) {
       },
     },
   }
+  c.hooks = hooks
+  c.$ = $
   c.run = async (name, e, result) => {
     c.inHook = true
     const r = hooks[name]($, e, async x => (typeof result === 'function' ? result(x) : result ?? x))
@@ -98,7 +105,7 @@ test('the history is sent first, a subagent’s behind its call', async () => {
   c.agents.ag2 = [{ role: 'assistant', text: 'deep', toolUses: [], uuid: 'd1' }]
   await c.start()
   await c.link(3)
-  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt', 'attach'], cut: false })
+  assert.deepEqual(c.sent[0], { t: 'begin', n: 3, session: { agent: 'claude-code', version: '2.1.353', id: 's1', cwd: '/w' }, conv: 1, can: ['send', 'queue', 'interrupt', 'attach', 'decide'], cut: false })
   assert.deepEqual(c.sent.at(-1), { t: 'live' })
   assert.deepEqual(c.events().map(e => [e.kind, e.id, e.agent]), [
     ['message', 'u1', undefined], ['message', 'a1', undefined], ['tool', 'toolu_1', undefined],
@@ -815,4 +822,406 @@ test('files go with a message as their paths, a line each, and alone are a messa
   assert.deepEqual(c.submitted.map(s => s.text), [
     'what is this?\n\nI attached these files:\n- /h/.lem/pasted/paste-1.png\n- /w/my shot.png', 'I attached these files:\n- /w/a.txt'])
   assert.deepEqual(c.outcomes(), [['f1', true, undefined], ['f2', true, undefined]])
+})
+
+// --- what Claude asks the person ---
+
+const CMD = { command: 'rm -rf build', description: 'Clean' }
+
+async function asking(o) {
+  const c = await acting(o)
+  // Claude's own check, then its PermissionRequest beside the dialog it opens.
+  c.check = (input = CMD, d = { decision: 'ask', reason: 'Asks first' }, e = {}) =>
+    c.run('tool.check', { tool: e.tool || 'Bash', input, tool_use_id: e.id || 'toolu_1', approver: 'approver' in e ? e.approver : 'person' }, d)
+  c.ask = (input = CMD, tool = 'Bash', signal) => {
+    const stop = new AbortController()
+    const next = async () => ({})
+    next.signal = signal || stop.signal
+    const r = c.hooks['classic.PermissionRequest'](c.$, { hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input, permission_mode: 'default' }, next)
+    return { r, terminal: () => stop.abort() }
+  }
+  c.decide = (id, d, conv = 1) => c.hear({ t: 'do', conv, do: { do: 'decide', id, ...d } })
+  c.cards = () => c.events().filter(e => e.kind === 'approval' || e.kind === 'question')
+  return c
+}
+
+test('a card only for what Claude puts to a person, and the owner’s answer is Claude’s', { timeout: 10000 }, async () => {
+  const c = await asking()
+  // Allowed or refused by Claude itself, left to auto mode's classifier, or asked of nobody.
+  await c.check(CMD, { decision: 'allow' })
+  await c.check({ command: 'b' }, { decision: 'deny' })
+  await c.check({ command: 'c' }, { decision: 'ask' }, { approver: undefined })
+  for (const input of [CMD, { command: 'b' }, { command: 'c' }, { command: 'never checked' }]) {
+    assert.deepEqual(await c.ask(input).r, {})
+  }
+  assert.deepEqual(c.cards(), [])
+  assert.equal(c.holds, 0)
+  await c.check()
+  const { r } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  assert.deepEqual({ ...card, at: undefined }, {
+    kind: 'approval', id: card.id, at: undefined, tool: 'toolu_1', name: 'Bash', input: CMD, reason: 'Asks first', state: 'open', choices: ['allow', 'deny'],
+  })
+  assert.equal(c.holds, 1)
+  c.decide('d1', { approval: card.id, allow: true })
+  assert.deepEqual(await r, { decision: { behavior: 'allow' } })
+  await settled()
+  assert.deepEqual(c.outcomes(), [['d1', true, undefined]])
+  assert.deepEqual(c.cards().slice(1).map(e => [e.state, e.by]), [['allowed', 'lem']])
+  assert.equal(c.released, 1)
+  // Answered once.
+  c.decide('d2', { approval: card.id, allow: false })
+  await settled()
+  assert.deepEqual(c.outcomes().at(-1), ['d2', false, 'gone'])
+})
+
+test('the terminal answers first: the card goes, and Lem’s answer after it is refused', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  const { r, terminal } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  terminal()
+  // The hook gives no answer of its own: the terminal's stands.
+  assert.deepEqual(await r, {})
+  c.decide('d1', { approval: card.id, allow: true })
+  await settled()
+  assert.deepEqual(c.outcomes(), [['d1', false, 'gone']])
+  assert.deepEqual(c.cards().map(e => e.state), ['open', 'gone'])
+  assert.equal(c.released, 1)
+})
+
+test('a refusal with words, a plan given back, and answers in Claude’s form', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  let { r } = c.ask()
+  await settled()
+  c.decide('d1', { approval: c.cards().at(-1).id, allow: false, comment: 'Not that folder' })
+  assert.deepEqual(await r, { decision: { behavior: 'deny', message: 'Not that folder' } })
+  c.decide('x', { approval: 'none', allow: false })
+
+  const plan = { plan: '# Plan\n1. A', planFilePath: '/p.md' }
+  await c.check(plan, { decision: 'ask', reason: 'Exit plan mode?' }, { tool: 'ExitPlanMode', id: 'toolu_2' })
+  ;({ r } = c.ask(plan, 'ExitPlanMode'))
+  await settled()
+  const card = c.cards().at(-1)
+  assert.equal(card.plan, '# Plan\n1. A')
+  c.decide('d2', { approval: card.id, allow: true, comment: 'and change B' })
+  await settled()
+  assert.deepEqual(c.outcomes().at(-1), ['d2', false, 'unsupported'])
+  c.decide('d3', { approval: card.id, allow: true })
+  assert.deepEqual(await r, { decision: { behavior: 'allow', updatedInput: plan } })
+
+  const questions = [
+    { question: 'Which?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue' }] },
+    { question: 'And?', header: 'More', multiSelect: true, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
+  ]
+  await c.check({ questions }, { decision: 'ask', reason: 'Answer questions?' }, { tool: 'AskUserQuestion', id: 'toolu_3' })
+  ;({ r } = c.ask({ questions }, 'AskUserQuestion'))
+  await settled()
+  const q = c.cards().at(-1)
+  assert.deepEqual(q.questions, [
+    { question: 'Which?', header: 'Colour', multi: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: '' }] },
+    { question: 'And?', header: 'More', multi: true, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
+  ])
+  for (const [i, answers] of [{ 'Which?': ['Red', 'Blue'], 'And?': ['A'] }, { 'Which?': ['Red'] }, { 'Which?': [' '], 'And?': ['A'] }].entries()) {
+    c.decide('bad' + i, { question: q.id, answers })
+    await settled()
+    assert.deepEqual(c.outcomes().at(-1), ['bad' + i, false, 'invalid'])
+  }
+  c.decide('d4', { question: q.id, answers: { 'Which?': ['my own'], 'And?': ['A', 'B'] } })
+  assert.deepEqual(await r, { decision: { behavior: 'allow', updatedInput: { questions, answers: { 'Which?': 'my own', 'And?': 'A, B' } } } })
+  await settled()
+  assert.deepEqual(c.outcomes().filter(o => o[0][0] === 'd' || o[0] === 'x'), [['d1', true, undefined], ['x', false, 'gone'], ['d2', false, 'unsupported'], ['d3', true, undefined], ['d4', true, undefined]])
+  assert.deepEqual(c.cards().at(-1).answers, { 'Which?': ['my own'], 'And?': ['A', 'B'] })
+})
+
+test('an answer for another card, or of another kind, is refused', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  const { r, terminal } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  c.decide('a', { question: card.id, answers: { x: ['y'] } })
+  c.decide('b', { approval: 'toolu_1', allow: true })
+  c.decide('c', { approval: card.id, allow: true }, 2)
+  await settled()
+  assert.deepEqual(c.outcomes(), [['a', false, 'gone'], ['b', false, 'gone'], ['c', false, 'gone']])
+  terminal()
+  await r
+})
+
+// Planted: a call too large to show whole, one nested too deep, and a plan too long.
+test('what cannot be shown whole is offered with no Allow', { timeout: 10000 }, async () => {
+  const c = await asking()
+  let deep = 1
+  for (let i = 0; i < 40; i++) deep = { a: deep }
+  for (const [tool, input] of [['Bash', { command: 'x'.repeat(70000) }], ['mcp__x__y', { deep }], ['ExitPlanMode', { plan: 'p'.repeat(140000) }]]) {
+    await c.check(input, undefined, { tool })
+    const { r } = c.ask(input, tool)
+    await settled()
+    const card = c.cards().at(-1)
+    assert.deepEqual([card.choices, card.cut, card.plan], [['deny'], true, undefined])
+    assert.ok(tool === 'ExitPlanMode' || card.input === undefined)
+    c.decide('allow-' + tool, { approval: card.id, allow: true })
+    await settled()
+    assert.deepEqual(c.outcomes().at(-1), ['allow-' + tool, false, 'unsupported'])
+    c.decide('deny-' + tool, { approval: card.id, allow: false })
+    assert.deepEqual(await r, { decision: { behavior: 'deny', message: 'The user refused this.' } })
+  }
+})
+
+test('a card goes with its link, and a link made later is not offered it', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  const { r } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  c.hear({ t: 'unlinked' })
+  // The terminal's dialog alone answers it now.
+  assert.deepEqual(await r, {})
+  assert.equal(c.released, 1)
+  c.sent.length = 0
+  await c.link(2)
+  assert.deepEqual(c.cards(), [])
+  c.decide('d', { approval: card.id, allow: true })
+  await settled()
+  assert.deepEqual(c.outcomes(), [['d', false, 'gone']])
+})
+
+test('with no link, or one that hangs, Claude asks in the terminal as ever', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  c.hear({ t: 'unlinked' })
+  await settled()
+  assert.deepEqual(await c.ask().r, {})
+  assert.equal(c.holds, 0)
+  // A helper that takes nothing: the card waits for it, the dialog does not.
+  const h = await asking({ hung: true })
+  await h.check()
+  const { r, terminal } = h.ask()
+  await settled()
+  terminal()
+  assert.deepEqual(await r, {})
+})
+
+test('another hook’s answer stands', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  const next = async () => ({ decision: { behavior: 'deny', message: 'no' } })
+  next.signal = new AbortController().signal
+  assert.deepEqual(await c.hooks['classic.PermissionRequest'](c.$, { tool_name: 'Bash', tool_input: CMD }, next), { decision: { behavior: 'deny', message: 'no' } })
+  assert.deepEqual(c.cards(), [])
+})
+
+test('a card’s id is of this loading of the mod alone', { timeout: 10000 }, async () => {
+  const ids = []
+  for (let i = 0; i < 2; i++) {
+    // Two Claudes, or one reloaded, each with the first card of its first link.
+    const c = await asking()
+    await c.check()
+    const { r, terminal } = c.ask()
+    await settled()
+    ids.push(c.cards()[0].id)
+    terminal()
+    await r
+  }
+  assert.match(ids[0], /^ask-[0-9a-f]{16}-1$/)
+  assert.notEqual(ids[0], ids[1])
+})
+
+test('a call that runs takes its card with it, and a late answer is refused', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  // The terminal allowed it, and the hook was not let go.
+  const { r } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  await c.run('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', ...CMD }, { text: 'ok' })
+  assert.deepEqual(await r, {})
+  assert.equal(c.released, 1)
+  assert.deepEqual(c.cards().map(e => e.state), ['open', 'gone'])
+  c.decide('late', { approval: card.id, allow: false })
+  await settled()
+  assert.deepEqual(c.outcomes(), [['late', false, 'gone']])
+})
+
+test('a card waits for Lem only so long', { timeout: 10000 }, async () => {
+  const c = await asking({ fast: true })
+  await c.check()
+  const { r } = c.ask()
+  // Nothing answers, and no dialog may be there to.
+  assert.deepEqual(await r, {})
+  assert.deepEqual(c.cards().map(e => e.state), ['open', 'gone'])
+  assert.equal(c.released, 1)
+})
+
+test('Claude’s let-go counts even when it comes as Lem answers', { timeout: 10000 }, async () => {
+  // Let go before the hook began.
+  const c = await asking()
+  await c.check()
+  const gone = new AbortController()
+  gone.abort()
+  const first = c.ask(CMD, 'Bash', gone.signal)
+  assert.deepEqual(await first.r, {})
+  // Let go as Lem's answer comes, its word on it still on the way.
+  await c.check()
+  let late = false
+  const signal = { get aborted() { return late }, addEventListener() {} }
+  const { r } = c.ask(CMD, 'Bash', signal)
+  await settled()
+  const card = c.cards().at(-1)
+  late = true
+  c.decide('d', { approval: card.id, allow: true })
+  assert.deepEqual(await r, {})
+  await settled()
+  assert.deepEqual(c.outcomes(), [['d', false, 'gone']])
+})
+
+test('no card before the conversation was sent whole', { timeout: 10000 }, async () => {
+  const c = await claude()
+  await c.start()
+  let read
+  c.reading = new Promise(r => { read = r })
+  await c.link()
+  await c.run('tool.check', { tool: 'Bash', input: CMD, tool_use_id: 'toolu_1', approver: 'person' }, { decision: 'ask', reason: '' })
+  const next = async () => ({})
+  next.signal = new AbortController().signal
+  assert.deepEqual(await c.hooks['classic.PermissionRequest'](c.$, { tool_name: 'Bash', tool_input: CMD }, next), {})
+  assert.equal(c.holds, 0)
+  read()
+})
+
+test('a question asked in a form past its bounds, a plan with nothing to read, a name too long: the terminal’s', { timeout: 10000 }, async () => {
+  const c = await asking()
+  const o = (label, description) => ({ label, description })
+  const q = (question, options = [o('A', ''), o('B', '')], header = 'H') => ({ question, header, multiSelect: false, options })
+  const forms = [
+    ['questions', Array.from({ length: 17 }, (_, i) => q('Q' + i))],
+    ['options', [q('Q', Array.from({ length: 33 }, (_, i) => o('o' + i, '')))]],
+    ['twice', [q('Q'), q('Q')]],
+    ['empty label', [q('Q', [o('', '')])]],
+    ['long field', [q('Q'.repeat(4097))]],
+    ['no options', [q('Q', [])]],
+  ]
+  for (const [, questions] of forms) {
+    await c.check({ questions }, undefined, { tool: 'AskUserQuestion' })
+    assert.deepEqual(await c.ask({ questions }, 'AskUserQuestion').r, {})
+  }
+  for (const [tool, input] of [['ExitPlanMode', { planFilePath: '/p.md' }], ['ExitPlanMode', { plan: 7 }], ['é'.repeat(129), { x: 1 }]]) {
+    await c.check(input, undefined, { tool })
+    assert.deepEqual(await c.ask(input, tool).r, {})
+  }
+  assert.deepEqual(c.cards(), [])
+  assert.equal(c.holds, 0)
+  // Within them, a card.
+  await c.check({ x: 1 }, undefined, { tool: 'é'.repeat(128) })
+  const { r, terminal } = c.ask({ x: 1 }, 'é'.repeat(128))
+  await settled()
+  assert.equal(c.cards().length, 1)
+  terminal()
+  await r
+})
+
+test('with no way to hold, a card still takes Lem’s answer', { timeout: 10000 }, async () => {
+  const c = await asking({ noHold: true })
+  await c.check()
+  const { r } = c.ask()
+  await settled()
+  c.decide('d', { approval: c.cards()[0].id, allow: false })
+  assert.deepEqual(await r, { decision: { behavior: 'deny', message: 'The user refused this.' } })
+})
+
+// Two layers keep a card to its link: unbind closes it as the link changes, and decide asks again.
+test('a link made at once after another is not given the other’s card', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.check()
+  const { r } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  c.hear({ t: 'linked', n: 2 })
+  c.decide('d', { approval: card.id, allow: true })
+  await settled()
+  assert.deepEqual(c.outcomes(), [['d', false, 'gone']])
+  assert.deepEqual(await r, {})
+})
+
+// Planted: the terminal's Yes, which Claude does not always tell the hook of.
+test('once Claude no longer waits for the person, the card goes', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.run('session.state', { status: 'waiting', waitingFor: 'permission' })
+  await c.check()
+  const { r } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  await c.run('session.state', { status: 'busy' })
+  assert.deepEqual(await r, {})
+  assert.deepEqual(c.cards().map(e => e.state), ['open', 'gone'])
+  c.decide('late', { approval: card.id, allow: false })
+  await settled()
+  assert.deepEqual(c.outcomes(), [['late', false, 'gone']])
+  // Lem's own answer is not undone as Claude goes on with it.
+  await c.run('session.state', { status: 'waiting', waitingFor: 'permission' })
+  await c.check()
+  const second = c.ask()
+  await settled()
+  c.decide('mine', { approval: c.cards().at(-1).id, allow: true })
+  assert.deepEqual(await second.r, { decision: { behavior: 'allow' } })
+  await c.run('session.state', { status: 'busy' })
+  await settled()
+  assert.deepEqual(c.cards().at(-1).state, 'allowed')
+})
+
+test('with no random source there are no cards, and the rest goes on', { timeout: 10000 }, async () => {
+  const random = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true })
+  let c
+  try {
+    c = await asking()
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', random)
+  }
+  await c.check()
+  assert.deepEqual(await c.ask().r, {})
+  assert.deepEqual(c.cards(), [])
+  assert.equal(c.holds, 0)
+  c.do('m1', 'send', 'hello')
+  await settled()
+  assert.deepEqual(c.submitted.map(a => a.text), ['hello'])
+})
+
+for (const refused of ['tool.check', 'classic.PermissionRequest']) {
+  test(`a Claude Code that refuses ${refused} gets no cards, and the rest goes on`, { timeout: 10000 }, async () => {
+    const c = await asking({ refuse: [refused] })
+    assert.equal(c.hooks[refused], undefined)
+    if (c.hooks['tool.check']) await c.check()
+    if (c.hooks['classic.PermissionRequest']) assert.deepEqual(await c.ask().r, {})
+    assert.deepEqual(c.cards(), [])
+    await c.run('tool.call', { tool: 'Bash', tool_use_id: 'toolu_9', input: { command: 'ls' } }, { text: 'ok' })
+    assert.ok(c.events().some(e => e.kind === 'tool' && e.id === 'toolu_9'))
+    c.do('m1', 'send', 'hello')
+    await settled()
+    assert.deepEqual(c.submitted.map(a => a.text), ['hello'])
+  })
+}
+
+test('a conversation read again after the person answered there closes the card', { timeout: 10000 }, async () => {
+  const c = await asking()
+  await c.run('session.state', { status: 'waiting', waitingFor: 'permission' })
+  await c.check()
+  const { r } = c.ask()
+  await settled()
+  const [card] = c.cards()
+  assert.equal(card.state, 'open')
+  // Claude moved on and only its state, read at the next start, says so.
+  c.state = { status: 'busy' }
+  c.sent.length = 0
+  c.hooks['session.load'](c.$, {}, async x => x)
+  const late = new Promise(f => setTimeout(() => f('still open'), 500))
+  assert.deepEqual(await Promise.race([r, late]), {})
+  await settled()
+  // The conversation sent again does not offer it.
+  assert.ok(c.sent.some(m => m.t === 'begin'))
+  assert.deepEqual(c.cards().filter(e => e.id === card.id && e.state === 'open'), [])
 })

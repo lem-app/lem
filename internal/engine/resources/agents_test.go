@@ -213,6 +213,46 @@ func TestAgentActionIsAskedForEachTime(t *testing.T) {
 	}
 }
 
+// Planted: a guest who may type sends decide from a page that offers it whatever it is told. Only
+// the terminal's owner decides: the guest is refused, before anything of the session is looked at,
+// and is never told that the session decides.
+func TestAgentOnlyTheOwnerDecides(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	if o := e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace"); o.State != resource.OpSucceeded {
+		t.Fatal(o.Error)
+	}
+	guestTypes(e, shrA, id)
+	for name, c := range map[string]struct {
+		l    *fakeLease
+		code string
+	}{
+		"the guest": {e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach), "unsupported"},
+		// No agent runs: nothing for the owner to answer.
+		"the owner": {e.lease(trm(id), protocol.ActTerminalAttach), "gone"},
+	} {
+		p, err := e.m.openAgent(c.l, trm(id), "", 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := p.Next(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if err := p.Do([]byte(`{"do":"decide","id":"d1","epoch":"0000000000000000","approval":"a1","allow":true}`)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		line, err := p.Next()
+		if want := `{"kind":"outcome","re":"d1","ok":false,"code":"` + c.code + `"}` + "\n"; err != nil || string(line) != want {
+			t.Errorf("%s: %s, %v", name, line, err)
+		}
+		p.Close()
+	}
+}
+
 type whoseIs struct {
 	provider.TerminalProvider
 	id  string

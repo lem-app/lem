@@ -141,8 +141,8 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 	if err != nil {
 		return nil, err
 	}
-	// Only the owner is told the session takes files; each action that names some is asked anew.
-	sub := m.agents.SubscribeAttach(ref.ID, epoch, seq, m.attachments(l, ref), g.Principal == m.cfg.Owner && g.Via == "")
+	// Only the owner is told the session takes files or decisions; each action is asked anew.
+	sub := m.agents.SubscribeAttach(ref.ID, epoch, seq, m.attachments(l, ref), m.ownsTerminal(g))
 	leave := func() {}
 	if g.Principal != m.cfg.Owner {
 		if err := m.joinAgent(ref.ID, g.Principal.Subject, sub); err != nil {
@@ -184,9 +184,16 @@ func (p *AgentPage) Do(line []byte) error {
 	if !p.m.agentView() {
 		return resource.NotFound()
 	}
-	if g, err := p.m.admitAgent(p.l, p.ref); err != nil {
+	g, err := p.m.admitAgent(p.l, p.ref)
+	if err != nil {
 		p.m.logAdmission(g, protocol.ActTerminalAttach, p.ref, err)
 		return err
 	}
-	return p.Sub.Do(line)
+	return p.Sub.DoAs(line, p.m.ownsTerminal(g))
+}
+
+// ownsTerminal says whether grant g is the owner's own, not a share: only the owner answers what
+// an agent asks, as only the owner could at the terminal itself before a guest came.
+func (m *Manager) ownsTerminal(g protocol.Grant) bool {
+	return g.Principal == m.cfg.Owner && g.Via == ""
 }

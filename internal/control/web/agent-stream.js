@@ -383,7 +383,9 @@ export class AgentStream {
         // Never counted: another page of this terminal, or this one before a reload, would count the
         // same, and the engine resets a stream that uses an id again.
         const id = [...this.random()].map((n) => n.toString(16).padStart(8, '0')).join('');
-        const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id, epoch: this.epoch })}\n`);
+        // An action may name the epoch it was meant for: what was in sight when it was pressed.
+        const epoch = typeof action.epoch === 'string' ? action.epoch : this.epoch;
+        const bytes = new TextEncoder().encode(`${JSON.stringify({ ...action, id, epoch })}\n`);
         if (bytes.byteLength > AGENT.action) return no('invalid');
         const frames = [];
         for (let at = 0; at < bytes.byteLength; at += SWSP_CHUNK_SIZE) frames.push([FLAG_DAT, bytes.slice(at, at + SWSP_CHUNK_SIZE)]);

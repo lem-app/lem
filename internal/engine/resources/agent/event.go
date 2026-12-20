@@ -37,6 +37,11 @@ const (
 	// The most commands, and models or modes, a session says it has.
 	maxCommands = wire.MaxAgentCommands
 	maxChoices  = wire.MaxAgentChoices
+	// Of one card: its questions, the choices of each, the answers to one.
+	maxQuestions = 16
+	maxOptions   = 32
+	// How deep a call's arguments may be nested and still be shown, and so be allowed.
+	maxDepth = wire.MaxAgentDepth
 	// What an item costs beside its texts.
 	itemCost = 512
 )
@@ -79,6 +84,16 @@ type Event struct {
 	Commands *[]Command `json:"commands,omitempty"`
 	Models   *[]Choice  `json:"models,omitempty"`
 	Modes    *[]Choice  `json:"modes,omitempty"`
+
+	// question, approval: what the agent waits for a person to answer, about the call of tool
+	// Tool, and who answered it.
+	Tool      string              `json:"tool,omitempty"`
+	Questions []Question          `json:"questions,omitempty"`
+	Answers   map[string][]string `json:"answers,omitempty"`
+	Reason    *string             `json:"reason,omitempty"`
+	Plan      *string             `json:"plan,omitempty"`
+	Choices   []string            `json:"choices,omitempty"`
+	By        string              `json:"by,omitempty"`
 }
 
 // Context is how much of its context window the session's last request used, in tokens.
@@ -100,6 +115,19 @@ type Command struct {
 type Choice struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
+}
+
+// Question is one of the questions an agent asks, with the choices it offers.
+type Question struct {
+	Question string   `json:"question"`
+	Header   string   `json:"header"`
+	Multi    bool     `json:"multi"`
+	Options  []Option `json:"options"`
+}
+
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
 }
 
 type Queued struct {
@@ -255,6 +283,19 @@ func (e *Event) check() error {
 		if e.Patch != nil && len(e.Patch) == 0 || patchSize(e.Patch) > maxPatch {
 			e.Patch, e.Cut = nil, true
 		}
+	case "question":
+		rest.ID, rest.At, rest.Tool, rest.State, rest.Questions, rest.Answers, rest.By = "", 0, "", "", nil, nil, ""
+		ok = validID(e.ID) && validID(e.Tool) && oneOf(e.State, "open", "answered", "gone") && e.questionsOK() &&
+			(e.Answers == nil || e.State == "answered" && e.answersOK(e.Answers)) && oneOf(e.By, "", "terminal", "lem")
+	case "approval":
+		rest.ID, rest.At, rest.Tool, rest.Name, rest.Input, rest.Reason, rest.State, rest.Plan, rest.Choices, rest.By, rest.Cut =
+			"", 0, "", "", nil, nil, "", nil, nil, "", false
+		ok = validID(e.ID) && validID(e.Tool) && e.Name != "" && len(e.Name) <= maxName && e.Reason != nil &&
+			(e.Input != nil || e.Cut) && oneOf(e.State, "open", "allowed", "denied", "gone") && oneOf(e.By, "", "terminal", "lem") &&
+			choicesOK(e.Choices)
+		if ok {
+			e.whole()
+		}
 	case "state":
 		rest.Status, rest.WaitingFor, rest.Model, rest.Mode, rest.Context, rest.Queue = "", "", "", "", nil, nil
 		ok = oneOf(e.Status, "idle", "busy", "waiting") && len(e.Model) <= maxName && len(e.Mode) <= maxName &&
@@ -293,7 +334,8 @@ func (e *Event) empty() bool {
 	return e.Kind == "" && e.Seq == 0 && e.ID == "" && e.At == 0 && e.Role == "" && e.Text == nil && e.Done == nil &&
 		e.Source == "" && e.Name == "" && e.Input == nil && e.State == "" && e.Patch == nil && e.Agent == "" && !e.Cut &&
 		e.Status == "" && e.WaitingFor == "" && e.Model == "" && e.Mode == "" && e.Context == nil && e.Queue == nil &&
-		e.Commands == nil && e.Models == nil && e.Modes == nil
+		e.Commands == nil && e.Models == nil && e.Modes == nil &&
+		e.Tool == "" && e.Questions == nil && e.Answers == nil && e.Reason == nil && e.Plan == nil && e.Choices == nil && e.By == ""
 }
 
 // What the number the engine gives an event adds to its line, at most.
@@ -312,6 +354,99 @@ func ptrList[T any](p *[]T) []T {
 		return nil
 	}
 	return *p
+}
+
+// whole makes an approval one that can be allowed only as it is shown: all of the call and of its
+// plan, or neither.
+func (e *Event) whole() {
+	if t, cut := cutText(*e.Reason, maxField); cut {
+		e.Reason = &t
+	}
+	if len(e.Input) > maxInput || depth(e.Input) > maxDepth {
+		e.Input, e.Cut = nil, true
+	}
+	if e.Plan != nil && len(*e.Plan) > maxText {
+		e.Plan, e.Cut = nil, true
+	}
+	if e.Cut {
+		e.Choices = []string{"deny"}
+	}
+}
+
+func choicesOK(cs []string) bool {
+	if len(cs) == 0 || len(cs) > 2 || len(cs) == 2 && cs[0] == cs[1] {
+		return false
+	}
+	for _, c := range cs {
+		if !oneOf(c, "allow", "deny") {
+			return false
+		}
+	}
+	return true
+}
+
+// depth is how deeply JSON b nests its arrays and objects.
+func depth(b []byte) int {
+	most, d, quoted, escaped := 0, 0, false, false
+	for _, c := range b {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted:
+			escaped = c == '\\'
+			quoted = c != '"'
+		case c == '"':
+			quoted = true
+		case c == '{' || c == '[':
+			if d++; d > most {
+				most = d
+			}
+		case c == '}' || c == ']':
+			d--
+		}
+	}
+	return most
+}
+
+func (e *Event) questionsOK() bool {
+	if len(e.Questions) == 0 || len(e.Questions) > maxQuestions {
+		return false
+	}
+	asked := map[string]bool{}
+	for _, q := range e.Questions {
+		// Answers are keyed by the question's words.
+		if q.Question == "" || asked[q.Question] || len(q.Question) > maxField || len(q.Header) > maxField ||
+			len(q.Options) == 0 || len(q.Options) > maxOptions {
+			return false
+		}
+		asked[q.Question] = true
+		for _, o := range q.Options {
+			if o.Label == "" || len(o.Label) > maxField || len(o.Description) > maxField {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// answersOK says whether answers answer each of e's questions, and only those: one choice, or the
+// person's own words, for a question of one; as many as it has for one of many.
+func (e *Event) answersOK(answers map[string][]string) bool {
+	if len(answers) != len(e.Questions) {
+		return false
+	}
+	for _, q := range e.Questions {
+		a := answers[q.Question]
+		if len(a) == 0 || !q.Multi && len(a) > 1 || len(a) > len(q.Options)+1 {
+			return false
+		}
+		for _, s := range a {
+			if strings.TrimSpace(s) == "" || len(s) > maxField {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func patchSize(p Patch) int {

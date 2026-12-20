@@ -115,7 +115,7 @@ func TestActionsRefused(t *testing.T) {
 		{`"text":"x",` + full, "invalid"},
 		{`"do":7,"text":"x",` + full, "invalid"},
 		{`"do":"fly",` + full, "unsupported"},
-		{`"do":"decide","x":1}`, "unsupported"},
+		{`"do":"set","x":1}`, "unsupported"},
 		{`"do":"send",` + full, "invalid"},
 		{`"do":"send","text":null,` + full, "invalid"},
 		{`"do":"send","text":" \n\u0007 ",` + full, "invalid"},

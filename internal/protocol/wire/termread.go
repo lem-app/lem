@@ -28,6 +28,8 @@ const (
 	MaxAgentSession = 8 << 20
 	MaxAgentItems   = 4000
 	MaxAgentBehind  = 4 << 20
+	// How deeply an approval's call may nest and still be shown whole, and so be allowed.
+	MaxAgentDepth = 32
 	// One action of a page's, and how many may wait for their outcome.
 	MaxAgentAction = 256 << 10
 	MaxAgentWaits  = 32

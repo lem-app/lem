@@ -28,7 +28,7 @@ const MAX_HISTORY_EVENTS = 4000
 const MAX_LINE = 1024 * 1024
 // What stands in a conversation for a message that was not for it.
 const LATE = '[A message from Lem was left out: it was for the conversation before this one]'
-const CAN = ['send', 'queue', 'interrupt', 'attach']
+const CAN = ['send', 'queue', 'interrupt', 'attach', 'decide']
 const MAX_QUEUED = 32
 // A helper says it is alive every 10 s: one that is silent for five of these looks hangs.
 const LOOK = 10000
@@ -181,6 +181,7 @@ async function helper($) {
   child = null
   opening = false
   link = 0
+  quiet(unbind)
   drop()
   if (wake) wake()
   // It ends by itself where there can be no link; otherwise it was killed, or is not there.
@@ -193,11 +194,13 @@ async function helper($) {
 function heard($, m) {
   if (m.t === 'linked') {
     link = m.n
+    quiet(unbind)
     tries = 0
     return begin($)
   }
   if (m.t === 'unlinked') {
     link = 0
+    quiet(unbind)
     drop()
   }
   if (m.t === 'alive') silent = 0
@@ -209,7 +212,7 @@ function heard($, m) {
 // act does one thing, once, and says how it ended: ok only when Claude has taken it. Nothing here
 // is tried again.
 async function act($, { conv, do: a }) {
-  const code = conv !== conversation ? 'gone' : a.do === 'interrupt' ? await interrupt($) : await submit($, a)
+  const code = conv !== conversation ? 'gone' : a.do === 'interrupt' ? await interrupt($) : a.do === 'decide' ? await decide(a) : await submit($, a)
   if (code !== null) send({ t: 'outcome', re: a.id, ok: code === undefined, code })
 }
 
@@ -313,7 +316,12 @@ async function begin($) {
   if (my !== run || !link) return
   // What a hook heard while all this was read is newer.
   if (state === before) {
-    if (info && info.state) state = stateOf(info.state)
+    if (info && info.state) {
+      const was = state.status
+      state = stateOf(info.state)
+      // Moved on while this was read: the person answered there.
+      if (was === 'waiting' && state.status !== 'waiting') quiet(answeredThere)
+    }
     if (typeof model === 'string') state.model = model.slice(0, 80)
   }
   const said = new Set()
@@ -624,7 +632,253 @@ function contextOf(usage) {
   return { used: c.tokens, max: c.window }
 }
 
+// --- what Claude asks the person: approvals and questions ---
+//
+// Claude opens its own dialog in the terminal and, beside it, asks the PermissionRequest hooks;
+// whichever answers first counts, and the other is let go: a person at the terminal goes on as
+// if Lem were not there. A card is offered only there, so only for what Claude puts to a person:
+// what it allows or refuses by itself, or leaves to auto mode's classifier, makes none. Each card
+// is the link's that made it, and goes with it.
+
+const QUESTION = 'AskUserQuestion'
+const PLAN = 'ExitPlanMode'
+// Claude lets a hook go once it has spent its own budget (40 s on the builds seen, as little as
+// 10 s on others), and a process's wait is not counted in it. The dialog in the terminal stays
+// either way.
+const HOLD = ['/bin/cat']
+// How long a card waits for Lem at most. A request with no dialog in the terminal, as one of a
+// subagent in the background, cannot be told from the event: past this it is left to Claude.
+const MAX_HOLD = 10 * 60 * 1000
+const MAX_FIELD = 4096
+const MAX_DEPTH = 32
+const MAX_QUESTIONS = 16
+const MAX_OPTIONS = 32
+const MAX_ASKING = 64
+const REFUSED = 'The user refused this.'
+
+// What Claude's own check put to a person, by the call: a PermissionRequest names none.
+const asking = new Map()
+// The cards offered and not yet answered, by their own id.
+const cards = new Map()
+let made = 0
+// Of this loading of the mod alone: an id another Claude, or this one before a reload, gave a card
+// never names one of these. Without a random source there are no cards.
+const TOKEN = (() => {
+  try {
+    const b = globalThis.crypto.getRandomValues(new Uint8Array(8))
+    return Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
+  }
+})()
+
+function callKey(toolName, input) {
+  return toolName + '\n' + JSON.stringify(input)
+}
+
+function noteAsk(e, d) {
+  if (!d || d.decision !== 'ask' || e.approver !== 'person' || typeof e.tool_use_id !== 'string') return
+  const key = callKey(e.tool, e.input)
+  // The newest is the one asked next.
+  asking.delete(key)
+  asking.set(key, { id: e.tool_use_id, reason: typeof d.reason === 'string' ? d.reason : '' })
+  if (asking.size > MAX_ASKING) asking.delete(asking.keys().next().value)
+}
+
+// asked forgets a call once it has run or been refused.
+function asked(id) {
+  for (const [key, a] of asking) if (a.id === id) asking.delete(key)
+}
+
+// offer makes the card for what Claude is about to ask in the terminal, or null where there is
+// none to make: no link, a call its check did not put to a person, or one of no known form.
+function offer(e) {
+  if (!link || !live || !TOKEN) return null
+  const key = callKey(e.tool_name, e.tool_input)
+  const call = asking.get(key)
+  if (!call) return null
+  asking.delete(key)
+  const id = `ask-${TOKEN}-${++made}`
+  const event = e.tool_name === QUESTION ? questionCard(id, call, e.tool_input) : approvalCard(id, call, e.tool_name, e.tool_input)
+  if (!event) return null
+  const card = { id, link, call: call.id, input: e.tool_input, event, done: false, settled: false }
+  // Answered once: by the first of Lem, the terminal and the link's end.
+  card.answer = new Promise(r => { card.settle = v => !card.settled && ((card.settled = true), r(v), true) })
+  cards.set(id, card)
+  item(event)
+  return card
+}
+
+function questionCard(id, call, input) {
+  const from = input && Array.isArray(input.questions) ? input.questions : []
+  if (!from.length || from.length > MAX_QUESTIONS) return null
+  const seen = new Set()
+  const questions = []
+  for (const q of from) {
+    const options = q && Array.isArray(q.options) ? q.options : []
+    if (!q || !field(q.question) || seen.has(q.question) || (q.header !== undefined && !field(q.header, true)) || !options.length ||
+      options.length > MAX_OPTIONS || !options.every(o => o && field(o.label) && (o.description === undefined || field(o.description, true)))) return null
+    seen.add(q.question)
+    questions.push({ question: q.question, header: q.header || '', multi: q.multiSelect === true, options: options.map(o => ({ label: o.label, description: o.description || '' })) })
+  }
+  return { kind: 'question', id, tool: name(call.id), state: 'open', questions }
+}
+
+function field(s, empty) {
+  return typeof s === 'string' && (empty || s !== '') && bytes(s) <= MAX_FIELD
+}
+
+// An approval is offered with Allow only when all of it is shown: its whole call, the plan in it
+// included. A plan too long for that is still shown, to its bound, with Deny alone.
+function approvalCard(id, call, toolName, input) {
+  if (typeof toolName !== 'string' || !toolName || bytes(toolName) > 256) return null
+  const text = JSON.stringify(input)
+  const whole = text !== undefined && bytes(text) <= MAX_INPUT && depthOf(input) <= MAX_DEPTH
+  const plan = toolName === PLAN && input && typeof input.plan === 'string' ? input.plan : undefined
+  // A plan to approve that is not there to be read is left to the terminal.
+  if (toolName === PLAN && plan === undefined) return null
+  const planWhole = plan === undefined || bytes(plan) <= MAX_TEXT
+  const cut = !whole || !planWhole
+  return {
+    kind: 'approval', id, tool: name(call.id), name: toolName, input: whole ? input : undefined, reason: call.reason.slice(0, MAX_FIELD),
+    state: 'open', plan: planWhole ? plan : undefined, choices: cut ? ['deny'] : ['allow', 'deny'], cut: cut || undefined,
+  }
+}
+
+// How deep a value nests its arrays and objects, counted no further than past the bound.
+function depthOf(v, d = 0) {
+  if (d > MAX_DEPTH || v === null || typeof v !== 'object') return d
+  let most = d + 1
+  for (const x of Object.values(v)) most = Math.max(most, depthOf(x, d + 1))
+  return most
+}
+
+// held waits for the card's answer while the terminal's dialog is open, and is what the hook
+// returns: Lem's answer, or none once the terminal answered, the link went, or Claude let the hook
+// go.
+async function held($, card, signal) {
+  let hold = null
+  try {
+    if (signal) {
+      if (signal.aborted) card.settle(null)
+      signal.addEventListener('abort', () => card.settle(null))
+    }
+    try {
+      hold = await $.process.open({ argv: HOLD })
+      $.process.read({ token: hold.token }).catch(() => {})
+    } catch {
+      // The hook then has its own budget, and the terminal's dialog the rest.
+    }
+    $.clock.after(MAX_HOLD, () => card.settle(null))
+    const answer = await card.answer
+    // Claude takes no answer from a hook it has let go.
+    const taken = answer !== null && !(signal && signal.aborted)
+    if (answer) answer.taken(taken)
+    closeCard(card, taken ? answer.shown : { state: 'gone' })
+    return taken ? answer.decision : null
+  } catch {
+    closeCard(card, { state: 'gone' })
+    return null
+  } finally {
+    if (hold) $.process.close({ token: hold.token }).catch(() => {})
+  }
+}
+
+function closeCard(card, how) {
+  if (card.done) return
+  card.done = true
+  cards.delete(card.id)
+  item({ ...card.event, ...how })
+  // Its call's result says the rest; a link made later is not offered it.
+  recent.delete(card.id)
+}
+
+// answeredThere lets go of every open card once Claude no longer waits for the person: the
+// terminal's dialog was answered, and Claude does not always let the hook go when it is.
+function answeredThere() {
+  // One that Lem answered is closed as Claude takes that answer.
+  for (const card of [...cards.values()]) if (card.settle(null)) closeCard(card, { state: 'gone' })
+}
+
+// ran lets go of the cards of a call that ran, or was refused: past this none is asked.
+function ran(id) {
+  for (const card of [...cards.values()]) {
+    if (card.call !== id) continue
+    card.settle(null)
+    closeCard(card, { state: 'gone' })
+  }
+}
+
+// unbind lets go of the cards of a link that is no more: none of them can be answered from Lem,
+// and the terminal's dialogs go on.
+function unbind() {
+  for (const card of [...cards.values()]) {
+    if (card.link === link) continue
+    card.settle(null)
+    closeCard(card, { state: 'gone' })
+  }
+}
+
+// decide gives a card the owner's answer, once, and says whether Claude took it.
+async function decide(a) {
+  const kind = a.approval !== undefined ? 'approval' : 'question'
+  const card = cards.get(kind === 'approval' ? a.approval : a.question)
+  if (!card || card.settled || card.link !== link || card.event.kind !== kind) return 'gone'
+  let decision, shown
+  if (kind === 'approval') {
+    if ((a.allow && (a.comment !== undefined || !card.event.choices.includes('allow'))) || (!a.allow && !card.event.choices.includes('deny'))) return 'unsupported'
+    // A plan is approved by giving it back to Claude.
+    decision = a.allow ? { behavior: 'allow', ...(card.event.name === PLAN ? { updatedInput: card.input } : {}) } : { behavior: 'deny', message: a.comment || REFUSED }
+    shown = { state: a.allow ? 'allowed' : 'denied', by: 'lem' }
+  } else {
+    const answers = answersOf(card.event.questions, a.answers)
+    if (!answers) return 'invalid'
+    decision = { behavior: 'allow', updatedInput: { ...card.input, answers } }
+    shown = { state: 'answered', by: 'lem', answers: a.answers }
+  }
+  const taken = await new Promise(r => card.settle({ decision: { decision }, shown, taken: r }) || r(false))
+  return taken ? undefined : 'gone'
+}
+
+// Claude's form of the answers: one text a question, those of a question of many joined.
+function answersOf(questions, given) {
+  if (!given || typeof given !== 'object' || Object.keys(given).length !== questions.length) return null
+  const out = {}
+  for (const q of questions) {
+    const a = given[q.question]
+    if (!Array.isArray(a) || !a.length || (!q.multi && a.length > 1) || !a.every(s => typeof s === 'string' && s.trim())) return null
+    out[q.question] = a.join(', ')
+  }
+  return out
+}
+
 export function register(on) {
+  // A Claude Code without one of these two refuses it, and there are then no cards: the rest of
+  // the mod goes on.
+  try {
+    on('tool.check', async ($, e, next) => {
+      const d = await next(e)
+      quiet(() => noteAsk(e, d))
+      return d
+    })
+  } catch {
+    // Nothing is noted, so nothing is offered.
+  }
+
+  // Beside Claude's own dialog, never in its place: the terminal's answer ends this.
+  try {
+    on('classic.PermissionRequest', async ($, e, next) => {
+      const r = await next(e)
+      if (r && r.decision) return r
+      let card = null
+      quiet(() => { card = offer(e) })
+      if (!card) return r
+      return (await held($, card, next.signal)) || r
+    })
+  } catch {
+    // Asked in the terminal alone.
+  }
+
   on('session.start', ($, e, next) => {
     if (e.isInteractive && e.surface === 'terminal') $.clock.after(0, () => quiet(() => helper($)))
     return next(e)
@@ -645,8 +899,10 @@ export function register(on) {
 
   on('session.state', ($, e, next) => {
     quiet(() => {
+      const was = state.status
       state = stateOf(e)
       emit(state)
+      if (was === 'waiting' && state.status !== 'waiting') quiet(answeredThere)
     })
     return next(e)
   })
@@ -719,7 +975,9 @@ export function register(on) {
     const { tool: toolName, tool_use_id: id, agentId, requestMeta, consent, ...input } = e
     quiet(() => item(tool(id, toolName, input, 'running', whose(agentId))))
     const r = await next(e)
+    quiet(() => ran(id))
     quiet(() => settle(result(id, r)))
+    quiet(() => asked(id))
     return r
   })
 

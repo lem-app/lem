@@ -9,8 +9,9 @@
 // U+FFFD, so a command reads as it would run.
 
 import { asTaken, createBox, isSent } from './agent-box.js';
+import { createDecide } from './agent-decide.js';
 import { AgentStream } from './agent-stream.js';
-import { markdown } from './markdown.js';
+import { MD, markdown } from './markdown.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
 // near, far: heights of the view, drawn ahead of what is in sight and taken away again past it.
@@ -123,11 +124,14 @@ function pretty(v) {
 }
 
 // A call's arguments as text, all of them but those named, which are shown some other way.
-export function inputText(input, but = []) {
+// quote: a text of more than one line in quotes, so that none of its lines can pass for another
+// member, where what is shown is what is allowed.
+export function inputText(input, but = [], quote = false) {
     if (input === null) return '';
     if (!isObject(input)) return pretty(input);
     const rest = Object.entries(input).filter(([k]) => !but.includes(k));
-    return rest.map(([k, v]) => `${k}: ${typeof v === 'string' ? v : pretty(v)}`).join('\n');
+    const text = (v) => (quote && /[\n\r\u2028\u2029]/.test(v) ? JSON.stringify(v) : v);
+    return rest.map(([k, v]) => `${text(k)}: ${typeof v === 'string' ? text(v) : pretty(v)}`).join('\n');
 }
 
 // Where the keys, the conversation and the terminal are: null where there is no session to show.
@@ -324,7 +328,13 @@ export class AgentView {
         this.askOpen = button('', 'Open terminal', () => this.peekTerminal());
         this.ask.append(askText, this.askOpen);
         this.boxEl = make('div', 'lem-agent-box');
-        this.pane.append(this.scroller, foot, this.ask, this.boxEl);
+        // What the agent asks lies on the box, where the eyes and the thumb are.
+        this.decide = createDecide({
+            act: (action) => this.stream.act(action),
+            body: (el, item) => this.approvalBody(el, item),
+            words: (el, text) => { el.textContent = proseText(text); },
+        });
+        this.pane.append(this.scroller, foot, this.ask, this.decide.element, this.boxEl);
         document.body.append(this.bar, this.pane);
 
         this.scroller.addEventListener('scroll', () => this.scrolled(), { passive: true });
@@ -351,6 +361,8 @@ export class AgentView {
             const v = window.visualViewport;
             const below = v ? Math.max(0, Math.round(innerHeight - v.offsetTop - v.height)) : 0;
             this.pane.style.setProperty('--lem-agent-below', `${below}px`);
+            // What is in sight above the keyboard: a question laid on the box stays within it.
+            this.pane.style.setProperty('--lem-agent-room', `${Math.round(v ? v.height : innerHeight)}px`);
         };
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);
@@ -595,6 +607,9 @@ export class AgentView {
         this.asked();
         if (!this.model.loading) this.soon();
         if (typeof what === 'string' && what !== 'link' && !this.model.loading) this.tellBox();
+        this.decide.update({ model: this.model, can: this.ended ? [] : this.model.can, epoch: this.stream.epoch });
+        // The card answered from the panel is not asked twice: in the conversation it is folded.
+        this.pane.classList.toggle('lem-agent-deciding', !this.decide.element.hidden);
     }
 
     othersType(on) {
@@ -1209,32 +1224,44 @@ export class AgentView {
         } else {
             const word = { open: '', allowed: 'Allowed: ', denied: 'Denied: ', gone: 'No longer asked: ' }[item.state];
             const command = item.name === 'Bash' ? member(item.input, 'command') : '';
-            const about = command !== '' ? member(item.input, 'description') : '';
-            const change = CHANGES.has(item.name);
-            const asks = item.plan !== null ? 'Go ahead with this plan?' : command !== '' ? 'Run this command?'
-                : change ? `${item.name === 'Write' ? 'Write' : 'Edit'} ${oneLine(shortPath(pathOf(item.input), cwd)) || 'a file'}?` : `Use ${oneLine(item.name, 80)}?`;
             if (item.state !== 'open') {
                 unit.el.append(make('div', 'lem-agent-answer', word + (item.plan !== null ? 'the plan' : command !== '' ? oneLine(command) : toolLabel(item, cwd))));
-            } else {
-                unit.el.append(make('div', 'lem-agent-asked', asks));
-                if (item.reason !== '') unit.el.append(make('div', 'lem-agent-cut', proseText(item.reason)));
-                const whole = (text) => unit.el.append(make('pre', 'lem-agent-pre', shownText(text)));
-                // All of the call is here, however it is drawn: what the drawing leaves out is
-                // in the members after it.
-                if (item.plan !== null) {
-                    const w = this.newWords();
-                    w.append(item.plan);
-                    unit.el.append(w.el);
-                } else if (command !== '') {
-                    if (about !== '') unit.el.append(make('div', 'lem-agent-cut', shownText(about)));
-                    whole(command);
-                }
-                const rest = inputText(item.input, item.plan !== null ? ['plan'] : command !== '' ? ['command', ...(about !== '' ? ['description'] : [])] : []);
-                if (rest !== '') whole(rest);
-                if (item.cut) unit.el.append(make('div', 'lem-agent-cut', CUT));
-            }
+            } else this.approvalBody(unit.el, item);
         }
         if (item.state === 'open') unit.el.append(button('lem-agent-answer-there', 'Answer in the terminal', () => this.peekTerminal()));
         if (inside && document.hasFocus()) this.scroller.focus({ preventScroll: true });
+    }
+
+    // What an open approval asks, all of it: here and where it is answered. Says whether all of it
+    // could be drawn.
+    approvalBody(el, item) {
+        const cwd = this.model.session?.cwd ?? '';
+        const command = item.name === 'Bash' ? member(item.input, 'command') : '';
+        const about = command !== '' ? member(item.input, 'description') : '';
+        const change = CHANGES.has(item.name);
+        const asks = item.plan !== null ? 'Go ahead with this plan?' : command !== '' ? 'Run this command?'
+            : change ? `${item.name === 'Write' ? 'Write' : 'Edit'} ${oneLine(shortPath(pathOf(item.input), cwd)) || 'a file'}?` : `Use ${oneLine(item.name, 80)}?`;
+        el.append(make('div', 'lem-agent-asked', asks));
+        if (item.reason !== '') el.append(make('div', 'lem-agent-cut', proseText(item.reason)));
+        const whole = (text) => el.append(make('pre', 'lem-agent-pre', shownText(text)));
+        // The heading has a name's beginning only.
+        if (item.plan === null && command === '' && !change && oneLine(item.name, 80) !== item.name) whole(item.name);
+        let drawn = true;
+        // All of the call is here, however it is drawn: what the drawing leaves out is in the
+        // members after it.
+        if (item.plan !== null) {
+            const w = this.newWords();
+            w.append(item.plan);
+            el.append(w.el);
+            // The renderer shortens a line past its bound without saying so.
+            drawn = !w.cut && !item.plan.split(/\r?\n/).some((l) => l.length > MD.line);
+        } else if (command !== '') {
+            if (about !== '') el.append(make('div', 'lem-agent-cut', shownText(about)));
+            whole(command);
+        }
+        const rest = inputText(item.input, item.plan !== null ? ['plan'] : command !== '' ? ['command', ...(about !== '' ? ['description'] : [])] : [], true);
+        if (rest !== '') whole(rest);
+        if (item.cut || !drawn) el.append(make('div', 'lem-agent-cut', CUT));
+        return drawn;
     }
 }

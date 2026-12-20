@@ -172,16 +172,18 @@ func (t *terminal) restart(s *session) {
 
 // snapshot is what a page is sent first: everything, or what changed since it was sent seq of
 // the same epoch. Its lines are still to be encoded, so that a long session neither holds the
-// hub up nor is in memory once more for every page that opens it.
+// hub up nor is in memory once more for every page that opens it. A page that is not the
+// owner's is not told that the session takes decisions: it does not, from that page.
 func (sub *Sub) snapshot(s *session, epoch string, seq uint64) []any {
 	st := start{Kind: "start", Can: []string{}, Epoch: "0000000000000000"}
 	if s == nil {
 		return []any{st, Event{Kind: "ready"}}
 	}
 	st.Epoch, st.Cut, st.Session = s.epoch, s.cut, &s.who
-	// Only a page that may send files is told that the session takes them.
+	// Only a page that may send files is told that the session takes them, and only the owner's
+	// that it takes decisions.
 	for _, do := range s.can {
-		if do != "attach" || sub.offer {
+		if (do != "attach" || sub.offer) && (do != "decide" || sub.owner) {
 			st.Can = append(st.Can, do)
 		}
 	}
@@ -233,13 +235,20 @@ func (s *session) event(e Event) error {
 		s.commands = &e
 	case "choices":
 		s.choices = &e
-	case "message", "tool":
+	case "message", "tool", "question", "approval":
 		it := s.byID[e.ID]
 		if it == nil {
 			it = &item{}
 			s.byID[e.ID] = it
 			s.order = append(s.order, it)
 		} else if it.ev.Kind != e.Kind {
+			return errOrder
+		} else if it.answered() {
+			// Once answered or gone, a card stays so: none is offered twice.
+			return nil
+		} else if (e.Kind == "question" || e.Kind == "approval") && !sameCard(it.ev, e) {
+			// A card's id names what it asks: an answer given to what was shown must never reach
+			// something else under the same name.
 			return errOrder
 		}
 		it.seq, it.ev, it.buf = e.Seq, e, nil
@@ -285,9 +294,26 @@ func (s *session) event(e Event) error {
 	return nil
 }
 
+// sameCard says whether two of a card's events ask the same: all but how it was answered.
+func sameCard(was, now Event) bool {
+	strip := func(e Event) []byte {
+		e.Seq, e.At, e.State, e.By, e.Answers = 0, 0, "", "", nil
+		return encode(e)
+	}
+	return string(strip(was)) == string(strip(now))
+}
+
+// answered says whether it is a card that is no longer open.
+func (it *item) answered() bool {
+	return (it.ev.Kind == "question" || it.ev.Kind == "approval") && it.ev.State != "open"
+}
+
 // weigh counts item it anew and drops the oldest items past the session's bounds.
 func (s *session) weigh(it *item) {
 	n := itemCost + len(it.buf) + len(it.ev.Input)
+	if it.ev.Kind == "question" || it.ev.Kind == "approval" {
+		n += len(encode(it.ev))
+	}
 	if it.buf == nil && it.ev.Text != nil {
 		n += len(*it.ev.Text)
 	}
@@ -339,6 +365,8 @@ type Sub struct {
 	// may, else the outcome's code. None: no files. offer: the page is told the session takes them.
 	attach Attach
 	offer  bool
+	// The page is the terminal's owner's, who alone answers what the agent asks.
+	owner bool
 }
 
 // Attach checks the files an action names, for its page, as it comes: "" when they may go with
@@ -346,19 +374,20 @@ type Sub struct {
 type Attach func(paths []string) (code string)
 
 // Subscribe opens a page's reading of terminal term, from what it was last sent: epoch "" for
-// everything. Its actions name no files.
-func (h *Hub) Subscribe(term, epoch string, seq uint64) *Sub {
-	return h.SubscribeAttach(term, epoch, seq, nil, false)
+// everything. Its actions name no files. owner is whether the page is the terminal owner's.
+func (h *Hub) Subscribe(term, epoch string, seq uint64, owner bool) *Sub {
+	return h.SubscribeAttach(term, epoch, seq, nil, owner)
 }
 
 // SubscribeAttach is Subscribe for a page whose actions may name files, each checked by attach.
-// offer says whether the page is told that the session takes them.
-func (h *Hub) SubscribeAttach(term, epoch string, seq uint64, attach Attach, offer bool) *Sub {
+// owner is whether the page is the terminal owner's: only that page is told the session takes
+// files, and only it may decide.
+func (h *Hub) SubscribeAttach(term, epoch string, seq uint64, attach Attach, owner bool) *Sub {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.terminal(term)
 	sub := &Sub{h: h, term: term, wake: make(chan struct{}, 1), done: make(chan struct{}), waits: map[string]*link{},
-		attach: attach, offer: offer && attach != nil}
+		attach: attach, offer: owner && attach != nil, owner: owner}
 	t.subs[sub] = struct{}{}
 	sub.put(sub.snapshot(t.shown(), epoch, seq), false)
 	return sub
