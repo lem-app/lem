@@ -32,7 +32,7 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 	if !ready {
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
-	a, aerr := decodeArgs(resource.OpAppDiscover, req, version)
+	a, aerr := m.decodeArgs(resource.OpAppDiscover, req, version)
 	if aerr != nil {
 		return fail(aerr)
 	}
@@ -91,11 +91,46 @@ func appPorts(st *state.State) map[uint16]bool {
 }
 
 func (m *Manager) journalDiscover(g protocol.Grant, req protocol.OperationRequest, e *resource.Error) {
+	m.journalOutcome(g, req, resource.OpAppDiscover, e)
+}
+
+func (m *Manager) journalOutcome(g protocol.Grant, req protocol.OperationRequest, kind resource.OpKind, e *resource.Error) {
 	ent := state.Entry{Event: "operation", Principal: resource.PrincipalString(g.Principal), Resource: req.Target.ID,
-		Action: string(resource.OpAppDiscover), Outcome: string(resource.OpSucceeded), PermitID: g.PermitID}
+		Action: string(kind), Outcome: string(resource.OpSucceeded), PermitID: g.PermitID}
 	if e != nil {
 		ent.Outcome = string(resource.OpFailed) + ":" + string(e.Code)
 		ent.Detail = e.Detail
 	}
 	m.journal(ent)
+}
+
+// Sealed to reply_key, as app.discover's answer is: the control plane relays a key it cannot read.
+// The admission is an operation permit's, which is the owner's alone; a guest's grant never reaches it.
+func (m *Manager) labelsKey(g protocol.Grant, req protocol.OperationRequest, version int) Outcome {
+	fail := func(e *resource.Error) Outcome {
+		m.journalOutcome(g, req, resource.OpLabelsKey, e)
+		return Outcome{Key: req.Key, State: resource.OpFailed, Error: e}
+	}
+	_, err := m.admitResource(req.Target, resource.KindMachine)
+	m.logAdmission(g, protocol.ActLabelsKey, req.Target, err)
+	if err != nil {
+		return fail(resource.AsError(err))
+	}
+	a, aerr := m.decodeArgs(resource.OpLabelsKey, req, version)
+	if aerr != nil {
+		return fail(aerr)
+	}
+	replyKey, err := protocol.DecodeBase64URL(a.lk.ReplyKey)
+	if err == nil {
+		err = protocol.CheckReplyKey(replyKey)
+	}
+	if err != nil {
+		return fail(resource.Errorf(resource.ErrInvalidArgument, "reply_key is not a P-256 key", ""))
+	}
+	sealed, err := protocol.SealLabelsKey(replyKey, req.Key, m.cfg.LabelsKey)
+	if err != nil {
+		return fail(resource.Errorf(resource.ErrInternal, "labels key not sealed", err.Error()))
+	}
+	m.journalOutcome(g, req, resource.OpLabelsKey, nil)
+	return Outcome{Key: req.Key, State: resource.OpSucceeded, Sealed: protocol.EncodeBase64URL(sealed)}
 }

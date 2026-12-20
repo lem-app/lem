@@ -55,8 +55,9 @@ export function namesOn(
   exceptId?: string,
 ): string[] {
   const entries = kind === 'terminal' ? inv.terminals : inv.apps;
+  // A placeholder is not a name anyone holds.
   return entries
-    .filter((e) => e.machine.machine_id === machineId && e.item.ref.id !== exceptId)
+    .filter((e) => e.machine.machine_id === machineId && e.item.ref.id !== exceptId && !e.item.unnamed)
     .map((e) => e.item.label);
 }
 

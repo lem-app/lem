@@ -174,7 +174,7 @@ export async function awaitInventory(
           : doc.kind === 'terminal.stop'
             ? r === undefined || ('state' in r && r.state !== 'running' && !settling)
             : doc.kind === 'terminal.rename' || doc.kind === 'app.rename'
-              ? r === undefined || r.label === doc.args.label
+              ? r === undefined || ('label' in doc.args && r.label === doc.args.label)
               : r !== undefined && !settling;
       if (done) return true;
     } catch {

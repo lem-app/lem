@@ -63,7 +63,8 @@ func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
 }
 
 type verifierEnv struct {
-	v    *protocol.PermitVerifier
+	v       *protocol.PermitVerifier
+	anchors *protocol.AnchorSet
 	kid  string
 	priv ed25519.PrivateKey
 	now  time.Time
@@ -90,8 +91,8 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
-	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.now()}
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true, Labels: true})
+	return &verifierEnv{v: v, anchors: anchors, kid: "k1", priv: priv, now: e.now()}
 }
 
 func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action, res string, request []byte, epoch uint64) []byte {
@@ -114,7 +115,7 @@ func TestPermitBindsKeyAndHash(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	ve := newVerifier(t, e)
-	req := []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.create","target":{"kind":"machine","id":%q},"args":{"label":"t","cols":80,"rows":24}}`, machineID))
+	req, _ := doc(t, "K", resource.OpTerminalCreate, machine, `{"label":"t","cols":80,"rows":24}`)
 	other := []byte(strings.Replace(string(req), `"cols":80`, `"cols":81`, 1))
 	otherKey := []byte(strings.Replace(string(req), `"key":"K"`, `"key":"L"`, 1))
 	for _, bad := range [][]byte{other, otherKey} {
@@ -187,7 +188,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true, Labels: true})
 	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
 }
 

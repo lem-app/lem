@@ -47,7 +47,7 @@ func TestNameTakenTerminal(t *testing.T) {
 		{" sHeLl　", "sHeLl"}, {"ſhell", "ſhell"}, // U+017F folds to s
 	} {
 		o := e.op(randomID(), resource.OpTerminalCreate, machine, termArgs(c.label))
-		wantTaken(t, o, "This machine already has a terminal named "+c.shown+".")
+		wantTaken(t, o, "This machine already has a terminal with that name.")
 	}
 	if n := countKind(e, resource.KindTerminal); n != 1 {
 		t.Fatalf("%d terminal rows", n)
@@ -96,7 +96,7 @@ func TestNameTakenApp(t *testing.T) {
 	if o := e.op(randomID(), resource.OpAppCreate, machine, appArgs("web", web.port)); o.State != resource.OpSucceeded {
 		t.Fatalf("app.create: %+v", o)
 	}
-	wantTaken(t, e.op(randomID(), resource.OpAppCreate, machine, appArgs("Web ", web.port)), "This machine already has an app named Web.")
+	wantTaken(t, e.op(randomID(), resource.OpAppCreate, machine, appArgs("Web ", web.port)), "This machine already has an app with that name.")
 	if n := countKind(e, resource.KindApp); n != 1 {
 		t.Fatalf("%d app rows", n)
 	}
@@ -123,11 +123,11 @@ func TestNameTakenIdempotency(t *testing.T) {
 	}
 	r1 := e.op("L", resource.OpTerminalCreate, machine, termArgs("shell"))
 	r2 := e.op("L", resource.OpTerminalCreate, machine, termArgs("shell"))
-	wantTaken(t, r1, "This machine already has a terminal named shell.")
+	wantTaken(t, r1, "This machine already has a terminal with that name.")
 	if r2.OpID != r1.OpID {
 		t.Fatalf("refusal resend: %+v %+v", r1, r2)
 	}
-	wantTaken(t, r2, "This machine already has a terminal named shell.")
+	wantTaken(t, r2, "This machine already has a terminal with that name.")
 	if n := len(sessions(t, e)); n != 1 {
 		t.Fatalf("%d sessions", n)
 	}
@@ -141,7 +141,7 @@ func TestNameHeldUntilGone(t *testing.T) {
 	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
 		t.Fatalf("stop: %+v", o)
 	}
-	wantTaken(t, e.op(randomID(), resource.OpTerminalCreate, machine, termArgs("shell")), "This machine already has a terminal named shell.")
+	wantTaken(t, e.op(randomID(), resource.OpTerminalCreate, machine, termArgs("shell")), "This machine already has a terminal with that name.")
 	if err := e.m.update(func(st *state.State) error { prune(st, time.Now().Add(resource.Retention+time.Hour)); return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestRunningAppCreateHoldsName(t *testing.T) {
 		first = e.op(randomID(), resource.OpAppCreate, machine, appArgs("web", web.port))
 	}()
 	<-entered
-	wantTaken(t, e.op(randomID(), resource.OpAppCreate, machine, appArgs("WEB", web.port)), "This machine already has an app named WEB.")
+	wantTaken(t, e.op(randomID(), resource.OpAppCreate, machine, appArgs("WEB", web.port)), "This machine already has an app with that name.")
 	close(release)
 	<-done
 	if first.State != resource.OpSucceeded {
@@ -247,5 +247,5 @@ func TestExistingDuplicatesKeepWorking(t *testing.T) {
 			t.Fatalf("stop %s: %+v", id, o)
 		}
 	}
-	wantTaken(t, e.op(randomID(), resource.OpTerminalCreate, machine, termArgs("shell")), "This machine already has a terminal named shell.")
+	wantTaken(t, e.op(randomID(), resource.OpTerminalCreate, machine, termArgs("shell")), "This machine already has a terminal with that name.")
 }

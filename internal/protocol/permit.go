@@ -232,7 +232,7 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		}
 	case TypOperation:
 		switch c.Action {
-		case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate:
+		case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate, ActLabelsKey:
 			kind = KindMachine
 		case ActTerminalStop, ActTerminalRename:
 			kind = KindTerminal

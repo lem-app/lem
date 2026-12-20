@@ -38,8 +38,12 @@ type realTerminals struct {
 func (h *harness) realResources(store *state.Store, opened state.Opened) Resources {
 	t := h.t
 	hold := holdertest.Start(t)
+	labelsKey, err := h.dir.LabelsKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := resources.Config{
-		MachineID: testMachine, Owner: h.cp.owner,
+		MachineID: testMachine, Owner: h.cp.owner, LabelsKey: labelsKey,
 		CPNow: func() (time.Time, bool) { return h.cp.cpNow(), true },
 		Store: store, Opened: opened, Journal: state.OpenJournal(h.dir.Path()),
 		Holder: hold, EngineUID: uint32(os.Getuid()),

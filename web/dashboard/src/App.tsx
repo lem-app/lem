@@ -4,6 +4,7 @@
 import { ArrowClockwiseIcon, CircleNotchIcon, SignInIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HttpApi, signInUrl, type Api } from '@/api/client';
+import type { Labels } from '@/api/labels';
 import type { SignalingSocket } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import { LemLogo } from '@/components/brand';
@@ -55,7 +56,14 @@ type Boot =
   | { state: 'loading' }
   | { state: 'signed-out'; notice?: string }
   | { state: 'error'; message: string }
-  | { state: 'in'; session: MeResponse; notices: NoticesStore; api: Api; signaling: SignalingSocket };
+  | {
+      state: 'in';
+      session: MeResponse;
+      notices: NoticesStore;
+      api: Api;
+      signaling: SignalingSocket;
+      labels: Labels;
+    };
 
 const ANOTHER_USER =
   'Someone signed in to Lem in another tab or window of this browser, so you were signed out here. Sign in again to go on.';
@@ -370,7 +378,8 @@ export function App({
         notices: session.notices ?? [],
         more: session.notices_more === true,
       });
-      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling });
+      if (live)
+        setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling, labels: p.labels });
       clearInBackground(session.user.id);
     };
     start().catch(
@@ -473,6 +482,7 @@ export function App({
         cfg,
         api: boot.api,
         signaling: boot.signaling,
+        labels: boot.labels,
         session: boot.session,
         workspace: ws,
         workspaceSync: workspaceSync.current ?? undefined,

@@ -33,7 +33,7 @@ func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request [
 	if m.cfg.Update == nil || m.cfg.EngineVersion == nil {
 		return fail(resource.Errorf(resource.ErrUnsupported, "This engine does not update itself.", ""))
 	}
-	a, aerr := decodeArgs(resource.OpMachineUpdate, req, version)
+	a, aerr := m.decodeArgs(resource.OpMachineUpdate, req, version)
 	if aerr != nil {
 		return fail(aerr)
 	}

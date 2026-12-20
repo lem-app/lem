@@ -38,7 +38,10 @@ const (
 	VersionUpdate = 6
 	// agent_view: whether the owner's account has the agent view.
 	VersionAgentView = 7
-	MaxVersion       = VersionAgentView
+	// Labels out of the CP: inventory names and operation labels sealed under the machine's
+	// labels key, and labels.key.
+	VersionLabels = 8
+	MaxVersion    = VersionLabels
 )
 
 const (
@@ -165,7 +168,7 @@ func init() {
 		{"terminal.create", TerminalCreate{}}, {"terminal.stop", TerminalStop{}},
 		{"app.create", AppCreate{}}, {"app.delete", AppDelete{}}, {"app.discover", AppDiscover{}},
 		{"terminal.rename", TerminalRename{}}, {"app.rename", AppRename{}},
-		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}},
+		{"share.grant", ShareGrant{}}, {"machine.update", MachineUpdate{}}, {"labels.key", LabelsKey{}},
 	} {
 		reg(ChanOperation, r.name, r.v)
 	}
@@ -383,6 +386,7 @@ func (*AppRename) UnmarshalJSON([]byte) error                  { return ErrUseDe
 func (*ShareGrant) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
 func (*AppDiscover) UnmarshalJSON([]byte) error                { return ErrUseDecode }
 func (*MachineUpdate) UnmarshalJSON([]byte) error              { return ErrUseDecode }
+func (*LabelsKey) UnmarshalJSON([]byte) error                  { return ErrUseDecode }
 
 const (
 	ICEMid        = "0"
@@ -478,6 +482,7 @@ func (d *AppRename) setEnvelope(string)      { d.Kind = "app.rename" }
 func (d *ShareGrant) setEnvelope(string)     { d.Kind = "share.grant" }
 func (d *AppDiscover) setEnvelope(string)    { d.Kind = "app.discover" }
 func (d *MachineUpdate) setEnvelope(string)  { d.Kind = "machine.update" }
+func (d *LabelsKey) setEnvelope(string)      { d.Kind = "labels.key" }
 
 // Title and status are fixed by code, so an unknown resource and a forbidden one
 // get identical bytes.

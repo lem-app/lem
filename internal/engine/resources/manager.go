@@ -41,6 +41,9 @@ type Config struct {
 	// Whether the owner's account has the agent view. Unset: no.
 	AgentView func() bool
 
+	// The machine's labels key (devstate.LabelsKey): operations carry their labels sealed under it.
+	LabelsKey []byte
+
 	Store   *state.Store
 	Opened  state.Opened
 	Journal *state.Journal
@@ -217,6 +220,9 @@ type transKey struct{ app, sub, via string }
 func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if cfg.Store == nil || cfg.CPNow == nil || cfg.MachineID == "" {
 		return nil, fmt.Errorf("resources: Store, CPNow and MachineID are required")
+	}
+	if len(cfg.LabelsKey) != protocol.LabelsKeyLen {
+		return nil, fmt.Errorf("resources: LabelsKey must be %d bytes", protocol.LabelsKeyLen)
 	}
 	cfg.Store.SetCPClock(cfg.CPNow)
 	if err := cfg.Origins.validate(); err != nil {

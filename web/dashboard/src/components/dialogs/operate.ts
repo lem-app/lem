@@ -50,7 +50,7 @@ function notices(store: InventoryStore | null): Notices {
 export function shows(doc: OperationDoc, list: readonly InventoryItem[]): boolean {
   if (doc.kind === 'terminal.rename' || doc.kind === 'app.rename') {
     const r = list.find((x) => x.ref.id === doc.target.id);
-    return r === undefined || r.label === doc.args.label;
+    return r === undefined || ('label' in doc.args && r.label === doc.args.label);
   }
   if (doc.kind !== 'terminal.stop' && doc.kind !== 'app.delete') return true;
   const r = list.find((x) => x.ref.id === doc.target.id);
@@ -67,9 +67,10 @@ export async function operate(
   doc: OperationDoc,
   onRefreshing?: () => void,
 ): Promise<OperateOutcome> {
-  const { api, signaling, signal, reloadMachine } = deps;
+  const { api, signaling, labels, signal, reloadMachine } = deps;
   try {
-    const out = await runOperation(api, signaling, machineId, doc, undefined, { signal });
+    const sent = labels === undefined ? doc : await labels.seal(machineId, doc);
+    const out = await runOperation(api, signaling, machineId, sent, undefined, { signal });
     if (!out.ok) return { ok: false, message: out.error.message, code: out.error.code };
     onRefreshing?.();
     const fresh = await awaitInventory(api, machineId, doc, out.target);
@@ -85,14 +86,14 @@ export async function operate(
 }
 
 export function useOperate(): (machineId: string, doc: OperationDoc) => Promise<OperateOutcome> {
-  const { api, signaling, workspace } = useLem();
+  const { api, signaling, labels, workspace } = useLem();
   const { reloadMachine } = useInventory();
   const store = useContext(InventoryContext);
   return useCallback(
     async (machineId: string, doc: OperationDoc) => {
       const n = notices(store);
       const out = await operate(
-        { api, signaling, signal: workspace.signal, reloadMachine },
+        { api, signaling, labels, signal: workspace.signal, reloadMachine },
         machineId,
         doc,
         () => n.set(machineId, { state: 'refreshing' }),
@@ -101,7 +102,7 @@ export function useOperate(): (machineId: string, doc: OperationDoc) => Promise<
       else if (n.get(machineId)?.state === 'refreshing') n.set(machineId, null);
       return out;
     },
-    [api, signaling, workspace, reloadMachine, store],
+    [api, signaling, labels, workspace, reloadMachine, store],
   );
 }
 

@@ -45,8 +45,9 @@ func (m *Manager) nameTaken(st *state.State, kind resource.Kind, label, except s
 	if kind == resource.KindApp {
 		noun = "an app"
 	}
-	// The message says nothing of the holder but that it exists.
-	return resource.Errorf(resource.ErrNameTaken, "This machine already has "+noun+" named "+strings.TrimSpace(label)+".", holder)
+	// The message says nothing of the holder but that it exists, and never the name: the control
+	// plane relays it.
+	return resource.Errorf(resource.ErrNameTaken, "This machine already has "+noun+" with that name.", holder)
 }
 
 func freeName(st *state.State, kind resource.Kind, base string) string {

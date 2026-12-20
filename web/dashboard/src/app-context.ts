@@ -3,6 +3,7 @@
 
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { Api } from '@/api/client';
+import type { Labels } from '@/api/labels';
 import type { Signaling } from '@/api/signaling';
 import type { MeResponse } from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
@@ -14,6 +15,7 @@ export interface Lem {
   cfg: DashboardConfig;
   api: Api;
   signaling: Signaling;
+  labels: Labels;
   session: MeResponse;
   workspace: Workspaces;
   workspaceSync?: SyncHandle;

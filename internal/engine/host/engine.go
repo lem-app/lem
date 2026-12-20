@@ -75,8 +75,9 @@ type hooks struct {
 }
 
 type Engine struct {
-	cfg      Config
-	log      *log.Logger
+	cfg       Config
+	log       *log.Logger
+	labelsKey []byte
 	verifier *protocol.PermitVerifier
 
 	mu         sync.Mutex
@@ -112,6 +113,11 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	} else if revoked {
 		return nil, ErrRevoked
+	}
+	// The same key the resource side opens operation labels with: both read it from this directory.
+	labelsKey, err := cfg.Dir.LabelsKey()
+	if err != nil {
+		return nil, err
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = protocol.SystemClock()
@@ -160,6 +166,7 @@ func New(cfg Config) (*Engine, error) {
 	return &Engine{
 		cfg:       cfg,
 		log:       cfg.Logger,
+		labelsKey: labelsKey,
 		verifier:  v,
 		enr:       *e,
 		conns:     map[string]*hostConn{},

@@ -431,8 +431,13 @@ func TestEngineHasItsHolderStartedForTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	labelsKey, err := dir.LabelsKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m, closeResources, err := openResources(ctx, log.New(io.Discard, "", 0), dir, resources.Config{
+		LabelsKey: labelsKey,
 		MachineID: "m_test", Owner: protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"},
 		CPNow: func() (time.Time, bool) { return time.Now(), true },
 		Store: store, Opened: opened, Journal: state.OpenJournal(dir.Path()), EngineUID: uint32(os.Getuid()),

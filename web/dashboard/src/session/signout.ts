@@ -8,6 +8,7 @@
 // so every tab drops its frames and releases lem-frames before origins are cleared.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
+import { forgetLabelKeys } from '@/api/labels';
 import { forgetNotifications } from '@/runtime/notify';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { appOrigin, FRAMED_KEY, readOrigins, writeOrigins, type OriginEntry } from './origins';
@@ -165,9 +166,12 @@ export async function signOut(deps: SignOutDeps, sessionId: string | null): Prom
   const sent = attempt(deps, marker);
   deps.broadcast();
   deps.teardownLocal();
+  // After the page's own key cache closed, so nothing it was still fetching is written back.
+  const keys = forgetLabelKeys();
   await deps.waitForTabs();
   await clearPending(deps, { force: true, gate: deps.whenNoFrames ?? whenNoFrames });
   forgetWorkspaces(deps.storage);
+  await keys;
   return sent;
 }
 
@@ -369,6 +373,7 @@ export async function resumeSignOut(deps: SignOutDeps): Promise<Resumed> {
     forgetNotifications();
     deps.broadcast();
     deps.teardownLocal();
+    await forgetLabelKeys();
   }
   return { signedOut, outcome };
 }

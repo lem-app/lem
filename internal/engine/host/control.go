@@ -29,9 +29,10 @@ const (
 	writeTimeout     = 10 * time.Second
 )
 
-// 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update; on a session
-// below a version the verifier refuses that version's messages.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}
+// 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update, 7 the agent view,
+// 8 sealed labels; on a session below a version the verifier refuses that version's messages.
+var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate,
+	wire.VersionAgentView, wire.VersionLabels}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -252,6 +253,7 @@ func (c *ctrl) handshake() error {
 		Discovery:  ack.Proto >= wire.VersionDiscovery,
 		Update:     ack.Proto >= wire.VersionUpdate,
 		AppSharing: ack.Proto >= wire.VersionAppSharing,
+		Labels:     ack.Proto >= wire.VersionLabels,
 	}
 	return nil
 }
@@ -455,6 +457,14 @@ func (c *ctrl) sendSnapshot() {
 	if items == nil {
 		items = []wire.InventoryItem{}
 	}
+	if c.version() >= wire.VersionLabels {
+		sealed, err := sealNames(c.a.labelsKey, items)
+		if err != nil {
+			c.a.logf("control: inventory.snapshot: %v", err)
+			return
+		}
+		items = sealed
+	}
 	snap := &wire.InventorySnapshot{Envelope: env(), StateID: inv.StateID, Seq: inv.Seq, Resources: items}
 	if c.version() >= wire.VersionSharing {
 		snap.Grants, snap.AttachedBy = inv.Grants, inv.AttachedBy
@@ -468,6 +478,21 @@ func (c *ctrl) sendSnapshot() {
 	}
 	// Not "control:": the probe reads that prefix as the control session ending.
 	c.a.logf("inventory: snapshot seq %d sent (%d resources)", inv.Seq, len(items))
+}
+
+// From v8 no label leaves in plain: the control plane gets each sealed under the machine's labels
+// key, a fresh nonce every time, and the resource's ID bound in.
+func sealNames(key []byte, items []wire.InventoryItem) ([]wire.InventoryItem, error) {
+	out := make([]wire.InventoryItem, len(items))
+	for i, it := range items {
+		name, err := protocol.SealName(key, it.Ref.ID, it.Label)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", it.Ref.ID, err)
+		}
+		it.Label, it.Name = "", name
+		out[i] = it
+	}
+	return out, nil
 }
 
 func belowAppSharing(grants []wire.ShareItem, att []wire.Attachment) ([]wire.ShareItem, []wire.Attachment) {

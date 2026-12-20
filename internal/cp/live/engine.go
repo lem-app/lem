@@ -28,7 +28,7 @@ import (
 var (
 	SupportedProto = []int{wire.Version}
 	SharingProto   = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-		wire.VersionUpdate, wire.VersionAgentView}
+		wire.VersionUpdate, wire.VersionAgentView, wire.VersionLabels}
 )
 
 func (h *Hub) supportedProto() []int {
@@ -77,6 +77,9 @@ func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscove
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }
 
 func (a *engineSession) agentView() bool { return a.proto >= wire.VersionAgentView }
+
+// labels.key's answer comes back sealed, and an engine below it reports labels in plain.
+func (a *engineSession) labels() bool { return a.proto >= wire.VersionLabels }
 
 func (a *engineSession) setReconciled() {
 	a.mu.Lock()

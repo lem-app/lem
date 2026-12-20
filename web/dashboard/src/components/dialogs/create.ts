@@ -3,6 +3,7 @@
 
 import { useCallback } from 'react';
 import type { Api } from '@/api/client';
+import type { Labels } from '@/api/labels';
 import { awaitInventory, listenerApproval, runOperation, type ListenerApproval } from '@/api/operations';
 import type { Signaling } from '@/api/signaling';
 import type { InventoryItem, OpError, OperationDoc, ResourceListResponse } from '@/api/types';
@@ -18,6 +19,8 @@ export type CreateOutcome =
 export interface CreateDeps {
   api: Api;
   signaling: Signaling;
+  // Without it a label goes plain, as to an engine older than labels.
+  labels?: Pick<Labels, 'seal'>;
   signal?: AbortSignal;
   reloadMachine: (machineId: string) => Promise<ResourceListResponse | null>;
 }
@@ -29,9 +32,10 @@ export async function createResource(
   machineId: string,
   doc: OperationDoc,
 ): Promise<CreateOutcome> {
-  const { api, signaling, signal, reloadMachine } = deps;
+  const { api, signaling, labels, signal, reloadMachine } = deps;
   try {
-    const out = await runOperation(api, signaling, machineId, doc, undefined, { signal });
+    const sent = labels === undefined ? doc : await labels.seal(machineId, doc);
+    const out = await runOperation(api, signaling, machineId, sent, undefined, { signal });
     if (!out.ok) {
       const listener = doc.kind === 'app.create' ? listenerApproval(out.error) : null;
       if (listener !== null) return { kind: 'approval', listener };
@@ -59,11 +63,11 @@ export async function createResource(
 }
 
 export function useCreateResource(): (machineId: string, doc: OperationDoc) => Promise<CreateOutcome> {
-  const { api, signaling, workspace } = useLem();
+  const { api, signaling, labels, workspace } = useLem();
   const { reloadMachine } = useInventory();
   return useCallback(
     (machineId: string, doc: OperationDoc) =>
-      createResource({ api, signaling, signal: workspace.signal, reloadMachine }, machineId, doc),
-    [api, signaling, workspace, reloadMachine],
+      createResource({ api, signaling, labels, signal: workspace.signal, reloadMachine }, machineId, doc),
+    [api, signaling, labels, workspace, reloadMachine],
   );
 }

@@ -154,7 +154,7 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
 
   const [held, setHeld] = useState<string | null>(null);
   useEffect(() => {
-    if (held === null && item !== undefined) setHeld(item.label);
+    if (held === null && item !== undefined && item.unnamed !== true) setHeld(item.label);
   }, [held, item]);
 
   let blocked: string | null = null;
@@ -182,7 +182,7 @@ export function RenameDialog({ request, close }: DialogProps<'rename'>) {
     <RenameForm
       title={ref.kind === 'terminal' ? 'Rename terminal' : 'Rename app'}
       description={`On ${on}`}
-      current={held ?? item?.label ?? null}
+      current={held ?? (item === undefined ? null : item.unnamed === true ? '' : item.label)}
       blocked={blocked}
       clash={(name) => nameTaken(ref.kind, name, namesOn(inv, machineId, ref.kind, ref.id))}
       save={save}

@@ -23,9 +23,17 @@ export interface Hints {
 export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: string };
 export type Target = ResourceRef | { kind: 'machine'; id: string };
 
-export interface TerminalItem {
-  ref: { kind: 'terminal'; id: string };
+// From control version 8 the wire carries `name` (the label sealed under the machine's labels key)
+// and no `label`; the API layer opens it and fills `label`. `unnamed` marks a `label` that is only a
+// placeholder (no key here yet, or a name that did not open): never a name to send or compare.
+interface Named {
   label: string;
+  name?: string;
+  unnamed?: true;
+}
+
+export interface TerminalItem extends Named {
+  ref: { kind: 'terminal'; id: string };
   recovered?: boolean;
   created_at: number;
   updated_at: number;
@@ -36,9 +44,8 @@ export interface TerminalItem {
   unavailable?: boolean;
 }
 
-export interface AppItem {
+export interface AppItem extends Named {
   ref: { kind: 'app'; id: string };
-  label: string;
   recovered?: boolean;
   created_at: number;
   updated_at: number;
@@ -719,12 +726,16 @@ export type FrameOut =
       alt?: boolean;
     };
 
+// The label (and a terminal's cwd) travel either in plain, to an engine below control version 8,
+// or only sealed under the machine's labels key.
 export type OperationDoc =
   | {
       kind: 'terminal.create';
       key: string;
       target: { kind: 'machine'; id: string };
-      args: { label: string; cols: number; rows: number; cwd?: string };
+      args:
+        | { label: string; cols: number; rows: number; cwd?: string }
+        | { sealed: string; cols: number; rows: number };
     }
   | {
       kind: 'terminal.stop';
@@ -736,7 +747,11 @@ export type OperationDoc =
       kind: 'app.create';
       key: string;
       target: { kind: 'machine'; id: string };
-      args: { label: string; port: number; addr?: '127.0.0.1' | '::1'; listener_uid?: number | 'none' };
+      args: ({ label: string } | { sealed: string }) & {
+        port: number;
+        addr?: '127.0.0.1' | '::1';
+        listener_uid?: number | 'none';
+      };
     }
   | { kind: 'app.delete'; key: string; target: { kind: 'app'; id: string }; args: Record<string, never> }
   | {
@@ -749,9 +764,20 @@ export type OperationDoc =
       kind: 'terminal.rename';
       key: string;
       target: { kind: 'terminal'; id: string };
-      args: { label: string };
+      args: { label: string } | { sealed: string };
     }
-  | { kind: 'app.rename'; key: string; target: { kind: 'app'; id: string }; args: { label: string } }
+  | {
+      kind: 'app.rename';
+      key: string;
+      target: { kind: 'app'; id: string };
+      args: { label: string } | { sealed: string };
+    }
+  | {
+      kind: 'labels.key';
+      key: string;
+      target: { kind: 'machine'; id: string };
+      args: { reply_key: string };
+    }
   | {
       kind: 'machine.update';
       key: string;

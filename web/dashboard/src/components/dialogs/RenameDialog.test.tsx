@@ -70,6 +70,21 @@ describe('renaming a terminal', () => {
     expect(save(d).disabled).toBe(false);
   });
 
+  it("a placeholder (no labels key here) is neither the field's value nor a name another holds", async () => {
+    const hidden = { ...SHELL, label: 'Terminal T_1', unnamed: true as const };
+    const other = { ...LOGS, label: 'Terminal T_2', unnamed: true as const };
+    setup(renameShell, [hidden, other, WEB]);
+    const d = await screen.findByRole('dialog', { name: 'Rename terminal' });
+    const f = field(d);
+    await waitFor(() => expect(f.disabled).toBe(false));
+    expect(f.value).toBe('');
+    fireEvent.change(f, { target: { value: 'Terminal T_2' } });
+    expect(save(d).disabled).toBe(false);
+    fireEvent.submit(f.form as HTMLFormElement);
+    await waitFor(() => expect(docs()).toHaveLength(1));
+    expect(docs()[0]?.args).toEqual({ label: 'Terminal T_2' });
+  });
+
   it('a name over 64 bytes is refused here, though under 64 characters (multi-byte text)', async () => {
     setup(renameShell);
     const d = await screen.findByRole('dialog', { name: 'Rename terminal' });

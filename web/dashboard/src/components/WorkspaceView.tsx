@@ -78,14 +78,16 @@ function useBeside(said: (s: string) => void): (tab: Tab) => BesideAction {
       const { id, machineId, machineAlias } = tab;
       setMaking((m) => new Set(m).add(id));
       said(`Making a terminal on ${machineAlias}…`);
-      const base = tab.item === null ? NEW_TERMINAL_NAME : tab.label;
+      const base = tab.item === null || tab.item.unnamed === true ? NEW_TERMINAL_NAME : tab.label;
       const name = nextName(base, namesOn(inv, machineId, 'terminal'));
       const make = async () => {
         const out = await create(machineId, terminalCreate(machineId, name));
         if (out.kind !== 'error' || out.code !== 'name_taken' || workspace.signal.aborted) return out;
         const list = await inv.reloadMachine(machineId);
         if (list === null) return out;
-        const taken = list.resources.filter((r) => r.ref.kind === 'terminal').map((r) => r.label);
+        const taken = list.resources
+          .filter((r) => r.ref.kind === 'terminal' && r.unnamed !== true)
+          .map((r) => r.label);
         // The refused name too, in case the list does not show its holder yet.
         return create(machineId, terminalCreate(machineId, nextName(base, [...taken, name])));
       };

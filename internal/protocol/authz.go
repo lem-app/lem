@@ -33,6 +33,8 @@ const (
 	ActAppOpen        Action = "app.open"
 	ActAppDiscover    Action = "app.discover"
 	ActMachineUpdate  Action = "machine.update"
+	// The owner's browser fetches the machine's labels key; it changes nothing.
+	ActLabelsKey Action = "labels.key"
 	ActTerminalView   Action = "terminal.view"
 	// The only operation that adds or widens access.
 	ActShareGrant Action = "share.grant"

@@ -62,6 +62,7 @@ type args struct {
 	rn *wire.RenameArgs
 	sg *wire.ShareGrantArgs
 	ad *wire.AppDiscoverArgs
+	lk *wire.AppDiscoverArgs
 	mu *wire.MachineUpdateArgs
 }
 
@@ -80,7 +81,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 
 	var targetKind resource.Kind
 	switch kind {
-	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate:
+	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpAppDiscover, resource.OpMachineUpdate, resource.OpLabelsKey:
 		targetKind = resource.KindMachine
 	case resource.OpTerminalStop, resource.OpTerminalRename:
 		targetKind = resource.KindTerminal
@@ -103,6 +104,9 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	if kind == resource.OpMachineUpdate {
 		return m.machineUpdate(ctx, g, request, req, version)
+	}
+	if kind == resource.OpLabelsKey {
+		return m.labelsKey(g, req, version)
 	}
 
 	hash := resource.Hash(protocol.RequestHash(request))
@@ -140,7 +144,7 @@ func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request 
 	}
 	op := resource.Operation{ID: resource.NewID(resource.PrefixOperation, now), Key: req.Key, Principal: principal,
 		Kind: kind, Target: req.Target, RequestHash: hash, State: resource.OpRunning, CreatedAt: now}
-	a, aerr := decodeArgs(kind, req, version)
+	a, aerr := m.decodeArgs(kind, req, version)
 	if aerr == nil && kind.Creates() {
 		prefix := resource.PrefixTerminal
 		op.Target.Kind = resource.KindTerminal
@@ -362,7 +366,7 @@ func removeApp(st *state.State, ref resource.Ref) {
 }
 
 // Rebuilt from ForOperationRequest's fields, so what is validated is exactly what the engine acts on.
-func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int) (args, *resource.Error) {
+func (m *Manager) decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int) (args, *resource.Error) {
 	doc, err := json.Marshal(struct {
 		Key    string          `json:"key"`
 		Kind   string          `json:"kind"`
@@ -376,27 +380,69 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int
 	if err != nil {
 		return args{}, resource.Errorf(resource.ErrInvalidArgument, "invalid arguments", err.Error())
 	}
+	// Below 8 the schema refuses sealed; from 8 a label in plain is refused here, so a page that
+	// would show the control plane a name fails instead of leaking it.
+	unseal := func(label, sealed string) (wire.SealedArgs, *resource.Error) {
+		if version < wire.VersionLabels {
+			return wire.SealedArgs{Label: label}, nil
+		}
+		if sealed == "" {
+			return wire.SealedArgs{}, resource.Errorf(resource.ErrInvalidArgument, "the name must be sealed", "plain label on a labels session")
+		}
+		a, err := wire.OpenOperationArgs(m.cfg.LabelsKey, string(kind), req.Target.ID, req.Key, sealed)
+		if errors.Is(err, protocol.ErrLabelsSealed) {
+			return wire.SealedArgs{}, resource.Errorf(resource.ErrInvalidArgument, "the sealed name does not open", err.Error())
+		}
+		if err != nil {
+			return wire.SealedArgs{}, resource.Errorf(resource.ErrInvalidArgument, "invalid arguments", err.Error())
+		}
+		return a, nil
+	}
 	switch d := v.(type) {
 	case *wire.TerminalCreate:
+		s, e := unseal(d.Args.Label, d.Args.Sealed)
+		if e != nil {
+			return args{}, e
+		}
+		if version >= wire.VersionLabels {
+			d.Args.Label, d.Args.Cwd, d.Args.Sealed = s.Label, s.Cwd, ""
+		}
 		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
 		return args{tc: &d.Args}, nil
 	case *wire.AppCreate:
+		s, e := unseal(d.Args.Label, d.Args.Sealed)
+		if e != nil {
+			return args{}, e
+		}
+		d.Args.Label, d.Args.Sealed = s.Label, ""
 		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
 		return args{ac: &d.Args}, nil
 	case *wire.TerminalRename:
+		s, e := unseal(d.Args.Label, d.Args.Sealed)
+		if e != nil {
+			return args{}, e
+		}
+		d.Args.Label, d.Args.Sealed = s.Label, ""
 		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
 		return args{rn: &d.Args}, nil
 	case *wire.AppRename:
+		s, e := unseal(d.Args.Label, d.Args.Sealed)
+		if e != nil {
+			return args{}, e
+		}
+		d.Args.Label, d.Args.Sealed = s.Label, ""
 		if err := resource.ValidateNewLabel(d.Args.Label); err != nil {
 			return args{}, resource.AsError(err)
 		}
 		return args{rn: &d.Args}, nil
+	case *wire.LabelsKey:
+		return args{lk: &d.Args}, nil
 	case *wire.ShareGrant:
 		return args{sg: &d.Args}, nil
 	case *wire.AppDiscover:

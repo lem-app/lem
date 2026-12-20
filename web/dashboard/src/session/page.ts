@@ -6,6 +6,7 @@
 // nothing is tried again.
 
 import type { HttpApi } from '@/api/client';
+import { idbKeyStore, Labels } from '@/api/labels';
 import { SignalingSocket } from '@/api/signaling';
 import type { DashboardConfig } from '@/lib/config';
 import { Workspaces } from '@/runtime/workspace';
@@ -16,6 +17,7 @@ export class PageSignIn {
   readonly userId: string;
   readonly api: HttpApi;
   readonly signaling: SignalingSocket;
+  readonly labels: Labels;
   readonly workspace: Workspaces;
   readonly sync: SyncHandle;
   private over = false;
@@ -31,6 +33,8 @@ export class PageSignIn {
     this.userId = userId;
     this.api = meApi.forUser(userId, foreign);
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
+    this.labels = new Labels({ api: this.api, signaling: this.signaling, userId, store: idbKeyStore() });
+    this.api.openLabelsWith(this.labels);
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store);
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
@@ -48,6 +52,7 @@ export class PageSignIn {
     if (this.over) return;
     this.over = true;
     this.api.close();
+    this.labels.close();
     this.sync.stop();
     this.workspace.closeAll();
     this.signaling.close();

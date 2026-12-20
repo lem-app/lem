@@ -94,18 +94,18 @@ func TestRenameNameTaken(t *testing.T) {
 	a, b := e.createTerminal("shell"), e.createTerminal("other")
 	for _, label := range []string{"shell", "SHELL", " Shell  ", "ſhell"} {
 		o := e.rename(trm(b), label)
-		wantTaken(t, o, "This machine already has a terminal named "+strings.TrimSpace(label)+".")
+		wantTaken(t, o, "This machine already has a terminal with that name.")
 	}
 	if e.row(b).Label != "other" || e.row(a).Label != "shell" {
 		t.Fatalf("labels after refusals: %q %q", e.row(a).Label, e.row(b).Label)
 	}
 	r1 := e.op("K", resource.OpTerminalRename, trm(b), renameArgs("shell"))
 	r2 := e.op("K", resource.OpTerminalRename, trm(b), renameArgs("shell"))
-	wantTaken(t, r1, "This machine already has a terminal named shell.")
+	wantTaken(t, r1, "This machine already has a terminal with that name.")
 	if r2.OpID != r1.OpID {
 		t.Fatalf("a resend of a refused rename: %+v %+v", r1, r2)
 	}
-	wantTaken(t, r2, "This machine already has a terminal named shell.")
+	wantTaken(t, r2, "This machine already has a terminal with that name.")
 
 	ao := e.op(randomID(), resource.OpAppCreate, machine, appArgs("web", web.port))
 	if ao.State != resource.OpSucceeded {
@@ -117,7 +117,7 @@ func TestRenameNameTaken(t *testing.T) {
 	if ao2.State != resource.OpSucceeded {
 		t.Fatalf("app.create: %+v", ao2)
 	}
-	wantTaken(t, e.rename(*ao2.Target, "Shell"), "This machine already has an app named Shell.")
+	wantTaken(t, e.rename(*ao2.Target, "Shell"), "This machine already has an app with that name.")
 	wantRenamed(t, e, e.rename(trm(a), "other"), a, "other")
 }
 
@@ -213,7 +213,7 @@ func TestRenameApp(t *testing.T) {
 	done := make(chan Outcome)
 	go func() { done <- e.op(randomID(), resource.OpAppCreate, machine, appArgs("api", web.port)) }()
 	<-entered
-	wantTaken(t, e.rename(*o.Target, "API"), "This machine already has an app named API.")
+	wantTaken(t, e.rename(*o.Target, "API"), "This machine already has an app with that name.")
 	close(release)
 	if c := <-done; c.State != resource.OpSucceeded {
 		t.Fatalf("app.create: %+v", c)
@@ -354,7 +354,8 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	ve := newVerifier(t, e)
 	id := e.createTerminal("shell")
 	req := func(kind, args string) []byte {
-		return []byte(fmt.Sprintf(`{"key":"K","kind":%q,"target":{"kind":"terminal","id":%q},"args":%s}`, kind, id, args))
+		raw, _ := doc(t, "K", resource.OpKind(kind), trm(id), args)
+		return raw
 	}
 	rename := req("terminal.rename", renameArgs("build"))
 	stop := req("terminal.stop", `{}`)

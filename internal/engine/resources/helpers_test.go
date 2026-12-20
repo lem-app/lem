@@ -51,6 +51,9 @@ const machineID = "m_test"
 
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
 
+// One machine's labels key for every test: a test that opens a name or seals arguments uses it.
+var testLabelsKey = []byte("lem test labels key, 32 bytes..!")
+
 type env struct {
 	t    *testing.T
 	hold *testHolder
@@ -276,7 +279,7 @@ func (e *env) start() {
 	}
 	e.opened = opened
 	m, err := New(context.Background(), Config{
-		MachineID: machineID, Owner: owner,
+		MachineID: machineID, Owner: owner, LabelsKey: testLabelsKey,
 		CPNow:      func() (time.Time, bool) { return e.now(), true },
 		AppSharing: func() bool { return !e.belowV4.Load() },
 		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
@@ -328,7 +331,64 @@ var machine = resource.Ref{Kind: resource.KindMachine, ID: machineID}
 func trm(id string) resource.Ref { return resource.Ref{Kind: resource.KindTerminal, ID: id} }
 func app(id string) resource.Ref { return resource.Ref{Kind: resource.KindApp, ID: id} }
 
+// As a page sends it to an engine at the newest version: a label and cwd go sealed under the
+// machine's labels key, byte for byte as written, so the engine's own checks still see them.
 func doc(t *testing.T, key string, kind resource.OpKind, target resource.Ref, args string) ([]byte, protocol.OperationRequest) {
+	t.Helper()
+	return plainDoc(t, key, kind, target, sealTestArgs(t, key, kind, target, args))
+}
+
+// A page resends an operation byte for byte, so the same arguments seal once per test binary:
+// a resend must hash the same.
+var sealedTestArgs sync.Map
+
+func sealTestArgs(t *testing.T, key string, kind resource.OpKind, target resource.Ref, args string) string {
+	t.Helper()
+	ck := strings.Join([]string{key, string(kind), target.ID, args}, "\x00")
+	if v, ok := sealedTestArgs.Load(ck); ok {
+		return v.(string)
+	}
+	out := sealTestArgsOnce(t, key, kind, target, args)
+	sealedTestArgs.Store(ck, out)
+	return out
+}
+
+func sealTestArgsOnce(t *testing.T, key string, kind resource.OpKind, target resource.Ref, args string) string {
+	t.Helper()
+	switch kind {
+	case resource.OpTerminalCreate, resource.OpAppCreate, resource.OpTerminalRename, resource.OpAppRename:
+	default:
+		return args
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(args), &m); err != nil {
+		return args // a malformed document stays malformed
+	}
+	label, ok := m["label"]
+	if !ok {
+		return args
+	}
+	pt := `{"label":` + string(label)
+	if cwd, ok := m["cwd"]; ok {
+		pt += `,"cwd":` + string(cwd)
+	}
+	pt += "}"
+	sealed, err := protocol.SealArgs(testLabelsKey, string(kind), target.ID, key, []byte(pt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "label")
+	delete(m, "cwd")
+	m["sealed"], _ = json.Marshal(sealed)
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// As written: what an engine below 8 takes, or a document a test means to be refused.
+func plainDoc(t *testing.T, key string, kind resource.OpKind, target resource.Ref, args string) ([]byte, protocol.OperationRequest) {
 	t.Helper()
 	raw := fmt.Sprintf(`{"key":%q,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, kind, target.Kind, target.ID, args)
 	var d struct {

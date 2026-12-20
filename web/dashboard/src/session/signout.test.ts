@@ -2,7 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { idbKeyStore, LABELS_DB } from '@/api/labels';
 import { railKey } from '@/runtime/persist';
+import { FakeIdb } from '@/test-idb';
 
 // The prefix of every workspace key in this browser; only the rail's state is kept.
 const WORKSPACE_KEY = 'lem.workspace';
@@ -76,6 +78,25 @@ const logouts = (log: string[]) => log.filter((l) => l.startsWith('logout')).len
 beforeEach(() => localStorage.clear());
 
 describe('sign-out', () => {
+  it('removes every labels key this browser holds, and on a resumed sign-out too', async () => {
+    for (const run of [() => signOut(deps([]), 's1'), () => resumeSignOut(deps([], { status: 204 }))]) {
+      const idb = new FakeIdb();
+      vi.stubGlobal('indexedDB', idb.asFactory());
+      try {
+        const store = idbKeyStore(idb.asFactory());
+        const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+        await store?.put('u1 m_1', key);
+        expect(idb.value(LABELS_DB, 'keys', 'u1 m_1')).toBe(key);
+        // A sign-out another tab began: resumed from its marker.
+        localStorage.setItem(LOGOUT_KEY, '{}');
+        await run();
+        expect(idb.dbs.has(LABELS_DB)).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
   it('marker first, logout first, then teardown, the lock wait and clearing; both markers gone', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u1', core: B });

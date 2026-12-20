@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -77,4 +78,31 @@ func (d *Dir) LoadKey() (*DeviceKey, error) {
 		return nil, fmt.Errorf("devstate: %s: not an Ed25519 key", KeyFile)
 	}
 	return newDeviceKey(priv)
+}
+
+// LabelsKeyFile holds the machine's labels key: 32 random bytes the engine seals its resources'
+// labels under, so the control plane relays names it cannot read. Kept as the device key is.
+const LabelsKeyFile = "labels.key"
+
+// Made at the first start that finds none, and kept from then on: a new key would leave every
+// browser that holds the old one unable to read a name.
+func (d *Dir) LabelsKey() ([]byte, error) {
+	b, err := d.ReadFile(LabelsKeyFile, protocol.LabelsKeyLen)
+	if err == nil {
+		if len(b) != protocol.LabelsKeyLen {
+			return nil, fmt.Errorf("devstate: %s: %d bytes, want %d", LabelsKeyFile, len(b), protocol.LabelsKeyLen)
+		}
+		return b, nil
+	}
+	if !errors.Is(err, ErrNotExist) {
+		return nil, err
+	}
+	k := make([]byte, protocol.LabelsKeyLen)
+	if _, err := rand.Read(k); err != nil {
+		return nil, fmt.Errorf("devstate: labels key: %w", err)
+	}
+	if err := d.WriteFile(LabelsKeyFile, k); err != nil {
+		return nil, err
+	}
+	return k, nil
 }

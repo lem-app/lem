@@ -235,6 +235,7 @@ var opActions = map[string]protocol.Action{
 	"app.rename":      protocol.ActAppRename,
 	"app.discover":    protocol.ActAppDiscover,
 	"machine.update":  protocol.ActMachineUpdate,
+	"labels.key":      protocol.ActLabelsKey,
 }
 
 func opTarget(doc any) (key, kind string, target wire.Ref) {
@@ -254,6 +255,8 @@ func opTarget(doc any) (key, kind string, target wire.Ref) {
 	case *wire.AppDiscover:
 		return d.Key, d.Kind, d.Target
 	case *wire.MachineUpdate:
+		return d.Key, d.Kind, d.Target
+	case *wire.LabelsKey:
 		return d.Key, d.Kind, d.Target
 	}
 	return "", "", wire.Ref{}
@@ -287,7 +290,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	resource := target.ID
-	if strings.HasSuffix(kind, ".create") || kind == "app.discover" || kind == "machine.update" {
+	if strings.HasSuffix(kind, ".create") || kind == "app.discover" || kind == "machine.update" || kind == "labels.key" {
 		if target.Kind != "machine" || target.ID != req.MachineID {
 			httpx.Problem(w, "bad_request")
 			return
@@ -331,6 +334,16 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Problem(w, "engine_outdated")
 		return
 	}
+	if kind == "labels.key" && !a.labels() {
+		httpx.Problem(w, "engine_outdated")
+		return
+	}
+	// A document the engine's session would refuse (sealed arguments to an engine below 8) is
+	// never sent: the page learns to send what that engine reads.
+	if _, err := wire.ValidateOperationAt(raw, a.proto); err != nil {
+		httpx.Problem(w, "engine_outdated")
+		return
+	}
 	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{
 		Resource: resource, Action: opActions[kind], OpKey: key, Request: raw,
 	}, h.now())
@@ -344,7 +357,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	}
 	requestID := ulidNow()
 	o := &op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID,
-		sealed: kind == "app.discover"}
+		sealed: kind == "app.discover" || kind == "labels.key"}
 	h.addOp(o)
 	if !h.sessionLive(ctx, p) {
 		h.dropOp(o)

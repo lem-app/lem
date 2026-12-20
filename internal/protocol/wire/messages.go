@@ -96,7 +96,9 @@ type Upstream struct {
 
 type InventoryItem struct {
 	Ref            Ref       `json:"ref"`
-	Label          string    `json:"label"`
+	// One of the two: Name from v8, sealed under the machine's labels key; Label below it.
+	Label          string    `json:"label,omitempty"`
+	Name           string    `json:"name,omitempty"`
 	Recovered      *bool     `json:"recovered,omitempty"`
 	CreatedAt      int64     `json:"created_at"`
 	UpdatedAt      int64     `json:"updated_at"`
@@ -1164,15 +1166,18 @@ type FrameCleared struct{ FrameEnvelope }
 
 type FrameClearFailed struct{ FrameEnvelope }
 
+// From v8 the label and cwd travel only in Sealed; the engine fills them in once it opens it.
 type TerminalCreateArgs struct {
-	Label string `json:"label"`
-	Cols  int    `json:"cols"`
-	Rows  int    `json:"rows"`
-	Cwd   string `json:"cwd,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Sealed string `json:"sealed,omitempty"`
+	Cols   int    `json:"cols"`
+	Rows   int    `json:"rows"`
+	Cwd    string `json:"cwd,omitempty"`
 }
 
 type AppCreateArgs struct {
-	Label       string       `json:"label"`
+	Label       string       `json:"label,omitempty"`
+	Sealed      string       `json:"sealed,omitempty"`
 	Port        int          `json:"port"`
 	Addr        string       `json:"addr,omitempty"`
 	ListenerUID *ListenerUID `json:"listener_uid,omitempty"`
@@ -1181,7 +1186,14 @@ type AppCreateArgs struct {
 type EmptyArgs struct{}
 
 type RenameArgs struct {
+	Label  string `json:"label,omitempty"`
+	Sealed string `json:"sealed,omitempty"`
+}
+
+// The plaintext of a sealed: the arguments the control plane must not read.
+type SealedArgs struct {
 	Label string `json:"label"`
+	Cwd   string `json:"cwd,omitempty"`
 }
 
 type ListenerUID struct {
@@ -1260,6 +1272,13 @@ type AppDiscover struct {
 
 type AppDiscoverArgs struct {
 	ReplyKey string `json:"reply_key"`
+}
+
+type LabelsKey struct {
+	Key    string          `json:"key"`
+	Kind   string          `json:"kind"`
+	Target Ref             `json:"target"`
+	Args   AppDiscoverArgs `json:"args"`
 }
 
 type MachineUpdate struct {

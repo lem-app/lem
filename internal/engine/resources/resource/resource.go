@@ -137,6 +137,8 @@ const (
 	OpAppDiscover OpKind = "app.discover"
 	// The owner's alone: the engine updates itself to a named release (selfupdate).
 	OpMachineUpdate OpKind = "machine.update"
+	// The owner's browser fetches the machine's labels key; nothing changes.
+	OpLabelsKey OpKind = "labels.key"
 )
 
 func (k OpKind) Action() protocol.Action { return protocol.Action(k) }

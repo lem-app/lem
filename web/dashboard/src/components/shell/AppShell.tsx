@@ -226,6 +226,12 @@ export function AppShell({ lem }: { lem: Lem }) {
     store.refresh();
     return store.refreshOnFocus();
   }, [store]);
+  // A machine's key arriving on its own reads its list again, so the names replace the placeholders.
+  useEffect(() => {
+    const labels = lem.labels;
+    labels.setOnline((id) => store.machine(id)?.online !== false);
+    return labels.subscribe((id) => void store.reloadMachine(id));
+  }, [lem.labels, store]);
   useEffect(() => {
     void sharing.refresh('owned');
     return () => sharing.close();

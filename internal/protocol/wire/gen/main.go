@@ -1214,6 +1214,12 @@ func examples() map[string][]example {
 		Ref: wire.Ref{Kind: "app", ID: appID}, Label: "vite dev ☃", CreatedAt: now - 60000, UpdatedAt: now,
 		Upstream: &wire.Upstream{Kind: "loopback", Port: 5173, Family: "v4"}, Published: ptr(true), Reachability: "reachable",
 	}
+	// Sealed values are opaque here: protocol/labels-v1-vectors.json holds ones that open.
+	named := func(it wire.InventoryItem) wire.InventoryItem {
+		it.Name, it.Label = b64(bytesOf("name/"+it.Ref.ID, 92)), ""
+		return it
+	}
+	sealedArgs := func(n int) string { return b64(bytesOf("args", 12+256*n+16)) }
 	hints := wire.Hints{Hostname: "build-box", OS: "linux", EngineVersion: "0.1.0"}
 	return map[string][]example{
 		"control/auth.challenge": {ex("ok", wire.AuthChallenge{Envelope: env(), Challenge: b32("challenge")})},
@@ -1252,12 +1258,16 @@ func examples() map[string][]example {
 					Grants: []wire.ShareItem{{ID: shareID, Resource: termID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000},
 						{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Held: wire.HeldListenerChanged}},
 					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
-						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
+						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}},
+			{id: "names-v8", version: wire.VersionLabels, note: "labels out of the CP: every label sealed under the machine's labels key, 92 bytes whatever its length",
+				v: wire.InventorySnapshot{Envelope: env(), StateID: id16("state"), Seq: 13, Resources: []wire.InventoryItem{named(termItem), named(exited), named(appItem)}}}},
 		"control/inventory.ack":     {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
 		"control/operation.request": {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
 		"control/operation.result": {
 			{id: "sealed-v3", note: "app.discover's answer sealed to the document's reply_key; from version 3 only", version: wire.VersionDiscovery,
 				v: wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
+			{id: "labels-key-v8", note: "labels.key's answer: the machine's labels key sealed to the document's reply_key", version: wire.VersionLabels,
+				v: wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-16", State: "succeeded", Sealed: b64(append([]byte{4}, bytesOf("labels key", 64+32+16)...))}},
 			ex("running", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-1", OpID: opID, State: "running", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
 			ex("not-found", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-2", State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}}),
 			{id: "refused-before-key", note: "the permit failed before the document was read: no key, the audit reason for the CP only",
@@ -1303,7 +1313,7 @@ func examples() map[string][]example {
 			{id: "sealed", note: "app.discover's answer, relayed as the engine sealed it (no op_id: nothing is recorded)",
 				v: wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
 			ex("name-taken", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
-				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}})},
+				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal with that name.", Retryable: false}})},
 		"signaling/heartbeat":     {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
 		"signaling/tab.challenge": {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
 		"signaling/tab.auth":      {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
@@ -1553,18 +1563,24 @@ func examples() map[string][]example {
 		"operation/terminal.create": {
 			ex("ok", wire.TerminalCreate{Key: "opkey-1", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "build", Cols: 80, Rows: 24}}),
 			ex("cwd", wire.TerminalCreate{Key: "opkey-3", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "café", Cols: 120, Rows: 40, Cwd: "/home/ada/src/lem"}}),
+			{id: "sealed-v8", version: wire.VersionLabels, note: "from version 8 the label and cwd only sealed",
+				v: wire.TerminalCreate{Key: "opkey-3", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Sealed: sealedArgs(1), Cols: 120, Rows: 40}}},
 		},
 		"operation/terminal.stop": {ex("ok", wire.TerminalStop{Key: "opkey-4", Target: wire.Ref{Kind: "terminal", ID: termID}})},
 		"operation/app.create": {
 			ex("ok", wire.AppCreate{Key: "opkey-5", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "vite", Port: 5173}}),
 			ex("pinned", wire.AppCreate{Key: "opkey-6", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "ollama", Port: 11434, Addr: "127.0.0.1", ListenerUID: uid(998)}}),
 			ex("none", wire.AppCreate{Key: "opkey-7", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
+			{id: "sealed-v8", version: wire.VersionLabels, note: "from version 8 the label only sealed",
+				v: wire.AppCreate{Key: "opkey-6", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Sealed: sealedArgs(1), Port: 11434, Addr: "127.0.0.1", ListenerUID: uid(998)}}},
 		},
 		"operation/app.delete": {ex("ok", wire.AppDelete{Key: "opkey-8", Target: wire.Ref{Kind: "app", ID: appID}})},
 		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID},
 			Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}}),
 			{id: "at-v3", version: wire.VersionDiscovery, note: "on a version 3 session, the first that defines it",
 				v: wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}}}},
+		"operation/labels.key": {ex("ok", wire.LabelsKey{Key: "opkey-16", Target: wire.Ref{Kind: "machine", ID: machineID},
+			Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}})},
 		"operation/machine.update": {ex("ok", wire.MachineUpdate{Key: "opkey-15", Target: wire.Ref{Kind: "machine", ID: machineID},
 			Args: wire.MachineUpdateArgs{Version: "0.2.2"}}),
 			{id: "candidate", version: wire.VersionUpdate, note: "a release candidate: the engine starts it only over a candidate of the same version",
@@ -1572,8 +1588,12 @@ func examples() map[string][]example {
 		"operation/terminal.rename": {
 			ex("ok", wire.TerminalRename{Key: "opkey-9", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
+			{id: "sealed-v8", version: wire.VersionLabels, note: "from version 8 the label only sealed",
+				v: wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Sealed: sealedArgs(1)}}},
 		},
-		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
+		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}}),
+			{id: "sealed-v8", version: wire.VersionLabels, note: "from version 8 the label only sealed",
+				v: wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Sealed: sealedArgs(1)}}}},
 		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", Target: wire.Ref{Kind: "terminal", ID: termID},
 			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
 			ex("no-display", wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
@@ -1673,6 +1693,9 @@ func handRejects(channel string) []Case {
 			rj("held-empty", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":""}]}`, "a grant not held has no held member"),
 			rj("held-program", "inventory.snapshot", `{"type":"inventory.snapshot","v":4,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[],"grants":[{"id":"`+appShare+`","resource":"`+appID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1,"held":"listener_changed","program":"python3"}]}`, "the program pin never leaves the engine"),
 			rj("proto-2", "hello", `{"type":"hello",`+e+`,"engine_version":"0.1.0","proto":[2],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, ""),
+			rjV(wire.VersionAgentView, "item-name-at-v7", "inventory.snapshot", `{"type":"inventory.snapshot","v":7,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"name":"`+b64(bytesOf("name", 92))+`","created_at":1,"updated_at":1,"state":"running","attached":0}]}`, "a sealed name is version 8"),
+			rj("item-name-and-label", "inventory.snapshot", `{"type":"inventory.snapshot","v":8,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"label":"x","name":"`+b64(bytesOf("name", 92))+`","created_at":1,"updated_at":1,"state":"running","attached":0}]}`, "a label is sealed or plain, never both"),
+			rj("item-name-short", "inventory.snapshot", `{"type":"inventory.snapshot","v":8,"id":"`+msgID+`","state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"name":"`+b64(bytesOf("name", 60))+`","created_at":1,"updated_at":1,"state":"running","attached":0}]}`, "every name is 92 bytes: its length tells nothing"),
 			rj("item-mixed", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"terminal","id":"`+termID+`"},"label":"x","created_at":1,"updated_at":1,"state":"running","attached":0,"published":true}]}`, "a terminal item with an app member"),
 			rj("item-label-hash", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a#b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "labels have no #"),
 			rj("item-label-bidi", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a‮b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "no bidi controls"),
@@ -2007,6 +2030,13 @@ func handRejects(channel string) []Case {
 			rj("machine-update-url", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","from":"https://example.com/"}}`, "no source: the engine fetches from its own release URL"),
 			rj("machine-update-downgrade-flag", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","allow_downgrade":true}}`, "no downgrade, and no flag for one"),
 			rj("machine-update-on-terminal", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"terminal","id":"`+termID+`"},"args":{"version":"0.2.2"}}`, "the target is the machine"),
+			rjV(wire.VersionAgentView, "labels-key-at-v7", "labels.key", `{"key":"k","kind":"labels.key","target":{"kind":"machine","id":"m"},"args":{"reply_key":"`+replyKey()+`"}}`, "labels.key is version 8"),
+			rj("labels-key-on-terminal", "labels.key", `{"key":"k","kind":"labels.key","target":{"kind":"terminal","id":"`+termID+`"},"args":{"reply_key":"`+replyKey()+`"}}`, "the target is the machine"),
+			rjV(wire.VersionAgentView, "create-sealed-at-v7", "terminal.create", `{"key":"k","kind":"terminal.create","target":{"kind":"machine","id":"m"},"args":{"sealed":"`+b64(bytesOf("args", 284))+`","cols":80,"rows":24}}`, "sealed arguments are version 8"),
+			rjV(wire.VersionAgentView, "rename-sealed-at-v7", "app.rename", `{"key":"k","kind":"app.rename","target":{"kind":"app","id":"`+appID+`"},"args":{"sealed":"`+b64(bytesOf("args", 284))+`"}}`, "sealed arguments are version 8"),
+			rj("create-sealed-and-label", "terminal.create", `{"key":"k","kind":"terminal.create","target":{"kind":"machine","id":"m"},"args":{"label":"x","sealed":"`+b64(bytesOf("args", 284))+`","cols":80,"rows":24}}`, "a label is sealed or plain, never both"),
+			rj("create-sealed-and-cwd", "terminal.create", `{"key":"k","kind":"terminal.create","target":{"kind":"machine","id":"m"},"args":{"sealed":"`+b64(bytesOf("args", 284))+`","cols":80,"rows":24,"cwd":"/tmp"}}`, "with sealed the cwd travels inside it"),
+			rj("rename-sealed-short", "terminal.rename", `{"key":"k","kind":"terminal.rename","target":{"kind":"terminal","id":"`+termID+`"},"args":{"sealed":"`+b64(bytesOf("args", 200))+`"}}`, "shorter than a nonce, one padded block and a tag"),
 			rjV(wire.VersionSharing, "app-discover-at-v2", "app.discover", `{"key":"k","kind":"app.discover","target":{"kind":"machine","id":"m"},"args":{"reply_key":"`+replyKey()+`"}}`, "app.discover is version 3"),
 			rj("share-repin-terminal", "share.grant", grant(trm, `{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1,"repin":true}`), "repin is an app grant's only"),
 			rj("share-app-terminal-role", "share.grant", grant(app, `{"grant_id":"`+appShare+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1}`), "an app is shared Can use only"),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
+import { unopened, type Labels } from './labels';
 import { decodeHttp, encodeHttp, reportTokenField, SCHEMA } from './wire';
 import type {
   ConnectionCreateRequest,
@@ -121,6 +122,7 @@ class PageUser {
 export class HttpApi implements Api {
   private readonly fetch: Fetch;
   private readonly user: PageUser | null;
+  private labels: Pick<Labels, 'reveal'> | null = null;
   constructor(fetchImpl: Fetch = (i, init) => fetch(i, init), user: PageUser | null = null) {
     this.fetch = fetchImpl;
     this.user = user;
@@ -134,6 +136,10 @@ export class HttpApi implements Api {
 
   close(): void {
     this.user?.close();
+  }
+
+  openLabelsWith(labels: Pick<Labels, 'reveal'>): void {
+    this.labels = labels;
   }
 
   private headers(path: string, base: Record<string, string>): Record<string, string> {
@@ -220,7 +226,8 @@ export class HttpApi implements Api {
       ),
     );
     if (r.machine_id !== machineId) throw new Error('resource list for another machine');
-    return r;
+    // Opened here, once, so every reader of `.label` sees a name or a marked placeholder.
+    return this.labels === null ? unopened(r) : this.labels.reveal(machineId, r);
   }
 
   async createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse> {

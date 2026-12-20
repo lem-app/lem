@@ -585,6 +585,31 @@ func Catalogue() []byte {
 	w("an active compromised one, which holds the permit key and can ask with its own `reply_key` or seal a\n")
 	w("forged list. The answer is not padded: the CP sees its size and timing.\n")
 
+	w("\n## Labels out of the control plane (control v%d)\n\n", VersionLabels)
+	w("The names an owner gives terminals and apps are the owner's. The engine makes a labels key K at its\n")
+	w("first start, 32 random bytes kept beside its device key (`labels.key` in the state directory, mode\n")
+	w("0600), and from v%d no label crosses the CP in plain:\n\n", VersionLabels)
+	w("```\n")
+	w("name   = n ‖ AES-256-GCM(K, n, label ‖ 0x00… to %d bytes, ad = %q ‖ 0x00 ‖ resource ID)\n", protocol.NamePadLen, "lem-labels-v1 name")
+	w("sealed = n ‖ AES-256-GCM(K, n, args JSON ‖ 0x00… to a multiple of %d bytes,\n", protocol.ArgsPadBlock)
+	w("                         ad = %q ‖ 0x00 ‖ kind ‖ 0x00 ‖ target ID ‖ 0x00 ‖ key)\n", "lem-labels-v1 args")
+	w("```\n\n")
+	w("n is 12 fresh random bytes every time. An inventory item carries `name` (`sealed_name`) in place of\n")
+	w("`label`; `terminal.create`, `app.create`, `terminal.rename` and `app.rename` carry `args.sealed`\n")
+	w("(`sealed_args`) in place of the label, and of the cwd, which a CP never needs either. The engine\n")
+	w("refuses arguments that do not open, so the CP can neither read nor change them, and on a v%d session\n", VersionLabels)
+	w("it refuses a label in plain. Every name is %d bytes whatever the label's length. The\n", protocol.SealedNameLen)
+	w("`name_taken` check stays the engine's; its message never names the label.\n\n")
+	w("The owner's browser gets K by `labels.key`: its answer is sealed to the request's `reply_key` exactly\n")
+	w("as app.discover's, with info %q, and its plaintext is K's 32 bytes. Only an operation\n", protocol.LabelsKeyInfo)
+	w("permit, which is the owner's alone, reaches it: no guest, share or connection permit does. The browser\n")
+	w("keeps K as a non-extractable key, once per machine, and forgets it at sign-out. Vectors:\n")
+	w("`protocol/labels-v1-vectors.json`.\n\n")
+	w("As with app discovery, this keeps labels from a passive or curious control plane, not from an active\n")
+	w("compromised one, which signs permits and can ask for K as the owner would. Below v%d an engine reports\n", VersionLabels)
+	w("and takes labels in plain, and the CP sends it neither `labels.key` nor sealed arguments\n")
+	w("(`engine_outdated`).\n")
+
 	w("\n## Sharing apps (control v%d)\n\n", VersionAppSharing)
 	w("A user shares one app with another Lem user, role `app.user` (\"Can use\", action `app.open`), through\n")
 	w("the same grants, invitations, confirm, revocation and expiry as terminals. The app sees a guest's\n")
@@ -823,6 +848,7 @@ var versionNames = map[int]string{
 	VersionRestart:    "the ICE restart",
 	VersionUpdate:     "updating the engine from the dashboard",
 	VersionAgentView:  "the agent view",
+	VersionLabels:     "labels out of the control plane",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.

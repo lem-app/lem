@@ -51,6 +51,8 @@ type Session struct {
 	AppSharing bool
 	// Without it no machine.update is admitted: the CP sends one only to a session at 6.
 	Update bool
+	// Without it operation.result could not carry the sealed labels key.
+	Labels bool
 }
 
 type PermitVerifier struct {
@@ -407,6 +409,9 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	}
 	if c.Action == ActAppDiscover && !sess.Discovery {
 		return Grant{}, "", reject(ReasonScope, "app.discover on a session that did not negotiate discovery")
+	}
+	if c.Action == ActLabelsKey && !sess.Labels {
+		return Grant{}, "", reject(ReasonScope, "labels.key on a session that did not negotiate labels")
 	}
 	if c.Action == ActMachineUpdate && !sess.Update {
 		return Grant{}, "", reject(ReasonScope, "machine.update on a session that did not negotiate updates")

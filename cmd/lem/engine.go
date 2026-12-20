@@ -68,6 +68,11 @@ func runEngine(stderr io.Writer) int {
 		say(logger, "identity.key: %v", err)
 		return 1
 	}
+	labelsKey, err := dir.LabelsKey()
+	if err != nil {
+		say(logger, "labels.key: %v", err)
+		return 1
+	}
 	enr, err := dir.LoadEnrollment()
 	if errors.Is(err, devstate.ErrNotExist) {
 		say(logger, "this machine is not enrolled: run lem enroll first")
@@ -115,6 +120,7 @@ func runEngine(stderr io.Writer) int {
 			return a != nil && a.AgentView()
 		},
 		Store: store, Opened: opened, Journal: journal,
+		LabelsKey:     labelsKey,
 		EngineUID:     uint32(os.Getuid()),
 		EngineVersion: runningVersion,
 		Update:        newUpdateStarter(),
