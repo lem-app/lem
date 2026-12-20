@@ -3,14 +3,18 @@
 
 import {
   AppWindowIcon,
+  CheckIcon,
   HardDrivesIcon,
   HouseIcon,
   LayoutIcon,
+  PlusIcon,
   SidebarSimpleIcon,
   TerminalWindowIcon,
   UsersThreeIcon,
   WarningIcon,
 } from '@phosphor-icons/react';
+import { useSyncExternalStore } from 'react';
+import { useLem } from '@/app-context';
 import { Eyebrow, LemLogo } from '@/components/brand';
 import {
   gb,
@@ -22,10 +26,13 @@ import {
   useRelayUsage,
 } from '@/components/RelayUsage';
 import { Button } from '@/components/ui/button';
+import { MenuButton } from '@/components/ui/menu';
+import { SUSPENDED_TEXT } from '@/components/workspace/conn';
 import { useViewPrefs } from '@/components/workspace/tiling/view-prefs';
-import { WorkspaceList } from '@/components/workspace/WorkspaceList';
+import { hasSuspended, WorkspaceList, workspaceLabel } from '@/components/workspace/WorkspaceList';
 import { LIST_MOUNT } from '@/components/workspace/workspace-list-mount';
 import { navigate, WORKSPACES_PATH, type Route } from '@/lib/router';
+import { MAX_WORKSPACES } from '@/runtime/layout/model';
 import { sharedBadge, useSharing } from '@/lib/share-store';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
@@ -45,6 +52,68 @@ function SidebarToggle({ show }: { show: boolean }) {
     >
       <SidebarSimpleIcon aria-hidden="true" />
     </Button>
+  );
+}
+
+// With more than one workspace, the rail's Workspaces asks which: the rail has no room for the list.
+function RailWorkspaces({ current, count }: { current: boolean; count: number }) {
+  const { workspace } = useLem();
+  const view = useSyncExternalStore(workspace.subscribe, () => workspace.snapshot);
+  const t = view.tiles;
+  const tabs = view.tabs;
+  if (t === null || t.workspaces.length < 2)
+    return (
+      <RailLink path={WORKSPACES_PATH} current={current} icon={LayoutIcon} label="Workspaces">
+        {count > 0 ? <WorkspaceCount n={count} /> : undefined}
+      </RailLink>
+    );
+  return (
+    <MenuButton
+      size="icon"
+      variant="ghost"
+      align="start"
+      wrapClassName="shrink-0"
+      className={cn(
+        'relative size-9 rounded-lg text-secondary-foreground hover:bg-muted hover:text-foreground',
+        current &&
+          'bg-muted text-foreground before:absolute before:inset-y-2 before:-left-1.5 before:w-0.5 before:rounded-full before:bg-brand',
+      )}
+      title="Workspaces"
+      aria-current={current ? 'page' : undefined}
+      menuLabel="Workspaces"
+      items={[
+        ...t.workspaces.map((w) => ({
+          label: hasSuspended(w, tabs)
+            ? `${workspaceLabel(w, tabs)} · ${SUSPENDED_TEXT.title}`
+            : workspaceLabel(w, tabs),
+          icon:
+            current && w.id === t.current.id ? (
+              <CheckIcon aria-hidden="true" />
+            ) : (
+              <span className="size-3.5" />
+            ),
+          onSelect: () => {
+            workspace.switchTo(w.id);
+            navigate(WORKSPACES_PATH);
+          },
+        })),
+        {
+          label: 'New workspace',
+          icon: <PlusIcon aria-hidden="true" />,
+          disabled: t.workspaces.length >= MAX_WORKSPACES,
+          onSelect: () => {
+            if (workspace.newWorkspace() === null) navigate(WORKSPACES_PATH);
+          },
+        },
+      ]}
+      data-testid="rail-workspaces"
+    >
+      <LayoutIcon className="size-4 shrink-0" aria-hidden="true" />
+      <span className="sr-only">Workspaces</span>{' '}
+      <span className="pointer-events-none absolute -top-1 -right-1 [&>span]:px-1 [&>span]:text-[10px] [&>span]:leading-3.5">
+        <WorkspaceCount n={count} />
+      </span>
+    </MenuButton>
   );
 }
 
@@ -89,14 +158,7 @@ export function SidebarRail({
           icon={TerminalWindowIcon}
           label="Terminals"
         />
-        <RailLink
-          path={WORKSPACES_PATH}
-          current={route.name === 'workspace'}
-          icon={LayoutIcon}
-          label="Workspaces"
-        >
-          {workspaces > 0 ? <WorkspaceCount n={workspaces} /> : undefined}
-        </RailLink>
+        <RailWorkspaces current={route.name === 'workspace'} count={workspaces} />
         {n.sharing && (
           <RailLink
             path="/shared"

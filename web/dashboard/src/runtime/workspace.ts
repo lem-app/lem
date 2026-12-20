@@ -809,10 +809,11 @@ export class Workspaces {
     if (!this.v2) return 'missing';
     const here = this.here;
     let e: Edit;
+    let made: string | null = null;
     if ('newWorkspace' in to) {
-      const id = newTabId();
-      const made = createWorkspaceOp(this.model, id, here);
-      e = made.ok ? fillEmpty(made.layout, paneId, id) : made;
+      made = newTabId();
+      const at = createWorkspaceOp(this.model, made, here);
+      e = at.ok ? fillEmpty(at.layout, paneId, made) : at;
     } else if ('workspace' in to) {
       const t = this.model.workspaces.find((w) => w.id === to.workspace);
       e =
@@ -825,6 +826,12 @@ export class Workspaces {
     const why = this.apply(e);
     if (why !== null) return why;
     this.zoomIn.delete(here);
+    // A pane given a workspace of its own is followed there, so the person sees where it went.
+    if (made !== null) {
+      this.selectedIn.set(made, paneId);
+      this.switchTo(made);
+      return null;
+    }
     if (workspaceOf(this.model, paneId) === this.model.workspaces.findIndex((w) => w.id === this.here))
       this.selectedIn.set(this.here, paneId);
     this.update({});

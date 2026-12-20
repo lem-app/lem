@@ -209,6 +209,70 @@ function useEntryMenu(): {
   return { itemsFor, dialogs };
 }
 
+// In place, from a double click on the name: Enter keeps, Esc or an empty name keeps the old one.
+// The same path and limit as Rename….
+function NameField({
+  w,
+  placeholder,
+  done,
+}: {
+  w: Item;
+  placeholder: string;
+  done: (keys: boolean) => void;
+}) {
+  const { workspace } = useLem();
+  // Enter and Esc have decided: the blur as the field goes is not a second decision.
+  const ended = useRef(false);
+  const [name, setName] = useState(w.name ?? '');
+  const [refused, setRefused] = useState(false);
+  const over = refused || bytes(name.trim()) > 32;
+  const keep = (): boolean => {
+    if (name.trim() === '') return true;
+    if (bytes(name.trim()) > 32 || workspace.renameWorkspace(w.id, name) !== null) {
+      setRefused(true);
+      return false;
+    }
+    return true;
+  };
+  return (
+    <span data-no-drag="" className="flex min-w-0 flex-1 flex-col gap-1 px-1 py-0.5">
+      <Input
+        className="h-7 px-1.5 max-md:text-base md:text-sm"
+        aria-label="Workspace name"
+        value={name}
+        placeholder={placeholder}
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          setName(e.target.value);
+          setRefused(false);
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            ended.current = true;
+            done(true);
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!keep()) return;
+            ended.current = true;
+            done(true);
+          }
+        }}
+        // Leaving the field keeps a name that fits, as Enter does.
+        onBlur={() => {
+          if (ended.current) return;
+          if (!over && name.trim() !== '') workspace.renameWorkspace(w.id, name);
+          done(false);
+        }}
+        aria-invalid={over ? 'true' : undefined}
+      />
+      {over && <FieldError>At most 32 bytes.</FieldError>}
+    </span>
+  );
+}
+
 interface Reorder {
   id: string;
   to: number;
@@ -222,7 +286,15 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
   const drop = useDropWorkspace();
   const { itemsFor, dialogs } = useEntryMenu();
   const [reorder, setReorder] = useState<Reorder | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  // The keys go back to the entry once it is drawn again in the field's place.
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (editing !== null || refocus.current === null) return;
+    list.current?.querySelector<HTMLElement>(`[data-ws-entry="${refocus.current}"] > button`)?.focus();
+    refocus.current = null;
+  }, [editing]);
   const gesture = useRef<(() => void) | null>(null);
   useEffect(() => () => gesture.current?.(), []);
   const attention = useAttention(
@@ -310,6 +382,11 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
               data-ws-drop={w.id}
               data-current={current ? 'true' : undefined}
               onPointerDown={(e) => press(e, w, i)}
+              // The first click has switched already: no click waits to learn whether a second comes.
+              onDoubleClick={(e) => {
+                if (mount !== 'strip' && (e.target as Element).closest('[data-no-drag]') === null)
+                  setEditing(w.id);
+              }}
               {...captureMarks}
             >
               {line && (
@@ -321,39 +398,50 @@ export function WorkspaceList({ mount, className }: { mount: ListMount; classNam
                   )}
                 />
               )}
-              <button
-                type="button"
-                className={cn(
-                  'flex min-w-0 flex-1 items-center gap-2 rounded-md text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  mount === 'strip' ? 'size-8 justify-center font-mono text-xs' : 'px-2 py-1.5',
-                )}
-                aria-label={name}
-                aria-current={current ? 'true' : undefined}
-                title={
-                  mount === 'strip' ? (suspended ? `${label}, ${SUSPENDED_TEXT.title}` : label) : undefined
-                }
-                // The press is the entry's (a click or a drag): the keyboard's Enter clicks.
-                onClick={(e) => {
-                  if (e.detail === 0) go(w.id);
-                }}
-              >
-                {mount === 'strip' ? (
-                  i + 1
-                ) : (
-                  <>
-                    <Thumb w={w} current={current} />
-                    <span className="truncate">{label}</span>
-                    {suspended && (
-                      <span
-                        className="ml-auto shrink-0 text-xs font-normal text-muted-foreground"
-                        data-testid="workspace-suspended"
-                      >
-                        {SUSPENDED_TEXT.title}
-                      </span>
-                    )}
-                  </>
-                )}
-              </button>
+              {editing === w.id ? (
+                <NameField
+                  w={w}
+                  placeholder={workspaceLabel({ ...w, name: '' }, tabs)}
+                  done={(keys) => {
+                    if (keys) refocus.current = w.id;
+                    setEditing(null);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className={cn(
+                    'flex min-w-0 flex-1 items-center gap-2 rounded-md text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    mount === 'strip' ? 'size-8 justify-center font-mono text-xs' : 'px-2 py-1.5',
+                  )}
+                  aria-label={name}
+                  aria-current={current ? 'true' : undefined}
+                  title={
+                    mount === 'strip' ? (suspended ? `${label}, ${SUSPENDED_TEXT.title}` : label) : undefined
+                  }
+                  // The press is the entry's (a click or a drag): the keyboard's Enter clicks.
+                  onClick={(e) => {
+                    if (e.detail === 0) go(w.id);
+                  }}
+                >
+                  {mount === 'strip' ? (
+                    i + 1
+                  ) : (
+                    <>
+                      <Thumb w={w} current={current} />
+                      <span className="truncate">{label}</span>
+                      {suspended && (
+                        <span
+                          className="ml-auto shrink-0 text-xs font-normal text-muted-foreground"
+                          data-testid="workspace-suspended"
+                        >
+                          {SUSPENDED_TEXT.title}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+              )}
               {needs && (
                 <AttentionDot
                   className={cn(mount === 'strip' && 'pointer-events-none absolute top-1 right-1')}
