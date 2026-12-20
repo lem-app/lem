@@ -232,6 +232,57 @@ class Lane {
 //   leaveTerminal()       closes what lies over the grid
 //   laid()                the layout changed
 //   tell(state, layout)   what the pane's own bar is to show, each of the schema's fixed words
+/*
+ * A diagnostic, to be removed once a phone's keyboard is understood: this page's own numbers for
+ * where the keyboard leaves the message box, drawn over the conversation. Off until five presses
+ * on the conversation within two seconds, and off again at five more. Nothing of it is kept,
+ * sent or told to another page.
+ */
+function keyboardReadout(pane, scroller, box) {
+    let presses = [];
+    let out = null;
+    let timer = 0;
+    let most = 0;
+    const span = (el) => {
+        const r = el.getBoundingClientRect();
+        return `${Math.round(r.top)}..${Math.round(r.bottom)}`;
+    };
+    const draw = () => {
+        const v = window.visualViewport;
+        const below = pane.style.getPropertyValue('--lem-agent-below');
+        most = Math.max(most, parseInt(below, 10) || 0);
+        out.textContent = [
+            `frame inner ${innerHeight} client ${document.documentElement.clientHeight} scroll ${Math.round(scrollY)}`,
+            v ? `vv h ${Math.round(v.height)} top ${Math.round(v.offsetTop)} page ${Math.round(v.pageTop)} scale ${v.scale.toFixed(2)}` : 'vv none',
+            `pane ${span(pane)} box ${span(box)}`,
+            `below ${below} most ${most}px room ${pane.style.getPropertyValue('--lem-agent-room')}`,
+            `focus ${document.activeElement?.tagName ?? 'none'}`,
+        ].join('\n');
+    };
+    scroller.addEventListener('pointerdown', (e) => {
+        if (!e.isTrusted) return;
+        const now = performance.now();
+        presses = [...presses.filter((t) => now - t < 2000), now];
+        if (presses.length < 5) return;
+        presses = [];
+        if (out !== null) {
+            clearInterval(timer);
+            out.remove();
+            out = null;
+            return;
+        }
+        out = document.createElement('pre');
+        out.className = 'lem-agent-readout';
+        out.style.cssText = 'position:fixed;top:48px;left:8px;z-index:20;margin:0;padding:4px 6px;border-radius:4px;'
+            + 'background:rgba(0,0,0,.8);color:#fff;font:11px/1.3 ui-monospace,Menlo,monospace;pointer-events:none;white-space:pre';
+        document.body.append(out);
+        most = 0;
+        draw();
+        // The numbers that matter change without an event of this page's: looked at on a clock.
+        timer = setInterval(draw, 250);
+    });
+}
+
 export class AgentView {
     constructor({ host }) {
         this.host = host;
@@ -367,6 +418,7 @@ export class AgentView {
         window.visualViewport?.addEventListener('resize', room);
         window.visualViewport?.addEventListener('scroll', room);
         room();
+        keyboardReadout(this.pane, this.scroller, this.boxEl);
         this.box = createBox({
             act: (action, sent) => {
                 const rec = typeof action?.text === 'string' ? { id: null, text: asTaken(action.text), files: (action.files?.length ?? 0) > 0, landed: false } : null;
