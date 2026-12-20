@@ -15,17 +15,26 @@ const LIVE = new Set<ShareItem['state']>(['invited', 'accepted', 'active']);
 
 // A guest is someone else to the owner, and the owner to a guest. The owner's list not loaded yet
 // counts as none: the frame is told again when it comes.
-export function othersType(guest: boolean, owned: Loaded<ShareItem[]>, terminalId: string): boolean {
+export function othersType(
+  guest: boolean,
+  owned: Loaded<ShareItem[]>,
+  machineId: string,
+  terminalId: string,
+): boolean {
   if (guest) return true;
   if (owned.state !== 'ok') return false;
   return owned.value.some(
-    (s) => s.resource === terminalId && s.role === 'terminal.typist' && LIVE.has(s.state),
+    (s) =>
+      s.machine_id === machineId &&
+      s.resource === terminalId &&
+      s.role === 'terminal.typist' &&
+      LIVE.has(s.state),
   );
 }
 
 export function AgentOthers({ tab }: { tab: Tab }) {
   const { owned } = useSharing();
-  const on = othersType(tab.guest !== undefined, owned, tab.ref.id);
+  const on = othersType(tab.guest !== undefined, owned, tab.machineId, tab.ref.id);
   const host = tab.host;
   useEffect(() => {
     host?.agentOthers(on);

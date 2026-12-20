@@ -274,7 +274,8 @@ let boxes = 0;
 
 // act(action, sent) resolves to the action's outcome; sent is told the id it went out with, which
 // the session's queue names it by.
-export function createBox({ act }) {
+// dropped(id) is told of a row let go of that is not in the conversation.
+export function createBox({ act, dropped = () => {} }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
     let can = new Set();
@@ -434,7 +435,7 @@ export function createBox({ act }) {
                 return;
             }
             const why = o.code === 'unknown' ? UNKNOWN : WHY[o.code];
-            if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry);
+            if (o.ok || (o.code === 'unknown' && entry.came)) drop(entry, true);
             else if (o.code !== 'unknown' && field.value === '' && !composing) {
                 drop(entry);
                 setField(text);
@@ -443,7 +444,9 @@ export function createBox({ act }) {
         });
     }
 
-    function drop(entry) {
+    // landed: it is in the conversation. Any other row let go of is told to the page.
+    function drop(entry, landed = false) {
+        if (!landed && entry.id !== null) dropped(entry.id);
         outbox.delete(entry);
         entry.node.remove();
         render();
@@ -459,7 +462,7 @@ export function createBox({ act }) {
         if (entry.again === null) entry.came = true;
         else {
             if (said.textContent === UNKNOWN) said.textContent = '';
-            drop(entry);
+            drop(entry, true);
         }
     }
 
@@ -709,7 +712,7 @@ export function createBox({ act }) {
             } else if (entry.lost) {
                 entry.lost = false;
                 // Out of the queue is taken or refused, and the answer that tells them apart is lost.
-                if (entry.came) drop(entry);
+                if (entry.came) drop(entry, true);
                 else choose(entry, UNKNOWN);
             }
         }

@@ -203,6 +203,8 @@ const CUT = 'Shortened here. The terminal has all of it.';
 
 // Who wrote a user's message is not known, only where: so it is named by that.
 const WHO = { terminal: 'From the terminal', lem: 'From Lem', other: 'From elsewhere' };
+// This page's sends still looked for: a few at most, the oldest let go first.
+const SENDING_MAX = 8;
 
 // The items in the order they are shown, some of them together: `units`, each one element on the
 // page. A lane is the conversation itself, or one subagent's part of it.
@@ -355,14 +357,26 @@ export class AgentView {
         room();
         this.box = createBox({
             act: (action, sent) => {
-                const text = typeof action?.text === 'string' ? asTaken(action.text) : null;
-                if (text !== null) this.sending.push(text);
-                return this.stream.act(action, sent).then((o) => {
-                    // Refused: it will not come back. Unknown: it may yet.
-                    if (text !== null && !o.ok && o.code !== 'unknown') this.unsend(text);
+                const rec = typeof action?.text === 'string' ? { id: null, text: asTaken(action.text), landed: false } : null;
+                if (rec !== null) {
+                    this.sending.push(rec);
+                    if (this.sending.length > SENDING_MAX) this.sending.shift();
+                }
+                return this.stream.act(action, (id) => {
+                    if (rec !== null) rec.id = id;
+                    // Stop is sent with none.
+                    sent?.(id);
+                }).then((o) => {
+                    // Taken: its copy may come before or after this, and is looked for until the
+                    // session is next idle. Refused: it will not come. Unknown: it may yet, until
+                    // the person lets its row go.
+                    if (rec !== null && o.ok) rec.landed = true;
+                    else if (rec !== null && o.code !== 'unknown') this.forgetSent(rec);
                     return o;
                 });
             },
+            // Its row let go of (Dismiss, Edit, Send again, which sends anew): it is no longer this page's.
+            dropped: (id) => this.forgetSent(this.sending.find((r) => r.id === id && !r.landed)),
         });
         this.boxEl.append(this.box.element);
     }
@@ -557,6 +571,8 @@ export class AgentView {
             // Told from the start again, the same words may be of long ago.
             if (what.fresh && !this.retold && what.item.role === 'user' && what.item.source === 'lem') this.box.came(what.item.text);
         }
+        // Idle, what was taken has been written: a copy not seen by now was not seen live.
+        if (what === 'state' && this.model.state?.status === 'idle') this.sending = this.sending.filter((r) => !r.landed);
         if (what === 'ready') {
             this.retold = false;
             this.ready();
@@ -577,9 +593,13 @@ export class AgentView {
 
     // Takes one of this page's sent words off the list; whether they were there.
     unsend(text) {
-        const i = this.sending.indexOf(text);
+        const i = this.sending.findIndex((r) => r.text === text);
         if (i >= 0) this.sending.splice(i, 1);
         return i >= 0;
+    }
+
+    forgetSent(rec) {
+        if (rec !== undefined) this.sending = this.sending.filter((r) => r !== rec);
     }
 
     tellBox() {
@@ -660,6 +680,7 @@ export class AgentView {
 
     reset() {
         this.mine.clear();
+        this.sending = [];
         this.main = new Lane();
         this.lanes.clear();
         this.at.clear();
@@ -726,6 +747,7 @@ export class AgentView {
         for (const id of ids) {
             const unit = this.at.get(id);
             this.at.delete(id);
+            this.mine.delete(id);
             if (this.lanes.get(id)?.loose === false) orphans.push(id);
             unit.ids.splice(unit.ids.indexOf(id), 1);
             if (unit.ids.length === 0) lanes.add(unit.lane);

@@ -78,7 +78,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "boolean"
             }
           },
-          "when": "a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab, and in the owner's while the terminal has a share that may type and is not over (invited, accepted or active, as share.list.response has it). Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing"
+          "when": "a terminal's: whether someone other than this page's user may type in this terminal: true in a guest's tab (a Workspace or its own); in the owner's Workspace while share.list.response has a share of this machine's terminal that may type and is invited, accepted or active; in the owner's own tab while its presence names an active share that may type. Sent when it changes, and again after each init while true. With on true the frame's agent view names a user message by where it was written, and says You only for what this page sent; never told, or false, every user message is the user's own. It carries no name, id or count, and grants nothing"
         },
         "agent_setup": {
           "dir": "frame→D",

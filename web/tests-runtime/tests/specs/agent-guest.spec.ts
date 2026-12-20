@@ -80,6 +80,31 @@ for (const [name, open, labels, reloaded] of cases) {
   });
 }
 
+test('a send let go of after its answer was lost is not this page’s when the same words come from elsewhere', async ({ page }) => {
+  await agent.session();
+  await agent.say(user('u1', 'typed in the terminal'));
+  await typistShare(page);
+  const f = await owner(page);
+  await expect(who(f)).toHaveText(['From the terminal']);
+  await agent.outcome(null);
+  const t0 = Date.now();
+  await field(f).click();
+  await page.keyboard.type('yes');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await agent.actions(t0)).length).toBe(1);
+  // The stream is lost before the answer; the send never landed.
+  await agent.break('unavailable');
+  const row = f.locator('.lem-box-row', { hasText: 'May not have been sent' });
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await agent.outcome({ ok: true });
+  // Another page sends the same words.
+  await agent.say(sent('u2', 'yes'));
+  await expect(units(f)).toHaveCount(2);
+  await expect(who(f)).toHaveText(['From the terminal', 'From Lem']);
+});
+
 test('a localhost link in the conversation opens the owner’s app on its port', async ({ page }) => {
   await agent.session();
   await agent.say(says('a1', 'The server is up at http://localhost:8080/admin'));

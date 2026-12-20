@@ -6,7 +6,7 @@
 // buttons are armed: making an app lets this account reach that port.
 
 import { XIcon } from '@phosphor-icons/react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
 import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { FrameLink, InventoryItem } from '@/api/types';
@@ -57,6 +57,11 @@ export function LinkAsk({ tab }: { tab: Tab }) {
       : workspace.beside(tab.id, tab.machineId, tab.machineAlias, item);
     p.catch(given);
   };
+
+  // A tab put to rest takes its note with it.
+  useEffect(() => {
+    if (tab.idle !== null) setAway(false);
+  }, [tab.idle]);
 
   useLayoutEffect(() => {
     if (tab.idle !== null) return;
@@ -118,7 +123,7 @@ export function LinkAsk({ tab }: { tab: Tab }) {
     else setAsk({ ...a, busy: false, error: out.message });
   };
 
-  if (away) return <AwayNote label={tab.label} onDismiss={() => setAway(false)} />;
+  if (away && tab.idle === null) return <AwayNote label={tab.label} onDismiss={() => setAway(false)} />;
   if (ask === null) return null;
   return (
     <LinkQuestion
