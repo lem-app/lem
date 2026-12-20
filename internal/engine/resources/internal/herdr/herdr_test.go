@@ -232,7 +232,11 @@ func TestSocketPathAsHerdrFindsIt(t *testing.T) {
 		{[]string{"herdr"}, []string{"HERDR_SOCKET_PATH=/s/h.sock", "HERDR_SESSION=work"}, "/s/h.sock"},
 		{[]string{"herdr"}, []string{"HERDR_SESSION=work"}, "/home/u/.config/herdr/sessions/work/herdr.sock"},
 		{[]string{"herdr"}, []string{"HERDR_SESSION=../x"}, "/home/u/.config/herdr/herdr.sock"},
-		{[]string{"herdr", "--", "--session", "x"}, nil, "/home/u/.config/herdr/herdr.sock"},
+		{[]string{"herdr", "--", "--session", "x"}, nil, ""},
+		{[]string{"herdr", "pane", "list"}, nil, ""},
+		{[]string{"herdr", "agent", "wait", "--session", "work"}, nil, ""},
+		{[]string{"herdr", "--session", "work", "status"}, nil, ""},
+		{[]string{"herdr", "session", "attach", "work", "x"}, nil, ""},
 		{[]string{"herdr", "--remote", "box"}, nil, ""},
 		{[]string{"herdr", "--session", "../x"}, nil, ""},
 		{[]string{"herdr", "session", "attach"}, nil, ""},
@@ -252,10 +256,8 @@ func TestFolderOfAHerdrClient(t *testing.T) {
 	sock := fakeServer(t, func(string) string {
 		return paneAnswer(`"focused":true,"cwd":"/work/pane"`)
 	})
-	root := t.TempDir()
-	was := procRoot
-	defer func() { procRoot = was }()
-	procRoot = root
+	fakeProc(t)
+	root := procRoot
 	plant := func(pid int, comm string, argv, env []string) {
 		d := filepath.Join(root, strconv.Itoa(pid))
 		if err := os.MkdirAll(d, 0o700); err != nil {

@@ -23,7 +23,7 @@ type whoser interface {
 }
 
 func (m *Manager) serveAgents(ctx context.Context) {
-	err := agent.Serve(ctx, agent.Config{Hub: m.agents, Socket: m.cfg.AgentSocket, Terminal: m.terminalOf, Logf: log.Printf})
+	err := agent.Serve(ctx, agent.Config{Hub: m.agents, Socket: m.cfg.AgentSocket, Terminal: m.terminalOf, Pane: m.paneOf, Logf: log.Printf})
 	if err != nil {
 		log.Printf("agent: no agent can link: %v", err)
 	}
@@ -157,12 +157,14 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 		leave()
 		return nil, resource.NotFound()
 	}
+	unfollow := m.followFocus(ref.ID)
 	go func() {
 		select {
 		case <-l.Done():
 		case <-sub.Done():
 		}
 		sub.Close()
+		unfollow()
 		leave()
 		unregister()
 	}()

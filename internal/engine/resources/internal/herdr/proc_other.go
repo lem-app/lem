@@ -16,4 +16,6 @@ func procName(int) string { return "" }
 
 func procText(int, string) ([]string, bool) { return nil, false }
 
-func peerUID(*net.UnixConn) (int, error) { return -1, errors.ErrUnsupported }
+func peerOf(*net.UnixConn) (int, int, error) { return -1, 0, errors.ErrUnsupported }
+
+func procStart(int) (uint64, bool) { return 0, false }

@@ -47,27 +47,34 @@ func Folder(ctx context.Context, pid int, home string) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, Wait)
 	defer cancel()
-	type found struct {
-		sock string
-		ok   bool
+	sock, ok := inTime(ctx, func() (string, bool) { return clientSocket(pid, home) })
+	if !ok {
+		return "", false
 	}
-	// Reading another process's arguments can wait in the kernel on that process's memory, as
-	// long as that memory takes to come (a file system that stopped answering). The click does
-	// not wait with it: past the deadline the read is left to end when it ends, and what it finds
-	// goes into a buffered channel nobody reads. It holds nothing anyone else waits for.
+	return ask(ctx, sock)
+}
+
+// inTime is what f gives, if it gives it before ctx ends. Reading another process's arguments can
+// wait in the kernel on that process's memory, as long as that memory takes to come (a file
+// system that stopped answering). Nobody waits with it: past the deadline f is left to end when
+// it ends, and what it finds goes into a buffered channel nobody reads. It holds nothing anyone
+// else waits for.
+func inTime[T any](ctx context.Context, f func() (T, bool)) (T, bool) {
+	type found struct {
+		v  T
+		ok bool
+	}
 	ch := make(chan found, 1)
 	go func() {
-		sock, ok := clientSocket(pid, home)
-		ch <- found{sock, ok}
+		v, ok := f()
+		ch <- found{v, ok}
 	}()
 	select {
-	case f := <-ch:
-		if !f.ok {
-			return "", false
-		}
-		return ask(ctx, f.sock)
+	case r := <-ch:
+		return r.v, r.ok
 	case <-ctx.Done():
-		return "", false
+		var zero T
+		return zero, false
 	}
 }
 
@@ -90,7 +97,9 @@ func clientSocket(pid int, home string) (string, bool) {
 // socketPath is the API socket of the session the client with arguments argv and environment
 // env attached to, found as herdr finds it: `session attach <name>` or `--session <name>`, then
 // HERDR_SOCKET_PATH, then HERDR_SESSION, then the default session, under herdr's folder in
-// XDG_CONFIG_HOME or ~/.config. None for a client of a server on another machine (--remote).
+// XDG_CONFIG_HOME or ~/.config. None for a client of a server on another machine (--remote), and
+// none for anything but herdr's own screen: a command such as `herdr pane list` is not a client,
+// and its other words are not herdr's sessions.
 func socketPath(argv, env []string, home string) (string, bool) {
 	var session string
 	explicit := false
@@ -103,8 +112,9 @@ func socketPath(argv, env []string, home string) (string, bool) {
 		for i := 1; i < len(argv); i++ {
 			a := argv[i]
 			switch {
-			case a == "--":
-				i = len(argv)
+			case !strings.HasPrefix(a, "-") || a == "--":
+				// Another word is a command of herdr's, not its screen; "--" herdr does not start with.
+				return "", false
 			case a == "--remote" || strings.HasPrefix(a, "--remote="):
 				return "", false
 			case a == "--session" && i+1 < len(argv):
@@ -173,39 +183,74 @@ func validName(s string) bool {
 // euid is the user whose herdr may be asked: the engine's own.
 var euid = os.Geteuid
 
-// ask asks the server at sock for its focused pane and says where it works. The socket must be
-// this user's, both the file and the process listening on it: another user's would be answering
-// for a terminal that is not theirs.
-func ask(ctx context.Context, sock string) (string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, Wait)
-	defer cancel()
+// Server is one herdr server, as the kernel names the process listening on its socket: two
+// sockets with the same Server are the same server's.
+type Server struct {
+	PID   int
+	Start uint64
+}
+
+// dial connects to the server at sock, with the deadline of ctx on everything said there. The
+// socket must be this user's, both the file and the process listening on it: another user's
+// would be answering for terminals that are not theirs.
+// What dial asks the kernel of the process that listens; a test plants other answers.
+var peerCred, startOf = peerOf, procStart
+
+func dial(ctx context.Context, sock string) (net.Conn, Server, bool) {
 	var st unix.Stat_t
 	if unix.Lstat(sock, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFSOCK || int(st.Uid) != euid() {
-		return "", false
+		return nil, Server{}, false
 	}
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", sock)
 	if err != nil {
-		return "", false
+		return nil, Server{}, false
+	}
+	uc, ok := c.(*net.UnixConn)
+	uid, pid, err := 0, 0, error(nil)
+	if ok {
+		uid, pid, err = peerCred(uc)
+	}
+	if !ok || err != nil || uid != euid() || pid <= 1 {
+		_ = c.Close()
+		return nil, Server{}, false
+	}
+	start, ok := startOf(pid)
+	if !ok {
+		_ = c.Close()
+		return nil, Server{}, false
+	}
+	if deadline, there := ctx.Deadline(); there && c.SetDeadline(deadline) != nil {
+		_ = c.Close()
+		return nil, Server{}, false
+	}
+	return c, Server{pid, start}, true
+}
+
+// call sends one request to the server at sock and reads its one answer, within Wait.
+func call(ctx context.Context, sock, req string) ([]byte, Server, bool) {
+	ctx, cancel := context.WithTimeout(ctx, Wait)
+	defer cancel()
+	c, srv, ok := dial(ctx, sock)
+	if !ok {
+		return nil, Server{}, false
 	}
 	defer c.Close()
-	uc, ok := c.(*net.UnixConn)
-	if !ok {
-		return "", false
-	}
-	if uid, err := peerUID(uc); err != nil || uid != euid() {
-		return "", false
-	}
-	deadline, _ := ctx.Deadline()
-	if c.SetDeadline(deadline) != nil {
-		return "", false
-	}
-	if _, err := c.Write([]byte(request)); err != nil {
-		return "", false
+	if _, err := c.Write([]byte(req)); err != nil {
+		return nil, Server{}, false
 	}
 	// Past maxAnswer without the line's end, the read ends short of it and nothing is taken.
 	line, err := bufio.NewReader(io.LimitReader(c, maxAnswer+1)).ReadBytes('\n')
-	if err != nil {
+	if err != nil || len(line) > maxAnswer {
+		return nil, Server{}, false
+	}
+	return line, srv, true
+}
+
+// ask asks the server at sock for its focused pane and says where it works.
+func ask(ctx context.Context, sock string) (string, bool) {
+	line, _, ok := call(ctx, sock, request)
+	if !ok {
 		return "", false
 	}
 	return parse(line)
