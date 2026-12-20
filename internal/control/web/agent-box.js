@@ -19,7 +19,10 @@ const MEASURE_UP_TO = 20000;
 // [label, label where there is little room] of the modes known, to show one in words. What can be
 // chosen is only ever the session's own list.
 const MODES = Object.freeze({
-    'claude-code': { default: ['Ask before edits', 'Ask'], acceptEdits: ['Accept edits', 'Edits'], plan: ['Plan', 'Plan'] },
+    'claude-code': {
+        default: ['Ask before edits', 'Ask'], acceptEdits: ['Accept edits', 'Edits'], plan: ['Plan', 'Plan'], auto: ['Auto', 'Auto'],
+        dontAsk: ['Don’t ask', 'Don’t ask'], bypassPermissions: ['Bypass permissions', 'Bypass'],
+    },
 });
 // The codes that say for sure it did not happen.
 const WHY = Object.freeze({
@@ -138,8 +141,13 @@ export function choices(kind, agent, current, given) {
     const known = kind === 'mode' && Object.hasOwn(MODES, agent) ? MODES[agent] : {};
     const words = (v, label) => (Object.hasOwn(known, v) ? known[v] : [label, label]);
     const named = given?.[kind === 'model' ? 'models' : 'modes'];
+    // A label that is only the name, as Claude gives its modes, reads better in words known for it.
     const list = (Array.isArray(named) ? named : []).filter((c) => typeof c?.name === 'string' && typeof c.label === 'string')
-        .slice(0, MAX_LISTED).map((c) => [c.name, plain(c.label, 60), words(c.name, plain(c.label, 60))[1]]);
+        .slice(0, MAX_LISTED).map((c) => {
+            const label = plain(c.label, 60);
+            const [full, short] = words(c.name, label);
+            return [c.name, c.label === c.name ? full : label, short];
+        });
     const offered = list.length > 0;
     if (typeof current !== 'string' || current === '') return { list, at: -1, offered };
     const [value, label] = kind === 'model' ? modelName(current) : [current, plain(current, 60)];

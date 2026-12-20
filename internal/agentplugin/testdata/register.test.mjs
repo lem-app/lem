@@ -12,7 +12,8 @@ async function claude(o = {}) {
   const hooks = {}
   // A module of its own a session, as each has in Claude Code.
   const { register } = await import(`../claude/lem-agent/hooks/register.js?${++loaded}`)
-  register((name, f) => { hooks[name] = f })
+  // A hook may be given a matcher before it.
+  register((name, ...a) => { hooks[name] = a.at(-1) })
   const pieces = []
   let read
   const c = { submitted: [], aborted: [], submits: async a => ({ text: a.text }), sent: [], opened: 0, closed: 0, reads: 0, sending: 0, most: 0, waits: [], state: { status: 'idle' }, rows: [], agents: {}, id: 's1', inHook: false, fromHook: 0 }
@@ -38,8 +39,12 @@ async function claude(o = {}) {
     },
     prompt: { submit: a => (c.submitted.push(a), c.submits(a)) },
     turn: { abort: async a => { c.aborted.push(a.turnId); if (c.noAbort) throw new Error('no turn is running') } },
+    command: { list: async () => c.commands },
+    config: { list: async () => c.config },
+    state: { get: async ref => (assert.deepEqual(ref, { plugin: 'engine', key: 'mode' }), { value: c.mode, version: 1 }) },
     session: {
-      id: async () => c.id, version: async () => ({ version: '2.1.353' }), cwd: async () => '/w', model: async () => 'm1',
+      id: async () => c.id, version: async () => ({ version: '2.1.353' }), cwd: async () => '/w', model: async () => c.model || 'm1',
+      usage: async () => c.usage,
       info: async () => ({ state: c.state }),
       messages: async a => {
         if (a && a.agentId) return c.agents[a.agentId] || { deny: 'no' }
@@ -289,7 +294,7 @@ test('what changed while the history was read is not told as it was before', asy
   await c.run('session.state', { status: 'waiting', waitingFor: 'permission prompt' })
   go()
   await settled()
-  assert.deepEqual(c.events().at(-1), { kind: 'state', status: 'waiting', waiting_for: 'permission' })
+  assert.deepEqual(c.events().at(-1), { kind: 'state', status: 'waiting', waiting_for: 'permission', model: 'm1' })
 })
 
 // Planted: the helper takes nothing for a long time. What waits for it is bounded, and the
@@ -648,3 +653,105 @@ for (const [what, alive, closed] of [['hangs', true, 1], ['of before, that never
     assert.equal(c.closed > 0, closed === 1)
   })
 }
+
+// What the session has, as Claude Code gives it.
+function steering(c) {
+  c.commands = [{ name: 'compact', description: 'Clear the history but keep a summary', source: 'builtin' }, { name: 'zz', description: '', source: 'user', plugin: 'x' }]
+  c.config = [
+    { key: 'theme', kind: 'choice', value: 'dark', options: ['dark', 'light'] },
+    { key: 'model', kind: 'choice', value: 'Default (recommended)', options: ['default', 'sonnet', 'opus'] },
+    { key: 'permissionMode', kind: 'choice', value: 'auto', options: ['default', 'plan', 'acceptEdits', 'auto', 'dontAsk'] },
+  ]
+  c.mode = 'auto'
+  c.usage = { startedAt: 1, context: { window: 1000000 }, rateLimits: [] }
+}
+
+test('what the session has is sent whole on a link, then only what changed', async () => {
+  const c = await claude()
+  steering(c)
+  await c.start()
+  await c.link()
+  const has = () => c.events().filter(e => e.kind === 'commands' || e.kind === 'choices' || e.kind === 'state' && e.mode)
+  assert.deepEqual(has(), [
+    { kind: 'commands', commands: [{ name: 'compact', description: 'Clear the history but keep a summary' }, { name: 'zz', description: '' }] },
+    { kind: 'choices', models: [{ name: 'default', label: 'default' }, { name: 'sonnet', label: 'sonnet' }, { name: 'opus', label: 'opus' }],
+      modes: ['default', 'plan', 'acceptEdits', 'auto', 'dontAsk'].map(name => ({ name, label: name })) },
+    // No context before the conversation's first answer.
+    { kind: 'state', status: 'idle', model: 'm1', mode: 'auto' },
+  ])
+  c.sent.length = 0
+  // Shift+Tab in the terminal.
+  c.mode = 'default'
+  await c.run('state.set', { plugin: 'engine', key: 'mode', value: 'default', previous: 'auto' })
+  await settled()
+  assert.deepEqual(c.events(), [{ kind: 'state', status: 'idle', model: 'm1', mode: 'default' }])
+  c.sent.length = 0
+  // /model, and an answer that filled some of the window.
+  c.model = 'claude-sonnet-5-5'
+  c.usage = { startedAt: 1, context: { tokens: 76000, window: 200000, percent: 38 }, rateLimits: [] }
+  await c.run('config.set', { key: 'model', value: 'sonnet' }, { value: 'sonnet' })
+  await settled()
+  assert.deepEqual(c.events(), [{ kind: 'state', status: 'idle', model: 'claude-sonnet-5-5', mode: 'default', context: { used: 76000, max: 200000 } }])
+  // A state Claude tells keeps them.
+  await c.run('session.state', { status: 'busy' })
+  assert.deepEqual(c.events().at(-1), { kind: 'state', status: 'busy', model: 'claude-sonnet-5-5', mode: 'default', context: { used: 76000, max: 200000 } })
+  c.sent.length = 0
+  // A command made in the middle of the session, seen at the turn's end; the lists are sent whole.
+  c.commands = [...c.commands, { name: 'mine', description: 'Made now', source: 'user' }]
+  await c.run('turn.complete', { turnId: 't' })
+  await settled()
+  assert.deepEqual(c.events().map(e => [e.kind, e.commands && e.commands.map(x => x.name)]), [['commands', ['compact', 'zz', 'mine']]])
+  // A new link has all of it again.
+  c.sent.length = 0
+  await c.link(2)
+  assert.deepEqual(c.events().filter(e => e.kind !== 'state').map(e => e.kind), ['commands', 'choices'])
+})
+
+test('lists Claude may change unannounced are looked at again', async () => {
+  const c = await claude({ fast: true })
+  steering(c)
+  await c.start()
+  await c.link()
+  c.sent.length = 0
+  c.config = [{ key: 'model', options: ['haiku'] }]
+  for (let i = 0; i < 200 && !c.events().length; i++) await new Promise(r => setTimeout(r, 10))
+  assert.deepEqual(c.events(), [{ kind: 'choices', models: [{ name: 'haiku', label: 'haiku' }], modes: [] }])
+})
+
+// Planted: lists past what the engine takes would end the link; what cannot be sent whole and
+// true is left out.
+test('what the session has is held to the engine’s bounds', async () => {
+  const c = await claude()
+  steering(c)
+  c.commands = [
+    { name: 'a'.repeat(257), description: 'a name past its bound' }, { name: 'é'.repeat(129), description: 'in bytes' }, { name: '', description: 'none' },
+    { description: 'no name' }, null, { name: 'ok', description: 'd'.repeat(5000) }, { name: 'nod' },
+    ...Array.from({ length: 1200 }, (_, i) => ({ name: 'c' + i, description: 'x' })),
+  ]
+  c.config = [{ key: 'model', options: [...Array.from({ length: 70 }, (_, i) => 'm' + i), 'x'.repeat(300)] }, { key: 'permissionMode', options: 'plan' }]
+  c.mode = 'm'.repeat(300)
+  c.usage = { context: { tokens: -1, window: 10 } }
+  await c.start()
+  await c.link()
+  const [commands, choices, state] = ['commands', 'choices', 'state'].map(k => c.events().findLast(e => e.kind === k))
+  assert.equal(commands.commands.length, 1000)
+  assert.deepEqual(commands.commands.slice(0, 3), [{ name: 'ok', description: 'd'.repeat(300) }, { name: 'nod', description: '' }, { name: 'c0', description: 'x' }])
+  assert.equal(choices.models.length, 64)
+  assert.deepEqual(choices.modes, [])
+  assert.equal(state.mode, undefined)
+  assert.equal(state.context, undefined)
+  // One line is at most 1 MiB.
+  c.commands = Array.from({ length: 1000 }, (_, i) => ({ name: 'n'.repeat(250) + i, description: 'é'.repeat(300) }))
+  await c.run('command.run', { command: 'reload-plugins', args: '' }, { text: '' })
+  await settled()
+  const line = JSON.stringify(c.sent.at(-1))
+  assert.equal(c.sent.at(-1).event.kind, 'commands')
+  assert.ok(Buffer.byteLength(line) < 1 << 20, `${Buffer.byteLength(line)} bytes`)
+})
+
+test('an older Claude without these says nothing of them', async () => {
+  const c = await claude()
+  await c.start()
+  await c.link()
+  assert.deepEqual(c.events().map(e => e.kind), ['state'])
+})

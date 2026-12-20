@@ -516,7 +516,7 @@ export class AgentView {
         this.reset();
         this.unitsEl.replaceChildren();
         // What the user wrote there is theirs, and stays.
-        this.box.update({ can: [], state: null, commands: [], session: null, epoch: null });
+        this.box.update({ can: [], state: null, commands: [], choices: null, session: null, epoch: null });
         this.lay();
     }
 
@@ -544,8 +544,8 @@ export class AgentView {
     }
 
     tellBox() {
-        const { can, state, commands, session } = this.model;
-        this.box.update({ can: this.ended ? [] : can, state, commands, session, epoch: this.stream.epoch });
+        const { can, state, commands, choices, session } = this.model;
+        this.box.update({ can: this.ended ? [] : can, state, commands, choices, session, epoch: this.stream.epoch });
     }
 
     ready() {

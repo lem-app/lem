@@ -33,6 +33,10 @@ const (
 	maxField   = 4096
 	maxSession = wire.MaxAgentSession
 	maxItems   = wire.MaxAgentItems
+	maxAbout   = wire.MaxAgentAbout
+	// The most commands, and models or modes, a session says it has.
+	maxCommands = wire.MaxAgentCommands
+	maxChoices  = wire.MaxAgentChoices
 	// What an item costs beside its texts.
 	itemCost = 512
 )
@@ -65,8 +69,37 @@ type Event struct {
 	Status     string `json:"status,omitempty"`
 	WaitingFor string `json:"waiting_for,omitempty"`
 	Model      string `json:"model,omitempty"`
+	// The permission mode, by Claude's own name for it.
+	Mode    string   `json:"mode,omitempty"`
+	Context *Context `json:"context,omitempty"`
 	// The messages that wait for the turn's end, by the actions that brought them.
 	Queue []Queued `json:"queue,omitempty"`
+
+	// commands, choices: each list whole, an empty one too, so a pointer.
+	Commands *[]Command `json:"commands,omitempty"`
+	Models   *[]Choice  `json:"models,omitempty"`
+	Modes    *[]Choice  `json:"modes,omitempty"`
+}
+
+// Context is how much of its context window the session's last request used, in tokens.
+// Both are there, or it is none.
+type Context struct {
+	Used *int64 `json:"used"`
+	Max  *int64 `json:"max"`
+}
+
+// Command is a slash command the session has, without its slash. Its description may be empty,
+// and is there all the same.
+type Command struct {
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+}
+
+// Choice is a model or a permission mode the session takes: name is what setting it takes,
+// label what Claude shows for it.
+type Choice struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
 }
 
 type Queued struct {
@@ -223,11 +256,26 @@ func (e *Event) check() error {
 			e.Patch, e.Cut = nil, true
 		}
 	case "state":
-		rest.Status, rest.WaitingFor, rest.Model, rest.Queue = "", "", "", nil
-		ok = oneOf(e.Status, "idle", "busy", "waiting") && len(e.Model) <= maxName &&
-			(e.WaitingFor == "" || e.Status == "waiting" && oneOf(e.WaitingFor, "permission", "input", "dialog")) && len(e.Queue) <= maxQueued
+		rest.Status, rest.WaitingFor, rest.Model, rest.Mode, rest.Context, rest.Queue = "", "", "", "", nil, nil
+		ok = oneOf(e.Status, "idle", "busy", "waiting") && len(e.Model) <= maxName && len(e.Mode) <= maxName &&
+			(e.WaitingFor == "" || e.Status == "waiting" && oneOf(e.WaitingFor, "permission", "input", "dialog")) && len(e.Queue) <= maxQueued &&
+			(e.Context == nil || e.Context.valid())
 		for _, q := range e.Queue {
 			ok = ok && validID(q.ID) && len(q.Text) <= maxField
+		}
+	case "commands":
+		rest.Commands = nil
+		ok = e.Commands != nil && len(*e.Commands) <= maxCommands
+		for _, c := range ptrList(e.Commands) {
+			ok = ok && c.Name != "" && len(c.Name) <= maxName && c.Description != nil && len(*c.Description) <= maxAbout
+		}
+	case "choices":
+		rest.Models, rest.Modes = nil, nil
+		ok = e.Models != nil && e.Modes != nil && len(*e.Models) <= maxChoices && len(*e.Modes) <= maxChoices
+		for _, l := range [][]Choice{ptrList(e.Models), ptrList(e.Modes)} {
+			for _, c := range l {
+				ok = ok && c.Name != "" && len(c.Name) <= maxName && c.Label != "" && len(c.Label) <= maxName
+			}
 		}
 	}
 	if !ok || e.At < 0 || e.Agent != "" && !validID(e.Agent) || !rest.empty() {
@@ -239,7 +287,23 @@ func (e *Event) check() error {
 func (e *Event) empty() bool {
 	return e.Kind == "" && e.Seq == 0 && e.ID == "" && e.At == 0 && e.Role == "" && e.Text == nil && e.Done == nil &&
 		e.Source == "" && e.Name == "" && e.Input == nil && e.State == "" && e.Patch == nil && e.Agent == "" && !e.Cut &&
-		e.Status == "" && e.WaitingFor == "" && e.Model == "" && e.Queue == nil
+		e.Status == "" && e.WaitingFor == "" && e.Model == "" && e.Mode == "" && e.Context == nil && e.Queue == nil &&
+		e.Commands == nil && e.Models == nil && e.Modes == nil
+}
+
+// The largest count of tokens taken as one: beyond any context window there is, and exact in a
+// page's numbers.
+const maxTokens = 1 << 53
+
+func (c *Context) valid() bool {
+	return c.Used != nil && c.Max != nil && *c.Used >= 0 && *c.Used <= maxTokens && *c.Max > 0 && *c.Max <= maxTokens
+}
+
+func ptrList[T any](p *[]T) []T {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func patchSize(p Patch) int {
