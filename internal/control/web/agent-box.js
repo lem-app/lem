@@ -37,15 +37,52 @@ const WHY = Object.freeze({
 
 const UNKNOWN = 'May not have been sent';
 
-// The words a message from here was written with: the session's plugin adds a line for each
-// file that went with it, after them.
-export function ownWords(text) {
-    return text.replace(/(?:^|\n\n)I attached these files:(?:\n- [^\n]+)+$/, '');
+// A path as the session's plugin writes it after a message's words, one word as a shell reads it:
+// as it is, or in single quotes, with a quote, a backslash or a ! outside them behind a backslash.
+const LAST_PATH = /(?:^|\s)([A-Za-z0-9_@%+=:,./-]+|'(?:[^'\\!]|'\\['\\!]')*')$/;
+const unquote = (w) => (w.startsWith("'") ? w.slice(1, -1).replace(/'\\(.)'/g, '$1') : w);
+// The most a run of them can be: MAX_FILES paths of 4 KiB, each written at most four times as long.
+const PATHS_TAIL = 16 * (4 * 4096 + 3);
+
+// A message as the session has it: its words, and the absolute paths that end it, at most max of
+// them and each one that keep takes. The plugin writes the files that went with a message so.
+export function endPaths(text, keep = () => true, max = MAX_FILES) {
+    const cut = Math.max(0, text.length - PATHS_TAIL);
+    let words = text.slice(cut).trimEnd();
+    const paths = [];
+    while (paths.length < max) {
+        const m = LAST_PATH.exec(words);
+        if (m === null) break;
+        const path = unquote(m[1]);
+        if (!path.startsWith('/') || !keep(path)) break;
+        paths.unshift(path);
+        words = words.slice(0, m.index).trimEnd();
+    }
+    return { words: text.slice(0, cut) + words, paths };
 }
 
-// Whether the session's copy of a message is one this page sent with these words, and with files
-// or without: only one with files has the plugin's lines to take off.
-export const isSent = (words, withFiles, copy) => asTaken(words) === asTaken(withFiles ? ownWords(copy) : copy);
+// A picture Lem put in its paste folder, by the name it gives one: "paste-" and when it came.
+export const isPasted = (path) => /^\/(?:[^/]+\/)*\.lem\/pasted\/paste-\d{8}-\d{6}(?:-\d{1,3})?\.[a-z0-9]{1,8}$/.test(path);
+
+// Whether the session's copy of a message is one this page sent with these words and these paths.
+export function isSent(words, paths, copy) {
+    if (paths.length === 0) return asTaken(words) === asTaken(copy);
+    const end = endPaths(asTaken(copy), () => true, paths.length);
+    return end.paths.length === paths.length && end.paths.every((p, i) => p === paths[i]) && asTaken(end.words) === asTaken(words);
+}
+
+// A user message as it is shown: its words, and the files that end it. sent: the files this page
+// sent it with, { name, path, file, into } each, or null. Without them, a page that did not send
+// it, or sent it before a reload, knows only the pictures in Lem's paste folder, and by their
+// paths; any other path stays in the words.
+export function shownMessage(text, sent) {
+    if (sent !== null && sent.length > 0) {
+        const end = endPaths(text, () => true, sent.length);
+        if (end.paths.length === sent.length && end.paths.every((p, i) => p === sent[i].path)) return { words: end.words, files: sent };
+    }
+    const end = endPaths(text, isPasted);
+    return { words: end.words, files: end.paths.map((path) => ({ name: path.slice(path.lastIndexOf('/') + 1), path, file: null, into: 'paste' })) };
+}
 
 // A message as the session has it: the engine takes the other control characters out.
 export const asTaken = (s) => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
@@ -125,12 +162,29 @@ export const MAX_FILES = 16;
 // terminal, anything else to the terminal's folder, like one dropped there.
 export const fileInto = (file) => (typeof file?.type === 'string' && file.type.startsWith('image/') ? 'paste' : 'here');
 
-// The pictures a paste carries when it carries no text: text, when there is any, is pasted as text.
+// The files a paste carries. Files copied carry their names as text too, and go as files; a
+// picture copied with text, as from a spreadsheet, is pasted as the text.
 export function pastedFiles(cd) {
     if (!cd) return [];
+    const files = Array.from(cd.items ?? []).filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter((f) => f !== null);
+    if (files.some((f) => !f.type.startsWith('image/'))) return files;
     const text = cd.getData('text/plain');
-    if (typeof text === 'string' && text !== '') return [];
-    return Array.from(cd.items ?? []).filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter((f) => f !== null);
+    return typeof text === 'string' && text !== '' ? [] : files;
+}
+
+// A picture drawn small into a canvas of px by px. The frame loads no image by address, and needs
+// none: the bytes are the user's own, decoded here, at the size shown however large the picture.
+// Not an SVG: a drawing of shapes is no picture of its own to show, and Firefox would draw it.
+// Whether there is one to draw.
+export function drawPicture(c, file) {
+    if (!(file instanceof Blob) || !file.type.startsWith('image/') || file.type === 'image/svg+xml' || typeof createImageBitmap !== 'function') return false;
+    createImageBitmap(file, { resizeWidth: c.width, resizeHeight: c.height, resizeQuality: 'medium' }).then((img) => {
+        c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+        img.close();
+    }, () => {
+        c.hidden = true;
+    });
+    return true;
 }
 
 export const tooLong = (action) => new TextEncoder().encode(JSON.stringify(action)).length > MAX_ACTION;
@@ -325,12 +379,12 @@ function button(label, onClick) {
 
 let boxes = 0;
 
-// act(action, sent) resolves to the action's outcome; sent is told the id it went out with, which
-// the session's queue names it by.
+// act(action, sent, files) resolves to the action's outcome; sent is told the id it went out with,
+// which the session's queue names it by; files are what went with it, { name, path, file, into }.
 // dropped(id) is told of a row let go of that is not in the conversation.
 // files, where the page may send them: { can() whether it may now, send(file, into, progress)
 // resolving to the file's path on the machine or rejecting with { code }, why(code, name, done)
-// the words for a failure }.
+// the words for a failure, dropped(dataTransfer) the { files, folders } of a drop }.
 export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     addStyles();
     const uid = `lem-box-${++boxes}`;
@@ -437,10 +491,10 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
         note.hidden = text === '';
     }
 
-    function ask(action, sent) {
+    function ask(action, sent, files = []) {
         let p;
         try {
-            p = Promise.resolve(act(action, sent));
+            p = Promise.resolve(act(action, sent, files));
         } catch (e) {
             p = Promise.reject(e);
         }
@@ -523,7 +577,7 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
             render();
         }, SENDING_AFTER);
         render();
-        void ask(action, (id) => { entry.id = id; }).then((o) => {
+        void ask(action, (id) => { entry.id = id; }, files.map(({ name, path, file, into }) => ({ name, path, file, into }))).then((o) => {
             clearTimeout(entry.timer);
             if (gone) return;
             if (o.code === 'unknown' && waits(entry)) {
@@ -553,8 +607,7 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     // was lost has come; one that still has its answer ahead takes the words first, so that they
     // never stand for another with the same ones.
     function came(text) {
-        // Only a message of ours that had files has the lines the plugin added for them.
-        const same = [...outbox].filter((x) => !x.came && isSent(messageText(x.text), x.files.length > 0, text));
+        const same = [...outbox].filter((x) => !x.came && isSent(messageText(x.text), x.files.map((a) => a.path), text));
         const entry = same.find((x) => x.again === null && !x.lost) ?? same.find((x) => x.again === null || x.unsure);
         if (entry === undefined) return;
         if (entry.again === null) entry.came = true;
@@ -675,26 +728,14 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
         if (!shelf.contains(a.node)) shelf.append(a.node);
     }
 
-    // A picture as a small drawing of itself. The frame loads no image by address, and needs none:
-    // the bytes are the user's own, decoded here.
+    // A picture as a small drawing of itself.
     function thumb(a) {
         const c = make('canvas');
         c.setAttribute('aria-hidden', 'true');
         const px = Math.round(40 * Math.min(3, window.devicePixelRatio || 1));
         c.width = px;
         c.height = px;
-        // Not an SVG: a drawing of shapes is no picture of its own to show, and Firefox would draw it.
-        if (a.into !== 'paste' || a.file.type === 'image/svg+xml' || typeof createImageBitmap !== 'function') {
-            c.hidden = true;
-            return c;
-        }
-        // Decoded at the size it is shown, however large the picture.
-        createImageBitmap(a.file, { resizeWidth: px, resizeHeight: px, resizeQuality: 'medium' }).then((img) => {
-            c.getContext('2d')?.drawImage(img, 0, 0, px, px);
-            img.close();
-        }, () => {
-            c.hidden = true;
-        });
+        c.hidden = a.into !== 'paste' || !drawPicture(c, a.file);
         return c;
     }
 
@@ -952,12 +993,13 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
     }
 
     field.addEventListener('keydown', onKey);
-    field.addEventListener('paste', (e) => {
+    // Anywhere in the box: a paste lands on what has the keys, the field or one of its buttons.
+    root.addEventListener('paste', (e) => {
         if (!attachable()) return;
-        const pictures = pastedFiles(e.clipboardData);
-        if (pictures.length === 0) return;
+        const files = pastedFiles(e.clipboardData);
+        if (files.length === 0) return;
         e.preventDefault();
-        attach(pictures);
+        attach(files);
     });
     field.addEventListener('input', () => {
         // What was told was of the message before.
@@ -1025,6 +1067,15 @@ export function createBox({ act, dropped = () => {}, files: uploads = null }) {
         },
         came,
         focus,
+        attach,
+        // The files of a drop; a folder is said to be none.
+        drop(dt) {
+            const { files, folders } = uploads?.dropped?.(dt) ?? { files: [], folders: 0 };
+            attach(files);
+            if (folders > 0) tell('Only files can be dropped, not folders');
+        },
+        // Whether files may go with a message now: the owner's page, where the session takes them.
+        get attachable() { return attachable(); },
         // Whether the user is at a message: a draft, or the keys in the field.
         get writing() { return field.value !== '' || attached.length > 0 || document.activeElement === field; },
         destroy() {

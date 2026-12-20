@@ -115,6 +115,23 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 /* The user's own words stand at the right, apart from what the agent says. */
 .lem-agent-unit[data-role="user"] { box-sizing: border-box; width: fit-content; max-width: 85%; margin-left: auto; }
 .lem-agent-plain { white-space: pre-wrap; unicode-bidi: plaintext; }
+/* The files a message went with, above its words, as they were in the box. */
+.lem-agent-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
+.lem-agent-files:last-child { margin-bottom: 0; }
+.lem-agent-file {
+    display: flex; align-items: center; gap: 6px; max-width: 200px; min-height: 32px; padding: 3px 8px 3px 3px;
+    border: 1px solid var(--ag-edge); border-radius: 8px; background: var(--ag-bg); font-size: calc(var(--ag-size) - 2px);
+}
+.lem-agent-file canvas { flex: none; width: 40px; height: 40px; border-radius: 5px; }
+.lem-agent-file canvas[hidden] + span { padding-left: 5px; }
+.lem-agent-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
+/* While files are dragged over the conversation: they go with the next message. */
+.lem-agent-drop {
+    position: absolute; inset: 8px; z-index: 30; display: grid; place-items: center; pointer-events: none;
+    border: 2px dashed var(--ag-ring); border-radius: 12px; background: color-mix(in srgb, var(--ag-bg) 88%, transparent);
+    color: var(--ag-fg); font-weight: 600;
+}
+.lem-agent-drop[hidden] { display: none; }
 .lem-agent .lem-md { --lem-md-link: var(--ag-blue); }
 .lem-agent .lem-md > :last-child { margin-bottom: 0; }
 .lem-agent .lem-md { font-size: var(--ag-size); }
