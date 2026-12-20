@@ -84,7 +84,8 @@ func (r *FileRead) Close() error {
 }
 
 // OpenRead opens path for the owner's typing permit of terminal ref: an absolute path, one under
-// "~/", or one relative to the folder of the terminal's program in front. whole asks for every
+// "~/", or one relative to the folder of the terminal's program in front, or of the pane in focus
+// when that program is a terminal multiplexer that says where it is (innerFolder). whole asks for every
 // byte, to download; else the bytes come only for a file of at most MaxViewSize. Anyone else, a
 // guest who may type included, is refused as if the terminal did not exist.
 func (m *Manager) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, path string, whole bool) (*FileRead, error) {
@@ -92,9 +93,19 @@ func (m *Manager) OpenRead(ctx context.Context, l *protocol.ConnectionLease, ref
 }
 
 func (m *Manager) openRead(ctx context.Context, l lease, ref protocol.Ref, path string, whole bool) (*FileRead, error) {
-	folder, home, err := m.terminalFolder(ctx, l, ref)
+	if err := m.admitOwner(l, ref); err != nil {
+		return nil, err
+	}
+	folder, home, front, err := m.folderInFront(ctx, ref)
 	if err != nil {
 		return nil, err
+	}
+	if front != 0 && relative(path) {
+		// A pane's folder replaces the terminal's only as the place a relative path starts
+		// from: whatever it says, the file is opened as an absolute path naming it would be.
+		if inner, ok := innerFolder(ctx, front, home); ok && typeable(inner) {
+			folder = inner
+		}
 	}
 	abs, err := readTarget(path, folder, home)
 	if err != nil {
@@ -149,6 +160,11 @@ func readTarget(path, folder, home string) (string, error) {
 		return "", bad
 	}
 	return path, nil
+}
+
+// relative says whether path starts from the terminal's folder (readTarget).
+func relative(path string) bool {
+	return !filepath.IsAbs(path) && path != "~" && !strings.HasPrefix(path, "~/")
 }
 
 // openRegular opens the regular file at path and says its size. Nothing else is opened at all:

@@ -213,11 +213,18 @@ func (c *Client) Status(ctx context.Context, id string) (Info, TermInfo, error) 
 
 // Folder is where the terminal's program in front works, and the user's home.
 func (c *Client) Folder(ctx context.Context, id string) (folder, home string, err error) {
+	folder, home, _, err = c.FolderInFront(ctx, id)
+	return folder, home, err
+}
+
+// FolderInFront is Folder and the process ID of the program in front whose folder it is: 0
+// when it is the shell's, or the holder does not say.
+func (c *Client) FolderInFront(ctx context.Context, id string) (folder, home string, front int, err error) {
 	var f folderMsg
 	if _, err := c.call(ctx, msgFolder, idMsg{ID: id}, &f); err != nil {
-		return "", "", err
+		return "", "", 0, err
 	}
-	return f.Folder, f.Home, nil
+	return f.Folder, f.Home, f.Front, nil
 }
 
 // takesFolders says whether the holder answers msgFolder, as takesColours does.

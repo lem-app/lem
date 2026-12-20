@@ -231,7 +231,7 @@ func TestStatusReportsAHolderThatAnswers(t *testing.T) {
 	if installOS != "" {
 		t.Skip("the fake holder is placed where a Linux holder listens")
 	}
-	fakeHolder(t, l.HolderSock(), holderFrame(32, ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true}))
+	fakeHolder(t, l.HolderSock(), holderFrame(32, ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true, Fronts: true}))
 	if got := strings.Join(holderReport(dir, l), "\n"); got != "terminal holder: answers, pid 4711" {
 		t.Errorf("report:\n%s", got)
 	}
@@ -249,7 +249,7 @@ func TestStatusSaysHowToUpdateAnOlderHolder(t *testing.T) {
 	if installOS != "" {
 		t.Skip("the socket's path is too long under a Mac's temporary directory")
 	}
-	level := ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true}
+	level := ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true, Fronts: true}
 	older := level
 	older.Folders = false
 	stateHome(t)
@@ -484,8 +484,9 @@ func TestEngineRecordsWhatTheHolderLacks(t *testing.T) {
 		info ptyholder.Info
 		want []string
 	}{
-		{ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion}, []string{"folders"}},
-		{ptyholder.Info{V: ptyholder.Version, PID: 4712, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true}, nil},
+		{ptyholder.Info{V: ptyholder.Version, PID: 4711, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion}, []string{"folders", "fronts"}},
+		{ptyholder.Info{V: ptyholder.Version, PID: 4712, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true}, []string{"fronts"}},
+		{ptyholder.Info{V: ptyholder.Version, PID: 4713, Start: 1, Emulator: true, Colours: true, Rows: 1 << ptyholder.RowsVersion, Folders: true, Fronts: true}, nil},
 	} {
 		_ = os.Remove(l.HolderSock())
 		fakeHolder(t, l.HolderSock(), holderFrame(32, c.info))

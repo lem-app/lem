@@ -265,15 +265,25 @@ func (p *Provider) FoldersNeedRestart(ctx context.Context) bool {
 // Folder is where the terminal's program in front works, its shell's when that cannot be read,
 // and the user's home; both absolute.
 func (p *Provider) Folder(ctx context.Context, id string) (folder, home string, err error) {
+	folder, home, _, err = p.FolderInFront(ctx, id)
+	return folder, home, err
+}
+
+// FolderInFront is Folder and the process ID of the program in front whose folder it is, 0
+// when it is the shell's or the holder does not say.
+func (p *Provider) FolderInFront(ctx context.Context, id string) (folder, home string, front int, err error) {
 	if !resource.ParseID(resource.PrefixTerminal, id) {
-		return "", "", resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
+		return "", "", 0, resource.Errorf(resource.ErrInvalidArgument, "bad terminal id", id)
 	}
-	folder, home, err = p.Client.Folder(ctx, id)
+	folder, home, front, err = p.Client.FolderInFront(ctx, id)
 	if err != nil {
-		return "", "", mapErr(err, "the terminal's folder could not be read")
+		return "", "", 0, mapErr(err, "the terminal's folder could not be read")
 	}
 	if !filepath.IsAbs(folder) || !filepath.IsAbs(home) {
-		return "", "", resource.Errorf(resource.ErrUnavailable, "the terminal's folder could not be read", "")
+		return "", "", 0, resource.Errorf(resource.ErrUnavailable, "the terminal's folder could not be read", "")
 	}
-	return folder, home, nil
+	if front <= 1 {
+		front = 0
+	}
+	return folder, home, front, nil
 }

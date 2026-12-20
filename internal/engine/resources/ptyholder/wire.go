@@ -156,6 +156,9 @@ type Info struct {
 	Folders bool `json:"folders,omitempty"`
 	// The holder answers msgWhose. One that does not say so is not asked.
 	Whose bool `json:"whose,omitempty"`
+	// The holder says which program in front a folder is (folderMsg.Front). One that does not
+	// never has a multiplexer in front asked where its pane is.
+	Fronts bool `json:"fronts,omitempty"`
 }
 
 // Lacks names what this engine would use that the holder does not offer: a holder of the same
@@ -164,6 +167,9 @@ func (i Info) Lacks() []string {
 	var out []string
 	if !i.Folders {
 		out = append(out, "folders")
+	}
+	if !i.Fronts {
+		out = append(out, "fronts")
 	}
 	if i.Emulator && !i.Colours {
 		out = append(out, "colours")
@@ -178,6 +184,10 @@ func (i Info) Lacks() []string {
 type folderMsg struct {
 	Folder string `json:"folder"`
 	Home   string `json:"home"`
+	// The process ID of the foreground job's leader when Folder is its folder; none when it is
+	// the shell's, and from a holder older than this field. The engine asks a program it knows,
+	// a terminal multiplexer, where its own pane in front is.
+	Front int `json:"front,omitempty"`
 }
 
 type createMsg struct {

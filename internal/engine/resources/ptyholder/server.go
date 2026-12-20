@@ -251,7 +251,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	s := &Server{cfg: cfg, lim: cfg.Limits.withDefaults(), terms: map[string]*term{}, creating: map[string]*making{}, uid: uid,
 		procs: hostProcs, setsize: setWinsize,
-		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true, Whose: true}}
+		id: Info{V: cfg.version, PID: os.Getpid(), Start: time.Now().Unix(), Emulator: cfg.NewScreen != nil, Guests: !cfg.mixedGuests, Rows: rowsVersions(cfg.NewScreen != nil), Colours: cfg.NewScreen != nil, Folders: true, Whose: true, Fronts: true}}
 	if cfg.peerUID != nil {
 		s.uid = *cfg.peerUID
 	}
@@ -600,7 +600,7 @@ func (s *Server) folder(id string) (folderMsg, *Error) {
 	if t == nil {
 		return folderMsg{}, errf(CodeNotFound, "no such terminal")
 	}
-	dir, ok := t.folder()
+	dir, front, ok := t.folder()
 	if !ok {
 		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder cannot be read")
 	}
@@ -609,7 +609,7 @@ func (s *Server) folder(id string) (folderMsg, *Error) {
 	if !utf8.ValidString(dir) || !utf8.ValidString(s.cfg.User.Home) {
 		return folderMsg{}, errf(CodeUnsupported, "the terminal's folder has a name that is not text")
 	}
-	return folderMsg{Folder: dir, Home: s.cfg.User.Home}, nil
+	return folderMsg{Folder: dir, Home: s.cfg.User.Home, Front: front}, nil
 }
 
 // whose answers msgWhose: the terminal whose shell leads the session process pid is in. Only

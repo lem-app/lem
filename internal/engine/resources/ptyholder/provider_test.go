@@ -176,11 +176,15 @@ func TestFoldersNeedRestartOnlyForAnOlderHolder(t *testing.T) {
 	if !p.FoldersNeedRestart(c) || p.TakesFolders(c) {
 		t.Fatal("a holder without folders was not called old")
 	}
-	if got := p.Client.last.Load().Lacks(); !slices.Equal(got, []string{"folders"}) {
+	if got := p.Client.last.Load().Lacks(); !slices.Equal(got, []string{"folders", "fronts"}) {
 		t.Fatalf("lacks %q", got)
 	}
 	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Folders: true})
-	if p.FoldersNeedRestart(c) || len(p.Client.last.Load().Lacks()) != 0 {
-		t.Fatal("a holder with folders was called old")
+	if p.FoldersNeedRestart(c) || !slices.Equal(p.Client.last.Load().Lacks(), []string{"fronts"}) {
+		t.Fatal("a holder with folders and not fronts was called old for folders, or not for fronts")
+	}
+	p.Client.last.Store(&Info{V: Version, Emulator: true, Colours: true, Rows: 1 << RowsVersion, Folders: true, Fronts: true})
+	if len(p.Client.last.Load().Lacks()) != 0 {
+		t.Fatal("a holder with every ability was called old")
 	}
 }
