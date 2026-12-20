@@ -235,7 +235,7 @@ func (s *session) event(e Event) error {
 		// Nor a command no page may run.
 		commands := []Command{}
 		for _, c := range *e.Commands {
-			if !changesMode(c.Name) {
+			if !changesAsking(c.Name) {
 				commands = append(commands, c)
 			}
 		}

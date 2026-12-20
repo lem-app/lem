@@ -5,14 +5,18 @@ package agent
 
 import (
 	"fmt"
+	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/lem-app/lem/internal/agentplugin"
 )
 
 // A session of a plugin that takes a model and commands, with what it last said it has.
 const (
 	beginSteer   = `{"t":"begin","conv":7,"can":["send","queue","interrupt","decide","set","command"],"session":{"agent":"claude-code","version":"2","id":"s1","cwd":"/w"}}`
-	steerList    = `{"kind":"commands","commands":[{"name":"compact","description":"Compact"},{"name":"review:pr","description":""},{"name":"plan","description":"Plan"},{"name":"/plan","description":""},{"name":"Plan","description":""}]}`
+	steerList    = `{"kind":"commands","commands":[{"name":"compact","description":"Compact"},{"name":"review:pr","description":""},{"name":"plan","description":"Plan"},{"name":"/plan","description":""},{"name":"Plan","description":""},{"name":"sandbox","description":"Sandbox"},{"name":"/sandbox","description":""},{"name":"Sandbox","description":""}]}`
 	steerChoices = `{"kind":"choices","models":[{"name":"sonnet","label":"sonnet"},{"name":"opus[1m]","label":"opus[1m]"}],"modes":[{"name":"default","label":"default"},{"name":"acceptEdits","label":"acceptEdits"},{"name":"plan","label":"plan"},{"name":"bypassPermissions","label":"bypassPermissions"}]}`
 )
 
@@ -89,8 +93,8 @@ func TestGuestDoesNotSteer(t *testing.T) {
 }
 
 // Planted: names the session did not offer, byte for byte, any permission mode (one that skips
-// every check included, though the plugin listed it), the command that turns on plan mode, and
-// words past their bound. None reaches the plugin.
+// every check included, though the plugin listed it), the commands that let Claude do more without
+// asking (/plan, /sandbox), and words past their bound. None reaches the plugin.
 func TestSteerOnlyWhatTheSessionOffers(t *testing.T) {
 	r := newRig(t, nil)
 	c, p, epoch := r.steering()
@@ -106,6 +110,10 @@ func TestSteerOnlyWhatTheSessionOffers(t *testing.T) {
 		{`"do":"command","name":"plan","args":"x"`, "unsupported"},
 		{`"do":"command","name":"/plan"`, "unsupported"},
 		{`"do":"command","name":"Plan"`, "unsupported"},
+		{`"do":"command","name":"sandbox"`, "unsupported"},
+		{`"do":"command","name":"sandbox","args":"auto"`, "unsupported"},
+		{`"do":"command","name":"/sandbox"`, "unsupported"},
+		{`"do":"command","name":"Sandbox"`, "unsupported"},
 		{`"do":"command","name":"/compact"`, "unsupported"},
 		{`"do":"command","name":"login"`, "unsupported"},
 		{`"do":"set","model":"sonnet "`, "unsupported"},
@@ -126,7 +134,7 @@ func TestSteerOnlyWhatTheSessionOffers(t *testing.T) {
 		p.do(steerAs(id, epoch, tc.rest))
 		p.answered(id, false, tc.code)
 	}
-	// What a page is offered of the modes: none; of the commands, none that changes the mode.
+	// What a page is offered of the modes: none; of the commands, none that lets Claude ask less.
 	seen := 0
 	for _, m := range r.whole() {
 		switch m["kind"] {
@@ -191,6 +199,47 @@ func TestNoModeIsSettable(t *testing.T) {
 	for _, m := range modes {
 		if s.offers(action{Do: "set", Mode: m.Name}) {
 			t.Errorf("mode %s may be set", m.Name)
+		}
+	}
+}
+
+// The plugin refuses the same commands as the engine: a name on one list and not the other would
+// be refused by one side alone, its control the other's to keep.
+func TestPluginRefusesTheSameCommands(t *testing.T) {
+	js, err := fs.ReadFile(agentplugin.Claude, "claude/lem-agent/hooks/register.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^const askingCommands = \[([^\]]*)\]$`).FindSubmatch(js)
+	if m == nil {
+		t.Fatal("register.js has no askingCommands list")
+	}
+	var names []string
+	for _, n := range strings.Split(string(m[1]), ",") {
+		names = append(names, strings.Trim(strings.TrimSpace(n), "'"))
+	}
+	if fmt.Sprint(names) != fmt.Sprint(askingCommands) {
+		t.Fatalf("the plugin refuses %v, the engine %v", names, askingCommands)
+	}
+}
+
+// Planted: a session that holds commands that let Claude ask less by some other way than its
+// plugin's events, which the engine thins. Each is still refused, in any form, whatever its words.
+func TestNoAskingCommandRuns(t *testing.T) {
+	names := []string{"compact", "plan", "/plan", "Plan", "sandbox", "/sandbox", "Sandbox", "/SANDBOX"}
+	var commands []Command
+	for _, n := range names {
+		commands = append(commands, Command{Name: n})
+	}
+	s := &session{commands: &Event{Kind: "commands", Commands: &commands}}
+	if !s.offers(action{Do: "command", Name: "compact"}) {
+		t.Fatal("compact, offered, is refused")
+	}
+	for _, n := range names[1:] {
+		for _, args := range []string{"", "auto"} {
+			if s.offers(action{Do: "command", Name: n, Args: args}) {
+				t.Errorf("%s %s may run", n, args)
+			}
 		}
 	}
 }
