@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -17,18 +18,30 @@ const (
 	paneTwo = "herdr:10.1/w1:p2"
 )
 
-// paneRig links agents in no terminal: each to the pane pane() says at its link.
+// paneRig links agents in no terminal: each to the pane pane() says at its link. One it says is
+// in terminal A is that terminal's own.
 func paneRig(t *testing.T, pane func() (string, error)) *rig {
 	t.Helper()
 	return newRig(t, func(c *Config) {
-		c.Terminal = func(context.Context, int) (string, error) { return "", ErrNoTerminal }
+		c.Terminal = func(context.Context, int) (string, error) {
+			if k, _ := pane(); k == termA {
+				return termA, nil
+			}
+			return "", ErrNoTerminal
+		}
 		c.Pane = func(context.Context, int) (string, error) { return pane() }
 	})
 }
 
 // paneLinks links one agent in each pane named, each with the cards given, and waits until each
-// is live: agent i is session "s<i+1>".
+// is live: agent i is session "s<i+1>". One named by terminal A's name is in that terminal.
 func paneLinks(t *testing.T, panes []string, cards ...string) (*rig, []*conn) {
+	t.Helper()
+	return paneLinksAs(t, beginDecide, panes, cards...)
+}
+
+// paneLinksAs is paneLinks with each session begun as first says.
+func paneLinksAs(t *testing.T, first string, panes []string, cards ...string) (*rig, []*conn) {
 	t.Helper()
 	var mu sync.Mutex
 	at := ""
@@ -43,7 +56,7 @@ func paneLinks(t *testing.T, panes []string, cards ...string) (*rig, []*conn) {
 		at = key
 		mu.Unlock()
 		id := fmt.Sprintf("s%d", i+1)
-		lines := []string{strings.Replace(beginDecide, `"id":"s1"`, `"id":"`+id+`"`, 1)}
+		lines := []string{strings.Replace(first, `"id":"s1"`, `"id":"`+id+`"`, 1)}
 		for _, card := range cards {
 			lines = append(lines, event(card))
 		}
@@ -135,6 +148,37 @@ func TestNoPaneNoLink(t *testing.T) {
 	})
 	r.link(begin, live)
 	r.linked()
+	// The holder cannot say now: that is no answer that the process is in no terminal, and the
+	// multiplexer is not asked in its place.
+	r = newRig(t, func(c *Config) {
+		c.Terminal = func(context.Context, int) (string, error) { return "", errors.New("the holder is busy") }
+		c.Pane = func(context.Context, int) (string, error) {
+			t.Error("the multiplexer was asked of a process the holder could not place")
+			return paneOne, nil
+		}
+	})
+	c := r.dial()
+	c.say(`{"t":"hello","v":1}`)
+	if got := c.hears(); got != `{"t":"no","code":"busy"}` {
+		t.Fatalf("a process the holder could not place: %q", got)
+	}
+}
+
+// stopClock stops the hub's clock for the test; it moves on by what the function returned is given.
+func stopClock(t *testing.T) func(time.Duration) {
+	var mu sync.Mutex
+	at := time.Now()
+	clock = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return at
+	}
+	t.Cleanup(func() { clock = time.Now })
+	return func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		at = at.Add(d)
+	}
 }
 
 // silent says whether the plugin is told nothing within a moment.
@@ -150,6 +194,7 @@ func (c *conn) silent() bool {
 // goes to neither; the page is shown the second from its start and answers it only by the
 // second's epoch. A guest's page of the terminal decides in neither.
 func TestDecisionAsTheFocusMoves(t *testing.T) {
+	later := stopClock(t)
 	r, cs := paneLinks(t, []string{paneOne, paneTwo}, bash)
 	p := r.page(termA, "", 0)
 	p.shows()
@@ -169,6 +214,7 @@ func TestDecisionAsTheFocusMoves(t *testing.T) {
 	guest := &page{t, r.hub.Subscribe(termA, "", 0, false)}
 	t.Cleanup(guest.sub.Close)
 	guest.until("ready")
+	later(settle)
 	guest.do(decideAs("g1", epochTwo, `"approval":"ap1","allow":true`))
 	guest.answered("g1", false, "unsupported")
 	p.do(decideAs("d2", epochTwo, `"approval":"ap1","allow":true`))
@@ -227,5 +273,87 @@ func TestTwoTerminalsFollowOnePane(t *testing.T) {
 	}
 	if m := pb.next(); m["kind"] != "message" || m["text"] != "to both" {
 		t.Fatalf("terminal B was sent %v", m)
+	}
+}
+
+// Planted: an approval waits in pane two, the focus moves to it, and a press lands at once on the
+// card now shown, with the epoch the page was just sent. It is refused as for a card gone; once the
+// card has been there a moment, the same press is passed on. A terminal that follows nothing is
+// not held back.
+func TestNoDecisionJustAfterTheFocusMoved(t *testing.T) {
+	later := stopClock(t)
+	r, cs := paneLinks(t, []string{paneOne, paneTwo}, bash)
+	p := r.page(termA, "", 0)
+	p.shows()
+	r.hub.Follow(termA, paneOne)
+	p.shows()
+	later(time.Minute)
+	r.hub.Follow(termA, paneTwo)
+	_, epoch := p.shows()
+	later(settle / 2)
+	p.do(decideAs("d1", epoch, `"approval":"ap1","allow":true`))
+	p.answered("d1", false, "gone")
+	if !cs[1].silent() {
+		t.Fatal("a press made as the focus moved reached the pane in focus")
+	}
+	later(settle)
+	p.do(decideAs("d2", epoch, `"approval":"ap1","allow":true`))
+	if got := cs[1].hears(); !strings.Contains(got, `"d2"`) {
+		t.Fatalf("pane two was told %q", got)
+	}
+	// Following nothing, the pane's own page decides at once.
+	q := r.page(paneOne, "", 0)
+	_, own := q.shows()
+	q.do(decideAs("d3", own, `"approval":"ap1","allow":true`))
+	if got := cs[0].hears(); !strings.Contains(got, `"d3"`) {
+		t.Fatalf("pane one was told %q", got)
+	}
+}
+
+// What a page is told a followed session takes is what it would be told of the terminal's own: a
+// guest is offered neither decisions nor files, the owner both. Files sent to a followed session
+// pass the terminal's own check, which is asked of them.
+func TestFollowedSessionOffersWhatTheTerminalWould(t *testing.T) {
+	both := `{"t":"begin","conv":7,"can":["send","queue","interrupt","decide","attach"],"session":{"agent":"claude-code","version":"2","id":"s1","cwd":"/w"}}`
+	r, cs := paneLinksAs(t, both, []string{termA, paneOne})
+	var asked [][]string
+	check := func(paths []string) string {
+		asked = append(asked, paths)
+		if strings.HasPrefix(paths[0], "/secret") {
+			return "invalid"
+		}
+		return ""
+	}
+	open := func(owner bool) *page {
+		p := &page{t, r.hub.SubscribeAttach(termA, "", 0, check, owner)}
+		t.Cleanup(p.sub.Close)
+		return p
+	}
+	can := func(p *page) string { return fmt.Sprint(p.until("ready")[0]["can"]) }
+	owner, guest := open(true), open(false)
+	ownOwner, ownGuest := can(owner), can(guest)
+	if ownOwner != "[send queue interrupt decide attach]" || ownGuest != "[send queue interrupt]" {
+		t.Fatalf("of the terminal's own session: owner %s, guest %s", ownOwner, ownGuest)
+	}
+	r.hub.Follow(termA, paneOne)
+	start := owner.until("ready")[0]
+	if got := fmt.Sprint(start["can"]); got != ownOwner {
+		t.Fatalf("the owner's page is offered %s of the pane", got)
+	}
+	if got := can(guest); got != ownGuest {
+		t.Fatalf("the guest's page is offered %s of the pane", got)
+	}
+	epoch := start["epoch"].(string)
+	owner.do(withFiles("send", "f1", epoch, "x", []string{"/secret/key"}))
+	owner.answered("f1", false, "invalid")
+	owner.do(withFiles("send", "f2", epoch, "x", []string{"/w/a"}))
+	if got := cs[1].hears(); !strings.Contains(got, `"f2"`) || !strings.Contains(got, `"/w/a"`) {
+		t.Fatalf("the pane's agent was told %q", got)
+	}
+	if !cs[0].silent() || !cs[1].silent() {
+		t.Fatal("refused files reached an agent")
+	}
+	if fmt.Sprint(asked) != "[[/secret/key] [/w/a]]" {
+		t.Fatalf("the check was asked %v", asked)
 	}
 }

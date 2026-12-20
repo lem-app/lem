@@ -28,6 +28,11 @@ import (
 // How often the holder is asked what is in front of a terminal whose agent a page reads.
 const followTick = 2 * time.Second
 
+// The least time between two questions of where herdr's focus is: each change of the pane in
+// focus starts the terminal's pages again, and a program in a pane can move the focus as often as
+// it likes.
+var focusFloor = 200 * time.Millisecond
+
 // What is asked of herdr; a test asks a fake.
 var (
 	paneOfProcess = herdr.PaneOf
@@ -68,6 +73,8 @@ func (m *Manager) followFocus(id string) (stop func()) {
 		ctx, cancel := context.WithCancel(context.Background())
 		f = &follower{cancel: cancel}
 		m.follows[id] = f
+		// The follower before may not have cleared the pane yet, and it may not any more.
+		m.agents.Follow(id, "")
 		go m.follow(ctx, id, f)
 	} else {
 		// The new page's terminal may have been made anew for it: it is shown the pane at once.
@@ -145,7 +152,16 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 		m.setFollowed(f, id, "")
 		return
 	}
+	var asked time.Time
 	for {
+		if wait := focusFloor - time.Since(asked); wait > 0 {
+			select {
+			case <-wctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		asked = time.Now()
 		key := ""
 		if at, pane, ok := focusOf(wctx, front, home); ok && at == srv {
 			key = paneKey(srv, pane)
@@ -164,6 +180,7 @@ func (m *Manager) watch(ctx context.Context, f *follower, id string, front int, 
 			}
 		case <-tick:
 			if now, _ := m.front(wctx, id); now != front {
+				m.setFollowed(f, id, "")
 				return
 			}
 		}

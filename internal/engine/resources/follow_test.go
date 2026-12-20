@@ -6,7 +6,9 @@ package resources
 import (
 	"context"
 	"runtime"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,6 +140,14 @@ func TestPaneOfAnotherServerIsNotFollowed(t *testing.T) {
 	// The server asked where the focus is must be the one the client is attached to.
 	h.set(func(h *fakeHerdr) { h.client, h.focusAt = other, real })
 	e.follows(t, id, "")
+	// The same process, begun at another time, is another server: its pid was used again.
+	h.set(func(h *fakeHerdr) { h.focusAt = other })
+	e.follows(t, id, paneKey(other, "w1:p1"))
+	h.set(func(h *fakeHerdr) { h.focusAt = herdr.Server{PID: other.PID, Start: other.Start + 1} })
+	e.follows(t, id, "")
+	if paneKey(other, "w1:p1") == paneKey(herdr.Server{PID: other.PID, Start: other.Start + 1}, "w1:p1") {
+		t.Fatal("two starts of one pid name a pane alike")
+	}
 	// No herdr says where: no agent.
 	paneOfProcess = func(context.Context, int) (herdr.Server, string, bool) { return herdr.Server{}, "", false }
 	if _, err := e.m.paneOf(context.Background(), 99); err != agent.ErrNoTerminal {
@@ -166,5 +176,42 @@ func TestNoHerdrInFrontFollowsNothing(t *testing.T) {
 	case <-asked:
 		t.Fatal("herdr was asked with the shell in front")
 	case <-time.After(2 * followTick):
+	}
+}
+
+// Planted: a program in a pane that moves herdr's focus without pause. herdr is asked where the
+// focus is at most once in each focusFloor, however often it tells of a change.
+func TestFocusIsAskedAtMostSoOften(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	e := newEnv(t)
+	id := e.createTerminal("one")
+	srv := herdr.Server{PID: 4242, Start: 7}
+	h := &fakeHerdr{client: srv, focusAt: srv, pane: "w1:p1", changed: make(chan struct{}, 1)}
+	useFakeHerdr(t, h)
+	fake := focusOf
+	var asked atomic.Int64
+	focusOf = func(ctx context.Context, front int, home string) (herdr.Server, string, bool) {
+		asked.Add(1)
+		return fake(ctx, front, home)
+	}
+	was := e.m.terminals
+	e.m.terminals = &inFront{TerminalProvider: was, front: 4243}
+	t.Cleanup(func() { e.m.terminals = was })
+	stop := e.m.followFocus(id)
+	defer stop()
+	e.follows(t, id, paneKey(srv, "w1:p1"))
+	n := 0
+	began := time.Now()
+	for time.Since(began) < time.Second {
+		n++
+		pane := "w1:p" + strconv.Itoa(1+n%2)
+		h.set(func(h *fakeHerdr) { h.pane = pane })
+		time.Sleep(time.Millisecond)
+	}
+	got, most := asked.Load(), int64(time.Since(began)/focusFloor)+2
+	if got > most {
+		t.Fatalf("asked %d times in a second of %d changes, at most %d", got, n, most)
 	}
 }

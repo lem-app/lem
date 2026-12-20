@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,6 +26,10 @@ const (
 	maxSeen   = 4096
 	maxQueued = wire.MaxAgentWaits
 	maxArgs   = wire.MaxAgentArgs
+	// How long after a terminal's pages start again on another pane's session a decision is
+	// refused: about the time from seeing a card to pressing it, so that a press aimed at the
+	// pane shown before does not answer what now sits under the finger.
+	settle = 500 * time.Millisecond
 )
 
 // ErrAction is an action that is none: it has no name of its own to be answered by, or one that
@@ -296,7 +301,8 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 	if sub.err != nil {
 		return sub.err
 	}
-	s := h.shownIn(h.terms[sub.term])
+	t := h.terms[sub.term]
+	s := h.shownIn(t)
 	if s != nil {
 		if _, seen := s.link.seen[a.ID]; seen {
 			return ErrAction
@@ -308,6 +314,8 @@ func (sub *Sub) DoAs(line []byte, owner bool) error {
 	case oneOf(a.Do, ownersOnly...) && !owner:
 		code = "unsupported"
 	case s == nil || s.epoch != a.epoch:
+		code = "gone"
+	case a.Do == "decide" && clock().Sub(t.moved) < settle:
 		code = "gone"
 	case !oneOf(a.Do, s.can...), len(a.Files) > 0 && !oneOf("attach", s.can...):
 		code = "unsupported"

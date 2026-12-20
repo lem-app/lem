@@ -97,7 +97,9 @@ func clientSocket(pid int, home string) (string, bool) {
 // socketPath is the API socket of the session the client with arguments argv and environment
 // env attached to, found as herdr finds it: `session attach <name>` or `--session <name>`, then
 // HERDR_SOCKET_PATH, then HERDR_SESSION, then the default session, under herdr's folder in
-// XDG_CONFIG_HOME or ~/.config. None for a client of a server on another machine (--remote).
+// XDG_CONFIG_HOME or ~/.config. None for a client of a server on another machine (--remote), and
+// none for anything but herdr's own screen: a command such as `herdr pane list` is not a client,
+// and its other words are not herdr's sessions.
 func socketPath(argv, env []string, home string) (string, bool) {
 	var session string
 	explicit := false
@@ -110,8 +112,9 @@ func socketPath(argv, env []string, home string) (string, bool) {
 		for i := 1; i < len(argv); i++ {
 			a := argv[i]
 			switch {
-			case a == "--":
-				i = len(argv)
+			case !strings.HasPrefix(a, "-") || a == "--":
+				// Another word is a command of herdr's, not its screen; "--" herdr does not start with.
+				return "", false
 			case a == "--remote" || strings.HasPrefix(a, "--remote="):
 				return "", false
 			case a == "--session" && i+1 < len(argv):
@@ -190,6 +193,9 @@ type Server struct {
 // dial connects to the server at sock, with the deadline of ctx on everything said there. The
 // socket must be this user's, both the file and the process listening on it: another user's
 // would be answering for terminals that are not theirs.
+// What dial asks the kernel of the process that listens; a test plants other answers.
+var peerCred, startOf = peerOf, procStart
+
 func dial(ctx context.Context, sock string) (net.Conn, Server, bool) {
 	var st unix.Stat_t
 	if unix.Lstat(sock, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFSOCK || int(st.Uid) != euid() {
@@ -203,13 +209,13 @@ func dial(ctx context.Context, sock string) (net.Conn, Server, bool) {
 	uc, ok := c.(*net.UnixConn)
 	uid, pid, err := 0, 0, error(nil)
 	if ok {
-		uid, pid, err = peerOf(uc)
+		uid, pid, err = peerCred(uc)
 	}
 	if !ok || err != nil || uid != euid() || pid <= 1 {
 		_ = c.Close()
 		return nil, Server{}, false
 	}
-	start, ok := procStart(pid)
+	start, ok := startOf(pid)
 	if !ok {
 		_ = c.Close()
 		return nil, Server{}, false

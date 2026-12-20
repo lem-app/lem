@@ -320,3 +320,81 @@ func TestChangesTellOfEachEvent(t *testing.T) {
 		t.Fatal("another user's server was watched")
 	}
 }
+
+// Planted: the process that listens is one the kernel names pid 1 or none, or one whose start the
+// kernel no longer tells. None of them is asked anything: a server not known by its process and
+// start cannot be told from another.
+func TestDialOnlyAServerTheKernelNames(t *testing.T) {
+	sock := fakeServer(t, func(string) string { return paneAnswer(`"focused":true,"cwd":"/w"`) })
+	if _, srv, ok := call(context.Background(), sock, request); !ok || srv.PID != os.Getpid() || srv.Start == 0 {
+		t.Fatalf("the server itself: %+v, %v", srv, ok)
+	}
+	wasPeer, wasStart := peerCred, startOf
+	t.Cleanup(func() { peerCred, startOf = wasPeer, wasStart })
+	for _, pid := range []int{1, 0, -1} {
+		peerCred = func(c *net.UnixConn) (int, int, error) {
+			uid, _, err := wasPeer(c)
+			return uid, pid, err
+		}
+		if _, srv, ok := call(context.Background(), sock, request); ok {
+			t.Errorf("a listener the kernel names %d was taken as %+v", pid, srv)
+		}
+	}
+	peerCred = wasPeer
+	startOf = func(int) (uint64, bool) { return 0, false }
+	if _, srv, ok := call(context.Background(), sock, request); ok {
+		t.Errorf("a listener whose start is not known was taken as %+v", srv)
+	}
+}
+
+// An answer is a line of at most maxAnswer bytes. Planted: one a byte longer, and a server that
+// sends without end. The one is refused; of the other no more than the limit is read.
+func TestAnswerIsBounded(t *testing.T) {
+	line := func(n int) string {
+		a := paneAnswer(`"focused":true,"cwd":"/w","label":""`)
+		return strings.Replace(a, `"label":""`, `"label":"`+strings.Repeat("x", n-len(a))+`"`, 1)
+	}
+	for n, want := range map[int]bool{maxAnswer: true, maxAnswer + 1: false} {
+		a := line(n)
+		sock := fakeServer(t, func(string) string { return a })
+		if got, _, ok := call(context.Background(), sock, request); ok != want || ok && len(got) != n {
+			t.Errorf("an answer of %d bytes: %d, %v", n, len(got), ok)
+		}
+	}
+	dir, err := os.MkdirTemp("", "hd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "herdr.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	const sent = 16 << 20
+	wrote := make(chan int, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			wrote <- 0
+			return
+		}
+		defer c.Close()
+		chunk := []byte(strings.Repeat("x", 64<<10))
+		n := 0
+		for n < sent {
+			m, err := c.Write(chunk)
+			if n += m; err != nil {
+				break
+			}
+		}
+		wrote <- n
+	}()
+	if _, _, ok := call(context.Background(), sock, request); ok {
+		t.Fatal("an answer without end was taken")
+	}
+	if n := <-wrote; n >= sent {
+		t.Fatalf("all %d bytes of an answer without end were read", n)
+	}
+}

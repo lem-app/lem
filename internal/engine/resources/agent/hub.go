@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -44,7 +45,13 @@ type terminal struct {
 	// The pane whose session this terminal shows before its own, while its multiplexer has that
 	// pane in focus; "" for none (Follow).
 	follow string
+	// When the pages last started again because the pane shown changed: a press meant for the
+	// session shown before can land on the new one's card in the same place.
+	moved time.Time
 }
+
+// clock is the time, as the hub reads it; a test sets it.
+var clock = time.Now
 
 // NewHub makes a hub that passes on nothing while on says no.
 func NewHub(on func() bool) *Hub { return &Hub{on: on, terms: map[string]*terminal{}} }
@@ -156,6 +163,7 @@ func (h *Hub) Follow(term, key string) {
 	was := h.shownIn(t)
 	t.follow = key
 	if now := h.shownIn(t); now != was {
+		t.moved = clock()
 		t.restart(now)
 	}
 }

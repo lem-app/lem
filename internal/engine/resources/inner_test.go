@@ -166,9 +166,11 @@ func TestReadInHerdrsFocusedPane(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("a process's arguments and environment are read on Linux only")
 	}
-	sleep, err := exec.LookPath("sleep")
+	// cat with no arguments waits at the terminal, as herdr's screen does, and takes no word that
+	// herdr's screen would not.
+	cat, err := exec.LookPath("cat")
 	if err != nil {
-		t.Skip("no sleep to stand in for herdr")
+		t.Skip("no cat to stand in for herdr")
 	}
 	e, id, home := fileEnv(t)
 	pane := filepath.Join(home, "pane")
@@ -178,9 +180,9 @@ func TestReadInHerdrsFocusedPane(t *testing.T) {
 	write(t, filepath.Join(home, "a.txt"), "terminal")
 	write(t, filepath.Join(pane, "a.txt"), "pane")
 
-	// The kernel names a process for its program's file: a copy of sleep named herdr is herdr.
+	// The kernel names a process for its program's file: a copy of cat named herdr is herdr.
 	bin := filepath.Join(t.TempDir(), "herdr")
-	src, err := os.ReadFile(sleep)
+	src, err := os.ReadFile(cat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +214,7 @@ func TestReadInHerdrsFocusedPane(t *testing.T) {
 
 	s, _ := e.attach(id)
 	defer s.Close()
-	if _, err := s.Write([]byte("HERDR_SOCKET_PATH=" + sock + " " + bin + " 60\r")); err != nil {
+	if _, err := s.Write([]byte("HERDR_SOCKET_PATH=" + sock + " " + bin + "\r")); err != nil {
 		t.Fatal(err)
 	}
 	ff := e.m.terminals.(fronter)
