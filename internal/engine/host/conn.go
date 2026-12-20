@@ -448,10 +448,20 @@ func (hc *hostConn) sendOffer(sdp string) error {
 	hc.mu.Lock()
 	hc.offerGoing = true
 	hc.mu.Unlock()
-	a.send(&wire.ConnectionOffer{
+	offer := &wire.ConnectionOffer{
 		Envelope: env(), CID: hc.cid, SDP: sdp,
 		HP: protocol.EncodeBase64URL(a.cfg.Key.Sign(proof)),
-	})
+	}
+	// The roster goes with the first offer, on a session that knows the member: the browser
+	// learns what this machine holds, takes it when it is longer than its own, and answers
+	// with what this machine lacks.
+	hc.mu.Lock()
+	restart := hc.restarting
+	hc.mu.Unlock()
+	if !restart && a.version() >= wire.VersionDeviceProof {
+		offer.RC = a.roster.chain()
+	}
+	a.send(offer)
 	if h := a.cfg.hooks.afterOfferWrite; h != nil {
 		h()
 	}
@@ -511,6 +521,13 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		seq = uint64(*m.RS)
 	}
 	ev, err := protocol.ParseDeviceEvidence(m.DK, m.DP, seq, m.RH)
+	if err == nil && len(m.RC) > 0 {
+		raws := make([]json.RawMessage, len(m.RC))
+		for i, e := range m.RC {
+			raws[i] = json.RawMessage(e)
+		}
+		ev.Roster, err = protocol.ParseRoster(raws)
+	}
 	if err != nil {
 		a.logf("connection %s: answer refused: no device proof (%v)", m.CID, err)
 		hc.close(closeDevice)

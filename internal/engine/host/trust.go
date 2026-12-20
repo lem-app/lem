@@ -4,6 +4,7 @@
 package host
 
 import (
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -24,21 +25,87 @@ type pinnedRoster struct {
 	dir       *devstate.Dir
 	machineID string
 	logf      func(format string, args ...any)
+	now       func() time.Time
+
+	// What leases ask, with their locks held: memory only, never the disk.
+	held protocol.PinnedRoster
 
 	mu     sync.Mutex
 	loaded bool
 	stamp  string
-	head   protocol.RosterHead
-	ok     bool
 }
 
 var _ protocol.DeviceRoster = (*pinnedRoster)(nil)
 
-// The roster as last read; never the disk, because a lease asks with its lock held.
-func (p *pinnedRoster) RosterHead() (protocol.RosterHead, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.head, p.ok
+func newPinnedRoster(dir *devstate.Dir, machineID string, logf func(string, ...any), now func() time.Time) *pinnedRoster {
+	p := &pinnedRoster{dir: dir, machineID: machineID, logf: logf, now: now}
+	p.held.Keep = p.keep
+	return p
+}
+
+func (p *pinnedRoster) RosterHead() (protocol.RosterHead, bool) { return p.held.RosterHead() }
+
+func (p *pinnedRoster) RosterHashAt(seq uint32) ([32]byte, bool) { return p.held.RosterHashAt(seq) }
+
+func (p *pinnedRoster) AdvanceRoster(to protocol.RosterHead, entries []protocol.RosterEntry) bool {
+	if !p.held.AdvanceRoster(to, entries) {
+		return false
+	}
+	p.logf("roster: now %d browser(s), head %s: a browser already approved added %d", len(to.Members), protocol.EncodeBase64URL(to.Hash[:8]), len(entries))
+	return true
+}
+
+// The longer roster is on disk before anything is admitted on it, so a restart never takes the
+// machine back to a shorter one. Written over the file as it is now: what lem approve recorded
+// stays, and a roster that lem approve replaced meanwhile is not written over.
+func (p *pinnedRoster) keep(all []protocol.RosterEntry) error {
+	unlock, err := p.dir.LockTrust()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	t, err := p.dir.LoadTrust()
+	if err != nil {
+		return err
+	}
+	if t.MachineID != p.machineID || len(t.Roster) > len(all) {
+		return errors.New("the roster on disk is not the one held")
+	}
+	for i, e := range t.Roster {
+		a, err1 := e.Hash()
+		b, err2 := all[i].Hash()
+		if err1 != nil || err2 != nil || a != b {
+			return errors.New("the roster on disk is not the one held")
+		}
+	}
+	t.Roster = all
+	if err := p.dir.SaveTrust(t); err != nil {
+		p.logf("roster: a longer roster could not be written, so it is not taken: %v", err)
+		return err
+	}
+	return nil
+}
+
+// Only a member's verified signature gets here, so this is a member's word that a second
+// roster exists. Recorded for lem status; the connection is refused either way.
+func (p *pinnedRoster) RosterFork(seq uint32, theirs [32]byte, by protocol.DeviceID) {
+	p.logf("roster: FORK: approved browser %s signed under another roster at sequence %d; its connections are refused. Run lem status", by.Fingerprint(), seq)
+	// Off the lease's lock: this reads and writes the disk.
+	go func() {
+		unlock, err := p.dir.LockTrust()
+		if err != nil {
+			return
+		}
+		defer unlock()
+		t, err := p.dir.LoadTrust()
+		if err != nil || t.MachineID != p.machineID {
+			return
+		}
+		t.SawFork(devstate.TrustFork{At: p.now().UnixMilli(), Seq: seq, Theirs: protocol.EncodeBase64URL(theirs[:]), By: protocol.EncodeBase64URL(by[:])})
+		if err := p.dir.SaveTrust(t); err != nil {
+			p.logf("roster: the fork could not be recorded: %v", err)
+		}
+	}()
 }
 
 // Reads the file again when it changed. A file that cannot be read safely, or that was pinned
@@ -50,32 +117,53 @@ func (p *pinnedRoster) refresh() (changed bool) {
 	if err == nil && p.loaded && stamp == p.stamp {
 		return false
 	}
-	was, wasOK := p.head.Hash, p.ok
-	p.loaded, p.stamp, p.head, p.ok = true, stamp, protocol.RosterHead{}, false
+	was, wasOK := p.held.RosterHead()
+	p.loaded, p.stamp = true, stamp
 	switch t, lerr := p.load(err); {
+	case lerr == nil && p.held.Holds(t.Roster):
+		// The file as it was before this engine's own longer roster reached it.
 	case lerr == nil:
-		p.head, p.ok = t, true
+		if perr := p.held.Pin(t.Roster); perr != nil {
+			p.held.Unpin()
+		}
 	case errors.Is(lerr, devstate.ErrNotExist):
+		p.held.Unpin()
 		p.logf("roster: %s", ApproveHint)
 	default:
+		p.held.Unpin()
 		p.logf("roster: not usable, so nobody is admitted: %v", lerr)
 	}
-	if p.ok && (!wasOK || was != p.head.Hash) {
-		p.logf("roster: %d approved browser(s), head %s", len(p.head.Members), protocol.EncodeBase64URL(p.head.Hash[:8]))
+	head, ok := p.held.RosterHead()
+	if ok && (!wasOK || was.Hash != head.Hash) {
+		p.logf("roster: %d approved browser(s), head %s", len(head.Members), protocol.EncodeBase64URL(head.Hash[:8]))
 	}
-	return wasOK != p.ok || was != p.head.Hash
+	return wasOK != ok || was.Hash != head.Hash
 }
 
-func (p *pinnedRoster) load(statErr error) (protocol.RosterHead, error) {
+func (p *pinnedRoster) load(statErr error) (*devstate.Trust, error) {
 	if statErr != nil {
-		return protocol.RosterHead{}, statErr
+		return nil, statErr
 	}
 	t, err := p.dir.LoadTrust()
 	if err != nil {
-		return protocol.RosterHead{}, err
+		return nil, err
 	}
 	if t.MachineID != p.machineID {
-		return protocol.RosterHead{}, errors.New("it was approved for another enrollment of this machine: run lem approve again")
+		return nil, errors.New("it was approved for another enrollment of this machine: run lem approve again")
 	}
-	return t.Head()
+	return t, nil
+}
+
+// The roster as the first offer of a connection carries it.
+func (p *pinnedRoster) chain() []string {
+	entries := p.held.Entries()
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return nil
+		}
+		out = append(out, string(b))
+	}
+	return out
 }

@@ -481,6 +481,12 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "link.hello.request-browser",
+      "name": "link.hello.request",
+      "json": "{\"rid\":\"-A-K6kUEmlEH3TFnU42Ehg\",\"kind\":\"browser\",\"keys\":\"hWt0celfywXKFoXgqUAFNTkUY6ebAwXyKhqApsZH7l1VfhA49pqLvdujX5MrTcDrRsh8DsBeOD_fFFS2-kkUc3mfLK1MLJdBQKbTe0tjl8h_U23l3d7WSJxrBzAn3THlBaRA2lPoD4rUGdzy3jDW4Mi8EEUaxh09hkc9GSrCTZu5Rw\",\"mac\":\"icnmnXKni7En61WHo2UIs0-nGQfKScq5NxKqBG3ux4s\",\"sealed\":\"-HYNGBN1IGwqL7STrOYXRw_ZtrbA6YPY9faZVx7FYIK8M95_EJU1TyBFUHyI4N49\"}",
+      "ok": true
+    },
+    {
       "id": "link.hello.response-ok",
       "name": "link.hello.response",
       "json": "{\"kind\":\"machine\",\"keys\":\"hWt0celfywXKFoXgqUAFNTkUY6ebAwXyKhqApsZH7l1VfhA49pqLvdujX5Mr\",\"mac\":\"icnmnXKni7En61WHo2UIs0-nGQfKScq5NxKqBG3ux4s\",\"sealed\":\"-HYNGBN1IGwqL7STrOYXRw_ZtrbA6YPY9faZVx7FYIK8M95_EJU1TyBFUHyI4N49\"}",
@@ -2389,11 +2395,11 @@
       "note": "the CP names no machine key: the browser uses the one it pinned"
     },
     {
-      "id": "link-hello-browser",
+      "id": "link-hello-kind",
       "name": "link.hello.request",
-      "json": "{\"rid\":\"-A-K6kUEmlEH3TFnU42Ehg\",\"kind\":\"browser\",\"keys\":\"hWt0celfywXKFoXgqUAFNTkUY6ebAwXyKhqApsZH7l1VfhA49pqLvdujX5Mr\",\"mac\":\"icnmnXKni7En61WHo2UIs0-nGQfKScq5NxKqBG3ux4s\",\"sealed\":\"-HYNGBN1IGwqL7STrOYXRw_ZtrbA6YPY9faZVx7FYIK8M95_EJU1TyBFUHyI4N49\"}",
+      "json": "{\"rid\":\"-A-K6kUEmlEH3TFnU42Ehg\",\"kind\":\"guest\",\"keys\":\"hWt0celfywXKFoXgqUAFNTkUY6ebAwXyKhqApsZH7l1VfhA49pqLvdujX5Mr\",\"mac\":\"icnmnXKni7En61WHo2UIs0-nGQfKScq5NxKqBG3ux4s\",\"sealed\":\"-HYNGBN1IGwqL7STrOYXRw_ZtrbA6YPY9faZVx7FYIK8M95_EJU1TyBFUHyI4N49\"}",
       "ok": false,
-      "note": "only a machine is linked this way"
+      "note": "a machine or a browser is linked this way, nothing else"
     },
     {
       "id": "link-hello-no-mac",

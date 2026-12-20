@@ -141,9 +141,9 @@ func New(cfg Config) (*Engine, error) {
 		cfg.EngineVersion = "lem-dev"
 	}
 	e := cfg.Enrollment
-	roster := &pinnedRoster{dir: cfg.Dir, machineID: e.MachineID, logf: func(format string, args ...any) {
+	roster := newPinnedRoster(cfg.Dir, e.MachineID, func(format string, args ...any) {
 		cfg.Logger.Print(display.Sprintf(format, args...))
-	}}
+	}, cfg.WallClock)
 	roster.refresh()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin:   e.CPOrigin,
@@ -277,6 +277,17 @@ func (a *Engine) status(control, lastErr string) {
 	}); err != nil {
 		a.logf("status: %v", err)
 	}
+}
+
+// The control session's version; 0 with none.
+func (a *Engine) version() int {
+	a.mu.Lock()
+	c := a.ctrl
+	a.mu.Unlock()
+	if c == nil {
+		return 0
+	}
+	return c.version()
 }
 
 func (a *Engine) send(msg any) {

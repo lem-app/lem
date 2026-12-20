@@ -319,6 +319,8 @@ func (c *Core) routes() {
 	c.HandleCookie("POST /v1/links", c.Link.Open)
 	c.HandleCookie("GET /v1/links/{rid}", c.Link.HelloFor)
 	c.HandleCookie("POST /v1/links/{rid}/reply", c.Link.Reply)
+	c.HandleCookie("POST /v1/links/{rid}/hello", c.Link.BrowserHello)
+	c.HandleCookie("GET /v1/links/{rid}/reply", c.Link.BrowserReplyFor)
 	c.HandleEngine("POST /v1/link/hello", c.Link.Hello)
 	c.HandleEngine("POST /v1/link/reply", c.Link.ReplyFor)
 

@@ -48,6 +48,23 @@ type rosterCase struct {
 	Sig     string         `json:"sig_hex"`
 	Hash    string         `json:"hash_hex"`
 	Refused []rosterRefuse `json:"refused"`
+	// The second entry: the first browser adds other_device.
+	Add          rosterAdd     `json:"add"`
+	ChainRefused []chainRefuse `json:"chain_refused"`
+}
+
+type rosterAdd struct {
+	Entry   string `json:"entry_json"`
+	Message string `json:"message_hex"`
+	Sig     string `json:"sig_hex"`
+	Hash    string `json:"hash_hex"`
+}
+
+// A whole chain, first entry first, that no holder takes.
+type chainRefuse struct {
+	ID      string   `json:"id"`
+	Note    string   `json:"note"`
+	Entries []string `json:"entries_json"`
 }
 
 type rosterRefuse struct {
@@ -88,6 +105,22 @@ type linkCase struct {
 	Refused  []linkRefuse `json:"refused"`
 	Comment  string       `json:"note"`
 	Hostname string       `json:"hostname"`
+	// The same token used between two browsers: other_device is added by device.
+	Added linkAdded `json:"added_browser"`
+}
+
+type linkAdded struct {
+	Name       string       `json:"name"`
+	Keys       string       `json:"keys_hex"`
+	HelloNonce string       `json:"hello_nonce_hex"`
+	HelloPlain string       `json:"hello_plaintext"`
+	HelloSeal  string       `json:"hello_sealed_hex"`
+	HelloMAC   string       `json:"hello_mac_hex"`
+	ReplyNonce string       `json:"reply_nonce_hex"`
+	ReplyPlain string       `json:"reply_plaintext"`
+	ReplySeal  string       `json:"reply_sealed_hex"`
+	ReplyMAC   string       `json:"reply_mac_hex"`
+	Refused    []linkRefuse `json:"refused"`
 }
 
 type linkMachine struct {
@@ -156,8 +189,12 @@ func u16(v int) []byte { return binary.BigEndian.AppendUint16(nil, uint16(v)) }
 func fpBytes(f [32]byte) []byte { return append([]byte{1}, f[:]...) }
 
 func genesisJSON(root, pub, by, sig []byte, seq int, op string) string {
-	return fmt.Sprintf(`{"root":%q,"seq":%d,"prev":%q,"op":%q,"device":{"sig":%q,"box":%q},"epoch":0,"boxes":[],"by":%q,"sig":%q}`,
-		b64(root), seq, b64(make([]byte, 32)), op, b64(pub), b64(make([]byte, 65)), b64(by), b64(sig))
+	return entryJSON(root, seq, make([]byte, 32), op, pub, 0, by, sig)
+}
+
+func entryJSON(root []byte, seq int, prev []byte, op string, pub []byte, epoch int, by, sig []byte) string {
+	return fmt.Sprintf(`{"root":%q,"seq":%d,"prev":%q,"op":%q,"device":{"sig":%q,"box":%q},"epoch":%d,"boxes":[],"by":%q,"sig":%q}`,
+		b64(root), seq, b64(prev), op, b64(pub), b64(make([]byte, 65)), epoch, b64(by), b64(sig))
 }
 
 func deviceVectors() (*deviceFile, error) {
@@ -170,7 +207,7 @@ func deviceVectors() (*deviceFile, error) {
 		return nil, err
 	}
 	f := &deviceFile{
-		Comment: "The device proof, the roster's first entry and the link ceremony. Signatures are ECDSA P-256 over SHA-256 as r ‖ s, made deterministically (RFC 6979) so the file is stable; a verifier accepts any valid signature. Messages must be reproduced byte for byte.",
+		Comment: "The device proof, the roster and the link ceremony. Signatures are ECDSA P-256 over SHA-256 as r ‖ s, made deterministically (RFC 6979) so the file is stable; a verifier accepts any valid signature. Messages must be reproduced byte for byte.",
 		Device:  dev, Other: other,
 	}
 
@@ -195,6 +232,67 @@ func deviceVectors() (*deviceFile, error) {
 		{ID: "another-root", Note: "the root is signed", Entry: genesisJSON(seedOf("another root"), dev.pub, dev.dk[:], sig, 0, "add")},
 		{ID: "another-key", Note: "the key is signed", Entry: genesisJSON(root, other.pub, other.dk[:], sig, 0, "add")},
 	}}
+
+	third, err := p256Signer("lem test vectors: third device key")
+	if err != nil {
+		return nil, err
+	}
+	// One more entry after the first, as given, signed by signer over exactly what it says.
+	type addIn struct {
+		root   []byte
+		seq    int
+		prev   []byte
+		op     string
+		pub    []byte
+		epoch  int
+		by     []byte
+		signer deviceKeyCase
+	}
+	addMsg := func(x addIn) []byte {
+		return cat(dTag("lem-roster-v1"), x.root, u32(uint32(x.seq)), x.prev, str16(x.op), u16(1), x.pub, zero65, u32(uint32(x.epoch)), u16(0), x.by)
+	}
+	addEntry := func(x addIn) (string, []byte, []byte, error) {
+		m := addMsg(x)
+		sg, err := p1363(x.signer.priv, m)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		return entryJSON(x.root, x.seq, x.prev, x.op, x.pub, x.epoch, x.by, sg), m, sg, nil
+	}
+	goodAdd := addIn{root, 1, head[:], "add", other.pub, 0, dev.dk[:], dev}
+	addJSON, addM, addSig, err := addEntry(goodAdd)
+	if err != nil {
+		return nil, err
+	}
+	head1 := sha256.Sum256(cat(addM, addSig))
+	f.Roster.Add = rosterAdd{Entry: addJSON, Message: hx(addM), Sig: hx(addSig), Hash: hx(head1[:])}
+	for _, c := range []struct {
+		id, note string
+		mut      func(*addIn)
+	}{
+		{"added-by-a-stranger", "only a browser already on the roster adds one: this entry is signed, validly, by a key that is not", func(x *addIn) { x.by, x.signer = third.dk[:], third }},
+		{"added-by-itself", "the browser being added signs its own entry", func(x *addIn) { x.by, x.signer = other.dk[:], other }},
+		{"by-a-member-signed-by-another", "by names a member; the signature is the stranger's", func(x *addIn) { x.signer = third }},
+		{"another-prev", "an entry follows the hash of the one before it", func(x *addIn) { x.prev = make([]byte, 32) }},
+		{"skips-a-sequence", "", func(x *addIn) { x.seq = 2 }},
+		{"same-sequence-again", "", func(x *addIn) { x.seq = 0 }},
+		{"another-root", "every entry carries the first one's root", func(x *addIn) { x.root = seedOf("another root") }},
+		{"adds-a-member-again", "", func(x *addIn) { x.pub = dev.pub }},
+		{"another-epoch", "adding a browser does not change the epoch", func(x *addIn) { x.epoch = 1 }},
+		{"remove", "only adding is understood; anything else is refused, never skipped", func(x *addIn) { x.op = "remove" }},
+	} {
+		x := goodAdd
+		c.mut(&x)
+		bad, _, _, err := addEntry(x)
+		if err != nil {
+			return nil, err
+		}
+		f.Roster.ChainRefused = append(f.Roster.ChainRefused, chainRefuse{ID: c.id, Note: c.note, Entries: []string{entry, bad}})
+	}
+	f.Roster.ChainRefused = append(f.Roster.ChainRefused,
+		chainRefuse{ID: "no-first-entry", Note: "a chain starts at its first entry", Entries: []string{addJSON}},
+		chainRefuse{ID: "first-entry-twice", Note: "", Entries: []string{entry, entry}},
+		chainRefuse{ID: "empty", Note: "", Entries: []string{}})
 
 	permit := baseConnToken()
 	type in struct {
@@ -334,6 +432,53 @@ func deviceVectors() (*deviceFile, error) {
 			MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head[:], dev.dk[:], sum(reflected)))},
 		{ID: "reply-names-a-stranger", Side: "browser", Note: "dk is not on the roster it comes with", Keys: hx(keys), Sealed: hx(sealedOther),
 			MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head[:], other.dk[:], sum(sealedOther)))},
+	}
+
+	// Between two browsers: the new one says who it is, the one on the roster adds it and
+	// answers with the longer roster and the machines it trusts.
+	const addedName = "Safari on iPhone"
+	bkeys := cat(other.pub, zero65)
+	nonceBR := seedOf("lem test vectors: browser link nonce responder")[:12]
+	ptBR := []byte(fmt.Sprintf(`{"name":%q}`, addedName))
+	sealedBR, err := seal("lem-link-v1 responder", nonceBR, ptBR)
+	if err != nil {
+		return nil, err
+	}
+	macBR := mac([]byte("lem-link-v1 responder"), rid, str16("browser"), bkeys, sum(sealedBR))
+	nonceBI := seedOf("lem test vectors: browser link nonce initiator")[:12]
+	machinesJSON := fmt.Sprintf(`[{"machine_id":%q,"pub":%q,"key_version":1,"hostname":%q}]`, machineID, b64(deviceKey.pub()), hostname)
+	ptBI := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[],"machines":%s}`, name, b64(dev.dk[:]), entry, addJSON, machinesJSON))
+	sealedBI, err := seal("lem-link-v1 initiator", nonceBI, ptBI)
+	if err != nil {
+		return nil, err
+	}
+	macBI := mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedBI))
+	// The roster as it was, without the browser that asked.
+	ptNotAdded := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[],"machines":[]}`, name, b64(dev.dk[:]), entry))
+	sealedNotAdded, err := seal("lem-link-v1 initiator", nonceBI, ptNotAdded)
+	if err != nil {
+		return nil, err
+	}
+	// A reply as a machine gets it: no machines member.
+	ptNoMachines := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[]}`, name, b64(dev.dk[:]), entry, addJSON))
+	sealedNoMachines, err := seal("lem-link-v1 initiator", nonceBI, ptNoMachines)
+	if err != nil {
+		return nil, err
+	}
+	thirdKeys := cat(third.pub, zero65)
+	f.Link.Added = linkAdded{
+		Name: addedName, Keys: hx(bkeys), HelloNonce: hx(nonceBR), HelloPlain: string(ptBR), HelloSeal: hx(sealedBR), HelloMAC: hx(macBR),
+		ReplyNonce: hx(nonceBI), ReplyPlain: string(ptBI), ReplySeal: hx(sealedBI), ReplyMAC: hx(macBI),
+		Refused: []linkRefuse{
+			{ID: "hello-key-swapped", Side: "hello", Note: "the relay's own browser key under the new browser's MAC", Keys: hx(thirdKeys), Sealed: hx(sealedBR), MAC: hx(macBR)},
+			{ID: "hello-as-a-machine", Side: "hello", Note: "the kind is under the MAC: this one was made for kind machine", Keys: hx(bkeys), Sealed: hx(sealedBR),
+				MAC: hx(mac([]byte("lem-link-v1 responder"), rid, str16("machine"), bkeys, sum(sealedBR)))},
+			{ID: "reply-for-other-keys", Side: "reply", Note: "a reply answers one hello: checked against the keys the new browser sent, here another's", Keys: hx(thirdKeys), Sealed: hx(sealedBI), MAC: hx(macBI)},
+			{ID: "reply-without-this-browser", Side: "reply", Note: "the MAC is right and the roster verifies, but the browser that asked is not on it", Keys: hx(bkeys), Sealed: hx(sealedNotAdded),
+				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(0), head[:], dev.dk[:], sum(sealedNotAdded)))},
+			{ID: "reply-without-machines", Side: "reply", Note: "a reply to a browser always says which machines to trust, even if none", Keys: hx(bkeys), Sealed: hx(sealedNoMachines),
+				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoMachines)))},
+		},
 	}
 	return f, nil
 }

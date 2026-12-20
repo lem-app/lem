@@ -62,6 +62,22 @@ func (fx *fixture) connect(t *testing.T) *ConnectionLease {
 	return l
 }
 
+// The same permit at the same machine after a restart of its engine: the roster it holds is the
+// same one, the permit is new to it.
+func (fx *fixture) reconnect(t *testing.T) *ConnectionLease {
+	t.Helper()
+	v, err := NewPermitVerifier(fx.h.v.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.SetSession(*fx.h.v.session)
+	l, err := v.VerifyConnection(fx.tok, ConnBinding{CID: fx.cid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
 func (fx *fixture) establish(t *testing.T, l *ConnectionLease) {
 	t.Helper()
 	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err != nil {

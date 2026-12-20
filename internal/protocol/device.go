@@ -84,8 +84,10 @@ func GenerateP256() (*ecdsa.PrivateKey, []byte, error) {
 	return k, pub, nil
 }
 
-// For a person to compare: 60 bits of the device's name, in the machine fingerprint's alphabet
-// and grouping. Nothing is decided on it; the ceremony's MAC is what authenticates.
+// For a person to read off one screen and type at another: 60 bits of the device's name, in the
+// machine fingerprint's alphabet and grouping. The ceremony's MAC is what authenticates the
+// browser; lem approve also goes on only when the person typed this, which ties the browser
+// they are looking at to the one that answered. Where no person compares, the whole name decides.
 func (d DeviceID) Fingerprint() string {
 	s := humanB32.EncodeToString(d[:8])
 	return s[0:4] + "-" + s[4:8] + "-" + s[8:12]
@@ -148,6 +150,8 @@ type DeviceEvidence struct {
 	Signature  []byte
 	RosterSeq  uint32
 	RosterHead [32]byte
+	// The entries after the head the machine said it holds, when the browser's roster is longer.
+	Roster []RosterEntry
 }
 
 // Strict: a member that does not decode is a refusal, never a missing proof.

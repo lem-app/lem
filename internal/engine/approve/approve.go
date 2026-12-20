@@ -35,20 +35,25 @@ var (
 	ErrTampered = errors.New("approve: the browser's answer did not check out against this token; nothing was changed")
 	ErrUnknown  = errors.New("approve: this token is from a browser this machine does not know")
 	ErrDeclined = errors.New("approve: not approved; nothing was changed")
-	ErrNeedTTY  = errors.New("approve: no terminal to ask on: run it in a terminal, or pass --expect-fingerprint with the fingerprint the browser shows")
-	ErrExpect   = errors.New("approve: the browser's fingerprint is not the one given with --expect-fingerprint; nothing was changed")
+	ErrMismatch = errors.New("approve: that is not the fingerprint of the browser that answered; nothing was changed. If the fingerprint you typed is the one your browser shows, the line you ran came from somewhere else")
+	ErrNeedTTY  = errors.New("approve: no terminal to ask on: run it in a terminal, or pass --expect-key with the browser's whole key name")
+	ErrExpect   = errors.New("approve: the browser's key is not the one given with --expect-key; nothing was changed")
+	ErrChanged  = errors.New("approve: this machine's approved browsers changed while you were answering; nothing was changed. Run the line again")
 )
 
 // What the terminal says when the token's browser is not on the roster this machine holds.
-const UnknownBrowser = "This token is from a browser this machine does not know. A real Lem page never asks for this unless you have lost every browser."
+const UnknownBrowser = `This token is from a browser that none of this machine's approved browsers added.
+To use another browser, open Lem in a browser this machine already admits and choose Add browser: that needs nothing here.
+Only if you no longer have any of them: run the line again with --replace. That drops them all.`
 
 type Config struct {
 	Dir      *devstate.Dir
 	Token    string
 	Replace  bool
 	Hostname string
-	// Unattended: approve without asking, only a browser with exactly this fingerprint.
-	ExpectFingerprint string
+	// Unattended: approve without asking, only the browser whose whole key name this is, in
+	// base64url. Never the short fingerprint: with no person to compare, all of the key decides.
+	ExpectKey string
 
 	In          io.Reader
 	Out         io.Writer
@@ -58,6 +63,8 @@ type Config struct {
 	HTTP  *http.Client
 	Sleep func(ctx context.Context, d time.Duration) error
 	Now   func() time.Time
+
+	in *bufio.Reader
 }
 
 const (
@@ -90,7 +97,7 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	if err != nil {
 		return Result{}, ErrToken
 	}
-	if c.ExpectFingerprint == "" && !c.Interactive {
+	if c.ExpectKey == "" && !c.Interactive {
 		return Result{}, ErrNeedTTY
 	}
 	// Replacing the roster is never done without a person at this terminal.
@@ -100,16 +107,6 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	if err := c.defaults(); err != nil {
 		return Result{}, err
 	}
-	prev, err := c.Dir.LoadTrust()
-	switch {
-	case errors.Is(err, devstate.ErrNotExist):
-		prev = nil
-	case err != nil:
-		return Result{}, err
-	case prev.MachineID != enr.MachineID:
-		prev = nil // pinned for an enrollment this machine no longer has
-	}
-
 	hostname := display.Sanitize(c.Hostname, protocol.MaxLinkName)
 	if hostname == "" {
 		hostname = "machine"
@@ -143,57 +140,75 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	}
 	res := Result{Name: display.Sanitize(in.Name, protocol.MaxLinkName), Fingerprint: in.Device.Fingerprint()}
 
-	next := devstate.NewTrust(enr.MachineID, in.Head, map[protocol.DeviceID]string{in.Device: res.Name})
-	known := false
-	if prev != nil {
-		ph, err := prev.Head()
-		if err != nil {
-			return Result{}, err
-		}
-		_, member := ph.Member(in.Device)
-		known = member && ph.Root == in.Head.Root
-		if known && ph.Seq == in.Head.Seq && ph.Hash == in.Head.Hash {
-			res.Already = true
-			fmt.Fprintf(c.Out, "%s (%s) is already approved on this machine.\n", res.Name, res.Fingerprint)
-			return res, nil
-		}
-		// The same root at another head is a roster this engine cannot follow yet; it is
-		// treated as any other roster this machine does not hold.
-		known = false
+	prev, how, err := c.held(enr.MachineID, in)
+	if err != nil {
+		return Result{}, err
 	}
-	if prev != nil && !known {
+	switch how {
+	case holdsIt:
+		res.Already = true
+		fmt.Fprintf(c.Out, "%s (%s) is already approved on this machine.\n", res.Name, res.Fingerprint)
+		return res, nil
+	case holdsAnother:
 		if !c.Replace {
 			fmt.Fprintln(c.Out, UnknownBrowser)
 			return Result{}, ErrUnknown
 		}
-		fmt.Fprintln(c.Out, "\nThis machine will stop admitting every browser it knows:")
-		for _, m := range prev.Members {
-			name := display.Sanitize(m.Name, protocol.MaxLinkName)
-			if name == "" {
-				name = "a browser"
-			}
-			fmt.Fprintf(c.Out, "  - %s (%s)\n", name, memberFingerprint(m))
+		ph, err := prev.Head()
+		if err != nil {
+			return Result{}, err
 		}
-		fmt.Fprintln(c.Out, "and admit only:")
-		c.show(res)
-		fmt.Fprintln(c.Out, "Their open terminals and apps on this machine close.")
+		fmt.Fprintln(c.Out, "\nThis machine will stop admitting every browser it knows:")
+		for _, m := range ph.Members {
+			fmt.Fprintf(c.Out, "  - %s (%s)\n", nameOr(prev.Name(m.ID())), m.ID().Fingerprint())
+		}
+		fmt.Fprintln(c.Out, "Their open terminals and apps on this machine close. It will admit only:")
+		c.show(res.Name, in)
+		if err := c.confirm(in.Device); err != nil {
+			return Result{}, err
+		}
 		if !c.ask("Type replace to go on: ", "replace") {
 			return Result{}, ErrDeclined
 		}
-		next.Replaces(prev, c.Now().UnixMilli())
 		res.Replaced = true
-	} else {
+	default:
 		fmt.Fprintln(c.Out, "\nThis browser will be able to open this machine's terminals and apps:")
-		c.show(res)
-		fmt.Fprintln(c.Out, "Lem shows the same name and fingerprint beside the line you copied.")
-		switch {
-		case c.ExpectFingerprint != "":
-			if c.ExpectFingerprint != res.Fingerprint {
+		c.show(res.Name, in)
+		if c.ExpectKey != "" {
+			if c.ExpectKey != protocol.EncodeBase64URL(in.Device[:]) {
 				return Result{}, ErrExpect
 			}
-		case !c.ask("Type yes to approve it: ", "yes"):
-			return Result{}, ErrDeclined
+		} else if err := c.confirm(in.Device); err != nil {
+			return Result{}, err
 		}
+	}
+
+	// The person took their time; the engine may have taken a longer roster meanwhile, and
+	// another lem approve may have run. Decided again on what is held now, and written with it.
+	unlock, err := c.Dir.LockTrust()
+	if err != nil {
+		return Result{}, err
+	}
+	defer unlock()
+	now, again, err := c.held(enr.MachineID, in)
+	if err != nil {
+		return Result{}, err
+	}
+	if again != how || (prev != nil) != (now != nil) || (prev != nil && prev.HeadHash() != now.HeadHash()) {
+		return Result{}, ErrChanged
+	}
+	next := devstate.NewTrust(enr.MachineID, in.Roster, map[protocol.DeviceID]string{in.Device: res.Name})
+	switch {
+	case how == holdsAnother:
+		next.Replaces(now, c.Now().UnixMilli())
+	case now != nil:
+		// The same roster, longer: what this machine recorded of it stays.
+		for k, v := range now.Names {
+			if _, ok := next.Names[k]; !ok {
+				next.Names[k] = v
+			}
+		}
+		next.Replaced, next.Forks = now.Replaced, now.Forks
 	}
 	if err := c.Dir.SaveTrust(next); err != nil {
 		return Result{}, err
@@ -201,37 +216,110 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	return res, nil
 }
 
-func memberFingerprint(m devstate.TrustMember) string {
-	pub, err := protocol.DecodeBase64URL(m.Sig)
-	if err != nil {
-		return "?"
+const (
+	holdsNone = iota
+	// The token's roster continues the one held: browsers already approved made every entry
+	// that is new.
+	holdsEarlier
+	// The roster held has the token's browser on it and is at least as long.
+	holdsIt
+	holdsAnother
+)
+
+// How the roster this machine holds stands to the one the token's browser sent.
+func (c *Config) held(machineID string, in protocol.LinkInitiator) (*devstate.Trust, int, error) {
+	prev, err := c.Dir.LoadTrust()
+	switch {
+	case errors.Is(err, devstate.ErrNotExist):
+		return nil, holdsNone, nil
+	case err != nil:
+		return nil, 0, err
+	case prev.MachineID != machineID:
+		return nil, holdsNone, nil // pinned for an enrollment this machine no longer has
 	}
-	id, err := protocol.DeviceIDOf(pub)
-	if err != nil {
-		return "?"
+	var held protocol.PinnedRoster
+	if err := held.Pin(prev.Roster); err != nil {
+		return nil, 0, err
 	}
-	return id.Fingerprint()
+	var theirs protocol.PinnedRoster
+	if err := theirs.Pin(in.Roster); err != nil {
+		return nil, 0, err
+	}
+	switch {
+	case held.Holds(in.Roster):
+		return prev, holdsIt, nil
+	case theirs.Holds(prev.Roster):
+		return prev, holdsEarlier, nil
+	}
+	return prev, holdsAnother, nil
 }
 
-func (c *Config) show(r Result) {
-	fmt.Fprintf(c.Out, "  browser:     %s\n", r.Name)
-	fmt.Fprintf(c.Out, "  fingerprint: %s\n", r.Fingerprint)
+func nameOr(name string) string {
+	if name = display.Sanitize(name, protocol.MaxLinkName); name == "" {
+		return "a browser"
+	}
+	return name
 }
 
-// Typed-ahead input is discarded first, and only the exact word counts.
+// The browser by the name it gave itself, and every other browser its roster brings: approving
+// one approves them all, so the terminal says so. The fingerprint of the browser itself is not
+// printed before the person has typed it.
+func (c *Config) show(name string, in protocol.LinkInitiator) {
+	fmt.Fprintf(c.Out, "  browser: %s\n", name)
+	if n := len(in.Head.Members) - 1; n > 0 {
+		fmt.Fprintf(c.Out, "  and the %d other browser(s) it has added to your account:\n", n)
+		for _, m := range in.Head.Members {
+			if m.ID() != in.Device {
+				fmt.Fprintf(c.Out, "    - %s\n", m.ID().Fingerprint())
+			}
+		}
+	}
+}
+
+// The person reads the fingerprint off the browser and types it here. The token's secret
+// already authenticates the answer; this is the check that the browser in front of them is the
+// one that answered, which reading two strings and saying yes does not make anybody do.
+func (c *Config) confirm(d protocol.DeviceID) error {
+	typed, ok := c.line("Type the fingerprint Lem shows in your browser, beside the line you copied: ")
+	if !ok {
+		return ErrDeclined
+	}
+	norm := func(s string) string {
+		return strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\t", "").Replace(s))
+	}
+	if norm(typed) == "" {
+		return ErrDeclined
+	}
+	if norm(typed) != norm(d.Fingerprint()) {
+		return ErrMismatch
+	}
+	return nil
+}
+
+// Only the exact word counts.
 func (c *Config) ask(prompt, word string) bool {
+	line, ok := c.line(prompt)
+	return ok && line == word
+}
+
+// Typed-ahead input is discarded first. One reader for every question, so what it read past
+// one answer is there for the next.
+func (c *Config) line(prompt string) (string, bool) {
 	if !c.Interactive || c.In == nil {
-		return false
+		return "", false
 	}
 	if c.Flush != nil {
 		c.Flush()
 	}
 	fmt.Fprint(c.Out, prompt)
-	line, err := bufio.NewReaderSize(io.LimitReader(c.In, 64), 64).ReadString('\n')
-	if err != nil && !(errors.Is(err, io.EOF) && line != "") {
-		return false
+	if c.in == nil {
+		c.in = bufio.NewReaderSize(io.LimitReader(c.In, 256), 256)
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") == word
+	line, err := c.in.ReadString('\n')
+	if err != nil && !(errors.Is(err, io.EOF) && line != "") {
+		return "", false
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), true
 }
 
 func (c *Config) defaults() error {

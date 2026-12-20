@@ -921,6 +921,8 @@ type harnessOpts struct {
 	// As shipped: no guest is admitted. Without it the harness switches the guest paths on,
 	// which no engine outside a test does.
 	noGuests bool
+	// The approved roster has a second browser, h.second, which the first one added.
+	twoBrowsers bool
 }
 
 type harness struct {
@@ -933,6 +935,7 @@ type harness struct {
 	dir    *devstate.Dir
 	key    *devstate.DeviceKey
 	dev    *devicetest.Device // the owner's browser, approved on the machine unless noRoster
+	second *devicetest.Device // with twoBrowsers
 	engine *Engine
 	stop   func()
 
@@ -988,6 +991,10 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key, dev: devicetest.New(),
 		browsers: map[string]*browser{}, events: make(chan any, 4096),
 	}
+	if o.twoBrowsers {
+		h.second = devicetest.NewKey()
+		h.dev.Add(h.second)
+	}
 	if !o.noRoster {
 		h.approve(h.dev)
 	}
@@ -1004,7 +1011,7 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 // What lem approve leaves behind for this browser.
 func (h *harness) approve(d *devicetest.Device) {
 	h.t.Helper()
-	if err := h.dir.SaveTrust(devstate.NewTrust(testMachine, d.Head, nil)); err != nil {
+	if err := h.dir.SaveTrust(devstate.NewTrust(testMachine, d.Chain, nil)); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -1329,6 +1336,8 @@ type browserOpts struct {
 	proofMut        func(*protocol.DeviceProof)  // signs for other values than this connection's
 	evidenceMut     func(*wire.ConnectionAnswer) // signaling rewrites the proof's members
 	signOwnFP       bool                         // with permitFP: the page signs its own certificate, as a real one does
+	noEntries       bool                         // the roster entries the machine lacks do not come with the answer
+	head            *protocol.RosterHead         // signs under this head instead of the device's own
 }
 
 type browser struct {
@@ -1354,6 +1363,9 @@ type browser struct {
 	// answers counts the answers sent; the first closes answered. A
 	// restart answers again.
 	answers int
+	// The roster the machine's first offer showed.
+	offerRC  []string
+	offerSDP string
 }
 
 func (h *harness) newBrowser(o browserOpts) *browser {
@@ -1432,6 +1444,11 @@ func mustCert(t *testing.T) (webrtc.Certificate, []byte) {
 // HP is verified over M_host built from the browser's own values before
 // setRemoteDescription.
 func (b *browser) onOffer(m *wire.ConnectionOffer) {
+	if len(m.RC) > 0 {
+		b.mu.Lock()
+		b.offerRC = m.RC
+		b.mu.Unlock()
+	}
 	h := b.h
 	sdp := m.SDP
 	if b.o.mangleOffer != nil {
@@ -1492,14 +1509,26 @@ func (b *browser) answer(sdp string) {
 // The answer with the browser's device proof over this connection: what the page signs once it
 // has verified the offer.
 func (b *browser) proven(offerSDP, answerSDP string) *wire.ConnectionAnswer {
-	m := &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: answerSDP}
 	if b.o.noProof {
-		return m
+		return &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: answerSDP}
 	}
 	d := b.o.device
 	if d == nil {
 		d = b.h.dev
 	}
+	b.mu.Lock()
+	b.offerSDP = offerSDP
+	b.mu.Unlock()
+	m := b.provenBy(d, offerSDP, answerSDP)
+	if b.o.evidenceMut != nil {
+		b.o.evidenceMut(m)
+	}
+	return m
+}
+
+// The answer as d would prove it for this connection.
+func (b *browser) provenBy(d *devicetest.Device, offerSDP, answerSDP string) *wire.ConnectionAnswer {
+	m := &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: answerSDP}
 	fpH, err := protocol.ParseSDPFingerprint(offerSDP)
 	if err != nil {
 		b.h.t.Errorf("the offer has no fingerprint: %v", err)
@@ -1520,10 +1549,14 @@ func (b *browser) proven(offerSDP, answerSDP string) *wire.ConnectionAnswer {
 		b.o.permitMut(&c)
 		act = c.Action
 	}
+	head := d.Head
+	if b.o.head != nil {
+		head = *b.o.head
+	}
 	p := protocol.DeviceProof{
 		CPOrigin: b.h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
 		PermitHash: sha256.Sum256([]byte(b.permit)), Resource: b.res, Action: act,
-		HostFingerprint: fpH, BrowserFingerprint: fpB, Device: d.ID, RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash,
+		HostFingerprint: fpH, BrowserFingerprint: fpB, Device: d.ID, RosterSeq: head.Seq, RosterHead: head.Hash,
 	}
 	if b.o.proofMut != nil {
 		b.o.proofMut(&p)
@@ -1532,10 +1565,39 @@ func (b *browser) proven(offerSDP, answerSDP string) *wire.ConnectionAnswer {
 	seq := ev.RosterSeq
 	m.DK, m.DP = protocol.EncodeBase64URL(ev.Device[:]), protocol.EncodeBase64URL(ev.Signature)
 	m.RS, m.RH = &seq, protocol.EncodeBase64URL(ev.RosterHead[:])
-	if b.o.evidenceMut != nil {
-		b.o.evidenceMut(m)
+	// As the page does: the machine showed its roster, and gets the entries it lacks.
+	b.mu.Lock()
+	has := len(b.offerRC)
+	b.mu.Unlock()
+	if !b.o.noEntries && b.o.head == nil && has > 0 && has < len(d.Chain) {
+		for _, e := range d.Chain[has:] {
+			raw, err := json.Marshal(e)
+			if err != nil {
+				b.h.t.Error(err)
+			}
+			m.RC = append(m.RC, string(raw))
+		}
 	}
 	return m
+}
+
+func (b *browser) lastOffer() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.offerSDP
+}
+
+// The roster the machine's first offer showed.
+func (b *browser) shown() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.offerRC
+}
+
+func (h *harness) browserOf(cid string) *browser {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.browsers[cid]
 }
 
 func (b *browser) onRemoteICE(m *wire.ConnectionICE) {

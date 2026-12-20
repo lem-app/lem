@@ -46,6 +46,14 @@ type VerifierConfig struct {
 type DeviceRoster interface {
 	// false while no roster is pinned: the machine then admits nobody.
 	RosterHead() (RosterHead, bool)
+	// The hash of the pinned roster's entry at seq, for seq up to the head's.
+	RosterHashAt(seq uint32) ([32]byte, bool)
+	// Entries that follow the pinned head, already verified to: the machine keeps them, and
+	// answers false when it could not, in which case nothing is admitted on them.
+	AdvanceRoster(to RosterHead, entries []RosterEntry) bool
+	// A member signed under a head this machine's roster does not have at that sequence: two
+	// rosters exist. The machine refuses and tells the person at its terminal.
+	RosterFork(seq uint32, theirs [32]byte, by DeviceID)
 }
 
 type Session struct {
@@ -730,28 +738,40 @@ func (l *ConnectionLease) HostProof() HostProof {
 // So a proof made for another connection, certificate, resource, action, machine or roster does
 // not verify here, and a permit with no proof is a permit for nobody.
 func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
-	head, ok := l.v.cfg.Devices.RosterHead()
+	rs := l.v.cfg.Devices
+	head, ok := rs.RosterHead()
 	if !ok {
 		return reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
 	}
-	switch {
-	case ev.RosterSeq > head.Seq:
-		return reject(ReasonDevice, "the proof names a later roster than this machine holds")
-	case ev.RosterSeq < head.Seq:
-		return reject(ReasonDevice, "the proof names an earlier roster head")
-	case ev.RosterHead != head.Hash:
-		return reject(ReasonDevice, "roster fork: another head at this machine's sequence")
+	if len(l.grant.Scopes) != 1 || len(l.grant.Scopes[0].Actions) != 1 {
+		return reject(ReasonDevice, "the lease names no single action")
+	}
+	// A longer roster is taken only as entries that follow the pinned head one by one, each
+	// signed by a browser already on it, and only up to exactly the head the proof names.
+	if ev.RosterSeq > head.Seq {
+		next, err := ExtendRoster(head, ev.Roster)
+		if err != nil || next.Seq != ev.RosterSeq || next.Hash != ev.RosterHead {
+			return reject(ReasonDevice, "the proof names a later roster, and what came with it does not extend this machine's")
+		}
+		if !rs.AdvanceRoster(next, ev.Roster) {
+			return reject(ReasonDevice, "the longer roster could not be kept")
+		}
+		head = next
 	}
 	m, ok := head.Member(ev.Device)
 	if !ok {
 		return reject(ReasonDevice, "the proof is from a browser this machine does not know")
 	}
-	if len(l.grant.Scopes) != 1 || len(l.grant.Scopes[0].Actions) != 1 {
-		return reject(ReasonDevice, "the lease names no single action")
-	}
-	msg, err := l.DeviceProof(ev.Device, head).Encode()
+	msg, err := l.DeviceProof(ev.Device, RosterHead{Seq: ev.RosterSeq, Hash: ev.RosterHead}).Encode()
 	if err != nil || !VerifyP256(m.Sig[:], msg, ev.Signature) {
 		return reject(ReasonDevice, "the device proof does not verify")
+	}
+	// A browser behind this machine is still a member, and is admitted under the head it has:
+	// but only one this roster went through. Checked after the signature, so only a member's own
+	// word, never a relay's, can say that two rosters exist.
+	if at, ok := rs.RosterHashAt(ev.RosterSeq); !ok || at != ev.RosterHead {
+		rs.RosterFork(ev.RosterSeq, ev.RosterHead, ev.Device)
+		return reject(ReasonDevice, "roster fork: another head at a sequence this machine holds")
 	}
 	return nil
 }

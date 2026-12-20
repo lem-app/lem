@@ -202,14 +202,14 @@ func TestStatusShowsEnrollmentAndControlState(t *testing.T) {
 		t.Fatalf("status with no approved browser: %q", out)
 	}
 	dev := devicetest.New()
-	if err := d.SaveTrust(devstate.NewTrust("m_1", dev.Head, map[protocol.DeviceID]string{dev.ID: "Firefox on Linux"})); err != nil {
+	if err := d.SaveTrust(devstate.NewTrust("m_1", dev.Chain, map[protocol.DeviceID]string{dev.ID: "Firefox on Linux"})); err != nil {
 		t.Fatal(err)
 	}
-	if _, out, _ := lem(t, "status"); !strings.Contains(out, "approved:       Firefox on Linux\n") {
+	if _, out, _ := lem(t, "status"); !strings.Contains(out, "approved:       Firefox on Linux ("+dev.ID.Fingerprint()+")\n") {
 		t.Fatalf("status with an approved browser: %q", out)
 	}
 	// A roster pinned for another enrollment admits nobody, and status does not show it as approved.
-	if err := d.SaveTrust(devstate.NewTrust("m_2", dev.Head, nil)); err != nil {
+	if err := d.SaveTrust(devstate.NewTrust("m_2", dev.Chain, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, out, _ := lem(t, "status"); !strings.Contains(out, "approved:       none") {
@@ -317,7 +317,7 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 
 func TestApproveCommand(t *testing.T) {
 	stateHome(t)
-	for _, args := range [][]string{{"approve"}, {"approve", "a", "b"}, {"approve", "--replace", "--expect-fingerprint", "AAAA-AAAA-AAAA", "lem1_x"}} {
+	for _, args := range [][]string{{"approve"}, {"approve", "a", "b"}, {"approve", "--replace", "--expect-key", "AAAA", "lem1_x"}} {
 		if code, _, stderr := lem(t, args...); code != 2 || !strings.Contains(stderr, "lem approve") {
 			t.Errorf("%v: exit %d %q", args, code, stderr)
 		}

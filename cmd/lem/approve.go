@@ -17,13 +17,13 @@ import (
 	"github.com/lem-app/lem/internal/engine/devstate"
 )
 
-const approveUsage = "usage: lem approve [--replace] [--expect-fingerprint XXXX-XXXX-XXXX] <the token the browser shows>"
+const approveUsage = "usage: lem approve [--replace] [--expect-key KEY] <the token the browser shows>"
 
 func runApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("approve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	replace := fs.Bool("replace", false, "drop every browser this machine admits and admit only the token's (asks at the terminal)")
-	expect := fs.String("expect-fingerprint", "", "unattended: approve without asking, only the browser with this fingerprint")
+	replace := fs.Bool("replace", false, "for when every approved browser is lost: drop them all and admit only the token's (asks at the terminal)")
+	expect := fs.String("expect-key", "", "unattended: approve without asking, only the browser with this whole key name (base64url)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -42,7 +42,7 @@ func runApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	con.interruptOn(ctx)
 	defer con.close()
 	res, err := approve.Run(ctx, approve.Config{
-		Dir: dir, Token: fs.Arg(0), Replace: *replace, ExpectFingerprint: *expect, Hostname: hints().Hostname,
+		Dir: dir, Token: fs.Arg(0), Replace: *replace, ExpectKey: *expect, Hostname: hints().Hostname,
 		In: con.in, Out: con.out, Interactive: con.interactive, Flush: con.flush,
 	})
 	switch {
@@ -50,7 +50,7 @@ func runApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		sayTo(stderr, "lem %v\n", err)
 		return 2
 	case errors.Is(err, approve.ErrUnknown):
-		fmt.Fprintln(stderr, "lem approve: nothing was changed. If you have lost every browser this machine knows, run the line again with --replace.")
+		fmt.Fprintln(stderr, "lem approve: nothing was changed.")
 		return 1
 	case err != nil:
 		sayTo(stderr, "lem %v\n", err)
@@ -74,19 +74,26 @@ func approvedLine(dir *devstate.Dir, machineID string) string {
 	case err != nil:
 		return fmt.Sprintf("unusable, so nobody is admitted: %v", err)
 	}
+	h, err := t.Head()
+	if err != nil {
+		return fmt.Sprintf("unusable, so nobody is admitted: %v", err)
+	}
 	s := ""
-	for i, m := range t.Members {
+	for i, m := range h.Members {
 		if i > 0 {
 			s += ", "
 		}
-		name := m.Name
+		name := t.Name(m.ID())
 		if name == "" {
 			name = "a browser"
 		}
-		s += name
+		s += fmt.Sprintf("%s (%s)", name, m.ID().Fingerprint())
 	}
 	if n := len(t.Replaced); n > 0 {
 		s += fmt.Sprintf(" (replaced %d time(s) with lem approve --replace)", n)
+	}
+	if n := len(t.Forks); n > 0 {
+		s += fmt.Sprintf("; ROSTER FORK: an approved browser signed under another list of browsers %d time(s). One of your browsers added a browser the others do not know of; this machine refuses that browser and the ones it added", n)
 	}
 	return s
 }

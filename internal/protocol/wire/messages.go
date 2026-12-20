@@ -263,6 +263,8 @@ type ConnectionOffer struct {
 	CID string `json:"cid"`
 	SDP string `json:"sdp"`
 	HP  string `json:"hp"`
+	// The roster the machine holds, each entry as its maker signed it.
+	RC []string `json:"rc,omitempty"`
 }
 
 // DK, DP, RS and RH are the browser's device proof. RS is a pointer because 0 is a sequence.
@@ -274,18 +276,21 @@ type ConnectionAnswer struct {
 	DP  string  `json:"dp,omitempty"`
 	RS  *uint32 `json:"rs,omitempty"`
 	RH  string  `json:"rh,omitempty"`
+	// The roster entries the machine lacks.
+	RC []string `json:"rc,omitempty"`
 }
 
 // The browser's answer always carries its proof; on the control channel the same members are
 // optional only because sessions below the proof's version exist.
 type BrowserConnectionAnswer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
-	DK  string `json:"dk"`
-	DP  string `json:"dp"`
-	RS  uint32 `json:"rs"`
-	RH  string `json:"rh"`
+	CID string   `json:"cid"`
+	SDP string   `json:"sdp"`
+	DK  string   `json:"dk"`
+	DP  string   `json:"dp"`
+	RS  uint32   `json:"rs"`
+	RH  string   `json:"rh"`
+	RC  []string `json:"rc,omitempty"`
 }
 
 type ConnectionICE struct {

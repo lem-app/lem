@@ -5,6 +5,7 @@ package host
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -165,7 +166,7 @@ func TestUnusableRosterAdmitsNobody(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
 	h.establish(browserOpts{res: trmA})
-	if err := h.dir.SaveTrust(devstate.NewTrust("m_01J0000000000000000000000Z", h.dev.Head, nil)); err != nil {
+	if err := h.dir.SaveTrust(devstate.NewTrust("m_01J0000000000000000000000Z", h.dev.Chain, nil)); err != nil {
 		t.Fatal(err)
 	}
 	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA}))
@@ -217,10 +218,16 @@ func TestRestartAnswerNeedsTheProof(t *testing.T) {
 		"another browser's key": func(_ *harness, m *wire.ConnectionAnswer) {
 			m.DK = protocol.EncodeBase64URL(stranger.ID[:])
 		},
+		// The roster's other browser, with a proof that is right in every way but whose it is:
+		// a connection stays the browser's that opened it.
+		"a proof by the roster's other browser": func(h *harness, m *wire.ConnectionAnswer) {
+			b := h.browserOf(m.CID)
+			*m = *b.provenBy(h.second, b.lastOffer(), m.SDP)
+		},
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, harnessOpts{cp: restartCP})
+			h := newHarness(t, harnessOpts{cp: restartCP, twoBrowsers: true})
 			var mu sync.Mutex
 			n := 0
 			b := h.establish(browserOpts{res: trmA, evidenceMut: func(m *wire.ConnectionAnswer) {
@@ -241,4 +248,153 @@ func TestRestartAnswerNeedsTheProof(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A browser the first one added, with no step at this machine: its first answer brings the entry
+// that added it. The machine takes the entry because a browser it approved signed it, keeps the
+// longer roster on disk, and admits the new browser.
+func TestSecondBrowserIsAdmittedByItsEntry(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+
+	b := h.establish(browserOpts{res: trmA, device: second})
+	if n := len(b.shown()); n != 1 {
+		t.Fatalf("the first offer showed %d roster entries, want the 1 the machine held", n)
+	}
+	tr, err := h.dir.LoadTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head, _ := tr.Head(); head.Seq != 1 || len(head.Members) != 2 || head.Hash != second.Head.Hash {
+		t.Fatalf("the roster on disk: %+v", head)
+	}
+	// The next offer shows the longer roster.
+	b2 := h.establish(browserOpts{res: trmA, device: second})
+	if n := len(b2.shown()); n != 2 {
+		t.Fatalf("the next offer showed %d roster entries, want 2", n)
+	}
+	// The first browser, which signs under the head it had before: still on the roster, and
+	// that head is one the roster went through.
+	old, err := protocol.VerifyRoster(h.dev.Chain[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.establish(browserOpts{res: trmA, head: &old})
+}
+
+func TestRosterEntriesNobodyApprovedSigned(t *testing.T) {
+	parallel(t)
+	cases := map[string]func(h *harness) browserOpts{
+		// What a control plane can do: make a key, write an entry adding it, sign with it.
+		"a stranger adds itself": func(h *harness) browserOpts {
+			stranger := devicetest.NewKey()
+			genesis, _ := protocol.VerifyRoster(h.dev.Chain)
+			e, err := protocol.NewRosterAdd(nil, stranger.Key, genesis, protocol.RosterDevice{Sig: [protocol.P256PublicKeyLen]byte(stranger.Pub)})
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			stranger.Chain = append(append([]protocol.RosterEntry(nil), h.dev.Chain...), e)
+			hash, _ := e.Hash()
+			stranger.Head = protocol.RosterHead{Root: genesis.Root, Seq: 1, Hash: hash}
+			return browserOpts{device: stranger}
+		},
+		"an added browser without its entry": func(h *harness) browserOpts {
+			second := devicetest.NewKey()
+			h.dev.Add(second)
+			return browserOpts{device: second, noEntries: true}
+		},
+		"an entry of another roster": func(h *harness) browserOpts {
+			a, b := devicetest.New(), devicetest.NewKey()
+			a.Add(b)
+			b.Chain = append(append([]protocol.RosterEntry(nil), h.dev.Chain...), b.Chain[1])
+			return browserOpts{device: b}
+		},
+	}
+	for name, mk := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, harnessOpts{})
+			o := mk(h)
+			o.res = trmA
+			b := h.newBrowser(o)
+			h.refusedForDevice(b)
+			tr, err := h.dir.LoadTrust()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if head, _ := tr.Head(); head.Seq != 0 || len(head.Members) != 1 {
+				t.Fatalf("the roster on disk moved: %+v", head)
+			}
+		})
+	}
+}
+
+// The longer roster is written before anybody is admitted on it. A machine that cannot write it
+// admits nobody on it: after a restart it would hold the shorter one.
+func TestLongerRosterIsKeptBeforeItAdmits(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	if err := os.Chmod(h.dir.Path(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(h.dir.Path(), 0o700) })
+	b := h.newBrowser(browserOpts{res: trmA, device: second})
+	h.refusedForDevice(b)
+	if head, ok := h.engine.roster.RosterHead(); !ok || head.Seq != 0 {
+		t.Fatalf("the machine holds %+v", head)
+	}
+}
+
+// Two rosters with one beginning. The machine keeps the one it was shown first; a browser it
+// approved that signs under the other is refused, and the terminal gets to know.
+func TestRosterForkIsRefusedAndRecorded(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	genesis := h.dev.Chain
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	h.establish(browserOpts{res: trmA, device: second})
+
+	branch := &devicetest.Device{Key: h.dev.Key, Pub: h.dev.Pub, ID: h.dev.ID, Genesis: h.dev.Genesis, Chain: genesis}
+	branch.Head, _ = protocol.VerifyRoster(genesis)
+	third := devicetest.NewKey()
+	branch.Add(third)
+
+	// The other branch's browser: nobody here.
+	b := h.newBrowser(browserOpts{res: trmA, device: third, noEntries: true})
+	h.refusedForDevice(b)
+	if tr, _ := h.dir.LoadTrust(); len(tr.Forks) != 0 {
+		t.Fatalf("a browser this machine does not know recorded a fork: %+v", tr.Forks)
+	}
+	// A relay rewriting the head an approved browser's answer names: no signature under it.
+	b = h.newBrowser(browserOpts{res: trmA, evidenceMut: func(m *wire.ConnectionAnswer) {
+		m.RH = protocol.EncodeBase64URL(branch.Head.Hash[:])
+	}})
+	h.refusedForDevice(b)
+	time.Sleep(100 * time.Millisecond)
+	if tr, _ := h.dir.LoadTrust(); len(tr.Forks) != 0 {
+		t.Fatalf("a relay's claim recorded a fork: %+v", tr.Forks)
+	}
+	// The approved browser itself, signing under the other branch.
+	b = h.newBrowser(browserOpts{res: trmA, device: branch, noEntries: true})
+	h.refusedForDevice(b)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tr, err := h.dir.LoadTrust()
+		if err == nil && len(tr.Forks) == 1 && tr.Forks[0].Seq == 1 && tr.Forks[0].By == protocol.EncodeBase64URL(h.dev.ID[:]) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the fork was not recorded: %+v %v", tr, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if head, _ := h.engine.roster.RosterHead(); head.Hash != second.Head.Hash {
+		t.Fatal("the machine's roster moved")
+	}
+	// The browsers of the roster it holds go on.
+	h.establish(browserOpts{res: trmA, device: second})
 }

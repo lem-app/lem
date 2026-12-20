@@ -6,6 +6,7 @@ package protocol
 import (
 	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -126,15 +127,16 @@ func (p *fakePolicy) revoke(epoch uint64, ids ...string) {
 	}
 }
 
-// A browser on a roster of one, pinned by every test verifier unless the test pins another.
+// A browser and the roster as it holds it; and, as the verifier's Devices, the roster a machine
+// pinned: this browser's own unless the test pins another.
 type testDevice struct {
-	key  *ecdsa.PrivateKey
-	pub  []byte
-	id   DeviceID
-	head RosterHead
-
-	mu     sync.Mutex
-	pinned *RosterHead
+	key   *ecdsa.PrivateKey
+	pub   []byte
+	id    DeviceID
+	head  RosterHead
+	chain []RosterEntry
+	*PinnedRoster
+	forks int
 }
 
 func newTestDevice() *testDevice {
@@ -152,24 +154,45 @@ func newTestDevice() *testDevice {
 	if err != nil {
 		panic(err)
 	}
-	d := &testDevice{key: key, pub: pub, id: e.By, head: head}
-	d.pinned = &d.head
+	d := &testDevice{key: key, pub: pub, id: e.By, head: head, chain: []RosterEntry{e}, PinnedRoster: &PinnedRoster{}}
+	d.Fork = func(uint32, [32]byte, DeviceID) { d.forks++ }
+	d.pin(d.chain)
 	return d
 }
 
-func (d *testDevice) pin(h *RosterHead) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.pinned = h
+// A key with no roster of its own: a browser before another adds it.
+func newTestKey() *testDevice {
+	key, pub, err := GenerateP256()
+	if err != nil {
+		panic(err)
+	}
+	return &testDevice{key: key, pub: pub, id: sha256.Sum256(pub), PinnedRoster: &PinnedRoster{}}
 }
 
-func (d *testDevice) RosterHead() (RosterHead, bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.pinned == nil {
-		return RosterHead{}, false
+// d adds n to its roster; both then hold the longer chain. No machine has seen it yet.
+func (d *testDevice) add(n *testDevice) RosterEntry {
+	e, err := NewRosterAdd(rand.Reader, d.key, d.head, RosterDevice{Sig: [P256PublicKeyLen]byte(n.pub)})
+	if err != nil {
+		panic(err)
 	}
-	return *d.pinned, true
+	head, err := ExtendRoster(d.head, []RosterEntry{e})
+	if err != nil {
+		panic(err)
+	}
+	d.chain, d.head = append(append([]RosterEntry(nil), d.chain...), e), head
+	n.chain, n.head = d.chain, head
+	return e
+}
+
+// nil is a machine nobody approved.
+func (d *testDevice) pin(chain []RosterEntry) {
+	if chain == nil {
+		d.Unpin()
+		return
+	}
+	if err := d.Pin(chain); err != nil {
+		panic(err)
+	}
 }
 
 func (d *testDevice) sign(m DeviceProof) DeviceEvidence {

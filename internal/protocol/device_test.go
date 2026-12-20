@@ -17,6 +17,10 @@ type deviceVectors struct {
 		DK          string `json:"dk_hex"`
 		Fingerprint string `json:"fingerprint"`
 	} `json:"device"`
+	Other struct {
+		Pub string `json:"pub_hex"`
+		DK  string `json:"dk_hex"`
+	} `json:"other_device"`
 	Roster struct {
 		Root    string `json:"root_hex"`
 		Entry   string `json:"entry_json"`
@@ -27,6 +31,15 @@ type deviceVectors struct {
 			ID    string `json:"id"`
 			Entry string `json:"entry_json"`
 		} `json:"refused"`
+		Add struct {
+			Entry   string `json:"entry_json"`
+			Message string `json:"message_hex"`
+			Hash    string `json:"hash_hex"`
+		} `json:"add"`
+		ChainRefused []struct {
+			ID      string   `json:"id"`
+			Entries []string `json:"entries_json"`
+		} `json:"chain_refused"`
 	} `json:"roster"`
 	Proofs []struct {
 		ID         string `json:"id"`
@@ -75,6 +88,22 @@ type deviceVectors struct {
 			Sealed string `json:"sealed_hex"`
 			MAC    string `json:"mac_hex"`
 		} `json:"refused"`
+		Added struct {
+			Name       string `json:"name"`
+			Keys       string `json:"keys_hex"`
+			HelloNonce string `json:"hello_nonce_hex"`
+			HelloSeal  string `json:"hello_sealed_hex"`
+			HelloMAC   string `json:"hello_mac_hex"`
+			ReplySeal  string `json:"reply_sealed_hex"`
+			ReplyMAC   string `json:"reply_mac_hex"`
+			Refused    []struct {
+				ID     string `json:"id"`
+				Side   string `json:"side"`
+				Keys   string `json:"keys_hex"`
+				Sealed string `json:"sealed_hex"`
+				MAC    string `json:"mac_hex"`
+			} `json:"refused"`
+		} `json:"added_browser"`
 	} `json:"link"`
 }
 
@@ -82,7 +111,7 @@ func loadDeviceVectors(t *testing.T) *deviceVectors {
 	t.Helper()
 	var v deviceVectors
 	readVectorFile(t, "device-v1-vectors.json", &v)
-	if len(v.Proofs) < 10 || len(v.Roster.Refused) < 5 || len(v.Link.Refused) < 5 {
+	if len(v.Proofs) < 10 || len(v.Roster.Refused) < 5 || len(v.Link.Refused) < 5 || len(v.Roster.ChainRefused) < 10 || len(v.Link.Added.Refused) < 5 {
 		t.Fatal("device vectors are missing cases")
 	}
 	return &v
@@ -144,9 +173,48 @@ func TestRosterVectors(t *testing.T) {
 			t.Errorf("%s: accepted", r.ID)
 		}
 	}
-	// A chain is read whole or not at all: this version holds one browser.
-	if _, err := VerifyRoster([]RosterEntry{e, e}); err == nil {
-		t.Error("two entries accepted")
+	// The second entry: the first browser adds another.
+	add, err := ParseRosterEntry([]byte(v.Roster.Add.Entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := add.Message(); err != nil || hex.EncodeToString(m) != v.Roster.Add.Message {
+		t.Fatalf("add message %x err %v", m, err)
+	}
+	two, err := VerifyRoster([]RosterEntry{e, add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(two.Hash[:]) != v.Roster.Add.Hash || two.Seq != 1 || len(two.Members) != 2 || two.Root != head.Root {
+		t.Fatalf("head after the add %+v", two)
+	}
+	if _, ok := two.Member(DeviceID(unhex(t, v.Other.DK))); !ok {
+		t.Fatal("the added browser is not on the roster")
+	}
+	if ext, err := ExtendRoster(head, []RosterEntry{add}); err != nil || ext.Hash != two.Hash {
+		t.Fatalf("the add does not extend the first entry's head: %v", err)
+	}
+	// A holder of the longer roster is not taken back, and is not given the same entry twice.
+	if _, err := ExtendRoster(two, []RosterEntry{add}); err == nil {
+		t.Error("an entry extended the head it made")
+	}
+	if _, err := ExtendRoster(two, []RosterEntry{e}); err == nil {
+		t.Error("the first entry extended a later head")
+	}
+	for _, r := range v.Roster.ChainRefused {
+		entries := make([]RosterEntry, len(r.Entries))
+		var err error
+		for i, raw := range r.Entries {
+			if entries[i], err = ParseRosterEntry([]byte(raw)); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			_, err = VerifyRoster(entries)
+		}
+		if err == nil {
+			t.Errorf("chain %s: accepted", r.ID)
+		}
 	}
 	if _, err := VerifyRoster(nil); err == nil {
 		t.Error("an empty roster accepted")
@@ -154,6 +222,7 @@ func TestRosterVectors(t *testing.T) {
 	for name, doc := range map[string]string{
 		"unknown member": v.Roster.Entry[:len(v.Roster.Entry)-1] + `,"x":1}`,
 		"boxes":          replaceOnce(v.Roster.Entry, `"boxes":[]`, `"boxes":[{}]`),
+		"box member":     replaceOnce(v.Roster.Entry, `"boxes":[]`, `"boxes":[{"to":"`+EncodeBase64URL(make([]byte, 32))+`","sealed":"AA","x":1}]`),
 		"no device":      replaceOnce(v.Roster.Entry, `"device":`, `"devic":`),
 	} {
 		if _, err := ParseRosterEntry([]byte(doc)); err == nil {
@@ -222,7 +291,7 @@ func TestLinkVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	dk := DeviceID(unhex(t, v.Device.DK))
-	reply, err := k.reply(hello.Keys, v.Link.Browser.Name, dk, []RosterEntry{e}, unhex(t, v.Link.Browser.Nonce))
+	reply, err := k.reply(hello.Keys, v.Link.Browser.Name, dk, []RosterEntry{e}, nil, unhex(t, v.Link.Browser.Nonce))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +321,68 @@ func TestLinkVectors(t *testing.T) {
 			t.Errorf("%s: unknown side", r.ID)
 		}
 	}
+	// Between two browsers, with the same token.
+	a := v.Link.Added
+	od := RosterDevice{Sig: [P256PublicKeyLen]byte(unhex(t, v.Other.Pub))}
+	bh, err := k.browserHello(od, a.Name, unhex(t, a.HelloNonce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(bh.Keys) != a.Keys || hex.EncodeToString(bh.Sealed) != a.HelloSeal || hex.EncodeToString(bh.MAC) != a.HelloMAC {
+		t.Fatalf("browser hello differs: %x %x %x", bh.Keys, bh.Sealed, bh.MAC)
+	}
+	if d, name, err := k.OpenBrowserHello(bh); err != nil || d != od || name != a.Name {
+		t.Fatalf("browser hello opened as %q: %v", name, err)
+	}
+	// Neither kind's hello opens as the other's.
+	if _, _, err := k.OpenMachineHello(bh); err == nil {
+		t.Error("a browser's hello opened as a machine's")
+	}
+	if _, _, err := k.OpenBrowserHello(hello); err == nil {
+		t.Error("a machine's hello opened as a browser's")
+	}
+	add, err := ParseRosterEntry([]byte(v.Roster.Add.Entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	br, err := k.BrowserReply(bh.Keys, v.Link.Browser.Name, dk, []RosterEntry{e, add}, []LinkMachine{{Keys: mk, Hostname: v.Link.Hostname}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vbr := LinkReply{MAC: unhex(t, a.ReplyMAC), Sealed: unhex(t, a.ReplySeal)}
+	for name, r := range map[string]LinkReply{"vector": vbr, "go": br} {
+		in, machines, err := k.OpenBrowserReply(bh.Keys, r)
+		if err != nil {
+			t.Fatalf("%s browser reply: %v", name, err)
+		}
+		if in.Device != dk || hex.EncodeToString(in.Head.Hash[:]) != v.Roster.Add.Hash || len(in.Roster) != 2 ||
+			len(machines) != 1 || machines[0].Keys != mk || machines[0].Hostname != v.Link.Hostname {
+			t.Fatalf("%s browser reply opened as %+v %+v", name, in, machines)
+		}
+		// A machine takes no reply that was made for a browser.
+		if _, err := k.OpenReply(bh.Keys, r); err == nil {
+			t.Errorf("%s: a reply to a browser opened at a machine", name)
+		}
+	}
+	// And a browser takes none that was made for a machine.
+	if _, _, err := k.OpenBrowserReply(hello.Keys, vr); err == nil {
+		t.Error("a reply to a machine opened at a browser")
+	}
+	for _, r := range a.Refused {
+		switch r.Side {
+		case "hello":
+			if _, _, err := k.OpenBrowserHello(LinkHello{Kind: LinkKindBrowser, Keys: unhex(t, r.Keys), MAC: unhex(t, r.MAC), Sealed: unhex(t, r.Sealed)}); err == nil {
+				t.Errorf("added browser %s: accepted", r.ID)
+			}
+		case "reply":
+			if _, _, err := k.OpenBrowserReply(unhex(t, r.Keys), LinkReply{MAC: unhex(t, r.MAC), Sealed: unhex(t, r.Sealed)}); err == nil {
+				t.Errorf("added browser %s: accepted", r.ID)
+			}
+		default:
+			t.Errorf("%s: unknown side", r.ID)
+		}
+	}
+
 	// Another token's keys open nothing of this one's.
 	other, err := NewLinkSecret(k.RID, [16]byte{1})
 	if err != nil {
@@ -310,11 +441,15 @@ func TestDeviceProofIsForOneConnection(t *testing.T) {
 		},
 		"another key version": func(p *DeviceProof, d *testDevice) DeviceEvidence { p.KeyVersion++; return d.sign(*p) },
 		"another permit":      func(p *DeviceProof, d *testDevice) DeviceEvidence { p.PermitHash[0] ^= 1; return d.sign(*p) },
-		"an earlier head": func(p *DeviceProof, d *testDevice) DeviceEvidence {
-			p.RosterHead = sha256.Sum256([]byte("the head before"))
+		"another head at the same sequence": func(p *DeviceProof, d *testDevice) DeviceEvidence {
+			p.RosterHead = sha256.Sum256([]byte("another roster"))
 			return d.sign(*p)
 		},
-		"a later sequence": func(p *DeviceProof, d *testDevice) DeviceEvidence { p.RosterSeq++; return d.sign(*p) },
+		// A later roster is taken only with the entries that lead to it.
+		"a later sequence and nothing to show for it": func(p *DeviceProof, d *testDevice) DeviceEvidence {
+			p.RosterSeq++
+			return d.sign(*p)
+		},
 		// Signed over the right head, but the answer names another: what it names is what is compared.
 		"names another head": func(p *DeviceProof, d *testDevice) DeviceEvidence {
 			ev := d.sign(*p)
@@ -416,7 +551,7 @@ func TestRosterReplacedEndsItsConnections(t *testing.T) {
 	l := fx.connect(t)
 	fx.establish(t, l)
 	next := newTestDevice()
-	fx.h.dev.pin(&next.head)
+	fx.h.dev.pin(next.chain)
 	fx.h.v.PolicyChanged()
 	if _, ok := l.Grant(); ok || !isClosed(l.Done()) {
 		t.Fatal("a connection outlived the roster that admitted it")
@@ -436,6 +571,199 @@ func TestRestartIsProvenByTheSameBrowser(t *testing.T) {
 	if !isClosed(l.Done()) {
 		t.Fatal("the lease outlived an unproven restart")
 	}
+
+	// Two browsers on the roster. A restart of one's connection, answered with the other's
+	// proof, valid in every other way: the connection stays the browser's that opened it.
+	fx = newFixture(t)
+	second := newTestKey()
+	fx.h.dev.add(second)
+	fx.h.dev.pin(fx.h.dev.chain)
+	l = fx.connect(t)
+	fx.establish(t, l)
+	if err := l.BeginRestart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AcceptRestartAnswer(fx.sdpB, second.sign(l.DeviceProof(second.id, second.head))); reasonOf(err) != string(ReasonDevice) {
+		t.Fatalf("a restart answered by another member: %v", reasonOf(err))
+	}
+	if !isClosed(l.Done()) {
+		t.Fatal("the lease outlived a restart proven by another browser")
+	}
+	// The same, by the browser that opened it: taken.
+	fx = newFixture(t)
+	second = newTestKey()
+	fx.h.dev.add(second)
+	fx.h.dev.pin(fx.h.dev.chain)
+	l = fx.connect(t)
+	fx.establish(t, l)
+	if err := l.BeginRestart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AcceptRestartAnswer(fx.sdpB, proofFor(l)); err != nil {
+		t.Fatalf("a restart proven by its own browser: %v", err)
+	}
+}
+
+// A browser on the roster adds another, with no step at the machine. The machine learns of it
+// from the entries the new browser brings, and takes only entries its own roster's browsers
+// signed, in order, up to the head the proof names.
+func TestRosterGrowsOnlyByItsMembers(t *testing.T) {
+	type world struct {
+		fx     *fixture
+		first  *testDevice
+		second *testDevice
+		add    RosterEntry
+	}
+	// The machine holds the first entry; the first browser has since added a second.
+	setup := func(t *testing.T) world {
+		fx := newFixture(t)
+		w := world{fx: fx, first: fx.h.dev, second: newTestKey()}
+		w.add = w.first.add(w.second)
+		return w
+	}
+	held := func(w world) uint32 {
+		h, _ := w.first.RosterHead()
+		return h.Seq
+	}
+	with := func(ev DeviceEvidence, entries ...RosterEntry) DeviceEvidence {
+		ev.Roster = entries
+		return ev
+	}
+
+	t.Run("the added browser brings its entry", func(t *testing.T) {
+		w := setup(t)
+		l := w.fx.connect(t)
+		if err := l.AcceptAnswer(w.fx.sdpB, with(w.second.sign(l.DeviceProof(w.second.id, w.second.head)), w.add)); err != nil {
+			t.Fatal(err)
+		}
+		if held(w) != 1 {
+			t.Fatal("the machine did not keep the longer roster")
+		}
+		// The first browser, still signing under the head before: it is on the roster, and that
+		// head is one the roster went through.
+		l2 := w.fx.reconnect(t)
+		old := RosterHead{Seq: 0, Hash: mustHash(t, w.first.chain[0])}
+		if err := l2.AcceptAnswer(w.fx.sdpB, w.first.sign(l2.DeviceProof(w.first.id, old))); err != nil {
+			t.Fatalf("a browser behind the machine: %v", err)
+		}
+	})
+	for name, ev := range map[string]func(w world, l *ConnectionLease) DeviceEvidence{
+		"no entry with it": func(w world, l *ConnectionLease) DeviceEvidence {
+			return w.second.sign(l.DeviceProof(w.second.id, w.second.head))
+		},
+		"an entry signed by a stranger": func(w world, l *ConnectionLease) DeviceEvidence {
+			stranger := newTestKey()
+			e, err := NewRosterAdd(rand.Reader, stranger.key, RosterHead{Root: w.first.head.Root, Seq: 0, Hash: mustHash(t, w.first.chain[0])},
+				RosterDevice{Sig: [P256PublicKeyLen]byte(stranger.pub)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := mustHash(t, e)
+			return with(stranger.sign(l.DeviceProof(stranger.id, RosterHead{Seq: 1, Hash: h})), e)
+		},
+		"the control plane adds itself with a member's name on the entry": func(w world, l *ConnectionLease) DeviceEvidence {
+			stranger := newTestKey()
+			e, err := NewRosterAdd(rand.Reader, stranger.key, RosterHead{Root: w.first.head.Root, Seq: 0, Hash: mustHash(t, w.first.chain[0])},
+				RosterDevice{Sig: [P256PublicKeyLen]byte(stranger.pub)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.By = w.first.id
+			h := mustHash(t, e)
+			return with(stranger.sign(l.DeviceProof(stranger.id, RosterHead{Seq: 1, Hash: h})), e)
+		},
+		"entries that end at another head than the proof names": func(w world, l *ConnectionLease) DeviceEvidence {
+			third := newTestKey()
+			e2 := w.first.add(third)
+			// Signed under sequence 1; the entries go on to 2.
+			return with(w.second.sign(l.DeviceProof(w.second.id, RosterHead{Seq: 1, Hash: mustHash(t, w.add)})), w.add, e2)
+		},
+		"entries for another roster": func(w world, l *ConnectionLease) DeviceEvidence {
+			a, b := newTestDevice(), newTestKey()
+			e := a.add(b)
+			return with(b.sign(l.DeviceProof(b.id, b.head)), e)
+		},
+		"the first entry again": func(w world, l *ConnectionLease) DeviceEvidence {
+			return with(w.second.sign(l.DeviceProof(w.second.id, w.second.head)), w.first.chain[0], w.add)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := setup(t)
+			l := w.fx.connect(t)
+			if err := l.AcceptAnswer(w.fx.sdpB, ev(w, l)); reasonOf(err) != string(ReasonDevice) {
+				t.Fatalf("got %v", reasonOf(err))
+			}
+			if held(w) != 0 {
+				t.Fatal("the machine's roster moved")
+			}
+		})
+	}
+
+	// Two rosters with the same beginning: the first browser added one browser in one place and
+	// another in another. The machine holds the first of the two it was shown.
+	t.Run("fork", func(t *testing.T) {
+		w := setup(t)
+		l := w.fx.connect(t)
+		if err := l.AcceptAnswer(w.fx.sdpB, with(w.second.sign(l.DeviceProof(w.second.id, w.second.head)), w.add)); err != nil {
+			t.Fatal(err)
+		}
+		branch := &testDevice{key: w.first.key, pub: w.first.pub, id: w.first.id, chain: w.first.chain[:1]}
+		branch.head, _ = VerifyRoster(branch.chain)
+		other := newTestKey()
+		e := branch.add(other)
+
+		// The browser of the other branch is nobody here, and its entry does not extend the head.
+		l = w.fx.reconnect(t)
+		if err := l.AcceptAnswer(w.fx.sdpB, with(other.sign(l.DeviceProof(other.id, other.head)), e)); reasonOf(err) != string(ReasonDevice) {
+			t.Fatalf("the other branch's browser: %v", reasonOf(err))
+		}
+		// A relay that only claims another head, with no member's signature under it, is not
+		// believed that a fork exists.
+		l = w.fx.reconnect(t)
+		forged := w.first.sign(l.DeviceProof(w.first.id, w.first.head))
+		forged.RosterHead = other.head.Hash
+		if err := l.AcceptAnswer(w.fx.sdpB, forged); reasonOf(err) != string(ReasonDevice) || w.first.forks != 0 {
+			t.Fatalf("a claimed head: %v, %d fork(s) recorded", reasonOf(err), w.first.forks)
+		}
+		// The member itself signing under the other branch's head: refused, and recorded.
+		l = w.fx.reconnect(t)
+		if err := l.AcceptAnswer(w.fx.sdpB, w.first.sign(l.DeviceProof(w.first.id, other.head))); reasonOf(err) != string(ReasonDevice) {
+			t.Fatalf("a member on the other branch: %v", reasonOf(err))
+		}
+		if w.first.forks != 1 {
+			t.Fatalf("%d fork(s) recorded, want 1", w.first.forks)
+		}
+		if held(w) != 1 {
+			t.Fatal("the machine's roster moved")
+		}
+	})
+
+	// A relay that kept the answer of a connection from before the second browser was added
+	// cannot take the machine back with it.
+	t.Run("never back", func(t *testing.T) {
+		w := setup(t)
+		l := w.fx.connect(t)
+		if err := l.AcceptAnswer(w.fx.sdpB, with(w.second.sign(l.DeviceProof(w.second.id, w.second.head)), w.add)); err != nil {
+			t.Fatal(err)
+		}
+		l = w.fx.reconnect(t)
+		old := RosterHead{Seq: 0, Hash: mustHash(t, w.first.chain[0])}
+		if err := l.AcceptAnswer(w.fx.sdpB, with(w.first.sign(l.DeviceProof(w.first.id, old)), w.first.chain[0])); err != nil {
+			t.Fatalf("a member behind: %v", err)
+		}
+		if h, _ := w.first.RosterHead(); h.Seq != 1 || len(h.Members) != 2 {
+			t.Fatalf("the machine went back to %+v", h)
+		}
+	})
+}
+
+func mustHash(t *testing.T, e RosterEntry) [32]byte {
+	t.Helper()
+	h, err := e.Hash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
 }
 
 // A browser's name for itself is printed in a terminal. One that holds the token can seal any
@@ -463,7 +791,7 @@ func TestLinkReplyNameIsPlainText(t *testing.T) {
 		"del\x7f":                  false,
 		strings.Repeat("a", 65):    false,
 	} {
-		r, err := k.reply(keys, name, d.id, []RosterEntry{genesis}, nonce)
+		r, err := k.reply(keys, name, d.id, []RosterEntry{genesis}, nil, nonce)
 		if err != nil {
 			t.Fatal(err)
 		}
