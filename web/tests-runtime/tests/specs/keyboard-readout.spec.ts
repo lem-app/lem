@@ -36,11 +36,14 @@ for (const asked of [false, true]) {
     // The box is still pressed through it.
     await f.locator('.lem-agent-box textarea').tap();
     await expect(its).toContainText('focus TEXTAREA');
-    // What a number was a moment ago stays to be read for a while: here the page made shorter.
-    await page.setViewportSize({ width: 390, height: 500 });
-    await expect(its).toContainText(/frame inner \d+ \(\d+\.\.\d+\)/);
-    await expect(mine).toContainText('page inner 500 (500..664)');
+    // What a number was a moment ago stays to be read for a while: here the box grown by three lines.
+    await f.locator('.lem-agent-box textarea').fill('one\ntwo\nthree');
+    await expect(its).toContainText(/box \d+ \(\d+\.\.\d+\) to \d+\n/);
     for (let i = 0; i < 5; i++) await scroller.tap({ position: { x: 20, y: 150 } });
     await expect(its).toHaveCount(0);
+    // The page's own, last: a pane whose frame was just resized takes the presses for a moment
+    // itself, and none follows here.
+    await page.setViewportSize({ width: 390, height: 500 });
+    await expect(mine).toContainText('page inner 500 (500..664)');
   });
 }
