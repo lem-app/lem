@@ -2446,6 +2446,8 @@ export class EarlyHooks {
             onAgentAsk: (...args) => this.real?.onAgentAsk?.(...args),
             onAgentBar: (...args) => this.real?.onAgentBar?.(...args),
             onAgentLayout: (...args) => this.real?.onAgentLayout?.(...args),
+            // A setting: it may come right after init, before the terminal is built.
+            onAgentOthers: hold('onAgentOthers'),
         };
     }
 
@@ -2603,6 +2605,8 @@ function terminal(frame, trip, early) {
     const sinks = () => [term.textarea, pasteField, pasteLayer];
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
+    // Whether the dashboard said someone else may type here: until it does, no one.
+    let agentOthers = false;
     let boxHeld = null;
     const gated = (e) => {
         if (gate.live) {
@@ -4280,6 +4284,7 @@ function terminal(frame, trip, early) {
                 },
             });
             agentView.look(look.theme);
+            agentView.othersType(agentOthers);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
         }).catch(() => {
@@ -6061,6 +6066,10 @@ function terminal(frame, trip, early) {
         // The pane's own bar shows the agent's state and the switch, or no longer.
         onAgentBar(on) { agentView?.barThere(on); },
         onAgentLayout(layout) { agentView?.turn(layout); },
+        onAgentOthers(on) {
+            agentOthers = on;
+            agentView?.othersType(on);
+        },
         onTimings(reset) {
             if (reset) trip.reset();
             trip.use(tripRenderer());

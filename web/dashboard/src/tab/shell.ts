@@ -150,6 +150,12 @@ export function sharesFor(
   return p.shares ?? [];
 }
 
+// Whether someone other than this tab's user may type in its terminal: the owner, to a guest; to
+// the owner, a guest of an active share that may type, as the tab's presence names them.
+export function othersTypeIn(me: Pick<TabMeResponse, 'share_id'>, shares: readonly TabShare[]): boolean {
+  return me.share_id !== undefined || shares.some((s) => s.role === 'terminal.typist');
+}
+
 // Held to the wire schema here, as the frame will hold it.
 export function pathFits(me: TabMeResponse, path: string): boolean {
   if (me.kind !== 'app' || me.upstream === undefined) return false;
@@ -222,6 +228,7 @@ export class TabShell {
       JSON.stringify(l.map((s) => [s.id, s.grantee_id, s.grantee_name ?? '']));
     if (key(next) === key(this.shares)) return;
     this.shares = next;
+    if (this.me?.kind === 'terminal') this.host?.agentOthers(othersTypeIn(this.me, next));
     for (const fn of [...this.shareListeners]) fn();
   }
 
@@ -404,6 +411,7 @@ export class TabShell {
     };
     this.rearm = rearm;
     this.host = host;
+    if (me.kind === 'terminal') host.agentOthers(othersTypeIn(me, this.shares));
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,

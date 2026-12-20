@@ -224,6 +224,38 @@ describe('A link to the machine itself, pressed in a terminal', () => {
     expect(made).toEqual(before);
     expect(screen.queryByTestId('link-ask')).toBeNull();
     expect(create).not.toHaveBeenCalled();
+    expect(screen.getByTestId('link-away').textContent).toContain(
+      "This link opens on the owner's machine only.",
+    );
+  });
+
+  it('a guest’s link with the page not focused shows no note either', async () => {
+    const { ws } = await setup();
+    let id = '';
+    await act(async () => {
+      id = await ws.openShared(
+        share({
+          id: 'shr_g',
+          machine_id: ALPHA.machine_id,
+          resource: 'trm_g',
+          role: 'terminal.typist',
+          state: 'active',
+          owner_id: 'u_o',
+          owner_name: 'Alice',
+        }),
+        { label: 'theirs', machine: 'alpha', owner: 'Alice' },
+      );
+    });
+    const guest = ws.snapshot.tabs.find((t) => t.id === id);
+    if (guest === undefined) throw new Error('no guest tab');
+    await waitFor(() => expect(guest.host?.onLink).not.toBeNull());
+    pressIn(guest);
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    say(guest, link(8080, '/admin'));
+    await act(async () => {});
+    expect(screen.queryByTestId('link-away')).toBeNull();
+    expect(screen.queryByTestId('link-ask')).toBeNull();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('a link message not caused by a press in that frame is refused', async () => {

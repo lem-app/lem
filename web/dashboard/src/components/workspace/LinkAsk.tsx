@@ -6,7 +6,7 @@
 // buttons are armed: making an app lets this account reach that port.
 
 import { XIcon } from '@phosphor-icons/react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { discoverApps, type DiscoveredListener } from '@/api/discover';
 import { appCreate, type ListenerApproval } from '@/api/operations';
 import type { FrameLink, InventoryItem } from '@/api/types';
@@ -20,7 +20,7 @@ import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import { namesOn, nextName } from '@/lib/names';
 import { cn } from '@/lib/utils';
-import { appOnPort, hereHref, linkTaken, LinkRate } from '@/runtime/local-link';
+import { appOnPort, hereHref, linkPressed, linkTaken, LinkRate } from '@/runtime/local-link';
 import { WorkspaceFull, type Tab } from '@/runtime/workspace';
 
 interface Ask {
@@ -44,6 +44,7 @@ export function LinkAsk({ tab }: { tab: Tab }) {
   const create = useCreateResource();
   const live = useLive();
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [away, setAway] = useState(false);
   const rate = useMemo(() => new LinkRate(), []);
   const invNow = useRef(inv);
   invNow.current = inv;
@@ -57,6 +58,11 @@ export function LinkAsk({ tab }: { tab: Tab }) {
     p.catch(given);
   };
 
+  // A tab put to rest takes its note with it.
+  useEffect(() => {
+    if (tab.idle !== null) setAway(false);
+  }, [tab.idle]);
+
   useLayoutEffect(() => {
     if (tab.idle !== null) return;
     const host = tab.host;
@@ -64,6 +70,11 @@ export function LinkAsk({ tab }: { tab: Tab }) {
       // Every one received counts against the rate.
       if (!rate.take(performance.now())) return;
       const kind = tab.ref.kind;
+      // A guest has no permit to the owner's apps, and the press must not quietly do nothing.
+      if (tab.guest !== undefined) {
+        if (linkPressed({ kind, el: host.el, doc: document })) setAway(true);
+        return;
+      }
       if (!linkTaken({ kind, guest: tab.guest !== undefined, el: host.el, doc: document })) return;
       const app = appOnPort(invNow.current.apps, tab.machineId, m.port);
       if (app !== undefined) {
@@ -112,6 +123,7 @@ export function LinkAsk({ tab }: { tab: Tab }) {
     else setAsk({ ...a, busy: false, error: out.message });
   };
 
+  if (away && tab.idle === null) return <AwayNote label={tab.label} onDismiss={() => setAway(false)} />;
   if (ask === null) return null;
   return (
     <LinkQuestion
@@ -129,6 +141,34 @@ export function LinkAsk({ tab }: { tab: Tab }) {
       }}
       onCancel={() => setAsk(null)}
     />
+  );
+}
+
+const AWAY = "This link opens on the owner's machine only.";
+
+function AwayNote({ label, onDismiss }: { label: string; onDismiss: () => void }) {
+  return (
+    <div
+      role="group"
+      aria-label={`Link: ${label}`}
+      className="absolute inset-x-2 top-2 z-10 flex items-center gap-2 rounded-lg border border-border bg-surface py-1.5 pr-1.5 pl-3 text-[13px] shadow-sm sm:text-sm"
+      data-testid="link-away"
+    >
+      <p className="min-w-0 flex-1 truncate" role="status" title={AWAY}>
+        {AWAY}
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="shrink-0 px-2 sm:px-3"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+      >
+        <XIcon className="sm:hidden" aria-hidden="true" />
+        <span className="hidden sm:inline">Dismiss</span>
+      </Button>
+    </div>
   );
 }
 

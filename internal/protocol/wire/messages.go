@@ -1033,6 +1033,11 @@ type FrameAgentBar struct {
 	On bool `json:"on"`
 }
 
+type FrameAgentOthers struct {
+	FrameEnvelope
+	On bool `json:"on"`
+}
+
 type FrameAgentLayout struct {
 	FrameEnvelope
 	Layout string `json:"layout"`

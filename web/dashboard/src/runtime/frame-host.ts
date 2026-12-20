@@ -136,6 +136,7 @@ export class FrameHost implements FrameHostLike {
   private readonly listener: (e: MessageEvent) => void;
   // What this frame says of its coding agent's bar; null while there is none to show.
   private agentBar: AgentBar | null = null;
+  private others = false;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -235,6 +236,14 @@ export class FrameHost implements FrameHostLike {
     if (this.inited) this.post({ v: 1, t: 'agent_bar', on });
   }
 
+  // Whether someone other than this user may type in the terminal: its Agent view then names a
+  // message by where it was written. Kept, so that a frame loaded again is told it too.
+  agentOthers(on: boolean): void {
+    if (on === this.others) return;
+    this.others = on;
+    if (this.inited) this.post({ v: 1, t: 'agent_others', on });
+  }
+
   // It moves no keys: the terminal has them only by a press in it.
   agentLayout(layout: AgentLayout): void {
     if (this.inited) this.post({ v: 1, t: 'agent_layout', layout });
@@ -275,6 +284,7 @@ export class FrameHost implements FrameHostLike {
     this.el.contentWindow?.postMessage(msg, this.origin);
     if (msg.t !== 'init') return;
     this.inited = true;
+    if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (waiting?.host !== this) return;
     const ok = performance.now() - waiting.at < GIVE_WAIT_MS;
     waiting = null;

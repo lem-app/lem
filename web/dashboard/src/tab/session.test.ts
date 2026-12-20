@@ -24,6 +24,7 @@ import {
   failedText,
   frameOriginFor,
   pathFits,
+  othersTypeIn,
   sharesFor,
   waitWords,
 } from './shell';
@@ -556,6 +557,13 @@ describe("Stop sharing in the owner's tab", () => {
     expect(sharesFor({}, { shares: [BOB, CAROL] })).toEqual([BOB, CAROL]);
     expect(sharesFor({}, {})).toEqual([]);
     expect(sharesFor({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' }, { shares: [BOB] })).toEqual([]);
+  });
+
+  it('tells the frame someone else may type: a guest always; the owner with a typing share only', () => {
+    expect(othersTypeIn({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1' }, [])).toBe(true);
+    expect(othersTypeIn({}, [])).toBe(false);
+    expect(othersTypeIn({}, [{ ...BOB, role: 'terminal.viewer' }])).toBe(false);
+    expect(othersTypeIn({}, [{ ...BOB, role: 'terminal.viewer' }, CAROL])).toBe(true);
   });
 
   it('revokes the one share it is given, signed, and refuses one its presence did not name', async () => {
