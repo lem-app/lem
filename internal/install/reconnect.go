@@ -50,8 +50,8 @@ func ReconnectHow(version, cp, caFile string) string {
 
 // offerReconnect turns a run stopped by the removal into one that goes on, once the person says yes:
 // nil, and enrollStep then sets the old state aside. Any other error comes back as it is. Only the
-// engine's own record counts: exit status 3 alone could be a crash. v is the version this run installs.
-func (s *session) offerReconnect(err error, opt InstallOptions, v string) error {
+// engine's own record counts: exit status 3 alone could be a crash. m is the release this run installs.
+func (s *session) offerReconnect(err error, opt InstallOptions, m *release.Manifest) error {
 	in := s.in
 	if !errors.Is(err, ErrRevoked) || s.reconnect || opt.NoEnroll || !in.revokedOnDisk() {
 		return err
@@ -60,10 +60,23 @@ func (s *session) offerReconnect(err error, opt InstallOptions, v string) error 
 	if lerr != nil {
 		return lerr
 	}
+	v := m.Version.String()
 	if older(v, cur) && !opt.AllowDowngrade {
 		// The update would refuse it, after the yes.
 		return refuse(ErrDowngrade, fmt.Sprintf("%s Release %s is older than the installed %s; refused.", removedWhat, v, cur),
 			ReconnectHow(cur, opt.CP, opt.CAFile))
+	}
+	if older(v, cur) {
+		// The update reads the disk for the downgrade too, but only after this yes: a refusal then
+		// would come once the person had agreed to connect the machine again.
+		if err := s.readsDisk(ErrDowngrade, m, "the downgrade"); err != nil {
+			var r *Refusal
+			if !errors.As(err, &r) {
+				return err
+			}
+			return refuse(ErrDowngrade, fmt.Sprintf("%s Release %s is older than the installed %s, and %s; refused.", removedWhat, v, cur, r.What),
+				ReconnectHow(cur, opt.CP, opt.CAFile))
+		}
 	}
 	how := ReconnectHow(v, opt.CP, opt.CAFile)
 	if !in.Prompt.Interactive() {
