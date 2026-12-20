@@ -299,6 +299,182 @@ done
 check "install.sh truncated at each of its $lines line boundaries, and inside its last line, executes nothing" \
   test "$trunc_bad" = 0 -a "$(wc -l <"$LOG")" = "$log_now"
 
+case_terminal
+}
+
+# ==== install.sh at a terminal: the logo and the step lines, and every way out of them =========
+# A terminal here is on_tty's pseudo-terminal, given a size and a UTF-8
+# locale as a person's would have (su -l leaves neither). In this mode lem
+# install stops at its preflight after the hand-over: what install.sh
+# draws is everything up to it.
+case_terminal() {
+  echo "==> install.sh at a terminal"
+  local esc=$'\e' tty_env="TERM=xterm-256color LANG=C.UTF-8 NO_COLOR= CI=" before rc
+  # restored FILE: the cursor not left hidden, and the colour reset after
+  # the last one set.
+  restored() {
+    [ "$(grep -ao "${esc}\[?25[hl]" "$1" | tail -n 1)" != "${esc}[?25l" ] &&
+      [ "$(grep -ao "${esc}\[[0-9;]*m" "$1" | tail -n 1)" = "${esc}[0m" ]
+  }
+  # Up to the hand-over: what install.sh itself printed.
+  local upto=/var/tmp/lemt.upto
+  cut_at() { sed "/$1/q" "$OUT" >"$upto"; }
+  # has TEXT FILE: TEXT on the screen, the escape sequences taken out.
+  has() { sed "s/${esc}\[[0-9;?]*[A-Za-z]//g" "$2" | grep -qF -- "$1"; }
+  home_same() { [ "$(home_list)" = "$before" ]; }
+  run_tty() { # [ENV...]: install.sh at an 80 by 24 terminal, ENV after the terminal's
+    on_tty "stty cols ${COLS:-80} rows ${ROWS:-24}; env $tty_env $* sh $REL/install.sh${REDIR:-}"
+  }
+
+  plain() { # name, ENV...
+    local name="$1"
+    shift
+    run_tty LEM_DOWNLOAD_URL="$URL/v0.1.0" "$@"
+    cut_at 'lem install.sh: running '
+    if grep -q "$esc" "$upto" || ! has 'lem install.sh: verified release 0.1.0 (' "$upto"; then
+      bad "install.sh at a terminal, $name: today's plain lines, no escape sequence"
+      dump 12
+    else
+      ok "install.sh at a terminal, $name: today's plain lines, no escape sequence"
+    fi
+  }
+  plain "NO_COLOR set" NO_COLOR=1
+  plain "TERM=dumb" TERM=dumb
+  plain "TERM=linux (a console font has no braille or check mark)" TERM=linux
+  plain "a locale that is not UTF-8" LANG=C
+  plain "CI set" CI=true
+  REDIR=" >/var/tmp/lemt-stdout" plain "stdout to a file"
+  COLS=29 plain "29 columns"
+  ROWS=9 plain "9 rows (the logo and a step line need 10)"
+
+  # Plain output is today's, byte for byte: install.sh's own lines (lem
+  # install's, between them, are not its), staging names and lem install's
+  # status taken out, against the text they have always had.
+  local arch want
+  case "$(uname -m)" in x86_64) arch=amd64 ;; *) arch=arm64 ;; esac
+  want="lem install.sh: fetching the release manifest from $URL/v0.1.0
+lem install.sh: verified release 0.1.0 (2025-11-29), signed by key 2D44DC0FC8A4922B
+lem install.sh: fetching lem_0.1.0_linux_$arch.tar.gz
+lem install.sh: running $LIB/.staging-X/lem install --release-dir $LIB/.staging-X 
+lem install.sh: lem install failed (status N); what it printed says why.
+lem install.sh: the verified release stays in $LIB/.staging-X until the next lem install."
+  own() { # FILE: install.sh's lines in it, normalised
+    tr -d '\r' <"$1" | grep -a '^lem install.sh: ' |
+      sed 's/\.staging-[0-9a-f]\{24\}/.staging-X/g; s/lem install failed (status [0-9]*)/lem install failed (status N)/'
+  }
+  same_text() { # name, FILE
+    if [ "$(own "$2")" = "$want" ]; then
+      ok "install.sh, $1: today's plain text, byte for byte"
+    else
+      bad "install.sh, $1: today's plain text, byte for byte"
+      diff <(echo "$want") <(own "$2") | sed 's/^/       | /' | head -n 12
+    fi
+  }
+  as_user env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh "$REL/install.sh"
+  same_text "not at a terminal" "$OUT"
+  rm -f /var/tmp/lemt-stdout
+  REDIR=" >/var/tmp/lemt-stdout" run_tty LEM_DOWNLOAD_URL="$URL/v0.1.0"
+  same_text "stdout to a file, stderr at a terminal" "$OUT"
+  rm -f /var/tmp/lemt-stderr
+  REDIR=" 2>/var/tmp/lemt-stderr" run_tty LEM_DOWNLOAD_URL="$URL/v0.1.0"
+  same_text "stderr to a file, stdout at a terminal" /var/tmp/lemt-stderr
+
+  drawn() {
+    has '█████████████' "$upto" && has '✓ checked this machine' "$upto" &&
+      has '✓ verified release 0.1.0  2025-11-29, key 2D44DC0FC8A4922B' "$upto" &&
+      has '✓ fetched lem 0.1.0 for linux/' "$upto" && has '▸ lem install' "$upto" && ! has 'lem install.sh: ' "$upto"
+  }
+  run_tty LEM_DOWNLOAD_URL="$URL/v0.1.0"
+  cut_at '▸'
+  check "install.sh at a terminal: the logo, a line for each step, and the hand-over" drawn
+  drawn || dump 20
+  check "install.sh at a terminal: ... the cursor and colour restored before the hand-over" restored "$upto"
+
+  # Each run that reached the hand-over left its staging directory to lem install.
+  before="$(home_list)"
+  run_tty LEM_DOWNLOAD_URL="$URL/h-tampered"
+  rc=$?
+  refused() {
+    [ "$rc" = 1 ] && has '✗ lem_0.1.0_linux_' "$OUT" && has 'does not have the signed SHA-256: refusing it' "$OUT" &&
+      has '    nothing was installed.' "$OUT"
+  }
+  check "install.sh at a terminal: a refused tarball says why on its own line, exit 1 (rc $rc)" refused
+  refused || dump 12
+  check "install.sh at a terminal: ... the cursor and colour restored" restored "$OUT"
+  check "install.sh at a terminal: ... nothing left in HOME" home_same
+
+  run_tty LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
+  early() {
+    has '█████████████' "$OUT" && has '✓ checked this machine' "$OUT" && has '✗ LEM_DOWNLOAD_URL must be an https:// URL' "$OUT"
+  }
+  check "install.sh at a terminal: a refusal before any download comes under the whole logo" early
+  early || dump 12
+  check "install.sh at a terminal: ... the cursor and colour restored" restored "$OUT"
+
+  # Ctrl-C while the tarball downloads (a curl that waits first): the trap
+  # stops the spinner, restores the terminal and removes what the run wrote;
+  # nothing of it goes on drawing or running.
+  mkdir -p "$TOOLS/slow"
+  printf '#!/bin/sh\ncase "$*" in *.tar.gz*) /bin/sleep 60 ;; esac\nexec /usr/bin/curl "$@"\n' >"$TOOLS/slow/curl"
+  chmod 0755 "$TOOLS/slow" "$TOOLS/slow/curl"
+  on_tty "stty cols 80 rows 24; env $tty_env PATH=$TOOLS/slow:/usr/local/bin:/usr/bin:/bin LEM_DOWNLOAD_URL=$URL/v0.1.0 sh $REL/install.sh" \
+    "fetching lem_0.1.0_linux_" $'\003'
+  rc=$?
+  sleep 1
+  quiet_after() { # nothing but line ends after the cursor came back
+    local all
+    all="$(cat "$OUT")"
+    [ -z "$(printf '%s' "${all##*"${esc}[?25h"}" | tr -d '\r\n')" ]
+  }
+  check "install.sh at a terminal: Ctrl-C during a download exits 130 (rc $rc)" test "$rc" = 130
+  [ "$rc" = 130 ] || dump 12
+  stopped_clean() { restored "$OUT" && quiet_after; }
+  check "install.sh at a terminal: ... the cursor and colour restored, nothing drawn after" stopped_clean
+  check "install.sh at a terminal: ... nothing left in HOME" home_same
+  check "install.sh at a terminal: ... nothing of the run still running" bash -c "! pgrep -u $U >/dev/null"
+
+  # A sleep without fractional seconds (some old systems): the spinner
+  # pauses whole seconds, still stopped at once, so no step waits for it.
+  mkdir -p "$TOOLS/nofrac"
+  printf '#!/bin/sh\ncase "$1" in *.*) echo "sleep: invalid time interval $1" >&2; exit 1 ;; esac\nexec /bin/sleep "$@"\n' >"$TOOLS/nofrac/sleep"
+  chmod 0755 "$TOOLS/nofrac" "$TOOLS/nofrac/sleep"
+  local t0 t1 t2
+  t0=$EPOCHREALTIME
+  run_tty LEM_DOWNLOAD_URL="$URL/v0.1.0"
+  t1=$EPOCHREALTIME
+  run_tty PATH="$TOOLS/nofrac:/usr/local/bin:/usr/bin:/bin" LEM_DOWNLOAD_URL="$URL/v0.1.0"
+  t2=$EPOCHREALTIME
+  cut_at '▸'
+  local ms_with ms_without
+  ms_with=$(((${t1/./} - ${t0/./}) / 1000)) ms_without=$(((${t2/./} - ${t1/./}) / 1000))
+  check "install.sh at a terminal, a sleep without fractions: drawn the same" drawn
+  check "install.sh at a terminal, ... and not slower (${ms_without} ms, ${ms_with} ms with fractions)" \
+    test "$ms_without" -lt "$((ms_with + 800))"
+
+  # The script killed while a spinner turns (kill -9, or Ctrl-\, which has
+  # no trap): the painter finds it gone and shows the cursor again. The
+  # leftovers of the download are killed after; a killed run leaves its
+  # staging directory for lem install's next run, as always.
+  : >"$OUT"
+  (
+    for _ in $(seq 1 600); do
+      if grep -qF "fetching lem_0.1.0_linux_" "$OUT"; then
+        sleep 1
+        pkill -KILL -o -u "$U" -f "^sh $REL/install.sh"
+        sleep 1
+        pkill -KILL -u "$U" -f "$TOOLS/slow/curl"
+        pkill -KILL -u "$U" -x sleep
+        break
+      fi
+      sleep 0.1
+    done
+  ) &
+  local killer=$!
+  on_tty "stty cols 80 rows 24; env $tty_env PATH=$TOOLS/slow:/usr/local/bin:/usr/bin:/bin LEM_DOWNLOAD_URL=$URL/v0.1.0 sh $REL/install.sh; sleep 5"
+  wait "$killer"
+  check "install.sh at a terminal: killed with no trap run, the cursor is shown again" restored "$OUT"
+  restored "$OUT" || dump 6
+  pkill -KILL -u "$U" 2>/dev/null
 }
 
 case_lifecycle() {
@@ -624,8 +800,13 @@ on_tty() {
   : >"$OUT"
   # su -c starts a new session without a terminal, so script runs inside
   # it: a new pseudo-terminal, the controlling terminal of CMD, fed from
-  # the FIFO and echoed to OUT.
-  su -l "$U" -c "script -qfec $(printf '%q' "$cmd") /dev/null" <"$fifo" >"$OUT" 2>&1 &
+  # the FIFO and echoed to OUT. A background job starts with Ctrl-C and
+  # Ctrl-\ ignored, which no shell under it could undo; a person's
+  # terminal has them.
+  (
+    trap - INT QUIT
+    exec su -l "$U" -c "script -qfec $(printf '%q' "$cmd") /dev/null"
+  ) <"$fifo" >"$OUT" 2>&1 &
   pid=$!
   (sleep 240; kill "$pid" 2>/dev/null) &
   killer=$!
