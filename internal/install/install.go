@@ -31,6 +31,14 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		return refuse(ErrNotOnMacOS, "--enable-linger: macOS has no linger. "+noGUILogin,
 			"run lem install without --enable-linger; for a Mac that must come back after a reboot, turn on automatic login (it needs FileVault off)")
 	}
+	if opt.CAFile != "" {
+		// The file is named again in lines printed to run later, perhaps from another folder.
+		abs, err := filepath.Abs(opt.CAFile)
+		if err != nil {
+			return refuse(ErrLayout, "--ca-file: "+err.Error(), "")
+		}
+		opt.CAFile = abs
+	}
 	f, err := in.preflightNew(ctx, opt.CP)
 	if err != nil {
 		return err
@@ -84,7 +92,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			s.engineWasOff = s.engineOff(u)
 		}
 	}
-	if err = s.offerReconnect(err, opt, v); err != nil {
+	if err = s.offerReconnect(err, opt, rel.Manifest); err != nil {
 		return err
 	}
 	cur, err := s.versionLink(currentLink)
@@ -105,7 +113,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 			if now, lerr := s.versionLink(currentLink); lerr != nil || now != v {
 				return err // rolled back: this run's version is not the one to go on with
 			}
-			if err = s.offerReconnect(err, opt, v); err != nil {
+			if err = s.offerReconnect(err, opt, rel.Manifest); err != nil {
 				return err
 			}
 		}
@@ -161,7 +169,7 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 	off, err := s.enrollAndStart(opt, v, engineUnitChanged)
 	if err != nil {
 		// The engine may be the first to hear of the removal. The second time round it is not asked.
-		if err = s.offerReconnect(err, opt, v); err != nil {
+		if err = s.offerReconnect(err, opt, rel.Manifest); err != nil {
 			return err
 		}
 		if off, err = s.enrollAndStart(opt, v, false); err != nil {

@@ -516,7 +516,7 @@ func (s *session) rollback(f *facts, reason string, manual bool) error {
 				s.rec.Result = fmt.Sprintf("update to %s: %s; there is no rollback across the rename to Lem Engine (v0.1.4). "+
 					legacyLikelyCause+"; the engine is installed and will connect when it is. Otherwise the fix is a newer release", failed, reason)
 				what = s.rec.Result
-				fix = fmt.Sprintf("the data is safe, %s stays current, and its engine is enabled and keeps trying: expected when a machine is upgraded before its control plane (Upgrading to v0.1.4, docs/operations/upgrade.md). "+
+				fix = fmt.Sprintf("the data is safe, %s stays current, and its engine is enabled and keeps trying: expected when a machine is upgraded before its control plane (Machines on v0.1.x or v0.2.0-rc.1, docs/operations/upgrade.md). "+
 					"If the control plane is already on v0.1.4 and this machine is reachable only through Lem, someone with local or SSH access must install a fixed release", failed)
 			}
 		}
