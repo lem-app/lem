@@ -29,8 +29,8 @@ RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
 # fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery\), wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}$/\1}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery\), wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}$/\1}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
