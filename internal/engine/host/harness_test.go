@@ -160,6 +160,8 @@ type fakeResources struct {
 	sharesChanged func()
 	grants        []wire.ShareItem
 	attached      []wire.Attachment
+	// Set, a terminal's input waits for it to close, as a terminal that takes none.
+	holdInput chan struct{}
 }
 
 func newFakeResources(t *testing.T) *fakeResources {
@@ -368,6 +370,16 @@ func (e *echoTerminal) Read(p []byte) (int, error) {
 }
 
 func (e *echoTerminal) Write(p []byte) (int, error) {
+	e.r.mu.Lock()
+	hold := e.r.holdInput
+	e.r.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-e.done:
+			return 0, io.ErrClosedPipe
+		}
+	}
 	select {
 	case e.out <- append([]byte(nil), p...):
 		return len(p), nil

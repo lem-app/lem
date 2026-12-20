@@ -747,7 +747,9 @@ func (s *TermStream) finish() {
 	}
 }
 
-func (s *TermStream) endedItself() bool {
+// EndedItself says whether the attachment ended of itself, as when its shell exited or its
+// terminal went, rather than by a Close: what it made last is still to be handed on.
+func (s *TermStream) EndedItself() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.ended
@@ -773,7 +775,7 @@ func (s *TermStream) NextDAT() ([]byte, error) {
 		case p, ok = <-s.out:
 		default:
 		}
-		if !ok || !s.endedItself() {
+		if !ok || !s.EndedItself() {
 			return nil, io.EOF
 		}
 	}

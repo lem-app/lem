@@ -23,10 +23,10 @@ const (
 	StreamFloorBytes = 64 << 10
 )
 
-// Guests can refuse each other but never the owner his reserve.
+// Guests can refuse each other but never the owner the reserve, of an app or of a terminal.
 const (
 	GuestAppMaxStreams = 96
-	// Three quarters, so guests' frames can never fill the app's own bytes and refuse the owner's.
+	// Three quarters, so guests' frames can never fill the resource's own bytes and refuse the owner's.
 	GuestAppMaxQueuedBytes = ResourceMaxQueuedBytes / 4 * 3
 	GuestPersonMaxStreams  = 64
 	GuestEngineMaxStreams  = 256

@@ -3,7 +3,10 @@
 
 package resources
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // A Fault is one control of a terminal attachment, taken away so that a test can watch what
 // the control was for happen.
@@ -29,4 +32,13 @@ func (m *Manager) PlantFault(f Fault) {
 	case FaultCopiesToAnyone:
 		m.hooks.noCopyPolicy = true
 	}
+}
+
+// SetSnapshotStall shortens how long an attachment may take none of its snapshot, for tests of
+// the stream path that live outside this package; like PlantFault, it panics outside a test.
+func (m *Manager) SetSnapshotStall(d time.Duration) {
+	if !testing.Testing() {
+		panic("resources: SetSnapshotStall outside a test")
+	}
+	m.hooks.snapshotStall = d
 }

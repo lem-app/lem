@@ -762,15 +762,16 @@ func (hc *hostConn) newSession() *session.Session {
 		ref := hc.grant.Scopes[0].Resource
 		s.Resource = hc.a.resourceBudget(ref.ID)
 		hc.resourceID = ref.ID
-		if ref.Kind == protocol.KindApp {
+		app := ref.Kind == protocol.KindApp
+		if app {
 			s.Engine = hc.a.streams
-			if hc.grant.Via != "" || hc.asGuest {
-				// Guests also count against the guest budgets, so they never take the owner's whole budget.
-				// hc.grant, not the lease's Grant: hc.mu is held.
-				var keys []string
-				s.Guest, keys = hc.a.guestBudgets(ref.ID, hc.grant.Principal.Subject)
-				hc.guestKeys = keys
-			}
+		}
+		if hc.grant.Via != "" || hc.asGuest {
+			// Guests also count against the guest budgets, so they never take the owner's whole
+			// budget, of an app or of a terminal. hc.grant, not the lease's Grant: hc.mu is held.
+			var keys []string
+			s.Guest, keys = hc.a.guestBudgets(ref.ID, hc.grant.Principal.Subject, app)
+			hc.guestKeys = keys
 		}
 	}
 	return s

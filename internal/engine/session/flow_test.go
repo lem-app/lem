@@ -553,3 +553,96 @@ func TestResetAndSessionCloseWakeBlockedWriters(t *testing.T) {
 		})
 	}
 }
+
+// A stream the engine has ended gives its slot back however its peer behaves: a writer waiting
+// for credit that never comes resets it, and the engine's FIN closes it without the peer's.
+// Without End both keep the slot for as long as the connection lasts.
+func TestEndGivesTheSlotBack(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		write func(streamtype.Stream) error
+		code  string
+	}{
+		{"a writer out of credit", func(s streamtype.Stream) error { return s.WriteDAT([]byte("more")) }, EndedCode},
+		{"a FIN the peer never answers", func(s streamtype.Stream) error { return s.WriteFIN(nil) }, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			streamReady := make(chan streamtype.Stream, 1)
+			handler := &testHandler{onSYN: func(s streamtype.Stream, _ []byte, _ bool) error {
+				streamReady <- s
+				return nil
+			}}
+			sess, capture := newFlowTestSession(t, 4, handler)
+			openTestStream(sess, 1, false)
+			stream := <-streamReady
+			sess.mu.Lock()
+			st := sess.streams[1]
+			sess.mu.Unlock()
+			if err := st.reserveSend(protocol.InitialStreamWindow, sess.done); err != nil {
+				t.Fatal(err)
+			}
+			held := func() int { n, _ := sess.budget.Held(); return n }
+			writeDone := make(chan error, 1)
+			go func() { writeDone <- tt.write(stream) }()
+			if tt.code == "" {
+				if err := <-writeDone; err != nil {
+					t.Fatal(err)
+				}
+			}
+			time.Sleep(30 * time.Millisecond)
+			if held() != 1 {
+				t.Fatalf("before End: %d slots held", held())
+			}
+			stream.(Ender).End()
+			if tt.code != "" {
+				select {
+				case err := <-writeDone:
+					if err == nil {
+						t.Fatal("the write went past the peer's window")
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the writer still waits")
+				}
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for held() != 0 {
+				if time.Now().After(deadline) {
+					t.Fatalf("after End: %d slots held", held())
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if tt.code != "" {
+				for len(capture.controls(protocol.ControlStreamReset)) == 0 && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				if r := capture.controls(protocol.ControlStreamReset); len(r) != 1 || r[0]["code"] != tt.code {
+					t.Fatalf("resets: %v", r)
+				}
+			}
+		})
+	}
+}
+
+// End before the engine's FIN changes nothing of what the peer is sent: the FIN, when it can go.
+func TestEndThenFIN(t *testing.T) {
+	streamReady := make(chan streamtype.Stream, 1)
+	sess, capture := newFlowTestSession(t, 4, &testHandler{onSYN: func(s streamtype.Stream, _ []byte, _ bool) error {
+		streamReady <- s
+		return nil
+	}})
+	openTestStream(sess, 1, false)
+	stream := <-streamReady
+	stream.(Ender).End()
+	if n, _ := sess.budget.Held(); n != 1 {
+		t.Fatalf("End before the FIN: %d slots held", n)
+	}
+	if err := stream.WriteFIN([]byte(`{"exit_code":0}`)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := sess.budget.Held(); n != 0 {
+		t.Fatalf("after the FIN: %d slots held", n)
+	}
+	if r := capture.controls(protocol.ControlStreamReset); len(r) != 0 {
+		t.Fatalf("reset: %v", r)
+	}
+}

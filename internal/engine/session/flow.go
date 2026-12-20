@@ -13,6 +13,7 @@ import (
 var (
 	errStreamClosed   = errors.New("stream closed")
 	errStreamFinished = errors.New("stream direction already finished")
+	errNoCredit       = errors.New("stream ended with its peer's window full")
 )
 
 type streamReceiveError struct {
@@ -53,6 +54,9 @@ type streamState struct {
 	receiveFIN       bool
 	receiveQueuedFIN bool
 	sendFIN          bool
+	// Set by end: what the stream carried has gone, so the peer decides nothing more of how
+	// long it lasts.
+	ending bool
 
 	budgets budgets
 
@@ -197,6 +201,10 @@ func (st *streamState) reserveSend(bytes uint64, sessionDone <-chan struct{}) er
 			st.mu.Unlock()
 			return nil
 		}
+		if st.ending {
+			st.mu.Unlock()
+			return errNoCredit
+		}
 		wake := st.sendWake
 		st.mu.Unlock()
 
@@ -265,7 +273,7 @@ func (s *Session) markReceiveClosed(st *streamState) {
 func (s *Session) markSendClosed(st *streamState) {
 	st.mu.Lock()
 	st.sendFIN = true
-	complete := st.receiveFIN
+	complete := st.receiveFIN || st.ending
 	st.mu.Unlock()
 	if complete {
 		s.finishState(st)
@@ -293,7 +301,7 @@ func (s *Session) failStream(st *streamState, code, message string, notifyPeer b
 		return
 	}
 
-	stream := newStreamCtx(s, st.id)
+	stream := newStreamCtx(s, st)
 	go func() {
 		// The local sink first, so a blocked handler is released even if the reset cannot be sent promptly.
 		if resetHandler, ok := st.handler.(streamtype.ResetHandler); ok {
@@ -407,6 +415,9 @@ func (s *Session) sendStreamFrame(streamID uint32, flags uint16, payload []byte)
 	}
 	frame := protocol.Frame{StreamID: streamID, Flags: flags, Payload: payload}
 	if err := st.reserveSend(frame.FlowBytes(), s.done); err != nil {
+		if errors.Is(err, errNoCredit) {
+			s.failStream(st, EndedCode, EndedMessage, true)
+		}
 		return err
 	}
 	if err := s.sendFrame(streamID, flags, payload); err != nil {
@@ -417,6 +428,32 @@ func (s *Session) sendStreamFrame(streamID uint32, flags uint16, payload []byte)
 		s.markSendClosed(st)
 	}
 	return nil
+}
+
+// What a stream ended by End is reset with when its peer's window cannot take what is left.
+const (
+	EndedCode    = "unavailable"
+	EndedMessage = "unavailable"
+)
+
+// end is End for stream st. A peer decides when a stream gives its slot back only while the
+// stream still carries something: after that, one that grants no credit would keep a writer
+// waiting for ever, and one that never sends its FIN would keep the stream half open, each
+// holding a slot for as long as the connection lasts.
+func (s *Session) end(st *streamState) {
+	st.mu.Lock()
+	if st.closed {
+		st.mu.Unlock()
+		return
+	}
+	st.ending = true
+	close(st.sendWake)
+	st.sendWake = make(chan struct{})
+	sent := st.sendFIN
+	st.mu.Unlock()
+	if sent {
+		s.finishState(st)
+	}
 }
 
 // Once closed it dispatches nothing, so access can be revoked at once while the connection closes later.
@@ -443,7 +480,7 @@ func (s *Session) Close() {
 				continue
 			}
 			if resetHandler, ok := st.handler.(streamtype.ResetHandler); ok {
-				go resetHandler.OnReset(newStreamCtx(s, st.id), "session_closed", "session closed")
+				go resetHandler.OnReset(newStreamCtx(s, st), "session_closed", "session closed")
 			}
 		}
 	})

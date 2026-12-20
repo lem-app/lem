@@ -142,6 +142,10 @@ type terminalFramer interface {
 	NextDAT() ([]byte, error)
 }
 
+type terminalSelfEnded interface {
+	EndedItself() bool
+}
+
 type terminalCopier interface {
 	CarriesCopies() bool
 }
@@ -153,6 +157,15 @@ type terminalScroller interface {
 func reset(s streamtype.Stream, r *session.Refusal) {
 	if rs, ok := s.(session.Resetter); ok {
 		rs.Reset(r.Code, r.Message)
+	}
+}
+
+// end gives stream s's slot back as soon as the engine is done with it, whatever the page does
+// next: a page that grants no credit, or never finishes its side, would otherwise hold it for
+// as long as its connection lasts.
+func end(s streamtype.Stream) {
+	if e, ok := s.(session.Ender); ok {
+		e.End()
 	}
 }
 
@@ -274,6 +287,16 @@ func (h *terminalHandler) OnSYN(s streamtype.Stream, payload []byte, final bool)
 		return nil
 	}
 	go h.pump(s, ts)
+	// An attachment closed from outside, by the page, the engine or a stall, has nothing more
+	// to hand on. One that ended itself, as when its shell exited or its terminal went, still
+	// owes the page its last output, its exit or the notice of its end: the pump hands that on
+	// as the page's window allows, and then ends the stream.
+	go func() {
+		<-ts.Done()
+		if e, ok := ts.(terminalSelfEnded); !ok || !e.EndedItself() {
+			end(s)
+		}
+	}()
 	if final {
 		_ = ts.Close()
 	}
@@ -295,6 +318,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 		}
 		h.closeHistory()
 		_ = s.WriteFIN(ts.Exit())
+		end(s)
 		return
 	}
 	r, ok := ts.(io.Reader)
@@ -319,6 +343,7 @@ func (h *terminalHandler) pump(s streamtype.Stream, ts TerminalStream) {
 	}
 	h.closeHistory()
 	_ = s.WriteFIN(ts.Exit())
+	end(s)
 }
 
 func (h *terminalHandler) stream() TerminalStream {
