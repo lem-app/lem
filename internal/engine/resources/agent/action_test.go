@@ -119,7 +119,7 @@ func TestActionsRefused(t *testing.T) {
 		{`"do":"send",` + full, "invalid"},
 		{`"do":"send","text":null,` + full, "invalid"},
 		{`"do":"send","text":" \n\u0007 ",` + full, "invalid"},
-		{`"do":"send","text":"x","files":["/etc/passwd"],` + full, "invalid"},
+		{`"do":"send","text":"x","files":["/etc/passwd"],` + full, "unsupported"},
 		{`"do":"send","text":"x"}`, "invalid"},
 		{`"do":"send","text":"x","epoch":null}`, "invalid"},
 		{`"do":"interrupt","text":"x",` + full, "invalid"},

@@ -154,19 +154,30 @@ func (m *Manager) TerminalFolder(ctx context.Context, l *protocol.ConnectionLeas
 
 // admitOwner admits the owner's typing permit of terminal ref and no one else's.
 func (m *Manager) admitOwner(l lease, ref protocol.Ref) error {
+	g, err := m.ownerOnly(l, ref)
+	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
+	return err
+}
+
+// ownerOnly is admitOwner without its journal entry.
+func (m *Manager) ownerOnly(l lease, ref protocol.Ref) (protocol.Grant, error) {
 	g, live := l.Grant()
 	_, err := m.admit(g, live, protocol.ActTerminalAttach, ref, resource.KindTerminal)
 	if err == nil && (g.Principal != m.cfg.Owner || g.Via != "") {
 		err = resource.NotFound()
 	}
-	m.logAdmission(g, protocol.ActTerminalAttach, ref, err)
-	return err
+	return g, err
 }
 
 func (m *Manager) terminalFolder(ctx context.Context, l lease, ref protocol.Ref) (folder, home string, err error) {
 	if err := m.admitOwner(l, ref); err != nil {
 		return "", "", err
 	}
+	return m.folderOf(ctx, ref)
+}
+
+// folderOf is where terminal ref works and the user's home, as the holder says.
+func (m *Manager) folderOf(ctx context.Context, ref protocol.Ref) (folder, home string, err error) {
 	f, ok := m.terminals.(folderer)
 	if !ok {
 		return "", "", resource.Errorf(resource.ErrUnsupported, "this terminal service cannot say where a terminal is", "")

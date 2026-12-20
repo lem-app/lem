@@ -15,6 +15,7 @@ export interface Action {
   args?: string;
   model?: string;
   mode?: string;
+  files?: string[];
 }
 interface Box {
   element: HTMLElement;
@@ -28,6 +29,7 @@ interface BoxWindow {
   answers: ((o: unknown) => void)[];
   auto: unknown;
   outside: string[];
+  uploads: { name: string; into: string; type: string; done: (r: string | { code: string }) => void }[];
 }
 
 const CSP =
@@ -49,7 +51,10 @@ export const IDLE = { status: 'idle', model: 'claude-opus-5-5', mode: 'default',
 export const BUSY = { ...IDLE, status: 'busy' };
 
 /** `auto`: what each action is answered with at once; without it answer() does. */
-export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616'], ...state }: { auto?: object; look?: string[]; [k: string]: unknown } = {}) {
+export async function mountBox(
+  page: Page,
+  { auto, look = ['#e6e6e6', '#161616'], files = false, ...state }: { auto?: object; look?: string[]; files?: boolean; [k: string]: unknown } = {},
+) {
   const origin = await originOf(RES.termA);
   await page.route(`${origin}/box`, (r) =>
     r.fulfill({
@@ -62,9 +67,9 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
   );
   await page.goto(`${origin}/box`);
   await page.evaluate(
-    async ({ auto, look, next }) => {
+    async ({ auto, look, next, files }) => {
       const w = window as unknown as BoxWindow;
-      Object.assign(w, { acts: [], answers: [], outside: [], auto });
+      Object.assign(w, { acts: [], answers: [], outside: [], auto, uploads: [] });
       const [fg, bg] = look as [string, string];
       document.documentElement.style.cssText = `--lem-agent-fg:${fg};--lem-agent-bg:${bg};background:${bg};color:${fg}`;
       for (let i = 1; i <= 40; i++) document.getElementById('talk')!.append(Object.assign(document.createElement('p'), { textContent: `Line ${i} of the answer.` }));
@@ -80,11 +85,22 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
           w.acts.push(a);
           return w.auto !== undefined ? Promise.resolve(w.auto) : new Promise((r) => w.answers.push(r));
         },
+        files: files
+          ? {
+              can: () => true,
+              send: (file: File, into: string, progress: (p: number) => void) =>
+                new Promise((resolve, reject) => {
+                  progress(0.5);
+                  w.uploads.push({ name: file.name, into, type: file.type, done: (r) => (typeof r === 'string' ? resolve(r) : reject(r)) });
+                }),
+              why: (code: string, name: string) => `${name} could not be sent (${code})`,
+            }
+          : null,
       });
       document.getElementById('approval')!.append(w.box.element);
       w.box.update(next);
     },
-    { auto, look, next: { can: ALL, state: IDLE, commands: COMMANDS, choices: CHOICES, session: SESSION, ...state } },
+    { auto, look, files, next: { can: ALL, state: IDLE, commands: COMMANDS, choices: CHOICES, session: SESSION, ...state } },
   );
   return {
     field: page.locator('.lem-box-field'),
@@ -98,6 +114,10 @@ export async function mountBox(page: Page, { auto, look = ['#e6e6e6', '#161616']
         a(o === 'break' ? Promise.reject(new Error('lost')) : o);
       }, o),
     acts: () => page.evaluate(() => (window as unknown as BoxWindow).acts),
+    /** The files given to the machine so far, in order: [name, into, type]. */
+    uploads: () => page.evaluate(() => (window as unknown as BoxWindow).uploads.map((u) => [u.name, u.into, u.type])),
+    /** Ends upload i: a path where it arrived, or a code why it did not. */
+    arrive: (i: number, r: string | { code: string }) => page.evaluate(([i, r]) => (window as unknown as BoxWindow).uploads[i as number]!.done(r as string), [i, r] as const),
     outside: () => page.evaluate(() => (window as unknown as BoxWindow).outside),
   };
 }

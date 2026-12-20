@@ -565,9 +565,20 @@ acted.
 
 | `do` | Members | |
 |---|---|---|
-| send | id, epoch, text | a message: it starts a turn, or goes into the one that runs |
-| queue | id, epoch, text | a message that waits for the end of the turn that runs, and has no outcome until then |
+| send | id, epoch, text, files? | a message: it starts a turn, or goes into the one that runs |
+| queue | id, epoch, text, files? | a message that waits for the end of the turn that runs, and has no outcome until then |
 | interrupt | id, epoch | stops the turn that runs |
+
+files, only where can names `attach`, are 1 to 16 absolute paths of at most 4 KiB each, files the page
+put on the machine first over the file stream; with files, text may be empty. Only the owner's
+permit may name any, and each must be a regular file in the paste folder under a name Lem gave it,
+or under the folder the terminal works in, reached through no link: else the outcome is
+`invalid`, `unsupported` for anyone but the owner or a terminal that is gone, `failed` when the
+terminal service does not say in time where the terminal works or that folder's name cannot be
+typed, and nothing is sent. The check keeps guests from handing the agent files and keeps the
+paths to what Lem wrote or the terminal's folder holds; it keeps nothing from the owner, whose
+agent may read their files anyway. can names `attach` to the owner's page alone. The agent is
+given each path on a line of its own after the message's text.
 
 Who may is asked anew for each. An action is done once or not at all, never again by itself, and has
 one outcome: ok once the agent has taken it, or the code of why it was not done: `invalid`,

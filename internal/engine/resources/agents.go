@@ -141,7 +141,8 @@ func (m *Manager) openAgent(l lease, ref protocol.Ref, epoch string, seq uint64)
 	if err != nil {
 		return nil, err
 	}
-	sub := m.agents.Subscribe(ref.ID, epoch, seq)
+	// Only the owner is told the session takes files; each action that names some is asked anew.
+	sub := m.agents.SubscribeAttach(ref.ID, epoch, seq, m.attachments(l, ref), g.Principal == m.cfg.Owner && g.Via == "")
 	leave := func() {}
 	if g.Principal != m.cfg.Owner {
 		if err := m.joinAgent(ref.ID, g.Principal.Subject, sub); err != nil {

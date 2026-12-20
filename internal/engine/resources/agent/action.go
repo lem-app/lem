@@ -6,8 +6,10 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -33,11 +35,16 @@ var refusals = []string{"invalid", "unsupported", "gone", "busy", "stopped", "fa
 
 var actions = []string{"send", "queue", "interrupt"}
 
+// What a session may say it takes beside its actions: "attach", files named in a message.
+var takes = append(actions[:len(actions):len(actions)], "attach")
+
 // action is what a page wants done, as the plugin is told it.
 type action struct {
 	Do   string `json:"do"`
 	ID   string `json:"id"`
 	Text string `json:"text,omitempty"`
+	// Files already on the machine that go with the message, each by its absolute path.
+	Files []string `json:"files,omitempty"`
 
 	// The session the page showed as it was asked for.
 	epoch string
@@ -76,8 +83,15 @@ func parseAction(line []byte) (a action, code string, err error) {
 	want := 3
 	if do != "interrupt" {
 		want = 4
+		if raw, there := m["files"]; there {
+			want = 5
+			if a.Files, ok = paths(raw); !ok {
+				return a, "invalid", nil
+			}
+		}
 		words, ok := text("text")
-		if a.Text = typed(words); !ok || strings.TrimSpace(a.Text) == "" {
+		// Files alone are a message.
+		if a.Text = typed(words); !ok || strings.TrimSpace(a.Text) == "" && len(a.Files) == 0 {
 			return a, "invalid", nil
 		}
 	}
@@ -85,6 +99,23 @@ func parseAction(line []byte) (a action, code string, err error) {
 		return a, "invalid", nil
 	}
 	return a, "", nil
+}
+
+// paths reads the files of a message: 1 to MaxAgentFiles absolute paths, each as clean as
+// filepath makes it and written only with what can be typed, so that a path names one file and
+// shows as the one it names.
+func paths(raw json.RawMessage) ([]string, bool) {
+	var list []string
+	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &list) != nil || len(list) == 0 || len(list) > wire.MaxAgentFiles {
+		return nil, false
+	}
+	for _, p := range list {
+		if len(p) > wire.MaxAgentPath || !filepath.IsAbs(p) || filepath.Clean(p) != p || typed(p) != p ||
+			strings.ContainsAny(p, "\n\t") || strings.ContainsRune(p, utf8.RuneError) || !utf8.ValidString(p) {
+			return nil, false
+		}
+	}
+	return list, true
 }
 
 // typed is a message as a keyboard could have written it. Anything else that controls a terminal
@@ -125,6 +156,13 @@ func (sub *Sub) Do(line []byte) error {
 	if err != nil {
 		return err
 	}
+	if code == "" && len(a.Files) > 0 {
+		// Asked before the hub's lock: where a terminal works is the holder's to say.
+		code = "unsupported"
+		if sub.attach != nil {
+			code = sub.attach(a.Files)
+		}
+	}
 	h := sub.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -141,7 +179,7 @@ func (sub *Sub) Do(line []byte) error {
 	case code != "":
 	case s == nil || s.epoch != a.epoch:
 		code = "gone"
-	case !oneOf(a.Do, s.can...):
+	case !oneOf(a.Do, s.can...), len(a.Files) > 0 && !oneOf("attach", s.can...):
 		code = "unsupported"
 	case len(sub.waits) >= maxWaits:
 		code = "busy"

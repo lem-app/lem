@@ -37,4 +37,7 @@ const (
 	MaxAgentChoices  = 64
 	MaxAgentAbout    = 1024
 	MaxAgentName     = 256
+	// The files one message may name, and the longest path of one.
+	MaxAgentFiles = 16
+	MaxAgentPath  = 4096
 )
