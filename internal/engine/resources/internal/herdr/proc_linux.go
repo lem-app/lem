@@ -20,8 +20,8 @@ var procRoot = "/proc"
 
 // procName is the name the kernel keeps for process pid: its program file's, cut to 15 bytes.
 func procName(pid int) string {
-	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "comm"))
-	if err != nil {
+	b, ok := readProc(pid, "comm", 64)
+	if !ok {
 		return ""
 	}
 	return strings.TrimSuffix(string(b), "\n")
@@ -29,15 +29,10 @@ func procName(pid int) string {
 
 // procText is the NUL-separated list in file name of process pid: its arguments or environment.
 // Only another process of this user's can be read, and one that is longer than any herdr client
-// is given is not read whole and not taken.
+// is given is not taken.
 func procText(pid int, name string) ([]string, bool) {
-	f, err := os.Open(filepath.Join(procRoot, strconv.Itoa(pid), name))
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxProcText+1))
-	if err != nil || len(b) > maxProcText {
+	b, ok := readProc(pid, name, maxProcText)
+	if !ok {
 		return nil, false
 	}
 	b = bytes.TrimSuffix(b, []byte{0})
@@ -45,6 +40,20 @@ func procText(pid int, name string) ([]string, bool) {
 		return []string{}, true
 	}
 	return strings.Split(string(b), "\x00"), true
+}
+
+// readProc reads file name of process pid, if it is at most max bytes; a test reads otherwise.
+var readProc = func(pid int, name string, max int) ([]byte, bool) {
+	f, err := os.Open(filepath.Join(procRoot, strconv.Itoa(pid), name))
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
+	if err != nil || len(b) > max {
+		return nil, false
+	}
+	return b, true
 }
 
 // peerUID is the user the kernel recorded for the process that listens on the other end.

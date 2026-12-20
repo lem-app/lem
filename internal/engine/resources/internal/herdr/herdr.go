@@ -42,7 +42,38 @@ const (
 // time, from a socket of this user's, with an absolute folder. home is the user's home, for a
 // client whose environment does not say.
 func Folder(ctx context.Context, pid int, home string) (string, bool) {
-	if pid <= 1 || procName(pid) != "herdr" {
+	if pid <= 1 {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, Wait)
+	defer cancel()
+	type found struct {
+		sock string
+		ok   bool
+	}
+	// Reading another process's arguments can wait in the kernel on that process's memory, as
+	// long as that memory takes to come (a file system that stopped answering). The click does
+	// not wait with it: past the deadline the read is left to end when it ends, and what it finds
+	// goes into a buffered channel nobody reads. It holds nothing anyone else waits for.
+	ch := make(chan found, 1)
+	go func() {
+		sock, ok := clientSocket(pid, home)
+		ch <- found{sock, ok}
+	}()
+	select {
+	case f := <-ch:
+		if !f.ok {
+			return "", false
+		}
+		return ask(ctx, f.sock)
+	case <-ctx.Done():
+		return "", false
+	}
+}
+
+// clientSocket is the API socket of the herdr client that is process pid, if it is one.
+func clientSocket(pid int, home string) (string, bool) {
+	if procName(pid) != "herdr" {
 		return "", false
 	}
 	argv, ok := procText(pid, "cmdline")
@@ -53,11 +84,7 @@ func Folder(ctx context.Context, pid int, home string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	sock, ok := socketPath(argv, env, home)
-	if !ok {
-		return "", false
-	}
-	return ask(ctx, sock)
+	return socketPath(argv, env, home)
 }
 
 // socketPath is the API socket of the session the client with arguments argv and environment

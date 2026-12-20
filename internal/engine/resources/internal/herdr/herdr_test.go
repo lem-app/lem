@@ -122,6 +122,18 @@ func TestAskWithoutAServer(t *testing.T) {
 	if d, ok := ask(context.Background(), filepath.Join(dir, "none.sock")); ok {
 		t.Fatalf("no socket: %q", d)
 	}
+	// A link to a live socket of this user's is no socket: what a link names can change.
+	live := fakeServer(t, func(string) string { return paneAnswer(`"focused":true,"cwd":"/work"`) })
+	link := filepath.Join(dir, "link.sock")
+	if err := os.Symlink(live, link); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := ask(context.Background(), live); !ok || d != "/work" {
+		t.Fatalf("the live socket itself: %q, %v", d, ok)
+	}
+	if d, ok := ask(context.Background(), link); ok {
+		t.Fatalf("a link to a socket: %q", d)
+	}
 	plain := filepath.Join(dir, "plain.sock")
 	if err := os.WriteFile(plain, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -261,7 +273,8 @@ func TestFolderOfAHerdrClient(t *testing.T) {
 	}
 	plant(100, "herdr", []string{"herdr"}, []string{"HERDR_SOCKET_PATH=" + sock})
 	plant(101, "bash", []string{"herdr"}, []string{"HERDR_SOCKET_PATH=" + sock})
-	plant(102, "herdr", []string{"herdr"}, []string{"HERDR_SOCKET_PATH=" + strings.Repeat("x", maxProcText)})
+	// Over the limit, with a socket that would answer: the limit alone refuses it.
+	plant(102, "herdr", []string{"herdr"}, []string{"HERDR_SOCKET_PATH=" + sock, "PAD=" + strings.Repeat("x", maxProcText)})
 	if d, ok := Folder(context.Background(), 100, "/home/u"); !ok || d != "/work/pane" {
 		t.Fatalf("herdr: %q, %v", d, ok)
 	}
@@ -273,5 +286,29 @@ func TestFolderOfAHerdrClient(t *testing.T) {
 	// What a process's file holds is split on NULs.
 	if got, ok := procText(100, "environ"); !ok || !reflect.DeepEqual(got, []string{"HERDR_SOCKET_PATH=" + sock}) {
 		t.Fatalf("environ: %q", got)
+	}
+}
+
+// Reading a process's arguments that never ends does not hold the click past Wait.
+func TestFolderGivesUpOnAStuckRead(t *testing.T) {
+	stuck, returned := make(chan struct{}), make(chan struct{})
+	was := readProc
+	readProc = func(int, string, int) ([]byte, bool) {
+		defer close(returned)
+		<-stuck
+		return nil, false
+	}
+	start := time.Now()
+	d, ok := Folder(context.Background(), 100, "/home/u")
+	took := time.Since(start)
+	// The read left behind ends before the reader is put back, which it was reading.
+	close(stuck)
+	<-returned
+	readProc = was
+	if ok {
+		t.Fatalf("got %q", d)
+	}
+	if took > Wait+time.Second {
+		t.Fatalf("took %v", took)
 	}
 }
