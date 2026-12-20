@@ -155,6 +155,46 @@ func TestCloseRevokeStopAndCap(t *testing.T) {
 	}
 }
 
+// With every place taken, one closed and another opened at once is let in: the closed
+// attachment's place is free when Close returns, not when its pump has wound down. The rest
+// of the release is held back by the hook, as a slow machine would, and the cap still holds.
+func TestReopenAtOnceAtTheCap(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	id := e.createTerminal("t")
+	e.m.hooks.release = func() { time.Sleep(200 * time.Millisecond) }
+	open := func() (*TermStream, error) {
+		return e.m.openTerminal(context.Background(), e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "control", 80, 24)
+	}
+	var streams []*TermStream
+	for i := 0; i < e.m.cfg.MaxAttachments; i++ {
+		st, _ := e.attach(id)
+		go drain(st)
+		streams = append(streams, st)
+	}
+	t.Cleanup(func() {
+		for _, st := range streams {
+			_ = st.Close()
+		}
+	})
+	for i := 0; i < 20; i++ {
+		k := i % len(streams)
+		_ = streams[k].Close()
+		st, err := open()
+		if err != nil {
+			t.Fatalf("round %d: reopened at once after a close: %v", i, err)
+		}
+		go drain(st)
+		streams[k] = st
+		if _, err := open(); resource.CodeOf(err) != resource.ErrUnavailable {
+			t.Fatalf("round %d: a ninth live attachment: %v", i, err)
+		}
+	}
+	if n := e.m.Attached(id); n != e.m.cfg.MaxAttachments {
+		t.Fatalf("attached %d, want %d", n, e.m.cfg.MaxAttachments)
+	}
+}
+
 func TestNothingLeaks(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
