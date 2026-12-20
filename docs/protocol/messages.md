@@ -529,9 +529,10 @@ a DAT only while the connection holds under 128 KiB not yet sent, as for a read.
 
 SYN `{"type":"agent","resource":<trm_ id>,"v":1[,"from":{"epoch","seq"}]}`, no other member, reads the
 coding agent that runs in the terminal, for a permit to type in it, the owner's or a guest's, and
-only where the terminal's SYN reply said `"agent":true`, which it says whether or not one runs. The
-engine answers `{"v":1}`; its DATs are then one run of bytes, JSON objects of at most 1024 KiB each on
-a line of its own, and a DAT may end anywhere in one.
+only where the terminal's SYN reply said `"agent":true`, which it says whether or not one runs. A
+guest's opens only while they are attached to type and ends with the last such attachment; a fifth
+of one guest's is `unavailable`. The engine answers `{"v":1}`; its DATs are then one run of bytes,
+JSON objects of at most 1024 KiB each on a line of its own, and a DAT may end anywhere in one.
 
 | `kind` | Members | |
 |---|---|---|

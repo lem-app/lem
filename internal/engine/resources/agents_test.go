@@ -42,6 +42,10 @@ func TestAgentIsOpenedForThoseWhoType(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	if sub, err := e.m.openAgent(e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach), trm(id), "", 0); sub != nil || resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("a guest not attached: %v", err)
+	}
+	guestTypes(e, shrB, id)
 	for name, l := range map[string]*fakeLease{
 		"the owner":            e.lease(trm(id), protocol.ActTerminalAttach),
 		"a guest who may type": e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach),
@@ -59,6 +63,88 @@ func TestAgentIsOpenedForThoseWhoType(t *testing.T) {
 	}
 }
 
+// guestTypes attaches the guest to terminal id to type, by share via.
+func guestTypes(e *env, via, id string) *TermStream {
+	e.t.Helper()
+	s, err := e.m.openTerminal(context.Background(), e.guestLease(guest, via, trm(id), protocol.ActTerminalAttach), trm(id), provider.AttachControl, 80, 24)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return s
+}
+
+// Planted: a guest's page opens the agent's stream over and over, and keeps it once it has left
+// the terminal, where the owner no longer sees them. The first is bounded, with the owner's
+// own let in all the same; the second ends with the last attachment that types.
+func TestAgentGuestReadsOnlyWhileAttached(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	if o := e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace"); o.State != resource.OpSucceeded {
+		t.Fatal(o.Error)
+	}
+	one, two := guestTypes(e, shrA, id), guestTypes(e, shrA, id)
+	l := e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach)
+	var pages []*AgentPage
+	for range MaxGuestAgents {
+		p, err := e.m.openAgent(l, trm(id), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages = append(pages, p)
+	}
+	if _, err := e.m.openAgent(l, trm(id), "", 0); resource.CodeOf(err) != resource.ErrUnavailable {
+		t.Fatalf("one more: %v", err)
+	}
+	own, err := e.m.openAgent(e.lease(trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
+	if err != nil {
+		t.Fatalf("the owner's: %v", err)
+	}
+	gone := func(p *AgentPage) bool {
+		select {
+		case <-p.Done():
+			return true
+		default:
+			return false
+		}
+	}
+	attached := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); e.m.Attached(id) != n; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%d attached, not %d", e.m.Attached(id), n)
+			}
+		}
+	}
+	_ = one.Close()
+	attached(1)
+	if gone(pages[0]) {
+		t.Fatal("ended with one attachment left")
+	}
+	_ = two.Close()
+	for i, p := range pages {
+		select {
+		case <-p.Done():
+		case <-time.After(10 * time.Second):
+			t.Fatalf("reading %d outlived the guest's last attachment", i)
+		}
+	}
+	if gone(own) {
+		t.Fatal("the owner's ended with the guest's")
+	}
+	// None of those that ended is counted still.
+	guestTypes(e, shrA, id)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err = e.m.openAgent(l, trm(id), "", 0); err == nil {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("attached again: %v", err)
+		}
+	}
+}
+
 // Planted: a guest's share is taken back with the stream still open and nobody told yet. The
 // next action is refused.
 func TestAgentGuestActionNeedsTheShare(t *testing.T) {
@@ -69,6 +155,7 @@ func TestAgentGuestActionNeedsTheShare(t *testing.T) {
 	if o := e.grantShare(shrA, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace"); o.State != resource.OpSucceeded {
 		t.Fatal(o.Error)
 	}
+	guestTypes(e, shrA, id)
 	p, err := e.m.openAgent(e.guestLease(guest, shrA, trm(id), protocol.ActTerminalAttach), trm(id), "", 0)
 	if err != nil {
 		t.Fatal(err)

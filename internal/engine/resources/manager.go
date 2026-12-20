@@ -146,6 +146,8 @@ type Manager struct {
 
 	who    map[string]map[uint64]presence
 	whoSeq uint64
+	// Guests' readings of a terminal's agent, by whom, under attMu.
+	guestAgents map[string]map[*agent.Sub]string
 
 	// Taken after attMu when both are held.
 	noteMu sync.Mutex
@@ -264,6 +266,8 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 		adopt:     cfg.Opened.Lost,
 		origins:   cfg.Origins,
 		closeWait: closeWait,
+
+		guestAgents: map[string]map[*agent.Sub]string{},
 	}
 	m.agents = agent.NewHub(m.agentView)
 	if m.apps == nil {

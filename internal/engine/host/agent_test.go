@@ -414,11 +414,12 @@ func TestAgentActionEndToEnd(t *testing.T) {
 	act := func(id, text string) string {
 		return fmt.Sprintf(`{"do":"send","id":%q,"epoch":%q,"text":%q}`+"\n", id, start["epoch"], text)
 	}
-	gp := g.agentOpen(1, agentSYN(id))
+	g.termOpen(1, terminalSYN(id))
+	gp := g.agentOpen(3, agentSYN(id))
 	for s := gp.whole()[0]; s["session"] == nil; {
 		s = gp.whole()[0]
 	}
-	g.send(1, swsp.FlagDAT, []byte(act("g1", "SECRET-guest")))
+	g.send(3, swsp.FlagDAT, []byte(act("g1", "SECRET-guest")))
 	two := act("p1", "SECRET-one é") + act("p2", "SECRET-two")
 	cut := strings.Index(two, "é") + 1
 	b.send(1, swsp.FlagDAT, []byte(two[:cut]))
