@@ -4,7 +4,8 @@
 # Every night, the whole browser runtime suite five times on each engine on
 # main's tip, plus the tests that passed only on retry in the last two days'
 # queue and main push runs, where that is reported, not fatal. A red run is
-# the signal, its summary the list. It files no issue: that would need write
+# the signal, its summary the list: a retried pass there makes one run red, the
+# first to list it, so a flake since fixed does not. It files no issue: that would need write
 # permission.
 #
 # Not a gate: neither scripts/ci-full-green.sh nor deploy/bin/lem-green reads
@@ -123,8 +124,8 @@ jobs:
           fi
           [ "$RUN" = success ] || { echo "the runs ended $RUN" >&2; rc=1; }
           exit "$rc"
-      # Any test listed, or a listing or download that fails, makes this
-      # run red.
+      # Any test the run before this one did not list, or a listing or download
+      # that fails, makes this run red.
       - name: Retried in the queue and on main (scripts/retried-collect.sh, scripts/retried-report.sh)
         if: always()
         shell: bash
@@ -141,7 +142,7 @@ jobs:
             printf '\n**Not every retried-tests record of the queue and main could be fetched**: see the log.\n' | tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          { echo; bash scripts/retried-report.sh --title "Passed only on retry in the merge queue and on main, the last 48 hours" --json "$OUT/queue-retries.json" "$DEST/runs"; } |
+          { echo; bash scripts/retried-report.sh --title "Passed only on retry in the merge queue and on main, the last 48 hours" --json "$OUT/queue-retries.json" --told "$DEST/told.json" "$DEST/runs"; } |
             tee -a "$OUT/report.md" >>"$GITHUB_STEP_SUMMARY" || rc=1
           exit "$rc"
       - name: Upload the report
