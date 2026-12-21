@@ -19,6 +19,7 @@ import {
   ZERO65,
 } from './codec';
 import { packGrant } from './delegation';
+import { opProofMessage, type OpBinding } from './operate';
 import { tabOrigin } from '@/lib/own-tab';
 import {
   chainHashes,
@@ -75,6 +76,17 @@ export interface DeviceProof {
   rh: string;
   rc?: string[];
   dg?: string;
+}
+
+// As an operation request carries it. rc: every roster entry after the first, so a machine that is
+// behind this browser can catch up; the machine passes over those it holds.
+export interface OperationProof {
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
 }
 
 // The machine holds a roster this browser cannot take: another account's set of browsers
@@ -227,14 +239,16 @@ export class Device implements ConnectionDevice {
   constructor(
     readonly userId: string,
     private readonly store: DeviceStore,
-    opts: { suffix: string; locks?: Locks | null; name?: string },
+    opts: { suffix: string; locks?: Locks | null; name?: string; clock?: () => number },
   ) {
     this.served = opts.suffix;
+    this.clock = opts.clock ?? Date.now;
     this.locks = opts.locks === undefined ? defaultLocks() : opts.locks;
     this.name = opts.name ?? browserName(typeof navigator === 'undefined' ? '' : navigator.userAgent);
   }
 
   private readonly locks: Locks | null;
+  private readonly clock: () => number;
 
   // Made once per browser profile and user: two tabs signing in at once take turns under the lock,
   // and without locks the store's first write wins and both use it. Refused with OriginRefused
@@ -475,6 +489,25 @@ export class Device implements ConnectionDevice {
       rs: id.seq,
       rh: encodeBase64Url(id.head),
       ...(rc === undefined || rc.length === 0 ? {} : { rc }),
+    };
+  }
+
+  // A new counter for every call, so a proof is never made twice for one counter: the machine takes
+  // each once. Never below the clock in milliseconds either, so a browser whose stored counter went
+  // back (a profile restored from a backup) is not refused until it counts past what it used.
+  async proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof> {
+    const id = await this.current();
+    const ctr = await this.store.takeCounter(this.userId, b.machineId, this.clock());
+    const msg = opProofMessage({ ...b, requestHash, dk: id.dk, rosterSeq: id.seq, head: id.head, ctr });
+    const dp = await signP1363(id.keys.privateKey, msg);
+    const rc = id.entries.slice(1);
+    return {
+      dk: encodeBase64Url(id.dk),
+      dp: encodeBase64Url(dp),
+      rs: id.seq,
+      rh: encodeBase64Url(id.head),
+      ctr,
+      ...(rc.length === 0 ? {} : { rc }),
     };
   }
 

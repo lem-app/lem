@@ -46,6 +46,9 @@ export interface MachinePin {
   pub: string;
   key_version: number;
   hostname: string;
+  // The machine's secret, base64url, which its operations are sealed under. Absent in a pin made
+  // before machines had one: that machine is linked again before it can be operated.
+  km?: string;
 }
 
 export interface DeviceStore {
@@ -59,11 +62,16 @@ export interface DeviceStore {
   setPin(userId: string, machineId: string, pin: MachinePin): Promise<void>;
   // Stores the pin only where this machine has none: false, and nothing written, otherwise.
   addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean>;
+  // The next of this browser's operation counters for the machine: each value is handed out once,
+  // across tabs too, and never again, since the machine refuses one it took. at least: the value
+  // is never below it.
+  takeCounter(userId: string, machineId: string, atLeast?: number): Promise<number>;
 }
 
 export class MemoryDeviceStore implements DeviceStore {
   readonly ids = new Map<string, StoredIdentity>();
   readonly pinned = new Map<string, Map<string, MachinePin>>();
+  readonly counters = new Map<string, number>();
 
   identity(userId: string): Promise<StoredIdentity | null> {
     return Promise.resolve(this.ids.get(userId) ?? null);
@@ -93,6 +101,12 @@ export class MemoryDeviceStore implements DeviceStore {
     if (this.pinned.get(userId)?.has(machineId) === true) return Promise.resolve(false);
     return this.setPin(userId, machineId, pin).then(() => true);
   }
+  takeCounter(userId: string, machineId: string, atLeast = 0): Promise<number> {
+    const k = `${userId}\n${machineId}`;
+    const n = Math.max((this.counters.get(k) ?? 0) + 1, atLeast);
+    this.counters.set(k, n);
+    return Promise.resolve(n);
+  }
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -105,6 +119,7 @@ function copyChain(c: StoredChain): StoredChain {
 
 const IDENTITY = 'identity';
 const PINS = 'pins';
+const COUNTERS = 'counters';
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -131,10 +146,13 @@ export class IdbDeviceStore implements DeviceStore {
 
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
-      const r = indexedDB.open(DB_NAME, 1);
-      r.onupgradeneeded = () => {
-        r.result.createObjectStore(IDENTITY);
-        r.result.createObjectStore(PINS, { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+      const r = indexedDB.open(DB_NAME, 2);
+      r.onupgradeneeded = (ev) => {
+        if (ev.oldVersion < 1) {
+          r.result.createObjectStore(IDENTITY);
+          r.result.createObjectStore(PINS, { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+        }
+        if (ev.oldVersion < 2) r.result.createObjectStore(COUNTERS);
       };
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error ?? new Error('lem-device did not open'));
@@ -188,7 +206,15 @@ export class IdbDeviceStore implements DeviceStore {
     const db = await this.open();
     const rows = (await req(db.transaction(PINS).objectStore(PINS).index('user').getAll(userId))) as PinRow[];
     return new Map(
-      rows.map((r) => [r.machine, { pub: r.pub, key_version: r.key_version, hostname: r.hostname }]),
+      rows.map((r) => [
+        r.machine,
+        {
+          pub: r.pub,
+          key_version: r.key_version,
+          hostname: r.hostname,
+          ...(r.km === undefined ? {} : { km: r.km }),
+        },
+      ]),
     );
   }
 
@@ -209,5 +235,18 @@ export class IdbDeviceStore implements DeviceStore {
     if (had === undefined) s.add({ user: userId, machine: machineId, ...pin } satisfies PinRow);
     await done(tx);
     return had === undefined;
+  }
+
+  // One readwrite transaction: two tabs taking at once get two values.
+  async takeCounter(userId: string, machineId: string, atLeast = 0): Promise<number> {
+    const db = await this.open();
+    const tx = db.transaction(COUNTERS, 'readwrite');
+    const s = tx.objectStore(COUNTERS);
+    const k = [userId, machineId];
+    const had = (await req(s.get(k))) as number | undefined;
+    const n = Math.max((had ?? 0) + 1, atLeast);
+    s.put(n, k);
+    await done(tx);
+    return n;
   }
 }

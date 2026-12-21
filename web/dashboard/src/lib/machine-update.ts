@@ -8,7 +8,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import type { Api } from '@/api/client';
-import { machineUpdate, runOperation } from '@/api/operations';
+import { machineUpdate, runOperation, type Operator } from '@/api/operations';
 import type { Signaling } from '@/api/signaling';
 import { engineHas } from '@/lib/engine-features';
 import { compareVersions, engineStanding, parseVersion } from '@/lib/engine-version';
@@ -47,6 +47,7 @@ function reached(engine: string | undefined, to: string): boolean {
 export interface UpdateDeps {
   api: Pick<Api, 'machines' | 'createOperation'>;
   signaling: Signaling;
+  operator: Operator;
   // Read once the machine reports the new version, so every view shows it.
   reload: () => Promise<void>;
   timing?: UpdateTiming;
@@ -84,7 +85,13 @@ export class UpdateStore {
     const timing = deps.timing ?? UPDATE_TIMING;
     this.set(id, { phase: 'starting', to });
     try {
-      const out = await runOperation(deps.api as Api, deps.signaling, id, machineUpdate(id, to));
+      const out = await runOperation(
+        deps.api as Api,
+        deps.signaling,
+        deps.operator,
+        id,
+        machineUpdate(id, to),
+      );
       if (!out.ok) {
         // The engine's own words; where it could not start the update, the machine can say more.
         const more = out.error.code === 'unavailable' || out.error.code === 'internal';

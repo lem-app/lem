@@ -320,6 +320,11 @@ export class Workspaces {
   readonly copy: ProgramCopy;
   // This browser's key and the machines it linked. None: no owner connection is made.
   readonly device: Device | null;
+
+  // The control plane every operation and connection proof is bound to.
+  get cpOrigin(): string {
+    return this.cfg.cpOrigin;
+  }
   private readonly v2: boolean;
   private model: Model = V2.empty;
   private current = '';

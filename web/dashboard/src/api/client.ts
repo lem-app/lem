@@ -12,6 +12,7 @@ import type {
   LinkHello,
   LinkReply,
   MachineListResponse,
+  OperationCreateRequest,
   OperationCreateResponse,
   PresenceResponse,
   Problem,
@@ -52,7 +53,7 @@ export interface Api {
   machines(opts?: { signal?: AbortSignal }): Promise<MachineListResponse>;
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
-  createOperation(machineId: string, request: string): Promise<OperationCreateResponse>;
+  createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
   lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
   approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
   revokeMachine(machineId: string): Promise<void>;
@@ -250,11 +251,11 @@ export class HttpApi implements Api {
     );
   }
 
-  async createOperation(machineId: string, request: string): Promise<OperationCreateResponse> {
+  async createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse> {
     return must(
       await this.call('POST', '/v1/operations', 'operation.create.response', 202, {
         name: 'operation.create.request',
-        value: { machine_id: machineId, request },
+        value: req,
       }),
     );
   }

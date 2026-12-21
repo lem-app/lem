@@ -2,17 +2,46 @@
 // Copyright (c) 2025 Lem
 
 // The CP keeps no result and the engine drops one produced while its control session is down,
-// so the same bytes are resent under the same key until the final result; the engine answers a
-// resend from its operation log. A retry after an approval is a new document with a new key.
+// so the same sealed bytes are resent under the same key until the final result, each time with a
+// new counter and a new proof; the engine answers a resend from its operation log. A retry after an
+// approval is a new document with a new key.
+//
+// The control plane relays the request and its answer and can read or make neither: the document is
+// sealed under the machine's secret, which this browser took from the machine when the two were
+// linked, and an answer counts only when the pinned machine key signed it for this very request.
 
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
+import type { MachinePin, OperationProof } from '@/device/device';
+import { opKeys, openReply, requestHash, sealRequest, type OpBinding } from '@/device/operate';
 import { opKey } from '@/lib/ids';
 import { ProblemError, type Api } from './client';
 import type { Signaling, OperationResult } from './signaling';
-import type { OpError, OperationDoc, Target } from './types';
-import { encodeOperation } from './wire';
+import type { OpError, OperationDoc, OperationReply, Target } from './types';
+import { encodeOperation, SCHEMA } from './wire';
 
-export type OperationOutcome = { ok: true; target?: Target } | { ok: false; error: OpError };
+export type OperationOutcome =
+  { ok: true; target?: Target; discovery?: unknown } | { ok: false; error: OpError };
+
+// What an operation needs of this browser: the machine's pin and a proof by this browser's key.
+export interface OperationDevice {
+  pin(machineId: string): Promise<MachinePin | null>;
+  proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof>;
+}
+
+export interface Operator {
+  readonly device: OperationDevice | null;
+  readonly cpOrigin: string;
+}
+
+// Fixed words: a person can act on each.
+export const OPERATION_TEXT = {
+  unlinked: 'Link this machine to this browser to manage it.',
+  relink: 'Link this machine to this browser again to manage it from here.',
+  outdated: 'This machine runs an older Lem Engine. Update Lem Engine on it, then try again.',
+  page: 'This page is out of date. Reload it, then try again.',
+  noAnswer: 'No answer from the machine.',
+} as const;
 
 export interface OperationTiming {
   timeoutMs: number;
@@ -33,20 +62,80 @@ export interface OperationOptions {
   timing?: OperationTiming;
 }
 
+interface Sealed {
+  b: OpBinding;
+  pub: Uint8Array;
+  reply: CryptoKey;
+  request: string;
+  rqh: Uint8Array;
+}
+
+async function sealFor(
+  device: OperationDevice,
+  cpOrigin: string,
+  machineId: string,
+  doc: OperationDoc,
+): Promise<Sealed> {
+  const pin = await device.pin(machineId);
+  if (pin === null) throw new Error(OPERATION_TEXT.unlinked);
+  if (pin.km === undefined) throw new Error(OPERATION_TEXT.relink);
+  const b: OpBinding = { cpOrigin, machineId, keyVersion: pin.key_version };
+  const keys = await opKeys(decodeBase64Url(pin.km), b);
+  const request = await sealRequest(keys.args, encodeOperation(doc));
+  return {
+    b,
+    pub: decodeBase64Url(pin.pub),
+    reply: keys.reply,
+    request: encodeBase64Url(request),
+    rqh: await requestHash(request),
+  };
+}
+
+// The answer, or null for anything the machine did not sign for this request and this key.
+async function openAnswer(s: Sealed, key: string, m: OperationResult): Promise<OperationReply | null> {
+  let pt: Uint8Array | null;
+  try {
+    pt = await openReply(s.b, s.pub, s.reply, s.rqh, decodeBase64Url(m.sealed), decodeBase64Url(m.sig));
+  } catch {
+    return null;
+  }
+  if (pt === null) return null;
+  try {
+    const v = parseStrictJSON(new TextDecoder('utf-8', { fatal: true }).decode(pt), SCHEMA.max_depth);
+    validateType(SCHEMA, 'op_reply', v);
+    const r = v as OperationReply;
+    // No key: refused before it was opened, which only this request's bytes can have been.
+    return r.key === undefined || r.key === key ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+const REFUSED: OpError = {
+  code: 'internal',
+  message: 'The machine refused the operation.',
+  retryable: false,
+};
+
 export async function runOperation(
   api: Api,
   signaling: Signaling,
+  operator: Operator,
   machineId: string,
   doc: OperationDoc,
-  onProgress?: (state: OperationResult['state']) => void,
+  onProgress?: (state: OperationReply['state']) => void,
   { signal, timing = OPERATION_TIMING }: OperationOptions = {},
 ): Promise<OperationOutcome> {
-  const request = encodeBase64Url(encodeOperation(doc));
   const removes = doc.kind === 'terminal.stop' || doc.kind === 'app.delete';
+  if (signal?.aborted) throw new Error('the operation was cancelled');
+  const maybe = operator.device;
+  if (maybe === null) throw new Error(OPERATION_TEXT.unlinked);
+  const device: OperationDevice = maybe;
+  const sealed = await sealFor(device, operator.cpOrigin, machineId, doc);
   if (signal?.aborted) throw new Error('the operation was cancelled');
   return new Promise<OperationOutcome>((resolve, reject) => {
     let done = false;
-    let opened = false;
+    let open = false;
     let sending = false;
     let again = false;
     let lastPost = 0;
@@ -54,8 +143,9 @@ export async function runOperation(
     let quiet: ReturnType<typeof setTimeout> | undefined;
     let soon: ReturnType<typeof setTimeout> | undefined;
     const offs: (() => void)[] = [];
+    let answers: Promise<void> = Promise.resolve();
     const deadline = setTimeout(
-      () => finish(() => reject(new Error('no result from the machine'))),
+      () => finish(() => reject(new Error(OPERATION_TEXT.noAnswer))),
       timing.timeoutMs,
     );
     function finish(settle: () => void): void {
@@ -77,7 +167,14 @@ export async function runOperation(
     }
     async function post(): Promise<void> {
       lastPost = Date.now();
-      const { key } = await api.createOperation(machineId, request);
+      const proof = await device.proveOperation(sealed.b, sealed.rqh);
+      if (done) return;
+      const { key } = await api.createOperation({
+        machine_id: machineId,
+        key: doc.key,
+        request: sealed.request,
+        ...proof,
+      });
       if (key !== doc.key) throw new Error('the control plane answered for another key');
     }
     function sent(): void {
@@ -89,21 +186,23 @@ export async function runOperation(
     }
     async function refused(e: unknown): Promise<void> {
       if (!(e instanceof ProblemError)) return; // a network blip: the next trigger sends again
-      if (e.problem.code === 'unauthenticated') {
+      const code = e.problem.code;
+      if (code === 'unauthenticated') {
         finish(() => reject(e));
+        return;
+      }
+      if (code === 'engine_outdated' || code === 'page_outdated') {
+        const text = code === 'engine_outdated' ? OPERATION_TEXT.outdated : OPERATION_TEXT.page;
+        finish(() => reject(new Error(text)));
         return;
       }
       // not_found also means the machine is gone, revoked or unreadable: done only if the machine's
       // list, read now, shows it.
-      if (
-        removes &&
-        e.problem.code === 'not_found' &&
-        (await awaitInventory(api, machineId, doc, undefined, ONE_READ))
-      )
+      if (removes && code === 'not_found' && (await awaitInventory(api, machineId, doc, undefined, ONE_READ)))
         finish(() => resolve({ ok: true }));
     }
     function resend(): void {
-      if (done || !opened) return;
+      if (done || !open) return;
       if (sending) {
         again = true;
         return;
@@ -126,18 +225,24 @@ export async function runOperation(
     }
     offs.push(
       signaling.onOperation(doc.key, (m) => {
-        if (m.machine_id !== machineId) return;
-        onProgress?.(m.state);
-        if (m.state === 'succeeded')
-          finish(() => resolve(m.target ? { ok: true, target: m.target } : { ok: true }));
-        else if (m.state === 'failed')
-          finish(() =>
-            resolve({
-              ok: false,
-              error: m.error ?? { code: 'internal', message: 'The operation failed.', retryable: false },
-            }),
-          );
-        else if (!sending) wait();
+        if (m.machine_id !== machineId || done) return;
+        // One at a time, in the order they came: opening takes a moment.
+        answers = answers
+          .then(() => openAnswer(sealed, doc.key, m))
+          .then((r) => {
+            if (r === null || done) return;
+            onProgress?.(r.state);
+            if (r.state === 'succeeded')
+              finish(() =>
+                resolve({
+                  ok: true,
+                  ...(r.target === undefined ? {} : { target: r.target }),
+                  ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
+                }),
+              );
+            else if (r.state === 'failed') finish(() => resolve({ ok: false, error: r.error ?? REFUSED }));
+            else if (!sending) wait();
+          });
       }),
       signaling.onOpen(resend),
     );
@@ -146,10 +251,19 @@ export async function runOperation(
     signaling
       .ready()
       .then(() => {
-        opened = true;
+        open = true;
         return post();
       })
-      .then(sent, (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))));
+      .then(sent, (e: unknown) => {
+        if (
+          e instanceof ProblemError &&
+          (e.problem.code === 'engine_outdated' || e.problem.code === 'page_outdated')
+        ) {
+          void refused(e);
+          return;
+        }
+        finish(() => reject(e instanceof Error ? e : new Error(String(e))));
+      });
   });
 }
 
@@ -221,6 +335,10 @@ export function machineUpdate(machineId: string, version: string): OperationDoc 
     target: { kind: 'machine', id: machineId },
     args: { version: version.replace(/^v/, '') },
   };
+}
+
+export function appDiscover(machineId: string): OperationDoc {
+  return { kind: 'app.discover', key: opKey(), target: { kind: 'machine', id: machineId }, args: {} };
 }
 
 export function appDelete(appId: string): OperationDoc {

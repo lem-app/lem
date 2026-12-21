@@ -51,7 +51,17 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
       fp_b: 'A'.repeat(43),
       transport: 'auto',
     }),
-  createOperation: (a) => a.createOperation('m_1', 'e30'),
+  createOperation: (a) =>
+    a.createOperation({
+      machine_id: 'm_1',
+      key: 'opkey-1',
+      request: 'A'.repeat(10960),
+      dk: 'A'.repeat(43),
+      dp: 'A'.repeat(86),
+      rs: 0,
+      rh: 'A'.repeat(43),
+      ctr: 1,
+    }),
   lookupEnrollment: (a) => a.lookupEnrollment('BCDFGHJK'),
   approveEnrollment: (a) =>
     a.approveEnrollment({ user_code: 'BCDFGHJK', enrollment_id: 'enr_1', tenant_id: 't_1', alias: 'box' }),

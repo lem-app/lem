@@ -17,7 +17,7 @@ vi.mock('@/api/operations', async (importOriginal) => ({
   awaitInventory: vi.fn(async () => true),
 }));
 const ran = vi.mocked(runOperation);
-const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
+const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[4]);
 
 const SHELL = terminal('t_1', 'shell');
 const LOGS = terminal('t_2', 'logs');

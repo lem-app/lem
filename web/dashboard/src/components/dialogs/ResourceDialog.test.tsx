@@ -16,7 +16,7 @@ vi.mock('@/api/operations', async (importOriginal) => ({
 }));
 const ran = vi.mocked(runOperation);
 const awaited = vi.mocked(awaitInventory);
-const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
+const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[4]);
 
 const SHELL = terminal('t_1', 'shell');
 const ALPHA = machine('m_1', 'alpha');
@@ -71,7 +71,7 @@ describe('a terminal', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(docs()).toHaveLength(1);
     expect(docs()[0]).toMatchObject({ kind: 'terminal.stop', target: { kind: 'terminal', id: 't_1' } });
-    expect(ran.mock.calls[0]?.[2]).toBe('m_1');
+    expect(ran.mock.calls[0]?.[3]).toBe('m_1');
     expect(awaited).toHaveBeenCalledWith(expect.anything(), 'm_1', docs()[0], undefined);
     expect(resources.mock.calls.length).toBeGreaterThan(reads);
   });

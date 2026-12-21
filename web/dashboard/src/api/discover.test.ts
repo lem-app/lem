@@ -3,95 +3,18 @@
 
 // @vitest-environment node
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it, vi } from 'vitest';
+import { FakeMachine, vectorDevice } from '@/test-device';
 import { ProblemError, type Api } from './client';
-import { decodeDiscovery, discoverApps, discoverKeyPair, openDiscovery } from './discover';
+import { discoverApps, type AppDiscovery } from './discover';
 import type { OperationResult, Signaling } from './signaling';
-import type { ProblemCode } from './types';
-
-interface Vectors {
-  info: string;
-  cases: {
-    id: string;
-    recipient_d: string;
-    recipient_pub: string;
-    key: string;
-    plaintext: string;
-    sealed: string;
-  }[];
-  rejects: { id: string; recipient_d: string; recipient_pub: string; key: string; sealed: string }[];
-}
-
-const vectors = JSON.parse(
-  readFileSync(resolve(process.cwd(), '../../protocol/app-discover-v1-vectors.json'), 'utf8'),
-) as Vectors;
-
-async function recipient(d: string, pubRaw: Uint8Array): Promise<CryptoKey> {
-  const jwk: JsonWebKey = {
-    kty: 'EC',
-    crv: 'P-256',
-    d,
-    x: encodeBase64Url(pubRaw.slice(1, 33)),
-    y: encodeBase64Url(pubRaw.slice(33, 65)),
-  };
-  return crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-}
-
-describe('the sealed answer (protocol/app-discover-v1-vectors.json)', () => {
-  it('opens every case to its plaintext, which the contract accepts', async () => {
-    expect(vectors.info).toBe('lem-app-discover-v1');
-    for (const c of vectors.cases) {
-      const pub = decodeBase64Url(c.recipient_pub);
-      const priv = await recipient(c.recipient_d, pub);
-      const plain = await openDiscovery(priv, pub, c.key, decodeBase64Url(c.sealed));
-      expect(new TextDecoder().decode(plain), c.id).toBe(c.plaintext);
-      expect(decodeDiscovery(plain).v).toBe(1);
-    }
-  });
-
-  it('opens no reject: a changed byte, another key, another recipient', async () => {
-    expect(vectors.rejects.length).toBeGreaterThanOrEqual(5);
-    for (const r of vectors.rejects) {
-      const pub = decodeBase64Url(r.recipient_pub);
-      const priv = await recipient(r.recipient_d, pub);
-      await expect(openDiscovery(priv, pub, r.key, decodeBase64Url(r.sealed)), r.id).rejects.toThrow();
-    }
-  });
-
-  it('a key pair is made per request and its private key cannot be exported', async () => {
-    const a = await discoverKeyPair();
-    const b = await discoverKeyPair();
-    expect(a.privateKey.extractable).toBe(false);
-    expect(a.publicRaw).toHaveLength(65);
-    expect(encodeBase64Url(a.publicRaw)).not.toBe(encodeBase64Url(b.publicRaw));
-    await expect(crypto.subtle.exportKey('jwk', a.privateKey)).rejects.toThrow();
-  });
-
-  it('refuses an opened answer the contract refuses: markup is text, a bidi control is not', () => {
-    const one = (l: object) =>
-      new TextEncoder().encode(
-        JSON.stringify({
-          v: 1,
-          listeners: [{ port: 1, addr: '127.0.0.1', foreign: false, ...l }],
-          truncated: false,
-        }),
-      );
-    expect(decodeDiscovery(one({ title: '<img src=x onerror=alert(1)>' })).listeners[0]?.title).toBe(
-      '<img src=x onerror=alert(1)>',
-    );
-    expect(() => decodeDiscovery(one({ title: 'a‮b' }))).toThrow();
-    expect(() => decodeDiscovery(one({ cmdline: '/usr/bin/x --token=y' }))).toThrow();
-    expect(() => decodeDiscovery(new Uint8Array([0xff]))).toThrow();
-  });
-});
+import type { OperationCreateRequest, OperationDoc, OperationReply, ProblemCode } from './types';
 
 function fakeSignaling(): Signaling & { emit: (m: OperationResult) => void } {
   const byKey = new Map<string, (m: OperationResult) => void>();
   return {
     ready: async () => {},
+    onOpen: () => () => {},
     onOperation: (key: string, fn: (m: OperationResult) => void) => {
       byKey.set(key, fn);
       return () => byKey.delete(key);
@@ -100,23 +23,90 @@ function fakeSignaling(): Signaling & { emit: (m: OperationResult) => void } {
   } as unknown as Signaling & { emit: (m: OperationResult) => void };
 }
 
+async function world(answer?: (doc: OperationDoc) => OperationReply) {
+  const machine = await FakeMachine.make('m_1');
+  const { device } = await vectorDevice();
+  await device.setPin('m_1', machine.pin);
+  const sig = fakeSignaling();
+  const sent: OperationDoc[] = [];
+  const createOperation = vi.fn(async (req: OperationCreateRequest) => {
+    const doc = await machine.open(req.request);
+    sent.push(doc);
+    if (answer !== undefined) {
+      const a = await machine.answer(req.request, answer(doc));
+      setTimeout(() =>
+        sig.emit({
+          v: 1,
+          id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB',
+          type: 'operation.result',
+          machine_id: 'm_1',
+          key: req.key,
+          ...a,
+        }),
+      );
+    }
+    return { key: req.key };
+  });
+  const api = { createOperation } as unknown as Api;
+  return { api, sig, op: { device, cpOrigin: machine.b.cpOrigin }, sent, createOperation };
+}
+
+const LIST: AppDiscovery = {
+  v: 1,
+  listeners: [{ port: 5173, addr: '127.0.0.1', foreign: false, title: '<b>vite</b>' }],
+  truncated: false,
+};
+
 describe('discoverApps', () => {
+  it('asks with an app.discover of no arguments and takes the list from the sealed answer', async () => {
+    const w = await world((doc) => ({ key: doc.key, state: 'succeeded', discovery: LIST }));
+    const out = await discoverApps(w.api, w.sig, w.op, 'm_1');
+    expect(w.sent[0]).toMatchObject({
+      kind: 'app.discover',
+      target: { kind: 'machine', id: 'm_1' },
+      args: {},
+    });
+    expect(out).toEqual({ kind: 'listed', discovery: LIST });
+  });
+
+  it('a list the contract refuses is no answer: a bidi control in a title', async () => {
+    const bad = {
+      ...LIST,
+      listeners: [{ port: 1, addr: '127.0.0.1', foreign: false, title: 'a\u202eb' }],
+    } as AppDiscovery;
+    const w = await world((doc) => ({ key: doc.key, state: 'succeeded', discovery: bad }));
+    const out = await discoverApps(w.api, w.sig, w.op, 'm_1', { timeoutMs: 100 });
+    expect(out.kind).toBe('error');
+  });
+
+  it('reads a failed result as an error', async () => {
+    const w = await world((doc) => ({
+      key: doc.key,
+      state: 'failed',
+      error: { code: 'internal', message: 'listener check failed', retryable: false },
+    }));
+    expect(await discoverApps(w.api, w.sig, w.op, 'm_1')).toEqual({
+      kind: 'error',
+      message: 'listener check failed',
+    });
+  });
+
   it.each<[ProblemCode, number]>([
     ['engine_outdated', 409],
-    // A control plane older than app.discover does not know the kind.
     ['bad_request', 400],
     ['not_found', 404],
   ])('is "unsupported" when the control plane answers %s, and asks once', async (code, status) => {
-    const createOperation = vi.fn(async () =>
+    const w = await world();
+    w.createOperation.mockImplementation(async () =>
       Promise.reject(new ProblemError({ type: 'about:blank', title: 'refused', status, code })),
     );
-    const out = await discoverApps({ createOperation } as unknown as Api, fakeSignaling(), 'm_1');
-    expect(out).toEqual({ kind: 'unsupported' });
-    expect(createOperation).toHaveBeenCalledTimes(1);
+    expect(await discoverApps(w.api, w.sig, w.op, 'm_1')).toEqual({ kind: 'unsupported' });
+    expect(w.createOperation).toHaveBeenCalledTimes(1);
   });
 
   it('is an error on any other refusal', async () => {
-    const createOperation = vi.fn(async () =>
+    const w = await world();
+    w.createOperation.mockImplementation(async () =>
       Promise.reject(
         new ProblemError({
           type: 'about:blank',
@@ -126,30 +116,9 @@ describe('discoverApps', () => {
         }),
       ),
     );
-    const out = await discoverApps({ createOperation } as unknown as Api, fakeSignaling(), 'm_1');
-    expect(out).toEqual({ kind: 'error', message: 'Too many requests' });
-  });
-
-  it('sends an app.discover document with a fresh reply_key, and reads a failed result as an error', async () => {
-    const sig = fakeSignaling();
-    let sent: { kind: string; key: string; args: { reply_key: string } } | undefined;
-    const createOperation = vi.fn(async (_m: string, request: string) => {
-      sent = JSON.parse(new TextDecoder().decode(decodeBase64Url(request))) as typeof sent;
-      const key = sent?.key ?? '';
-      setTimeout(() =>
-        sig.emit({
-          type: 'operation.result',
-          machine_id: 'm_1',
-          key,
-          state: 'failed',
-          error: { code: 'internal', message: 'listener check failed', retryable: false },
-        } as OperationResult),
-      );
-      return { key };
+    expect(await discoverApps(w.api, w.sig, w.op, 'm_1')).toEqual({
+      kind: 'error',
+      message: 'Too many requests',
     });
-    const out = await discoverApps({ createOperation } as unknown as Api, sig, 'm_1');
-    expect(sent?.kind).toBe('app.discover');
-    expect(decodeBase64Url(sent?.args.reply_key ?? '')).toHaveLength(65);
-    expect(out).toEqual({ kind: 'error', message: 'listener check failed' });
   });
 });

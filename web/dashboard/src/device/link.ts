@@ -17,6 +17,7 @@ import {
 import { ProblemError } from '@/api/client';
 import type { LinkHello, LinkReply } from '@/api/types';
 import { ascii, concat, isNameText, keyFingerprint, sha256, u32, ZERO65 } from './codec';
+import { MACHINE_SECRET_LEN } from './operate';
 import { AlreadySetUp, PinRefused, type Device, type Identity, type MachinePin } from './device';
 import {
   isMember,
@@ -145,6 +146,8 @@ export interface CheckedHello {
   keys: Uint8Array;
   machine: MachineKeys;
   hostname: string;
+  // The machine's secret: what its operations are sealed under.
+  km: Uint8Array;
 }
 
 function bytesOf(s: string): Uint8Array | null {
@@ -169,9 +172,11 @@ export async function checkHello(k: LinkKeys, rid: Uint8Array, h: LinkHello): Pr
   if (machine === null) return null;
   const pt = await open(k, rid, sealed);
   if (pt === null) return null;
-  const o = sealedObject(pt, ['hostname'], 2);
+  const o = sealedObject(pt, ['hostname', 'km'], 2);
   if (o === null || typeof o.hostname !== 'string' || !isNameText(o.hostname)) return null;
-  return { keys, machine, hostname: o.hostname };
+  const km = typeof o.km === 'string' ? bytesOf(o.km) : null;
+  if (km === null || km.length !== MACHINE_SECRET_LEN) return null;
+  return { keys, machine, hostname: o.hostname, km };
 }
 
 export interface CheckedBrowser {
@@ -237,6 +242,7 @@ export interface ReplyIdentity {
 
 export interface PinnedMachine extends MachinePin {
   machine_id: string;
+  km: string;
 }
 
 // To a machine: who this browser is and the roster. To a browser being added, also the machines it
@@ -258,6 +264,7 @@ export function replyPlaintext(
             pub: m.pub,
             key_version: m.key_version,
             hostname: m.hostname,
+            km: m.km,
           })),
           suffix: id.suffix,
         }),
@@ -306,14 +313,15 @@ const SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-
 function machineOf(v: unknown): PinnedMachine | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
-  const keys = ['machine_id', 'pub', 'key_version', 'hostname'];
+  const keys = ['machine_id', 'pub', 'key_version', 'hostname', 'km'];
   if (Object.keys(o).length !== keys.length || !keys.every((x) => Object.hasOwn(o, x))) return null;
-  const { machine_id: id, pub, key_version: kv, hostname } = o;
+  const { machine_id: id, pub, key_version: kv, hostname, km } = o;
   if (typeof id !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(id)) return null;
   if (typeof pub !== 'string' || bytesOf(pub)?.length !== 32) return null;
   if (typeof kv !== 'number' || !Number.isInteger(kv) || kv < 1 || kv > 0xffffffff) return null;
   if (typeof hostname !== 'string' || !isNameText(hostname)) return null;
-  return { machine_id: id, pub, key_version: kv, hostname };
+  if (typeof km !== 'string' || bytesOf(km)?.length !== MACHINE_SECRET_LEN) return null;
+  return { machine_id: id, pub, key_version: kv, hostname, km };
 }
 
 // The reply a browser being added takes, or null. keys: the ones its own hello sent; self: its dk.
@@ -344,7 +352,7 @@ export async function checkBrowserReply(
   for (const v of o.machines) {
     const m = machineOf(v);
     if (m === null || machines.some(([id]) => id === m.machine_id)) return null;
-    machines.push([m.machine_id, { pub: m.pub, key_version: m.key_version, hostname: m.hostname }]);
+    machines.push([m.machine_id, { pub: m.pub, key_version: m.key_version, hostname: m.hostname, km: m.km }]);
   }
   let entries: string[];
   let head: RosterHead;
@@ -554,6 +562,7 @@ export class LinkFlow {
         pub: encodeBase64Url(ok.machine.pub),
         key_version: ok.machine.keyVersion,
         hostname: ok.hostname,
+        km: encodeBase64Url(ok.km),
       },
     };
     // The machine id is the hello's own word: it never takes a key pinned for another machine, and
@@ -637,7 +646,11 @@ export class LinkFlow {
     let machines: PinnedMachine[];
     try {
       id = await this.device.addBrowser(p.hello.sig, p.hello.box);
-      machines = [...(await this.device.allPins())].map(([machine_id, pin]) => ({ machine_id, ...pin }));
+      // A pin made before machines had a secret has nothing to give: that machine is linked again
+      // from the browser being added.
+      machines = [...(await this.device.allPins())].flatMap(([machine_id, pin]) =>
+        pin.km === undefined ? [] : [{ machine_id, ...pin, km: pin.km }],
+      );
     } catch {
       this.end({ s: 'failed', text: LINK_TEXT.addFailed });
       return;

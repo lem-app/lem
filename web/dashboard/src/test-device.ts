@@ -5,10 +5,12 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { TabJwk } from '@/api/types';
 import { Device } from '@/device/device';
-import { MemoryDeviceStore } from '@/device/store';
+import { pad, opInfo, requestHash, replyMessage, OP_REPLY_PLAIN, type OpBinding } from '@/device/operate';
+import { MemoryDeviceStore, type MachinePin } from '@/device/store';
+import type { OperationDoc, OperationReply } from '@/api/types';
 
 export interface Proof {
   id: string;
@@ -61,7 +63,39 @@ export const deviceVectors = JSON.parse(
   proofs: Proof[];
   delegation: Delegation;
   link: LinkVectors;
+  operation: OperationVectors;
 };
+
+export interface OperationVectors {
+  km_hex: string;
+  cp_origin: string;
+  machine_id: string;
+  key_version: number;
+  args_info_hex: string;
+  reply_info_hex: string;
+  doc: string;
+  nonce_hex: string;
+  request_b64: string;
+  request_hash_hex: string;
+  dk_hex: string;
+  roster_seq: number;
+  roster_head_hex: string;
+  ctr: number;
+  proof_message_hex: string;
+  proof_sig_hex: string;
+  reply: string;
+  sealed_b64: string;
+  reply_message_hex: string;
+  machine_pub_hex: string;
+  reply_sig_hex: string;
+  refused: {
+    id: string;
+    side: 'request' | 'reply' | 'sig';
+    flip: number;
+    request_b64?: string;
+    sealed_b64?: string;
+  }[];
+}
 
 // A browser's delegation to a resource's own tab; signed by deviceVectors.device.
 export interface Delegation {
@@ -220,4 +254,80 @@ export function branch(store: MemoryDeviceStore, userId = 'u_1'): Device {
 export function must<T>(v: T | undefined | null, what = 'a value'): T {
   if (v === undefined || v === null) throw new Error(`no ${what}`);
   return v;
+}
+
+// A machine as an operation reaches it: its secret, its key, and what it opens and answers. The
+// browser side under test never sees more than the pin.
+export class FakeMachine {
+  private constructor(
+    readonly b: OpBinding,
+    readonly km: Uint8Array,
+    private readonly key: CryptoKeyPair,
+    readonly pin: MachinePin,
+  ) {}
+
+  static async make(machineId = 'm_1', cpOrigin = 'https://app.lem.test'): Promise<FakeMachine> {
+    const km = crypto.getRandomValues(new Uint8Array(32));
+    const key = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair;
+    const pub = new Uint8Array(await crypto.subtle.exportKey('raw', key.publicKey));
+    const pin = { pub: encodeBase64Url(pub), key_version: 1, hostname: 'box', km: encodeBase64Url(km) };
+    return new FakeMachine({ cpOrigin, machineId, keyVersion: 1 }, km, key, pin);
+  }
+
+  private async aes(label: 'lem-op-args-v1' | 'lem-op-reply-v1'): Promise<CryptoKey> {
+    const hk = await crypto.subtle.importKey('raw', this.km, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: opInfo(label, this.b) },
+      hk,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+
+  async open(requestB64: string): Promise<OperationDoc> {
+    const r = decodeBase64Url(requestB64);
+    const pt = new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: r.slice(0, 12) },
+        await this.aes('lem-op-args-v1'),
+        r.slice(12),
+      ),
+    );
+    const n = new DataView(pt.buffer).getUint32(0);
+    return JSON.parse(new TextDecoder().decode(pt.slice(4, 4 + n))) as OperationDoc;
+  }
+
+  // The machine's answer to requestB64, sealed and signed as the engine does; by: another machine's
+  // key signs instead.
+  async answer(
+    requestB64: string,
+    reply: OperationReply,
+    by?: FakeMachine,
+  ): Promise<{ sealed: string; sig: string }> {
+    const rqh = await requestHash(decodeBase64Url(requestB64));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: rqh },
+        await this.aes('lem-op-reply-v1'),
+        pad(new TextEncoder().encode(JSON.stringify(reply)), OP_REPLY_PLAIN),
+      ),
+    );
+    const sealed = new Uint8Array(12 + ct.length);
+    sealed.set(iv);
+    sealed.set(ct, 12);
+    const signer = by ?? this;
+    const sig = new Uint8Array(
+      await crypto.subtle.sign(
+        { name: 'Ed25519' },
+        signer.key.privateKey,
+        await replyMessage(this.b, rqh, sealed),
+      ),
+    );
+    return { sealed: encodeBase64Url(sealed), sig: encodeBase64Url(sig) };
+  }
 }

@@ -3,7 +3,13 @@
 
 import { useCallback } from 'react';
 import type { Api } from '@/api/client';
-import { awaitInventory, listenerApproval, runOperation, type ListenerApproval } from '@/api/operations';
+import {
+  awaitInventory,
+  listenerApproval,
+  runOperation,
+  type ListenerApproval,
+  type Operator,
+} from '@/api/operations';
 import type { Signaling } from '@/api/signaling';
 import type { InventoryItem, OpError, OperationDoc, ResourceListResponse } from '@/api/types';
 import { WireError } from '@/api/wire';
@@ -18,6 +24,7 @@ export type CreateOutcome =
 export interface CreateDeps {
   api: Api;
   signaling: Signaling;
+  operator: Operator;
   signal?: AbortSignal;
   reloadMachine: (machineId: string) => Promise<ResourceListResponse | null>;
 }
@@ -29,9 +36,9 @@ export async function createResource(
   machineId: string,
   doc: OperationDoc,
 ): Promise<CreateOutcome> {
-  const { api, signaling, signal, reloadMachine } = deps;
+  const { api, signaling, operator, signal, reloadMachine } = deps;
   try {
-    const out = await runOperation(api, signaling, machineId, doc, undefined, { signal });
+    const out = await runOperation(api, signaling, operator, machineId, doc, undefined, { signal });
     if (!out.ok) {
       const listener = doc.kind === 'app.create' ? listenerApproval(out.error) : null;
       if (listener !== null) return { kind: 'approval', listener };
@@ -63,7 +70,11 @@ export function useCreateResource(): (machineId: string, doc: OperationDoc) => P
   const { reloadMachine } = useInventory();
   return useCallback(
     (machineId: string, doc: OperationDoc) =>
-      createResource({ api, signaling, signal: workspace.signal, reloadMachine }, machineId, doc),
+      createResource(
+        { api, signaling, operator: workspace, signal: workspace.signal, reloadMachine },
+        machineId,
+        doc,
+      ),
     [api, signaling, workspace, reloadMachine],
   );
 }

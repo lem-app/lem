@@ -91,18 +91,20 @@ export function LinkAsk({ tab }: { tab: Tab }) {
         busy: false,
         error: null,
       });
-      void discoverApps(api, signaling, tab.machineId, { signal: workspace.signal }).then((out) => {
-        if (!live.current || out.kind !== 'listed') return;
-        const here = out.discovery.listeners.filter((l) => l.port === m.port);
-        setAsk((a) => {
-          if (a === null || a.port !== m.port || a.busy) return a;
-          if (here.length === 0) return out.discovery.truncated ? a : { ...a, nothing: true };
-          const l = here.find((x) => !x.foreign) ?? here[0];
-          if (l === undefined) return a;
-          const name = suggestedName(l);
-          return { ...a, addr: l.addr, name: name === '' ? a.name : name };
-        });
-      });
+      void discoverApps(api, signaling, workspace, tab.machineId, { signal: workspace.signal }).then(
+        (out) => {
+          if (!live.current || out.kind !== 'listed') return;
+          const here = out.discovery.listeners.filter((l) => l.port === m.port);
+          setAsk((a) => {
+            if (a === null || a.port !== m.port || a.busy) return a;
+            if (here.length === 0) return out.discovery.truncated ? a : { ...a, nothing: true };
+            const l = here.find((x) => !x.foreign) ?? here[0];
+            if (l === undefined) return a;
+            const name = suggestedName(l);
+            return { ...a, addr: l.addr, name: name === '' ? a.name : name };
+          });
+        },
+      );
     };
     host.onLink = take;
     return () => {

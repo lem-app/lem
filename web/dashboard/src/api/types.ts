@@ -208,7 +208,24 @@ export interface RelayUsageResponse {
 
 export interface OperationCreateRequest {
   machine_id: string;
+  key: string;
   request: string;
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
+}
+
+// The plaintext of a sealed reply: the machine's one answer to one request.
+export interface OperationReply {
+  key?: string;
+  state: OpState;
+  op_id?: string;
+  target?: Target;
+  error?: OpError;
+  discovery?: unknown;
 }
 
 export interface OperationCreateResponse {
@@ -257,6 +274,7 @@ export type ProblemCode =
   | 'invitation_mismatch'
   | 'limit_reached'
   | 'engine_outdated'
+  | 'page_outdated'
   | 'unknown_key';
 
 export interface Problem {
@@ -564,11 +582,8 @@ export type SignalingIn = Envelope &
         type: 'operation.result';
         machine_id: string;
         key: string;
-        op_id?: string;
-        state: OpState;
-        target?: Target;
-        error?: OpError;
-        sealed?: string;
+        sealed: string;
+        sig: string;
       }
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
@@ -782,7 +797,7 @@ export type OperationDoc =
       kind: 'app.discover';
       key: string;
       target: { kind: 'machine'; id: string };
-      args: { reply_key: string };
+      args: Record<string, never>;
     }
   | {
       kind: 'terminal.rename';

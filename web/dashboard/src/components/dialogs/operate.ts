@@ -67,9 +67,9 @@ export async function operate(
   doc: OperationDoc,
   onRefreshing?: () => void,
 ): Promise<OperateOutcome> {
-  const { api, signaling, signal, reloadMachine } = deps;
+  const { api, signaling, operator, signal, reloadMachine } = deps;
   try {
-    const out = await runOperation(api, signaling, machineId, doc, undefined, { signal });
+    const out = await runOperation(api, signaling, operator, machineId, doc, undefined, { signal });
     if (!out.ok) return { ok: false, message: out.error.message, code: out.error.code };
     onRefreshing?.();
     const fresh = await awaitInventory(api, machineId, doc, out.target);
@@ -92,7 +92,7 @@ export function useOperate(): (machineId: string, doc: OperationDoc) => Promise<
     async (machineId: string, doc: OperationDoc) => {
       const n = notices(store);
       const out = await operate(
-        { api, signaling, signal: workspace.signal, reloadMachine },
+        { api, signaling, operator: workspace, signal: workspace.signal, reloadMachine },
         machineId,
         doc,
         () => n.set(machineId, { state: 'refreshing' }),
