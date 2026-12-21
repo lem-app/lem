@@ -766,6 +766,12 @@ test.describe('own tabs from a browser that has not linked the machine (cross-si
   test("the owner's tab stops at linking: no tab is minted and nothing connects", async ({ people: { owner }, browser }) => {
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('unlinked'));
+    // The owner's own pane of r connects as it is created: its admission is counted now, so that
+    // only an admission after it can be the unlinked browser's. The log counts in seconds, too
+    // coarse to tell the two apart by time.
+    await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
+    await expect.poll(() => engineSaw('a', r.id, 0).admitted.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    const owners = engineSaw('a', r.id, 0).admitted;
     // The same account in a browser of its own: it holds a key, but no pin of machine a.
     const other = await unseededContext(browser);
     try {
@@ -804,7 +810,10 @@ test.describe('own tabs from a browser that has not linked the machine (cross-si
       });
       expect(past.map((q) => q.url()), "an unlinked browser went past the t host's start page").toEqual([]);
       await expect(p.getByTestId('tab-bar'), 'an unlinked browser came up live').toHaveCount(0);
-      expect(engineSaw('a', r.id, t0).admitted, "machine a admitted a connection from the unlinked browser's tab").toEqual([]);
+      expect(
+        engineSaw('a', r.id, t0).admitted.filter((c) => !owners.includes(c)),
+        "machine a admitted a connection from the unlinked browser's tab",
+      ).toEqual([]);
     } finally {
       await other.close();
     }
