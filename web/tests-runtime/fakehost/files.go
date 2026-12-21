@@ -98,6 +98,9 @@ const (
 		"![pixel](https://evil.example/pixel.png)\n\n" +
 		"[https://bank.example](https://evil.example/login) [a\u202eb\x1b](https://evil.example/\u202egnp.exe) " +
 		"[user](https://bank.example@evil.example/)\n\n"
+	// Quotes, a new line and markup in cells, and rows of other lengths.
+	fakeCSV = "id,customer,note,total\r\n1,\"Lovelace, A\",\"said \"\"now\"\"\",12.50\r\n" +
+		"2,Hopper,\"two\nlines\",3.00\r\n3,<img src=x onerror=\"window.__planted=1\">,a\u202eb,0\r\n4,short\r\n"
 	fakeJSON = "{\"id\":12345678901234567890,\"id\":2,\"list\":[1,{\"a\":[]}],\"s\":\"{,}\\u202e\"}"
 )
 
@@ -130,6 +133,14 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/long-link.md":
 		b := "[x](https://evil.example/" + strings.Repeat("www.bank.example/login/", 400) + ") [short](https://evil.example/)\n"
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/orders.csv":
+		return abs, []byte(fakeCSV), len(fakeCSV), ""
+	case fakeFolder + "/big.csv":
+		b := "n" + strings.Repeat(",a column", 119) + "\n" + strings.Repeat("1,2,3\n", 700000)
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/open.csv":
+		const b = "a,b\n\"never closed,1\n"
 		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/data.json":
 		return abs, []byte(fakeJSON), len(fakeJSON), ""
