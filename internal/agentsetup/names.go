@@ -20,10 +20,10 @@ import (
 // `claude agents --json` is its documented list. It runs in a fifth of a second, needs no sign-in,
 // starts no session, hook or service and, told to keep to essential traffic, opens no connection.
 
-const (
-	namesWithin = 10 * time.Second
-	maxNames    = 1 << 20
-)
+const maxNames = 1 << 20
+
+// How long it may take. A test has it shorter.
+var namesWithin = 10 * time.Second
 
 var (
 	errNoProgram = errors.New("no Claude Code whose version can be told")
@@ -99,7 +99,8 @@ func (c *capped) Write(p []byte) (int, error) {
 
 // newest is the newest Claude Code of programs by its own path, "" for none. Only one whose
 // version can be told is Claude Code for certain: anything else by that name, a script of the
-// user's say, may do anything when it is run. Nor is one run that another user could have written.
+// user's say, may do anything when it is run. Nor is one run that is another
+// user's, or that anyone may write.
 func newest(programs []string) string {
 	best, version := "", minClaude
 	for _, p := range programs {

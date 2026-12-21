@@ -245,6 +245,29 @@ func TestSessionsFollowed(t *testing.T) {
 	}
 }
 
+// Planted: a session in a pane that no terminal shows. The list has it in no row: a pane's key is
+// no terminal's id, and tells of the multiplexer's own numbers.
+func TestSessionsOfAPaneNotShown(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	id := e.createTerminal("one")
+	e.agentHere("herdr:1.2/p")(agentBegins("hidden", "/w")...)
+	e.agentHere(id)(agentBegins("s1", "/w")...)
+	for end := time.Now().Add(10 * time.Second); len(e.m.agents.Live()) != 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no sessions")
+		}
+	}
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l, err := p.list(t); err != nil || len(l.Sessions) != 1 || l.Sessions[0].Terminal != id {
+		t.Fatalf("%+v, %v", l, err)
+	}
+}
+
 // Planted: the permit, the terminal or the switch goes with the list still read. It ends, and
 // nothing more of the machine is told.
 func TestSessionsEndWithTheirPermit(t *testing.T) {

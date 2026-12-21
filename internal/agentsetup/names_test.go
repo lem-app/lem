@@ -72,13 +72,15 @@ func TestNamesOfAHostileProgram(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := namesBox(t, c.script)
-			within := 30 * time.Second
 			if c.want == context.DeadlineExceeded {
-				within = 2 * time.Second
+				defer func(was time.Duration) { namesWithin = was }(namesWithin)
+				namesWithin = 2 * time.Second
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), within)
-			defer cancel()
-			got, err := b.Names(ctx)
+			began := time.Now()
+			got, err := b.Names(context.Background())
+			if took := time.Since(began); took > namesWithin+10*time.Second {
+				t.Errorf("it took %v", took)
+			}
 			if got != nil || err == nil || c.want != nil && !errors.Is(err, c.want) || strings.Contains(err.Error(), "SECRET") {
 				t.Fatalf("%q, %v", got, err)
 			}
@@ -112,7 +114,15 @@ func TestNamesRunsOnlyClaudeCode(t *testing.T) {
 	if err := os.Chmod(open, 0o757); err != nil {
 		t.Fatal(err)
 	}
-	b.Programs = []string{wrapper, open, b.claude("2.1.335"), filepath.Join(b.home, "none"), b.home}
+	theirs := b.claude("2.1.1500")
+	if os.Geteuid() == 0 {
+		if err := os.Lchown(filepath.Join(b.home, "versions-2.1.1500/2.1.1500"), 4242, 4242); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		theirs = wrapper
+	}
+	b.Programs = []string{wrapper, open, theirs, b.claude("2.1.335"), filepath.Join(b.home, "none"), b.home}
 	if got, err := b.Names(context.Background()); got != nil || !errors.Is(err, errNoProgram) {
 		t.Fatalf("%v, %v", got, err)
 	}
