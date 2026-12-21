@@ -95,6 +95,12 @@ func newEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	return compileEngine(p, wasm, maxBytes)
 }
 
+// compiled keeps the machine code of what a runtime here compiled for the next one: a holder
+// makes one pool, but a process that makes several (the tests make one a holder) would compile
+// the same module again for each, which takes most of a second, and many under the race
+// detector. It holds no instance and no memory of one.
+var compiled = wazero.NewCompilationCache()
+
 // compileEngine is newEngine after the checksum.
 func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	ctx := context.Background()
@@ -103,7 +109,7 @@ func compileEngine(p *Pool, wasm []byte, maxBytes uint64) (*engine, error) {
 	// and a screen would go wrong unseen. So the runtime's limit is all a
 	// wasm32 memory can address, and linear refuses, and knows, past
 	// maxBytes.
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(1<<16))
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(1<<16).WithCompilationCache(compiled))
 	fail := func(err error) (*engine, error) {
 		rt.Close(ctx)
 		return nil, err
