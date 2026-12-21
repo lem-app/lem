@@ -5,7 +5,7 @@
 // bob-gh's address is unverified at the fake GitHub, so its entry admits nobody.
 
 import { test, expect } from '../lib/fixtures.ts';
-import { D, PROVIDERS, me, sessionCookie, signIn, signInAttempt, type ProviderName } from '../lib/lem.ts';
+import { D, PROVIDERS, connectGitHub, me, sessionCookie, signIn, signInAttempt, type ProviderName } from '../lib/lem.ts';
 
 const notAllowed: [string, ProviderName][] = [
   ['carol', 'idp'],
@@ -28,12 +28,14 @@ test('an identity not on the allowlist gets the no-access page and no session, a
   }
 });
 
+// At GitHub only once Alice connects it: her address there is the one her account verified.
 test('the allowlisted identities sign in at either provider', async ({ browser }) => {
   for (const who of ['alice', 'alice-gh'] as const) {
     const context = await browser.newContext();
     const page = await context.newPage();
     await signIn(page, who);
     expect((await me(page)).user.email).toBe('alice@lem.test');
+    if (who === 'alice') await connectGitHub(page);
     await context.close();
   }
 });
