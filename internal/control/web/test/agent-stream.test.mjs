@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AGENT, AgentModel, AgentStream, TurnMark } from '../agent-stream.js';
+import { AGENT, AgentModel, AgentStream, TurnMark, working } from '../agent-stream.js';
 import { diffCounts, diffRows, inputText, layoutNow, oneLine, proseText, quietLabel, shownText, toolLabel } from '../agent-view.js';
 import { shownStatus, synAgent } from '../term.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN } from '../connection.js';
@@ -411,4 +411,61 @@ test('unpush tells the machine now, or not at all, and nothing is given after it
     timers.shift().fn();
     say({ ...START, resumed: false }, READY);
     assert.equal(lines().length, n, 'given again after it was taken back');
+});
+
+// The model and what working() says after each event: the session and its history taken first.
+function workings(events, { expecting = () => false, whole = true, ended = false } = {}) {
+    const model = new AgentModel();
+    model.take({ kind: 'start', epoch: 'e', resumed: false, can: ['send'], session: { agent: 'claude-code', version: '1', id: 's', cwd: '/' } });
+    model.take({ kind: 'ready' });
+    model.take({ kind: 'state', status: 'idle' });
+    return events.map((e, i) => {
+        model.take(e);
+        return working({ model, whole, ended, expecting: expecting(i) });
+    });
+}
+
+const st = (status, more = {}) => ({ kind: 'state', status, ...more });
+const said = (id, role, done, text = 'x') => ({ kind: 'message', id, role, text, done });
+
+test('working: from the turn\'s start to its first words, again in a pause, never while written, asked or idle', () => {
+    assert.deepEqual(workings([
+        said('u', 'user', true),
+        st('busy'),
+        said('t', 'thinking', false),
+        { kind: 'delta', id: 't', text: 'more' },
+        said('t', 'thinking', true),
+        said('a', 'assistant', false),
+        said('a', 'assistant', true),
+        { kind: 'tool', id: 'c', name: 'Bash', input: undefined, state: 'writing' },
+        { kind: 'tool', id: 'c', name: 'Bash', input: { command: 'ls' }, state: 'running' },
+        { kind: 'result', id: 'c', state: 'done', text: '' },
+        { kind: 'approval', id: 'p', tool: 'c2', name: 'Bash', input: {}, state: 'open', choices: ['allow'] },
+        st('waiting', { waiting_for: 'permission' }),
+        { kind: 'approval', id: 'p', tool: 'c2', name: 'Bash', input: {}, state: 'allowed', choices: ['allow'] },
+        st('busy'),
+        st('waiting', { waiting_for: 'input' }),
+        st('busy'),
+        said('b', 'assistant', false),
+        st('idle'),
+    ]), [false, true, false, false, true, false, true, false, true, true, false, false, false, true, false, true, false, false]);
+});
+
+test('working: a message this page sent and the session took shows it before the session says busy', () => {
+    assert.deepEqual(workings([st('idle'), said('u', 'user', true), st('busy')], { expecting: (i) => i < 2 }), [true, true, true]);
+    // Not over an ended session, a lost stream, or a question the agent asks.
+    assert.deepEqual(workings([st('idle')], { expecting: () => true, ended: true }), [false]);
+    assert.deepEqual(workings([st('busy')], { whole: false }), [false]);
+    assert.deepEqual(workings([{ kind: 'question', id: 'q', tool: 'x', state: 'open', questions: [] }, st('busy')]), [false, false]);
+});
+
+test('working: what a stopped turn left being written is let go once the session is idle', () => {
+    assert.deepEqual(workings([st('busy'), said('a', 'assistant', false), st('idle'), st('busy')]), [true, false, false, true]);
+    // Started again: nothing of the last session is being written.
+    const model = new AgentModel();
+    const session = { agent: 'claude-code', version: '1', id: 's', cwd: '/' };
+    model.take({ kind: 'start', epoch: 'e', resumed: false, can: [], session });
+    model.take(said('a', 'assistant', false));
+    model.take({ kind: 'start', epoch: 'f', resumed: false, can: [], session });
+    assert.equal(model.writing.size, 0);
 });

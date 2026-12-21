@@ -10,7 +10,7 @@
 
 import { asTaken, createBox, drawPicture, isSent, shownMessage } from './agent-box.js';
 import { createDecide } from './agent-decide.js';
-import { AgentStream, TurnMark } from './agent-stream.js';
+import { AgentStream, TurnMark, working } from './agent-stream.js';
 import { MD, markdown } from './markdown.js';
 
 // first, more: units drawn at once; few, as a phone draws them between two frames of a scroll.
@@ -353,6 +353,10 @@ export class AgentView {
         this.told = 'none none';
         this.turnMark = new TurnMark();
         this.marked = 'none';
+        // This page's message was taken while the session was idle, and it has not said busy
+        // since: the turn is on its way. turns counts the states other than idle it said.
+        this.expecting = false;
+        this.turns = 0;
         this.placing = 0;
         // A message carries where it was written, not by whom: a guest who may type writes from a
         // Lem page and in the terminal as the owner does. So while someone else may type here,
@@ -405,7 +409,15 @@ export class AgentView {
         this.list = make('div', 'lem-agent-list');
         this.edge = make('div', 'lem-agent-edge');
         this.unitsEl = make('div', 'lem-agent-units');
-        this.list.append(this.edge, this.unitsEl);
+        // The agent at work with nothing being written: in the room kept at the foot of the list,
+        // so that it comes and goes with nothing moving. Said once a turn, beside it.
+        this.dots = make('div', 'lem-agent-working');
+        this.dots.setAttribute('aria-hidden', 'true');
+        this.dots.append(make('span'), make('span'), make('span'));
+        this.dots.hidden = true;
+        this.workingSaid = make('span', 'lem-agent-unseen');
+        this.workingSaid.setAttribute('role', 'status');
+        this.list.append(this.edge, this.unitsEl, this.dots);
         this.scroller.append(this.list);
         const foot = make('div', 'lem-agent-foot');
         this.down = button('lem-agent-down', '', () => this.goDown());
@@ -427,7 +439,7 @@ export class AgentView {
         // Over the whole conversation while files are dragged on it, where they may go with a message.
         this.dropping = make('div', 'lem-agent-drop', 'Drop files to attach');
         this.dropping.hidden = true;
-        this.pane.append(this.scroller, foot, this.ask, this.decide.element, this.boxEl, this.dropping);
+        this.pane.append(this.workingSaid, this.scroller, foot, this.ask, this.decide.element, this.boxEl, this.dropping);
         document.body.append(this.bar, this.pane);
         this.drops();
 
@@ -466,6 +478,7 @@ export class AgentView {
             act: (action, sent, files = []) => {
                 const rec = typeof action?.text === 'string'
                     ? { id: null, text: asTaken(action.text), paths: action.files ?? [], files, landed: false } : null;
+                const turns = this.turns;
                 if (rec !== null) {
                     this.sending.push(rec);
                     if (this.sending.length > SENDING_MAX) this.sending.shift();
@@ -478,7 +491,14 @@ export class AgentView {
                     // Taken: its copy may come before or after this, and is looked for until the
                     // session is next idle. Refused: it will not come. Unknown: it may yet, until
                     // the person lets its row go.
-                    if (rec !== null && o.ok) rec.landed = true;
+                    if (rec !== null && o.ok) {
+                        rec.landed = true;
+                        // Taken by an idle session that has said nothing since: its turn begins.
+                        if (this.turns === turns && this.model.state?.status === 'idle' && !this.ended) {
+                            this.expecting = true;
+                            this.shows();
+                        }
+                    }
                     else if (rec !== null && o.code !== 'unknown') this.forgetSent(rec);
                     return o;
                 });
@@ -715,7 +735,7 @@ export class AgentView {
         clearTimeout(this.askTimer);
         this.askTimer = 0;
         this.dismissed = false;
-        this.present = this.opened = this.ended = this.asks = this.peek = false;
+        this.present = this.opened = this.ended = this.asks = this.peek = this.expecting = false;
         this.stream.forget();
         this.reset();
         this.unitsEl.replaceChildren();
@@ -728,6 +748,11 @@ export class AgentView {
     // --- What the session says ---
 
     changed(what) {
+        if (what === 'state' && this.model.state?.status !== 'idle') {
+            this.turns++;
+            this.expecting = false;
+        }
+        if (what === 'reset' || what === 'link' || what === 'end') this.expecting = false;
         if (what === 'reset') {
             this.reset();
             this.retold = true;
@@ -764,10 +789,21 @@ export class AgentView {
 
     // The state alone, for the mark on the terminal's tab: nothing the session said goes with it.
     mark() {
+        this.shows();
         const said = this.turnMark.next({ model: this.model, whole: this.stream.live, ended: this.ended });
         if (said === this.marked) return;
         this.marked = said;
         this.host.mark?.(said);
+    }
+
+    // The mark at the foot of the conversation while the agent works and nothing is written; its
+    // word for a screen reader from the first time it shows in a turn to the turn's end.
+    shows() {
+        const on = working({ model: this.model, whole: this.stream.live, ended: this.ended, expecting: this.expecting });
+        this.dots.hidden = !on;
+        const turn = !this.ended && this.stream.live && (this.model.state?.status === 'busy' || this.expecting);
+        const word = on || (turn && this.workingSaid.textContent !== '') ? STATUS_WORDS.busy : '';
+        if (this.workingSaid.textContent !== word) this.workingSaid.textContent = word;
     }
 
     othersType(on) {
