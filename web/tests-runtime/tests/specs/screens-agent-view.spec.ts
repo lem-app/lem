@@ -5,8 +5,8 @@
 // view on phones and a desktop, in a dark and a light look.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { activateFrame, hostPrint, RES, signIn } from '../lib/rt.ts';
-import { STORY, agent, layoutButton, says, state, terminal, units, view } from '../lib/agent.ts';
+import { activateFrame, drawn, hostPrint, RES, signIn } from '../lib/rt.ts';
+import { STORY, agent, layoutButton, says, sent, state, terminal, units, view } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 
@@ -44,6 +44,15 @@ for (const w of WIDTHS) {
         await units(f).filter({ hasText: 'Ran npm test -- login' }).locator('.lem-agent-line').click();
         await page.waitForTimeout(300);
         await shot('agent');
+        // At work, with nothing written yet: the mark at the foot.
+        await agent.say(sent('w1', 'Run the tests again'), state('busy'));
+        await expect(f.locator('.lem-agent-working')).toBeVisible();
+        // At the end, where the mark is: column-reverse, so the end is 0.
+        await f.locator('.lem-agent-scroll').evaluate((e) => (e.scrollTop = 0));
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await drawn(page);
+        await shot('working');
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
         await agent.say(
           { kind: 'question', id: 'q', at: 1, tool: 'x', state: 'open', questions: [{ question: 'Which database should the test use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, gone after each test' }, { label: 'Postgres', description: 'The one in compose.yaml' }] }] },
           { kind: 'approval', id: 'p', at: 1, tool: 'y', name: 'Bash', input: { command: 'npm test -- login --runInBand --reporter=verbose', description: 'Run the login tests' }, reason: '', state: 'open', choices: ['allow', 'deny'] },

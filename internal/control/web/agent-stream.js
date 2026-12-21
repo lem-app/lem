@@ -85,6 +85,8 @@ export class AgentModel {
         // Between a start and its ready: what is held is not whole yet.
         this.loading = true;
         this.open = new Set();
+        // What is being written now: a message not yet whole, a call whose input still comes.
+        this.writing = new Set();
     }
 
     // Takes one event; says what changed: 'reset', 'ready', 'session', 'state', 'commands', 'choices',
@@ -109,6 +111,7 @@ export class AgentModel {
             }
             this.items.clear();
             this.open.clear();
+            this.writing.clear();
             this.state = null;
             this.commands = [];
             this.choices = null;
@@ -125,6 +128,8 @@ export class AgentModel {
                     ? { used: e.context.used, max: e.context.max } : null,
                 queue: objects(e.queue).map((q) => ({ id: str(q.id), text: str(q.text) })),
             };
+            // An idle session writes nothing: what a stopped turn left open is not written on.
+            if (e.status === 'idle') this.writing.clear();
             return 'state';
         case 'commands':
             this.commands = objects(e.commands).filter((c) => str(c.name) !== '')
@@ -146,6 +151,7 @@ export class AgentModel {
             const it = this.items.get(e.id);
             if (it === undefined || it.kind !== 'tool' || !TOOL_STATES.includes(e.state)) return null;
             it.state = e.state;
+            this.writing.delete(it.id);
             it.text = str(e.text);
             it.patch = hunks(e.patch);
             it.resultCut = e.cut === true;
@@ -162,6 +168,8 @@ export class AgentModel {
                 Object.assign(it, { text: had.text, patch: had.patch, resultCut: had.resultCut });
             }
             this.items.set(it.id, it);
+            if ((it.kind === 'message' && !it.done) || (it.kind === 'tool' && it.state === 'writing')) this.writing.add(it.id);
+            else this.writing.delete(it.id);
             if (it.kind === 'question' || it.kind === 'approval') {
                 if (it.state === 'open') this.open.add(it.id);
                 else this.open.delete(it.id);
@@ -182,6 +190,7 @@ export class AgentModel {
         for (const id of gone) {
             this.items.delete(id);
             this.open.delete(id);
+            this.writing.delete(id);
         }
         this.cut = true;
         return gone;
@@ -199,6 +208,18 @@ export class AgentModel {
     get asking() {
         return this.session !== null && this.state !== null && this.state.waiting_for !== null && this.open.size === 0;
     }
+}
+
+// Whether the conversation shows that the agent is at work: while the session says it is busy,
+// or this page's own message was taken and the session has not said busy since, and nothing is
+// being written that shows it already. Not while it waits on the person (what it asks has its own
+// place), nor with no session, an ended one, a stream lost or a history not whole yet.
+export function working({ model, whole, ended, expecting }) {
+    if (ended || !whole || model.loading || model.session === null || model.state === null) return false;
+    const { status } = model.state;
+    if (status === 'waiting' || model.open.size > 0) return false;
+    if (status !== 'busy' && !expecting) return false;
+    return model.writing.size === 0;
 }
 
 // What a session's state is to the mark on its terminal's tab, in the words a program's own
