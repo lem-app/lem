@@ -11,6 +11,11 @@
 #   scripts/ci-paths.sh <base> <head>
 #   scripts/ci-paths.sh --files <file>  # one path a line
 #   CI_TIER=fast|queue CI_FULL=1 scripts/ci-paths.sh ...
+#   scripts/ci-paths.sh --classify <file>  # "<class> <path>" for each path, one a line
+#
+# --classify sorts paths by what a failure there costs, for queue.sh:
+# docs, tests, code, reviewed (an independent review's areas, QUEUE_FULL below),
+# ci (.github/ or scripts/: ci-reuse.sh's test, which makes main run everything).
 #
 # Prints name=true|false lines for $GITHUB_OUTPUT and plan_ok=true last; the
 # gate refuses a plan without it. The fast tier is a pull request's and never
@@ -57,7 +62,12 @@ burn_in_from() { # the paths, one a line
   done <<<"$1"
 }
 
-if [ "${CI_FULL:-}" = 1 ]; then
+classify=0
+if [ "${1:-}" = --classify ]; then
+  [ $# = 2 ] || { echo "usage: scripts/ci-paths.sh --classify <file>" >&2; exit 2; }
+  classify=1
+  files="$(cat "$2")"
+elif [ "${CI_FULL:-}" = 1 ]; then
   # An assignment, so a failed listing fails the plan (inherit_errexit).
   case "${1:-}" in
     --files) files="$(cat "$2")" ;;
@@ -69,7 +79,9 @@ if [ "${CI_FULL:-}" = 1 ]; then
   exit 0
 fi
 
-if [ "${1:-}" = --files ]; then
+if [ "$classify" = 1 ]; then
+  :
+elif [ "${1:-}" = --files ]; then
   files="$(cat "$2")"
 elif [ $# -ge 2 ]; then
   files="$(git diff --name-only --no-renames "$1" "$2")"
@@ -80,7 +92,7 @@ else
     git ls-files --others --exclude-standard
   )"
 fi
-burn_in_from "$files"
+[ "$classify" = 1 ] || burn_in_from "$files"
 
 CI_SELF='^(\.github/|scripts/|docker/harness-test\.Dockerfile)'
 SCRIPTS_CLAIMED='^scripts/((release-build|release-publish|installer-plant)\.sh$|release/)'
@@ -143,6 +155,24 @@ for v in CI_SELF SCRIPTS_CLAIMED HARNESS_ONLY RETRY_SWITCH INERT DASH_TEST_ONLY 
   [[ "" =~ ${!v} ]] || rc=$?
   [ "$rc" -le 1 ] || { echo "ci-paths: $v is not a valid regex" >&2; exit 2; }
 done
+
+# Keep CI_PUSH in step with ci-reuse.sh's check:not-ci.
+CI_PUSH='^(\.github|scripts)/'
+TESTS='_test\.go$|^(web/tests-runtime/tests|e2e/tests)/'
+if [ "$classify" = 1 ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [[ $f =~ $CI_PUSH ]]; then c=ci
+    elif [[ $f =~ $CI_SELF || $f =~ $HARNESS_ONLY || $f =~ $ENGINE || $f =~ $BROWSER ]] ||
+      { [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; }; then c=reviewed
+    elif [[ $f == *.md || $f =~ $INERT ]]; then c=docs
+    elif [[ $f =~ $TESTS || $f =~ $DASH_TEST_ONLY ]]; then c=tests
+    else c=code
+    fi
+    printf '%s %s\n' "$c" "$f"
+  done <<<"$files"
+  exit 0
+fi
 
 declare -A hit=()
 all=0

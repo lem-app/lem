@@ -6,11 +6,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/hooks/host-guard.sh",
-            "timeout": 10
+            "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/hooks/host-guard.sh\"; [ -x \"$f\" ] || { echo \"host-guard: $f is missing or not executable, so no Bash command can be checked: restore it yourself: ! git -C \\\"$CLAUDE_PROJECT_DIR\\\" checkout HEAD -- scripts/hooks\" >&2; exit 2; }; exec \"$f\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/hooks/pipeline-guard.sh\"; [ -x \"$f\" ] || { echo \"pipeline-guard: $f is missing or not executable, so no Bash command can be checked: restore it yourself: ! git -C \\\"$CLAUDE_PROJECT_DIR\\\" checkout HEAD -- scripts/hooks\" >&2; exit 2; }; exec \"$f\"",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge *)"
     ]
   }
 }
