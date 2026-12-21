@@ -36,6 +36,11 @@ type Passkey struct {
 	PublicKey    []byte
 	// Unix seconds. For the owner to read; nothing is decided on it.
 	AddedAt uint64
+	// Which kind of authenticator made it, all zeros when it does not say, and whether it can be
+	// synced to other devices: as the browser reported them, for the owner to tell passkeys apart.
+	// Labels like AddedAt, and no proof of either.
+	AAGUID   [16]byte
+	Syncable bool
 }
 
 func (p Passkey) check() error {
@@ -67,7 +72,10 @@ func (p Passkey) key() (crypto.PublicKey, error) {
 			return k, nil
 		}
 	case *rsa.PublicKey:
-		if p.Algorithm == RS256 && k.N.BitLen() >= minRSABits && k.N.BitLen() <= maxRSABits {
+		// An even modulus is no product of two large primes, and every authenticator uses this
+		// exponent.
+		if p.Algorithm == RS256 && k.N.BitLen() >= minRSABits && k.N.BitLen() <= maxRSABits &&
+			k.N.Bit(0) == 1 && k.E == 65537 {
 			return k, nil
 		}
 	}

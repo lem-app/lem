@@ -5,135 +5,252 @@ package lock
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"slices"
 	"time"
 )
 
 // State is what a machine holds about Lock, in a file of its own. Its fields are not exported and
-// only Start, Apply and DecodeState make one, so a First cannot be applied over a state: no
-// function takes both.
-type State struct {
-	// The last change taken, whose fields are the whole state.
-	c Change
-}
+// only Start, Apply, ApplyRun and DecodeState make one, so a First cannot be applied over a state:
+// no function takes both.
+type State struct{ t Trust }
 
-func (s State) AccountID() string { return s.c.AccountID }
-func (s State) RPID() string      { return s.c.RPID }
-func (s State) Origins() []string { return slices.Clone(s.c.Origins) }
-func (s State) Epoch() uint32     { return s.c.Epoch }
-func (s State) Seq() uint32       { return s.c.Seq }
-func (s State) Locked() bool      { return s.c.Locked }
+// Trust is a copy: changing it changes no state.
+func (s State) Trust() Trust { return cloneTrust(s.t) }
 
-func (s State) Passkeys() []Passkey { return clonePasskeys(s.c.Passkeys) }
+func (s State) Locked() bool { return s.t.Locked }
 
-func clonePasskeys(set []Passkey) []Passkey {
-	out := slices.Clone(set)
-	for i := range out {
-		out[i].CredentialID = bytes.Clone(out[i].CredentialID)
-		out[i].PublicKey = bytes.Clone(out[i].PublicKey)
+// Head names this state and, through Prev, every one before it.
+func (s State) Head() ([32]byte, error) {
+	b, err := s.Encode()
+	if err != nil {
+		return [32]byte{}, err
 	}
-	return out
+	var w writer
+	w.tag(DomainHead)
+	return sha256.Sum256(append(w.b, b...)), nil
 }
 
-func newState(c Change) State {
-	c.Origins = slices.Clone(c.Origins)
-	c.Passkeys = clonePasskeys(c.Passkeys)
-	return State{c: c}
-}
-
-// Start makes the state of a machine that has none. The caller must know there is none: a file it
-// could not read or decode is not the absence of one.
-func Start(f First) (State, error) {
-	c := f.change()
-	if err := c.check(); err != nil {
-		return State{}, err
+func cloneTrust(t Trust) Trust {
+	t.Origins = slices.Clone(t.Origins)
+	t.Passkeys = slices.Clone(t.Passkeys)
+	for i := range t.Passkeys {
+		t.Passkeys[i].CredentialID = bytes.Clone(t.Passkeys[i].CredentialID)
+		t.Passkeys[i].PublicKey = bytes.Clone(t.Passkeys[i].PublicKey)
 	}
-	return newState(c), nil
+	return t
 }
 
-// Encode is the file's content.
-func (s State) Encode() ([]byte, error) { return s.c.encode(DomainState) }
-
-func DecodeState(b []byte) (State, error) {
-	c, err := decodeChange(DomainState, b)
+// Start makes the state of a machine that has none: the first state, signed by a passkey in it, and
+// every Change since, ending at the head named. It is the same for the machine Lock is turned on at
+// and for one added or reset later. The clock has no part in it, for that signature may be old.
+//
+// The lock ID and the head come from the owner's browser, not from whoever hands over the chain.
+// The signature shows that a passkey in the set works, not whose it is: which Lock this is stays
+// the one thing trusted because it came first.
+//
+// The caller must know there is no state, or one with Lock off: a file it could not read or decode
+// is neither.
+func Start(lockID [32]byte, first Signed, run []Signed, head [32]byte) (State, error) {
+	f, err := DecodeFirst(first.Statement)
 	if err != nil {
 		return State{}, err
 	}
-	return State{c: c}, nil
+	if f.LockID != lockID {
+		return State{}, ErrOtherLock
+	}
+	s := State{f.trust()}
+	if _, err := s.passOf(first); err != nil {
+		return State{}, err
+	}
+	return s.ApplyRun(run, head)
+}
+
+// Encode is the file's content.
+func (s State) Encode() ([]byte, error) {
+	if s.t.Seq == 0 {
+		return nil, ErrNoState
+	}
+	return s.t.encode(DomainState)
+}
+
+func DecodeState(b []byte) (State, error) {
+	t, err := decodeTrust(DomainState, b)
+	return State{t}, err
 }
 
 // The signature first: nothing is said about the state to someone who signed nothing.
 func (s State) signed(signed Signed) error {
-	if s.c.Seq == 0 {
+	if s.t.Seq == 0 {
 		return ErrNoState
 	}
 	if err := signed.check(); err != nil {
 		return err
 	}
-	return VerifyAssertion(s.c.Passkeys, Expected{
-		RPID: s.c.RPID, Origins: s.c.Origins, Challenge: Challenge(signed.Statement),
+	return VerifyAssertion(s.t.Passkeys, Expected{
+		RPID: s.t.RPID, Origins: s.t.Origins, Challenge: Challenge(signed.Statement),
 	}, signed.Assertion)
 }
 
-// Apply returns the state after a Change that a passkey in the current set signed.
+// The account and the Lock a statement is for are this state's.
+func (s State) mine(account string, lockID [32]byte) error {
+	if account != s.t.AccountID {
+		return ErrOtherAccount
+	}
+	if lockID != s.t.LockID {
+		return ErrOtherLock
+	}
+	return nil
+}
+
+// Apply returns the state after a Change that a passkey in this one signed for this very state. A
+// ChangeWithPass is taken whole or not at all: its pass must be one of the new state, so the
+// passkey a Change removes cannot sign one with it. Its times are left to VerifyPass, for a machine
+// that catches up once that pass is over still needs the Change.
 func (s State) Apply(signed Signed) (State, error) {
 	if err := s.signed(signed); err != nil {
 		return State{}, err
 	}
-	c, err := DecodeChange(signed.Statement)
+	both := hasTag(signed.Statement, DomainChangeWithPass)
+	c, err := changeIn(signed.Statement, both)
 	if err != nil {
 		return State{}, err
 	}
-	if c.AccountID != s.c.AccountID {
-		return State{}, ErrOtherAccount
+	if err := s.mine(c.AccountID, c.LockID); err != nil {
+		return State{}, err
 	}
-	// Past the last number this wraps to 0, which no change carries.
-	if c.Seq != s.c.Seq+1 {
+	// Whoever signed saw this state and no other: not a branch beside it, and not one the control
+	// plane drew with a passkey of its own in the set.
+	head, err := s.Head()
+	if err != nil {
+		return State{}, err
+	}
+	// Turning Lock off ends the chain; turning it on again makes another Lock.
+	if !s.t.Locked {
+		return State{}, ErrNotLocked
+	}
+	if c.Prev != head {
+		return State{}, ErrHead
+	}
+	if c.Seq != s.t.Seq+1 {
 		return State{}, ErrSequence
 	}
-	if c.Epoch < s.c.Epoch {
+	if c.Epoch != s.t.Epoch && c.Epoch != s.t.Epoch+1 {
 		return State{}, ErrEpoch
 	}
-	return newState(c), nil
-}
-
-// VerifiedPass is a pass this machine's state admitted. Only VerifyPass makes one, so no proof is
-// ever checked against a pass nobody verified. It says nothing of later: check the pass again
-// after a Change, and once NotAfter has come.
-type VerifiedPass struct {
-	pass Pass
-	hash [32]byte
-}
-
-func (v VerifiedPass) BrowserKey() []byte { return bytes.Clone(v.pass.BrowserKey) }
-
-func (v VerifiedPass) NotAfter() time.Time { return time.Unix(int64(v.pass.NotAfter), 0) }
-
-// VerifyPass checks a pass against the current set at the machine's own time.
-func (s State) VerifyPass(signed Signed, now time.Time) (VerifiedPass, error) {
-	if err := s.signed(signed); err != nil {
-		return VerifiedPass{}, err
+	// A passkey works for one RP ID alone, so another would leave a set that can sign nothing.
+	if c.RPID != s.t.RPID {
+		return State{}, ErrRPIDChanged
 	}
-	p, err := DecodePass(signed.Statement)
+	if !s.t.roomFor(c.Trust) {
+		return State{}, ErrChainFull
+	}
+	next := State{c.Trust}
+	if both {
+		if _, err := next.passOf(signed); err != nil {
+			return State{}, err
+		}
+	}
+	return next, nil
+}
+
+func changeIn(statement []byte, both bool) (Change, error) {
+	if both {
+		c, err := DecodeChangeWithPass(statement)
+		return c.Change, err
+	}
+	return DecodeChange(statement)
+}
+
+// Whether the chain has room for this next one.
+func (t Trust) roomFor(next Trust) bool {
+	switch {
+	case next.Seq <= 1+MaxChanges:
+		return true
+	case next.Seq == 1+MaxChanges+ReservedChanges:
+		return !next.Locked
+	}
+	// It must take something away, and add or alter nothing.
+	if next.Locked && next.Epoch == t.Epoch && len(next.Passkeys) == len(t.Passkeys) {
+		return false
+	}
+	if !slices.Equal(next.Origins, t.Origins) {
+		return false
+	}
+	for _, p := range next.Passkeys {
+		if !slices.ContainsFunc(t.Passkeys, p.equal) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p Passkey) equal(q Passkey) bool {
+	return bytes.Equal(p.CredentialID, q.CredentialID) && p.Algorithm == q.Algorithm && bytes.Equal(p.PublicKey, q.PublicKey) &&
+		p.AddedAt == q.AddedAt && p.AAGUID == q.AAGUID && p.Syncable == q.Syncable
+}
+
+// ApplyRun returns the state after every Change in order, for a machine that missed some: all of
+// them, ending at the head named, or none. A run longer than a chain can be fails on the way.
+func (s State) ApplyRun(run []Signed, head [32]byte) (State, error) {
+	for _, c := range run {
+		next, err := s.Apply(c)
+		if err != nil {
+			return State{}, err
+		}
+		s = next
+	}
+	got, err := s.Head()
 	if err != nil {
-		return VerifiedPass{}, err
+		return State{}, err
 	}
-	if p.AccountID != s.c.AccountID {
-		return VerifiedPass{}, ErrOtherAccount
+	if got != head {
+		return State{}, ErrHead
 	}
-	if p.Epoch != s.c.Epoch {
-		return VerifiedPass{}, ErrEpoch
+	return s, nil
+}
+
+// VerifyPass checks a pass, alone or signed together with a state, against this state at the
+// machine's own time. What it returns holds for now and this state alone: check the signed pass
+// again after a Change and once NotAfter has come. With Lock off it admits nobody, so a caller that
+// forgot to ask Locked is refused, not let in.
+func (s State) VerifyPass(signed Signed, now time.Time) (Pass, error) {
+	p, err := s.passOf(signed)
+	if err != nil {
+		return Pass{}, err
+	}
+	at := now.Unix()
+	if int64(p.IssuedAt) > at+int64(MaxClockAhead/time.Second) {
+		return Pass{}, ErrIssuedAhead
+	}
+	if at >= int64(p.NotAfter) {
+		return Pass{}, ErrExpired
+	}
+	return p, nil
+}
+
+// Everything about a pass but the clock.
+func (s State) passOf(signed Signed) (Pass, error) {
+	if err := s.signed(signed); err != nil {
+		return Pass{}, err
+	}
+	if !s.t.Locked {
+		return Pass{}, ErrNotLocked
+	}
+	p, err := passIn(signed.Statement)
+	if err != nil {
+		return Pass{}, err
+	}
+	if err := s.mine(p.AccountID, p.LockID); err != nil {
+		return Pass{}, err
+	}
+	if p.Epoch != s.t.Epoch {
+		return Pass{}, ErrEpoch
 	}
 	// Decoding bounds both far below what a signed number holds.
-	issued, notAfter, at := int64(p.IssuedAt), int64(p.NotAfter), now.Unix()
-	if life := notAfter - issued; life <= 0 || life > int64(MaxPassLifetime/time.Second) {
-		return VerifiedPass{}, ErrLifetime
+	life := int64(p.NotAfter) - int64(p.IssuedAt)
+	if life <= 0 || life > int64(MaxPassLifetime/time.Second) {
+		return Pass{}, ErrLifetime
 	}
-	if issued > at+int64(MaxClockAhead/time.Second) {
-		return VerifiedPass{}, ErrIssuedAhead
-	}
-	if at >= notAfter {
-		return VerifiedPass{}, ErrExpired
-	}
-	return VerifiedPass{pass: p, hash: Challenge(signed.Statement)}, nil
+	return p, nil
 }

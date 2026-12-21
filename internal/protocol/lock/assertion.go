@@ -44,7 +44,7 @@ const (
 	flagAttested       = 1 << 6
 	flagExtensions     = 1 << 7
 
-	// rpIdHash ‖ flags ‖ signCount.
+	// rpIdHash ‖ flags ‖ signCount, and nothing more without extensions.
 	authDataLen = 32 + 1 + 4
 )
 
@@ -106,8 +106,16 @@ func jsonString(v json.RawMessage) (string, bool) {
 }
 
 func checkAuthData(b []byte, rpID string) error {
-	// An assertion carries no credential, and Lem asks for no extension: what is left is one size.
-	if len(b) != authDataLen || b[32]&(flagAttested|flagExtensions) != 0 {
+	if len(b) < authDataLen {
+		return ErrAuthData
+	}
+	// Only a new passkey's data carries a credential.
+	if b[32]&flagAttested != 0 {
+		return ErrAuthData
+	}
+	// Whatever extensions answered stands at the end, under the signature like the rest. Nothing
+	// here depends on it, so it is not read.
+	if (b[32]&flagExtensions != 0) != (len(b) > authDataLen) {
 		return ErrAuthData
 	}
 	id := sha256.Sum256([]byte(rpID))

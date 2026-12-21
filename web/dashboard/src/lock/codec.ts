@@ -6,14 +6,17 @@
 
 export type Refusal =
   | 'size'
+  | 'lock-id'
   | 'account-id'
   | 'number'
+  | 'previous'
   | 'rp-id'
   | 'origins'
   | 'passkeys'
   | 'algorithm'
   | 'public-key'
-  | 'browser-key';
+  | 'browser-key'
+  | 'binding';
 
 // Thrown for a value the engine would refuse too, under the same code.
 export class LockError extends Error {
@@ -50,6 +53,13 @@ export const text = (s: string): Uint8Array => new TextEncoder().encode(s);
 export function prefixed(b: Uint8Array): Uint8Array {
   if (b.length > 0xffff) throw new LockError('size');
   return concat(Uint8Array.of(b.length >> 8, b.length & 0xff), b);
+}
+
+// What every ID here is.
+export const isId = (s: string): boolean => /^[\x21-\x7e]{1,255}$/.test(s);
+
+export function same(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 export async function sha256(b: Uint8Array): Promise<Uint8Array> {

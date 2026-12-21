@@ -35,9 +35,14 @@ type corpusPasskey struct {
 	Algorithm    int32  `json:"algorithm"`
 	PublicKey    text   `json:"public_key"`
 	AddedAt      uint64 `json:"added_at"`
+	AAGUID       text   `json:"aaguid"`
+	Syncable     bool   `json:"syncable"`
 }
 
 type corpusFields struct {
+	LockID     text            `json:"lock_id"`
+	Pass       *corpusFields   `json:"pass"`
+	Prev       text            `json:"prev"`
 	AccountID  string          `json:"account_id"`
 	BrowserKey text            `json:"browser_key"`
 	IssuedAt   uint64          `json:"issued_at"`
@@ -52,19 +57,28 @@ type corpusFields struct {
 
 func (f corpusFields) passkeys() (out []Passkey) {
 	for _, p := range f.Passkeys {
-		out = append(out, Passkey{CredentialID: p.CredentialID, Algorithm: Algorithm(p.Algorithm), PublicKey: p.PublicKey, AddedAt: p.AddedAt})
+		out = append(out, Passkey{CredentialID: p.CredentialID, Algorithm: Algorithm(p.Algorithm), PublicKey: p.PublicKey, AddedAt: p.AddedAt,
+			AAGUID: [16]byte(p.AAGUID), Syncable: p.Syncable})
 	}
 	return out
 }
 
 func (f corpusFields) statement(t *testing.T, kind string) interface{ Encode() ([]byte, error) } {
+	lockID := [32]byte(f.LockID)
+	if kind == "pass" {
+		return Pass{LockID: lockID, AccountID: f.AccountID, BrowserKey: f.BrowserKey, IssuedAt: f.IssuedAt, NotAfter: f.NotAfter, Epoch: f.Epoch}
+	}
+	trust := Trust{LockID: lockID, AccountID: f.AccountID, Seq: f.Seq, Epoch: f.Epoch, Prev: [32]byte(f.Prev), Locked: f.Locked,
+		RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys()}
 	switch kind {
-	case "pass":
-		return Pass{AccountID: f.AccountID, BrowserKey: f.BrowserKey, IssuedAt: f.IssuedAt, NotAfter: f.NotAfter, Epoch: f.Epoch}
+	case "change-with-pass":
+		return ChangeWithPass{Change{trust}, f.Pass.statement(t, "pass").(Pass)}
 	case "change":
-		return Change{AccountID: f.AccountID, Seq: f.Seq, Epoch: f.Epoch, Locked: f.Locked, RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys()}
+		return Change{trust}
 	case "first":
-		return First{AccountID: f.AccountID, RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys()}
+		return First{LockID: lockID, AccountID: f.AccountID, RPID: f.RPID, Origins: f.Origins, Passkeys: f.passkeys(), Pass: f.Pass.statement(t, "pass").(Pass)}
+	case "state":
+		return State{trust}
 	}
 	t.Fatalf("no statement kind %q", kind)
 	return nil
@@ -78,6 +92,7 @@ type corpusFile struct {
 		Fields    corpusFields `json:"fields"`
 		Encoding  text         `json:"encoding"`
 		Challenge text         `json:"challenge"`
+		Head      text         `json:"head"`
 	} `json:"statements"`
 	Packaging struct {
 		Statement         text `json:"statement"`
@@ -97,23 +112,47 @@ type corpusFile struct {
 		Want   Refusal `json:"want"`
 		After  text    `json:"after"`
 	} `json:"cases"`
+	Runs []struct {
+		ID      string  `json:"id"`
+		State   string  `json:"state"`
+		Changes []text  `json:"changes"`
+		Head    text    `json:"head"`
+		Want    Refusal `json:"want"`
+		After   text    `json:"after"`
+	} `json:"runs"`
 	Files []struct {
-		ID    string  `json:"id"`
-		Do    string  `json:"do"`
-		Input text    `json:"input"`
-		Want  Refusal `json:"want"`
-		After text    `json:"after"`
-	} `json:"files"`
-	Proofs []struct {
 		ID      string  `json:"id"`
 		Do      string  `json:"do"`
-		State   string  `json:"state"`
-		Now     int64   `json:"now"`
-		Pass    text    `json:"pass"`
 		Input   text    `json:"input"`
-		Message text    `json:"message"`
-		Sig     text    `json:"sig"`
+		LockID  text    `json:"lock_id"`
+		Changes []text  `json:"changes"`
+		Head    text    `json:"head"`
 		Want    Refusal `json:"want"`
+		After   text    `json:"after"`
+	} `json:"files"`
+	Proofs []struct {
+		ID     string `json:"id"`
+		Do     string `json:"do"`
+		State  string `json:"state"`
+		Now    int64  `json:"now"`
+		Pass   text   `json:"pass"`
+		Fields struct {
+			CPOrigin           string `json:"cp_origin"`
+			MachineID          string `json:"machine_id"`
+			KeyVersion         uint32 `json:"key_version"`
+			Head               text   `json:"head"`
+			ConnectionID       string `json:"connection_id"`
+			PermitHash         text   `json:"permit_hash"`
+			Resource           string `json:"resource"`
+			Action             string `json:"action"`
+			HostFingerprint    text   `json:"host_fingerprint"`
+			BrowserFingerprint text   `json:"browser_fingerprint"`
+			RequestHash        text   `json:"request_hash"`
+			Key                string `json:"key"`
+			NotAfter           uint64 `json:"not_after"`
+		} `json:"fields"`
+		Sig  text    `json:"sig"`
+		Want Refusal `json:"want"`
 	} `json:"proofs"`
 }
 
@@ -127,7 +166,7 @@ func readCorpus(t testing.TB) corpusFile {
 	if err := json.Unmarshal(b, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Statements) == 0 || len(c.Cases) == 0 || len(c.Files) == 0 || len(c.Proofs) == 0 {
+	if len(c.Statements) == 0 || len(c.Cases) == 0 || len(c.Runs) == 0 || len(c.Files) == 0 || len(c.Proofs) == 0 {
 		t.Fatal("the corpus has an empty section")
 	}
 	return c
@@ -172,6 +211,15 @@ func TestStatements(t *testing.T) {
 				back, err = DecodeChange(c.Encoding)
 			case "first":
 				back, err = DecodeFirst(c.Encoding)
+			case "change-with-pass":
+				back, err = DecodeChangeWithPass(c.Encoding)
+			case "state":
+				var s State
+				s, err = DecodeState(c.Encoding)
+				if head, herr := s.Head(); herr != nil || !bytes.Equal(head[:], c.Head) {
+					t.Errorf("head %x (%v), want %x", head, herr, []byte(c.Head))
+				}
+				back = s
 			}
 			wantRefusal(t, err, c.Want)
 			if c.Want != "" {
@@ -227,6 +275,39 @@ func TestSignedStatements(t *testing.T) {
 	}
 }
 
+func signedRun(t *testing.T, changes []text) (run []Signed) {
+	for _, b := range changes {
+		signed, err := DecodeSigned(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run = append(run, signed)
+	}
+	return run
+}
+
+func TestRuns(t *testing.T) {
+	corpus := readCorpus(t)
+	for _, c := range corpus.Runs {
+		t.Run(c.ID, func(t *testing.T) {
+			state := corpus.state(t, c.State)
+			after, err := state.ApplyRun(signedRun(t, c.Changes), [32]byte(c.Head))
+			wantRefusal(t, err, c.Want)
+			want := []byte(c.After)
+			if err != nil {
+				// None of it: neither the state it started from nor a part of the way.
+				if _, err := after.Encode(); !errors.Is(err, ErrNoState) {
+					t.Fatalf("a refused run gave a state: %v", err)
+				}
+				after, want = state, corpus.States[c.State]
+			}
+			if got, err := after.Encode(); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the state differs: %v", err)
+			}
+		})
+	}
+}
+
 func TestStateFiles(t *testing.T) {
 	for _, c := range readCorpus(t).Files {
 		t.Run(c.ID, func(t *testing.T) {
@@ -236,9 +317,9 @@ func TestStateFiles(t *testing.T) {
 			case "state":
 				s, err = DecodeState(c.Input)
 			case "start":
-				var f First
-				if f, err = DecodeFirst(c.Input); err == nil {
-					s, err = Start(f)
+				var signed Signed
+				if signed, err = DecodeSigned(c.Input); err == nil {
+					s, err = Start([32]byte(c.LockID), signed, signedRun(t, c.Changes), [32]byte(c.Head))
 				}
 			default:
 				t.Fatalf("no such case kind %q", c.Do)
@@ -262,17 +343,19 @@ func TestProofs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pass, err := corpus.state(t, c.State).VerifyPass(signed, time.Unix(c.Now, 0))
-			if err != nil {
-				t.Fatal(err)
-			}
+			state, now := corpus.state(t, c.State), time.Unix(c.Now, 0)
+			f := c.Fields
+			m, head := Machine{CPOrigin: f.CPOrigin, MachineID: f.MachineID, KeyVersion: f.KeyVersion}, [32]byte(f.Head)
 			switch c.Do {
 			case "connection":
-				err = VerifyConnectionProof(pass, c.Input, c.Sig)
+				err = VerifyConnectionProof(state, signed, ConnectionProof{Machine: m, Head: head, ConnectionID: f.ConnectionID,
+					PermitHash: [32]byte(f.PermitHash), Resource: f.Resource, Action: f.Action,
+					HostFingerprint: [32]byte(f.HostFingerprint), BrowserFingerprint: [32]byte(f.BrowserFingerprint)}, c.Sig, now)
 			case "operation":
-				err = VerifyOperationProof(pass, [32]byte(c.Input), c.Sig)
+				err = VerifyOperationProof(state, signed, OperationProof{Machine: m, Head: head, RequestHash: [32]byte(f.RequestHash),
+					Key: f.Key, NotAfter: f.NotAfter}, c.Sig, now)
 			case "secret":
-				err = VerifySecretProof(pass, [32]byte(c.Input), c.Sig)
+				err = VerifySecretProof(state, signed, SecretProof{Machine: m, Head: head, RequestHash: [32]byte(f.RequestHash)}, c.Sig, now)
 			default:
 				t.Fatalf("no such case kind %q", c.Do)
 			}
@@ -290,6 +373,9 @@ func TestEveryRefusalHasACase(t *testing.T) {
 		seen[string(c.Want)] = true
 	}
 	for _, c := range corpus.Cases {
+		seen[string(c.Want)] = true
+	}
+	for _, c := range corpus.Runs {
 		seen[string(c.Want)] = true
 	}
 	for _, c := range corpus.Files {

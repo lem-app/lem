@@ -9,10 +9,34 @@ import { decodeBase64Url as bytes, encodeBase64Url as b64 } from '@lem/runtime/l
 import { describe, expect, it } from 'vitest';
 import { LockError } from './codec';
 import { createdPasskey, createOptions, getOptions, signedStatement, type Asserted } from './passkey';
-import { connectionMessage, lowS, operationMessage, secretMessage, signProof } from './proof';
-import { challenge, encodeChange, encodeFirst, encodePass, type Passkey } from './statements';
+import {
+  connectionMessage,
+  lowS,
+  operationMessage,
+  secretMessage,
+  signProof,
+  type ConnectionProof,
+  type OperationProof,
+} from './proof';
+import {
+  challenge,
+  encodeChange,
+  encodeChangeWithPass,
+  encodeFirst,
+  firstState,
+  encodePass,
+  encodeState,
+  head,
+  newLockId,
+  type Pass,
+  type Trust,
+} from './statements';
+
+type Kind = 'pass' | 'change' | 'first' | 'state' | 'change-with-pass';
 
 interface Fields {
+  lock_id: string;
+  prev: string;
   account_id: string;
   browser_key: string;
   issued_at: number;
@@ -22,7 +46,40 @@ interface Fields {
   locked: boolean;
   rp_id: string;
   origins: string[];
-  passkeys: { credential_id: string; algorithm: number; public_key: string; added_at: number }[];
+  passkeys: {
+    credential_id: string;
+    algorithm: number;
+    public_key: string;
+    added_at: number;
+    aaguid: string;
+    syncable: boolean;
+  }[];
+  pass?: Fields;
+}
+
+interface ProofCase {
+  id: string;
+  do: keyof typeof messages;
+  statement: string;
+  fields: {
+    cp_origin: string;
+    account_id: string;
+    machine_id: string;
+    key_version: number;
+    head: string;
+    connection_id?: string;
+    permit_hash?: string;
+    resource?: string;
+    action?: string;
+    host_fingerprint?: string;
+    browser_fingerprint?: string;
+    request_hash?: string;
+    key?: string;
+    not_after?: number;
+  };
+  message: string;
+  sig: string;
+  want: string;
 }
 
 const messages = { connection: connectionMessage, operation: operationMessage, secret: secretMessage };
@@ -32,47 +89,57 @@ const corpus = JSON.parse(
 ) as {
   statements: {
     id: string;
-    kind: 'pass' | 'change' | 'first';
+    kind: Kind;
     want: string;
     engine_only?: boolean;
     fields: Fields;
     encoding: string;
     challenge: string;
+    head?: string;
   }[];
   packaging: Record<
     'statement' | 'credential_id' | 'authenticator_data' | 'client_data_json' | 'signature' | 'signed',
     string
   >;
-  proofs: {
-    id: string;
-    do: keyof typeof messages;
-    input: string;
-    message: string;
-    sig: string;
-    want: string;
-  }[];
+  proofs: ProofCase[];
 };
 
-function encode(kind: string, f: Fields): Uint8Array {
-  if (kind === 'pass')
-    return encodePass({
-      accountId: f.account_id,
-      browserKey: bytes(f.browser_key),
-      issuedAt: f.issued_at,
-      notAfter: f.not_after,
-      epoch: f.epoch,
-    });
-  const passkeys: Passkey[] = f.passkeys.map((p) => ({
+const pass = (f: Fields): Pass => ({
+  lockId: bytes(f.lock_id),
+  accountId: f.account_id,
+  browserKey: bytes(f.browser_key),
+  issuedAt: f.issued_at,
+  notAfter: f.not_after,
+  epoch: f.epoch,
+});
+
+function encode(kind: Kind, f: Fields): Uint8Array {
+  if (kind === 'pass') return encodePass(pass(f));
+  if (f.pass) {
+    if (kind === 'first') return encodeFirst({ ...trust(f), pass: pass(f.pass) });
+    return encodeChangeWithPass(trust(f), pass(f.pass));
+  }
+  return kind === 'change' ? encodeChange(trust(f)) : encodeState(trust(f));
+}
+
+const trust = (f: Fields): Trust => ({
+  lockId: bytes(f.lock_id),
+  accountId: f.account_id,
+  seq: f.seq,
+  epoch: f.epoch,
+  prev: bytes(f.prev),
+  locked: f.locked,
+  rpId: f.rp_id,
+  origins: f.origins,
+  passkeys: f.passkeys.map((p) => ({
     credentialId: bytes(p.credential_id),
     algorithm: p.algorithm,
     publicKey: bytes(p.public_key),
     addedAt: p.added_at,
-  }));
-  const first = { accountId: f.account_id, rpId: f.rp_id, origins: f.origins, passkeys };
-  return kind === 'first'
-    ? encodeFirst(first)
-    : encodeChange({ ...first, seq: f.seq, epoch: f.epoch, locked: f.locked });
-}
+    aaguid: bytes(p.aaguid),
+    syncable: p.syncable,
+  })),
+});
 
 function refusal(f: () => unknown): string {
   try {
@@ -104,6 +171,33 @@ describe('statements (protocol/lock-corpus-v1.json)', () => {
     // A key off its curve has the right shape; only the engine sees it is none.
     if (c.engine_only || c.want === '') expect(b64(encode(c.kind, c.fields))).toBe(c.encoding);
     else expect(refusal(() => encode(c.kind, c.fields))).toBe(c.want);
+    if (c.head !== undefined) expect(b64(await head(trust(c.fields)))).toBe(c.head);
+  });
+
+  it('refuses a lock ID and a previous head of another length', () => {
+    const f = corpus.statements.find((c) => c.id === 'state')?.fields;
+    if (!f) throw new Error('the corpus has no state');
+    expect(refusal(() => encodeState({ ...trust(f), lockId: new Uint8Array(33).fill(1) }))).toBe('lock-id');
+    expect(refusal(() => encodeState({ ...trust(f), prev: new Uint8Array(33).fill(1) }))).toBe('previous');
+  });
+
+  it('names the state a first one makes', () => {
+    const f = corpus.statements.find((c) => c.id === 'first')?.fields;
+    if (!f?.pass) throw new Error('the corpus has no first state');
+    expect(firstState({ ...trust(f), pass: pass(f.pass) })).toEqual(trust(f));
+  });
+
+  it('refuses a label of another length', () => {
+    const f = corpus.statements.find((c) => c.id === 'state')?.fields;
+    if (!f) throw new Error('the corpus has no state');
+    const t = trust(f);
+    const passkeys = t.passkeys.map((p) => ({ ...p, aaguid: new Uint8Array(15) }));
+    expect(refusal(() => encodeState({ ...t, passkeys }))).toBe('passkeys');
+  });
+
+  it('makes a new lock ID each time', () => {
+    expect(newLockId().length).toBe(32);
+    expect(newLockId()).not.toEqual(newLockId());
   });
 });
 
@@ -167,51 +261,90 @@ describe('asking a passkey', () => {
     const fields = corpus.statements.find((c) => c.id === 'first')?.fields.passkeys[0];
     if (!fields) throw new Error('the corpus has no first set');
     const key = bytes(fields.public_key);
-    const made = (alg: number, k: Uint8Array | null) => ({
+    const aaguid = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+    const data = (flags: number, ...rest: number[]) =>
+      Uint8Array.of(...new Uint8Array(32).fill(9), flags, 0, 0, 0, 0, ...rest);
+    const synced = data(0x5d, ...aaguid, 0, 16, ...id);
+    const made = (alg: number, k: Uint8Array | null, auth = synced) => ({
       rawId: buffer(id),
-      response: { getPublicKey: () => k && buffer(k), getPublicKeyAlgorithm: () => alg },
+      response: {
+        getPublicKey: () => k && buffer(k),
+        getPublicKeyAlgorithm: () => alg,
+        getAuthenticatorData: () => buffer(auth),
+      },
     });
-    expect(createdPasskey(made(-7, key), 5)).toEqual({
-      credentialId: id,
-      algorithm: -7,
-      publicKey: key,
-      addedAt: 5,
+    const entry = { credentialId: id, algorithm: -7, publicKey: key, addedAt: 5, aaguid, syncable: true };
+    expect(createdPasskey(made(-7, key), 5)).toEqual(entry);
+    expect(createdPasskey(made(-7, key, data(0x45, ...aaguid, 0, 16, ...id)), 5)).toEqual({
+      ...entry,
+      syncable: false,
     });
+    // An authenticator that says nothing about itself still makes a passkey.
+    const unknown = { ...entry, aaguid: new Uint8Array(16) };
+    expect(createdPasskey(made(-7, key, data(0x1d, ...aaguid)), 5)).toEqual(unknown);
+    expect(createdPasskey(made(-7, key, data(0x5d, 1, 2)), 5)).toEqual(unknown);
     expect(refusal(() => createdPasskey(made(-7, null), 5))).toBe('algorithm');
     expect(refusal(() => createdPasskey(made(-8, key), 5))).toBe('algorithm');
     expect(refusal(() => createdPasskey(made(-257, key), 5))).toBe('public-key');
   });
 });
 
+// The fields a kind has not are empty, and its message leaves them out.
+const proof = (c: ProofCase): ConnectionProof & OperationProof => ({
+  cpOrigin: c.fields.cp_origin,
+  accountId: c.fields.account_id,
+  machineId: c.fields.machine_id,
+  keyVersion: c.fields.key_version,
+  head: bytes(c.fields.head),
+  pass: bytes(c.statement),
+  connectionId: c.fields.connection_id ?? '',
+  permitHash: bytes(c.fields.permit_hash ?? ''),
+  resource: c.fields.resource ?? '',
+  action: c.fields.action ?? '',
+  hostFingerprint: bytes(c.fields.host_fingerprint ?? ''),
+  browserFingerprint: bytes(c.fields.browser_fingerprint ?? ''),
+  requestHash: bytes(c.fields.request_hash ?? ''),
+  key: c.fields.key ?? '',
+  notAfter: c.fields.not_after ?? 0,
+});
+
 describe('proofs', () => {
-  const pass = bytes(corpus.packaging.statement);
+  const find = (id: string): ProofCase => {
+    const c = corpus.proofs.find((p) => p.id === id);
+    if (!c) throw new Error(`the corpus has no ${id}`);
+    return c;
+  };
 
   it.each(corpus.proofs.map((c) => [c.id, c] as const))('%s: the message', async (_, c) => {
-    expect(b64(await messages[c.do](pass, bytes(c.input)))).toBe(c.message);
+    const made = messages[c.do](proof(c));
+    if (c.want === 'binding') await expect(made).rejects.toMatchObject({ code: 'binding' });
+    else expect(b64(await made)).toBe(c.message);
   });
 
-  it('bounds the transcript and the request hash', async () => {
-    await expect(connectionMessage(pass, new Uint8Array(0))).rejects.toMatchObject({ code: 'size' });
-    await expect(connectionMessage(pass, new Uint8Array(65537))).rejects.toMatchObject({ code: 'size' });
-    await expect(operationMessage(pass, new Uint8Array(31))).rejects.toMatchObject({ code: 'size' });
-    await expect(secretMessage(pass, new Uint8Array(31))).rejects.toMatchObject({ code: 'size' });
+  it.each([
+    ['connection', 'head'],
+    ['connection', 'permitHash'],
+    ['connection', 'hostFingerprint'],
+    ['connection', 'browserFingerprint'],
+    ['operation', 'requestHash'],
+    ['secret', 'requestHash'],
+  ] as const)('%s: refuses a %s of another length', async (kind, field) => {
+    const p = { ...proof(find(`${kind}-valid`)), [field]: new Uint8Array(31) };
+    await expect(messages[kind](p)).rejects.toMatchObject({ code: 'binding' });
   });
 
-  it.each(['connection', 'operation', 'secret'])(
-    '%s: a high s becomes the low one the machines take',
-    (kind) => {
-      const sig = (id: string) => bytes(corpus.proofs.find((c) => c.id === id)?.sig ?? '');
-      expect(lowS(sig(`${kind}-high-s`))).toEqual(sig(kind));
-      expect(lowS(sig(kind))).toEqual(sig(kind));
-    },
-  );
+  it.each(['connection', 'operation', 'secret'])('%s: a high s becomes the low one', (kind) => {
+    const low = bytes(find(`${kind}-valid`).sig);
+    expect(lowS(bytes(find(`${kind}-high-s`).sig))).toEqual(low);
+    expect(lowS(low)).toEqual(low);
+  });
 
   it('signs with a low s that still verifies', async () => {
     const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
       'sign',
       'verify',
     ])) as CryptoKeyPair;
-    const message = await connectionMessage(pass, new Uint8Array(1));
+    const message = await connectionMessage(proof(find('connection-valid')));
     // Half of all signatures start out high.
     for (let i = 0; i < 32; i++) {
       const sig = await signProof(pair.privateKey, message);

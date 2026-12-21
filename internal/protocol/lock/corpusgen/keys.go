@@ -71,10 +71,13 @@ func rsaKey(label string, bits int) *rsa.PrivateKey {
 }
 
 // A public key of a size alone: nobody holds its private half.
-func rsaPublic(label string, bits int) []byte {
+func rsaPublic(label string, bits int) []byte { return rsaPublicWith(rsaModulus(label, bits), 65537) }
+
+func rsaPublicWith(n *big.Int, e int) []byte { return spki(&rsa.PublicKey{N: n, E: e}) }
+
+func rsaModulus(label string, bits int) *big.Int {
 	n := new(big.Int).SetBytes(stream(label, bits/8))
-	n.SetBit(n, bits-1, 1).SetBit(n, 0, 1)
-	return spki(&rsa.PublicKey{N: n, E: 65537})
+	return n.SetBit(n, bits-1, 1).SetBit(n, 0, 1)
 }
 
 func spki(pub crypto.PublicKey) []byte { return must(x509.MarshalPKIXPublicKey(pub)) }
@@ -86,7 +89,8 @@ type authenticator struct {
 }
 
 func (a authenticator) entry() passkey {
-	return passkey{ID: b64(a.id), Alg: a.alg, Key: b64(spki(a.key.Public())), AddedAt: now - 86400}
+	return passkey{ID: b64(a.id), Alg: a.alg, Key: b64(spki(a.key.Public())), AddedAt: now - 86400,
+		AAGUID: b64(stream("aaguid", 16)), Syncable: a.alg == -7}
 }
 
 func (a authenticator) sign(authData, clientData []byte) []byte {

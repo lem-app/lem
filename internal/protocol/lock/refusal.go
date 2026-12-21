@@ -15,6 +15,8 @@ const (
 	ErrKind      Refusal = "kind"
 	ErrAccountID Refusal = "account-id"
 	ErrNumber    Refusal = "number"
+	ErrLockID    Refusal = "lock-id"
+	ErrPrevious  Refusal = "previous"
 	ErrRPID      Refusal = "rp-id"
 	ErrOrigins   Refusal = "origins"
 	ErrPasskeys  Refusal = "passkeys"
@@ -38,15 +40,26 @@ const (
 	ErrNotSigned Refusal = "not-signed"
 
 	// Judging a signed statement against the state.
-	ErrNoState      Refusal = "no-state"
+	ErrNoState Refusal = "no-state"
+	// Not a success, and not to be read as one: with Lock off no pass decides anything.
+	ErrNotLocked    Refusal = "not-locked"
 	ErrOtherAccount Refusal = "other-account"
-	ErrEpoch        Refusal = "epoch"
-	ErrSequence     Refusal = "sequence"
-	ErrLifetime     Refusal = "lifetime"
-	ErrIssuedAhead  Refusal = "issued-ahead"
-	ErrExpired      Refusal = "expired"
+	ErrOtherLock    Refusal = "other-lock"
+	// Another state than the one named: a Change made for it, a run that ends elsewhere, or a
+	// browser that sees a different one.
+	ErrHead Refusal = "head"
+	// No room for a Change that does more than take away.
+	ErrChainFull   Refusal = "chain-full"
+	ErrRPIDChanged Refusal = "rp-id-changed"
+	ErrEpoch       Refusal = "epoch"
+	ErrSequence    Refusal = "sequence"
+	ErrLifetime    Refusal = "lifetime"
+	ErrIssuedAhead Refusal = "issued-ahead"
+	ErrExpired     Refusal = "expired"
 
 	// Verifying a browser's proof.
-	ErrHighS Refusal = "high-s"
-	ErrProof Refusal = "proof"
+	ErrBinding   Refusal = "binding"
+	ErrProofTime Refusal = "proof-time"
+	ErrHighS     Refusal = "high-s"
+	ErrProof     Refusal = "proof"
 )

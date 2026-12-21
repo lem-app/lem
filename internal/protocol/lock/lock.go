@@ -22,18 +22,32 @@ const (
 
 	MaxPasskeys = 8
 	MaxOrigins  = 8
+
+	// How many Changes may follow the first state. A machine keeps them all, for those that were off
+	// or join later.
+	MaxChanges = 1024
+	// And how many more that only take away: a full chain must not keep a stolen passkey in the set.
+	// The last of them can only turn Lock off.
+	ReservedChanges = 256
+
+	// The longest encoding of a Signed, and so of a whole chain.
+	MaxSigned     = maxStatement + maxCredentialID + maxAuthData + maxClientData + maxSignature + 5*2
+	MaxChainBytes = (1 + MaxChanges + ReservedChanges) * MaxSigned
 )
 
 // Each signed or stored byte string starts with its own tag, so none can be read as another. The
 // tag carries the version: a changed encoding is a new tag.
 const (
-	DomainPass       = "lem-lock-pass-v1"
-	DomainChange     = "lem-lock-change-v1"
-	DomainFirst      = "lem-lock-first-v1"
-	DomainState      = "lem-lock-state-v1"
-	DomainConnection = "lem-lock-connection-v1"
-	DomainOperation  = "lem-lock-operation-v1"
-	DomainSecret     = "lem-lock-secret-v1"
+	DomainPass   = "lem-lock-pass-v1"
+	DomainChange = "lem-lock-change-v1"
+	DomainFirst  = "lem-lock-first-v1"
+	DomainState  = "lem-lock-state-v1"
+	// One touch for both.
+	DomainChangeWithPass = "lem-lock-change-with-pass-v1"
+	DomainHead           = "lem-lock-head-v1"
+	DomainConnection     = "lem-lock-connection-v1"
+	DomainOperation      = "lem-lock-operation-v1"
+	DomainSecret         = "lem-lock-secret-v1"
 )
 
 // What the passkey signs for a statement: the hash of its encoding, whose tag separates the kinds.

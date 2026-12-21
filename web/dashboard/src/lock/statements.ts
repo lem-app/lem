@@ -2,10 +2,10 @@
 // Copyright (c) 2025 Lem
 
 // What a passkey signs for Lock: a pass for one browser's key, or a change to the set of passkeys
-// itself; and the first set, which nothing signs.
+// itself. And what nothing signs: the state a machine holds, and the first it is given.
 
 import { encodeDomain, validateOrigin } from '@lem/runtime/lem-protocol.js';
-import { concat, LockError, prefixed, sha256, text, u32, u64 } from './codec';
+import { concat, isId, LockError, prefixed, same, sha256, text, u32, u64 } from './codec';
 
 export const ES256 = -7;
 export const RS256 = -257;
@@ -18,9 +18,14 @@ export interface Passkey {
   publicKey: Uint8Array;
   // Unix seconds, like every time here.
   addedAt: number;
+  // Labels as the browser reported them, never decided on: which kind of authenticator (16 bytes, all
+  // zeros when unknown), and whether the passkey can be synced to other devices.
+  aaguid: Uint8Array;
+  syncable: boolean;
 }
 
 export interface Pass {
+  lockId: Uint8Array;
   accountId: string;
   // Uncompressed P-256, as WebCrypto exports it raw.
   browserKey: Uint8Array;
@@ -29,25 +34,34 @@ export interface Pass {
   epoch: number;
 }
 
-export interface First {
+// Everything a machine holds about Lock at one moment: a change and a state each say a whole one.
+export interface Trust {
+  // 32 random bytes, made each time Lock is turned on.
+  lockId: Uint8Array;
   accountId: string;
+  seq: number;
+  epoch: number;
+  // The head of the state before; zeros for the first of all.
+  prev: Uint8Array;
+  locked: boolean;
   rpId: string;
   origins: readonly string[];
   passkeys: readonly Passkey[];
-}
-
-export interface Change extends First {
-  seq: number;
-  epoch: number;
-  locked: boolean;
 }
 
 const MAX_PASSKEYS = 8;
 const MAX_ORIGINS = 8;
 
 function account(s: string): Uint8Array {
-  if (!/^[\x21-\x7e]{1,255}$/.test(s)) throw new LockError('account-id');
+  if (!isId(s)) throw new LockError('account-id');
   return prefixed(text(s));
+}
+
+const isZero = (b: Uint8Array) => b.every((v) => v === 0);
+
+function lock(id: Uint8Array): Uint8Array {
+  if (id.length !== 32 || isZero(id)) throw new LockError('lock-id');
+  return id;
 }
 
 function time(n: number): Uint8Array {
@@ -59,8 +73,6 @@ function count(n: number): Uint8Array {
   if (!Number.isInteger(n) || n < 1 || n > 0xffffffff) throw new LockError('number');
   return u32(n);
 }
-
-const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 const startsWith = (b: Uint8Array, prefix: readonly number[], at = 0) =>
   prefix.every((v, i) => b[at + i] === v);
@@ -75,12 +87,16 @@ const RSA_ALGORITHM = [
   0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
 ];
 
-// The modulus's size, or 0 for a key that is not RSA or is far below 2048 bits. From about there
-// every length before the modulus takes two bytes, so it always stands at the same place.
+// The modulus's size, or 0 for a key that is not RSA, is far below 2048 bits, or has an even modulus
+// or another exponent than 65537. From about 2048 bits every length before the modulus takes two
+// bytes, so it always stands at the same place.
 function rsaBits(b: Uint8Array): number {
   if (!startsWith(b, [0x30, 0x82]) || !startsWith(b, RSA_ALGORITHM, 4)) return 0;
   if (!startsWith(b, [0x02, 0x82], 28)) return 0;
   const length = ((b[30] ?? 0) << 8) | (b[31] ?? 0);
+  const end = 32 + length;
+  if (b.length !== end + 5 || !startsWith(b, [0x02, 0x03, 0x01, 0x00, 0x01], end)) return 0;
+  if (((b[end - 1] ?? 0) & 1) === 0) return 0;
   return length * 8 - Math.clz32(b[32] ?? 0) + 24;
 }
 
@@ -99,10 +115,13 @@ function checkKey(p: Passkey) {
 
 export function checkPasskey(p: Passkey) {
   if (p.credentialId.length < 16 || p.credentialId.length > 1023) throw new LockError('passkeys');
+  if (p.aaguid.length !== 16) throw new LockError('passkeys');
   time(p.addedAt);
   checkKey(p);
 }
 
+// The longest whose own https origin is still within 255 characters.
+const MAX_RP_ID = 247;
 const RP_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
 function checkOrigin(origin: string, rpId: string) {
@@ -115,8 +134,10 @@ function checkOrigin(origin: string, rpId: string) {
   if (host !== rpId && !host.endsWith(`.${rpId}`)) throw new LockError('origins');
 }
 
-function trust(f: First): Uint8Array {
-  if (f.rpId.length > 253 || !RP_ID.test(f.rpId)) throw new LockError('rp-id');
+type Set = Pick<Trust, 'rpId' | 'origins' | 'passkeys'>;
+
+function encodeSet(f: Set): Uint8Array {
+  if (f.rpId.length > MAX_RP_ID || !RP_ID.test(f.rpId)) throw new LockError('rp-id');
   if (f.origins.length < 1 || f.origins.length > MAX_ORIGINS) throw new LockError('origins');
   if (new Set(f.origins).size !== f.origins.length) throw new LockError('origins');
   for (const o of f.origins) checkOrigin(o, f.rpId);
@@ -133,16 +154,48 @@ function trust(f: First): Uint8Array {
     ...f.origins.map((o) => prefixed(text(o))),
     Uint8Array.of(f.passkeys.length),
     ...f.passkeys.map((p) =>
-      concat(prefixed(p.credentialId), u32(p.algorithm >>> 0), prefixed(p.publicKey), u64(p.addedAt)),
+      concat(
+        prefixed(p.credentialId),
+        u32(p.algorithm >>> 0),
+        prefixed(p.publicKey),
+        u64(p.addedAt),
+        p.aaguid,
+        Uint8Array.of(p.syncable ? 1 : 0),
+      ),
     ),
   );
 }
 
+// The first state, 1,024 changes, and 256 that only take away.
+const MAX_SEQ = 1 + 1024 + 256;
+
+function encode(tag: string, f: Trust): Uint8Array {
+  const id = lock(f.lockId);
+  const accountId = account(f.accountId);
+  const seq = count(f.seq);
+  const epoch = count(f.epoch);
+  // The epoch starts with the sequence and rises by at most one with it.
+  if (f.seq > MAX_SEQ || f.epoch > f.seq) throw new LockError('number');
+  if (f.prev.length !== 32 || (f.seq === 1) !== isZero(f.prev)) throw new LockError('previous');
+  return concat(
+    encodeDomain(tag),
+    id,
+    accountId,
+    seq,
+    epoch,
+    f.prev,
+    Uint8Array.of(f.locked ? 1 : 0),
+    encodeSet(f),
+  );
+}
+
 export function encodePass(p: Pass): Uint8Array {
+  const lockId = lock(p.lockId);
   const id = account(p.accountId);
   if (p.browserKey.length !== 65 || p.browserKey[0] !== 4) throw new LockError('browser-key');
   return concat(
     encodeDomain('lem-lock-pass-v1'),
+    lockId,
     id,
     prefixed(p.browserKey),
     time(p.issuedAt),
@@ -151,20 +204,51 @@ export function encodePass(p: Pass): Uint8Array {
   );
 }
 
-export function encodeChange(c: Change): Uint8Array {
-  return concat(
-    encodeDomain('lem-lock-change-v1'),
-    account(c.accountId),
-    count(c.seq),
-    count(c.epoch),
-    Uint8Array.of(c.locked ? 1 : 0),
-    trust(c),
+// What turning Lock on signs, with the new passkey: the state every machine starts from, and this
+// browser's pass.
+export interface First extends Set {
+  lockId: Uint8Array;
+  accountId: string;
+  pass: Pass;
+}
+
+export const encodeFirst = (f: First): Uint8Array =>
+  concat(
+    encodeDomain('lem-lock-first-v1'),
+    lock(f.lockId),
+    account(f.accountId),
+    encodeSet(f),
+    prefixed(encodePass(f.pass)),
   );
+
+// The state it makes.
+export const firstState = ({ lockId, accountId, rpId, origins, passkeys }: First): Trust => ({
+  lockId,
+  accountId,
+  seq: 1,
+  epoch: 1,
+  prev: new Uint8Array(32),
+  locked: true,
+  rpId,
+  origins,
+  passkeys,
+});
+
+export const encodeState = (s: Trust): Uint8Array => encode('lem-lock-state-v1', s);
+
+// A change is the whole state that follows, its prev the head of the one the person was shown.
+export const encodeChange = (c: Trust): Uint8Array => encode('lem-lock-change-v1', c);
+
+// One touch for a change and the pass of the browser that asks for it, valid once the change is made.
+export const encodeChangeWithPass = (c: Trust, p: Pass): Uint8Array =>
+  concat(encodeDomain('lem-lock-change-with-pass-v1'), prefixed(encodeChange(c)), prefixed(encodePass(p)));
+
+// Names a state and every one before it.
+export async function head(s: Trust): Promise<Uint8Array> {
+  return sha256(concat(encodeDomain('lem-lock-head-v1'), encodeState(s)));
 }
 
-export function encodeFirst(f: First): Uint8Array {
-  return concat(encodeDomain('lem-lock-first-v1'), account(f.accountId), trust(f));
-}
+export const newLockId = (): Uint8Array => crypto.getRandomValues(new Uint8Array(32));
 
-// What the passkey signs for an encoded statement.
+// What the passkey signs for an encoded pass or change.
 export const challenge = (statement: Uint8Array): Promise<Uint8Array> => sha256(statement);

@@ -5,11 +5,15 @@ package lock
 
 import (
 	"bytes"
+	"crypto/rsa"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"github.com/lem-app/lem/internal/protocol"
+	"math/big"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/lem-app/lem/internal/protocol"
 )
 
 func decodeText(s string) ([]byte, error) { return protocol.DecodeBase64URL(s) }
@@ -39,38 +43,20 @@ func TestZeroStateRefuses(t *testing.T) {
 	if _, err := (State{}).Apply(signed); !errors.Is(err, ErrNoState) {
 		t.Errorf("Apply: %v", err)
 	}
-	if b, err := (State{}).Encode(); err == nil {
-		t.Errorf("encoded as %x", b)
+	if _, err := (State{}).ApplyRun(nil, [32]byte{}); !errors.Is(err, ErrNoState) {
+		t.Errorf("ApplyRun: %v", err)
 	}
-}
-
-func TestUnverifiedPassProvesNothing(t *testing.T) {
-	if err := VerifyConnectionProof(VerifiedPass{}, []byte("x"), make([]byte, 64)); !errors.Is(err, ErrBrowser) {
-		t.Errorf("connection: %v", err)
+	if _, err := (State{}).Encode(); !errors.Is(err, ErrNoState) {
+		t.Errorf("Encode: %v", err)
 	}
-	if err := VerifyOperationProof(VerifiedPass{}, [32]byte{}, make([]byte, 64)); !errors.Is(err, ErrBrowser) {
-		t.Errorf("operation: %v", err)
-	}
-	if err := VerifySecretProof(VerifiedPass{}, [32]byte{}, make([]byte, 64)); !errors.Is(err, ErrBrowser) {
-		t.Errorf("secret: %v", err)
+	if err := VerifySecretProof(State{}, signed, SecretProof{}, nil, now); !errors.Is(err, ErrNoState) {
+		t.Errorf("VerifySecretProof: %v", err)
 	}
 }
 
 func TestInputLimits(t *testing.T) {
 	state, signed, now := goodPass(t)
-	pass, err := state.VerifyPass(signed, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range []int{0, maxTranscript + 1} {
-		if err := VerifyConnectionProof(pass, make([]byte, n), make([]byte, 64)); !errors.Is(err, ErrSize) {
-			t.Errorf("a transcript of %d bytes: %v", n, err)
-		}
-	}
-	if err := VerifyConnectionProof(pass, make([]byte, maxTranscript), make([]byte, 64)); !errors.Is(err, ErrProof) {
-		t.Errorf("the longest transcript: %v", err)
-	}
-	if _, err := DecodeSigned(make([]byte, maxSigned+1)); !errors.Is(err, ErrSize) {
+	if _, err := DecodeSigned(make([]byte, MaxSigned+1)); !errors.Is(err, ErrSize) {
 		t.Errorf("a signed statement over the limit: %v", err)
 	}
 	// Built in memory rather than read, the same limits hold.
@@ -84,13 +70,14 @@ func TestInputLimits(t *testing.T) {
 	}
 	long = signed
 	long.Assertion.ClientDataJSON = make([]byte, maxClientData+1)
-	if err := VerifyAssertion(state.Passkeys(), Expected{}, long.Assertion); !errors.Is(err, ErrSize) {
+	if err := VerifyAssertion(state.Trust().Passkeys, Expected{}, long.Assertion); !errors.Is(err, ErrSize) {
 		t.Errorf("verifying client data over the limit: %v", err)
 	}
 	for name, decode := range map[string]func([]byte) error{
-		"pass":   func(b []byte) error { _, err := DecodePass(b); return err },
-		"change": func(b []byte) error { _, err := DecodeChange(b); return err },
-		"first":  func(b []byte) error { _, err := DecodeFirst(b); return err },
+		"pass":               func(b []byte) error { _, err := DecodePass(b); return err },
+		"change":             func(b []byte) error { _, err := DecodeChange(b); return err },
+		"first":              func(b []byte) error { _, err := DecodeFirst(b); return err },
+		"change with a pass": func(b []byte) error { _, err := DecodeChangeWithPass(b); return err },
 	} {
 		if err := decode(make([]byte, maxStatement+1)); !errors.Is(err, ErrSize) {
 			t.Errorf("decoding a %s over the limit: %v", name, err)
@@ -98,11 +85,35 @@ func TestInputLimits(t *testing.T) {
 	}
 }
 
-func TestStartRefusesWhatDecodingWould(t *testing.T) {
-	state, _, _ := goodPass(t)
-	f := First{AccountID: state.AccountID(), RPID: state.RPID(), Origins: state.Origins()}
-	if _, err := Start(f); !errors.Is(err, ErrPasskeys) {
-		t.Errorf("a first set with no passkey: %v", err)
+// The largest set there may be still leaves room for the pass signed with it.
+func TestLargestStatementFits(t *testing.T) {
+	state, signed, _ := goodPass(t)
+	p, err := DecodePass(signed.Statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := state.Trust()
+	trust.AccountID, p.AccountID = strings.Repeat("a", 255), strings.Repeat("a", 255)
+	trust.RPID = strings.Repeat(strings.Repeat("a", 61)+".", 3) + strings.Repeat("a", 55)
+	trust.Origins, trust.Passkeys = nil, nil
+	for i := range MaxOrigins {
+		trust.Origins = append(trust.Origins, fmt.Sprintf("https://%s:%d", trust.RPID, 10000+i))
+	}
+	key, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), maxRSABits), big.NewInt(1)), E: 65537})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxPasskeys {
+		k := bytes.Clone(key)
+		k[100] ^= byte(i)
+		trust.Passkeys = append(trust.Passkeys, Passkey{CredentialID: bytes.Repeat([]byte{byte(i)}, maxCredentialID), Algorithm: RS256, PublicKey: k})
+	}
+	b, err := ChangeWithPass{Change{trust}, p}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeChangeWithPass(b); err != nil {
+		t.Errorf("%d bytes: %v", len(b), err)
 	}
 }
 
@@ -115,23 +126,13 @@ func TestStateIsNotShared(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear(input)
-	state.Passkeys()[0].PublicKey[30] ^= 1
-	state.Passkeys()[0].CredentialID[0] ^= 1
-	state.Origins()[0] = "https://other.example"
+	out := state.Trust()
+	out.Passkeys[0].PublicKey[30] ^= 1
+	out.Passkeys[0].CredentialID[0] ^= 1
+	out.Passkeys[1].AddedAt++
+	out.Origins[0] = "https://other.example"
 	if b, err := state.Encode(); err != nil || !bytes.Equal(b, c.States["base"]) {
 		t.Fatalf("the state changed from outside: %v", err)
-	}
-
-	f := First{AccountID: state.AccountID(), RPID: state.RPID(), Origins: state.Origins(), Passkeys: state.Passkeys()}
-	started, err := Start(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, _ := started.Encode()
-	f.Origins[0] = "https://other.example"
-	f.Passkeys[0].PublicKey[30] ^= 1
-	if after, err := started.Encode(); err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("the started state changed from outside: %v", err)
 	}
 }
 
@@ -160,6 +161,8 @@ func FuzzDecode(f *testing.F) {
 		same(change, err)
 		first, err := DecodeFirst(b)
 		same(first, err)
+		changePass, err := DecodeChangeWithPass(b)
+		same(changePass, err)
 		state, err := DecodeState(b)
 		same(state, err)
 		signed, err := DecodeSigned(b)

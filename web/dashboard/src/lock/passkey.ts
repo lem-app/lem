@@ -58,7 +58,26 @@ export function getOptions(
 
 export interface Created {
   rawId: ArrayBuffer;
-  response: Pick<AuthenticatorAttestationResponse, 'getPublicKey' | 'getPublicKeyAlgorithm'>;
+  response: Pick<
+    AuthenticatorAttestationResponse,
+    'getPublicKey' | 'getPublicKeyAlgorithm' | 'getAuthenticatorData'
+  >;
+}
+
+// rpIdHash ‖ flags ‖ signCount, then the new credential: its AAGUID first.
+const FLAGS = 32;
+const AAGUID = 37;
+const CAN_SYNC = 0x08;
+const HAS_CREDENTIAL = 0x40;
+
+// Labels only, so data without them makes a passkey of an unknown kind, not a refusal.
+function labels(data: Uint8Array): Pick<Passkey, 'aaguid' | 'syncable'> {
+  const flags = data[FLAGS] ?? 0;
+  const known = (flags & HAS_CREDENTIAL) !== 0 && data.length >= AAGUID + 16;
+  return {
+    aaguid: known ? data.slice(AAGUID, AAGUID + 16) : new Uint8Array(16),
+    syncable: (flags & CAN_SYNC) !== 0,
+  };
 }
 
 // The set's entry for a passkey just made; a LockError for one no machine would take.
@@ -71,6 +90,7 @@ export function createdPasskey(c: Created, addedAt: number): Passkey {
     algorithm: c.response.getPublicKeyAlgorithm(),
     publicKey: new Uint8Array(key),
     addedAt,
+    ...labels(new Uint8Array(c.response.getAuthenticatorData())),
   };
   checkPasskey(p);
   return p;

@@ -14,16 +14,17 @@ import (
 
 // Limits on every input, checked before the input is parsed, hashed or verified.
 const (
-	maxSigned     = 32 << 10
 	maxStatement  = 16 << 10
 	maxClientData = 4 << 10
 	maxAuthData   = 1 << 10
 	maxSignature  = 512
-	maxTranscript = 64 << 10
 
 	// WebAuthn's own bounds on a credential ID.
 	minCredentialID = 16
 	maxCredentialID = 1023
+
+	// The longest whose own https origin is still within 255 characters.
+	maxRPID = 247
 
 	// So every number survives a JavaScript one.
 	maxSafe = 1<<53 - 1
@@ -36,6 +37,14 @@ func (w *writer) tag(domain string) { w.b = append(append(w.b, domain...), 0) }
 func (w *writer) u8(v int)          { w.b = append(w.b, byte(v)) }
 func (w *writer) u32(v uint32)      { w.b = binary.BigEndian.AppendUint32(w.b, v) }
 func (w *writer) u64(v uint64)      { w.b = binary.BigEndian.AppendUint64(w.b, v) }
+func (w *writer) flag(v bool) {
+	if v {
+		w.u8(1)
+	} else {
+		w.u8(0)
+	}
+}
+func (w *writer) fixed(v [32]byte) { w.b = append(w.b, v[:]...) }
 
 func (w *writer) bytes(v []byte) {
 	w.b = append(binary.BigEndian.AppendUint16(w.b, uint16(len(v))), v...)
@@ -81,6 +90,20 @@ func (r *reader) u8() int     { return int(r.take(1)[0]) }
 func (r *reader) u32() uint32 { return binary.BigEndian.Uint32(r.take(4)) }
 func (r *reader) u64() uint64 { return binary.BigEndian.Uint64(r.take(8)) }
 
+// 0 or 1, and nothing else.
+func (r *reader) flag() bool {
+	v := r.u8()
+	if v > 1 {
+		r.fail(ErrEncoding)
+	}
+	return v == 1
+}
+
+func (r *reader) fixed() (v [32]byte) {
+	copy(v[:], r.take(len(v)))
+	return v
+}
+
 // A copy: a caller reusing its buffer must not change what was verified.
 func (r *reader) bytes() []byte {
 	return bytes.Clone(r.take(int(binary.BigEndian.Uint16(r.take(2)))))
@@ -93,22 +116,23 @@ func (r *reader) done() error {
 	return r.err
 }
 
-func checkAccountID(s string) error {
+// Printable ASCII without spaces, 1 to 255 characters: what every ID here is.
+func isID(s string) bool {
 	if len(s) < 1 || len(s) > 255 {
-		return ErrAccountID
+		return false
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] < 0x21 || s[i] > 0x7e {
-			return ErrAccountID
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 var rpIDRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 func checkRPID(s string) error {
-	if len(s) > 253 || !rpIDRE.MatchString(s) {
+	if len(s) > maxRPID || !rpIDRE.MatchString(s) {
 		return ErrRPID
 	}
 	return nil
