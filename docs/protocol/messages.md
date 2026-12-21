@@ -1069,6 +1069,12 @@ API are under `/__lem/tab/`; nothing else is served. Every API route requires `S
 same-origin` exactly (only the socket's upgrade may omit it), and `POST` and the upgrade an `Origin`
 equal to the request's own `t` origin; there is no CORS.
 
+**An app's address at top level**: an `a` host answers a top-level navigation to any path outside
+`/__bb/` and `/__bitbang__/` with one page, the same for every path, which goes on to
+`https://t<core>.<suffix>[:port]/#at=<the page>`; the shell asks before it opens the page. The label
+worker, where the browser holds one, answers with that page from `/__bb/open` and the address is not
+sent. Without a worker the request line carries it; neither the CP nor the proxy logs or stores it.
+
 | Route | Body | Answer | Requires |
 |---|---|---|---|
 | `POST /__lem/tab/nonce` | `tab.nonce.request` | `tab.nonce.response` | the caps |

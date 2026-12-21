@@ -33,6 +33,8 @@ const (
 	RuntimePrefix = "/__bitbang__/"
 	WorkerPath    = RuntimePrefix + "label-sw.js"
 	FilesPrefix   = RuntimePrefix + "b/"
+	// Where the label worker asks for the page of a top-level load, naming no path of the app's.
+	OpenPath = PagePrefix + "open"
 )
 
 type Options struct {
@@ -318,6 +320,8 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	case prefix == "r" && p == PagePrefix+"term":
 		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
 			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
+	case prefix == "a" && s.o.OwnTab && (p == OpenPath || !strings.HasPrefix(p, PagePrefix) && topLevel(r)):
+		s.openPage(w)
 	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
 		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	case prefix == "a" && p == PagePrefix+"start":
@@ -344,6 +348,29 @@ func (s *Server) frameAncestors(host string) string {
 		port = ":" + strconv.Itoa(s.o.Port)
 	}
 	return s.frameD + " https://t" + name[1:] + port
+}
+
+func topLevel(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Dest") == "document" && r.Header.Get("Sec-Fetch-Mode") == "navigate"
+}
+
+// An app's address opened at top level: the same bytes whatever the path, which is neither read
+// further nor written anywhere. The page's script moves the path into the fragment of the app's own
+// tab, so nothing after this request carries it. Never the app, and never framed.
+func (s *Server) openPage(w http.ResponseWriter) {
+	b, ok := s.runtime["label-open.html"]
+	if !ok {
+		Refusal(w)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; frame-ancestors 'none'")
+	h.Set("Origin-Agent-Cluster", "?1")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	_, _ = w.Write(b)
 }
 
 // No Fetch Metadata fails closed to the refusal page: the pages exist only inside the dashboard's frames.
@@ -375,7 +402,7 @@ var (
 		"lem-wire.js", "lem-wire-frame.js"}
 	roleFiles = map[string]map[string]bool{
 		"a": fileSet(append([]string{"label-sw.js", "runtime-common.js", "app-frame.js", "clear.js", "device-shim.js",
-			"ws-shim.js"}, sharedFiles...)),
+			"ws-shim.js", "label-open.js"}, sharedFiles...)),
 		// The row stream's reader and renderer: loaded only where term.js's developers' switch is on.
 		// The agent view: loaded only where the engine offers the agent stream.
 		// agent-ask.js, the question about the Claude Code plugin: only where it offers that.

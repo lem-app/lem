@@ -33,6 +33,7 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 })()));
 
 const START_PATH = '/__bb/start';
+const OPEN_PATH = '/__bb/open';
 
 // Without this, the dashboard's framed /__bb/clear would be an unattributed GET the app could
 // answer
@@ -375,11 +376,15 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // Top level: always the network's refusal page, never the app with this jar. Not fetch(req):
-    // Chromium
-    // re-fetches a navigation with Sec-Fetch-Dest: empty, which the control plane answers with the
-    // start page.
-    if (req.mode === 'navigate' && req.destination === 'document') return;
+    // Top level: never the app with this jar, but the control plane's own page for it, asked for at
+    // one path that names nothing of the app: the address would otherwise reach the host in the
+    // request line. That page moves on to the app's own tab, or is the refusal page.
+    if (req.mode === 'navigate' && req.destination === 'document' && !isReserved(url.pathname)) {
+        event.respondWith(req.method === 'GET' ? fetch(OPEN_PATH, { referrerPolicy: 'no-referrer' })
+            : new Response('Lem: this page can only be opened from its own app.',
+                { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+        return;
+    }
 
     // Left to the browser: its fetch carries Sec-Fetch-Dest: iframe, which entry pages require; a
     // worker's

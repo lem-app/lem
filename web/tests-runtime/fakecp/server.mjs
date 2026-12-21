@@ -86,7 +86,7 @@ function runtimeFile(name) {
 
 // Mirrors serve.go sharedFiles, roleFiles and rVendor.
 const COMMON = ['lem-frame.js', 'lem-label.js', 'lem-config.js', 'lem-protocol.js', 'lem-wire.js', 'lem-wire-frame.js', 'connection.js'];
-const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js']);
+const A_FILES = new Set([...COMMON, 'label-sw.js', 'runtime-common.js', 'app-frame.js', 'device-shim.js', 'ws-shim.js', 'clear.js', 'label-open.js']);
 // The row stream's reader and renderer, as internal/cp/serve's list has them.
 const R_FILES = new Set([...COMMON, 'term.js', 'keybar.js', 'term.css', 'rows.js', 'draw.js', 'draw-cells.js', 'draw-glyphs.js', 'draw-gl.js',
     'draw-2d.js', 'draw-dom.js', 'draw-text.js', 'draw-input.js', 'term-rows.js', 'agent-view.js', 'agent-stream.js', 'agent-box.js', 'agent-decide.js', 'markdown.js', 'agent.css', 'agent-ask.js', 'agent-ask.css',
@@ -105,6 +105,7 @@ const CSP = {
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
         + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
+    open: "default-src 'none'; script-src 'self'; frame-ancestors 'none'",
     // With own tabs on, added to each label page's frame-ancestors.
     tab: 'https://t{core}',
 };
@@ -851,6 +852,10 @@ function serveLabel(req, res, url, host) {
     if (kind === 'app' && p === '/__bb/clear' && globalHooks.has('clear-refuse')) return refuse(res);
     if (kind === 'app' && p === '/__bb/clear') return page('clear.html', CSP.clear, false);
     if (kind === 'terminal' && p === '/__bb/term') return page('term.html', CSP.term, false);
+    const topLevel = req.headers['sec-fetch-dest'] === 'document' && req.headers['sec-fetch-mode'] === 'navigate';
+    if (kind === 'app' && ownTab() && (p === '/__bb/open' || (!p.startsWith('/__bb/') && topLevel)))
+        return send(res, 200, runtimeFile('label-open.html'), { 'Content-Type': TYPES['.html'], 'Content-Security-Policy': CSP.open,
+            'Origin-Agent-Cluster': '?1', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     if (kind === 'app' && (!p.startsWith('/__bb/') || p === '/__bb/start')) return page('label-start.html', CSP.start, true);
     return refuse(res);
 }

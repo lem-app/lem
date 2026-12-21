@@ -289,6 +289,28 @@ func TestBundleHeaders(t *testing.T) {
 	t.Run("query-mark", func(t *testing.T) {
 		bundleGet(t, c, top.CP+"/auth/callback/"+top.IdPSlug+"?code=LEMQUERYMARK&state=LEMQUERYMARK", "", nil)
 	})
+	// And both its logs for this one: an app's address opened outside the dashboard, on the app's
+	// host, its tab's and port 80, and in a request nginx writes an error line about (a body over
+	// client_max_body_size).
+	t.Run("path-mark", func(t *testing.T) {
+		const mark = "/LEMPATHMARK/x?token=LEMPATHMARK"
+		app := bundleLabel()
+		for _, host := range []string{app, "t" + app[1:]} {
+			bundleGet(t, c, "https://"+host+mark, "", nil)
+		}
+		req, _ := http.NewRequest(http.MethodPost, "https://"+app+mark, strings.NewReader(strings.Repeat("x", 2<<20)))
+		if resp, err := c.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Errorf("precondition: a 2 MB body got %d, not nginx's 413 and its error line", resp.StatusCode)
+			}
+		}
+		plain, _ := http.NewRequest(http.MethodGet, "http://"+bundleHost()+mark, nil)
+		plain.Host = app
+		if resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(plain); err == nil {
+			resp.Body.Close()
+		}
+	})
 }
 
 // LEM_E2E_HEALTHZ says what to expect (200, or 503 while the self-check warns).

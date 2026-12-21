@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (c) 2025 Lem
+-->
+<!--
+    What an a-host answers any app path opened at top level with, where own
+    tabs are on: one page for every path, which says nothing of the path it was
+    asked for. label-open.js takes the page on to the app's own tab. The label
+    worker answers with it too, asking for it at /__bb/open, so that the path
+    never leaves the browser.
+
+    Served with: Content-Security-Policy: default-src 'none';
+    script-src 'self'; frame-ancestors 'none'; Referrer-Policy: no-referrer,
+    so the script's request does not name the path; Cache-Control: no-store.
+-->
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="light dark">
+    <title>Lem</title>
+    <script type="module" src="/__bitbang__/label-open.js"></script>
+</head>
+<body>
+    <noscript>This address only works inside the Lem dashboard.</noscript>
+</body>
+</html>
