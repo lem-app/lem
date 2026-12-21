@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, getConfig, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { Api } from '@/api/client';
 import { ProblemError } from '@/api/client';
@@ -148,10 +148,14 @@ function page(opts: {
 }
 
 const armed = () => act(() => vi.advanceTimersByTimeAsync(ARM_MS + 100));
-// The navigation follows the grant's signing and sealing, real WebCrypto on the real event loop:
-// waited for on the real clock. waitFor under the fake one gives up after twenty fake ticks, which
-// a loaded runner's signing outlasts.
-const navigated = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 20 });
+// What the page shows, and where it goes, follows real work: loading this browser's identity and
+// signing the grant are WebCrypto on the real event loop. Waited for on the real clock, with room
+// for a loaded runner. testing-library's waitFor and findBy count fake ticks under the fake clock and
+// give up after twenty, which that work outlasts; and each fake tick spent waiting would also run
+// down the arming wait the tests time themselves. In testing-library's wrapper, as its own waits
+// are: React renders what lands meanwhile without asking for act.
+const until = <T,>(check: () => T): Promise<T> =>
+  getConfig().asyncWrapper(() => vi.waitFor(check, { timeout: 10_000, interval: 20 })) as Promise<T>;
 /** By its arm, not its label: a refused press says "Not ready yet" a moment. */
 const openButton = (): HTMLElement => {
   const b = document.querySelector<HTMLElement>('[data-arm="open"]');
@@ -171,7 +175,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab, workspace } = page({});
     workspace.copy.set(ALPHA.machine_id, 'allow');
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(createTab).toHaveBeenCalledTimes(1);
     expect(sent(createTab)).toEqual({
       user_id: 'u_1',
@@ -192,7 +196,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(localStorage.getItem(`${MOVED_PREFIX}${w}`)).not.toBeNull();
   });
 
@@ -205,14 +209,14 @@ describe('/tab/<label>: the Workspace’s own open', () => {
         throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
       },
     });
-    await screen.findByRole('heading', { name: 'Page not found' });
+    await until(() => screen.getByRole('heading', { name: 'Page not found' }));
     expect(marks()).toEqual([]);
     cleanup();
     resetTabOpen();
     w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({ url: `https://evil.test/__lem/tab/land#i=${I}&c=${CODE}` });
-    await screen.findByText('Lem answered an unexpected address.');
+    await until(() => screen.getByText('Lem answered an unexpected address.'));
     expect(marks()).toEqual([]);
     cleanup();
     resetTabOpen();
@@ -220,10 +224,10 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     w = writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000, true);
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     await armed();
     click(openButton());
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(marks()).toEqual([]);
   });
 
@@ -240,7 +244,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
       if (w !== 'CCCCCCCCCCCCCCCCCCCCCA') expect(localStorage.getItem(`${INTENT_PREFIX}${w}`)).not.toBeNull();
       arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
       const { createTab } = page({});
-      await screen.findByTestId('own-tab-confirm');
+      await until(() => screen.getByTestId('own-tab-confirm'));
       expect(createTab).not.toHaveBeenCalled();
       expect(localStorage.getItem(`${INTENT_PREFIX}${w}`)).toBeNull();
       cleanup();
@@ -253,12 +257,12 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await navigated(() => expect(replace).toHaveBeenCalledTimes(1));
+    await until(() => expect(replace).toHaveBeenCalledTimes(1));
     cleanup();
     resetTabOpen();
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({});
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     expect(createTab).not.toHaveBeenCalled();
   });
 });
@@ -267,7 +271,7 @@ describe('/tab/<label>: the label', () => {
   it('a label that is not the user’s: Not found, and nothing else (no code, no navigation)', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab, resolveTab } = page({ resolve: null });
-    await screen.findByRole('heading', { name: 'Page not found' });
+    await until(() => screen.getByRole('heading', { name: 'Page not found' }));
     expect(resolveTab).toHaveBeenCalledWith(LABEL);
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
@@ -277,7 +281,7 @@ describe('/tab/<label>: the label', () => {
     for (const label of ['x', `a${CORE}`, `${LABEL}x`, `${LABEL.toUpperCase()}`, `${LABEL}/..`]) {
       arrive(`#i=${I}&b=${B}&n=${N}`, label);
       const { createTab, resolveTab } = page({ label });
-      await screen.findByRole('heading', { name: 'Page not found' });
+      await until(() => screen.getByRole('heading', { name: 'Page not found' }));
       expect(resolveTab).not.toHaveBeenCalled();
       expect(createTab).not.toHaveBeenCalled();
       cleanup();
@@ -289,7 +293,7 @@ describe('/tab/<label>: the label', () => {
   it('a control plane answer naming a resource whose label is another: Not found', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({ resolve: { machine_id: 'm_a', resource: ELSE } });
-    await screen.findByRole('heading', { name: 'Page not found' });
+    await until(() => screen.getByRole('heading', { name: 'Page not found' }));
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
@@ -297,7 +301,7 @@ describe('/tab/<label>: the label', () => {
   it('with own tabs off: the ordinary Not found, nothing asked', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab, resolveTab } = page({ ownTab: false });
-    await screen.findByRole('heading', { name: 'Page not found' });
+    await until(() => screen.getByRole('heading', { name: 'Page not found' }));
     await act(async () => {});
     expect(resolveTab).not.toHaveBeenCalled();
     expect(createTab).not.toHaveBeenCalled();
@@ -310,13 +314,13 @@ describe('/tab/<label>: a bounce that never leaves', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     const stuck = replace.mock.calls[0]?.[1];
     expect(stuck).toBeTypeOf('function');
     act(() => stuck?.());
-    await screen.findByText('Lem could not open this in its own tab');
+    await until(() => screen.getByText('Lem could not open this in its own tab'));
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await navigated(() => expect(replace).toHaveBeenLastCalledWith(START, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenLastCalledWith(START, expect.any(Function)));
     expect(screen.getByRole('status').textContent).toBe('Opening in its own tab…');
   });
 });
@@ -325,12 +329,12 @@ describe('/tab/<label>: the fragment', () => {
   it('none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown, not sent', async () => {
     arrive('');
     page({});
-    await navigated(() => expect(replace).toHaveBeenCalledWith(START, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(START, expect.any(Function)));
     cleanup();
     resetTabOpen();
     arrive('');
     const { createTab } = page({});
-    await screen.findByText('Lem could not open this in its own tab');
+    await until(() => screen.getByText('Lem could not open this in its own tab'));
     expect(replace).toHaveBeenCalledTimes(1);
     expect(createTab).not.toHaveBeenCalled();
   });
@@ -347,7 +351,7 @@ describe('/tab/<label>: the fragment', () => {
     ]) {
       arrive(hash);
       const { createTab } = page({});
-      await screen.findByText('This link can’t be used');
+      await until(() => screen.getByText('This link can’t be used'));
       expect(createTab).not.toHaveBeenCalled();
       expect(document.querySelector('img[src="x"]')).toBeNull();
       cleanup();
@@ -363,15 +367,15 @@ describe('/tab/<label>: the confirm page', () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab, workspace } = page({ items: [terminal(TRM, HOSTILE.markup)] });
     workspace.copy.set(ALPHA.machine_id, 'off');
-    const card = await screen.findByTestId('own-tab-confirm');
-    await waitFor(() => expect(card.textContent).toContain(HOSTILE.markup));
+    const card = await until(() => screen.getByTestId('own-tab-confirm'));
+    await until(() => expect(card.textContent).toContain(HOSTILE.markup));
     expect(card.textContent).toContain(`Open ${HOSTILE.markup} on alpha in its own tab?`);
     expect(screen.queryByTestId('guest-marker')).toBeNull();
     expect(card.textContent).not.toContain('Shared with you');
     expect(card.querySelector('img')).toBeNull();
     await armed();
     click(openButton());
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(sent(createTab)?.copy).toBe('off');
   });
 
@@ -392,16 +396,14 @@ describe('/tab/<label>: the confirm page', () => {
       shared: [s],
     });
     workspace.copy.set('m_b', 'allow');
-    const card = await screen.findByTestId('own-tab-confirm');
-    await waitFor(() =>
-      expect(screen.getByTestId('own-tab-shared-by').textContent).toContain(HOSTILE.markup),
-    );
+    const card = await until(() => screen.getByTestId('own-tab-confirm'));
+    await until(() => expect(screen.getByTestId('own-tab-shared-by').textContent).toContain(HOSTILE.markup));
     expect(screen.getByTestId('guest-marker').textContent).toBe('Shared with you');
     expect(card.textContent).toContain('Open grafana on alpha in its own tab?');
     expect(card.querySelector('img')).toBeNull();
     await armed();
     click(openButton());
-    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
+    await until(() => expect(createTab).toHaveBeenCalledTimes(1));
     expect(sent(createTab)).toEqual({
       user_id: 'u_1',
       machine_id: 'm_b',
@@ -411,7 +413,7 @@ describe('/tab/<label>: the confirm page', () => {
       open_id: I,
     });
     // A guest's tab gets no grant: exactly the land URL, though this browser never linked m_b.
-    await navigated(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
   });
 
   it.each([
@@ -424,7 +426,7 @@ describe('/tab/<label>: the confirm page', () => {
       resolve: { machine_id: 'm_b', resource, share_id: SHR },
       shared: [share({ id: SHR, machine_id: 'm_b', resource, role, state: 'active', owner_name: 'Bo' })],
     });
-    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe(words));
+    await until(() => expect(screen.getByTestId('own-tab-role').textContent).toBe(words));
     expect(screen.getByTestId('own-tab-confirm').textContent).toContain('Shared by Bo');
   });
 
@@ -447,7 +449,7 @@ describe('/tab/<label>: the confirm page', () => {
         }),
       ],
     });
-    const by = await screen.findByTestId('own-tab-shared-by');
+    const by = await until(() => screen.getByTestId('own-tab-shared-by'));
     const card = screen.getByTestId('own-tab-confirm');
     for (const [where, text] of [
       [by, owner],
@@ -464,7 +466,7 @@ describe('/tab/<label>: the confirm page', () => {
   it('a guest’s Open waits for the share; a share no longer listed is never opened', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({ resolve: { machine_id: 'm_b', resource: APP, share_id: SHR }, shared: [] });
-    await screen.findByTestId('own-tab-share-gone');
+    await until(() => screen.getByTestId('own-tab-share-gone'));
     await armed();
     expect(openButton().getAttribute('aria-disabled')).toBe('true');
     click(openButton());
@@ -481,7 +483,7 @@ describe('/tab/<label>: the confirm page', () => {
       resolve: { machine_id: 'm_b', resource: TRM, share_id: SHR },
       shared: shares,
     });
-    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
+    await until(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
     await armed();
     expect(openButton().getAttribute('aria-disabled')).toBe('false');
     shares[0] = { ...shares[0], role: 'terminal.typist' } as (typeof shares)[number];
@@ -502,7 +504,7 @@ describe('/tab/<label>: the confirm page', () => {
       resolve: { machine_id: 'm_b', resource: TRM, share_id: SHR },
       shared: shares,
     });
-    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
+    await until(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
     await armed();
     // Pressed on Open while armed; the role changes before the release.
     fireEvent.pointerDown(openButton());
@@ -540,7 +542,7 @@ describe('/tab/<label>: the confirm page', () => {
     });
     await act(() => sharing.refresh('shared'));
     release();
-    await waitFor(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
+    await until(() => expect(screen.getByTestId('own-tab-role').textContent).toBe('View only'));
     await armed();
     expect(listShared).toHaveBeenCalledTimes(2);
     expect(openButton().getAttribute('aria-disabled')).toBe('true');
@@ -552,14 +554,14 @@ describe('/tab/<label>: the confirm page', () => {
   it('the confirm page names the Lem account signed in', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     page({});
-    const line = await screen.findByTestId('own-tab-account');
+    const line = await until(() => screen.getByTestId('own-tab-account'));
     expect(line.textContent).toBe('Signed in as Ada.');
   });
 
   it('Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     // Focus restarts the wait: a slow run may have armed it since it showed.
     fireEvent.focus(window);
     click(openButton());
@@ -580,14 +582,14 @@ describe('/tab/<label>: the confirm page', () => {
     const btn = openButton();
     click(btn);
     click(btn);
-    await navigated(() => expect(replace).toHaveBeenCalledTimes(1));
+    await until(() => expect(replace).toHaveBeenCalledTimes(1));
     expect(createTab).toHaveBeenCalledTimes(1);
   });
 
   it('the page losing the focus disarms Open', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     await armed();
     vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     fireEvent.blur(window);
@@ -605,7 +607,7 @@ describe('/tab/<label>: the confirm page', () => {
   it('Open takes nothing 1.0 s after the page shows or gets the focus, and arms when it stops saying Not ready yet', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     const said = () => openButton().querySelector('[data-said]')?.getAttribute('data-said');
     for (const restart of [() => {}, () => fireEvent.focus(window)]) {
       restart();
@@ -627,14 +629,14 @@ describe('/tab/<label>: the confirm page', () => {
   it('Enter on Open, once armed, opens', async () => {
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     await armed();
     const btn = openButton();
     btn.focus();
     fireEvent.keyDown(btn, { key: 'Enter' });
     fireEvent.click(btn, { detail: 0 });
-    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(createTab).toHaveBeenCalledTimes(1));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
   });
 
   it('a land URL for anything but this label’s land page and this i is not navigated to', async () => {
@@ -646,7 +648,7 @@ describe('/tab/<label>: the confirm page', () => {
       const w = writeIntent(localStorage, LABEL, 'u_1');
       arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
       const { createTab } = page({ url });
-      await screen.findByText('Lem answered an unexpected address.');
+      await until(() => screen.getByText('Lem answered an unexpected address.'));
       expect(createTab).toHaveBeenCalledTimes(1);
       cleanup();
       resetTabOpen();
@@ -662,7 +664,7 @@ describe('/tab/<label>: the confirm page', () => {
         throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
       },
     });
-    await screen.findByRole('heading', { name: 'Page not found' });
+    await until(() => screen.getByRole('heading', { name: 'Page not found' }));
     expect(replace).not.toHaveBeenCalled();
   });
 });
@@ -681,7 +683,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({ device });
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     const url = String(replace.mock.calls[0]?.[0]);
     expect(url.startsWith(`${LAND}&`)).toBe(true);
     const f = fragmentOf(url);
@@ -717,7 +719,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({ device });
-    const card = await screen.findByTestId('own-tab-unlinked');
+    const card = await until(() => screen.getByTestId('own-tab-unlinked'));
     expect(screen.getByRole('heading', { name: UNLINKED_TEXT })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Link this machine' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Use another browser' })).toBeTruthy();
@@ -726,7 +728,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     await act(() => device.setPin(ALPHA.machine_id, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }));
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(createTab).toHaveBeenCalledTimes(1);
   });
 
@@ -734,14 +736,14 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     const device = linked([]);
     arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({ device });
-    await screen.findByTestId('own-tab-unlinked');
+    await until(() => screen.getByTestId('own-tab-unlinked'));
     expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
     await act(() => device.setPin(ALPHA.machine_id, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }));
-    await screen.findByTestId('own-tab-confirm');
+    await until(() => screen.getByTestId('own-tab-confirm'));
     expect(createTab).not.toHaveBeenCalled();
     await armed();
     click(openButton());
-    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await until(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
   });
 
   it('a page served with another origin suffix than this browser pinned: no tab, no delegation', async () => {
@@ -749,7 +751,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({ device });
-    await screen.findByText(KEY_FAILED_TEXT);
+    await until(() => screen.getByText(KEY_FAILED_TEXT));
     await act(async () => {});
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
@@ -759,7 +761,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({ device: null });
-    await screen.findByTestId('own-tab-unlinked');
+    await until(() => screen.getByTestId('own-tab-unlinked'));
     await act(async () => {});
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();

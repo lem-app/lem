@@ -86,11 +86,55 @@ export async function hostOffer(
 export type Bare<T> = T extends unknown ? Omit<T, 'v' | 'id'> : never;
 
 export const BUILD = '0123456789ab';
+
+// The offer's check, the proof and the certificate are WebCrypto's, which completes on the real
+// event loop in its own time: a fake tick does not wait for it, and a fixed few real turns are
+// outlasted on a loaded runner. So the calls are counted, and flush waits on the real clock until
+// none is left running. One count for the worker: a file that loads this module again finds the
+// calls already counted.
+const realTimeout = globalThis.setTimeout;
+const COUNT = Symbol.for('lem.test.webcrypto.running');
+const counted = globalThis as unknown as Record<typeof COUNT, { n: number } | undefined>;
+const running =
+  counted[COUNT] ??
+  (() => {
+    const c = { n: 0 };
+    counted[COUNT] = c;
+    const subtle = crypto.subtle as unknown as Partial<Record<string, (...a: unknown[]) => Promise<unknown>>>;
+    for (const k of [
+      'sign',
+      'verify',
+      'digest',
+      'generateKey',
+      'importKey',
+      'exportKey',
+      'deriveBits',
+      'deriveKey',
+      'encrypt',
+      'decrypt',
+      'wrapKey',
+      'unwrapKey',
+    ]) {
+      const f = subtle[k];
+      if (f === undefined) continue;
+      subtle[k] = (...a: unknown[]) => {
+        c.n++;
+        return f.apply(crypto.subtle, a).finally(() => c.n--);
+      };
+    }
+    return c;
+  })();
+const cryptoIdle = async () => {
+  for (let i = 0; i < 2000 && running.n > 0; i++) await new Promise((r) => realTimeout(r, 5));
+  if (running.n > 0) throw new Error('WebCrypto still running after 10 s');
+};
+// The fake clock moves exactly 30 ticks, as ever; between them, real time for WebCrypto to finish.
 export const flush = async () => {
   for (let i = 0; i < 30; i++) {
     // A zero-delay timer set inside a fake tick is due 1 ms later.
     if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1);
     else await new Promise((r) => setTimeout(r, 0));
+    await cryptoIdle();
   }
 };
 export const hex = (b: Uint8Array) =>
