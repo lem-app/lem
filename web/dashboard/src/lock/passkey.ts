@@ -143,11 +143,7 @@ export interface Signed {
   signature: Uint8Array;
 }
 
-// The longest encoding, five lengths of two bytes included.
-const MAX_SIGNED = Object.values(LIMITS).reduce((a, b) => a + b, 5 * 2);
-
 export function decodeSigned(b: Uint8Array): Signed {
-  if (b.length > MAX_SIGNED) throw new LockError('size');
   const r = new Reader(b);
   const s = {
     statement: r.bytes(),

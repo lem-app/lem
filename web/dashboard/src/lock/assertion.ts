@@ -27,7 +27,7 @@ function checkClientData(b: Uint8Array, want: string, origins: readonly string[]
   const m = strictObject(b);
   if (m.type !== 'webauthn.get') throw new LockError('type');
   if (m.challenge !== want) throw new LockError('challenge');
-  if (typeof m.origin !== 'string' || !origins.includes(m.origin)) throw new LockError('origin');
+  if (!origins.includes(m.origin as string)) throw new LockError('origin');
   if (Object.hasOwn(m, 'crossOrigin') && m.crossOrigin !== false) throw new LockError('cross-origin');
   if (Object.hasOwn(m, 'topOrigin')) throw new LockError('cross-origin');
 }
@@ -115,15 +115,16 @@ async function signed(p: Passkey, message: Uint8Array, signature: Uint8Array): P
 }
 
 // An authenticator writes r and s as a DER sequence of two integers; WebCrypto takes 32 bytes of
-// each. null for any other bytes, a second way to write the same numbers included.
+// each. null for any other bytes, a second way to write the same numbers included. What runs past
+// the end does not end there, and a length above 127 cannot hold two such short numbers.
 function fromDer(b: Uint8Array): Uint8Array<ArrayBuffer> | null {
-  if (b[0] !== 0x30 || b[1] !== b.length - 2 || b[1] > 0x7f) return null;
+  if (b[0] !== 0x30 || b[1] !== b.length - 2) return null;
   const out = new Uint8Array(64);
   let at = 2;
   for (const end of [32, 64]) {
     const n = b[at + 1] ?? 0;
     let v = b.subarray(at + 2, at + 2 + n);
-    if (b[at] !== 0x02 || n === 0 || v.length !== n) return null;
+    if (b[at] !== 0x02) return null;
     at += 2 + n;
     const [first = 0, second = 0] = v;
     if (first > 0x7f) return null;

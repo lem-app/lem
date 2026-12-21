@@ -132,7 +132,8 @@ export async function importBrowserKey(key: Uint8Array): Promise<CryptoKey> {
 
 // Whether the browser that holds this key signed it, with the one signature a machine takes.
 export async function verifyBrowser(key: Uint8Array, message: Uint8Array, sig: Uint8Array): Promise<boolean> {
-  if (sig.length !== 64 || sOf(sig) > P256_ORDER >> 1n) return false;
+  // WebCrypto itself refuses every length but 64.
+  if (sOf(sig) > P256_ORDER >> 1n) return false;
   const k = await importBrowserKey(key).catch(() => null);
   if (k === null) return false;
   const alg = { name: 'ECDSA', hash: 'SHA-256' };

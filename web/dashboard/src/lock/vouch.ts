@@ -60,6 +60,7 @@ export async function verifyEndorsement(
     if (e instanceof LockError) throw new LockError('not-endorsed');
     throw e;
   }
+  // The machine is of the lock's own account: a browser may well sign for a machine of another one.
   if (m.accountId !== s.accountId) throw new LockError('not-endorsed');
   if (!(await verifyBrowser(browserKey, await endorsementMessage(m, signedPass), sig)))
     throw new LockError('not-endorsed');

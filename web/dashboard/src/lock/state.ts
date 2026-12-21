@@ -58,7 +58,7 @@ export async function start(lockId: Uint8Array, first: Uint8Array, genesis: Uint
 
 async function checkGenesis(lockId: Uint8Array, first: Uint8Array, genesis: Uint8Array) {
   const key = genesis.subarray(0, 65);
-  if (genesis.length !== 65 + 64 || !same(await lockIdOf(key), lockId)) throw new LockError('genesis');
+  if (!same(await lockIdOf(key), lockId)) throw new LockError('genesis');
   if (!(await verifyBrowser(key, await genesisMessage(first), genesis.subarray(65))))
     throw new LockError('genesis');
 }

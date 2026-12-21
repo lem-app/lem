@@ -311,6 +311,12 @@ describe('vouching', () => {
     expect(await check(null, null)).toBe('not-endorsed');
     expect(await check({ machineKey: old, keyVersion: 1 }, blob)).toBe('');
     expect(await check({ machineKey: old, keyVersion: 1 }, null)).toBe('not-endorsed');
+    // An endorsement counts for what it is, not for being there.
+    const over = bytes(good.blob);
+    const later = good.now + 30 * 24 * 60 * 60;
+    expect(await refusal(() => checkMachine(s, m, null, over, later))).toBe('not-endorsed');
+    const another = { ...m, machineKey: bytes(tab.fields.machine_key).slice(), machineId: 'm_other' };
+    expect(await refusal(() => checkMachine(s, another, null, blob, good.now))).toBe('not-endorsed');
     // Another key under the same number, or a number that went back.
     expect(await check({ machineKey: old, keyVersion: 2 }, blob)).toBe('machine-key');
     expect(await check({ machineKey: m.machineKey, keyVersion: 3 }, blob)).toBe('machine-key');

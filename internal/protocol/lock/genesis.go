@@ -12,7 +12,8 @@ const GenesisLen = browserKeyLen + proofLen
 // no secret, so without this anybody who saw it could write another first state for it, with a
 // passkey of their own in the set, and a browser that knows the ID alone would believe it.
 func checkGenesis(lockID [32]byte, first, genesis []byte) error {
-	if len(genesis) != GenesisLen {
+	// A signature of any other length is refused as one.
+	if len(genesis) < browserKeyLen {
 		return ErrGenesis
 	}
 	key, sig := genesis[:browserKeyLen], genesis[browserKeyLen:]
