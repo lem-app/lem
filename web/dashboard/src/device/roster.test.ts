@@ -3,8 +3,10 @@
 
 // @vitest-environment node
 
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import {
+  chainEndsAt,
   chainHashes,
   entryJson,
   entryMessage,
@@ -46,6 +48,16 @@ describe('roster: the shared vectors', () => {
   for (const c of R.chain_refused) {
     it(`refused chain ${c.id}`, async () => {
       await expect(verifyRoster(c.entries_json)).rejects.toBeInstanceOf(RosterError);
+    });
+  }
+
+  it('every offer-head case is read', () => {
+    expect(R.offer_head.length).toBeGreaterThanOrEqual(5);
+  });
+  for (const c of R.offer_head) {
+    it(`an offer's roster against the head its hp covers: ${c.id}`, async () => {
+      const rh = encodeBase64Url(fromHex(c.roster_head_hex));
+      expect(await chainEndsAt(c.entries_json, c.roster_seq, rh)).toBe(c.ok);
     });
   }
 

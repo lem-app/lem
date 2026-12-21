@@ -6,6 +6,7 @@ package protocol
 import (
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -422,6 +423,19 @@ func (p *PinnedRoster) RosterHead() (RosterHead, bool) {
 }
 
 // The chain and its head, read together: an offer signs the head of the very chain it carries.
+// ChainEndsAt says whether an offer's roster ends at the head its hp covers: its last entry has
+// that sequence and hash. Each entry's hash covers the ones before it through prev, which the
+// chain's own verification checks; this is read before that, so a chain put in place of the signed
+// one is refused as a changed message, never judged as a roster.
+func ChainEndsAt(entries []RosterEntry, seq uint32, head [32]byte) bool {
+	if len(entries) == 0 {
+		return false
+	}
+	last := entries[len(entries)-1]
+	h, err := last.Hash()
+	return err == nil && last.Seq == seq && subtle.ConstantTimeCompare(h[:], head[:]) == 1
+}
+
 func (p *PinnedRoster) Snapshot() ([]RosterEntry, RosterHead, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

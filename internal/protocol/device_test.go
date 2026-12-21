@@ -40,6 +40,13 @@ type deviceVectors struct {
 			ID      string   `json:"id"`
 			Entries []string `json:"entries_json"`
 		} `json:"chain_refused"`
+		OfferHead []struct {
+			ID        string   `json:"id"`
+			Entries   []string `json:"entries_json"`
+			RosterSeq uint32   `json:"roster_seq"`
+			Head      string   `json:"roster_head_hex"`
+			OK        bool     `json:"ok"`
+		} `json:"offer_head"`
 	} `json:"roster"`
 	Proofs []struct {
 		ID         string `json:"id"`
@@ -218,6 +225,21 @@ func TestRosterVectors(t *testing.T) {
 	}
 	if _, err := VerifyRoster(nil); err == nil {
 		t.Error("an empty roster accepted")
+	}
+	if len(v.Roster.OfferHead) < 5 {
+		t.Fatalf("%d offer-head cases", len(v.Roster.OfferHead))
+	}
+	for _, c := range v.Roster.OfferHead {
+		entries := make([]RosterEntry, len(c.Entries))
+		for i, raw := range c.Entries {
+			var err error
+			if entries[i], err = ParseRosterEntry([]byte(raw)); err != nil {
+				t.Fatalf("offer head %s: %v", c.ID, err)
+			}
+		}
+		if got := ChainEndsAt(entries, c.RosterSeq, [32]byte(unhex(t, c.Head))); got != c.OK {
+			t.Errorf("offer head %s: ends at the signed head %v, want %v", c.ID, got, c.OK)
+		}
 	}
 	for name, doc := range map[string]string{
 		"unknown member": v.Roster.Entry[:len(v.Roster.Entry)-1] + `,"x":1}`,

@@ -656,6 +656,18 @@ func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, e
 	if err != nil {
 		return protocol.Fingerprint{}, fmt.Errorf("host identity check failed: %w", err)
 	}
+	// As the page: a roster the offer carries is taken only when it ends at the head hp covers.
+	if len(offer.RC) > 0 {
+		raws := make([]json.RawMessage, len(offer.RC))
+		for i, e := range offer.RC {
+			raws[i] = json.RawMessage(e)
+		}
+		entries, err := protocol.ParseRoster(raws)
+		head, herr := protocol.DecodeBase64URL(offer.RH)
+		if err != nil || herr != nil || len(head) != 32 || offer.RS == nil || !protocol.ChainEndsAt(entries, *offer.RS, [32]byte(head)) {
+			return protocol.Fingerprint{}, fmt.Errorf("the offer's roster does not end at the head it signed")
+		}
+	}
 	return fpH, nil
 }
 

@@ -53,6 +53,18 @@ type rosterCase struct {
 	// The second entry: the first browser adds other_device.
 	Add          rosterAdd     `json:"add"`
 	ChainRefused []chainRefuse `json:"chain_refused"`
+	// The roster an offer carries (rc) against the head its hp covers (rs, rh): judged only when it
+	// ends there, and otherwise refused as a changed message, however validly signed.
+	OfferHead []offerHeadCase `json:"offer_head"`
+}
+
+type offerHeadCase struct {
+	ID        string   `json:"id"`
+	Note      string   `json:"note"`
+	Entries   []string `json:"entries_json"`
+	RosterSeq uint32   `json:"roster_seq"`
+	Head      string   `json:"roster_head_hex"`
+	OK        bool     `json:"ok"`
 }
 
 type rosterAdd struct {
@@ -320,6 +332,16 @@ func deviceVectors() (*deviceFile, error) {
 		chainRefuse{ID: "no-first-entry", Note: "a chain starts at its first entry", Entries: []string{addJSON}},
 		chainRefuse{ID: "first-entry-twice", Note: "", Entries: []string{entry, entry}},
 		chainRefuse{ID: "empty", Note: "", Entries: []string{}})
+	two := []string{entry, addJSON}
+	f.Roster.OfferHead = []offerHeadCase{
+		{ID: "ends-at-the-signed-head", Entries: two, RosterSeq: 1, Head: hx(head1[:]), OK: true},
+		{ID: "one-entry-at-the-signed-head", Entries: []string{entry}, RosterSeq: 0, Head: hx(head[:]), OK: true},
+		{ID: "swapped-for-a-shorter-chain", Note: "a validly signed chain that stops before the signed head", Entries: []string{entry}, RosterSeq: 1, Head: hx(head1[:])},
+		{ID: "swapped-for-a-longer-chain", Note: "a validly signed chain that goes past the signed head", Entries: two, RosterSeq: 0, Head: hx(head[:])},
+		{ID: "the-signed-sequence-another-hash", Entries: two, RosterSeq: 1, Head: hx(head[:])},
+		{ID: "the-signed-hash-another-sequence", Entries: two, RosterSeq: 0, Head: hx(head1[:])},
+		{ID: "no-entries", Entries: []string{}, RosterSeq: 0, Head: hx(head[:])},
+	}
 
 	permit := baseConnToken()
 	type in struct {

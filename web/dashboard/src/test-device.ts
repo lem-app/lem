@@ -50,6 +50,13 @@ export const deviceVectors = JSON.parse(
     refused: { id: string; entry_json: string }[];
     add: { entry_json: string; message_hex: string; sig_hex: string; hash_hex: string };
     chain_refused: { id: string; entries_json: string[] }[];
+    offer_head: {
+      id: string;
+      entries_json: string[];
+      roster_seq: number;
+      roster_head_hex: string;
+      ok: boolean;
+    }[];
   };
   proofs: Proof[];
   delegation: Delegation;
