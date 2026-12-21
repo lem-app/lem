@@ -423,6 +423,25 @@ export interface WorkspacePutResponse {
   revision: number;
 }
 
+// The account's roster as the control plane keeps it: entries it cannot forge and does not read.
+export interface RosterResponse {
+  version: number;
+  entries?: string[];
+}
+
+export interface RosterPutResponse {
+  version: number;
+}
+
+export interface RosterConflict {
+  type: 'about:blank';
+  title: string;
+  status: 409;
+  code: 'conflict';
+  version: number;
+  entries?: string[];
+}
+
 export interface WorkspaceConflict {
   type: 'about:blank';
   title: string;
@@ -505,6 +524,9 @@ export interface HttpBodies {
   'workspace.response': WorkspaceResponse;
   'workspace.put.response': WorkspacePutResponse;
   'workspace.conflict': WorkspaceConflict;
+  'roster.response': RosterResponse;
+  'roster.put.response': RosterPutResponse;
+  'roster.conflict': RosterConflict;
   'share.create.response': ShareCreateResponse;
   'share.response': ShareResponse;
   'share.list.response': ShareListResponse;

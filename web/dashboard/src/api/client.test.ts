@@ -52,6 +52,8 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   relayUsage: (a) => a.relayUsage(),
   workspace: (a) => a.workspace(),
   putWorkspace: (a) => a.putWorkspace('u_1', 0, EMPTY),
+  roster: (a) => a.roster(),
+  putRoster: (a) => a.putRoster(0, ['{"seq":0}']),
   shares: (a) => a.shares(),
   createShare: (a) =>
     a.createShare({ machine_id: 'm_1', resource: TRM, role: 'terminal.viewer', email: 'b@example.com' }),

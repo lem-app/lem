@@ -668,7 +668,7 @@ export class LinkFlow {
     let id: Identity;
     let machines: PinnedMachine[];
     try {
-      id = await this.device.addBrowser(p.hello.sig, p.hello.box);
+      id = await this.device.addBrowser(p.hello.sig, p.hello.box, p.hello.name);
       machines = [...(await this.device.allPins())].map(([machine_id, pin]) => ({ machine_id, ...pin }));
     } catch {
       this.end({ s: 'failed', text: LINK_TEXT.addFailed });
@@ -1090,7 +1090,7 @@ export class JoinFlow {
     try {
       k = await linkKeys(rid, secret);
       const id = await this.device.identity();
-      keys = concat([id.pub, ZERO65]);
+      keys = concat([id.pub, id.boxPub]);
       self = id.dk;
       const hello = await buildBrowserHello(k, rid, keys, this.device.name, nonce);
       await this.api.sendLinkHello(ridText, {

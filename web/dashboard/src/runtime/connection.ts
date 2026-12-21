@@ -182,6 +182,8 @@ export const KEY_FAILED_TEXT = "This browser couldn't use its key. Reload the pa
 export const ROSTER_TEXT = {
   foreign: 'This machine is linked to a different set of browsers. Nothing was sent to it.',
   fork: 'Roster conflict: this machine and this browser hold different lists of browsers. Nothing was sent to it.',
+  removed: 'This browser was removed from your account.',
+  gap: "This machine's list of browsers is too old to check against this browser's. Run lem approve --replace on it.",
 } as const;
 export const IDENTITY_TEXT = "This machine's key does not match the one this browser linked. Link it again.";
 // An offer whose roster is not the one the machine signed for: changed on the way, so nothing of it
@@ -1051,8 +1053,11 @@ export class ResourceConnection {
         }
         if (a !== this.attempt || a.restart !== r || r.offerSent) return true;
         if (same && a.fpH !== null) {
-          // Signed again: the engine takes a restart's answer only with a proof of its own.
-          const proof = await this.prove(a, a.fpH).catch(() => null);
+          // Signed again, under the machine's head or a later one: the engine takes a restart's
+          // answer only with a proof of its own, and under no head older than the one it holds.
+          const fp = a.fpH;
+          const rcOk = m.rc === undefined || (await chainEndsAt(m.rc, m.rs, m.rh));
+          const proof = rcOk ? await this.prove(a, fp, m.rc).catch(() => null) : null;
           if (a !== this.attempt || a.restart !== r || r.offerSent) return true;
           r.proof = proof;
           same = proof !== null;

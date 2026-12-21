@@ -3,13 +3,14 @@
 
 // @vitest-environment node
 
-import { decodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
+import { accountKeys } from './account';
 import { describe, expect, it } from 'vitest';
 import { concat, deviceProofMessage, keyFingerprint, rosterGenesisMessage, sha256 } from './codec';
 import { AlreadySetUp, Device, OriginRefused, genesisEntry, ROSTER_LOCK, SIG } from './device';
-import { verifyRoster } from './roster';
+import { entryMessage, parseEntry, verifyRoster } from './roster';
 import { MemoryDeviceStore, type StoredChain } from './store';
-import { branch, deviceVectors, fakeLocks, fromHex, must, newPub, toHex } from '@/test-device';
+import { account, branch, deviceVectors, fakeLocks, fromHex, must, newPub, toHex } from '@/test-device';
 import { ZERO65 } from './codec';
 
 const importPub = (raw: Uint8Array) =>
@@ -80,16 +81,33 @@ describe('Device: this browser’s key', () => {
     const d = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
     const id = await d.identity();
     const e = JSON.parse(id.entries[0] ?? '') as Record<string, unknown> & {
-      device: { sig: string };
+      device: { sig: string; box: string };
+      boxes: { to: string }[];
       sig: string;
     };
-    expect(Object.keys(e)).toEqual(['root', 'seq', 'prev', 'op', 'device', 'epoch', 'boxes', 'by', 'sig']);
-    expect(e).toMatchObject({ seq: 0, op: 'add', epoch: 0, boxes: [] });
+    expect(Object.keys(e)).toEqual([
+      'root',
+      'seq',
+      'prev',
+      'op',
+      'device',
+      'epoch',
+      'boxes',
+      'by',
+      'note',
+      'sig',
+    ]);
+    expect(e).toMatchObject({ seq: 0, op: 'add', epoch: 0 });
     expect(decodeBase64Url(e.device.sig)).toEqual(id.pub);
-    const m = rosterGenesisMessage(id.root, id.pub, id.dk);
+    expect(decodeBase64Url(e.device.box)).toEqual(id.boxPub);
+    // The account's first key, boxed to this browser alone, opens here.
+    expect(e.boxes.map((b) => b.to)).toEqual([encodeBase64Url(id.dk)]);
+    expect((await accountKeys(id.entries, id)).size).toBe(1);
+    const m = await entryMessage(parseEntry(must(id.entries[0])));
     const sig = decodeBase64Url(e.sig);
     expect(await crypto.subtle.verify(SIG, id.keys.publicKey, sig, m)).toBe(true);
     expect(toHex(id.head)).toBe(toHex(await sha256(concat([m, sig]))));
+    expect(toHex((await verifyRoster(id.entries)).hash)).toBe(toHex(id.head));
   });
 
   it('two tabs signing in at once make one key and one roster: under the lock', async () => {
@@ -357,5 +375,127 @@ describe('Device: joining another roster takes nothing from a browser that is se
     );
     expect(await joining.pin('m_1')).toEqual(MINE);
     expect(await joining.pin('m_2')).toEqual(THEIRS);
+  });
+});
+
+describe('Device: removing a browser', () => {
+  it('a new epoch whose key is boxed to the browsers that stay; the removed one learns it was removed and writes nothing', async () => {
+    const { a, b, aid, bid, slot } = await account();
+    expect((await accountKeys(bid.entries, bid)).size).toBe(1);
+    const after = await a.removeBrowser(bid.dk);
+    const head = await verifyRoster(after.entries);
+    expect(head.epoch).toBe(1);
+    expect(head.members.map((m) => toHex(m.dk))).toEqual([toHex(aid.dk)]);
+    expect([...(await accountKeys(after.entries, after)).keys()]).toEqual([0, 1]);
+    expect(slot.entries).toEqual(after.entries);
+    // The removed browser takes the removal from the slot, and opens no key of the new epoch.
+    expect(await b.sync()).toBe('removed');
+    const gone = await b.current();
+    expect([...(await accountKeys(gone.entries, gone)).keys()]).toEqual([0]);
+    await expect(b.addBrowser(await newPub(), ZERO65)).rejects.toThrow();
+    await expect(b.removeBrowser(aid.dk)).rejects.toThrow();
+    expect(slot.entries).toEqual(after.entries);
+  });
+
+  it('the last browser stays on the roster', async () => {
+    const d = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
+    const id = await d.identity();
+    await expect(d.removeBrowser(id.dk)).rejects.toThrow();
+  });
+
+  it('forget: removes itself while another browser stays, then its key; the last browser says it stays listed', async () => {
+    const { a, b, bStore, slot, bid } = await account();
+    expect(await b.forget()).toBe('removed');
+    expect(bStore.ids.size).toBe(0);
+    expect((await verifyRoster(slot.entries)).members.some((m) => toHex(m.dk) === toHex(bid.dk))).toBe(false);
+    await expect(b.identity()).rejects.toThrow();
+    expect(await a.sync()).toBe('ok');
+    const aStore = new MemoryDeviceStore();
+    const only = new Device('u_1', aStore, { suffix: 'u.lem.test', locks: null });
+    await only.identity();
+    expect(await only.forget()).toBe('kept');
+    expect(aStore.ids.size).toBe(0);
+  });
+
+  it('checkpoints every 32 entries, and a holder keeps at most 64, from a checkpoint', async () => {
+    const d = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
+    await d.identity();
+    let id = await d.current();
+    while (id.seq < 70) {
+      const pub = await newPub();
+      await d.addBrowser(pub, ZERO65);
+      id = await d.removeBrowser(await sha256(pub));
+    }
+    expect(id.entries.length).toBeLessThanOrEqual(64);
+    const first = parseEntry(must(id.entries[0]));
+    expect(first.op).toBe('checkpoint');
+    expect(first.seq % 32).toBe(0);
+    expect(
+      id.entries
+        .map((t) => parseEntry(t))
+        .filter((e) => e.op === 'checkpoint')
+        .map((e) => e.seq % 32),
+    ).toEqual([0, 0]);
+    expect(toHex((await verifyRoster(id.entries)).hash)).toBe(toHex(id.head));
+  }, 120_000);
+});
+
+describe('Device: the account roster between browsers', () => {
+  it("another browser's add and machine are notices at its next load, from the roster: who, what, when; its own are not", async () => {
+    const { a, b } = await account();
+    const c = await newPub();
+    await a.addBrowser(c, ZERO65, 'Chrome on macOS');
+    const mpub = encodeBase64Url(new Uint8Array(32).fill(7));
+    await a.pinMachine('m_9', { pub: mpub, key_version: 1, hostname: 'workstation' });
+    expect(await a.notices()).toEqual([]);
+    expect(await b.sync()).toBe('ok');
+    const n = await b.notices();
+    expect(n.map((x) => [x.op, x.name, x.by, x.removable])).toEqual([
+      ['add', 'Chrome on macOS', 'Firefox on Linux', true],
+      ['machine', 'workstation', 'Firefox on Linux', true],
+    ]);
+    expect(n[0]?.subject).toBe(keyFingerprint(await sha256(c)));
+    expect(typeof n[0]?.at).toBe('number');
+    // The machine a member pinned is pinned here: the member's signed word.
+    expect(await b.pin('m_9')).toEqual({ pub: mpub, key_version: 1, hostname: 'workstation' });
+    await b.acknowledge(must(n.at(-1)).seq);
+    expect(await b.notices()).toEqual([]);
+    // The browsers, this one first, each with who added it.
+    const rows = await b.browsers();
+    expect(rows.map((r) => [r.me, r.name, r.addedBy])).toEqual([
+      [true, 'Safari on iPhone', 'Firefox on Linux'],
+      [false, 'Firefox on Linux', null],
+      [false, 'Chrome on macOS', 'Firefox on Linux'],
+    ]);
+  });
+
+  it('a slot that replays an older roster takes nothing back; one that does not check is written over', async () => {
+    const { a, b, bid, slot } = await account();
+    const before = [...slot.entries];
+    const after = await a.removeBrowser(bid.dk);
+    slot.entries = before;
+    expect(await a.sync()).toBe('ok');
+    expect((await a.current()).entries).toEqual(after.entries);
+    expect(slot.entries).toEqual(after.entries);
+    slot.entries = before;
+    expect(await b.sync()).toBe('ok');
+    slot.entries = [must(before[0]).replace('"seq":0', '"seq":1')];
+    expect(await a.sync()).toBe('ok');
+    expect(slot.entries).toEqual(after.entries);
+  });
+
+  it('an honest longer roster is taken; two rosters from one entry are a conflict, and nothing more is written', async () => {
+    const { a, b, aStore, slot } = await account();
+    const other = await branch(aStore).addBrowser(await newPub(), ZERO65);
+    await a.addBrowser(await newPub(), ZERO65);
+    expect(await b.sync()).toBe('ok');
+    expect((await b.current()).entries).toEqual(slot.entries);
+    // The control plane shows another roster grown from the same entry.
+    const held = [...slot.entries];
+    slot.entries = other.entries;
+    expect(await a.sync()).toBe('fork');
+    expect(a.rosterState()).toBe('fork');
+    await expect(a.addBrowser(await newPub(), ZERO65)).rejects.toThrow('roster conflict');
+    expect((await a.current()).entries).toEqual(held);
   });
 });

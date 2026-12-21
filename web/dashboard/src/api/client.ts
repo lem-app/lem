@@ -29,6 +29,7 @@ import type {
   TabResolveResponse,
   WorkspaceResponse,
   WorkspaceState,
+  RosterResponse,
 } from './types';
 
 export class ProblemError extends Error {
@@ -45,6 +46,9 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 export type WorkspacePut =
   | { kind: 'stored'; revision: number }
   | { kind: 'conflict'; userId: string; revision: number; state: WorkspaceState };
+
+export type RosterPut =
+  { kind: 'stored'; version: number } | { kind: 'conflict'; version: number; entries: string[] };
 
 export interface Api {
   me(): Promise<MeResponse | null>;
@@ -64,6 +68,9 @@ export interface Api {
   // keepalive request in flight: workspace-sync keeps one write in flight and checks the 32 KiB
   // cap.
   putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
+  roster(): Promise<RosterResponse>;
+  // Written only over version: a conflict returns what is stored instead.
+  putRoster(version: number, entries: string[]): Promise<RosterPut>;
 
   // With sharing off every one of these is the uniform not_found an unknown path gets.
 
@@ -321,6 +328,39 @@ export class HttpApi implements Api {
       throw new Error(`unexpected ${res.status} from /v1/workspace`);
     }
     if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from /v1/workspace`);
+    throw this.refused(problem);
+  }
+
+  async roster(): Promise<RosterResponse> {
+    return must(await this.call('GET', '/v1/roster', 'roster.response', 200));
+  }
+
+  async putRoster(version: number, entries: string[]): Promise<RosterPut> {
+    const res = await this.fetch('/v1/roster', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: this.headers('/v1/roster', {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      }),
+      body: encodeHttp('roster.put.request', { version, entries }),
+    });
+    const text = await res.text();
+    if (text.length > MAX_BODY) throw new Error('response too large');
+    if (res.status === 200)
+      return { kind: 'stored', version: decodeHttp('roster.put.response', text).version };
+    if (res.status === 409) {
+      const c = decodeHttp('roster.conflict', text);
+      return { kind: 'conflict', version: c.version, entries: c.entries ?? [] };
+    }
+    let problem: Problem;
+    try {
+      problem = decodeHttp('problem', text);
+    } catch {
+      throw new Error(`unexpected ${res.status} from /v1/roster`);
+    }
+    if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from /v1/roster`);
     throw this.refused(problem);
   }
 

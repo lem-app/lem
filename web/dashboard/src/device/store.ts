@@ -4,7 +4,7 @@
 // This browser's signing key, its roster and the machine keys it pinned, per user, at the
 // dashboard's origin. The private key is kept as the CryptoKey object, never as bytes: nothing,
 // this page's own script included, can export it. Sign-out leaves this database alone, so the
-// browser stays linked; only removing the browser from the account would take it.
+// browser stays linked; only "Sign out and forget this browser" takes it.
 
 export const DB_NAME = 'lem-device';
 
@@ -19,6 +19,11 @@ export interface StoredChain {
 
 export interface StoredIdentity extends StoredChain {
   keys: CryptoKeyPair;
+  // ECDH P-256, made with the signing key and as unexportable: what the account key is boxed to.
+  // Absent for a browser set up before box keys, which is on the roster with a zero box key.
+  box?: CryptoKeyPair;
+  // The highest roster sequence whose notices the person has seen here.
+  ack?: number;
   // The origin suffix every frame and tab origin of this browser is made under, pinned with the
   // key: the page states its suffix as data its server put there, so the suffix the key was made
   // with, or the one a browser that added this one sealed to it, is the one believed. Empty when a
@@ -59,6 +64,21 @@ export interface DeviceStore {
   setPin(userId: string, machineId: string, pin: MachinePin): Promise<void>;
   // Stores the pin only where this machine has none: false, and nothing written, otherwise.
   addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean>;
+  // Raises the seen mark; never lowers it.
+  acknowledge(userId: string, seq: number): Promise<void>;
+  // This browser's key, roster and pins for the user: gone, as a browser never set up.
+  forget(userId: string): Promise<void>;
+}
+
+// What a chain's replacement keeps of the record: everything but the chain.
+function withChain(had: StoredIdentity, to: StoredChain): StoredIdentity {
+  return {
+    keys: had.keys,
+    suffix: had.suffix,
+    ...(had.box === undefined ? {} : { box: had.box }),
+    ...(had.ack === undefined ? {} : { ack: had.ack }),
+    ...copyChain(to),
+  };
 }
 
 export class MemoryDeviceStore implements DeviceStore {
@@ -77,8 +97,18 @@ export class MemoryDeviceStore implements DeviceStore {
   replaceChain(userId: string, from: Uint8Array, to: StoredChain): Promise<boolean> {
     const had = this.ids.get(userId);
     if (had === undefined || !sameBytes(had.head, from)) return Promise.resolve(false);
-    this.ids.set(userId, { keys: had.keys, suffix: had.suffix, ...copyChain(to) });
+    this.ids.set(userId, withChain(had, to));
     return Promise.resolve(true);
+  }
+  acknowledge(userId: string, seq: number): Promise<void> {
+    const had = this.ids.get(userId);
+    if (had !== undefined && (had.ack ?? -1) < seq) this.ids.set(userId, { ...had, ack: seq });
+    return Promise.resolve();
+  }
+  forget(userId: string): Promise<void> {
+    this.ids.delete(userId);
+    this.pinned.delete(userId);
+    return Promise.resolve();
   }
   pins(userId: string): Promise<Map<string, MachinePin>> {
     return Promise.resolve(new Map(this.pinned.get(userId)));
@@ -176,12 +206,28 @@ export class IdbDeviceStore implements DeviceStore {
     const s = tx.objectStore(IDENTITY);
     const had = current((await req(s.get(userId))) as StoredIdentity | OneEntryIdentity | undefined);
     const ok = had !== null && sameBytes(had.head, from);
-    if (ok) {
-      const row: StoredIdentity = { keys: had.keys, suffix: had.suffix, ...copyChain(to) };
-      s.put(row, userId);
-    }
+    if (ok) s.put(withChain(had, to), userId);
     await done(tx);
     return ok;
+  }
+
+  async acknowledge(userId: string, seq: number): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(IDENTITY, 'readwrite');
+    const s = tx.objectStore(IDENTITY);
+    const had = current((await req(s.get(userId))) as StoredIdentity | OneEntryIdentity | undefined);
+    if (had !== null && (had.ack ?? -1) < seq) s.put({ ...had, ack: seq }, userId);
+    await done(tx);
+  }
+
+  // One transaction over both stores: no page sees the key gone and the pins still there.
+  async forget(userId: string): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction([IDENTITY, PINS], 'readwrite');
+    tx.objectStore(IDENTITY).delete(userId);
+    const pins = tx.objectStore(PINS);
+    for (const k of (await req(pins.index('user').getAllKeys(userId))) as IDBValidKey[]) pins.delete(k);
+    await done(tx);
   }
 
   async pins(userId: string): Promise<Map<string, MachinePin>> {

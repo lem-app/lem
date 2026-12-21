@@ -12,7 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { LinkHello } from '@/api/types';
-import { ascii, concat, sha256 } from './codec';
+import { ascii, concat, sha256, u32 } from './codec';
 import { Device } from './device';
 import {
   buildBrowserHello,
@@ -252,13 +252,19 @@ describe('LinkFlow: linking a machine from this page', () => {
       rid,
       fromHex(L.machine.keys_hex),
       id.root,
-      new Uint8Array(4),
+      u32(id.seq),
       id.head,
       id.dk,
       await sha256(sealed),
     ]);
     const k = await linkKeys(rid, secret);
     expect(await crypto.subtle.verify('HMAC', k.mac, decodeBase64Url(reply.mac), msg)).toBe(true);
+    // The pin is on the roster, for the account's other browsers to take and be told of.
+    expect(id.seq).toBe(1);
+    expect(JSON.parse(must(id.entries[1])) as { op: string }).toMatchObject({
+      op: 'machine',
+      machine: { id: L.machine.machine_id, key: b64(L.machine.pub_hex), mkv: L.machine.key_version },
+    });
   });
 
   const swappedKey = must(L.refused.find((r) => r.id === 'machine-key-swapped'));

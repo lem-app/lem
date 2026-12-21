@@ -3,18 +3,24 @@
 
 // @vitest-environment node
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
+import { accountKeys, openBox, openNote, sealBox, sealNote } from './account';
 import {
   chainEndsAt,
-  chainHashes,
   entryJson,
   entryMessage,
   extendRoster,
+  hashedChain,
   parseEntry,
+  rosterAfter,
   RosterError,
   standing,
+  trimRoster,
   verifyRoster,
+  type RosterHead,
 } from './roster';
 import { deviceVectors, fromHex, toHex } from '@/test-device';
 
@@ -85,17 +91,142 @@ describe('roster: the shared vectors', () => {
     });
   }
 
-  it('more than 32 entries is refused before anything is checked', async () => {
-    await expect(verifyRoster(Array<string>(33).fill(R.entry_json))).rejects.toBeInstanceOf(RosterError);
+  it('more than 64 entries is refused before anything is checked', async () => {
+    await expect(verifyRoster(Array<string>(65).fill(R.entry_json))).rejects.toBeInstanceOf(RosterError);
   });
 
-  it('standing: same, behind, ahead, fork, by hash', async () => {
-    const one = await chainHashes([R.entry_json]);
-    const two = await chainHashes([R.entry_json, R.add.entry_json]);
-    const other = [fromHex('00'.repeat(32))];
+  it('standing: same, behind, ahead, fork by sequence; gap where nothing overlaps', async () => {
+    const one = await hashedChain([R.entry_json]);
+    const two = await hashedChain([R.entry_json, R.add.entry_json]);
+    const other = [{ seq: 0, hash: fromHex('00'.repeat(32)) }];
+    const later = [{ seq: 40, hash: fromHex('00'.repeat(32)) }];
     expect(standing(two, two)).toBe('same');
     expect(standing(one, two)).toBe('behind');
     expect(standing(two, one)).toBe('ahead');
     expect(standing(two, other)).toBe('fork');
+    expect(standing(two, later)).toBe('gap');
+    // Only the overlap is compared: a chain kept from a later entry is the same roster.
+    expect(standing(two, two.slice(1))).toBe('same');
   });
 });
+
+interface Member {
+  label: string;
+  sig_d_hex: string;
+  sig_pub_hex: string;
+  dk_hex: string;
+  box_d_hex: string;
+  box_pub_hex: string;
+}
+
+const V = JSON.parse(
+  readFileSync(resolve(process.cwd(), '../../protocol/roster-v1-vectors.json'), 'utf8'),
+) as {
+  root_hex: string;
+  members: Member[];
+  account_keys: { epoch: number; key_hex: string }[];
+  chain: {
+    entry_json: string;
+    message_hex: string;
+    hash_hex: string;
+    note_plain?: string;
+    boxes: { to_hex: string; epoch: number }[];
+    members_after: string[];
+    epoch_after: number;
+  }[];
+  refused: { id: string; note: string; after: number; entry_json: string }[];
+};
+
+async function boxPair(m: Member): Promise<CryptoKeyPair | undefined> {
+  if (m.box_d_hex === '') return undefined;
+  const pub = fromHex(m.box_pub_hex);
+  const jwk = {
+    kty: 'EC',
+    crv: 'P-256',
+    x: encodeBase64Url(pub.slice(1, 33)),
+    y: encodeBase64Url(pub.slice(33)),
+    d: encodeBase64Url(fromHex(m.box_d_hex)),
+  };
+  const ecdh = { name: 'ECDH', namedCurve: 'P-256' } as const;
+  return {
+    privateKey: await crypto.subtle.importKey('jwk', jwk, ecdh, false, ['deriveBits']),
+    publicKey: await crypto.subtle.importKey('raw', pub, ecdh, true, []),
+  };
+}
+
+describe('roster: remove, checkpoint, machine and the account key, as the engine has them', () => {
+  const root = fromHex(V.root_hex);
+  const key = (epoch: number) => toHex(fromHex(must(V.account_keys.find((k) => k.epoch === epoch)).key_hex));
+
+  it('every entry: M byte for byte, its hash, written back as signed, the members and epoch after it', async () => {
+    let head: RosterHead | null = null;
+    for (const c of V.chain) {
+      const e = parseEntry(c.entry_json);
+      expect(toHex(await entryMessage(e))).toBe(c.message_hex);
+      expect(entryJson(e)).toBe(c.entry_json);
+      head = head === null ? await verifyRoster([c.entry_json]) : await extendRoster(head, [c.entry_json]);
+      expect(toHex(head.hash)).toBe(c.hash_hex);
+      expect(head.members.map((m) => toHex(m.dk))).toEqual(c.members_after);
+      expect(head.epoch).toBe(c.epoch_after);
+    }
+    expect(toHex((await verifyRoster(V.chain.map((c) => c.entry_json))).hash)).toBe(V.chain.at(-1)?.hash_hex);
+  });
+
+  for (const r of V.refused) {
+    it(`refused: ${r.id}`, async () => {
+      const head = await verifyRoster(V.chain.slice(0, r.after).map((c) => c.entry_json));
+      await expect(extendRoster(head, [r.entry_json])).rejects.toBeInstanceOf(RosterError);
+    });
+  }
+
+  it('each member opens the account key of every epoch it was boxed, and no other', async () => {
+    const entries = V.chain.map((c) => c.entry_json);
+    for (const m of V.members) {
+      const box = await boxPair(m);
+      const got = await accountKeys(entries, {
+        dk: fromHex(m.dk_hex),
+        ...(box === undefined ? {} : { box }),
+      });
+      const want = new Set(
+        V.chain.flatMap((c) => c.boxes.filter((b) => b.to_hex === m.dk_hex).map((b) => b.epoch)),
+      );
+      expect([...got.keys()].sort()).toEqual([...want].sort());
+      for (const [epoch, a] of got) expect(toHex(a)).toBe(key(epoch));
+    }
+  });
+
+  it('every note opens under its epoch key to the plain text the engine sealed', async () => {
+    for (const c of V.chain) {
+      const e = parseEntry(c.entry_json);
+      if (e.note === undefined) continue;
+      const n = await openNote(fromHex(key(e.epoch)), root, e.seq, e.note);
+      expect(n).toEqual(JSON.parse(must(c.note_plain)) as unknown);
+    }
+  });
+
+  it('a box and a note sealed here open there, and not for another member or entry', async () => {
+    const [a, b] = V.members;
+    const pa = must(await boxPair(must(a)));
+    const k = fromHex(key(0));
+    const dev = { sig: fromHex(must(a).sig_pub_hex), box: fromHex(must(a).box_pub_hex) };
+    const x = await sealBox(k, dev, root, 0);
+    expect(toHex(await openBox(pa, x.to, x.sealed, root, 0))).toBe(toHex(k));
+    await expect(openBox(pa, x.to, x.sealed, root, 1)).rejects.toThrow();
+    await expect(openBox(must(await boxPair(must(b))), x.to, x.sealed, root, 0)).rejects.toThrow();
+    const n = await sealNote(k, root, 7, { name: 'Pixel', at: 1 });
+    expect(await openNote(k, root, 7, n)).toEqual({ name: 'Pixel', at: 1 });
+    expect(await openNote(k, root, 8, n)).toBeNull();
+  });
+
+  it('trimmed and read after a head: what a holder keeps and sends', () => {
+    const entries = V.chain.map((c) => c.entry_json);
+    expect(trimRoster(entries)).toEqual(entries);
+    expect(rosterAfter(entries, 1)).toEqual(entries.slice(2));
+    expect(rosterAfter(entries, entries.length - 1)).toBeNull();
+  });
+});
+
+function must<T>(v: T | undefined | null): T {
+  if (v === undefined || v === null) throw new Error('missing');
+  return v;
+}

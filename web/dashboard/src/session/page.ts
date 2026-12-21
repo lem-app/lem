@@ -36,7 +36,12 @@ export class PageSignIn {
     this.signaling = new SignalingSocket(cfg.cpOrigin, userId, foreign);
     this.workspace = new Workspaces(cfg, this.api, this.signaling, userId, store, { device });
     // Made at sign-in, not at the first connection: a second tab signing in at once waits for it.
-    void device.identity().catch(() => {});
+    // Then the roster is compared with the account's: a removal or a new browser shows at load.
+    device.useSlot(this.api);
+    void device
+      .identity()
+      .then(() => device.sync())
+      .catch(() => {});
     const sync = new WorkspaceSync(this.workspace.asLayout(), this.api, userId, {
       onForeign: foreign,
       format: V2,

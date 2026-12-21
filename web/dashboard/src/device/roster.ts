@@ -2,10 +2,10 @@
 // Copyright (c) 2025 Lem
 
 // The account's roster of browsers: a chain of entries, the first a browser adding itself, each
-// later one a browser already on it adding another. Every entry is signed, so a chain may come
-// from anywhere, the relay included: this page takes one only when every link of it checks out,
-// and refuses rather than skips an entry it does not understand, so a chain is never read as
-// other than it is.
+// later one signed by a browser on the roster before it. Every entry is signed, so a chain may come
+// from anywhere, the control plane and the relay included: this page takes one only when every
+// link of it checks out, and refuses rather than skips an entry it does not understand, so a chain
+// is never read as other than it is. The rules are the machines' own, byte for byte.
 
 import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
 import {
@@ -18,9 +18,13 @@ import {
 import { concat, sha256, u16, u32, ZERO32, ZERO65 } from './codec';
 
 export const MAX_MEMBERS = 32;
-export const MAX_ENTRIES = 32;
+// Every entry at a multiple of this sequence is a checkpoint, and no other.
+export const CHECKPOINT_EVERY = 32;
+// What a holder keeps and a message carries: from the last checkpoint at least 32 behind the head.
+export const MAX_ENTRIES = 2 * CHECKPOINT_EVERY;
 const MAX_BOX_BYTES = 256;
-const MAX_ENTRY_TEXT = 2048;
+export const MAX_NOTE_BYTES = 512;
+const MAX_ENTRY_TEXT = 16384;
 
 export class RosterError extends Error {
   constructor(why: string) {
@@ -28,9 +32,12 @@ export class RosterError extends Error {
   }
 }
 
-export interface RosterMember {
+export interface RosterDevice {
   sig: Uint8Array;
   box: Uint8Array;
+}
+
+export interface RosterMember extends RosterDevice {
   dk: Uint8Array;
 }
 
@@ -42,19 +49,29 @@ export interface RosterHead {
   members: RosterMember[];
 }
 
+export interface RosterMachinePin {
+  id: string;
+  key: Uint8Array;
+  mkv: number;
+}
+
+export type RosterOp = 'add' | 'remove' | 'checkpoint' | 'machine';
+
 export interface RosterEntry {
   root: Uint8Array;
   seq: number;
   prev: Uint8Array;
-  op: string;
-  device: { sig: Uint8Array; box: Uint8Array };
+  op: RosterOp;
+  // One for add and remove, the whole set for a checkpoint, none for a machine.
+  devices: RosterDevice[];
+  machine?: RosterMachinePin;
   epoch: number;
   boxes: { to: Uint8Array; sealed: Uint8Array }[];
   by: Uint8Array;
+  // Sealed to the members under the account key; covered by the signature.
+  note?: Uint8Array;
   sig: Uint8Array;
 }
-
-const ENTRY_KEYS = ['root', 'seq', 'prev', 'op', 'device', 'epoch', 'boxes', 'by', 'sig'];
 
 function refuse(why: string): never {
   throw new RosterError(why);
@@ -81,10 +98,19 @@ function bytes(v: unknown, n: number | null, what: string): Uint8Array {
   return b;
 }
 
-function u32Of(v: unknown, what: string): number {
-  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 0xffffffff)
+function u32Of(v: unknown, what: string, min = 0): number {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > 0xffffffff)
     refuse(`${what} out of range`);
   return v;
+}
+
+function deviceOf(v: unknown, what: string): RosterDevice {
+  const d = exactKeys(v, ['sig', 'box'], what);
+  return { sig: bytes(d.sig, 65, `${what} sig`), box: bytes(d.box, 65, `${what} box`) };
+}
+
+function validMachineId(s: string): boolean {
+  return /^[\x21-\x7e]{1,64}$/.test(s);
 }
 
 // One entry's JSON text, strictly: every member present, nothing else, every length exact.
@@ -94,48 +120,86 @@ export function parseEntry(text: string): RosterEntry {
   }
   let v: unknown;
   try {
-    v = parseStrictJSON(text, 3);
+    v = parseStrictJSON(text, 4);
   } catch {
     refuse('not strict JSON');
   }
-  const o = exactKeys(v, ENTRY_KEYS, 'entry');
-  if (typeof o.op !== 'string') refuse('op is not text');
-  const d = exactKeys(o.device, ['sig', 'box'], 'device');
+  if (typeof v !== 'object' || v === null) refuse('not an object');
+  const raw = v as Record<string, unknown>;
+  const op = raw.op;
+  const body =
+    op === 'add' || op === 'remove'
+      ? 'device'
+      : op === 'checkpoint'
+        ? 'members'
+        : op === 'machine'
+          ? 'machine'
+          : refuse('op');
+  const keys = ['root', 'seq', 'prev', 'op', body, 'epoch', 'boxes', 'by', 'sig'];
+  if (Object.hasOwn(raw, 'note')) keys.push('note');
+  const o = exactKeys(v, keys, 'entry');
+  let devices: RosterDevice[] = [];
+  let machine: RosterMachinePin | undefined;
+  if (body === 'device') devices = [deviceOf(o.device, 'device')];
+  if (body === 'members') {
+    if (!Array.isArray(o.members) || o.members.length < 1 || o.members.length > MAX_MEMBERS)
+      refuse('members');
+    devices = (o.members as unknown[]).map((m) => deviceOf(m, 'member'));
+  }
+  if (body === 'machine') {
+    const m = exactKeys(o.machine, ['id', 'key', 'mkv'], 'machine');
+    if (typeof m.id !== 'string' || !validMachineId(m.id)) refuse('machine id');
+    machine = { id: m.id, key: bytes(m.key, 32, 'machine key'), mkv: u32Of(m.mkv, 'mkv', 1) };
+  }
   if (!Array.isArray(o.boxes) || o.boxes.length > MAX_MEMBERS) refuse('boxes');
-  return {
+  const e: RosterEntry = {
     root: bytes(o.root, 32, 'root'),
     seq: u32Of(o.seq, 'seq'),
     prev: bytes(o.prev, 32, 'prev'),
-    op: o.op,
-    device: { sig: bytes(d.sig, 65, 'device sig'), box: bytes(d.box, 65, 'device box') },
+    op: op as RosterOp,
+    devices,
+    ...(machine === undefined ? {} : { machine }),
     epoch: u32Of(o.epoch, 'epoch'),
     boxes: (o.boxes as unknown[]).map((x) => {
       const b = exactKeys(x, ['to', 'sealed'], 'box');
-      return { to: bytes(b.to, 32, 'box to'), sealed: bytes(b.sealed, null, 'box sealed') };
+      const sealed = bytes(b.sealed, null, 'box sealed');
+      if (sealed.length === 0 || sealed.length > MAX_BOX_BYTES) refuse('box size');
+      return { to: bytes(b.to, 32, 'box to'), sealed };
     }),
     by: bytes(o.by, 32, 'by'),
     sig: bytes(o.sig, 64, 'sig'),
   };
+  if (Object.hasOwn(o, 'note')) {
+    const note = bytes(o.note, null, 'note');
+    if (note.length === 0 || note.length > MAX_NOTE_BYTES) refuse('note size');
+    e.note = note;
+  }
+  return e;
 }
 
 // M: what the entry's signature covers, byte for byte the engine's encoder. A box is signed by
-// the hash of what it seals.
+// the hash of what it seals; a machine's pin, then the hash of a note, follow by.
 export async function entryMessage(e: Omit<RosterEntry, 'sig'>): Promise<Uint8Array> {
   const boxes: Uint8Array[] = [];
   for (const x of e.boxes) boxes.push(concat([x.to, await sha256(x.sealed)]));
+  const devs: Uint8Array[] = [];
+  for (const d of e.devices) devs.push(d.sig, d.box);
+  const tail: Uint8Array[] = [];
+  if (e.machine !== undefined) tail.push(encodeStr16(e.machine.id), e.machine.key, u32(e.machine.mkv));
+  if (e.note !== undefined) tail.push(await sha256(e.note));
   return concat([
     encodeDomain('lem-roster-v1'),
     e.root,
     u32(e.seq),
     e.prev,
     encodeStr16(e.op),
-    u16(1),
-    e.device.sig,
-    e.device.box,
+    u16(e.devices.length),
+    ...devs,
     u32(e.epoch),
     u16(e.boxes.length),
     ...boxes,
     e.by,
+    ...tail,
   ]);
 }
 
@@ -144,15 +208,23 @@ export async function entryHash(e: RosterEntry): Promise<Uint8Array> {
 }
 
 export function entryJson(e: RosterEntry): string {
+  const dev = (d: RosterDevice) => ({ sig: encodeBase64Url(d.sig), box: encodeBase64Url(d.box) });
+  const body =
+    e.op === 'checkpoint'
+      ? { members: e.devices.map(dev) }
+      : e.op === 'machine' && e.machine !== undefined
+        ? { machine: { id: e.machine.id, key: encodeBase64Url(e.machine.key), mkv: e.machine.mkv } }
+        : { device: dev(e.devices[0] as RosterDevice) };
   return JSON.stringify({
     root: encodeBase64Url(e.root),
     seq: e.seq,
     prev: encodeBase64Url(e.prev),
     op: e.op,
-    device: { sig: encodeBase64Url(e.device.sig), box: encodeBase64Url(e.device.box) },
+    ...body,
     epoch: e.epoch,
     boxes: e.boxes.map((x) => ({ to: encodeBase64Url(x.to), sealed: encodeBase64Url(x.sealed) })),
     by: encodeBase64Url(e.by),
+    ...(e.note === undefined ? {} : { note: encodeBase64Url(e.note) }),
     sig: encodeBase64Url(e.sig),
   });
 }
@@ -169,9 +241,13 @@ export async function p256Key(raw: Uint8Array): Promise<CryptoKey | null> {
   }
 }
 
-async function validDevice(d: { sig: Uint8Array; box: Uint8Array }): Promise<boolean> {
+export function hasBox(d: RosterDevice): boolean {
+  return !bytesEqual(d.box, ZERO65);
+}
+
+async function validDevice(d: RosterDevice): Promise<boolean> {
   if ((await p256Key(d.sig)) === null) return false;
-  return bytesEqual(d.box, ZERO65) || (await p256Key(d.box)) !== null;
+  return !hasBox(d) || (await p256Key(d.box)) !== null;
 }
 
 async function signedBy(pub: Uint8Array, m: Uint8Array, sig: Uint8Array): Promise<boolean> {
@@ -179,50 +255,111 @@ async function signedBy(pub: Uint8Array, m: Uint8Array, sig: Uint8Array): Promis
   return k !== null && crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, sig, m);
 }
 
-async function member(d: { sig: Uint8Array; box: Uint8Array }): Promise<RosterMember> {
+async function member(d: RosterDevice): Promise<RosterMember> {
   return { sig: d.sig, box: d.box, dk: await sha256(d.sig) };
 }
 
-// The first entry: sequence 0, nothing before it, one browser adding itself and signing it.
-async function verifyGenesis(e: RosterEntry): Promise<RosterHead> {
-  if (e.seq !== 0 || !bytesEqual(e.prev, ZERO32) || e.op !== 'add' || e.boxes.length !== 0)
-    refuse('first entry');
-  if (bytesEqual(e.root, ZERO32)) refuse('root is zero');
-  if (!(await validDevice(e.device))) refuse('device key');
-  const m = await member(e.device);
-  if (!bytesEqual(m.dk, e.by)) refuse('the first entry is by the browser it adds');
+function sameDevice(a: RosterDevice, b: RosterDevice): boolean {
+  return bytesEqual(a.sig, b.sig) && bytesEqual(a.box, b.box);
+}
+
+// Exactly one box for each of `to` that has a box key, and none for anybody else.
+function boxesFor(to: readonly RosterMember[], boxes: RosterEntry['boxes']): boolean {
+  const want = to.filter(hasBox);
+  if (boxes.length !== want.length) return false;
+  const seen = new Set<string>();
+  for (const x of boxes) {
+    const k = encodeBase64Url(x.to);
+    if (seen.has(k) || !want.some((m) => bytesEqual(m.dk, x.to))) return false;
+    seen.add(k);
+  }
+  return true;
+}
+
+async function headAfter(e: RosterEntry, epoch: number, members: RosterMember[]): Promise<RosterHead> {
   const msg = await entryMessage(e);
-  if (!(await signedBy(e.device.sig, msg, e.sig))) refuse('signature');
-  return { root: e.root, seq: 0, hash: await sha256(concat([msg, e.sig])), epoch: e.epoch, members: [m] };
+  return { root: e.root, seq: e.seq, hash: await sha256(concat([msg, e.sig])), epoch, members };
+}
+
+// Where a chain may start: the first entry, or a checkpoint, which vouches for nothing before it.
+// A chain from a checkpoint is taken only where the caller already trusts that entry: its own
+// stored chain, or the one a link sealed under the secret the person carried.
+async function verifyBase(e: RosterEntry): Promise<RosterHead> {
+  if (bytesEqual(e.root, ZERO32)) refuse('root is zero');
+  if (e.seq === 0) {
+    if (!bytesEqual(e.prev, ZERO32) || e.op !== 'add' || e.epoch !== 0 || e.devices.length !== 1)
+      refuse('first entry');
+    const d = e.devices[0] as RosterDevice;
+    if (!(await validDevice(d))) refuse('device key');
+    const m = await member(d);
+    if (!bytesEqual(m.dk, e.by)) refuse('the first entry is by the browser it adds');
+    if (!boxesFor([m], e.boxes)) refuse('box');
+    if (!(await signedBy(d.sig, await entryMessage(e), e.sig))) refuse('signature');
+    return headAfter(e, 0, [m]);
+  }
+  if (e.seq % CHECKPOINT_EVERY !== 0 || e.op !== 'checkpoint') refuse('a chain begins at a checkpoint');
+  const members: RosterMember[] = [];
+  for (const d of e.devices) {
+    if (!(await validDevice(d))) refuse('member key');
+    const m = await member(d);
+    if (members.some((x) => bytesEqual(x.dk, m.dk))) refuse('a member twice');
+    members.push(m);
+  }
+  const by = members.find((m) => bytesEqual(m.dk, e.by));
+  if (by === undefined || !boxesFor(members, e.boxes)) refuse('checkpoint');
+  if (!(await signedBy(by.sig, await entryMessage(e), e.sig))) refuse('signature');
+  return headAfter(e, e.epoch, members);
+}
+
+// The entry after head, by the rules every holder applies alike (see the engine's nextRoster).
+async function nextRoster(h: RosterHead, e: RosterEntry): Promise<RosterHead> {
+  if (!bytesEqual(e.root, h.root) || h.seq === 0xffffffff || e.seq !== h.seq + 1) refuse('sequence');
+  if (!bytesEqual(e.prev, h.hash)) refuse('prev');
+  if ((e.seq % CHECKPOINT_EVERY === 0) !== (e.op === 'checkpoint')) refuse('checkpoint place');
+  const by = h.members.find((m) => bytesEqual(m.dk, e.by));
+  if (by === undefined) refuse('by is not a member');
+  if (!(await signedBy(by.sig, await entryMessage(e), e.sig))) refuse('signature');
+  let members = h.members;
+  let epoch = h.epoch;
+  switch (e.op) {
+    case 'add': {
+      if (e.devices.length !== 1 || e.epoch !== epoch || members.length >= MAX_MEMBERS) refuse('add');
+      const d = e.devices[0] as RosterDevice;
+      if (!(await validDevice(d))) refuse('device');
+      const added = await member(d);
+      if (members.some((m) => bytesEqual(m.dk, added.dk))) refuse('already a member');
+      if (!boxesFor([added], e.boxes)) refuse('box');
+      members = [...members, added];
+      break;
+    }
+    case 'remove': {
+      if (e.devices.length !== 1 || epoch === 0xffffffff || e.epoch !== epoch + 1) refuse('remove');
+      const d = e.devices[0] as RosterDevice;
+      const gone = members.find((m) => sameDevice(m, d));
+      if (gone === undefined) refuse('not a member');
+      const rest = members.filter((m) => m !== gone);
+      if (rest.length === 0) refuse('the last browser');
+      if (!boxesFor(rest, e.boxes)) refuse('boxes');
+      members = rest;
+      epoch = e.epoch;
+      break;
+    }
+    case 'checkpoint':
+      if (e.epoch !== epoch || e.devices.length !== members.length) refuse('checkpoint');
+      if (!members.every((m, i) => sameDevice(m, e.devices[i] as RosterDevice))) refuse('checkpoint set');
+      if (!boxesFor(members, e.boxes)) refuse('boxes');
+      break;
+    case 'machine':
+      if (e.epoch !== epoch || e.devices.length !== 0 || e.boxes.length !== 0 || e.machine === undefined)
+        refuse('machine');
+      break;
+  }
+  return headAfter(e, epoch, members);
 }
 
 async function extendParsed(head: RosterHead, entries: readonly RosterEntry[]): Promise<RosterHead> {
   let h = head;
-  for (const e of entries) {
-    if (!bytesEqual(e.root, h.root) || h.seq === 0xffffffff || e.seq !== h.seq + 1) refuse('sequence');
-    if (!bytesEqual(e.prev, h.hash)) refuse('prev');
-    if (e.op !== 'add') refuse('only add is understood');
-    if (e.epoch !== h.epoch || e.boxes.length > 1) refuse('epoch or boxes');
-    if (!(await validDevice(e.device)) || h.members.length >= MAX_MEMBERS) refuse('device');
-    const added = await member(e.device);
-    if (h.members.some((m) => bytesEqual(m.dk, added.dk))) refuse('already a member');
-    // A box is for the browser being added and nobody else.
-    for (const x of e.boxes) {
-      if (!bytesEqual(x.to, added.dk) || x.sealed.length === 0 || x.sealed.length > MAX_BOX_BYTES)
-        refuse('box');
-    }
-    const by = h.members.find((m) => bytesEqual(m.dk, e.by));
-    if (by === undefined) refuse('by is not a member');
-    const msg = await entryMessage(e);
-    if (!(await signedBy(by.sig, msg, e.sig))) refuse('signature');
-    h = {
-      root: h.root,
-      seq: e.seq,
-      hash: await sha256(concat([msg, e.sig])),
-      epoch: h.epoch,
-      members: [...h.members, added],
-    };
-  }
+  for (const e of entries) h = await nextRoster(h, e);
   return h;
 }
 
@@ -231,12 +368,12 @@ function parseAll(entries: readonly string[]): RosterEntry[] {
   return entries.map(parseEntry);
 }
 
-// A whole chain, from its first entry.
+// A whole chain, from its first entry or from a checkpoint (see verifyBase).
 export async function verifyRoster(entries: readonly string[]): Promise<RosterHead> {
   const parsed = parseAll(entries);
   const [first, ...rest] = parsed;
   if (first === undefined) refuse('empty');
-  return extendParsed(await verifyGenesis(first), rest);
+  return extendParsed(await verifyBase(first), rest);
 }
 
 // The entries that follow head, in order.
@@ -246,6 +383,33 @@ export async function extendRoster(head: RosterHead, entries: readonly string[])
 
 export async function chainHashes(entries: readonly string[]): Promise<Uint8Array[]> {
   return Promise.all(entries.map((t) => entryHash(parseEntry(t))));
+}
+
+export function seqOf(text: string): number {
+  return parseEntry(text).seq;
+}
+
+// What a holder keeps: from the last checkpoint at least 32 behind the head, or the beginning.
+export function trimRoster(entries: readonly string[]): string[] {
+  if (entries.length === 0) return [];
+  const parsed = entries.map(parseEntry);
+  const head = (parsed.at(-1) as RosterEntry).seq;
+  let from = 0;
+  parsed.forEach((e, i) => {
+    if (i > 0 && e.op === 'checkpoint' && head - e.seq >= CHECKPOINT_EVERY) from = i;
+  });
+  return entries.slice(from);
+}
+
+// The entries of chain after sequence seq; null when chain does not reach past it, or begins
+// after the entry that follows it.
+export function rosterAfter(chain: readonly string[], seq: number): string[] | null {
+  const parsed = chain.map(parseEntry);
+  const last = parsed.at(-1);
+  const first = parsed[0];
+  if (last === undefined || first === undefined || last.seq <= seq || first.seq > seq + 1) return null;
+  const i = parsed.findIndex((e) => e.seq === seq + 1);
+  return i < 0 ? null : chain.slice(i);
 }
 
 // Whether a chain's last entry is the head a machine signed (seq, and rh as base64url): read from
@@ -270,15 +434,37 @@ export function isMember(head: RosterHead, dk: Uint8Array): boolean {
   return head.members.some((m) => bytesEqual(m.dk, dk));
 }
 
-// How two chains of one roster stand to each other, by the hash of each entry.
-export type Standing = 'same' | 'behind' | 'ahead' | 'fork';
+// How two chains of one roster stand to each other, compared entry by entry where their sequences
+// overlap. 'gap': they share no sequence, so neither can be judged against the other.
+export type Standing = 'same' | 'behind' | 'ahead' | 'fork' | 'gap';
 
-// 'behind': ours is a strict prefix of theirs; 'ahead': theirs is a strict prefix of ours.
-export function standing(ours: readonly Uint8Array[], theirs: readonly Uint8Array[]): Standing {
-  const n = Math.min(ours.length, theirs.length);
-  for (let i = 0; i < n; i++) {
-    if (!bytesEqual(ours[i] as Uint8Array, theirs[i] as Uint8Array)) return 'fork';
+export interface Hashed {
+  seq: number;
+  hash: Uint8Array;
+}
+
+export async function hashedChain(entries: readonly string[]): Promise<Hashed[]> {
+  return Promise.all(
+    entries.map(async (t) => {
+      const e = parseEntry(t);
+      return { seq: e.seq, hash: await entryHash(e) };
+    }),
+  );
+}
+
+// 'behind': ours ends earlier and agrees where both have entries; 'ahead': the reverse.
+export function standing(ours: readonly Hashed[], theirs: readonly Hashed[]): Standing {
+  const at = new Map(theirs.map((x) => [x.seq, x.hash]));
+  let shared = 0;
+  for (const x of ours) {
+    const h = at.get(x.seq);
+    if (h === undefined) continue;
+    if (!bytesEqual(h, x.hash)) return 'fork';
+    shared++;
   }
-  if (ours.length === theirs.length) return 'same';
-  return ours.length < theirs.length ? 'behind' : 'ahead';
+  const a = ours.at(-1)?.seq ?? -1;
+  const b = theirs.at(-1)?.seq ?? -1;
+  if (shared === 0) return 'gap';
+  if (a === b) return 'same';
+  return a < b ? 'behind' : 'ahead';
 }

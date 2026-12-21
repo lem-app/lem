@@ -306,3 +306,34 @@ export async function machineReadsEnrolReply(
   if (!(await crypto.subtle.verify('HMAC', k.mac, reply.mac, msg))) return null;
   return { name: o.name as string, dk: o.dk as string, enrol };
 }
+
+// The control plane's slot as it keeps it: one chain, written only over the version read.
+export function slotOf() {
+  const s = {
+    version: 0,
+    entries: [] as string[],
+    roster: () =>
+      Promise.resolve({ version: s.version, ...(s.entries.length > 0 ? { entries: [...s.entries] } : {}) }),
+    putRoster: (v: number, e: string[]) => {
+      if (v !== s.version)
+        return Promise.resolve({ kind: 'conflict' as const, version: s.version, entries: [...s.entries] });
+      s.version++;
+      s.entries = [...e];
+      return Promise.resolve({ kind: 'stored' as const, version: s.version });
+    },
+  };
+  return s;
+}
+
+// Two browsers of one account, linked as the ceremony links them, sharing the slot.
+export async function account(slot = slotOf()) {
+  const aStore = new MemoryDeviceStore();
+  const a = new Device('u_1', aStore, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux', slot });
+  const bStore = new MemoryDeviceStore();
+  const b = new Device('u_1', bStore, { suffix: 'u.lem.test', locks: null, name: 'Safari on iPhone', slot });
+  const bid = await b.identity();
+  const t = await a.addBrowser(bid.pub, bid.boxPub, 'Safari on iPhone');
+  await b.joinRoster(t.entries, [], 'u.lem.test');
+  if ((await b.sync()) !== 'ok') throw new Error('the second browser did not join');
+  return { a, b, aStore, bStore, slot, bid: await b.current(), aid: await a.current() };
+}
