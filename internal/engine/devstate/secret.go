@@ -13,7 +13,8 @@ import (
 
 // K_m, the machine's secret: what a browser seals an operation for this machine under and opens
 // its replies with, and which of the machine's secrets it is. It leaves the machine only sealed to
-// a key the owner's permit names, so the control plane never holds it.
+// a key the owner's permit names, so what the control plane relays and stores does not hold it. The
+// control plane signs that permit: one that cheats could name a key of its own and be given it.
 const SecretFile = "machine.secret"
 
 type secretFile struct {
@@ -30,6 +31,7 @@ func (d *Dir) MachineSecret() (protocol.MachineSecret, uint32, error) {
 	}
 	return s, epoch, err
 }
+
 func (d *Dir) readSecret() (protocol.MachineSecret, uint32, error) {
 	b, err := d.ReadFile(SecretFile, 256)
 	if err != nil {

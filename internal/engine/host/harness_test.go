@@ -150,7 +150,8 @@ type fakeResources struct {
 	port          int
 	changed       chan struct{}
 	opsDone       chan protocol.VerifiedOperation
-	block         chan struct{} // ApplyOperation waits on it when set
+	block         chan struct{}         // ApplyOperation waits on it when set
+	answers       []wire.OperationReply // what the next operations end with, in place of a success
 	up            *fakeUpstreamServer
 	resizes       [][2]uint16
 	terms         []*echoTerminal // every terminal opened, in order
@@ -294,9 +295,17 @@ func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOp
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
 	block := r.block
+	var answer *wire.OperationReply
+	if len(r.answers) > 0 {
+		answer, r.answers = &r.answers[0], r.answers[1:]
+	}
 	r.mu.Unlock()
 	if block != nil {
 		<-block
+	}
+	if answer != nil {
+		r.opsDone <- op
+		return *answer
 	}
 	doc := op.Document()
 	// The real resource side re-reads the policy state here (AdmitOp step

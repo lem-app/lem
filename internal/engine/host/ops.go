@@ -30,18 +30,15 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 	rh := protocol.RequestHash(raw)
 	op, err := a.verifier.VerifyOperationRequest([]byte(m.Permit), raw)
 	if errors.Is(err, protocol.ErrRepeat) {
-		if res, ok := a.replies.get(rh); ok {
-			a.logf("operation %s: a request answered before, answered again", m.ID)
-			res.Envelope, res.RequestID = env(), m.ID
-			a.send(&res)
-			return
-		}
-		a.logf("operation %s: refused: a request taken before whose answer is no longer kept", m.ID)
-		a.refuseClear(m, protocol.ReasonReplay)
+		a.answerAgain(m, rh)
 		return
 	}
 	var re *protocol.RejectError
 	if errors.As(err, &re) && re.Opened {
+		if !a.replies.begin(rh) {
+			a.answerAgain(m, rh)
+			return
+		}
 		a.refusal(m, err)
 		e := resource.NotFound().Wire()
 		if re.Reason == protocol.ReasonTime {
@@ -54,6 +51,12 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 		a.refuseClear(m, a.refusal(m, err))
 		return
 	}
+	grant := op.Document().Kind == protocol.ActShareGrant
+	// Two copies can pass the verifier at once; one of them runs.
+	if !grant && !a.replies.begin(rh) {
+		a.answerAgain(m, rh)
+		return
+	}
 	if h := a.cfg.hooks.beforeOpPolicyCheck; h != nil {
 		h(op.Grant())
 	}
@@ -62,12 +65,27 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 		ctx = context.Background()
 	}
 	r := a.cfg.Resources.ApplyOperation(ctx, op, version)
-	if op.Document().Kind == protocol.ActShareGrant {
+	if grant {
 		a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, Key: r.Key, OpID: r.OpID, State: r.State,
 			Target: r.Target, Error: r.Error})
 		return
 	}
 	a.answerSealed(m, sl, raw, r)
+}
+
+// A request this machine took before: the answer it gave, or, while the operation still runs, the
+// refusal signed by nobody. The browser does not take that for an answer and asks again, so what
+// it gets in the end is how the operation ended.
+func (a *Engine) answerAgain(m *wire.OperationRequestMsg, rh [32]byte) {
+	res, ok := a.replies.get(rh)
+	if !ok {
+		a.logf("operation %s: sent again, and still running", m.ID)
+		a.refuseClear(m, protocol.ReasonReplay)
+		return
+	}
+	a.logf("operation %s: a request answered before, answered again", m.ID)
+	res.Envelope, res.RequestID = env(), m.ID
+	a.send(&res)
 }
 
 // Logs a refusal and gives its audit reason.
@@ -97,13 +115,21 @@ func requestBytes(m *wire.OperationRequestMsg) []byte {
 	return raw
 }
 
+// Only the operation's end is kept to answer the request again with. One the operation log still
+// has running, from before a restart, is looked up afresh each time.
 func (a *Engine) answerSealed(m *wire.OperationRequestMsg, sl protocol.Sealing, raw []byte, r wire.OperationReply) {
+	rh := protocol.RequestHash(raw)
 	res, err := sealReply(sl, a.cfg.Key.Sign, raw, r)
 	if err != nil {
+		a.replies.forget(rh)
 		a.logf("operation %s: the reply could not be sealed: %v", m.ID, err)
 		return
 	}
-	a.replies.put(protocol.RequestHash(raw), *res)
+	if r.State == string(resource.OpRunning) {
+		a.replies.forget(rh)
+	} else {
+		a.replies.put(rh, *res)
+	}
 	res.RequestID = m.ID
 	a.send(res)
 }
@@ -130,23 +156,52 @@ func sealReply(sl protocol.Sealing, sign func([]byte) []byte, request []byte, r 
 }
 
 // The answers this machine gave, by the request hash, so a browser that sends a request again gets
-// the same one. Kept in memory only: after a restart a request sent again runs no second time
-// past its end, and before it the operation log answers it by its key.
+// the same one, and the requests now running, which run no second time. Kept in memory only: after
+// a restart a request sent again runs no second time past its end, and before it the operation log
+// answers it by its key.
 type replyLog struct {
-	mu    sync.Mutex
-	m     map[[32]byte]wire.OperationResult
-	order [][32]byte
+	mu      sync.Mutex
+	running map[[32]byte]struct{}
+	m       map[[32]byte]wire.OperationResult
+	order   [][32]byte
 }
 
 // A browser sends a request again for as long as it waits, a few minutes; this covers many more
 // operations than run in that time.
 const replyLogSize = 256
 
-func newReplyLog() *replyLog { return &replyLog{m: map[[32]byte]wire.OperationResult{}} }
+func newReplyLog() *replyLog {
+	return &replyLog{running: map[[32]byte]struct{}{}, m: map[[32]byte]wire.OperationResult{}}
+}
 
 func (l *replyLog) Took(rh [32]byte) bool {
-	_, ok := l.get(rh)
-	return ok
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.took(rh)
+}
+
+func (l *replyLog) took(k [32]byte) bool {
+	_, running := l.running[k]
+	_, answered := l.m[k]
+	return running || answered
+}
+
+// Marks a request as running; false if it was taken before.
+func (l *replyLog) begin(k [32]byte) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.took(k) {
+		return false
+	}
+	l.running[k] = struct{}{}
+	return true
+}
+
+// The request ended with no answer to keep: sent again, it is a new one.
+func (l *replyLog) forget(k [32]byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.running, k)
 }
 
 func (l *replyLog) get(k [32]byte) (wire.OperationResult, bool) {
@@ -159,9 +214,7 @@ func (l *replyLog) get(k [32]byte) (wire.OperationResult, bool) {
 func (l *replyLog) put(k [32]byte, r wire.OperationResult) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.m[k]; ok {
-		return
-	}
+	delete(l.running, k)
 	if len(l.order) >= replyLogSize {
 		delete(l.m, l.order[0])
 		l.order = l.order[1:]

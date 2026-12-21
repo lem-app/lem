@@ -268,6 +268,26 @@ func TestALineEnrolls(t *testing.T) {
 	}
 }
 
+// The account a machine was in before knows its secret. Enrolled again in the same directory, the
+// machine has another.
+func TestAnEnrollmentGetsANewMachineSecret(t *testing.T) {
+	f := newFakeCP(t)
+	d := testDir(t)
+	old, _, err := d.MachineSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, rid, s := line(t)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
+	var out bytes.Buffer
+	if _, err := Run(context.Background(), f.config(d, &out, token)); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if got, _, err := d.MachineSecret(); err != nil || got == old {
+		t.Fatalf("the secret of the enrollment before is still this machine's (%v)", err)
+	}
+}
+
 // The secret is the whole defence: it must never reach the control plane, in any form.
 func TestTheSecretNeverReachesTheHost(t *testing.T) {
 	for _, shown := range []bool{false, true} {

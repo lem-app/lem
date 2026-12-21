@@ -223,6 +223,11 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if _, err := state.Create(c.Dir.Path()); err != nil {
 		return nil, err
 	}
+	// A secret left from an earlier enrollment is known to that account's browsers: the engine
+	// makes a new one when it starts.
+	if err := c.Dir.Remove(devstate.SecretFile); err != nil {
+		return nil, err
+	}
 	if err := c.Dir.SaveEnrollment(e); err != nil {
 		return nil, err
 	}

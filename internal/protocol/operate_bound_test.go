@@ -97,12 +97,16 @@ func TestOperationRefusalOpened(t *testing.T) {
 	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "other", req2), req2); !opened(err) {
 		t.Fatalf("key not the permit's: %v", err)
 	}
-	// Sealed under a replaced secret: it no longer opens.
-	old := o.b
-	o.h.v.SetSecret(km, o.b.Epoch+1)
-	t.Cleanup(func() { o.h.v.SetSecret(testSecret, old.Epoch) })
-	req3, _ := testSecret.SealRequest(old, []byte(fmt.Sprintf(`{"key":"K","not_after":%d,"kind":"terminal.stop","target":{"kind":"terminal","id":"trm_01ARZ3NDEKTSV4RRFFQ69G5FAV"},"args":{}}`, o.notAfter())))
-	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req3), req3); !opened(err) {
+	// A machine added again has a new secret: what was sealed under the one before no longer opens.
+	cfg := o.h.v.cfg
+	cfg.Secret, cfg.SecretEpoch = km, o.b.Epoch+1
+	v, err := NewPermitVerifier(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.SetSession(*o.h.v.session)
+	req3, _ := testSecret.SealRequest(o.b, []byte(fmt.Sprintf(`{"key":"K","not_after":%d,"kind":"terminal.stop","target":{"kind":"terminal","id":"trm_01ARZ3NDEKTSV4RRFFQ69G5FAV"},"args":{}}`, o.notAfter())))
+	if _, err := v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req3), req3); !opened(err) {
 		t.Fatalf("a request under the replaced secret: %v", err)
 	}
 }

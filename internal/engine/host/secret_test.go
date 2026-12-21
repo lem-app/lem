@@ -6,8 +6,10 @@ package host
 import (
 	"crypto/ecdh"
 	"crypto/rand"
+	"errors"
 	"testing"
 
+	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -86,5 +88,22 @@ func TestSecretGoesToThePermitsKey(t *testing.T) {
 	sealed2, _ := protocol.DecodeBase64URL(r2.Sealed)
 	if km2, err := protocol.OpenSecret(priv2, sb, r2.Epoch, sealed2); err != nil || r2.Epoch != 1 || km2 != km {
 		t.Fatalf("after a restart: epoch %d %v", r2.Epoch, err)
+	}
+}
+
+// The list of browsers an earlier release kept goes at the first start; nothing reads it.
+func TestTheOldBrowserListGoes(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	for _, name := range []string{"trust.json", "trust.json.lock"} {
+		if err := h.dir.WriteFile(name, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.restart()
+	for _, name := range []string{"trust.json", "trust.json.lock"} {
+		if _, err := h.dir.ReadFile(name, 64); !errors.Is(err, devstate.ErrNotExist) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

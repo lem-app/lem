@@ -191,7 +191,7 @@ func Catalogue() []byte {
 	w("- A result goes to the session's sockets open when it arrives and is not kept. A browser that may\n")
 	w("  have missed one sends the same sealed bytes again under the same key: the engine answers it with\n")
 	w("  the reply it gave, keyed on the request hash, or from its operation log, keyed on the document.\n")
-	w("- The CP checks that `hello.machine_id` is the machine that authenticated. It cannot read a sealed\n")
+	w("- The CP checks that `hello.machine_id` is the machine that authenticated. It holds no key to a sealed\n")
 	w("  operation: it mints the permit over the sealed bytes and relays them unchanged.\n")
 	w("\n## Admission\n\n")
 	w("A machine admits whoever the control plane's permit names: the owner, or a guest under a share the\n")
@@ -201,8 +201,10 @@ func Catalogue() []byte {
 	w("  SHA-256(permit)[32] ‖ 0x01 ‖ fp_H[32]. `connection.offer` carries `hp`, Ed25519 by the machine key.\n")
 
 	w("\n## Sealed operations (control v%d)\n\n", VersionSealed)
-	w("The control plane that relays an operation learns that one happened, on which machine and when,\n")
-	w("and nothing of which. Its permit names act `%s` on the machine and binds the sealed bytes by\n", protocol.ActMachineOperate)
+	w("What the control plane relays and stores of an operation says that one happened, on which machine\n")
+	w("and when, and nothing of which. This is no wall against a control plane that cheats: it signs the\n")
+	w("permit that names the key K_m is sealed to, so it could name its own and obtain K_m.\n\n")
+	w("Its permit names act `%s` on the machine and binds the sealed bytes by\n", protocol.ActMachineOperate)
 	w("their hash.\n\n")
 	w("- **K_m**, the machine's secret: 32 random bytes the engine makes and keeps. A browser asks for it\n")
 	w("  with a P-256 key made for the one request (`secret.request`); the permit binds that key, and the\n")
@@ -213,7 +215,8 @@ func Catalogue() []byte {
 	w("  associated data: every request is %d bytes, whatever it asks. The document's `not_after` is\n", protocol.OpRequestLen)
 	w("  read on the machine's own clock: a request held past it does not run.\n")
 	w("- **The host's check**, before it opens anything: the permit, used once, bound to the request's\n")
-	w("  hash; a request it already answered gets the same answer. Only then does it open the request and\n")
+	w("  hash; a request it already answered gets the same answer, and one still running the clear\n")
+	w("  refusal, so the browser asks again and gets how it ended. Only then does it open the request and\n")
 	w("  run the document's kind on its target, for the owner only.\n")
 	w("- **Reply** = nonce[12] ‖ AES-256-GCM(u32 length ‖ `op_reply` ‖ zeros), %d bytes padded, the\n", protocol.OpReplyPadded)
 	w("  request hash its associated data; `sig` = Ed25519(E, `%s` ‖ 0x00 ‖ str16 cp_origin ‖\n", protocol.DomainSealedReply)
@@ -893,7 +896,7 @@ var versionNames = map[int]string{
 	VersionRestart:    "the ICE restart",
 	VersionUpdate:     "updating the engine from the dashboard",
 	VersionAgentView:  "the agent view",
-	VersionSealed:     "sealed operations: the control plane relays operations it cannot read, answered under the machine's signature",
+	VersionSealed:     "sealed operations: the control plane relays operations it holds no key to, answered under the machine's signature",
 }
 
 // Everything the schema marks "since", by version, so the table cannot omit or invent one.
