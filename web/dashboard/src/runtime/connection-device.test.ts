@@ -16,7 +16,8 @@ import { ZERO65 } from '@/device/codec';
 import { Device } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
 import { NO_KEY_TEXT, OUTDATED_TEXT, ResourceConnection, ROSTER_TEXT, UNLINKED_TEXT } from './connection';
-import { branch, must, newPub } from '@/test-device';
+import { branch, deviceVectors, fromHex, must, newPub, vectorTabKey } from '@/test-device';
+import { TabDevice } from '@/tab/grant';
 import { BUILD, base, connected, flush, FP, refusal, sdpWith, setup, terminal } from '@/test-connection';
 
 type Answer = Extract<SignalingOut, { type: 'connection.answer' }>;
@@ -226,6 +227,128 @@ describe("ResourceConnection: a resource's own tab has no key of this browser", 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ResourceConnection: a resource's own tab with the browser's grant", () => {
+  const r = deviceVectors.roster;
+  async function tabConn(entries: string[] = [r.entry_json]) {
+    const s = setup(base);
+    s.conn.close();
+    const k = await vectorTabKey();
+    const g = deviceVectors.delegation;
+    const device = new TabDevice(
+      k.key,
+      k.jwk,
+      encodeBase64Url(fromHex(g.o_hex)),
+      {
+        sig: fromHex(g.sig_hex),
+        notAfterMs: 0,
+        dk: fromHex(g.dk_hex),
+        seq: 0,
+        head: fromHex(g.roster_head_hex),
+        machinePub: base.host_key,
+        keyVersion: base.key_version,
+        entries,
+      },
+      g.t_origin,
+    );
+    const conn = new ResourceConnection({ ...s.deps, device });
+    void conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    return { ...s, conn, tabPub: k.pub };
+  }
+  const tabSigned = async (pub: CryptoKey, a: Answer) =>
+    crypto.subtle.verify(
+      SIG,
+      pub,
+      decodeBase64Url(a.dp),
+      deviceProofMessage({
+        cpOrigin: base.cp_origin,
+        cid: a.cid,
+        machineId: base.machine_id,
+        keyVersion: base.key_version,
+        permitHash: await permitHash(base.permit),
+        res: terminal.ref.id,
+        act: 'terminal.attach',
+        fpH: parseSdpFingerprint(base.offer_sdp),
+        fpB: FP,
+        dk: decodeBase64Url(a.dk),
+        rosterSeq: a.rs,
+        head: decodeBase64Url(a.rh),
+      }),
+    );
+
+  it('answers with dk, dp, rs, rh and dg; dp is by the tab key; a restart proves again with dg', async () => {
+    const s = await tabConn();
+    expect(s.creates).toHaveLength(1);
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    const [a] = answers(s);
+    expect(a).toMatchObject({
+      dk: encodeBase64Url(fromHex(deviceVectors.delegation.dk_hex)),
+      rs: 0,
+      rh: encodeBase64Url(fromHex(deviceVectors.delegation.roster_head_hex)),
+      dg: deviceVectors.delegation.dg,
+    });
+    expect(a).not.toHaveProperty('rc');
+    expect(await tabSigned(s.tabPub, must(a))).toBe(true);
+    s.signal(base.cid, { type: 'connection.established', cid: base.cid });
+    s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
+    await flush();
+    s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+    s.signal(base.cid, { type: 'connection.restarting', cid: base.cid, ice_servers: [] });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    const [, again] = answers(s);
+    expect(again).toMatchObject({ dg: deviceVectors.delegation.dg });
+    expect(must(again).dp).not.toBe(must(a).dp);
+    expect(await tabSigned(s.tabPub, must(again))).toBe(true);
+    s.conn.close();
+  });
+
+  it('brings a machine behind its roster the entries it lacks', async () => {
+    const s = await tabConn([r.entry_json, r.add.entry_json]);
+    s.signal(base.cid, {
+      type: 'connection.offer',
+      cid: base.cid,
+      sdp: base.offer_sdp,
+      hp: base.proof,
+      rc: [r.entry_json],
+    });
+    await flush();
+    s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+    await flush();
+    const [a] = answers(s);
+    expect(must(a).rc).toEqual([r.add.entry_json]);
+    s.conn.close();
+  });
+
+  it('checks the offer against the machine the browser pinned when it signed', async () => {
+    const s = setup(base);
+    s.conn.close();
+    const device = {
+      pin: async () => ({
+        pub: encodeBase64Url(new Uint8Array(32).fill(7)),
+        key_version: base.key_version,
+        hostname: '',
+      }),
+      prove: vi.fn(),
+    };
+    const conn = new ResourceConnection({ ...s.deps, device });
+    void conn.start(document.createElement('div'));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+    await flush();
+    expect(conn.snapshot.status).toBe('identity_failed');
+    expect(device.prove).not.toHaveBeenCalled();
+    conn.close();
   });
 });
 

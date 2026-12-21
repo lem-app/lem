@@ -71,16 +71,19 @@ describe('LinkMachineDialog', () => {
       ),
     );
     expect(screen.getByRole('button', { name: 'Copy command' })).toBeTruthy();
-    // Typed in the terminal when it asks: shown beside the line, and copied whole.
-    expect(screen.getByText(/type this browser's fingerprint/)).toBeTruthy();
-    expect(screen.getAllByText(id.fingerprint).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Copy fingerprint' })).toBeTruthy();
+    // The terminal asks nothing: the fingerprint is only shown, to compare with what it prints.
+    expect(screen.queryByText(/type this browser's fingerprint/)).toBeNull();
+    expect(screen.getAllByText(id.fingerprint)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Copy fingerprint' })).toBeNull();
     const made = await machineHello(line.textContent ?? '', 'build<b>box</b>');
     hello = made.hello;
     await waitFor(() => expect(replies).toHaveLength(1), { timeout: 3000 });
     // The machine's own name, as text.
     expect(await screen.findByText('build<b>box</b>')).toBeTruthy();
-    expect(screen.getByText(/type this browser's fingerprint when it asks/)).toBeTruthy();
+    expect(screen.getByText(/The terminal shows the browser it linked/)).toBeTruthy();
+    expect(screen.getByTestId('this-browser').textContent).toBe(
+      `This browser: Firefox on Linux · ${id.fingerprint}`,
+    );
     expect(await device.pin('m_1')).toEqual({
       pub: encodeBase64Url(made.pub),
       key_version: 1,

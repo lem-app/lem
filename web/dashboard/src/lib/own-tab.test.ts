@@ -39,6 +39,7 @@ const OTHER = 'tzyxwvutsrqponmlkjihg';
 const I = 'AAAAAAAAAAAAAAAAAAAAAA';
 const B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
 const W = 'CCCCCCCCCCCCCCCCCCCCCA';
+const N = 'EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA';
 const CODE = 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA';
 const CFG = { originSuffix: 'lemhost.test', originPort: '' };
 
@@ -53,12 +54,24 @@ afterEach(() => {
 });
 
 describe('the /tab/ fragment', () => {
-  it('takes the shell’s bounce: i and b, and w from a Workspace open, in any order', () => {
+  it('takes the shell’s bounce: i, b and n, and w from a Workspace open, in any order', () => {
     expect(parseTabFragment('')).toEqual({ kind: 'none' });
     expect(parseTabFragment('#')).toEqual({ kind: 'none' });
-    expect(parseTabFragment(`#i=${I}&b=${B}`)).toEqual({ kind: 'open', i: I, b: B, w: null });
-    expect(parseTabFragment(`#i=${I}&b=${B}&w=${W}`)).toEqual({ kind: 'open', i: I, b: B, w: W });
-    expect(parseTabFragment(`#w=${W}&b=${B}&i=${I}`)).toEqual({ kind: 'open', i: I, b: B, w: W });
+    expect(parseTabFragment(`#i=${I}&b=${B}&n=${N}`)).toEqual({ kind: 'open', i: I, b: B, n: N, w: null });
+    expect(parseTabFragment(`#i=${I}&b=${B}&n=${N}&w=${W}`)).toEqual({
+      kind: 'open',
+      i: I,
+      b: B,
+      n: N,
+      w: W,
+    });
+    expect(parseTabFragment(`#w=${W}&n=${N}&b=${B}&i=${I}`)).toEqual({
+      kind: 'open',
+      i: I,
+      b: B,
+      n: N,
+      w: W,
+    });
   });
 
   it('refuses, whole, a forged fragment: bad shapes, extra or repeated members, markup, encodings', () => {
@@ -66,23 +79,29 @@ describe('the /tab/ fragment', () => {
       `#i=${I}`,
       `#b=${B}`,
       `#w=${W}`,
-      `#i=${I}x&b=${B}`,
-      `#i=${I.slice(1)}&b=${B}`,
-      `#i=AAAAAAAAAAAAAAAAAAAAAB&b=${B}`, // right length, but its last character's padding bits are set
-      `#i=${I}&b=${B.slice(0, 42)}B`, // the same for b
-      `#i=${I}&b=${B}&c=${CODE}`,
-      `#i=${I}&b=${B}&url=https://evil.test`,
-      `#i=${I}&b=${B}&i=${I}`,
-      `#i=${I}&b=${B}&`,
-      `#i=${I}&b=${B}&w`,
-      `#i=%41${I.slice(1)}&b=${B}`,
-      `#i=<img src=x onerror=alert(1)>&b=${B}`,
-      `#i=${I}&b=${B}&w=<script>`,
-      `#I=${I}&b=${B}`,
-      `#i=${I}&b=${B}&w=${W}${'&w=x'.repeat(40)}`, // too long
-      `#i=${I}&&b=${B}`,
-      `#i=${I};b=${B}`,
-      `#i= ${I}&b=${B}`,
+      `#i=${I}x&b=${B}&n=${N}`,
+      `#i=${I.slice(1)}&b=${B}&n=${N}`,
+      `#i=AAAAAAAAAAAAAAAAAAAAAB&b=${B}&n=${N}`, // right length, but its last character's padding bits are set
+      `#i=${I}&b=${B.slice(0, 42)}B&n=${N}`, // the same for b
+      `#i=${I}&b=${B}&n=${N}&c=${CODE}`,
+      `#i=${I}&b=${B}&n=${N}&url=https://evil.test`,
+      `#i=${I}&b=${B}&n=${N}&i=${I}`,
+      `#i=${I}&b=${B}&n=${N}&`,
+      `#i=${I}&b=${B}&n=${N}&w`,
+      `#i=%41${I.slice(1)}&b=${B}&n=${N}`,
+      `#i=<img src=x onerror=alert(1)>&b=${B}&n=${N}`,
+      `#i=${I}&b=${B}&n=${N}&w=<script>`,
+      `#I=${I}&b=${B}&n=${N}`,
+      `#i=${I}&b=${B}&n=${N}&w=${W}${'&w=x'.repeat(40)}`, // too long
+      `#i=${I}&&b=${B}&n=${N}`,
+      `#i=${I};b=${B}&n=${N}`,
+      `#i= ${I}&b=${B}&n=${N}`,
+      `#i=${I}&b=${B}`, // no n
+      `#i=${I}&b=${B}&w=${W}`,
+      `#i=${I}&b=${B}&n=${N.slice(1)}`,
+      `#i=${I}&b=${B}&n=${N.slice(0, 42)}B`,
+      `#i=${I}&b=${B}&n=${N}&n=${N}`,
+      `#i=${I}&b=${B}&n=`,
     ];
     for (const h of bad) expect(parseTabFragment(h).kind, h).toBe('bad');
   });
@@ -95,10 +114,10 @@ describe('the /tab/ fragment', () => {
   it('is read and removed from the address bar, with the query, before anything else; kept in memory only', () => {
     const replaceState = vi.fn();
     const frag = captureTabOpen(
-      { pathname: `/tab/${LABEL}`, hash: `#i=${I}&b=${B}`, search: '?x=1' },
+      { pathname: `/tab/${LABEL}`, hash: `#i=${I}&b=${B}&n=${N}`, search: '?x=1' },
       { replaceState },
     );
-    expect(frag).toEqual({ kind: 'open', i: I, b: B, w: null });
+    expect(frag).toEqual({ kind: 'open', i: I, b: B, n: N, w: null });
     expect(replaceState).toHaveBeenCalledWith(null, '', `/tab/${LABEL}`);
     expect(tabOpenFor(`/tab/${LABEL}`).frag).toEqual(frag);
     expect(localStorage.length).toBe(0);

@@ -25,7 +25,8 @@ import { clearApp, clearOwed, clearPaid, endClears } from './clear';
 import type { TabConfig } from './config';
 import { land, startOpen } from './open';
 import { TabSession, type End, type Locks } from './session';
-import type { TabStore } from './store';
+import { TabDevice } from './grant';
+import type { CurrentKey, TabStore } from './store';
 
 export type Kind = 'terminal' | 'app';
 
@@ -187,6 +188,16 @@ export function pathFits(me: TabMeResponse, path: string): boolean {
   }
 }
 
+// A grant kept by a build that stored it otherwise is no grant.
+export function tabDevice(cur: CurrentKey | null, tOrigin: string): TabDevice | undefined {
+  if (cur?.grant === undefined || cur.o === undefined || cur.jwk === undefined) return undefined;
+  try {
+    return new TabDevice(cur.key, cur.jwk, cur.o, cur.grant, tOrigin);
+  } catch {
+    return undefined;
+  }
+}
+
 export class TabShell {
   screen: Screen = { s: 'busy' };
   me: TabMeResponse | null = null;
@@ -310,6 +321,7 @@ export class TabShell {
           },
           l.i,
           l.c,
+          l.grant,
         );
         if (r.state !== 'live') return this.set({ s: 'used' });
         this.path = r.path;
@@ -378,7 +390,7 @@ export class TabShell {
     }
     this.path = null;
     if (this.session.ended !== null) return;
-    this.mount(me, origin, path);
+    this.mount(me, origin, path, cur);
   }
 
   choose(open: boolean): void {
@@ -388,8 +400,11 @@ export class TabShell {
     fn?.(open ? path : undefined);
   }
 
-  private mount(me: TabMeResponse, origin: string, path: string | undefined): void {
+  private mount(me: TabMeResponse, origin: string, path: string | undefined, cur: CurrentKey | null): void {
     const guest = me.share_id !== undefined;
+    // Only the owner's tab, and only with the browser's grant to this very key: without one the
+    // connection asks the machine for nothing.
+    const device = guest ? undefined : tabDevice(cur, this.d.cfg.origin);
     this.socket = new SignalingSocket({
       url: `${this.d.cfg.origin.replace(/^https:/, 'wss:')}/__lem/tab/signaling`,
       auth: (nonce) => this.session.socketAuth(nonce),
@@ -449,6 +464,7 @@ export class TabShell {
       limiter: new ReconnectLimiter(),
       ...(guest ? { guest: { shareId: me.share_id ?? '' } } : this.copy === null ? {} : { copy: this.copy }),
       ...(path === undefined ? {} : { path }),
+      ...(device === undefined ? {} : { device }),
     });
     this.starting = false;
     this.set({ s: 'live' });

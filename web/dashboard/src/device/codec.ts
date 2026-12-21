@@ -29,6 +29,13 @@ export function u32(n: number): Uint8Array {
   return Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
 }
 
+export function u64(n: number): Uint8Array {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('u64 out of range');
+  const out = new Uint8Array(8);
+  new DataView(out.buffer).setBigUint64(0, BigInt(n));
+  return out;
+}
+
 export function ascii(s: string): Uint8Array {
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) {
@@ -39,7 +46,7 @@ export function ascii(s: string): Uint8Array {
   return out;
 }
 
-function exact(b: Uint8Array, n: number, what: string): Uint8Array {
+export function exact(b: Uint8Array, n: number, what: string): Uint8Array {
   if (b.length !== n) throw new Error(`${what}: ${b.length} bytes, want ${n}`);
   return b;
 }
@@ -97,6 +104,38 @@ export function deviceProofMessage(f: DeviceProofFields): Uint8Array {
     exact(f.fpH, 32, 'fp_H'),
     Uint8Array.of(0x01),
     exact(f.fpB, 32, 'fp_B'),
+    exact(f.dk, 32, 'dk'),
+    u32(f.rosterSeq),
+    exact(f.head, 32, 'roster head'),
+  ]);
+}
+
+export interface DelegationFields {
+  cpOrigin: string;
+  tOrigin: string;
+  binding: Uint8Array;
+  machineId: string;
+  res: string;
+  notAfterMs: number;
+  dk: Uint8Array;
+  rosterSeq: number;
+  head: Uint8Array;
+}
+
+// What a browser signs to let a resource's own tab, at another origin and so without this
+// browser's key, prove for that one resource on that one machine with a key of its own. binding
+// names the tab's key and its open's secret; the machine rebuilds it from what the tab shows it.
+export function delegationMessage(f: DelegationFields): Uint8Array {
+  validateOrigin(f.cpOrigin);
+  validateOrigin(f.tOrigin);
+  return concat([
+    encodeDomain('lem-device-delegate-v1'),
+    encodeStr16(f.cpOrigin),
+    encodeStr16(f.tOrigin),
+    exact(f.binding, 32, 'binding'),
+    encodeStr16(f.machineId),
+    encodeStr16(f.res),
+    u64(f.notAfterMs),
     exact(f.dk, 32, 'dk'),
     u32(f.rosterSeq),
     exact(f.head, 32, 'roster head'),

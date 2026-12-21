@@ -6,10 +6,11 @@
 // the two in the machine's terminal: the control plane can relay, and can neither stand in for the
 // browser nor for the machine.
 
-import { bytesEqual, encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
+import { bytesEqual, decodeBase64Url, encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
 import {
   browserName,
   concat,
+  delegationMessage,
   deviceProofMessage,
   keyFingerprint,
   rosterGenesisMessage,
@@ -17,6 +18,7 @@ import {
   ZERO32,
   ZERO65,
 } from './codec';
+import { packGrant } from './delegation';
 import {
   chainHashes,
   entryJson,
@@ -62,12 +64,14 @@ export interface ProofInput {
 }
 
 // As the answer carries it. rc: the entries the machine lacks, when it is behind this browser.
+// dg: from a resource's own tab, the browser's delegation to the tab's key, which made dp.
 export interface DeviceProof {
   dk: string;
   dp: string;
   rs: number;
   rh: string;
   rc?: string[];
+  dg?: string;
 }
 
 // The machine holds a roster this browser cannot take: another account's set of browsers
@@ -82,6 +86,38 @@ export class RosterRefused extends Error {
 export interface ConnectionDevice {
   pin(machineId: string): Promise<MachinePin | null>;
   prove(p: ProofInput): Promise<DeviceProof>;
+}
+
+// M_dev over this connection, signed under the roster head named by dk, seq and head.
+export async function proofMessage(
+  p: ProofInput,
+  id: { dk: Uint8Array; seq: number; head: Uint8Array },
+): Promise<Uint8Array> {
+  return deviceProofMessage({
+    cpOrigin: p.cpOrigin,
+    cid: p.cid,
+    machineId: p.machineId,
+    keyVersion: p.keyVersion,
+    permitHash: await permitHash(p.permit),
+    res: p.res,
+    act: p.act,
+    fpH: p.fpH,
+    fpB: p.fpB,
+    dk: id.dk,
+    rosterSeq: id.seq,
+    head: id.head,
+  });
+}
+
+export interface DelegateInput {
+  cpOrigin: string;
+  // The tab's own origin, and the binding of its key and its open's secret.
+  tOrigin: string;
+  binding: Uint8Array;
+  machineId: string;
+  res: string;
+  // The machine as this browser pinned it: the tab checks the machine's offer against it.
+  pin: MachinePin;
 }
 
 export async function signP1363(key: CryptoKey, msg: Uint8Array): Promise<Uint8Array> {
@@ -344,20 +380,7 @@ export class Device implements ConnectionDevice {
   // into account; throws RosterRefused when it cannot be.
   async prove(p: ProofInput): Promise<DeviceProof> {
     const { id, rc } = p.chain === undefined ? { id: await this.current() } : await this.reconcile(p.chain);
-    const msg = deviceProofMessage({
-      cpOrigin: p.cpOrigin,
-      cid: p.cid,
-      machineId: p.machineId,
-      keyVersion: p.keyVersion,
-      permitHash: await permitHash(p.permit),
-      res: p.res,
-      act: p.act,
-      fpH: p.fpH,
-      fpB: p.fpB,
-      dk: id.dk,
-      rosterSeq: id.seq,
-      head: id.head,
-    });
+    const msg = await proofMessage(p, id);
     const dp = await signP1363(id.keys.privateKey, msg);
     return {
       dk: encodeBase64Url(id.dk),
@@ -366,5 +389,37 @@ export class Device implements ConnectionDevice {
       rh: encodeBase64Url(id.head),
       ...(rc === undefined || rc.length === 0 ? {} : { rc }),
     };
+  }
+
+  // Lets a resource's own tab, which runs at another origin and cannot use this key, connect to
+  // that one resource on that one machine with the tab's key: the machine admits it for as long as
+  // this browser is on its roster. Signed under the roster as stored now; the tab brings that
+  // roster to the machine.
+  async delegate(o: DelegateInput): Promise<{ d: Uint8Array; entries: string[] }> {
+    const id = await this.current();
+    if (decodeBase64Url(o.pin.pub).length !== 32) throw new Error('not a machine key');
+    const notAfterMs = 0;
+    const msg = delegationMessage({
+      cpOrigin: o.cpOrigin,
+      tOrigin: o.tOrigin,
+      binding: o.binding,
+      machineId: o.machineId,
+      res: o.res,
+      notAfterMs,
+      dk: id.dk,
+      rosterSeq: id.seq,
+      head: id.head,
+    });
+    const sig = await signP1363(id.keys.privateKey, msg);
+    const d = packGrant({
+      sig,
+      notAfterMs,
+      dk: id.dk,
+      seq: id.seq,
+      head: id.head,
+      machinePub: o.pin.pub,
+      keyVersion: o.pin.key_version,
+    });
+    return { d, entries: [...id.entries] };
   }
 }

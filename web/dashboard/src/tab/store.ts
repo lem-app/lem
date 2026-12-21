@@ -5,6 +5,7 @@
 // (an end's clear needs it).
 
 import type { TabJwk } from '@/api/types';
+import type { TabGrant } from '@/device/delegation';
 
 export const DB_NAME = 'lem-tab';
 export const MAX_PENDING = 16;
@@ -16,6 +17,8 @@ export interface PendingOpen {
   jwk: TabJwk;
   jkt: string;
   o: string;
+  // Seals the grant the dashboard hands back; only this page and the dashboard saw it.
+  n: string;
   path: string | null;
   time: number;
 }
@@ -25,6 +28,11 @@ export interface CurrentKey {
   jkt: string;
   since: number;
   kind?: 'terminal' | 'app';
+  o?: string;
+  jwk?: TabJwk;
+  // The browser's delegation to this key, for the owner's own resource; a later open replaces it
+  // with the key.
+  grant?: TabGrant;
 }
 
 export interface TabStore {

@@ -5,6 +5,8 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import type { TabJwk } from '@/api/types';
 import { Device } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
 
@@ -50,8 +52,79 @@ export const deviceVectors = JSON.parse(
     chain_refused: { id: string; entries_json: string[] }[];
   };
   proofs: Proof[];
+  delegation: Delegation;
   link: LinkVectors;
 };
+
+// A browser's delegation to a resource's own tab; signed by deviceVectors.device.
+export interface Delegation {
+  tab_d_hex: string;
+  tab_pub_hex: string;
+  jwk_x: string;
+  jwk_y: string;
+  jkt_hex: string;
+  o_hex: string;
+  binding_hex: string;
+  cp_origin: string;
+  t_origin: string;
+  machine_id: string;
+  res: string;
+  not_after_ms: number;
+  dk_hex: string;
+  roster_seq: number;
+  roster_head_hex: string;
+  message_hex: string;
+  sig_hex: string;
+  dg: string;
+  proof_sig_hex: string;
+}
+
+// The vectors' signing browser as a Device: its key, and its roster of one.
+export async function vectorDevice(userId = 'u_1'): Promise<{ device: Device; store: MemoryDeviceStore }> {
+  const k = deviceVectors.device as Key & { d_hex: string };
+  const pub = fromHex(k.pub_hex);
+  const jwk = {
+    kty: 'EC',
+    crv: 'P-256',
+    x: encodeBase64Url(pub.slice(1, 33)),
+    y: encodeBase64Url(pub.slice(33, 65)),
+  };
+  const alg = { name: 'ECDSA', namedCurve: 'P-256' };
+  const privateKey = await crypto.subtle.importKey(
+    'jwk',
+    { ...jwk, d: encodeBase64Url(fromHex(k.d_hex)) },
+    alg,
+    false,
+    ['sign'],
+  );
+  const publicKey = await crypto.subtle.importKey('jwk', jwk, alg, true, ['verify']);
+  const r = deviceVectors.roster;
+  const store = new MemoryDeviceStore();
+  store.ids.set(userId, {
+    keys: { privateKey, publicKey },
+    entries: [r.entry_json],
+    root: fromHex(r.root_hex),
+    seq: 0,
+    head: fromHex(r.hash_hex),
+  });
+  return { device: new Device(userId, store, { locks: null, name: 'Firefox on Linux' }), store };
+}
+
+// The vectors' tab key: its private half, and its public JWK.
+export async function vectorTabKey(): Promise<{ key: CryptoKey; pub: CryptoKey; jwk: TabJwk }> {
+  const v = deviceVectors.delegation;
+  const jwk: TabJwk = { kty: 'EC', crv: 'P-256', x: v.jwk_x, y: v.jwk_y };
+  const alg = { name: 'ECDSA', namedCurve: 'P-256' };
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    { ...jwk, d: encodeBase64Url(fromHex(v.tab_d_hex)) },
+    alg,
+    false,
+    ['sign'],
+  );
+  const pub = await crypto.subtle.importKey('jwk', jwk, alg, true, ['verify']);
+  return { key, pub, jwk };
+}
 
 export const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 export const toHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');

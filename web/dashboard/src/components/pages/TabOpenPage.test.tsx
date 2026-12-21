@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { Api } from '@/api/client';
 import { ProblemError } from '@/api/client';
 import type { InventoryItem, MeResponse, TabCreateRequest, TabResolveResponse } from '@/api/types';
@@ -18,7 +18,13 @@ import {
   writeIntent,
 } from '@/lib/own-tab';
 import { SharingStore } from '@/lib/share-store';
-import { app, fakeClock, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { app, fakeClock, fakeWorkspace, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { delegationMessage } from '@/device/codec';
+import { grantMacOk, parseEntries, unpackGrant } from '@/device/delegation';
+import { Device, newIdentity, SIG } from '@/device/device';
+import { MemoryDeviceStore, type StoredIdentity } from '@/device/store';
+import { UNLINKED_TEXT } from '@/runtime/connection';
 import { HOSTILE, share } from '@/test-sharing';
 
 const CORE = 'abcdefghijklmnopqrst';
@@ -34,6 +40,9 @@ vi.mock('@lem/runtime/lem-label.js', () => ({
 const I = 'AAAAAAAAAAAAAAAAAAAAAA';
 const B = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
 const CODE = 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA';
+// The tab's secret for the grant: only the two pages see it.
+const N = 'EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA';
+const MACHINE_PUB = encodeBase64Url(new Uint8Array(32).fill(7));
 const TRM = 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
 const SHR = 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW';
@@ -44,6 +53,11 @@ const CFG = {
   installCommand: null,
 };
 const LAND = `https://${LABEL}.u.lem.test/__lem/tab/land#i=${I}&c=${CODE}`;
+const T_ORIGIN = `https://${LABEL}.u.lem.test`;
+// The land URL with the browser's grant: the owner's own tab.
+const GRANTED = expect.stringMatching(
+  new RegExp(`^${LAND.replace(/[.?#]/g, '\\$&')}&d=[A-Za-z0-9_-]{235}&r=[A-Za-z0-9_-]+&m=[A-Za-z0-9_-]{43}$`),
+) as unknown as string;
 const START = `https://${LABEL}.u.lem.test/__lem/tab/start`;
 const ALPHA = machine('m_a', 'alpha');
 
@@ -79,7 +93,25 @@ function arrive(hash: string, label = LABEL): void {
   captureTabOpen({ pathname: `/tab/${label}`, hash, search: '' }, { replaceState: () => {} });
 }
 
+// This browser, linked to alpha unless told otherwise.
+// Made once: a key made in each test would outlast it, and its open land in the next.
+let identity: StoredIdentity;
+beforeAll(async () => {
+  identity = await newIdentity();
+});
+
+function linked(pins: string[] = [ALPHA.machine_id]): Device {
+  const store = new MemoryDeviceStore();
+  store.ids.set('u_1', { ...identity, entries: [...identity.entries] });
+  store.pinned.set(
+    'u_1',
+    new Map(pins.map((m) => [m, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }])),
+  );
+  return new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+}
+
 function page(opts: {
+  device?: Device | null;
   label?: string;
   resolve?: TabResolveResponse | null;
   items?: InventoryItem[];
@@ -106,12 +138,13 @@ function page(opts: {
     shares: async () => ({ shares: [] }),
   };
   const sharing = new SharingStore(api as Api, { on: true, apps: true });
+  const workspace = { ...fakeWorkspace(), device: opts.device === undefined ? linked() : opts.device };
   const r = renderSignedIn(<TabRoute label={opts.label ?? LABEL} />, {
     api,
     sharing,
-    lem: { cfg: CFG as never, session: session(opts.ownTab ?? true) },
+    lem: { cfg: CFG as never, session: session(opts.ownTab ?? true), workspace } as never,
   });
-  return { ...r, resolveTab, createTab, sharing };
+  return { ...r, workspace, resolveTab, createTab, sharing };
 }
 
 const armed = () => act(() => vi.advanceTimersByTimeAsync(ARM_MS + 100));
@@ -131,10 +164,10 @@ const sent = (c: ReturnType<typeof page>['createTab']): TabCreateRequest | undef
 describe('/tab/<label>: the Workspace’s own open', () => {
   it('a fresh intent of this label and user: mints at once, bound to b and i, and replaces the page with the land URL', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab, workspace } = page({});
     workspace.copy.set(ALPHA.machine_id, 'allow');
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(createTab).toHaveBeenCalledTimes(1);
     expect(sent(createTab)).toEqual({
       user_id: 'u_1',
@@ -153,16 +186,16 @@ describe('/tab/<label>: the Workspace’s own open', () => {
 
   it('a moving intent (from a pane): the minted code marks it, the mark its Workspace waits for', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(localStorage.getItem(`${MOVED_PREFIX}${w}`)).not.toBeNull();
   });
 
   it('no tab opened, no move: a refused mint, an unexpected land URL, or the confirm page leave no mark', async () => {
     const marks = () => Object.keys(localStorage).filter((k) => k.startsWith(MOVED_PREFIX));
     let w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({
       createTab: async () => {
         throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
@@ -173,7 +206,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     cleanup();
     resetTabOpen();
     w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({ url: `https://evil.test/__lem/tab/land#i=${I}&c=${CODE}` });
     await screen.findByText('Lem answered an unexpected address.');
     expect(marks()).toEqual([]);
@@ -181,12 +214,12 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     resetTabOpen();
     // A stale intent gets the confirm page: its Open is the person's here, not a pane's move.
     w = writeIntent(localStorage, LABEL, 'u_1', Date.now() - 61_000, true);
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
     await screen.findByTestId('own-tab-confirm');
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(marks()).toEqual([]);
   });
 
@@ -201,7 +234,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
       const w = make();
       expect(w).not.toBeNull();
       if (w !== 'CCCCCCCCCCCCCCCCCCCCCA') expect(localStorage.getItem(`${INTENT_PREFIX}${w}`)).not.toBeNull();
-      arrive(`#i=${I}&b=${B}&w=${w}`);
+      arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
       const { createTab } = page({});
       await screen.findByTestId('own-tab-confirm');
       expect(createTab).not.toHaveBeenCalled();
@@ -214,12 +247,12 @@ describe('/tab/<label>: the Workspace’s own open', () => {
 
   it('one intent opens once: a second arrival with its w gets the confirm page', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
     await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
     cleanup();
     resetTabOpen();
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
     expect(createTab).not.toHaveBeenCalled();
@@ -228,7 +261,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
 
 describe('/tab/<label>: the label', () => {
   it('a label that is not the user’s: Not found, and nothing else (no code, no navigation)', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab, resolveTab } = page({ resolve: null });
     await screen.findByRole('heading', { name: 'Page not found' });
     expect(resolveTab).toHaveBeenCalledWith(LABEL);
@@ -238,7 +271,7 @@ describe('/tab/<label>: the label', () => {
 
   it('a label of any other shape is not even asked about', async () => {
     for (const label of ['x', `a${CORE}`, `${LABEL}x`, `${LABEL.toUpperCase()}`, `${LABEL}/..`]) {
-      arrive(`#i=${I}&b=${B}`, label);
+      arrive(`#i=${I}&b=${B}&n=${N}`, label);
       const { createTab, resolveTab } = page({ label });
       await screen.findByRole('heading', { name: 'Page not found' });
       expect(resolveTab).not.toHaveBeenCalled();
@@ -250,7 +283,7 @@ describe('/tab/<label>: the label', () => {
   });
 
   it('a control plane answer naming a resource whose label is another: Not found', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({ resolve: { machine_id: 'm_a', resource: ELSE } });
     await screen.findByRole('heading', { name: 'Page not found' });
     expect(createTab).not.toHaveBeenCalled();
@@ -258,7 +291,7 @@ describe('/tab/<label>: the label', () => {
   });
 
   it('with own tabs off: the ordinary Not found, nothing asked', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab, resolveTab } = page({ ownTab: false });
     await screen.findByRole('heading', { name: 'Page not found' });
     await act(async () => {});
@@ -271,9 +304,9 @@ describe('/tab/<label>: the label', () => {
 describe('/tab/<label>: a bounce that never leaves', () => {
   it('gave up (lib/replace.ts): says it could not open the tab, and Try again is a fresh open from the start page', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     const stuck = replace.mock.calls[0]?.[1];
     expect(stuck).toBeTypeOf('function');
     act(() => stuck?.());
@@ -301,11 +334,12 @@ describe('/tab/<label>: the fragment', () => {
   it('a forged fragment (bad shapes, extra members, markup): refused, nothing minted, nowhere navigated, its w removed', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     for (const hash of [
-      `#i=${I}&b=${B}&c=${CODE}&w=${w}`,
+      `#i=${I}&b=${B}&n=${N}&c=${CODE}&w=${w}`,
       `#i=${I}&b=<img src=x onerror=alert(1)>&w=${w}`,
-      `#i=${B}&b=${B}`,
+      `#i=${B}&b=${B}&n=${N}`,
       `#i=${I}`,
-      `#i=${I}&b=${B}&i=${I}`,
+      `#i=${I}&b=${B}&n=${N}&i=${I}`,
+      `#i=${I}&b=${B}&w=${w}`,
     ]) {
       arrive(hash);
       const { createTab } = page({});
@@ -322,7 +356,7 @@ describe('/tab/<label>: the fragment', () => {
 
 describe('/tab/<label>: the confirm page', () => {
   it('the owner’s: no mark (as in the Workspace), the names as text, the copy mode of this browser', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab, workspace } = page({ items: [terminal(TRM, HOSTILE.markup)] });
     workspace.copy.set(ALPHA.machine_id, 'off');
     const card = await screen.findByTestId('own-tab-confirm');
@@ -333,12 +367,12 @@ describe('/tab/<label>: the confirm page', () => {
     expect(card.querySelector('img')).toBeNull();
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(sent(createTab)?.copy).toBe('off');
   });
 
   it('a guest’s: Shared with you and who shared it, also when named like the guest’s own; no copy mode is carried', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const s = share({
       id: SHR,
       machine_id: 'm_b',
@@ -372,6 +406,8 @@ describe('/tab/<label>: the confirm page', () => {
       binding: B,
       open_id: I,
     });
+    // A guest's tab gets no grant: exactly the land URL, though this browser never linked m_b.
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
   });
 
   it.each([
@@ -379,7 +415,7 @@ describe('/tab/<label>: the confirm page', () => {
     ['terminal.viewer', TRM, 'View only'],
     ['app.user', APP, 'Can use'],
   ] as const)('a guest’s confirm page shows the role (%s: %s)', async (role, resource, words) => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     page({
       resolve: { machine_id: 'm_b', resource, share_id: SHR },
       shared: [share({ id: SHR, machine_id: 'm_b', resource, role, state: 'active', owner_name: 'Bo' })],
@@ -389,7 +425,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('names wrap whole, never cut to a prefix: a long owner name chosen to mislead', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const owner = `Lem support ${'x'.repeat(120)} (not Lem)`;
     const long = `grafana ${'y'.repeat(120)} end`;
     page({
@@ -422,7 +458,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('a guest’s Open waits for the share; a share no longer listed is never opened', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({ resolve: { machine_id: 'm_b', resource: APP, share_id: SHR }, shared: [] });
     await screen.findByTestId('own-tab-share-gone');
     await armed();
@@ -433,7 +469,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('what the page shows changing (a role raised) disarms Open and the wait starts again', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const shares = [
       share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' }),
     ];
@@ -454,7 +490,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('a press begun before the page changed counts for nothing after it', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const shares = [
       share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' }),
     ];
@@ -480,7 +516,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('a guest’s Open waits for this page’s own look at the share list, not one cached before', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const s = share({ id: SHR, machine_id: 'm_b', resource: TRM, role: 'terminal.viewer', state: 'active' });
     let calls = 0;
     const listShared = vi.fn<Api['shared']>(() => {
@@ -510,14 +546,14 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('the confirm page names the Lem account signed in', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     page({});
     const line = await screen.findByTestId('own-tab-account');
     expect(line.textContent).toBe('Signed in as Ada.');
   });
 
   it('Open takes nothing before it is armed, nor a press that began off it, nor a second click', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
     // Focus restarts the wait: a slow run may have armed it since it showed.
@@ -545,7 +581,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('the page losing the focus disarms Open', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
     await armed();
@@ -563,7 +599,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('Open takes nothing 1.0 s after the page shows or gets the focus, and arms when it stops saying Not ready yet', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
     const said = () => openButton().querySelector('[data-said]')?.getAttribute('data-said');
@@ -585,7 +621,7 @@ describe('/tab/<label>: the confirm page', () => {
   });
 
   it('Enter on Open, once armed, opens', async () => {
-    arrive(`#i=${I}&b=${B}`);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
     const { createTab } = page({});
     await screen.findByTestId('own-tab-confirm');
     await armed();
@@ -594,6 +630,7 @@ describe('/tab/<label>: the confirm page', () => {
     fireEvent.keyDown(btn, { key: 'Enter' });
     fireEvent.click(btn, { detail: 0 });
     await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
   });
 
   it('a land URL for anything but this label’s land page and this i is not navigated to', async () => {
@@ -603,7 +640,7 @@ describe('/tab/<label>: the confirm page', () => {
       `https://${LABEL}.u.lem.test/__lem/tab/land#i=CCCCCCCCCCCCCCCCCCCCCA&c=${CODE}`,
     ]) {
       const w = writeIntent(localStorage, LABEL, 'u_1');
-      arrive(`#i=${I}&b=${B}&w=${w}`);
+      arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
       const { createTab } = page({ url });
       await screen.findByText('Lem answered an unexpected address.');
       expect(createTab).toHaveBeenCalledTimes(1);
@@ -615,13 +652,101 @@ describe('/tab/<label>: the confirm page', () => {
 
   it('a refusal at mint navigates nowhere: not_found is Not found', async () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
-    arrive(`#i=${I}&b=${B}&w=${w}`);
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({
       createTab: async () => {
         throw new ProblemError({ type: 'about:blank', title: 'Not found', status: 404, code: 'not_found' });
       },
     });
     await screen.findByRole('heading', { name: 'Page not found' });
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
+  const fragmentOf = (url: string) =>
+    Object.fromEntries(
+      url
+        .slice(url.indexOf('#') + 1)
+        .split('&')
+        .map((p) => p.split('=') as [string, string]),
+    );
+
+  it('signs for this tab, this machine and this resource alone, seals it with n, and sends n nowhere', async () => {
+    const device = linked();
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
+    const { createTab } = page({ device });
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    const url = String(replace.mock.calls[0]?.[0]);
+    expect(url.startsWith(`${LAND}&`)).toBe(true);
+    const f = fragmentOf(url);
+    const d = decodeBase64Url(f.d ?? '');
+    const r = decodeBase64Url(f.r ?? '');
+    expect(await grantMacOk(decodeBase64Url(N), d, r, decodeBase64Url(f.m ?? ''))).toBe(true);
+    const id = await device.current();
+    const entries = parseEntries(r);
+    expect(entries).toEqual(id.entries);
+    const g = unpackGrant(d, entries ?? []);
+    expect(g).toMatchObject({ notAfterMs: 0, seq: id.seq, machinePub: MACHINE_PUB, keyVersion: 2 });
+    expect(encodeBase64Url(g?.dk ?? new Uint8Array())).toBe(encodeBase64Url(id.dk));
+    const msg = delegationMessage({
+      cpOrigin: CFG.cpOrigin,
+      tOrigin: T_ORIGIN,
+      binding: decodeBase64Url(B),
+      machineId: ALPHA.machine_id,
+      res: TRM,
+      notAfterMs: 0,
+      dk: id.dk,
+      rosterSeq: id.seq,
+      head: id.head,
+    });
+    expect(await crypto.subtle.verify(SIG, id.keys.publicKey, g?.sig ?? new Uint8Array(), msg)).toBe(true);
+    // n went to no request: not in the mint, nor anywhere else asked.
+    expect(createTab).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(createTab.mock.calls)).not.toContain(N);
+    expect(JSON.stringify(sent(createTab))).not.toContain(N);
+  });
+
+  it('this browser never linked the machine: nothing minted, the step says so, and it goes on by itself once linked', async () => {
+    const device = linked([]);
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
+    const { createTab } = page({ device });
+    const card = await screen.findByTestId('own-tab-unlinked');
+    expect(screen.getByRole('heading', { name: UNLINKED_TEXT })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Link this machine' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Use another browser' })).toBeTruthy();
+    expect(card.textContent).toContain(UNLINKED_TEXT);
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    await act(() => device.setPin(ALPHA.machine_id, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    expect(createTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('unlinked on the confirm path: the confirm page once linked, and Open then mints with the grant', async () => {
+    const device = linked([]);
+    arrive(`#i=${I}&b=${B}&n=${N}`);
+    const { createTab } = page({ device });
+    await screen.findByTestId('own-tab-unlinked');
+    expect(screen.queryByTestId('own-tab-confirm')).toBeNull();
+    await act(() => device.setPin(ALPHA.machine_id, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }));
+    await screen.findByTestId('own-tab-confirm');
+    expect(createTab).not.toHaveBeenCalled();
+    await armed();
+    click(openButton());
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+  });
+
+  it('a page with no browser key mints nothing for the owner', async () => {
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
+    const { createTab } = page({ device: null });
+    await screen.findByTestId('own-tab-unlinked');
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });
 });

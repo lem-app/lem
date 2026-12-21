@@ -572,7 +572,7 @@ export type SignalingOut =
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
   // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts); rc: the roster
-  // entries the machine lacks.
+  // entries the machine lacks; dg: from a resource's own tab, the delegation to the tab's key.
   | {
       type: 'connection.answer';
       cid: string;
@@ -582,6 +582,7 @@ export type SignalingOut =
       rs: number;
       rh: string;
       rc?: string[];
+      dg?: string;
     }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {

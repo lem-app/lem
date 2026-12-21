@@ -135,17 +135,6 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
             {state.s === 'waiting' && (
               <>
                 <CommandBox command={state.command} />
-                {fingerprint !== null && (
-                  <div className="flex flex-col gap-1.5">
-                    <p className="text-sm">When the terminal asks, type this browser&apos;s fingerprint:</p>
-                    <CommandBox
-                      command={fingerprint}
-                      prompt={false}
-                      copyLabel="Copy fingerprint"
-                      className="self-start"
-                    />
-                  </div>
-                )}
                 <Pending>Waiting for the machine…</Pending>
               </>
             )}
@@ -155,7 +144,7 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
                   <span className="text-muted-foreground">Machine: </span>
                   <span className="font-medium">{state.hostname}</span>
                 </p>
-                <p>In that terminal, type this browser&apos;s fingerprint when it asks.</p>
+                <p>The terminal shows the browser it linked: check that it is this one.</p>
               </div>
             )}
             {state.s === 'elsewhere' && <Alert variant="destructive">{LINK_TEXT.elsewhere}</Alert>}

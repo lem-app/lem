@@ -12,6 +12,10 @@ import { TAB_FETCH_MS, TabApi } from './api';
 import { CLEAR_MARK } from './clear';
 import type { TabConfig } from './config';
 import { FakeLocks, FakeTabCp } from './fake-cp';
+import type { LandGrant } from './address';
+import { TabDevice } from './grant';
+import { grantMembers, packGrant } from '@/device/delegation';
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { land, startOpen } from './open';
 import { LOCK_HOLD_MS, LockHeldTooLong, TabSession, locked, type Locks } from './session';
 import { FAILED_TEXT, TabShell, UNAVAILABLE_ROUNDS, watchShown, type Screen } from './shell';
@@ -74,7 +78,7 @@ async function world(me: TabMeResponse = APP) {
 type World = Awaited<ReturnType<typeof world>>;
 
 /** A whole open: start, the dashboard's mint, the land. */
-async function opened(w: World): Promise<void> {
+async function opened(w: World, grant = false): Promise<void> {
   const url = await startOpen(w.store, {
     cpOrigin: CP,
     label: w.cfg.label,
@@ -93,8 +97,29 @@ async function opened(w: World): Promise<void> {
     { origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
     f.i ?? null,
     w.cp.mint(f.b ?? ''),
+    grant ? await sealedGrant(f.n ?? '') : null,
   );
   if (r.state !== 'live') throw new Error('not opened');
+}
+
+// What the dashboard hands the owner's tab, sealed with the open's n.
+async function sealedGrant(n: string): Promise<LandGrant> {
+  const d = packGrant({
+    sig: new Uint8Array(64).fill(1),
+    notAfterMs: 0,
+    dk: new Uint8Array(32).fill(2),
+    seq: 0,
+    head: new Uint8Array(32).fill(3),
+    machinePub: encodeBase64Url(new Uint8Array(32).fill(7)),
+    keyVersion: 1,
+  });
+  const f = Object.fromEntries(
+    (await grantMembers(d, ['{"seq":0}'], n))
+      .slice(1)
+      .split('&')
+      .map((p) => p.split('=') as [string, string]),
+  );
+  return { d: f.d ?? '', r: f.r ?? '', m: f.m ?? '' };
 }
 
 function fakeHost(): FrameHost {
@@ -374,6 +399,39 @@ describe('no unbounded wait under the lock', () => {
       before?.jkt,
     );
     expect(take).not.toHaveBeenCalled();
+  });
+});
+
+describe("the connection's key", () => {
+  const deviceOf = (shell: TabShell) =>
+    (shell.conn as unknown as { d: { device?: unknown } } | null)?.d.device;
+
+  it("the owner's tab with the browser's grant connects with its own key", async () => {
+    const w = await world();
+    await opened(w, true);
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.conn).not.toBeNull();
+    expect(deviceOf(shell)).toBeInstanceOf(TabDevice);
+  });
+
+  it('without a grant it has no key, and connects to nothing', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.conn).not.toBeNull();
+    expect(deviceOf(shell)).toBeUndefined();
+  });
+
+  it("a guest's tab has no key, whatever its store holds", async () => {
+    const w = await world({ ...APP, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW' });
+    await opened(w, true);
+    expect((await w.store.current())?.grant).toBeDefined();
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.conn).not.toBeNull();
+    expect(deviceOf(shell)).toBeUndefined();
   });
 });
 
