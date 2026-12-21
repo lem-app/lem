@@ -725,3 +725,37 @@ func TestMembershipOutlivesTheWindow(t *testing.T) {
 		t.Fatalf("a browser removed and added again, under its old head: %v", reasonOf(err))
 	}
 }
+
+// M_ack as the dashboard builds it too: byte for byte, and the signature verifies only over its
+// own root and count of replacements.
+func TestRosterAckVector(t *testing.T) {
+	var f struct {
+		Root string `json:"root_hex"`
+		Ack  struct {
+			MachineID string `json:"machine_id"`
+			KV        uint32 `json:"kv"`
+			PN        uint32 `json:"pn"`
+			Seq       uint32 `json:"rs"`
+			Hash      string `json:"rh_hex"`
+			Pub       string `json:"machine_pub_hex"`
+			Message   string `json:"message_hex"`
+			Sig       string `json:"sig_hex"`
+		} `json:"ack"`
+	}
+	readVectorFile(t, "roster-v1-vectors.json", &f)
+	a := f.Ack
+	head := RosterHead{Root: [32]byte(unhex(t, f.Root)), Seq: a.Seq, Hash: [32]byte(unhex(t, a.Hash))}
+	m, err := RosterAckMessage(a.MachineID, a.KV, a.PN, head)
+	if err != nil || hex.EncodeToString(m) != a.Message {
+		t.Fatalf("M_ack %x, want %s (%v)", m, a.Message, err)
+	}
+	pub, sig := unhex(t, a.Pub), unhex(t, a.Sig)
+	if !VerifyRosterAck(pub, a.MachineID, a.KV, a.PN, head, sig) {
+		t.Fatal("the vector's ack does not verify")
+	}
+	other := head
+	other.Root[0] ^= 1
+	if VerifyRosterAck(pub, a.MachineID, a.KV, a.PN, other, sig) || VerifyRosterAck(pub, a.MachineID, a.KV, a.PN-1, head, sig) {
+		t.Fatal("the ack verifies under another root or count")
+	}
+}

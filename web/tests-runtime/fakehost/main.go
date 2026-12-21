@@ -676,11 +676,11 @@ func (c *control) ackRoster(msg map[string]any) {
 	if err != nil {
 		return
 	}
-	m, err := protocol.RosterAckMessage(c.m.id, 1, head)
+	m, err := protocol.RosterAckMessage(c.m.id, 1, 0, head)
 	if err != nil {
 		return
 	}
 	c.send(map[string]any{"v": 9, "type": "roster.ack", "rs": head.Seq,
-		"rh": base64.RawURLEncoding.EncodeToString(head.Hash[:]), "kv": 1,
+		"rh": base64.RawURLEncoding.EncodeToString(head.Hash[:]), "kv": 1, "pn": 0,
 		"sig": base64.RawURLEncoding.EncodeToString(ed25519.Sign(c.m.priv, m))})
 }

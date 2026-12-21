@@ -7,6 +7,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
 	"fmt"
@@ -25,6 +26,19 @@ type rosterFile struct {
 	Accounts []rosterAccount `json:"account_keys"`
 	Chain    []rosterLink    `json:"chain"`
 	Refused  []rosterRefused `json:"refused"`
+	Ack      rosterAck       `json:"ack"`
+}
+
+// The machine of the chain acknowledging its head, after one replace.
+type rosterAck struct {
+	MachineID string `json:"machine_id"`
+	KV        uint32 `json:"kv"`
+	PN        uint32 `json:"pn"`
+	Seq       uint32 `json:"rs"`
+	Hash      string `json:"rh_hex"`
+	Pub       string `json:"machine_pub_hex"`
+	Message   string `json:"message_hex"`
+	Sig       string `json:"sig_hex"`
 }
 
 type rosterMember struct {
@@ -361,5 +375,12 @@ func rosterVectors() (*rosterFile, error) {
 		f.Refused = append(f.Refused, rosterRefused{ID: "high-s-twin", Note: "an entry valid but for its signature's high s, (r, n−s): only the low s is taken", After: len(hashes), Entry: again.json(root, highS(sig))})
 	}
 	_ = members
+	{
+		key := ed25519.NewKeyFromSeed(seedOf("lem test vectors: machine ack key"))
+		last := len(hashes) - 1
+		m := cat(dTag("lem-roster-ack-v1"), str16(machine.id), u32(machine.mkv), u32(1), root, u32(uint32(last)), hashes[last])
+		f.Ack = rosterAck{MachineID: machine.id, KV: machine.mkv, PN: 1, Seq: uint32(last), Hash: hx(hashes[last]),
+			Pub: hx(key.Public().(ed25519.PublicKey)), Message: hx(m), Sig: hx(ed25519.Sign(key, m))}
+	}
 	return f, nil
 }

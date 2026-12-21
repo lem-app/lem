@@ -201,7 +201,7 @@ func Run(ctx context.Context, c Config) (Result, error) {
 				next.Names[k] = v
 			}
 		}
-		next.Replaced, next.Forks = now.Replaced, now.Forks
+		next.Replaced, next.Forks, next.Pin, next.Joined = now.Replaced, now.Forks, now.Pin, now.Joined
 	}
 	if err := c.Dir.SaveTrust(next); err != nil {
 		return Result{}, err

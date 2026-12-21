@@ -4,8 +4,10 @@
 package main
 
 import (
+	"crypto/elliptic"
 	"crypto/sha256"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -189,6 +191,30 @@ func rosterCorpus(v *rosterFile) *corpusFile {
 		afterText("root-other", "one root for the whole chain", false, other.text(other.at(mach(pin("two", seedOf("corpus machine two"))))))
 	}
 	after("signer-not-member", "signed by a browser never added", false, rEntry{op: "machine", machine: pin("two", seedOf("corpus machine two")), by: d, signer: d})
+	after("remove-by-non-member", "a removal signed by a browser never added", false, rEntry{op: "remove", devices: []*rosterMember{b}, epoch: 1, by: d, signer: d}, a)
+	{
+		at5 := s.upTo(5)
+		add("remove-by-removed", "a removal signed by a browser removed before", "short", 0, 5, false,
+			at5.text(at5.at(rEntry{op: "remove", devices: []*rosterMember{c}, epoch: 2, by: b, signer: b}, a)))
+		add("remove-after-removal-ok", "the same removal by a member", "short", 0, 5, true,
+			at5.text(at5.at(rEntry{op: "remove", devices: []*rosterMember{c}, epoch: 2, by: a, signer: a}, a)))
+	}
+	{
+		one := at3.at(mach(pin("two", seedOf("corpus machine two"))))
+		two := at3.at(mach(pin("three", seedOf("corpus machine three"))))
+		add("same-seq-twins", "two entries at one sequence, each valid alone", "short", 0, 3, false, at3.text(one), at3.text(two))
+		e := at3.at(mach(pin("two", seedOf("corpus machine two"))))
+		sig, _ := p1363(a.sig.priv, e.message(at3.root))
+		n := elliptic.P256().Params().N
+		rn := append(n.FillBytes(make([]byte, 32)), sig[32:]...)
+		afterText("r-is-n", "a signature's r at or past the group order", false, e.json(at3.root, rn))
+		sn := append(append([]byte(nil), sig[:32]...), n.FillBytes(make([]byte, 32))...)
+		afterText("s-is-n", "a signature's s at or past the group order", false, e.json(at3.root, sn))
+		rPlus := new(big.Int).Add(new(big.Int).SetBytes(sig[:32]), n)
+		if rPlus.BitLen() <= 256 {
+			afterText("r-plus-n", "r + n, the same point's x, past the group order", false, e.json(at3.root, append(rPlus.FillBytes(make([]byte, 32)), sig[32:]...)))
+		}
+	}
 	after("by-not-signer", "by names a member, another key signs", false, rEntry{op: "machine", machine: pin("two", seedOf("corpus machine two")), by: a, signer: b})
 	after("add-ok", "a member adds a browser, boxed to it", true, addC, c)
 	after("add-no-box", "an add boxes the account key to the browser it adds", false, addC)
@@ -309,6 +335,8 @@ func rosterCorpus(v *rosterFile) *corpusFile {
 		alone.texts = make([]string, 32)
 		e := alone.at(rEntry{op: "checkpoint", devices: []*rosterMember{d}, by: d, signer: d}, d)
 		add("checkpoint-alone", "a checkpoint alone verifies by itself", "long", 0, 0, true, alone.text(e))
+		e = alone.at(rEntry{op: "checkpoint", devices: []*rosterMember{a}, by: d, signer: d}, a)
+		add("checkpoint-alone-signer-not-listed", "a checkpoint alone is signed by one of the members it lists", "long", 0, 0, false, alone.text(e))
 	}
 	return f
 }

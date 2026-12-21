@@ -42,14 +42,14 @@ func (a *Engine) sendRosterAck() {
 	if a.version() < wire.VersionRoster {
 		return
 	}
-	head, ok := a.roster.RosterHead()
+	head, replaced, ok := a.roster.ackHead()
 	if !ok {
 		return
 	}
-	m, err := protocol.RosterAckMessage(a.enr.MachineID, a.enr.KeyVersion, head)
+	m, err := protocol.RosterAckMessage(a.enr.MachineID, a.enr.KeyVersion, replaced, head)
 	if err != nil {
 		return
 	}
 	a.send(&wire.RosterAck{Envelope: env(), RS: head.Seq, RH: protocol.EncodeBase64URL(head.Hash[:]),
-		KV: a.enr.KeyVersion, Sig: protocol.EncodeBase64URL(a.cfg.Key.Sign(m))})
+		KV: a.enr.KeyVersion, PN: replaced, Sig: protocol.EncodeBase64URL(a.cfg.Key.Sign(m))})
 }

@@ -190,7 +190,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Entitlements: ents,
 		Reports:      intake,
 		Workspace:    workspace.New(db, now),
-		Roster:       roster.New(db, now),
+		Roster:       roster.New(db, now, a.StepUpFresh),
 		Serve:        srv,
 		now:          now,
 		mux:          http.NewServeMux(),

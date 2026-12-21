@@ -7,7 +7,10 @@
 // no entry a reader takes. It stores a write only when the chain verifies and extends the one
 // stored, so a browser's fault or a removed browser's write cannot replace the account's roster
 // for the browsers that read it; a first write needs a session of the account, and a chain it
-// starts is believed by no browser or machine that holds another.
+// starts is believed by no browser or machine that holds another. A replace, from a session with a
+// fresh sign-in, stores any chain that verifies: a slot holding a chain no browser of the account
+// continues, or an empty one under a chain that no longer starts at its first entry, is otherwise
+// never written again. It changes what is served, never what a browser or machine takes.
 package roster
 
 import (
@@ -36,20 +39,27 @@ const AckSlot = "roster-ack"
 // The wire contract's max_bytes for roster.put.request.
 const MaxBody = 192 << 10
 
-// Only stored writes count; a stale write (409) costs none.
+// Stored writes a minute, counted for the browser that signed them and for the session that
+// sent them, each on its own: one member of the account cannot spend another's, so a browser
+// about to be removed cannot hold its removal back by writing, whichever keys it signs with. A
+// stale write (409) costs none.
 const WritesPerMinute = 60
 
+// Attempts a minute, counted per session: what one session can cost the service, whatever it
+// sends, without spending another session's.
 const AttemptsPerMinute = 4 * WritesPerMinute
 
 type Service struct {
 	db       *store.DB
 	now      func() time.Time
+	fresh    func(store.Session) bool
 	writes   *ratelimit.Window
 	attempts *ratelimit.Window
 }
 
-func New(db *store.DB, now func() time.Time) *Service {
-	return &Service{db: db, now: now, writes: ratelimit.New(WritesPerMinute, time.Minute),
+// fresh: whether a session signed in again recently (the step-up), asked only of a replace.
+func New(db *store.DB, now func() time.Time, fresh func(store.Session) bool) *Service {
+	return &Service{db: db, now: now, fresh: fresh, writes: ratelimit.New(WritesPerMinute, time.Minute),
 		attempts: ratelimit.New(AttemptsPerMinute, time.Minute)}
 }
 
@@ -107,7 +117,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 }
 
 func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if !s.attempts.Allow(p.User.ID, s.now()) {
+	if !s.attempts.Allow(p.User.ID+"/"+p.Session.SID, s.now()) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -116,8 +126,8 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		return
 	}
 	req := v.(*wire.RosterPutRequest)
-	if s.writes.Exceeded(p.User.ID, s.now()) {
-		httpx.Problem(w, "rate_limited")
+	if req.Replace && (s.fresh == nil || !s.fresh(p.Session)) {
+		httpx.Problem(w, "reauth_required")
 		return
 	}
 	blob, err := json.Marshal(req.Entries)
@@ -136,9 +146,23 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	}
 	// Judged against the chain the write was made over; a write over another version is a
 	// conflict below, without being judged.
-	if v == req.Version && !Extends(had, req.Entries) {
-		httpx.Problem(w, "bad_request")
-		return
+	var signer string
+	session := "s/" + p.User.ID + "/" + p.Session.SID
+	if v == req.Version {
+		judge := Extends
+		if req.Replace {
+			judge = replaces
+		}
+		by, ok := judge(had, req.Entries)
+		if !ok {
+			httpx.Problem(w, "bad_request")
+			return
+		}
+		signer = "k/" + p.User.ID + "/" + protocol.EncodeBase64URL(by[:])
+		if s.writes.Exceeded(signer, s.now()) || s.writes.Exceeded(session, s.now()) {
+			httpx.Problem(w, "rate_limited")
+			return
+		}
 	}
 	cur, stored, err := s.db.PutSealed(r.Context(), p.User.ID, "", Slot, int64(req.Version), blob)
 	if err != nil {
@@ -146,7 +170,8 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		return
 	}
 	if stored {
-		s.writes.Add(p.User.ID, s.now())
+		s.writes.Add(signer, s.now())
+		s.writes.Add(session, s.now())
 		httpx.Reply(w, r, http.StatusOK, "roster.put.response", wire.RosterPutResponse{Version: uint64(cur.Version)})
 		return
 	}
@@ -174,40 +199,53 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	_, _ = w.Write(b)
 }
 
-// Whether next may be stored over stored: it verifies as a chain and, over a stored chain, holds
-// that chain's head and extends it, entry by entry, under the same root to a later head. Over an
-// empty slot, a chain from its first entry.
-func Extends(stored, next []string) bool {
+// Whether next may replace what is stored: it verifies, from its first entry or a checkpoint.
+func replaces(_ []string, next []string) (by protocol.DeviceID, ok bool) {
 	es, err := parseChain(next)
 	if err != nil {
-		return false
+		return by, false
+	}
+	if _, err := protocol.VerifyRoster(es); err != nil {
+		return by, false
+	}
+	return es[len(es)-1].By, true
+}
+
+// Whether next may be stored over stored: it verifies as a chain and, over a stored chain, holds
+// that chain's head and extends it, entry by entry, under the same root to a later head. Over an
+// empty slot, a chain from its first entry. by: the member that signed its last entry, verified.
+func Extends(stored, next []string) (by protocol.DeviceID, ok bool) {
+	es, err := parseChain(next)
+	if err != nil {
+		return by, false
 	}
 	head, err := protocol.VerifyRoster(es)
 	if err != nil {
-		return false
+		return by, false
 	}
+	by = es[len(es)-1].By
 	if len(stored) == 0 {
-		return es[0].Seq == 0
+		return by, es[0].Seq == 0
 	}
 	old, err := parseChain(stored)
 	if err != nil {
-		return false
+		return by, false
 	}
 	was, err := protocol.VerifyRoster(old)
 	if err != nil || head.Root != was.Root || head.Seq <= was.Seq {
-		return false
+		return by, false
 	}
 	for i, e := range es {
 		if e.Seq != was.Seq {
 			continue
 		}
 		if h, err := e.Hash(); err != nil || h != was.Hash {
-			return false
+			return by, false
 		}
 		_, err := protocol.ExtendRoster(was, es[i+1:])
-		return err == nil
+		return by, err == nil
 	}
-	return false
+	return by, false
 }
 
 func parseChain(texts []string) ([]protocol.RosterEntry, error) {

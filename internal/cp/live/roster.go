@@ -48,7 +48,7 @@ func (h *Hub) rosterAck(ctx context.Context, a *engineSession, m *wire.RosterAck
 	if err != nil || mc.Status != "active" {
 		return
 	}
-	item := wire.RosterAckItem{MachineID: a.machineID, RS: m.RS, RH: m.RH, KV: m.KV, Sig: m.Sig}
+	item := wire.RosterAckItem{MachineID: a.machineID, RS: m.RS, RH: m.RH, KV: m.KV, PN: m.PN, Sig: m.Sig}
 	if err := roster.StoreAck(ctx, h.db, mc.OwnerUserID, item); err != nil {
 		slog.Warn("cp: roster ack", "machine", a.machineID, "err", err)
 	}
@@ -61,6 +61,6 @@ func (h *Hub) rosterAck(ctx context.Context, a *engineSession, m *wire.RosterAck
 	}
 	h.mu.Unlock()
 	for _, b := range socks {
-		b.p.send(&wire.BrowserRosterAck{Envelope: env(), MachineID: item.MachineID, RS: item.RS, RH: item.RH, KV: item.KV, Sig: item.Sig})
+		b.p.send(&wire.BrowserRosterAck{Envelope: env(), MachineID: item.MachineID, RS: item.RS, RH: item.RH, KV: item.KV, PN: item.PN, Sig: item.Sig})
 	}
 }

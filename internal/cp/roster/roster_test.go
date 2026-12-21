@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type world struct {
 	s    *Service
 	now  time.Time
 	a, b auth.Principal
+	// Sessions that signed in again recently, by id.
+	fresh map[string]bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -42,8 +45,8 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	w := &world{db: db, now: t0}
-	w.s = New(db, func() time.Time { return w.now })
+	w := &world{db: db, now: t0, fresh: map[string]bool{}}
+	w.s = New(db, func() time.Time { return w.now }, func(s store.Session) bool { return w.fresh[s.SID] })
 	for i, p := range []*auth.Principal{&w.a, &w.b} {
 		id := "u_" + strconv.Itoa(i)
 		u, _, _, err := db.SignInUser(context.Background(), store.Identity{Issuer: "https://i.test", Subject: id},
@@ -150,6 +153,11 @@ func texts(n int, tag string) []string {
 
 func (w *world) put(p auth.Principal, version uint64, entries []string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]any{"version": version, "entries": entries})
+	return w.putRaw(p, body)
+}
+
+func (w *world) replace(p auth.Principal, version uint64, entries []string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(map[string]any{"version": version, "entries": entries, "replace": true})
 	return w.putRaw(p, body)
 }
 
@@ -278,7 +286,7 @@ func TestPutBounds(t *testing.T) {
 		}
 		v++
 	}
-	if rec := w.put(w.a, v, texts(1, "over")); problem(t, rec) != "rate_limited" {
+	if rec := w.put(w.a, v, c.then(t, "over").texts()); problem(t, rec) != "rate_limited" {
 		t.Fatalf("a write past %d a minute: %d %s", WritesPerMinute, rec.Code, rec.Body)
 	}
 	// The other account writes on: the bound is the user's.
@@ -415,5 +423,156 @@ func TestPutStoresOnlyAnExtension(t *testing.T) {
 	}
 	if rec := w.put(w.a, 2, removed.then(t, "next").texts()); rec.Code != http.StatusOK {
 		t.Fatalf("an honest extension: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A browser about to be removed writes as fast as its own budget allows: it spends its own, and
+// the member removing it still writes.
+func TestOneMemberCannotSpendAnothersWrites(t *testing.T) {
+	w := newWorld(t)
+	thiefSession, ownerSession := w.a, w.a
+	thiefSession.Session.SID, ownerSession.Session.SID = "s_thief", "s_owner"
+	owner := newChain(t, [32]byte{})
+	thiefKey, thief := member(t)
+	added, err := protocol.NewRosterAdd(rand.Reader, owner.key, owner.head, thief, owner.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := owner.with(t, added)
+	if rec := w.put(ownerSession, 0, c.texts()); rec.Code != http.StatusOK {
+		t.Fatalf("first write: %d %s", rec.Code, rec.Body)
+	}
+	v := uint64(1)
+	byThief := *c
+	byThief.key = thiefKey
+	next := &byThief
+	for i := 0; ; i++ {
+		next = next.then(t, "t"+strconv.Itoa(i))
+		rec := w.put(thiefSession, v, next.texts())
+		if problem(t, rec) == "rate_limited" {
+			break
+		}
+		if rec.Code != http.StatusOK || i > WritesPerMinute {
+			t.Fatalf("the thief's write %d: %d %s", i, rec.Code, rec.Body)
+		}
+		v++
+	}
+	// The owner removes it, on the head the thief left stored: next less its refused entry.
+	stored := *next
+	stored.entries = stored.entries[:len(stored.entries)-1]
+	if stored.head, err = protocol.VerifyRoster(stored.entries); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := stored.head.Member(thief.ID())
+	if !ok {
+		t.Fatal("the thief is not a member")
+	}
+	rm, err := protocol.NewRosterRemove(rand.Reader, owner.key, stored.head, m, [32]byte{3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.put(ownerSession, v, stored.with(t, rm).texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the removal, with the thief out of writes: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Two ways the slot is otherwise written never again: a chain no browser of the account
+// continues stored first (any session of the account, or the host, can while the slot is
+// empty), and an empty slot under an honest chain that starts at a checkpoint. A replace from a
+// session that signed in again recently stores any chain that verifies; nothing else does.
+func TestReplaceRecoversALockedSlot(t *testing.T) {
+	w := newWorld(t)
+	stale, fresh := w.a, w.a
+	stale.Session.SID, fresh.Session.SID = "s_stale", "s_fresh"
+	w.fresh["s_fresh"] = true
+
+	// A foreign chain first, then the owner's: not an extension, so refused, but replaced.
+	owner := newChain(t, [32]byte{}).then(t, "one").then(t, "two")
+	if rec := w.put(stale, 0, newChain(t, owner.head.Root).texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the foreign first write: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.put(stale, 1, owner.texts()); problem(t, rec) != "bad_request" {
+		t.Fatalf("an ordinary write over the foreign chain: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.replace(stale, 1, owner.texts()); problem(t, rec) != "reauth_required" {
+		t.Fatalf("a replace without a fresh sign-in: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.replace(fresh, 1, owner.texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the replace: %d %s", rec.Code, rec.Body)
+	}
+	if got := w.get(t, stale); got.Version != 2 || !slices.Equal(got.Entries, owner.texts()) {
+		t.Fatalf("stored %d %v", got.Version, got.Entries)
+	}
+	// Still only a chain that verifies, and still over the version read.
+	broken := owner.texts()
+	broken = append(broken[:1], broken[2:]...)
+	if rec := w.replace(fresh, 2, broken); problem(t, rec) != "bad_request" {
+		t.Fatalf("a replace with a gap: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.replace(fresh, 1, owner.texts()); rec.Code != http.StatusConflict {
+		t.Fatalf("a replace over another version: %d %s", rec.Code, rec.Body)
+	}
+
+	// An empty slot, and a chain that starts at its checkpoint at 32.
+	w2 := newWorld(t)
+	w2.fresh["s_fresh"] = true
+	long := newChain(t, [32]byte{})
+	for i := 0; i < 40; i++ {
+		long = long.then(t, "l"+strconv.Itoa(i))
+	}
+	kept := long.texts()[protocol.RosterCheckpointEvery:]
+	if rec := w2.put(stale, 0, kept); problem(t, rec) != "bad_request" {
+		t.Fatalf("an ordinary first write from a checkpoint: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w2.replace(fresh, 0, kept); rec.Code != http.StatusOK {
+		t.Fatalf("the replace from a checkpoint: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w2.put(stale, 1, long.then(t, "after").texts()[protocol.RosterCheckpointEvery:]); rec.Code != http.StatusOK {
+		t.Fatalf("an ordinary write after: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The same browser signing from a second session, or a second key it added signing from the
+// first: either budget ends its writes.
+func TestWritesCountPerSessionAndPerSigner(t *testing.T) {
+	w := newWorld(t)
+	one, two := w.a, w.a
+	one.Session.SID, two.Session.SID = "s_one", "s_two"
+	c := newChain(t, [32]byte{})
+	v := uint64(0)
+	for i := 0; i < WritesPerMinute; i++ {
+		c = c.then(t, "w"+strconv.Itoa(i))
+		if rec := w.put(one, v, c.texts()); rec.Code != http.StatusOK {
+			t.Fatalf("write %d: %d %s", i, rec.Code, rec.Body)
+		}
+		v++
+	}
+	// The same key from another session: its own budget is spent.
+	if rec := w.put(two, v, c.then(t, "other-session").texts()); problem(t, rec) != "rate_limited" {
+		t.Fatalf("the same signer from another session: %d %s", rec.Code, rec.Body)
+	}
+	// Another key, added by the first, from the first session: that session's budget is spent.
+	pk, pd := member(t)
+	add, err := protocol.NewRosterAdd(rand.Reader, c.key, c.head, pd, c.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(time.Minute + time.Second)
+	if rec := w.put(two, v, c.with(t, add).texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the add, a minute later: %d %s", rec.Code, rec.Body)
+	}
+	v++
+	puppet := *c.with(t, add)
+	puppet.key = pk
+	for i := 0; i < WritesPerMinute-1; i++ {
+		next := puppet.then(t, "p"+strconv.Itoa(i))
+		puppet = *next
+		if rec := w.put(two, v, puppet.texts()); rec.Code != http.StatusOK {
+			t.Fatalf("puppet write %d: %d %s", i, rec.Code, rec.Body)
+		}
+		v++
+	}
+	if rec := w.put(two, v, puppet.then(t, "past").texts()); problem(t, rec) != "rate_limited" {
+		t.Fatalf("a second key from a spent session: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -48,7 +48,13 @@ type Trust struct {
 	// that another browser added has none here.
 	Names    map[string]string `json:"names,omitempty"`
 	Replaced []TrustReplaced   `json:"replaced,omitempty"`
-	Forks    []TrustFork       `json:"forks,omitempty"`
+	// The sequence from which each member has been on the roster without a break, by key name, as
+	// this machine saw it: what the chain kept no longer shows of members older than its window.
+	Joined map[string]uint32 `json:"joined,omitempty"`
+	// How often lem approve replaced the roster: in every roster acknowledgement, so one from
+	// before a replace is told from one after.
+	Pin   uint32      `json:"pin,omitempty"`
+	Forks []TrustFork `json:"forks,omitempty"`
 }
 
 type trustFile struct {
@@ -84,6 +90,7 @@ func (t *Trust) HeadHash() string {
 
 // The replacement of prev by t, recorded in t.
 func (t *Trust) Replaces(prev *Trust, atUnixMs int64) {
+	t.Pin = prev.Pin + 1
 	t.Replaced = append(append([]TrustReplaced(nil), prev.Replaced...),
 		TrustReplaced{At: atUnixMs, OldHead: prev.HeadHash(), NewHead: t.HeadHash()})
 	if n := len(t.Replaced); n > maxReplaced {

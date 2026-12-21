@@ -653,6 +653,73 @@
       "ok": false
     },
     {
+      "id": "remove-by-non-member",
+      "note": "a removal signed by a browser never added",
+      "chain": "short",
+      "from": 0,
+      "to": 3,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"remove\",\"device\":{\"sig\":\"BGuxLCAO2O41dDFpbjcRNJGikDLPOpSW1U1Eye9VeRnfQIJPzmkLfhE9kz-F6Y5cB9ccMD_e0SBZ2NZ5EQckMLQ\",\"box\":\"BG15etf8Vmokg_26rzB8YW4AZMMStE4kZZ_J4JxKLPJ1PCekYPVeX-50C4xV42GvkCjfZsyORuB87l1g7OEsmNU\"},\"epoch\":1,\"boxes\":[{\"to\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sealed\":\"BA1Gkxx73KlnvJBjoG4-hqv7JBFbGQEE9Lt_q4fB2IOJwQ5FZkqTS6hda1f5dPE9o-ZMeC0EDoDj_OIxBf_u7lvFr7-eiz8Dx3yBeOpR8nrPaPMZKaIc1CdV6XyUvA-wj9xtt3iYON8woogn8ZxIxi8\"}],\"by\":\"wOezFImsEnhnzCf33V1R62_3Wxx6ktT0rqanxbDTV7M\",\"sig\":\"j5Jw3Bbw6Tc3NUFZ1ekd3wFgOCRPM15eDEfn5sVwzjIUzljoYPiD9gjMcbS7-cZ6IHGk_GymEqzLiJ9flCrM-Q\"}"
+      ],
+      "ok": false
+    },
+    {
+      "id": "remove-by-removed",
+      "note": "a removal signed by a browser removed before",
+      "chain": "short",
+      "from": 0,
+      "to": 5,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":5,\"prev\":\"b0mGqnLvRf-0YdJrZuZgqZZE_yfzFDeH4fkKrGZIxZY\",\"op\":\"remove\",\"device\":{\"sig\":\"BFVwbXB0yqM_pYIPm9-X_aZLm4XqI6r5wzhsRozNdIsmsern1BNDxzl6atY6UhqMlB0tFHTCx_1GUENTteJ-g9Y\",\"box\":\"BNd9zfPaKyWs5PCnNePIeG-6IPgaTDXjCylZYpr7tlU3aYMUJsdFtiIriy3euSoLCwLhVnLBWDkipoFENXk_G3Q\"},\"epoch\":2,\"boxes\":[{\"to\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sealed\":\"BENAh4C-he6gyu66TZdDDcwguT8Zcl-leT5Mbi6jIZxglt35LegwKexABiDnkKSOEpG7cidQOK0Vze8ymGjDGf4CVm3f5jydnS6zBbm8hs5hWKyG7vgeTIwRRWvOY-r4KN3o8xQkyDH4UwIK7DkIX6w\"}],\"by\":\"-X_WlcYSJTPjnqjXbzCgZkA5ap446fEOJ4oT7dYFW5Y\",\"sig\":\"nJu4o1QDM2AEF4fbK4V44VErOtHRxgPpcdqLkd1Aj1tI9Warhs8e6MSEC8Z80QGF3-zGJ18lh95WEccaDzMB5g\"}"
+      ],
+      "ok": false
+    },
+    {
+      "id": "remove-after-removal-ok",
+      "note": "the same removal by a member",
+      "chain": "short",
+      "from": 0,
+      "to": 5,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":5,\"prev\":\"b0mGqnLvRf-0YdJrZuZgqZZE_yfzFDeH4fkKrGZIxZY\",\"op\":\"remove\",\"device\":{\"sig\":\"BFVwbXB0yqM_pYIPm9-X_aZLm4XqI6r5wzhsRozNdIsmsern1BNDxzl6atY6UhqMlB0tFHTCx_1GUENTteJ-g9Y\",\"box\":\"BNd9zfPaKyWs5PCnNePIeG-6IPgaTDXjCylZYpr7tlU3aYMUJsdFtiIriy3euSoLCwLhVnLBWDkipoFENXk_G3Q\"},\"epoch\":2,\"boxes\":[{\"to\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sealed\":\"BENAh4C-he6gyu66TZdDDcwguT8Zcl-leT5Mbi6jIZxglt35LegwKexABiDnkKSOEpG7cidQOK0Vze8ymGjDGf4CVm3f5jydnS6zBbm8hs5hWKyG7vgeTIwRRWvOY-r4KN3o8xQkyDH4UwIK7DkIX6w\"}],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"55w4hLCpXuD56vj41ceaCOtHMDexRFPnJk2EMj1XmJp69fH2EOh4EdBP0ETRTVB3Y2r61GG28Pr8un6r8yk4kw\"}"
+      ],
+      "ok": true
+    },
+    {
+      "id": "same-seq-twins",
+      "note": "two entries at one sequence, each valid alone",
+      "chain": "short",
+      "from": 0,
+      "to": 3,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_two\",\"key\":\"5jgqWqx5h5gETDRna8XThF078sIH0MePUSDtT9zCEd4\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"WDKcslhVLL2GkPlzpbKfO6mazxMZTDaxNu3i8nue2Pgu59H-YZ3hmEr3cTldqq3cJxpV9I-R9HzDhn_UdEKqvQ\"}",
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_three\",\"key\":\"2hAkVPuKHD8SXfWgSlZDkYYNFP2lA65uRcQCD9jKXZs\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"JTUZWZpxlLddJuiziGo2ss7AKOIUTveKjtiqkY9jvj8il1uOdfbj5_sfAcsmuyi_XfFdxR4ZZarIkgrV7Sme9A\"}"
+      ],
+      "ok": false
+    },
+    {
+      "id": "r-is-n",
+      "note": "a signature's r at or past the group order",
+      "chain": "short",
+      "from": 0,
+      "to": 3,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_two\",\"key\":\"5jgqWqx5h5gETDRna8XThF078sIH0MePUSDtT9zCEd4\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"_____wAAAAD__________7zm-q2nF56E87nKwvxjJVEu59H-YZ3hmEr3cTldqq3cJxpV9I-R9HzDhn_UdEKqvQ\"}"
+      ],
+      "ok": false
+    },
+    {
+      "id": "s-is-n",
+      "note": "a signature's s at or past the group order",
+      "chain": "short",
+      "from": 0,
+      "to": 3,
+      "extra": [
+        "{\"root\":\"8vSHG6kBgztIYRTEzhU_KzPe8DVuilu5HEC5mIF_5tg\",\"seq\":3,\"prev\":\"PEgO1bZfbrpzWWsx71vsX9i1kMnV5gjND9_7CKJOcqA\",\"op\":\"machine\",\"machine\":{\"id\":\"m_two\",\"key\":\"5jgqWqx5h5gETDRna8XThF078sIH0MePUSDtT9zCEd4\",\"mkv\":1},\"epoch\":0,\"boxes\":[],\"by\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sig\":\"WDKcslhVLL2GkPlzpbKfO6mazxMZTDaxNu3i8nue2Pj_____AAAAAP__________vOb6racXnoTzucrC_GMlUQ\"}"
+      ],
+      "ok": false
+    },
+    {
       "id": "by-not-signer",
       "note": "by names a member, another key signs",
       "chain": "short",
@@ -1178,6 +1245,17 @@
         "{\"root\":\"JrrNeum8JS5FZWSjr3DhDX1sweAUdC3eoobfCAlYMwI\",\"seq\":32,\"prev\":\"dKEm_f3BO6NvoTsG_-blw7Zl9Eb2K2Kxcc8jz-H2WqY\",\"op\":\"checkpoint\",\"members\":[{\"sig\":\"BPM9PtP-ikl6E9UjOcHzJoVQ9zQG1C3lHiukJgLCD1huHGKgQ--yx041_28x6E5Bq6TiOMbWOZT0Y6G4sjOgCMU\",\"box\":\"BNpJqWzxJmsOSIVUEeCZs_i1C31h7_OvUD6vKIAJcCHzZ3g8e4LtRAI07-YGbrCIHUsj3NA4u7jvz83fr5kzwq4\"}],\"epoch\":0,\"boxes\":[{\"to\":\"wOezFImsEnhnzCf33V1R62_3Wxx6ktT0rqanxbDTV7M\",\"sealed\":\"BM65J338Kfou_bCmiRO3bZpFIQsnqWHXGUvqGtSma5lYZdAWLEd4hUlW5UxupcRzpyF6qDNO1QZ0txp8nfscinPWwsT4DX0TBFmnA3_E0em2_6AgryShdjkCiXuseXiKXerKTRudceyIAMU6YwsWtpk\"}],\"by\":\"wOezFImsEnhnzCf33V1R62_3Wxx6ktT0rqanxbDTV7M\",\"sig\":\"sgXHHfmyFSncIMKij9ofKQx6DjSESgUONLbvi3-YXoQXqlkwOsfk8v9Nx1ubOEbIgq3rJLADKbloFnWUmwHopA\"}"
       ],
       "ok": true
+    },
+    {
+      "id": "checkpoint-alone-signer-not-listed",
+      "note": "a checkpoint alone is signed by one of the members it lists",
+      "chain": "long",
+      "from": 0,
+      "to": 0,
+      "extra": [
+        "{\"root\":\"JrrNeum8JS5FZWSjr3DhDX1sweAUdC3eoobfCAlYMwI\",\"seq\":32,\"prev\":\"dKEm_f3BO6NvoTsG_-blw7Zl9Eb2K2Kxcc8jz-H2WqY\",\"op\":\"checkpoint\",\"members\":[{\"sig\":\"BHB-nWP4TpRiQm7aspkgSHEHXlGfDgKpMO9u3gSUSKUMS30jcpaFpV0qTT4K2DsnRbtA2AItajxc0Kh1hCIhwEM\",\"box\":\"BHaWBejw4Bx-1PMMiGS5hMr4LQe7nbeog7B3ye10lve9A8qEjJCUoPoWyE1-EfDmcqlKBkT345nAO9-UumXig5c\"}],\"epoch\":0,\"boxes\":[{\"to\":\"bv8VB5w77O-4WdtUZS3T1gtO_Zmh0LmVLuJrHP1o8Mk\",\"sealed\":\"BM65J338Kfou_bCmiRO3bZpFIQsnqWHXGUvqGtSma5lYZdAWLEd4hUlW5UxupcRzpyF6qDNO1QZ0txp8nfscinPQ9EwljHVMZyiCyQEbe951TMU_1W-_hXb5PhwAAK-DtDMs6k19nyfoZh51p-IwgkQ\"}],\"by\":\"wOezFImsEnhnzCf33V1R62_3Wxx6ktT0rqanxbDTV7M\",\"sig\":\"xYQTTekG_3j7hbB0xhy9opwL09_kgd5e5u9yPijJXrMYdeDS6NMbA7bv30v90Wqnrauw-UHTaM9vSOcYZNqIbg\"}"
+      ],
+      "ok": false
     }
   ]
 }

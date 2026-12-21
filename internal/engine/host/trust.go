@@ -34,6 +34,8 @@ type pinnedRoster struct {
 	mu     sync.Mutex
 	loaded bool
 	stamp  string
+	// The file's count of replacements, for the roster held: what acknowledgements carry.
+	replaced uint32
 
 	// Called, off every lock, once a longer roster is kept: a removal in it ends the removed
 	// browser's connections and its tabs' at once.
@@ -49,6 +51,15 @@ func newPinnedRoster(dir *devstate.Dir, machineID string, logf func(string, ...a
 }
 
 func (p *pinnedRoster) RosterHead() (protocol.RosterHead, bool) { return p.held.RosterHead() }
+
+// The head held and the file's count of replacements, read together: a replace pins its
+// roster and sets its count under the same lock.
+func (p *pinnedRoster) ackHead() (protocol.RosterHead, uint32, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	head, ok := p.held.RosterHead()
+	return head, p.replaced, ok
+}
 
 func (p *pinnedRoster) RosterHashAt(seq uint32) ([32]byte, bool) { return p.held.RosterHashAt(seq) }
 
@@ -103,7 +114,7 @@ func (p *pinnedRoster) Offered(chain []protocol.RosterEntry) {
 // The longer roster is on disk before anything is admitted on it, so a restart never takes the
 // machine back to a shorter one. Written over the file as it is now: what lem approve recorded
 // stays, and a roster that lem approve replaced meanwhile is not written over.
-func (p *pinnedRoster) keep(all []protocol.RosterEntry) error {
+func (p *pinnedRoster) keep(all []protocol.RosterEntry, joined map[protocol.DeviceID]uint32) error {
 	unlock, err := p.dir.LockTrust()
 	if err != nil {
 		return err
@@ -129,6 +140,10 @@ func (p *pinnedRoster) keep(all []protocol.RosterEntry) error {
 		return errors.New("the roster on disk is not the one held")
 	}
 	t.Roster = all
+	t.Joined = make(map[string]uint32, len(joined))
+	for id, s := range joined {
+		t.Joined[protocol.EncodeBase64URL(id[:])] = s
+	}
 	if err := p.dir.SaveTrust(t); err != nil {
 		p.logf("roster: a longer roster could not be written, so it is not taken: %v", err)
 		return err
@@ -172,10 +187,12 @@ func (p *pinnedRoster) refresh() (changed bool) {
 	switch t, lerr := p.load(err); {
 	case lerr == nil && p.held.Holds(t.Roster):
 		// The file as it was before this engine's own longer roster reached it.
+		p.replaced = t.Pin
 	case lerr == nil:
-		if perr := p.held.Pin(t.Roster); perr != nil {
+		if perr := p.held.PinSince(t.Roster, joinedOf(t)); perr != nil {
 			p.held.Unpin()
 		}
+		p.replaced = t.Pin
 	case errors.Is(lerr, devstate.ErrNotExist):
 		p.held.Unpin()
 		p.logf("roster: %s", ApproveHint)
@@ -188,6 +205,19 @@ func (p *pinnedRoster) refresh() (changed bool) {
 		p.logf("roster: %d approved browser(s), head %s", len(head.Members), protocol.EncodeBase64URL(head.Hash[:8]))
 	}
 	return wasOK != ok || was.Hash != head.Hash
+}
+
+// What the file recorded of when each member joined; a key name that does not read is skipped.
+func joinedOf(t *devstate.Trust) map[protocol.DeviceID]uint32 {
+	out := make(map[protocol.DeviceID]uint32, len(t.Joined))
+	for k, s := range t.Joined {
+		b, err := protocol.DecodeBase64URL(k)
+		if err != nil || len(b) != len(protocol.DeviceID{}) {
+			continue
+		}
+		out[protocol.DeviceID(b)] = s
+	}
+	return out
 }
 
 func (p *pinnedRoster) load(statErr error) (*devstate.Trust, error) {

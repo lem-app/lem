@@ -80,7 +80,24 @@ func (d *Device) Member() protocol.RosterDevice {
 }
 
 // d adds n to its roster; both then hold the longer chain. What machines hold is unchanged.
+// The checkpoint due at the next sequence, first, as a browser writes it.
+func (d *Device) checkpointDue() {
+	if (d.Head.Seq+1)%protocol.RosterCheckpointEvery != 0 {
+		return
+	}
+	e, err := protocol.NewRosterCheckpoint(rand.Reader, d.Key, d.Head, d.A)
+	if err != nil {
+		panic(err)
+	}
+	head, err := protocol.ExtendRoster(d.Head, []protocol.RosterEntry{e})
+	if err != nil {
+		panic(err)
+	}
+	d.Chain, d.Head = append(append([]protocol.RosterEntry(nil), d.Chain...), e), head
+}
+
 func (d *Device) Add(n *Device) protocol.RosterEntry {
+	d.checkpointDue()
 	e, err := protocol.NewRosterAdd(rand.Reader, d.Key, d.Head, n.Member(), d.A)
 	if err != nil {
 		panic(err)
@@ -97,6 +114,7 @@ func (d *Device) Add(n *Device) protocol.RosterEntry {
 // d removes n from its roster with a new account key; d then holds the longer chain and the new
 // key, n neither. What machines hold is unchanged.
 func (d *Device) Remove(n *Device) protocol.RosterEntry {
+	d.checkpointDue()
 	m, ok := d.Head.Member(n.ID)
 	if !ok {
 		panic("not a member")

@@ -882,6 +882,7 @@ type RosterResponse struct {
 type RosterPutRequest struct {
 	Version uint64   `json:"version"`
 	Entries []string `json:"entries"`
+	Replace bool     `json:"replace,omitempty"`
 }
 
 type RosterPutResponse struct {
@@ -1402,6 +1403,7 @@ type RosterAck struct {
 	RS  uint32 `json:"rs"`
 	RH  string `json:"rh"`
 	KV  uint32 `json:"kv"`
+	PN  uint32 `json:"pn"`
 	Sig string `json:"sig"`
 }
 
@@ -1411,6 +1413,7 @@ type RosterAckItem struct {
 	RS        uint32 `json:"rs"`
 	RH        string `json:"rh"`
 	KV        uint32 `json:"kv"`
+	PN        uint32 `json:"pn"`
 	Sig       string `json:"sig"`
 }
 
@@ -1425,5 +1428,6 @@ type BrowserRosterAck struct {
 	RS        uint32 `json:"rs"`
 	RH        string `json:"rh"`
 	KV        uint32 `json:"kv"`
+	PN        uint32 `json:"pn"`
 	Sig       string `json:"sig"`
 }

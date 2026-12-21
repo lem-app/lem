@@ -570,9 +570,15 @@ func rosterTexts(t *testing.T, chain []protocol.RosterEntry) []string {
 // checks it against its pin.
 func (h *harness) expectRosterAck(seq uint32) *wire.RosterAck {
 	h.t.Helper()
+	return h.expectRosterAckOf(h.dev.Head.Root, 0, seq)
+}
+
+// The ack the engine sent of a head at or after seq under root, after pn replacements.
+func (h *harness) expectRosterAckOf(root [32]byte, pn, seq uint32) *wire.RosterAck {
+	h.t.Helper()
 	m := h.find(func(v any) bool {
 		a, ok := v.(*wire.RosterAck)
-		return ok && a.RS >= seq
+		return ok && a.RS >= seq && a.PN == pn
 	}, fmt.Sprintf("roster.ack at %d", seq)).(*wire.RosterAck)
 	rh, err := protocol.DecodeBase64URL(m.RH)
 	if err != nil || len(rh) != 32 {
@@ -583,10 +589,74 @@ func (h *harness) expectRosterAck(seq uint32) *wire.RosterAck {
 		h.t.Fatal(err)
 	}
 	pub := h.key.Public()
-	if !protocol.VerifyRosterAck(pub[:], testMachine, m.KV, protocol.RosterHead{Seq: m.RS, Hash: [32]byte(rh)}, sig) {
+	if !protocol.VerifyRosterAck(pub[:], testMachine, m.KV, pn, protocol.RosterHead{Root: root, Seq: m.RS, Hash: [32]byte(rh)}, sig) {
 		h.t.Fatalf("roster.ack does not verify under the machine's key: %+v", m)
 	}
 	return m
+}
+
+// A tab kept open for days, its delegation under a head long gone from the chain the machine
+// keeps: the machine restarting after the roster moved forgets none of the membership it saw, so
+// the tab connects again as before the restart.
+func TestTabOutlivesARestartAfterTheRosterMoved(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	old := h.dev.Head
+	tabKey := devicetest.NewKey()
+	h.establish(browserOpts{res: trmB, tab: tabKey, head: &old})
+	other := devicetest.NewKey()
+	for h.dev.Head.Seq < 2*protocol.RosterCheckpointEvery+8 {
+		h.dev.Add(other)
+		h.dev.Remove(other)
+		h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, protocol.TrimRoster(h.dev.Chain))})
+		h.expectRosterAck(h.dev.Head.Seq)
+	}
+	tr, err := h.dir.LoadTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Roster[0].Seq == 0 {
+		t.Fatal("the machine still keeps the first entry: the test proves nothing")
+	}
+	h.restart()
+	h.establish(browserOpts{res: trmB, tab: tabKey, head: &old})
+}
+
+// lem approve --replace: the machine's acknowledgements say so from then on, under the new
+// roster's root, so one from before the replace is told from one after.
+func TestAcksAfterAReplaceSayIt(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	before := h.expectRosterAckOf(h.dev.Head.Root, 0, h.dev.Head.Seq)
+	prev, err := h.dir.LoadTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := devicetest.New()
+	nt := devstate.NewTrust(testMachine, next.Chain, nil)
+	nt.Replaces(prev, time.Now().UnixMilli())
+	if err := h.dir.SaveTrust(nt); err != nil {
+		t.Fatal(err)
+	}
+	h.establish(browserOpts{res: trmA, device: next})
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, next.Chain)})
+	after := h.expectRosterAckOf(next.Head.Root, 1, next.Head.Seq)
+	// The ack from before verifies only as what it was: a head of the old roster, before any replace.
+	sig, _ := protocol.DecodeBase64URL(before.Sig)
+	rh, _ := protocol.DecodeBase64URL(before.RH)
+	pub := h.key.Public()
+	for _, c := range []struct {
+		root [32]byte
+		pn   uint32
+	}{{next.Head.Root, 1}, {h.dev.Head.Root, 1}, {next.Head.Root, 0}} {
+		if protocol.VerifyRosterAck(pub[:], testMachine, before.KV, c.pn, protocol.RosterHead{Root: c.root, Seq: before.RS, Hash: [32]byte(rh)}, sig) {
+			t.Fatalf("the ack from before the replace verifies as pn %d under another root or count", c.pn)
+		}
+	}
+	if after.PN != 1 {
+		t.Fatalf("pn after a replace: %d", after.PN)
+	}
 }
 
 // A removal delivered on its own, with no connection asked for: the removed browser's open

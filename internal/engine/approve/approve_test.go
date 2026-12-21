@@ -376,8 +376,8 @@ func TestApproveUnknownBrowserNeedsReplace(t *testing.T) {
 		t.Fatalf("pinned %+v", after)
 	}
 	want := devstate.TrustReplaced{At: now.UnixMilli(), OldHead: before.HeadHash(), NewHead: after.HeadHash()}
-	if len(after.Replaced) != 1 || after.Replaced[0] != want {
-		t.Fatalf("the replacement was recorded as %+v", after.Replaced)
+	if len(after.Replaced) != 1 || after.Replaced[0] != want || after.Pin != before.Pin+1 {
+		t.Fatalf("the replacement was recorded as %+v, count %d", after.Replaced, after.Pin)
 	}
 }
 
@@ -408,7 +408,7 @@ func TestApproveTakesALongerRosterOfItsOwnBrowsers(t *testing.T) {
 	}
 	tr, _ := m.head(t)
 	h, _ := tr.Head()
-	if h.Seq != 1 || h.Hash != second.Head.Hash || len(h.Members) != 2 || len(tr.Replaced) != 0 {
+	if h.Seq != 1 || h.Hash != second.Head.Hash || len(h.Members) != 2 || len(tr.Replaced) != 0 || tr.Pin != 0 {
 		t.Fatalf("pinned %+v", h)
 	}
 	if tr.Name(first.ID) != "Firefox on Linux" || tr.Name(second.ID) != "Safari on iPhone" {

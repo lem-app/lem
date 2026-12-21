@@ -677,9 +677,9 @@ func ParseRosterEntry(raw []byte) (RosterEntry, error) {
 // say what its head was at each sequence since and hand the chain to a holder that is behind. It
 // only ever grows by entries that extend it; Pin and Unpin are the terminal's.
 type PinnedRoster struct {
-	// Called before a longer roster is taken, with the chain as it will be kept: an error
-	// refuses it.
-	Keep func(entries []RosterEntry) error
+	// Called before a longer roster is taken, with the chain as it will be kept and the sequence
+	// from which each member has been on it: an error refuses it.
+	Keep func(entries []RosterEntry, joined map[DeviceID]uint32) error
 	// Called when a member's signature names a head this roster never had.
 	Fork func(seq uint32, theirs [32]byte, by DeviceID)
 
@@ -720,7 +720,14 @@ func joinedAfter(joined map[DeviceID]uint32, entries []RosterEntry) map[DeviceID
 }
 
 // Pin replaces what is held with a verified chain; this is what lem approve does.
-func (p *PinnedRoster) Pin(entries []RosterEntry) error {
+func (p *PinnedRoster) Pin(entries []RosterEntry) error { return p.PinSince(entries, nil) }
+
+// PinSince pins entries with what this machine itself recorded of when each member it holds
+// joined, as Keep was given it: a restart then forgets no membership it had seen, so a tab
+// delegated under a head older than the chain kept is taken after a restart as before it. Only
+// a member of the chain's first entry, a checkpoint, takes an earlier sequence from since;
+// every add and remove the chain holds is judged from the chain.
+func (p *PinnedRoster) PinSince(entries []RosterEntry, since map[DeviceID]uint32) error {
 	head, err := VerifyRoster(entries)
 	if err != nil {
 		return err
@@ -734,7 +741,18 @@ func (p *PinnedRoster) Pin(entries []RosterEntry) error {
 	defer p.mu.Unlock()
 	p.pinned, p.head, p.hashes = true, head, hashes
 	p.entries = append([]RosterEntry(nil), entries...)
-	p.joined = joinedAfter(nil, entries)
+	var seed map[DeviceID]uint32
+	if base := entries[0]; base.Op == RosterCheckpoint {
+		for _, d := range base.Devices {
+			if s, ok := since[d.ID()]; ok && s < base.Seq {
+				if seed == nil {
+					seed = map[DeviceID]uint32{}
+				}
+				seed[d.ID()] = s
+			}
+		}
+	}
+	p.joined = joinedAfter(seed, entries)
 	return nil
 }
 
@@ -841,11 +859,12 @@ func (p *PinnedRoster) AdvanceRoster(to RosterHead, entries []RosterEntry) bool 
 	if err != nil {
 		return false
 	}
-	if p.Keep != nil && p.Keep(all) != nil {
+	joined := joinedAfter(p.joined, entries)
+	if p.Keep != nil && p.Keep(all, joined) != nil {
 		return false
 	}
 	p.head, p.entries, p.hashes = next, all, hashes
-	p.joined = joinedAfter(p.joined, entries)
+	p.joined = joined
 	return true
 }
 
