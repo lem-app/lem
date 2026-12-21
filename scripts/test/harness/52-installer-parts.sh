@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2025 Lem
+# Sourced by scripts/test/harness-test.sh; not run alone.
+
+# The installer's cases run in several containers (installer-test.sh's PARTS):
+# every section cases.sh knows, but the downloaded release's, is run by
+# exactly one of them, and CI runs the whole script on every distribution.
+IP_CASES=/work/e2e-src/installer/cases.sh
+ip_known() { sed -n '/^for s in "\${sections\[@\]}"; do$/,$p' "$1" | sed -nE 's/^    ([a-z]+)\) .*/\1/p' | grep -vx shipped | sort; }
+ip_run() { # installer-test.sh: the sections its containers run: PARTS', and --bootstrap-only's
+  { sed -n '/^declare -A PARTS=($/,/^)$/p' "$1" | sed -nE 's/^  \[[a-z]+\]="([a-z ]+)"$/\1/p' | tr ' ' '\n'
+    ! grep -q 'lem-installer-test-entry --bootstrap-only || rc' "$1" || echo bootstrap; } | sort
+}
+ip_ok() { # installer-test.sh, cases.sh
+  local parts
+  [ "$(ip_known "$2" | wc -l)" -ge 5 ] && [ "$(ip_run "$1")" = "$(ip_known "$2")" ] || return 1
+  # Every part is started, and none is that has no cases.
+  parts="$(sed -n '/^declare -A PARTS=($/,/^)$/p' "$1" | sed -nE 's/^  \[([a-z]+)\]=.*/\1/p' | sort | paste -sd' ')"
+  [ "$(sed -nE 's/^  \[ "\$phase" != lifecycle \] \|\| parts=\(([a-z ]+)\)$/\1/p' "$1" | tr ' ' '\n' | sort | paste -sd' ')" = "$parts" ] &&
+    grep -qx "phases=(bootstrap lifecycle)" "$1"
+}
+check "installer parts: every section of cases.sh runs in exactly one container" ip_ok scripts/installer-test.sh "$IP_CASES"
+ip_plant() { # NAME SED FILE-OF(test|cases)
+  local t=scripts/installer-test.sh c="$IP_CASES"
+  sed "$2" "$([ "$3" = test ] && echo "$t" || echo "$c")" >/tmp/ip.sh
+  cmp -s /tmp/ip.sh "$([ "$3" = test ] && echo "$t" || echo "$c")" && { bad "installer parts plant $1: nothing changed"; return; }
+  if [ "$3" = test ]; then t=/tmp/ip.sh; else c=/tmp/ip.sh; fi
+  check "installer parts guard: $1 fails" eval '! ip_ok "$t" "$c"'
+}
+ip_plant "a section dropped" 's/"legacy tmuxera rc"/"legacy tmuxera"/' test
+ip_plant "a section run twice" 's/"legacy tmuxera rc"/"legacy tmuxera rc lifecycle"/' test
+ip_plant "a part never started" 's/parts=(lifecycle upgrades)$/parts=(lifecycle)/' test
+ip_plant "the bootstrap phase gone from the whole run" 's/^phases=(bootstrap lifecycle)$/phases=(lifecycle)/' test
+ip_plant "a new section no container runs" 's/^    legacy) .*/&\n    fresh) case_fresh ;;/' cases
+ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '        run: ./scripts/installer-test.sh ${{ matrix.distro }}' ]; }
+check "installer parts: installer.yml runs the whole script, once a distribution" ip_ci .github/workflows/installer.yml
+sed 's/installer-test.sh \${{ matrix.distro }}/installer-test.sh --bootstrap-only ${{ matrix.distro }}/' .github/workflows/installer.yml >/tmp/ip.yml
+check "installer parts guard: installer.yml running the bootstrap alone fails" eval '! ip_ci /tmp/ip.yml'
