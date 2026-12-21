@@ -366,3 +366,27 @@ describe('HttpApi: own tabs', () => {
     expect(none).toHaveLength(0);
   });
 });
+
+describe('HttpApi: Retry-After', () => {
+  const limited: Fetch = async () =>
+    new Response(problem(429, 'rate_limited', 'Too many requests'), {
+      status: 429,
+      headers: { 'Retry-After': '240' },
+    });
+  const caught = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e;
+    }
+    throw new Error('not refused');
+  };
+
+  it('is read from the connection create only: no other answer may make a pane wait', async () => {
+    for (const [name, call] of Object.entries(EVERY)) {
+      const e = await caught(call(bound(limited)));
+      expect(e, name).toBeInstanceOf(ProblemError);
+      expect((e as ProblemError).retryAfter, name).toBe(name === 'createConnection' ? 240 : null);
+    }
+  });
+});

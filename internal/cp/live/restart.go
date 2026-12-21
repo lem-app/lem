@@ -64,10 +64,10 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 		refuse("budget")
 		return
 	}
-	ice, ok := h.restartICE(ctx, c)
-	if !ok {
+	ice, reason := h.restartICE(ctx, c)
+	if reason != "" {
 		h.restartRefused(c)
-		refuse("relay")
+		refuse(reason)
 		return
 	}
 	if f := h.restartChecked.Load(); f != nil {
@@ -102,10 +102,15 @@ func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {
 	}
 }
 
-// A refusal is Debug: a socket can ask as fast as its message limit allows.
+// A refusal is Debug: a socket can ask as fast as its message limit allows. The mint limit's is
+// Info: a person waits minutes on it, and the connection's restart budget bounds how often it comes.
 func logRestart(cid, outcome, reason string) {
-	if reason == "" {
+	switch reason {
+	case "":
 		slog.Info("cp: restart", "cid", cid, "outcome", outcome)
+		return
+	case "mint_limited":
+		slog.Info("cp: restart", "cid", cid, "outcome", outcome, "reason", reason)
 		return
 	}
 	slog.Debug("cp: restart", "cid", cid, "outcome", outcome, "reason", reason)
@@ -229,20 +234,23 @@ func (h *Hub) forgetIf(c *conn) bool {
 	return true
 }
 
-func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, bool) {
+func (h *Hub) restartICE(ctx context.Context, c *conn) ([]wire.ICEServer, string) {
 	pool := turn.Own
 	if c.shareID != "" {
 		pool = turn.Shared
 	}
 	state, problem, err := h.relayDecision(ctx, c.userID, pool, c.transport)
 	if err != nil || problem != "" {
-		return nil, false
+		return nil, "relay"
 	}
 	ice, _, problem, err := h.mintICE(ctx, c.userID, pool, c.machineID, c.transport, state)
-	if err != nil || problem != "" {
-		return nil, false
+	if problem == "rate_limited" {
+		return nil, "mint_limited"
 	}
-	return ice, true
+	if err != nil || problem != "" {
+		return nil, "relay"
+	}
+	return ice, ""
 }
 
 func (h *Hub) disconnected(a *engineSession, cid string) {
