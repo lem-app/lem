@@ -146,6 +146,25 @@ type linkCase struct {
 	Hostname string       `json:"hostname"`
 	// The same token used between two browsers: other_device is added by device.
 	Added linkAdded `json:"added_browser"`
+	// A machine not enrolled yet, with a secret it made and showed as a link.
+	Enrolling linkEnrolling `json:"enrolling_machine"`
+}
+
+type linkEnrolling struct {
+	Note       string       `json:"note"`
+	Link       string       `json:"link"`
+	KMac       string       `json:"k_mac_hex"`
+	KEnc       string       `json:"k_enc_hex"`
+	Keys       string       `json:"keys_hex"`
+	HelloNonce string       `json:"hello_nonce_hex"`
+	HelloPlain string       `json:"hello_plaintext"`
+	HelloSeal  string       `json:"hello_sealed_hex"`
+	HelloMAC   string       `json:"hello_mac_hex"`
+	ReplyNonce string       `json:"reply_nonce_hex"`
+	ReplyPlain string       `json:"reply_plaintext"`
+	ReplySeal  string       `json:"reply_sealed_hex"`
+	ReplyMAC   string       `json:"reply_mac_hex"`
+	Refused    []linkRefuse `json:"refused"`
 }
 
 type linkAdded struct {
@@ -549,6 +568,11 @@ func deviceVectors() (*deviceFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	en, err := enrollingVectors(rid, secret, deviceKey.pub(), hostname, name, dev.dk[:], entry, root, head[:], kMac, kEnc)
+	if err != nil {
+		return nil, err
+	}
+	f.Link.Enrolling = en
 	thirdKeys := cat(third.pub, zero65)
 	f.Link.Added = linkAdded{
 		Name: addedName, Keys: hx(bkeys), HelloNonce: hx(nonceBR), HelloPlain: string(ptBR), HelloSeal: hx(sealedBR), HelloMAC: hx(macBR),
@@ -567,4 +591,93 @@ func deviceVectors() (*deviceFile, error) {
 		},
 	}
 	return f, nil
+}
+
+// The bare install line's ceremony: the machine made rid and the secret and shows them as a
+// link, so its keys come from the "shown" labels; it is not enrolled, so it names no id and
+// key version 0, and the reply names the enrollment it is to confirm.
+func enrollingVectors(rid, secret, pub []byte, hostname, name string, dk []byte, entry string, root, head, tokenMac, tokenEnc []byte) (linkEnrolling, error) {
+	kMac, err := hkdf.Key(sha256.New, secret, rid, "lem-link-v1 shown mac", 32)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	kEnc, err := hkdf.Key(sha256.New, secret, rid, "lem-link-v1 shown enc", 32)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	sealWith := func(key []byte, label string, nonce, pt []byte) ([]byte, error) {
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, err
+		}
+		a, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		return a.Seal(append([]byte(nil), nonce...), nonce, pt, cat([]byte(label), rid)), nil
+	}
+	macWith := func(key []byte, parts ...[]byte) []byte {
+		h := hmac.New(sha256.New, key)
+		h.Write(cat(parts...))
+		return h.Sum(nil)
+	}
+	sum := func(b []byte) []byte { h := sha256.Sum256(b); return h[:] }
+
+	keys := cat(pub, []byte{0, 0}, u32(0))
+	nonceR := seedOf("lem test vectors: enrolling link nonce responder")[:12]
+	ptR := []byte(`{"hostname":"` + hostname + `"}`)
+	sealedR, err := sealWith(kEnc, "lem-link-v1 responder", nonceR, ptR)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	macR := macWith(kMac, []byte("lem-link-v1 responder"), rid, str16("machine"), keys, sum(sealedR))
+
+	const enrol = `{"machine_id":"m_01JTESTMACHINE0000000000000","key_version":1,"owner":"u_01JTESTOWNER00000000000000","tenant":"t_01JTESTTENANT0000000000000"}`
+	nonceI := seedOf("lem test vectors: enrolling link nonce initiator")[:12]
+	reply := func(pt []byte) ([]byte, []byte, error) {
+		sealed, err := sealWith(kEnc, "lem-link-v1 initiator", nonceI, pt)
+		if err != nil {
+			return nil, nil, err
+		}
+		return sealed, macWith(kMac, []byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head, dk, sum(sealed)), nil
+	}
+	ptI := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[],"enrol":%s}`, name, b64(dk), entry, enrol))
+	sealedI, macI, err := reply(ptI)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	ptNone := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[]}`, name, b64(dk), entry))
+	sealedNone, macNone, err := reply(ptNone)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	ptBad := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[],"enrol":{"machine_id":"m_x","key_version":0,"owner":"u_x","tenant":"t_x"}}`, name, b64(dk), entry))
+	sealedBad, macBad, err := reply(ptBad)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	// The same messages under the keys of a token the browser made: a secret made for one way in
+	// opens nothing in the other.
+	sealedTokenR, err := sealWith(tokenEnc, "lem-link-v1 responder", nonceR, ptR)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	macTokenR := macWith(tokenMac, []byte("lem-link-v1 responder"), rid, str16("machine"), keys, sum(sealedTokenR))
+	sealedTokenI, err := sealWith(tokenEnc, "lem-link-v1 initiator", nonceI, ptI)
+	if err != nil {
+		return linkEnrolling{}, err
+	}
+	macTokenI := macWith(tokenMac, []byte("lem-link-v1 initiator"), rid, keys, root, u32(0), head, dk, sum(sealedTokenI))
+	return linkEnrolling{
+		Note: "k_mac and k_enc are HKDF-SHA-256(secret, salt rid) with info \"lem-link-v1 shown mac\" and \"lem-link-v1 shown enc\". keys is E ‖ str16 \"\" ‖ u32 0: a machine not enrolled yet. The link carries base64url(rid ‖ secret) in its fragment.",
+		Link: "https://app.lem.test/add#k=" + b64(cat(rid, secret)), KMac: hx(kMac), KEnc: hx(kEnc), Keys: hx(keys),
+		HelloNonce: hx(nonceR), HelloPlain: string(ptR), HelloSeal: hx(sealedR), HelloMAC: hx(macR),
+		ReplyNonce: hx(nonceI), ReplyPlain: string(ptI), ReplySeal: hx(sealedI), ReplyMAC: hx(macI),
+		Refused: []linkRefuse{
+			{ID: "hello-under-token-keys", Side: "hello", Note: "made with the keys of a token, not of a shown link", Keys: hx(keys), Sealed: hx(sealedTokenR), MAC: hx(macTokenR)},
+			{ID: "reply-under-token-keys", Side: "reply", Note: "made with the keys of a token, not of a shown link", Keys: hx(keys), Sealed: hx(sealedTokenI), MAC: hx(macTokenI)},
+			{ID: "reply-without-enrol", Side: "reply", Note: "a machine not enrolled yet is always told what to enrol as", Keys: hx(keys), Sealed: hx(sealedNone), MAC: hx(macNone)},
+			{ID: "reply-enrol-key-version-0", Side: "reply", Note: "an enrollment names key version 1 or more", Keys: hx(keys), Sealed: hx(sealedBad), MAC: hx(macBad)},
+		},
+	}, nil
 }
