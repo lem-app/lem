@@ -519,8 +519,8 @@ function openDoc<T>(
     const sum = await sha256(blob);
     const last = held.seen[doc];
     if (last !== null) {
-      need(version >= last.version, 'older than one seen');
-      need(version > last.version || bytesEqual(sum, last.sum), 'two of one version');
+      const again = version === last.version && bytesEqual(sum, last.sum);
+      need(version > last.version || again, 'older than one seen, or another of that version');
     }
     const ad = docData(held.account, held.id, doc, version);
     const plain = unpad(await open(held[doc], blob.slice(ID + 4), ad));

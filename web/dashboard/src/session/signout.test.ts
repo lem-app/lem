@@ -95,6 +95,26 @@ describe('sign-out', () => {
     }
   });
 
+  it('removes the account keys before it waits for other tabs, and what one wrote meanwhile', async () => {
+    const idb = new FakeIdb();
+    vi.stubGlobal('indexedDB', idb.asFactory());
+    try {
+      const account = { cpOrigin: 'https://app.lem.test', id: 'u1' };
+      await loadAccount(account);
+      let gone = false;
+      const waitForTabs = async () => {
+        await vi.waitFor(() => expect(idb.dbs.has(NAMES_DB)).toBe(false));
+        gone = true;
+        await loadAccount(account);
+      };
+      await signOut({ ...deps([]), waitForTabs }, 's1');
+      expect(gone).toBe(true);
+      expect(idb.dbs.has(NAMES_DB)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('marker first, logout first, then teardown, the lock wait and clearing; both markers gone', async () => {
     recordOrigin(localStorage, { user_id: 'u1', core: A });
     recordOrigin(localStorage, { user_id: 'u1', core: B });

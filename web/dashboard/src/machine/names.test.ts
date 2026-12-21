@@ -254,6 +254,14 @@ describe('the account key (protocol/names-v1-vectors.json)', () => {
     }
   });
 
+  it('refuses a layout that is not one, though sealed under the key', async () => {
+    const h = await held();
+    for (const bad of ['{"v":2}', '{"v":9}', '[]', '{"v":2,"v":2}', 'x']) {
+      const blob = await sealDoc(h.workspace, acct, h.id, 'workspace', 1, new TextEncoder().encode(bad));
+      expect(await openWorkspace(h, blob), bad).toBeNull();
+    }
+  });
+
   it('opens a document again, and none older once it saw a newer', async () => {
     const [first, second] = ['names-first', 'names-second'].map((x) => decodeBase64Url(docOf(x).blob_b64));
     const one = must(await openNames(await held(), must(first)));

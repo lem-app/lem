@@ -283,6 +283,9 @@ func TestSealedSizes(t *testing.T) {
 			t.Errorf("%d bytes: sealed to %d, want %d (%v)", c.plain, len(b), c.want, err)
 		}
 	}
+	if _, err := f.key.SealDoc(nil, DocNames, 0, nil); err == nil {
+		t.Error("sealed version 0")
+	}
 	for _, bad := range []string{"", strings.Repeat("x", 65), "a#b", "a\nb", "\u202eexe", "a\u200bb", "\xff"} {
 		if _, err := n.Seal(nil, NameApp, "app_1", bad); err == nil {
 			t.Errorf("sealed %q", bad)
