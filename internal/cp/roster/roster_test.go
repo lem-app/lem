@@ -6,6 +6,10 @@ package roster
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +22,7 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -51,7 +56,90 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-// Shaped as entries: the service checks nothing in them, as its readers verify each.
+// A browser's chain, grown by real entries: the service stores only a chain that verifies and
+// extends the one stored.
+type chain struct {
+	key     *ecdsa.PrivateKey
+	a       [32]byte
+	entries []protocol.RosterEntry
+	head    protocol.RosterHead
+}
+
+func member(t *testing.T) (*ecdsa.PrivateKey, protocol.RosterDevice) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := k.PublicKey.Bytes()
+	return k, protocol.RosterDevice{Sig: [65]byte(pub), Box: [65]byte(b.PublicKey().Bytes())}
+}
+
+// A first entry under root; a random root when root is zero.
+func newChain(t *testing.T, root [32]byte) *chain {
+	t.Helper()
+	k, d := member(t)
+	if root == ([32]byte{}) {
+		_, _ = rand.Read(root[:])
+	}
+	c := &chain{key: k}
+	_, _ = rand.Read(c.a[:])
+	e, err := protocol.NewRosterGenesis(rand.Reader, k, d.Box, c.a, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.head, err = protocol.VerifyRoster([]protocol.RosterEntry{e}); err != nil {
+		t.Fatal(err)
+	}
+	c.entries = []protocol.RosterEntry{e}
+	return c
+}
+
+// c and one more entry signed by its key: a machine pin named id, or the checkpoint due.
+func (c *chain) then(t *testing.T, id string) *chain {
+	t.Helper()
+	var e protocol.RosterEntry
+	var err error
+	if (c.head.Seq+1)%protocol.RosterCheckpointEvery == 0 {
+		e, err = protocol.NewRosterCheckpoint(rand.Reader, c.key, c.head, c.a)
+	} else {
+		e, err = protocol.NewRosterMachine(rand.Reader, c.key, c.head, protocol.RosterMachinePin{ID: "m_" + id, Key: [32]byte{1}, KeyVersion: 1})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.with(t, e)
+}
+
+func (c *chain) with(t *testing.T, e protocol.RosterEntry) *chain {
+	t.Helper()
+	head, err := protocol.ExtendRoster(c.head, []protocol.RosterEntry{e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := *c
+	out.entries = protocol.TrimRoster(append(append([]protocol.RosterEntry(nil), c.entries...), e))
+	out.head = head
+	return &out
+}
+
+func (c *chain) texts() []string {
+	out := make([]string, len(c.entries))
+	for i, e := range c.entries {
+		b, err := e.MarshalJSON()
+		if err != nil {
+			panic(err)
+		}
+		out[i] = string(b)
+	}
+	return out
+}
+
+// Shaped as entries, and none: what is refused before it is judged as a chain.
 func texts(n int, tag string) []string {
 	out := make([]string, n)
 	for i := range out {
@@ -101,10 +189,11 @@ func problem(t *testing.T, rec *httptest.ResponseRecorder) string {
 // version, one is stored and the other told what is: never a mix, never a lost update.
 func TestPutIsCompareAndSwap(t *testing.T) {
 	w := newWorld(t)
-	if rec := w.put(w.a, 0, texts(1, "a")); rec.Code != http.StatusOK {
+	first := newChain(t, [32]byte{})
+	if rec := w.put(w.a, 0, first.texts()); rec.Code != http.StatusOK {
 		t.Fatalf("first write: %d %s", rec.Code, rec.Body)
 	}
-	if rec := w.put(w.a, 0, texts(2, "b")); rec.Code != http.StatusConflict {
+	if rec := w.put(w.a, 0, first.then(t, "b").texts()); rec.Code != http.StatusConflict {
 		t.Fatalf("a write over version 0 again: %d", rec.Code)
 	} else {
 		v, err := wire.Decode(wire.ChanHTTP, "roster.conflict", rec.Body.Bytes())
@@ -112,17 +201,21 @@ func TestPutIsCompareAndSwap(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("the conflict: %v %s", err, rec.Body)
 		}
-		if c.Version != 1 || len(c.Entries) != 1 || c.Entries[0] != texts(1, "a")[0] {
+		if c.Version != 1 || len(c.Entries) != 1 || c.Entries[0] != first.texts()[0] {
 			t.Fatalf("the conflict says %+v", c)
 		}
 	}
 	var wg sync.WaitGroup
 	codes := make([]int, 8)
+	next := make([]*chain, len(codes))
+	for i := range next {
+		next[i] = first.then(t, strconv.Itoa(i))
+	}
 	for i := range codes {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i] = w.put(w.a, 1, texts(2, strconv.Itoa(i))).Code
+			codes[i] = w.put(w.a, 1, next[i].texts()).Code
 		}()
 	}
 	wg.Wait()
@@ -140,7 +233,7 @@ func TestPutIsCompareAndSwap(t *testing.T) {
 		}
 	}
 	got := w.get(t, w.a)
-	if won < 0 || got.Version != 2 || strings.Join(got.Entries, "") != strings.Join(texts(2, strconv.Itoa(won)), "") {
+	if won < 0 || got.Version != 2 || strings.Join(got.Entries, "") != strings.Join(next[won].texts(), "") {
 		t.Fatalf("stored %+v, winner %d", got, won)
 	}
 }
@@ -170,7 +263,8 @@ func TestPutBounds(t *testing.T) {
 		t.Fatalf("a refused write was stored: %+v", got)
 	}
 	// Conflicts count as attempts only.
-	w.put(w.a, 0, texts(1, "first"))
+	c := newChain(t, [32]byte{})
+	w.put(w.a, 0, c.texts())
 	for range WritesPerMinute {
 		if rec := w.put(w.a, 0, texts(1, "stale")); rec.Code != http.StatusConflict {
 			t.Fatalf("a stale write: %d", rec.Code)
@@ -178,7 +272,8 @@ func TestPutBounds(t *testing.T) {
 	}
 	v := uint64(1)
 	for i := 1; i < WritesPerMinute; i++ {
-		if rec := w.put(w.a, v, texts(1, strconv.Itoa(i))); rec.Code != http.StatusOK {
+		c = c.then(t, strconv.Itoa(i))
+		if rec := w.put(w.a, v, c.texts()); rec.Code != http.StatusOK {
 			t.Fatalf("write %d of %d: %d %s", i+1, WritesPerMinute, rec.Code, rec.Body)
 		}
 		v++
@@ -187,7 +282,7 @@ func TestPutBounds(t *testing.T) {
 		t.Fatalf("a write past %d a minute: %d %s", WritesPerMinute, rec.Code, rec.Body)
 	}
 	// The other account writes on: the bound is the user's.
-	if rec := w.put(w.b, 0, texts(1, "b")); rec.Code != http.StatusOK {
+	if rec := w.put(w.b, 0, newChain(t, [32]byte{}).texts()); rec.Code != http.StatusOK {
 		t.Fatalf("another account: %d", rec.Code)
 	}
 	// Attempts are bounded too, conflicts included.
@@ -206,19 +301,17 @@ func TestPutBounds(t *testing.T) {
 	}
 	// A minute on, writes are taken again.
 	w.now = w.now.Add(2 * time.Minute)
-	if rec := w.put(w.a, v, texts(1, "later")); rec.Code != http.StatusOK {
+	if rec := w.put(w.a, v, c.then(t, "later").texts()); rec.Code != http.StatusOK {
 		t.Fatalf("a minute later: %d %s", rec.Code, rec.Body)
 	}
 }
 
 // A session reads and writes its own account's chain and acknowledgements and nobody else's: the
-// user is the session's, and no member of a request names another. What a hostile write by one of
-// the account's own sessions can do is replace the stored chain with any shaped text; the
-// browsers and machines verify every entry and take only what extends what they hold, so that is
-// denial (a removal not delivered, a fork or gap reported), never a browser admitted.
+// user is the session's, and no member of a request names another.
 func TestOnlyTheAccountsOwnSessions(t *testing.T) {
 	w := newWorld(t)
-	w.put(w.a, 0, texts(2, "a"))
+	own := newChain(t, [32]byte{}).then(t, "a")
+	w.put(w.a, 0, own.texts())
 	if got := w.get(t, w.b); got.Version != 0 || got.Entries != nil {
 		t.Fatalf("another account reads %+v", got)
 	}
@@ -226,7 +319,7 @@ func TestOnlyTheAccountsOwnSessions(t *testing.T) {
 	if rec := w.put(w.b, 1, texts(1, "b")); rec.Code != http.StatusConflict {
 		t.Fatalf("b over a's version: %d", rec.Code)
 	}
-	if got := w.get(t, w.a); got.Version != 1 || strings.Join(got.Entries, "") != strings.Join(texts(2, "a"), "") {
+	if got := w.get(t, w.a); got.Version != 1 || strings.Join(got.Entries, "") != strings.Join(own.texts(), "") {
 		t.Fatalf("a's chain after b's write: %+v", got)
 	}
 	// A machine's acknowledgement is its owner's alone, and only while it owns the machine.
@@ -254,4 +347,73 @@ func repeat(s string, n int) []string {
 		out[i] = s
 	}
 	return out
+}
+
+// Over a stored chain, a write is stored only when it holds that chain's head and extends it under
+// the same root, entry by entry, each signed by a member at its place: a session of the account,
+// a removed browser among them, cannot replace the account's roster with another, an older one,
+// a rival branch, or one that does not check. A first write is a chain from its first entry.
+func TestPutStoresOnlyAnExtension(t *testing.T) {
+	w := newWorld(t)
+	owner := newChain(t, [32]byte{})
+	thief, b := member(t)
+	added, err := protocol.NewRosterAdd(rand.Reader, owner.key, owner.head, b, owner.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withB := owner.with(t, added)
+	// What b signs while still a member, and the host keeps: a rival entry at the removal's place.
+	rivalEntry, err := protocol.NewRosterMachine(rand.Reader, thief, withB.head, protocol.RosterMachinePin{ID: "m_rival", Key: [32]byte{1}, KeyVersion: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rival := withB.with(t, rivalEntry)
+	rm, err := protocol.NewRosterRemove(rand.Reader, owner.key, withB.head, b, [32]byte{2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := withB.with(t, rm)
+	tampered := removed.texts()
+	tampered[len(tampered)-1] = strings.Replace(tampered[len(tampered)-1], `"epoch":1`, `"epoch":2`, 1)
+
+	if rec := w.put(w.a, 0, tampered); problem(t, rec) != "bad_request" {
+		t.Fatalf("a first write that does not check: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.put(w.a, 0, withB.texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the first write: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.put(w.a, 1, removed.texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the removal: %d %s", rec.Code, rec.Body)
+	}
+	forged := newChain(t, owner.head.Root).then(t, "forged")
+	// b, removed, signs on after its removal: a member's place it no longer has.
+	late, err := protocol.NewRosterMachine(rand.Reader, thief, removed.head, protocol.RosterMachinePin{ID: "m_late", Key: [32]byte{1}, KeyVersion: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateText, err := late.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := string(lateText)
+	for name, next := range map[string][]string{
+		"another root":                     newChain(t, [32]byte{}).then(t, "x").then(t, "y").then(t, "z").texts(),
+		"a first entry the host made":      forged.then(t, "more").then(t, "more2").texts(),
+		"the same chain":                   removed.texts(),
+		"an older chain":                   withB.texts(),
+		"a rival entry at the removal":     rival.texts(),
+		"the rival grown past the removal": rival.then(t, "past").texts(),
+		"an entry that does not check":     tampered,
+		"the removed browser's own entry":  append(removed.texts(), after),
+	} {
+		if rec := w.put(w.a, 2, next); problem(t, rec) != "bad_request" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if got := w.get(t, w.a); got.Version != 2 || strings.Join(got.Entries, "") != strings.Join(removed.texts(), "") {
+		t.Fatalf("stored %+v", got)
+	}
+	if rec := w.put(w.a, 2, removed.then(t, "next").texts()); rec.Code != http.StatusOK {
+		t.Fatalf("an honest extension: %d %s", rec.Code, rec.Body)
+	}
 }

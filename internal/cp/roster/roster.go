@@ -4,7 +4,10 @@
 // The account's roster of browsers, kept for its browsers and machines to read. Every entry is
 // signed by a browser on the roster before it, and each reader takes only entries that extend
 // what it holds: this service can withhold the latest chain or serve an older one, and can make
-// no entry. So it checks nothing in the chain but its shape and size; the readers verify.
+// no entry a reader takes. It stores a write only when the chain verifies and extends the one
+// stored, so a browser's fault or a removed browser's write cannot replace the account's roster
+// for the browsers that read it; a first write needs a session of the account, and a chain it
+// starts is believed by no browser or machine that holds another.
 package roster
 
 import (
@@ -12,6 +15,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/lem-app/lem/internal/protocol"
 
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/httpx"
@@ -124,6 +129,17 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		httpx.Problem(w, "bad_request")
 		return
 	}
+	had, v, err := Entries(r.Context(), s.db, p.User.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	// Judged against the chain the write was made over; a write over another version is a
+	// conflict below, without being judged.
+	if v == req.Version && !Extends(had, req.Entries) {
+		httpx.Problem(w, "bad_request")
+		return
+	}
 	cur, stored, err := s.db.PutSealed(r.Context(), p.User.ID, "", Slot, int64(req.Version), blob)
 	if err != nil {
 		httpx.Internal(w, r, err)
@@ -156,4 +172,52 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(pr.Status)
 	_, _ = w.Write(b)
+}
+
+// Whether next may be stored over stored: it verifies as a chain and, over a stored chain, holds
+// that chain's head and extends it, entry by entry, under the same root to a later head. Over an
+// empty slot, a chain from its first entry.
+func Extends(stored, next []string) bool {
+	es, err := parseChain(next)
+	if err != nil {
+		return false
+	}
+	head, err := protocol.VerifyRoster(es)
+	if err != nil {
+		return false
+	}
+	if len(stored) == 0 {
+		return es[0].Seq == 0
+	}
+	old, err := parseChain(stored)
+	if err != nil {
+		return false
+	}
+	was, err := protocol.VerifyRoster(old)
+	if err != nil || head.Root != was.Root || head.Seq <= was.Seq {
+		return false
+	}
+	for i, e := range es {
+		if e.Seq != was.Seq {
+			continue
+		}
+		if h, err := e.Hash(); err != nil || h != was.Hash {
+			return false
+		}
+		_, err := protocol.ExtendRoster(was, es[i+1:])
+		return err == nil
+	}
+	return false
+}
+
+func parseChain(texts []string) ([]protocol.RosterEntry, error) {
+	out := make([]protocol.RosterEntry, 0, len(texts))
+	for _, t := range texts {
+		e, err := protocol.ParseRosterEntry([]byte(t))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
