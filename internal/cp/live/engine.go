@@ -26,7 +26,7 @@ import (
 // One list whatever the deployment has switched on: a connection needs the newest version, and a
 // deployment without sharing sends none of sharing's messages and mounts none of its routes.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-	wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}
+	wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof, wire.VersionRoster}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -461,6 +461,8 @@ func (h *Hub) engineMessage(ctx context.Context, a *engineSession, v any) bool {
 		}
 	case *wire.ConnectionDisconnected:
 		h.disconnected(a, m.CID)
+	case *wire.RosterAck:
+		h.rosterAck(ctx, a, m)
 	default:
 		return false
 	}

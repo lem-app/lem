@@ -127,17 +127,7 @@ func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	// An approval made a moment ago in this machine's terminal counts already.
 	a.rosterChanged()
 	// So does a removal the account's browsers stored: taken before anything is judged.
-	if len(m.RC) > 0 {
-		raws := make([]json.RawMessage, len(m.RC))
-		for i, e := range m.RC {
-			raws[i] = json.RawMessage(e)
-		}
-		if chain, err := protocol.ParseRoster(raws); err == nil {
-			a.roster.Offered(chain)
-		} else {
-			a.logf("connection %s: the roster sent with it is unreadable; kept the one held", m.CID)
-		}
-	}
+	a.takeRoster(m.RC, "connection "+m.CID)
 	cert, fp, err := newCertificate()
 	if err != nil {
 		a.logf("connection %s: certificate: %v", m.CID, err)

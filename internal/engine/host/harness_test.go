@@ -923,6 +923,8 @@ type harnessOpts struct {
 	noGuests bool
 	// The approved roster has a second browser, h.second, which the first one added.
 	twoBrowsers bool
+	// The account's browsers, shared with another machine's harness: one account, two machines.
+	dev *devicetest.Device
 }
 
 type harness struct {
@@ -988,8 +990,11 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{
-		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key, dev: devicetest.New(),
+		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key, dev: o.dev,
 		browsers: map[string]*browser{}, events: make(chan any, 4096),
+	}
+	if h.dev == nil {
+		h.dev = devicetest.New()
 	}
 	if o.twoBrowsers {
 		h.second = devicetest.NewKey()

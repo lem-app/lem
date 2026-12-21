@@ -4,6 +4,7 @@
 package protocol
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
@@ -132,6 +133,8 @@ func (p *fakePolicy) revoke(epoch uint64, ids ...string) {
 type testDevice struct {
 	key   *ecdsa.PrivateKey
 	pub   []byte
+	box   *ecdh.PrivateKey
+	a     [32]byte
 	id    DeviceID
 	head  RosterHead
 	chain []RosterEntry
@@ -140,13 +143,11 @@ type testDevice struct {
 }
 
 func newTestDevice() *testDevice {
-	key, pub, err := GenerateP256()
-	if err != nil {
-		panic(err)
-	}
+	d := newTestKey()
 	var root [32]byte
 	_, _ = rand.Read(root[:])
-	e, err := NewRosterGenesis(rand.Reader, key, root)
+	_, _ = rand.Read(d.a[:])
+	e, err := NewRosterGenesis(rand.Reader, d.key, d.member().Box, d.a, root)
 	if err != nil {
 		panic(err)
 	}
@@ -154,7 +155,7 @@ func newTestDevice() *testDevice {
 	if err != nil {
 		panic(err)
 	}
-	d := &testDevice{key: key, pub: pub, id: e.By, head: head, chain: []RosterEntry{e}, PinnedRoster: &PinnedRoster{}}
+	d.head, d.chain = head, []RosterEntry{e}
 	d.Fork = func(uint32, [32]byte, DeviceID) { d.forks++ }
 	d.pin(d.chain)
 	return d
@@ -166,12 +167,21 @@ func newTestKey() *testDevice {
 	if err != nil {
 		panic(err)
 	}
-	return &testDevice{key: key, pub: pub, id: sha256.Sum256(pub), PinnedRoster: &PinnedRoster{}}
+	box, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return &testDevice{key: key, pub: pub, box: box, id: sha256.Sum256(pub), PinnedRoster: &PinnedRoster{}}
+}
+
+// As the roster lists it.
+func (d *testDevice) member() RosterDevice {
+	return RosterDevice{Sig: [P256PublicKeyLen]byte(d.pub), Box: [P256PublicKeyLen]byte(d.box.PublicKey().Bytes())}
 }
 
 // d adds n to its roster; both then hold the longer chain. No machine has seen it yet.
 func (d *testDevice) add(n *testDevice) RosterEntry {
-	e, err := NewRosterAdd(rand.Reader, d.key, d.head, RosterDevice{Sig: [P256PublicKeyLen]byte(n.pub)})
+	e, err := NewRosterAdd(rand.Reader, d.key, d.head, n.member(), d.a)
 	if err != nil {
 		panic(err)
 	}
@@ -180,7 +190,7 @@ func (d *testDevice) add(n *testDevice) RosterEntry {
 		panic(err)
 	}
 	d.chain, d.head = append(append([]RosterEntry(nil), d.chain...), e), head
-	n.chain, n.head = d.chain, head
+	n.chain, n.head, n.a = d.chain, head, d.a
 	return e
 }
 

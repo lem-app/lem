@@ -5,18 +5,23 @@
 package devicetest
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 
 	"github.com/lem-app/lem/internal/protocol"
 )
 
 type Device struct {
-	Key     *ecdsa.PrivateKey
-	Pub     []byte
+	Key *ecdsa.PrivateKey
+	Pub []byte
+	// The box key the account key is sealed to, and the account key this browser holds now.
+	Box     *ecdh.PrivateKey
+	A       [32]byte
 	ID      protocol.DeviceID
 	Genesis protocol.RosterEntry
 	// The roster as this browser holds it.
@@ -33,7 +38,10 @@ func New() *Device {
 	if _, err := rand.Read(root[:]); err != nil {
 		panic(err)
 	}
-	e, err := protocol.NewRosterGenesis(rand.Reader, d.Key, root)
+	if _, err := rand.Read(d.A[:]); err != nil {
+		panic(err)
+	}
+	e, err := protocol.NewRosterGenesis(rand.Reader, d.Key, d.BoxPub(), d.A, root)
 	if err != nil {
 		panic(err)
 	}
@@ -54,13 +62,26 @@ func NewKey() *Device {
 	if err != nil {
 		panic(err)
 	}
+	box, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
 	id, _ := protocol.DeviceIDOf(pub)
-	return &Device{Key: key, Pub: pub, ID: id, PinnedRoster: &protocol.PinnedRoster{}}
+	return &Device{Key: key, Pub: pub, Box: box, ID: id, PinnedRoster: &protocol.PinnedRoster{}}
+}
+
+func (d *Device) BoxPub() [protocol.P256PublicKeyLen]byte {
+	return [protocol.P256PublicKeyLen]byte(d.Box.PublicKey().Bytes())
+}
+
+// As the roster lists it.
+func (d *Device) Member() protocol.RosterDevice {
+	return protocol.RosterDevice{Sig: [protocol.P256PublicKeyLen]byte(d.Pub), Box: d.BoxPub()}
 }
 
 // d adds n to its roster; both then hold the longer chain. What machines hold is unchanged.
 func (d *Device) Add(n *Device) protocol.RosterEntry {
-	e, err := protocol.NewRosterAdd(rand.Reader, d.Key, d.Head, protocol.RosterDevice{Sig: [protocol.P256PublicKeyLen]byte(n.Pub)})
+	e, err := protocol.NewRosterAdd(rand.Reader, d.Key, d.Head, n.Member(), d.A)
 	if err != nil {
 		panic(err)
 	}
@@ -69,18 +90,22 @@ func (d *Device) Add(n *Device) protocol.RosterEntry {
 		panic(err)
 	}
 	d.Chain, d.Head = append(append([]protocol.RosterEntry(nil), d.Chain...), e), head
-	n.Genesis, n.Chain, n.Head = d.Genesis, d.Chain, head
+	n.Genesis, n.Chain, n.Head, n.A = d.Genesis, d.Chain, head, d.A
 	return e
 }
 
-// d removes n from its roster; d then holds the longer chain. Neither browser has a box key, so
-// the entry carries no box. What machines hold is unchanged.
+// d removes n from its roster with a new account key; d then holds the longer chain and the new
+// key, n neither. What machines hold is unchanged.
 func (d *Device) Remove(n *Device) protocol.RosterEntry {
 	m, ok := d.Head.Member(n.ID)
 	if !ok {
 		panic("not a member")
 	}
-	e, err := protocol.NewRosterRemove(rand.Reader, d.Key, d.Head, m, nil)
+	var next [32]byte
+	if _, err := rand.Read(next[:]); err != nil {
+		panic(err)
+	}
+	e, err := protocol.NewRosterRemove(rand.Reader, d.Key, d.Head, m, next)
 	if err != nil {
 		panic(err)
 	}
@@ -88,7 +113,7 @@ func (d *Device) Remove(n *Device) protocol.RosterEntry {
 	if err != nil {
 		panic(err)
 	}
-	d.Chain, d.Head = append(append([]protocol.RosterEntry(nil), d.Chain...), e), head
+	d.Chain, d.Head, d.A = append(append([]protocol.RosterEntry(nil), d.Chain...), e), head, next
 	return e
 }
 
@@ -122,10 +147,16 @@ func Fixture(label string) *Device {
 	if err != nil {
 		panic(err)
 	}
+	boxSeed := sha256.Sum256([]byte("lem test browser box key: " + label))
+	box, err := ecdh.P256().NewPrivateKey(boxSeed[:])
+	if err != nil {
+		panic(err)
+	}
 	id, _ := protocol.DeviceIDOf(pub)
-	d := &Device{Key: key, Pub: pub, ID: id, PinnedRoster: &protocol.PinnedRoster{}}
-	// A nil random source: the signature is the same on every run.
-	e, err := protocol.NewRosterGenesis(nil, key, sha256.Sum256([]byte("lem test roster root: "+label)))
+	d := &Device{Key: key, Pub: pub, Box: box, ID: id, PinnedRoster: &protocol.PinnedRoster{},
+		A: sha256.Sum256([]byte("lem test account key: " + label))}
+	// A source of bytes from the label alone: the entry, its box included, is the same on every run.
+	e, err := protocol.NewRosterGenesis(&labelReader{label: label}, key, d.BoxPub(), d.A, sha256.Sum256([]byte("lem test roster root: "+label)))
 	if err != nil {
 		panic(err)
 	}
@@ -140,6 +171,24 @@ func Fixture(label string) *Device {
 	return d
 }
 
+// SHA-256 of the label and a counter, block after block.
+type labelReader struct {
+	label string
+	n     uint64
+	buf   []byte
+}
+
+func (r *labelReader) Read(p []byte) (int, error) {
+	for len(r.buf) < len(p) {
+		h := sha256.Sum256(binary.BigEndian.AppendUint64([]byte("lem test bytes: "+r.label), r.n))
+		r.n++
+		r.buf = append(r.buf, h[:]...)
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
+
 // What a test seeds a browser context with to make it this browser: the key as a JWK, to be
 // imported as a key that cannot be exported again, and the roster as the browser stores it.
 type Seed struct {
@@ -150,6 +199,14 @@ type Seed struct {
 		X   string `json:"x"`
 		Y   string `json:"y"`
 	} `json:"jwk"`
+	// The box key, as an ECDH JWK of the same shape.
+	BoxJWK struct {
+		Kty string `json:"kty"`
+		Crv string `json:"crv"`
+		D   string `json:"d"`
+		X   string `json:"x"`
+		Y   string `json:"y"`
+	} `json:"box_jwk"`
 	DK          string   `json:"dk"`
 	Fingerprint string   `json:"fingerprint"`
 	Root        string   `json:"root"`
@@ -167,6 +224,10 @@ func (d *Device) Seed() Seed {
 	s.JWK.Kty, s.JWK.Crv = "EC", "P-256"
 	s.JWK.D = protocol.EncodeBase64URL(raw)
 	s.JWK.X, s.JWK.Y = protocol.EncodeBase64URL(d.Pub[1:33]), protocol.EncodeBase64URL(d.Pub[33:65])
+	bp := d.BoxPub()
+	s.BoxJWK.Kty, s.BoxJWK.Crv = "EC", "P-256"
+	s.BoxJWK.D = protocol.EncodeBase64URL(d.Box.Bytes())
+	s.BoxJWK.X, s.BoxJWK.Y = protocol.EncodeBase64URL(bp[1:33]), protocol.EncodeBase64URL(bp[33:65])
 	s.DK, s.Fingerprint = protocol.EncodeBase64URL(d.ID[:]), d.ID.Fingerprint()
 	s.Root, s.Seq, s.Head = protocol.EncodeBase64URL(d.Head.Root[:]), d.Head.Seq, protocol.EncodeBase64URL(d.Head.Hash[:])
 	for _, e := range d.Chain {

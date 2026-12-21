@@ -41,8 +41,23 @@ const (
 	// The device proof on connection.answer. An engine admits no connection without it, so a
 	// session below this version carries none.
 	VersionDeviceProof = 8
-	MaxVersion         = VersionDeviceProof
+	// The account's roster on connection.request, roster.deliver and the machine's signed
+	// roster.ack: a removal reaches every machine, and the owner's browsers see which took it.
+	VersionRoster = 9
+	MaxVersion    = VersionRoster
 )
+
+// hello.proto holds at most 8 versions, and a control plane already deployed refuses a longer
+// list. An engine offers version 1, which every control plane speaks, and the newest seven:
+// versions are cumulative, so a control plane that speaks an older one than those is one no
+// engine of this build could use anyway.
+func OfferedVersions() []int {
+	out := []int{Version}
+	for v := max(Version+1, MaxVersion-6); v <= MaxVersion; v++ {
+		out = append(out, v)
+	}
+	return out
+}
 
 const (
 	HeldListenerChanged = "listener_changed"
@@ -94,6 +109,7 @@ func init() {
 		{"connection.closed", ConnectionClosed{}}, {"disconnect", Disconnect{}},
 		{"connection.restart", ConnectionRestart{}}, {"connection.disconnected", ConnectionDisconnected{}},
 		{"agent_view", AgentView{}},
+		{"roster.deliver", RosterDeliver{}}, {"roster.ack", RosterAck{}},
 	} {
 		reg(ChanControl, r.name, r.v)
 	}
@@ -109,6 +125,7 @@ func init() {
 		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
 		{"connection.restart", BrowserConnectionRestart{}}, {"connection.restarting", ConnectionRestarting{}},
 		{"connection.disconnected", ConnectionDisconnected{}},
+		{"roster.deliver", BrowserRosterDeliver{}}, {"roster.ack", BrowserRosterAck{}},
 	} {
 		reg(ChanSignaling, r.name, r.v)
 	}

@@ -419,7 +419,9 @@ func (k LinkSecret) openReply(keys []byte, r LinkReply, browser bool) (LinkIniti
 	if err != nil {
 		return fail()
 	}
-	doc, err := strictObject(pt)
+	// A reply carries roster entries, whose boxes and checkpoint members are objects in an array
+	// in an entry in the roster: one level deeper than a token goes.
+	doc, err := strictObjectDepth(pt, maxJSONDepth+1)
 	if err != nil {
 		return fail()
 	}

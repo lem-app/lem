@@ -24,10 +24,14 @@ const maxJSONDepth = 4
 func ParseStrictObject(b []byte) (map[string]json.RawMessage, error) { return strictObject(b) }
 
 func strictObject(b []byte) (map[string]json.RawMessage, error) {
+	return strictObjectDepth(b, maxJSONDepth)
+}
+
+func strictObjectDepth(b []byte, depth int) (map[string]json.RawMessage, error) {
 	if !utf8.Valid(b) {
 		return nil, errStrictJSON
 	}
-	if err := checkNoDuplicates(b); err != nil {
+	if err := checkNoDuplicates(b, depth); err != nil {
 		return nil, err
 	}
 	var m map[string]json.RawMessage
@@ -43,7 +47,7 @@ type frame struct {
 	expect bool
 }
 
-func checkNoDuplicates(b []byte) error {
+func checkNoDuplicates(b []byte, depth int) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var stack []*frame
@@ -88,7 +92,7 @@ func checkNoDuplicates(b []byte) error {
 		case json.Delim:
 			switch d {
 			case '{', '[':
-				if len(stack) >= maxJSONDepth {
+				if len(stack) >= depth {
 					return errStrictJSON
 				}
 				stack = append(stack, &frame{object: d == '{', keys: map[string]bool{}, expect: d == '{'})

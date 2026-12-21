@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hkdf"
@@ -38,9 +39,12 @@ type deviceKeyCase struct {
 	Pub         string `json:"pub_hex"`
 	DK          string `json:"dk_hex"`
 	Fingerprint string `json:"fingerprint"`
-	priv        *ecdsa.PrivateKey
-	pub         []byte
-	dk          [32]byte
+	// The browser's box key, the one the account key is sealed to.
+	BoxD   string `json:"box_d_hex,omitempty"`
+	BoxPub string `json:"box_pub_hex,omitempty"`
+	priv   *ecdsa.PrivateKey
+	pub    []byte
+	dk     [32]byte
 }
 
 type rosterCase struct {
@@ -246,15 +250,6 @@ func u16(v int) []byte { return binary.BigEndian.AppendUint16(nil, uint16(v)) }
 
 func fpBytes(f [32]byte) []byte { return append([]byte{1}, f[:]...) }
 
-func genesisJSON(root, pub, by, sig []byte, seq int, op string) string {
-	return entryJSON(root, seq, make([]byte, 32), op, pub, 0, by, sig)
-}
-
-func entryJSON(root []byte, seq int, prev []byte, op string, pub []byte, epoch int, by, sig []byte) string {
-	return fmt.Sprintf(`{"root":%q,"seq":%d,"prev":%q,"op":%q,"device":{"sig":%q,"box":%q},"epoch":%d,"boxes":[],"by":%q,"sig":%q}`,
-		b64(root), seq, b64(prev), op, b64(pub), b64(make([]byte, 65)), epoch, b64(by), b64(sig))
-}
-
 func deviceVectors() (*deviceFile, error) {
 	dev, err := p256Signer("lem test vectors: device key")
 	if err != nil {
@@ -270,54 +265,100 @@ func deviceVectors() (*deviceFile, error) {
 	}
 
 	root := seedOf("lem test vectors: roster root")
-	zero32, zero65 := make([]byte, 32), make([]byte, 65)
-	msg := cat(dTag("lem-roster-v1"), root, u32(0), zero32, str16("add"), u16(1), dev.pub, zero65, u32(0), u16(0), dev.dk[:])
+	accountKey := seedOf("lem test vectors: device account key")
+	member := func(k *deviceKeyCase, label string) (*rosterMember, error) {
+		seed := seedOf("lem test vectors: device box key " + label)
+		bk, err := ecdh.P256().NewPrivateKey(seed)
+		if err != nil {
+			return nil, err
+		}
+		k.BoxD, k.BoxPub = hx(seed), hx(bk.PublicKey().Bytes())
+		return &rosterMember{sig: *k, box: bk}, nil
+	}
+	devM, err := member(&dev, "device")
+	if err != nil {
+		return nil, err
+	}
+	otherM, err := member(&other, "other")
+	if err != nil {
+		return nil, err
+	}
+	f.Device, f.Other = dev, other
+	zero32 := make([]byte, 32)
+	// The account key boxed to who, as the entry's maker seals it: the same bytes every run.
+	boxedTo := func(e rEntry, who *rosterMember, label string) (rEntry, error) {
+		sealed, err := sealBox("lem test vectors: device box "+label, who, root, e.epoch, accountKey)
+		if err != nil {
+			return e, err
+		}
+		e.boxes = [][2][]byte{{who.sig.dk[:], sealed}}
+		return e, nil
+	}
+	gen, err := boxedTo(rEntry{seq: 0, prev: zero32, op: "add", devices: []*rosterMember{devM}, by: devM, signer: devM}, devM, "genesis")
+	if err != nil {
+		return nil, err
+	}
+	msg := gen.message(root)
 	sig, err := p1363(dev.priv, msg)
 	if err != nil {
 		return nil, err
 	}
 	head := sha256.Sum256(cat(msg, sig))
-	entry := genesisJSON(root, dev.pub, dev.dk[:], sig, 0, "add")
+	entry := gen.json(root, sig)
 	otherSig, err := p1363(other.priv, msg)
 	if err != nil {
 		return nil, err
 	}
+	// The first entry as given, under a signature made over the true one.
+	genAs := func(mut func(*rEntry), sg []byte) string {
+		e := gen
+		mut(&e)
+		return e.json(root, sg)
+	}
 	f.Roster = rosterCase{Root: hx(root), Entry: entry, Message: hx(msg), Sig: hx(sig), Hash: hx(head[:]), Refused: []rosterRefuse{
-		{ID: "signed-by-another", Note: "the first entry is signed by the browser it adds", Entry: genesisJSON(root, dev.pub, dev.dk[:], otherSig, 0, "add")},
-		{ID: "by-another", Note: "by names the browser it adds", Entry: genesisJSON(root, dev.pub, other.dk[:], sig, 0, "add")},
-		{ID: "seq-1", Note: "the first entry is sequence 0", Entry: genesisJSON(root, dev.pub, dev.dk[:], sig, 1, "add")},
-		{ID: "remove", Note: "the first entry adds", Entry: genesisJSON(root, dev.pub, dev.dk[:], sig, 0, "remove")},
-		{ID: "another-root", Note: "the root is signed", Entry: genesisJSON(seedOf("another root"), dev.pub, dev.dk[:], sig, 0, "add")},
-		{ID: "another-key", Note: "the key is signed", Entry: genesisJSON(root, other.pub, other.dk[:], sig, 0, "add")},
+		{ID: "signed-by-another", Note: "the first entry is signed by the browser it adds", Entry: genAs(func(*rEntry) {}, otherSig)},
+		{ID: "by-another", Note: "by names the browser it adds", Entry: genAs(func(e *rEntry) { e.by = otherM }, sig)},
+		{ID: "seq-1", Note: "the first entry is sequence 0", Entry: genAs(func(e *rEntry) { e.seq = 1 }, sig)},
+		{ID: "remove", Note: "the first entry adds", Entry: genAs(func(e *rEntry) { e.op = "remove" }, sig)},
+		{ID: "another-root", Note: "the root is signed", Entry: gen.json(seedOf("another root"), sig)},
+		{ID: "another-key", Note: "the key is signed", Entry: genAs(func(e *rEntry) { e.devices, e.by = []*rosterMember{otherM}, otherM }, sig)},
+		{ID: "no-box", Note: "the first browser boxes the account key to itself", Entry: genAs(func(e *rEntry) { e.boxes = nil }, sig)},
 	}}
 
 	third, err := p256Signer("lem test vectors: third device key")
 	if err != nil {
 		return nil, err
 	}
-	// One more entry after the first, as given, signed by signer over exactly what it says.
+	thirdM, err := member(&third, "third")
+	if err != nil {
+		return nil, err
+	}
+	// One more entry after the first, as given, signed by signer over exactly what it says: the
+	// account key boxed to the browser it names.
 	type addIn struct {
 		root   []byte
 		seq    int
 		prev   []byte
 		op     string
-		pub    []byte
+		dev    *rosterMember
 		epoch  int
-		by     []byte
-		signer deviceKeyCase
-	}
-	addMsg := func(x addIn) []byte {
-		return cat(dTag("lem-roster-v1"), x.root, u32(uint32(x.seq)), x.prev, str16(x.op), u16(1), x.pub, zero65, u32(uint32(x.epoch)), u16(0), x.by)
+		by     *rosterMember
+		signer *rosterMember
 	}
 	addEntry := func(x addIn) (string, []byte, []byte, error) {
-		m := addMsg(x)
-		sg, err := p1363(x.signer.priv, m)
+		e, err := boxedTo(rEntry{seq: uint32(x.seq), prev: x.prev, op: x.op, devices: []*rosterMember{x.dev}, epoch: uint32(x.epoch),
+			by: x.by, signer: x.signer}, x.dev, "add")
 		if err != nil {
 			return "", nil, nil, err
 		}
-		return entryJSON(x.root, x.seq, x.prev, x.op, x.pub, x.epoch, x.by, sg), m, sg, nil
+		m := e.message(x.root)
+		sg, err := p1363(x.signer.sig.priv, m)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		return e.json(x.root, sg), m, sg, nil
 	}
-	goodAdd := addIn{root, 1, head[:], "add", other.pub, 0, dev.dk[:], dev}
+	goodAdd := addIn{root, 1, head[:], "add", otherM, 0, devM, devM}
 	addJSON, addM, addSig, err := addEntry(goodAdd)
 	if err != nil {
 		return nil, err
@@ -328,16 +369,16 @@ func deviceVectors() (*deviceFile, error) {
 		id, note string
 		mut      func(*addIn)
 	}{
-		{"added-by-a-stranger", "only a browser already on the roster adds one: this entry is signed, validly, by a key that is not", func(x *addIn) { x.by, x.signer = third.dk[:], third }},
-		{"added-by-itself", "the browser being added signs its own entry", func(x *addIn) { x.by, x.signer = other.dk[:], other }},
-		{"by-a-member-signed-by-another", "by names a member; the signature is the stranger's", func(x *addIn) { x.signer = third }},
+		{"added-by-a-stranger", "only a browser already on the roster adds one: this entry is signed, validly, by a key that is not", func(x *addIn) { x.by, x.signer = thirdM, thirdM }},
+		{"added-by-itself", "the browser being added signs its own entry", func(x *addIn) { x.by, x.signer = otherM, otherM }},
+		{"by-a-member-signed-by-another", "by names a member; the signature is the stranger's", func(x *addIn) { x.signer = thirdM }},
 		{"another-prev", "an entry follows the hash of the one before it", func(x *addIn) { x.prev = make([]byte, 32) }},
 		{"skips-a-sequence", "", func(x *addIn) { x.seq = 2 }},
 		{"same-sequence-again", "", func(x *addIn) { x.seq = 0 }},
 		{"another-root", "every entry carries the first one's root", func(x *addIn) { x.root = seedOf("another root") }},
-		{"adds-a-member-again", "", func(x *addIn) { x.pub = dev.pub }},
+		{"adds-a-member-again", "", func(x *addIn) { x.dev = devM }},
 		{"another-epoch", "adding a browser does not change the epoch", func(x *addIn) { x.epoch = 1 }},
-		{"remove", "only adding is understood; anything else is refused, never skipped", func(x *addIn) { x.op = "remove" }},
+		{"remove", "a removal is by a member, of a member, with a new epoch: this one is none of those", func(x *addIn) { x.op = "remove" }},
 	} {
 		x := goodAdd
 		c.mut(&x)
@@ -533,7 +574,7 @@ func deviceVectors() (*deviceFile, error) {
 	// Between two browsers: the new one says who it is, the one on the roster adds it and
 	// answers with the longer roster, the machines it trusts and the origin suffix it pinned.
 	const addedName = "Safari on iPhone"
-	bkeys := cat(other.pub, zero65)
+	bkeys := cat(other.pub, otherM.box.PublicKey().Bytes())
 	nonceBR := seedOf("lem test vectors: browser link nonce responder")[:12]
 	ptBR := []byte(fmt.Sprintf(`{"name":%q}`, addedName))
 	sealedBR, err := seal("lem-link-v1 responder", nonceBR, ptBR)
@@ -573,7 +614,7 @@ func deviceVectors() (*deviceFile, error) {
 		return nil, err
 	}
 	f.Link.Enrolling = en
-	thirdKeys := cat(third.pub, zero65)
+	thirdKeys := cat(third.pub, thirdM.box.PublicKey().Bytes())
 	f.Link.Added = linkAdded{
 		Name: addedName, Keys: hx(bkeys), HelloNonce: hx(nonceBR), HelloPlain: string(ptBR), HelloSeal: hx(sealedBR), HelloMAC: hx(macBR),
 		ReplyNonce: hx(nonceBI), ReplyPlain: string(ptBI), ReplySeal: hx(sealedBI), ReplyMAC: hx(macBI),

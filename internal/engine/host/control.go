@@ -30,9 +30,9 @@ const (
 )
 
 // 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update, 8 the device
-// proof; on a session below a version the verifier refuses that version's messages, and below 8
-// no answer can carry a proof, so no connection opens.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}
+// proof, 9 roster delivery; on a session below a version the verifier refuses that version's
+// messages, and below 8 no answer can carry a proof, so no connection opens.
+var supportedProto = wire.OfferedVersions()
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -286,6 +286,7 @@ func (c *ctrl) serve() error {
 	for _, m := range kept {
 		a.sendClosed(m)
 	}
+	a.sendRosterAck()
 	if reg > 0 {
 		a.logf("control: control-plane clock regression of %v; reported", reg)
 		if err := c.send(&wire.EngineNotice{Envelope: env(), Code: "cp_clock_regression", Value: uint64(reg.Milliseconds())}); err != nil {
@@ -321,6 +322,8 @@ func (c *ctrl) dispatch(v any) error {
 		}
 	case *wire.ConnectionRequest:
 		a.onConnectionRequest(m)
+	case *wire.RosterDeliver:
+		a.onRosterDeliver(m)
 	case *wire.ConnectionAnswer:
 		a.onAnswer(m)
 	case *wire.ConnectionICE:

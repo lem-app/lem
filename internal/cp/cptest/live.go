@@ -346,9 +346,7 @@ func (m *Machine) Hello() *wire.Hello {
 	}
 	proto := m.Proto
 	if proto == nil {
-		for v := wire.Version; v <= wire.MaxVersion; v++ {
-			proto = append(proto, v)
-		}
+		proto = wire.OfferedVersions()
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}

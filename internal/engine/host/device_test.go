@@ -5,6 +5,7 @@ package host
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -336,7 +337,7 @@ func TestRosterEntriesNobodyApprovedSigned(t *testing.T) {
 		"a stranger adds itself": func(h *harness) browserOpts {
 			stranger := devicetest.NewKey()
 			genesis, _ := protocol.VerifyRoster(h.dev.Chain)
-			e, err := protocol.NewRosterAdd(nil, stranger.Key, genesis, protocol.RosterDevice{Sig: [protocol.P256PublicKeyLen]byte(stranger.Pub)})
+			e, err := protocol.NewRosterAdd(nil, stranger.Key, genesis, stranger.Member(), [32]byte{})
 			if err != nil {
 				h.t.Fatal(err)
 			}
@@ -549,5 +550,148 @@ func TestRemovalEndsAnOpenConnection(t *testing.T) {
 	h.establish(browserOpts{res: trmB})
 	if got := h.waitClosed(b.cid); !strings.HasPrefix(got, "closed:") {
 		t.Fatalf("the removed browser's connection: %s", got)
+	}
+}
+
+func rosterTexts(t *testing.T, chain []protocol.RosterEntry) []string {
+	t.Helper()
+	out := make([]string, len(chain))
+	for i, e := range chain {
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = string(b)
+	}
+	return out
+}
+
+// The ack the engine sent at or after seq, checked against the machine's key as a browser
+// checks it against its pin.
+func (h *harness) expectRosterAck(seq uint32) *wire.RosterAck {
+	h.t.Helper()
+	m := h.find(func(v any) bool {
+		a, ok := v.(*wire.RosterAck)
+		return ok && a.RS >= seq
+	}, fmt.Sprintf("roster.ack at %d", seq)).(*wire.RosterAck)
+	rh, err := protocol.DecodeBase64URL(m.RH)
+	if err != nil || len(rh) != 32 {
+		h.t.Fatalf("roster.ack rh %q", m.RH)
+	}
+	sig, err := protocol.DecodeBase64URL(m.Sig)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	pub := h.key.Public()
+	if !protocol.VerifyRosterAck(pub[:], testMachine, m.KV, protocol.RosterHead{Seq: m.RS, Hash: [32]byte(rh)}, sig) {
+		h.t.Fatalf("roster.ack does not verify under the machine's key: %+v", m)
+	}
+	return m
+}
+
+// A removal delivered on its own, with no connection asked for: the removed browser's open
+// connection and its tab's end at once, its next request is refused, and the machine answers
+// with its new head under its own key.
+func TestDeliveredRemovalEndsTheBrowserAndIsAcknowledged(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	own := h.establish(browserOpts{res: trmA, device: second})
+	tab := h.establish(browserOpts{res: trmB, device: second, tab: devicetest.NewKey()})
+	kept := h.establish(browserOpts{res: trmA})
+	h.dev.Remove(second)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	for _, b := range []*browser{own, tab} {
+		if got := h.waitClosed(b.cid); !strings.HasPrefix(got, "closed:") {
+			t.Fatalf("the removed browser's connection %s: %s", b.cid, got)
+		}
+	}
+	ack := h.expectRosterAck(h.dev.Head.Seq)
+	if want := protocol.EncodeBase64URL(h.dev.Head.Hash[:]); ack.RS != h.dev.Head.Seq || ack.RH != want {
+		t.Fatalf("acknowledged %d %s, want %d %s", ack.RS, ack.RH, h.dev.Head.Seq, want)
+	}
+	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA, device: second}))
+	for _, s := range h.sent(kept.cid) {
+		if strings.HasPrefix(s, "closed:") {
+			t.Fatalf("the remover's connection ended: %v", h.sent(kept.cid))
+		}
+	}
+}
+
+// A removal the control plane withholds from one machine: that machine, and only that one, still
+// admits the removed browser, and its signed head says it holds no removal, so the browsers show
+// it unconfirmed. The delivery, once it comes, ends the browser there too.
+func TestWithheldRemovalIsUnconfirmedThereOnly(t *testing.T) {
+	parallel(t)
+	reached := newHarness(t, harnessOpts{})
+	withheld := newHarness(t, harnessOpts{dev: reached.dev})
+	second := devicetest.NewKey()
+	reached.dev.Add(second)
+	for _, h := range []*harness{reached, withheld} {
+		h.establish(browserOpts{res: trmA, device: second})
+	}
+	before, _ := withheld.engine.roster.RosterHead()
+	reached.dev.Remove(second)
+	removal := reached.dev.Head
+	reached.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, reached.dev.Chain)})
+	if a := reached.expectRosterAck(removal.Seq); a.RS != removal.Seq {
+		t.Fatalf("the reached machine acknowledged %d", a.RS)
+	}
+	reached.refusedForDevice(reached.newBrowser(browserOpts{res: trmA, device: second}))
+	// The other machine was sent nothing, neither by delivery nor with the request.
+	withheld.establish(browserOpts{res: trmA, device: second})
+	if head, _ := withheld.engine.roster.RosterHead(); head.Seq != before.Seq || head.Seq >= removal.Seq {
+		t.Fatalf("the withheld machine holds %d", head.Seq)
+	}
+	if a := withheld.expectRosterAck(before.Seq); a.RS >= removal.Seq {
+		t.Fatalf("the withheld machine acknowledged %d", a.RS)
+	}
+	withheld.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, reached.dev.Chain)})
+	if a := withheld.expectRosterAck(removal.Seq); a.RS != removal.Seq {
+		t.Fatalf("acknowledged %d once delivered", a.RS)
+	}
+	withheld.refusedForDevice(withheld.newBrowser(browserOpts{res: trmA, device: second}))
+}
+
+// A delivery the control plane got wrong takes nothing: an older roster, another account's, or
+// none leaves the machine where it was, and its acknowledgement says so.
+func TestDeliveredRosterTakesOnlyWhatExtends(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	h.establish(browserOpts{res: trmA, device: second})
+	at, _ := h.engine.roster.RosterHead()
+	older := rosterTexts(t, h.dev.Chain[:1])
+	h.dev.Remove(second)
+	for _, rc := range [][]string{older, rosterTexts(t, devicetest.New().Chain), {`{"x":1}`}} {
+		h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rc})
+	}
+	h.establish(browserOpts{res: trmA, device: second, requestRC: h.dev.Chain[:2]})
+	if head, _ := h.engine.roster.RosterHead(); head.Seq != at.Seq {
+		t.Fatalf("the machine moved to %d", head.Seq)
+	}
+	if a := h.expectRosterAck(at.Seq); a.RS != at.Seq {
+		t.Fatalf("acknowledged %d", a.RS)
+	}
+}
+
+// One rule for a tab as for its browser: a change of roster that leaves the browser a member
+// leaves its tab's connection open, with no reconnect, and its restart under the head the
+// delegation names is taken.
+func TestMemberTabSurvivesAnUnrelatedRosterChange(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	tab := h.establish(browserOpts{res: trmB, tab: devicetest.NewKey()})
+	other := devicetest.NewKey()
+	h.dev.Add(other)
+	h.dev.Remove(other)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	for _, s := range h.sent(tab.cid) {
+		if strings.HasPrefix(s, "closed:") || strings.HasPrefix(s, "error:") {
+			t.Fatalf("the member's tab ended: %v", h.sent(tab.cid))
+		}
 	}
 }

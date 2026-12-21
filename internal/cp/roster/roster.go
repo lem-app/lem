@@ -23,6 +23,11 @@ import (
 // The account's slot.
 const Slot = "roster"
 
+// Each machine's latest signed roster head, in the machine's row of the same table. The machine
+// signs it with its own key and the browsers verify it against the key they pinned: stored here
+// only to be served, so a browser that was closed when a machine answered still sees it.
+const AckSlot = "roster-ack"
+
 // The wire contract's max_bytes for roster.put.request.
 const MaxBody = 192 << 10
 
@@ -56,13 +61,44 @@ func Entries(ctx context.Context, db *store.DB, userID string) ([]string, uint64
 	return entries, uint64(s.Version), nil
 }
 
+// The latest acknowledgement of each machine the user owns now.
+func Acks(ctx context.Context, db *store.DB, userID string) ([]wire.RosterAckItem, error) {
+	rows, err := db.SealedOfMachines(ctx, userID, AckSlot)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]wire.RosterAckItem, 0, len(rows))
+	for _, r := range rows {
+		var a wire.RosterAckItem
+		// A row that no longer reads is left out, as if the machine had not answered.
+		if json.Unmarshal(r.Blob, &a) == nil && a.MachineID == r.MachineID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// A machine's acknowledgement, kept for its owner.
+func StoreAck(ctx context.Context, db *store.DB, userID string, a wire.RosterAckItem) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return db.SetSealed(ctx, userID, a.MachineID, AckSlot, b)
+}
+
 func (s *Service) Get(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	entries, v, err := Entries(r.Context(), s.db, p.User.ID)
 	if err != nil {
 		httpx.Internal(w, r, err)
 		return
 	}
-	httpx.Reply(w, r, http.StatusOK, "roster.response", wire.RosterResponse{Version: v, Entries: entries})
+	acks, err := Acks(r.Context(), s.db, p.User.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	httpx.Reply(w, r, http.StatusOK, "roster.response", wire.RosterResponse{Version: v, Entries: entries, Acks: acks})
 }
 
 func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -98,10 +134,13 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 		httpx.Reply(w, r, http.StatusOK, "roster.put.response", wire.RosterPutResponse{Version: uint64(cur.Version)})
 		return
 	}
+	// A write over a version an empty slot never had is a conflict with no chain to give back.
 	var entries []string
-	if err := json.Unmarshal(cur.Blob, &entries); err != nil {
-		httpx.Internal(w, r, err)
-		return
+	if cur.Version > 0 {
+		if err := json.Unmarshal(cur.Blob, &entries); err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
 	}
 	pr, err := wire.NewProblem("conflict")
 	if err != nil {

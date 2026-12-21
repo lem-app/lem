@@ -164,12 +164,11 @@ func New(cfg Config) (*Engine, error) {
 	if sh, ok := cfg.Resources.(Sharer); ok {
 		sh.OnSharesChanged(v.PolicyChanged)
 	}
-	roster.advanced = v.PolicyChanged
 	ops := maxOperations
 	if cfg.hooks.maxOperations > 0 {
 		ops = cfg.hooks.maxOperations
 	}
-	return &Engine{
+	eng := &Engine{
 		cfg:       cfg,
 		log:       cfg.Logger,
 		verifier:  v,
@@ -180,7 +179,12 @@ func New(cfg Config) (*Engine, error) {
 		guests:    guestBudget(cfg, "engine"),
 		resources: map[string]*resourceEntry{},
 		opSlots:   make(chan struct{}, ops),
-	}, nil
+	}
+	roster.advanced = func() {
+		v.PolicyChanged()
+		eng.sendRosterAck()
+	}
+	return eng, nil
 }
 
 func (a *Engine) Run(ctx context.Context) error {
@@ -253,6 +257,7 @@ func (a *Engine) watchRoster(ctx context.Context) {
 func (a *Engine) rosterChanged() {
 	if a.roster.refresh() {
 		a.verifier.PolicyChanged()
+		a.sendRosterAck()
 	}
 }
 

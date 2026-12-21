@@ -32,7 +32,6 @@ type rosterMember struct {
 	SigD   string `json:"sig_d_hex"`
 	SigPub string `json:"sig_pub_hex"`
 	DK     string `json:"dk_hex"`
-	// Empty for a browser with no box key.
 	BoxD   string `json:"box_d_hex"`
 	BoxPub string `json:"box_pub_hex"`
 	sig    deviceKeyCase
@@ -218,11 +217,11 @@ func rosterVectors() (*rosterFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := rosterMemberOf("c, before box keys", false)
+	c, err := rosterMemberOf("c", true)
 	if err != nil {
 		return nil, err
 	}
-	a0, a1 := seedOf("lem test vectors: account key 0"), seedOf("lem test vectors: account key 1")
+	a0, a1, a2 := seedOf("lem test vectors: account key 0"), seedOf("lem test vectors: account key 1"), seedOf("lem test vectors: account key 2")
 	f := &rosterFile{
 		Comment: "The roster's ops and the account key. Signatures are ECDSA P-256 over SHA-256 as r ‖ s (RFC 6979). " +
 			"A box is ep[65] ‖ AES-256-GCM(A) with key and nonce the 44 bytes of HKDF-SHA-256(ECDH(e, box), salt ep ‖ box, " +
@@ -230,9 +229,9 @@ func rosterVectors() (*rosterFile, error) {
 			"HKDF-SHA-256(A_epoch, salt root, info lem-roster-note-v1 ‖ 0x00 ‖ u32 seq). Each chain entry extends the one before; " +
 			"each refused entry is refused after the first `after` entries of the chain.",
 		Root: hx(root), Members: []rosterMember{*a, *b, *c},
-		Accounts: []rosterAccount{{0, hx(a0)}, {1, hx(a1)}},
+		Accounts: []rosterAccount{{0, hx(a0)}, {1, hx(a1)}, {2, hx(a2)}},
 	}
-	key := map[uint32][]byte{0: a0, 1: a1}
+	key := map[uint32][]byte{0: a0, 1: a1, 2: a2}
 	prev := zeros(32)
 	var hashes [][]byte
 	members := []*rosterMember{}
@@ -293,7 +292,7 @@ func rosterVectors() (*rosterFile, error) {
 		{rEntry{op: "add", devices: []*rosterMember{a}, by: a, signer: a}, `{"name":"Firefox on Linux","at":1766300000000}`, []*rosterMember{a}, []*rosterMember{a}},
 		{rEntry{op: "add", devices: []*rosterMember{b}, by: a, signer: a}, `{"name":"Safari on iPhone","at":1766300060000}`, []*rosterMember{b}, []*rosterMember{a, b}},
 		{rEntry{op: "machine", machine: machine, by: b, signer: b}, `{"name":"workstation","at":1766300120000}`, nil, []*rosterMember{a, b}},
-		{rEntry{op: "add", devices: []*rosterMember{c}, by: a, signer: a}, `{"name":"Chrome on macOS","at":1766300180000}`, nil, []*rosterMember{a, b, c}},
+		{rEntry{op: "add", devices: []*rosterMember{c}, by: a, signer: a}, `{"name":"Chrome on macOS","at":1766300180000}`, []*rosterMember{c}, []*rosterMember{a, b, c}},
 	}
 	for i, s := range steps {
 		e, err := build(s.e, s.note, fmt.Sprintf("note %d", i), s.boxTo, fmt.Sprintf("box %d", i))
@@ -302,9 +301,13 @@ func rosterVectors() (*rosterFile, error) {
 		}
 		if i == 3 {
 			// Before the removal: what a holder at seq 3 refuses.
-			bad, _ := build(rEntry{op: "add", devices: []*rosterMember{c}, by: a, signer: a}, "", "", nil, "")
+			unboxed, _ := build(rEntry{op: "add", devices: []*rosterMember{c}, by: a, signer: a}, "", "", nil, "")
+			refuse("add-no-box", "an add boxes the account key to the browser it adds", unboxed)
+			keyless := *c
+			keyless.box = nil
+			bad, _ := build(rEntry{op: "add", devices: []*rosterMember{&keyless}, by: a, signer: a}, "", "", nil, "")
 			bad.boxes = [][2][]byte{{c.sig.dk[:], []byte{1, 2, 3}}}
-			refuse("box-for-no-box-key", "a box for a browser with no box key, which nobody could open", bad)
+			refuse("no-box-key", "every member has a box key: 65 zero bytes is no key", bad)
 			nobox, _ := build(rEntry{op: "add", devices: []*rosterMember{b}, by: a, signer: a}, "", "", nil, "")
 			refuse("already-a-member", "a browser already on the roster", nobox)
 		}
@@ -312,15 +315,15 @@ func rosterVectors() (*rosterFile, error) {
 			return nil, err
 		}
 	}
-	// The removal of b by a: the account key of epoch 1, boxed to a (c has no box key).
-	rm, err := build(rEntry{op: "remove", devices: []*rosterMember{b}, epoch: 1, by: a, signer: a}, `{"at":1766300240000}`, "note 4", []*rosterMember{a}, "box 4")
+	// The removal of b by a: the account key of epoch 1, boxed to a and c.
+	rm, err := build(rEntry{op: "remove", devices: []*rosterMember{b}, epoch: 1, by: a, signer: a}, `{"at":1766300240000}`, "note 4", []*rosterMember{a, c}, "box 4")
 	if err != nil {
 		return nil, err
 	}
 	sameEpoch, _ := build(rEntry{op: "remove", devices: []*rosterMember{b}, epoch: 0, by: a, signer: a}, "", "", nil, "")
 	refuse("remove-same-epoch", "a removal raises the epoch by one", sameEpoch)
-	noBox, _ := build(rEntry{op: "remove", devices: []*rosterMember{b}, epoch: 1, by: a, signer: a}, "", "", nil, "")
-	refuse("remove-no-box", "a removal boxes the new account key to every remaining member with a box key", noBox)
+	noBox, _ := build(rEntry{op: "remove", devices: []*rosterMember{b}, epoch: 1, by: a, signer: a}, "", "", []*rosterMember{a}, "nobox")
+	refuse("remove-no-box", "a removal boxes the new account key to every remaining member", noBox)
 	stripped := rm
 	stripped.note = nil
 	m := rm.message(root)
@@ -335,8 +338,18 @@ func rosterVectors() (*rosterFile, error) {
 	refuse("removed-adds-itself", "a removed browser cannot add itself back", back)
 	ma, _ := build(rEntry{op: "remove", devices: []*rosterMember{a}, epoch: 2, by: b, signer: b}, "", "", nil, "")
 	refuse("removed-removes-remover", "a removed browser cannot remove anyone", ma)
-	cp, _ := build(rEntry{op: "checkpoint", devices: []*rosterMember{a, c}, epoch: 1, by: a, signer: a}, "", "", []*rosterMember{a}, "cp")
+	cp, _ := build(rEntry{op: "checkpoint", devices: []*rosterMember{a, c}, epoch: 1, by: a, signer: a}, "", "", []*rosterMember{a, c}, "cp")
 	refuse("checkpoint-at-5", "a checkpoint is at every 32nd sequence and nowhere else", cp)
+	// a removes c, and is the only member left.
+	rc, err := build(rEntry{op: "remove", devices: []*rosterMember{c}, epoch: 2, by: a, signer: a}, `{"at":1766300300000}`, "note 5", []*rosterMember{a}, "box 5")
+	if err != nil {
+		return nil, err
+	}
+	if err := push(rc, `{"at":1766300300000}`, []*rosterMember{a}, 2); err != nil {
+		return nil, err
+	}
+	last, _ := build(rEntry{op: "remove", devices: []*rosterMember{a}, epoch: 3, by: a, signer: a}, "", "", nil, "")
+	refuse("removes-the-last", "never the last: a browser alone cannot remove itself, so no roster is left with nobody", last)
 	_ = members
 	return f, nil
 }

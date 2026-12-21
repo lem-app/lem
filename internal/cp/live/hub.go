@@ -145,6 +145,7 @@ type Hub struct {
 	restartsConn     *ratelimit.Window
 	opsUser          *ratelimit.Window
 	updatesMachine   *ratelimit.Window
+	rosterDelivers   *ratelimit.Window
 	updateSend       sync.Mutex // the check of updatesMachine, the send and the count, as one
 	engineRelease    string
 	authsNet         *ratelimit.Window
@@ -278,6 +279,7 @@ func New(o Options) *Hub {
 		restartsConn:     ratelimit.New(RestartsPerConn, ReconnectWindow),
 		opsUser:          ratelimit.New(opsPerUserPerMin, time.Minute),
 		updatesMachine:   ratelimit.New(UpdatesPerMachine, UpdateWindow),
+		rosterDelivers:   ratelimit.New(RosterDeliversPerUser, time.Minute),
 		engineRelease:    o.EngineRelease,
 		authsNet:         ratelimit.New(AuthsPerNetPerMin, time.Minute),
 		authsWide:        ratelimit.New(AuthsPerWidePerMin, time.Minute),

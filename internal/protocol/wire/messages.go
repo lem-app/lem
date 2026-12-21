@@ -874,8 +874,9 @@ func (s *WorkspaceState) UnmarshalJSON(b []byte) error {
 
 // The account's roster as stored with the control plane: each entry the text its maker signed.
 type RosterResponse struct {
-	Version uint64   `json:"version"`
-	Entries []string `json:"entries,omitempty"`
+	Version uint64          `json:"version"`
+	Entries []string        `json:"entries,omitempty"`
+	Acks    []RosterAckItem `json:"acks,omitempty"`
 }
 
 type RosterPutRequest struct {
@@ -1387,3 +1388,42 @@ type ShareGrantArgs struct {
 }
 
 var _ json.Marshaler = ListenerUID{}
+
+// The account's roster, sent to a machine at a browser's asking.
+type RosterDeliver struct {
+	Envelope
+	RC []string `json:"rc"`
+}
+
+// The roster head a machine holds, under its key: M_ack (protocol.RosterAckMessage). The session
+// names the machine.
+type RosterAck struct {
+	Envelope
+	RS  uint32 `json:"rs"`
+	RH  string `json:"rh"`
+	KV  uint32 `json:"kv"`
+	Sig string `json:"sig"`
+}
+
+// A machine's roster.ack as the control plane stores and serves it.
+type RosterAckItem struct {
+	MachineID string `json:"machine_id"`
+	RS        uint32 `json:"rs"`
+	RH        string `json:"rh"`
+	KV        uint32 `json:"kv"`
+	Sig       string `json:"sig"`
+}
+
+type BrowserRosterDeliver struct {
+	Envelope
+	MachineID string `json:"machine_id"`
+}
+
+type BrowserRosterAck struct {
+	Envelope
+	MachineID string `json:"machine_id"`
+	RS        uint32 `json:"rs"`
+	RH        string `json:"rh"`
+	KV        uint32 `json:"kv"`
+	Sig       string `json:"sig"`
+}

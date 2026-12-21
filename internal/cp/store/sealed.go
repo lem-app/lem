@@ -77,3 +77,38 @@ func (d *DB) PutSealed(ctx context.Context, userID, machineID, slot string, base
 	}
 	return s, stored, nil
 }
+
+// Written over whatever is stored, for a slot that has one writer and keeps only its latest word.
+func (d *DB) SetSealed(ctx context.Context, userID, machineID, slot string, blob []byte) error {
+	_, err := d.db.ExecContext(ctx, `INSERT INTO sealed (user_id, machine_id, slot, version, blob) VALUES (?, ?, ?, 1, ?)
+		ON CONFLICT (user_id, machine_id, slot) DO UPDATE SET version = version + 1, blob = excluded.blob`,
+		userID, machineID, slot, blob)
+	return err
+}
+
+// One machine's blob in a slot.
+type MachineSealed struct {
+	MachineID string
+	Blob      []byte
+}
+
+// The slot of each machine the user owns now and that is not removed, in machine order: a
+// machine given to another account, or removed, has its rows left out.
+func (d *DB) SealedOfMachines(ctx context.Context, userID, slot string) ([]MachineSealed, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT s.machine_id, s.blob FROM sealed s JOIN machines m ON m.id = s.machine_id
+		WHERE s.user_id = ? AND s.slot = ? AND m.owner_user_id = s.user_id AND m.status = 'active' ORDER BY s.machine_id`,
+		userID, slot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MachineSealed
+	for rows.Next() {
+		var m MachineSealed
+		if err := rows.Scan(&m.MachineID, &m.Blob); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

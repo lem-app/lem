@@ -262,15 +262,18 @@ func TestControlVersionTwo(t *testing.T) {
 	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}}
 	setRes := func(r *fakeResources) { r.grants, r.attached = grants, attached }
 
-	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSharing }})
+	// The oldest version above 1 an engine offers: hello.proto holds 1 and the newest seven.
+	low := wire.OfferedVersions()[1]
+	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = low }})
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 2 3 4 5 6 7 8]" || hello.V != 1 {
+	if fmt.Sprint(hello.Proto) != fmt.Sprint(wire.OfferedVersions()) || hello.Proto[0] != 1 || len(hello.Proto) > 8 ||
+		hello.Proto[len(hello.Proto)-1] != wire.MaxVersion || hello.V != 1 {
 		t.Fatalf("hello: proto %v v %d", hello.Proto, hello.V)
 	}
 	snap := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
-	if snap.V != 2 || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
+	if snap.V != low || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
 		t.Fatalf("v2 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
 	}
 

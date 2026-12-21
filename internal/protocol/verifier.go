@@ -915,13 +915,10 @@ func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string, ev DeviceEvidenc
 		l.closeLocked()
 		return reject(ReasonDevice, "restart proof is from another browser")
 	}
-	// Signed under the head this machine holds now, or a later one: a restart is proven afresh,
-	// never by a proof the connection's first answer or an older head could supply.
-	if head, ok := l.v.cfg.Devices.RosterHead(); !ok || ev.RosterSeq < head.Seq {
-		l.forDevice = true
-		l.closeLocked()
-		return reject(ReasonDevice, "restart proof is under an older roster head than this machine's")
-	}
+	// Judged as a first answer is: an older head is taken only while the browser is on the
+	// machine's roster now and was not removed after that head, so a removed browser's restart is
+	// refused under any head it held, and a member's tab, whose delegation names the head it was
+	// given, restarts across an unrelated roster change.
 	if rerr := l.checkDeviceLocked(ev); rerr != nil {
 		l.forDevice = true
 		l.closeLocked()

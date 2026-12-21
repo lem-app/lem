@@ -17,18 +17,18 @@ terminal bytes, HTTP content or secrets other than the CP's own (TURN credential
 
 | Channel | Messages | Cap | Version |
 |---|---|---|---|
-| [control](#control) | 25 | 256 KiB | `v: 1` in every message |
-| [signaling](#signaling) | 16 | 96 KiB | `v: 1` in every message |
+| [control](#control) | 27 | 256 KiB | `v: 1` in every message |
+| [signaling](#signaling) | 18 | 96 KiB | `v: 1` in every message |
 | [http](#http) | 63 | 256 KiB | `/v1/` in the path |
 | [frame](#frame) | 41 | 80 KiB | `v: 1` in every message |
 | [operation](#operation) | 9 | 16 KiB | the carrying channel's |
-| **total** | **154** | | |
+| **total** | **158** | | |
 
 ## control
 
 Engine ↔ control plane control channel. WSS /v1/engine/control; the engine dials with full TLS validation. Cap: 256 KiB per message.
 
-Envelope: `type` (the message name), `v` integer 1..8, `id` `ulid`, beside the message's own members.
+Envelope: `type` (the message name), `v` integer 1..9, `id` `ulid`, beside the message's own members.
 
 | Name | Direction | When | Fields | Cap |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Envelope: `type` (the message name), `v` integer 1..8, `id` `ulid`, beside the m
 | `policy.revoke` | cp→engine | a revocation event; epoch only ever raises policy_epoch_max. From v2 (sharing): grants are shares the engine deletes, keeping each ID as a tombstone for 180 s of CP time so it is never added again, and closing every connection admitted under them (stop sharing, leave, block, account disabled, reconciliation) | `epoch` `u53`; `permit_ids` array of `id16` (0..1000); `grants?` array of `share_id` (0..1000), from v2 | — |
 | `agent_view`, from v7 | cp→engine | once per session, right after hello_ack and before the session is routable: whether the agent view is on for the account that owns the machine, false also when the CP could not read it. The engine starts off, holds the last value in memory while it has no session, and is off on a session below v7. It admits nobody: who may open what stays the permit's | `on` boolean | — |
 | `lease.extend` | cp→engine | every 120 s while the connection's own user, session and opening signaling socket are valid | `cid` `id16` | — |
-| `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry. From v8 rc is the account's roster as its browsers last stored it with the control plane, from a checkpoint or the first entry: before it judges the request the host takes the entries that follow its own head, each the very next entry and signed by a browser on the roster before it, so a browser removed there is refused at once. The control plane makes none of them; it can only send an older roster, which changes nothing | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers`; `rc?` array of `roster_entry` (1..64), from v8 | 192 KiB |
+| `connection.request` | cp→engine | a browser opened a connection (signaling connection.open); the only connection entry. From v9 rc is the account's roster as its browsers last stored it with the control plane, from a checkpoint or the first entry: before it judges the request the host takes the entries that follow its own head, each the very next entry and signed by a browser on the roster before it, so a browser removed there is refused at once. The control plane makes none of them; it can only send an older roster, which changes nothing | `cid` `id16`; `permit` `permit`; `transport?` `transport`; `ice_servers` `ice_servers`; `rc?` array of `roster_entry` (1..64), from v9 | 192 KiB |
 | `connection.offer` | engine→cp | after the host's permit checks pass, which need a pinned roster: a machine nobody approved in its terminal (lem approve) refuses every connection.request with reason device; hp is Ed25519(M_host). From v5, once more per restart (connection.restart), with the same fp_H. From v8 the first offer carries rc, the whole roster the machine holds, first entry first: a browser whose own roster it extends takes the longer one, so browsers learn of each other through the machines they share, and the browser knows which entries the machine lacks. From v8 every offer carries rs and rh, the sequence and hash of the roster head the machine holds as it sends it, and hp covers them (M_host ends u32 rs ‖ rh[32]); a first offer's rc ends at exactly that head, so the relay can neither put another validly signed chain in its place nor drop entries from it unseen | `cid` `id16`; `sdp` `sdp`; `hp` `b64_64`; `rs?` integer 0..4294967295, from v8; `rh?` string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`, from v8; `rc?` array of `roster_entry` (1..64), from v8 | — |
 | `connection.answer` | cp→engine | the browser's answer, relayed; once per offer. From v8 it carries the device proof, as the browser sent it: dk names the browser's signing key (SHA-256 of the uncompressed P-256 key), dp is its ECDSA P-256 signature, r ‖ s, over M_dev, and rs and rh are the sequence and hash of the roster head the browser signed under. The host builds M_dev from its own values (the permit it verified, its own certificate, the permit's cnf, the roster head it pinned) and takes the answer only when dk is on that roster at that head and dp verifies; an answer without all four, on any session, ends the connection, and so does one after a restart that does not prove again with the same dk. The CP relays the four unchanged and can make none of them. rc, when the browser's roster is longer than the one the offer showed, is the entries the machine lacks, in order: the host takes them only when each is the very next entry of its own roster (the same root, the next sequence, the hash of the entry before, signed by a browser already on it) and they end at exactly rs and rh; it then keeps the longer roster and never goes back. A browser behind the machine (a lower rs) is admitted when it is still on the machine's roster and rh is what that roster was at rs; a verified proof under any other head is a roster fork, which the machine refuses and records for its terminal. dg, from a resource's own tab, which runs at another origin and cannot reach the browser's key: base64url of sig[64] ‖ u64 not_after_ms ‖ the tab's uncompressed P-256 key[65] ‖ o[32] ‖ str16 t_origin. dp is then by the tab's key over the same M_dev, and sig is the ECDSA P-256 signature of the browser dk names over M_dg (lem-device-delegate-v1: the control plane's origin, t_origin, SHA-256(o ‖ the RFC 7638 thumbprint of the tab's key), the machine, the resource, not_after_ms, dk, rs, rh). The host builds M_dg from its own values and the permit's resource, so a delegation opens that one resource on that one machine and nothing else, for as long as dk is on the machine's roster; not_after_ms 0 is no end of its own | `cid` `id16`; `sdp` `sdp`; `rc?` array of `roster_entry` (1..64), from v8; `dk?` string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`, from v8; `dp?` string `^[A-Za-z0-9_-]{85}[AQgw]$`, from v8; `rs?` integer 0..4294967295, from v8; `rh?` string `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$`, from v8; `dg?` string `^[A-Za-z0-9_-]{228,568}$`, from v8 | — |
 | `connection.ice` | both | trickled candidates, relayed; at most 100 per cid in each direction, counted again from each restart | `cid` `id16`; `candidate` `candidate` | — |
@@ -57,6 +57,8 @@ Envelope: `type` (the message name), `v` integer 1..8, `id` `ulid`, beside the m
 | `connection.restart`, from v5 | cp→engine | an ICE restart of an established connection: the browser asked for it (signaling connection.restart) and the CP re-checked the connection's authorisation and re-homed it to the asking socket; ice_servers are fresh, minted for the restart and charged as a new connection's, as the host gets them on connection.request (the STUN entries alone unless the connection is relay only). The engine restarts only a connection it holds established, whose lease grants now, with no restart in flight and none in the last 5 s; it keeps the connection's certificate and ICE transport policy, sends a new connection.offer with the same fp_H and a fresh hp, and takes one connection.answer whose fp_B is cnf. A restart it refuses ends the connection | `cid` `id16`; `ice_servers` `ice_servers` | 16 KiB |
 | `connection.disconnected`, from v5 | engine→cp | an established connection's ICE went disconnected on the host, at most once per connection in 5 s and never during a restart: the browser's word to ask for a restart (trigger c). It ends nothing and grants nothing | `cid` `id16` | — |
 | `disconnect` | both | before closing the socket with the same code | `code` `4000` \| `4001` \| `4002` \| `4003` \| `4009` \| `4010`; `reason` string `^[\x20-\x7e]{0,123}$` | — |
+| `roster.deliver`, from v9 | cp→engine | an owner's browser asked for its roster to reach this machine (signaling roster.deliver), as after it removed a browser: rc is the account's roster as its browsers last stored it, from a checkpoint or the first entry. The host takes the entries that follow its own head exactly as for connection.request rc, ending a removed browser's connections and its tabs' at once, and answers roster.ack whatever it took. The control plane makes no entry; it can only send an older roster, or none, and the browser then sees no acknowledgement of the removal | `rc` `roster_chain` | 192 KiB |
+| `roster.ack`, from v9 | engine→cp | the roster head this machine holds, signed by its key: answering roster.deliver, after it took a longer roster any other way, and once a session is routable. sig is Ed25519 over M_ack = "lem-roster-ack-v1" ‖ 0x00 ‖ str16 machine_id ‖ u32 kv ‖ u32 rs ‖ rh. The control plane stores the latest and relays it to the owner's browsers, which verify it against the machine key they pinned; it can withhold one but forge none, and a machine's head only moves forward, so an old one proves only an older head | `rs` integer 0..4294967295; `rh` `b64_32`; `kv` `key_version`; `sig` `b64_64` | — |
 
 ## signaling
 
@@ -82,6 +84,8 @@ Envelope: `type` (the message name), `v` `1`, `id` `ulid`, beside the message's 
 | `tab.challenge` | cp→browser | the CP's first frame on a tab's signaling socket (GET /__lem/tab/signaling on a t host), before anything else is sent or taken: a nonce for this socket only, valid 60 s, accepted on this socket and nowhere else | `nonce` `tab_nonce` | — |
 | `tab.auth` | browser→cp | the shell's answer to tab.challenge, within 5 s, else the socket is closed 4002 and nothing was sent on it: jkt names the tab session's current key and sig is that key's signature over "lem-tab/1 socket" LF <the t origin> LF <the challenge's nonce>. Anything else first, a key the tab session does not hold now, or a bad signature closes the socket (4002; 4001 when the tab session has ended). From then on the socket carries the signaling channel's connection messages and heartbeat for connections made under this tab session with this key only, and tab.copy; its authority is fixed here and no later message adds to it | `jkt` `b64_32`; `sig` `tab_sig` | — |
 | `tab.copy` | cp→browser | the owner lowered program copy for the machine in the dashboard (tab.copy.request): this tab session's copy mode is now copy, never higher than it was. The shell passes it to its terminal frame as the dashboard's copy message does | `copy` `"off"` \| `"ask"` | — |
+| `roster.deliver` | browser→cp | a browser of the owner asks for the stored roster to reach one of its machines, as after it removed a browser and for each machine that has not acknowledged the removal: the CP sends that machine roster.deliver with the roster stored for the account (PUT /v1/roster), if the machine is the session user's and online on a session at v9; otherwise nothing, and no answer. At most 60 a minute per user; none from a tab's socket | `machine_id` `str16` | — |
+| `roster.ack` | cp→browser | a machine's signed roster head (control roster.ack), relayed as the engine sent it to every signaling socket of the machine's owner. The browser verifies sig against the machine key it pinned for machine_id and kv; a removal is confirmed on that machine when rs is at or after the removal and rh is the hash the browser's own roster has at rs | `machine_id` `str16`; `rs` integer 0..4294967295; `rh` `b64_32`; `kv` `key_version`; `sig` `b64_64` | — |
 
 ## http
 
@@ -123,7 +127,7 @@ No envelope: the endpoint names the body.
 | `workspace.put.request` | browser→cp | `PUT /v1/workspace → 200 workspace.put.response (409 workspace.conflict; 403 user_mismatch; 429 rate_limited past 60 stored writes or 240 attempts a minute)`. the dashboard writes the whole workspace, debounced: a live session and the Origin check. revision is the one it last read or wrote; the CP stores the state only if that is still the stored revision, and answers the next one, else 409 with what is stored. The body is read to at most 32768 bytes before it is parsed (the largest version-2 document is about 24 KB). machine_id, ref and share_id are checked for format only: a tab or pane naming another user's resource or a share gains nothing, since a connection is authorised when it is asked for (a forged share_id is not_found there). The CP accepts either version of the state, so a dashboard of an older build still writes version 1; it stores the state as it decodes it and answers it in the version stored. user_id names the user the dashboard writes for: anyone but the session's user is refused (403 user_mismatch) and nothing is stored, so a page left open as one user never writes over another's document after the browser's session changed | `user_id` `str16`; `revision` `u53`; `state` `workspace_state` | 32 KiB |
 | `workspace.put.response` | cp→browser | `PUT /v1/workspace → 200`. the state was stored: its revision | `revision` `u53` | — |
 | `workspace.conflict` | cp→browser | `PUT /v1/workspace → 409, application/problem+json`. the write named a revision other than the stored one (another device wrote since): the problem body with code conflict, and the session's user_id and the stored revision and state, so the dashboard adopts them without another read | `type` `"about:blank"`; `title` string text 1..64 B; `status` `409`; `code` `"conflict"`; `user_id` `str16`; `revision` `u53`; `state` `workspace_state` | — |
-| `roster.response` | cp→browser | `GET /v1/roster → 200`. the account's roster of browsers as its browsers last stored it: a live session. version counts the stored writes, 0 with nothing stored and then no entries. The control plane parses nothing in an entry and can forge none: each is signed by a browser on the roster before it, and a browser takes only entries that extend the roster it holds, so an older version served here changes nothing and a forked one is reported as a roster conflict | `version` `u53`; `entries?` `roster_chain` | — |
+| `roster.response` | cp→browser | `GET /v1/roster → 200`. the account's roster of browsers as its browsers last stored it, and acks, the latest signed roster head (roster.ack) of each of the session user's machines that sent one: a live session. version counts the stored writes, 0 with nothing stored and then no entries. The control plane parses nothing in an entry and can forge none: each is signed by a browser on the roster before it, and a browser takes only entries that extend the roster it holds, so an older version served here changes nothing and a forked one is reported as a roster conflict | `version` `u53`; `entries?` `roster_chain`; `acks?` array of {machine_id: `str16`, rs: integer 0..4294967295, rh: `b64_32`, kv: `key_version`, sig: `b64_64`} (0..1024) | — |
 | `roster.put.request` | browser→cp | `PUT /v1/roster → 200 roster.put.response (409 roster.conflict; 429 rate_limited past 60 stored writes or 240 attempts a minute)`. a browser on the roster stores the chain it holds after adding to it, or one longer than the stored one: a live session and the Origin check. version is the one it last read or wrote; stored only if that is still the stored version, else 409 with what is stored. The body is read to at most 196608 bytes and the chain stored is at most 128 KiB. Machines get it with each connection request (connection.request rc) | `version` `u53`; `entries` `roster_chain` | 192 KiB |
 | `roster.put.response` | cp→browser | `PUT /v1/roster → 200`. the chain was stored: its version | `version` `u53` | — |
 | `roster.conflict` | cp→browser | `PUT /v1/roster → 409, application/problem+json`. the write named a version other than the stored one: the problem body with code conflict, and the stored version and chain | `type` `"about:blank"`; `title` string text 1..64 B; `status` `409`; `code` `"conflict"`; `version` `u53`; `entries?` `roster_chain` | — |
@@ -347,7 +351,7 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
   not list closes 4003 too.
 - A change is a new version, never a tolerated unknown member or a new `hello.capabilities` value.
   What is marked "from vN" is refused, like an unknown member, in a message of an earlier version.
-- Versions are cumulative, and the CP offers every one up to 8: an engine admits no connection
+- Versions are cumulative, and the CP offers every one up to 9: an engine admits no connection
   on a session below 8, where the device proof cannot be carried.
 - An operation document carries no `v`: it is checked at the version of the session that carries
   it (`wire.ValidateOperationAt`), and without one (`wire.Validate`) at the newest.
@@ -360,7 +364,8 @@ Self-hosted engines upgrade apart from the CP, so this is the one hop that negot
 | 5 | the ICE restart | control `connection.restart`, control `connection.disconnected` |
 | 6 | updating the engine from the dashboard | operation `machine.update` |
 | 7 | the agent view | control `agent_view` |
-| 8 | the device proof: a connection opens only with a signature from one of the owner's browsers | `connection.request.rc`, `connection.offer.rs`, `connection.offer.rh`, `connection.offer.rc`, `connection.answer.rc`, `connection.answer.dk`, `connection.answer.dp`, `connection.answer.rs`, `connection.answer.rh`, `connection.answer.dg` |
+| 8 | the device proof: a connection opens only with a signature from one of the owner's browsers | `connection.offer.rs`, `connection.offer.rh`, `connection.offer.rc`, `connection.answer.rc`, `connection.answer.dk`, `connection.answer.dp`, `connection.answer.rs`, `connection.answer.rh`, `connection.answer.dg` |
+| 9 | the account's roster delivered to machines, and their signed acknowledgements | `connection.request.rc`, control `roster.deliver`, control `roster.ack` |
 
 Version 2 also brings guest permits (`pv` 2, `grt`, `terminal.view`) and version 4 app guest
 permits (`app.open` under `grt`): the CP sends what a version adds, and mints those permits, only on
@@ -396,7 +401,7 @@ leaves that browser and that the machine learned in its own terminal (`lem appro
   `lem-roster-v1` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 k ‖ k × (sig[65] ‖ box[65]) ‖
   u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]; an entry's hash is SHA-256 of
   those bytes and the signature. The first entry has seq 0, a zero prev, op `add`, and is signed by
-  the browser it adds. A browser with no encryption key yet carries 65 zero bytes as `box`.
+  the browser it adds. `box` is the browser's P-256 encryption key: every member has one.
 - **Roster ops.** `add` (a member adds a browser; at most 32 members), `remove` (a member removes
   one, itself included but never the last; the epoch goes up by one), `checkpoint` (at every
   seq that is a multiple of 32 and nowhere else: `members`, the whole set in order, in place of
@@ -404,17 +409,21 @@ leaves that browser and that the machine learned in its own terminal (`lem appro
   signed after `by` as str16 id ‖ key[32] ‖ u32 mkv). An optional `note` (at most 512 bytes) is
   signed after all that as SHA-256(note). A chain may begin at a checkpoint; a holder keeps and a
   message carries at most 64 entries, from the last checkpoint at least 32 behind the head.
-- **Account key.** 32 random bytes per epoch, boxed in `boxes` to each member with a box key:
+- **Account key.** 32 random bytes per epoch, boxed in `boxes` to members:
   the first entry to itself, an `add` to the browser it adds, a `remove` (a new key) and a
   `checkpoint` to every member. A box is ep[65] ‖ AES-256-GCM, key and nonce the 44 bytes of
   HKDF-SHA-256(ECDH(e, box), salt ep ‖ box, info `lem-roster-box-v1` ‖ 0x00 ‖ root ‖ u32 epoch ‖ to).
   A note is nonce[12] ‖ AES-256-GCM under HKDF-SHA-256(key, salt root, info `lem-roster-note-v1`
   ‖ 0x00 ‖ u32 seq): the name and time a browser shows. Vectors: `protocol/roster-v1-vectors.json`.
-- **Where a machine learns of a removal.** From the chain a browser's answer carries, and from
-  `connection.request` `rc`, the account's chain as stored at `GET /v1/roster`: before it judges a
-  request the machine takes what extends its head. A browser is admitted, and a pop-out tab's
-  delegation honoured, only while it has been a member at every head since the one it signed
-  under; a restart is proven under the machine's head or a later one.
+- **Where a machine learns of a removal (control v9).** From the chain a browser's answer
+  carries, from `connection.request` `rc`, the account's chain as stored at `GET /v1/roster`, and
+  from `roster.deliver`, which a browser asks for after a removal: the machine takes what extends
+  its head before it judges anything. A browser is admitted, its restart taken and a pop-out tab's
+  delegation honoured only while it is on the machine's roster and was not removed after the head
+  it signed under.
+- **M_ack** = `lem-roster-ack-v1` ‖ 0x00 ‖ str16 machine_id ‖ u32 mkv ‖ u32 rs ‖ rh[32], Ed25519 by the
+  machine key: the head a machine holds (`roster.ack`). A removal at seq r is confirmed on a machine
+  by an acknowledgement with rs ≥ r whose rh is the hash the browser's own roster has at rs.
 - **M_dev** = `lem-connect-device-v1` ‖ 0x00 ‖ str16 cp_origin ‖ str16 cid ‖ str16 machine_id ‖ u32 mkv ‖
   SHA-256(permit)[32] ‖ str16 res ‖ str16 act ‖ fp_H ‖ fp_B ‖ dk[32] ‖ u32 roster_seq ‖
   hash(head)[32], the fingerprints as in M_host (0x01 and 32 bytes). `connection.answer` carries

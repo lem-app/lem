@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/protocol"
@@ -99,5 +100,48 @@ func TestRequestCarriesTheStoredRoster(t *testing.T) {
 	}
 	if req := open(); !slices.Equal(req.RC, stored) {
 		t.Fatalf("the request carries %q", req.RC)
+	}
+}
+
+// A browser's ask that its roster reach a machine sends the machine the chain as stored, and only
+// for the asking user's own machine; the machine's signed head goes, as it sent it, to its owner's
+// dashboards and into GET /v1/roster, and to nobody else.
+func TestRosterDeliveredAndAcknowledged(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	bob := w.h.NewBrowser()
+	bob.Login("idp", cptest.Bob.Subject)
+	bobSig := bob.Signal()
+	mine, theirs := []string{`{"seq":0,"who":"alice"}`, `{"seq":1}`}, []string{`{"seq":0,"who":"bob"}`}
+	for b, e := range map[*cptest.Browser][]string{w.b: mine, bob: theirs} {
+		if r := b.Do(http.MethodPut, "/v1/roster", map[string]any{"version": 0, "entries": e}); r.Status != http.StatusOK {
+			t.Fatalf("store: %d %s", r.Status, r.Body)
+		}
+	}
+	// Bob asks for Alice's machine: nothing is sent. Alice's ask, after it, is the first delivery.
+	bobSig.Send(&wire.BrowserRosterDeliver{Envelope: cptest.Env(), MachineID: w.m.ID})
+	sig.Send(&wire.BrowserRosterDeliver{Envelope: cptest.Env(), MachineID: w.m.ID})
+	if got := cptest.Expect[wire.RosterDeliver](t, w.ctl, wait); !slices.Equal(got.RC, mine) {
+		t.Fatalf("the machine got %q", got.RC)
+	}
+	ack := &wire.RosterAck{Envelope: cptest.Env(), RS: 1, RH: protocol.EncodeBase64URL(make([]byte, 32)), KV: 1,
+		Sig: protocol.EncodeBase64URL(make([]byte, 64))}
+	w.ctl.Send(ack)
+	got := cptest.Expect[wire.BrowserRosterAck](t, sig, wait)
+	if got.MachineID != w.m.ID || got.RS != ack.RS || got.RH != ack.RH || got.KV != ack.KV || got.Sig != ack.Sig {
+		t.Fatalf("the page got %+v", got)
+	}
+	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); {
+		if v, ok := bobSig.Recv(time.Until(deadline)).(*wire.BrowserRosterAck); ok {
+			t.Fatalf("another account's page got %+v", v)
+		}
+	}
+	stored := cptest.Body[wire.RosterResponse](t, w.b.Do(http.MethodGet, "/v1/roster", nil), "roster.response")
+	if len(stored.Acks) != 1 || stored.Acks[0].MachineID != w.m.ID || stored.Acks[0].Sig != ack.Sig {
+		t.Fatalf("stored acks %+v", stored.Acks)
+	}
+	if r := cptest.Body[wire.RosterResponse](t, bob.Do(http.MethodGet, "/v1/roster", nil), "roster.response"); len(r.Acks) != 0 {
+		t.Fatalf("another account reads %+v", r.Acks)
 	}
 }

@@ -196,6 +196,8 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 		}
 	case *wire.BrowserConnectionRestart:
 		h.queueRestart(ctx, b, m.CID)
+	case *wire.BrowserRosterDeliver:
+		h.deliverRoster(ctx, b, m.MachineID)
 	default:
 		return false
 	}
@@ -231,7 +233,7 @@ func (h *Hub) open(ctx context.Context, b *browserSession, cid string) {
 		Transport: c.transport, ICEServers: hostICE(c.ice, c.transport)}
 	// The account's roster goes with the request, so the machine has a removal before it judges a
 	// removed browser's proof. A read that fails sends none: the machine keeps what it holds.
-	if a != nil && c.shareID == "" && int(a.p.proto.Load()) >= wire.VersionDeviceProof {
+	if a != nil && c.shareID == "" && int(a.p.proto.Load()) >= wire.VersionRoster {
 		if entries, _, err := roster.Entries(ctx, h.db, c.userID); err == nil && len(entries) > 0 {
 			req.RC = entries
 		} else if err != nil {

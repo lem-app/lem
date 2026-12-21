@@ -19,8 +19,9 @@ type deviceVectors struct {
 		Fingerprint string `json:"fingerprint"`
 	} `json:"device"`
 	Other struct {
-		Pub string `json:"pub_hex"`
-		DK  string `json:"dk_hex"`
+		Pub    string `json:"pub_hex"`
+		BoxPub string `json:"box_pub_hex"`
+		DK     string `json:"dk_hex"`
 	} `json:"other_device"`
 	Roster struct {
 		Root    string `json:"root_hex"`
@@ -263,8 +264,8 @@ func TestRosterVectors(t *testing.T) {
 	}
 	for name, doc := range map[string]string{
 		"unknown member": v.Roster.Entry[:len(v.Roster.Entry)-1] + `,"x":1}`,
-		"boxes":          replaceOnce(v.Roster.Entry, `"boxes":[]`, `"boxes":[{}]`),
-		"box member":     replaceOnce(v.Roster.Entry, `"boxes":[]`, `"boxes":[{"to":"`+EncodeBase64URL(make([]byte, 32))+`","sealed":"AA","x":1}]`),
+		"boxes":          replaceOnce(v.Roster.Entry, `"boxes":[{`, `"boxes":[{},{`),
+		"box member":     replaceOnce(v.Roster.Entry, `"boxes":[{`, `"boxes":[{"to":"`+EncodeBase64URL(make([]byte, 32))+`","sealed":"AA","x":1},{`),
 		"no device":      replaceOnce(v.Roster.Entry, `"device":`, `"devic":`),
 	} {
 		if _, err := ParseRosterEntry([]byte(doc)); err == nil {
@@ -428,7 +429,7 @@ func TestLinkVectors(t *testing.T) {
 	}
 	// Between two browsers, with the same token.
 	a := v.Link.Added
-	od := RosterDevice{Sig: [P256PublicKeyLen]byte(unhex(t, v.Other.Pub))}
+	od := RosterDevice{Sig: [P256PublicKeyLen]byte(unhex(t, v.Other.Pub)), Box: [P256PublicKeyLen]byte(unhex(t, v.Other.BoxPub))}
 	bh, err := k.browserHello(od, a.Name, unhex(t, a.HelloNonce))
 	if err != nil {
 		t.Fatal(err)
@@ -759,7 +760,7 @@ func TestRosterGrowsOnlyByItsMembers(t *testing.T) {
 		"an entry signed by a stranger": func(w world, l *ConnectionLease) DeviceEvidence {
 			stranger := newTestKey()
 			e, err := NewRosterAdd(rand.Reader, stranger.key, RosterHead{Root: w.first.head.Root, Seq: 0, Hash: mustHash(t, w.first.chain[0])},
-				RosterDevice{Sig: [P256PublicKeyLen]byte(stranger.pub)})
+				stranger.member(), [32]byte{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -769,7 +770,7 @@ func TestRosterGrowsOnlyByItsMembers(t *testing.T) {
 		"the control plane adds itself with a member's name on the entry": func(w world, l *ConnectionLease) DeviceEvidence {
 			stranger := newTestKey()
 			e, err := NewRosterAdd(rand.Reader, stranger.key, RosterHead{Root: w.first.head.Root, Seq: 0, Hash: mustHash(t, w.first.chain[0])},
-				RosterDevice{Sig: [P256PublicKeyLen]byte(stranger.pub)})
+				stranger.member(), [32]byte{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -880,7 +881,8 @@ func TestRosterAddRules(t *testing.T) {
 		return e
 	}
 	base := RosterEntry{Root: first.head.Root, Seq: 1, Prev: first.head.Hash, Op: RosterAdd,
-		Devices: []RosterDevice{{Sig: [P256PublicKeyLen]byte(second.pub)}}, By: first.id}
+		Devices: []RosterDevice{second.member()}, Boxes: []RosterBox{{To: second.id, Sealed: []byte{1, 2, 3}}}, By: first.id}
+	// The box is taken unopened: a machine bounds it and reads nothing.
 	if _, err := ExtendRoster(first.head, []RosterEntry{sign(base)}); err != nil {
 		t.Fatalf("a member's add: %v", err)
 	}
@@ -888,7 +890,7 @@ func TestRosterAddRules(t *testing.T) {
 		"remove":     func(e *RosterEntry) { e.Op = RosterRemove },
 		"checkpoint": func(e *RosterEntry) { e.Op = RosterCheckpoint },
 		"two devices": func(e *RosterEntry) {
-			e.Devices = append(e.Devices, RosterDevice{Sig: [P256PublicKeyLen]byte(newTestKey().pub)})
+			e.Devices = append(e.Devices, newTestKey().member())
 		},
 		"another epoch": func(e *RosterEntry) { e.Epoch = 1 },
 		"a box for somebody else": func(e *RosterEntry) {
@@ -897,7 +899,9 @@ func TestRosterAddRules(t *testing.T) {
 		"two boxes": func(e *RosterEntry) {
 			e.Boxes = []RosterBox{{To: second.id, Sealed: []byte{1}}, {To: second.id, Sealed: []byte{2}}}
 		},
-		"a box key that is no key": func(e *RosterEntry) { e.Devices[0].Box[0] = 4 },
+		"no box: the added browser left without the account key": func(e *RosterEntry) { e.Boxes = nil },
+		"a box key that is no key":                               func(e *RosterEntry) { e.Devices[0].Box[64] ^= 1 },
+		"no box key":                                             func(e *RosterEntry) { e.Devices[0].Box = [P256PublicKeyLen]byte{} },
 	} {
 		e := base
 		e.Devices = append([]RosterDevice(nil), base.Devices...)
@@ -906,28 +910,13 @@ func TestRosterAddRules(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	// One box, for the browser being added, which has a box key: taken unopened. A box for a
-	// browser with none is refused: nobody could open it.
-	boxed := base
-	boxed.Boxes = []RosterBox{{To: second.id, Sealed: []byte{1, 2, 3}}}
-	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err == nil {
-		t.Error("a box for a browser with no box key was taken")
-	}
-	boxed.Devices = []RosterDevice{{Sig: [P256PublicKeyLen]byte(second.pub), Box: [P256PublicKeyLen]byte(newTestKey().pub)}}
-	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err != nil {
-		t.Errorf("an add with a box for the added browser: %v", err)
-	}
-	boxed.Boxes = nil
-	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err == nil {
-		t.Error("an add that leaves a browser with a box key without the account key was taken")
-	}
 	// Full: the bound on a roster's browsers holds at the last place.
 	d := newTestDevice()
 	for len(d.head.Members) < MaxRosterMembers {
 		d.add(newTestKey())
 	}
 	over := newTestKey()
-	e, err := NewRosterAdd(rand.Reader, d.key, d.head, RosterDevice{Sig: [P256PublicKeyLen]byte(over.pub)})
+	e, err := NewRosterAdd(rand.Reader, d.key, d.head, over.member(), d.a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,7 +945,7 @@ func TestLinkReplyNameIsPlainText(t *testing.T) {
 	}
 	keys := []byte("the machine's keys")
 	nonce := make([]byte, linkNonceLen)
-	genesis, err := NewRosterGenesis(rand.Reader, d.key, [32]byte{9})
+	genesis, err := NewRosterGenesis(rand.Reader, d.key, d.member().Box, d.a, [32]byte{9})
 	if err != nil {
 		t.Fatal(err)
 	}
