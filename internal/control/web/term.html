@@ -25,6 +25,11 @@
     <meta charset="utf-8">
     <title>Lem terminal</title>
     <!--
+        Hidden until init's look, by a rule in the page itself: term.js can make the grid, in
+        xterm.js's default colours, before term.css applies, and Firefox runs frames in between.
+    -->
+    <style>body:not(.lem-looked) #terminal { opacity: 0; }</style>
+    <!--
         term.js is async and its imports preloaded: it says the frame is ready, and the permit and
         the connection start, while xterm.js and its addons load. They are only preloaded here and
         term.js runs them, in order, after: WebKit runs an async module only after
