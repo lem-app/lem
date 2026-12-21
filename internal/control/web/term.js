@@ -15,7 +15,7 @@ import { ResourceFrame, selectedPath } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
 import { FLAG_DAT, FLAG_FIN, FLAG_SYN, SWSP_CHUNK_SIZE } from './connection.js';
 import { ctrlByte, mountKeyBar } from './keybar.js';
-import { appPathError, sanitizeText } from './lem-wire.js';
+import { appHashError, appPathError, sanitizeText } from './lem-wire.js';
 
 const TAG_STDIN = 0;
 const TAG_STDOUT = 1;
@@ -64,7 +64,11 @@ export function localLink(uri) {
     if (u.protocol !== 'http:' || u.username !== '' || u.password !== '' || !LOOPBACK.test(u.hostname)) return null;
     const port = u.port === '' ? 80 : Number(u.port);
     const path = u.pathname + u.search;
-    return { href: u.href, port, ...(path !== '/' && appPathError(path) === null ? { path } : {}) };
+    return {
+        href: u.href, port,
+        ...(path !== '/' && appPathError(path) === null ? { path } : {}),
+        ...(u.hash !== '' && appHashError(u.hash) === null ? { hash: u.hash } : {}),
+    };
 }
 
 // Enter on a document's link, a press of its own. Not one held since before, nor with a modifier.
@@ -78,7 +82,11 @@ export function linkKey(e) {
 export const LINK_PRESS_MS = 1000;
 export function linkMessage(local, { trusted, now, pressedAt }) {
     if (local === null || trusted !== true || !(now - pressedAt < LINK_PRESS_MS)) return null;
-    return { v: 1, t: 'link', port: local.port, ...(local.path === undefined ? {} : { path: local.path }) };
+    return {
+        v: 1, t: 'link', port: local.port,
+        ...(local.path === undefined ? {} : { path: local.path }),
+        ...(local.hash === undefined ? {} : { hash: local.hash }),
+    };
 }
 
 // Bare localhost:PORT and 127.0.0.1:PORT, as many dev servers print them: the web-links addon

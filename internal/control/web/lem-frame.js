@@ -31,6 +31,8 @@
  *                    (term.js); carries nothing
  *           agent_ask  a terminal: the user chose Agent view there (agent-ask.js);
  *                    carries nothing
+ *           go       an app: its content frame goes to a page the user
+ *                    chose in D's question about a pressed link
  *   F -> D  ready    on load, with the build stamp
  *           fp       answer to prepare
  *           answer   the answer made with that certificate
@@ -52,12 +54,15 @@
  *                    program's title (cleaned text), OSC 7501 state (an
  *                    enum) and bell, for its tab; display only
  *           link     a terminal (term.js): the user pressed a link to the
- *                    machine itself; its port and path only, which D
+ *                    machine itself; its port, path and fragment only, which D
  *                    opens as an app of that machine, asking first
  *           timings  a terminal: answer to timings_ask, durations only
  *           pong     answer to ping, one each; it says only that this
  *                    document's event loop turns, and app script can send
  *                    or withhold it
+ *           at       an app (app-frame.js), to a tab's shell only: where
+ *                    its content frame is, path and fragment; app script
+ *                    can forge it, and it names only a page of this app
  *           content  an app (app-frame.js): whether its content frame has
  *                    shown a document yet (loading | loaded | failed),
  *                    display only; app script can forge it
@@ -76,10 +81,12 @@
  * the frame says ready to each admitted origin, each with that exact
  * targetOrigin, so a parent window of any other origin receives nothing.
  * The accepted init fixes the parent's origin: every later message is taken
- * only from it, and every post goes only to it. An app init's path (the
- * content frame's first document, init.path) is taken only from the tab
- * shell: D never sends one, and with own tabs off an init with a path is
- * refused, as the schema refused it before.
+ * only from it, and every post goes only to it. An app init's path and hash
+ * (the content frame's first document) come from whichever parent init came
+ * from, each sending them only after the user chose that page in its own
+ * chrome; the app frame holds them to the first path's rule again. go moves an
+ * open app's content frame the same way, after init, from that parent alone.
+ * at goes to a tab's shell alone (app-frame.js).
  *
  * Stream 0, after the data channel opens (Lem's handshake, which the host
  * engine must speak):
@@ -186,7 +193,7 @@ const HELLO_TIMEOUT_MS = 30000;
 /** A restart's session.ping n: 16 bytes, base64url without padding. */
 const PING_N = /^[A-Za-z0-9_-]{22}$/;
 
-const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'agent_push', 'agent_unpush', 'wheel', 'look']);
+const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', 'copy', 'focus', 'ping', 'timings_ask', 'files', 'agent_ask', 'agent_bar', 'agent_layout', 'agent_others', 'agent_push', 'agent_unpush', 'wheel', 'look', 'go']);
 
 /**
  * One resource frame. env carries what the browser provides, so the
@@ -215,6 +222,8 @@ const D_TO_F = new Set(['init', 'prepare', 'offer', 'restart', 'ice', 'close', '
  *   onAgentOthers(on)       a terminal: whether someone else may type in it
  *   onAgentPush(sub)        a terminal: this browser's push subscription, for the machine
  *   onAgentUnpush(endpoint) a terminal: that subscription is over
+ *   onGo(path, hash)        an app: the content frame goes to this page of the app, which D sends
+ *                           only after the user's click on its question about a pressed link
  */
 export class ResourceFrame {
     constructor({ kind, win, rtc, config, hooks = {}, relayFallbackMs = RELAY_FALLBACK_MS, retireGraceMs = RETIRE_GRACE_MS }) {
@@ -312,10 +321,6 @@ export class ResourceFrame {
         }
         if (!D_TO_F.has(t)) return null;
         const msg = event.data;
-        // init.path only from the tab shell: from anyone
-        // else such an init fails here as the schema failed it before own
-        // tabs, and the frame waits on.
-        if (t === 'init' && msg.path !== undefined && !(this.parents.length > 1 && origin === this.parents[1])) return null;
         // In arrival order, behind init's own check: D sends prepare right
         // after init, and the host computation is asynchronous (WebCrypto),
         // so a prepare must wait for it rather than be dropped. Measured: on
@@ -349,6 +354,9 @@ export class ResourceFrame {
         // subscription.
         else if (t === 'agent_push' && this.kind === 'terminal') this.hooks.onAgentPush?.({ endpoint: msg.endpoint, p256dh: msg.p256dh, auth: msg.auth, key: msg.key });
         else if (t === 'agent_unpush' && this.kind === 'terminal') this.hooks.onAgentUnpush?.(msg.endpoint);
+        // An app's: after init, from its origin alone (above), so never the content frame's own
+        // script, whose window is not the parent. The hook holds the page to the first path's rule.
+        else if (t === 'go' && this.kind === 'app') this.hooks.onGo?.(msg.path, msg.hash);
         else if (t === 'timings_ask' && this.kind === 'terminal') {
             const f = this.hooks.onTimings?.(msg.reset === true) ?? null;
             if (f !== null) this.post({ v: 1, t: 'timings', ...f });
@@ -359,7 +367,8 @@ export class ResourceFrame {
     // init: once. The frame recomputes its own host from the IDs and acts only
     // if it is exactly this document's host and port.
     // kind is checked against the resource_id prefix by the schema, and
-    // against this page's kind here. A path only from the tab shell.
+    // against this page's kind here. A path, from either admitted parent: each sends one only
+    // after the user chose it in its own chrome, and the app frame holds it to its rule again.
     // The origin it came from is then the only one.
     async onInit(msg, origin) {
         if (this.init !== null || this.state !== 'waiting') return;

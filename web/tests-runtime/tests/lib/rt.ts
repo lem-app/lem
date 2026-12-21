@@ -60,6 +60,29 @@ export interface CpState {
   updates: { machine: string; version: string }[];
 }
 
+/** Everything the browser told the fake control plane since `since` (ms): request lines with their
+ * Referer, bodies, WebSocket texts. */
+export async function cpWire(since = 0): Promise<{ at: number; kind: string; text: string }[]> {
+  const r = await fetch(`${D}/__rt/wire?since=${since}`);
+  return (await r.json()) as { at: number; kind: string; text: string }[];
+}
+
+/**
+ * A token for one test to put in an app's address and look for in what the control plane was
+ * told: 20 random characters, so no signature, id or other test's traffic carries it by chance.
+ */
+export function needle(): string {
+  return `n${crypto.randomUUID().replaceAll('-', '').slice(0, 19)}`;
+}
+
+/** What of the told reached the control plane: an empty list when none of the needles did. */
+export async function cpSaw(since: number, needles: string[]): Promise<string[]> {
+  // A short needle turns up by chance in random text the control plane is told (a signature, a
+  // key): it would report a leak that is not one.
+  for (const n of needles) if (n.length < 16) throw new Error(`needle ${JSON.stringify(n)} is too short: use needle()`);
+  return (await cpWire(since)).filter((w) => needles.some((n) => w.text.includes(n))).map((w) => `${w.kind}: ${w.text.slice(0, 300)}`);
+}
+
 export async function cpState(): Promise<CpState> {
   const r = await fetch(`${D}/__rt/state`);
   return (await r.json()) as CpState;
