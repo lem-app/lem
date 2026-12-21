@@ -609,15 +609,16 @@ ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 -- (the roster) signed by the account's browsers, so the server can neither
 -- read nor forge one. A write names the version it read and is stored only
 -- if that is still current. No timestamp: when a slot changed is not kept.
+-- A user's slots go with the user.
 CREATE TABLE sealed (
-	user_id    TEXT NOT NULL REFERENCES users (id),
+	user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
 	machine_id TEXT NOT NULL DEFAULT '',
 	slot       TEXT NOT NULL CHECK (length(slot) BETWEEN 1 AND 64),
 	version    INTEGER NOT NULL CHECK (version >= 1),
 	blob       BLOB NOT NULL CHECK (length(blob) BETWEEN 1 AND 131072),
 	PRIMARY KEY (user_id, machine_id, slot)
 ) STRICT;
-`, "1879cfa113016aa3e80ac06c49d766b9d820b09aafafc1a346235d0f8965966a"},
+`, "84d423168c2a51a3671b1ee21961460c676b062dd02a6ba6d975417f6114b586"},
 }
 
 func checksum(m migration) []byte {
