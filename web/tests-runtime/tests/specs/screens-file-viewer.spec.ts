@@ -52,7 +52,7 @@ for (const w of WIDTHS) {
       await clickText(f, path, { mod: 'Control' });
       await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
       await barOneRow(f);
-      await page.waitForTimeout(300);
+      await expect(f.locator('.lem-viewer-table')).toBeVisible();
       await page.screenshot({ path: `${OUT}/file-viewer-${w}-${name}.png` });
       await page.keyboard.press('Escape');
     }
