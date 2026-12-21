@@ -25,8 +25,8 @@ func TestPoolsShareNoTerminal(t *testing.T) {
 	sa.Write([]byte("first-pool-words\r\n"))
 	sb.Write([]byte("second-pool-words\r\n"))
 	for _, c := range []struct {
-		name      string
-		s         *Screen
+		name       string
+		s          *Screen
 		own, other string
 	}{{"first", sa, "first-pool-words", "second-pool-words"}, {"second", sb, "second-pool-words", "first-pool-words"}} {
 		snap := c.s.Snapshot()
