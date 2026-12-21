@@ -184,6 +184,8 @@ function raise(el: HTMLElement): void {
 }
 
 export interface MenuItem {
+  // Where two items of one menu may have the same label.
+  id?: string;
   label: string;
   icon?: ReactNode;
   onSelect: () => void;
@@ -201,7 +203,7 @@ export interface Submenu {
   icon?: ReactNode;
   items: readonly MenuItem[];
   kind?: undefined;
-  section?: undefined;
+  section?: string;
 }
 
 const isSubmenu = (item: MenuItem | Submenu): item is Submenu => 'items' in item;
@@ -548,7 +550,7 @@ export function MenuButton({
     const blank = <span aria-hidden="true" className="size-3.5 shrink-0" />;
     return (
       <button
-        key={item.label}
+        key={item.id ?? item.label}
         type="button"
         role={item.kind === undefined ? 'menuitem' : ROLE[item.kind]}
         aria-checked={item.kind === undefined ? undefined : item.checked === true}

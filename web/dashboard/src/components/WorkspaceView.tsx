@@ -125,7 +125,11 @@ function RefusedWrite() {
   const refused = useSyncExternalStore(sync?.subscribe ?? noSubscribe, () => sync?.refused ?? false);
   if (sync === undefined || !refused) return null;
   return (
-    <Alert variant="warning" data-testid="workspace-refused" className="items-center py-2">
+    <Alert
+      variant="warning"
+      data-testid="workspace-refused"
+      className="items-center py-2 max-md:m-2 max-md:w-auto"
+    >
       <div className="flex flex-wrap items-center gap-3">
         <span className="min-w-0 flex-1">Your layout could not be saved</span>
         <Button size="sm" variant="ghost" onClick={() => sync.useSaved()}>
@@ -397,7 +401,7 @@ export function WorkspaceView({
               kb === null && 'pb-[env(safe-area-inset-bottom)]',
               fullTab.ref.kind === 'terminal' ? 'bg-black' : 'bg-background',
             )
-          : 'gap-1.5',
+          : 'md:gap-1.5',
         visible ? '' : 'hidden',
       )}
       style={full && kb !== null ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined}
@@ -414,7 +418,11 @@ export function WorkspaceView({
       </p>
       {LIST_MOUNT === 'toolbar' && !full && !prefs.focus && !narrow && <WorkspaceList mount="toolbar" />}
       {view.notice !== null && !full && (
-        <Alert variant="warning" data-testid="workspace-notice" className="items-center py-2">
+        <Alert
+          variant="warning"
+          data-testid="workspace-notice"
+          className="items-center py-2 max-md:m-2 max-md:w-auto"
+        >
           <div className="flex items-center gap-3">
             <span className="min-w-0 flex-1">{view.notice}</span>
             <Button size="sm" variant="ghost" onClick={() => workspace.dismissNotice()}>
@@ -426,7 +434,7 @@ export function WorkspaceView({
       {!full && <RefusedWrite />}
       {status === 'unsaved' && !full && (
         <p
-          className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground"
+          className="flex shrink-0 items-center gap-1 self-end px-1 text-xs text-muted-foreground max-md:p-1"
           data-testid="workspace-unsaved"
         >
           <CloudSlashIcon className="size-3.5" aria-hidden="true" />

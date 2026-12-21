@@ -3,20 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import {
-  RES,
-  activate,
-  activateFrame,
-  contentFrame,
-  held,
-  holdable,
-  hostLog,
-  open,
-  resourceFrame,
-  signIn,
-  workspace,
-  type Res,
-} from '../lib/rt.ts';
+import { RES, activate, activateFrame, contentFrame, held, holdable, hostLog, open, resourceFrame, signIn, workspace, type Res, D, phoneMore, phoneShow } from '../lib/rt.ts';
 
 const SETTLE_MS = 300;
 
@@ -522,17 +509,24 @@ test.describe('the fit rule, the drops, the keyboard', () => {
     await expect(slot(page, RES.termA)).toHaveAttribute('data-keys', 'true');
   });
 
-  test('a phone: one pane at a time, chips to switch, the workspace as a menu', async ({ page }) => {
+  test('a phone: one pane at a time, the others and the workspaces in its menu, and the way Home', async ({ page }) => {
     await setup(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId('phone-bar')).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Workspace: / })).toBeVisible();
     await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
-    // The chips take no tap through the settle (the resize moved them).
-    await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
-    await page.getByTestId('pane-chip').filter({ hasText: RES.termA.label }).click();
-    await expect(head(page, RES.termA)).toBeVisible();
+    await expect(page.getByTestId('pane-chip')).toHaveCount(0);
+    if ((await head(page, RES.termA).count()) === 1) await phoneShow(page, RES.a1);
+    await phoneShow(page, RES.termA);
     await expect(slot(page, RES.a1)).toBeHidden();
+    // To the edges of the screen, under the one row.
+    const box = await boxOf(page, slot(page, RES.termA));
+    expect([box.x, box.x + box.width]).toEqual([0, 390]);
+    expect((await boxOf(page, head(page, RES.termA))).height).toBeLessThanOrEqual(45);
+    await phoneMore(page).click();
+    await page.getByRole('menuitem', { name: 'Workspaces' }).click();
+    await page.getByRole('menuitem', { name: 'New workspace' }).click();
+    await expect(workspace(page).getByTestId('empty-pane')).toBeVisible();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(page).toHaveURL(`${D}/`);
   });
 
   test('/workspace goes to /workspaces with the switch on', async ({ page }) => {

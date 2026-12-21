@@ -19,6 +19,7 @@ import {
   KeyIcon,
   PaletteIcon,
   PencilSimpleIcon,
+  PlugsConnectedIcon,
   PlugsIcon,
   ProhibitIcon,
   ShareNetworkIcon,
@@ -145,8 +146,19 @@ export function usePaneMenu(tab: Tab): {
       icon: <ChatTextIcon aria-hidden="true" />,
       onSelect: () => host.askAgent(),
     });
+  // Where the pane's bar leaves the connection out, this is the way to it.
+  const connection: MenuItem[] =
+    tab.elsewhere === true
+      ? []
+      : [
+          {
+            label: 'Connection',
+            icon: <PlugsConnectedIcon aria-hidden="true" />,
+            onSelect: () => dialogs.open({ kind: 'connection', tabId: tab.id }),
+          },
+        ];
   const more: MenuItem[] = guest
-    ? look
+    ? [...connection, ...look]
     : [
         ...files,
         {
@@ -168,6 +180,7 @@ export function usePaneMenu(tab: Tab): {
               },
             ]
           : []),
+        ...connection,
         ...(shareable
           ? [
               {

@@ -9,7 +9,7 @@ import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, closeConnections, hostLog, hostPrint, menusSettled, paneHead, pressChrome, resourceFrame, watchCsp, workspace } from '../lib/rt.ts';
 import { termStats } from '../lib/term-hook.ts';
 import { openAsViewer } from '../lib/viewer.ts';
-import { SESSION, STORY, agent, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, delta, layoutButton, result, says, state, terminal, tool, units, user, view, type Event } from '../lib/agent.ts';
 
 test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
@@ -32,11 +32,11 @@ test('the switch is there with a session only, one press each way, and the termi
   const f = await terminal(page);
   await activateFrame(page, f);
   await expect.poll(async () => (await agent.opens(0)).length).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   const tb = Date.now();
   await agent.session();
   await agent.say(...STORY);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   // The one row of the bar itself.
   await expect.poll(async () => (await resizes(tb)).length).toBe(1);
   expect(await layout(f), 'the view was forced on the user').toBe('terminal');
@@ -201,7 +201,7 @@ test('long messages are drawn a few at a time, as the view opens and as it is sc
   await agent.say(...Array.from({ length: 60 }, (_, i) => says(`m${i}`, `message ${i}\n\n${long}`)));
   const f = await terminal(page);
   await activateFrame(page, f);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   // All that is ever drawn: what is too far is taken away again before a frame shows it.
   await f.evaluate(() => {
     const w = window as unknown as { drawn: number };
@@ -233,7 +233,7 @@ test('a conversation of 4,000 items opens at once, drawing only what is near', a
   await agent.say(...story);
   const f = await terminal(page);
   await activateFrame(page, f);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   const cdp = info.project.name === 'chromium' ? await page.context().newCDPSession(page) : null;
   // The frame is a process of its own: what slows it is asked of it.
   const own = cdp === null ? null : await page.context().newCDPSession(f).catch(() => cdp);
@@ -336,7 +336,7 @@ test('a stream lost goes on from where it was; a new epoch is taken whole', asyn
   // Switched off: nothing of it stays, and it is not asked for again.
   t0 = Date.now();
   await agent.break('not_found');
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   await expect(f.locator('.xterm')).toBeVisible();
   expect(await f.locator('body').textContent()).not.toContain('five');
   expect(await agent.opens(t0)).toEqual([]);
@@ -351,7 +351,7 @@ test('switched off while the connection was away, nothing of the conversation st
   const t0 = Date.now();
   await agent.off();
   back();
-  await expect(f.locator('.lem-agent-bar')).toBeHidden({ timeout: 60_000 });
+  await expect(agentBar(f)).toBeHidden({ timeout: 60_000 });
   await expect(f.locator('.xterm')).toBeVisible();
   await expect(units(f)).toHaveCount(0);
   expect(await agent.opens(t0)).toEqual([]);
@@ -365,12 +365,12 @@ test('a session that ends is still there to read, and goes with the press to the
   await expect(f.locator('.lem-agent-status')).toHaveText('Ended');
   await expect(units(f).last()).toContainText('The login test passes');
   await layoutButton(f, 'Terminal').click();
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   // Beneath the terminal the switch comes and goes with it.
   await agent.session();
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   await agent.session(null);
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
 });
 
 test('what only the terminal shows is answered there, and no key typed meanwhile lands in it', async ({ page }) => {
@@ -812,7 +812,7 @@ test.describe('on a phone', () => {
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
     // The pane's own row has the switch.
-    await expect(f.locator('.lem-agent-bar')).toBeHidden();
+    await expect(agentBar(f)).toBeHidden();
     const chosen = (name: string) => paneHead(page, RES.termA).getByRole('button', { name, exact: true });
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(f.locator('.lem-keybar')).toBeHidden();

@@ -167,7 +167,6 @@ test.describe('a guest on a phone', () => {
     await keyboardUp(page);
     await expect(keyBar(f)).toBeVisible();
     await expect(ws).toHaveAttribute('data-typing', 'true');
-    await expect(page.getByTestId('phone-bar')).toHaveCount(0);
     await expect(ws.getByRole('button', { name: `More: ${T.label}`, exact: true })).toBeVisible();
     await expect(keyBar(f)).toBeVisible();
     await shot(page, browserName, 'type-keyboard');
@@ -181,7 +180,6 @@ test.describe('a guest on a phone', () => {
     console.log(`a typist, Safari's keyboard up, out of full screen: ${await rowsOf(f)} rows`);
     await page.setViewportSize(PHONE);
     await expect(ws).not.toHaveAttribute('data-typing', /./);
-    await expect(page.getByTestId('phone-bar')).toBeVisible();
     await expect(keyBar(f)).toBeHidden();
     await expect.poll(() => rowsOf(f)).toBe(rowsDown);
 

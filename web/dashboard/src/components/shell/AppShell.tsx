@@ -174,15 +174,21 @@ function Layout() {
             'flex min-h-0 flex-1 flex-col',
             onWorkspace
               ? cn(
-                  focusView ? 'p-0' : prefs.style === 'compact' ? 'p-1' : 'p-2',
+                  focusView ? 'p-0' : prefs.style === 'compact' ? 'md:p-1' : 'md:p-2',
                   inset &&
-                    'pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
+                    'pb-[env(safe-area-inset-bottom)] md:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]',
                 )
               : 'overflow-y-auto overscroll-contain px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] md:px-8 md:pt-8 md:pb-[calc(env(safe-area-inset-bottom)+2rem)]',
           )}
           data-page-scroll={onWorkspace ? undefined : ''}
         >
-          <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away) && 'hidden')}>
+          <div
+            className={cn(
+              'w-full',
+              onWorkspace ? 'max-md:[&>*]:m-2 max-md:[&>*]:w-auto' : 'mx-auto max-w-6xl',
+              (full || away) && 'hidden',
+            )}
+          >
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>

@@ -49,7 +49,7 @@ export function list(machineId: string, resources: InventoryItem[]): ResourceLis
 export function fakeWorkspace() {
   return {
     subscribe: () => () => {},
-    snapshot: { waiting: 0, tabs: [], full: null },
+    snapshot: { waiting: 0, tabs: [], full: null, tiles: null },
     open: vi.fn(async () => 'tab-1'),
     show: vi.fn(),
     dropKeys: vi.fn(),
@@ -139,7 +139,19 @@ export function OpenDialog({ request }: { request: DialogRequest }) {
 }
 
 /** `beside` is what the tiling would give the pane (none for a guest's). */
-export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: BesideAction | null }) {
+export function TestPaneHeader({
+  tab,
+  beside = null,
+  narrow = false,
+  width = 900,
+  onEnter = () => {},
+}: {
+  tab: Tab | null;
+  beside?: BesideAction | null;
+  narrow?: boolean;
+  width?: number;
+  onEnter?: () => void;
+}) {
   const a: PaneActions = {
     canSplit: () => true,
     split: () => {},
@@ -159,14 +171,15 @@ export function TestPaneHeader({ tab, beside = null }: { tab: Tab; beside?: Besi
       a={a}
       style={{}}
       compact={false}
-      narrow={false}
+      narrow={narrow}
       keyed={false}
       tone="plain"
       tried={false}
       shown
-      width={900}
+      width={width}
+      frameWidth={width}
       onPress={() => {}}
-      onEnter={() => {}}
+      onEnter={onEnter}
       onHeight={() => {}}
       exitFocus={null}
     />

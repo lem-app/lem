@@ -325,6 +325,19 @@ export function paneHead(page: Page, r: Res): Locator {
   return workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
 }
 
+/** On a phone, the menu of the one pane shown: its other panes and the workspaces are in it. */
+export const phoneMore = (page: Page): Locator =>
+  workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ });
+
+/** On a phone, shows another pane of the workspace as a user does. */
+export async function phoneShow(page: Page, r: Res): Promise<void> {
+  // A header takes no press within the layout's settle.
+  await expect(workspace(page).getByTestId('panes')).not.toHaveAttribute('data-settling', 'true');
+  await phoneMore(page).click();
+  await page.getByRole('menuitem', { name: new RegExp(`^${r.label} on `) }).click();
+  await expect(paneHead(page, r)).toBeVisible();
+}
+
 export async function splitOpen(
   page: Page,
   r: Res,

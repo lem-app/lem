@@ -7,7 +7,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, closeConnections, hostLog, hostPrint, open, watchCsp } from '../lib/rt.ts';
-import { SESSION, STORY, agent, delta, layoutButton, says, sent, state, terminal, units, user, type Event } from '../lib/agent.ts';
+import { SESSION, STORY, agent, agentBar, delta, layoutButton, says, sent, state, terminal, units, user, type Event } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
   await agent.on();
@@ -206,13 +206,13 @@ test('a queued message refused after the connection was lost stays, whatever els
 test('a queued message stays when the stream is refused and offered again, and the history has the same words', async ({ page }) => {
   const { f } = await queuedThenBack(page);
   await agent.break('not_found');
-  await expect(f.locator('.lem-agent-bar')).toBeHidden();
+  await expect(agentBar(f)).toBeHidden();
   await agent.session();
   await agent.say(sent('old', 'then this'), state('idle'));
   const t0 = Date.now();
   await closeConnections(page);
   await expect.poll(async () => (await agent.opens(t0)).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect(f.locator('.lem-agent-bar')).toBeVisible();
+  await expect(agentBar(f)).toBeVisible();
   await layoutButton(f, 'Agent').click();
   await expect(rows(f)).toContainText(['then thisMay not have been sent']);
 });

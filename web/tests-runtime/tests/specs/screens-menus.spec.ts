@@ -5,7 +5,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountMenu, RES, open, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountMenu, RES, open, signIn, workspace, type Res, phoneShow } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -44,14 +44,11 @@ test('the menus, open', async ({ page }) => {
   await shot(page, accountMenu(page), '1440-account');
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId('phone-bar')).toBeVisible();
+  await expect(page.getByTestId('phone-back')).toBeVisible();
   const shown = workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ });
   await shot(page, shown, '390-more-pane');
-  await shot(page, page.getByRole('button', { name: /^Workspace: / }), '390-workspace');
-  await shot(page, page.getByRole('button', { name: 'Navigation' }), '390-navigation');
-  // Wait out the menus' settle: a chip takes no tap before it.
   await page.waitForTimeout(400);
-  await page.getByTestId('pane-chip').filter({ hasText: RES.a2.label }).click();
+  await phoneShow(page, RES.a2);
   await shot(page, head(page, RES.a2).getByRole('button', { name: /^More:/ }), '390-more-bottom-row-pane');
 });
 

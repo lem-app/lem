@@ -45,7 +45,7 @@ import {
 } from '@/runtime/layout/tile';
 import { WorkspaceFull, accessEnded, type Tab, type Tiles, type WorkspaceView } from '@/runtime/workspace';
 import { FrameSlot, PaneState, giveTab, type BesideAction } from './Panes';
-import { EmptyPane, PaneHeader, PhoneBar, type PaneActions, type PaneTone } from './PaneHeader';
+import { EmptyPane, PaneChips, PaneHeader, type PaneActions, type PaneTone } from './PaneHeader';
 import {
   DRAG_START,
   capture,
@@ -199,10 +199,12 @@ export function Tiling({
   const coarse = useMedia('(pointer: coarse)');
   const full = view.full === null ? null : (slots.find((t) => t.id === view.full) ?? null);
   const focusStyle = prefs.focus && !narrow;
-  const compact = prefs.style === 'compact' || focusStyle;
+  // A phone's one pane is drawn to the edges in either style.
+  const compact = !narrow && (prefs.style === 'compact' || focusStyle);
+  const edge = narrow || compact || full !== null;
   const gap = narrow ? 0 : compact ? 4 : 8;
   const hit = coarse ? 24 : 8;
-  const headDefault = compact ? 24 : 32;
+  const headDefault = narrow ? (typing ? 36 : 44) : compact ? 24 : 32;
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const dragNow = useDragPhase();
@@ -576,12 +578,12 @@ export function Tiling({
   const src = grab === null ? null : 'pane' in grab.src ? grab.src.pane : null;
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', full !== null && 'p-0')}>
-      {(narrow || cramped) && full === null && tiles.zoom === null && !typing && (
-        <PhoneBar tiles={tiles} menus={narrow} settling={settling} />
+      {!narrow && cramped && full === null && tiles.zoom === null && !typing && (
+        <PaneChips tiles={tiles} settling={settling} />
       )}
       <div
         ref={box}
-        className={cn('relative min-h-0 flex-1', compact && !narrow && full === null && 'bg-border')}
+        className={cn('relative min-h-0 flex-1', compact && full === null && 'bg-border')}
         data-testid="panes"
         data-style={focusStyle ? 'focus' : prefs.style}
         data-dragging={dragNow ?? undefined}
@@ -606,6 +608,8 @@ export function Tiling({
                 tried={tab !== null && tab.id === tried}
                 shown={visible}
                 width={t.rect.w}
+                typing={typing}
+                frameWidth={frameRect(t).w - (edge ? 0 : 2)}
                 inert={headOff}
                 exitFocus={
                   topRight !== null && topRight.key === t.key ? () => setPrefs({ focus: false }) : null
@@ -662,7 +666,7 @@ export function Tiling({
                   paddingRight: b.x + b.w - (f.x + f.w),
                   paddingBottom: b.y + b.h - (f.y + f.h),
                 },
-                edge: compact || full !== null,
+                edge,
                 share: tab.guest !== undefined,
                 active: toneOf(tab.id) === 'active',
                 off: slotsOff,
@@ -671,7 +675,7 @@ export function Tiling({
             />
           );
         })}
-        {compact &&
+        {(compact || narrow) &&
           full === null &&
           shownTiles.map((t) => {
             const tab = view.tabs.find((x) => x.id === t.key);
@@ -696,7 +700,7 @@ export function Tiling({
               <EmptyPane
                 key="empty"
                 style={px(bodyRect(t))}
-                compact={compact}
+                compact={edge}
                 onDrag={(e, machine, item) => {
                   // A press within a menu's or the layout's settle would open the resource and give
                   // it the keys.

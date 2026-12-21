@@ -205,19 +205,21 @@ test.describe('every menu is seen, on top and inside the window', () => {
     await strip.getByRole('button', { name: 'Show sidebar' }).click();
   });
 
-  test('a phone: the navigation and workspace menus, the pane’s More', async ({ page }) => {
+  test('a phone: the pane’s More, its workspaces and its Move', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
     await split(page, RES.termA, 'Split right', RES.a1);
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId('phone-bar')).toBeVisible();
-    await check(page, page.getByRole('button', { name: 'Navigation' }), 'phone, navigation');
-    await check(page, page.getByRole('button', { name: /^Workspace: / }), 'phone, workspaces');
+    await expect(page.getByTestId('phone-back')).toBeVisible();
     await check(page, workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }), 'phone, the pane');
     // Move takes the menu's place; Back returns to its row.
     await workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ }).click();
     const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: 'Workspaces', exact: true }).click();
+    await expect(menu).toHaveAccessibleName('Workspaces');
+    expect(await unseen(menu), 'phone, Workspaces: the submenu is not seen').toEqual([]);
+    await menu.getByRole('menuitem', { name: 'Back', exact: true }).click();
     await menu.getByRole('menuitem', { name: 'Move', exact: true }).click();
     await expect(menu).toHaveAccessibleName('Move');
     await expect(menu.getByRole('menuitem', { name: 'Move to new workspace' })).toBeVisible();
@@ -560,22 +562,22 @@ test.describe('menus in a modal dialog and in full screen', () => {
 test.describe('controls under a menu take no press within its settle', () => {
   const keysInFrame = (page: Page) => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
 
-  test('the phone bar’s pane chips: a tap that closes its menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
+  test('the pane chips of a small window: a tap that closes a menu, or right after, shows no pane and gives no frame the keys', async ({ page }) => {
     await holdable(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signIn(page, 'u1', '/workspaces');
     await open(page, RES.termA);
     await split(page, RES.termA, 'Split right', RES.a1);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId('phone-bar')).toBeVisible();
+    // Too narrow for two panes beside the sidebar.
+    await page.setViewportSize({ width: 800, height: 844 });
     const chip = page.getByTestId('pane-chip').filter({ hasText: RES.termA.label });
     await expect(chip).toHaveAttribute('aria-pressed', 'false');
     const cb = await boxOf(chip);
     const tap = { x: cb.x + cb.width / 2, y: cb.y + cb.height / 2 };
     const menu = page.getByRole('menu');
-    for (const trigger of [page.getByRole('button', { name: /^Workspace: / }), page.getByRole('button', { name: 'Navigation' })]) {
+    for (const trigger of [workspace(page).getByTestId('pane-head').getByRole('button', { name: /^More:/ })]) {
       await page.waitForTimeout(SETTLE_MS + 100);
-      // Where the menu does not cover the chip (the Navigation menu does), the tap only closes it.
+      // Where the menu does not cover the chip, the tap only closes it.
       await trigger.click();
       await expect(menu).toBeVisible();
       if (await page.evaluate((p) => document.elementFromPoint(p.x, p.y)?.closest('[role="menu"]') === null, tap)) {

@@ -3,7 +3,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace } from '../lib/rt.ts';
+import { D, HOST_API, RES, accountItem, activateFrame, hostLog, notificationsOn, open, resourceFrame, signIn, workspace, phoneMore } from '../lib/rt.ts';
 import { openAsViewer } from '../lib/viewer.ts';
 
 type Term = typeof RES.termA | typeof RES.termB;
@@ -204,7 +204,7 @@ test('a bell while the user is on another page of the dashboard is not lost: the
   await expect(list.getByTestId('ws-attention')).toHaveCount(0);
 });
 
-test("on a phone, a pane not shown whose terminal rings has the dot on its chip, and its name says so", async ({ page }) => {
+test("on a phone, a pane not shown whose terminal rings is counted beside the way back, and marked in the menu that leads to it", async ({ page }) => {
   await panes(page);
   await open(page, RES.termA);
   await head(page, RES.termA).getByRole('button', { name: 'Split right' }).click();
@@ -212,17 +212,18 @@ test("on a phone, a pane not shown whose terminal rings has the dot on its chip,
   await open(page, RES.termB);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
-  const chips = workspace(page).getByTestId('pane-chip');
-  await expect(chips).toHaveCount(2);
   await expect(workspace(page).getByTestId('pane-head')).toHaveCount(1);
   // Either may be the one the phone hid.
   const hidden = (await head(page, RES.termA).count()) === 0 ? RES.termA : RES.termB;
   const f = await resourceFrame(page, hidden);
   await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'bell' }, d), D);
-  const off = chips.and(page.locator('[aria-pressed="false"]'));
-  await expect(off.getByTestId('ws-attention')).toBeVisible();
-  await expect(off).toHaveAccessibleName(/, needs you$/);
-  await expect(chips.and(page.locator('[aria-pressed="true"]')).getByTestId('ws-attention')).toHaveCount(0);
+  const back = workspace(page).getByTestId('phone-back');
+  await expect(back).toHaveAccessibleName('Home, 1 other needs you');
+  await expect(back.getByTestId('needs-count')).toHaveText('1');
+  await phoneMore(page).click();
+  await page.getByRole('menuitem', { name: `${hidden.label} on alpha · Needs you` }).click();
+  await expect(head(page, hidden)).toBeVisible();
+  await expect(back).toHaveAccessibleName('Home');
 });
 
 test("a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {

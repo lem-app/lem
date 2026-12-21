@@ -5,7 +5,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res } from '../lib/rt.ts';
+import { accountItem, activate, D, RES, go, open, signIn, workspace, type Res, phoneMore } from '../lib/rt.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
 test.describe.configure({ timeout: 240_000 });
@@ -138,7 +138,10 @@ test('the tiling, state by state', async ({ page }) => {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await shot(page, 'phone');
-  await page.getByRole('button', { name: /^Workspace: / }).click();
+  await phoneMore(page).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/tiling-phone-menu.png` });
+  await page.getByRole('menuitem', { name: 'Workspaces' }).click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/tiling-phone-workspace-menu.png` });
   await page.keyboard.press('Escape');
