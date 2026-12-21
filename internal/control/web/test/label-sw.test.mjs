@@ -619,3 +619,15 @@ test("own tabs on: the worker's documents add exactly t<own core>", () => {
         assert.equal(w.get('FRAME_ANCESTORS'), "frame-ancestors 'self' https://app.lem.test", origin);
     }
 });
+
+// The shims come from the network, which is the control plane: an app page's own path and query,
+// which the document's same-origin referrer would name, must not go with them.
+test("the shims a page is given load with no referrer, so the app page's address never reaches the control plane", () => {
+    const w = load();
+    for (const nonce of ['', 'abc123']) {
+        const html = w.get(`pagePreamble(${JSON.stringify(nonce)}, 'x')`);
+        const tags = html.match(/<script [^>]*src=[^>]*>/g) ?? [];
+        assert.equal(tags.length, 2, html);
+        for (const tag of tags) assert.match(tag, /\breferrerpolicy="no-referrer"/, tag);
+    }
+});

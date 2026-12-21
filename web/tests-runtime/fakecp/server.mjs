@@ -195,7 +195,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 
@@ -658,6 +658,8 @@ function serveLabel(req, res, url, host) {
             globalHooks.delete('sw-hang');
             return;
         }
+        // What the control plane learns of an app page from its shims' requests.
+        if (name === 'device-shim.js' || name === 'ws-shim.js') log.shims.push({ at: now(), host, name, referer: req.headers.referer ?? '' });
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);

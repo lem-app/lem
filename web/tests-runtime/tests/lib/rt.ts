@@ -38,6 +38,8 @@ export function coreOf(r: Res, user = U1): Promise<string> {
 }
 
 export interface CpState {
+  /** Each request for an app page's shims (device-shim.js, ws-shim.js), with its Referer. */
+  shims: { at: number; host: string; name: string; referer: string }[];
   /** When the fake CP sent a file a hold-xterm-<ms> hook held back. */
   held: { at: number; name: string }[];
   connections: { at: number; cid: string; user: string; resource: string; fp_b: string; transport: string; replaces: string | null }[];
