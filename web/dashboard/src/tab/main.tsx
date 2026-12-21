@@ -2,9 +2,10 @@
 // Copyright (c) 2025 Lem
 
 // boot first: the address is / before anything else of the shell runs.
-import { landing } from './boot';
+import { landing, readout } from './boot';
 import { createRoot } from 'react-dom/client';
 import { IconDefaults } from '@/lib/icons';
+import { keyboardReadout } from '@/lib/keyboard-readout';
 import { replaceUntilGone } from '@/lib/replace';
 import { lockRoot } from '@/lib/root-lock';
 import '@/theme.css';
@@ -55,6 +56,7 @@ if (cfg === null || !able) {
   );
 } else {
   lockRoot();
+  keyboardReadout(window, readout);
   const shell = new TabShell({
     cfg,
     landing,

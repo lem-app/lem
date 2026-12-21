@@ -26,7 +26,7 @@ function numbers(win: Window): Record<string, number> {
     scroll: win.scrollY,
     vvh: v?.height ?? NaN,
     vvtop: v?.offsetTop ?? NaN,
-    shell: end(doc.querySelector('#root > div')),
+    shell: end(doc.querySelector('[data-testid="tab-shell"]') ?? doc.querySelector('#root > div')),
     panes: end(doc.querySelector('[data-testid="panes"]')),
     top: frame?.getBoundingClientRect().top ?? NaN,
     end: end(frame),
@@ -55,8 +55,9 @@ export function keyboardReadoutText(seen: ReadonlyMap<string, Seen>, win: Window
   ].join('\n');
 }
 
-export function keyboardReadout(win: Window = window): void {
-  if (!readoutAsked(win.location.search)) return;
+// The pop-out tab reads the ask before its address becomes /, and passes it.
+export function keyboardReadout(win: Window = window, asked = readoutAsked(win.location.search)): void {
+  if (!asked) return;
   const out = win.document.createElement('pre');
   out.dataset.testid = 'keyboard-readout';
   out.style.cssText = [

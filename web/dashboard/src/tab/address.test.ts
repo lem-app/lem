@@ -39,6 +39,19 @@ describe('the tab address', () => {
     expect(readAddress(at('/?x=1'))).toEqual({ kind: 'deep', path: '/?x=1' });
   });
 
+  it("never takes the keyboard readout's ask for part of an app's path", () => {
+    expect(readAddress(at('/?readout=keyboard'))).toEqual({ kind: 'front' });
+    expect(readAddress(at('/d/abc?readout=keyboard&from=now-1h'))).toEqual({
+      kind: 'deep',
+      path: '/d/abc?from=now-1h',
+    });
+    expect(readAddress(at('/d/abc?from=now-1h&readout=keyboard'))).toEqual({
+      kind: 'deep',
+      path: '/d/abc?from=now-1h',
+    });
+    expect(readAddress(at('/?readout=other'))).toEqual({ kind: 'deep', path: '/?readout=other' });
+  });
+
   it('opens / with a fragment alone as the front page, with no interstitial', () => {
     expect(readAddress(at('/#only-a-fragment'))).toEqual({ kind: 'front' });
     expect(readAddress(at('/#'))).toEqual({ kind: 'front' });
