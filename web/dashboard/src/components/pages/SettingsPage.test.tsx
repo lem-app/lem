@@ -54,6 +54,7 @@ function renderWith({
   staging = false,
   disconnectIdentity = async () => {},
   fresh = true,
+  agentView = false,
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
@@ -63,6 +64,7 @@ function renderWith({
   staging?: boolean;
   disconnectIdentity?: (provider: string) => Promise<void>;
   fresh?: boolean;
+  agentView?: boolean;
 } = {}) {
   const lem = {
     api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
@@ -82,6 +84,7 @@ function renderWith({
       },
       tenant: { id: 't_1', name: 'Ada' },
       step_up_fresh: fresh,
+      ...(agentView ? { agent_view: true } : {}),
     },
     signOut,
     signOutEverywhere,
@@ -166,7 +169,7 @@ describe('Settings & security', () => {
   it('Notifications: the browser is asked only as the switch is pressed, never as the page opens', async () => {
     const api = fakeApi('default', []);
     Object.assign(notifierFor('u_1'), { api });
-    renderWith();
+    renderWith({ agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     const sw = within(section).getByRole('switch', { name: 'Browser notifications' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
@@ -183,10 +186,21 @@ describe('Settings & security', () => {
 
   it('Notifications: where the browser has none for the page, it says so and offers no switch', () => {
     Object.assign(notifierFor('u_1'), { api: null });
-    renderWith();
+    renderWith({ agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     expect(within(section).queryByRole('switch')).toBeNull();
     expect(within(section).getByText(NO_NOTIFICATIONS)).toBeTruthy();
+  });
+
+  it('Notifications: shown only to an account with the Agent view, the one source of notifications', () => {
+    Object.assign(notifierFor('u_1'), { api: fakeApi('default', []) });
+    renderWith();
+    expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Browser notifications' })).toBeNull();
+    cleanup();
+    renderWith({ agentView: true });
+    const section = screen.getByRole('region', { name: 'Notifications' });
+    expect(within(section).getByRole('switch', { name: 'Browser notifications' })).toBeTruthy();
   });
 
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {
