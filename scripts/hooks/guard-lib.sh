@@ -375,8 +375,10 @@ guard_main() {
     exit 0
   fi
   local input cmd cwd
-  # Builtins only: a missing cat must not read as an empty command.
-  input="$(</dev/stdin)" || guard_broken "the hook's input could not be read"
+  # cat reads the open descriptor; bash's $(<file) opens /dev/stdin by its path,
+  # which fails where the input is a socket. A missing cat fails here too: it
+  # never reads as an empty command, which would be allowed.
+  input="$(cat)" || guard_broken "the hook's input could not be read"
   cmd="$(printf '%s' "$input" | awk -v WANT=command "$JSON_AWK")" || guard_broken "awk failed or is missing"
   [[ "$cmd" == *$'\035' ]] || guard_broken "awk stopped before the end"
   cmd="${cmd%$'\035'}"
