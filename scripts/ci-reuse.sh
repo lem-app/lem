@@ -37,10 +37,17 @@ jobs_of() {
     installer) printf '%s\n' 'installer / installer verdict' ;;
     macos) printf '%s\n' 'macos / darwin unit tests (macos-15 arm64)' ;;
     macos_installer) printf '%s\n' 'macos-installer / macos-installer verdict' ;;
-    # Never reused on main: main's own run of these is evidence the queue's
-    # is not (Firefox and WebKit, the full-size transfers). Only a release
-    # candidate takes the queue's run of them.
-    e2e) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' 'e2e / e2e verdict' ;;
+    # Main reuses it only when the queue ran every lane, Firefox and WebKit
+    # included (e2e.yml's matrix; the harness tests compare). A release
+    # candidate takes the queue's verdict alone, as it always has.
+    e2e)
+      if [ "${CANDIDATE:-0}" != 1 ]; then
+        printf 'e2e / e2e (%s)\n' 'chromium:1/6' 'chromium:2/6' 'chromium:3/6' 'chromium:4/6' 'chromium:5/6' 'chromium:6/6' \
+          'probe:1/4' 'probe:2/4' 'probe:3/4 probe:4/4' 'samesite:1/3' 'samesite:2/3 allowance' 'samesite:3/3' 'cut' \
+          'firefox:1/3 webkit:1/3' 'firefox:2/3 webkit:2/3' 'firefox:3/3 webkit:3/3'
+      fi
+      printf '%s\n' 'e2e / e2e verdict' ;;
+    # Never reused on main: only a release candidate takes the queue's run.
     dashboard) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' dashboard ;;
     license-headers) [ "${CANDIDATE:-0}" = 1 ] && printf '%s\n' license-headers ;;
     *) return 1 ;;
@@ -48,8 +55,8 @@ jobs_of() {
 }
 
 if ! jobs_of "$SUITE" >/dev/null || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "usage: REPO=<owner/name> scripts/ci-reuse.sh [--candidate] <runtime|go|bundle|installer|macos|macos_installer> <40-hex sha>" >&2
-  echo "       (--candidate also takes e2e, dashboard and license-headers)" >&2
+  echo "usage: REPO=<owner/name> scripts/ci-reuse.sh [--candidate] <runtime|go|bundle|installer|macos|macos_installer|e2e> <40-hex sha>" >&2
+  echo "       (--candidate also takes dashboard and license-headers)" >&2
   exit 2
 fi
 

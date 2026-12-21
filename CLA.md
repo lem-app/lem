@@ -95,4 +95,4 @@ title, and interest in and to Your Contributions.
    that would make these representations inaccurate in any respect.
 
 Questions about this agreement, including Contributions your employer has rights to (section
-4): **blake@lem.gg**.
+4): **licensing@lem.gg**.

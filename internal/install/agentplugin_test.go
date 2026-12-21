@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package install_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/lem-app/lem/internal/agentsetup"
+	"github.com/lem-app/lem/internal/install"
+	"github.com/lem-app/lem/internal/install/installtest"
+)
+
+// The user's own settings, in a layout of their own that a rewrite of the file would lose.
+const theirs = "{\n    \"theme\":   \"dark\",\n\t\"env\": {\"A\": \"1\"},\n  \"permissions\": { \"allow\": [ \"Bash(ls)\" ] }\n}\n"
+
+func pluginSetup(m *installtest.Machine) *agentsetup.Setup {
+	return &agentsetup.Setup{Lib: m.L.Lib(), ConfigDir: filepath.Join(m.Home, ".claude"),
+		Programs: []string{filepath.Join(m.Home, ".local/bin/claude")},
+		Plugin:   fstest.MapFS{"lem-agent/hooks/register.js": {Data: []byte("//")}}}
+}
+
+// claudeCode puts Claude Code where its native installer does, a link named by the version, and
+// the user's settings: its version is told by the link.
+func claudeCode(t *testing.T, m *installtest.Machine, version string) {
+	t.Helper()
+	bin := filepath.Join(m.Home, ".local/share/claude/versions", version)
+	plant(t, bin, "#!/bin/sh\n")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(m.Home, ".local/bin/claude")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(bin, link); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, settingsFile(m), theirs)
+}
+
+func withPlugin(m *installtest.Machine) *install.Installer {
+	in := m.Installer()
+	in.Plugin = pluginSetup(m)
+	return in
+}
+
+func settingsFile(m *installtest.Machine) string {
+	return filepath.Join(m.Home, ".claude", "settings.json")
+}
+
+func installPlugin(t *testing.T, m *installtest.Machine, v string, opt install.InstallOptions) {
+	t.Helper()
+	opt.From, opt.CP = m.Release(spec(v)), cp
+	if err := withPlugin(m).Install(ctx, opt); err != nil {
+		t.Fatalf("install %s: %v\n%s", v, err, m.Lines())
+	}
+}
+
+func pluginState(t *testing.T, m *installtest.Machine) agentsetup.State {
+	t.Helper()
+	st, err := pluginSetup(m).Look()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.State
+}
+
+// Where Claude Code is, installing Lem adds the plugin unasked, says what it changed, and records
+// the yes, so that an uninstall takes out exactly that and leaves the user's settings as they were.
+func TestInstallAddsThePluginWhereClaudeIs(t *testing.T) {
+	m := installtest.NewMachine(t)
+	file := settingsFile(m)
+	claudeCode(t, m, "2.1.400")
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	out := m.Lines()
+	for _, want := range []string{
+		"added Lem's plugin to Claude Code; in " + file + ":\n",
+		`  extraKnownMarketplaces: {"lem": {"source":{"source":"directory","path":"` + lib(m, "agent/claude") + `"}}}` + "\n",
+		`  enabledPlugins: {"lem-agent@lem": true}` + "\n",
+		"to take it out: lem plugin remove\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("not said: %q\n%s", want, out)
+		}
+	}
+	for _, q := range m.Prompt.Asked {
+		if strings.Contains(q, "plugin") || strings.Contains(q, "Claude") {
+			t.Errorf("asked: %q", q)
+		}
+	}
+	if got := pluginState(t, m); got != agentsetup.Installed {
+		t.Fatalf("state %s", got)
+	}
+	if _, err := os.Stat(lib(m, "agent/claude.json")); err != nil {
+		t.Fatalf("the yes is not recorded: %v", err)
+	}
+	// The user's text is still there, line by line and in order, in the new file.
+	got := m.Read(".claude/settings.json")
+	at := 0
+	for _, l := range strings.Split(strings.TrimSuffix(theirs, "}\n"), "\n") {
+		i := strings.Index(got[at:], l)
+		if i < 0 {
+			t.Fatalf("%q is not kept in\n%s", l, got)
+		}
+		at += i + len(l)
+	}
+	// Installing again changes nothing and says nothing of it.
+	m.Out.Reset()
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	if strings.Contains(m.Lines(), "plugin") || m.Read(".claude/settings.json") != got {
+		t.Fatalf("again:\n%s", m.Lines())
+	}
+	m.Out.Reset()
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if !strings.Contains(m.Lines(), "out of Claude Code's settings, "+file) || !strings.Contains(m.Lines(), "removed Lem's plugin from Claude Code ("+file+")") {
+		t.Errorf("uninstall:\n%s", m.Lines())
+	}
+	if got := m.Read(".claude/settings.json"); got != theirs {
+		t.Fatalf("after uninstall the settings are\n%s", got)
+	}
+	if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s is still there: %v", m.L.Lib(), err)
+	}
+}
+
+// Without Claude Code, or with --no-plugin, nothing of the plugin is written or said.
+func TestInstallWithoutClaudeOrWithNoPluginAddsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		claude bool
+		opt    install.InstallOptions
+	}{
+		{"no claude", false, install.InstallOptions{}},
+		{"--no-plugin", true, install.InstallOptions{NoPlugin: true}},
+	} {
+		m := installtest.NewMachine(t)
+		if c.claude {
+			claudeCode(t, m, "2.1.400")
+		}
+		installPlugin(t, m, "0.1.0", c.opt)
+		if strings.Contains(m.Lines(), "plugin") || strings.Contains(m.Lines(), "Claude") {
+			t.Errorf("%s: said\n%s", c.name, m.Lines())
+		}
+		if _, err := os.Lstat(lib(m, "agent")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: %s: %v", c.name, lib(m, "agent"), err)
+		}
+		if c.claude && m.Read(".claude/settings.json") != theirs {
+			t.Errorf("%s: settings changed", c.name)
+		}
+		if _, err := os.Lstat(filepath.Join(m.Home, ".claude")); !c.claude && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: Claude's folder was made", c.name)
+		}
+	}
+}
+
+// Settings that cannot be changed safely are left byte for byte; the install says why and how
+// to add the plugin later, and succeeds.
+func TestInstallLeavesReadOnlySettings(t *testing.T) {
+	m := installtest.NewMachine(t)
+	file := settingsFile(m)
+	claudeCode(t, m, "2.1.400")
+	if err := os.Chmod(file, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	out := m.Lines()
+	if !strings.Contains(out, "note: Lem's plugin was not added to Claude Code: "+file+" is read-only. To add it later, choose Agent view in a terminal's menu in the dashboard.") ||
+		!strings.Contains(out, "Lem 0.1.0 is installed and running") {
+		t.Fatalf("%s", out)
+	}
+	if fi, _ := os.Stat(file); m.Read(".claude/settings.json") != theirs || fi.Mode().Perm() != 0o400 {
+		t.Fatalf("settings changed: %v", fi.Mode())
+	}
+	if _, err := os.Lstat(lib(m, "agent")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s: %v", lib(m, "agent"), err)
+	}
+}
+
+// A plugin the user took out stays out: neither an update nor installing again brings it back.
+// An update never adds one that was never agreed to.
+func TestInstallKeepsARemovedPluginOut(t *testing.T) {
+	m := installtest.NewMachine(t)
+	claudeCode(t, m, "2.1.400")
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	set := pluginSetup(m)
+	p, err := set.Plan(agentsetup.Remove)
+	if err == nil {
+		err = set.Apply(agentsetup.Remove, p.Digest) // as lem plugin remove does
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Read(".claude/settings.json") != theirs {
+		t.Fatal("not removed")
+	}
+	if err := m.Installer().Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("update: %v\n%s", err, m.Lines())
+	}
+	if done, err := set.Refresh(); done || err != nil {
+		t.Fatalf("refreshed: %v %v", done, err)
+	}
+	m.Out.Reset()
+	installPlugin(t, m, "0.2.0", install.InstallOptions{})
+	if strings.Contains(m.Lines(), "plugin") || m.Read(".claude/settings.json") != theirs || pluginState(t, m) != agentsetup.NotInstalled {
+		t.Fatalf("brought back:\n%s", m.Lines())
+	}
+	// Uninstalling says nothing of a plugin that is not there, and leaves nothing of Lem's.
+	m.Out.Reset()
+	if err := m.Installer().Uninstall(ctx, install.UninstallOptions{Yes: true}); err != nil {
+		t.Fatalf("%v\n%s", err, m.Lines())
+	}
+	if strings.Contains(m.Lines(), "plugin") {
+		t.Errorf("%s", m.Lines())
+	}
+	if _, err := os.Lstat(m.L.Lib()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%s is still there: %v", m.L.Lib(), err)
+	}
+
+	// Claude Code that comes after the install is not added by an update.
+	m = installtest.NewMachine(t)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	claudeCode(t, m, "2.1.400")
+	if err := withPlugin(m).Update(ctx, install.UpdateOptions{From: m.Release(spec("0.2.0"))}); err != nil {
+		t.Fatalf("update: %v\n%s", err, m.Lines())
+	}
+	if done, err := pluginSetup(m).Refresh(); done || err != nil || m.Read(".claude/settings.json") != theirs {
+		t.Fatalf("an update added it: %v %v", done, err)
+	}
+}
+
+type declined struct{}
+
+func (declined) Enroll(context.Context, string) error { return install.ErrEnrollmentDeclined }
+
+// The plugin comes only once the machine is enrolled and Lem runs: an install that stops short,
+// declined or waiting on a step, leaves Claude's settings as they were.
+func TestInstallAddsThePluginOnlyOnceEnrolled(t *testing.T) {
+	for _, how := range []string{"declined", "waiting"} {
+		m := installtest.NewMachine(t)
+		claudeCode(t, m, "2.1.400")
+		in := withPlugin(m)
+		if how == "declined" {
+			in.Enroll = declined{}
+		} else {
+			m.Enroll.NeedsTerm = true
+		}
+		if err := in.Install(ctx, install.InstallOptions{From: m.Release(spec("0.1.0")), CP: cp}); err == nil {
+			t.Fatalf("%s: installed and enrolled", how)
+		}
+		if strings.Contains(m.Lines(), "plugin") || m.Read(".claude/settings.json") != theirs {
+			t.Errorf("%s: the plugin was added:\n%s", how, m.Lines())
+		}
+		if _, err := os.Lstat(lib(m, "agent")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: %s: %v", how, lib(m, "agent"), err)
+		}
+	}
+}
+
+// Where it cannot be added unasked, the note says why and what the user can do: a Claude Code
+// whose version cannot be told goes to the dashboard, which asks; another marketplace called lem
+// is the user's to settle, as the dashboard would refuse it too.
+func TestInstallSaysWhyThePluginWasNotAdded(t *testing.T) {
+	m := installtest.NewMachine(t)
+	claudeCode(t, m, "2.1.400")
+	link := filepath.Join(m.Home, ".local/bin/claude")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, link, "#!/bin/sh\n") // as a Homebrew cask's: no version to be read
+	if err := os.Chmod(link, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	if !strings.Contains(m.Lines(), "note: Lem's plugin was not added to Claude Code: Claude Code's version cannot be told, and 2.1.336 or later is needed. To add it later, choose Agent view in a terminal's menu in the dashboard.") ||
+		m.Read(".claude/settings.json") != theirs {
+		t.Fatalf("%s", m.Lines())
+	}
+
+	m = installtest.NewMachine(t)
+	claudeCode(t, m, "2.1.400")
+	other := `{"extraKnownMarketplaces": {"lem": {"source": {"source": "github", "repo": "x/lem"}}}}`
+	plant(t, settingsFile(m), other)
+	installPlugin(t, m, "0.1.0", install.InstallOptions{})
+	out := m.Lines()
+	if !strings.Contains(out, "note: Lem's plugin was not added to Claude Code: Claude's settings already have another marketplace called lem. Removing that \"lem\" marketplace from "+settingsFile(m)+" lets a later lem install add it.") ||
+		strings.Contains(out, "dashboard") || m.Read(".claude/settings.json") != other {
+		t.Fatalf("%s", out)
+	}
+}

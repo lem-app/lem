@@ -138,7 +138,7 @@ version to users over a network, or distribute it, you must publish your changes
 licence.
 
 - [License FAQ](./AGPL-FAQ.md) · [Full license text](./LICENSE) · [Notice](./NOTICE)
-- Commercial licensing: **blake@lem.gg**
+- Commercial licensing: **licensing@lem.gg**
 
 ## Release key
 

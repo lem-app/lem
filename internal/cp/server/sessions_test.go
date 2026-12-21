@@ -14,6 +14,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/cptest"
+	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -104,7 +105,10 @@ func TestLogoutAllChecks(t *testing.T) {
 	h := cptest.New(t)
 	a1, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	a2, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	ag, _, _ := signedIn(t, h, "gh", cptest.AliceGH.Login)
+	// A separate account of hers: a GitHub account whose address no other account has.
+	h.GitHub.AddUser(oidctest.GitHubUser{ID: 4242, Login: "alice-other",
+		Emails: []oidctest.GitHubEmail{{Email: "alice@other.example.test", Primary: true, Verified: true}}})
+	ag, _, _ := signedIn(t, h, "gh", "alice-other")
 	bob, _, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
 	for name, hdr := range map[string]http.Header{
 		"no Origin":    {},

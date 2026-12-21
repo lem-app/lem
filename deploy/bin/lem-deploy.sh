@@ -178,20 +178,37 @@ lem_api_all() {
 }
 lem_api_expire() { find "$LEM_DEPLOY_DIR/http" -type f -mtime +7 -delete 2>/dev/null || true; }
 
-LEM_JQ_RUNS='.workflow_runs[] | [.path, (.check_suite_id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha, (.run_attempt // "-" | tostring)] | @tsv'
-LEM_JQ_CHECKS='.check_runs[] | [(.check_suite.id | tostring), .name, (.conclusion // "-"), (.id | tostring)] | @tsv'
+LEM_JQ_RUNS='.workflow_runs[] | [.path, (.id | tostring), .status, (.conclusion // "-"), .created_at, .event, .head_sha, (.run_attempt // "-" | tostring)] | @tsv'
+
+# lem_run_jobs RUN_ID: the run's own jobs, every attempt, as
+# name<TAB>conclusion<TAB>id. A check run made through the API is not one.
+lem_run_jobs() {
+  [[ "$1" =~ ^[0-9]+$ ]] || return 1
+  lem_api_all "repos/$LEM_REPO/actions/runs/$1/jobs?filter=all&per_page=100" '.jobs[] | [.name, (.conclusion // "-"), (.id | tostring)] | @tsv'
+}
 
 lem_commit_green() {
-  local jobs rc=0
-  jobs="$(mktemp)"
-  if ! lem_api_all "repos/$LEM_REPO/commits/$1/check-runs?per_page=100&filter=all" "$LEM_JQ_CHECKS" >"$jobs"; then
-    rm -f "$jobs"
-    echo "could not read the jobs on $1"
-    return 2
-  fi
-  LEM_GREEN_JOBS="$jobs" lem_green_judge "$1" "$2" lem_green_jobs_file 2>&1 || rc=$?
-  rm -f "$jobs"
+  local rc=0
+  lem_green_judge "$1" "$2" lem_run_jobs 2>&1 || rc=$?
   return "$rc"
+}
+
+# lem_commit_staging SHA RUNS QUEUE MAIN: staging's rule: when QUEUE is 1,
+# the merge queue's proof (lem_green_queue, from publish-main.yml's run
+# alone); else, when MAIN is 1, main's (lem_commit_green). Prints the
+# reasons. Exit 0: deployable; 1: not; 2: a failed fetch.
+lem_commit_staging() {
+  local rc=0
+  if [ "$3" = 1 ]; then
+    lem_green_queue "$1" "$2" lem_run_jobs 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+      echo "the merge queue's run of $1 proved every suite"
+      return 0
+    fi
+    [ "$rc" = 1 ] || return "$rc"
+  fi
+  [ "$4" = 1 ] || return 1
+  lem_commit_green "$1" "$2"
 }
 
 # A bare clone of main's commits only (no trees): whether a commit is on main

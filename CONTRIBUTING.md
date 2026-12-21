@@ -21,7 +21,7 @@ someone to take. Say on the issue that you are working on it.
 Before we can merge your first pull request, you sign the [Lem CLA](./CLA.md), once.
 
 **Why.** Lem is AGPL-3.0-or-later, and is also offered under commercial licences
-([blake@lem.gg](mailto:blake@lem.gg)). That is only possible if the maintainer can license the
+([licensing@lem.gg](mailto:licensing@lem.gg)). That is only possible if the maintainer can license the
 whole codebase, your contributions included.
 
 **How.** When you open your first pull request, [CLA Assistant](https://cla-assistant.io) comments
@@ -30,7 +30,7 @@ and your later pull requests pass without asking again. CLA Assistant checks
 every commit author on the pull request, so the commit email must belong to your GitHub account
 (set it in GitHub's email settings or with `git config user.email`). If you contribute on behalf
 of your employer, or your employer owns what you write, check with them first and email
-blake@lem.gg if you have questions.
+licensing@lem.gg if you have questions.
 
 ## Development setup
 
@@ -66,4 +66,4 @@ Keep a pull request to one change, and update the docs it affects in it.
 ## Code of conduct
 
 Everyone taking part in Lem follows the [Code of Conduct](./CODE_OF_CONDUCT.md) (Contributor
-Covenant 2.1). Report problems to **blake@lem.gg**.
+Covenant 2.1). Report problems to **conduct@lem.gg**.

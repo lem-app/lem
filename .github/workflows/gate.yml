@@ -498,6 +498,9 @@ jobs:
   e2e:
     needs: plan
     if: needs.plan.outputs.e2e_cp == 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/e2e.yml
     with:
       tier: ${{ needs.plan.outputs.tier }}

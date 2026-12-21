@@ -7,6 +7,7 @@
 #
 #   scripts/ci-full-green.sh <sha> [<tag>]   # REPO=<owner/name>, GH_TOKEN for gh
 #   scripts/ci-full-green.sh --want          # the table below
+#   scripts/ci-full-green.sh --candidate-suites
 #
 # Only runs from main's own triggers count, never a pull request's. A suite
 # main skipped because the queue ran it counts only if ci-reuse.sh, run here,
@@ -29,7 +30,7 @@ REUSE="${REUSE:-$(dirname "$0")/ci-reuse.sh}"
 want() {
   cat <<'WANT'
 runtime-e2e.yml|runtime|runtime-e2e verdict
-e2e.yml|-|e2e verdict
+e2e.yml|e2e|e2e verdict
 go.yml|go|go verdict
 bundle.yml|bundle|bundle verdict
 installer.yml|installer|installer verdict
@@ -57,6 +58,12 @@ candidate_suite() {
 }
 
 [ "${1:-}" = --want ] && { want; exit 0; }
+# Each workflow and the queue's suite that proves it for a candidate
+# (scripts/ci-queue-proof.sh asks the same of the queue for staging).
+if [ "${1:-}" = --candidate-suites ]; then
+  want | while IFS='|' read -r wf _; do echo "$wf|$(candidate_suite "$wf")"; done
+  exit 0
+fi
 SHA="${1:-}"
 TAG="${2:-}"
 candidate=0
@@ -154,6 +161,9 @@ while IFS='|' read -r wf suite jobs; do
     missing=1
   }
   [ "$suite" != - ] || { refuse "never reused: main must run it"; continue; }
+  # The queue never runs e2e's full sizes: no proof of it stands for them.
+  full="$(printf '%s\n' "${skips[@]}" | grep -m1 '^e2e full size ' || true)"
+  [ -z "$full" ] || { refuse "\"$full\" skipped: the full sizes are main's to run"; continue; }
   # Each listed job it lacks skipped (a verdict never counts skipped)...
   skipped=1
   for j in "${short[@]}"; do

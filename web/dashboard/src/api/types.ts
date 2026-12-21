@@ -108,6 +108,7 @@ export interface SessionListResponse {
   sessions: SessionInfo[];
   machine_changes?: MachineNotice[];
   machine_changes_more?: boolean;
+  connected?: string[];
 }
 
 export interface SessionInfo {

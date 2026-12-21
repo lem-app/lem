@@ -296,7 +296,7 @@ cr_base
 fxdrop "repos/$CR_REPO/actions/runs/101"
 check "ci-reuse: an API error (no run record): runs" unproven go
 usage() { PATH="$CR/bin:$PATH" REPO="$CR_REPO" bash scripts/ci-reuse.sh "$@" >/dev/null 2>&1; [ $? = 2 ]; }
-check "ci-reuse: an unknown suite is a usage error" usage e2e "$CR_SHA"
+check "ci-reuse: a candidate-only suite without --candidate is a usage error" usage dashboard "$CR_SHA"
 check "ci-reuse: a short sha is a usage error" usage go 1111111
 check "ci-paths: ci-reuse.sh itself runs everything" is_all scripts/ci-reuse.sh
 check "ci-paths: ci-full-green.sh itself runs everything" is_all scripts/ci-full-green.sh
@@ -361,7 +361,29 @@ check "full-green: macos (its one job named) skipped on main, proven: passes" gr
 check "full-green: ... and not proven: refused" not unproven_full
 fg_base
 fg_suite e2e.yml skipped
-check "full-green: e2e (never reused) skipped, its verdict green: refused, whatever the proof" not green_full
+check "full-green: e2e skipped on main (its verdict green), proven in the merge queue: passes" green_full
+check "full-green: ... and not proven: refused" not unproven_full
+# e2e.yml on main: the lanes skipped for the queue's proof and the full-size
+# tests run, or the lanes run at the full size and e2e-full a no-op.
+fg_e2e() { # lanes' conclusion, full-size jobs' conclusion
+  { printf 'e2e verdict\tsuccess\nreuse / tested on its pull request? (e2e)\tsuccess\n'
+    printf 'e2e (%s)\t%s\n' chromium:1/6 "$1" cut "$1"
+    printf 'e2e full size (%s)\t%s\n' chromium "$2" 'probe samesite' "$2"; } | fg_rows "$(fg_id e2e.yml)"
+}
+fg_base
+fg_e2e skipped success
+check "full-green: e2e's lanes skipped, its full-size tests green, proven in the merge queue: passes" green_full
+check "full-green: ... and not proven: refused" not unproven_full
+fg_e2e success success
+check "full-green: e2e's lanes run on main, the full-size job green: passes with no proof" unproven_full
+fg_e2e skipped skipped
+check "full-green: e2e's full-size tests skipped beside its lanes (its verdict green): refused, though proven" not green_full
+fg_e2e success skipped
+check "full-green: e2e's full-size tests skipped, its lanes green (its verdict green): refused, though proven" not green_full
+fg_e2e skipped failure
+check "full-green: e2e's full-size tests red beside its lanes skipped: refused, though proven" not green_full
+fg_e2e skipped -
+check "full-green: e2e's full-size job with no conclusion (not run): refused, though proven" not green_full
 fg_base
 fg_suite go.yml success failure
 check "full-green: go's verdict failed, every shard green: refused" not green_full
@@ -441,8 +463,8 @@ fg_base
 fg_mskip "$RT_TPL" skipped "reuse / tested on its pull request? (go)${FT}success"
 check "full-green: a matrix skipped whole beside another suite's reuse job: refused, though proven" not green_full
 fg_base
-printf '%s\n' 'e2e (${{ matrix.lanes }})'"${FT}skipped" "e2e verdict${FT}success" | fg_rows "$(fg_id e2e.yml)"
-check "full-green: e2e.yml's matrix skipped whole (never reused): refused, whatever the proof" not green_full
+printf '%s\n' 'e2e (${{ matrix.lanes }})'"${FT}skipped" 'e2e full size (${{ matrix.lanes }})'"${FT}skipped" "e2e verdict${FT}success" "reuse / tested on its pull request? (e2e)${FT}success" | fg_rows "$(fg_id e2e.yml)"
+check "full-green: e2e.yml's full-size matrix skipped whole: refused, though proven" not green_full
 fg_base
 { fg_wf go.yml | sed "s/\$/${FT}success/"; fg_shards go.yml | sed "s/\$/${FT}skipped/"; } | fg_rows "$(fg_id go.yml)"
 check "full-green: go skipped with no reuse job: refused, though proven" not green_full
@@ -450,20 +472,31 @@ check "full-green: go skipped with no reuse job: refused, though proven" not gre
 # In the reused workflows and gate.yml's runtime job, nothing may depend on
 # the event outside this allowlist: the reuse job's own `if`, runtime-e2e's
 # Chromium exclusion on a pull request and in the queue (gate.yml's runtime
-# job runs those specs there), RT_ALL_ENGINES, the queue's liveness check,
-# and runtime-e2e's retried-pass step: the queue and a push to main must
-# judge alike, so the result main reuses was judged as main judges.
+# job runs those specs there), e2e's lanes excluded by the gate's plan (main
+# reuses only a run of every lane), RT_ALL_ENGINES, the queue's liveness
+# check, and the retried-pass steps: the queue and a push to main must
+# judge alike, so the result main reuses was judged as main judges. Only
+# e2e's full sizes differ, as written: main's lanes run them, or, when main
+# reuses the queue's lanes, its e2e-full job runs them alone.
+E2E_SIZE="$(cat <<'SIZE'
+          E2E_FULL: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && '1' || '' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+          E2E_FULL: "1"
+          E2E_FULL_ONLY: "1"
+          EVENT: ${{ github.event_name }}
+SIZE
+)"
 event_free() { # the workflows directory
   local d="$1" f bad=0 body
-  for f in runtime-e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
+  for f in runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml gate.yml; do
     [ -f "$d/$f" ] || return 1
     if [ "$f" = gate.yml ]; then
       body="$(awk '/^  runtime:$/ {p = 1; print; next} p && /^  [a-z]/ {p = 0} p' "$d/$f")"
       [ -n "$body" ] || return 1
     else
       body="$(cat "$d/$f")"
-      # runtime-e2e's decision step, alone: its own lines, from its id to its run.
-      if [ "$f" = runtime-e2e.yml ]; then
+      # The decision step, alone: its own lines, from its id to its run.
+      if [ "$f" = runtime-e2e.yml ] || [ "$f" = e2e.yml ]; then
         body="$(awk -v want='        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' '
           /^        id: retried$/ {s = 1; next}
           s && /^        run: / {s = 0; if ($0 != want) print "a decision step that is not retried-pass.sh: github.event"; next}
@@ -480,7 +513,8 @@ event_free() { # the workflows directory
       grep -E 'github\.(event|ref|base_ref|head_ref)|GITHUB_(EVENT|REF|BASE_REF|HEAD_REF)|E2E_FULL|RT_ALL_ENGINES|inputs\.' |
       grep -vxF "    if: github.event_name == 'push'" |
       grep -vxF "        exclude: \${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[{\"part\":\"chromium 1/5\"},{\"part\":\"chromium 2/5\"},{\"part\":\"chromium 3/5\"},{\"part\":\"chromium 4/5\"},{\"part\":\"chromium 5/5\"}]' || '[]') }}" |
-      grep -vxF '          RT_ALL_ENGINES: "1"' | grep -q . && bad=1
+      grep -vxF "        exclude: \${{ fromJSON(inputs.tier == 'fast' && '[{\"lanes\":\"probe:1/4\"},{\"lanes\":\"probe:2/4\"},{\"lanes\":\"probe:3/4 probe:4/4\"},{\"lanes\":\"samesite:1/3\"},{\"lanes\":\"samesite:2/3 allowance\"},{\"lanes\":\"samesite:3/3\"},{\"lanes\":\"cut\"},{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !inputs.all_engines && '[{\"lanes\":\"firefox:1/3 webkit:1/3\"},{\"lanes\":\"firefox:2/3 webkit:2/3\"},{\"lanes\":\"firefox:3/3 webkit:3/3\"}]' || '[]') }}" |
+      grep -vxF '          RT_ALL_ENGINES: "1"' | { if [ "$f" = e2e.yml ]; then grep -vxF "$E2E_SIZE"; else cat; fi; } | grep -q . && bad=1
   done
   [ "$bad" = 0 ]
 }
@@ -504,4 +538,8 @@ plant runtime-e2e.yml '          WHAT: ${{ matrix.part }}' '          REF: ${{ g
 check "reused suites: another step reading the ref fails the guard" not event_free "$WFT"
 plant macos.yml '    steps:' '      - run: test "$GITHUB_EVENT_NAME" = push || exit 0'
 check "reused suites: a step reading GITHUB_EVENT_NAME in macos.yml fails the guard" not event_free "$WFT"
+plant e2e.yml '          E2E_LANES: ${{ matrix.lanes }}' "          E2E_SMALL: \${{ github.event_name == 'merge_group' && '1' || '' }}"
+check "reused suites: another event-dependent value in e2e.yml fails the guard" not event_free "$WFT"
+plant go.yml '    steps:' '      - env: { E2E_FULL_ONLY: "1" }'
+check "reused suites: e2e's full-size lines in go.yml fail the guard" not event_free "$WFT"
 

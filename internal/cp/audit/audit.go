@@ -71,6 +71,11 @@ const (
 	ShareInvitationRefused Type = "share.invitation_refused"
 	TabOpened              Type = "tab.opened"
 	TabExchangeRefused     Type = "tab.exchange_refused"
+
+	// The reason is the provider's slug; never an email.
+	IdentityLinked     Type = "identity.linked"
+	IdentityUnlinked   Type = "identity.unlinked"
+	IdentityLinkFailed Type = "identity.link_failed"
 )
 
 // Any account at a provider can cause one, so the oldest go.
@@ -90,6 +95,7 @@ var known = map[Type]bool{
 	ShareInvited: true, ShareAccepted: true, ShareDeclined: true, ShareCancelled: true, ShareGranted: true,
 	ShareRevoked: true, ShareLeft: true, ShareExpired: true, ShareEnded: true, ShareConnected: true,
 	ShareInvitationRefused: true, ShareUpdated: true, TabOpened: true, TabExchangeRefused: true,
+	IdentityLinked: true, IdentityUnlinked: true, IdentityLinkFailed: true,
 }
 
 func Known(t Type) bool { return known[t] }

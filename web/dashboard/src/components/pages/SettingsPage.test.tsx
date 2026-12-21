@@ -7,10 +7,11 @@ import { LemContext, type Lem } from '@/app-context';
 import { DialogsContext, type DialogRequest } from '@/components/dialogs/controller';
 import { Device } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
-import { HttpApi, type Api } from '@/api/client';
+import { HttpApi, ProblemError, type Api } from '@/api/client';
 import type { MachineNotice, RelayUsageResponse, SessionListResponse } from '@/api/types';
 import { NO_NOTIFICATIONS } from '@/components/BrowserNotifications';
 import { noticeText } from '@/components/MachineNotices';
+import { leavePage } from '@/lib/sharing';
 import { newRendererOn, RENDERER_KEY } from '@/runtime/renderer-pref';
 import { notifierFor } from '@/runtime/notify';
 import { fakeApi } from '@/test-notify';
@@ -56,6 +57,9 @@ function renderWith({
   staging = false,
   device = null as Device | null,
   open = (() => {}) as (d: DialogRequest) => void,
+  disconnectIdentity = async () => {},
+  fresh = true,
+  agentView = false,
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
@@ -65,10 +69,19 @@ function renderWith({
   staging?: boolean;
   device?: Device | null;
   open?: (d: DialogRequest) => void;
+  disconnectIdentity?: (provider: string) => Promise<void>;
+  fresh?: boolean;
+  agentView?: boolean;
 } = {}) {
   const lem = {
-    api: { sessions, relayUsage } as unknown as Api,
-    cfg: { staging },
+    api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
+    cfg: {
+      staging,
+      providers: [
+        { slug: 'google', name: 'Google' },
+        { slug: 'github', name: 'GitHub' },
+      ],
+    },
     session: {
       user: {
         id: 'u_1',
@@ -77,6 +90,8 @@ function renderWith({
         ...(email !== null ? { email } : {}),
       },
       tenant: { id: 't_1', name: 'Ada' },
+      step_up_fresh: fresh,
+      ...(agentView ? { agent_view: true } : {}),
     },
     signOut,
     signOutEverywhere,
@@ -94,10 +109,77 @@ function renderWith({
 afterEach(cleanup);
 
 describe('Settings & security', () => {
+  it('Sign-in providers: connects one not yet connected; the last one connected has no Disconnect', async () => {
+    renderWith({ sessions: async () => ({ ...LIST, connected: ['google'] }) });
+    const list = await screen.findByRole('list', { name: 'Sign-in providers' });
+    const google = within(list).getByText('Google').closest('li') as HTMLElement;
+    const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
+    expect(within(google).getByText('Connected')).toBeTruthy();
+    expect(within(google).queryByRole('button')).toBeNull();
+    expect(within(github).queryByText('Connected')).toBeNull();
+    expect(within(github).getByRole('link', { name: 'Connect' }).getAttribute('href')).toBe(
+      '/auth/link?issuer=github&return_to=%2Fsettings',
+    );
+  });
+
+  it('Sign-in providers: without a recent sign-in, Connect signs in again first and comes back here', async () => {
+    renderWith({ sessions: async () => ({ ...LIST, connected: ['google'] }), fresh: false });
+    const list = await screen.findByRole('list', { name: 'Sign-in providers' });
+    const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
+    expect(within(github).getByRole('link', { name: 'Connect' }).getAttribute('href')).toBe(
+      '/auth/step-up?return_to=%2Fsettings',
+    );
+  });
+
+  it('Sign-in providers: a disconnect that needs a recent sign-in goes to sign in again', async () => {
+    const to = vi.spyOn(leavePage, 'to').mockImplementation(() => {});
+    renderWith({
+      sessions: async () => ({ ...LIST, connected: ['google', 'github'] }),
+      disconnectIdentity: async () => {
+        throw new ProblemError({
+          type: 'about:blank',
+          title: 'Recent sign-in required',
+          status: 401,
+          code: 'reauth_required',
+        });
+      },
+    });
+    const list = await screen.findByRole('list', { name: 'Sign-in providers' });
+    const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
+    fireEvent.click(within(github).getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: 'Disconnect GitHub' })).getByRole('button', {
+        name: 'Disconnect GitHub',
+      }),
+    );
+    await waitFor(() => expect(to).toHaveBeenCalledWith('/auth/step-up?return_to=%2Fsettings'));
+    to.mockRestore();
+  });
+
+  it('Sign-in providers: disconnects only once confirmed, then reads the list again', async () => {
+    const calls: string[] = [];
+    let connected = ['google', 'github'];
+    renderWith({
+      sessions: async () => ({ ...LIST, connected }),
+      disconnectIdentity: async (p) => {
+        calls.push(p);
+        connected = ['google'];
+      },
+    });
+    const list = await screen.findByRole('list', { name: 'Sign-in providers' });
+    const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
+    fireEvent.click(within(github).getByRole('button', { name: 'Disconnect' }));
+    expect(calls).toEqual([]);
+    const ask = screen.getByRole('alertdialog', { name: 'Disconnect GitHub' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Disconnect GitHub' }));
+    await waitFor(() => expect(calls).toEqual(['github']));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull());
+  });
+
   it('Notifications: the browser is asked only as the switch is pressed, never as the page opens', async () => {
     const api = fakeApi('default', []);
     Object.assign(notifierFor('u_1'), { api });
-    renderWith();
+    renderWith({ agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     const sw = within(section).getByRole('switch', { name: 'Browser notifications' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
@@ -114,10 +196,21 @@ describe('Settings & security', () => {
 
   it('Notifications: where the browser has none for the page, it says so and offers no switch', () => {
     Object.assign(notifierFor('u_1'), { api: null });
-    renderWith();
+    renderWith({ agentView: true });
     const section = screen.getByRole('region', { name: 'Notifications' });
     expect(within(section).queryByRole('switch')).toBeNull();
     expect(within(section).getByText(NO_NOTIFICATIONS)).toBeTruthy();
+  });
+
+  it('Notifications: shown only to an account with the Agent view, the one source of notifications', () => {
+    Object.assign(notifierFor('u_1'), { api: fakeApi('default', []) });
+    renderWith();
+    expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Browser notifications' })).toBeNull();
+    cleanup();
+    renderWith({ agentView: true });
+    const section = screen.getByRole('region', { name: 'Notifications' });
+    expect(within(section).getByRole('switch', { name: 'Browser notifications' })).toBeTruthy();
   });
 
   it('signs out everywhere only after it is confirmed, and says why it failed', async () => {

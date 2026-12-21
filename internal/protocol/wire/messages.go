@@ -930,6 +930,8 @@ type SessionListResponse struct {
 	Sessions           []SessionInfo   `json:"sessions"`
 	MachineChanges     []MachineNotice `json:"machine_changes,omitempty"`
 	MachineChangesMore bool            `json:"machine_changes_more,omitempty"`
+	// The slugs of the configured providers the user can sign in with.
+	Connected []string `json:"connected,omitempty"`
 }
 
 // By its sd_ discriminator, never its sid.
@@ -942,6 +944,8 @@ type SessionInfo struct {
 }
 
 type LogoutAllRequest struct{}
+
+type IdentityDisconnectRequest struct{}
 
 type MachineListResponse struct {
 	Machines []MachineSummary `json:"machines"`

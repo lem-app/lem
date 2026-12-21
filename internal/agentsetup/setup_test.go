@@ -188,9 +188,7 @@ func TestTheUsersTextSurvives(t *testing.T) {
 				t.Fatalf("removing left\n%q\nof\n%q", got, in)
 			}
 			b.state(NotInstalled, "")
-			if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("Lem's folder still holds it: %v", err)
-			}
+			b.onlyRemoved()
 		})
 	}
 }
@@ -509,8 +507,15 @@ func TestAnothersMarketplaceStays(t *testing.T) {
 	if p := b.do(Remove); len(p.Changes) != 0 || b.read(b.file()) != theirs {
 		t.Fatalf("%v left %s", p.Changes, b.read(b.file()))
 	}
-	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Lem's own files are still there: %v", err)
+	b.onlyRemoved()
+}
+
+// onlyRemoved says that what is left in Lem's folder after a removal is the record that it was.
+func (b *box) onlyRemoved() {
+	b.t.Helper()
+	d, err := os.ReadDir(filepath.Join(b.Lib, "agent"))
+	if err != nil || len(d) != 1 || d[0].Name() != "claude.removed" {
+		b.t.Fatalf("Lem's folder holds %v: %v", d, err)
 	}
 }
 
@@ -785,5 +790,121 @@ func TestClaudesVersion(t *testing.T) {
 	b.refused(Install, CodeOldClaude)
 	if _, err := os.Stat(filepath.Join(b.home, "ran")); err == nil {
 		t.Fatal("claude was run")
+	}
+}
+
+func (b *box) addNow(want bool) {
+	b.t.Helper()
+	p, err := b.AddNow()
+	if err != nil || (p != nil) != want {
+		b.t.Fatalf("AddNow: %v %v, want a plan %v", p, err, want)
+	}
+}
+
+// Installing Lem is the yes, where Claude Code is and the user has not said otherwise: by the
+// same plan, recorded the same way, so that a removal undoes exactly it.
+func TestAddNow(t *testing.T) {
+	b := newBox(t)
+	if err := os.Remove(b.ConfigDir); err != nil {
+		t.Fatal(err)
+	}
+	program := b.claude("2.1.1000")
+	before := b.snapshot()
+	b.addNow(false)
+	b.unchanged(before)
+
+	// The program alone is Claude Code: its folder and settings are made, and go again.
+	b.Programs = []string{program}
+	b.addNow(true)
+	b.state(Installed, "")
+	if _, err := b.RemoveNow(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(b.ConfigDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Claude's folder stays: %v", err)
+	}
+	b.unchanged(before)
+
+	// A removal the user asked for is remembered; adding it again forgets that.
+	if err := os.Mkdir(b.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.write(b.file(), "{}\n")
+	b.addNow(true)
+	b.addNow(false) // there already
+	b.do(Remove)
+	before = b.snapshot()
+	b.addNow(false)
+	b.unchanged(before)
+	if b.SettingsFile() != "" {
+		t.Fatal("a removal's record is taken for the plugin")
+	}
+	b.do(Install)
+	if _, err := os.Lstat(filepath.Join(b.Lib, "agent/claude.removed")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a new yes keeps the removal: %v", err)
+	}
+	b.do(Remove)
+	b.onlyRemoved()
+	if err := b.RemoveFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(b.Lib, "agent")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Lem's folder keeps %v", err)
+	}
+}
+
+// What the user has in Claude's settings for the plugin is theirs: AddNow leaves it, and says why
+// only where it could not add the plugin it was asked for.
+func TestAddNowLeavesTheUsersChoice(t *testing.T) {
+	for _, c := range []struct {
+		name, settings string
+		code           Code
+	}{
+		{"switched off", `{"enabledPlugins": {"lem-agent@lem": false}}`, ""},
+		{"their own", `{"enabledPlugins": {"lem-agent@lem": true}}`, ""},
+		{"another lem", `{"extraKnownMarketplaces": {"lem": {"source": {"source": "github", "repo": "x/y"}}}}`, CodeConflict},
+		{"not JSON", `{ // mine` + "\n}", CodeSettingsInvalid},
+	} {
+		b := newBox(t)
+		b.Programs = []string{b.claude("2.1.1000")}
+		b.write(b.file(), c.settings)
+		before := b.snapshot()
+		p, err := b.AddNow()
+		if p != nil || CodeOf(err) != c.code && (err != nil || c.code != "") {
+			t.Errorf("%s: %v %v, want %q", c.name, p, err, c.code)
+		}
+		b.unchanged(before)
+	}
+	// Agreed to once and switched off since, in Claude: not switched on again.
+	b := newBox(t)
+	b.Programs = []string{b.claude("2.1.1000")}
+	b.write(b.file(), "{}")
+	b.addNow(true)
+	b.write(b.file(), strings.Replace(b.read(b.file()), "true", "false", 1))
+	before := b.snapshot()
+	b.addNow(false)
+	b.unchanged(before)
+	// Too old a Claude Code: said, and nothing written.
+	b = newBox(t)
+	b.write(b.file(), "{}")
+	b.Programs = []string{b.claude("2.1.335")}
+	before = b.snapshot()
+	if p, err := b.AddNow(); p != nil || CodeOf(err) != CodeOldClaude {
+		t.Fatalf("%v %v", p, err)
+	}
+	b.unchanged(before)
+	// A version that cannot be told, as a Homebrew cask's, or Claude's folder with no program
+	// found: not added unasked.
+	script := filepath.Join(b.home, "cask/claude")
+	_ = os.MkdirAll(filepath.Dir(script), 0o700)
+	b.write(script, "#!/bin/sh\n")
+	_ = os.Chmod(script, 0o755)
+	for _, programs := range [][]string{{script}, nil} {
+		b.Programs = programs
+		before = b.snapshot()
+		if p, err := b.AddNow(); p != nil || CodeOf(err) != CodeOldClaude || !strings.Contains(err.Error(), "cannot be told") {
+			t.Fatalf("%v: %v %v", programs, p, err)
+		}
+		b.unchanged(before)
 	}
 }

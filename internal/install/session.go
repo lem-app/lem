@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lem-app/lem/internal/agentsetup"
 	"github.com/lem-app/lem/internal/release"
 )
 
@@ -41,6 +42,9 @@ type Installer struct {
 
 	HTTP     *http.Client
 	Download string
+
+	// Lem's plugin for Claude Code, which an install adds where Claude Code is. Nil: none.
+	Plugin *agentsetup.Setup
 
 	hook func(step string) error
 }

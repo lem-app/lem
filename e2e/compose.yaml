@@ -169,13 +169,14 @@ services:
          {"sub":"erin","email":"bob@lem.test","email_verified":false,"name":"Erin"}]
     networks: { e2e: { ipv4_address: "${E2E_NET}.14" } }
 
-  # alice-gh's primary address is Alice's, verified: one person, two Lem
-  # accounts.
+  # alice-gh's primary address is Alice's, verified: it signs in to nothing
+  # until Alice connects it from Settings, then to her account.
   github:
     <<: *common
     image: lem-e2e/fakeoidc:${E2E_TAG:?}
     environment:
       FAKE_KIND: github
+      FAKE_OIDC_ISSUER: https://github.lem.test/login/oauth
       FAKE_OIDC_CLIENT_ID: Iv23lie2eGITHUBAPP
       FAKE_OIDC_CLIENT_SECRET: e2e-github-client-secret
       FAKE_OIDC_USERS: >-
