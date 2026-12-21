@@ -23,6 +23,7 @@ ip_ok() { # installer-test.sh, cases.sh
 check "installer parts: every section of cases.sh runs in exactly one container" ip_ok scripts/installer-test.sh "$IP_CASES"
 ip_plant() { # NAME SED FILE-OF(test|cases)
   local t=scripts/installer-test.sh c="$IP_CASES"
+  ip_ok "$t" "$c" || { bad "installer parts plant $1: the files as they are must pass first"; return; }
   sed "$2" "$([ "$3" = test ] && echo "$t" || echo "$c")" >/tmp/ip.sh
   cmp -s /tmp/ip.sh "$([ "$3" = test ] && echo "$t" || echo "$c")" && { bad "installer parts plant $1: nothing changed"; return; }
   if [ "$3" = test ]; then t=/tmp/ip.sh; else c=/tmp/ip.sh; fi
@@ -37,3 +38,5 @@ ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '     
 check "installer parts: installer.yml runs the whole script, once a distribution" ip_ci .github/workflows/installer.yml
 sed 's/installer-test.sh \${{ matrix.distro }}/installer-test.sh --bootstrap-only ${{ matrix.distro }}/' .github/workflows/installer.yml >/tmp/ip.yml
 check "installer parts guard: installer.yml running the bootstrap alone fails" eval '! ip_ci /tmp/ip.yml'
+check "installer parts: a change to cases.sh alone runs these tests on its pull request" \
+  eval 'echo e2e/installer/cases.sh >/tmp/ip.files && CI_TIER=fast scripts/ci-paths.sh --files /tmp/ip.files | grep -qx "harness=true"'
