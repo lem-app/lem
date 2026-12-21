@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MachinePin } from '@/device/store';
 import { FakeMachine, vectorDevice } from '@/test-device';
 import { ProblemError, type Api } from './client';
@@ -400,16 +400,31 @@ describe('runOperation: a lost result', () => {
 
   it('a burst of reopens sends at most one request per minGapMs', async () => {
     const h = await harness(() => []);
+    // The gap is judged on the clock the operation is given, moved here by hand: no runner is slow
+    // or fast enough to pass it early or late. Its timer and the signing run on the real clock, so
+    // what they do is waited for, with a bound, and the deadline is far past any runner.
+    let clock = Date.now();
+    let judged = 0;
     const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, {
-      timing: { timeoutMs: 400, resendMs: 10_000, minGapMs: 100 },
+      timing: { timeoutMs: 3_000, resendMs: 10_000, minGapMs: 100 },
+      now: () => {
+        judged++;
+        return clock;
+      },
     });
-    await tick(20);
+    const ended = expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
+    const until = (check: () => void) => vi.waitFor(check, { timeout: 2_000, interval: 5 });
+    await until(() => expect(h.requests).toHaveLength(1));
     for (let i = 0; i < 20; i++) h.reopen();
-    await tick(40);
+    clock += 99;
+    // The gap's timer has come back and judged the resend again, twice, with 1 ms still to go.
+    const before = judged;
+    await until(() => expect(judged).toBeGreaterThanOrEqual(before + 2));
     expect(h.requests, 'the resend waits out the gap').toHaveLength(1);
-    await tick(100);
+    clock += 1;
+    await until(() => expect(h.requests, 'twenty reopens, one resend').toHaveLength(2));
+    await ended;
     expect(h.requests, 'twenty reopens, one resend').toHaveLength(2);
-    await expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
   });
 
   it("a resent stop or delete refused not_found is no outcome, even with the control plane's list showing it gone: it may or may not have run", async () => {
