@@ -59,6 +59,8 @@ export interface DeviceStore {
   keepSuffix(userId: string, suffix: string): Promise<string>;
   pins(userId: string): Promise<Map<string, MachinePin>>;
   setPin(userId: string, machineId: string, pin: MachinePin): Promise<void>;
+  // Stores the pin only where this machine has none: false, and nothing written, otherwise.
+  addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean>;
 }
 
 export class MemoryDeviceStore implements DeviceStore {
@@ -94,6 +96,10 @@ export class MemoryDeviceStore implements DeviceStore {
     m.set(machineId, { ...pin });
     this.pinned.set(userId, m);
     return Promise.resolve();
+  }
+  addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean> {
+    if (this.pinned.get(userId)?.has(machineId) === true) return Promise.resolve(false);
+    return this.setPin(userId, machineId, pin).then(() => true);
   }
 }
 
@@ -212,5 +218,16 @@ export class IdbDeviceStore implements DeviceStore {
     const row: PinRow = { user: userId, machine: machineId, ...pin };
     tx.objectStore(PINS).put(row);
     await done(tx);
+  }
+
+  // One readwrite transaction: the look and the write cannot interleave with another tab's.
+  async addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean> {
+    const db = await this.open();
+    const tx = db.transaction(PINS, 'readwrite');
+    const s = tx.objectStore(PINS);
+    const had = (await req(s.get([userId, machineId]))) as PinRow | undefined;
+    if (had === undefined) s.add({ user: userId, machine: machineId, ...pin } satisfies PinRow);
+    await done(tx);
+    return had === undefined;
   }
 }

@@ -6,9 +6,9 @@
 import { decodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import { concat, deviceProofMessage, keyFingerprint, rosterGenesisMessage, sha256 } from './codec';
-import { Device, OriginRefused, genesisEntry, ROSTER_LOCK, SIG } from './device';
+import { AlreadySetUp, Device, OriginRefused, genesisEntry, ROSTER_LOCK, SIG } from './device';
 import { verifyRoster } from './roster';
-import { MemoryDeviceStore } from './store';
+import { MemoryDeviceStore, type StoredChain } from './store';
 import { branch, deviceVectors, fakeLocks, fromHex, must, newPub, toHex } from '@/test-device';
 import { ZERO65 } from './codec';
 
@@ -293,5 +293,70 @@ describe('Device: the origin suffix is pinned with the key', () => {
     );
     expect(must(store.ids.get('u_1')).entries).toEqual(own.entries);
     expect(await joining.pin('m_1')).toBeNull();
+  });
+});
+
+describe('Device: joining another roster takes nothing from a browser that is set up', () => {
+  const MINE = { pub: 'A'.repeat(43), key_version: 1, hostname: 'box' };
+  const THEIRS = { pub: 'B'.repeat(43), key_version: 1, hostname: 'box' };
+
+  // A stranger (or the host, with a browser key of its own) adds this browser's key to its own
+  // roster and claims this browser's machine with its own key.
+  async function strangerAdding(pub: Uint8Array) {
+    const stranger = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
+    return stranger.addBrowser(pub, ZERO65);
+  }
+
+  it('a browser that holds a machine pin: refused, its roster and its pin unchanged', async () => {
+    const store = new MemoryDeviceStore();
+    const owner = new Device('u_1', store, { suffix: 'u.lem.test', locks: fakeLocks() });
+    const own = await owner.identity();
+    await owner.setPin('m_1', MINE);
+    expect(await owner.canJoin()).toBe(false);
+    const t = await strangerAdding(own.pub);
+    await expect(owner.joinRoster(t.entries, [['m_1', THEIRS]], 'u.lem.test')).rejects.toBeInstanceOf(
+      AlreadySetUp,
+    );
+    expect(must(store.ids.get('u_1')).entries).toEqual(own.entries);
+    expect(await owner.pin('m_1')).toEqual(MINE);
+    expect(must(store.pinned.get('u_1')).get('m_1')).toEqual(MINE);
+  });
+
+  it('a browser whose roster has another browser on it: refused, its roster unchanged', async () => {
+    const store = new MemoryDeviceStore();
+    const owner = new Device('u_1', store, { suffix: 'u.lem.test', locks: fakeLocks() });
+    const own = await owner.identity();
+    const grown = await owner.addBrowser(await newPub(), ZERO65);
+    expect(await owner.canJoin()).toBe(false);
+    const t = await strangerAdding(own.pub);
+    await expect(owner.joinRoster(t.entries, [], 'u.lem.test')).rejects.toBeInstanceOf(AlreadySetUp);
+    expect(must(store.ids.get('u_1')).entries).toEqual(grown.entries);
+  });
+
+  it('a pin stored while the join was under way is never written over', async () => {
+    // Another tab of this browser links m_1 between the join's look and its pins.
+    class Racing extends MemoryDeviceStore {
+      override async replaceChain(userId: string, from: Uint8Array, to: StoredChain): Promise<boolean> {
+        const ok = await super.replaceChain(userId, from, to);
+        await this.setPin(userId, 'm_1', MINE);
+        return ok;
+      }
+    }
+    const store = new Racing();
+    const joining = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
+    const own = await joining.identity();
+    expect(await joining.canJoin()).toBe(true);
+    const trusted = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
+    const t = await trusted.addBrowser(own.pub, ZERO65);
+    await joining.joinRoster(
+      t.entries,
+      [
+        ['m_1', THEIRS],
+        ['m_2', THEIRS],
+      ],
+      'u.lem.test',
+    );
+    expect(await joining.pin('m_1')).toEqual(MINE);
+    expect(await joining.pin('m_2')).toEqual(THEIRS);
   });
 });

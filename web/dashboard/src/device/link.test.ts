@@ -553,6 +553,24 @@ describe('adding a browser: the two pages, through a relay', () => {
     expect(p.newStore.pinned.size).toBe(0);
   });
 
+  it("a browser already set up pastes another's link: it sends no hello, keeps its roster and pins, and says so", async () => {
+    const p = await pages();
+    const mine = { pub: 'A'.repeat(43), key_version: 1, hostname: 'build-box' };
+    await p.added.setPin('m_1', mine);
+    const before = must(p.newStore.ids.get('u_1')).entries;
+    await p.shown.start();
+    const w = p.shown.snapshot;
+    if (w.s !== 'waiting') throw new Error(w.s);
+    await p.join.start(w.token);
+    expect(p.join.snapshot).toEqual({ s: 'set-up' });
+    await until(() => p.shown.snapshot.s !== 'waiting');
+    // Nothing reached the other browser: it is still waiting for a hello.
+    expect(p.shown.snapshot.s).toBe('waiting');
+    expect(must(p.trustedStore.ids.get('u_1')).entries).toHaveLength(1);
+    expect(must(p.newStore.ids.get('u_1')).entries).toEqual(before);
+    expect(await p.added.pin('m_1')).toEqual(mine);
+  });
+
   it('a hello whose keys the relay swapped: nothing added, no reply', async () => {
     const p = await pages();
     const swapped = must(L.added_browser.refused.find((x) => x.id === 'hello-key-swapped'));

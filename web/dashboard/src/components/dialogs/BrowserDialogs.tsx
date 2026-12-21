@@ -139,7 +139,8 @@ export function JoinBrowserDialog({ request, close }: DialogProps<'join-browser'
     state.s === 'used' ||
     state.s === 'expired' ||
     state.s === 'bad' ||
-    state.s === 'failed'
+    state.s === 'failed' ||
+    state.s === 'set-up'
       ? JOIN_TEXT[state.s]
       : state.s === 'origin'
         ? joinOriginText(state.theirs, state.here)

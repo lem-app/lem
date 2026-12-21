@@ -96,6 +96,14 @@ export class OriginRefused extends Error {
   }
 }
 
+// This browser already holds a machine's key or another browser on its roster: joining another
+// roster would drop what it has, so it does not.
+export class AlreadySetUp extends Error {
+  constructor() {
+    super('this browser is already set up');
+  }
+}
+
 // What a connection needs of this browser.
 export interface ConnectionDevice {
   pin(machineId: string): Promise<MachinePin | null>;
@@ -339,8 +347,18 @@ export class Device implements ConnectionDevice {
     });
   }
 
+  // Whether this browser may join another's roster: only while it holds nothing to lose, its own
+  // roster of one and no machine's key.
+  async canJoin(): Promise<boolean> {
+    const id = await this.current();
+    const head = await verifyRoster(id.entries);
+    if (head.members.length !== 1 || !isMember(head, id.dk)) return false;
+    return (await this.store.pins(this.userId)).size === 0;
+  }
+
   // This browser joins another browser's roster: the one place a chain is replaced by one that
-  // does not extend it. Its own roster of one is dropped; the machines it is given are pinned.
+  // does not extend it. Only a browser with nothing to lose joins (canJoin), so what is dropped is
+  // its own roster of one; the machines it is given are pinned where it has no pin, never over one.
   // suffix: the one the adding browser sealed to it, which must be this browser's own.
   async joinRoster(
     entries: readonly string[],
@@ -351,15 +369,20 @@ export class Device implements ConnectionDevice {
     const own = await this.identity();
     if (suffix !== own.suffix) throw new OriginRefused(own.suffix, suffix);
     if (!isMember(head, own.dk)) throw new Error('this browser is not on that roster');
-    const id = await this.underLock(async () =>
-      this.replace(await this.current(), {
+    const id = await this.underLock(async () => {
+      // Looked at again under the lock, against what is stored now.
+      if (!(await this.canJoin())) throw new AlreadySetUp();
+      return this.replace(await this.current(), {
         entries: [...entries],
         root: head.root,
         seq: head.seq,
         head: head.hash,
-      }),
-    );
-    for (const [machineId, pin] of machines) await this.setPin(machineId, pin);
+      });
+    });
+    for (const [machineId, pin] of machines) await this.store.addPin(this.userId, machineId, pin);
+    // Read back: what is stored is what this page uses.
+    this.pinned = await this.store.pins(this.userId);
+    this.emit();
     return id;
   }
 

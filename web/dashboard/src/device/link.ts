@@ -12,7 +12,7 @@ import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-
 import { ProblemError } from '@/api/client';
 import type { LinkHello, LinkReply } from '@/api/types';
 import { ascii, concat, isNameText, keyFingerprint, sha256, u32, ZERO65 } from './codec';
-import type { Device, Identity, MachinePin } from './device';
+import { AlreadySetUp, type Device, type Identity, type MachinePin } from './device';
 import {
   isMember,
   p256Key,
@@ -584,6 +584,8 @@ export type JoinState =
   | { s: 'sending' }
   | { s: 'waiting' }
   | { s: 'joined'; name: string }
+  // This browser holds a machine's key or another browser already: it joins no other roster.
+  | { s: 'set-up' }
   // The adding browser was set up for another origin suffix than this page says.
   | { s: 'origin'; theirs: string; here: string }
   | { s: 'invalid' }
@@ -598,9 +600,11 @@ export const JOIN_TEXT = {
   expired: 'That link expired or is for another account. Make a new one in the other browser.',
   bad: "The other browser's answer did not check out. Nothing was changed. Start again with a new link.",
   failed: 'Lem could not add this browser. Try again with a new link.',
+  'set-up':
+    "This browser is already set up with Lem, so it can't be added from another. To start over, remove this site's data in your browser's settings.",
 } as const;
 
-type JoinDevice = Pick<Device, 'identity' | 'name' | 'joinRoster' | 'served'>;
+type JoinDevice = Pick<Device, 'identity' | 'name' | 'joinRoster' | 'served' | 'canJoin'>;
 
 export function joinOriginText(theirs: string, here: string): string {
   return `The other browser was set up for ${theirs}, and this page says ${here}. Nothing was changed.`;
@@ -655,6 +659,18 @@ export class JoinFlow {
       return;
     }
     this.started = true;
+    // Before any hello: a browser that would refuse the answer asks nobody to add it.
+    let free: boolean;
+    try {
+      free = await this.device.canJoin();
+    } catch {
+      this.end({ s: 'failed' });
+      return;
+    }
+    if (!free) {
+      this.end({ s: 'set-up' });
+      return;
+    }
     this.set({ s: 'sending' });
     const { rid, secret } = t;
     const ridText = encodeBase64Url(rid);
@@ -715,8 +731,8 @@ export class JoinFlow {
       }
       try {
         await this.device.joinRoster(ok.entries, ok.machines, ok.suffix);
-      } catch {
-        this.end({ s: 'failed' });
+      } catch (e) {
+        this.end(e instanceof AlreadySetUp ? { s: 'set-up' } : { s: 'failed' });
         return;
       }
       this.end({ s: 'joined', name: ok.name });
