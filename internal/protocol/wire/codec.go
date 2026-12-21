@@ -134,6 +134,8 @@ func init() {
 		{"relay.usage.response", RelayUsageResponse{}}, {"notice.ack.request", NoticeAckRequest{}},
 		{"workspace.response", WorkspaceResponse{}}, {"workspace.put.request", WorkspacePutRequest{}},
 		{"workspace.put.response", WorkspacePutResponse{}}, {"workspace.conflict", WorkspaceConflict{}},
+		{"roster.response", RosterResponse{}}, {"roster.put.request", RosterPutRequest{}},
+		{"roster.put.response", RosterPutResponse{}}, {"roster.conflict", RosterConflict{}},
 		{"share.create.request", ShareCreateRequest{}}, {"share.create.response", ShareCreateResponse{}},
 		{"share.response", ShareResponse{}}, {"share.list.response", ShareListResponse{}},
 		{"shared.list.response", SharedListResponse{}}, {"share.confirm.request", ShareConfirmRequest{}},
@@ -355,6 +357,10 @@ func (*WorkspaceResponse) UnmarshalJSON([]byte) error          { return ErrUseDe
 func (*WorkspacePutRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*WorkspacePutResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*WorkspaceConflict) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*RosterResponse) UnmarshalJSON([]byte) error             { return ErrUseDecode }
+func (*RosterPutRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*RosterPutResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*RosterConflict) UnmarshalJSON([]byte) error             { return ErrUseDecode }
 func (*SessionListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*RelayUsageResponse) UnmarshalJSON([]byte) error         { return ErrUseDecode }
 func (*MachineRevokeRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }

@@ -37,6 +37,7 @@ var shippedChecksums = map[int]string{
 	17: "8088f9d0982198e5b76f42bfde2b48dc161d0f4ef184811dd2751362ff5a0e7a",
 	18: "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d",
 	19: "6d09453bcb39da79d4da11e1cbe88d1a7dc7d9c388146bb2f586123282e9d7e6",
+	20: "1879cfa113016aa3e80ac06c49d766b9d820b09aafafc1a346235d0f8965966a",
 }
 
 // The sha256 of each migration's sqlStatements as it shipped. An entry is
@@ -61,6 +62,7 @@ var statementPins = map[int]string{
 	17: "ad70f1cab217be71011f5725c843c6595cbd412010adbeec6481c48ac9c6d7af",
 	18: "c568048b669fbba623236c8233172b3940911fd8ab96565c1e2f7112eb60164e",
 	19: "52b5ac74657f1ebf22d0600cb9e41f0f809a0f08aad7b899bd0e60c97380778a",
+	20: "5aef525adf52c6e884c0d251953afbcddbb37d2effc43d079831a7b245cb6f76",
 }
 
 // Follows SQLite's lexical rules: no comment begins inside a 'string', a

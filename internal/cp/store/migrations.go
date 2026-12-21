@@ -602,6 +602,22 @@ UPDATE sessions SET issuer = (SELECT u.issuer FROM users u WHERE u.id = sessions
 -- must come back to. No attempt in flight has one.
 ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 `, "6d09453bcb39da79d4da11e1cbe88d1a7dc7d9c388146bb2f586123282e9d7e6"},
+	{20, "sealed: what the browsers store and the control plane cannot read", `
+-- One blob per user, machine and slot; machine_id '' is the account's own.
+-- The control plane keeps the bytes and the version they were written at and
+-- parses nothing in them: each slot is sealed under a key no server holds, or
+-- (the roster) signed by the account's browsers, so the server can neither
+-- read nor forge one. A write names the version it read and is stored only
+-- if that is still current. No timestamp: when a slot changed is not kept.
+CREATE TABLE sealed (
+	user_id    TEXT NOT NULL REFERENCES users (id),
+	machine_id TEXT NOT NULL DEFAULT '',
+	slot       TEXT NOT NULL CHECK (length(slot) BETWEEN 1 AND 64),
+	version    INTEGER NOT NULL CHECK (version >= 1),
+	blob       BLOB NOT NULL CHECK (length(blob) BETWEEN 1 AND 131072),
+	PRIMARY KEY (user_id, machine_id, slot)
+) STRICT;
+`, "1879cfa113016aa3e80ac06c49d766b9d820b09aafafc1a346235d0f8965966a"},
 }
 
 func checksum(m migration) []byte {

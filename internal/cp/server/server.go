@@ -33,6 +33,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/reports"
+	"github.com/lem-app/lem/internal/cp/roster"
 	"github.com/lem-app/lem/internal/cp/serve"
 	"github.com/lem-app/lem/internal/cp/signing"
 	"github.com/lem-app/lem/internal/cp/store"
@@ -58,6 +59,7 @@ type Core struct {
 	Entitlements *entitlements.Lookup
 	Reports      *reports.Intake
 	Workspace    *workspace.Service
+	Roster       *roster.Service
 
 	now          func() time.Time
 	mux          *http.ServeMux
@@ -188,6 +190,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Entitlements: ents,
 		Reports:      intake,
 		Workspace:    workspace.New(db, now),
+		Roster:       roster.New(db, now),
 		Serve:        srv,
 		now:          now,
 		mux:          http.NewServeMux(),
@@ -321,6 +324,8 @@ func (c *Core) routes() {
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.HandleCookie("GET /v1/workspace", c.Workspace.Get)
 	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
+	c.HandleCookie("GET /v1/roster", c.Roster.Get)
+	c.HandleCookie("PUT /v1/roster", c.Roster.Put)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
 	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)

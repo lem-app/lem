@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
+	"github.com/lem-app/lem/internal/cp/roster"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -172,7 +174,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	switch m := v.(type) {
 	case *wire.Heartbeat:
 	case *wire.ConnectionOpen:
-		h.open(b, m.CID)
+		h.open(ctx, b, m.CID)
 	case *wire.BrowserConnectionAnswer:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
 			if a := h.engine(c.machineID); a != nil {
@@ -200,7 +202,7 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	return true
 }
 
-func (h *Hub) open(b *browserSession, cid string) {
+func (h *Hub) open(ctx context.Context, b *browserSession, cid string) {
 	h.mu.Lock()
 	c := h.conns[cid]
 	// A tab's connection opens only on a socket of its tab session under the key that made it.
@@ -225,8 +227,18 @@ func (h *Hub) open(b *browserSession, cid string) {
 		return
 	}
 	a := h.engine(c.machineID)
-	if a == nil || !a.p.send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: c.permit,
-		Transport: c.transport, ICEServers: hostICE(c.ice, c.transport)}) {
+	req := &wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: c.permit,
+		Transport: c.transport, ICEServers: hostICE(c.ice, c.transport)}
+	// The account's roster goes with the request, so the machine has a removal before it judges a
+	// removed browser's proof. A read that fails sends none: the machine keeps what it holds.
+	if a != nil && c.shareID == "" && int(a.p.proto.Load()) >= wire.VersionDeviceProof {
+		if entries, _, err := roster.Entries(ctx, h.db, c.userID); err == nil && len(entries) > 0 {
+			req.RC = entries
+		} else if err != nil {
+			slog.Warn("cp: roster for a connection request", "machine", c.machineID, "err", err)
+		}
+	}
+	if a == nil || !a.p.send(req) {
 		h.forget(cid)
 		b.p.send(&wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})
 		return

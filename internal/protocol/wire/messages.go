@@ -257,6 +257,8 @@ type ConnectionRequest struct {
 	Permit     string      `json:"permit"`
 	Transport  string      `json:"transport,omitempty"`
 	ICEServers []ICEServer `json:"ice_servers"`
+	// The account's roster as the control plane stores it, each entry as its maker signed it.
+	RC []string `json:"rc,omitempty"`
 }
 
 // RS and RH are the roster head hp covers; RS is a pointer because 0 is a sequence.
@@ -868,6 +870,30 @@ func (s *WorkspaceState) UnmarshalJSON(b []byte) error {
 	}
 	*s = WorkspaceState{V: 2, V2: &v2.WorkspaceStateV2}
 	return nil
+}
+
+// The account's roster as stored with the control plane: each entry the text its maker signed.
+type RosterResponse struct {
+	Version uint64   `json:"version"`
+	Entries []string `json:"entries,omitempty"`
+}
+
+type RosterPutRequest struct {
+	Version uint64   `json:"version"`
+	Entries []string `json:"entries"`
+}
+
+type RosterPutResponse struct {
+	Version uint64 `json:"version"`
+}
+
+type RosterConflict struct {
+	Type    string   `json:"type"`
+	Title   string   `json:"title"`
+	Status  int      `json:"status"`
+	Code    string   `json:"code"`
+	Version uint64   `json:"version"`
+	Entries []string `json:"entries,omitempty"`
 }
 
 type WorkspaceResponse struct {

@@ -855,6 +855,11 @@ var (
 		GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "GitHub", NotAfter: ptr(int64(now + 7*86400000)), Held: wire.HeldListenerChanged}
 )
 
+func rosterConflict(v uint64, entries []string) wire.RosterConflict {
+	p := mustProblem("conflict")
+	return wire.RosterConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, Version: v, Entries: entries}
+}
+
 func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
 	p := mustProblem("conflict")
 	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Revision: rev, State: st}
@@ -1280,9 +1285,10 @@ func examples() map[string][]example {
 		},
 		"control/policy.revoke": {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}}),
 			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}})},
-		"control/agent_view":         {exV(wire.VersionAgentView, "on", wire.AgentView{Envelope: env(), On: true}), exV(wire.VersionAgentView, "off", wire.AgentView{Envelope: env()})},
-		"control/lease.extend":       {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
-		"control/connection.request": {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}})},
+		"control/agent_view":   {exV(wire.VersionAgentView, "on", wire.AgentView{Envelope: env(), On: true}), exV(wire.VersionAgentView, "off", wire.AgentView{Envelope: env()})},
+		"control/lease.extend": {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
+		"control/connection.request": {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}}),
+			exV(wire.VersionDeviceProof, "roster", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}, RC: []string{rosterText(0), rosterText(1)}})},
 		"control/connection.offer": {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")}),
 			exV(wire.VersionDeviceProof, "roster", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp"), RS: ptr(uint32(1)), RH: b32("head"), RC: []string{rosterText(0), rosterText(1)}}),
 			exV(wire.VersionDeviceProof, "restart", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp"), RS: ptr(uint32(1)), RH: b32("head")})},
@@ -1488,6 +1494,10 @@ func examples() map[string][]example {
 				v: wire.WorkspacePutRequest{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())}},
 		},
 		"http/workspace.put.response":  {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
+		"http/roster.response":         {ex("ok", wire.RosterResponse{Version: 3, Entries: []string{rosterText(0), rosterText(1)}}), ex("none", wire.RosterResponse{Version: 0})},
+		"http/roster.put.request":      {ex("ok", wire.RosterPutRequest{Version: 3, Entries: []string{rosterText(0), rosterText(1)}})},
+		"http/roster.put.response":     {ex("ok", wire.RosterPutResponse{Version: 4})},
+		"http/roster.conflict":         {ex("ok", rosterConflict(4, []string{rosterText(0)}))},
 		"http/workspace.conflict":      {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
@@ -1681,7 +1691,7 @@ func handRejects(channel string) []Case {
 			rj("answer-roster-at-v7", "connection.answer", `{"type":"connection.answer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","rc":[`+strconv.Quote(rosterText(1))+`]}`, "the roster is version 8"),
 			rj("answer-roster-empty", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[]}`, "rc is absent or has an entry"),
 			rj("answer-roster-objects", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[{"seq":1}]}`, "an entry travels as the text its maker signed over, not as an object the relay could re-serialise"),
-			rj("answer-roster-33", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[`+strings.TrimSuffix(strings.Repeat(strconv.Quote(rosterText(1))+",", 33), ",")+`]}`, "at most 32 entries"),
+			rj("answer-roster-65", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[`+strings.TrimSuffix(strings.Repeat(strconv.Quote(rosterText(1))+",", 65), ",")+`]}`, "at most 64 entries"),
 			rj("offer-head-at-v7", "connection.offer", `{"type":"connection.offer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rs":0,"rh":"`+b32("head")+`"}`, "the roster head is version 8"),
 			rj("offer-head-short", "connection.offer", `{"type":"connection.offer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rs":0,"rh":"`+id16("head")+`"}`, "rh is 32 bytes"),
 			rj("offer-roster-not-an-entry", "connection.offer", `{"type":"connection.offer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rc":["lem1_x"]}`, "an entry is a JSON object's text"),
@@ -1714,7 +1724,7 @@ func handRejects(channel string) []Case {
 			rj("revoke-too-many", "policy.revoke", `{"type":"policy.revoke",`+e+`,"epoch":1,"permit_ids":[`+strings.TrimSuffix(strings.Repeat(`"`+id16("j")+`",`, 1001), ",")+`]}`, "1,001 permit IDs"),
 			rj("request-not-b64", "operation.request", `{"type":"operation.request",`+e+`,"request":"e30=","permit":"`+permit+`"}`, "padding"),
 			rj("anchors-empty", "auth.ok", `{"type":"auth.ok",`+e+`,"continuity_next":"`+b32("n")+`","permit_anchors":[]}`, ""),
-			rj("connection-request-oversize", "connection.request", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"a.`+strings.Repeat("b", 16300)+`.c","ice_servers":[]}`, "every member valid, but connection.request is capped at 16 KiB"),
+			rj("connection-request-oversize", "connection.request", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[],"rc":[`+strings.TrimSuffix(strings.Repeat(strconv.Quote(`{"pad":"`+strings.Repeat("b", 16000)+`"}`)+",", 13), ",")+`]}`, "every member valid, but connection.request is capped at 192 KiB"),
 			rj("proto-zero", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":0,"server_time":1,"policy_epoch":0,"origin_suffix":"u.lem.test"}`, ""),
 			rj("origin-suffix-upper", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":1,"server_time":1,"policy_epoch":0,"origin_suffix":"U.lem.test"}`, "lower case only"),
 			rj("origin-suffix-one-label", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":1,"server_time":1,"policy_epoch":0,"origin_suffix":"test"}`, "two or more labels"),
