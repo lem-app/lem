@@ -129,12 +129,8 @@ var linkOnce sync.Once
 
 // A machine admits only browsers a person approved at its terminal: the machines the enroll
 // phase linked to alice's browser of the run are in its pins file; any other is linked here, as
-// in a lane without that phase. The bundle's world has no harness to run lem approve, and its
-// tests open no connection.
+// in a lane without that phase (the bundle's world among them: its harness runs lem approve).
 func linkMachines(t *testing.T) string {
-	if os.Getenv("LEM_E2E_BUNDLE") != "" {
-		return ""
-	}
 	rows, err := top.LoadPins()
 	if err != nil {
 		return err.Error()

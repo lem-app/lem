@@ -222,8 +222,9 @@ check "gate.yml: ... and the guard catches it" falsy_caught
 # call (tier fast) runs the Chromium shards alone; the queue's, main's push
 # and the full-ci label's run every lane, under stable job names.
 E2Y=.github/workflows/e2e.yml
-e2e_matrix() { # file: the lanes its matrix lists, one a line
-  awk '/^        lanes:$/ {l = 1; next}
+e2e_matrix() { # file: the lanes its e2e job's matrix lists, one a line
+  awk '/^  [A-Za-z0-9_-]+:$/ {j = ($0 == "  e2e:")} !j {next}
+    /^        lanes:$/ {l = 1; next}
     l && /^          - "/ {sub(/^          - "/, ""); sub(/"$/, ""); print; next}
     l && !/^ *#/ {l = 0}' "$1"
 }

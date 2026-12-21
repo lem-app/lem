@@ -307,10 +307,12 @@ describe('one terminal opened on two pages before either read the other', () => 
     expect(t?.conn?.close).not.toHaveBeenCalled();
   });
 
-  it('an app and a shared terminal have an ID of their own on each page', async () => {
+  it('an app opened is one pane on both pages; one more beside it and a shared terminal have an ID of their own on each page', async () => {
     const [one, two] = [workspaces(), workspaces()];
     const A = shareItem(share(), 'grafana');
-    expect(await one.open(machine(1), 'nas', A)).not.toBe(await two.open(machine(1), 'nas', A));
+    const [a1, a2] = [await one.open(machine(1), 'nas', A), await two.open(machine(1), 'nas', A)];
+    expect(a1).toBe(a2);
+    expect(await one.beside(a1, machine(1), 'nas', A)).not.toBe(await two.beside(a2, machine(1), 'nas', A));
     const s = share({ id: shareId(3), role: 'terminal.typist', resource: terminal(4) });
     const names = { label: 'shell', machine: "Owner's nas", owner: 'Owner' };
     expect(await one.openShared(s, names)).not.toBe(await two.openShared(s, names));

@@ -76,8 +76,9 @@ func removePlugin(newDeps depsFunc, s *agentsetup.Setup, yes bool, stdin io.Read
 	return nil
 }
 
-// Adding the plugin is the dashboard's alone: it shows the change and asks, and knows whether
-// the account has the agent view. Taking it out is always the user's to do here.
+// Adding the plugin is the installer's, where Claude Code is (lem install --no-plugin leaves it
+// out), and the dashboard's, which shows the change and asks. Without the agent view on the
+// account the plugin links to nothing. Taking it out is always the user's to do here.
 func runPlugin(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	s := agentSetup(environment())
 	if len(args) > 0 && args[0] == "remove" {

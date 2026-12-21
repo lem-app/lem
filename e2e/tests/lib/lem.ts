@@ -356,6 +356,46 @@ export async function signInAttempt(page: Page, who: string, provider: ProviderN
   await page.waitForURL((u) => u.pathname.startsWith(`/auth/callback/${provider}`) || u.pathname === '/');
 }
 
+const githubRow = (page: Page): Locator =>
+  page.getByRole('list', { name: 'Sign-in providers' }).getByRole('listitem').filter({ hasText: 'GitHub' });
+
+// A press that may first need a fresh sign-in: the control plane sends the browser to Alice's
+// provider and back to Settings, where the press is made again.
+async function pressFresh(page: Page, press: () => Promise<void>, then: Locator): Promise<void> {
+  await press();
+  const stepUp = page.locator('button[data-sub="alice"]');
+  await expect(stepUp.or(then)).toBeVisible();
+  if (await then.isVisible()) return;
+  await stepUp.click();
+  await expect(githubRow(page)).toBeVisible();
+  await press();
+  await expect(then).toBeVisible();
+}
+
+/** Alice's page, signed in at the IdP: alice-gh becomes a way into her account, from Settings. */
+export async function connectGitHub(page: Page): Promise<void> {
+  await openSettings(page);
+  const row = githubRow(page);
+  await expect(row.getByRole('link', { name: 'Connect' }).or(row.getByText('Connected'))).toBeVisible();
+  if (await row.getByText('Connected').isVisible()) return;
+  await pressFresh(page, () => row.getByRole('link', { name: 'Connect' }).click(), page.locator('button[data-sub="alice-gh"]'));
+  await page.locator('button[data-sub="alice-gh"]').click();
+  await expect(githubRow(page)).toContainText('Connected');
+}
+
+/** Alice's page, signed in at the IdP: alice-gh is no longer a way into her account. */
+export async function disconnectGitHub(page: Page): Promise<void> {
+  await openSettings(page);
+  const row = githubRow(page);
+  await expect(row.getByRole('link', { name: 'Connect' }).or(row.getByText('Connected'))).toBeVisible();
+  if (await row.getByRole('link', { name: 'Connect' }).isVisible()) return;
+  const press = async () => {
+    await githubRow(page).getByRole('button', { name: 'Disconnect' }).click();
+    await page.getByRole('alertdialog', { name: /^Disconnect GitHub/ }).getByRole('button', { name: /^Disconnect GitHub/ }).click();
+  };
+  await pressFresh(page, press, row.getByRole('link', { name: 'Connect' }));
+}
+
 /** HttpOnly: only the context sees it, never a page. */
 export async function sessionCookie(context: BrowserContext): Promise<string> {
   return (await context.cookies(D)).find((c) => c.name === '__Host-lem_session')?.value ?? '';

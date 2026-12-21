@@ -33,7 +33,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { CopyQuestion, type CopyWords } from '@/components/workspace/CopyAsk';
 import { chipTone, connecting, pathWord, reconnecting, statusLabel, tone } from '@/components/workspace/conn';
 import { StillLoading } from '@/components/workspace/StillLoading';
-import { useArming } from '@/lib/arming';
+import { useArming, useSeenToEnd } from '@/lib/arming';
 import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
@@ -268,7 +268,12 @@ export function Interstitial({
   choose: (open: boolean) => void;
 }) {
   // What it shows is part of the wait: a change disarms it.
-  const { armed, guard, say } = useArming(`${resourceName(me)}\n${path}`);
+  const shown = `${resourceName(me)}\n${path}`;
+  // Open waits, besides, until the end of a long address has been in view; the front page asks
+  // for nothing of the app, so it does not.
+  const end = useSeenToEnd<HTMLElement>(path);
+  const { armed, guard, say } = useArming(shown, !end.seen);
+  const front = useArming(shown);
   const [done, setDone] = useState(false);
   const once = (open: boolean) => () => {
     if (done) return;
@@ -300,7 +305,10 @@ export function Interstitial({
             </span>
           </p>
           <code
-            className="block max-w-full break-all rounded-md bg-subtle px-3 py-2 text-left font-mono text-sm"
+            ref={end.ref}
+            tabIndex={0}
+            data-seen={end.seen ? 'end' : 'start'}
+            className="block max-h-48 max-w-full overflow-y-auto break-all whitespace-pre-wrap rounded-md bg-subtle px-3 py-2 text-left font-mono text-sm"
             data-testid="tab-path"
           >
             {path}
@@ -308,11 +316,11 @@ export function Interstitial({
           <span className="flex flex-wrap justify-center gap-2">
             <Button
               variant="outline"
-              aria-disabled={!armed}
+              aria-disabled={!front.armed}
               data-arm="tab-front"
-              onClick={guard('tab-front', once(false))}
+              onClick={front.guard('tab-front', once(false))}
             >
-              {say('tab-front', 'Go to the front page')}
+              {front.say('tab-front', 'Go to the front page')}
             </Button>
             <Button aria-disabled={!armed} data-arm="tab-open" onClick={guard('tab-open', once(true))}>
               {say('tab-open', 'Open this page')}

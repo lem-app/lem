@@ -932,6 +932,12 @@ func TestSwitchedOff(t *testing.T) {
 	if got := r.dial().hears(); got != `{"t":"no","code":"off"}` {
 		t.Fatalf("a link while off: %q", got)
 	}
+	// An agent outside Lem's terminals is told so while off too, which ends its helper for good;
+	// one inside is told off, and tries again.
+	r.fail(ErrNoTerminal)
+	if got := r.dial().hears(); got != `{"t":"no","code":"no_terminal"}` {
+		t.Fatalf("a process in no terminal while off: %q", got)
+	}
 }
 
 // What comes while the switch is off is not even taken in: not for the moment until links end.

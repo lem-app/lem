@@ -1006,6 +1006,8 @@ type SessionListResponse struct {
 	Sessions           []SessionInfo   `json:"sessions"`
 	MachineChanges     []MachineNotice `json:"machine_changes,omitempty"`
 	MachineChangesMore bool            `json:"machine_changes_more,omitempty"`
+	// The slugs of the configured providers the user can sign in with.
+	Connected []string `json:"connected,omitempty"`
 }
 
 // By its sd_ discriminator, never its sid.
@@ -1018,6 +1020,8 @@ type SessionInfo struct {
 }
 
 type LogoutAllRequest struct{}
+
+type IdentityDisconnectRequest struct{}
 
 type MachineListResponse struct {
 	Machines []MachineSummary `json:"machines"`
@@ -1069,6 +1073,7 @@ type FrameInit struct {
 	Rows       *bool          `json:"rows,omitempty"`
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
+	Hash       string         `json:"hash,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).
@@ -1146,6 +1151,23 @@ type FrameLink struct {
 	FrameEnvelope
 	Port int    `json:"port"`
 	Path string `json:"path,omitempty"`
+	Hash string `json:"hash,omitempty"`
+}
+
+// FrameGo moves an open app pane's content frame to a page the user chose
+// in D's question about a pressed link.
+type FrameGo struct {
+	FrameEnvelope
+	Path string `json:"path"`
+	Hash string `json:"hash,omitempty"`
+}
+
+// FrameAt is an app frame's word to its own tab's shell of where its
+// content frame is.
+type FrameAt struct {
+	FrameEnvelope
+	Path string `json:"path"`
+	Hash string `json:"hash,omitempty"`
 }
 
 type FrameStatus struct {

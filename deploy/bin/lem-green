@@ -8,7 +8,9 @@
 #
 # For each workflow: the newest successful run on the commit from main's own
 # triggers (never a pull request's), and in it every job named, its latest
-# attempt green. That the commit is main's is the caller's to show.
+# attempt green. A run's jobs are read from the run itself (the jobs API),
+# never from the commit's check runs, which anyone who can push may add to.
+# That the commit is main's is the caller's to show.
 #
 # A job skipped by main's run (reuse.yml found its pull request had run it
 # green on the same tree) counts only when all hold:
@@ -24,16 +26,18 @@
 #   lem-green want
 #       <workflow file>|<its suite, or ->|<jobs, ';' between>
 #   lem-green judge SHA RUNS.tsv JOBS.tsv
-#       RUNS.tsv: path, key, status, conclusion, created_at, event, head_sha,
-#       run_attempt; JOBS.tsv: key, job name, conclusion, id (one line an
-#       attempt; the newest attempt has the highest id). Tab-separated.
+#   lem-green queue SHA RUNS.tsv JOBS.tsv     (staging's other way: lem_green_queue)
+#       RUNS.tsv: path, run id, status, conclusion, created_at, event,
+#       head_sha, run_attempt; JOBS.tsv: run id, job name, conclusion, job id
+#       (one line an attempt; the newest attempt has the highest id).
+#       Tab-separated.
 #
 # Exit 0: green. 1: not green (reasons on stderr). 2: usage or a failed fetch.
 
 lem_green_want() {
   cat <<'WANT'
 runtime-e2e.yml|runtime|runtime-e2e verdict
-e2e.yml|-|e2e verdict
+e2e.yml|e2e|e2e verdict
 go.yml|go|go verdict
 bundle.yml|bundle|bundle verdict
 installer.yml|installer|installer verdict
@@ -142,6 +146,24 @@ lem_green_judge() {
   return "$missing"
 }
 
+# Staging alone: publish-main.yml's green run on the commit says the merge
+# queue's run of it proved every suite (scripts/ci-queue-proof.sh, a release
+# candidate's rule), by its job "staging may deploy" green on its newest
+# attempt: skipped, it did not. Main's own runs are then not awaited.
+# lem-promote and releases never take this.
+#
+# lem_green_queue SHA RUNS.tsv JOBS_FN; exit 0: proven; 1: not; 2: a failed fetch.
+LEM_GREEN_QUEUE_JOB="staging may deploy"
+lem_green_queue() {
+  local sha="$1" runs="$2" jobs_fn="$3" key got c
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "lem-green: $sha is not a full commit" >&2; return 2; }
+  key="$(lem_green_pick "$sha" "$runs" publish-main.yml)"
+  [ -n "$key" ] || { echo "lem-green: no green run of publish-main.yml on $sha" >&2; return 1; }
+  got="$("$jobs_fn" "$key")" || { echo "lem-green: could not read the jobs of publish-main.yml run $key" >&2; return 2; }
+  c="$(lem_green_latest "$LEM_GREEN_QUEUE_JOB" <<<"$got")"
+  [ "$c" = success ] || { echo "lem-green: publish-main.yml run $key on $sha has \"$LEM_GREEN_QUEUE_JOB\" ${c:-missing}: the merge queue did not prove every suite" >&2; return 1; }
+}
+
 lem_green_jobs_file() { awk -F'\t' -v k="$1" '$1 == k {print $2 "\t" $3 "\t" $4}' "$LEM_GREEN_JOBS"; }
 
 lem_green_main() {
@@ -153,8 +175,13 @@ lem_green_main() {
       LEM_GREEN_JOBS="$4"
       lem_green_judge "$2" "$3" lem_green_jobs_file
       ;;
+    queue)
+      [ $# = 4 ] || { echo "usage: lem-green queue SHA RUNS.tsv JOBS.tsv" >&2; return 2; }
+      LEM_GREEN_JOBS="$4"
+      lem_green_queue "$2" "$3" lem_green_jobs_file
+      ;;
     *)
-      echo "usage: lem-green want | judge SHA RUNS.tsv JOBS.tsv" >&2
+      echo "usage: lem-green want | judge SHA RUNS.tsv JOBS.tsv | queue SHA RUNS.tsv JOBS.tsv" >&2
       return 2
       ;;
   esac

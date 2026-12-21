@@ -12,6 +12,8 @@ import type { CreateOutcome } from '@/components/dialogs/create';
 import type { ConnSnapshot } from '@/runtime/connection';
 
 export const made: string[] = [];
+// The first page each app's connection was given, by resource: what its first init carries.
+export const pages = new Map<string, { path?: string; hash?: string }>();
 export class FakeConn {
   snapshot: ConnSnapshot = {
     status: 'open',
@@ -33,9 +35,15 @@ export class FakeConn {
       reload?: () => void;
     };
     resource: { ref: { id: string } };
+    path?: string;
+    hash?: string;
   }) {
     this.host = d.host;
     made.push(d.resource.ref.id);
+    pages.set(d.resource.ref.id, {
+      ...(d.path === undefined ? {} : { path: d.path }),
+      ...(d.hash === undefined ? {} : { hash: d.hash }),
+    });
   }
   subscribe(fn: () => void) {
     this.fns.add(fn);

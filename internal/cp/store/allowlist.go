@@ -21,6 +21,9 @@ type Admission struct {
 	Open bool
 	// Only then can an email entry match.
 	EmailTrusted bool
+	// The issuers trusted for email: a verified address at one of them that another identity at
+	// one of them has verified refuses a new account.
+	EmailTrustedIssuers []string
 }
 
 // ASCII lower-casing only: Unicode case mapping would turn characters such as
@@ -55,8 +58,8 @@ func admit(ctx context.Context, tx *sql.Tx, id Identity, adm Admission, now time
 	}
 	// Never to a disabled user: a leftover entry would undo the disallow.
 	var disabled bool
-	switch err := tx.QueryRowContext(ctx, `SELECT status != 'active' FROM users WHERE issuer = ? AND subject = ?`,
-		id.Issuer, id.Subject).Scan(&disabled); {
+	switch err := tx.QueryRowContext(ctx, `SELECT u.status != 'active' FROM user_identities i JOIN users u ON u.id = i.user_id
+		WHERE i.issuer = ? AND i.subject = ?`, id.Issuer, id.Subject).Scan(&disabled); {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return "", false, err
@@ -87,7 +90,8 @@ type AllowEntry struct {
 const allowCols = `a.id, a.issuer, coalesce(a.email,''), coalesce(a.subject,''), a.created_at, a.bound_at,
 	coalesce(u.id,''), coalesce(u.status,'')`
 
-const allowFrom = `FROM allowlist a LEFT JOIN users u ON u.issuer = a.issuer AND u.subject = a.subject`
+const allowFrom = `FROM allowlist a LEFT JOIN user_identities i ON i.issuer = a.issuer AND i.subject = a.subject
+	LEFT JOIN users u ON u.id = i.user_id`
 
 func scanAllow(row rowScanner) (AllowEntry, error) {
 	var e AllowEntry
@@ -110,8 +114,8 @@ func (d *DB) AddAllowEntry(ctx context.Context, e AllowEntry, now time.Time) (go
 	err = d.tx(ctx, func(tx *sql.Tx) error {
 		if e.Subject != "" {
 			var uid string
-			switch err := tx.QueryRowContext(ctx, `UPDATE users SET status = 'active'
-				WHERE issuer = ? AND subject = ? AND status != 'active' RETURNING id`, e.Issuer, e.Subject).Scan(&uid); {
+			switch err := tx.QueryRowContext(ctx, `UPDATE users SET status = 'active' WHERE status != 'active' AND id =
+				(SELECT user_id FROM user_identities WHERE issuer = ? AND subject = ?) RETURNING id`, e.Issuer, e.Subject).Scan(&uid); {
 			case errors.Is(err, sql.ErrNoRows):
 			case err != nil:
 				return err
@@ -187,8 +191,8 @@ func (d *DB) RemoveAllow(ctx context.Context, issuer, email, subject string, now
 		}
 		if subject != "" {
 			var status string
-			switch err := tx.QueryRowContext(ctx, `SELECT id, status FROM users WHERE issuer = ? AND subject = ?`,
-				issuer, subject).Scan(&out.UserID, &status); {
+			switch err := tx.QueryRowContext(ctx, `SELECT u.id, u.status FROM user_identities i JOIN users u ON u.id = i.user_id
+				WHERE i.issuer = ? AND i.subject = ?`, issuer, subject).Scan(&out.UserID, &status); {
 			case errors.Is(err, sql.ErrNoRows):
 			case err != nil:
 				return err
@@ -250,7 +254,8 @@ func (d *DB) Allowlist(ctx context.Context) ([]AllowEntry, error) {
 
 func (d *DB) UsersWithoutEntry(ctx context.Context) ([]User, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT `+userCols+` FROM users u WHERE NOT EXISTS
-		(SELECT 1 FROM allowlist a WHERE a.issuer = u.issuer AND a.subject = u.subject)
+		(SELECT 1 FROM allowlist a JOIN user_identities i ON i.issuer = a.issuer AND i.subject = a.subject
+		 WHERE i.user_id = u.id)
 		ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err

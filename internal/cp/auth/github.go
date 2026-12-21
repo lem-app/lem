@@ -20,8 +20,8 @@ import (
 	"github.com/lem-app/lem/internal/cp/config"
 )
 
-// OAuth 2.0, not OIDC: no ID token, nonce or iss. The controls are the state
-// bound to the preauth cookie, PKCE S256 and the secret-authenticated exchange.
+// OAuth 2.0, not OIDC: no ID token or nonce. The controls are the state bound to
+// the preauth cookie, the iss parameter, PKCE S256 and the secret-authenticated exchange.
 // The token is revoked at once and never stored or logged.
 
 const gitHubTimeout = ProviderTimeout

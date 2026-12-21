@@ -148,6 +148,10 @@ function page(opts: {
 }
 
 const armed = () => act(() => vi.advanceTimersByTimeAsync(ARM_MS + 100));
+// The navigation follows the grant's signing and sealing, real WebCrypto on the real event loop:
+// waited for on the real clock. waitFor under the fake one gives up after twenty fake ticks, which
+// a loaded runner's signing outlasts.
+const navigated = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 20 });
 /** By its arm, not its label: a refused press says "Not ready yet" a moment. */
 const openButton = (): HTMLElement => {
   const b = document.querySelector<HTMLElement>('[data-arm="open"]');
@@ -167,7 +171,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab, workspace } = page({});
     workspace.copy.set(ALPHA.machine_id, 'allow');
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(createTab).toHaveBeenCalledTimes(1);
     expect(sent(createTab)).toEqual({
       user_id: 'u_1',
@@ -188,7 +192,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1', Date.now(), true);
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(localStorage.getItem(`${MOVED_PREFIX}${w}`)).not.toBeNull();
   });
 
@@ -219,7 +223,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     await screen.findByTestId('own-tab-confirm');
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(marks()).toEqual([]);
   });
 
@@ -249,7 +253,7 @@ describe('/tab/<label>: the Workspace’s own open', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    await navigated(() => expect(replace).toHaveBeenCalledTimes(1));
     cleanup();
     resetTabOpen();
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
@@ -306,13 +310,13 @@ describe('/tab/<label>: a bounce that never leaves', () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     const stuck = replace.mock.calls[0]?.[1];
     expect(stuck).toBeTypeOf('function');
     act(() => stuck?.());
     await screen.findByText('Lem could not open this in its own tab');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(replace).toHaveBeenLastCalledWith(START, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenLastCalledWith(START, expect.any(Function)));
     expect(screen.getByRole('status').textContent).toBe('Opening in its own tab…');
   });
 });
@@ -321,7 +325,7 @@ describe('/tab/<label>: the fragment', () => {
   it('none (after a sign-in, or typed): a fresh open from the label’s start page; a second at once is a loop, shown, not sent', async () => {
     arrive('');
     page({});
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(START, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(START, expect.any(Function)));
     cleanup();
     resetTabOpen();
     arrive('');
@@ -367,7 +371,7 @@ describe('/tab/<label>: the confirm page', () => {
     expect(card.querySelector('img')).toBeNull();
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(sent(createTab)?.copy).toBe('off');
   });
 
@@ -407,7 +411,7 @@ describe('/tab/<label>: the confirm page', () => {
       open_id: I,
     });
     // A guest's tab gets no grant: exactly the land URL, though this browser never linked m_b.
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(LAND, expect.any(Function)));
   });
 
   it.each([
@@ -576,7 +580,7 @@ describe('/tab/<label>: the confirm page', () => {
     const btn = openButton();
     click(btn);
     click(btn);
-    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    await navigated(() => expect(replace).toHaveBeenCalledTimes(1));
     expect(createTab).toHaveBeenCalledTimes(1);
   });
 
@@ -630,7 +634,7 @@ describe('/tab/<label>: the confirm page', () => {
     fireEvent.keyDown(btn, { key: 'Enter' });
     fireEvent.click(btn, { detail: 0 });
     await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
   });
 
   it('a land URL for anything but this label’s land page and this i is not navigated to', async () => {
@@ -677,7 +681,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     const w = writeIntent(localStorage, LABEL, 'u_1');
     arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
     const { createTab } = page({ device });
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     const url = String(replace.mock.calls[0]?.[0]);
     expect(url.startsWith(`${LAND}&`)).toBe(true);
     const f = fragmentOf(url);
@@ -722,7 +726,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     await act(() => device.setPin(ALPHA.machine_id, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
     expect(createTab).toHaveBeenCalledTimes(1);
   });
 
@@ -737,7 +741,7 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     expect(createTab).not.toHaveBeenCalled();
     await armed();
     click(openButton());
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    await navigated(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
   });
 
   it('a page served with another origin suffix than this browser pinned: no tab, no delegation', async () => {

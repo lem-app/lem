@@ -61,6 +61,7 @@ async function securityAnswers(page: Page): Promise<void> {
         { session_id: 'sd_CCCCCCCCCCCCCCCCCCCC', signed_in_at: Date.now() - 6 * day, current: false },
       ],
       machine_changes: NOTICES,
+      connected: ['fake'],
     }),
   );
   await page.route(`${D}/v1/relay/usage`, (r) =>
@@ -186,6 +187,7 @@ test('screens: pages', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign out everywhere' }).click();
   await expect(page.getByRole('alertdialog', { name: 'Sign out everywhere' })).toBeVisible();
   await shot(page, '11b-settings-sign-out-everywhere', { sizes: ['desktop'] });
+  await expect(page.getByRole('list', { name: 'Sign-in providers' })).toContainText('Connected');
 
   await go(page, '/nothing-here');
   await page.waitForTimeout(300);

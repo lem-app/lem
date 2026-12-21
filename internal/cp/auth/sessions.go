@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"net/http"
@@ -57,8 +58,13 @@ func (s *Service) Sessions(w http.ResponseWriter, r *http.Request, p Principal) 
 		httpx.Internal(w, r, err)
 		return
 	}
-	out := wire.SessionListResponse{Provider: s.providerName(p.User.Issuer), Sessions: make([]wire.SessionInfo, 0, len(list)),
-		MachineChanges: changes, MachineChangesMore: more}
+	connected, err := s.connected(r.Context(), p.User.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	out := wire.SessionListResponse{Provider: s.providerName(cmp.Or(p.Session.Issuer, p.User.Issuer)),
+		Sessions: make([]wire.SessionInfo, 0, len(list)), MachineChanges: changes, MachineChangesMore: more, Connected: connected}
 	for _, sess := range list {
 		out.Sessions = append(out.Sessions, wire.SessionInfo{
 			SessionID:  SessionDiscriminator(sess.SID),

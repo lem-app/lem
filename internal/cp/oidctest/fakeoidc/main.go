@@ -50,17 +50,17 @@ func run() error {
 		srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 		return srv.ListenAndServe()
 	}
+	issuer, err := need("FAKE_OIDC_ISSUER")
+	if err != nil {
+		return err
+	}
 	if os.Getenv("FAKE_KIND") == "github" {
 		var users []oidctest.GitHubUser
 		if err := json.Unmarshal([]byte(rawUsers), &users); err != nil || len(users) == 0 {
 			return fmt.Errorf("FAKE_OIDC_USERS: GitHub accounts: %v", err)
 		}
-		slog.Info("fake GitHub listening", "addr", addr, "accounts", len(users))
-		return serve(oidctest.NewGitHub(clientID, secret, users...).Handler())
-	}
-	issuer, err := need("FAKE_OIDC_ISSUER")
-	if err != nil {
-		return err
+		slog.Info("fake GitHub listening", "addr", addr, "issuer", issuer, "accounts", len(users))
+		return serve(oidctest.NewGitHub(issuer, clientID, secret, users...).Handler())
 	}
 	var users []oidctest.User
 	if err := json.Unmarshal([]byte(rawUsers), &users); err != nil {

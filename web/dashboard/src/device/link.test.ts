@@ -559,8 +559,18 @@ describe('adding a browser: the two pages, through a relay', () => {
     return r;
   }
 
+  // Each poll moves the fake clock one step; the signing and sealing between polls is real work,
+  // given real time (Date is not faked here) rather than a count of turns a loaded runner outlasts.
   const until = async (cond: () => boolean) => {
     for (let i = 0; i < 40 && !cond(); i++) {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+      const end = Date.now() + 250;
+      while (!cond() && Date.now() < end) await new Promise((x) => setImmediate(x));
+    }
+  };
+  // For what must not happen: as many polls as until, and the work each would start.
+  const settle = async () => {
+    for (let i = 0; i < 40; i++) {
       await vi.advanceTimersByTimeAsync(POLL_MS);
       for (let j = 0; j < 40; j++) await new Promise((x) => setImmediate(x));
     }
@@ -644,7 +654,7 @@ describe('adding a browser: the two pages, through a relay', () => {
     if (w.s !== 'waiting') throw new Error(w.s);
     await p.join.start(w.token);
     expect(p.join.snapshot).toEqual({ s: 'set-up' });
-    await until(() => p.shown.snapshot.s !== 'waiting');
+    await settle();
     // Nothing reached the other browser: it is still waiting for a hello.
     expect(p.shown.snapshot.s).toBe('waiting');
     expect(must(p.trustedStore.ids.get('u_1')).entries).toHaveLength(1);

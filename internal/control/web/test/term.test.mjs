@@ -1311,6 +1311,23 @@ test('localLink: a path that is not an app path is left out, so the app opens at
     assert.equal(localLink('http://localhost:5173/a#frag').path, '/a');
 });
 
+test('localLink: the fragment goes with the link when it fits app_hash, and is left out when it does not', () => {
+    assert.deepEqual(localLink('http://localhost:5173/chat?r=1#msg-42'),
+        { href: 'http://localhost:5173/chat?r=1#msg-42', port: 5173, path: '/chat?r=1', hash: '#msg-42' });
+    assert.deepEqual(localLink('localhost:5173/#/settings'), { href: 'http://localhost:5173/#/settings', port: 5173, hash: '#/settings' });
+    assert.equal(localLink('http://localhost:5173/a#').hash, undefined);
+    assert.equal(localLink(`http://localhost:5173/a#${'x'.repeat(512)}`).hash, undefined);
+    // The URL parser encodes a space; what it gives back is printable.
+    assert.equal(localLink('http://localhost:5173/a#b c').hash, '#b%20c');
+    // userinfo, https and other hosts stay refused, fragment or not.
+    for (const uri of ['http://user@localhost:5173/#x', 'https://localhost:5173/#x', 'http://evil.example:5173/#x']) {
+        assert.equal(localLink(uri), null, uri);
+    }
+    const m = linkMessage(localLink('http://localhost:5173/chat#msg'), { trusted: true, now: 10, pressedAt: 0 });
+    assert.deepEqual(m, { v: 1, t: 'link', port: 5173, path: '/chat', hash: '#msg' });
+    assert.equal(validateFrameMessage(m), 'link');
+});
+
 test('CarriedPress: repeats of an Enter or Space that did not go down here are dropped, and no other key', () => {
     const c = new CarriedPress();
     const down = (k, repeat = false) => c.down({ key: k, repeat });

@@ -37,6 +37,14 @@ const able =
   typeof indexedDB !== 'undefined' &&
   typeof navigator.locks !== 'undefined';
 
+function tabStorage(): Storage | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 function storage(): Storage | null {
   try {
     return localStorage;
@@ -64,6 +72,7 @@ if (cfg === null || !able) {
     api: new TabApi(),
     locks: navigator.locks,
     storage: storage(),
+    tabStorage: tabStorage(),
     go: (url) => location.replace(url),
     // Asked again while the page stays: the bounce crosses browsing context groups.
     bounce: (url, stuck) => replaceUntilGone(url, { gaveUp: stuck }),

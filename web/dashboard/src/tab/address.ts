@@ -3,7 +3,11 @@
 
 // The shell's first act, before any request: the address becomes /, so a reload, history and a
 // session restore all load /.
-// A fragment is never kept.
+// A fragment is never kept, but one: #at=, where an app tab keeps the page its app is on (shell.ts
+// mirrors it). Only / ever reaches the host: a browser sends no fragment. A reload in the same tab
+// opens that page again without asking only when #at is exactly what this tab wrote into its own
+// sessionStorage; any other #at (pasted, bookmarked, from another tab or a link) asks, as a link to
+// a path does.
 
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
@@ -15,7 +19,9 @@ export type Landing =
   | { kind: 'start'; w: string | null }
   | { kind: 'land'; i: string | null; c: string | null; grant: LandGrant | null }
   | { kind: 'front' }
-  | { kind: 'deep'; path: string };
+  // path: the app's path and query, then its fragment when it has one. restore: it is this tab's
+  // own #at, opened again without asking.
+  | { kind: 'deep'; path: string; restore?: true };
 
 // The members of a land fragment that carry the browser's grant, as they came: read only after
 // they verify (open.ts readGrant).
@@ -35,6 +41,49 @@ const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 type Check = string | RegExp;
 export const LAND_PATH = '/__lem/tab/land';
+// The sessionStorage key of the #at this tab wrote last.
+export const AT_KEY = 'lem.tab.at';
+// An app path, a fragment and their encoding: 3 bytes a byte at most.
+const AT_MAX = 3 * (2048 + 512);
+// encodeURIComponent's alphabet: no &, = or #, so the member cannot be read as another.
+const AT_RE = /^[A-Za-z0-9\-_.!~*'()%]+$/;
+
+// An app's page as the shell carries it: path and query, then the fragment.
+export function splitTarget(target: string): { path: string; hash?: string } {
+  const i = target.indexOf('#');
+  return i < 0 ? { path: target } : { path: target.slice(0, i), hash: target.slice(i) };
+}
+
+// The #at value for an app's page; null for one that would not come back exactly.
+export function encodeAt(path: string, hash: string | undefined): string | null {
+  if (!pageFits(path, hash)) return null;
+  const raw = encodeURIComponent(path + (hash ?? ''));
+  return raw.length <= AT_MAX ? raw : null;
+}
+
+// The page an #at value names, held to the wire's app_path and app_hash; null for any other.
+export function decodeAt(raw: string): string | null {
+  if (raw.length > AT_MAX || !AT_RE.test(raw)) return null;
+  let target: string;
+  try {
+    target = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  if (encodeURIComponent(target) !== raw) return null;
+  const { path, hash } = splitTarget(target);
+  return pageFits(path, hash) ? target : null;
+}
+
+function pageFits(path: string, hash: string | undefined): boolean {
+  try {
+    validateType(SCHEMA, 'app_path', path);
+    if (hash !== undefined) validateType(SCHEMA, 'app_hash', hash);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function fits(check: Check, v: string): boolean {
   if (typeof check !== 'string') return check.test(v);
@@ -94,7 +143,11 @@ function withoutReadout(search: string): string {
   return kept.length === 0 ? '' : `?${kept.join('&')}`;
 }
 
-export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>): Landing {
+// mine: the #at value this tab wrote into its own sessionStorage, if any.
+export function readAddress(
+  loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
+  mine: string | null = null,
+): Landing {
   const p = loc.pathname;
   const search = withoutReadout(loc.search);
   if (p === START_PATH)
@@ -112,17 +165,56 @@ export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>)
     return { kind: 'land', i: m?.i ?? null, c: m?.c ?? loneCode(loc.hash), grant };
   }
   if (/^\/(?:__lem(?:\/|$)|__bb|__bitbang__(?:\/|$))/i.test(p)) return { kind: 'front' };
-  if (p === '/' && search === '') return { kind: 'front' };
+  if (p === '/' && search === '') {
+    // Exactly one member: #at mixed with anything is wiped whole, as any fragment is.
+    const raw = loc.hash.startsWith('#at=') ? loc.hash.slice(4) : null;
+    const target = raw === null ? null : decodeAt(raw);
+    if (raw === null || target === null) return { kind: 'front' };
+    return raw === mine ? { kind: 'deep', path: target, restore: true } : { kind: 'deep', path: target };
+  }
   return { kind: 'deep', path: p + search };
 }
 
 export function captureAddress(
   loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
   hist: Pick<History, 'replaceState'>,
+  mine: string | null = null,
 ): Landing {
-  const found = readAddress(loc);
-  if (loc.pathname !== '/' || loc.search !== '' || loc.hash !== '') hist.replaceState(null, '', '/');
+  const found = readAddress(loc, mine);
+  // This tab's own #at stays: the page it names is the app's still.
+  const kept = found.kind === 'deep' && found.restore === true;
+  if (!kept && (loc.pathname !== '/' || loc.search !== '' || loc.hash !== ''))
+    hist.replaceState(null, '', '/');
   return found;
+}
+
+// What this tab wrote last; null when none, or storage is not there.
+// The #at this tab wrote, honoured only on a reload of it: a page that leaves the shell, by a link,
+// a typed address or another site in this tab, comes back by a fresh navigation, which asks.
+// pagehide cannot tell a reload from leaving, so the load judges it, and drops the value otherwise.
+export function myAt(
+  store: Pick<Storage, 'getItem' | 'removeItem'> | null,
+  reloaded: boolean,
+): string | null {
+  try {
+    if (!reloaded) {
+      store?.removeItem(AT_KEY);
+      return null;
+    }
+    return store?.getItem(AT_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether this document came from a reload of the tab, by the navigation's own record.
+export function reloadedNow(perf: Pick<Performance, 'getEntriesByType'> | undefined): boolean {
+  try {
+    const nav = perf?.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    return nav?.type === 'reload';
+  } catch {
+    return false;
+  }
 }
 
 // The appearance the dashboard handed over with a start, checked as storage is; read before

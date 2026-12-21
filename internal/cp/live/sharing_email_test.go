@@ -220,7 +220,11 @@ func TestEmailInvitationOnlyForTheVerifiedAddress(t *testing.T) {
 	if s := w.stored(sv.ID); s.State != store.ShareInvited || s.GranteeUserID != "" {
 		t.Fatalf("after the strangers the invitation is %+v", s)
 	}
-	// Two accounts now hold Bob's address, so nothing is given at once.
+	// Two accounts now hold Bob's address, so nothing is given at once. A sign-up with an
+	// address another account has verified is refused, so this account gets it afterwards.
+	w.h.IdP.AddUser(oidctest.User{Subject: "upper", Email: "upper@other.test", EmailVerified: true, Name: "Upper"})
+	w.login("idp", "upper")
+	w.h.IdP.AddUser(oidctest.User{Subject: "upper", Email: "BOB@Example.TEST", EmailVerified: true, Name: "Upper"})
 	upper, upperID := w.login("idp", "upper")
 	r, _, _ := w.acceptWith(upper, tok, "", nil)
 	if s := shareOf(t, r); s.State != "accepted" || s.GranteeID != upperID {
@@ -241,7 +245,7 @@ func TestEmailAcceptanceTwoHoldersOfTheAddress(t *testing.T) {
 	if r, _, _ := w.acceptWith(w.bob, "", one.ID, succeeded); shareOf(t, r).State != "active" {
 		t.Fatalf("one holder of the address: %s", r.Body)
 	}
-	gh, ghID := w.login("gh", cptest.BobGH.Login)
+	gh, ghID := w.secondHolder()
 	two, _ := w.invite(trm2, "terminal.viewer", cptest.Bob.Email)
 	r, _, _ := w.acceptWith(gh, "", two.ID, nil)
 	if s := shareOf(t, r); s.State != "accepted" || s.GranteeID != ghID {
@@ -280,7 +284,7 @@ func TestEmailAcceptanceSecondHolderAppearsMeanwhile(t *testing.T) {
 	case <-time.After(wait):
 		t.Fatal("the acceptance's grant never reached its activation")
 	}
-	w.login("gh", cptest.BobGH.Login)
+	w.secondHolder()
 	close(release)
 	if s := shareOf(t, <-done); s.State != "accepted" {
 		t.Fatalf("given though a second holder appeared %+v", s)
@@ -752,4 +756,16 @@ func TestJoinedNoticeUntilDismissed(t *testing.T) {
 	if v := w.ownerView(b.ID); v.JoinedNotice {
 		t.Fatalf("after Stop sharing %+v", v)
 	}
+}
+
+// A second account holding Bob's verified address: a sign-up with that address is refused while
+// another account has it verified, so the GitHub account signs up with another address and
+// changes its primary to Bob's afterwards.
+func (w *sworld) secondHolder() (*cptest.Browser, string) {
+	moved := cptest.BobGH
+	moved.Emails = []oidctest.GitHubEmail{{Email: "bob@gh.example.test", Primary: true, Verified: true}}
+	w.h.GitHub.AddUser(moved)
+	w.login("gh", cptest.BobGH.Login)
+	w.h.GitHub.AddUser(cptest.BobGH)
+	return w.login("gh", cptest.BobGH.Login)
 }

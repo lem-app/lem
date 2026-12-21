@@ -10,7 +10,8 @@
 // Nothing is written without a yes to exactly what will be: a Plan says it, and Apply takes
 // the plan's digest back, works the plan out again and refuses when anything in it is no
 // longer so. The yes is remembered in a record beside the files, with what was added, so that
-// a newer engine may replace the files and a removal undoes that much and no more.
+// a newer engine may replace the files and a removal undoes that much and no more. Installing
+// Lem where Claude Code is (AddNow) is such a yes, unless the user has taken the plugin out.
 package agentsetup
 
 import (
@@ -42,6 +43,8 @@ const (
 	agentDir   = "agent"
 	claudeDir  = "agent/claude"
 	recordFile = "agent/claude.json"
+	// That the user took the plugin out: installing Lem again does not bring it back.
+	removedFile = "agent/claude.removed"
 
 	recordSchema = 1
 )
@@ -549,7 +552,8 @@ func (s *Setup) planRemove(f *found) (*Plan, error) {
 	return p, nil
 }
 
-// Apply does what Plan said, for the digest it gave and nothing else.
+// Apply does what Plan said, for the digest it gave and nothing else. A removal is remembered,
+// so that installing Lem again leaves the plugin out; adding it again forgets that.
 func (s *Setup) Apply(a Action, agreed string) error {
 	return s.locked(func(r *os.Root) error {
 		p, err := s.plan(r, a)
@@ -559,31 +563,90 @@ func (s *Setup) Apply(a Action, agreed string) error {
 		if agreed == "" || agreed != p.Digest {
 			return ErrChanged
 		}
-		return s.apply(r, p)
+		if err := s.apply(r, p); err != nil {
+			return err
+		}
+		if a == Install {
+			return forget(r)
+		}
+		if err := put(r, removedFile, nil); err != nil {
+			return fail(CodeFailed, "Lem's record cannot be written", err)
+		}
+		return nil
 	})
 }
 
-// RemoveNow takes it out for someone who said so at the machine itself.
+// forget drops the record that the user took the plugin out.
+func forget(r *os.Root) error {
+	if err := r.Remove(removedFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fail(CodeFailed, "Lem's record cannot be removed", err)
+	}
+	return nil
+}
+
+// AddNow adds the plugin for someone installing Lem on a machine with Claude Code, for whom
+// running the installer is the yes: the same plan as the dashboard's, recorded the same way.
+// It adds nothing, and says nothing, where Claude Code is not, where the user took the plugin
+// out or once agreed to it (an update's to refresh, the dashboard's to repair), or where
+// Claude's settings already name lem-agent, which is theirs. It refuses where Claude Code's
+// version cannot be told, as it could be too old to load the plugin. A plan of nil is nothing
+// done.
+func (s *Setup) AddNow() (*Plan, error) {
+	var p *Plan
+	err := s.locked(func(r *os.Root) error {
+		if _, err := r.Lstat(removedFile); err == nil {
+			return nil
+		}
+		c := findClaude(s.Programs)
+		if _, err := os.Stat(s.ConfigDir); err != nil && !c.found {
+			return nil
+		}
+		f := s.look(r)
+		if f.rec != nil || f.setErr == nil && (f.ours(s) || f.enabled != nil) {
+			return nil
+		}
+		if c.version == "" {
+			// Unasked, only where it is known to load: the dashboard shows what it can and asks.
+			return fail(CodeOldClaude, "Claude Code's version cannot be told, and "+minClaude+" or later is needed", nil)
+		}
+		q, err := s.plan(r, Install)
+		if err == nil {
+			err = s.apply(r, q)
+		}
+		if err == nil {
+			p = q
+		}
+		return err
+	})
+	return p, err
+}
+
+// RemoveNow takes it out for an uninstall, which leaves nothing of Lem's, the record of an
+// earlier removal included.
 func (s *Setup) RemoveNow() (*Plan, error) {
 	var p *Plan
 	err := s.locked(func(r *os.Root) (err error) {
 		if p, err = s.plan(r, Remove); err != nil {
 			return err
 		}
-		return s.apply(r, p)
+		if err = s.apply(r, p); err != nil {
+			return err
+		}
+		return forget(r)
 	})
 	return p, err
 }
 
 // SettingsFile is the file of Claude's that a removal would change, and empty when nothing of
-// the plugin is in Lem's own folder, as it is from the yes on.
+// the plugin is in Lem's own folder, as it is from the yes on: a removal's record is not.
 func (s *Setup) SettingsFile() string {
 	r, err := s.open()
 	if err != nil {
 		return ""
 	}
 	defer r.Close()
-	if _, err := r.Lstat(agentDir); err != nil {
+	_, rerr := r.Lstat(recordFile)
+	if _, err := r.Lstat(claudeDir); err != nil && rerr != nil {
 		return ""
 	}
 	if f := s.look(r); f.rec != nil {
@@ -593,9 +656,14 @@ func (s *Setup) SettingsFile() string {
 }
 
 // RemoveFiles removes Lem's own part and leaves Claude's settings, for an uninstall that could
-// not change them.
+// not change them or found nothing in them to change.
 func (s *Setup) RemoveFiles() error {
-	return s.locked(func(r *os.Root) error { return s.clear(r, false) })
+	return s.locked(func(r *os.Root) error {
+		if err := s.clear(r, false); err != nil {
+			return err
+		}
+		return forget(r)
+	})
 }
 
 // Refresh replaces the plugin's files with this engine's where the user agreed to the plugin

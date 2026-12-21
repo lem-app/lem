@@ -1239,6 +1239,18 @@
       "ok": true
     },
     {
+      "id": "session.list.response-connected",
+      "name": "session.list.response",
+      "json": "{\"provider\":\"GitHub\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1795800010000,\"current\":true}],\"connected\":[\"google\",\"github\"]}",
+      "ok": true
+    },
+    {
+      "id": "identity.disconnect.request-ok",
+      "name": "identity.disconnect.request",
+      "json": "",
+      "ok": true
+    },
+    {
       "id": "notice.ack.request-ok",
       "name": "notice.ack.request",
       "json": "{\"seq\":1042}",
@@ -2746,6 +2758,13 @@
       "json": "{\"provider\":\"G\",\"sessions\":[{\"session_id\":\"sd_9sKq2mVbX1rT0aYpL3nW\",\"signed_in_at\":1,\"current\":true,\"sid\":\"AAAAAAAAAAAAAAAAAAAAAA\"}]}",
       "ok": false,
       "note": "the list never carries the sid permits carry"
+    },
+    {
+      "id": "connected-bad-slug",
+      "name": "session.list.response",
+      "json": "{\"provider\":\"G\",\"sessions\":[],\"connected\":[\"Google\"]}",
+      "ok": false,
+      "note": "a provider is named by its slug"
     },
     {
       "id": "session-raw-id",

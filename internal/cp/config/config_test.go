@@ -530,3 +530,18 @@ func TestTrustedEmail(t *testing.T) {
 		}
 	}
 }
+
+// The value a GitHub callback's iss must equal: GitHub's metadata names https://github.com/login/oauth.
+func TestGitHubAuthIssuer(t *testing.T) {
+	for ep, want := range map[config.GitHubEndpoints]string{
+		config.Issuer{URL: config.GitHubIssuer}.GitHub():                    "https://github.com/login/oauth",
+		{AuthorizeURL: "https://ghe.test/login/oauth/authorize"}:            "https://ghe.test/login/oauth",
+		{AuthorizeURL: "https://ghe.test:8443/login/oauth/authorize?x=1#f"}: "https://ghe.test:8443/login/oauth",
+		{AuthorizeURL: "https://ghe.test/authorize"}:                        "https://ghe.test",
+		{}: "",
+	} {
+		if got := ep.AuthIssuer(); got != want {
+			t.Errorf("%q: got %q, want %q", ep.AuthorizeURL, got, want)
+		}
+	}
+}

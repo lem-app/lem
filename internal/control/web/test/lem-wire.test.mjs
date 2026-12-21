@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    FRAME_CONTRACT, acceptFrameEvent, appFirstPath, appPathError, iceCandidateInit, parseStrictJSON, sanitizeText, validate, validateFrameMessage, validateType, WireError,
+    FRAME_CONTRACT, acceptFrameEvent, appFirstPath, appHashError, appPathError, appTarget, iceCandidateInit, parseStrictJSON, sanitizeText, validate, validateFrameMessage, validateType, WireError,
 } from '../lem-wire.js';
 import { CHANNELS, computeWire, loadSchema, loadWireVectors } from './wire-vectors.mjs';
 
@@ -156,6 +156,22 @@ test('appFirstPath: a path the URL parser rewrites opens the front page, though 
     for (const p of [undefined, '', '/__bb/start', '/%5F%5Fbb/start', '/__%62b/x', '/__bitbang__/x', '/x#y', '//evil.test/x', 'https://evil.test/', '/x/../__lem/x']) {
         assert.equal(appFirstPath(p, O), '/', String(p));
     }
+});
+
+test('appTarget: a page of this app, path then fragment, exactly as given, or nothing', () => {
+    const O = 'https://asm3vct53mexzblbhcgon.u.lem.test';
+    assert.equal(appTarget('/chat?room=1', '#msg-42', O), '/chat?room=1#msg-42');
+    assert.equal(appTarget('/', '#/settings', O), '/#/settings');
+    assert.equal(appTarget('/a', undefined, O), '/a');
+    assert.equal(appFirstPath('/a', O, '#b'), '/a#b');
+    // Reserved paths, another origin, and what the URL parser rewrites.
+    for (const [p, h] of [['/__bb/start', undefined], ['/__lem/tab', '#x'], ['//evil.test/', undefined], ['/a"b', undefined],
+        ['/a', '#a b'], ['/a', 'x'], ['/a', '#'], ['/a', `#${'a'.repeat(512)}`], ['/a', '#a"b'], [`/${'a'.repeat(2048)}`, undefined]]) {
+        assert.equal(appTarget(p, h, O), null, `${p} ${h}`);
+        assert.equal(appFirstPath(p, O, h), '/', `${p} ${h}`);
+    }
+    assert.equal(appHashError(`#${'a'.repeat(511)}`), null);
+    assert.notEqual(appHashError(`#${'a'.repeat(512)}`), null);
 });
 
 // Mirrors Go's SanitizeText cases; the output must always pass as text.
