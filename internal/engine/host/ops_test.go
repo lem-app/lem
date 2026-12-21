@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
@@ -19,22 +21,37 @@ import (
 const createDoc = `{"key":"key-1","kind":"terminal.create","target":{"kind":"machine","id":"m_test"},"args":{"label":"work","cols":80,"rows":24}}`
 
 func (h *harness) binding() protocol.OpBinding {
-	return protocol.OpBinding{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1}
+	h.t.Helper()
+	_, epoch, err := h.dir.MachineSecret()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return protocol.OpBinding{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1, Epoch: epoch}
 }
 
 func (h *harness) secret() protocol.MachineSecret {
 	h.t.Helper()
-	km, err := h.dir.MachineSecret()
+	km, _, err := h.dir.MachineSecret()
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	return km
 }
 
+// doc as a browser that waits a minute seals it.
+func (h *harness) ended(doc string) string {
+	// Its own, not one in its arguments: share.grant's has one.
+	if head, _, _ := strings.Cut(doc, `"args"`); strings.Contains(head, `"not_after"`) {
+		return doc
+	}
+	end := time.Now().Add(time.Minute).UnixMilli()
+	return strings.Replace(doc, `,"kind":`, fmt.Sprintf(`,"not_after":%d,"kind":`, end), 1)
+}
+
 // doc sealed as the owner's browser seals it.
 func (h *harness) seal(doc string) []byte {
 	h.t.Helper()
-	r, err := h.secret().SealRequest(h.binding(), []byte(doc))
+	r, err := h.secret().SealRequest(h.binding(), []byte(h.ended(doc)))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -99,9 +116,9 @@ func (h *harness) result(id string) *wire.OperationResult {
 	}, "operation.result").(*wire.OperationResult)
 }
 
-// The one answer to request, as the browser checks it: signed by this machine for that request,
-// and sealed for it.
-func (h *harness) opened(request []byte, r *wire.OperationResult) wire.OperationReply {
+// The one answer to request, as the browser checks it: signed by this machine for that request
+// and the proof that sent it, and sealed for it.
+func (h *harness) opened(m *wire.OperationRequestMsg, r *wire.OperationResult) wire.OperationReply {
 	h.t.Helper()
 	if r.Sealed == "" || r.State != "" || r.Error != nil || r.Key != "" {
 		h.t.Fatalf("not a sealed reply: %+v", r)
@@ -114,8 +131,10 @@ func (h *harness) opened(request []byte, r *wire.OperationResult) wire.Operation
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	request, _ := protocol.DecodeBase64URL(m.Request)
+	dk, _ := protocol.DecodeBase64URL(m.DK)
 	pub := h.key.Public()
-	if !protocol.VerifySealedReply(pub[:], h.binding(), request, sealed, sig) {
+	if len(dk) != 32 || !protocol.VerifySealedReply(pub[:], h.binding(), request, protocol.ReplyTo{Device: protocol.DeviceID(dk), Counter: m.Ctr}, sealed, sig) {
 		h.t.Fatal("the reply is not the machine's")
 	}
 	pt, err := h.secret().OpenReply(h.binding(), request, sealed)
@@ -136,8 +155,13 @@ func (h *harness) opened(request []byte, r *wire.OperationResult) wire.Operation
 func (h *harness) replyTo(m *wire.OperationRequestMsg) (*wire.OperationResult, wire.OperationReply) {
 	h.t.Helper()
 	r := h.result(m.ID)
-	req, _ := protocol.DecodeBase64URL(m.Request)
-	return r, h.opened(req, r)
+	return r, h.opened(m, r)
+}
+
+// A refusal before the counter: in the clear, one body whatever the cause, signed by nobody.
+func (h *harness) refusedClear(r *wire.OperationResult) bool {
+	return r.Sealed == "" && r.Sig == "" && r.State == "failed" && r.Error != nil && *r.Error == *resource.NotFound().Wire() &&
+		r.Key == "" && r.OpID == "" && r.Target == nil
 }
 
 func TestOperationIsVerifiedAndRelayed(t *testing.T) {
@@ -157,13 +181,15 @@ func TestOperationIsVerifiedAndRelayed(t *testing.T) {
 	op := <-h.res.opsDone
 	d := op.Document()
 	if !op.Valid() || d.Key != "key-1" || d.Kind != protocol.ActTerminalCreate || d.Target != (protocol.Ref{Kind: protocol.KindMachine, ID: testMachine}) ||
-		!strings.Contains(string(d.Args), `"label":"work"`) || string(op.Request()) != createDoc {
+		!strings.Contains(string(d.Args), `"label":"work"`) || !strings.Contains(string(op.Request()), `"label":"work"`) {
 		t.Fatalf("façade got %+v %s", d, op.Request())
 	}
 }
 
-// What a control plane can send in place of the browser's operation: each is answered with the
-// same sealed not_found, and none reaches the resource side.
+// What a control plane can send in place of the browser's operation. Each refused before the
+// counter is taken is answered in the clear, one body for all, which the browser does not take for
+// an answer; each refused after it is answered sealed and signed, with no reason in the clear. None
+// reaches the resource side.
 func TestOperationRefusals(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
@@ -185,56 +211,65 @@ func TestOperationRefusals(t *testing.T) {
 	stranger.Head = h.dev.Head
 	cases := []struct {
 		name, reason string
+		opened       bool
 		msg          func() *wire.OperationRequestMsg
 	}{
-		{"altered bytes", "device", func() *wire.OperationRequestMsg {
+		{"altered bytes", "device", false, func() *wire.OperationRequestMsg {
 			m := h.opProof(h.dev, create, h.ctr.Add(1))
 			b := bytes.Clone(create)
 			b[300] ^= 1
 			m.Request, m.Permit = protocol.EncodeBase64URL(b), h.cp.opPermit(t, b, "key-1", nil)
 			return m
 		}},
-		{"a counter spent", "replay", func() *wire.OperationRequestMsg {
-			m := h.opProof(h.dev, create, 1)
-			m.Permit = h.cp.opPermit(t, create, "key-1", nil)
+		{"a counter spent on other bytes", "replay", false, func() *wire.OperationRequestMsg {
+			other := h.seal(createDoc)
+			m := h.opProof(h.dev, other, 1)
+			m.Permit = h.cp.opPermit(t, other, "key-1", nil)
 			return m
 		}},
-		{"a permit spent", "replay", func() *wire.OperationRequestMsg {
+		{"a permit spent", "replay", false, func() *wire.OperationRequestMsg {
 			m := h.opProof(h.dev, create, h.ctr.Add(1))
 			m.Permit = ran.Permit
 			return m
 		}},
-		{"a revoked permit", "revoked", func() *wire.OperationRequestMsg {
+		{"a revoked permit", "revoked", false, func() *wire.OperationRequestMsg {
 			m := h.opProof(h.dev, stop, h.ctr.Add(1))
 			m.Permit = revoked
 			return m
 		}},
-		{"key is not opk", "operation", func() *wire.OperationRequestMsg {
-			m := h.opProof(h.dev, create, h.ctr.Add(1))
-			m.Permit = h.cp.opPermit(t, create, "key-9", nil)
-			return m
-		}},
-		{"a connection permit", "header", func() *wire.OperationRequestMsg {
+		{"a connection permit", "header", false, func() *wire.OperationRequestMsg {
 			m := h.opProof(h.dev, create, h.ctr.Add(1))
 			m.Permit, _, _ = h.cp.connPermit(t, protocol.Fingerprint{}, trmA, nil)
 			return m
 		}},
-		{"a key not on the roster", "device", func() *wire.OperationRequestMsg {
+		{"a key not on the roster", "device", false, func() *wire.OperationRequestMsg {
 			m := h.opProof(stranger, create, h.ctr.Add(1))
 			m.Permit = h.cp.opPermit(t, create, "key-1", nil)
 			return m
 		}},
-		{"a proof missing its counter", "device", func() *wire.OperationRequestMsg {
+		{"a proof missing its counter", "device", false, func() *wire.OperationRequestMsg {
 			m := h.opProof(h.dev, create, h.ctr.Add(1))
 			m.Permit, m.Ctr = h.cp.opPermit(t, create, "key-1", nil), 0
 			return m
 		}},
-		{"a request the control plane sealed", "device", func() *wire.OperationRequestMsg {
+		{"a request the control plane sealed", "device", false, func() *wire.OperationRequestMsg {
 			var km protocol.MachineSecret
 			km[0] = 9
-			own, _ := km.SealRequest(h.binding(), []byte(createDoc))
+			own, _ := km.SealRequest(h.binding(), []byte(h.ended(createDoc)))
 			m := h.opProof(h.dev, create, h.ctr.Add(1))
 			m.Request, m.Permit = protocol.EncodeBase64URL(own), h.cp.opPermit(t, own, "key-1", nil)
+			return m
+		}},
+		{"key is not opk", "", true, func() *wire.OperationRequestMsg {
+			m := h.opProof(h.dev, create, h.ctr.Add(1))
+			m.Permit = h.cp.opPermit(t, create, "key-9", nil)
+			return m
+		}},
+		// Refused for its scope, which says it was a share.grant: none of that leaves the seal.
+		{"a share.grant the browser proved, on the machine", "", true, func() *wire.OperationRequestMsg {
+			g := h.seal(`{"key":"key-3","kind":"share.grant","target":{"kind":"machine","id":"` + testMachine + `"},"args":{}}`)
+			m := h.opProof(h.dev, g, h.ctr.Add(1))
+			m.Permit = h.cp.opPermit(t, g, "key-3", nil)
 			return m
 		}},
 	}
@@ -242,9 +277,14 @@ func TestOperationRefusals(t *testing.T) {
 		m := c.msg()
 		h.sendOp(m)
 		r := h.result(m.ID)
-		req, _ := protocol.DecodeBase64URL(m.Request)
-		reply := h.opened(req, r)
-		if reply.State != "failed" || reply.Error == nil || *reply.Error != *resource.NotFound().Wire() || reply.Key != "" || r.Reason != c.reason {
+		if !c.opened {
+			if !h.refusedClear(r) || r.Reason != c.reason {
+				t.Errorf("%s: %+v", c.name, r)
+			}
+			continue
+		}
+		reply := h.opened(m, r)
+		if reply.State != "failed" || reply.Error == nil || *reply.Error != *resource.NotFound().Wire() || reply.Key != "" || r.Reason != "" {
 			t.Errorf("%s: %+v %+v", c.name, r.Reason, reply)
 		}
 	}
@@ -256,6 +296,73 @@ func TestOperationRefusals(t *testing.T) {
 	}
 }
 
+// A browser that heard no answer sends the same request again, under the same proof: it gets the
+// answer the machine gave, and the operation runs once. After a restart the machine remembers only
+// the counter, and the browser hears nothing it could take for an answer.
+func TestOperationSentAgainRunsOnce(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	req := h.seal(createDoc)
+	m := h.opProof(h.dev, req, 3)
+	m.Permit = h.cp.opPermit(t, req, "key-1", nil)
+	h.sendOp(m)
+	first, reply := h.replyTo(m)
+	if reply.State != "succeeded" {
+		t.Fatalf("%+v", reply)
+	}
+	<-h.res.opsDone
+	again := *m
+	again.Permit = h.cp.opPermit(t, req, "key-1", nil)
+	h.sendOp(&again)
+	second, reply2 := h.replyTo(&again)
+	if second.Sealed != first.Sealed || second.Sig != first.Sig || reply2.OpID != reply.OpID {
+		t.Fatal("sent again, answered differently")
+	}
+	h.barrier()
+	select {
+	case op := <-h.res.opsDone:
+		t.Fatalf("sent again, ran again: %+v", op.Document())
+	default:
+	}
+	h.restart()
+	third := *m
+	third.Permit = h.cp.opPermit(t, req, "key-1", nil)
+	h.sendOp(&third)
+	if r := h.result(third.ID); !h.refusedClear(r) || r.Reason != "replay" {
+		t.Fatalf("after a restart: %+v", r)
+	}
+}
+
+// A stop the control plane held back until after the end the browser sealed into it does not run;
+// the browser hears that, signed. The same stop delivered in time runs, once.
+func TestOperationHeldPastItsEndDoesNotRun(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	held := fmt.Sprintf(`{"key":"key-2","not_after":%d,"kind":"terminal.stop","target":{"kind":"terminal","id":"`+trmA+`"},"args":{}}`,
+		time.Now().Add(-protocol.ClockTolerance-time.Second).UnixMilli())
+	req := h.seal(held)
+	m := h.opProof(h.dev, req, h.ctr.Add(1))
+	m.Permit = h.cp.opPermit(t, req, "key-2", nil)
+	h.sendOp(m)
+	r, reply := h.replyTo(m)
+	if reply.State != "failed" || reply.Error == nil || reply.Error.Code != "expired" || r.Reason != "" {
+		t.Fatalf("held past its end: %+v %+v", r, reply)
+	}
+	h.barrier()
+	select {
+	case op := <-h.res.opsDone:
+		t.Fatalf("a stop held past its end ran: %+v", op.Document())
+	default:
+	}
+	inTime := `{"key":"key-4","kind":"terminal.stop","target":{"kind":"terminal","id":"` + trmA + `"},"args":{}}`
+	if _, reply := h.operateDoc(inTime); reply.State != "succeeded" {
+		t.Fatalf("in time: %+v", reply)
+	}
+	if op := <-h.res.opsDone; op.Document().Kind != protocol.ActTerminalStop {
+		t.Fatalf("ran %+v", op.Document())
+	}
+}
+
 // An operation with no proof at all can only be the control plane's own: refused in the clear.
 func TestOperationWithoutProof(t *testing.T) {
 	parallel(t)
@@ -263,7 +370,7 @@ func TestOperationWithoutProof(t *testing.T) {
 	req := h.seal(createDoc)
 	id := h.sendOp(&wire.OperationRequestMsg{Request: protocol.EncodeBase64URL(req), Permit: h.cp.opPermit(t, req, "key-1", nil)})
 	r := h.result(id)
-	if r.Sealed != "" || r.State != "failed" || r.Error == nil || *r.Error != *resource.NotFound().Wire() || r.Reason != "device" {
+	if !h.refusedClear(r) || r.Reason != "device" {
 		t.Fatalf("%+v", r)
 	}
 	h.barrier()
@@ -287,12 +394,12 @@ func TestOperationCounterSurvivesRestart(t *testing.T) {
 	}
 	<-h.res.opsDone
 	h.restart()
-	again := h.opProof(h.dev, req, 7)
-	again.Permit = h.cp.opPermit(t, req, "key-1", nil)
+	other := h.seal(createDoc)
+	again := h.opProof(h.dev, other, 7)
+	again.Permit = h.cp.opPermit(t, other, "key-1", nil)
 	h.sendOp(again)
-	r, reply := h.replyTo(again)
-	if reply.State != "failed" || r.Reason != "replay" {
-		t.Fatalf("a counter replayed after a restart: %+v %+v", r, reply)
+	if r := h.result(again.ID); !h.refusedClear(r) || r.Reason != "replay" {
+		t.Fatalf("a counter replayed after a restart: %+v", r)
 	}
 }
 

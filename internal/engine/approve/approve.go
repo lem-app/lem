@@ -107,13 +107,7 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	if hostname == "" {
 		hostname = "machine"
 	}
-	// The secret goes to the browser that showed the token, sealed under the token's secret: with
-	// it that browser can operate this machine.
-	secret, err := c.Dir.MachineSecret()
-	if err != nil {
-		return Result{}, err
-	}
-	hello, err := link.MachineHello(protocol.MachineKeys{Pub: key.Public(), MachineID: enr.MachineID, KeyVersion: enr.KeyVersion}, hostname, secret)
+	hello, err := link.MachineHello(protocol.MachineKeys{Pub: key.Public(), MachineID: enr.MachineID, KeyVersion: enr.KeyVersion}, hostname)
 	if err != nil {
 		return Result{}, err
 	}
@@ -200,6 +194,11 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	switch {
 	case how == holdsAnother:
 		next.Replaces(now, c.Now().UnixMilli())
+		// The browsers dropped held the secret: a new one, before the roster that admits only the
+		// new browser, so the engine never pairs that roster with the old one.
+		if _, err := c.Dir.ReplaceMachineSecret(); err != nil {
+			return Result{}, err
+		}
 	case now != nil:
 		// The same roster, longer: what this machine recorded of it stays.
 		for k, v := range now.Names {

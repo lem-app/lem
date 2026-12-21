@@ -5,6 +5,7 @@ package resources
 
 import (
 	"context"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/selfupdate"
@@ -39,8 +40,11 @@ func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request [
 	}
 	h := protocol.RequestHash(request)
 	hash := protocol.EncodeBase64URL(h[:])
-	// Its own lock, held while the service manager starts the update: one start at a time.
-	m.updateMu.Lock()
+	// One attempt at a time, and a start no sooner than updateFloor after the last: whatever asks,
+	// this machine does not keep its installer running.
+	if !m.updateMu.TryLock() {
+		return fail(resource.Errorf(resource.ErrBusy, "An update is starting on this machine.", ""))
+	}
 	defer m.updateMu.Unlock()
 	if m.updateKey == req.Key {
 		if m.updateHash != hash {
@@ -53,6 +57,11 @@ func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request [
 		return fail(resource.AsError(cerr))
 	}
 	if !already {
+		now := m.cfg.Now()
+		if !m.updateAt.IsZero() && now.Sub(m.updateAt) < updateFloor && now.After(m.updateAt.Add(-updateFloor)) {
+			return fail(resource.Errorf(resource.ErrBusy, "An update started on this machine a moment ago.", ""))
+		}
+		m.updateAt = now
 		if err := m.cfg.Update(ctx, a.mu.Version); err != nil {
 			return fail(resource.AsError(err))
 		}
@@ -62,6 +71,8 @@ func (m *Manager) machineUpdate(ctx context.Context, g protocol.Grant, request [
 	m.updateOut = Outcome{Key: req.Key, State: resource.OpSucceeded}
 	return m.updateOut
 }
+
+const updateFloor = time.Minute
 
 func (m *Manager) journalUpdate(g protocol.Grant, req protocol.OperationRequest, to string, e *resource.Error) {
 	ent := state.Entry{Event: "operation", Principal: resource.PrincipalString(g.Principal), Resource: req.Target.ID,

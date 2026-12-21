@@ -4,6 +4,7 @@
 package devstate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -11,37 +12,70 @@ import (
 )
 
 // K_m, the machine's secret: what a browser seals an operation for this machine under and opens
-// its replies with. It leaves the machine only inside lem approve's sealed hello, so the control
-// plane never holds it.
+// its replies with, and which of the machine's secrets it is. It leaves the machine only sealed to
+// a browser on its roster that asked for it, so the control plane never holds it.
 const SecretFile = "machine.secret"
+
+type secretFile struct {
+	Epoch uint32 `json:"epoch"`
+	KM    string `json:"km"`
+}
 
 // Made once, under the roster's lock, so the engine and lem approve, which may both be first,
 // end up with the same one.
-func (d *Dir) MachineSecret() (protocol.MachineSecret, error) {
+func (d *Dir) MachineSecret() (protocol.MachineSecret, uint32, error) {
 	unlock, err := d.LockTrust()
 	if err != nil {
-		return protocol.MachineSecret{}, err
+		return protocol.MachineSecret{}, 0, err
 	}
 	defer unlock()
-	b, err := d.ReadFile(SecretFile, 256)
-	switch {
-	case err == nil:
-		raw, derr := protocol.DecodeBase64URL(string(b))
-		if derr != nil || len(raw) != protocol.MachineSecretLen || protocol.MachineSecret(raw) == (protocol.MachineSecret{}) {
-			return protocol.MachineSecret{}, fmt.Errorf("devstate: %s: not 32 bytes in base64url", SecretFile)
-		}
-		return protocol.MachineSecret(raw), nil
-	case !errors.Is(err, ErrNotExist):
-		return protocol.MachineSecret{}, err
+	s, epoch, err := d.readSecret()
+	if errors.Is(err, ErrNotExist) {
+		return d.newSecret(1)
 	}
+	return s, epoch, err
+}
+
+// A new secret with the next epoch, for a roster that replaces every browser: none of them can
+// seal for this machine again. The caller holds the roster's lock.
+func (d *Dir) ReplaceMachineSecret() (uint32, error) {
+	_, epoch, err := d.readSecret()
+	if err != nil && !errors.Is(err, ErrNotExist) {
+		return 0, err
+	}
+	_, next, err := d.newSecret(epoch + 1)
+	return next, err
+}
+
+func (d *Dir) readSecret() (protocol.MachineSecret, uint32, error) {
+	b, err := d.ReadFile(SecretFile, 256)
+	if err != nil {
+		return protocol.MachineSecret{}, 0, err
+	}
+	var f secretFile
+	if json.Unmarshal(b, &f) != nil || f.Epoch == 0 {
+		return protocol.MachineSecret{}, 0, fmt.Errorf("devstate: %s: not a secret and its epoch", SecretFile)
+	}
+	raw, derr := protocol.DecodeBase64URL(f.KM)
+	if derr != nil || len(raw) != protocol.MachineSecretLen || protocol.MachineSecret(raw) == (protocol.MachineSecret{}) {
+		return protocol.MachineSecret{}, 0, fmt.Errorf("devstate: %s: not 32 bytes in base64url", SecretFile)
+	}
+	return protocol.MachineSecret(raw), f.Epoch, nil
+}
+
+func (d *Dir) newSecret(epoch uint32) (protocol.MachineSecret, uint32, error) {
 	s, err := protocol.NewMachineSecret()
 	if err != nil {
-		return protocol.MachineSecret{}, fmt.Errorf("devstate: %w", err)
+		return protocol.MachineSecret{}, 0, fmt.Errorf("devstate: %w", err)
 	}
-	if err := d.WriteFile(SecretFile, []byte(protocol.EncodeBase64URL(s[:]))); err != nil {
-		return protocol.MachineSecret{}, err
+	b, err := json.Marshal(secretFile{Epoch: epoch, KM: protocol.EncodeBase64URL(s[:])})
+	if err != nil {
+		return protocol.MachineSecret{}, 0, err
 	}
-	return s, nil
+	if err := d.WriteFile(SecretFile, b); err != nil {
+		return protocol.MachineSecret{}, 0, err
+	}
+	return s, epoch, nil
 }
 
 // Takes counter c of browser id on the roster's file, under its lock: true only when c was never

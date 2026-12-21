@@ -181,7 +181,8 @@ func TestResendAfterSuccess(t *testing.T) {
 	// new stop for the stopped terminal is admitted and finds nothing to stop.
 	ve := newVerifier(t, e)
 	id := e.createTerminal("u")
-	req := []byte(fmt.Sprintf(`{"key":"R","kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`, id))
+	req := []byte(fmt.Sprintf(`{"key":"R","not_after":%d,"kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`,
+		time.Now().Add(time.Minute).UnixMilli(), id))
 	op1, err := ve.verify(t, "R", req)
 	if err != nil {
 		t.Fatal(err)

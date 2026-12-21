@@ -7,6 +7,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
@@ -111,5 +112,48 @@ func TestMachineUpdateRefused(t *testing.T) {
 	e3 := newEnv(t)
 	if o := e3.op("n1", resource.OpMachineUpdate, machine, `{"version":"0.2.2"}`); o.State != resource.OpFailed || o.Error.Code != resource.ErrUnsupported {
 		t.Fatalf("no updater: %+v", o)
+	}
+}
+
+// Whatever asks, the engine starts its installer once at a time and no sooner than a minute after
+// the last start.
+func TestMachineUpdateIsPaced(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	var mu sync.Mutex
+	now := time.Unix(1_800_000_000, 0)
+	e.wall = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	s := &starts{}
+	release := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	e.engineVersion = func() string { return "0.2.1" }
+	e.update = func(ctx context.Context, v string) error {
+		entered <- struct{}{}
+		<-release
+		return s.start(ctx, v)
+	}
+	e.restart()
+	done := make(chan Outcome, 1)
+	go func() { done <- e.op("p1", resource.OpMachineUpdate, machine, `{"version":"0.2.2"}`) }()
+	<-entered
+	if o := e.op("p2", resource.OpMachineUpdate, machine, `{"version":"0.2.3"}`); o.State != resource.OpFailed || o.Error.Code != resource.ErrBusy || !o.Error.Retryable {
+		t.Fatalf("a second update while one starts: %+v", o)
+	}
+	close(release)
+	if o := <-done; o.State != resource.OpSucceeded || s.count() != 1 {
+		t.Fatalf("the first: %+v", o)
+	}
+	mu.Lock()
+	now = now.Add(59 * time.Second)
+	mu.Unlock()
+	if o := e.op("p3", resource.OpMachineUpdate, machine, `{"version":"0.2.3"}`); o.State != resource.OpFailed || o.Error.Code != resource.ErrBusy || s.count() != 1 {
+		t.Fatalf("another update within the minute: %+v, starts %v", o, s.got)
+	}
+	mu.Lock()
+	now = now.Add(time.Second)
+	mu.Unlock()
+	go func() { <-entered }()
+	if o := e.op("p4", resource.OpMachineUpdate, machine, `{"version":"0.2.3"}`); o.State != resource.OpSucceeded || s.count() != 2 {
+		t.Fatalf("an update a minute later: %+v, starts %v", o, s.got)
 	}
 }

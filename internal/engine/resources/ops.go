@@ -355,11 +355,12 @@ func removeApp(st *state.State, ref resource.Ref) {
 // Rebuilt from ForOperationRequest's fields, so what is validated is exactly what the engine acts on.
 func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int) (args, *resource.Error) {
 	doc, err := json.Marshal(struct {
-		Key    string          `json:"key"`
-		Kind   string          `json:"kind"`
-		Target wire.Ref        `json:"target"`
-		Args   json.RawMessage `json:"args"`
-	}{req.Key, string(kind), wire.Ref{Kind: string(req.Target.Kind), ID: req.Target.ID}, req.Args})
+		Key      string          `json:"key"`
+		NotAfter uint64          `json:"not_after"`
+		Kind     string          `json:"kind"`
+		Target   wire.Ref        `json:"target"`
+		Args     json.RawMessage `json:"args"`
+	}{req.Key, req.NotAfter, string(kind), wire.Ref{Kind: string(req.Target.Kind), ID: req.Target.ID}, req.Args})
 	if err != nil {
 		return args{}, resource.Errorf(resource.ErrInvalidArgument, "invalid arguments", err.Error())
 	}

@@ -277,8 +277,8 @@ func TestOperationsAreBounded(t *testing.T) {
 		defer h.res.mu.Unlock()
 		return len(h.res.ops) == 1
 	})
-	_, r := h.operateDoc(createDoc)
-	if r.Error == nil || r.Error.Code != "busy" || !r.Error.Retryable || r.Key != "" {
+	// Nothing taken: the browser asks again while it waits.
+	if r := h.result(h.operation(createDoc)); !h.refusedClear(r) || r.Reason != "" {
 		t.Fatalf("%+v", r)
 	}
 	close(h.res.block)
@@ -299,12 +299,12 @@ func TestSeventeenthOperationInFlightIsBusy(t *testing.T) {
 		defer h.res.mu.Unlock()
 		return len(h.res.ops) == 16
 	})
-	_, r := h.operateDoc(createDoc)
+	r := h.result(h.operation(createDoc))
 	h.res.mu.Lock()
 	running := len(h.res.ops)
 	h.res.mu.Unlock()
-	if r.Error == nil || r.Error.Code != "busy" || !r.Error.Retryable || running != 16 {
-		t.Fatalf("the 17th operation in flight: want a retryable busy with 16 running, got %+v with %d running", r, running)
+	if !h.refusedClear(r) || running != 16 {
+		t.Fatalf("the 17th operation in flight: want the clear refusal with 16 running, got %+v with %d running", r, running)
 	}
 	close(h.res.block)
 }

@@ -325,6 +325,17 @@ func (c *ctrl) dispatch(v any) error {
 		a.onRemoteICE(m)
 	case *wire.ConnectionRestart:
 		a.onRestart(m)
+	case *wire.SecretRequestMsg:
+		select {
+		case a.opSlots <- struct{}{}:
+			go func() {
+				defer func() { <-a.opSlots }()
+				a.onSecretRequest(m)
+			}()
+		default:
+			// Unanswered: the browser asks again.
+			a.logf("secret request %s: busy", m.ID)
+		}
 	case *wire.OperationRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
@@ -334,8 +345,8 @@ func (c *ctrl) dispatch(v any) error {
 				a.onOperation(m, version)
 			}()
 		default:
-			a.answerOperation(m, wire.OperationReply{State: "failed",
-				Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}}, "")
+			// Nothing was taken: the browser sends the request again while it waits.
+			a.refuseClear(m, "")
 		}
 	default:
 		return violation("unexpected %T", v)

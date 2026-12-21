@@ -4,6 +4,7 @@
 package resources
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -113,7 +114,7 @@ func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
 		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Clock: monoClock{}, Devices: old.dev,
-		Secret: old.secret, Counters: old.ctr,
+		Secret: old.secret, SecretEpoch: 1, Counters: old.ctr,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +142,10 @@ func (ve *verifierEnv) permit(t *testing.T, jti, key string, request []byte, epo
 
 func (ve *verifierEnv) seal(t *testing.T, doc []byte) []byte {
 	t.Helper()
+	// The end a browser that waits a minute seals in.
+	if head, _, _ := bytes.Cut(doc, []byte(`"args"`)); !bytes.Contains(head, []byte(`"not_after"`)) {
+		doc = bytes.Replace(doc, []byte(`,"kind":`), fmt.Appendf(nil, `,"not_after":%d,"kind":`, time.Now().Add(time.Minute).UnixMilli()), 1)
+	}
 	r, err := ve.secret.SealRequest(ve.v.Binding(), doc)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +182,8 @@ func TestVerifiedOperationRunsOnce(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	ve := newVerifier(t, e)
-	req := []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.create","target":{"kind":"machine","id":%q},"args":{"label":"t","cols":80,"rows":24}}`, machineID))
+	req := []byte(fmt.Sprintf(`{"key":"K","not_after":%d,"kind":"terminal.create","target":{"kind":"machine","id":%q},"args":{"label":"t","cols":80,"rows":24}}`,
+		time.Now().Add(time.Minute).UnixMilli(), machineID))
 	if _, err := ve.verify(t, "L", req); err == nil {
 		t.Fatal("a document under a permit for another key was accepted")
 	}

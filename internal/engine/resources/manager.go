@@ -107,6 +107,8 @@ type Manager struct {
 	updateMu              sync.Mutex
 	updateKey, updateHash string
 	updateOut             Outcome
+	// When the last update was started, on the machine's clock.
+	updateAt time.Time
 
 	attMu    sync.Mutex
 	attached map[string]int

@@ -323,9 +323,9 @@ func TestNewerEnrollmentSchema(t *testing.T) {
 
 func TestMachineSecretIsMadeOnceAndKept(t *testing.T) {
 	d := openTemp(t)
-	s, err := d.MachineSecret()
-	if err != nil || s == (protocol.MachineSecret{}) {
-		t.Fatalf("%x %v", s, err)
+	s, epoch, err := d.MachineSecret()
+	if err != nil || s == (protocol.MachineSecret{}) || epoch != 1 {
+		t.Fatalf("%x %d %v", s, epoch, err)
 	}
 	fi, err := os.Stat(filepath.Join(d.Path(), SecretFile))
 	if err != nil || fi.Mode().Perm() != 0o600 {
@@ -335,14 +335,25 @@ func TestMachineSecretIsMadeOnceAndKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2, err := again.MachineSecret(); err != nil || s2 != s {
+	if s2, e2, err := again.MachineSecret(); err != nil || s2 != s || e2 != 1 {
 		t.Fatal("a second read made another secret")
 	}
-	if err := d.WriteFile(SecretFile, []byte("AAAA")); err != nil {
-		t.Fatal(err)
+	// Replaced: another secret, the next epoch, kept from then on.
+	if e, err := d.ReplaceMachineSecret(); err != nil || e != 2 {
+		t.Fatalf("replace: %d %v", e, err)
 	}
-	if _, err := d.MachineSecret(); err == nil {
-		t.Fatal("a short secret was taken")
+	s3, e3, err := again.MachineSecret()
+	if err != nil || s3 == s || e3 != 2 {
+		t.Fatalf("after replace: %d, same %v, %v", e3, s3 == s, err)
+	}
+	for _, bad := range []string{"AAAA", `{"epoch":0,"km":"` + protocol.EncodeBase64URL(s[:]) + `"}`, `{"epoch":3,"km":"AAAA"}`,
+		`{"epoch":3,"km":"` + protocol.EncodeBase64URL(make([]byte, 32)) + `"}`} {
+		if err := d.WriteFile(SecretFile, []byte(bad)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := d.MachineSecret(); err == nil {
+			t.Fatalf("%s was taken", bad)
+		}
 	}
 }
 
