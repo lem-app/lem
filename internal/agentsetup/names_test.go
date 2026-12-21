@@ -62,12 +62,12 @@ func TestNamesOfAHostileProgram(t *testing.T) {
 		script string
 		want   error
 	}{
-		"no JSON":         {"echo SECRET", errNames},
-		"another JSON":    {`echo '{"SECRET":1}'`, errNames},
-		"a name no text":  {`echo '[{"sessionId":"s","name":["SECRET"]}]'`, errNames},
-		"nothing":         {"", errNames},
-		"without end":     {"while :; do echo SECRETSECRETSECRETSECRETSECRETSECRETSECRETSECRET; done", errTooMuch},
-		"it fails":        {"echo SECRET; echo SECRET >&2; exit 3", nil},
+		"no JSON":          {"echo SECRET", errNames},
+		"another JSON":     {`echo '{"SECRET":1}'`, errNames},
+		"a name no text":   {`echo '[{"sessionId":"s","name":["SECRET"]}]'`, errNames},
+		"nothing":          {"", errNames},
+		"without end":      {"while :; do echo SECRETSECRETSECRETSECRETSECRETSECRETSECRETSECRET; done", errTooMuch},
+		"it fails":         {"echo SECRET; echo SECRET >&2; exit 3", nil},
 		"it never answers": {"sleep 1000 & echo $! >\"$HOME/child\"; wait", context.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {

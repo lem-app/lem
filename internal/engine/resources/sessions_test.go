@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -29,8 +30,9 @@ import (
 func TestSessionsAreTheOwnersAlone(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	on := true
-	e.m.cfg.AgentView = func() bool { return on }
+	var on atomic.Bool
+	on.Store(true)
+	e.m.cfg.AgentView = on.Load
 	id, other := e.createTerminal("one"), e.createTerminal("other")
 	watcher := protocol.Principal{Issuer: owner.Issuer, Subject: "u_watcher", Tenant: owner.Tenant}
 	if e.grantShare(shrA, id, watcher.Subject, protocol.RoleTerminalViewer, time.Hour, "Wim").State != resource.OpSucceeded ||
@@ -62,11 +64,11 @@ func TestSessionsAreTheOwnersAlone(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	on = false
+	on.Store(false)
 	if p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
 		t.Errorf("switched off: %v", err)
 	}
-	on = true
+	on.Store(true)
 	if _, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); err != nil {
 		t.Errorf("the owner: %v", err)
 	}
@@ -202,7 +204,9 @@ func TestSessionsFollowed(t *testing.T) {
 		p.until(t, "its name", func(l sessionList) bool { return l.Sessions[0].Title == "Fix the login" })
 	}
 	say(agentState("busy"))
-	p.until(t, "it works", func(l sessionList) bool { return l.Sessions[0].State == agent.Working && l.Sessions[0].Title == "Fix the login" })
+	p.until(t, "it works", func(l sessionList) bool {
+		return l.Sessions[0].State == agent.Working && l.Sessions[0].Title == "Fix the login"
+	})
 
 	// Planted: it changes its mind without end. The page is sent no more than one list a floor.
 	began, lists, flooded := time.Now(), 0, make(chan struct{})
@@ -246,44 +250,46 @@ func TestSessionsFollowed(t *testing.T) {
 func TestSessionsEndWithTheirPermit(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
-	on := true
-	e.m.cfg.AgentView = func() bool { return on }
+	var on atomic.Bool
+	on.Store(true)
+	e.m.cfg.AgentView = on.Load
 	id, other := e.createTerminal("one"), e.createTerminal("other")
 	say := e.agentHere(other)
 	say(agentBegins("s1", "/w")...)
-	for name, c := range map[string]struct {
+	for _, c := range []struct {
+		name string
 		stop func(l *fakeLease)
 		want error
 	}{
-		"its connection ended": {func(l *fakeLease) { l.end() }, agent.ErrClosed},
+		{"its connection ended", func(l *fakeLease) { l.end() }, agent.ErrClosed},
 		// Nobody was told yet: found as the next list is made.
-		"the permit ended": {func(l *fakeLease) {
+		{"the permit ended", func(l *fakeLease) {
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			l.live = false
 		}, agent.ErrOff},
-		"it is a guest's by now": {func(l *fakeLease) {
+		{"it is a guest's by now", func(l *fakeLease) {
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			l.g.Principal = guest
 		}, agent.ErrOff},
-		"switched off": {func(*fakeLease) { on = false }, agent.ErrOff},
+		// The last: the engine ends its agents' links for it.
+		{"switched off", func(*fakeLease) { on.Store(false) }, agent.ErrOff},
 	} {
-		on = true
 		l := e.lease(trm(id), protocol.ActTerminalAttach)
 		p, err := e.m.openSessions(l, trm(id))
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.until(t, name, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Terminal == other })
+		p.until(t, c.name, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Terminal == other })
 		c.stop(l)
-		e.m.agents.SetNames(map[string]string{"s1": "after " + name})
+		e.m.agents.SetNames(map[string]string{"s1": "after " + c.name})
 		if got, err := p.list(t); !errors.Is(err, c.want) {
-			t.Errorf("%s: %+v, %v", name, got, err)
+			t.Errorf("%s: %+v, %v", c.name, got, err)
 		}
 		p.Close()
 	}
-	on = true
+	on.Store(true)
 	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
 	if err != nil {
 		t.Fatal(err)

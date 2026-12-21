@@ -40,7 +40,9 @@ func (r *fakeResources) OpenSessions(_ *protocol.ConnectionLease, ref protocol.R
 	return &fakeSessions{done: make(chan struct{})}, nil
 }
 
-func sessionsSYN(res string) string { return fmt.Sprintf(`{"type":"sessions","resource":%q,"v":1}`, res) }
+func sessionsSYN(res string) string {
+	return fmt.Sprintf(`{"type":"sessions","resource":%q,"v":1}`, res)
+}
 
 // Planted: a guest who types, one who watches, a permit of another terminal and an app's ask for
 // the list. Each is refused as for a terminal that does not exist, and the resource side, which
@@ -146,7 +148,9 @@ func TestSessionsStreamEndToEnd(t *testing.T) {
 	})
 	for _, c := range [][2]string{{"busy", "working"}, {"waiting", "blocked"}, {"idle", "idle"}} {
 		say(fmt.Sprintf(`{"t":"event","event":{"kind":"state","status":%q}}`, c[0]))
-		until(c[1], func(rows map[string]map[string]any) bool { return rows[a]["state"] == c[1] && rows[b]["state"] == "idle" })
+		until(c[1], func(rows map[string]map[string]any) bool {
+			return rows[a]["state"] == c[1] && rows[b]["state"] == "idle"
+		})
 	}
 	if r := h.operate(protocol.ActTerminalStop, protocol.Ref{Kind: protocol.KindTerminal, ID: b}, `{}`, nil); r.State != "succeeded" {
 		t.Fatalf("terminal.stop: %+v", r)
