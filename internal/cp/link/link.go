@@ -43,6 +43,9 @@ type meeting struct {
 	shown      bool
 	enrollment string
 	claim      *wire.LinkClaimResponse
+	// The database is being written for this meeting, outside the lock: a start or a claim in
+	// flight. Another start or claim of the same rid meanwhile is told it is taken.
+	busy bool
 }
 
 func (m *meeting) machine() bool { return m.enrol || m.shown }
@@ -322,27 +325,42 @@ func (h *Handlers) EngineAllowed(w http.ResponseWriter, r *http.Request) bool {
 func (h *Handlers) StartMachine(rid string, shown bool, hello wire.LinkHelloResponse, create func(expires time.Time) (string, error)) (time.Time, error) {
 	now := h.now()
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.sweep(now)
 	m := h.live(rid, now)
 	switch {
 	case shown && m != nil:
+		h.mu.Unlock()
 		return time.Time{}, ErrConflict
 	case shown:
 		m = &meeting{expires: now.Add(TTL), shown: true}
+		h.meetings[rid] = m
 	case m == nil || !m.enrol:
+		h.mu.Unlock()
 		return time.Time{}, ErrNotFound
-	case m.hello != nil:
+	case m.hello != nil || m.busy:
+		h.mu.Unlock()
 		return time.Time{}, ErrConflict
 	}
-	id, err := create(m.expires)
+	m.busy = true
+	expires := m.expires
+	h.mu.Unlock()
+
+	// The database write, without holding up every other rid: the meeting is held by busy, and
+	// the store's unique rid is the arbiter besides.
+	id, err := create(expires)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m.busy = false
 	if err != nil {
+		if shown && h.meetings[rid] == m {
+			delete(h.meetings, rid)
+		}
 		return time.Time{}, err
 	}
 	m.hello, m.enrollment = &hello, id
-	h.meetings[rid] = m
 	h.enrollments[id] = rid
-	return m.expires, nil
+	return expires, nil
 }
 
 // MachineReply is the browser's reply for an enrollment, or nil while there is none.
@@ -369,38 +387,57 @@ func (h *Handlers) Claim(w http.ResponseWriter, r *http.Request, p auth.Principa
 		return
 	}
 	req := v.(*wire.LinkClaimRequest)
+	rid := r.PathValue("rid")
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	m := h.live(r.PathValue("rid"), h.now())
+	m := h.live(rid, h.now())
 	switch {
 	case m == nil || !m.machine() || m.hello == nil:
+		h.mu.Unlock()
 		httpx.NotFound(w)
 		return
 	case m.enrol && m.user != p.User.ID:
+		h.mu.Unlock()
 		httpx.NotFound(w)
 		return
 	case m.shown && m.user != "" && m.user != p.User.ID:
+		h.mu.Unlock()
 		httpx.Problem(w, "conflict")
 		return
 	case m.claim != nil:
-		httpx.Reply(w, r, http.StatusOK, "link.claim.response", m.claim)
+		res := m.claim
+		h.mu.Unlock()
+		httpx.Reply(w, r, http.StatusOK, "link.claim.response", res)
+		return
+	case m.busy:
+		h.mu.Unlock()
+		httpx.Problem(w, "conflict")
 		return
 	case m.shown && !h.fresh(p):
+		h.mu.Unlock()
 		httpx.Problem(w, "reauth_required")
 		return
 	}
-	res, err := h.claim(r, m.enrollment, p, req)
+	m.busy = true
+	enrollment := m.enrollment
+	h.mu.Unlock()
+
+	// The database write, without holding up every other rid.
+	res, err := h.claim(r, enrollment, p, req)
+
+	h.mu.Lock()
+	m.busy = false
+	if err == nil {
+		m.user, m.claim = p.User.ID, res
+	}
+	h.mu.Unlock()
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.NotFound(w)
-		return
 	case errors.Is(err, ErrConflict):
 		httpx.Problem(w, "conflict")
-		return
 	case err != nil:
 		httpx.Internal(w, r, err)
-		return
+	default:
+		httpx.Reply(w, r, http.StatusOK, "link.claim.response", res)
 	}
-	m.user, m.claim = p.User.ID, res
-	httpx.Reply(w, r, http.StatusOK, "link.claim.response", res)
 }
