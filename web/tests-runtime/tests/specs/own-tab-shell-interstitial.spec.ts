@@ -4,10 +4,14 @@
 import { expect, test } from '@playwright/test';
 import { RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { ACCOUNT_FLOOR, guestOf, hostOf, live, measureBar, refusalOver, shellAt, tabRt as rt, watchRequests } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -15,7 +19,6 @@ test.afterEach(async () => {
 });
 
 test('a link to an app path waits for an armed click; nothing reaches the app before it', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const reqs = watchRequests(context);
   // The arm is a 1.5 s wait, and on a loaded machine "at once" came after it.
   // The clock is paused before the shell loads, so the interstitial cannot

@@ -4,10 +4,14 @@
 import { expect, test, type Frame, type Page, type Request } from '@playwright/test';
 import { D, RES, U1, cpState, originOf, plant, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
 import { confirm, gotoTab, hostOf, live, shellAt, tabRt as rt, tabState, watchRequests } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -29,7 +33,6 @@ const clearsOf = (all: Request[]) => all.filter((r) => new URL(r.url()).pathname
 const labelRequests = (all: Request[]) => all.filter((r) => /^[ar][a-z2-7]{20}\./.test(new URL(r.url()).host));
 
 test('a code that lands where no open started is burnt at once, and opens nothing', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   await signIn(page);
   const host = await hostOf(RES.a1);
   const { code } = (await (await rt('mint', { host, binding: b64(32), open_id: b64(16) })).json()) as { code: string };
@@ -75,7 +78,6 @@ test("a code bound to another open, under this window's open ID, is refused; a d
 });
 
 test("the shell takes no message from another window, and a frame reaches none of the shell's state", async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   await signIn(page);
   const p = await shellAt(context, RES.a1);
   await live(p);
@@ -105,7 +107,6 @@ test("the shell takes no message from another window, and a frame reaches none o
 });
 
 test('an open in another window re-keys the tab session; a superseded key opens again and never clears', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const reqs = watchRequests(context);
   await signIn(page);
   const p1 = await shellAt(context, RES.a1);
@@ -148,7 +149,6 @@ test('an open in another window re-keys the tab session; a superseded key opens 
 });
 
 test('signed out, the tab clears the app before it says so; expired keeps it', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const reqs = watchRequests(context);
   await signIn(page);
   const p = await shellAt(context, RES.a1);
@@ -174,7 +174,6 @@ test('signed out, the tab clears the app before it says so; expired keeps it', a
 });
 
 test('a key no tab session holds clears, and the tab opens again', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const reqs = watchRequests(context);
   await signIn(page);
   const p = await shellAt(context, RES.a1);
@@ -216,7 +215,6 @@ test("a tab session that names another resource is refused: the frame is only ev
 });
 
 test('own tabs switched off and on again: a 404 clears nothing, the tab says so and comes back with its data', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const reqs = watchRequests(context);
   await signIn(page);
   const p = await shellAt(context, RES.a1);
@@ -239,7 +237,6 @@ test('own tabs switched off and on again: a 404 clears nothing, the tab says so 
 // bounce: the server answers, the old page stays. A 204 after the real fetch
 // plays that stall; retrying must spend nothing.
 test('a bounce the browser never finishes is asked for again, to the dashboard and to the land page, and spends nothing', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const asked: Record<string, number> = {};
   const stallFirst = async (name: string, pattern: string) => {
     asked[name] = 0;

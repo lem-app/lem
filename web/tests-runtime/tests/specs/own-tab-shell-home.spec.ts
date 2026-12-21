@@ -8,10 +8,14 @@
 import { expect, test } from '@playwright/test';
 import { RES, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { live, shellAt, tabOf, tabRt as rt } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -19,7 +23,6 @@ test.afterEach(async () => {
 });
 
 test('Add to Home Screen gives Lem’s icon from the t host itself, named Lem, then the resource’s name; never a standalone app', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   await signIn(page);
   const p = await shellAt(context, RES.a1);
   const t = await tabOf(RES.a1);

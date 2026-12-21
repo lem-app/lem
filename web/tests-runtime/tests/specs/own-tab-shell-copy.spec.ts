@@ -7,10 +7,14 @@
 import { expect, test } from '@playwright/test';
 import { RES, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { live, shellAt, tabRt as rt, watchFrames } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -18,7 +22,6 @@ test.afterEach(async () => {
 });
 
 test('program copy pushed to a terminal tab only ever goes down', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const toFrame = await watchFrames(context);
   await signIn(page);
   const p = await shellAt(context, RES.termA);
@@ -36,7 +39,6 @@ test('program copy pushed to a terminal tab only ever goes down', async ({ page,
 });
 
 test("the bar's Program copy switch pauses the terminal's copy and gives it back", async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   const toFrame = await watchFrames(context);
   await signIn(page);
   const p = await shellAt(context, RES.termA);
@@ -62,7 +64,6 @@ test("the bar's Program copy switch pauses the terminal's copy and gives it back
 });
 
 test('the shell never reads the clipboard: none of its code names a read, and its frame may only write', async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   await signIn(page);
   const p = await shellAt(context, RES.termA);
   await live(p);

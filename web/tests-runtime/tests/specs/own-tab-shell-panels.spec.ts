@@ -4,11 +4,15 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { RES, U1, U2, hostLog, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { guestOf, live, refusalOver, shellAt, tabRt as rt, tabState } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -39,7 +43,7 @@ async function termHasKeys(p: Page, f: Frame): Promise<boolean> {
 
 for (const opener of ['More', 'the whose mark'] as const) {
   test(`${opener} over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it`, async ({ page, context }) => {
-    test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
+    test.fixme(opener === 'the whose mark', 'guests are refused until sharing works with browser keys');
     await hookContext(context);
     const mark = opener === 'the whose mark';
     if (mark) {
@@ -105,7 +109,6 @@ async function panelOf(p: Page, first: string) {
 }
 
 test("the owner's tab stops only the share of the line pressed, once armed", async ({ page, context }) => {
-  test.fixme(true, 'a resource\'s own tab is refused until it can prove itself with a browser key');
   await rt('presence', { attached_by: AT_TERM });
   await signIn(page);
   const p = await shellAt(context, RES.termA);
