@@ -72,17 +72,21 @@ interface Entry {
   seq: number;
   prev: string;
   op: string;
-  device: { sig: string; box: string };
+  device?: { sig: string; box: string };
+  members?: { sig: string; box: string }[];
+  machine?: { id: string; key: string; mkv: number };
   epoch: number;
   boxes: { to: string; sealed: string }[];
   by: string;
+  note?: string;
   sig: string;
 }
 
-// The hash a roster entry is chained by: SHA-256 of what its signature covers, and the signature.
+// The hash a roster entry is chained by: SHA-256 of what its signature covers.
 async function entryHash(e: Entry): Promise<Bytes> {
   const boxes: Bytes[] = [];
   for (const x of e.boxes) boxes.push(cat([unb64(x.to), await sha256(unb64(x.sealed))]));
+  const devices = e.members ?? (e.device === undefined ? [] : [e.device]);
   const m = cat([
     ascii('lem-roster-v1'),
     new Uint8Array(1),
@@ -90,15 +94,16 @@ async function entryHash(e: Entry): Promise<Bytes> {
     u32(e.seq),
     unb64(e.prev),
     str16(e.op),
-    u16(1),
-    unb64(e.device.sig),
-    unb64(e.device.box),
+    u16(devices.length),
+    ...devices.flatMap((d) => [unb64(d.sig), unb64(d.box)]),
     u32(e.epoch),
     u16(e.boxes.length),
     ...boxes,
     unb64(e.by),
+    ...(e.machine === undefined ? [] : [str16(e.machine.id), unb64(e.machine.key), u32(e.machine.mkv)]),
+    ...(e.note === undefined ? [] : [await sha256(unb64(e.note))]),
   ]);
-  return sha256(cat([m, unb64(e.sig)]));
+  return sha256(m);
 }
 
 export interface Enrol {

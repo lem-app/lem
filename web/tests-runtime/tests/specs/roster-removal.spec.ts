@@ -7,7 +7,7 @@
 
 import { expect, test } from '../lib/fixtures.ts';
 import { ALPHA, BETA, addBrowser, browserAs, pinOwnMachines } from '../lib/browsers.ts';
-import { cpState, go, setGlobalHooks, signIn } from '../lib/rt.ts';
+import { D, cpState, go, setGlobalHooks, signIn } from '../lib/rt.ts';
 
 test.describe.configure({ timeout: 180_000 });
 // Browsers that hold nothing yet, so each can join the first one's roster.
@@ -56,4 +56,29 @@ test("a removal each machine confirms under its own key; one withheld stays unco
   await other.reload();
   await expect(other.getByRole('list', { name: 'Browsers' }).getByRole('listitem')).toHaveCount(2, { timeout: 30_000 });
   await expect(other.getByTestId('removal-pending')).toHaveCount(0);
+});
+
+test('a list of browsers the account never wrote: one action, a fresh sign-in, and it is restored', async ({ page, browser }) => {
+  await pinOwnMachines(page);
+  await signIn(page, 'u1', '/settings');
+  const other = await browserAs(browser);
+  await addBrowser(page, other, ALPHA);
+  // As a control plane could: the account's slot holds a chain under another root.
+  expect((await page.request.post(`${D}/__rt/roster-forge`)).status()).toBe(204);
+  // A session that signed in a while ago.
+  await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=${encodeURIComponent('/machines')}`);
+  const state = page.getByTestId('roster-state');
+  await expect(state).toContainText("does not continue this browser's", { timeout: 30_000 });
+  await expect(state.getByRole('button')).toHaveCount(1);
+  await state.getByRole('button', { name: 'Restore your list of browsers' }).click();
+  // Through the fresh sign-in and back: the restore goes on by itself, and is stored.
+  await expect(page).toHaveURL(/\/machines$/, { timeout: 30_000 });
+  await expect
+    .poll(async () => (await cpState()).roster_puts.filter((p) => p.replace && p.stored).length, { timeout: 30_000 })
+    .toBe(1);
+  await expect(state).toBeHidden();
+  // The other browser, at its next load, reads the list restored.
+  await other.goto(`${D}/settings`);
+  await expect(other.getByRole('list', { name: 'Browsers' }).getByRole('listitem')).toHaveCount(2, { timeout: 30_000 });
+  await expect(other.getByTestId('roster-state')).toHaveCount(0);
 });

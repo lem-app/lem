@@ -52,6 +52,7 @@ export interface CpState {
   machine_keys: Record<string, { pub: string; key_version: number; hostname: string }>;
   build: string;
   workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
+  roster_puts: { user: string; replace: boolean; stored: boolean }[];
   /** Connection requests refused as user_mismatch. */
   connection_refusals: { user: string; named: string; machine: string; resource: string }[];
   /** Requests and signaling upgrades refused for naming another user than

@@ -4,8 +4,10 @@
 // Screenshots for design review, not a test: scripts/preview.sh screens-browsers. Three browsers
 // of one account linked as a person links them; then Settings, the notice another browser shows
 // at its next load, the confirm that names a browser, each machine's answer to the removal (one
-// withheld), the removal still unconfirmed in Settings, and a removed browser.
+// withheld), the removal still unconfirmed in Settings, a machine that answered under another
+// list, a removed browser, and a list the account never wrote with its one action.
 
+import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { BETA, addBrowser as add, browserAs, pinOwnMachines } from '../lib/browsers.ts';
@@ -23,6 +25,32 @@ const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const MAC =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// What the fake machine signs with: its key from the fake host's seed.
+function machineKey(id: string) {
+  const seed = createHash('sha256').update(`lem-rt-device-${id}`).digest();
+  return createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+}
+
+// A machine's signed head under the account's root at seq, with another hash than the account's
+// there: what a machine that took another list says.
+function otherAck(machine: string, root: Buffer, seq: number) {
+  const u32 = (n: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32BE(n);
+    return b;
+  };
+  const id = Buffer.from(machine);
+  const rh = randomBytes(32);
+  const len = Buffer.alloc(2);
+  len.writeUInt16BE(id.length);
+  const m = Buffer.concat([Buffer.from('lem-roster-ack-v1\0'), len, id, u32(1), u32(0), root, u32(seq), rh]);
+  return { machine_id: machine, rs: seq, rh: rh.toString('base64url'), kv: 1, pn: 0, sig: sign(null, m, machineKey(machine)).toString('base64url') };
+}
 
 async function shot(page: Page, name: string, show?: Locator) {
   for (const width of WIDTHS) {
@@ -70,6 +98,33 @@ test('Browsers: Settings, a new browser at the next load, the confirm, a removed
   } finally {
     await setGlobalHooks([]);
   }
+
+  // Beta answers at last, under a list the account never wrote. Its own answer stays withheld.
+  await setGlobalHooks([`roster-withhold:${BETA}`]);
+  await phone.route(`${D}/v1/roster`, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch();
+    const body = (await res.json()) as { entries: string[]; acks?: unknown[] };
+    const last = JSON.parse(body.entries.at(-1) as string) as { root: string; seq: number };
+    const acks = [...(body.acks ?? []), otherAck(BETA, Buffer.from(last.root, 'base64url'), last.seq)];
+    await route.fulfill({ response: res, json: { ...body, acks } });
+  });
+  await phone.goto(`${D}/settings`);
+  const other = phone.getByTestId('removal-other');
+  await expect(other).toBeVisible({ timeout: 30_000 });
+  await shot(phone, 'removal-other', other);
+  await phone.unroute(`${D}/v1/roster`);
+  await setGlobalHooks([]);
+
+  // The account's list replaced by one no browser of it wrote: one action, and it works.
+  expect((await phone.request.post(`${D}/__rt/roster-forge`)).status()).toBe(204);
+  await phone.goto(`${D}/machines`);
+  const foreign = phone.getByTestId('roster-state');
+  const restore = foreign.getByRole('button', { name: 'Restore your list of browsers' });
+  await expect(restore).toBeVisible({ timeout: 30_000 });
+  await shot(phone, 'foreign');
+  await restore.click();
+  await expect(foreign).toBeHidden({ timeout: 30_000 });
 
   // The Mac, removed: at its next load it says so.
   await mac.goto(`${D}/machines`);

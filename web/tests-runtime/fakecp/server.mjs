@@ -195,7 +195,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], claims: [], requests: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], claims: [], requests: [], workspace_puts: [], roster_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
 // Everything the browser told this control plane: each request's line and Referer, each body read
 // and each WebSocket text, so a spec can show that something never reached it. The last WIRE_MAX.
 const WIRE_MAX = 20000;
@@ -532,6 +532,9 @@ async function roster(req, res, s) {
     const text = await readBody(req, 196608);
     validateText(SCHEMA, 'http', 'roster.put.request', text);
     const put = parseStrictJSON(text);
+    // As the CP: a replace stores any chain, and only for a session that signed in again recently.
+    if (put.replace === true && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+    log.roster_puts.push({ at: now(), user: s.user, replace: put.replace === true, stored: put.version === cur.version });
     if (put.version !== cur.version) {
         const conflict = { type: 'about:blank', title: 'Conflict', status: 409, code: 'conflict', ...body() };
         validate(SCHEMA, 'http', 'roster.conflict', conflict);
@@ -727,7 +730,7 @@ function hostSocket(machine, ws) {
         }
         if (type === 'roster.ack') {
             // Kept for the owner and relayed to the owner's pages as it came: the pages verify it.
-            const ack = { machine_id: machine, rs: msg.rs, rh: msg.rh, kv: msg.kv, sig: msg.sig };
+            const ack = { machine_id: machine, rs: msg.rs, rh: msg.rh, kv: msg.kv, pn: msg.pn, sig: msg.sig };
             rosterAcks.set(machine, ack);
             for (const s of sessions.values()) if (s.user === MACHINES[machine]?.owner) toSession(s, { type: 'roster.ack', ...ack });
             return;
@@ -903,6 +906,18 @@ async function testApi(req, res, url) {
         if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
         const body = JSON.parse(await readBody(req));
         s.hooks = new Set(body.hooks);
+        return send(res, 204, '');
+    }
+    // As a control plane would: the account's slot holds a chain under another root, which no
+    // browser of the account continues.
+    if (url.pathname === '/__rt/roster-forge' && req.method === 'POST') {
+        const s = session(req);
+        if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
+        const cur = rosters.get(s.user);
+        if (!cur || cur.entries.length === 0) return problem(res, 409, 'conflict', 'Nothing stored');
+        const first = JSON.parse(cur.entries[0]);
+        first.root = randomBytes(32).toString('base64url');
+        rosters.set(s.user, { version: cur.version + 1, entries: [JSON.stringify(first)] });
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/global-hooks' && req.method === 'POST') {
