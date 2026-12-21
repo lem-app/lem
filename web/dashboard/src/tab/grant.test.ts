@@ -82,6 +82,17 @@ describe("a resource's own tab proves with its key, under the browser's grant", 
     expect(await dev.prove(input(['x0']))).not.toHaveProperty('rc');
     expect(await dev.prove(input(['e0', 'e1', 'e2', 'e3']))).not.toHaveProperty('rc');
   });
+
+  it('when the two chains begin at different checkpoints, by the machine head alone', async () => {
+    // The grant kept from the checkpoint at 32; the machine still holds from its first entry.
+    const kept = Array.from({ length: 40 }, (_, i) => `e${32 + i}`);
+    const machine = Array.from({ length: 40 }, (_, i) => `e${i}`);
+    const { dev } = await tab(grant(kept));
+    expect((await dev.prove(input(machine))).rc).toEqual(kept.slice(8));
+    // And the other way: the machine kept from a later checkpoint than the grant.
+    const { dev: older } = await tab(grant(machine));
+    expect((await older.prove(input(['e32', 'e33']))).rc).toEqual(machine.slice(34));
+  });
 });
 
 describe("the tab's connection device", () => {

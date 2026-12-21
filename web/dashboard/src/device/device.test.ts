@@ -7,7 +7,18 @@ import { decodeBase64Url, encodeBase64Url, permitHash } from '@lem/runtime/lem-p
 import { accountKeys } from './account';
 import { describe, expect, it } from 'vitest';
 import { deviceProofMessage, isLowS, keyFingerprint, lowS, rosterAckMessage, sha256 } from './codec';
-import { AlreadySetUp, Device, OriginRefused, ROSTER_LOCK, SIG, signP1363, type RosterAck } from './device';
+import {
+  AlreadySetUp,
+  Device,
+  OriginRefused,
+  ROSTER_LOCK,
+  RosterNotStored,
+  SIG,
+  signP1363,
+  WRITE_TRIES,
+  type RosterAck,
+  type RosterSlot,
+} from './device';
 import { entryJson, entryMessage, parseEntry, verifyRoster } from './roster';
 import { MemoryDeviceStore, type StoredChain } from './store';
 import {
@@ -15,6 +26,7 @@ import {
   branch,
   deviceVectors,
   fakeLocks,
+  forgedRoster,
   fromHex,
   must,
   newBox,
@@ -582,7 +594,7 @@ describe('Device: the account roster between browsers', () => {
     ]);
   });
 
-  it('a slot that replays an older roster takes nothing back; one that does not check is written over', async () => {
+  it('a slot that replays an older roster takes nothing back; one that does not connect is not believed, nor written over', async () => {
     const { a, b, bid, slot } = await account();
     const before = [...slot.entries];
     const after = await a.removeBrowser(bid.dk);
@@ -592,9 +604,14 @@ describe('Device: the account roster between browsers', () => {
     expect(slot.entries).toEqual(after.entries);
     slot.entries = before;
     expect(await b.sync()).toBe('ok');
-    slot.entries = [must(before[0]).replace('"seq":0', '"seq":1')];
+    const junk = [must(before[0]).replace('"seq":0', '"seq":1')];
+    slot.entries = junk;
+    expect(await a.sync()).toBe('foreign');
+    expect(slot.entries).toEqual(junk);
+    expect((await a.current()).entries).toEqual(after.entries);
+    // Shown the account's roster again, it is back to normal.
+    slot.entries = after.entries;
     expect(await a.sync()).toBe('ok');
-    expect(slot.entries).toEqual(after.entries);
   });
 
   it('an honest longer roster is taken; two rosters from one entry are a conflict, and nothing more is written', async () => {
@@ -633,4 +650,71 @@ describe('P-256: only the low s', () => {
     // WebCrypto gives either form: half of 32 tries are high but for a 2^-32 chance.
     expect(high).toBeGreaterThan(0);
   });
+});
+
+describe('Device: the account roster is judged from this browser own chain', () => {
+  it('a chain the control plane made under the account root is foreign, never a fork, and nothing of it is taken', async () => {
+    const { a, slot } = await account();
+    const mine = (await a.current()).entries;
+    slot.entries = await forgedRoster((await a.current()).root);
+    expect(await a.sync()).toBe('foreign');
+    expect(a.rosterState()).toBe('foreign');
+    expect((await a.current()).entries).toEqual(mine);
+    expect((await a.browsers()).some((b) => b.me)).toBe(true);
+    // Nor is it written over: the account's roster changes only by entries that extend it.
+    await expect(a.addBrowser(await newPub(), await newBox())).rejects.toThrow();
+    expect((await a.current()).entries).toEqual(mine);
+  });
+
+  it('forget is judged by what extends this browser chain: a forged roster without it is no removal, and nothing is deleted', async () => {
+    const { a, slot } = await account();
+    slot.entries = await forgedRoster((await a.current()).root);
+    expect((await a.forget(0)).out).toBe('failed');
+    expect((await a.current()).seq).toBe(1);
+  });
+
+  it('two browsers writing at once: both entries are stored, one after the other, and neither is lost', async () => {
+    const { a, b, slot } = await account();
+    const [x, y] = [await newPub(), await newPub()];
+    await Promise.all([a.addBrowser(x, await newBox()), b.addBrowser(y, await newBox())]);
+    const h = await verifyRoster(slot.entries);
+    const on = (k: Uint8Array) => h.members.some((m) => toHex(m.sig) === toHex(k));
+    expect(on(x) && on(y)).toBe(true);
+    expect(await a.sync()).toBe('ok');
+    expect(await b.sync()).toBe('ok');
+    expect((await a.current()).entries).toEqual(slot.entries);
+    expect((await b.current()).entries).toEqual(slot.entries);
+  });
+
+  // b, a stolen browser, writes before each of a's writes; racing fewer times than a retries, the
+  // removal lands; racing every time, a is told it did not, and keeps nothing it did not store.
+  for (const races of [WRITE_TRIES - 1, WRITE_TRIES]) {
+    it(`a stolen browser writing ahead of the removal ${races} times: ${races < WRITE_TRIES ? 'removed' : 'not stored, and said so'}`, async () => {
+      const { aStore, b, bid, slot } = await account();
+      let left = races;
+      const raced: RosterSlot = {
+        roster: () => slot.roster(),
+        putRoster: async (v, e) => {
+          if (left > 0) {
+            left--;
+            await b.addBrowser(await newPub(), await newBox());
+          }
+          return slot.putRoster(v, e);
+        },
+      };
+      const a = new Device('u_1', aStore, { suffix: 'u.lem.test', locks: null, slot: raced });
+      const removal = a.removeBrowser(bid.dk);
+      if (races < WRITE_TRIES) {
+        await removal;
+        const h = await verifyRoster(slot.entries);
+        expect(h.members.some((m) => toHex(m.dk) === toHex(bid.dk))).toBe(false);
+        expect(await b.sync()).toBe('removed');
+        await expect(b.addBrowser(await newPub(), await newBox())).rejects.toThrow();
+      } else {
+        await expect(removal).rejects.toBeInstanceOf(RosterNotStored);
+        const held = await verifyRoster((await a.current()).entries);
+        expect(held.members.some((m) => toHex(m.dk) === toHex(bid.dk))).toBe(true);
+      }
+    });
+  }
 });

@@ -39,19 +39,20 @@ export class TabDevice implements ConnectionDevice {
   async prove(p: ProofInput): Promise<DeviceProof> {
     const g = this.grant;
     const dp = await signP1363(this.key, await proofMessage(p, { dk: g.dk, seq: g.seq, head: g.head }));
-    // The machine is behind the roster the browser signed under: the entries it lacks, which it
-    // takes only as the very next ones of its own. A roster that is not a start of the grant's is
-    // not this account's, and gets none.
-    const chain = p.chain;
-    const behind =
-      chain !== undefined && chain.length < g.entries.length && chain.every((e, n) => e === g.entries[n]);
+    // The machine is behind the roster the browser signed under: the entries the grant holds after
+    // the machine's head, which it takes only as the very next ones of its own. Matched by the
+    // head entry alone, since the two chains may begin at different checkpoints; a head the
+    // grant does not hold gets none.
+    const last = p.chain?.at(-1);
+    const at = last === undefined ? -1 : g.entries.lastIndexOf(last);
+    const behind = at >= 0 && at < g.entries.length - 1;
     return {
       dk: encodeBase64Url(g.dk),
       dp: encodeBase64Url(dp),
       rs: g.seq,
       rh: encodeBase64Url(g.head),
       dg: this.dg,
-      ...(behind ? { rc: g.entries.slice(chain.length) } : {}),
+      ...(behind ? { rc: g.entries.slice(at + 1) } : {}),
     };
   }
 }

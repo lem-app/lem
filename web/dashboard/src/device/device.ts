@@ -45,7 +45,6 @@ import {
   isMember,
   parseEntry,
   rosterAfter,
-  standing,
   trimRoster,
   verifyRoster,
   type RosterEntry,
@@ -281,21 +280,40 @@ export interface MachineConfirmation {
   machineId: string;
   hostname: string;
   confirmed: boolean;
+  // Its signed head is at a sequence this browser holds, with another hash: the machine took a
+  // roster that went another way, one the account's browsers never wrote together.
+  other: boolean;
 }
 
 // The latest removal on the roster and, for each machine this browser pinned, whether that machine
 // said under its own key that it holds a roster with the removal in it.
 export interface RemovalStatus {
   seq: number;
-  fingerprint: string;
+  // Null when the removal is older than the entries this browser keeps.
+  fingerprint: string | null;
   name: string | null;
   machines: MachineConfirmation[];
 }
 
 // 'ok': this browser is on the roster and agrees with what it was shown. 'fork': two rosters
 // went different ways from one entry, and this browser writes to neither. 'gap': the stored
-// roster begins after this browser's ends. 'removed': a member removed this browser.
-export type RosterState = 'ok' | 'fork' | 'gap' | 'removed';
+// roster begins after this browser's ends. 'foreign': the stored roster does not connect to this
+// browser's at all, and nothing of it is believed. 'removed': a member removed this browser.
+export type RosterState = 'ok' | 'fork' | 'gap' | 'foreign' | 'removed';
+
+// How a chain from elsewhere stands to the one this browser holds, judged only by whether it
+// extends this browser's own: 'behind' carries the entries that do.
+type Relation = { kind: 'same' | 'ahead' | 'fork' | 'gap' | 'foreign' } | { kind: 'behind'; after: string[] };
+
+// How often a write reads the stored roster again after another write took its place.
+export const WRITE_TRIES = 5;
+
+// The stored roster kept changing under a write, which was therefore not made.
+export class RosterNotStored extends Error {
+  constructor() {
+    super('Not saved: your list of browsers kept changing. Try again.');
+  }
+}
 
 export interface BrowserRow {
   dk: Uint8Array;
@@ -421,45 +439,80 @@ export class Device implements ConnectionDevice {
   // from elsewhere never replaces what this browser trusts; what the machine lacks is returned for
   // the answer to carry.
   async reconcile(chain: readonly string[]): Promise<{ id: Identity; rc?: string[] }> {
-    let theirs: RosterHead;
+    let theirSeq: number;
     try {
-      theirs = await verifyRoster(chain);
+      theirSeq = parseEntry(chain.at(-1) as string).seq;
     } catch {
       throw new RosterRefused('foreign');
     }
-    const theirHashes = await hashedChain(chain);
-    const settle = async (id: Identity): Promise<{ id: Identity; rc?: string[]; behind?: true }> => {
-      if (!bytesEqual(theirs.root, id.root)) throw new RosterRefused('foreign');
-      switch (standing(await hashedChain(id.entries), theirHashes)) {
+    const settle = async (id: Identity): Promise<{ id: Identity; rc?: string[]; after?: string[] }> => {
+      const r = await this.relate(id, chain);
+      switch (r.kind) {
         case 'same':
           return { id };
         case 'ahead': {
-          const rc = rosterAfter(id.entries, theirs.seq);
+          const rc = rosterAfter(id.entries, theirSeq);
           if (rc === null) throw new RosterRefused('gap');
           return { id, rc };
         }
+        case 'behind':
+          return { id, after: r.after };
         case 'fork':
           this.setState('fork');
           throw new RosterRefused('fork');
-        case 'gap':
-          throw new RosterRefused('gap');
-        case 'behind':
-          return { id, behind: true };
+        default:
+          throw new RosterRefused(r.kind);
       }
     };
     const first = await settle(await this.current());
-    if (first.behind !== true) return first;
+    if (first.after === undefined) return first;
     // Read again under the lock: another tab may be growing the same roster.
     return this.underLock(async () => {
       const again = await settle(await this.current());
-      if (again.behind !== true) return again;
-      return { id: await this.extend(again.id, chain) };
+      if (again.after === undefined) return again;
+      return { id: await this.take(again.id, again.after) };
     });
   }
 
-  // Takes what of chain follows id's head, checked entry by entry against it. Under the lock.
-  private async extend(id: Identity, chain: readonly string[]): Promise<Identity> {
-    const after = rosterAfter(chain, id.seq) ?? [];
+  // theirs against id's chain. The newest entry both hold, by sequence and hash, is where they
+  // meet; what theirs has after it counts only when it extends id's chain at that entry, checked
+  // entry by entry from id's own trusted entries. A chain that meets id's nowhere, or does not
+  // extend it from where it meets, is not this browser's: never a fork, never taken.
+  private async relate(id: Identity, theirs: readonly string[]): Promise<Relation> {
+    if (theirs.length === 0) return { kind: 'ahead' };
+    let theirH: { seq: number; hash: Uint8Array }[];
+    try {
+      if (theirs.some((t) => !bytesEqual(parseEntry(t).root, id.root))) return { kind: 'foreign' };
+      theirH = await hashedChain(theirs);
+    } catch {
+      return { kind: 'foreign' };
+    }
+    const mine = await hashedChain(id.entries);
+    const held = new Map(mine.map((h) => [h.seq, h.hash]));
+    let meet = -1;
+    for (let i = theirH.length - 1; i >= 0 && meet < 0; i--) {
+      const h = theirH[i] as { seq: number; hash: Uint8Array };
+      const m = held.get(h.seq);
+      if (m !== undefined && bytesEqual(m, h.hash)) meet = i;
+    }
+    if (meet < 0) return { kind: (theirH[0] as { seq: number }).seq > id.seq ? 'gap' : 'foreign' };
+    const at = (theirH[meet] as { seq: number }).seq;
+    const mineAt = mine.findIndex((h) => h.seq === at);
+    const theirAfter = theirs.slice(meet + 1);
+    const ownAfter = id.entries.length - mineAt - 1;
+    if (theirAfter.length === 0) return { kind: ownAfter === 0 ? 'same' : 'ahead' };
+    try {
+      const base =
+        ownAfter === 0 ? await this.headOf(id) : await verifyRoster(id.entries.slice(0, mineAt + 1));
+      await extendRoster(base, theirAfter);
+    } catch {
+      return { kind: 'foreign' };
+    }
+    return ownAfter === 0 ? { kind: 'behind', after: theirAfter } : { kind: 'fork' };
+  }
+
+  // Takes entries that follow id's head, checked entry by entry against it. Under the lock.
+  private async take(id: Identity, after: readonly string[]): Promise<Identity> {
     const next = await extendRoster(await this.headOf(id), after);
     const out = await this.replace(id, {
       entries: trimRoster([...id.entries, ...after]),
@@ -551,21 +604,35 @@ export class Device implements ConnectionDevice {
       if (e.op === 'remove') last = e;
     }
     const gone = last?.devices[0];
-    if (last === null || gone === undefined) return null;
-    const hashes = new Map((await hashedChain(id.entries)).map((h) => [h.seq, h.hash]));
+    const hashed = await hashedChain(id.entries);
+    // A removal older than the entries kept still happened: the epoch says so. A machine confirms
+    // it only with a head among the entries kept, all of which come after it.
+    const seq =
+      last !== null && gone !== undefined
+        ? last.seq
+        : (await this.headOf(id)).epoch > 0
+          ? (hashed[0] as { seq: number }).seq
+          : null;
+    if (seq === null) return null;
+    const hashes = new Map(hashed.map((h) => [h.seq, h.hash]));
     const machines: MachineConfirmation[] = [];
     for (const [machineId, pin] of await this.allPins()) {
       const a = this.acks.get(machineId);
       const at = a === undefined ? undefined : hashes.get(a.rs);
-      const confirmed = a !== undefined && a.rs >= last.seq && at !== undefined && bytesEqual(at, a.rh);
-      machines.push({ machineId, hostname: pin.hostname, confirmed });
+      const same = at !== undefined && a !== undefined && bytesEqual(at, a.rh);
+      machines.push({
+        machineId,
+        hostname: pin.hostname,
+        confirmed: a !== undefined && a.rs >= seq && same,
+        other: at !== undefined && !same,
+      });
     }
     machines.sort((x, y) => x.hostname.localeCompare(y.hostname));
-    const dk = await sha256(gone.sig);
+    const dk = gone === undefined || last === null ? null : await sha256(gone.sig);
     return {
-      seq: last.seq,
-      fingerprint: keyFingerprint(dk),
-      name: (await this.namesOf(id)).get(encodeBase64Url(dk)) ?? null,
+      seq,
+      fingerprint: dk === null ? null : keyFingerprint(dk),
+      name: dk === null ? null : ((await this.namesOf(id)).get(encodeBase64Url(dk)) ?? null),
       machines,
     };
   }
@@ -605,57 +672,40 @@ export class Device implements ConnectionDevice {
   }
 
   private async judgeMembership(id: Identity): Promise<void> {
-    if (this.stateNow === 'fork' || this.stateNow === 'gap') return;
+    if (this.stateNow === 'fork') return;
     this.setState(isMember(await this.headOf(id), id.dk) ? 'ok' : 'removed');
   }
 
-  // This browser's roster against the one kept for the account: takes what extends it, stores what
-  // the slot lacks, and reports a roster that went another way. Run at load and after each write.
+  // This browser's roster against the one kept for the account: takes what extends this browser's,
+  // stores this browser's where the account's is a part of it, and reports one that went another
+  // way. A browser of one that was never linked writes nothing: the account's roster is not its.
   async sync(): Promise<RosterState> {
     if (this.slot === null) return this.stateNow;
     await this.identity();
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < WRITE_TRIES; i++) {
       const got = await this.slot.roster();
       for (const a of got.acks ?? []) await this.takeAck(a);
       const theirs = got.entries ?? [];
       const id = await this.current();
-      let push = theirs.length === 0;
-      if (!push) {
-        let st;
-        try {
-          const head = await verifyRoster(theirs);
-          if (!bytesEqual(head.root, id.root)) throw new Error('another root');
-          st = standing(await hashedChain(id.entries), await hashedChain(theirs));
-        } catch {
-          // Not a roster of this account, or one that does not check: the control plane's error or
-          // its doing. Nothing of it is taken; this browser's own is written over it.
-          st = 'ahead' as const;
-        }
-        if (st === 'fork') {
-          this.setState('fork');
-          return 'fork';
-        }
-        if (st === 'gap') {
-          const theirFirst = parseEntry(theirs[0] as string).seq;
-          if (theirFirst > id.seq) {
-            this.setState('gap');
-            return 'gap';
-          }
-          push = true;
-        }
-        if (st === 'behind') {
-          await this.underLock(async () => {
-            const cur = await this.current();
-            const again = standing(await hashedChain(cur.entries), await hashedChain(theirs));
-            if (again === 'behind') await this.extend(cur, theirs);
-          });
-        }
-        if (st === 'ahead') push = true;
+      const rel = await this.relate(id, theirs);
+      if (rel.kind === 'fork' || rel.kind === 'gap' || rel.kind === 'foreign') {
+        if (rel.kind === 'foreign' && id.seq === 0) return this.stateNow;
+        this.setState(rel.kind);
+        return rel.kind;
       }
-      if (push) {
+      if (rel.kind === 'behind') {
+        await this.underLock(async () => {
+          const cur = await this.current();
+          const again = await this.relate(cur, theirs);
+          if (again.kind === 'behind') await this.take(cur, again.after);
+        });
+      }
+      // Never a first entry alone: a browser stores its roster once it holds something to share.
+      if (rel.kind === 'ahead' && id.seq > 0) {
         const r = await this.slot.putRoster(got.version, id.entries);
         if (r.kind === 'conflict') continue;
       }
+      if (this.stateNow === 'gap' || this.stateNow === 'foreign') this.stateNow = 'ok';
       await this.judgeMembership(await this.current());
       return this.stateNow;
     }
@@ -675,45 +725,59 @@ export class Device implements ConnectionDevice {
     if (this.stateNow !== 'ok')
       throw new RosterRefused(this.stateNow === 'removed' ? 'removed' : this.stateNow);
     await this.identity();
-    const out = await this.underLock(async () => {
-      const cur = await this.current();
-      let head = await this.headOf(cur);
-      if (!isMember(head, cur.dk)) throw new RosterRefused('removed');
-      const keys = await accountKeys(cur.entries, cur);
-      const texts: string[] = [];
-      const append = async (body: Omit<RosterEntry, 'sig' | 'root' | 'seq' | 'prev' | 'by'>) => {
-        const text = await signEntry(cur.keys, {
-          root: head.root,
-          seq: head.seq + 1,
-          prev: head.hash,
-          by: cur.dk,
-          ...body,
-        });
-        head = await extendRoster(head, [text]);
-        texts.push(text);
-      };
-      if ((head.seq + 1) % CHECKPOINT_EVERY === 0) {
-        const a = keys.get(head.epoch);
-        if (a === undefined) throw new Error('this browser holds no account key to write a checkpoint with');
-        await append({
-          op: 'checkpoint',
-          devices: head.members.map((m) => ({ sig: m.sig, box: m.box })),
-          epoch: head.epoch,
-          boxes: await boxesFor(a, head.members, head.root, head.epoch),
-        });
+    // Read the stored roster, take what extends this browser's, build on that head, store it over
+    // the version read, and keep it here only once stored: an entry the account's roster does not
+    // hold is not made, so nothing here says done before it is.
+    return this.underLock(async () => {
+      for (let i = 0; i < WRITE_TRIES; i++) {
+        let cur = await this.current();
+        let version = 0;
+        if (this.slot !== null) {
+          const got = await this.slot.roster();
+          const rel = await this.relate(cur, got.entries ?? []);
+          if (rel.kind === 'fork' || rel.kind === 'gap' || rel.kind === 'foreign') {
+            if (!(rel.kind === 'foreign' && cur.seq === 0)) this.setState(rel.kind);
+            throw new RosterRefused(rel.kind);
+          }
+          if (rel.kind === 'behind') cur = await this.take(cur, rel.after);
+          version = got.version;
+        }
+        let head = await this.headOf(cur);
+        if (!isMember(head, cur.dk)) {
+          this.setState('removed');
+          throw new RosterRefused('removed');
+        }
+        const keys = await accountKeys(cur.entries, cur);
+        const texts: string[] = [];
+        const append = async (body: Omit<RosterEntry, 'sig' | 'root' | 'seq' | 'prev' | 'by'>) => {
+          const text = await signEntry(cur.keys, {
+            root: head.root,
+            seq: head.seq + 1,
+            prev: head.hash,
+            by: cur.dk,
+            ...body,
+          });
+          head = await extendRoster(head, [text]);
+          texts.push(text);
+        };
+        if ((head.seq + 1) % CHECKPOINT_EVERY === 0) {
+          const a = keys.get(head.epoch);
+          if (a === undefined)
+            throw new Error('this browser holds no account key to write a checkpoint with');
+          await append({
+            op: 'checkpoint',
+            devices: head.members.map((m) => ({ sig: m.sig, box: m.box })),
+            epoch: head.epoch,
+            boxes: await boxesFor(a, head.members, head.root, head.epoch),
+          });
+        }
+        await append(await build(head, cur, keys));
+        const entries = trimRoster([...cur.entries, ...texts]);
+        if (this.slot !== null && (await this.slot.putRoster(version, entries)).kind === 'conflict') continue;
+        return this.replace(cur, { entries, root: head.root, seq: head.seq, head: head.hash });
       }
-      await append(await build(head, cur, keys));
-      return this.replace(cur, {
-        entries: trimRoster([...cur.entries, ...texts]),
-        root: head.root,
-        seq: head.seq,
-        head: head.hash,
-      });
+      throw new RosterNotStored();
     });
-    // The other browsers and the machines learn of it from the slot; a failure here leaves it to
-    // the next sync, and to this browser's next connection, which carries it to the machine.
-    await this.sync().catch(() => {});
-    return out;
   }
 
   // Adds another browser's key to this browser's roster, signed by this browser, with the account
@@ -859,31 +923,30 @@ export class Device implements ConnectionDevice {
   }
 
   // Removes this browser from the roster when another browser stays on it, waits up to waitMs for
-  // its machines to confirm, then deletes its keys, roster and pins from this profile. 'removed':
-  // the account's roster no longer lists it, and machines says which machines confirmed it before
-  // the keys went. 'kept': it could not be removed (the last browser, or the roster not written):
-  // its key is gone from here, and it stays listed until another browser removes it.
+  // its machines to confirm, then deletes its keys, roster and pins from this profile.
+  // 'removed': the account's roster no longer lists it, and machines says which machines confirmed
+  // it before the keys went. 'failed': the removal was not stored, and nothing here is deleted, so
+  // the person can try again: deleting the key first would leave the browser, and the pop-out
+  // tabs it delegated to, admitted with nobody able to sign its removal from here. 'kept': the
+  // last browser, or one whose roster cannot be written (removed, or not connecting to the
+  // account's): its key is deleted and its listing stays.
   async forget(
     waitMs = FORGET_WAIT_MS,
-  ): Promise<{ out: 'removed' | 'kept'; machines: MachineConfirmation[] }> {
+  ): Promise<{ out: 'removed' | 'kept' | 'failed'; machines: MachineConfirmation[] }> {
     let out: 'removed' | 'kept' = 'kept';
     let machines: MachineConfirmation[] = [];
-    try {
-      const id = await this.current();
-      const head = await this.headOf(id);
-      if (!isMember(head, id.dk)) out = 'removed';
-      else if (head.members.length > 1) {
+    const id = await this.current();
+    const head = await this.headOf(id);
+    if (!isMember(head, id.dk)) out = 'removed';
+    else if (head.members.length > 1 && this.stateNow === 'ok') {
+      try {
+        // Resolves only once the account's roster holds the removal.
         await this.removeBrowser(id.dk);
-        // Written to the slot by removeBrowser's sync; read back, so "removed" is what is stored.
-        if (this.slot !== null) {
-          const got = await this.slot.roster();
-          const stored = got.entries ?? [];
-          if (stored.length > 0 && !isMember(await verifyRoster(stored), id.dk)) out = 'removed';
-        }
-        if (out === 'removed') machines = await this.confirmedWithin(waitMs);
+      } catch {
+        return { out: 'failed', machines };
       }
-    } catch {
-      out = 'kept';
+      out = 'removed';
+      machines = await this.confirmedWithin(waitMs);
     }
     this.forgotten = true;
     await this.store.forget(this.userId);

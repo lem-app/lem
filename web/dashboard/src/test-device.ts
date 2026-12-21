@@ -8,9 +8,10 @@ import { resolve } from 'node:path';
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { ascii, concat, sha256 } from '@/device/codec';
 import type { LinkEnrol } from '@/device/link';
-import { verifyRoster } from '@/device/roster';
+import { entryJson, entryMessage, verifyRoster } from '@/device/roster';
+import { boxesFor, boxPublic, newAccountKey, newBoxKey } from '@/device/account';
 import type { TabJwk } from '@/api/types';
-import { Device, type RosterAck } from '@/device/device';
+import { Device, signP1363, type RosterAck } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
 
 export interface Proof {
@@ -368,4 +369,27 @@ export async function account(slot = slotOf()) {
   await b.joinRoster(t.entries, [], 'u.lem.test');
   if ((await b.sync()) !== 'ok') throw new Error('the second browser did not join');
   return { a, b, aStore, bStore, slot, bid: await b.current(), aid: await a.current() };
+}
+
+// What the control plane can make on its own: a first entry under the account's root, signed by a
+// key of its own that it lists as the account's only browser. Valid by itself; it connects to no
+// browser's chain.
+export async function forgedRoster(root: Uint8Array): Promise<string[]> {
+  const keys = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair;
+  const sig = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
+  const dev = { sig, box: await boxPublic(await newBoxKey()) };
+  const e = {
+    root,
+    seq: 0,
+    prev: new Uint8Array(32),
+    op: 'add' as const,
+    devices: [dev],
+    epoch: 0,
+    boxes: await boxesFor(newAccountKey(), [dev], root, 0),
+    by: await sha256(sig),
+  };
+  return [entryJson({ ...e, sig: await signP1363(keys.privateKey, await entryMessage(e)) })];
 }

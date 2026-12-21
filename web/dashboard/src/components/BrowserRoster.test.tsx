@@ -8,7 +8,7 @@ import { rosterAckMessage } from '@/device/codec';
 import { LemContext, type Lem } from '@/app-context';
 import type { Device } from '@/device/device';
 import { verifyRoster } from '@/device/roster';
-import { account, newBox, newPub } from '@/test-device';
+import { account, branch, newBox, newPub } from '@/test-device';
 import { BrowserList, ROSTER_COPY, RosterBanner } from './BrowserRoster';
 
 afterEach(cleanup);
@@ -103,6 +103,65 @@ describe('Settings: a removal the machines have not all confirmed', () => {
     await waitFor(() => expect(screen.queryByTestId('removal-pending')).toBeNull());
     expect(asked).toEqual(['m_2']);
     expect(bid.fingerprint).not.toBe('');
+  });
+});
+
+// What the host can still do with a removed browser's help: before the removal reaches a machine,
+// hand that machine a rival entry the browser signed while it was a member, at the removal's own
+// sequence. The machine takes it, honestly, and answers under its key with that roster's head.
+// Every browser then shows the machine as on another roster, with the one thing that fixes it.
+describe('Settings: a machine the host gave a rival roster', () => {
+  it('shows it as on another roster, not confirmed, and names lem approve --replace for it', async () => {
+    const { a, bStore, bid, slot } = await account();
+    const ed = { name: 'Ed25519' } as const;
+    const keys = new Map<string, CryptoKeyPair>();
+    for (const [id, hostname] of [
+      ['m_1', 'atlas'],
+      ['m_2', 'borealis'],
+    ] as const) {
+      const k = (await crypto.subtle.generateKey(ed, true, ['sign', 'verify'])) as CryptoKeyPair;
+      keys.set(id, k);
+      const pub = new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
+      await a.setPin(id, { pub: encodeBase64Url(pub), key_version: 1, hostname });
+    }
+    const ack = async (id: string, seq: number, head: Uint8Array) => {
+      const k = keys.get(id) as CryptoKeyPair;
+      const sig = await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(id, 1, seq, head));
+      return {
+        machine_id: id,
+        rs: seq,
+        rh: encodeBase64Url(head),
+        kv: 1,
+        sig: encodeBase64Url(new Uint8Array(sig)),
+      };
+    };
+    // The stolen browser signs a rival entry while still a member; the host keeps it.
+    const rival = await branch(bStore).addBrowser(await newPub(), await newBox());
+    // The owner removes it; atlas is reached and confirms.
+    a.useCourier({
+      deliver: async (id) => {
+        if (id !== 'm_1') return;
+        const at = await a.current();
+        await a.takeAck(await ack(id, at.seq, at.head));
+      },
+    });
+    await a.removeBrowser(bid.dk);
+    expect(rival.seq).toBe((await a.current()).seq);
+    // The host hands borealis the rival chain instead; borealis signs its head, and the host stores
+    // that acknowledgement like any other.
+    slot.acks.push(await ack('m_2', rival.seq, rival.head));
+    expect(await a.sync()).toBe('ok');
+    const st = await a.removal();
+    expect(st?.machines.map((m) => [m.hostname, m.confirmed, m.other])).toEqual([
+      ['atlas', true, false],
+      ['borealis', false, true],
+    ]);
+    withLem(a, <BrowserList device={a} />);
+    const pending = await screen.findByTestId('removal-pending');
+    expect(pending.textContent).toContain(`${ROSTER_COPY.pending} borealis`);
+    const other = within(pending).getByTestId('removal-other');
+    expect(other.textContent).toBe(`borealis ${ROSTER_COPY.otherBody}`);
+    expect(other.textContent).toContain('lem approve --replace');
   });
 });
 

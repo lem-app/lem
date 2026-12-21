@@ -53,7 +53,8 @@ export const ROSTER_COPY = {
   forgetLast:
     'This is the only browser on your account. Once it is forgotten, each machine opens again only after you run lem approve --replace on it.',
   forgetKept:
-    "This browser's keys are deleted. It is still listed on your account: remove it from another browser's Settings.",
+    "This browser's keys are deleted. It is still listed on your account, and pop-out tabs it opened can still reach your machines, until you remove it from another browser's Settings.",
+  forgetFailed: 'Not removed: your account did not take the change. Nothing was deleted. Try again.',
   removed: 'A browser of your account removed this one. It can no longer open your machines.',
   pending: 'Removal not yet confirmed on:',
   pendingBody:
@@ -62,10 +63,15 @@ export const ROSTER_COPY = {
   confirmed: 'Confirmed',
   waiting: 'Waiting',
   notReached: 'Not reached yet',
+  other: 'On another roster',
+  otherBody:
+    'took a list of browsers your account never wrote, and may still let the removed browser in. Run lem approve --replace on it.',
   removing: 'Telling your machines',
   forgotten: 'This browser is removed from your account.',
   fork: 'Roster conflict: your browsers were shown different lists of browsers. This browser changes neither.',
   gap: "This browser's list of browsers is too old to check against your account's.",
+  foreign:
+    "Your account's list of browsers does not continue this browser's, so this browser takes nothing from it and changes neither.",
 } as const;
 
 export interface RosterView {
@@ -121,9 +127,11 @@ const REACH_MS = 5_000;
 function MachineStatus({ m, waiting }: { m: MachineConfirmation; waiting: boolean }) {
   const [Icon, text, tone] = m.confirmed
     ? [CheckCircleIcon, ROSTER_COPY.confirmed, 'text-green-700']
-    : waiting
-      ? [CircleNotchIcon, ROSTER_COPY.waiting, 'text-muted-foreground']
-      : [ClockIcon, ROSTER_COPY.notReached, 'text-muted-foreground'];
+    : m.other
+      ? [ShieldWarningIcon, ROSTER_COPY.other, 'text-destructive']
+      : waiting
+        ? [CircleNotchIcon, ROSTER_COPY.waiting, 'text-muted-foreground']
+        : [ClockIcon, ROSTER_COPY.notReached, 'text-muted-foreground'];
   return (
     <li
       className="flex min-w-0 items-center justify-between gap-3 py-2 text-sm"
@@ -134,7 +142,10 @@ function MachineStatus({ m, waiting }: { m: MachineConfirmation; waiting: boolea
         className={cn('flex shrink-0 items-center gap-1.5 text-xs', tone)}
         data-testid="removal-machine-status"
       >
-        <Icon aria-hidden="true" className={cn('size-3.5', !m.confirmed && waiting && 'animate-spin')} />
+        <Icon
+          aria-hidden="true"
+          className={cn('size-3.5', !m.confirmed && !m.other && waiting && 'animate-spin')}
+        />
         {text}
       </span>
     </li>
@@ -169,6 +180,7 @@ export function RemovalPending({ device }: { device: Device }) {
           {ROSTER_COPY.pending} {left.map((m) => m.hostname).join(', ')}
         </p>
         <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>
+        <OtherRoster machines={left} />
       </div>
       <Button
         variant="outline"
@@ -185,6 +197,22 @@ export function RemovalPending({ device }: { device: Device }) {
         {ROSTER_COPY.retry}
       </Button>
     </div>
+  );
+}
+
+// Each machine whose signed head is on a roster the account's browsers never wrote, and the one
+// thing that fixes it: re-approving on that machine pins the roster again from a browser's.
+function OtherRoster({ machines }: { machines: MachineConfirmation[] }) {
+  const other = machines.filter((m) => m.other);
+  if (other.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-1 text-xs text-destructive" data-testid="removal-other">
+      {other.map((m) => (
+        <li key={m.machineId} className="break-words">
+          <span className="font-medium">{m.hostname}</span> {ROSTER_COPY.otherBody}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -347,6 +375,7 @@ export function RemoveBrowserDialog({
             ))}
           </ul>
           {left && !waiting && <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>}
+          <OtherRoster machines={machines} />
         </DialogBody>
         <DialogFooter>
           <Button data-autofocus onClick={onClose}>
@@ -409,10 +438,20 @@ export function ForgetBrowserDialog({
   const { signOut } = useLem();
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [left, setLeft] = useState<MachineConfirmation[] | null>(null);
   const forget = async () => {
     setBusy(true);
-    const { out, machines } = await device.forget();
+    setFailed(false);
+    const { out, machines } = await device.forget().catch(() => ({
+      out: 'failed' as const,
+      machines: [],
+    }));
+    if (out === 'failed') {
+      setBusy(false);
+      setFailed(true);
+      return;
+    }
     // Still listed while another browser stays: said here, before the page signs out.
     if (out === 'kept' && !last) {
       setBusy(false);
@@ -454,6 +493,7 @@ export function ForgetBrowserDialog({
             <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>
           </>
         )}
+        {failed && <Alert variant="destructive">{ROSTER_COPY.forgetFailed}</Alert>}
       </DialogBody>
       <DialogFooter>
         {after ? (
