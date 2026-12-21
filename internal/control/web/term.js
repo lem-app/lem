@@ -821,9 +821,66 @@ export function viewOf(path, size, bytes, line = 0) {
     return { kind: 'text', ...shownLines(text, line) };
 }
 
-// Files with a second view: Markdown drawn as a document, JSON indented.
+// Files with a second view: Markdown drawn as a document, CSV and TSV as a table, JSON indented.
 const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
+const TABLE_EXT = /\.[ct]sv$/i;
 const JSON_EXT = /\.json$/i;
+
+// How much of a file its table holds, so that none can hold the pane up; the source has the rest.
+// cells is over all rows, cellMax the characters of one.
+export const TABLE = Object.freeze({ rows: 2000, cols: 100, cells: 20000, cellMax: 500 });
+
+// The start of a CSV or TSV file (tabs) as { rows, more, wide }: each row its cells as text, more
+// when rows are left out, wide when columns are. A quoted cell may hold the separator, new lines
+// and a doubled quote. null for an empty file and one with a quote never closed, which is no table.
+export function parseTable(text, tabs = false) {
+    const sep = (tabs ? '\t' : commaOf(text)).charCodeAt(0);
+    const rows = [];
+    let wide = false;
+    let count = 0;
+    let at = 0;
+    let cell = '';
+    const add = (from, to) => { cell += text.slice(from, Math.min(to, from + TABLE.cellMax + 1 - cell.length)); };
+    while (at < text.length && rows.length < TABLE.rows && count < TABLE.cells) {
+        const row = [];
+        for (let more = true; more; at++) {
+            cell = '';
+            if (text[at] === '"') {
+                for (let from = at + 1; ;) {
+                    const end = text.indexOf('"', from);
+                    if (end === -1) return null;
+                    const doubled = text[end + 1] === '"';
+                    add(from, doubled ? end + 1 : end);
+                    at = end + 1;
+                    if (!doubled) break;
+                    from = end + 2;
+                }
+            }
+            const from = at;
+            let c = -1;
+            while (at < text.length && (c = text.charCodeAt(at)) !== sep && c !== 10) at++;
+            more = at < text.length && c === sep;
+            add(from, !more && at > from && text[at - 1] === '\r' ? at - 1 : at);
+            if (row.length === TABLE.cols) {
+                wide = true;
+                continue;
+            }
+            if (cell.length > TABLE.cellMax) cell = `${cell.slice(0, TABLE.cellMax)}\u2026`;
+            row.push(cell.replaceAll('\r\n', '\n').replace(HIDDEN, '\ufffd'));
+        }
+        rows.push(row);
+        count += row.length;
+    }
+    return rows.length === 0 ? null : { rows, more: at < text.length, wide };
+}
+
+// What parts a CSV file's cells: a semicolon where its first line has one and no comma, as
+// spreadsheets write it where the comma is in the numbers.
+function commaOf(text) {
+    const nl = text.indexOf('\n');
+    const first = (nl === -1 ? text : text.slice(0, nl)).replace(/"[^"]*"/g, '');
+    return !first.includes(',') && first.includes(';') ? ';' : ',';
+}
 
 // JSON with a line for each value, or null where it is not JSON or would be over READ.viewMax.
 // Only white space outside strings changes: numbers, escapes, repeated keys and their order stay
@@ -3678,6 +3735,13 @@ function terminal(frame, trip, early) {
         viewerBody.replaceChildren(p);
     };
     const count = (n) => n.toLocaleString('en-US');
+    // What of the file is shown, under it, where that is not all.
+    const sayPart = (text) => {
+        const part = document.createElement('p');
+        part.className = 'lem-viewer-plain lem-viewer-part';
+        part.textContent = text;
+        viewerBody.append(part);
+    };
     const showLines = ({ lines, first, total }, line) => {
         const code = document.createElement('div');
         code.className = 'lem-viewer-code';
@@ -3690,12 +3754,7 @@ function terminal(frame, trip, early) {
         text.textContent = lines.join('\n');
         code.append(nums, text);
         viewerBody.replaceChildren(code);
-        if (lines.length < total) {
-            const part = document.createElement('p');
-            part.className = 'lem-viewer-plain lem-viewer-part';
-            part.textContent = `Showing lines ${count(first)} to ${count(first + lines.length - 1)} of ${count(total)}`;
-            viewerBody.append(part);
-        }
+        if (lines.length < total) sayPart(`Showing lines ${count(first)} to ${count(first + lines.length - 1)} of ${count(total)}`);
         const at = line - first;
         if (line < 1 || at < 0 || at >= lines.length) return;
         const lh = parseFloat(getComputedStyle(text).lineHeight) || 19.5;
@@ -3756,11 +3815,27 @@ function terminal(frame, trip, early) {
         const md = markdown({ link: documentLink, open: openDocumentLink });
         md.append(text);
         viewerBody.replaceChildren(md.el);
-        if (!md.cut) return;
-        const part = document.createElement('p');
-        part.className = 'lem-viewer-plain lem-viewer-part';
-        part.textContent = 'Showing the start of the file';
-        viewerBody.append(part);
+        if (md.cut) sayPart('Showing the start of the file');
+    };
+    // The first row stays in view as the column names.
+    const showTable = ({ rows, more, wide }) => {
+        const table = document.createElement('table');
+        table.className = 'lem-viewer-table';
+        const head = table.createTHead();
+        const body = table.createTBody();
+        for (const [i, cells] of rows.entries()) {
+            const tr = (i === 0 ? head : body).insertRow();
+            for (const text of cells) {
+                const cell = document.createElement(i === 0 ? 'th' : 'td');
+                cell.textContent = text;
+                tr.append(cell);
+            }
+        }
+        viewerBody.replaceChildren(table);
+        const parts = [];
+        if (more) parts.push(`${count(rows.length)} rows`);
+        if (wide) parts.push(`${count(TABLE.cols)} columns`);
+        if (parts.length > 0) sayPart(`Showing the first ${parts.join(' and ')}`);
     };
     // A failure that says the text was no file at all: a slash command, a word, a folder. A press
     // on text there does what it did before paths were links, nothing, rather than open an error.
@@ -3801,14 +3876,19 @@ function terminal(frame, trip, early) {
             const source = () => showLines(shown, link.line);
             const text = new TextDecoder().decode(bytes);
             const pretty = JSON_EXT.test(v.path) ? prettyJson(text) : null;
-            if (md === null && pretty === null) {
+            const table = TABLE_EXT.test(v.path) ? parseTable(text, /\.tsv$/i.test(v.path)) : null;
+            let rendered = null;
+            if (md !== null) rendered = () => showMarkdown(md.markdown, text);
+            else if (table !== null) rendered = () => showTable(table);
+            else if (pretty !== null) rendered = () => showLines(shownLines(pretty), 0);
+            if (rendered === null) {
                 source();
                 return;
             }
-            viewerViews = { source, rendered: md === null ? () => showLines(shownLines(pretty), 0) : () => showMarkdown(md.markdown, text) };
+            viewerViews = { source, rendered };
             viewerToggle.hidden = false;
-            // A line that was asked for is a line of the source.
-            showView(md === null || link.line > 0 ? 'source' : 'rendered');
+            // JSON opens as it is stored, and a line that was asked for is a line of the source.
+            showView(pretty !== null || link.line > 0 ? 'source' : 'rendered');
         }).catch((e) => {
             if (probing === r) {
                 probing = null;

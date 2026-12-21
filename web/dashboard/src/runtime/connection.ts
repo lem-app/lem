@@ -9,9 +9,6 @@
 // verified before the frame sees it, and the frame's answer must carry the permit's fp_b.
 // The relay fallback stops only on the CP's established and the frame's open together: an
 // established connection whose data channel never opens has nothing else to end it.
-// The offer is checked against the machine key this browser pinned when it was linked, never one
-// the CP names, and every answer carries this browser's signature over the connection: without a
-// pin nothing is asked of the CP at all.
 
 import {
   bytesEqual,
@@ -21,8 +18,6 @@ import {
   ProtocolError,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError, type Api } from '@/api/client';
-import { RosterRefused, type ConnectionDevice, type DeviceProof, type MachinePin } from '@/device/device';
-import { chainEndsAt } from '@/device/roster';
 import { newerEngineNeeded } from '@/lib/engine-features';
 import { parseVersion } from '@/lib/engine-version';
 import { USER_MISMATCH, type CidMessage, type Signaling } from '@/api/signaling';
@@ -77,9 +72,7 @@ export type ConnStatus =
   | 'identity_failed'
   | 'limited'
   | 'stale'
-  | 'stopped'
-  // This browser has no key for the machine: it was never linked here.
-  | 'unlinked';
+  | 'stopped';
 
 export const STOPPED_TEXT = 'This pane stopped responding';
 export const RESTARTED_TEXT = 'This pane stopped and was restarted';
@@ -92,6 +85,12 @@ const FREE_AGAIN_MS = 250;
 // is not this page's own burst, and nobody is told anything by a pane that waits for ever.
 export const LIMITED_MAX_MS = 120_000;
 export const LIMITED_TEXT = 'Too many connections are starting; try again in a few minutes.';
+// The control plane said how long until it may answer (the relay credential limit): the pane waits
+// that long and asks again, spending no reconnect on a limit that cannot clear sooner.
+export const MINT_WAIT_TEXT = 'Too many connections at once; waiting to reconnect.';
+// The control plane's limit window is ten minutes: a pane told to wait for longer than that in all
+// is not waiting out that limit, and stops as LIMITED_MAX_MS's does.
+export const MINT_WAIT_MAX_MS = 15 * 60_000;
 
 export interface ConnSnapshot {
   status: ConnStatus;
@@ -163,30 +162,7 @@ export interface ConnectionDeps {
   // Asked before a connection that died is made again without anyone asking. False: it is not,
   // and the pane is the asked one's to put away.
   revive?: () => boolean;
-  // This browser's key and pins. Without it (a resource's own tab) nothing connects.
-  device?: ConnectionDevice;
 }
-
-// Fixed words. Neither a guest nor a resource's own tab has a key of the browser it runs in, and a
-// machine admits nobody without one: no permit is asked for.
-export const NO_KEY_TEXT = {
-  guest: "What others share with you can't be opened right now.",
-  tab: "This tab can't connect on its own. Open it from your Lem dashboard.",
-} as const;
-
-export const UNLINKED_TEXT = 'Link this machine to this browser to connect to it.';
-export const OUTDATED_TEXT =
-  'This machine runs an older Lem Engine. Update Lem Engine on it, then try again.';
-export const KEY_FAILED_TEXT = "This browser couldn't use its key. Reload the page and try again.";
-// The machine's roster cannot be this browser's: fixed words, as the roster came through the relay.
-export const ROSTER_TEXT = {
-  foreign: 'This machine is linked to a different set of browsers. Nothing was sent to it.',
-  fork: 'Roster conflict: this machine and this browser hold different lists of browsers. Nothing was sent to it.',
-} as const;
-export const IDENTITY_TEXT = "This machine's key does not match the one this browser linked. Link it again.";
-// An offer whose roster is not the one the machine signed for: changed on the way, so nothing of it
-// is judged and nothing is said about rosters.
-export const ALTERED_TEXT = "Lem couldn't connect to this machine. Try again.";
 
 // Fixed words, never the engine's.
 export const VIEW_TEXT = {
@@ -222,9 +198,6 @@ export const guestText = (kind: 'terminal' | 'app'): GuestWords =>
 interface Attempt {
   cid: string;
   resp: ConnectionCreateResponse;
-  pin: MachinePin;
-  // Signed once the offer checked out; sent only with an answer made with fp_b.
-  proof: DeviceProof | null;
   fpB: Uint8Array;
   offerSent: boolean;
   answered: boolean;
@@ -254,7 +227,6 @@ interface Restart {
   servers: IceServer[];
   offerSent: boolean;
   answered: boolean;
-  proof: DeviceProof | null;
 }
 
 export const NO_PATH = 'No network path to this machine.';
@@ -336,6 +308,9 @@ export class ResourceConnection {
   private freeTimer: ReturnType<typeof setTimeout> | null = null;
   private turn: Turn | null = null;
   private limitedSince: number | null = null;
+  private waitTimer: ReturnType<typeof setTimeout> | null = null;
+  // How long this pane has waited on the relay credential limit since it last connected.
+  private mintWaited = 0;
   // The queue was charged for the permit request about to be made.
   private charged = false;
   private readonly offEvents: () => void;
@@ -600,11 +575,6 @@ export class ResourceConnection {
     });
   }
 
-  // The machine was linked in this browser since: connect, spending no reconnect.
-  linked(): void {
-    if (this.snap.status === 'unlinked') void this.connect(false);
-  }
-
   async reconnect(transport?: Transport): Promise<void> {
     if (transport) this.set({ transport });
     if (this.snap.restarted === true) this.set({ restarted: undefined });
@@ -612,6 +582,7 @@ export class ResourceConnection {
     if (this.noFrame) return this.reloadFrame();
     this.relayed = false;
     this.limitedSince = null;
+    this.mintWaited = 0;
     await this.connect(true, false, false, true);
   }
 
@@ -652,19 +623,8 @@ export class ResourceConnection {
   ): Promise<void> {
     // Before init the frame drops a prepare: start() connects then.
     if (this.closed || !this.initPosted) return;
-    const device = this.d.device;
-    if (this.d.guest !== undefined || device === undefined) {
-      this.leaveQueue();
-      this.endAttempt('error');
-      this.set({
-        status: 'failed',
-        path: null,
-        detail: this.d.guest !== undefined ? NO_KEY_TEXT.guest : NO_KEY_TEXT.tab,
-        wait: undefined,
-      });
-      return;
-    }
     this.leaveQueue();
+    this.stopWaitTimer();
     const charged = this.charged;
     this.charged = false;
     const id = this.d.resource.ref.id;
@@ -691,16 +651,9 @@ export class ResourceConnection {
       revoked: undefined,
       reconnecting: undefined,
     });
+    // Set while the connection create is in flight: only its refusal can make the pane wait.
+    let asked = false;
     try {
-      const pin = await device.pin(this.d.machineId);
-      if (gen !== this.generation || this.closed) return;
-      if (pin === null) {
-        // Nothing was asked: the reconnect is not spent.
-        if (isReconnect && !retry) this.d.limiter.refund(this.key);
-        this.stopWaiting();
-        this.set({ status: 'unlinked', path: null, detail: UNLINKED_TEXT });
-        return;
-      }
       // Before the certificate, so the permit request follows its turn at once.
       if (turn && !(await this.takeTurn(gen))) return;
       const fp = await this.prepare();
@@ -709,16 +662,20 @@ export class ResourceConnection {
       const replaces = this.abandoned ?? undefined;
       // Taken by this request, whatever its answer: the CP decided it first.
       this.abandoned = null;
+      asked = true;
       const resp = await this.d.api.createConnection({
         user_id: this.d.userId,
         machine_id: this.d.machineId,
         resource: id,
         fp_b: fp,
         transport,
+        ...(this.d.guest === undefined ? {} : { share_id: this.d.guest.shareId }),
         ...(replaces === undefined ? {} : { replaces }),
       });
+      asked = false;
       if (gen !== this.generation || this.closed) return;
       this.limitedSince = null;
+      this.mintWaited = 0;
       const mode = offerMode(this.d.guest !== undefined, resp.mode, this.d.resource.ref.kind);
       if (mode === null) {
         // Not opened: a guest permit that does not say its mode.
@@ -731,8 +688,6 @@ export class ResourceConnection {
       const a: Attempt = {
         cid: resp.cid,
         resp,
-        pin,
-        proof: null,
         fpB: decodeBase64Url(fp),
         offerSent: false,
         answered: false,
@@ -768,6 +723,28 @@ export class ResourceConnection {
       }
       // Charged for a request that issued no permit: given back.
       if (charged && e instanceof ProblemError && e.problem.code === 'rate_limited') this.d.queue?.uncharge();
+      const mint = asked && e instanceof ProblemError && e.problem.code === 'rate_limited';
+      const wait = mint ? e.retryAfter : null;
+      if (wait !== null && wait > 0) {
+        // No permit was issued: nothing taken for it is spent.
+        if (turn) this.d.queue?.refund(this.key);
+        if (isReconnect && !retry) this.d.limiter.refund(this.key);
+        this.stopWaiting();
+        this.limitedSince = null;
+        const ms = wait * 1000 * (1 + 0.2 * Math.random());
+        if (this.mintWaited + ms > MINT_WAIT_MAX_MS) {
+          this.mintWaited = 0;
+          this.set({ status: 'failed', path: null, detail: LIMITED_TEXT });
+          return;
+        }
+        this.mintWaited += ms;
+        this.set({ status: 'connecting', path: null, detail: MINT_WAIT_TEXT });
+        this.waitTimer = setTimeout(() => {
+          this.waitTimer = null;
+          if (gen === this.generation && !this.closed) void this.connect(isReconnect, false, retry, turn);
+        }, ms);
+        return;
+      }
       if (
         turn &&
         this.d.queue !== undefined &&
@@ -818,10 +795,6 @@ export class ResourceConnection {
           return;
         }
       }
-      if (e instanceof ProblemError && e.problem.code === 'engine_outdated') {
-        this.set({ status: 'failed', path: null, detail: OUTDATED_TEXT });
-        return;
-      }
       if (e instanceof ProblemError && e.problem.code === 'relay_exhausted') {
         this.set({ status: 'failed', detail: exhaustedNote(this.d.guest !== undefined) });
         return;
@@ -843,10 +816,18 @@ export class ResourceConnection {
         return;
       case 'connection.offer': {
         if (a.offerSent) return;
-        let fpH: Uint8Array;
         try {
           // Before the frame sees the offer, so before setRemoteDescription.
-          fpH = await verifyOffer(this.offerCheck(a, m));
+          await verifyOffer({
+            cpOrigin: this.d.cpOrigin,
+            cid: a.cid,
+            machineId: this.d.machineId,
+            keyVersion: a.resp.host_key.key_version,
+            permit: a.resp.permit,
+            hostKey: a.resp.host_key.pub,
+            proof: m.hp,
+            offerSdp: m.sdp,
+          });
         } catch (e) {
           if (!(e instanceof ProtocolError)) throw e;
           if (a !== this.attempt) return;
@@ -856,37 +837,13 @@ export class ResourceConnection {
             code: 'host_identity_check_failed',
           });
           this.endAttempt('error');
-          this.set({ status: 'identity_failed', detail: IDENTITY_TEXT });
+          this.set({ status: 'identity_failed', detail: 'Host identity check failed.' });
           return;
         }
-        // hp covers rs and rh: the chain the offer carries must end there before it is judged.
-        if (m.rc !== undefined && !(await chainEndsAt(m.rc, m.rs, m.rh))) {
-          if (a !== this.attempt) return;
-          void this.d.signaling.send({
-            type: 'connection.client_error',
-            cid: a.cid,
-            code: 'host_identity_check_failed',
-          });
-          this.endAttempt('error');
-          this.set({ status: 'failed', path: null, detail: ALTERED_TEXT });
-          return;
-        }
-        if (a !== this.attempt || a.offerSent) return;
-        let proof: DeviceProof;
-        try {
-          proof = await this.prove(a, fpH, m.rc);
-        } catch (e) {
-          if (a !== this.attempt) return;
-          this.endAttempt('error');
-          const detail = e instanceof RosterRefused ? ROSTER_TEXT[e.why] : KEY_FAILED_TEXT;
-          this.set({ status: 'failed', path: null, detail });
-          return;
-        }
-        if (a !== this.attempt || a.offerSent) return;
-        a.proof = proof;
+        if (a !== this.attempt) return;
         a.offerSent = true;
         // Every restart offer must carry this fp_H.
-        a.fpH = fpH;
+        a.fpH = parseSdpFingerprint(m.sdp);
         this.d.host.post({
           v: 1,
           t: 'offer',
@@ -1015,7 +972,6 @@ export class ResourceConnection {
       servers: [],
       offerSent: false,
       answered: false,
-      proof: null,
     };
     a.restart = r;
     if (!soft) this.set({ reconnecting: true });
@@ -1044,19 +1000,12 @@ export class ResourceConnection {
         // HP over this permit again, and the first offer's fp_H.
         let same = false;
         try {
-          const fpH = await verifyOffer(this.offerCheck(a, m));
-          same = a.fpH !== null && bytesEqual(fpH, a.fpH);
+          await verifyOffer(this.offerCheck(a, m.hp, m.sdp));
+          same = a.fpH !== null && bytesEqual(parseSdpFingerprint(m.sdp), a.fpH);
         } catch (e) {
           if (!(e instanceof ProtocolError)) throw e;
         }
-        if (a !== this.attempt || a.restart !== r || r.offerSent) return true;
-        if (same && a.fpH !== null) {
-          // Signed again: the engine takes a restart's answer only with a proof of its own.
-          const proof = await this.prove(a, a.fpH).catch(() => null);
-          if (a !== this.attempt || a.restart !== r || r.offerSent) return true;
-          r.proof = proof;
-          same = proof !== null;
-        }
+        if (a !== this.attempt || a.restart !== r) return true;
         if (!same) {
           void this.d.signaling.send({
             type: 'connection.client_error',
@@ -1099,39 +1048,17 @@ export class ResourceConnection {
     }
   }
 
-  // The pin's key and version only: the CP names neither.
-  private offerCheck(a: Attempt, m: { hp: string; sdp: string; rs?: number; rh?: string }) {
+  private offerCheck(a: Attempt, proof: string, offerSdp: string) {
     return {
       cpOrigin: this.d.cpOrigin,
       cid: a.cid,
       machineId: this.d.machineId,
-      keyVersion: a.pin.key_version,
+      keyVersion: a.resp.host_key.key_version,
       permit: a.resp.permit,
-      hostKey: a.pin.pub,
-      proof: m.hp,
-      offerSdp: m.sdp,
-      rosterSeq: m.rs,
-      rosterHead: m.rh,
+      hostKey: a.resp.host_key.pub,
+      proof,
+      offerSdp,
     };
-  }
-
-  // chain: the roster the first offer carried. A restart's proof is made under the head this
-  // browser holds and carries no entries.
-  private prove(a: Attempt, fpH: Uint8Array, chain?: readonly string[]): Promise<DeviceProof> {
-    const device = this.d.device;
-    if (device === undefined) throw new Error('no device key');
-    return device.prove({
-      ...(chain === undefined ? {} : { chain }),
-      cpOrigin: this.d.cpOrigin,
-      cid: a.cid,
-      machineId: this.d.machineId,
-      keyVersion: a.pin.key_version,
-      permit: a.resp.permit,
-      res: this.d.resource.ref.id,
-      act: this.d.resource.ref.kind === 'app' ? 'app.open' : 'terminal.attach',
-      fpH,
-      fpB: a.fpB,
-    });
   }
 
   // Once, and only with the certificate the permit names (fp_b).
@@ -1144,7 +1071,7 @@ export class ResourceConnection {
     } catch (e) {
       if (!(e instanceof ProtocolError)) throw e;
     }
-    if (fp === null || !bytesEqual(a.fpB, fp) || r.proof === null) {
+    if (fp === null || !bytesEqual(a.fpB, fp)) {
       void this.d.signaling.send({
         type: 'connection.client_error',
         cid: a.cid,
@@ -1153,7 +1080,7 @@ export class ResourceConnection {
       this.restartFailed(a, r);
       return;
     }
-    void this.d.signaling.send({ type: 'connection.answer', cid: a.cid, sdp, ...r.proof });
+    void this.d.signaling.send({ type: 'connection.answer', cid: a.cid, sdp });
   }
 
   private restartFailed(a: Attempt, r: Restart): void {
@@ -1316,6 +1243,11 @@ export class ResourceConnection {
     }
   }
 
+  private stopWaitTimer(): void {
+    if (this.waitTimer !== null) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
+  }
+
   private stopWaiting(): void {
     const l = this.lost;
     if (l === null) return;
@@ -1361,7 +1293,7 @@ export class ResourceConnection {
         } catch (e) {
           if (!(e instanceof ProtocolError)) throw e;
         }
-        if (fp === null || !bytesEqual(fp, a.fpB) || a.proof === null) {
+        if (fp === null || !bytesEqual(fp, a.fpB)) {
           // The answer must be made with the certificate the permit names.
           void this.d.signaling.send({
             type: 'connection.client_error',
@@ -1372,7 +1304,7 @@ export class ResourceConnection {
           this.set({ status: 'failed', detail: 'The frame answered with another certificate.' });
           return;
         }
-        void this.d.signaling.send({ type: 'connection.answer', cid: a.cid, sdp: m.sdp, ...a.proof });
+        void this.d.signaling.send({ type: 'connection.answer', cid: a.cid, sdp: m.sdp });
         // Counted from here, where the path checks start, not from the permit: a frame slow to
         // answer (a page restoring many panes) has not yet tried a direct path, and the relay
         // would wait on the same answer.
@@ -1578,6 +1510,7 @@ export class ResourceConnection {
 
   close(reason: 'user' | 'signout' = 'user'): void {
     this.closed = true;
+    this.stopWaitTimer();
     if (this.hintTimer !== null) clearTimeout(this.hintTimer);
     this.hintTimer = null;
     if (this.freeTimer !== null) clearTimeout(this.freeTimer);

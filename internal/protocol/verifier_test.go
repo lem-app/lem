@@ -62,8 +62,7 @@ func (fx *fixture) connect(t *testing.T) *ConnectionLease {
 	return l
 }
 
-// The same permit at the same machine after a restart of its engine: the roster it holds is the
-// same one, the permit is new to it.
+// The same permit at the same machine after a restart of its engine: the permit is new to it.
 func (fx *fixture) reconnect(t *testing.T) *ConnectionLease {
 	t.Helper()
 	v, err := NewPermitVerifier(fx.h.v.cfg)
@@ -80,7 +79,7 @@ func (fx *fixture) reconnect(t *testing.T) *ConnectionLease {
 
 func (fx *fixture) establish(t *testing.T, l *ConnectionLease) {
 	t.Helper()
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err != nil {
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {
@@ -104,7 +103,7 @@ func TestForConnectionReturnsUntypedNilError(t *testing.T) {
 	if err != nil || l == nil {
 		t.Fatalf("lease %v, err %v", l, err)
 	}
-	op, err := fx.h.v.VerifyOperationRequest([]byte("x"), make([]byte, OpRequestLen), OpEvidence{})
+	op, err := fx.h.v.VerifyOperationRequest([]byte("x"), make([]byte, OpRequestLen))
 	if err == nil || op.Valid() {
 		t.Fatalf("accepted garbage: %+v", op)
 	}
@@ -213,13 +212,13 @@ func TestHandshakeDeadline(t *testing.T) {
 	if !isClosed(l.Done()) {
 		t.Fatal("pending lease survived the handshake deadline")
 	}
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err == nil {
+	if err := l.AcceptAnswer(fx.sdpB); err == nil {
 		t.Fatal("late answer accepted")
 	}
 
 	fx2 := newFixture(t)
 	l2 := fx2.connect(t)
-	if err := l2.AcceptAnswer(fx2.sdpB, proofFor(l2)); err != nil {
+	if err := l2.AcceptAnswer(fx2.sdpB); err != nil {
 		t.Fatal(err)
 	}
 	fx2.h.clock.Advance(HandshakeDeadline)
@@ -231,7 +230,7 @@ func TestHandshakeDeadline(t *testing.T) {
 func TestAnswerFingerprintMustBeCnf(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
-	if err := l.AcceptAnswer(answerSDP(sha256.Sum256([]byte("attacker"))), proofFor(l)); err == nil {
+	if err := l.AcceptAnswer(answerSDP(sha256.Sum256([]byte("attacker")))); err == nil {
 		t.Fatal("substituted fp_B accepted")
 	}
 	if !isClosed(l.Done()) {
@@ -239,7 +238,7 @@ func TestAnswerFingerprintMustBeCnf(t *testing.T) {
 	}
 	fx2 := newFixture(t)
 	l2 := fx2.connect(t)
-	if err := l2.AcceptAnswer(fx2.sdpB+"a=fingerprint:sha-256 "+strings.Repeat("00:", 31)+"00\r\n", proofFor(l2)); err == nil {
+	if err := l2.AcceptAnswer(fx2.sdpB + "a=fingerprint:sha-256 " + strings.Repeat("00:", 31) + "00\r\n"); err == nil {
 		t.Fatal("answer with a second fingerprint accepted")
 	}
 }
@@ -247,10 +246,10 @@ func TestAnswerFingerprintMustBeCnf(t *testing.T) {
 func TestAnswerAcceptedOnce(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err != nil {
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err == nil {
+	if err := l.AcceptAnswer(fx.sdpB); err == nil {
 		t.Fatal("second answer accepted")
 	}
 }
@@ -259,7 +258,7 @@ func TestRevokeBetweenRequestAndAnswer(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
 	fx.h.policy.revoke(0, l.grant.PermitID)
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err == nil {
+	if err := l.AcceptAnswer(fx.sdpB); err == nil {
 		t.Fatal("answer accepted after revocation")
 	}
 }
@@ -292,7 +291,7 @@ func TestCheckPeerCertificate(t *testing.T) {
 	if err := l.CheckPeerCertificate([]byte("browser certificate DER (test)")); err == nil {
 		t.Fatal("certificate check passed before the answer")
 	}
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err != nil {
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.CheckPeerCertificate([]byte("browser certificate DER (test)")); err != nil {
@@ -314,7 +313,6 @@ func TestHostProofRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	hp := l.HostProof()
-	hp.RosterSeq, hp.RosterHash = 2, sha256.Sum256([]byte("roster head (test)"))
 	if hp.CID != fx.cid || hp.MachineID != fx.f.Context.MachineID || hp.PermitHash != PermitHash(fx.tok) || hp.HostFingerprint != fpH {
 		t.Fatalf("host proof fields: %+v", hp)
 	}
@@ -327,7 +325,6 @@ func TestHostProofRoundTrip(t *testing.T) {
 		CPOrigin: fx.f.Context.CPOrigin, CID: fx.cid, MachineID: fx.f.Context.MachineID, KeyVersion: 1,
 		Permit: string(fx.tok), HostKey: EncodeBase64URL(dev.Public().(ed25519.PublicKey)),
 		Proof: EncodeBase64URL(ed25519.Sign(dev, msg)), OfferSDP: answerSDP(fpH),
-		RosterSeq: &hp.RosterSeq, RosterHash: EncodeBase64URL(hp.RosterHash[:]),
 	})
 	if err != nil || got != fpH {
 		t.Fatalf("offer check: %v %x", err, got)
@@ -415,8 +412,6 @@ func TestNewPermitVerifierValidatesConfig(t *testing.T) {
 		"policy":      func(c *VerifierConfig) { c.Policy = nil },
 		"resources":   func(c *VerifierConfig) { c.Resources = nil },
 		"clock":       func(c *VerifierConfig) { c.Clock = nil },
-		"devices":     func(c *VerifierConfig) { c.Devices = nil },
-		"counters":    func(c *VerifierConfig) { c.Counters = nil },
 		"secret":      func(c *VerifierConfig) { c.Secret = MachineSecret{} },
 	} {
 		c := good
@@ -807,7 +802,7 @@ func TestGrantRequiresCertificateCheck(t *testing.T) {
 		t.Fatal("grants while pending")
 	}
 	l := lease.(*ConnectionLease)
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err != nil {
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
 		t.Fatal(err)
 	}
 	fx.h.clock.Advance(10 * time.Second)
@@ -829,7 +824,7 @@ func TestGrantRequiresCertificateCheck(t *testing.T) {
 func TestCheckPeerCertificateOnRevokedLease(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
-	if err := l.AcceptAnswer(fx.sdpB, proofFor(l)); err != nil {
+	if err := l.AcceptAnswer(fx.sdpB); err != nil {
 		t.Fatal(err)
 	}
 	fx.h.policy.revoke(0, l.grant.PermitID)

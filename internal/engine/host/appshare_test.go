@@ -41,7 +41,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 8 9]" {
+	if fmt.Sprint(hello.Proto) != "[1 10]" {
 		t.Fatalf("hello.proto %v", hello.Proto)
 	}
 	h.shareApp(time.Hour)
@@ -58,6 +58,10 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 		if s == "established" || s == "offer" {
 			t.Fatalf("an app guest on a v1 session got %q", s)
 		}
+	}
+	owner := h3.establish(browserOpts{res: appA})
+	if status, _, body := owner.get(1, "/hello"); status != 200 || body != "hello /hello" {
+		t.Fatalf("the owner at v1: %d %q", status, body)
 	}
 }
 

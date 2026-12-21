@@ -5,9 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import { awaitInventory, runOperation } from '@/api/operations';
-import { Device } from '@/device/device';
-import { MemoryDeviceStore } from '@/device/store';
-import { app, fakeWorkspace, list, machine, renderSignedIn, terminal } from '@/test-utils';
+import { app, list, machine, renderSignedIn, terminal } from '@/test-utils';
 import { MachineView } from './MachineView';
 
 // Only the round trip to the machine is replaced; the documents are real.
@@ -43,38 +41,6 @@ afterEach(() => {
 });
 
 describe('the machine page', () => {
-  it("headed by the name the machine gave in its own terminal once linked, not the account's alias", async () => {
-    const store = new MemoryDeviceStore();
-    store.pinned.set(
-      'u_1',
-      new Map([['m_1', { pub: 'A'.repeat(43), key_version: 1, hostname: 'build-box' }]]),
-    );
-    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
-    renderSignedIn(<MachineView machineId="m_1" />, {
-      api: {
-        machines: async () => ({ machines: [machine('m_1', 'prod-db')] }),
-        resources: async (id: string) => list(id, []),
-      },
-      lem: { workspace: { ...fakeWorkspace(), device } } as never,
-    });
-    expect(await screen.findByRole('heading', { level: 1, name: 'build-box' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'prod-db' })).toBeNull();
-  });
-
-  it('not linked: headed by the alias, with Link this machine and Use another browser', async () => {
-    const device = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
-    renderSignedIn(<MachineView machineId="m_1" />, {
-      api: {
-        machines: async () => ({ machines: [machine('m_1', 'prod-db')] }),
-        resources: async (id: string) => list(id, []),
-      },
-      lem: { workspace: { ...fakeWorkspace(), device } } as never,
-    });
-    expect(await screen.findByRole('heading', { level: 1, name: 'prod-db' })).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Link this machine' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Use another browser' })).toBeTruthy();
-  });
-
   it('offline: its last reported cards say "machine offline" and cannot be opened', async () => {
     const { workspace } = renderView({
       machines: async () => ({ machines: [machine('m_1', 'alpha', { online: false })] }),

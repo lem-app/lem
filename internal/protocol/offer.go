@@ -17,9 +17,6 @@ type OfferCheck struct {
 	HostKey    string
 	Proof      string
 	OfferSDP   string
-	// The offer's rs and rh: the roster head the machine signed. Absent, the offer is refused.
-	RosterSeq  *uint32
-	RosterHash string
 }
 
 // Only on success may the frame call setRemoteDescription.
@@ -39,10 +36,6 @@ func VerifyOffer(c OfferCheck) (Fingerprint, error) {
 	if err != nil {
 		return Fingerprint{}, ErrHostProof
 	}
-	head, err := decodeBase64URLN(c.RosterHash, 32)
-	if err != nil || c.RosterSeq == nil {
-		return Fingerprint{}, ErrHostProof
-	}
 	msg, err := HostProof{
 		CPOrigin:        c.CPOrigin,
 		CID:             c.CID,
@@ -50,8 +43,6 @@ func VerifyOffer(c OfferCheck) (Fingerprint, error) {
 		KeyVersion:      c.KeyVersion,
 		PermitHash:      PermitHash([]byte(c.Permit)),
 		HostFingerprint: fpH,
-		RosterSeq:       *c.RosterSeq,
-		RosterHash:      [32]byte(head),
 	}.Encode()
 	if err != nil || !VerifyEd25519(pub, msg, sig) {
 		return Fingerprint{}, ErrHostProof

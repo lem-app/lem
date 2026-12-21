@@ -247,7 +247,6 @@ func runStatus(stdout, stderr io.Writer) int {
 	if revoked, _ := dir.Revoked(); revoked {
 		sayTo(stdout, "  REMOVED by its owner. %s\n", reconnectHow(""))
 	}
-	sayTo(stdout, "  approved:       %s\n", approvedLine(dir, enr.MachineID))
 	st, err := dir.LoadStatus()
 	switch {
 	case errors.Is(err, devstate.ErrNotExist):

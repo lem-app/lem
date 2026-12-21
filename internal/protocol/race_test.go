@@ -62,7 +62,7 @@ func TestRaceStress(t *testing.T) {
 			var lw sync.WaitGroup
 			for _, fn := range []func(){
 				func() { l.Grant() },
-				func() { _ = l.AcceptAnswer(answerSDP(fpB), proofFor(l)) },
+				func() { _ = l.AcceptAnswer(answerSDP(fpB)) },
 				func() { _ = l.CheckPeerCertificate(testBrowserCert) },
 				func() { l.Extend() },
 				func() { h.v.ExtendLease(l.cid) },

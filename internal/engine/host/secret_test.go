@@ -6,35 +6,30 @@ package host
 import (
 	"crypto/ecdh"
 	"crypto/rand"
+	"errors"
 	"testing"
 
+	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// d's request for the machine's secret, sealed to a key it made for it.
-func (h *harness) secretRequest(d *devicetest.Device, c uint64) (*wire.SecretRequestMsg, *ecdh.PrivateKey) {
+// A request for the machine's secret, sealed to a key made for it, under the permit mut leaves.
+func (h *harness) secretRequest(mut func(*protocol.OperationClaims)) (*wire.SecretRequestMsg, *ecdh.PrivateKey) {
 	h.t.Helper()
 	priv, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	epk := priv.PublicKey().Bytes()
-	sb := protocol.SecretBinding{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1}
-	msg, err := protocol.SecretProof{SecretBinding: sb, Key: [protocol.SecretKeyLen]byte(epk), Device: d.ID,
-		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash, Counter: c}.Encode()
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	sig, err := protocol.SignP256(nil, d.Key, msg)
-	if err != nil {
-		h.t.Fatal(err)
-	}
 	rqh := protocol.SecretRequestHash(epk)
-	permit := h.cp.opPermit(h.t, nil, "s", func(oc *protocol.OperationClaims) { oc.RequestHash = protocol.EncodeBase64URL(rqh[:]) })
-	return &wire.SecretRequestMsg{Envelope: env(), EPK: protocol.EncodeBase64URL(epk), Permit: permit, DK: protocol.EncodeBase64URL(d.ID[:]),
-		DP: protocol.EncodeBase64URL(sig), RS: d.Head.Seq, RH: protocol.EncodeBase64URL(d.Head.Hash[:]), Ctr: c}, priv
+	permit := h.cp.opPermit(h.t, nil, "s", func(oc *protocol.OperationClaims) {
+		oc.RequestHash = protocol.EncodeBase64URL(rqh[:])
+		if mut != nil {
+			mut(oc)
+		}
+	})
+	return &wire.SecretRequestMsg{Envelope: env(), EPK: protocol.EncodeBase64URL(epk), Permit: permit}, priv
 }
 
 func (h *harness) secretResult(id string) *wire.SecretResult {
@@ -45,13 +40,13 @@ func (h *harness) secretResult(id string) *wire.SecretResult {
 	}, "secret.result").(*wire.SecretResult)
 }
 
-// A browser on the roster gets the machine's secret from the machine, sealed to the key it asked
-// with and signed for that key and its proof; anyone else, or the same proof again, gets a reason
-// for the audit and nothing else. Operations sealed under a replaced secret no longer run.
-func TestSecretGoesOnlyToTheRoster(t *testing.T) {
+// The owner's browser gets the machine's secret from the machine, sealed to the key its permit
+// names and signed for that key; another key under that permit, a guest, or the same permit
+// again gets a reason for the audit and nothing else.
+func TestSecretGoesToThePermitsKey(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOpts{})
-	m, priv := h.secretRequest(h.dev, h.ctr.Add(1))
+	m, priv := h.secretRequest(nil)
 	h.session().send(m)
 	r := h.secretResult(m.ID)
 	sealed, _ := protocol.DecodeBase64URL(r.Sealed)
@@ -59,7 +54,7 @@ func TestSecretGoesOnlyToTheRoster(t *testing.T) {
 	sb := protocol.SecretBinding{CPOrigin: h.cp.origin, MachineID: testMachine, KeyVersion: 1}
 	pub := h.key.Public()
 	if r.Reason != "" || r.Epoch != 1 || !(protocol.SecretReply{SecretBinding: sb, Epoch: 1, Key: [protocol.SecretKeyLen]byte(priv.PublicKey().Bytes()),
-		Device: h.dev.ID, Counter: m.Ctr, Sealed: sealed}).Verify(pub[:], sig) {
+		Sealed: sealed}).Verify(pub[:], sig) {
 		t.Fatalf("the answer: %+v", r)
 	}
 	km, err := protocol.OpenSecret(priv, sb, 1, sealed)
@@ -69,55 +64,46 @@ func TestSecretGoesOnlyToTheRoster(t *testing.T) {
 
 	again := *m
 	h.session().send(&again)
-	if r := h.secretResult(again.ID); r.Sealed != "" || r.Reason != "replay" {
-		t.Fatalf("the same proof again: %+v", r)
+	if r := h.secretResult(again.ID); r.Sealed != "" || r.Sig != "" || r.Reason != "replay" {
+		t.Fatalf("the same permit again: %+v", r)
 	}
-	stranger := devicetest.NewKey()
-	stranger.Head = h.dev.Head
-	sm, _ := h.secretRequest(stranger, h.ctr.Add(1))
-	h.session().send(sm)
-	if r := h.secretResult(sm.ID); r.Sealed != "" || r.Reason != "device" {
-		t.Fatalf("a browser not on the roster: %+v", r)
-	}
-	// The host's own key under the browser's proof.
-	hm, _ := h.secretRequest(h.dev, h.ctr.Add(1))
+	// The host's own key under the browser's permit.
+	hm, _ := h.secretRequest(nil)
 	host, _ := ecdh.P256().GenerateKey(rand.Reader)
 	hm.EPK = protocol.EncodeBase64URL(host.PublicKey().Bytes())
 	h.session().send(hm)
-	if r := h.secretResult(hm.ID); r.Sealed != "" || r.Reason == "" {
+	if r := h.secretResult(hm.ID); r.Sealed != "" || r.Sig != "" || r.Reason != "operation" {
 		t.Fatalf("the host's key: %+v", r)
 	}
-
-	// Replaced, as lem approve --replace replaces it: an engine that starts with it seals under
-	// the next epoch, and an operation sealed under the old one is refused before its counter.
-	old := h.binding()
-	oldKM := h.secret()
-	if _, err := h.dir.ReplaceMachineSecret(); err != nil {
-		t.Fatal(err)
+	gm, _ := h.secretRequest(func(c *protocol.OperationClaims) { c.Subject = guestSub })
+	h.session().send(gm)
+	if r := h.secretResult(gm.ID); r.Sealed != "" || r.Reason == "" {
+		t.Fatalf("a guest: %+v", r)
 	}
+	// The secret is the machine's own and lasts: after a restart it is the same.
 	h.restart()
-	stale, err := oldKM.SealRequest(old, []byte(h.ended(createDoc)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	msg, _ := protocol.OpProof{OpBinding: old, RequestHash: protocol.RequestHash(stale), Device: h.dev.ID,
-		RosterSeq: h.dev.Head.Seq, RosterHead: h.dev.Head.Hash, Counter: h.ctr.Add(1)}.Encode()
-	psig, _ := protocol.SignP256(nil, h.dev.Key, msg)
-	om := h.opProof(h.dev, stale, h.ctr.Load())
-	om.DP = protocol.EncodeBase64URL(psig)
-	om.Permit = h.cp.opPermit(t, stale, "key-1", nil)
-	h.sendOp(om)
-	if r := h.result(om.ID); !h.refusedClear(r) || r.Reason != "device" {
-		t.Fatalf("sealed under the replaced secret: %+v", r)
-	}
-	m2, priv2 := h.secretRequest(h.dev, h.ctr.Add(1))
+	m2, priv2 := h.secretRequest(nil)
 	h.session().send(m2)
 	r2 := h.secretResult(m2.ID)
 	sealed2, _ := protocol.DecodeBase64URL(r2.Sealed)
-	if km2, err := protocol.OpenSecret(priv2, sb, r2.Epoch, sealed2); err != nil || r2.Epoch != 2 || km2 == oldKM || km2 != h.secret() {
-		t.Fatalf("after the replacement: epoch %d %v", r2.Epoch, err)
+	if km2, err := protocol.OpenSecret(priv2, sb, r2.Epoch, sealed2); err != nil || r2.Epoch != 1 || km2 != km {
+		t.Fatalf("after a restart: epoch %d %v", r2.Epoch, err)
 	}
-	if _, reply := h.operateDoc(createDoc); reply.State != "succeeded" {
-		t.Fatalf("an operation under the new secret: %+v", reply)
+}
+
+// The list of browsers an earlier release kept goes at the first start; nothing reads it.
+func TestTheOldBrowserListGoes(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	for _, name := range []string{"trust.json", "trust.json.lock"} {
+		if err := h.dir.WriteFile(name, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.restart()
+	for _, name := range []string{"trust.json", "trust.json.lock"} {
+		if _, err := h.dir.ReadFile(name, 64); !errors.Is(err, devstate.ErrNotExist) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

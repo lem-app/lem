@@ -214,24 +214,16 @@ type InventoryAck struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Open the bytes only through protocol.PermitVerifier.VerifyOperationRequest. The proof members
-// are optional only because sessions below the operation proof's version exist; the engine runs
-// nothing without them.
+// Open the bytes only through protocol.PermitVerifier.VerifyOperationRequest.
 type OperationRequestMsg struct {
 	Envelope
-	Request string   `json:"request"`
-	Permit  string   `json:"permit"`
-	DK      string   `json:"dk,omitempty"`
-	DP      string   `json:"dp,omitempty"`
-	RS      *uint32  `json:"rs,omitempty"`
-	RH      string   `json:"rh,omitempty"`
-	Ctr     uint64   `json:"ctr,omitempty"`
-	RC      []string `json:"rc,omitempty"`
+	Request string `json:"request"`
+	Permit  string `json:"permit"`
 }
 
-// Sealed and Sig answer a request a browser proved. The members in the clear answer only a
-// request with no proof, which only the CP can have sent: its own, refused. Reason is the audit
-// code of a request refused before it was opened, which the CP never relays.
+// Sealed and Sig answer a sealed request. The members in the clear answer a document that came in
+// the clear: the CP's own share.grant, and every operation on a session below the sealed version.
+// Reason is the audit code of a request refused before it was opened, which the CP never relays.
 type OperationResult struct {
 	Envelope
 	RequestID string   `json:"request_id"`
@@ -253,7 +245,6 @@ type OperationReply struct {
 	Target    *Ref          `json:"target,omitempty"`
 	Error     *OpError      `json:"error,omitempty"`
 	Discovery *AppDiscovery `json:"discovery,omitempty"`
-	CtrMax    uint64        `json:"ctr_max,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -281,45 +272,17 @@ type ConnectionRequest struct {
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
-// RS and RH are the roster head hp covers; RS is a pointer because 0 is a sequence.
 type ConnectionOffer struct {
 	Envelope
-	CID string  `json:"cid"`
-	SDP string  `json:"sdp"`
-	HP  string  `json:"hp"`
-	RS  *uint32 `json:"rs,omitempty"`
-	RH  string  `json:"rh,omitempty"`
-	// The roster the machine holds, each entry as its maker signed it; it ends at RS and RH.
-	RC []string `json:"rc,omitempty"`
+	CID string `json:"cid"`
+	SDP string `json:"sdp"`
+	HP  string `json:"hp"`
 }
 
-// DK, DP, RS and RH are the browser's device proof. RS is a pointer because 0 is a sequence.
 type ConnectionAnswer struct {
 	Envelope
-	CID string  `json:"cid"`
-	SDP string  `json:"sdp"`
-	DK  string  `json:"dk,omitempty"`
-	DP  string  `json:"dp,omitempty"`
-	RS  *uint32 `json:"rs,omitempty"`
-	RH  string  `json:"rh,omitempty"`
-	// The roster entries the machine lacks.
-	RC []string `json:"rc,omitempty"`
-	// A resource's own tab proving for the browser DK names: the browser's word for the tab's key.
-	DG string `json:"dg,omitempty"`
-}
-
-// The browser's answer always carries its proof; on the control channel the same members are
-// optional only because sessions below the proof's version exist.
-type BrowserConnectionAnswer struct {
-	Envelope
-	CID string   `json:"cid"`
-	SDP string   `json:"sdp"`
-	DK  string   `json:"dk"`
-	DP  string   `json:"dp"`
-	RS  uint32   `json:"rs"`
-	RH  string   `json:"rh"`
-	RC  []string `json:"rc,omitempty"`
-	DG  string   `json:"dg,omitempty"`
+	CID string `json:"cid"`
+	SDP string `json:"sdp"`
 }
 
 type ConnectionICE struct {
@@ -391,17 +354,11 @@ type ConnectionClientError struct {
 	Code string `json:"code"`
 }
 
-// A browser's request for its machine's secret, relayed with the permit.
+// A browser's request for its machine's secret, relayed with the permit that binds its key.
 type SecretRequestMsg struct {
 	Envelope
-	EPK    string   `json:"epk"`
-	Permit string   `json:"permit"`
-	DK     string   `json:"dk"`
-	DP     string   `json:"dp"`
-	RS     uint32   `json:"rs"`
-	RH     string   `json:"rh"`
-	Ctr    uint64   `json:"ctr"`
-	RC     []string `json:"rc,omitempty"`
+	EPK    string `json:"epk"`
+	Permit string `json:"permit"`
 }
 
 // Sealed, Epoch and Sig answer a request the machine took; Reason alone, one it refused.
@@ -411,7 +368,6 @@ type SecretResult struct {
 	Sealed    string `json:"sealed,omitempty"`
 	Epoch     uint32 `json:"epoch,omitempty"`
 	Sig       string `json:"sig,omitempty"`
-	CtrMax    uint64 `json:"ctr_max,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 }
 
@@ -419,18 +375,23 @@ type BrowserSecretResult struct {
 	Envelope
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
-	Sealed    string `json:"sealed,omitempty"`
-	Epoch     uint32 `json:"epoch,omitempty"`
-	CtrMax    uint64 `json:"ctr_max,omitempty"`
+	Sealed    string `json:"sealed"`
+	Epoch     uint32 `json:"epoch"`
 	Sig       string `json:"sig"`
 }
 
+// Sealed and Sig answer a sealed request; the members in the clear answer a machine.update sent
+// in the clear to an engine below the sealed version, and nothing else.
 type BrowserOperationResult struct {
 	Envelope
-	MachineID string `json:"machine_id"`
-	Key       string `json:"key"`
-	Sealed    string `json:"sealed"`
-	Sig       string `json:"sig"`
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	Sealed    string   `json:"sealed,omitempty"`
+	Sig       string   `json:"sig,omitempty"`
+	OpID      string   `json:"op_id,omitempty"`
+	State     string   `json:"state,omitempty"`
+	Target    *Ref     `json:"target,omitempty"`
+	Error     *OpError `json:"error,omitempty"`
 }
 
 type EnrollmentStartRequest struct {
@@ -485,8 +446,7 @@ type ConnectionCreateRequest struct {
 }
 
 type LinkOpenRequest struct {
-	RID   string `json:"rid"`
-	Enrol bool   `json:"enrol,omitempty"`
+	RID string `json:"rid"`
 }
 
 type LinkClaimRequest struct {
@@ -498,14 +458,6 @@ type LinkClaimResponse struct {
 	MachineID  string `json:"machine_id"`
 	KeyVersion uint32 `json:"key_version"`
 	Alias      string `json:"alias"`
-}
-
-type LinkHelloRequest struct {
-	RID    string `json:"rid"`
-	Kind   string `json:"kind"`
-	Keys   string `json:"keys"`
-	MAC    string `json:"mac"`
-	Sealed string `json:"sealed"`
 }
 
 type LinkHelloResponse struct {
@@ -520,18 +472,20 @@ type LinkReplyRequest struct {
 	Sealed string `json:"sealed"`
 }
 
-type LinkReplyPollRequest struct {
-	RID string `json:"rid"`
-}
-
 type LinkReplyResponse struct {
 	MAC    string `json:"mac"`
 	Sealed string `json:"sealed"`
 }
 
+type HostKey struct {
+	Pub        string `json:"pub"`
+	KeyVersion uint32 `json:"key_version"`
+}
+
 type ConnectionCreateResponse struct {
 	CID        string      `json:"cid"`
 	Permit     string      `json:"permit"`
+	HostKey    HostKey     `json:"host_key"`
 	ICEServers []ICEServer `json:"ice_servers"`
 	Relay      string      `json:"relay,omitempty"`
 	Mode       string      `json:"mode,omitempty"`
@@ -783,32 +737,24 @@ type RelayPoolUsage struct {
 	Allowance int64 `json:"allowance"`
 }
 
+// Request is the sealed bytes for an engine at the sealed version; for one below it, a
+// machine.update document in the clear, the only operation such an engine is sent.
 type OperationCreateRequest struct {
-	MachineID string   `json:"machine_id"`
-	Key       string   `json:"key"`
-	Request   string   `json:"request"`
-	DK        string   `json:"dk"`
-	DP        string   `json:"dp"`
-	RS        uint32   `json:"rs"`
-	RH        string   `json:"rh"`
-	Ctr       uint64   `json:"ctr"`
-	RC        []string `json:"rc,omitempty"`
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Request   string `json:"request"`
 }
 
 type SecretCreateRequest struct {
-	MachineID string   `json:"machine_id"`
-	Key       string   `json:"key"`
-	EPK       string   `json:"epk"`
-	DK        string   `json:"dk"`
-	DP        string   `json:"dp"`
-	RS        uint32   `json:"rs"`
-	RH        string   `json:"rh"`
-	Ctr       uint64   `json:"ctr"`
-	RC        []string `json:"rc,omitempty"`
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	EPK       string `json:"epk"`
 }
 
+// The machine key the answer is signed with, as the CP has it.
 type SecretCreateResponse struct {
-	Key string `json:"key"`
+	Key     string  `json:"key"`
+	HostKey HostKey `json:"host_key"`
 }
 
 type OperationCreateResponse struct {
@@ -1358,7 +1304,7 @@ func (u *ListenerUID) UnmarshalJSON(b []byte) error {
 
 type TerminalCreate struct {
 	Key      string             `json:"key"`
-	NotAfter uint64             `json:"not_after"`
+	NotAfter uint64             `json:"not_after,omitempty"`
 	Kind     string             `json:"kind"`
 	Target   Ref                `json:"target"`
 	Args     TerminalCreateArgs `json:"args"`
@@ -1366,7 +1312,7 @@ type TerminalCreate struct {
 
 type TerminalStop struct {
 	Key      string    `json:"key"`
-	NotAfter uint64    `json:"not_after"`
+	NotAfter uint64    `json:"not_after,omitempty"`
 	Kind     string    `json:"kind"`
 	Target   Ref       `json:"target"`
 	Args     EmptyArgs `json:"args"`
@@ -1374,7 +1320,7 @@ type TerminalStop struct {
 
 type AppCreate struct {
 	Key      string        `json:"key"`
-	NotAfter uint64        `json:"not_after"`
+	NotAfter uint64        `json:"not_after,omitempty"`
 	Kind     string        `json:"kind"`
 	Target   Ref           `json:"target"`
 	Args     AppCreateArgs `json:"args"`
@@ -1382,7 +1328,7 @@ type AppCreate struct {
 
 type AppDelete struct {
 	Key      string    `json:"key"`
-	NotAfter uint64    `json:"not_after"`
+	NotAfter uint64    `json:"not_after,omitempty"`
 	Kind     string    `json:"kind"`
 	Target   Ref       `json:"target"`
 	Args     EmptyArgs `json:"args"`
@@ -1390,7 +1336,7 @@ type AppDelete struct {
 
 type TerminalRename struct {
 	Key      string     `json:"key"`
-	NotAfter uint64     `json:"not_after"`
+	NotAfter uint64     `json:"not_after,omitempty"`
 	Kind     string     `json:"kind"`
 	Target   Ref        `json:"target"`
 	Args     RenameArgs `json:"args"`
@@ -1398,7 +1344,7 @@ type TerminalRename struct {
 
 type AppRename struct {
 	Key      string     `json:"key"`
-	NotAfter uint64     `json:"not_after"`
+	NotAfter uint64     `json:"not_after,omitempty"`
 	Kind     string     `json:"kind"`
 	Target   Ref        `json:"target"`
 	Args     RenameArgs `json:"args"`
@@ -1406,7 +1352,7 @@ type AppRename struct {
 
 type AppDiscover struct {
 	Key      string    `json:"key"`
-	NotAfter uint64    `json:"not_after"`
+	NotAfter uint64    `json:"not_after,omitempty"`
 	Kind     string    `json:"kind"`
 	Target   Ref       `json:"target"`
 	Args     EmptyArgs `json:"args"`
@@ -1414,7 +1360,7 @@ type AppDiscover struct {
 
 type MachineUpdate struct {
 	Key      string            `json:"key"`
-	NotAfter uint64            `json:"not_after"`
+	NotAfter uint64            `json:"not_after,omitempty"`
 	Kind     string            `json:"kind"`
 	Target   Ref               `json:"target"`
 	Args     MachineUpdateArgs `json:"args"`
@@ -1426,7 +1372,7 @@ type MachineUpdateArgs struct {
 
 type ShareGrant struct {
 	Key      string         `json:"key"`
-	NotAfter uint64         `json:"not_after"`
+	NotAfter uint64         `json:"not_after,omitempty"`
 	Kind     string         `json:"kind"`
 	Target   Ref            `json:"target"`
 	Args     ShareGrantArgs `json:"args"`

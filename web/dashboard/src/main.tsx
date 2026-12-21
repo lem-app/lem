@@ -22,6 +22,13 @@ lockRoot();
 // Read before the router changes the address.
 keyboardReadout();
 
+// The key an earlier release kept in this browser: nothing reads it now.
+try {
+  indexedDB.deleteDatabase('lem-device');
+} catch {
+  // No storage here, so no key either.
+}
+
 const root = document.getElementById('root');
 if (root === null) throw new Error('no #root');
 createRoot(root).render(

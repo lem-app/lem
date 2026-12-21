@@ -236,7 +236,7 @@ run_distro() {
         ;;
       lifecycle)
         boot "$c" "${IMAGE_IDS[$d]}" || return 1
-        docker exec "$c" lem-installer-test-entry lifecycle legacy tmuxera rc || rc=$?
+        docker exec "$c" lem-installer-test-entry lifecycle legacy tmuxera rc prod || rc=$?
         if [ "$rc" != 0 ]; then
           echo "==> $d: the container's journal (last 200 lines)"
           docker exec "$c" journalctl --no-pager -n 200 2>&1 || true

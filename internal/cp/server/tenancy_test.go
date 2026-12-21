@@ -64,7 +64,7 @@ func TestNoRawSecretsInTheDatabase(t *testing.T) {
 	preauth := b.Jar[auth.PreauthCookie]
 	b.Callback(b.Authorize(authURL, cptest.Alice.Subject))
 	session := b.Jar[auth.SessionCookie]
-	c := cptest.Claimed(t, b, h.NewEngine("192.0.2.4"), nil)
+	c := cptest.Claimed(t, b, h.NewEngine("192.0.2.4"))
 	var conf struct {
 		ContinuityToken string `json:"continuity_token"`
 	}

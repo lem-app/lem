@@ -46,8 +46,10 @@ var (
 	connActions = map[protocol.Action]bool{protocol.ActTerminalAttach: true, protocol.ActAppOpen: true}
 	opActions   = map[protocol.Action]bool{
 		// Every operation a browser asks: the permit relays sealed bytes to the machine, which
-		// runs what they say only on the browser's own proof.
+		// opens them only under this permit.
 		protocol.ActMachineOperate: true,
+		// Only for an engine below the sealed version, which reads machine.update in the clear.
+		protocol.ActMachineUpdate: true,
 		// Minted by the control plane itself after a fresh re-authentication, never from a document a page sent.
 		protocol.ActShareGrant: true,
 	}
@@ -161,7 +163,7 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 		(!secret && (len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes)) {
 		return Issued{}, ErrNotAllowed
 	}
-	if req.Action == protocol.ActMachineOperate && req.Resource != t.Machine.ID {
+	if (req.Action == protocol.ActMachineOperate || req.Action == protocol.ActMachineUpdate) && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
 	}
 	rqh := protocol.RequestHash(req.Request)

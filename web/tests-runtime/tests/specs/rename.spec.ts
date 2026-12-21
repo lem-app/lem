@@ -64,7 +64,7 @@ test("a name another app on the machine has is refused in the dialog, with one t
   await expect(page.getByRole('list', { name: 'Apps' }).getByRole('button', { name: 'Open App One', exact: true })).toBeVisible();
 });
 
-test('a machine renamed from its page: the account’s name changes where the account’s names show; its own name, linked, still heads its page and panes', async ({ page }) => {
+test('a machine renamed from its page: the page, its panes and the empty pane’s list say the new name', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await open(page, RES.termA);
@@ -79,15 +79,14 @@ test('a machine renamed from its page: the account’s name changes where the ac
   await name.fill('workstation');
   await name.press('Enter');
   await expect(dialog).toBeHidden();
-  // This browser linked the machine: the name the machine gave itself then (the fake's is "alpha")
-  // heads its page and its panes, and the account's name cannot change it.
-  await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('workstation');
-  await expect(page.getByRole('heading', { name: 'alpha', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'workstation', level: 1 })).toBeVisible();
   expect((await cpState()).renames.at(-1)).toMatchObject({ machine: RES.termA.machine, from: 'alpha', to: 'workstation' });
 
   await go(page, '/workspaces');
   const wb = workspace(page);
-  await expect(wb.getByRole('button', { name: `${RES.termA.label} on alpha`, exact: true })).toBeVisible();
+  await expect(wb.getByRole('button', { name: `${RES.termA.label} on workstation`, exact: true })).toBeVisible();
+  await expect(wb.getByTestId('pane-head')).not.toContainText('alpha');
+  await expect(wb.getByText('on workstation').first()).toBeVisible();
   await wb.getByRole('button', { name: 'Split right' }).click();
   const list = wb.getByTestId('empty-pane').getByRole('list', { name: 'Terminals and apps' });
   await expect(list.locator(`[data-resource="${RES.termA.id}"]`)).toContainText('workstation');

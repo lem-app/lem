@@ -1063,7 +1063,7 @@ func TestRestartLogHoldsOnlyTheCIDAndAFixedCode(t *testing.T) {
 	w.refusedRestart(sig, cid, "a second ask while the restart is in flight")
 
 	codes := map[string]bool{"gate": true, "holder_live": true, "engine_version": true, "not_allowed": true,
-		"budget": true, "relay": true, "ended": true}
+		"budget": true, "relay": true, "mint_limited": true, "ended": true}
 	outcomes := map[string]int{}
 	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 		var rec map[string]any

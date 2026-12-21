@@ -30,7 +30,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/server"
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -622,7 +621,7 @@ func (a *Engine) mustStart(c *Ceremony) {
 func (b *Browser) OpenLine() ([16]byte, [16]byte, *Response) {
 	b.H.T.Helper()
 	rid, secret := NewRID()
-	return rid, secret, b.Do(http.MethodPost, "/v1/links", map[string]any{"rid": protocol.EncodeBase64URL(rid[:]), "enrol": true})
+	return rid, secret, b.Do(http.MethodPost, "/v1/links", map[string]any{"rid": protocol.EncodeBase64URL(rid[:])})
 }
 
 func (a *Engine) StartLine(rid, secret [16]byte) *Ceremony {
@@ -652,13 +651,13 @@ func (b *Browser) ClaimAs(rid, tenantID, alias string) *Response {
 }
 
 // The browser's reply to the machine's first message, naming the enrollment the claim gave.
-func (b *Browser) ReplyEnrol(c *Ceremony, d *devicetest.Device, e protocol.LinkEnrol) *Response {
+func (b *Browser) ReplyEnrol(c *Ceremony, e protocol.LinkEnrol) *Response {
 	b.H.T.Helper()
 	keys, err := protocol.MachineKeys{Pub: [32]byte(c.Engine.Pub)}.Encode()
 	if err != nil {
 		b.H.T.Fatal(err)
 	}
-	r, err := c.Link.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, e)
+	r, err := c.Link.EnrolReply(keys, "Firefox on Linux", e)
 	if err != nil {
 		b.H.T.Fatal(err)
 	}
@@ -702,7 +701,7 @@ func (c *Ceremony) Finish(t testing.TB) (protocol.LinkInitiator, *Response) {
 	mac, _ := protocol.DecodeBase64URL(rr.MAC)
 	sealed, _ := protocol.DecodeBase64URL(rr.Sealed)
 	in, err := c.Link.OpenReply(c.Hello.Keys, protocol.LinkReply{MAC: mac, Sealed: sealed})
-	if err != nil || in.Enrol == nil {
+	if err != nil {
 		t.Fatalf("the reply does not check out: %v", err)
 	}
 	sig := SignConfirm(t, a.Priv, c.Start, a.Pub, protocol.DecisionAccept, in.Enrol.Tenant, in.Enrol.Owner)
@@ -710,8 +709,8 @@ func (c *Ceremony) Finish(t testing.TB) (protocol.LinkInitiator, *Response) {
 }
 
 // A machine added from the dashboard up to its confirmation: b opens a line, a starts with it,
-// and b claims and replies as device d (a fresh one when nil).
-func Claimed(t testing.TB, b *Browser, a *Engine, d *devicetest.Device) *Ceremony {
+// and b claims and replies.
+func Claimed(t testing.TB, b *Browser, a *Engine) *Ceremony {
 	t.Helper()
 	_, tenant, user := b.Me()
 	rid, secret, open := b.OpenLine()
@@ -724,28 +723,20 @@ func Claimed(t testing.TB, b *Browser, a *Engine, d *devicetest.Device) *Ceremon
 		t.Fatalf("claim: %d %s", claim.Status, claim.Body)
 	}
 	cl := Body[wire.LinkClaimResponse](t, claim, "link.claim.response")
-	if d == nil {
-		d = devicetest.New()
-	}
-	if r := b.ReplyEnrol(c, d, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: cl.KeyVersion, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
+	if r := b.ReplyEnrol(c, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: cl.KeyVersion, Owner: user, Tenant: tenant}); r.Status != http.StatusNoContent {
 		t.Fatalf("reply: %d %s", r.Status, r.Body)
 	}
 	return c
 }
 
 // A machine added from the dashboard, confirmed.
-func EnrollAs(t testing.TB, b *Browser, a *Engine, d *devicetest.Device) wire.EnrollmentConfirmResponse {
+func Enroll(t testing.TB, b *Browser, a *Engine) wire.EnrollmentConfirmResponse {
 	t.Helper()
-	_, resp := Claimed(t, b, a, d).Finish(t)
+	_, resp := Claimed(t, b, a).Finish(t)
 	if resp.Status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", resp.Status, resp.Body)
 	}
 	return Body[wire.EnrollmentConfirmResponse](t, resp, "enrollment.confirm.response")
-}
-
-func Enroll(t testing.TB, b *Browser, a *Engine) wire.EnrollmentConfirmResponse {
-	t.Helper()
-	return EnrollAs(t, b, a, nil)
 }
 
 func (h *Harness) MachineCount() int {

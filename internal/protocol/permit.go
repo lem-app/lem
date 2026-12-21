@@ -56,15 +56,13 @@ const (
 	ReasonPrincipal Reason = "principal"
 	ReasonOperation Reason = "operation"
 	ReasonLease     Reason = "lease"
-	// No roster pinned, or no valid signature from a browser on it.
-	ReasonDevice Reason = "device"
 )
 
 type RejectError struct {
 	Reason Reason
 	Detail string // for the local journal; never sent to the browser
-	// An operation refused after the machine took its counter: what the browser sealed was
-	// opened, or was about to be, so the browser is owed a signed answer and the relay no reason.
+	// An operation refused once what the browser sealed was opened: the browser is owed a signed
+	// answer and the relay no reason.
 	Opened bool
 }
 
@@ -241,7 +239,11 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		// alone to read.
 		case ActMachineOperate:
 			kind = KindMachine
-		// The control plane's own; an engine takes none on its word.
+		// Minted in the clear for an engine below the sealed version, so that it can be updated to
+		// one that reads sealed operations. The verifier here takes none (forOperation).
+		case ActMachineUpdate:
+			kind = KindMachine
+		// The control plane's own, in the clear: it builds the grant itself.
 		case ActShareGrant:
 			switch {
 			case strings.HasPrefix(c.Resource, "trm_"):
