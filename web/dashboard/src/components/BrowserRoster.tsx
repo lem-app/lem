@@ -90,6 +90,11 @@ function Added({ b }: { b: BrowserRow }) {
 // Settings: every browser on the roster, this one first and marked.
 export function BrowserList({ device }: { device: Device }) {
   const { browsers, reload } = useRoster(device);
+  // Compared with the account's roster again on opening: a removal made in another browser since
+  // this page loaded shows here.
+  useEffect(() => {
+    void device.sync().catch(() => {});
+  }, [device]);
   const [removing, setRemoving] = useState<BrowserRow | null>(null);
   const [forgetting, setForgetting] = useState(false);
   if (browsers === null) return null;
@@ -103,7 +108,7 @@ export function BrowserList({ device }: { device: Device }) {
             <li
               key={b.fingerprint}
               data-testid={b.me ? 'settings-this-browser' : undefined}
-              className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-3.5 text-sm"
+              className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-5 py-3.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto]"
             >
               <span
                 aria-hidden="true"
@@ -116,9 +121,9 @@ export function BrowserList({ device }: { device: Device }) {
               >
                 <Icon className="size-4" />
               </span>
-              <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-medium" data-testid="browser-name">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="font-medium break-words" data-testid="browser-name">
                     {name}
                   </span>
                   {b.me && <Badge variant="success">{ROSTER_COPY.thisBrowser}</Badge>}
@@ -131,7 +136,12 @@ export function BrowserList({ device }: { device: Device }) {
                 </span>
               </div>
               {b.me ? (
-                <Button variant="outline" size="sm" onClick={() => setForgetting(true)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="col-start-2 justify-self-start sm:col-start-3"
+                  onClick={() => setForgetting(true)}
+                >
                   <SignOutIcon aria-hidden="true" />
                   Forget
                 </Button>
@@ -139,6 +149,7 @@ export function BrowserList({ device }: { device: Device }) {
                 <Button
                   variant="destructive-outline"
                   size="sm"
+                  className="col-start-2 justify-self-start sm:col-start-3"
                   aria-label={`Remove ${name}`}
                   onClick={() => setRemoving(b)}
                 >
@@ -313,7 +324,7 @@ export function RosterBanner() {
         aria-label="This browser"
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <p className="min-w-0 flex-1">{ROSTER_COPY[state]}</p>
+          <p className="min-w-48 flex-1">{ROSTER_COPY[state]}</p>
           {state !== 'fork' && (
             <Button size="xs" variant="outline" onClick={() => setForgetting(true)}>
               <SignOutIcon aria-hidden="true" />
@@ -345,7 +356,7 @@ export function RosterBanner() {
           }
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <p className="min-w-0 flex-1">{noticeLine(n)}</p>
+            <p className="min-w-48 flex-1">{noticeLine(n)}</p>
             <div className="flex shrink-0 gap-1.5">
               {n.removable && (
                 <Button size="xs" variant="destructive-outline" onClick={() => setRemoving(n)}>
