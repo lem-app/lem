@@ -804,10 +804,12 @@ func (v *PermitVerifier) admitDevice(ev DeviceEvidence, held bool, verify func(m
 	}
 	// A longer roster is taken only as entries that follow the pinned head one by one, each
 	// signed by a browser already on it, and only up to exactly the head the proof names.
-	if ev.RosterSeq > head.Seq {
+	var later []RosterEntry
+	advance := ev.RosterSeq > head.Seq
+	if advance {
 		// What this machine holds already is passed over, but only where it is the very entry
 		// this machine went through.
-		later := ev.Roster
+		later = ev.Roster
 		for held && len(later) > 0 && later[0].Seq <= head.Seq {
 			h, err := later[0].Hash()
 			if at, ok := rs.RosterHashAt(later[0].Seq); err != nil || !ok || at != h {
@@ -819,9 +821,6 @@ func (v *PermitVerifier) admitDevice(ev DeviceEvidence, held bool, verify func(m
 		if err != nil || next.Seq != ev.RosterSeq || next.Hash != ev.RosterHead {
 			return reject(ReasonDevice, "the proof names a later roster, and what came with it does not extend this machine's")
 		}
-		if !rs.AdvanceRoster(next, later) {
-			return reject(ReasonDevice, "the longer roster could not be kept")
-		}
 		head = next
 	}
 	m, ok := head.Member(ev.Device)
@@ -830,6 +829,14 @@ func (v *PermitVerifier) admitDevice(ev DeviceEvidence, held bool, verify func(m
 	}
 	if rerr := verify(m); rerr != nil {
 		return rerr
+	}
+	// Kept only now: entries a member signed are anyone's to copy, so only a proof by a browser on
+	// the longer roster moves this machine to it.
+	if advance {
+		if !rs.AdvanceRoster(head, later) {
+			return reject(ReasonDevice, "the longer roster could not be kept")
+		}
+		return nil
 	}
 	// A browser behind this machine is still a member, and is admitted under the head it has:
 	// but only one this roster went through. Checked after the signature, so only a member's own

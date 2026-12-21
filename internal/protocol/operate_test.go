@@ -460,6 +460,18 @@ func TestOperationBringsTheRoster(t *testing.T) {
 	if err := send([]RosterEntry{forged, owner.chain[2]}); reasonOf(err) != string(ReasonDevice) {
 		t.Fatalf("an entry the machine holds another way: %v", err)
 	}
+	// Genuine entries, copied by a browser on none of them, move the machine nowhere.
+	stranger := newTestKey()
+	stranger.head = owner.head
+	req := o.seal(t, o.createDoc("KS", "/"))
+	ev := o.proof(stranger, o.b, req, o.next())
+	ev.Roster = owner.chain[1:]
+	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "KS", req), req, ev); reasonOf(err) != string(ReasonDevice) {
+		t.Fatalf("a stranger's proof under copied entries: %v", err)
+	}
+	if h, _ := o.h.dev.RosterHead(); h.Seq != 1 {
+		t.Fatalf("a stranger's proof moved the machine to %d", h.Seq)
+	}
 	if err := send(owner.chain[1:]); err != nil {
 		t.Fatalf("every entry after the first: %v", err)
 	}
