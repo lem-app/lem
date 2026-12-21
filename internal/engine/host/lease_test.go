@@ -13,12 +13,12 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// An operation.request with a junk permit is answered in order, after
-// every control message sent before it.
+// An operation.request with no proof is answered, in the clear, in order, after every control
+// message sent before it.
 func (h *harness) barrier() {
 	h.t.Helper()
 	e := env()
-	h.session().send(&wire.OperationRequestMsg{Envelope: e, Request: "AA", Permit: "a.b.c"})
+	h.session().send(&wire.OperationRequestMsg{Envelope: e, Request: protocol.EncodeBase64URL(make([]byte, protocol.OpRequestLen)), Permit: "a.b.c"})
 	h.expect(func(v any) bool {
 		m, ok := v.(*wire.OperationResult)
 		return ok && m.RequestID == e.ID

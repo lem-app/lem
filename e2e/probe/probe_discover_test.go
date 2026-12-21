@@ -6,50 +6,26 @@
 package probe
 
 import (
-	"crypto/ecdh"
-	"crypto/rand"
 	"net/http"
 	"testing"
 
-	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func AppDiscover(t *testing.T, machineID string) (*wire.AppDiscover, *ecdh.PrivateKey) {
-	t.Helper()
-	k, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &wire.AppDiscover{Key: ULID(), Kind: "app.discover", Target: wire.Ref{Kind: "machine", ID: machineID},
-		Args: wire.AppDiscoverArgs{ReplyKey: protocol.EncodeBase64URL(k.PublicKey().Bytes())}}, k
+func AppDiscover(machineID string) *wire.AppDiscover {
+	return &wire.AppDiscover{Key: ULID(), Kind: "app.discover", Target: wire.Ref{Kind: "machine", ID: machineID}}
 }
 
+// The list comes back inside the machine's sealed, signed reply: Operation opens nothing else.
 func TestAppDiscover(t *testing.T) {
 	setup(t)
 	sig := aliceFor(t).Signal()
 	m := world.machines["b"]
-	doc, k := AppDiscover(t, m)
-	r, st, code := sig.Operation(m, doc)
-	if r == nil || r.State != "succeeded" || r.Sealed == "" {
+	r, st, code := sig.Operation(m, AppDiscover(m))
+	if r == nil || r.State != "succeeded" || r.Discovery == nil {
 		t.Fatalf("app.discover: %+v (%d %s)", r, st, code)
 	}
-	sealed, err := protocol.DecodeBase64URL(r.Sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _ := ecdh.P256().GenerateKey(rand.Reader)
-	if _, err := protocol.OpenDiscovery(other, doc.Key, sealed); err == nil {
-		t.Fatal("the answer opened with another key")
-	}
-	pt, err := protocol.OpenDiscovery(k, doc.Key, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := wire.DecodeAppDiscovery(pt)
-	if err != nil {
-		t.Fatalf("the answer (%d bytes) does not decode: %v", len(pt), err)
-	}
+	d := r.Discovery
 	// The list itself is never logged: only the one entry this test owns.
 	var found *wire.DiscoveredListener
 	for i, l := range d.Listeners {
@@ -64,8 +40,7 @@ func TestAppDiscover(t *testing.T) {
 	b := NewBrowser(t, top)
 	b.Login(bob)
 	bsig := b.Signal()
-	bdoc, _ := AppDiscover(t, m)
-	if r, st, _ := bsig.Operation(m, bdoc); r != nil || st != http.StatusNotFound {
+	if r, st, _ := bsig.Operation(m, AppDiscover(m)); r != nil || st != http.StatusNotFound {
 		t.Fatalf("another account's app.discover on alice's machine: %+v %d", r, st)
 	}
 }

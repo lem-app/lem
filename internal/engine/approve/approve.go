@@ -194,6 +194,11 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	switch {
 	case how == holdsAnother:
 		next.Replaces(now, c.Now().UnixMilli())
+		// The browsers dropped held the secret: a new one, before the roster that admits only the
+		// new browser, so the engine never pairs that roster with the old one.
+		if _, err := c.Dir.ReplaceMachineSecret(); err != nil {
+			return Result{}, err
+		}
 	case now != nil:
 		// The same roster, longer: what this machine recorded of it stays.
 		for k, v := range now.Names {
@@ -202,6 +207,7 @@ func Run(ctx context.Context, c Config) (Result, error) {
 			}
 		}
 		next.Replaced, next.Forks, next.Pin, next.Joined = now.Replaced, now.Forks, now.Pin, now.Joined
+		next.KeepCounters(now)
 	}
 	if err := c.Dir.SaveTrust(next); err != nil {
 		return Result{}, err

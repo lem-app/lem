@@ -25,7 +25,7 @@ vi.mock('@/api/discover', async (importOriginal) => ({
 const discovered = vi.mocked(discoverApps);
 const ran = vi.mocked(runOperation);
 const awaited = vi.mocked(awaitInventory);
-const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
+const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[4]);
 
 const ALPHA = machine('m_a', 'alpha');
 const BETA = machine('m_b', 'beta');
@@ -62,7 +62,7 @@ function setup(
   before: Record<string, InventoryItem[]> = {},
 ) {
   let created = false;
-  ran.mockImplementation(async (_api, _sig, _m, doc) => {
+  ran.mockImplementation(async (_api, _sig, _op, _m, doc) => {
     created = true;
     return { ok: true, target: doc.kind === 'app.create' ? NEW_APP.ref : NEW_TERMINAL.ref };
   });

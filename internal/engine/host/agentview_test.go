@@ -45,7 +45,7 @@ func TestAgentViewHeldFromTheLastWord(t *testing.T) {
 	}
 	h.session().send(&wire.AgentView{Envelope: env(), On: true})
 	waitUntil(t, "on", on)
-	reconnect(wire.VersionAgentView)
+	reconnect(wire.MaxVersion)
 	if !on() {
 		t.Fatal("a reconnect turned it off before the control plane spoke")
 	}
@@ -53,6 +53,6 @@ func TestAgentViewHeldFromTheLastWord(t *testing.T) {
 	waitUntil(t, "off when told", off)
 	h.session().send(&wire.AgentView{Envelope: env(), On: true})
 	waitUntil(t, "on again", on)
-	reconnect(wire.VersionUpdate)
+	reconnect(wire.Version)
 	waitUntil(t, "off under a control plane that never says", off)
 }

@@ -680,7 +680,7 @@ func (c *control) ackRoster(msg map[string]any) {
 	if err != nil {
 		return
 	}
-	c.send(map[string]any{"v": 9, "type": "roster.ack", "rs": head.Seq,
+	c.send(map[string]any{"v": 10, "type": "roster.ack", "rs": head.Seq,
 		"rh": base64.RawURLEncoding.EncodeToString(head.Hash[:]), "kv": 1, "pn": 0,
 		"sig": base64.RawURLEncoding.EncodeToString(ed25519.Sign(c.m.priv, m))})
 }

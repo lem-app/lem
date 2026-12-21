@@ -84,6 +84,8 @@ type Engine struct {
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
 	roster   *pinnedRoster
+	// The answers given, for a browser that asks again.
+	replies *replyLog
 
 	mu         sync.Mutex
 	enr        devstate.Enrollment
@@ -145,18 +147,26 @@ func New(cfg Config) (*Engine, error) {
 		cfg.Logger.Print(display.Sprintf(format, args...))
 	}, cfg.WallClock)
 	roster.refresh()
+	secret, epoch, err := cfg.Dir.MachineSecret()
+	if err != nil {
+		return nil, err
+	}
+	replies := newReplyLog()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
-		CPOrigin:   e.CPOrigin,
-		MachineID:  e.MachineID,
-		KeyVersion: e.KeyVersion,
-		Owner:      e.Principal(),
-		Policy:     cfg.Policy,
-		Resources:  cfg.Resources.Exists,
-		Named:      cfg.Resources.Named,
-		Replay:     cfg.Resources.Replay,
-		Shares:     sharesOf(cfg.Resources),
-		Devices:    roster,
-		Clock:      cfg.Clock,
+		CPOrigin:    e.CPOrigin,
+		MachineID:   e.MachineID,
+		KeyVersion:  e.KeyVersion,
+		Owner:       e.Principal(),
+		Policy:      cfg.Policy,
+		Resources:   cfg.Resources.Exists,
+		Shares:      sharesOf(cfg.Resources),
+		Devices:     roster,
+		Secret:      secret,
+		SecretEpoch: epoch,
+		Replies:     replies,
+		Counters:    roster,
+		Wall:        cfg.WallClock,
+		Clock:       cfg.Clock,
 	})
 	if err != nil {
 		return nil, err
@@ -170,6 +180,7 @@ func New(cfg Config) (*Engine, error) {
 	}
 	eng := &Engine{
 		cfg:       cfg,
+		replies:   replies,
 		log:       cfg.Logger,
 		verifier:  v,
 		roster:    roster,
@@ -254,8 +265,15 @@ func (a *Engine) watchRoster(ctx context.Context) {
 	}
 }
 
+// lem approve --replace makes a new secret with the new roster: from then on requests sealed
+// under the old one do not open.
 func (a *Engine) rosterChanged() {
 	if a.roster.refresh() {
+		if s, epoch, err := a.cfg.Dir.MachineSecret(); err != nil {
+			a.logf("machine secret: %v", err)
+		} else {
+			a.verifier.SetSecret(s, epoch)
+		}
 		a.verifier.PolicyChanged()
 		a.sendRosterAck()
 	}

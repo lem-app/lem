@@ -483,7 +483,8 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 
 // Built from the stored share, never from anything a page sent.
 func grantDocument(s store.Share, grantee store.User, notAfter time.Time, repin bool) *wire.ShareGrant {
-	doc := &wire.ShareGrant{Key: ulidNow(), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
+	// The end a browser seals into an operation; the engine refuses this one before reading it.
+	doc := &wire.ShareGrant{Key: ulidNow(), NotAfter: uint64(time.Now().Add(time.Minute).UnixMilli()), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
 		Args: wire.ShareGrantArgs{GrantID: s.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: grantee.ID},
 			Role: string(s.Role), NotAfter: notAfter.UnixMilli(), Repin: repin}}
 	if s.ResourceKind == store.KindTerminal {

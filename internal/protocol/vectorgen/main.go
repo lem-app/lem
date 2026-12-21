@@ -57,10 +57,6 @@ func generate() (map[string][]byte, error) {
 		return nil, err
 	}
 	files := map[string][]byte{}
-	dv, err := discoverVectorFile()
-	if err != nil {
-		return nil, err
-	}
 	dev, err := deviceVectors()
 	if err != nil {
 		return nil, err
@@ -69,7 +65,7 @@ func generate() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, v := range map[string]any{"identity-v1-vectors.json": id, "permit-v1-vectors.json": pv, "app-discover-v1-vectors.json": dv, "device-v1-vectors.json": dev, "roster-v1-vectors.json": ros, "roster-corpus-v1.json": rosterCorpus(ros)} {
+	for name, v := range map[string]any{"identity-v1-vectors.json": id, "permit-v1-vectors.json": pv, "device-v1-vectors.json": dev, "roster-v1-vectors.json": ros, "roster-corpus-v1.json": rosterCorpus(ros)} {
 		var buf bytes.Buffer
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
@@ -963,7 +959,6 @@ type permitFile struct {
 	Connection []casePermit   `json:"connection"`
 	Operation  []casePermit   `json:"operation"`
 	Replay     []caseReplay   `json:"replay"`
-	OpRequest  []casePermit   `json:"operation_request"`
 }
 
 type permitContext struct {
@@ -994,7 +989,6 @@ type casePermit struct {
 	PermitHash string         `json:"permit_hash_hex"`
 	SignedByGo bool           `json:"signed_by_go,omitempty"`
 	AdvanceS   int64          `json:"advance_s,omitempty"`
-	RequestHex string         `json:"request_hex,omitempty"`
 	Note       string         `json:"note,omitempty"`
 }
 
@@ -1025,8 +1019,8 @@ func permitVectors() (*permitFile, error) {
 			Note: "CP time is cp_now at the moment of verification (session anchored at monotonic 0, clock at 0); " +
 				"a replay step's advance_s moves the monotonic clock forward before that step. A connection grant is " +
 				"read after the full handshake (answer with cnf, then the certificate whose SHA-256 is cnf); its " +
-				"not_after is cp_now + 300 (the lease). An operation grant's is exp + 30. operation_request cases go " +
-				"through ForOperationRequest with request_hex as the received bytes.",
+				"not_after is cp_now + 300 (the lease). An operation grant's is exp + 30; an operation permit binds the sealed " +
+				"request by its hash, and what the request asks is checked only once a browser's proof admits it.",
 		},
 		Keys: map[string]any{
 			"anchor":          map[string]string{"kid": anchorKid, "seed_hex": anchorKey.Seed, "pub_hex": anchorKey.Pub},
@@ -1037,7 +1031,6 @@ func permitVectors() (*permitFile, error) {
 	pf.Connection = connectionCases()
 	pf.Operation = operationCases()
 	pf.Replay = replayCases()
-	pf.OpRequest = operationRequestCases()
 	return pf, nil
 }
 
@@ -1365,7 +1358,7 @@ func operationCases() []casePermit {
 		if b, err := base64.RawURLEncoding.DecodeString(rqh); err == nil && len(b) == 32 {
 			c.ReqHash = hx(b)
 		} else {
-			c.ReqHash = hx(sha("request terminal.create"))
+			c.ReqHash = hx(sha("request machine.operate"))
 		}
 		return c
 	}
@@ -1376,20 +1369,13 @@ func operationCases() []casePermit {
 		return c
 	}
 	rej := func(c casePermit, reason, note string) casePermit { c.Reason, c.Note = reason, note; return c }
-	create := opClaims("terminal.create", machineID)
+	create := opClaims("machine.operate", machineID)
 
-	first := okC("op-ok-terminal-create", "terminal.create", "machine", machineID)
+	first := okC("op-ok-machine-operate", "machine.operate", "machine", machineID)
 	first.SignedByGo = true
-	cs := []casePermit{
-		first,
-		okC("op-ok-app-create", "app.create", "machine", machineID),
-		okC("op-ok-terminal-stop", "terminal.stop", "terminal", termID),
-		okC("op-ok-app-delete", "app.delete", "app", appID),
-		okC("op-ok-terminal-rename", "terminal.rename", "terminal", termID),
-		okC("op-ok-app-rename", "app.rename", "app", appID),
-	}
+	cs := []casePermit{first}
 	life60 := mk("op-ok-lifetime-60", hdr, create)
-	life60.OK, life60.Grant = true, opGrant("terminal.create", "machine", machineID, create)
+	life60.OK, life60.Grant = true, opGrant("machine.operate", "machine", machineID, create)
 	cs = append(cs, life60)
 
 	opkMismatch := mk("op-opk-mismatch", hdr, create)
@@ -1404,26 +1390,24 @@ func operationCases() []casePermit {
 		rej(mk("op-with-sid", hdr, create.add("sid", q(sid))), "claims", ""),
 		rej(mk("op-with-cid", hdr, create.add("cid", q(cid))), "claims", ""),
 		rej(mk("op-with-trn", hdr, create.add("trn", q("relay"))), "claims", ""),
-		rej(mk("op-scp-list", hdr, create.add("scp", `[{"kind":"machine","id":"`+machineID+`","act":["terminal.create"]}]`)), "claims", "the list form is not accepted"),
+		rej(mk("op-scp-list", hdr, create.add("scp", `[{"kind":"machine","id":"`+machineID+`","act":["machine.operate"]}]`)), "claims", "the list form is not accepted"),
 		rej(mk("op-res-list", hdr, create.set("res", `["`+machineID+`"]`)), "claims", ""),
 		rej(mk("op-missing-opk", hdr, create.del("opk")), "claims", ""),
 		rej(mk("op-missing-rqh", hdr, create.del("rqh")), "claims", ""),
 		rej(mk("op-rqh-short", hdr, create.set("rqh", q(b64(sha("x")[:31])))), "claims", "31 bytes"),
 		rej(mk("op-opk-space", hdr, create.set("opk", q("op key"))), "claims", ""),
 		rej(mk("op-attach-on-machine", hdr, create.set("act", q("terminal.attach"))), "scope", "a stream action"),
-		rej(mk("op-create-other-machine", hdr, create.set("res", q(otherMach))), "scope", ""),
-		rej(mk("op-create-on-terminal", hdr, create.set("res", q(termID))), "scope", "create names the machine"),
-		rej(mk("op-stop-on-machine", hdr, opClaims("terminal.stop", machineID)), "scope", ""),
-		rej(mk("op-delete-on-terminal", hdr, opClaims("app.delete", termID)), "scope", ""),
-		rej(mk("op-stop-nonexistent", hdr, opClaims("terminal.stop", missingTrm)), "resource", ""),
-		rej(mk("op-rename-on-machine", hdr, opClaims("terminal.rename", machineID)), "scope", "a rename names the terminal"),
-		rej(mk("op-app-rename-on-terminal", hdr, opClaims("app.rename", termID)), "scope", "app.rename names an app"),
-		rej(mk("op-rename-nonexistent", hdr, opClaims("terminal.rename", missingTrm)), "resource", ""),
+		rej(mk("op-operate-other-machine", hdr, create.set("res", q(otherMach))), "scope", ""),
+		rej(mk("op-operate-on-terminal", hdr, create.set("res", q(termID))), "scope", "an operation names the machine; what it acts on is sealed"),
+		rej(mk("op-act-terminal-create", hdr, opClaims("terminal.create", machineID)), "scope",
+			"the permit no longer names the operation: one act for all, machine.operate"),
+		rej(mk("op-act-terminal-stop", hdr, opClaims("terminal.stop", termID)), "scope", ""),
+		rej(mk("op-act-machine-update", hdr, opClaims("machine.update", machineID)), "scope", ""),
 		rej(mk("op-sub-not-owner", hdr, create.set("sub", q(otherUser))), "principal", ""),
 		rej(mk("op-aud-other-machine", hdr, create.set("aud", q("lem:machine:"+otherMach)).set("res", q(otherMach))), "binding", ""),
 		rej(mk("op-pev-below-max", hdr, create.set("pev", n(epochMax-1))), "epoch", ""),
 		rej(opkMismatch, "operation", "a different operation key"),
-		rej(rqhMismatch, "operation", "same key, different args"),
+		rej(rqhMismatch, "operation", "another request's hash"),
 	)
 	return cs
 }
@@ -1454,13 +1438,13 @@ func replayCases() []caseReplay {
 	g2["permit_id"] = jti2
 
 	opHdr := header("lem-op+jwt", anchorKid)
-	op := opClaims("terminal.create", machineID)
+	op := opClaims("machine.operate", machineID)
 	opTok := signRaw(anchorKey.priv, opHdr.String(), op.String())
 	opCase := func(id string, okv bool) casePermit {
 		c := permitCase(id, opTok, opHdr.String(), op.String())
-		c.OpKey, c.ReqHash, c.OK = "opkey-terminal.create", hx(sha("request terminal.create")), okv
+		c.OpKey, c.ReqHash, c.OK = "opkey-machine.operate", hx(sha("request machine.operate")), okv
 		if okv {
-			c.Grant = opGrant("terminal.create", "machine", machineID, op)
+			c.Grant = opGrant("machine.operate", "machine", machineID, op)
 		} else {
 			c.Reason = "replay"
 		}
@@ -1487,59 +1471,5 @@ func replayCases() []caseReplay {
 			at(opCase("at-exp-plus-29", false), 79),
 			at(timeRej(opCase("at-exp-plus-31", false), "at-exp-plus-31"), 2),
 		}},
-	}
-}
-
-func operationRequestCases() []casePermit {
-	hdr := header("lem-op+jwt", anchorKid)
-	doc := `{"key":"opkey-terminal.create","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
-	rqhOf := func(raw string) string {
-		h := sha256.Sum256(cat(dTag("lem-op-request-v1"), []byte(raw)))
-		return b64(h[:])
-	}
-	mk := func(id, signedFor, sent string, ok bool, reason, note string) casePermit {
-		p := opClaims("terminal.create", machineID).set("jti", q(randomID("op request "+id))).set("rqh", q(rqhOf(signedFor)))
-		c := permitCase(id, signRaw(anchorKey.priv, hdr.String(), p.String()), hdr.String(), p.String())
-		c.RequestHex, c.OK, c.Reason, c.Note = hx([]byte(sent)), ok, reason, note
-		if ok {
-			c.Grant = opGrant("terminal.create", "machine", machineID, p)
-		}
-		return c
-	}
-	spaced := strings.Replace(doc, `"kind":"terminal.create",`, `"kind": "terminal.create",`, 1)
-	dup := strings.Replace(doc, `"kind":"terminal.create",`, `"kind":"terminal.create","kind":"app.create",`, 1)
-	otherKey := strings.Replace(doc, `"opkey-terminal.create"`, `"opkey-other"`, 1)
-	badUTF8 := strings.Replace(doc, `"build"`, "\"b\xffd\"", 1)
-	big := strings.Replace(doc, `"build"`, q(strings.Repeat("x", 16<<10)), 1)
-	caseKey := strings.Replace(doc, `{"key":"opkey-terminal.create",`, `{"key":"opkey-terminal.create","Key":"opkey-other",`, 1)
-	caseKind := strings.Replace(doc, `"kind":"terminal.create",`, `"kind":"terminal.create","KIND":"app.create",`, 1)
-	unknown := strings.Replace(doc, `{"key":`, `{"note":"x","key":`, 1)
-	wrongKind := strings.Replace(doc, `"kind":"terminal.create",`, `"kind":"app.create",`, 1)
-	wrongTarget := strings.Replace(doc, machineID, otherMach, 1)
-	targetTerm := strings.Replace(doc, `{"kind":"machine","id":"`+machineID+`"}`, `{"kind":"terminal","id":"`+termID+`"}`, 1)
-	targetExtra := strings.Replace(doc, `"id":"`+machineID+`"}`, `"id":"`+machineID+`","x":1}`, 1)
-	argsList := strings.Replace(doc, `"args":{"label":"build","cols":80,"rows":24}`, `"args":["build"]`, 1)
-	noArgs := strings.Replace(doc, `,"args":{"label":"build","cols":80,"rows":24}`, ``, 1)
-	argsFolded := strings.Replace(doc, `"label":"build",`, `"label":"build","Label":"other",`, 1)
-	return []casePermit{
-		mk("opreq-ok", doc, doc, true, "", ""),
-		mk("opreq-whitespace-changed", doc, spaced, false, "operation", "the relayed bytes differ by one space"),
-		mk("opreq-duplicate-member", dup, dup, false, "operation", "hash matches, strict parse refuses the duplicate"),
-		mk("opreq-key-not-opk", otherKey, otherKey, false, "operation", "the document's key differs from opk"),
-		mk("opreq-not-object", `["`+doc+`"]`, `["`+doc+`"]`, false, "operation", ""),
-		mk("opreq-invalid-utf8", badUTF8, badUTF8, false, "operation", ""),
-		mk("opreq-oversize", big, big, false, "size", "over 16 KiB"),
-		mk("opreq-case-folded-key", caseKey, caseKey, false, "operation", "\"Key\" beside \"key\": struct decoding would see another key"),
-		mk("opreq-case-folded-kind", caseKind, caseKind, false, "operation", ""),
-		mk("opreq-unknown-member", unknown, unknown, false, "operation", "only key, kind, target and args"),
-		mk("opreq-kind-not-act", wrongKind, wrongKind, false, "operation", "document kind app.create, permit act terminal.create"),
-		mk("opreq-target-other-machine", wrongTarget, wrongTarget, false, "operation", "target is not the permit's res"),
-		mk("opreq-target-not-machine", targetTerm, targetTerm, false, "operation", "a create targets the machine"),
-		mk("opreq-target-extra-member", targetExtra, targetExtra, false, "operation", ""),
-		mk("opreq-args-not-object", argsList, argsList, false, "operation", ""),
-		mk("opreq-args-missing", noArgs, noArgs, false, "operation", ""),
-		mk("opreq-args-case-folded", argsFolded, argsFolded, false, "operation",
-			"inside args only ASCII case folding catches it: the exact-member check does not look into args"),
-		mk("opreq-empty", "", "", false, "size", ""),
 	}
 }

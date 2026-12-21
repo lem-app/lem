@@ -751,8 +751,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 	cmp("connections", conn, conn)
 	op := func(id string) (int, []byte) {
-		doc, _ := wire.Encode(wire.ChanOperation, TerminalCreate(id, "x"))
-		body, _ := wire.Encode(wire.ChanHTTP, &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(doc)})
+		body, _ := wire.Encode(wire.ChanHTTP, b.OperationBody(id, TerminalCreate(id, "x")))
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("operations", op, op)
@@ -768,8 +767,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 	cmp("machine rename", rename, rename)
 	renameOp := func(id string) (int, []byte) {
-		doc, _ := wire.Encode(wire.ChanOperation, TerminalRename("trm_01J0000000000000000000000A", "pwned"))
-		body, _ := wire.Encode(wire.ChanHTTP, &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(doc)})
+		body, _ := wire.Encode(wire.ChanHTTP, b.OperationBody(id, TerminalRename("trm_01J0000000000000000000000A", "pwned")))
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("terminal.rename", renameOp, renameOp)

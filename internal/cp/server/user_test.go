@@ -52,7 +52,6 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		t.Fatal("precondition: Bob has a machine notice")
 	}
 	bobAlias := notices[0].Alias
-	opDoc := []byte(`{"key":"k-user","kind":"terminal.create","target":{"kind":"machine","id":"` + m.ID + `"},"args":{"label":"x","cols":80,"rows":24}}`)
 
 	routes := []boundRoute{
 		{http.MethodGet, "/v1/machines", nil, http.StatusOK},
@@ -66,7 +65,7 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		{http.MethodPost, "/v1/notices/ack", map[string]any{"seq": notices[0].Seq}, http.StatusNoContent},
 		{http.MethodPost, "/v1/connections", map[string]string{"user_id": bobID, "machine_id": m.ID, "resource": userTerm,
 			"fp_b": protocol.EncodeBase64URL(make([]byte, 32)), "transport": "auto"}, http.StatusCreated},
-		{http.MethodPost, "/v1/operations", map[string]string{"machine_id": m.ID, "request": protocol.EncodeBase64URL(opDoc)}, http.StatusAccepted},
+		{http.MethodPost, "/v1/operations", cptest.OpBody(m.ID, "k-user"), http.StatusAccepted},
 		{http.MethodPost, "/v1/links/AAAAAAAAAAAAAAAAAAAAAA/claim", map[string]string{"tenant_id": aliceTenant, "alias": "x"}, http.StatusNotFound},
 		{http.MethodPost, "/v1/machines/" + m.ID + "/rename", map[string]string{"alias": "renamed by the page"}, http.StatusNoContent},
 		// Last: these end what the others need.

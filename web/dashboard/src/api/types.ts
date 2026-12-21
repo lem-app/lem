@@ -58,7 +58,9 @@ export interface OpError {
     | 'state_unavailable'
     | 'too_large'
     | 'name_taken'
-    | 'internal';
+    | 'internal'
+    | 'expired'
+    | 'counter_behind';
   message: string;
   retryable: boolean;
   listener?: { uid: number; user?: string } | 'none';
@@ -211,10 +213,47 @@ export interface RelayUsageResponse {
 
 export interface OperationCreateRequest {
   machine_id: string;
+  key: string;
   request: string;
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
+}
+
+// The plaintext of a sealed reply: the machine's one answer to one request.
+export interface OperationReply {
+  key?: string;
+  state: OpState;
+  op_id?: string;
+  target?: Target;
+  error?: OpError;
+  discovery?: unknown;
+  // counter_behind: the machine's count for this browser, past which it counts from then on.
+  ctr_max?: number;
 }
 
 export interface OperationCreateResponse {
+  key: string;
+}
+
+// A request for the machine's secret: epk, this browser's key for the one request; the proof as an
+// operation's, over that key.
+export interface SecretCreateRequest {
+  machine_id: string;
+  key: string;
+  epk: string;
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
+}
+
+export interface SecretCreateResponse {
   key: string;
 }
 
@@ -240,6 +279,7 @@ export type ProblemCode =
   | 'invitation_mismatch'
   | 'limit_reached'
   | 'engine_outdated'
+  | 'page_outdated'
   | 'unknown_key';
 
 export interface Problem {
@@ -530,6 +570,7 @@ export interface HttpBodies {
   'resource.list.response': ResourceListResponse;
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
+  'secret.create.response': SecretCreateResponse;
   'session.list.response': SessionListResponse;
   'relay.usage.response': RelayUsageResponse;
   'workspace.response': WorkspaceResponse;
@@ -580,12 +621,15 @@ export type SignalingIn = Envelope &
         type: 'operation.result';
         machine_id: string;
         key: string;
-        op_id?: string;
-        state: OpState;
-        target?: Target;
-        error?: OpError;
-        sealed?: string;
+        sealed: string;
+        sig: string;
       }
+    | ({
+        type: 'secret.result';
+        machine_id: string;
+        key: string;
+        sig: string;
+      } & ({ sealed: string; epoch: number } | { ctr_max: number }))
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
@@ -809,7 +853,7 @@ export type OperationDoc =
       kind: 'app.discover';
       key: string;
       target: { kind: 'machine'; id: string };
-      args: { reply_key: string };
+      args: Record<string, never>;
     }
   | {
       kind: 'terminal.rename';

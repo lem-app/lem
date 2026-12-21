@@ -20,7 +20,7 @@ import { canUpdate, updates, useMachineUpdate } from '@/lib/machine-update';
 import { cn } from '@/lib/utils';
 
 function UpdateDialog({ m, to, onClose }: { m: MachineSummary; to: string; onClose: () => void }) {
-  const { api, signaling } = useLem();
+  const { api, signaling, workspace } = useLem();
   const inv = useInventory();
   const from = engineVersionText(m.engine_version) ?? '';
   return (
@@ -44,7 +44,7 @@ function UpdateDialog({ m, to, onClose }: { m: MachineSummary; to: string; onClo
         <Button
           onClick={() => {
             onClose();
-            void updates.start({ api, signaling, reload: inv.reload }, m, to);
+            void updates.start({ api, signaling, operator: workspace, reload: inv.reload }, m, to);
           }}
         >
           <ArrowCircleUpIcon aria-hidden="true" />

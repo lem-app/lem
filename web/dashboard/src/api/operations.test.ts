@@ -1,36 +1,74 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
+import type { MachinePin } from '@/device/store';
+import { FakeMachine, vectorDevice } from '@/test-device';
 import { ProblemError, type Api } from './client';
 import {
   appCreate,
   appDelete,
   awaitInventory,
   listenerApproval,
+  NOT_AFTER_SLACK_MS,
+  OPERATION_TEXT,
   runOperation,
   terminalCreate,
   terminalStop,
+  type OperationDevice,
+  type Operator,
 } from './operations';
-import type { OperationResult, Signaling } from './signaling';
-import type { OperationDoc } from './types';
+import type { OperationResult, SecretResult, Signaling } from './signaling';
+import type {
+  OperationCreateRequest,
+  OperationDoc,
+  OperationReply,
+  OpError,
+  SecretCreateRequest,
+} from './types';
 
-/** results(doc, n): the states answered to the n-th request (0-based); none is a result lost. */
-function harness(
-  results: (doc: OperationDoc, n: number) => OperationResult['state'][],
-  error?: OperationResult['error'],
+type Answer =
+  | OperationReply['state']
+  | ((
+      m: FakeMachine,
+      req: OperationCreateRequest,
+      doc: OperationDoc,
+    ) => Promise<{ sealed: string; sig: string } | null>);
+
+type SecretAnswer = (
+  m: FakeMachine,
+  req: SecretCreateRequest,
+) => Promise<{ sealed: string; epoch: number; sig: string } | { ctr_max: number; sig: string } | null>;
+
+/** results(doc, n): what the machine answers the n-th request (0-based); none is a result lost. */
+async function harness(
+  results: (doc: OperationDoc, n: number) => Answer[],
+  error?: OpError,
   opts: {
     holdSocket?: boolean;
     refuse?: (n: number) => Error | null;
     /** null: the resource list read fails. */
     listed?: string[] | null;
+    pin?: (p: MachinePin) => MachinePin | null;
+    /** What the machine answers the n-th secret request; by default the secret, as the engine does. */
+    secret?: (n: number) => SecretAnswer[];
+    refuseSecret?: (n: number) => Error | null;
+    epoch?: number;
   } = {},
 ) {
+  const machine = await FakeMachine.make('m_1', undefined, opts.epoch);
+  const { device, store } = await vectorDevice();
+  const pin = opts.pin === undefined ? machine.pin : opts.pin(machine.pin);
+  if (pin !== null) await device.setPin('m_1', pin);
+  const op: Operator = { device, cpOrigin: machine.b.cpOrigin };
   const handlers = new Map<string, (m: OperationResult) => void>();
+  const secretHandlers = new Map<string, (m: SecretResult) => void>();
   const opens = new Set<() => void>();
-  const sent: OperationDoc[] = [];
+  const sent: (OperationDoc & { not_after: number })[] = [];
   const requests: string[] = [];
+  const bodies: OperationCreateRequest[] = [];
+  const secrets: SecretCreateRequest[] = [];
   const times: number[] = [];
   const reopen = () => {
     for (const fn of [...opens]) fn();
@@ -51,35 +89,72 @@ function harness(
       handlers.set(key, fn);
       return () => handlers.delete(key);
     },
+    onSecret: (key, fn) => {
+      secretHandlers.set(key, fn);
+      return () => secretHandlers.delete(key);
+    },
     onOpen: (fn) => {
       opens.add(fn);
       return () => opens.delete(fn);
     },
     onClose: () => () => {},
   };
+  const deliver = (key: string, machineId: string, a: { sealed: string; sig: string }) =>
+    handlers.get(key)?.({
+      v: 1,
+      id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB',
+      type: 'operation.result',
+      machine_id: machineId,
+      key,
+      ...a,
+    });
+  const later = (fn: () => Promise<void>) => setTimeout(() => void fn(), 0);
   const api = {
-    createOperation: async (machineId: string, request: string) => {
+    createSecret: async (req: SecretCreateRequest) => {
+      const n = secrets.length;
+      secrets.push(req);
+      const refused = opts.refuseSecret?.(n) ?? null;
+      if (refused !== null) throw refused;
+      later(async () => {
+        const list = opts.secret?.(n) ?? [(m: FakeMachine, r: SecretCreateRequest) => m.answerSecret(r)];
+        for (const a of list) {
+          const out = await a(machine, req);
+          if (out !== null)
+            secretHandlers.get(req.key)?.({
+              v: 1,
+              id: '01JDX5Q0Z8K3M4N5P6R7S8T9AC',
+              type: 'secret.result',
+              machine_id: req.machine_id,
+              key: req.key,
+              ...out,
+            });
+        }
+      });
+      return { key: req.key };
+    },
+    createOperation: async (req: OperationCreateRequest) => {
       const n = requests.length;
-      requests.push(request);
+      requests.push(req.request);
+      bodies.push(req);
       times.push(Date.now());
       const refused = opts.refuse?.(n) ?? null;
       if (refused !== null) throw refused;
-      const doc = JSON.parse(new TextDecoder().decode(decodeBase64Url(request))) as OperationDoc;
+      const doc = await machine.open(req.request);
       sent.push(doc);
-      setTimeout(() => {
-        for (const state of results(doc, n)) {
-          handlers.get(doc.key)?.({
-            v: 1,
-            id: '01JDX5Q0Z8K3M4N5P6R7S8T9AB',
-            type: 'operation.result',
-            machine_id: machineId,
-            key: doc.key,
-            state,
-            ...(state === 'failed' && error ? { error } : {}),
-          });
+      later(async () => {
+        for (const a of results(doc, n)) {
+          const out =
+            typeof a === 'function'
+              ? await a(machine, req, doc)
+              : await machine.answer(req, {
+                  key: doc.key,
+                  state: a,
+                  ...(a === 'failed' && error ? { error } : {}),
+                });
+          if (out !== null) deliver(req.key, req.machine_id, out);
         }
-      }, 0);
-      return { key: doc.key };
+      });
+      return { key: req.key };
     },
     resources: async (machineId: string) => {
       const ids = opts.listed ?? null;
@@ -92,12 +167,33 @@ function harness(
         unknown: [],
       };
     },
-  } as unknown as Api;
-  return { api, signaling, sent, requests, times, open, reopen, handlers };
+  } as unknown as Api & {
+    createOperation: (r: OperationCreateRequest) => Promise<{ key: string }>;
+    createSecret: (r: SecretCreateRequest) => Promise<{ key: string }>;
+  };
+  return {
+    api,
+    signaling,
+    op,
+    device,
+    store,
+    machine,
+    sent,
+    requests,
+    bodies,
+    secrets,
+    times,
+    open,
+    reopen,
+    handlers,
+    deliver,
+  };
 }
 
-const problem = (status: number, code: 'not_found' | 'unavailable' | 'unauthenticated') =>
-  new ProblemError({ type: 'about:blank', title: code, status, code });
+const problem = (
+  status: number,
+  code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated' | 'page_outdated',
+) => new ProblemError({ type: 'about:blank', title: code, status, code });
 const notFound = problem(404, 'not_found');
 const offline = problem(503, 'unavailable');
 const fast = { timing: { timeoutMs: 2_000, resendMs: 30, minGapMs: 0 } };
@@ -108,37 +204,42 @@ const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
 describe('runOperation', () => {
   it('does not send the request until the signaling socket is open', async () => {
     // A result that arrives before the socket opens goes nowhere, and the page waits forever.
-    const h = harness(() => ['succeeded'], undefined, { holdSocket: true });
-    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'));
+    const h = await harness(() => ['succeeded'], undefined, { holdSocket: true });
+    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'shell'));
     await new Promise((res) => setTimeout(res, 20));
     expect(h.sent).toHaveLength(0);
+    expect(h.secrets).toHaveLength(0);
     h.open();
     expect((await out).ok).toBe(true);
     expect(h.sent).toHaveLength(1);
   });
 
   it('fails at once, and leaves no timer, when signaling cannot open', async () => {
-    const h = harness(() => ['succeeded']);
+    const h = await harness(() => ['succeeded']);
     h.signaling.ready = () => Promise.reject(new Error('signaling unavailable'));
-    await expect(runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'))).rejects.toThrow(
-      'signaling unavailable',
-    );
+    await expect(
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'shell')),
+    ).rejects.toThrow('signaling unavailable');
     expect(h.sent).toHaveLength(0);
   });
 
-  it('sends the exact document bytes and waits for the final result', async () => {
-    const h = harness(() => ['queued', 'running', 'succeeded']);
+  it('sends the exact document, with the time past which the machine runs it no more, and waits for the final result', async () => {
+    const h = await harness(() => ['queued', 'running', 'succeeded']);
     const seen: string[] = [];
-    const out = await runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'), (s) =>
+    const t0 = Date.now();
+    const out = await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'shell'), (s) =>
       seen.push(s),
     );
     expect(out.ok).toBe(true);
     expect(seen).toEqual(['queued', 'running', 'succeeded']);
     expect(h.sent[0]).toMatchObject({ kind: 'terminal.create', target: { kind: 'machine', id: 'm_1' } });
+    const end = h.sent[0]?.not_after ?? 0;
+    expect(end).toBeGreaterThanOrEqual(t0 + 60_000 + NOT_AFTER_SLACK_MS);
+    expect(end).toBeLessThanOrEqual(Date.now() + 60_000 + NOT_AFTER_SLACK_MS);
   });
 
   it('the listener-owner approval: foreign_listener, then a new document with listener_uid and a new key', async () => {
-    const h = harness(
+    const h = await harness(
       (doc) => (doc.kind === 'app.create' && doc.args.listener_uid === 999 ? ['succeeded'] : ['failed']),
       {
         code: 'foreign_listener',
@@ -147,59 +248,128 @@ describe('runOperation', () => {
         listener: { uid: 999, user: 'ollama' },
       },
     );
-    const first = await runOperation(h.api, h.signaling, 'm_1', appCreate('m_1', 'llm', 8080));
+    const first = await runOperation(h.api, h.signaling, h.op, 'm_1', appCreate('m_1', 'llm', 8080));
     expect(first.ok).toBe(false);
     if (first.ok) return;
     const l = listenerApproval(first.error);
     expect(l).toEqual({ uid: 999, user: 'ollama' });
     if (l === null || l === 'none') return;
-    const second = await runOperation(h.api, h.signaling, 'm_1', appCreate('m_1', 'llm', 8080, l.uid));
+    const second = await runOperation(h.api, h.signaling, h.op, 'm_1', appCreate('m_1', 'llm', 8080, l.uid));
     expect(second.ok).toBe(true);
     expect(h.sent[1]?.key).not.toBe(h.sent[0]?.key);
     expect(h.sent[1]).toMatchObject({ args: { label: 'llm', port: 8080, listener_uid: 999 } });
   });
 
   it('a result for another machine is ignored', async () => {
-    const h = harness(() => ['succeeded']);
+    const h = await harness(() => ['succeeded']);
     const api = {
-      createOperation: async (_m: string, request: string) => h.api.createOperation('m_other', request),
+      createSecret: h.api.createSecret,
+      createOperation: async (r: OperationCreateRequest) =>
+        h.api.createOperation({ ...r, machine_id: 'm_other' }),
     } as unknown as Api;
-    const p = runOperation(api, h.signaling, 'm_1', terminalCreate('m_1', 'x'));
+    const p = runOperation(api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'));
     const raced = await Promise.race([
       p.then(() => 'done'),
       new Promise((r) => setTimeout(() => r('waiting'), 30)),
     ]);
     expect(raced).toBe('waiting');
   });
+
+  it("the machine's clock disagrees: its signed expired answer says so in words a person can act on", async () => {
+    const h = await harness(() => ['failed'], {
+      code: 'expired',
+      message: 'the request arrived after its end',
+      retryable: false,
+    });
+    expect(
+      await runOperation(h.api, h.signaling, h.op, 'm_1', terminalStop('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW')),
+    ).toEqual({
+      ok: false,
+      error: { code: 'expired', message: OPERATION_TEXT.clock, retryable: false },
+    });
+  });
 });
 
-// The CP keeps no result, so a lost one is recovered by resending the same bytes under the
-// same key; the engine answers from its operation log.
+// The CP keeps no result, so a lost one is recovered by sending the very same body again under the
+// same key; the engine answers it from its log of answers.
 describe('runOperation: a lost result', () => {
-  it('the socket reopens before the final result: the same bytes go again, and their answer is the outcome', async () => {
-    const h = harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
+  it('a step that never ends (the pin, the secret, sealing, proving): the person hears within the deadline, and nothing is sent', async () => {
+    const h = await harness(() => ['succeeded']);
+    const never = new Promise<never>(() => {});
+    const d = h.op.device;
+    if (d === null) throw new Error('no device');
+    const stuck = (o: Partial<OperationDevice>): Operator => ({
+      cpOrigin: h.op.cpOrigin,
+      device: {
+        pin: (id) => d.pin(id),
+        proveOperation: (b, r) => d.proveOperation(b, r),
+        proveSecret: (b, e) => d.proveSecret(b, e),
+        secret: (id) => d.secret(id),
+        keepSecret: (id, s) => d.keepSecret(id, s),
+        dropSecret: (id) => d.dropSecret(id),
+        countPast: (id, n) => d.countPast(id, n),
+        ...o,
+      },
+    });
+    for (const op of [
+      stuck({ pin: () => never }),
+      stuck({ secret: () => never }),
+      stuck({ proveSecret: () => never }),
+      stuck({ keepSecret: () => never }),
+      stuck({ proveOperation: () => never }),
+    ]) {
+      const t0 = Date.now();
+      await expect(
+        runOperation(h.api, h.signaling, op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+      ).rejects.toThrow(OPERATION_TEXT.notSent);
+      expect(Date.now() - t0).toBeLessThan(2_000);
+    }
+    expect(h.bodies).toHaveLength(0);
+  });
+
+  it('a sending that never ends: the same body goes again, and the answer is the outcome', async () => {
+    const h = await harness((_doc, n) => (n === 0 ? [] : ['succeeded']));
+    const first = h.api.createOperation.bind(h.api);
+    h.api.createOperation = async (r) => {
+      const n = h.requests.length;
+      const out = first(r);
+      return n === 0 ? new Promise<never>(() => {}) : out;
+    };
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(h.bodies.length).toBeGreaterThanOrEqual(2);
+    expect(h.bodies[1]).toEqual(h.bodies[0]);
+  });
+
+  it('the socket reopens before the final result: the same body goes again, and its answer is the outcome', async () => {
+    const h = await harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
     const seen: string[] = [];
     const out = runOperation(
       h.api,
       h.signaling,
+      h.op,
       'm_1',
       terminalCreate('m_1', 'shell'),
       (s) => seen.push(s),
       fast,
     );
-    await tick(10);
+    await tick(20);
     expect(h.requests).toHaveLength(1);
     h.reopen();
     expect((await out).ok).toBe(true);
     expect(h.requests).toHaveLength(2);
-    expect(h.requests[1], 'a resend is the same bytes, so the same key and hash').toBe(h.requests[0]);
+    expect(h.bodies[1], 'a resend is the same body: bytes, proof and counter').toEqual(h.bodies[0]);
     expect(seen).toEqual(['running', 'succeeded']);
   });
 
-  it('no final result for resendMs (the engine dropped it): the same bytes go again, the wait doubling once', async () => {
-    const h = harness((_doc, n) => (n < 3 ? [] : ['succeeded']));
-    expect((await runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(true);
-    expect(h.requests).toEqual([h.requests[0], h.requests[0], h.requests[0], h.requests[0]]);
+  it('no final result for resendMs (the engine dropped it): the same body goes again, the wait doubling once', async () => {
+    const h = await harness((_doc, n) => (n < 3 ? [] : ['succeeded']));
+    expect((await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(
+      true,
+    );
+    expect(h.bodies).toHaveLength(4);
+    for (const b of h.bodies) expect(b).toEqual(h.bodies[0]);
     const [t0 = 0, t1 = 0, t2 = 0, t3 = 0] = h.times;
     // A real timer can fire a millisecond or two before Date.now() shows its full delay.
     const SLACK = 5;
@@ -212,14 +382,16 @@ describe('runOperation: a lost result', () => {
   it('a reopen while the first request is in flight: sent again once it is answered', async () => {
     let answer: () => void = () => {};
     const gate = new Promise<void>((res) => (answer = res));
-    const h = harness((_doc, n) => (n === 0 ? [] : ['succeeded']));
+    const h = await harness((_doc, n) => (n === 0 ? [] : ['succeeded']));
     const first = h.api.createOperation.bind(h.api);
-    h.api.createOperation = async (m, r) => {
+    h.api.createOperation = async (r) => {
       if (h.requests.length === 0) await gate;
-      return first(m, r);
+      return first(r);
     };
-    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'shell'), undefined, fast);
-    await tick(10);
+    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'shell'), undefined, {
+      timing: { timeoutMs: 2_000, resendMs: 500, minGapMs: 0 },
+    });
+    await tick(30);
     h.reopen();
     answer();
     expect((await out).ok).toBe(true);
@@ -227,44 +399,35 @@ describe('runOperation: a lost result', () => {
   });
 
   it('a burst of reopens sends at most one request per minGapMs', async () => {
-    const h = harness(() => []);
-    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, {
+    const h = await harness(() => []);
+    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, {
       timing: { timeoutMs: 400, resendMs: 10_000, minGapMs: 100 },
     });
-    await tick(10);
+    await tick(20);
     for (let i = 0; i < 20; i++) h.reopen();
-    await tick(50);
+    await tick(40);
     expect(h.requests, 'the resend waits out the gap').toHaveLength(1);
     await tick(100);
     expect(h.requests, 'twenty reopens, one resend').toHaveLength(2);
-    await expect(out).rejects.toThrow('no result from the machine');
+    await expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
   });
 
-  it('a resent stop or delete refused not_found is done only if the machine list shows it gone', async () => {
-    const gone = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
-    expect(await runOperation(gone.api, gone.signaling, 'm_1', appDelete(APP), undefined, fast)).toEqual({
-      ok: true,
-    });
-    // Still listed (the 404 was for something else), or the list unreadable: not success.
-    for (const listed of [[APP], null]) {
-      const h = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed });
+  it("a resent stop or delete refused not_found is no outcome, even with the control plane's list showing it gone: it may or may not have run", async () => {
+    for (const doc of [appDelete(APP), terminalCreate('m_1', 'x')]) {
+      const h = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
       await expect(
-        runOperation(h.api, h.signaling, 'm_1', appDelete(APP), undefined, short),
-        `listed ${JSON.stringify(listed)}`,
-      ).rejects.toThrow('no result from the machine');
+        runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, short),
+        doc.kind,
+      ).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(h.requests.length, 'sent again until the deadline').toBeGreaterThan(2);
     }
-    // A create is not answered by its target's absence.
-    const c = harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
-    await expect(
-      runOperation(c.api, c.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
-    ).rejects.toThrow('no result from the machine');
   });
 
   it('resends that fail are tried again until the deadline, and nothing runs after it', async () => {
-    const h = harness(() => [], undefined, { refuse: (n) => (n > 0 ? offline : null) });
+    const h = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? offline : null) });
     await expect(
-      runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
-    ).rejects.toThrow('no result from the machine');
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+    ).rejects.toThrow(OPERATION_TEXT.noAnswer);
     const n = h.requests.length;
     expect(n).toBeGreaterThan(2);
     h.reopen();
@@ -273,49 +436,193 @@ describe('runOperation: a lost result', () => {
     expect(h.handlers.size, 'the result listener is gone').toBe(0);
   });
 
-  it('a resend answered unauthenticated (signed out) ends the operation: nothing more is sent', async () => {
-    const h = harness(() => [], undefined, {
+  it('no answer by the deadline: the outcome is unknown, and the secret is asked of the machine again next time', async () => {
+    const h = await harness(() => []);
+    await expect(
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+    ).rejects.toThrow(OPERATION_TEXT.noAnswer);
+    expect(await h.device.secret('m_1')).toBeNull();
+    const g = await harness(() => ['succeeded']);
+    await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    expect(await g.device.secret('m_1'), 'an answered operation keeps it').not.toBeNull();
+  });
+
+  it('a resend answered unauthenticated (signed out) ends the operation, which may or may not have run: nothing more is sent', async () => {
+    const h = await harness(() => [], undefined, {
       refuse: (n) => (n > 0 ? problem(401, 'unauthenticated') : null),
     });
     await expect(
-      runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
-    ).rejects.toThrow('unauthenticated');
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+    ).rejects.toThrow(OPERATION_TEXT.signedOutSent);
     h.reopen();
     await tick(100);
     expect(h.requests).toHaveLength(2);
   });
 
   it('aborted (sign-out): it ends at once and nothing more is sent', async () => {
-    const h = harness(() => []);
+    const h = await harness(() => []);
     const ctl = new AbortController();
-    const out = runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, {
+    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, {
       ...fast,
       signal: ctl.signal,
     });
-    await tick(10);
+    await tick(20);
     ctl.abort();
     await expect(out).rejects.toThrow('cancelled');
     h.reopen();
     await tick(100);
     expect(h.requests).toHaveLength(1);
     expect(h.handlers.size).toBe(0);
-    const g = harness(() => ['succeeded']);
+    const g = await harness(() => ['succeeded']);
     await expect(
-      runOperation(g.api, g.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, { signal: ctl.signal }),
+      runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, {
+        signal: ctl.signal,
+      }),
     ).rejects.toThrow('cancelled');
     expect(g.requests).toHaveLength(0);
   });
 
-  it('the first request failing is the outcome: no resend', async () => {
-    const h = harness(() => [], undefined, { refuse: () => offline });
-    await expect(
-      runOperation(h.api, h.signaling, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
-    ).rejects.toThrow('unavailable');
+  it('one proof for the operation: every sending carries the same counter and proof over the same sealed bytes', async () => {
+    const h = await harness((_doc, n) => (n < 2 ? [] : ['succeeded']));
+    expect((await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(
+      true,
+    );
+    expect(h.bodies).toHaveLength(3);
+    expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+  });
+
+  it('the first request refused by the control plane is no outcome: it was sent, so it may or may not have run; no resend', async () => {
+    const h = await harness(() => [], undefined, { refuse: () => offline });
+    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    await expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
+    await expect(out).rejects.toMatchObject({ sent: true, code: 'unavailable' });
     h.reopen();
     await tick(60);
     expect(h.requests).toHaveLength(1);
   });
+
+  it('the first request failing without the control plane saying so (the network): sent again, never ended silently', async () => {
+    const h = await harness(() => ['succeeded'], undefined, {
+      refuse: (n) => (n === 0 ? new TypeError('Failed to fetch') : null),
+    });
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(h.bodies).toHaveLength(2);
+    expect(h.bodies[1]).toEqual(h.bodies[0]);
+  });
 });
+
+// The machine's secret comes from the machine, sealed to a key this browser made for the asking;
+// the control plane carries it and can neither read it nor give this browser another.
+describe('runOperation: the secret', () => {
+  it('asked of the machine before the first operation, once, and kept as a key nothing can export', async () => {
+    const h = await harness(() => ['succeeded']);
+    expect(await h.device.secret('m_1')).toBeNull();
+    for (let i = 0; i < 2; i++)
+      expect(
+        (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      ).toBe(true);
+    expect(h.secrets, 'asked once').toHaveLength(1);
+    const held = await h.device.secret('m_1');
+    expect(held?.epoch).toBe(1);
+    expect(held?.key.extractable).toBe(false);
+    if (held) await expect(crypto.subtle.exportKey('raw', held.key)).rejects.toThrow();
+    // The asking and the operations count on one counter.
+    const s = h.secrets[0];
+    expect(s?.ctr).toBe(1);
+    expect(h.bodies.map((b) => b.ctr)).toEqual([2, 3]);
+    expect(s?.epk).toHaveLength(87);
+  });
+
+  it('a later epoch is the one the operation is sealed under', async () => {
+    const h = await harness(() => ['succeeded'], undefined, { epoch: 4 });
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect((await h.device.secret('m_1'))?.epoch).toBe(4);
+  });
+
+  it('takes no answer the machine did not sign for this asking: forged, rolled back, for another key or proof', async () => {
+    const forger = await FakeMachine.make('m_1');
+    const cases: [string, SecretAnswer][] = [
+      ['another machine key', (m, r) => m.answerSecret(r, { by: forger })],
+      [
+        'the epoch rolled back',
+        async (m, r) => {
+          const a = await m.answerSecret(r);
+          return { ...a, epoch: a.epoch - 1 };
+        },
+      ],
+      ['an older epoch sealed under the signed one', (m, r) => m.answerSecret(r, { sealEpoch: 1 })],
+      ['another counter', (m, r) => m.answerSecret(r, { to: { dk: decodeBase64Url(r.dk), ctr: r.ctr + 1 } })],
+      [
+        'another key asked with',
+        async (m, r) => {
+          const other = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+            'deriveBits',
+          ])) as CryptoKeyPair;
+          const epk = new Uint8Array(await crypto.subtle.exportKey('raw', other.publicKey));
+          return m.answerSecret({ ...r, epk: encodeBase64Url(epk) });
+        },
+      ],
+      [
+        'a bad signature',
+        async (m, r) => {
+          const a = await m.answerSecret(r);
+          return { ...a, sig: a.sig.slice(0, 10) + (a.sig[10] === 'A' ? 'B' : 'A') + a.sig.slice(11) };
+        },
+      ],
+    ];
+    for (const [what, a] of cases) {
+      const h = await harness(() => ['succeeded'], undefined, { secret: () => [a], epoch: 2 });
+      await expect(
+        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+        what,
+      ).rejects.toThrow(OPERATION_TEXT.notSent);
+      expect(h.bodies, what).toHaveLength(0);
+      expect(await h.device.secret('m_1'), what).toBeNull();
+      expect(h.secrets.length, `${what}: asked again while waiting`).toBeGreaterThan(1);
+    }
+  });
+
+  it('an answer for an earlier asking still counts', async () => {
+    const h = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => (n === 0 ? [] : [async (m) => m.answerSecret(must(h.secrets[0]))]),
+    });
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+  });
+
+  it('the control plane refuses the asking: nothing was sent, and the words say so and what to do', async () => {
+    for (const [code, text] of [
+      ['engine_outdated', OPERATION_TEXT.outdated],
+      ['page_outdated', OPERATION_TEXT.page],
+      ['unauthenticated', OPERATION_TEXT.signedOut],
+      ['unavailable', OPERATION_TEXT.notSent],
+    ] as const) {
+      const h = await harness(() => [], undefined, { refuseSecret: () => problem(409, code) });
+      const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+      await expect(out, code).rejects.toThrow(text);
+      await expect(out).rejects.toMatchObject({ sent: false, code });
+      expect(h.requests).toHaveLength(0);
+    }
+  });
+
+  it('a link of the machine drops the secret held for it', async () => {
+    const h = await harness(() => ['succeeded']);
+    await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    expect(await h.device.secret('m_1')).not.toBeNull();
+    await h.device.pinMachine('m_1', h.machine.pin);
+    expect(await h.device.secret('m_1')).toBeNull();
+  });
+});
+
+function must<T>(v: T | undefined): T {
+  if (v === undefined) throw new Error('missing');
+  return v;
+}
 
 describe('awaitInventory', () => {
   const list = (ids: string[]) => ({
@@ -395,5 +702,276 @@ describe('awaitInventory', () => {
       'a list that never caught up is reported stale',
     ).toBe(false);
     expect(stuck.reads()).toBe(3);
+  });
+});
+
+// The control plane relays every request and every answer: it reads none and makes none.
+describe('runOperation: the relay', () => {
+  it('sends sealed bytes of one size, never the document', async () => {
+    const h = await harness(() => ['succeeded']);
+    const long = {
+      ...terminalCreate('m_1', 'x'),
+      args: { label: 'secret-label', cols: 80, rows: 24, cwd: '/home/me/private/project' },
+    } as OperationDoc;
+    // Judged on what was sent, whatever the machine made of it.
+    for (const doc of [long, appCreate('m_1', 'web', 5173), terminalStop('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW')])
+      await runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, short).catch(() => {});
+    expect(h.bodies).toHaveLength(3);
+    expect(new Set(h.bodies.map((b) => b.request.length))).toEqual(new Set([10960]));
+    for (const b of [...h.bodies, ...h.secrets]) {
+      const text =
+        JSON.stringify(b) + ('request' in b ? new TextDecoder().decode(decodeBase64Url(b.request)) : '');
+      for (const word of [
+        'secret-label',
+        'private',
+        '5173',
+        'terminal',
+        'app.create',
+        'trm_',
+        '"kind"',
+        'not_after',
+      ])
+        expect(text, word).not.toContain(word);
+    }
+  });
+
+  it('takes no answer the pinned machine did not sign for this request and this proof', async () => {
+    const forger = await FakeMachine.make('m_1');
+    const forged = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
+      m.answer(req, { key: doc.key, state: 'succeeded' }, { by: forger });
+    const otherRequest = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) => {
+      const flipped =
+        req.request.slice(0, 20) + (req.request[20] === 'A' ? 'B' : 'A') + req.request.slice(21);
+      return m.answer({ ...req, request: flipped }, { key: doc.key, state: 'succeeded' });
+    };
+    const otherProof = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
+      m.answer(
+        req,
+        { key: doc.key, state: 'succeeded' },
+        { to: { dk: decodeBase64Url(req.dk), ctr: req.ctr + 1 } },
+      );
+    const otherBrowser = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
+      m.answer(
+        req,
+        { key: doc.key, state: 'succeeded' },
+        { to: { dk: new Uint8Array(32).fill(7), ctr: req.ctr } },
+      );
+    const otherKey = async (m: FakeMachine, req: OperationCreateRequest) =>
+      m.answer(req, { key: 'opkey-other', state: 'succeeded' });
+    const resigned = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) => {
+      const a = await m.answer(req, {
+        key: doc.key,
+        state: 'failed',
+        error: { code: 'internal', message: 'x', retryable: false },
+      });
+      const b = await m.answer(req, { key: doc.key, state: 'succeeded' });
+      return { sealed: a.sealed, sig: b.sig }; // a failure turned success keeps no signature
+    };
+    // A failure whose words are not UTF-8: decoded leniently it would be a refusal with a
+    // replacement character, and so an outcome.
+    const badText = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) =>
+      m.answer(
+        req,
+        { state: 'failed' },
+        {
+          plain: new Uint8Array([
+            ...new TextEncoder().encode(
+              `{"key":"${doc.key}","state":"failed","error":{"code":"internal","message":"x`,
+            ),
+            0xff,
+            ...new TextEncoder().encode('","retryable":false}}'),
+          ]),
+        },
+      );
+    for (const [what, a] of [
+      ['forged', forged],
+      ['another request', otherRequest],
+      ['another proof', otherProof],
+      ['another browser', otherBrowser],
+      ['another key', otherKey],
+      ['swapped signature', resigned],
+      ['not UTF-8', badText],
+    ] as const) {
+      const h = await harness(() => [a]);
+      await expect(
+        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+        what,
+      ).rejects.toThrow(OPERATION_TEXT.noAnswer);
+    }
+  });
+
+  it("a refusal the control plane makes up, signed by nobody, is not an answer: the page keeps sending the same body, and the machine's answer is the outcome", async () => {
+    const clear = async (m: FakeMachine, req: OperationCreateRequest, doc: OperationDoc) => {
+      const a = await m.answer(req, {
+        key: doc.key,
+        state: 'failed',
+        error: { code: 'not_found', message: 'not found', retryable: false },
+      });
+      return { sealed: a.sealed, sig: '' };
+    };
+    const h = await harness((_doc, n) => (n < 2 ? [clear] : ['succeeded']));
+    expect((await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(
+      true,
+    );
+    expect(h.bodies).toHaveLength(3);
+    expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+  });
+
+  it('a genuine failure is the outcome, a genuine success too: neither can be turned into the other', async () => {
+    const h = await harness(() => ['failed'], { code: 'not_found', message: 'gone', retryable: false });
+    expect(
+      await runOperation(
+        h.api,
+        h.signaling,
+        h.op,
+        'm_1',
+        terminalStop('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW'),
+        undefined,
+        fast,
+      ),
+    ).toEqual({
+      ok: false,
+      error: { code: 'not_found', message: 'gone', retryable: false },
+    });
+  });
+
+  it('a machine not linked here: nothing is sent, and the words say what to do', async () => {
+    const h = await harness(() => ['succeeded'], undefined, { pin: () => null });
+    await expect(
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+    ).rejects.toThrow(OPERATION_TEXT.unlinked);
+    expect(h.requests).toHaveLength(0);
+    expect(h.secrets).toHaveLength(0);
+  });
+
+  it('a machine key other than the pinned one: neither its secret nor its answers are taken', async () => {
+    const other = await FakeMachine.make('m_1');
+    const h = await harness(() => ['succeeded'], undefined, { pin: () => other.pin });
+    await expect(
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+    ).rejects.toThrow(OPERATION_TEXT.notSent);
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("an old engine or an old page, on the control plane's word once the request went: it may or may not have run, and the words say what to do", async () => {
+    for (const [code, text] of [
+      ['engine_outdated', OPERATION_TEXT.outdatedSent],
+      ['page_outdated', OPERATION_TEXT.pageSent],
+    ] as const) {
+      const h = await harness(() => [], undefined, { refuse: () => problem(409, code) });
+      await expect(
+        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+      ).rejects.toThrow(text);
+      expect(h.requests).toHaveLength(1);
+    }
+  });
+});
+
+// A browser restored from a backup counts from below the machine's window: on the machine's
+// signed word, and only that, it counts past the machine's count and sends the same document once
+// more.
+describe('runOperation: a count that went back', () => {
+  const behindReply = (max: number): OperationReply => ({
+    state: 'failed',
+    error: { code: 'counter_behind', message: 'behind', retryable: false },
+    ctr_max: max,
+  });
+  const counted = (h: { store: { counters: Map<string, number> } }) => Math.max(...h.store.counters.values());
+
+  it("recovers in one round: the same document, a new proof past the machine's count, and its answer is the outcome", async () => {
+    const h = await harness((_doc, n) =>
+      n === 0 ? [(m, req) => m.answer(req, behindReply(500))] : ['succeeded'],
+    );
+    const out = await runOperation(
+      h.api,
+      h.signaling,
+      h.op,
+      'm_1',
+      terminalCreate('m_1', 'x'),
+      undefined,
+      fast,
+    );
+    expect(out.ok).toBe(true);
+    expect(h.bodies).toHaveLength(2);
+    expect(must(h.bodies[1]).ctr).toBe(501);
+    expect(must(h.bodies[1]).request).not.toBe(must(h.bodies[0]).request);
+    expect(h.sent[1], 'the same document, its key and its end').toEqual(h.sent[0]);
+  });
+
+  it('a "behind" the machine did not sign for this request and proof is ignored: no count is taken from it', async () => {
+    const other = await FakeMachine.make();
+    for (const forge of [
+      (m: FakeMachine, req: OperationCreateRequest) => m.answer(req, behindReply(500), { by: other }),
+      (m: FakeMachine, req: OperationCreateRequest) =>
+        m.answer(req, behindReply(500), { to: { dk: decodeBase64Url(req.dk), ctr: req.ctr + 1 } }),
+    ]) {
+      const h = await harness((_doc, n) => (n === 0 ? [forge] : ['succeeded']));
+      expect(
+        (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      ).toBe(true);
+      expect(counted(h), 'no jump').toBeLessThan(500);
+      expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size, 'the same body sent again').toBe(1);
+    }
+  });
+
+  it('a "behind" sent again, or a second one, is not taken twice: the page keeps waiting for a real answer', async () => {
+    let first: { sealed: string; sig: string } | null = null;
+    const h = await harness((_doc, n) =>
+      n === 0
+        ? [
+            async (m, req) => {
+              first = await m.answer(req, behindReply(500));
+              return first;
+            },
+          ]
+        : n === 1
+          ? [async () => first, (m, req) => m.answer(req, behindReply(900))]
+          : ['succeeded'],
+    );
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(counted(h), 'one jump, to the first count').toBeLessThan(900);
+    expect(
+      h.bodies.slice(1).every((b) => b.ctr === 501),
+      'the new attempt is sent as it is',
+    ).toBe(true);
+  });
+
+  it("asking for the secret: on the machine's signed word, counts past it and asks again at once; a forged word is ignored", async () => {
+    const h = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [n === 0 ? (m, req) => m.behindSecret(req, 500) : (m, req) => m.answerSecret(req)],
+    });
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(h.secrets.map((r) => r.ctr)).toEqual([1, 501]);
+    expect(must(h.bodies[0]).ctr).toBe(502);
+
+    // Told twice, it counts on from the first only.
+    const t = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [
+        n === 0
+          ? (m, req) => m.behindSecret(req, 500)
+          : n === 1
+            ? (m, req) => m.behindSecret(req, 900)
+            : (m, req) => m.answerSecret(req),
+      ],
+    });
+    expect(
+      (await runOperation(t.api, t.signaling, t.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(t.secrets.map((r) => r.ctr)).toEqual([1, 501, 502]);
+
+    const other = await FakeMachine.make();
+    const g = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [
+        n === 0 ? (m, req) => m.behindSecret(req, 500, { by: other }) : (m, req) => m.answerSecret(req),
+      ],
+    });
+    expect(
+      (await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(counted(g)).toBeLessThan(500);
   });
 });

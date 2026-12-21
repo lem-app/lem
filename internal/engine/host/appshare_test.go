@@ -41,7 +41,7 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != fmt.Sprint(wire.OfferedVersions()) {
+	if fmt.Sprint(hello.Proto) != "[1 8 9 10]" {
 		t.Fatalf("hello.proto %v", hello.Proto)
 	}
 	h.shareApp(time.Hour)
@@ -50,18 +50,18 @@ func TestAppGuestNeedsVersionFour(t *testing.T) {
 		t.Fatalf("an app guest at v4: %d %q", status, body)
 	}
 
-	h3 := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionDiscovery }})
+	h3 := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.helloAckProto = wire.Version }})
 	h3.shareApp(time.Hour)
 	b := h3.newBrowser(browserOpts{res: appA, permitMut: guestPermit(protocol.ActAppOpen)})
 	h3.expectConnError(b.cid)
 	for _, s := range h3.sent(b.cid) {
 		if s == "established" || s == "offer" {
-			t.Fatalf("an app guest on a v3 session got %q", s)
+			t.Fatalf("an app guest on a v1 session got %q", s)
 		}
 	}
 }
 
-func TestSnapshotBelowVersionFour(t *testing.T) {
+func TestSnapshotByVersion(t *testing.T) {
 	parallel(t)
 	grants := []wire.ShareItem{{ID: shareID, Resource: appA, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestSub},
 		Role: string(protocol.RoleAppUser), NotAfter: time.Now().Add(time.Hour).UnixMilli(), Held: wire.HeldListenerChanged}}
@@ -70,12 +70,9 @@ func TestSnapshotBelowVersionFour(t *testing.T) {
 	snapOf := func(h *harness) *wire.InventorySnapshot {
 		return h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
 	}
-	s3 := snapOf(newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionDiscovery }}))
-	if len(s3.Grants) != 1 || s3.Grants[0].Held != "" || len(s3.AttachedBy) != 1 || s3.AttachedBy[0].Mode != "view" {
-		t.Fatalf("v3 snapshot: grants %+v attached %+v", s3.Grants, s3.AttachedBy)
-	}
-	if grants[0].Held == "" {
-		t.Fatal("the resource side's grants were changed in place")
+	s1 := snapOf(newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.Version }}))
+	if s1.Grants != nil || s1.AttachedBy != nil {
+		t.Fatalf("v1 snapshot: grants %+v attached %+v", s1.Grants, s1.AttachedBy)
 	}
 	s4 := snapOf(newHarness(t, harnessOpts{res: setRes, cp: appSharingCP}))
 	if len(s4.Grants) != 1 || s4.Grants[0].Held != wire.HeldListenerChanged || len(s4.AttachedBy) != 2 {

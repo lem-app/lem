@@ -4,8 +4,6 @@
 package main
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/hkdf"
@@ -156,14 +154,6 @@ func (e rEntry) json(root, sig []byte) string {
 	}
 	fmt.Fprintf(&b, `"sig":%q}`, b64(sig))
 	return b.String()
-}
-
-func gcmOf(key []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
 }
 
 // The account key sealed to one member's box key: an ephemeral ECDH key, HKDF-SHA-256 over the

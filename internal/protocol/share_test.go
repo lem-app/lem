@@ -179,7 +179,7 @@ func TestGuestClaimsValidated(t *testing.T) {
 		}
 	}
 	op := OperationClaims{PermitClaims: g.claims().PermitClaims, OpKey: "k1", RequestHash: EncodeBase64URL(make([]byte, 32))}
-	op.Resource, op.Action = g.base.MachineID(), ActTerminalCreate
+	op.Resource, op.Action = g.base.MachineID(), ActMachineOperate
 	if _, err := SignOperationPermit(op, g.now, g.kid, g.key); err == nil {
 		t.Error("a pv-2 operation permit minted")
 	}
@@ -285,9 +285,13 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	if _, err := g.verify(t, g.claims()); err == nil {
 		t.Fatal("a guest permit admitted on a session without sharing")
 	}
+	// Nor does the control plane's own share.grant run, on any session: it carries no browser's
+	// proof, and until sharing has one the control plane's word grants nobody anything.
+	s.Sharing = true
+	g.h.v.SetSession(s)
 	op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
 	op.Resource, op.Action = g.trm.ID, ActShareGrant
-	doc := []byte(`{"key":"k1","kind":"share.grant","target":{"kind":"terminal","id":"` + g.trm.ID + `"},"args":{}}`)
+	doc := make([]byte, OpRequestLen)
 	h := RequestHash(doc)
 	op.RequestHash = EncodeBase64URL(h[:])
 	jti := make([]byte, 16)
@@ -298,19 +302,8 @@ func TestSharingDarkOnVersionOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
-	var re *RejectError
-	if !errors.As(err, &re) || re.Reason != ReasonScope {
-		t.Fatalf("share.grant on a session without sharing: %v", err)
-	}
-	s.Sharing = true
-	g.h.v.SetSession(s)
-	jti2 := make([]byte, 16)
-	_, _ = rand.Read(jti2)
-	op.PermitID = EncodeBase64URL(jti2)
-	tok, _ = signJWS(TypOperation, g.kid, g.key, op)
-	if _, err := g.h.v.VerifyOperationRequest([]byte(tok), doc); errors.As(err, &re) && re.Reason == ReasonScope {
-		t.Fatalf("share.grant refused on a sharing session: %v", err)
+	if _, err = g.h.v.VerifyOperationRequest([]byte(tok), doc, OpEvidence{}); reasonOf(err) != string(ReasonScope) {
+		t.Fatalf("share.grant on a sharing session: %v", err)
 	}
 }
 
@@ -340,28 +333,7 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 	termLease := g.connectAs(t, g.claims())
 	ownerLease := g.connectAs(t, appOwner)
 
-	grant := func(res Ref) error {
-		t.Helper()
-		op := OperationClaims{PermitClaims: g.base.PermitClaims, OpKey: "k1"}
-		op.Resource, op.Action = res.ID, ActShareGrant
-		doc := []byte(`{"key":"k1","kind":"share.grant","target":{"kind":"` + string(res.Kind) + `","id":"` + res.ID + `"},"args":{}}`)
-		h := RequestHash(doc)
-		op.RequestHash = EncodeBase64URL(h[:])
-		jti := make([]byte, 16)
-		_, _ = rand.Read(jti)
-		op.PermitID = EncodeBase64URL(jti)
-		op.PermitClaims.setTimes(g.now, OpPermitLifetime)
-		tok, err := signJWS(TypOperation, g.kid, g.key, op)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = g.h.v.VerifyOperationRequest([]byte(tok), doc)
-		return err
-	}
 	var re *RejectError
-	if err := grant(app); errors.As(err, &re) && re.Reason == ReasonScope {
-		t.Fatalf("an app share.grant refused on a version 4 session: %v", err)
-	}
 
 	g.h.v.mu.Lock()
 	s := *g.h.v.session
@@ -380,7 +352,7 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 		t.Fatalf("an app guest permit on a session below 4: %v", err)
 	}
 	// The check after registration (shareLive) is the second line, not the only one.
-	below := &Session{Sharing: true, Discovery: true}
+	below := &Session{Sharing: true}
 	appScope := Scope{Resource: app, Actions: []Action{ActAppOpen}}
 	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr == nil || rerr.Reason != ReasonPrincipal {
 		t.Fatalf("item 9 admitted an app guest permit below 4: %v", rerr)
@@ -388,12 +360,6 @@ func TestAppSharingNeedsVersion4(t *testing.T) {
 	below.AppSharing = true
 	if rerr := g.h.v.checkConnPrincipal(appGuest, appScope, g.now, below); rerr != nil {
 		t.Fatalf("item 9 refused an app guest permit at 4: %v", rerr)
-	}
-	if err := grant(app); !errors.As(err, &re) || re.Reason != ReasonScope {
-		t.Fatalf("an app share.grant on a session below 4: %v", err)
-	}
-	if err := grant(g.trm); errors.As(err, &re) && re.Reason == ReasonScope {
-		t.Fatalf("a terminal share.grant refused below 4: %v", err)
 	}
 	if _, err := g.verify(t, g.claims()); err != nil {
 		t.Fatalf("a terminal guest refused below 4: %v", err)

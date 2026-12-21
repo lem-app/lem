@@ -5,8 +5,6 @@ package resources
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"net"
@@ -21,33 +19,16 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func discoverArgs(t *testing.T) (*ecdh.PrivateKey, string) {
+// The list, as the reply the browser opens will carry it.
+func openAnswer(t *testing.T, o Outcome) wire.AppDiscovery {
 	t.Helper()
-	k, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k, fmt.Sprintf(`{"reply_key":%q}`, protocol.EncodeBase64URL(k.PublicKey().Bytes()))
-}
-
-func openAnswer(t *testing.T, k *ecdh.PrivateKey, key string, o Outcome) wire.AppDiscovery {
-	t.Helper()
-	if o.State != resource.OpSucceeded || o.Sealed == "" {
+	if o.State != resource.OpSucceeded || o.Discovery == nil {
 		t.Fatalf("app.discover: %+v %v", o, o.Error)
 	}
-	b, err := protocol.DecodeBase64URL(o.Sealed)
-	if err != nil {
-		t.Fatal(err)
+	if r := o.Reply(); r.Discovery != o.Discovery {
+		t.Fatal("the reply does not carry the list")
 	}
-	pt, err := protocol.OpenDiscovery(k, key, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := wire.DecodeAppDiscovery(pt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d
+	return *o.Discovery
 }
 
 func listenTitled(t *testing.T, title string) int {
@@ -100,9 +81,8 @@ func TestAppDiscoverOwner(t *testing.T) {
 	free := listenTitled(t, "Vite App")
 	taken := listenTitled(t, "taken")
 	e.createApp(taken)
-	k, args := discoverArgs(t)
-	o := e.op("dk1", resource.OpAppDiscover, machine, args)
-	d := openAnswer(t, k, "dk1", o)
+	o := e.op("dk1", resource.OpAppDiscover, machine, `{}`)
+	d := openAnswer(t, o)
 	var found *wire.DiscoveredListener
 	for i, l := range d.Listeners {
 		if l.Port == taken {
@@ -115,25 +95,25 @@ func TestAppDiscoverOwner(t *testing.T) {
 	if found == nil || found.Foreign || found.Addr != "127.0.0.1" || found.Title != "Vite App" {
 		t.Fatalf("own listener: %+v in %+v", found, d)
 	}
-	other, _ := ecdh.P256().GenerateKey(rand.Reader)
-	b, _ := protocol.DecodeBase64URL(o.Sealed)
-	if _, err := protocol.OpenDiscovery(other, "dk1", b); err == nil {
-		t.Fatal("another key opened the answer")
-	}
-	if _, err := protocol.OpenDiscovery(k, "dk2", b); err == nil {
-		t.Fatal("the answer opened for another operation key")
-	}
 	if o.OpID != "" {
 		t.Errorf("app.discover recorded an operation: %q", o.OpID)
 	}
-	if o2 := e.op("dk1", resource.OpAppDiscover, machine, args); o2.State != resource.OpSucceeded || o2.Sealed == o.Sealed {
+	scanned := 0
+	e.discover = func(ctx context.Context, req loopback.DiscoverRequest) ([]loopback.Discovered, bool, error) {
+		scanned++
+		return ownScan(t)(ctx, req)
+	}
+	e.restart()
+	if o2 := e.op("dk1", resource.OpAppDiscover, machine, `{}`); o2.State != resource.OpSucceeded || scanned != 1 {
 		t.Errorf("a resend did not scan again: %+v", o2)
 	}
 	// With the default self (this process is the engine), its own
 	// listeners are left out.
 	e.selfPID = 0
 	e.restart()
-	d = openAnswer(t, k, "dk3", e.op("dk3", resource.OpAppDiscover, machine, args))
+	e.discover = ownScan(t)
+	e.restart()
+	d = openAnswer(t, e.op("dk3", resource.OpAppDiscover, machine, `{}`))
 	for _, l := range d.Listeners {
 		if l.Port == free {
 			t.Errorf("the engine's own listener is listed: %+v", l)
@@ -153,12 +133,12 @@ func TestAppDiscoverRefused(t *testing.T) {
 		return scan(ctx, req)
 	}
 	e.restart()
-	_, args := discoverArgs(t)
+	args := `{}`
 	g := e.grant(machine, protocol.ActAppDiscover)
 	g.Principal, g.Via = guest, shrA
 	refused := func(name string, o Outcome) {
 		t.Helper()
-		if o.State == resource.OpSucceeded || o.Sealed != "" || o.Error == nil {
+		if o.State == resource.OpSucceeded || o.Discovery != nil || o.Error == nil {
 			t.Errorf("%s: %+v %v", name, o, o.Error)
 		}
 	}
@@ -169,16 +149,15 @@ func TestAppDiscoverRefused(t *testing.T) {
 	refused("other machine", e.apply(om, "g3", resource.OpAppDiscover, machine, args))
 	tid := e.createTerminal("t")
 	refused("terminal target", e.apply(e.grant(trm(tid), protocol.ActAppDiscover), "g4", resource.OpAppDiscover, trm(tid), args))
-	for i, bad := range []string{`{"reply_key":"AAAA"}`, `{}`, fmt.Sprintf(`{"reply_key":%q}`, protocol.EncodeBase64URL(append([]byte{4}, make([]byte, 64)...)))} {
-		if o := e.op(fmt.Sprintf("g5-%d", i), resource.OpAppDiscover, machine, bad); o.State == resource.OpSucceeded || o.Sealed != "" {
-			t.Errorf("reply_key %s accepted: %+v", bad, o)
-		}
+	// The old form, with a key to seal the list to: the reply is sealed now, and args are empty.
+	if o := e.op("g5", resource.OpAppDiscover, machine, fmt.Sprintf(`{"reply_key":%q}`, protocol.EncodeBase64URL(make([]byte, 65)))); o.State == resource.OpSucceeded {
+		t.Errorf("app.discover with args accepted: %+v", o)
 	}
 	if n := scans.Load(); n != 0 {
-		t.Errorf("a refused grant or reply_key scanned %d times, want none", n)
+		t.Errorf("a refused grant or args scanned %d times, want none", n)
 	}
-	// The control: a good key scans once.
+	// The control: the owner's own scans once.
 	if o := e.op("g7", resource.OpAppDiscover, machine, args); o.State != resource.OpSucceeded || scans.Load() != 1 {
-		t.Errorf("a good key: %+v, %d scans", o, scans.Load())
+		t.Errorf("the owner's: %+v, %d scans", o, scans.Load())
 	}
 }

@@ -199,7 +199,7 @@ func FuzzVerifyPermit(f *testing.F) {
 			t.Fatalf("error is %T, not *RejectError", err)
 		}
 		var rh [32]byte
-		if _, err := h.v.ForOperation(evidence, cid, rh); err == nil {
+		if _, _, err := h.v.forOperation(evidence, rh); err == nil {
 			t.Fatalf("operation accepted with a zero request hash: %q", evidence)
 		}
 	})

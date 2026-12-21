@@ -850,8 +850,7 @@ func (w *shareWorld) reach(t *testing.T) {
 	}
 	for name, doc := range ops {
 		machineCalls[name] = func(id string) (int, []byte) {
-			d, _ := wire.Encode(wire.ChanOperation, doc(id))
-			return raw(t, w.bob, http.MethodPost, "/v1/operations", &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(d)})
+			return raw(t, w.bob, http.MethodPost, "/v1/operations", w.bob.OperationBody(id, doc(id)))
 		}
 	}
 	for name, call := range machineCalls {

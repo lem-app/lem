@@ -6,7 +6,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -20,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -794,18 +794,14 @@ var (
 		{URLs: []string{"turn:turn.lem.example:3478?transport=udp", "turns:turn.lem.example:5349"}, Username: "1795800070:" + cid, Credential: b64(bytesOf("turn", 20))},
 	}
 	anchors = []wire.Anchor{{Kid: "cp-2026-11", Pub: b32("anchor")}}
-	opDoc   = `{"key":"opkey-1","kind":"terminal.create","target":{"kind":"machine","id":"` + machineID + `"},"args":{"label":"build","cols":80,"rows":24}}`
 )
 
-var sealedAnswer = b64(append([]byte{4}, bytesOf("sealed", 199)...))
-
-func replyKey() string {
-	k, err := ecdh.P256().NewPrivateKey(bytesOf("reply key", 32))
-	if err != nil {
-		panic(err)
-	}
-	return b64(k.PublicKey().Bytes())
-}
+// Opaque to every reader but the browser and the machine, and one size each.
+var (
+	sealedOp     = b64(bytesOf("sealed op", protocol.OpRequestLen))
+	sealedReply  = b64(bytesOf("sealed reply", protocol.OpReplyLen))
+	sealedSecret = b64(bytesOf("sealed secret", protocol.SecretSealedLen))
+)
 
 func env() wire.Envelope             { return wire.Envelope{ID: msgID} }
 func fenv() wire.FrameEnvelope       { return wire.FrameEnvelope{} }
@@ -1267,22 +1263,21 @@ func examples() map[string][]example {
 						{ID: appShare, Resource: appID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Held: wire.HeldListenerChanged}},
 					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
 						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
-		"control/inventory.ack":     {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
-		"control/operation.request": {ex("ok", wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(opDoc)), Permit: permit})},
+		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
+		"control/operation.request": {exV(wire.VersionOperate, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit,
+			DK: b32("dk"), DP: b64sig("dp"), RS: ptr(uint32(1)), RH: b32("head"), Ctr: 7}),
+			exV(wire.VersionOperate, "roster", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit,
+				DK: b32("dk"), DP: b64sig("dp"), RS: ptr(uint32(1)), RH: b32("head"), Ctr: 7, RC: []string{rosterText(1)}}),
+			{id: "no-proof", note: "what a session below version 9 can carry; a host runs nothing without the proof", v: wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}}},
 		"control/operation.result": {
-			{id: "sealed-v3", note: "app.discover's answer sealed to the document's reply_key; from version 3 only", version: wire.VersionDiscovery,
-				v: wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
-			ex("running", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-1", OpID: opID, State: "running", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
-			ex("not-found", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-2", State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}}),
-			{id: "refused-before-key", note: "the permit failed before the document was read: no key, the audit reason for the CP only",
-				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "signature"}},
-			ex("foreign-listener", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-5", State: "failed",
-				Error: &wire.OpError{Code: "foreign_listener", Message: "another user owns the listener", Retryable: false, Listener: &wire.OpListener{UID: 999, User: "ollama"}}}),
-			ex("listener-none", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-6", State: "failed",
-				Error: &wire.OpError{Code: "foreign_listener", Message: "no listener row", Retryable: false, Listener: &wire.OpListener{None: true}}}),
-			ex("name-taken", wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
-				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}}),
+			ex("ok", wire.OperationResult{Envelope: env(), RequestID: reqID, Sealed: sealedReply, Sig: b64sig("reply sig")}),
+			{id: "refused-before-the-counter", note: "no proof, or the permit, the proof or the counter failed, or the machine was busy: one body for all, signed by nobody, which no browser takes for an answer; the audit reason for the CP only",
+				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "device"}},
 		},
+		"control/secret.request": {exV(wire.VersionOperate, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit,
+			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 8})},
+		"control/secret.result": {exV(wire.VersionOperate, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
+			exV(wire.VersionOperate, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "device"})},
 		"control/policy.revoke": {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}}),
 			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}})},
 		"control/agent_view":   {exV(wire.VersionAgentView, "on", wire.AgentView{Envelope: env(), On: true}), exV(wire.VersionAgentView, "off", wire.AgentView{Envelope: env()})},
@@ -1320,19 +1315,16 @@ func examples() map[string][]example {
 		"signaling/connection.restarting": {ex("ok", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice}),
 			ex("stun-only", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice[:1]})},
 		"signaling/connection.disconnected": {ex("ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
-		"signaling/operation.result": {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", OpID: opID, State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: termID}}),
-			{id: "sealed", note: "app.discover's answer, relayed as the engine sealed it (no op_id: nothing is recorded)",
-				v: wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-14", State: "succeeded", Sealed: sealedAnswer}},
-			ex("name-taken", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-7", OpID: opID, State: "failed", Target: &wire.Ref{Kind: "terminal", ID: termID},
-				Error: &wire.OpError{Code: "name_taken", Message: "This machine already has a terminal named shell.", Retryable: false}})},
-		"signaling/heartbeat":      {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
-		"signaling/tab.challenge":  {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
-		"signaling/tab.auth":       {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
-		"signaling/tab.copy":       {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
-		"signaling/roster.deliver": {ex("ok", wire.BrowserRosterDeliver{Envelope: env(), MachineID: machineID})},
-		"signaling/roster.ack":     {ex("ok", wire.BrowserRosterAck{Envelope: env(), MachineID: machineID, RS: 4, RH: b32("head"), KV: 1, PN: 1, Sig: b64sig("ack")})},
-		"control/roster.deliver":   {exV(wire.VersionRoster, "ok", wire.RosterDeliver{Envelope: env(), RC: []string{rosterText(0), rosterText(1)}})},
-		"control/roster.ack":       {exV(wire.VersionRoster, "ok", wire.RosterAck{Envelope: env(), RS: 4, RH: b32("head"), KV: 1, PN: 1, Sig: b64sig("ack")})},
+		"signaling/operation.result":        {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", Sealed: sealedReply, Sig: b64sig("reply sig")})},
+		"signaling/secret.result":           {ex("ok", wire.BrowserSecretResult{Envelope: env(), MachineID: machineID, Key: "seckey-1", Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")})},
+		"signaling/heartbeat":               {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
+		"signaling/tab.challenge":           {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
+		"signaling/tab.auth":                {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
+		"signaling/tab.copy":                {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
+		"signaling/roster.deliver":          {ex("ok", wire.BrowserRosterDeliver{Envelope: env(), MachineID: machineID})},
+		"signaling/roster.ack":              {ex("ok", wire.BrowserRosterAck{Envelope: env(), MachineID: machineID, RS: 4, RH: b32("head"), KV: 1, PN: 1, Sig: b64sig("ack")})},
+		"control/roster.deliver":            {exV(wire.VersionRoster, "ok", wire.RosterDeliver{Envelope: env(), RC: []string{rosterText(0), rosterText(1)}})},
+		"control/roster.ack":                {exV(wire.VersionRoster, "ok", wire.RosterAck{Envelope: env(), RS: 4, RH: b32("head"), KV: 1, PN: 1, Sig: b64sig("ack")})},
 
 		"http/enrollment.start.request": {ex("ok", wire.EnrollmentStartRequest{DevicePub: b32("device"), RID: id16("rid"), Platform: platform, MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))}),
 			ex("shown", wire.EnrollmentStartRequest{DevicePub: b32("device"), RID: id16("rid"), Shown: true, Platform: wire.Platform{}, MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))})},
@@ -1430,8 +1422,14 @@ func examples() map[string][]example {
 			ex("both", wire.RelayUsageResponse{Own: &wire.RelayPoolUsage{Used: 3_200_000_000, Allowance: 20_000_000_000},
 				Shared: &wire.RelayPoolUsage{Used: 700_000_000, Allowance: 20_000_000_000}, ResetsAt: 1796083200000}),
 			ex("shared-only", wire.RelayUsageResponse{Shared: &wire.RelayPoolUsage{Used: 0, Allowance: 5_000_000_000}, ResetsAt: 1796083200000})},
-		"http/operation.create.request":  {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Request: b64([]byte(opDoc))})},
+		"http/operation.create.request": {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp,
+			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 7}),
+			ex("roster", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp,
+				DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 7, RC: []string{rosterText(1)}})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
+		"http/secret.create.request": {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)),
+			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 8})},
+		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1"})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
@@ -1585,41 +1583,38 @@ func examples() map[string][]example {
 		"frame/content": {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
 
 		"operation/terminal.create": {
-			ex("ok", wire.TerminalCreate{Key: "opkey-1", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "build", Cols: 80, Rows: 24}}),
-			ex("cwd", wire.TerminalCreate{Key: "opkey-3", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "café", Cols: 120, Rows: 40, Cwd: "/home/ada/src/lem"}}),
+			ex("ok", wire.TerminalCreate{Key: "opkey-1", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "build", Cols: 80, Rows: 24}}),
+			ex("cwd", wire.TerminalCreate{Key: "opkey-3", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "café", Cols: 120, Rows: 40, Cwd: "/home/ada/src/lem"}}),
 		},
-		"operation/terminal.stop": {ex("ok", wire.TerminalStop{Key: "opkey-4", Target: wire.Ref{Kind: "terminal", ID: termID}})},
+		"operation/terminal.stop": {ex("ok", wire.TerminalStop{Key: "opkey-4", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}})},
 		"operation/app.create": {
-			ex("ok", wire.AppCreate{Key: "opkey-5", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "vite", Port: 5173}}),
-			ex("pinned", wire.AppCreate{Key: "opkey-6", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "ollama", Port: 11434, Addr: "127.0.0.1", ListenerUID: uid(998)}}),
-			ex("none", wire.AppCreate{Key: "opkey-7", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
+			ex("ok", wire.AppCreate{Key: "opkey-5", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "vite", Port: 5173}}),
+			ex("pinned", wire.AppCreate{Key: "opkey-6", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "ollama", Port: 11434, Addr: "127.0.0.1", ListenerUID: uid(998)}}),
+			ex("none", wire.AppCreate{Key: "opkey-7", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
 		},
-		"operation/app.delete": {ex("ok", wire.AppDelete{Key: "opkey-8", Target: wire.Ref{Kind: "app", ID: appID}})},
-		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID},
-			Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}}),
-			{id: "at-v3", version: wire.VersionDiscovery, note: "on a version 3 session, the first that defines it",
-				v: wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppDiscoverArgs{ReplyKey: replyKey()}}}},
-		"operation/machine.update": {ex("ok", wire.MachineUpdate{Key: "opkey-15", Target: wire.Ref{Kind: "machine", ID: machineID},
+		"operation/app.delete":   {ex("ok", wire.AppDelete{Key: "opkey-8", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID}})},
+		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}})},
+		"operation/machine.update": {ex("ok", wire.MachineUpdate{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
 			Args: wire.MachineUpdateArgs{Version: "0.2.2"}}),
 			{id: "candidate", version: wire.VersionUpdate, note: "a release candidate: the engine starts it only over a candidate of the same version",
-				v: wire.MachineUpdate{Key: "opkey-15", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.MachineUpdateArgs{Version: "0.2.2-rc.2"}}}},
+				v: wire.MachineUpdate{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.MachineUpdateArgs{Version: "0.2.2-rc.2"}}}},
 		"operation/terminal.rename": {
-			ex("ok", wire.TerminalRename{Key: "opkey-9", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
-			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
+			ex("ok", wire.TerminalRename{Key: "opkey-9", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
+			ex("unicode", wire.TerminalRename{Key: "opkey-10", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
 		},
-		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
-		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", Target: wire.Ref{Kind: "terminal", ID: termID},
+		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
+		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
-			ex("no-display", wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
+			ex("no-display", wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 				Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}),
 			{id: "at-v2", version: wire.VersionSharing, note: "a terminal grant on a version 2 session, as before",
-				v: wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
+				v: wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 					Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}},
 			{id: "app", version: wire.VersionAppSharing, note: "an app, Can use: only on a version 4 session; no display",
-				v: wire.ShareGrant{Key: "opkey-15", Target: wire.Ref{Kind: "app", ID: appID},
+				v: wire.ShareGrant{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID},
 					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000}}},
 			{id: "app-repin", version: wire.VersionAppSharing, note: "Continue sharing: the held share's own values, unchanged, with repin",
-				v: wire.ShareGrant{Key: "opkey-16", Target: wire.Ref{Kind: "app", ID: appID},
+				v: wire.ShareGrant{Key: "opkey-16", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID},
 					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Repin: true}}}},
 	}
 }
@@ -1725,9 +1720,8 @@ func handRejects(channel string) []Case {
 			rj("item-label-bidi", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a‮b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "no bidi controls"),
 			rj("label-lone-surrogate", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\ud800b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "lone surrogate escapes are refused"),
 			rj("label-lone-low-surrogate", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\udc00b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "lone surrogate escapes are refused"),
-			rj("ref-kind-id-mismatch", "operation.result", `{"type":"operation.result",`+e+`,"key":"k","state":"running","target":{"kind":"terminal","id":"`+appID+`"}}`, "an app ID under kind terminal"),
 			rj("revoke-too-many", "policy.revoke", `{"type":"policy.revoke",`+e+`,"epoch":1,"permit_ids":[`+strings.TrimSuffix(strings.Repeat(`"`+id16("j")+`",`, 1001), ",")+`]}`, "1,001 permit IDs"),
-			rj("request-not-b64", "operation.request", `{"type":"operation.request",`+e+`,"request":"e30=","permit":"`+permit+`"}`, "padding"),
+			rj("request-proof-at-v8", "operation.request", `{"type":"operation.request","v":8,"id":"`+msgID+`","request":"`+sealedOp+`","permit":"`+permit+`","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","ctr":1}`, "the proof is version 9"),
 			rj("anchors-empty", "auth.ok", `{"type":"auth.ok",`+e+`,"continuity_next":"`+b32("n")+`","permit_anchors":[]}`, ""),
 			rj("connection-request-oversize", "connection.request", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[],"rc":[`+strings.TrimSuffix(strings.Repeat(strconv.Quote(`{"pad":"`+strings.Repeat("b", 16000)+`"}`)+",", 13), ",")+`]}`, "every member valid, but connection.request is capped at 192 KiB"),
 			rj("proto-zero", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":0,"server_time":1,"policy_epoch":0,"origin_suffix":"u.lem.test"}`, ""),
@@ -1740,9 +1734,11 @@ func handRejects(channel string) []Case {
 			rj("proto-without-1", "hello", `{"type":"hello",`+e+`,"engine_version":"0.2.0","proto":[2,3],"machine_id":"`+machineID+`","state_id":"`+id16("state")+`","inventory_seq":0,"capabilities":[]}`, "hello.proto must contain 1"),
 			rj("candidate-a-prefix", "connection.ice", `{"type":"connection.ice",`+e+`,"cid":"`+cid+`","candidate":"a=`+candidate+`"}`, "the attribute value only, no a= prefix"),
 			rj("candidate-junk", "connection.ice", `{"type":"connection.ice",`+e+`,"cid":"`+cid+`","candidate":"1 udp 1 198.51.100.4 1 typ host"}`, "a candidate starts with candidate:"),
-			rj("result-no-request-id", "operation.result", `{"type":"operation.result",`+e+`,"key":"k","state":"failed"}`, ""),
-			rj("result-bad-reason", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","state":"failed","reason":"nope"}`, ""),
-			rj("listener-uid-string", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","state":"failed","error":{"code":"foreign_listener","message":"m","retryable":false,"listener":{"uid":"999"}}}`, ""),
+			rj("result-no-request-id", "operation.result", `{"type":"operation.result",`+e+`,"sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`"}`, ""),
+			rj("result-bad-reason", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","reason":"nope"}`, ""),
+			rj("result-sealed-and-clear", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","state":"failed"}`, "a reply is sealed or, to the CP's own request, in the clear: never both"),
+			rj("result-unsigned", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","sealed":"`+sealedReply+`"}`, "every reply is signed"),
+			rj("result-short", "operation.result", `{"type":"operation.result",`+e+`,"request_id":"`+reqID+`","sealed":"`+sealedReply[4:]+`","sig":"`+b64sig("s")+`"}`, "every reply is one size"),
 			rj("label-zero-width", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\u200bb","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "zero-width space"),
 			rj("label-bom", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"\ufeffb","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "byte-order mark"),
 			rj("label-tag-char", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\udb40\udc41","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "tag character U+E0041"),
@@ -1759,8 +1755,9 @@ func handRejects(channel string) []Case {
 			rj("answer-no-head", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`"}`, "the proof names the roster head it was signed under"),
 			rj("restart-with-servers", "connection.restart", `{"type":"connection.restart",`+e+`,"cid":"`+cid+`","ice_servers":[]}`, "the browser names no servers: the CP mints them"),
 			rj("deep", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"x":{"a":{"b":{"c":{}}}}}`, "deeper than four levels"),
-			rj("result-with-reason", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"failed","reason":"signature"}`, "the audit reason is never relayed"),
-			rj("result-with-request-id", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"failed","request_id":"`+reqID+`"}`, "the browser correlates by key"),
+			rj("result-with-reason", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","reason":"signature"}`, "the audit reason is never relayed"),
+			rj("result-with-request-id", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","request_id":"`+reqID+`"}`, "the browser correlates by key"),
+			rj("result-in-the-clear", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"succeeded"}`, "the CP relays only the sealed reply"),
 		}
 	case wire.ChanHTTP:
 		return []Case{
@@ -2090,7 +2087,8 @@ func handRejects(channel string) []Case {
 			rj("machine-update-url", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","from":"https://example.com/"}}`, "no source: the engine fetches from its own release URL"),
 			rj("machine-update-downgrade-flag", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"machine","id":"m"},"args":{"version":"0.2.2","allow_downgrade":true}}`, "no downgrade, and no flag for one"),
 			rj("machine-update-on-terminal", "machine.update", `{"key":"k","kind":"machine.update","target":{"kind":"terminal","id":"`+termID+`"},"args":{"version":"0.2.2"}}`, "the target is the machine"),
-			rjV(wire.VersionSharing, "app-discover-at-v2", "app.discover", `{"key":"k","kind":"app.discover","target":{"kind":"machine","id":"m"},"args":{"reply_key":"`+replyKey()+`"}}`, "app.discover is version 3"),
+			rjV(wire.VersionSharing, "app-discover-at-v2", "app.discover", `{"key":"k","kind":"app.discover","target":{"kind":"machine","id":"m"},"args":{}}`, "app.discover is version 3"),
+			rj("app-discover-reply-key", "app.discover", `{"key":"k","kind":"app.discover","target":{"kind":"machine","id":"m"},"args":{"reply_key":"`+b64(append([]byte{4}, bytesOf("k", 64)...))+`"}}`, "the reply is sealed under the machine's secret: no key of its own"),
 			rj("share-repin-terminal", "share.grant", grant(trm, `{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1,"repin":true}`), "repin is an app grant's only"),
 			rj("share-app-terminal-role", "share.grant", grant(app, `{"grant_id":"`+appShare+`","grantee":{"kind":"user","sub":"u"},"role":"terminal.viewer","not_after":1}`), "an app is shared Can use only"),
 			rj("share-terminal-app-role", "share.grant", grant(trm, `{"grant_id":"`+shareID+`","grantee":{"kind":"user","sub":"u"},"role":"app.user","not_after":1}`), "the role goes with the target's kind (before version 4's contract, the engine refused this itself)"),

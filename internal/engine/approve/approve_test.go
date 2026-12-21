@@ -496,3 +496,72 @@ func TestApproveRefusals(t *testing.T) {
 		t.Fatal("a roster was pinned")
 	}
 }
+
+// lem approve sends the machine's secret to nobody, approved or not: a browser asks the machine
+// for it. The counters the machine took stay taken through every approval, and only a roster that
+// drops every browser gets a new secret, so none of them can seal for this machine again.
+func TestApproveKeepsCountersAndReplacesTheSecretOnReplace(t *testing.T) {
+	t.Parallel()
+	first := devicetest.New()
+	f := newRelay(t, first)
+	m := newMachine(t, f.srv.URL)
+	if _, out, err := m.run(t, f, "", nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s1, e1, err := m.dir.MachineSecret()
+	if err != nil || e1 != 1 {
+		t.Fatalf("epoch %d: %v", e1, err)
+	}
+	sent := func(f *relay) string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		b, _ := json.Marshal(f.hello)
+		return string(b)
+	}
+	if strings.Contains(sent(f), protocol.EncodeBase64URL(s1[:])) {
+		t.Fatal("the hello carries the secret")
+	}
+	if ok, err := m.dir.TakeCounter(machineID, first.ID, 5); !ok || err != nil {
+		t.Fatalf("take: %v %v", ok, err)
+	}
+
+	second := devicetest.NewKey()
+	first.Add(second)
+	f2 := newRelay(t, second)
+	m.repoint(t, f2.srv.URL)
+	if _, out, err := m.run(t, f2, "", nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if s, e, _ := m.dir.MachineSecret(); s != s1 || e != 1 {
+		t.Fatal("a longer roster changed the secret")
+	}
+	if ok, _ := m.dir.TakeCounter(machineID, first.ID, 5); ok {
+		t.Fatal("a longer roster forgot the counters taken")
+	}
+
+	stranger := devicetest.New()
+	f3 := newRelay(t, stranger)
+	m.repoint(t, f3.srv.URL)
+	if _, _, err := m.run(t, f3, "", nil); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("a stranger: %v", err)
+	}
+	if strings.Contains(sent(f3), protocol.EncodeBase64URL(s1[:])) {
+		t.Fatal("a refused approval's hello carries the secret")
+	}
+	if s, e, _ := m.dir.MachineSecret(); s != s1 || e != 1 {
+		t.Fatal("a refused approval changed the secret")
+	}
+
+	f4 := newRelay(t, stranger)
+	m.repoint(t, f4.srv.URL)
+	if res, out, err := m.run(t, f4, "replace\n", func(c *Config) { c.Replace = true }); err != nil || !res.Replaced {
+		t.Fatalf("replace: %+v %v\n%s", res, err, out)
+	}
+	s2, e2, err := m.dir.MachineSecret()
+	if err != nil || e2 != 2 || s2 == s1 {
+		t.Fatalf("after replace: epoch %d, same secret %v: %v", e2, s2 == s1, err)
+	}
+	if ok, _ := m.dir.TakeCounter(machineID, first.ID, 5); ok {
+		t.Fatal("replace forgot the counters taken")
+	}
+}

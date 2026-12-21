@@ -23,6 +23,8 @@ const DomainConnectDevice = "lem-connect-device-v1"
 
 const P256SignatureLen = 64
 
+const P256PublicKeyLen = 65
+
 // SHA-256 of the uncompressed public key: how a device is named everywhere.
 type DeviceID [32]byte
 

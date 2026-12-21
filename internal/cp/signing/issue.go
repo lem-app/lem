@@ -28,6 +28,9 @@ type OperationRequest struct {
 	Action   protocol.Action
 	OpKey    string
 	Request  []byte
+	// A browser's request for its machine's secret: the permit binds its one-time key, which is
+	// all of the request there is.
+	SecretKey []byte
 }
 
 type Issued struct {
@@ -42,12 +45,9 @@ var ErrNotAllowed = errors.New("signing: decision does not allow this permit")
 var (
 	connActions = map[protocol.Action]bool{protocol.ActTerminalAttach: true, protocol.ActAppOpen: true}
 	opActions   = map[protocol.Action]bool{
-		protocol.ActTerminalCreate: true, protocol.ActTerminalStop: true, protocol.ActTerminalRename: true,
-		protocol.ActAppCreate: true, protocol.ActAppDelete: true, protocol.ActAppRename: true,
-		// It grants nothing, and is minted under the same decision as app.create.
-		protocol.ActAppDiscover: true,
-		// The engine applies its own update rule to the document's version.
-		protocol.ActMachineUpdate: true,
+		// Every operation a browser asks: the permit relays sealed bytes to the machine, which
+		// runs what they say only on the browser's own proof.
+		protocol.ActMachineOperate: true,
 		// Minted by the control plane itself after a fresh re-authentication, never from a document a page sent.
 		protocol.ActShareGrant: true,
 	}
@@ -156,16 +156,18 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 	if err != nil {
 		return Issued{}, err
 	}
-	if !opActions[req.Action] || len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes {
+	secret := req.SecretKey != nil
+	if !opActions[req.Action] || (secret && (req.Request != nil || len(req.SecretKey) != protocol.SecretKeyLen || req.Action != protocol.ActMachineOperate)) ||
+		(!secret && (len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes)) {
 		return Issued{}, ErrNotAllowed
 	}
-	// *.create and app.discover target this machine; protocol
-	// checks the rest of the grammar.
-	if (req.Action == protocol.ActTerminalCreate || req.Action == protocol.ActAppCreate ||
-		req.Action == protocol.ActAppDiscover || req.Action == protocol.ActMachineUpdate) && req.Resource != t.Machine.ID {
+	if req.Action == protocol.ActMachineOperate && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
 	}
 	rqh := protocol.RequestHash(req.Request)
+	if secret {
+		rqh = protocol.SecretRequestHash(req.SecretKey)
+	}
 	c.Resource, c.Action = req.Resource, req.Action
 	permit, err := s.signOperation(protocol.OperationClaims{
 		PermitClaims: c, OpKey: req.OpKey, RequestHash: protocol.EncodeBase64URL(rqh[:]),
