@@ -7,6 +7,7 @@ import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
 import { AddPage } from '@/components/AddPage';
 import { MachineList } from '@/components/MachineList';
+import { RosterBanner } from '@/components/BrowserRoster';
 import { MachineNotices } from '@/components/MachineNotices';
 import { MachineView } from '@/components/MachineView';
 import { NotFoundPage } from '@/components/NotFound';
@@ -183,6 +184,7 @@ function Layout() {
           data-page-scroll={onWorkspace ? undefined : ''}
         >
           <div className={cn('w-full', onWorkspace ? '' : 'mx-auto max-w-6xl', (full || away) && 'hidden')}>
+            <RosterBanner />
             <MachineNotices />
           </div>
           <div className={cn('mx-auto w-full max-w-6xl', onWorkspace && 'hidden')}>

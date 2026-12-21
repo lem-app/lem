@@ -253,11 +253,13 @@ describe('Browsers', () => {
     const open = vi.fn();
     renderWith({ device, open });
     const fp = (await device.identity()).fingerprint;
-    await waitFor(() =>
-      expect(screen.getByTestId('settings-this-browser').textContent).toBe(
-        `This browser: Firefox on Linux · ${fp}`,
-      ),
-    );
+    const mine = await screen.findByTestId('settings-this-browser');
+    expect(within(mine).getByTestId('browser-name').textContent).toBe('Firefox on Linux');
+    expect(within(mine).getByTestId('browser-fingerprint').textContent).toBe(fp);
+    expect(mine.textContent).toContain('This browser');
+    // This browser is forgotten, not removed, from here.
+    expect(within(mine).queryByRole('button', { name: /Remove/ })).toBeNull();
+    expect(within(mine).getByRole('button', { name: 'Forget' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add browser' }));
     expect(open).toHaveBeenCalledWith({ kind: 'add-browser' });
   });

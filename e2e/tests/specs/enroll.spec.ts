@@ -20,8 +20,11 @@ test('the machines are added: a by the link it shows, b and c by the dashboard l
   expect(me, "the sign-in learnt alice's user id").toBeTruthy();
   // The name and fingerprint the machine is told it was added by.
   await openSettings(page);
-  const shown = /^This browser: (.+) · ([A-Z2-7]{4}(?:-[A-Z2-7]{4})+)\s*$/.exec((await page.getByTestId('settings-this-browser').textContent()) ?? '');
-  const [name, fp] = [shown?.[1] ?? '', shown?.[2] ?? ''];
+  const mine = page.getByTestId('settings-this-browser');
+  const [name, fp] = [
+    ((await mine.getByTestId('browser-name').textContent()) ?? '').trim(),
+    ((await mine.getByTestId('browser-fingerprint').textContent()) ?? '').trim(),
+  ];
   expect(fp, "the run's browser").toBe(alice.fingerprint);
   const addedBy = (m: 'a' | 'b' | 'c') =>
     expect.poll(() => log(`${m}-enroll.log`), { timeout: 60_000 }).toMatch(

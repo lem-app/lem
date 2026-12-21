@@ -44,7 +44,7 @@ import { ProgramCopySetting } from './ProgramCopySetting';
 const isTerminal = (r: InventoryItem): r is TerminalItem => r.ref.kind === 'terminal';
 const isApp = (r: InventoryItem): r is AppItem => r.ref.kind === 'app';
 
-function RemoveMachineDialog({
+export function RemoveMachineDialog({
   machineId,
   alias,
   onClose,
