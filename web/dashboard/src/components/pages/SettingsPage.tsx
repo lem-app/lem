@@ -177,14 +177,17 @@ export function SettingsPage() {
         </Card>
       </Section>
 
-      <Section title="Notifications" description="When a terminal needs you or finishes.">
-        <Card className="p-5">
-          <div className="flex flex-col gap-4">
-            <BrowserNotifications absent />
-            <PushNotifications />
-          </div>
-        </Card>
-      </Section>
+      {/* Every notification comes from the Agent view; without it the switches could do nothing. */}
+      {agentView && (
+        <Section title="Notifications" description="When a terminal needs you or finishes.">
+          <Card className="p-5">
+            <div className="flex flex-col gap-4">
+              <BrowserNotifications absent />
+              <PushNotifications />
+            </div>
+          </Card>
+        </Section>
+      )}
 
       {agentView && (
         <Section title="Agent view">
