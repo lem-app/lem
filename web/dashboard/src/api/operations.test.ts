@@ -2,8 +2,9 @@
 // Copyright (c) 2025 Lem
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MachinePin } from '@/device/store';
+import { cryptoRunning } from '@/test-crypto';
 import { FakeMachine, vectorDevice } from '@/test-device';
 import { ProblemError, type Api } from './client';
 import {
@@ -17,7 +18,9 @@ import {
   terminalCreate,
   terminalStop,
   type OperationDevice,
+  type OperationOptions,
   type Operator,
+  type Timers,
 } from './operations';
 import type { OperationResult, SecretResult, Signaling } from './signaling';
 import type {
@@ -41,6 +44,97 @@ type SecretAnswer = (
   req: SecretCreateRequest,
 ) => Promise<{ sealed: string; epoch: number; sig: string } | { ctr_max: number; sig: string } | null>;
 
+// The operation's own clock and timers, moved by hand: a timer fires only once nothing real is left
+// to do (no WebCrypto running, nothing the fake control plane or machine has yet to deliver), so a
+// resend comes when no answer is coming, never because a loaded runner was slow; and timings are
+// exact. Held, it moves only when the test moves it.
+// Each resend on that clock is real WebCrypto work: a slow runner makes a test slow, not wrong.
+vi.setConfig({ testTimeout: 300_000 });
+const clocks: Clock[] = [];
+afterEach(() => {
+  for (const c of clocks.splice(0)) c.stop();
+});
+const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 5 });
+const turn = () => new Promise((r) => setTimeout(r, 0));
+
+class Clock {
+  private t = Date.now();
+  private due: { at: number; seq: number; fn: () => void }[] = [];
+  private seq = 0;
+  private held = false;
+  private stopped = false;
+  /** Deliveries the fake control plane or machine has yet to make. */
+  work = 0;
+  readonly now = () => this.t;
+  readonly timers: Timers = {
+    set: (fn, ms) => {
+      const e = { at: this.t + Math.max(0, ms), seq: ++this.seq, fn };
+      this.due.push(e);
+      return e;
+    },
+    clear: (e) => {
+      this.due = this.due.filter((d) => d !== e);
+    },
+  };
+  constructor() {
+    clocks.push(this);
+    void this.drive();
+  }
+  private idle(): boolean {
+    return this.work === 0 && cryptoRunning() === 0;
+  }
+  private next() {
+    return this.due.reduce<(typeof this.due)[number] | undefined>(
+      (a, d) => (a === undefined || d.at < a.at || (d.at === a.at && d.seq < a.seq) ? d : a),
+      undefined,
+    );
+  }
+  private fire(e: (typeof this.due)[number]): void {
+    this.due = this.due.filter((d) => d !== e);
+    this.t = Math.max(this.t, e.at);
+    e.fn();
+  }
+  private async drive(): Promise<void> {
+    while (!this.stopped) {
+      await turn();
+      if (this.held || !this.idle()) continue;
+      const e = this.next();
+      if (e !== undefined) this.fire(e);
+    }
+  }
+  private async settled(): Promise<void> {
+    for (let i = 0; i < 10_000 && !this.idle(); i++) await turn();
+    if (!this.idle()) throw new Error('real work still running');
+  }
+  hold(): void {
+    this.held = true;
+  }
+  release(): void {
+    this.held = false;
+  }
+  /** Held: moves the clock ms on, firing what falls due in order, each once real work is done. */
+  async advance(ms: number): Promise<void> {
+    const end = this.t + ms;
+    for (;;) {
+      await this.settled();
+      const e = this.next();
+      if (e === undefined || e.at > end) break;
+      this.fire(e);
+    }
+    this.t = end;
+  }
+  /** Until nothing real is left to do and no timer is left to fire: whatever was to happen has. */
+  async quiet(): Promise<void> {
+    await until(() => {
+      expect(this.held, 'a held clock never gets quiet').toBe(false);
+      expect(this.idle() && this.due.length === 0, 'quiet').toBe(true);
+    });
+  }
+  stop(): void {
+    this.stopped = true;
+  }
+}
+
 /** results(doc, n): what the machine answers the n-th request (0-based); none is a result lost. */
 async function harness(
   results: (doc: OperationDoc, n: number) => Answer[],
@@ -57,6 +151,7 @@ async function harness(
     epoch?: number;
   } = {},
 ) {
+  const clock = new Clock();
   const machine = await FakeMachine.make('m_1', undefined, opts.epoch);
   const { device, store } = await vectorDevice();
   const pin = opts.pin === undefined ? machine.pin : opts.pin(machine.pin);
@@ -108,7 +203,10 @@ async function harness(
       key,
       ...a,
     });
-  const later = (fn: () => Promise<void>) => setTimeout(() => void fn(), 0);
+  const later = (fn: () => Promise<void>) => {
+    clock.work++;
+    setTimeout(() => void fn().finally(() => clock.work--), 0);
+  };
   const api = {
     createSecret: async (req: SecretCreateRequest) => {
       const n = secrets.length;
@@ -136,7 +234,7 @@ async function harness(
       const n = requests.length;
       requests.push(req.request);
       bodies.push(req);
-      times.push(Date.now());
+      times.push(clock.now());
       const refused = opts.refuse?.(n) ?? null;
       if (refused !== null) throw refused;
       const doc = await machine.open(req.request);
@@ -171,7 +269,11 @@ async function harness(
     createOperation: (r: OperationCreateRequest) => Promise<{ key: string }>;
     createSecret: (r: SecretCreateRequest) => Promise<{ key: string }>;
   };
+  /** The operation's options, on this harness's clock. */
+  const on = (o: OperationOptions): OperationOptions => ({ ...o, now: clock.now, timers: clock.timers });
   return {
+    clock,
+    on,
     api,
     signaling,
     op,
@@ -199,7 +301,6 @@ const offline = problem(503, 'unavailable');
 const fast = { timing: { timeoutMs: 2_000, resendMs: 30, minGapMs: 0 } };
 const short = { timing: { timeoutMs: 150, resendMs: 20, minGapMs: 0 } };
 const APP = 'app_01JDX5Q0Z8K3M4N5P6R7S8T9A1';
-const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
 
 describe('runOperation', () => {
   it('does not send the request until the signaling socket is open', async () => {
@@ -320,7 +421,7 @@ describe('runOperation: a lost result', () => {
     ]) {
       const t0 = Date.now();
       await expect(
-        runOperation(h.api, h.signaling, op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+        runOperation(h.api, h.signaling, op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
       ).rejects.toThrow(OPERATION_TEXT.notSent);
       expect(Date.now() - t0).toBeLessThan(2_000);
     }
@@ -336,7 +437,8 @@ describe('runOperation: a lost result', () => {
       return n === 0 ? new Promise<never>(() => {}) : out;
     };
     expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
+        .ok,
     ).toBe(true);
     expect(h.bodies.length).toBeGreaterThanOrEqual(2);
     expect(h.bodies[1]).toEqual(h.bodies[0]);
@@ -352,11 +454,14 @@ describe('runOperation: a lost result', () => {
       'm_1',
       terminalCreate('m_1', 'shell'),
       (s) => seen.push(s),
-      fast,
+      h.on(fast),
     );
-    await tick(20);
+    h.clock.hold();
+    // Before the final result: the first answer is in, and the clock has not moved.
+    await until(() => expect(seen).toEqual(['running']));
     expect(h.requests).toHaveLength(1);
     h.reopen();
+    h.clock.release();
     expect((await out).ok).toBe(true);
     expect(h.requests).toHaveLength(2);
     expect(h.bodies[1], 'a resend is the same body: bytes, proof and counter').toEqual(h.bodies[0]);
@@ -365,13 +470,13 @@ describe('runOperation: a lost result', () => {
 
   it('no final result for resendMs (the engine dropped it): the same body goes again, the wait doubling once', async () => {
     const h = await harness((_doc, n) => (n < 3 ? [] : ['succeeded']));
-    expect((await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(
-      true,
-    );
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, h.on(fast))).ok,
+    ).toBe(true);
     expect(h.bodies).toHaveLength(4);
     for (const b of h.bodies) expect(b).toEqual(h.bodies[0]);
     const [t0 = 0, t1 = 0, t2 = 0, t3 = 0] = h.times;
-    // A real timer can fire a millisecond or two before Date.now() shows its full delay.
+    // The times are on the operation's own clock, exact; the slack is kept from when they were not.
     const SLACK = 5;
     expect(t1 - t0).toBeGreaterThanOrEqual(30 - SLACK);
     expect(t2 - t1, 'the second wait doubles').toBeGreaterThanOrEqual(60 - SLACK);
@@ -384,45 +489,52 @@ describe('runOperation: a lost result', () => {
     const gate = new Promise<void>((res) => (answer = res));
     const h = await harness((_doc, n) => (n === 0 ? [] : ['succeeded']));
     const first = h.api.createOperation.bind(h.api);
+    let inFlight = false;
     h.api.createOperation = async (r) => {
-      if (h.requests.length === 0) await gate;
+      if (h.requests.length === 0) {
+        inFlight = true;
+        await gate;
+      }
       return first(r);
     };
-    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'shell'), undefined, {
-      timing: { timeoutMs: 2_000, resendMs: 500, minGapMs: 0 },
-    });
-    await tick(30);
+    h.clock.hold();
+    const out = runOperation(
+      h.api,
+      h.signaling,
+      h.op,
+      'm_1',
+      terminalCreate('m_1', 'shell'),
+      undefined,
+      h.on({ timing: { timeoutMs: 2_000, resendMs: 500, minGapMs: 0 } }),
+    );
+    await until(() => expect(inFlight).toBe(true));
     h.reopen();
     answer();
+    h.clock.release();
     expect((await out).ok).toBe(true);
     expect(h.requests).toHaveLength(2);
   });
 
   it('a burst of reopens sends at most one request per minGapMs', async () => {
     const h = await harness(() => []);
-    // The gap is judged on the clock the operation is given, moved here by hand: no runner is slow
-    // or fast enough to pass it early or late. Its timer and the signing run on the real clock, so
-    // what they do is waited for, with a bound, and the deadline is far past any runner.
-    let clock = Date.now();
-    let judged = 0;
-    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, {
-      timing: { timeoutMs: 3_000, resendMs: 10_000, minGapMs: 100 },
-      now: () => {
-        judged++;
-        return clock;
-      },
-    });
+    h.clock.hold();
+    const out = runOperation(
+      h.api,
+      h.signaling,
+      h.op,
+      'm_1',
+      terminalCreate('m_1', 'x'),
+      undefined,
+      h.on({ timing: { timeoutMs: 400, resendMs: 10_000, minGapMs: 100 } }),
+    );
     const ended = expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
-    const until = (check: () => void) => vi.waitFor(check, { timeout: 2_000, interval: 5 });
     await until(() => expect(h.requests).toHaveLength(1));
     for (let i = 0; i < 20; i++) h.reopen();
-    clock += 99;
-    // The gap's timer has come back and judged the resend again, twice, with 1 ms still to go.
-    const before = judged;
-    await until(() => expect(judged).toBeGreaterThanOrEqual(before + 2));
+    await h.clock.advance(99);
     expect(h.requests, 'the resend waits out the gap').toHaveLength(1);
-    clock += 1;
+    await h.clock.advance(1);
     await until(() => expect(h.requests, 'twenty reopens, one resend').toHaveLength(2));
+    h.clock.release();
     await ended;
     expect(h.requests, 'twenty reopens, one resend').toHaveLength(2);
   });
@@ -431,7 +543,7 @@ describe('runOperation: a lost result', () => {
     for (const doc of [appDelete(APP), terminalCreate('m_1', 'x')]) {
       const h = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
       await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, short),
+        runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, h.on(short)),
         doc.kind,
       ).rejects.toThrow(OPERATION_TEXT.noAnswer);
       expect(h.requests.length, 'sent again until the deadline').toBeGreaterThan(2);
@@ -441,12 +553,12 @@ describe('runOperation: a lost result', () => {
   it('resends that fail are tried again until the deadline, and nothing runs after it', async () => {
     const h = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? offline : null) });
     await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
     ).rejects.toThrow(OPERATION_TEXT.noAnswer);
     const n = h.requests.length;
     expect(n).toBeGreaterThan(2);
     h.reopen();
-    await tick(60);
+    await h.clock.quiet();
     expect(h.requests, 'no resend after the outcome').toHaveLength(n);
     expect(h.handlers.size, 'the result listener is gone').toBe(0);
   });
@@ -454,11 +566,11 @@ describe('runOperation: a lost result', () => {
   it('no answer by the deadline: the outcome is unknown, and the secret is asked of the machine again next time', async () => {
     const h = await harness(() => []);
     await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
     ).rejects.toThrow(OPERATION_TEXT.noAnswer);
     expect(await h.device.secret('m_1')).toBeNull();
     const g = await harness(() => ['succeeded']);
-    await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, g.on(fast));
     expect(await g.device.secret('m_1'), 'an answered operation keeps it').not.toBeNull();
   });
 
@@ -467,25 +579,32 @@ describe('runOperation: a lost result', () => {
       refuse: (n) => (n > 0 ? problem(401, 'unauthenticated') : null),
     });
     await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
     ).rejects.toThrow(OPERATION_TEXT.signedOutSent);
     h.reopen();
-    await tick(100);
+    await h.clock.quiet();
     expect(h.requests).toHaveLength(2);
   });
 
   it('aborted (sign-out): it ends at once and nothing more is sent', async () => {
     const h = await harness(() => []);
     const ctl = new AbortController();
-    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, {
-      ...fast,
-      signal: ctl.signal,
-    });
-    await tick(20);
+    h.clock.hold();
+    const out = runOperation(
+      h.api,
+      h.signaling,
+      h.op,
+      'm_1',
+      terminalCreate('m_1', 'x'),
+      undefined,
+      h.on({ ...fast, signal: ctl.signal }),
+    );
+    await until(() => expect(h.requests).toHaveLength(1));
     ctl.abort();
     await expect(out).rejects.toThrow('cancelled');
     h.reopen();
-    await tick(100);
+    h.clock.release();
+    await h.clock.quiet();
     expect(h.requests).toHaveLength(1);
     expect(h.handlers.size).toBe(0);
     const g = await harness(() => ['succeeded']);
@@ -499,20 +618,28 @@ describe('runOperation: a lost result', () => {
 
   it('one proof for the operation: every sending carries the same counter and proof over the same sealed bytes', async () => {
     const h = await harness((_doc, n) => (n < 2 ? [] : ['succeeded']));
-    expect((await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(
-      true,
-    );
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, h.on(fast))).ok,
+    ).toBe(true);
     expect(h.bodies).toHaveLength(3);
     expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size).toBe(1);
   });
 
   it('the first request refused by the control plane is no outcome: it was sent, so it may or may not have run; no resend', async () => {
     const h = await harness(() => [], undefined, { refuse: () => offline });
-    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    const out = runOperation(
+      h.api,
+      h.signaling,
+      h.op,
+      'm_1',
+      terminalCreate('m_1', 'x'),
+      undefined,
+      h.on(fast),
+    );
     await expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
     await expect(out).rejects.toMatchObject({ sent: true, code: 'unavailable' });
     h.reopen();
-    await tick(60);
+    await h.clock.quiet();
     expect(h.requests).toHaveLength(1);
   });
 
@@ -521,7 +648,8 @@ describe('runOperation: a lost result', () => {
       refuse: (n) => (n === 0 ? new TypeError('Failed to fetch') : null),
     });
     expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
+        .ok,
     ).toBe(true);
     expect(h.bodies).toHaveLength(2);
     expect(h.bodies[1]).toEqual(h.bodies[0]);
@@ -536,7 +664,17 @@ describe('runOperation: the secret', () => {
     expect(await h.device.secret('m_1')).toBeNull();
     for (let i = 0; i < 2; i++)
       expect(
-        (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+        (
+          await runOperation(
+            h.api,
+            h.signaling,
+            h.op,
+            'm_1',
+            terminalCreate('m_1', 'x'),
+            undefined,
+            h.on(fast),
+          )
+        ).ok,
       ).toBe(true);
     expect(h.secrets, 'asked once').toHaveLength(1);
     const held = await h.device.secret('m_1');
@@ -553,7 +691,8 @@ describe('runOperation: the secret', () => {
   it('a later epoch is the one the operation is sealed under', async () => {
     const h = await harness(() => ['succeeded'], undefined, { epoch: 4 });
     expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
+        .ok,
     ).toBe(true);
     expect((await h.device.secret('m_1'))?.epoch).toBe(4);
   });
@@ -592,7 +731,7 @@ describe('runOperation: the secret', () => {
     for (const [what, a] of cases) {
       const h = await harness(() => ['succeeded'], undefined, { secret: () => [a], epoch: 2 });
       await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
         what,
       ).rejects.toThrow(OPERATION_TEXT.notSent);
       expect(h.bodies, what).toHaveLength(0);
@@ -606,7 +745,8 @@ describe('runOperation: the secret', () => {
       secret: (n) => (n === 0 ? [] : [async (m) => m.answerSecret(must(h.secrets[0]))]),
     });
     expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
+        .ok,
     ).toBe(true);
   });
 
@@ -618,7 +758,15 @@ describe('runOperation: the secret', () => {
       ['unavailable', OPERATION_TEXT.notSent],
     ] as const) {
       const h = await harness(() => [], undefined, { refuseSecret: () => problem(409, code) });
-      const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+      const out = runOperation(
+        h.api,
+        h.signaling,
+        h.op,
+        'm_1',
+        terminalCreate('m_1', 'x'),
+        undefined,
+        h.on(fast),
+      );
       await expect(out, code).rejects.toThrow(text);
       await expect(out).rejects.toMatchObject({ sent: false, code });
       expect(h.requests).toHaveLength(0);
@@ -627,7 +775,7 @@ describe('runOperation: the secret', () => {
 
   it('a link of the machine drops the secret held for it', async () => {
     const h = await harness(() => ['succeeded']);
-    await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast));
     expect(await h.device.secret('m_1')).not.toBeNull();
     await h.device.pinMachine('m_1', h.machine.pin);
     expect(await h.device.secret('m_1')).toBeNull();
@@ -730,7 +878,7 @@ describe('runOperation: the relay', () => {
     } as OperationDoc;
     // Judged on what was sent, whatever the machine made of it.
     for (const doc of [long, appCreate('m_1', 'web', 5173), terminalStop('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW')])
-      await runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, short).catch(() => {});
+      await runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, h.on(short)).catch(() => {});
     expect(h.bodies).toHaveLength(3);
     expect(new Set(h.bodies.map((b) => b.request.length))).toEqual(new Set([10960]));
     for (const b of [...h.bodies, ...h.secrets]) {
@@ -809,7 +957,7 @@ describe('runOperation: the relay', () => {
     ] as const) {
       const h = await harness(() => [a]);
       await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
         what,
       ).rejects.toThrow(OPERATION_TEXT.noAnswer);
     }
@@ -825,9 +973,9 @@ describe('runOperation: the relay', () => {
       return { sealed: a.sealed, sig: '' };
     };
     const h = await harness((_doc, n) => (n < 2 ? [clear] : ['succeeded']));
-    expect((await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, fast)).ok).toBe(
-      true,
-    );
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, h.on(fast))).ok,
+    ).toBe(true);
     expect(h.bodies).toHaveLength(3);
     expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size).toBe(1);
   });
@@ -842,7 +990,7 @@ describe('runOperation: the relay', () => {
         'm_1',
         terminalStop('trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW'),
         undefined,
-        fast,
+        h.on(fast),
       ),
     ).toEqual({
       ok: false,
@@ -853,7 +1001,7 @@ describe('runOperation: the relay', () => {
   it('a machine not linked here: nothing is sent, and the words say what to do', async () => {
     const h = await harness(() => ['succeeded'], undefined, { pin: () => null });
     await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
     ).rejects.toThrow(OPERATION_TEXT.unlinked);
     expect(h.requests).toHaveLength(0);
     expect(h.secrets).toHaveLength(0);
@@ -863,7 +1011,7 @@ describe('runOperation: the relay', () => {
     const other = await FakeMachine.make('m_1');
     const h = await harness(() => ['succeeded'], undefined, { pin: () => other.pin });
     await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(short)),
     ).rejects.toThrow(OPERATION_TEXT.notSent);
     expect(h.requests).toHaveLength(0);
   });
@@ -875,7 +1023,7 @@ describe('runOperation: the relay', () => {
     ] as const) {
       const h = await harness(() => [], undefined, { refuse: () => problem(409, code) });
       await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
+        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
       ).rejects.toThrow(text);
       expect(h.requests).toHaveLength(1);
     }
@@ -904,7 +1052,7 @@ describe('runOperation: a count that went back', () => {
       'm_1',
       terminalCreate('m_1', 'x'),
       undefined,
-      fast,
+      h.on(fast),
     );
     expect(out.ok).toBe(true);
     expect(h.bodies).toHaveLength(2);
@@ -922,7 +1070,17 @@ describe('runOperation: a count that went back', () => {
     ]) {
       const h = await harness((_doc, n) => (n === 0 ? [forge] : ['succeeded']));
       expect(
-        (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+        (
+          await runOperation(
+            h.api,
+            h.signaling,
+            h.op,
+            'm_1',
+            terminalCreate('m_1', 'x'),
+            undefined,
+            h.on(fast),
+          )
+        ).ok,
       ).toBe(true);
       expect(counted(h), 'no jump').toBeLessThan(500);
       expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size, 'the same body sent again').toBe(1);
@@ -944,7 +1102,8 @@ describe('runOperation: a count that went back', () => {
           : ['succeeded'],
     );
     expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
+        .ok,
     ).toBe(true);
     expect(counted(h), 'one jump, to the first count').toBeLessThan(900);
     expect(
@@ -958,7 +1117,8 @@ describe('runOperation: a count that went back', () => {
       secret: (n) => [n === 0 ? (m, req) => m.behindSecret(req, 500) : (m, req) => m.answerSecret(req)],
     });
     expect(
-      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)))
+        .ok,
     ).toBe(true);
     expect(h.secrets.map((r) => r.ctr)).toEqual([1, 501]);
     expect(must(h.bodies[0]).ctr).toBe(502);
@@ -974,7 +1134,8 @@ describe('runOperation: a count that went back', () => {
       ],
     });
     expect(
-      (await runOperation(t.api, t.signaling, t.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(t.api, t.signaling, t.op, 'm_1', terminalCreate('m_1', 'x'), undefined, t.on(fast)))
+        .ok,
     ).toBe(true);
     expect(t.secrets.map((r) => r.ctr)).toEqual([1, 501, 502]);
 
@@ -985,7 +1146,8 @@ describe('runOperation: a count that went back', () => {
       ],
     });
     expect(
-      (await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      (await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, g.on(fast)))
+        .ok,
     ).toBe(true);
     expect(counted(g)).toBeLessThan(500);
   });
