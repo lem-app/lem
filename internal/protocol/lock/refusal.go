@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package lock
+
+// Refusal is why something was refused: one value for each reason, comparable with errors.Is.
+type Refusal string
+
+func (r Refusal) Error() string { return "lock: refused: " + string(r) }
+
+const (
+	// Reading a statement, a signed statement or a state.
+	ErrSize      Refusal = "size"
+	ErrEncoding  Refusal = "encoding"
+	ErrKind      Refusal = "kind"
+	ErrAccountID Refusal = "account-id"
+	ErrNumber    Refusal = "number"
+	ErrRPID      Refusal = "rp-id"
+	ErrOrigins   Refusal = "origins"
+	ErrPasskeys  Refusal = "passkeys"
+	ErrAlgorithm Refusal = "algorithm"
+	ErrPublicKey Refusal = "public-key"
+	ErrBrowser   Refusal = "browser-key"
+
+	// Verifying a passkey's assertion.
+	ErrClientData   Refusal = "client-data"
+	ErrType         Refusal = "type"
+	ErrChallenge    Refusal = "challenge"
+	ErrOrigin       Refusal = "origin"
+	ErrCrossOrigin  Refusal = "cross-origin"
+	ErrAuthData     Refusal = "authenticator-data"
+	ErrRPIDHash     Refusal = "rp-id-hash"
+	ErrUserPresent  Refusal = "user-present"
+	ErrUserVerified Refusal = "user-verified"
+	ErrBackupState  Refusal = "backup-state"
+	// Both an unknown credential and a bad signature: telling them apart would tell a stranger
+	// which credentials the set holds.
+	ErrNotSigned Refusal = "not-signed"
+
+	// Judging a signed statement against the state.
+	ErrNoState      Refusal = "no-state"
+	ErrOtherAccount Refusal = "other-account"
+	ErrEpoch        Refusal = "epoch"
+	ErrSequence     Refusal = "sequence"
+	ErrLifetime     Refusal = "lifetime"
+	ErrIssuedAhead  Refusal = "issued-ahead"
+	ErrExpired      Refusal = "expired"
+
+	// Verifying a browser's proof.
+	ErrHighS Refusal = "high-s"
+	ErrProof Refusal = "proof"
+)

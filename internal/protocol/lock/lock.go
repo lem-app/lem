@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Package lock verifies what a machine with Lock on admits: a browser holding a pass that one of
+// the owner's passkeys signed, checked against passkeys the machine stores itself, whatever the
+// control plane says. The passkey is a certificate authority, a pass its certificate for one
+// browser's key.
+//
+// Nothing here opens a socket, reads a file or reads the clock. Every refusal is a Refusal.
+package lock
+
+import (
+	"crypto/sha256"
+	"time"
+)
+
+const (
+	// A browser asks the owner for a new pass at least this often.
+	MaxPassLifetime = 30 * 24 * time.Hour
+	// How far ahead of the machine's clock a browser's may be.
+	MaxClockAhead = 2 * time.Minute
+
+	MaxPasskeys = 8
+	MaxOrigins  = 8
+)
+
+// Each signed or stored byte string starts with its own tag, so none can be read as another. The
+// tag carries the version: a changed encoding is a new tag.
+const (
+	DomainPass       = "lem-lock-pass-v1"
+	DomainChange     = "lem-lock-change-v1"
+	DomainFirst      = "lem-lock-first-v1"
+	DomainState      = "lem-lock-state-v1"
+	DomainConnection = "lem-lock-connection-v1"
+	DomainOperation  = "lem-lock-operation-v1"
+)
+
+// What the passkey signs for a statement: the hash of its encoding, whose tag separates the kinds.
+func Challenge(statement []byte) [32]byte { return sha256.Sum256(statement) }
