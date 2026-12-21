@@ -159,7 +159,7 @@ test('the keyboard readout in the tab: drawn when the page was loaded with ?read
   await expect(p.getByTestId('tab-interstitial-bar'), 'the ask was taken for an app path').toHaveCount(0);
   await expect(p.getByTestId('keyboard-readout')).toContainText(/page inner 664 scroll 0\nvv h 664 top 0 scale 1\.00\nshell end 664 chrome here\npanes end \?\nframe \d+ to \d+\nfocus/, { timeout: 15_000 });
   expect(new URL(p.url()).pathname + new URL(p.url()).search).toBe('/');
-  await p.waitForTimeout(1000);
+  await p.waitForTimeout(1000); // wait-ok: the assertion is that nothing more goes out, and only time can show an absence
   const later = reqs.slice(at).filter((r) => r.url().includes('readout'));
   expect(later.map((r) => r.url()), 'the ask went out past the page load').toEqual([`${tab}/?readout=keyboard`]);
   expect(JSON.stringify(toFrame).includes('readout'), 'the ask was posted to the frame').toBe(false);
