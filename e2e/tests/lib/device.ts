@@ -69,6 +69,9 @@ export function savePins(rows: PinRow[]): void {
   writeJSON(PINS_FILE, rows);
 }
 
+// The suffix the seeded keys were made under, as lem.ts reads it (not imported: lem.ts imports this).
+const SUFFIX = process.env.LEM_E2E_SUFFIX ?? 'lemhost.test';
+
 const seeded = new WeakSet<BrowserContext>();
 
 /** Makes the context every known person's one browser, with the pins known so far. */
@@ -87,13 +90,21 @@ export async function seedContext(context: BrowserContext, { again = false } = {
   await page.route(at, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>seed</title>' }));
   try {
     await page.goto(at);
-    await page.evaluate(seedInPage, { ids, pins });
+    await page.evaluate(seedInPage, { ids, pins, suffix: SUFFIX });
   } finally {
     await page.close();
   }
 }
 
-async function seedInPage({ ids, pins }: { ids: { user: string; seed: Seed }[]; pins: PinRow[] }): Promise<void> {
+async function seedInPage({
+  ids,
+  pins,
+  suffix,
+}: {
+  ids: { user: string; seed: Seed }[];
+  pins: PinRow[];
+  suffix: string;
+}): Promise<void> {
   const b64 = (s: string): Uint8Array => {
     const t = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
     return Uint8Array.from(t, (c) => c.charCodeAt(0));
@@ -117,7 +128,7 @@ async function seedInPage({ ids, pins }: { ids: { user: string; seed: Seed }[]; 
     const publicKey = await crypto.subtle.importKey('jwk', { kty, crv, x, y, ext: true }, ALG, true, ['verify']);
     rows.push({
       user,
-      value: { keys: { privateKey, publicKey }, entries: seed.entries, root: b64(seed.root), seq: seed.seq, head: b64(seed.head) },
+      value: { keys: { privateKey, publicKey }, entries: seed.entries, root: b64(seed.root), seq: seed.seq, head: b64(seed.head), suffix },
     });
   }
   await new Promise<void>((resolve, reject) => {
