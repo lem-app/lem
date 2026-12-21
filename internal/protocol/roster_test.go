@@ -616,3 +616,41 @@ func TestRosterV1Vectors(t *testing.T) {
 		}
 	}
 }
+
+// The corpus the dashboard runs too: both sides take and refuse exactly the same chains.
+func TestRosterCorpus(t *testing.T) {
+	var f struct {
+		Chains map[string][]string `json:"chains"`
+		Cases  []struct {
+			ID    string   `json:"id"`
+			Chain string   `json:"chain"`
+			From  int      `json:"from"`
+			To    int      `json:"to"`
+			Extra []string `json:"extra"`
+			OK    bool     `json:"ok"`
+		} `json:"cases"`
+	}
+	readVectorFile(t, "roster-corpus-v1.json", &f)
+	if len(f.Cases) < 80 {
+		t.Fatalf("%d cases", len(f.Cases))
+	}
+	for _, c := range f.Cases {
+		texts := append(append([]string(nil), f.Chains[c.Chain][c.From:c.To]...), c.Extra...)
+		var err error
+		var es []RosterEntry
+		for _, x := range texts {
+			e, perr := ParseRosterEntry([]byte(x))
+			if perr != nil {
+				err = perr
+				break
+			}
+			es = append(es, e)
+		}
+		if err == nil {
+			_, err = VerifyRoster(es)
+		}
+		if (err == nil) != c.OK {
+			t.Errorf("%s: taken %v, want %v (%v)", c.ID, err == nil, c.OK, err)
+		}
+	}
+}

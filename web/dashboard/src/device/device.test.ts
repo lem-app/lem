@@ -188,6 +188,10 @@ describe('Device: the roster grows', () => {
     // A key already on it is not added again.
     await expect(d.addBrowser(pub, await newBox())).rejects.toThrow();
     expect(must(store.ids.get('u_1')).seq).toBe(1);
+    // Every member has a box key: 65 zero bytes is none, nor is a zero signing key.
+    await expect(d.addBrowser(await newPub(), new Uint8Array(65))).rejects.toThrow();
+    await expect(d.addBrowser(new Uint8Array(65), await newBox())).rejects.toThrow();
+    expect(must(store.ids.get('u_1')).seq).toBe(1);
   });
 
   it('two tabs adding at once make one chain: each appends to what the other stored', async () => {

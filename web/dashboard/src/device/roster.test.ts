@@ -230,3 +230,26 @@ function must<T>(v: T | undefined | null): T {
   if (v === undefined || v === null) throw new Error('missing');
   return v;
 }
+
+// The corpus the engine runs too: both sides take and refuse exactly the same chains.
+describe('the roster corpus, judged as the engine judges it', () => {
+  const C = JSON.parse(
+    readFileSync(resolve(process.cwd(), '../../protocol/roster-corpus-v1.json'), 'utf8'),
+  ) as {
+    chains: Record<string, string[]>;
+    cases: { id: string; chain: string; from: number; to: number; extra: string[]; ok: boolean }[];
+  };
+  it('has the cases', () => {
+    expect(C.cases.length).toBeGreaterThanOrEqual(80);
+  });
+  for (const c of C.cases) {
+    it(`${c.id}: ${c.ok ? 'taken' : 'refused'}`, async () => {
+      const texts = [...(C.chains[c.chain] ?? []).slice(c.from, c.to), ...c.extra];
+      const taken = await verifyRoster(texts).then(
+        () => true,
+        () => false,
+      );
+      expect(taken).toBe(c.ok);
+    });
+  }
+});

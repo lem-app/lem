@@ -150,6 +150,7 @@ export function parseEntry(text: string): RosterEntry {
     const m = exactKeys(o.machine, ['id', 'key', 'mkv'], 'machine');
     if (typeof m.id !== 'string' || !validMachineId(m.id)) refuse('machine id');
     machine = { id: m.id, key: bytes(m.key, 32, 'machine key'), mkv: u32Of(m.mkv, 'mkv', 1) };
+    if (machine.key.every((b) => b === 0)) refuse('machine key');
   }
   if (!Array.isArray(o.boxes) || o.boxes.length > MAX_MEMBERS) refuse('boxes');
   const e: RosterEntry = {

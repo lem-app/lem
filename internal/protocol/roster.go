@@ -565,7 +565,19 @@ func parseRosterDevice(cs *claimSet) RosterDevice {
 	return d
 }
 
+// The longest entry text taken, and its alphabet: printable ASCII within one object, as the
+// dashboard takes it, so both sides parse exactly the same texts.
+const MaxRosterEntryText = 16384
+
 func ParseRosterEntry(raw []byte) (RosterEntry, error) {
+	if len(raw) > MaxRosterEntryText || len(raw) < 2 || raw[0] != '{' || raw[len(raw)-1] != '}' {
+		return RosterEntry{}, fieldErr("entry", "not an entry text")
+	}
+	for _, c := range raw {
+		if c < 0x20 || c > 0x7e {
+			return RosterEntry{}, fieldErr("entry", "not an entry text")
+		}
+	}
 	m, err := strictObject(raw)
 	if err != nil {
 		return RosterEntry{}, err
