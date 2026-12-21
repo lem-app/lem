@@ -32,6 +32,8 @@ test("sign-in with GitHub at Alice's address joins her account only once she con
   const g = await gh.newPage();
   await signInAttempt(g, 'alice-gh', 'github');
   await expect(g.getByRole('heading', { name: 'You already have a Lem account' })).toBeVisible();
+  await expect(g.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/');
+  expect(await g.evaluate(() => getComputedStyle(document.body).backgroundColor), 'the page is unstyled').toBe('rgb(252, 251, 247)');
   expect(await sessionCookie(gh), 'the same email at another provider got a session').toBe('');
   expect((await g.request.get(`${D}/v1/me`)).status(), 'the same email at another provider is signed in').toBe(401);
 

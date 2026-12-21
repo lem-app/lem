@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -293,7 +292,8 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		slug = s.cfg.Issuers[0].Slug
 	}
 	if _, ok := s.cfg.Issuer(slug); !ok {
-		httpx.Problem(w, "bad_request")
+		ProblemOr(w, r, "bad_request", Page{Title: "Couldn’t start signing in",
+			Body: []string{"That way of signing in isn’t available here."}, Primary: toSignIn})
 		return
 	}
 	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "", "")
@@ -306,7 +306,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 	if slug == "" {
 		ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
 		if err != nil {
-			httpx.Internal(w, r, err)
+			internalOr(w, r, err, stepUpFailedPage)
 			return
 		}
 		for _, id := range ids {
@@ -316,7 +316,8 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 		}
 	}
 	if slug == "" {
-		httpx.Problem(w, "unavailable")
+		ProblemOr(w, r, "unavailable", Page{Title: "Couldn’t confirm it’s you", Body: []string{
+			"None of the ways this account signs in is available here. Nothing was changed."}, Primary: toLem})
 		return
 	}
 	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), p.Session.SID, "")
@@ -337,7 +338,8 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 	slug := r.URL.Query().Get("issuer")
 	iss, ok := s.cfg.Issuer(slug)
 	if !ok || !p.Authenticated() {
-		httpx.Problem(w, "bad_request")
+		ProblemOr(w, r, "bad_request", Page{Title: "Couldn’t connect", Body: []string{
+			"That way of signing in isn’t available here. Nothing was connected."}, Primary: toSettings})
 		return
 	}
 	// A new way to sign in to the account: a stolen cookie alone must not add one. The step-up
@@ -349,12 +351,13 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 	}
 	ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
 	if err != nil {
-		httpx.Internal(w, r, err)
+		internalOr(w, r, err, linkFailedPage(iss.DisplayName))
 		return
 	}
 	for _, id := range ids {
 		if id.Issuer == iss.URL {
-			httpx.Problem(w, "conflict")
+			ProblemOr(w, r, "conflict", Page{Title: iss.DisplayName + " is already connected", Body: []string{
+				"This Lem account already has a " + iss.DisplayName + " account connected."}, Primary: toSettings})
 			return
 		}
 	}
@@ -363,10 +366,18 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 
 func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slug, returnTo, stepUpSID, linkSID string) {
 	ctx, now := r.Context(), s.now()
+	f := flowSignIn
+	switch {
+	case stepUpSID != "":
+		f = flowStepUp
+	case linkSID != "":
+		f = flowLink
+	}
+	name, known := s.pageProvider(slug)
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		httpx.Problem(w, "unavailable")
+		ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
 		return
 	}
 	cookie, state, nonce := token.Secret(), token.Secret(), token.Secret()
@@ -386,11 +397,11 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		ExpiresAt:    now.Add(LoginAttemptLifetime),
 	}, MaxLoginAttemptsPerNet)
 	if errors.Is(err, store.ErrTooManyPending) {
-		httpx.Problem(w, "rate_limited")
+		ProblemOr(w, r, "rate_limited", rateLimitedPage())
 		return
 	}
 	if err != nil {
-		httpx.Internal(w, r, err)
+		internalOr(w, r, err, callbackPage(f, name, known, "", ""))
 		return
 	}
 	// A nonce and max_age=0 are OIDC's; GitHub has neither.
@@ -410,11 +421,14 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	ctx, now := r.Context(), s.now()
 	ipAddr, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
 
+	// Until the attempt is read, a sign-in at the provider of the path.
+	f := flowSignIn
+	name, known := s.pageProvider(slug)
 	fail := func(typ audit.Type, reason string, actor, sid string) {
 		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		httpx.Problem(w, "bad_request")
+		ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
 	}
 
 	clearCookie(w, PreauthCookie)
@@ -430,15 +444,15 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpx.Internal(w, r, err)
+		internalOr(w, r, err, callbackPage(f, name, known, "", ""))
 		return
 	}
 	failType, failSID := audit.SignInFailed, a.StepUpSID
 	switch {
 	case a.StepUpSID != "":
-		failType = audit.StepUpFailed
+		failType, f = audit.StepUpFailed, flowStepUp
 	case a.LinkSID != "":
-		failType, failSID = audit.IdentityLinkFailed, a.LinkSID
+		failType, failSID, f = audit.IdentityLinkFailed, a.LinkSID, flowLink
 	}
 	q := r.URL.Query()
 	// One redirect_uri per issuer, against mix-up.
@@ -468,7 +482,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		httpx.Problem(w, "unavailable")
+		ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
 		return
 	}
 	// RFC 9207: an iss parameter must equal the authorization server's issuer, and is required when
@@ -572,7 +586,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		return
 	}
 	if err != nil {
-		httpx.Internal(w, r, err)
+		internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 		return
 	}
 	if !u.Active() {
@@ -589,11 +603,11 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 		case err != nil:
-			httpx.Internal(w, r, err)
+			internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 			return
 		case prev.UserID != u.ID:
 			if err := s.revoke(ctx, token.HashString(old), now, ip, "replaced"); err != nil {
-				httpx.Internal(w, r, err)
+				internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 				return
 			}
 		}
@@ -613,30 +627,11 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	if err := s.db.CreateSession(ctx, token.HashString(value), sess, audit.Event{
 		Type: audit.SignInSucceeded, ActorID: u.ID, SessionSID: sess.SID, ClientIP: ip,
 	}); err != nil {
-		httpx.Internal(w, r, err)
+		internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 		return
 	}
 	setCookie(w, SessionCookie, value, s.cfg.SessionAbsolute)
 	http.Redirect(w, r, a.ReturnTo, http.StatusFound)
-}
-
-// No script, style or other origin, and nothing of the provider's answer.
-func noAccess(w http.ResponseWriter, provider string, disabled bool) {
-	p := html.EscapeString(provider)
-	title, body := "No access yet", "This Lem only admits accounts its operator has allowed, and the "+p+
-		" account you signed in with is not one of them. Nothing was created for it. If you expected access, "+
-		"ask the person who runs this Lem to allow your account, then sign in again."
-	if disabled {
-		title, body = "No access", "The "+p+" account you signed in with no longer has access to this Lem. "+
-			"Ask the person who runs it if you think that is a mistake."
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'none'")
-	w.WriteHeader(http.StatusForbidden)
-	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
-		`<title>` + title + `</title><h1>` + title + `</h1><p>` + body + `</p>` +
-		`<p><a href="/">Back to the sign-in page</a></p>` + "\n"))
 }
 
 func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.LoginAttempt, c idClaims, ip string,

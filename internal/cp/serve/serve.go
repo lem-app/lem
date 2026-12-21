@@ -49,6 +49,8 @@ type Options struct {
 type Provider struct {
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	// "google" or "github" for that platform's own issuer, else absent.
+	Mark string `json:"mark,omitempty"`
 }
 
 type Server struct {
