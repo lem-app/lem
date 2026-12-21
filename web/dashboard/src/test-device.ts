@@ -14,6 +14,7 @@ import {
   requestHash,
   replyMessage,
   secretInfo,
+  secretBehindMessage,
   secretReplyMessage,
   OP_REPLY_PLAIN,
   type OpBinding,
@@ -103,6 +104,9 @@ export interface SecretVectors {
   machine_pub_hex: string;
   reply_sig_hex: string;
   refused: { id: string; note: string; sealed_b64?: string; epoch?: number; flip: number }[];
+  behind_ctr_max: number;
+  behind_message_hex: string;
+  behind_sig_hex: string;
 }
 
 export interface OperationVectors {
@@ -418,5 +422,17 @@ export class FakeMachine {
     const to = opts.to ?? { dk: decodeBase64Url(req.dk), ctr: req.ctr };
     const sig = await this.sign(await secretReplyMessage(this.b, epoch, epk, to, sealed), opts.by);
     return { sealed: encodeBase64Url(sealed), epoch, sig };
+  }
+
+  // The machine's word that the asking's counter is below its window, as the engine signs it. to,
+  // by: another proof or signer is named instead.
+  async behindSecret(
+    req: Pick<SecretCreateRequest, 'epk' | 'dk' | 'ctr'>,
+    max: number,
+    opts: { to?: ReplyTo; by?: FakeMachine } = {},
+  ): Promise<{ ctr_max: number; sig: string }> {
+    const to = opts.to ?? { dk: decodeBase64Url(req.dk), ctr: req.ctr };
+    const sig = await this.sign(secretBehindMessage(this.b, decodeBase64Url(req.epk), to, max), opts.by);
+    return { ctr_max: max, sig };
   }
 }

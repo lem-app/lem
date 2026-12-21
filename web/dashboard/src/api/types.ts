@@ -65,7 +65,8 @@ export interface OpError {
     | 'too_large'
     | 'name_taken'
     | 'internal'
-    | 'expired';
+    | 'expired'
+    | 'counter_behind';
   message: string;
   retryable: boolean;
   listener?: { uid: number; user?: string } | 'none';
@@ -227,6 +228,8 @@ export interface OperationReply {
   target?: Target;
   error?: OpError;
   discovery?: unknown;
+  // counter_behind: the machine's count for this browser, past which it counts from then on.
+  ctr_max?: number;
 }
 
 export interface OperationCreateResponse {
@@ -605,14 +608,12 @@ export type SignalingIn = Envelope &
         sealed: string;
         sig: string;
       }
-    | {
+    | ({
         type: 'secret.result';
         machine_id: string;
         key: string;
-        sealed: string;
-        epoch: number;
         sig: string;
-      }
+      } & ({ sealed: string; epoch: number } | { ctr_max: number }))
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
     | { type: 'tab.copy'; copy: 'off' | 'ask' }

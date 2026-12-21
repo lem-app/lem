@@ -10,7 +10,9 @@
 // The control plane relays the request and its answer and can read or make neither: the document is
 // sealed under the machine's secret, which this browser asked of the machine itself, and an answer
 // counts only when the pinned machine key signed it for this very request and this very proof.
-// Anything else, a refusal in the clear above all, is not an answer: the page keeps waiting. The
+// Anything else, a refusal in the clear above all, is not an answer: the page keeps waiting, and
+// what the control plane says ends it only as "nothing was sent", when this page sent nothing, or
+// as "it may or may not have run", never as an outcome. The
 // document carries the time after which the machine runs it no more, so a request the relay holds
 // back does not run after the page stopped waiting for it.
 
@@ -21,6 +23,7 @@ import {
   opKeys,
   openReply,
   openSecret,
+  openSecretBehind,
   requestHash,
   sealRequest,
   secretKeyPair,
@@ -46,6 +49,8 @@ export interface OperationDevice {
   secret(machineId: string): Promise<HeldSecret | null>;
   keepSecret(machineId: string, s: HeldSecret): Promise<void>;
   dropSecret(machineId: string): Promise<void>;
+  // Only ever with a count the machine signed.
+  countPast(machineId: string, n: number): Promise<void>;
 }
 
 export interface Operator {
@@ -56,12 +61,18 @@ export interface Operator {
 // Fixed words: a person can act on each.
 export const OPERATION_TEXT = {
   unlinked: 'Link this machine to this browser to manage it.',
-  outdated: 'This machine runs an older Lem Engine. Update Lem Engine on it, then try again.',
-  page: 'This page is out of date. Reload it, then try again.',
+  // Nothing was sent.
+  outdated:
+    'This machine runs an older Lem Engine. Nothing was changed: update Lem Engine on it, then try again.',
+  page: 'This page is out of date. Nothing was changed: reload it, then try again.',
+  signedOut: 'You are signed out. Nothing was changed: sign in, then try again.',
+  notSent: 'No answer from the machine. Nothing was changed.',
   // Sent, and no answer the machine signed: it may have run.
   noAnswer: 'No answer from the machine. It may or may not have done this: check, then try again.',
-  // Nothing was sent.
-  notSent: 'No answer from the machine. Nothing was changed.',
+  outdatedSent:
+    'This machine runs an older Lem Engine. It may or may not have done this: check, then try again.',
+  pageSent: 'This page is out of date. It may or may not have done this: check, then try again.',
+  signedOutSent: 'You are signed out. It may or may not have done this: check, then try again.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
 } as const;
 
@@ -81,7 +92,39 @@ export const OPERATION_TIMING: OperationTiming = { timeoutMs: 60_000, resendMs: 
 // its allowance for clocks that differ a little): a request held back longer does not run.
 export const NOT_AFTER_SLACK_MS = 120_000;
 
-const ONE_READ = { tries: 1, delayMs: 0 };
+// An operation that ended on the control plane's word: never an outcome. sent: whether the
+// request had gone out, so that it may have run; code: what the control plane said.
+export class OperationUnsettled extends Error {
+  constructor(
+    message: string,
+    readonly sent: boolean,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'OperationUnsettled';
+  }
+}
+
+function unsettled(e: ProblemError, sent: boolean): OperationUnsettled {
+  const code = e.problem.code;
+  const text =
+    code === 'engine_outdated'
+      ? sent
+        ? OPERATION_TEXT.outdatedSent
+        : OPERATION_TEXT.outdated
+      : code === 'page_outdated'
+        ? sent
+          ? OPERATION_TEXT.pageSent
+          : OPERATION_TEXT.page
+        : code === 'unauthenticated'
+          ? sent
+            ? OPERATION_TEXT.signedOutSent
+            : OPERATION_TEXT.signedOut
+          : sent
+            ? OPERATION_TEXT.noAnswer
+            : OPERATION_TEXT.notSent;
+  return new OperationUnsettled(text, sent, code);
+}
 
 export interface OperationOptions {
   // Nothing is sent after it aborts, so a document never goes under another sign-in's cookie.
@@ -153,7 +196,6 @@ export async function runOperation(
   onProgress?: (state: OperationReply['state']) => void,
   { signal, timing = OPERATION_TIMING, now = Date.now }: OperationOptions = {},
 ): Promise<OperationOutcome> {
-  const removes = doc.kind === 'terminal.stop' || doc.kind === 'app.delete';
   if (signal?.aborted) throw new Error('the operation was cancelled');
   const maybe = operator.device;
   if (maybe === null) throw new Error(OPERATION_TEXT.unlinked);
@@ -216,28 +258,17 @@ export async function runOperation(
         resend();
       } else wait();
     }
-    // first: the first sending, whose refusal by the control plane is the outcome. A failure that
-    // is not the control plane's word (a network blip, no response) is sent again.
-    async function refused(e: unknown, first: boolean): Promise<void> {
+    // The control plane's refusal of a sending ends the operation when it is the first, or when
+    // no later one could do better (signed out, an old engine or page); never as an outcome: as
+    // "nothing was sent" while this page has sent no request, else as "it may or may not have
+    // run", for the control plane could have relayed it anyway. Any other refusal of a later
+    // sending, and a failure that is not the control plane's word (a network blip, no response),
+    // is sent again.
+    function refused(e: unknown, first: boolean): void {
       if (!(e instanceof ProblemError)) return;
       const code = e.problem.code;
-      if (code === 'unauthenticated') {
-        finish(() => reject(e));
-        return;
-      }
-      if (code === 'engine_outdated' || code === 'page_outdated') {
-        const text = code === 'engine_outdated' ? OPERATION_TEXT.outdated : OPERATION_TEXT.page;
-        finish(() => reject(new Error(text)));
-        return;
-      }
-      if (first) {
-        finish(() => reject(e));
-        return;
-      }
-      // not_found also means the machine is gone, revoked or unreadable: done only if the machine's
-      // list, read now, shows it.
-      if (removes && code === 'not_found' && (await awaitInventory(api, machineId, doc, undefined, ONE_READ)))
-        finish(() => resolve({ ok: true }));
+      if (first || code === 'unauthenticated' || code === 'engine_outdated' || code === 'page_outdated')
+        finish(() => reject(unsettled(e, posted)));
     }
     function resend(first = false): void {
       if (done || !open || prepared === null) return;
@@ -272,12 +303,24 @@ export async function runOperation(
         const asked: { priv: CryptoKey; epk: Uint8Array; to: ReplyTo }[] = [];
         let timer: ReturnType<typeof setTimeout> | undefined;
         let got = false;
+        let caughtUpSecret = false;
         offs.push(() => clearTimeout(timer));
         offs.push(
           signaling.onSecret(key, (m: SecretResult) => {
             if (m.machine_id !== machineId || done || got) return;
             answers = answers.then(async () => {
               for (const a of asked) {
+                if ('ctr_max' in m) {
+                  // This browser's count went back: on the machine's signed word for this asking,
+                  // it counts past the machine's and asks again at once, once.
+                  const max = await openSecretBehind(sb, pub, a.epk, a.to, m.ctr_max, decodeBase64Url(m.sig));
+                  if (max === null || done || got || caughtUpSecret) continue;
+                  caughtUpSecret = true;
+                  await device.countPast(machineId, max);
+                  clearTimeout(timer);
+                  void ask(false);
+                  return;
+                }
                 const k = await openSecret(
                   sb,
                   pub,
@@ -310,7 +353,7 @@ export async function runOperation(
               timing.resendMs,
             );
           } catch (e) {
-            if (e instanceof ProblemError) await refused(e, first);
+            refused(e, first);
           }
         }
         void ask(true);
@@ -347,35 +390,57 @@ export async function runOperation(
       };
     }
 
+    // This browser's count went back (a profile restored from a backup): the machine said so,
+    // signed for this request and proof, and ran nothing. Counted past the machine's count, the
+    // same document goes once more under a new proof; the machine runs one document under one
+    // key once, whichever sending reaches it. Told again, the page keeps waiting.
+    let caughtUp = false;
+    async function behind(r: OperationReply): Promise<void> {
+      if (caughtUp || r.ctr_max === undefined) return;
+      caughtUp = true;
+      await device.countPast(machineId, r.ctr_max);
+      const p = await prepare();
+      if (done) return;
+      prepared = p;
+      quietMs = timing.resendMs;
+      resend();
+    }
+
     function begin(p: Prepared): void {
       prepared = p;
       offs.push(
         signaling.onOperation(doc.key, (m) => {
           if (m.machine_id !== machineId || done) return;
-          // One at a time, in the order they came: opening takes a moment.
-          answers = answers
-            .then(() => openAnswer(p, doc.key, m))
-            .then((r) => {
-              if (r === null || done) return;
-              onProgress?.(r.state);
-              if (r.state === 'succeeded')
-                finish(() =>
-                  resolve({
-                    ok: true,
-                    ...(r.target === undefined ? {} : { target: r.target }),
-                    ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
-                  }),
-                );
-              else if (r.state === 'failed') {
-                const error = r.error ?? REFUSED;
-                finish(() =>
-                  resolve({
-                    ok: false,
-                    error: error.code === 'expired' ? { ...error, message: OPERATION_TEXT.clock } : error,
-                  }),
-                );
-              } else if (!sending) wait();
-            });
+          // One at a time, in the order they came: opening takes a moment. Only an answer for the
+          // request now being sent counts.
+          answers = answers.then(async () => {
+            const at = prepared;
+            if (at === null) return;
+            const r = await openAnswer(at, doc.key, m);
+            if (r === null || done) return;
+            if (r.state === 'failed' && r.error?.code === 'counter_behind') {
+              await behind(r).catch(fail);
+              return;
+            }
+            onProgress?.(r.state);
+            if (r.state === 'succeeded')
+              finish(() =>
+                resolve({
+                  ok: true,
+                  ...(r.target === undefined ? {} : { target: r.target }),
+                  ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
+                }),
+              );
+            else if (r.state === 'failed') {
+              const error = r.error ?? REFUSED;
+              finish(() =>
+                resolve({
+                  ok: false,
+                  error: error.code === 'expired' ? { ...error, message: OPERATION_TEXT.clock } : error,
+                }),
+              );
+            } else if (!sending) wait();
+          });
         }),
         signaling.onOpen(() => resend()),
       );

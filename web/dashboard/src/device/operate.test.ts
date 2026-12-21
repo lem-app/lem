@@ -24,6 +24,8 @@ import {
   unpad,
   type OpBinding,
   type SecretBinding,
+  openSecretBehind,
+  secretBehindMessage,
 } from './operate';
 import { SIG } from './device';
 
@@ -215,6 +217,21 @@ describe('the secret request vectors (protocol/device-v1-vectors.json, secret)',
     expect(toHex(secretInfo(sb, epk, fromHex(sv.machine_epk_hex)))).toBe(sv.info_hex);
     const sealed = decodeBase64Url(sv.sealed_b64);
     expect(toHex(await secretReplyMessage(sb, sv.epoch, epk, sto, sealed))).toBe(sv.reply_message_hex);
+  });
+
+  it("takes the machine's count only when its signature covers this asking and this count", async () => {
+    const epk = fromHex(sv.epk_hex);
+    const pub = fromHex(sv.machine_pub_hex);
+    const sig = fromHex(sv.behind_sig_hex);
+    expect(toHex(secretBehindMessage(sb, epk, sto, sv.behind_ctr_max))).toBe(sv.behind_message_hex);
+    expect(await openSecretBehind(sb, pub, epk, sto, sv.behind_ctr_max, sig)).toBe(sv.behind_ctr_max);
+    expect(await openSecretBehind(sb, pub, epk, sto, sv.behind_ctr_max + 1, sig), 'another count').toBeNull();
+    expect(
+      await openSecretBehind(sb, pub, epk, { ...sto, ctr: sto.ctr + 1 }, sv.behind_ctr_max, sig),
+      'another counter',
+    ).toBeNull();
+    const other = epk.map((x, i) => (i === 5 ? x ^ 1 : x));
+    expect(await openSecretBehind(sb, pub, other, sto, sv.behind_ctr_max, sig), 'another key').toBeNull();
   });
 
   it('opens the secret into a key nothing can export, which derives what the bytes derive', async () => {

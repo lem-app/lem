@@ -474,6 +474,11 @@ export class Device implements ConnectionDevice {
     return this.store.dropSecret(this.userId, machineId);
   }
 
+  // Only on the machine's signed word: a count the host made up is never taken here.
+  countPast(machineId: string, n: number): Promise<void> {
+    return this.store.countPast(this.userId, machineId, n);
+  }
+
   async setPin(machineId: string, pin: MachinePin): Promise<void> {
     await this.store.setPin(this.userId, machineId, pin);
     const m = await this.loadPins();

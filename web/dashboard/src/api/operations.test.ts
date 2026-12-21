@@ -39,7 +39,7 @@ type Answer =
 type SecretAnswer = (
   m: FakeMachine,
   req: SecretCreateRequest,
-) => Promise<{ sealed: string; epoch: number; sig: string } | null>;
+) => Promise<{ sealed: string; epoch: number; sig: string } | { ctr_max: number; sig: string } | null>;
 
 /** results(doc, n): what the machine answers the n-th request (0-based); none is a result lost. */
 async function harness(
@@ -307,6 +307,7 @@ describe('runOperation: a lost result', () => {
         secret: (id) => d.secret(id),
         keepSecret: (id, s) => d.keepSecret(id, s),
         dropSecret: (id) => d.dropSecret(id),
+        countPast: (id, n) => d.countPast(id, n),
         ...o,
       },
     });
@@ -411,26 +412,15 @@ describe('runOperation: a lost result', () => {
     await expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
   });
 
-  it('a resent stop or delete refused not_found is done only if the machine list shows it gone', async () => {
-    const gone = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
-    expect(
-      await runOperation(gone.api, gone.signaling, gone.op, 'm_1', appDelete(APP), undefined, fast),
-    ).toEqual({
-      ok: true,
-    });
-    // Still listed (the 404 was for something else), or the list unreadable: not success.
-    for (const listed of [[APP], null]) {
-      const h = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed });
+  it("a resent stop or delete refused not_found is no outcome, even with the control plane's list showing it gone: it may or may not have run", async () => {
+    for (const doc of [appDelete(APP), terminalCreate('m_1', 'x')]) {
+      const h = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
       await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', appDelete(APP), undefined, short),
-        `listed ${JSON.stringify(listed)}`,
+        runOperation(h.api, h.signaling, h.op, 'm_1', doc, undefined, short),
+        doc.kind,
       ).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(h.requests.length, 'sent again until the deadline').toBeGreaterThan(2);
     }
-    // A create is not answered by its target's absence.
-    const c = await harness(() => [], undefined, { refuse: (n) => (n > 0 ? notFound : null), listed: [] });
-    await expect(
-      runOperation(c.api, c.signaling, c.op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
-    ).rejects.toThrow(OPERATION_TEXT.noAnswer);
   });
 
   it('resends that fail are tried again until the deadline, and nothing runs after it', async () => {
@@ -457,13 +447,13 @@ describe('runOperation: a lost result', () => {
     expect(await g.device.secret('m_1'), 'an answered operation keeps it').not.toBeNull();
   });
 
-  it('a resend answered unauthenticated (signed out) ends the operation: nothing more is sent', async () => {
+  it('a resend answered unauthenticated (signed out) ends the operation, which may or may not have run: nothing more is sent', async () => {
     const h = await harness(() => [], undefined, {
       refuse: (n) => (n > 0 ? problem(401, 'unauthenticated') : null),
     });
     await expect(
       runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
-    ).rejects.toThrow('unauthenticated');
+    ).rejects.toThrow(OPERATION_TEXT.signedOutSent);
     h.reopen();
     await tick(100);
     expect(h.requests).toHaveLength(2);
@@ -501,11 +491,11 @@ describe('runOperation: a lost result', () => {
     expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size).toBe(1);
   });
 
-  it('the first request refused by the control plane is the outcome: no resend', async () => {
+  it('the first request refused by the control plane is no outcome: it was sent, so it may or may not have run; no resend', async () => {
     const h = await harness(() => [], undefined, { refuse: () => offline });
-    await expect(
-      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
-    ).rejects.toThrow('unavailable');
+    const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+    await expect(out).rejects.toThrow(OPERATION_TEXT.noAnswer);
+    await expect(out).rejects.toMatchObject({ sent: true, code: 'unavailable' });
     h.reopen();
     await tick(60);
     expect(h.requests).toHaveLength(1);
@@ -605,15 +595,17 @@ describe('runOperation: the secret', () => {
     ).toBe(true);
   });
 
-  it('an old engine or an old page refuses the asking: words a person can act on', async () => {
+  it('the control plane refuses the asking: nothing was sent, and the words say so and what to do', async () => {
     for (const [code, text] of [
       ['engine_outdated', OPERATION_TEXT.outdated],
       ['page_outdated', OPERATION_TEXT.page],
+      ['unauthenticated', OPERATION_TEXT.signedOut],
+      ['unavailable', OPERATION_TEXT.notSent],
     ] as const) {
       const h = await harness(() => [], undefined, { refuseSecret: () => problem(409, code) });
-      await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast),
-      ).rejects.toThrow(text);
+      const out = runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast);
+      await expect(out, code).rejects.toThrow(text);
+      await expect(out).rejects.toMatchObject({ sent: false, code });
       expect(h.requests).toHaveLength(0);
     }
   });
@@ -861,10 +853,10 @@ describe('runOperation: the relay', () => {
     expect(h.requests).toHaveLength(0);
   });
 
-  it('an old engine or an old page: refused with words a person can act on', async () => {
+  it("an old engine or an old page, on the control plane's word once the request went: it may or may not have run, and the words say what to do", async () => {
     for (const [code, text] of [
-      ['engine_outdated', OPERATION_TEXT.outdated],
-      ['page_outdated', OPERATION_TEXT.page],
+      ['engine_outdated', OPERATION_TEXT.outdatedSent],
+      ['page_outdated', OPERATION_TEXT.pageSent],
     ] as const) {
       const h = await harness(() => [], undefined, { refuse: () => problem(409, code) });
       await expect(
@@ -872,5 +864,114 @@ describe('runOperation: the relay', () => {
       ).rejects.toThrow(text);
       expect(h.requests).toHaveLength(1);
     }
+  });
+});
+
+// A browser restored from a backup counts from below the machine's window: on the machine's
+// signed word, and only that, it counts past the machine's count and sends the same document once
+// more.
+describe('runOperation: a count that went back', () => {
+  const behindReply = (max: number): OperationReply => ({
+    state: 'failed',
+    error: { code: 'counter_behind', message: 'behind', retryable: false },
+    ctr_max: max,
+  });
+  const counted = (h: { store: { counters: Map<string, number> } }) => Math.max(...h.store.counters.values());
+
+  it("recovers in one round: the same document, a new proof past the machine's count, and its answer is the outcome", async () => {
+    const h = await harness((_doc, n) =>
+      n === 0 ? [(m, req) => m.answer(req, behindReply(500))] : ['succeeded'],
+    );
+    const out = await runOperation(
+      h.api,
+      h.signaling,
+      h.op,
+      'm_1',
+      terminalCreate('m_1', 'x'),
+      undefined,
+      fast,
+    );
+    expect(out.ok).toBe(true);
+    expect(h.bodies).toHaveLength(2);
+    expect(must(h.bodies[1]).ctr).toBe(501);
+    expect(must(h.bodies[1]).request).not.toBe(must(h.bodies[0]).request);
+    expect(h.sent[1], 'the same document, its key and its end').toEqual(h.sent[0]);
+  });
+
+  it('a "behind" the machine did not sign for this request and proof is ignored: no count is taken from it', async () => {
+    const other = await FakeMachine.make();
+    for (const forge of [
+      (m: FakeMachine, req: OperationCreateRequest) => m.answer(req, behindReply(500), { by: other }),
+      (m: FakeMachine, req: OperationCreateRequest) =>
+        m.answer(req, behindReply(500), { to: { dk: decodeBase64Url(req.dk), ctr: req.ctr + 1 } }),
+    ]) {
+      const h = await harness((_doc, n) => (n === 0 ? [forge] : ['succeeded']));
+      expect(
+        (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+      ).toBe(true);
+      expect(counted(h), 'no jump').toBeLessThan(500);
+      expect(new Set(h.bodies.map((b) => JSON.stringify(b))).size, 'the same body sent again').toBe(1);
+    }
+  });
+
+  it('a "behind" sent again, or a second one, is not taken twice: the page keeps waiting for a real answer', async () => {
+    let first: { sealed: string; sig: string } | null = null;
+    const h = await harness((_doc, n) =>
+      n === 0
+        ? [
+            async (m, req) => {
+              first = await m.answer(req, behindReply(500));
+              return first;
+            },
+          ]
+        : n === 1
+          ? [async () => first, (m, req) => m.answer(req, behindReply(900))]
+          : ['succeeded'],
+    );
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(counted(h), 'one jump, to the first count').toBeLessThan(900);
+    expect(
+      h.bodies.slice(1).every((b) => b.ctr === 501),
+      'the new attempt is sent as it is',
+    ).toBe(true);
+  });
+
+  it("asking for the secret: on the machine's signed word, counts past it and asks again at once; a forged word is ignored", async () => {
+    const h = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [n === 0 ? (m, req) => m.behindSecret(req, 500) : (m, req) => m.answerSecret(req)],
+    });
+    expect(
+      (await runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(h.secrets.map((r) => r.ctr)).toEqual([1, 501]);
+    expect(must(h.bodies[0]).ctr).toBe(502);
+
+    // Told twice, it counts on from the first only.
+    const t = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [
+        n === 0
+          ? (m, req) => m.behindSecret(req, 500)
+          : n === 1
+            ? (m, req) => m.behindSecret(req, 900)
+            : (m, req) => m.answerSecret(req),
+      ],
+    });
+    expect(
+      (await runOperation(t.api, t.signaling, t.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(t.secrets.map((r) => r.ctr)).toEqual([1, 501, 502]);
+
+    const other = await FakeMachine.make();
+    const g = await harness(() => ['succeeded'], undefined, {
+      secret: (n) => [
+        n === 0 ? (m, req) => m.behindSecret(req, 500, { by: other }) : (m, req) => m.answerSecret(req),
+      ],
+    });
+    expect(
+      (await runOperation(g.api, g.signaling, g.op, 'm_1', terminalCreate('m_1', 'x'), undefined, fast)).ok,
+    ).toBe(true);
+    expect(counted(g)).toBeLessThan(500);
   });
 });

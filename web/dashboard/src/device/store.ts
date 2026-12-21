@@ -70,6 +70,9 @@ export interface DeviceStore {
   // across tabs too, and never again, since the machine refuses one it took. A plain count, so the
   // control plane that relays it learns nothing but how many operations went before.
   takeCounter(userId: string, machineId: string): Promise<number>;
+  // Counts on from past n where the count is below it: the machine's count, which it signed, for a
+  // browser whose own went back.
+  countPast(userId: string, machineId: string, n: number): Promise<void>;
   secret(userId: string, machineId: string): Promise<HeldSecret | null>;
   keepSecret(userId: string, machineId: string, s: HeldSecret): Promise<void>;
   dropSecret(userId: string, machineId: string): Promise<void>;
@@ -114,6 +117,11 @@ export class MemoryDeviceStore implements DeviceStore {
     const n = (this.counters.get(k) ?? 0) + 1;
     this.counters.set(k, n);
     return Promise.resolve(n);
+  }
+  countPast(userId: string, machineId: string, n: number): Promise<void> {
+    const k = `${userId}\n${machineId}`;
+    this.counters.set(k, Math.max(this.counters.get(k) ?? 0, n));
+    return Promise.resolve();
   }
   secret(userId: string, machineId: string): Promise<HeldSecret | null> {
     return Promise.resolve(this.secrets.get(`${userId}\n${machineId}`) ?? null);
@@ -286,6 +294,16 @@ export class IdbDeviceStore implements DeviceStore {
     s.put(n, k);
     await done(tx);
     return n;
+  }
+
+  async countPast(userId: string, machineId: string, n: number): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(COUNTERS, 'readwrite');
+    const s = tx.objectStore(COUNTERS);
+    const k = [userId, machineId];
+    const had = (await req(s.get(k))) as number | undefined;
+    if ((had ?? 0) < n) s.put(n, k);
+    await done(tx);
   }
 
   async secret(userId: string, machineId: string): Promise<HeldSecret | null> {

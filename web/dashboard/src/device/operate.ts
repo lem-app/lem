@@ -237,6 +237,35 @@ export async function secretReplyMessage(
   ]);
 }
 
+// What the machine signs when a request for its secret came with a counter below its window.
+export function secretBehindMessage(b: SecretBinding, epk: Uint8Array, to: ReplyTo, max: number): Uint8Array {
+  return concat([
+    encodeDomain('lem-secret-behind-v1'),
+    secretBinding(b),
+    exact(epk, SECRET_KEY_LEN, 'epk'),
+    exact(to.dk, 32, 'dk'),
+    u64(to.ctr),
+    u64(max),
+  ]);
+}
+
+// The machine's count, when its signature over it is for this asking; null otherwise.
+export async function openSecretBehind(
+  b: SecretBinding,
+  machinePub: Uint8Array,
+  epk: Uint8Array,
+  to: ReplyTo,
+  max: number,
+  sig: Uint8Array,
+): Promise<number | null> {
+  if (!Number.isSafeInteger(max) || max < 1) return null;
+  try {
+    return (await verifyEd25519(machinePub, secretBehindMessage(b, epk, to, max), sig)) ? max : null;
+  } catch {
+    return null;
+  }
+}
+
 export function secretInfo(b: SecretBinding, epk: Uint8Array, machineEpk: Uint8Array): Uint8Array {
   return concat([
     encodeDomain('lem-secret-v1'),

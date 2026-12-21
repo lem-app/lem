@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FakeMachine, vectorDevice } from '@/test-device';
 import { ProblemError, type Api } from './client';
 import { discoverApps, type AppDiscovery } from './discover';
+import { OPERATION_TEXT } from './operations';
 import type { OperationResult, Signaling } from './signaling';
 import type { OperationCreateRequest, OperationDoc, OperationReply, ProblemCode } from './types';
 
@@ -105,7 +106,7 @@ describe('discoverApps', () => {
     expect(w.createOperation).toHaveBeenCalledTimes(1);
   });
 
-  it('is an error on any other refusal', async () => {
+  it("is an error on any other refusal, in the page's words, not the control plane's", async () => {
     const w = await world();
     w.createOperation.mockImplementation(async () =>
       Promise.reject(
@@ -119,7 +120,7 @@ describe('discoverApps', () => {
     );
     expect(await discoverApps(w.api, w.sig, w.op, 'm_1')).toEqual({
       kind: 'error',
-      message: 'Too many requests',
+      message: OPERATION_TEXT.noAnswer,
     });
   });
 });

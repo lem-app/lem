@@ -5,8 +5,8 @@
 // control plane relays a sealed list it cannot read. Titles are a local program's text: render as
 // text only.
 
-import { ProblemError, type Api } from './client';
-import { appDiscover, OPERATION_TEXT, runOperation, type Operator } from './operations';
+import type { Api } from './client';
+import { appDiscover, OperationUnsettled, runOperation, type Operator } from './operations';
 import type { Signaling } from './signaling';
 
 export interface DiscoveredListener {
@@ -51,11 +51,12 @@ export async function discoverApps(
     if (out.discovery === undefined) return { kind: 'error', message: 'The answer was empty.' };
     return { kind: 'listed', discovery: out.discovery as AppDiscovery };
   } catch (e) {
-    if (e instanceof ProblemError) {
-      if (e.problem.code === 'not_found' || e.problem.code === 'bad_request') return { kind: 'unsupported' };
-      return { kind: 'error', message: e.problem.title };
-    }
-    if (e instanceof Error && e.message === OPERATION_TEXT.outdated) return { kind: 'unsupported' };
+    // A list changes nothing, so the control plane's word that the machine cannot be asked will do.
+    if (
+      e instanceof OperationUnsettled &&
+      (e.code === 'not_found' || e.code === 'bad_request' || e.code === 'engine_outdated')
+    )
+      return { kind: 'unsupported' };
     return { kind: 'error', message: e instanceof Error ? e.message : 'The machine could not be asked.' };
   }
 }
