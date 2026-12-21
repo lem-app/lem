@@ -48,9 +48,10 @@ func parallel(t *testing.T) {
 }
 
 // alone is parallel for a test whose own program keeps every CPU busy for a minute or more,
-// and that is then judged by time the engine bounds: it takes every harness's place, so no
-// other test's harness shares the CPUs the run has. aloneMu keeps two such from each taking
-// part of the places and waiting for the rest.
+// and that is then judged by time the engine bounds: it takes every harness's place in this
+// package, so no other harness of this test binary runs beside it. The test binaries of other
+// packages, which go test runs at the same time, still share the machine. aloneMu keeps two
+// such tests from each taking part of the places and waiting for the rest.
 var aloneMu sync.Mutex
 
 func alone(t *testing.T) {
