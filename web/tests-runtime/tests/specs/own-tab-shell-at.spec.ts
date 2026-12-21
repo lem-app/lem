@@ -6,7 +6,7 @@
 // the host.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, cpSaw, hostLog, open, originOf, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
+import { RES, cpSaw, hostLog, needle, open, originOf, setGlobalHooks, signIn, type Res } from '../lib/rt.ts';
 import { gotoTab, live, shellAt, tabOf, tabRt as rt } from '../lib/tab-shell.ts';
 
 test.beforeEach(async () => {
@@ -18,11 +18,18 @@ test.afterEach(async () => {
   await setGlobalHooks([]);
 });
 
-// Tokens no other request carries, so the control plane's log can be searched for them.
-const PAGE = '/setup-q7x?token=zq81';
-const HASH = '#step-kv3';
-const NEEDLES = ['q7x', 'zq81', 'kv3'];
-const RAW = encodeURIComponent(PAGE + HASH);
+// Tokens no other request carries, new for each test, so what the control plane was told can be
+// searched for them.
+let PAGE = '';
+let HASH = '';
+let NEEDLES: string[] = [];
+let RAW = '';
+test.beforeEach(() => {
+  NEEDLES = [needle(), needle(), needle()];
+  PAGE = `/setup-${NEEDLES[0]}?token=${NEEDLES[1]}`;
+  HASH = `#step-${NEEDLES[2]}`;
+  RAW = encodeURIComponent(PAGE + HASH);
+});
 
 async function appContent(p: Page, r: Res): Promise<Frame> {
   const origin = await originOf(r);
@@ -52,10 +59,10 @@ test('the app’s page follows into #at without a new entry, and a reload in the
   await expect.poll(() => p.url(), { timeout: 10_000 }).toBe(`${tab}/#at=${RAW}`);
   // An in-page change of the app's own: the fragment follows, and the shell adds no entry of its own.
   const before = await p.evaluate(() => history.length);
-  await c.evaluate(() => history.replaceState(null, '', `${location.pathname}${location.search}#step-kv3b`));
-  await expect.poll(() => p.url(), { timeout: 10_000 }).toBe(`${tab}/#at=${encodeURIComponent(`${PAGE}#step-kv3b`)}`);
+  await c.evaluate((h) => history.replaceState(null, '', `${location.pathname}${location.search}${h}b`), HASH);
+  await expect.poll(() => p.url(), { timeout: 10_000 }).toBe(`${tab}/#at=${encodeURIComponent(`${PAGE}${HASH}b`)}`);
   expect(await p.evaluate(() => history.length), 'the shell made a history entry').toBe(before);
-  await c.evaluate(() => history.replaceState(null, '', `${location.pathname}${location.search}#step-kv3`));
+  await c.evaluate((h) => history.replaceState(null, '', `${location.pathname}${location.search}${h}`), HASH);
   await expect.poll(() => p.url(), { timeout: 10_000 }).toBe(`${tab}/#at=${RAW}`);
 
   const t1 = Date.now();

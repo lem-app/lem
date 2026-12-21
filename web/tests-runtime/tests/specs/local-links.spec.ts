@@ -8,7 +8,7 @@
 
 import { expect, test } from '../lib/fixtures.ts';
 import { addressWhole, ask, oneRow, pressArmed, shell } from '../lib/local-link.ts';
-import { RES, activateFrame, contentFrame, cpSaw, hostLog, hostPrint, open, resourceFrame, signIn, tab } from '../lib/rt.ts';
+import { RES, activateFrame, contentFrame, cpSaw, hostLog, hostPrint, needle, open, resourceFrame, signIn, tab } from '../lib/rt.ts';
 import { clickText } from '../lib/term-hook.ts';
 import { Finger, cellOf } from '../lib/touch.ts';
 
@@ -26,10 +26,16 @@ test('a pressed localhost link to a bare port opens the machine’s app for that
   await expect(ask(page)).toHaveCount(0);
 });
 
-// Tokens no other request carries, so the control plane's log can be searched for them.
-const PAGE = { path: '/setup-q7x', query: '?token=zq81', hash: '#step-kv3' };
-const NEEDLES = ['q7x', 'zq81', 'kv3'];
-const WHOLE = `localhost:8080${PAGE.path}${PAGE.query}${PAGE.hash}`;
+// Tokens no other request carries, new for each test, so what the control plane was told can be
+// searched for them.
+let PAGE = { path: '', query: '', hash: '' };
+let NEEDLES: string[] = [];
+let WHOLE = '';
+test.beforeEach(() => {
+  NEEDLES = [needle(), needle(), needle()];
+  PAGE = { path: `/setup-${NEEDLES[0]}`, query: `?token=${NEEDLES[1]}`, hash: `#step-${NEEDLES[2]}` };
+  WHOLE = `localhost:8080${PAGE.path}${PAGE.query}${PAGE.hash}`;
+});
 
 async function upstreamPaths(since: number): Promise<unknown[]> {
   return (await hostLog('upstream')).filter((l) => l.at >= since && l.app === RES.a1.id).map((l) => l.path);
