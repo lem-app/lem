@@ -130,9 +130,20 @@ export interface OperationOptions {
   // Nothing is sent after it aborts, so a document never goes under another sign-in's cookie.
   signal?: AbortSignal;
   timing?: OperationTiming;
-  // The page's clock; tests move it.
+  // The page's clock and its timers; tests move them.
   now?: () => number;
+  timers?: Timers;
 }
+
+export interface Timers {
+  set(fn: () => void, ms: number): unknown;
+  clear(t: unknown): void;
+}
+
+const TIMERS: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout> | undefined),
+};
 
 interface Prepared {
   b: OpBinding;
@@ -171,16 +182,16 @@ const REFUSED: OpError = {
 };
 
 // Rejects after ms: a step that never ends must not hold the next sending back.
-function within<T>(p: Promise<T>, ms: number): Promise<T> {
+function within<T>(p: Promise<T>, ms: number, timers: Timers): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('no response')), ms);
+    const t = timers.set(() => reject(new Error('no response')), ms);
     p.then(
       (v) => {
-        clearTimeout(t);
+        timers.clear(t);
         resolve(v);
       },
       (e: unknown) => {
-        clearTimeout(t);
+        timers.clear(t);
         reject(e instanceof Error ? e : new Error(String(e)));
       },
     );
@@ -194,7 +205,7 @@ export async function runOperation(
   machineId: string,
   doc: OperationDoc,
   onProgress?: (state: OperationReply['state']) => void,
-  { signal, timing = OPERATION_TIMING, now = Date.now }: OperationOptions = {},
+  { signal, timing = OPERATION_TIMING, now = Date.now, timers = TIMERS }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   if (signal?.aborted) throw new Error('the operation was cancelled');
   const maybe = operator.device;
@@ -212,12 +223,12 @@ export async function runOperation(
     let posted = false;
     let lastPost = 0;
     let quietMs = timing.resendMs;
-    let quiet: ReturnType<typeof setTimeout> | undefined;
-    let soon: ReturnType<typeof setTimeout> | undefined;
+    let quiet: unknown;
+    let soon: unknown;
     const offs: (() => void)[] = [];
     let answers: Promise<void> = Promise.resolve();
     let prepared: Prepared | null = null;
-    const deadline = setTimeout(() => {
+    const deadline = timers.set(() => {
       if (posted) {
         // Perhaps a secret the machine replaced: the next operation asks the machine again.
         void device.dropSecret(machineId).catch(() => {});
@@ -227,17 +238,17 @@ export async function runOperation(
     function finish(settle: () => void): void {
       if (done) return;
       done = true;
-      clearTimeout(deadline);
-      clearTimeout(quiet);
-      clearTimeout(soon);
+      timers.clear(deadline);
+      timers.clear(quiet);
+      timers.clear(soon);
       for (const off of offs) off();
       settle();
     }
     const fail = (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e))));
     function wait(): void {
-      clearTimeout(quiet);
+      timers.clear(quiet);
       if (done) return;
-      quiet = setTimeout(() => {
+      quiet = timers.set(() => {
         quietMs = Math.min(quietMs * 2, 2 * timing.resendMs);
         resend();
       }, quietMs);
@@ -248,7 +259,7 @@ export async function runOperation(
       if (p === null || done) return;
       lastPost = now();
       posted = true;
-      const { key } = await within(api.createOperation(p.body), timing.resendMs);
+      const { key } = await within(api.createOperation(p.body), timing.resendMs, timers);
       if (key !== doc.key) throw new Error('the control plane answered for another key');
     }
     function sent(): void {
@@ -278,7 +289,7 @@ export async function runOperation(
       }
       const early = lastPost + timing.minGapMs - now();
       if (!first && early > 0) {
-        soon ??= setTimeout(() => {
+        soon ??= timers.set(() => {
           soon = undefined;
           resend();
         }, early);
@@ -301,10 +312,10 @@ export async function runOperation(
       return new Promise<HeldSecret>((resolveSecret) => {
         const key = opKey();
         const asked: { priv: CryptoKey; epk: Uint8Array; to: ReplyTo }[] = [];
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timer: unknown;
         let got = false;
         let caughtUpSecret = false;
-        offs.push(() => clearTimeout(timer));
+        offs.push(() => timers.clear(timer));
         offs.push(
           signaling.onSecret(key, (m: SecretResult) => {
             if (m.machine_id !== machineId || done || got) return;
@@ -317,7 +328,7 @@ export async function runOperation(
                   if (max === null || done || got || caughtUpSecret) continue;
                   caughtUpSecret = true;
                   await device.countPast(machineId, max);
-                  clearTimeout(timer);
+                  timers.clear(timer);
                   void ask(false);
                   return;
                 }
@@ -333,7 +344,7 @@ export async function runOperation(
                 ).catch(() => null);
                 if (k === null || done || got) continue;
                 got = true;
-                clearTimeout(timer);
+                timers.clear(timer);
                 resolveSecret({ key: k, epoch: m.epoch });
                 return;
               }
@@ -342,7 +353,7 @@ export async function runOperation(
         );
         async function ask(first: boolean): Promise<void> {
           if (done || got) return;
-          timer = setTimeout(() => void ask(false), timing.resendMs);
+          timer = timers.set(() => void ask(false), timing.resendMs);
           try {
             const { priv, epk } = await secretKeyPair();
             const proof = await device.proveSecret(sb, epk);
@@ -351,6 +362,7 @@ export async function runOperation(
             await within(
               api.createSecret({ machine_id: machineId, key, epk: encodeBase64Url(epk), ...proof }),
               timing.resendMs,
+              timers,
             );
           } catch (e) {
             refused(e, first);
