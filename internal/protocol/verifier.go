@@ -4,6 +4,7 @@
 package protocol
 
 import (
+	"crypto/ecdh"
 	"crypto/subtle"
 	"encoding/json"
 	"sync"
@@ -25,6 +26,8 @@ type ResourceExists func(ref Ref) bool
 // Called with no lock of the verifier's held.
 type OpCounters interface {
 	TakeCounter(d DeviceID, c uint64) bool
+	// The counter as it stands for d; zero for a browser that took none.
+	CounterNow(d DeviceID) OpCounter
 }
 
 // The requests this machine took, by the proof that sent them: one sent again is answered as it
@@ -34,7 +37,32 @@ type OpReplies interface {
 }
 
 // The same request, proof and counter as one this machine took: its answer is the one it gave.
-var ErrRepeat = &RejectError{Reason: ReasonReplay, Detail: "a request this machine took already"}
+var ErrRepeat error = repeatError{}
+
+type repeatError struct{}
+
+func (repeatError) Error() string { return "protocol: a request this machine took already" }
+
+// A counter below this machine's window, from a browser on the roster whose proof verified: no
+// later counter of its own can be taken until it counts past Max. Nothing was taken and nothing
+// runs; the browser is told Max under the machine's signature, which tells it nothing its own key
+// could not have learnt, and a host can neither forge it nor make it run anything.
+type CounterBehind struct {
+	Max uint64
+}
+
+func (e *CounterBehind) Error() string {
+	return "protocol: the operation counter is below this machine's window"
+}
+
+// The refusal of a counter not taken: CounterBehind when it is below the window, so the browser
+// can catch up; a replay otherwise.
+func (v *PermitVerifier) counterRefused(d DeviceID, c uint64) error {
+	if now := v.cfg.Counters.CounterNow(d); now.Behind(c) {
+		return &CounterBehind{Max: now.Max}
+	}
+	return reject(ReasonReplay, "the operation counter was used or is too old")
+}
 
 // How far ahead of this machine's clock a browser may set an operation's end: past it, one of the
 // two clocks is wrong, and the person is told so rather than given a window the host could use.
@@ -388,6 +416,10 @@ func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) 
 	if len(epk) != SecretKeyLen {
 		return reject(ReasonSize, "the key asked with is not a P-256 public key")
 	}
+	// A point off the curve is refused before anything is weighed, not only when sealing to it.
+	if _, err := ecdh.P256().NewPublicKey(epk); err != nil {
+		return reject(ReasonOperation, "the key asked with is not a point on P-256")
+	}
 	if _, ok := v.cfg.Devices.RosterHead(); !ok {
 		return reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
 	}
@@ -413,7 +445,7 @@ func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) 
 		return rerr
 	}
 	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
-		return reject(ReasonReplay, "the counter was used or is too old")
+		return v.counterRefused(ev.Device, ev.Counter)
 	}
 	return nil
 }
@@ -454,7 +486,7 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	}
 	// Taken, and on disk, before anything runs: a counter is good once, across restarts too.
 	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
-		return VerifiedOperation{}, reject(ReasonReplay, "the operation counter was used or is too old")
+		return VerifiedOperation{}, v.counterRefused(ev.Device, ev.Counter)
 	}
 	opened := func(r *RejectError) (VerifiedOperation, error) {
 		r.Opened = true

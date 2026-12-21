@@ -303,3 +303,10 @@ func (w OpCounter) Take(c uint64) (OpCounter, bool) {
 	w.Window |= 1 << d
 	return w, true
 }
+
+// Whether c is below the window, so that no later counter at or under it can ever be taken: a
+// browser whose count went back, from a profile restored from a backup, needs to be told where
+// the machine's is to operate again.
+func (w OpCounter) Behind(c uint64) bool {
+	return c < w.Max && w.Max-c >= OpCounterWindow
+}

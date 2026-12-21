@@ -25,6 +25,7 @@ import (
 const (
 	DomainSecretRequest = "lem-secret-request-v1"
 	DomainSecretReply   = "lem-secret-reply-v1"
+	DomainSecretBehind  = "lem-secret-behind-v1"
 	secretInfo          = "lem-secret-v1"
 
 	// The uncompressed P-256 public key the browser asks with.
@@ -195,6 +196,36 @@ func (m SecretReply) Encode() ([]byte, error) {
 }
 
 func (m SecretReply) Verify(machineKey, sig []byte) bool {
+	if len(machineKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
+		return false
+	}
+	msg, err := m.Encode()
+	return err == nil && ed25519.Verify(machineKey, msg, sig)
+}
+
+// What the machine signs when a request for its secret came with a counter below its window: the
+// request it answers, the proof that sent it, and the machine's count for that browser, past
+// which the browser counts from then on. Nothing sealed: there is nothing to read.
+type SecretBehind struct {
+	SecretBinding
+	Key     [SecretKeyLen]byte
+	Device  DeviceID
+	Counter uint64
+	Max     uint64
+}
+
+func (m SecretBehind) Encode() ([]byte, error) {
+	b, err := m.SecretBinding.encode(appendDomain(make([]byte, 0, 256), DomainSecretBehind))
+	if err != nil {
+		return nil, err
+	}
+	b = append(b, m.Key[:]...)
+	b = append(b, m.Device[:]...)
+	b = binary.BigEndian.AppendUint64(b, m.Counter)
+	return binary.BigEndian.AppendUint64(b, m.Max), nil
+}
+
+func (m SecretBehind) Verify(machineKey, sig []byte) bool {
 	if len(machineKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
 		return false
 	}

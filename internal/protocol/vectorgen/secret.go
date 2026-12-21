@@ -48,6 +48,12 @@ type secretCase struct {
 	ReplySig     string `json:"reply_sig_hex"`
 
 	Refused []secretRefuse `json:"refused"`
+
+	// A request whose counter was below the machine's window: the machine's count, and its
+	// signature over "lem-secret-behind-v1" ‖ 0x00 ‖ binding ‖ epk ‖ dk ‖ u64 ctr ‖ u64 ctr_max.
+	BehindMax     uint64 `json:"behind_ctr_max"`
+	BehindMessage string `json:"behind_message_hex"`
+	BehindSig     string `json:"behind_sig_hex"`
 }
 
 type secretRefuse struct {
@@ -111,6 +117,10 @@ func secretVectors(dev deviceKeyCase, head [32]byte) (*secretCase, error) {
 	rmsg := replyMsg(epoch, sealed)
 	rsig := ed25519.Sign(deviceKey.priv, rmsg)
 
+	const behind = 900
+	bmsg := cat(dTag("lem-secret-behind-v1"), binding, epk, dev.dk[:], binary.BigEndian.AppendUint64(nil, ctr), binary.BigEndian.AppendUint64(nil, behind))
+	bsig := ed25519.Sign(deviceKey.priv, bmsg)
+
 	asOlder, err := sealWith(u32(epoch - 1))
 	if err != nil {
 		return nil, err
@@ -124,6 +134,7 @@ func secretVectors(dev deviceKeyCase, head [32]byte) (*secretCase, error) {
 		Counter: ctr, ProofMessage: hx(pmsg), ProofSig: hx(psig),
 		MachineD: hx(machine.Bytes()), MachineEPK: hx(mepk), Info: hx(info), Key: hx(key), Nonce: hx(nonce), Sealed: b64(sealed),
 		ReplyMessage: hx(rmsg), MachinePub: deviceKey.Pub, ReplySig: hx(rsig),
+		BehindMax: behind, BehindMessage: hx(bmsg), BehindSig: hx(bsig),
 		Refused: []secretRefuse{
 			{ID: "sealed-bit", Note: "any changed byte of the ciphertext", Flip: 100},
 			{ID: "machine-key-bit", Note: "the machine's one-time key is in the derivation", Flip: 10},

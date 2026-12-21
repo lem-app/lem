@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -421,7 +422,8 @@ func TestOperationCounter(t *testing.T) {
 	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev); reasonOf(err) != string(ReasonReplay) {
 		t.Fatalf("a counter replayed after a restart: %v", err)
 	}
-	// Held back and sent late, past the window: refused, like a drop.
+	// Held back and sent late, past the window: refused, like a drop, and nothing runs; the browser
+	// that sent it, if it still waits, is told the machine's count, signed for that request alone.
 	late := o.seal(t, o.createDoc("K2", "/home/lem/src"))
 	lateEv := o.proof(o.h.dev, o.b, late, 6)
 	for c := uint64(7); c < 7+OpCounterWindow; c++ {
@@ -430,7 +432,8 @@ func TestOperationCounter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K2", late), late, lateEv); reasonOf(err) != string(ReasonReplay) {
+	var behind *CounterBehind
+	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K2", late), late, lateEv); !errors.As(err, &behind) || behind.Max != 6+OpCounterWindow {
 		t.Fatalf("a request held back past the window: %v", err)
 	}
 	// A proof that does not verify takes no counter: the host cannot burn a browser's next one.

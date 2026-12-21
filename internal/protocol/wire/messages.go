@@ -252,6 +252,7 @@ type OperationReply struct {
 	Target    *Ref          `json:"target,omitempty"`
 	Error     *OpError      `json:"error,omitempty"`
 	Discovery *AppDiscovery `json:"discovery,omitempty"`
+	CtrMax    uint64        `json:"ctr_max,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -409,6 +410,7 @@ type SecretResult struct {
 	Sealed    string `json:"sealed,omitempty"`
 	Epoch     uint32 `json:"epoch,omitempty"`
 	Sig       string `json:"sig,omitempty"`
+	CtrMax    uint64 `json:"ctr_max,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 }
 
@@ -416,8 +418,9 @@ type BrowserSecretResult struct {
 	Envelope
 	MachineID string `json:"machine_id"`
 	Key       string `json:"key"`
-	Sealed    string `json:"sealed"`
-	Epoch     uint32 `json:"epoch"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	CtrMax    uint64 `json:"ctr_max,omitempty"`
 	Sig       string `json:"sig"`
 }
 

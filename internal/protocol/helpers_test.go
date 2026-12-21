@@ -136,6 +136,12 @@ type memCounters struct {
 
 func newMemCounters() *memCounters { return &memCounters{m: map[DeviceID]OpCounter{}} }
 
+func (c *memCounters) CounterNow(d DeviceID) OpCounter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[d]
+}
+
 func (c *memCounters) TakeCounter(d DeviceID, n uint64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
