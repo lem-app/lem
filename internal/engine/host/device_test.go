@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -175,9 +176,11 @@ func TestUnusableRosterAdmitsNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The trust file is read again when its time, size or inode moves: a write within the clock's
-	// step of the last could look like no change.
-	// wait-ok: the file's time must move past the last read's.
-	time.Sleep(50 * time.Millisecond)
+	// step of the last could look like no change, so its time is moved on outright.
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(h.dir.Path(), devstate.TrustFile), later, later); err != nil {
+		t.Fatal(err)
+	}
 	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA}))
 }
 
