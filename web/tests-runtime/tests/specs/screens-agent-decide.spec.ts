@@ -13,7 +13,7 @@ test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
 
 const OUT = './results/screens/preview';
-const SIZES = [['desktop', 1280, 800, false], ['phone', 390, 844, true], ['small', 320, 640, true]] as const;
+const SIZES = [['desktop', 1280, 800, false], ['phone', 390, 844, true], ['small', 320, 640, true], ['terminal-look', 390, 844, true]] as const;
 const CARDS: [string, Event][] = [
   ['command', { kind: 'approval', id: 'p1', at: 1, tool: 't1', name: 'Bash', input: { command: 'npm run build && npm test -- --coverage', description: 'Build and test' }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['long', { kind: 'approval', id: 'p2', at: 1, tool: 't2', name: 'Bash', input: { command: Array.from({ length: 60 }, (_, i) => `rm -rf build/part-${i}`).join('\n') }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
@@ -30,6 +30,7 @@ for (const [size, width, height, phone] of SIZES) {
     test.use({ viewport: { width, height }, isMobile: phone, hasTouch: phone, deviceScaleFactor: 2 });
 
     test(`what the agent asks, ${size}`, async ({ page }) => {
+      if (size === 'terminal-look') await page.addInitScript(() => localStorage.setItem('lem.terminal.look.v1', JSON.stringify({ theme: 'lem-dark', agent: { theme: 'terminal', size: 14, mono: false } })));
       await agent.can('send', 'queue', 'interrupt', 'decide');
       await agent.session();
       await agent.say(user('u1', 'Fix the flaky login test'), state('busy'));

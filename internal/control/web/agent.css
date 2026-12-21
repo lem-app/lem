@@ -236,7 +236,7 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent-box { --
 body[data-agent-look="light"] .lem-agent-decide { --card-fill: #f6f4ee; }
 .lem-agent-decide[hidden] { display: none; }
 .lem-agent-decide-card {
-    display: flex; flex-direction: column; min-height: 0; margin-top: 8px; padding: 14px; border: 1px solid var(--ag-control); border-radius: 14px;
+    display: flex; flex-direction: column; min-height: 0; margin: 8px 0 0; padding: 14px; border: 1px solid var(--ag-control); border-radius: 14px;
     background: var(--card);
 }
 /* The answer stays in reach however long what is asked: what is above it scrolls. */
@@ -248,8 +248,8 @@ body[data-agent-look="light"] .lem-agent-decide { --card-fill: #f6f4ee; }
 .lem-agent-decide-body > .lem-agent-decide-options + * { margin-top: 18px; }
 .lem-agent-decide-row { flex: none; display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .lem-agent-decide-row button {
-    min-width: 0; min-height: 36px; padding: 4px 14px; border: 1px solid var(--ag-edge); border-radius: 8px; background: none;
-    font-weight: 600 !important; line-height: 1.25 !important;
+    min-height: 36px; padding: 4px 14px; border: 1px solid var(--ag-edge); border-radius: 8px; background: none;
+    font-weight: 600 !important; line-height: 1.25 !important; overflow-wrap: normal;
 }
 .lem-agent-decide-row .lem-agent-allow { border-color: var(--ag-fg); background: var(--ag-fg); color: var(--card); }
 .lem-agent-decide-row button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
