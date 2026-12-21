@@ -435,21 +435,27 @@ lem install.sh: the verified release stays in $LIB/.staging-X until the next lem
 
   # A sleep without fractional seconds (some old systems): the spinner
   # pauses whole seconds, still stopped at once, so no step waits for it.
+  # Each whole pause here lasts 120 s: a step that waited for one could not
+  # end the run inside 30 s, and a pause killed at once leaves no sleep.
   mkdir -p "$TOOLS/nofrac"
-  printf '#!/bin/sh\ncase "$1" in *.*) echo "sleep: invalid time interval $1" >&2; exit 1 ;; esac\nexec /bin/sleep "$@"\n' >"$TOOLS/nofrac/sleep"
+  printf '#!/bin/sh\ncase "$1" in *.*) echo "sleep: invalid time interval $1" >&2; exit 1 ;; esac\nexec /bin/sleep 120\n' >"$TOOLS/nofrac/sleep"
   chmod 0755 "$TOOLS/nofrac" "$TOOLS/nofrac/sleep"
-  local t0 t1 t2
-  t0=$EPOCHREALTIME
-  run_tty LEM_DOWNLOAD_URL="$URL/v0.1.0"
-  t1=$EPOCHREALTIME
+  local t0 s_without
+  t0=$SECONDS
   run_tty PATH="$TOOLS/nofrac:/usr/local/bin:/usr/bin:/bin" LEM_DOWNLOAD_URL="$URL/v0.1.0"
-  t2=$EPOCHREALTIME
+  s_without=$((SECONDS - t0))
   cut_at '▸'
-  local ms_with ms_without
-  ms_with=$(((${t1/./} - ${t0/./}) / 1000)) ms_without=$(((${t2/./} - ${t1/./}) / 1000))
   check "install.sh at a terminal, a sleep without fractions: drawn the same" drawn
-  check "install.sh at a terminal, ... and not slower (${ms_without} ms, ${ms_with} ms with fractions)" \
-    test "$ms_without" -lt "$((ms_with + 800))"
+  check "install.sh at a terminal, ... no step waits for the spinner's pause (${s_without} s, under 30)" \
+    test "$s_without" -lt 30
+  no_pause() { # a killed pause may take a moment to be reaped; a waiting one stays 120 s
+    for _ in $(seq 1 10); do
+      pgrep -u "$U" -x sleep >/dev/null || return 0
+      sleep 0.5
+    done
+    return 1
+  }
+  check "install.sh at a terminal, ... no pause left running" no_pause
 
   # The script killed while a spinner turns (kill -9, or Ctrl-\, which has
   # no trap): the painter finds it gone and shows the cursor again. The
