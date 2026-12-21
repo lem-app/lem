@@ -609,12 +609,19 @@ export type FrameIn =
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
-// A link to the machine itself the user pressed in a terminal frame: port and app path only.
+// A link to the machine itself the user pressed in a terminal frame: port, app path and fragment only.
 export interface FrameLink {
   v: 1;
   t: 'link';
   port: number;
   path?: string;
+  hash?: string;
+}
+
+// A page of an app: its path and query (app_path), and its fragment (app_hash).
+export interface AppPage {
+  path: string;
+  hash?: string;
 }
 
 // A terminal frame's speed figures, in whole milliseconds: durations only, kept in the frame's
@@ -671,6 +678,7 @@ export type FrameInit =
       resource_id: string;
       upstream: { port: number; family: Family };
       path?: string;
+      hash?: string;
     };
 
 // How this browser draws terminals (schema type term_look).
@@ -724,6 +732,7 @@ export type FrameOut =
   | { v: 1; t: 'agent_others'; on: boolean }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }
   | { v: 1; t: 'agent_unpush'; endpoint: string }
+  | { v: 1; t: 'go'; path: string; hash?: string }
   | { v: 1; t: 'agent_layout'; layout: AgentLayout }
   | {
       v: 1;

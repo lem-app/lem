@@ -133,13 +133,9 @@ func setup(t *testing.T) {
 var linkOnce sync.Once
 
 // A machine admits only the browsers on the roster it was pinned to: the machines the enroll
-// phase or setup added with alice's browser of the run are pinned; any other (a topology kept
-// from another run) is linked here. The bundle's world has no harness to run lem approve, and
-// its tests open no connection.
+// phase added with alice's browser of the run are in its pins file; any other is linked here, as
+// in a lane without that phase (the bundle's world among them: its harness runs lem approve).
 func linkMachines(t *testing.T) string {
-	if os.Getenv("LEM_E2E_BUNDLE") != "" {
-		return ""
-	}
 	rows, err := top.LoadPins()
 	if err != nil {
 		return err.Error()

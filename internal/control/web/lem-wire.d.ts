@@ -19,7 +19,9 @@ export declare function validateText(contract: WireContract, channel: string, na
 export declare function validateType(contract: WireContract, typeName: string, value: unknown): string;
 export declare function validateFrameMessage(value: unknown): string;
 export declare function sanitizeText(s: string, maxBytes: number): string;
-export declare function appFirstPath(path: string | undefined, origin: string): string;
+export declare function appFirstPath(path: string | undefined, origin: string, hash?: string): string;
+export declare function appTarget(path: string, hash: string | undefined, origin: string): string | null;
+export declare function appHashError(s: string): string | null;
 export declare function appPathError(s: string): string | null;
 
 export interface ExpectedSender {

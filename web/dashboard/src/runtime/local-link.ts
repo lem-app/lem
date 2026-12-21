@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// A terminal's link to its own machine (term.js localLink): the frame says only a port and a path.
+// A terminal's link to its own machine (term.js localLink): the frame says only a port, a path and a
+// fragment.
 // The dashboard decides the rest: an app of that machine with that port opens; none, and it asks
 // before it makes one. The text of a link is a program's, so making an app is never its choice.
 
-import type { AppItem } from '@/api/types';
+import type { AppItem, AppPage, FrameLink } from '@/api/types';
 import type { InventoryEntry } from '@/lib/inventory';
 
 export const LINK_RATE_MS = 1000;
@@ -52,7 +53,19 @@ export function appOnPort(
   return apps.find((e) => e.machine.machine_id === machineId && e.item.upstream.port === port)?.item;
 }
 
+// The page a link names, when it names more than the app's front page: its path (/ when it has
+// none) and fragment. Undefined for a bare port, which opens as ever.
+export function linkPage(m: Pick<FrameLink, 'path' | 'hash'>): AppPage | undefined {
+  if (m.path === undefined && m.hash === undefined) return undefined;
+  return { path: m.path ?? '/', ...(m.hash === undefined ? {} : { hash: m.hash }) };
+}
+
+// The whole address the app is asked for, as the link named it on the machine.
+export function linkAddress(port: number, page: AppPage | undefined): string {
+  return `localhost:${port}${page?.path ?? '/'}${page?.hash ?? ''}`;
+}
+
 // For one at the machine itself: the link as it was, on this device.
-export function hereHref(port: number, path: string | undefined): string {
-  return `http://localhost:${port}${path ?? '/'}`;
+export function hereHref(port: number, page: AppPage | undefined): string {
+  return `http://${linkAddress(port, page)}`;
 }

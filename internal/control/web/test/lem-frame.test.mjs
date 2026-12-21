@@ -947,29 +947,93 @@ test('the tab origin is computed from the frame\'s own host, at its own port, on
 
 const appInit = (path) => ({ ...initFor('base-app', 'app'), ...(path === undefined ? {} : { path }) });
 
-test('init.path is taken only from the tab shell, never from D', async () => {
+test('init.path and hash are taken from the parent init came from, D or the tab shell', async () => {
     const tab = tabOf('base-app');
     const fromTab = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
-    fromTab.send(appInit('/media/1?t=30'), { origin: tab });
+    fromTab.send({ ...appInit('/media/1?t=30'), hash: '#at-12' }, { origin: tab });
     await settle();
     assert.equal(fromTab.frame.state, 'ready');
     assert.equal(fromTab.frame.init.path, '/media/1?t=30');
+    assert.equal(fromTab.frame.init.hash, '#at-12');
     for (const config of [CONFIG, TAB_CONFIG]) {
         const fromD = setup({ kind: 'app', host: byId('base-app').host, config });
-        fromD.send(appInit('/media/1'));
-        fromD.send({ v: 1, t: 'prepare' });
+        fromD.send({ ...appInit('/media/1'), hash: '#x' });
         await settle();
-        assert.equal(fromD.frame.state, 'waiting', `${config.ownTab}: a path from D`);
-        assert.ok(!fromD.types().includes('fp'));
-        fromD.send(appInit());
-        await settle();
-        assert.equal(fromD.frame.state, 'ready');
-        assert.equal(fromD.frame.init.path, undefined);
+        assert.equal(fromD.frame.state, 'ready', `${config.ownTab}: a path from D`);
+        assert.equal(fromD.frame.init.path, '/media/1');
+        assert.equal(fromD.frame.init.hash, '#x');
     }
-    const plain = setup({ kind: 'app', host: byId('base-app').host, config: TAB_CONFIG });
-    plain.send(appInit());
+});
+
+test('a reserved, spaced or over-long init.hash leaves the frame waiting (the schema refuses it)', async () => {
+    for (const hash of ['x', '#', '#a b', '#a\nb', `#${'a'.repeat(512)}`, '#\u00e9']) {
+        const s = setup({ kind: 'app', host: byId('base-app').host });
+        s.send({ ...appInit('/x'), hash });
+        s.send({ v: 1, t: 'prepare' });
+        await settle();
+        assert.equal(s.frame.state, 'waiting', JSON.stringify(hash));
+    }
+});
+
+// go: D moves an open app's content frame, after the user's click on its question.
+function goFrame({ config = CONFIG, initOrigin = CP } = {}) {
+    const went = [];
+    const s = setup({ kind: 'app', host: byId('base-app').host, config, hooks: { onGo: (path, hash) => went.push({ path, hash }) } });
+    return { ...s, went, init: async () => { s.send(appInit(), { origin: initOrigin }); await settle(); } };
+}
+
+test('go from the parent init came from, after init, reaches the app frame with its path and hash', async () => {
+    const g = goFrame();
+    await g.init();
+    g.send({ v: 1, t: 'go', path: '/admin?tab=2', hash: '#users' });
+    g.send({ v: 1, t: 'go', path: '/' });
     await settle();
-    assert.equal(plain.frame.state, 'ready');
+    assert.deepEqual(g.went, [{ path: '/admin?tab=2', hash: '#users' }, { path: '/', hash: undefined }]);
+});
+
+test('go before init, from another origin, from another window or to a terminal is dropped', async () => {
+    const before = goFrame();
+    before.send({ v: 1, t: 'go', path: '/admin' });
+    await settle();
+    await before.init();
+    await settle();
+    assert.deepEqual(before.went, [], 'before init');
+
+    const g = goFrame();
+    await g.init();
+    // The content frame's own script: its window is not the parent.
+    g.send({ v: 1, t: 'go', path: '/admin' }, { source: { postMessage() {} } });
+    g.send({ v: 1, t: 'go', path: '/admin' }, { origin: 'https://evil.test' });
+    g.send({ v: 1, t: 'go', path: '/admin' }, { origin: `https://${byId('base-app').host}` });
+    await settle();
+    assert.deepEqual(g.went, [], 'not the accepted parent');
+
+    // Init from D: the tab shell's origin, though admitted before init, is not the parent now.
+    const tabbed = goFrame({ config: TAB_CONFIG });
+    await tabbed.init();
+    tabbed.send({ v: 1, t: 'go', path: '/admin' }, { origin: tabOf('base-app') });
+    await settle();
+    assert.deepEqual(tabbed.went, [], 'the other admitted origin');
+
+    const went = [];
+    const t = setup({ hooks: { onGo: (p) => went.push(p) } });
+    t.send(initFor('terminal'));
+    await settle();
+    t.send({ v: 1, t: 'go', path: '/admin' });
+    await settle();
+    assert.deepEqual(went, [], 'a terminal');
+});
+
+test('go with a reserved, dotted, over-long path or a bad hash is dropped (the schema refuses it)', async () => {
+    const g = goFrame();
+    await g.init();
+    for (const path of ['/__bb/start', '/__BB/clear', '/__lem/tab/land', '/__bitbang__/label-sw.js', '/x/../__bb/start',
+        '/x/%2e%2E/__bb', '//evil.test/x', 'https://evil.test/', '/x#y', `/${'a'.repeat(2048)}`]) {
+        g.send({ v: 1, t: 'go', path });
+    }
+    for (const hash of ['x', '#', '#a b', `#${'a'.repeat(512)}`]) g.send({ v: 1, t: 'go', path: '/', hash });
+    await settle();
+    assert.deepEqual(g.went, []);
 });
 
 test('a reserved, dotted, fragment or foreign init.path leaves the frame waiting (the schema refuses it)', async () => {

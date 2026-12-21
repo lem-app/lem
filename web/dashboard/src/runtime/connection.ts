@@ -151,6 +151,8 @@ export interface ConnectionDeps {
   // Whether this device chose the new terminal renderer, read as each frame starts.
   rows?: () => boolean;
   path?: string;
+  // The first page's fragment, only with path.
+  hash?: string;
   // The frame is asked whether it still runs, and loaded again when it is silent. For a pane of
   // the dashboard: a resource's own tab has no words for it.
   liveness?: true;
@@ -308,6 +310,7 @@ export class ResourceConnection {
   private prepared: Promise<string> | null = null;
   private initPosted = false;
   private path: string | undefined;
+  private hash: string | undefined;
   private attempt: Attempt | null = null;
   private generation = 0;
   private closed = false;
@@ -341,6 +344,7 @@ export class ResourceConnection {
     this.d = d;
     this.key = resourceKey(d.machineId, d.resource.ref.id);
     this.path = d.path;
+    this.hash = d.path === undefined ? undefined : d.hash;
     this.snap = {
       status: 'loading',
       path: null,
@@ -492,8 +496,11 @@ export class ResourceConnection {
   private initMessage(): FrameInit {
     const r = this.d.resource;
     if (r.ref.kind === 'app' && 'upstream' in r) {
+      // The first init's alone: a frame loaded again opens the app at /.
       const path = this.path;
+      const hash = this.hash;
       this.path = undefined;
+      this.hash = undefined;
       return {
         v: 1,
         t: 'init',
@@ -503,6 +510,7 @@ export class ResourceConnection {
         resource_id: r.ref.id,
         upstream: { port: r.upstream.port, family: r.upstream.family },
         ...(path === undefined ? {} : { path }),
+        ...(path === undefined || hash === undefined ? {} : { hash }),
       };
     }
     const scroll = touchScrollByVersion(this.d.engineVersion);

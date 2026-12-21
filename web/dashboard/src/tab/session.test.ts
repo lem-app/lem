@@ -671,7 +671,19 @@ describe("the frame's origin", () => {
       copy: 'off' as const,
     };
     expect(pathFits(m, '/d/1?x=2')).toBe(true);
-    for (const bad of ['/a/../b', '/__lem/x', '/__BB', '/%2e%2e/x', '//evil.test/', '/a b', '/a#b'])
+    // A fragment after the path, held to app_hash.
+    expect(pathFits(m, '/d/1?x=2#panel')).toBe(true);
+    for (const bad of [
+      '/a/../b',
+      '/__lem/x',
+      '/__BB',
+      '/%2e%2e/x',
+      '//evil.test/',
+      '/a b',
+      '/a#',
+      '/a#b c',
+      `/a#${'b'.repeat(512)}`,
+    ])
       expect(pathFits(m, bad), bad).toBe(false);
     expect(pathFits({ ...m, kind: 'terminal', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA' }, '/x')).toBe(
       false,

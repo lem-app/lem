@@ -906,6 +906,11 @@ func TestBundleRestored(t *testing.T) {
 		}
 	})
 	t.Run("epochs", func(t *testing.T) {
+		// Machine a approved this browser in the main run, and keeps that past a restore of the
+		// control plane: its key is the one the main run pinned.
+		if _, err := top.LoadPins(); err != nil {
+			t.Fatal(err)
+		}
 		Eventually(t, 2*time.Minute, "machine a online after the restore", func() bool {
 			for _, m := range b.Machines() {
 				if m.MachineID == w.Machines["a"] {

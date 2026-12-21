@@ -236,7 +236,9 @@ test('a reserved, fragment, dotted or foreign init.path from the tab shell opens
   expect((await hostLog('upstream')).filter((l) => l.at >= t0 && l.app === RES.a1.id), 'a refused path reached the app').toEqual([]);
 });
 
-test('init.path is the tab shell\'s alone: from the dashboard it is refused', async ({ page }) => {
+// A pressed link's page reaches a new pane in its first init, after the user's click in the
+// dashboard's own bar: the frame takes init.path from its parent, the dashboard, too.
+test('init.path from the dashboard, the frame\'s parent, is taken', async ({ page }) => {
   await signIn(page);
   await setGlobalHooks(['own-tab']);
   const a1 = await originOf(RES.a1);
@@ -255,13 +257,13 @@ test('init.path is the tab shell\'s alone: from the dashboard it is refused', as
       for (let i = 0; i < 100 && !said.includes('ready'); i++) await wait(100);
       f.contentWindow?.postMessage(init, origin);
       f.contentWindow?.postMessage({ v: 1, t: 'prepare' }, origin);
-      await wait(3000);
+      for (let i = 0; i < 100 && !said.includes('fp'); i++) await wait(100);
       f.remove();
       return said;
     },
     { origin: a1, init: initOf(RES.a1, { path: '/whoami?ot12b' }) },
   );
-  expect(got, 'the frame took init.path from the dashboard').toEqual(['ready']);
+  expect(got, 'the frame refused init.path from the dashboard').toContain('fp');
 });
 
 test('own tabs on, an app or terminal URL opened top-level still gets the refusal page', async ({ page, context }) => {

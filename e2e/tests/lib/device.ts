@@ -79,12 +79,15 @@ export async function seedContext(context: BrowserContext, { again = false } = {
   if (seeded.has(context) && !again) return;
   seeded.add(context);
   const users = knownUsers();
-  // One browser per user: a second way into an account (alice-gh is alice's user) is the same
-  // person, whose machines are pinned to the browser that signed in first.
-  const taken = new Set<string>();
-  const ids = Object.entries(users)
-    .filter(([person, user]) => SEEDS[person] !== undefined && !taken.has(user) && taken.add(user))
-    .map(([person, user]) => ({ user, seed: SEEDS[person] as Seed }));
+  // One browser per user: two people who are one user (alice-gh, once Alice connects her GitHub
+  // account) are the browser of the one first in SEEDS. Writing both would leave the user's record
+  // to whichever came last, and its roster would be no machine's.
+  const byUser = new Map<string, Seed>();
+  for (const person of Object.keys(SEEDS)) {
+    const user = users[person];
+    if (user !== undefined && !byUser.has(user)) byUser.set(user, SEEDS[person] as Seed);
+  }
+  const ids = [...byUser].map(([user, seed]) => ({ user, seed }));
   if (ids.length === 0) return;
   const pins = knownPins();
   const page = await context.newPage();
