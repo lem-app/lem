@@ -262,7 +262,7 @@ body[data-agent-look="light"] .lem-agent-decide { --card-fill: #f6f4ee; }
 }
 .lem-agent-decide-options > :first-child { border-radius: 9px 9px 0 0; }
 .lem-agent-decide-options > :last-child { border-radius: 0 0 9px 9px; }
-.lem-agent-decide-options > * + * { border-top: 1px solid var(--ag-edge); }
+.lem-agent-decide-options > :not(:first-child) { border-top: 1px solid var(--ag-edge); }
 .lem-agent-option > span { display: block; unicode-bidi: plaintext; }
 .lem-agent-option-name { font-weight: 600; }
 .lem-agent-option-about { color: var(--ag-mute); font-size: calc(var(--ag-size) - 1px); }
