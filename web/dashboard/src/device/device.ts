@@ -104,6 +104,17 @@ export class AlreadySetUp extends Error {
   }
 }
 
+// A machine's hello this browser does not pin: its key is pinned already under another machine id
+// ('taken'), or the machine id holds another key and the person did not start a link of that very
+// machine ('pinned'). A hello names its machine id itself, so neither is taken on its word.
+export class PinRefused extends Error {
+  constructor(readonly why: 'taken' | 'pinned') {
+    super(
+      why === 'taken' ? 'that key is pinned as another machine' : 'that machine is pinned to another key',
+    );
+  }
+}
+
 // What a connection needs of this browser.
 export interface ConnectionDevice {
   pin(machineId: string): Promise<MachinePin | null>;
@@ -418,6 +429,20 @@ export class Device implements ConnectionDevice {
       return undefined;
     }
     return this.pinned.get(machineId) ?? null;
+  }
+
+  // The link ceremony's pin. relink: the person started linking this very machine again, from its
+  // own pane or page: only then does its pin change to another key. Under the roster lock, so two
+  // tabs' ceremonies are judged one after the other.
+  async pinMachine(machineId: string, pin: MachinePin, opts: { relink: boolean }): Promise<void> {
+    await this.underLock(async () => {
+      const pins = await this.store.pins(this.userId);
+      for (const [id, p] of pins) if (id !== machineId && p.pub === pin.pub) throw new PinRefused('taken');
+      const had = pins.get(machineId);
+      const changed = had !== undefined && (had.pub !== pin.pub || had.key_version !== pin.key_version);
+      if (changed && !opts.relink) throw new PinRefused('pinned');
+      await this.setPin(machineId, pin);
+    });
   }
 
   async setPin(machineId: string, pin: MachinePin): Promise<void> {

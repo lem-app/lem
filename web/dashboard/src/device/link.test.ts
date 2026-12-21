@@ -3,7 +3,12 @@
 
 // @vitest-environment node
 
-import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-protocol.js';
+import {
+  decodeBase64Url,
+  encodeBase64Url,
+  encodeStr16,
+  humanFingerprint,
+} from '@lem/runtime/lem-protocol.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError } from '@/api/client';
 import type { LinkHello } from '@/api/types';
@@ -302,6 +307,61 @@ describe('LinkFlow: linking a machine from this page', () => {
     expect(h.flow.snapshot).toEqual({ s: 'elsewhere', hostname: L.hostname });
     expect(h.store.pinned.size).toBe(0);
     expect(h.replies).toHaveLength(0);
+  });
+
+  // The hello's machine id is its own word: a machine whose roster row the host relabelled, or
+  // that lies, answers as X.
+  const X = L.machine.machine_id;
+  const C = 'm_01JDX5Q0Z8K3M4N5P6R7S8T9CC';
+  const XPIN = { pub: encodeBase64Url(new Uint8Array(32).fill(5)), key_version: 1, hostname: 'x-box' };
+  const helloPin = { pub: b64(L.machine.pub_hex), key_version: L.machine.key_version, hostname: L.hostname };
+
+  it("a hello naming X, which this browser pinned to another key, on a line not made for X: refused with the key's fingerprint, X's pin kept, no reply", async () => {
+    const h = harness(goodHello);
+    h.store.pinned.set('u_1', new Map([[X, XPIN]]));
+    await run(h);
+    expect(h.flow.snapshot).toEqual({
+      s: 'refused',
+      why: 'pinned',
+      hostname: L.hostname,
+      fingerprint: await humanFingerprint(fromHex(L.machine.pub_hex)),
+    });
+    expect(h.store.pinned.get('u_1')).toEqual(new Map([[X, XPIN]]));
+    expect(h.replies).toHaveLength(0);
+  });
+
+  it('a key already pinned as machine C, offered as X: refused, nothing pinned, no reply', async () => {
+    const h = harness(goodHello);
+    h.store.pinned.set('u_1', new Map([[C, helloPin]]));
+    await run(h);
+    expect(h.flow.snapshot).toMatchObject({ s: 'refused', why: 'taken' });
+    expect(h.store.pinned.get('u_1')).toEqual(new Map([[C, helloPin]]));
+    expect(h.replies).toHaveLength(0);
+  });
+
+  it('a key already pinned as C, offered as X on a line made for X: still refused', async () => {
+    const h = harness(goodHello, { machineId: X });
+    h.store.pinned.set('u_1', new Map([[C, helloPin]]));
+    await run(h);
+    expect(h.flow.snapshot).toMatchObject({ s: 'refused', why: 'taken' });
+    expect(h.replies).toHaveLength(0);
+  });
+
+  it("X's key changed and the person links X again from its pane: the new key replaces the old", async () => {
+    const h = harness(goodHello, { machineId: X });
+    h.store.pinned.set('u_1', new Map([[X, XPIN]]));
+    await run(h);
+    expect(h.flow.snapshot).toMatchObject({ s: 'approve', machineId: X });
+    expect(h.store.pinned.get('u_1')).toEqual(new Map([[X, helloPin]]));
+    expect(h.replies).toHaveLength(1);
+  });
+
+  it('the same key for X again, on any line: linked as before', async () => {
+    const h = harness(goodHello);
+    h.store.pinned.set('u_1', new Map([[X, helloPin]]));
+    await run(h);
+    expect(h.flow.snapshot).toMatchObject({ s: 'approve', machineId: X });
+    expect(h.replies).toHaveLength(1);
   });
 
   it('opened for the machine that answers: pinned as usual', async () => {

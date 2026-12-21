@@ -148,6 +148,14 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
               </div>
             )}
             {state.s === 'elsewhere' && <Alert variant="destructive">{LINK_TEXT.elsewhere}</Alert>}
+            {state.s === 'refused' && (
+              <Alert variant="destructive" data-testid="link-refused">
+                <p>{LINK_TEXT[state.why]}</p>
+                <p>
+                  {state.hostname}: <span className="font-mono">{state.fingerprint}</span>
+                </p>
+              </Alert>
+            )}
             {state.s === 'expired' && <Alert role="status">This line expired.</Alert>}
             {state.s === 'bad' && <Alert variant="destructive">{LINK_TEXT.bad}</Alert>}
             {state.s === 'failed' && <Alert variant="destructive">{state.text}</Alert>}
@@ -165,7 +173,11 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
         )}
       </DialogBody>
       <DialogFooter>
-        {(state.s === 'expired' || state.s === 'bad' || state.s === 'failed' || state.s === 'elsewhere') && (
+        {(state.s === 'expired' ||
+          state.s === 'bad' ||
+          state.s === 'failed' ||
+          state.s === 'elsewhere' ||
+          state.s === 'refused') && (
           <Button variant="outline" onClick={again}>
             New line
           </Button>

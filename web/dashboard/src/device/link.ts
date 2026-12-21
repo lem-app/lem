@@ -8,11 +8,16 @@
 // and a browser it put in would fail the check in the terminal.
 
 import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
-import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-protocol.js';
+import {
+  decodeBase64Url,
+  encodeBase64Url,
+  encodeStr16,
+  humanFingerprint,
+} from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
 import type { LinkHello, LinkReply } from '@/api/types';
 import { ascii, concat, isNameText, keyFingerprint, sha256, u32, ZERO65 } from './codec';
-import { AlreadySetUp, type Device, type Identity, type MachinePin } from './device';
+import { AlreadySetUp, PinRefused, type Device, type Identity, type MachinePin } from './device';
 import {
   isMember,
   p256Key,
@@ -383,6 +388,8 @@ export type LinkState =
   | { s: 'approve'; hostname: string; machineId: string }
   // Linking was started for one machine and the line was run on another.
   | { s: 'elsewhere'; hostname: string }
+  // The machine's key, or the machine id it names, is pinned already: nothing pinned or sent.
+  | { s: 'refused'; why: 'taken' | 'pinned'; hostname: string; fingerprint: string }
   // A browser asks to be added: shown for the person to compare, added only when they say so.
   | { s: 'confirm'; name: string; fingerprint: string }
   | { s: 'adding'; name: string; fingerprint: string }
@@ -400,9 +407,12 @@ export const LINK_TEXT = {
   replyFailed: 'Lem could not send this browser to the machine. Start again with a new line.',
   addFailed: 'Lem could not add that browser. Start again with a new link.',
   elsewhere: 'That line was run on another machine. Nothing was linked. Run a new line on this machine.',
+  taken: 'This browser already links that key to another machine. Nothing was linked.',
+  pinned:
+    'This browser already holds another key for that machine. Nothing was linked. If its key changed, link it again from its pane.',
 } as const;
 
-type LinkDevice = Pick<Device, 'current' | 'setPin' | 'name' | 'addBrowser' | 'allPins'>;
+type LinkDevice = Pick<Device, 'current' | 'pinMachine' | 'name' | 'addBrowser' | 'allPins'>;
 
 // One line, one machine or browser: once it is used, expired or refused, a new flow makes a new
 // line. kind says which this line is for: a hello of the other kind is refused. machineId, when
@@ -515,7 +525,17 @@ export class LinkFlow {
       key_version: ok.machine.keyVersion,
       hostname: ok.hostname,
     };
-    await this.device.setPin(ok.machine.machineId, pin);
+    // The machine id is the hello's own word: it changes a pin only on a line the person made for
+    // that machine, and never takes a key pinned for another.
+    try {
+      await this.device.pinMachine(ok.machine.machineId, pin, { relink: this.opts.machineId !== undefined });
+    } catch (e) {
+      if (!(e instanceof PinRefused)) throw e;
+      const fingerprint = await humanFingerprint(ok.machine.pub);
+      if (this.stopped) return;
+      this.end({ s: 'refused', why: e.why, hostname: ok.hostname, fingerprint });
+      return;
+    }
     const reply = await buildReply(k, rid, ok.keys, { name: this.device.name, ...id });
     try {
       await this.api.replyLink(ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
