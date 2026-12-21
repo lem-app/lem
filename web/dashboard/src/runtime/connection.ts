@@ -499,6 +499,9 @@ export class ResourceConnection {
   }
 
   async start(parent: HTMLElement): Promise<void> {
+    // The permit's connection.open goes over this socket, which takes some three round trips to
+    // open: they pass while the frame loads. A failure says nothing here, as the send opens it again.
+    this.d.signaling.ready().catch(() => {});
     let build: string;
     try {
       const first = this.waitReady();

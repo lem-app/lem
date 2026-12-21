@@ -7,7 +7,34 @@ import { ProblemError } from '@/api/client';
 import type { FrameOut } from '@/api/types';
 import { CHECK_TIMEOUT_MS, LOST_MAX_MS, OPEN_JITTER_MS, RECHECK_MS, ResourceConnection } from './connection';
 import type { FrameHostLike } from './frame-host';
-import { BUILD, flush, FP, sdpWith, terminal, connected, base } from '@/test-connection';
+import { BUILD, flush, FP, sdpWith, terminal, connected, base, setup } from '@/test-connection';
+
+describe('ResourceConnection: signaling opened', () => {
+  const started = (ready: () => Promise<void>) => {
+    const s = setup(base);
+    const asked = vi.fn(ready);
+    s.deps.signaling.ready = asked;
+    void s.conn.start(document.createElement('div'));
+    return { ...s, asked };
+  };
+
+  it('while the frame loads, before anything is asked of the control plane', () => {
+    const s = started(async () => {});
+    expect(s.asked).toHaveBeenCalledTimes(1);
+    expect(s.posted, 'the frame is not up yet').toEqual([]);
+    expect(s.creates, 'no permit is asked for').toEqual([]);
+    s.conn.close();
+  });
+
+  it('and a socket that would not open then leaves the opening to the send', async () => {
+    const s = started(() => Promise.reject(new Error('signaling unavailable')));
+    s.frame({ v: 1, t: 'ready', build: BUILD });
+    await flush();
+    expect(s.conn.snapshot.status).toBe('connecting');
+    expect(s.sent.filter((m) => m.type === 'connection.open')).toHaveLength(1);
+    s.conn.close();
+  });
+});
 
 describe('ResourceConnection: signaling lost', () => {
   beforeEach(() => {
