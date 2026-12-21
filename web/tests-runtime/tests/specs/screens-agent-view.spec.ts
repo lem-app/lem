@@ -5,7 +5,7 @@
 // view on phones and a desktop, in a dark and a light look.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { activateFrame, hostPrint, RES, signIn } from '../lib/rt.ts';
+import { activateFrame, drawn, hostPrint, RES, signIn } from '../lib/rt.ts';
 import { STORY, agent, layoutButton, says, sent, state, terminal, units, view } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -50,7 +50,7 @@ for (const w of WIDTHS) {
         // At the end, where the mark is: column-reverse, so the end is 0.
         await f.locator('.lem-agent-scroll').evaluate((e) => (e.scrollTop = 0));
         await page.emulateMedia({ reducedMotion: 'reduce' });
-        await page.waitForTimeout(300);
+        await drawn(page);
         await shot('working');
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         await agent.say(
