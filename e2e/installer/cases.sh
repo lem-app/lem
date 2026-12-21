@@ -193,7 +193,7 @@ su -l "$U" -c 'mkdir -p ~/.lem ~/.ssh ~/.config/systemd/user && echo keep >~/.le
 case_bootstrap() {
 # ==== bootstrap: install.sh against hostile downloads =======================================
 echo "==> bootstrap"
-mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl" "$TOOLS/wget2"
+mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl" "$TOOLS/wget2" "$TOOLS/mac"
 printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' >"$TOOLS/nossl/openssl"
 printf '#!/bin/sh\ncase "$1" in version) echo "OpenSSL 3.0.13 30 Jan 2024 (FIPS)";; dgst) echo "dgst: unsupported:blake2b512 (FIPS)" >&2; exit 1;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/fips/openssl"
 printf '#!/bin/sh\ncase "$1" in pkeyutl) exit 0;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/okssl/openssl"
@@ -201,8 +201,19 @@ chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl" "$TOOLS/okssl/openssl"
 # A PATH holding exactly install.sh's tools (no minisign; curl or wget as each case needs) for
 # the restricted cases.
 for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir rm cp chmod cut wc cat env head base64 stat sort systemctl; do
-  p="$(command -v "$t")" && for d in nossl fips wget okssl wget2; do ln -sf "$p" "$TOOLS/$d/$t"; done
+  p="$(command -v "$t")" && for d in nossl fips wget okssl wget2 mac; do ln -sf "$p" "$TOOLS/$d/$t"; done
 done
+# An Apple silicon Mac on macOS 15 with a GUI session, LibreSSL's openssl, and
+# neither tmux nor minisign: what the Add machine dialog no longer warns about.
+# Removed first: writing through the links above would rewrite the real tools.
+rm -f "$TOOLS/mac/uname" "$TOOLS/mac/sysctl" "$TOOLS/mac/sw_vers" "$TOOLS/mac/launchctl" "$TOOLS/mac/openssl"
+printf '#!/bin/sh\ncase "$1" in -m) echo arm64;; *) echo Darwin;; esac\n' >"$TOOLS/mac/uname"
+printf '#!/bin/sh\necho 0\n' >"$TOOLS/mac/sysctl"
+printf '#!/bin/sh\necho 15.1\n' >"$TOOLS/mac/sw_vers"
+printf '#!/bin/sh\nexit 0\n' >"$TOOLS/mac/launchctl"
+printf '#!/bin/sh\necho "LibreSSL 3.3.6"\n' >"$TOOLS/mac/openssl"
+ln -sf "$(command -v curl)" "$TOOLS/mac/curl"
+chmod 0755 "$TOOLS/mac/uname" "$TOOLS/mac/sysctl" "$TOOLS/mac/sw_vers" "$TOOLS/mac/launchctl" "$TOOLS/mac/openssl"
 ln -sf "$(command -v wget)" "$TOOLS/wget/wget"
 ln -sf "$(command -v curl)" "$TOOLS/nossl/curl"
 ln -sf "$(command -v curl)" "$TOOLS/fips/curl"
@@ -242,6 +253,7 @@ hostile "a release candidate where no version was asked for" h-candidate "holds 
 # Named, the same candidate gets past that refusal (this directory holds no tarball of it).
 hostile "... and the candidate asked for by version is looked for" h-candidate "has no single lem_0.2.0-rc.1_linux_" LEM_VERSION=v0.2.0-rc.1
 hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w  11 Sep 2023, and minisign is not installed" PATH="$TOOLS/nossl"
+hostile "a Mac without tmux and minisign: it names both, before any download" v0.1.0 "Lem on macOS needs tmux minisign from Homebrew: brew install tmux minisign" PATH="$TOOLS/mac"
 hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
 hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"
 hostile "an http:// mirror" v0.1.0 "LEM_DOWNLOAD_URL must be an https:// URL" LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
@@ -893,14 +905,15 @@ case_onecommand() {
   mv "$H/.local/state/lem" "$H/.local/state/lem.fixture"
   accepted() { grep -c 'enroll decision accept' "$LOG"; }
   starts() { grep -c 'enroll start shown' "$LOG"; }
-  # The secret in every form it could leak in, nowhere the control plane saw.
+  # The secret in every form it could leak in (base64url, base64, hex; of the secret and of
+  # the token's bytes), nowhere in all the control plane saw and logged.
   unseen() { # TOKEN-OR-LINK
     local f fs
-    fs="$(lem-installer-fixture forms "$1")" && [ "$(wc -l <<<"$fs")" = 3 ] || return 1
+    fs="$(lem-installer-fixture forms "$1")" && [ "$(wc -l <<<"$fs")" = 6 ] || return 1
     # The log does hold what was sent: the rid goes in every start.
     grep -F 'enroll request' "$LOG" | grep -qF '"rid"' || return 1
     for f in $fs; do
-      if grep -F 'enroll request' "$LOG" | grep -qF -- "$f"; then return 1; fi
+      if grep -qiF -- "$f" "$LOG"; then return 1; fi
     done
   }
   # The person opens the link the terminal shows, in a browser of theirs.
@@ -943,7 +956,7 @@ case_onecommand() {
   check "one command: ... the warning, the link and a QR code on the terminal" bash -c \
     "grep -qF '$warn' $OUT && grep -q '/add#k=' $OUT && grep -q '▀\|▄\|█' $OUT"
   check "one command: ... who added it and how to undo it" bash -c \
-    "grep -qF 'Added to Lem by Firefox on Linux (' $OUT && grep -qF 'account person@lem-installer-test.invalid.' $OUT && grep -qF 'lem uninstall --purge-state' $OUT"
+    "grep -qF 'Added to Lem by Firefox on Linux (' $OUT && grep -qF 'account person@lem-installer-test.invalid, as the service reports it.' $OUT && grep -qF 'lem uninstall --purge-state' $OUT"
   check "one command: ... the link's secret reached the control plane in no form" unseen "$(cat /var/tmp/lemt-link 2>/dev/null)"
   check "one command: ... enrolled and pinned, engine running 0.1.0" bash -c \
     "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test -s $H/.local/state/lem/trust.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
@@ -967,6 +980,25 @@ case_onecommand() {
     "! grep -qF '$tok' $OUT && ! grep -rqF '$tok' $H/.local $H/.config 2>/dev/null"
   check "one command: ... the token's secret reached the control plane in no form" unseen "$tok"
   check "one command: ... lem install got the token in no argument" bash -c "! grep -F 'running ' $OUT | grep -qF '$tok'"
+  # The engine is started by lem install, which read the token and removed it from its own
+  # environment: neither the engine's environment nor its unit holds it.
+  local epid
+  epid="$(show lem-engine.service MainPID)"
+  check "one command: ... the engine's environment and unit hold no token (pid $epid)" bash -c "
+    test \"\${1:-0}\" -gt 1 && runuser -u $U -- cat /proc/\$1/environ | tr '\\0' '\\n' >/tmp/lemt-environ &&
+      grep -q '^HOME=' /tmp/lemt-environ && ! grep -qF -- '$tok' /tmp/lemt-environ && ! grep -q '^LEM_TOKEN=' /tmp/lemt-environ &&
+      u=\$(su -l $U -c 'systemctl --user show lem-engine.service --property=FragmentPath --value') && test -s \"\$u\" && ! grep -qF -- '$tok' \"\$u\"" _ "$epid"
+
+  # (3b) A line run as root, as under sudo sh -s -- ... token: refused before anything is
+  # downloaded or started; no enrollment began, the token was not spent.
+  local rtok reqs0
+  rtok="$(lem-installer-fixture line)"
+  reqs0="$(grep -c 'enroll request' "$LOG")"
+  cat "$REL/install.sh" | env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh -s -- --cp "$cpo" "$rtok" >"$OUT" 2>&1
+  rc=$?
+  check "one command: a line run as root: refused, no enrollment request, nothing in root's home (rc $rc)" bash -c \
+    "test $rc != 0 && grep -qF 'refusing to run as root' $OUT && test \"\$(grep -c 'enroll request' $LOG)\" = $reqs0 && test ! -e /root/.local/state/lem && test ! -e /root/.local/lib/lem"
+  printf '%s\n' "$tok" >/var/tmp/lemt-browser
 
   # (4) The same line again on this enrolled machine: an update only,
   # enrollment and trust untouched, and it says so.

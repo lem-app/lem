@@ -32,6 +32,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -358,9 +359,13 @@ func forms(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(protocol.EncodeBase64URL(s[:]))
-	fmt.Println(hex.EncodeToString(s[:]))
-	fmt.Println(protocol.EncodeBase64URL(append(rid[:], s[:]...)))
+	// Each encoding of the secret and of the whole token's bytes; base64 without its padding, so
+	// that a copy with the padding escaped or dropped is found too.
+	for _, b := range [][]byte{s[:], append(rid[:], s[:]...)} {
+		fmt.Println(protocol.EncodeBase64URL(b))
+		fmt.Println(strings.TrimRight(base64.StdEncoding.EncodeToString(b), "="))
+		fmt.Println(hex.EncodeToString(b))
+	}
 	return nil
 }
 

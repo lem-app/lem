@@ -524,12 +524,15 @@ main() {
 		# /usr/bin/openssl is LibreSSL, which cannot verify the release (no
 		# BLAKE2b, no Ed25519 pkeyutl -rawin), so the verifier is minisign
 		# unless an OpenSSL 3 or later is first on PATH.
+		# tmux too, so that one line names all a Mac lacks, before anything is
+		# downloaded: lem install would refuse it later, one at a time.
 		missing=''
+		command -v tmux >/dev/null 2>&1 || missing=tmux
 		if [ "$openssl_ok" != yes ] && ! command -v minisign >/dev/null 2>&1; then
-			missing=minisign
+			missing="${missing:+$missing }minisign"
 		fi
 		[ -z "$missing" ] ||
-			die "Lem on macOS needs $missing from Homebrew: brew install $missing (if Homebrew is installed but not on PATH: eval \"\$(/opt/homebrew/bin/brew shellenv)\"); the system openssl is LibreSSL, which cannot verify the release"
+			die "Lem on macOS needs $missing from Homebrew: brew install $missing (if Homebrew is installed but not on PATH: eval \"\$(/opt/homebrew/bin/brew shellenv)\"), then run this line again"
 	fi
 	verifier="${LEM_VERIFIER:-}"
 	case "$verifier" in
