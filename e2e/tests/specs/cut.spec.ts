@@ -28,6 +28,7 @@ import {
   typeIn,
   tapSignaling,
   watchSignaling,
+  workspace,
   type Res,
   type Signal,
 } from '../lib/lem.ts';
@@ -318,7 +319,13 @@ test('an engine from before the browser proof (lem-proto3): nothing connects to 
       .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
       .toBe(true);
     const from = sig.length;
-    await expect(page.getByText('This machine runs an older Lem Engine. Update Lem Engine on it, then try again.')).toBeVisible({ timeout: 120_000 });
+    // The pane lost its engine and may have given up while the machine was away: asked again,
+    // as a person would, it gets the answer for the engine that is there now.
+    const outdated = page.getByText('This machine runs an older Lem Engine. Update Lem Engine on it, then try again.');
+    const again = workspace(page).getByRole('button', { name: 'Try again', exact: true });
+    await expect(outdated.or(again).first()).toBeVisible({ timeout: 120_000 });
+    if (!(await outdated.isVisible())) await again.click();
+    await expect(outdated).toBeVisible({ timeout: 60_000 });
     await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open');
     await page.waitForTimeout(5000);
     expect(
