@@ -260,7 +260,7 @@ func rosterVectors() (*rosterFile, error) {
 		if err != nil {
 			return err
 		}
-		h := sha256.Sum256(cat(m, sig))
+		h := sha256.Sum256(m)
 		link := rosterLink{Entry: e.json(root, sig), Message: hx(m), Hash: hx(h[:]), Note: notePlain, Epoch: ep, Boxes: []rosterBoxOpen{}}
 		for _, x := range e.boxes {
 			link.Boxes = append(link.Boxes, rosterBoxOpen{To: hx(x[0]), Epoch: e.epoch})
@@ -350,6 +350,16 @@ func rosterVectors() (*rosterFile, error) {
 	}
 	last, _ := build(rEntry{op: "remove", devices: []*rosterMember{a}, epoch: 3, by: a, signer: a}, "", "", nil, "")
 	refuse("removes-the-last", "never the last: a browser alone cannot remove itself, so no roster is left with nobody", last)
+	// Valid in every way, a adding b back, but signed with the high s.
+	again, err := build(rEntry{op: "add", devices: []*rosterMember{b}, epoch: 2, by: a, signer: a}, "", "", []*rosterMember{b}, "again")
+	if err != nil {
+		return nil, err
+	}
+	{
+		m := again.message(root)
+		sig, _ := p1363(a.sig.priv, m)
+		f.Refused = append(f.Refused, rosterRefused{ID: "high-s-twin", Note: "an entry valid but for its signature's high s, (r, n−s): only the low s is taken", After: len(hashes), Entry: again.json(root, highS(sig))})
+	}
 	_ = members
 	return f, nil
 }

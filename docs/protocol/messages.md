@@ -506,7 +506,7 @@ by itself; every later one adds one browser and is signed by a browser already o
     {root, seq, prev, op: "add", device: {sig, box}, epoch, boxes: [{to, sealed}], by, sig}
     M = `lem-roster-v1` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 1 ‖ sig[65] ‖ box[65]
         ‖ u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]
-    sig = ECDSA-P256-SHA256(by's key, M)        hash(entry) = SHA-256(M ‖ sig)
+    sig = ECDSA-P256-SHA256(by's key, M), low s  hash(entry) = SHA-256(M)
 
 - An entry is taken only as the very next one: the same root, seq one more, prev the hash of the
   entry before, the epoch unchanged, a browser not yet on the chain, at most 32 browsers, and a

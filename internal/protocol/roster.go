@@ -143,12 +143,15 @@ func (e RosterEntry) Message() ([]byte, error) {
 	return b, nil
 }
 
+// An entry's hash is of what was signed, not of the signature: M names its signer (by, the hash
+// of its key), so the chain commits to the bytes and who signed them, and a second valid signature
+// over the same M, which anyone could make were one malleable, is the same entry and no fork.
 func (e RosterEntry) Hash() ([32]byte, error) {
 	m, err := e.Message()
 	if err != nil {
 		return [32]byte{}, err
 	}
-	return sha256.Sum256(append(m, e.Sig[:]...)), nil
+	return sha256.Sum256(m), nil
 }
 
 // The head a verifier holds: where the chain stands and who is on it.

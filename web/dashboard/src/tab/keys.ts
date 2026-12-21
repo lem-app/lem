@@ -6,6 +6,7 @@
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import type { TabJwk } from '@/api/types';
+import { lowS } from '@/device/codec';
 
 export type Purpose = 'session' | 'token' | 'connect' | 'socket' | 'revoke';
 
@@ -61,5 +62,6 @@ export async function sign(
   const msg = new TextEncoder().encode(signedString(purpose, origin, fields));
   const sig = new Uint8Array(await crypto.subtle.sign(SIG, key, msg));
   if (sig.length !== 64) throw new Error('not a P1363 signature');
-  return encodeBase64Url(sig);
+  // A low s, as the control plane takes no other.
+  return encodeBase64Url(lowS(sig));
 }

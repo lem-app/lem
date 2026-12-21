@@ -19,6 +19,7 @@ import {
   deviceProofMessage,
   isNameText,
   keyFingerprint,
+  lowS,
   rosterAckMessage,
   sha256,
   ZERO32,
@@ -192,10 +193,11 @@ export interface DelegateInput {
   pin: MachinePin;
 }
 
+// Every P-256 signature leaves here with a low s: the verifiers refuse the other.
 export async function signP1363(key: CryptoKey, msg: Uint8Array): Promise<Uint8Array> {
   const sig = new Uint8Array(await crypto.subtle.sign(SIG, key, msg));
   if (sig.length !== 64) throw new Error('not a P1363 signature');
-  return sig;
+  return lowS(sig);
 }
 
 async function signEntry(keys: CryptoKeyPair, e: Omit<RosterEntry, 'sig'>): Promise<string> {

@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -72,6 +73,14 @@ func (k *tabKey) sign(t *testing.T, msg string) string {
 	b := make([]byte, 64)
 	r.FillBytes(b[:32])
 	s.FillBytes(b[32:])
+	return protocol.EncodeBase64URL(protocol.LowS(b))
+}
+
+// The same signature's other valid form, (r, n−s), which the CP refuses.
+func (k *tabKey) signHighS(t *testing.T, msg string) string {
+	t.Helper()
+	b, _ := protocol.DecodeBase64URL(k.sign(t, msg))
+	new(big.Int).Sub(elliptic.P256().Params().N, new(big.Int).SetBytes(b[32:])).FillBytes(b[32:])
 	return protocol.EncodeBase64URL(b)
 }
 
@@ -554,6 +563,13 @@ func TestTabExchangeRefusals(t *testing.T) {
 			b["sig"] = op.key.signDER(t, signed("session", op.origin(), protocol.EncodeBase64URL(ch[:])))
 			return client(op, op.host).do(http.MethodPost, "/__lem/tab/session", b, nil)
 		}},
+		{"a high-s signature", "signature", func(op *open) *cptest.Response {
+			b := exchangeBody(t, op, op.key, op.origin())
+			raw, _ := protocol.DecodeBase64URL(op.code)
+			ch := sha256.Sum256(raw)
+			b["sig"] = op.key.signHighS(t, signed("session", op.origin(), protocol.EncodeBase64URL(ch[:])))
+			return client(op, op.host).do(http.MethodPost, "/__lem/tab/session", b, nil)
+		}},
 		{"a P-384 jwk", "signature", func(op *open) *cptest.Response {
 			b := exchangeBody(t, op, op.key, op.origin())
 			b["jwk"] = with(op.key.jwk, "crv", "P-384")
@@ -730,6 +746,10 @@ func TestTabSignedRoutes(t *testing.T) {
 		"a DER signature": {body: func() map[string]string {
 			n := c.nonce()
 			return conn(n, c.key.signDER(t, signed("connect", c.origin(), n, fp, "auto")))
+		}, want: "not_found"},
+		"a high-s signature": {body: func() map[string]string {
+			n := c.nonce()
+			return conn(n, c.key.signHighS(t, signed("connect", c.origin(), n, fp, "auto")))
 		}, want: "not_found"},
 		"a key of another tab session": {to: other, body: func() map[string]string {
 			n := other.nonce()

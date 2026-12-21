@@ -299,7 +299,7 @@ func Catalogue() []byte {
 	w("    {root, seq, prev, op: \"add\", device: {sig, box}, epoch, boxes: [{to, sealed}], by, sig}\n")
 	w("    M = `lem-roster-v1` ‖ 0x00 ‖ root[32] ‖ u32 seq ‖ prev[32] ‖ str16 op ‖ u16 1 ‖ sig[65] ‖ box[65]\n")
 	w("        ‖ u32 epoch ‖ u16 n ‖ n × (to[32] ‖ SHA-256(sealed)[32]) ‖ by[32]\n")
-	w("    sig = ECDSA-P256-SHA256(by's key, M)        hash(entry) = SHA-256(M ‖ sig)\n\n")
+	w("    sig = ECDSA-P256-SHA256(by's key, M), low s  hash(entry) = SHA-256(M)\n\n")
 	w("- An entry is taken only as the very next one: the same root, seq one more, prev the hash of the\n")
 	w("  entry before, the epoch unchanged, a browser not yet on the chain, at most %d browsers, and a\n", protocol.MaxRosterMembers)
 	w("  signature by a browser the entries before it put on the chain. Any other op is refused, never\n")

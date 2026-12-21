@@ -192,3 +192,27 @@ export function rosterAckMessage(machineId: string, kv: number, seq: number, has
     exact(hash, 32, 'rh'),
   ]);
 }
+
+// The P-256 group order and half of it, big-endian.
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const P256_HALF_N = P256_N >> 1n;
+
+const bigOf = (b: Uint8Array): bigint => b.reduce((n, x) => (n << 8n) | BigInt(x), 0n);
+
+// Whether a 64-byte P1363 signature has the low s every P-256 signature of the protocol carries:
+// (r, s) and (r, n−s) both verify, and only one may be taken, or anyone could make a second.
+export function isLowS(sig: Uint8Array): boolean {
+  return sig.length === 64 && bigOf(sig.subarray(32)) <= P256_HALF_N;
+}
+
+// The low-s form of a 64-byte P1363 signature, as WebCrypto gives either.
+export function lowS(sig: Uint8Array): Uint8Array {
+  const out = sig.slice();
+  if (sig.length !== 64 || isLowS(sig)) return out;
+  let s = P256_N - bigOf(sig.subarray(32));
+  for (let i = 63; i >= 32; i--) {
+    out[i] = Number(s & 0xffn);
+    s >>= 8n;
+  }
+  return out;
+}

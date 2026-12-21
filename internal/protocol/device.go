@@ -46,13 +46,36 @@ func DeviceIDOf(pub []byte) (DeviceID, error) {
 	return sha256.Sum256(pub), nil
 }
 
+// Half the P-256 group order: an s above it is refused.
+var p256HalfN = new(big.Int).Rsh(elliptic.P256().Params().N, 1)
+
+// A signature (r, s) and (r, n−s) both verify; only the low one is taken, so no signed message
+// has a second valid signature anyone could make from the first without the key.
 func VerifyP256(pub, msg, sig []byte) bool {
 	k, err := parseP256(pub)
 	if err != nil || len(sig) != P256SignatureLen {
 		return false
 	}
+	s := new(big.Int).SetBytes(sig[32:])
+	if s.Cmp(p256HalfN) > 0 {
+		return false
+	}
 	h := sha256.Sum256(msg)
-	return ecdsa.Verify(k, h[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
+	return ecdsa.Verify(k, h[:], new(big.Int).SetBytes(sig[:32]), s)
+}
+
+// LowS gives the low-s form of a 64-byte P-256 signature: s, or n−s when s is above half the order.
+func LowS(sig []byte) []byte {
+	out := append([]byte(nil), sig...)
+	if len(sig) != P256SignatureLen {
+		return out
+	}
+	s := new(big.Int).SetBytes(sig[32:])
+	if s.Cmp(p256HalfN) > 0 {
+		s.Sub(elliptic.P256().Params().N, s)
+		s.FillBytes(out[32:])
+	}
+	return out
 }
 
 // What a browser does with WebCrypto; here for the vectors and the tests. A nil random source
@@ -70,7 +93,7 @@ func SignP256(random io.Reader, priv *ecdsa.PrivateKey, msg []byte) ([]byte, err
 	out := make([]byte, P256SignatureLen)
 	rs.R.FillBytes(out[:32])
 	rs.S.FillBytes(out[32:])
-	return out, nil
+	return LowS(out), nil
 }
 
 func GenerateP256() (*ecdsa.PrivateKey, []byte, error) {

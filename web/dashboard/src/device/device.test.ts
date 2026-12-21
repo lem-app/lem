@@ -6,8 +6,8 @@
 import { decodeBase64Url, encodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
 import { accountKeys } from './account';
 import { describe, expect, it } from 'vitest';
-import { concat, deviceProofMessage, keyFingerprint, rosterAckMessage, sha256 } from './codec';
-import { AlreadySetUp, Device, OriginRefused, ROSTER_LOCK, SIG, type RosterAck } from './device';
+import { deviceProofMessage, isLowS, keyFingerprint, lowS, rosterAckMessage, sha256 } from './codec';
+import { AlreadySetUp, Device, OriginRefused, ROSTER_LOCK, SIG, signP1363, type RosterAck } from './device';
 import { entryJson, entryMessage, parseEntry, verifyRoster } from './roster';
 import { MemoryDeviceStore, type StoredChain } from './store';
 import {
@@ -46,7 +46,7 @@ describe('device key: the shared vectors', () => {
     const sig = fromHex(r.sig_hex);
     expect(toHex(e.sig)).toBe(r.sig_hex);
     expect(entryJson(e)).toBe(r.entry_json);
-    expect(toHex(await sha256(concat([m, sig])))).toBe(r.hash_hex);
+    expect(toHex(await sha256(m))).toBe(r.hash_hex);
     expect(await crypto.subtle.verify(SIG, await importPub(pub), sig, m)).toBe(true);
   });
 
@@ -67,7 +67,10 @@ describe('device key: the shared vectors', () => {
         head: fromHex(p.roster_head_hex),
       });
       expect(toHex(m)).toBe(p.message_hex);
-      const ok = await crypto.subtle.verify(SIG, await importPub(fromHex(p.pub_hex)), fromHex(p.sig_hex), m);
+      // As the engine judges it: only the low s, and then the signature.
+      const sig = fromHex(p.sig_hex);
+      const ok =
+        isLowS(sig) && (await crypto.subtle.verify(SIG, await importPub(fromHex(p.pub_hex)), sig, m));
       expect(ok).toBe(p.ok);
     });
   }
@@ -119,7 +122,7 @@ describe('Device: this browser’s key', () => {
     const m = await entryMessage(parseEntry(must(id.entries[0])));
     const sig = decodeBase64Url(e.sig);
     expect(await crypto.subtle.verify(SIG, id.keys.publicKey, sig, m)).toBe(true);
-    expect(toHex(id.head)).toBe(toHex(await sha256(concat([m, sig]))));
+    expect(toHex(id.head)).toBe(toHex(await sha256(m)));
     expect(toHex((await verifyRoster(id.entries)).hash)).toBe(toHex(id.head));
   });
 
@@ -603,5 +606,27 @@ describe('Device: the account roster between browsers', () => {
     expect(a.rosterState()).toBe('fork');
     await expect(a.addBrowser(await newPub(), await newBox())).rejects.toThrow('roster conflict');
     expect((await a.current()).entries).toEqual(held);
+  });
+});
+
+describe('P-256: only the low s', () => {
+  it('every signature this browser makes has a low s, and lowS takes the high one to its twin', async () => {
+    const k = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair;
+    const msg = new TextEncoder().encode('lem low s');
+    let high = 0;
+    for (let i = 0; i < 32; i++) {
+      const raw = new Uint8Array(await crypto.subtle.sign(SIG, k.privateKey, msg));
+      if (!isLowS(raw)) high++;
+      const low = lowS(raw);
+      expect(isLowS(low)).toBe(true);
+      expect(await crypto.subtle.verify(SIG, k.publicKey, low, msg)).toBe(true);
+      expect(isLowS(lowS(low))).toBe(true);
+      expect(await signP1363(k.privateKey, msg).then(isLowS)).toBe(true);
+    }
+    // WebCrypto gives either form: half of 32 tries are high but for a 2^-32 chance.
+    expect(high).toBeGreaterThan(0);
   });
 });

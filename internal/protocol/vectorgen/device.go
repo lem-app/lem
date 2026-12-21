@@ -243,7 +243,19 @@ func p1363(k *ecdsa.PrivateKey, msg []byte) ([]byte, error) {
 	out := make([]byte, 64)
 	rs.R.FillBytes(out[:32])
 	rs.S.FillBytes(out[32:])
+	// The low s, as every signer of the protocol gives.
+	if n := elliptic.P256().Params().N; rs.S.Cmp(new(big.Int).Rsh(n, 1)) > 0 {
+		new(big.Int).Sub(n, rs.S).FillBytes(out[32:])
+	}
 	return out, nil
+}
+
+// The other valid signature over the same message, (r, n−s): what a verifier must refuse.
+func highS(sig []byte) []byte {
+	out := append([]byte(nil), sig...)
+	s := new(big.Int).SetBytes(sig[32:])
+	new(big.Int).Sub(elliptic.P256().Params().N, s).FillBytes(out[32:])
+	return out
 }
 
 func u16(v int) []byte { return binary.BigEndian.AppendUint16(nil, uint16(v)) }
@@ -303,7 +315,7 @@ func deviceVectors() (*deviceFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	head := sha256.Sum256(cat(msg, sig))
+	head := sha256.Sum256(msg)
 	entry := gen.json(root, sig)
 	otherSig, err := p1363(other.priv, msg)
 	if err != nil {
@@ -323,6 +335,7 @@ func deviceVectors() (*deviceFile, error) {
 		{ID: "another-root", Note: "the root is signed", Entry: gen.json(seedOf("another root"), sig)},
 		{ID: "another-key", Note: "the key is signed", Entry: genAs(func(e *rEntry) { e.devices, e.by = []*rosterMember{otherM}, otherM }, sig)},
 		{ID: "no-box", Note: "the first browser boxes the account key to itself", Entry: genAs(func(e *rEntry) { e.boxes = nil }, sig)},
+		{ID: "high-s-twin", Note: "the same entry under (r, n−s): it verifies as ECDSA, and only the low s is taken", Entry: genAs(func(*rEntry) {}, highS(sig))},
 	}}
 
 	third, err := p256Signer("lem test vectors: third device key")
@@ -363,7 +376,7 @@ func deviceVectors() (*deviceFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	head1 := sha256.Sum256(cat(addM, addSig))
+	head1 := sha256.Sum256(addM)
 	f.Roster.Add = rosterAdd{Entry: addJSON, Message: hx(addM), Sig: hx(addSig), Hash: hx(head1[:])}
 	for _, c := range []struct {
 		id, note string
@@ -431,6 +444,7 @@ func deviceVectors() (*deviceFile, error) {
 			RosterSeq: x.seq, RosterHead: hx(x.head[:]), Message: hx(build(x)), Pub: hx(pub), Sig: hx(sig), OK: ok})
 	}
 	add("terminal", "", good, dev.pub, goodSig, true)
+	add("high-s", "the same proof under (r, n−s): only the low s is taken", good, dev.pub, highS(goodSig), false)
 	tab, err := p256Signer("lem test vectors: a tab's key")
 	if err != nil {
 		return nil, err

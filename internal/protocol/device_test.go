@@ -5,9 +5,11 @@ package protocol
 
 import (
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"math/big"
 	"strings"
 	"testing"
 )
@@ -1081,5 +1083,47 @@ func TestLinkNamesRefuseFormatCharacters(t *testing.T) {
 	}
 	if !validLinkName("Büro-Rechner") || !validLinkName("box") {
 		t.Fatal("plain names refused")
+	}
+}
+
+// Only the low s of a P-256 signature is taken, every signer gives it, and an entry's hash is of
+// what was signed: a second signature (r, n−s), which anyone can make from the first, is refused,
+// and were it taken it would be the same entry, never a fork.
+func TestP256LowSOnly(t *testing.T) {
+	k, pub, err := GenerateP256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := elliptic.P256().Params().N
+	half := new(big.Int).Rsh(n, 1)
+	msg := []byte("lem low s")
+	for i := 0; i < 64; i++ {
+		sig, err := SignP256(rand.Reader, k, msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if new(big.Int).SetBytes(sig[32:]).Cmp(half) > 0 {
+			t.Fatal("a high s signed")
+		}
+		if !VerifyP256(pub, msg, sig) {
+			t.Fatal("the low s refused")
+		}
+		twin := append([]byte(nil), sig...)
+		new(big.Int).Sub(n, new(big.Int).SetBytes(sig[32:])).FillBytes(twin[32:])
+		if VerifyP256(pub, msg, twin) {
+			t.Fatal("the high-s twin taken")
+		}
+	}
+	d := newTestDevice()
+	e := d.chain[0]
+	twin := e
+	new(big.Int).Sub(n, new(big.Int).SetBytes(e.Sig[32:])).FillBytes(twin.Sig[32:])
+	h1, _ := e.Hash()
+	h2, _ := twin.Hash()
+	if h1 != h2 {
+		t.Fatal("an entry's hash depends on its signature")
+	}
+	if _, err := VerifyRoster([]RosterEntry{twin}); err == nil {
+		t.Fatal("a high-s first entry taken")
 	}
 }

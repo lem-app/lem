@@ -15,7 +15,7 @@ import {
   encodeDomain,
   encodeStr16,
 } from '@lem/runtime/lem-protocol.js';
-import { concat, sha256, u16, u32, ZERO32 } from './codec';
+import { concat, isLowS, sha256, u16, u32, ZERO32 } from './codec';
 
 export const MAX_MEMBERS = 32;
 // Every entry at a multiple of this sequence is a checkpoint, and no other.
@@ -203,8 +203,10 @@ export async function entryMessage(e: Omit<RosterEntry, 'sig'>): Promise<Uint8Ar
   ]);
 }
 
+// Of what was signed, not of the signature: M names its signer, and a second valid signature over
+// the same M is the same entry, never a fork.
 export async function entryHash(e: RosterEntry): Promise<Uint8Array> {
-  return sha256(concat([await entryMessage(e), e.sig]));
+  return sha256(await entryMessage(e));
 }
 
 export function entryJson(e: RosterEntry): string {
@@ -248,6 +250,7 @@ async function validDevice(d: RosterDevice): Promise<boolean> {
 }
 
 async function signedBy(pub: Uint8Array, m: Uint8Array, sig: Uint8Array): Promise<boolean> {
+  if (!isLowS(sig)) return false;
   const k = await p256Key(pub);
   return k !== null && crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, sig, m);
 }
@@ -275,7 +278,7 @@ function boxesFor(to: readonly RosterMember[], boxes: RosterEntry['boxes']): boo
 
 async function headAfter(e: RosterEntry, epoch: number, members: RosterMember[]): Promise<RosterHead> {
   const msg = await entryMessage(e);
-  return { root: e.root, seq: e.seq, hash: await sha256(concat([msg, e.sig])), epoch, members };
+  return { root: e.root, seq: e.seq, hash: await sha256(msg), epoch, members };
 }
 
 // Where a chain may start: the first entry, or a checkpoint, which vouches for nothing before it.

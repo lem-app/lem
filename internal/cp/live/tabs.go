@@ -16,7 +16,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"log/slog"
-	"math/big"
 	"net/http"
 	"regexp"
 	"slices"
@@ -294,18 +293,14 @@ func tabKey(j *wire.TabJWK) (pub []byte, jkt string, ok bool) {
 	return pub, protocol.EncodeBase64URL(th[:]), true
 }
 
-// The 64-byte P1363 form (r ‖ s) only; DER and any other length are refused.
+// The 64-byte P1363 form (r ‖ s) only, with a low s as every P-256 signature of the protocol;
+// DER and any other length are refused.
 func tabVerify(pub []byte, msg, sig string) bool {
 	s, err := protocol.DecodeBase64URL(sig)
-	if err != nil || len(s) != 64 {
-		return false
-	}
-	pk, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), pub)
 	if err != nil {
 		return false
 	}
-	h := sha256.Sum256([]byte(msg))
-	return ecdsa.Verify(pk, h[:], new(big.Int).SetBytes(s[:32]), new(big.Int).SetBytes(s[32:]))
+	return protocol.VerifyP256(pub, []byte(msg), s)
 }
 
 // Every field reaching it was checked against a format that admits no LF.
