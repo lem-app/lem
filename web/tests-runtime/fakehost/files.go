@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -101,6 +102,19 @@ const (
 	// Quotes, a new line and markup in cells, and rows of other lengths.
 	fakeCSV = "id,customer,note,total\r\n1,\"Lovelace, A\",\"said \"\"now\"\"\",12.50\r\n" +
 		"2,Hopper,\"two\nlines\",3.00\r\n3,<img src=x onerror=\"window.__planted=1\">,a\u202eb,0\r\n4,short\r\n"
+	fakeSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2">` +
+		`<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6" stroke="#fff"/></svg>`
+	// Everything an SVG can carry to run, load, restyle the page around it or pass for part of it.
+	fakeHostileSVG = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="120" onload="window.__planted = 1">` +
+		`<style>@import url(https://evil.example/a.css); .lem-viewer-bar { display: none !important; } rect { fill: url(https://evil.example/fill.svg#x) #a00; }</style>` +
+		`<script>window.__planted = 2; top.__planted = 2;</script><script href="https://evil.example/x.js"/>` +
+		`<rect width="200" height="120"/><image href="https://evil.example/pixel.png" width="9" height="9" onerror="window.__planted = 3"/>` +
+		`<image xlink:href="https://evil.example/old.png" width="9" height="9"/><use href="https://evil.example/use.svg#x"/>` +
+		`<animate attributeName="x" dur="1s" onbegin="window.__planted = 4"/>` +
+		`<a href="https://evil.example/link"><rect width="200" height="120" fill="#0a0"/></a>` +
+		`<foreignObject width="200" height="120"><body xmlns="http://www.w3.org/1999/xhtml"><script>window.__planted = 5</script>` +
+		`<img src="https://evil.example/inner.png" onerror="window.__planted = 6"/><iframe src="https://evil.example/frame"></iframe>` +
+		`<form action="https://evil.example/form"><button>Sign in</button></form></body></foreignObject></svg>`
 	fakeJSON = "{\"id\":12345678901234567890,\"id\":2,\"list\":[1,{\"a\":[]}],\"s\":\"{,}\\u202e\"}"
 )
 
@@ -133,6 +147,28 @@ func fakeRead(path string) (abs string, body []byte, size int, code string) {
 		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/long-link.md":
 		b := "[x](https://evil.example/" + strings.Repeat("www.bank.example/login/", 400) + ") [short](https://evil.example/)\n"
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/icon.svg":
+		return abs, []byte(fakeSVG), len(fakeSVG), ""
+	case fakeFolder + "/hostile.svg":
+		return abs, []byte(fakeHostileSVG), len(fakeHostileSVG), ""
+	case fakeFolder + "/bomb.svg", fakeFolder + "/bomb-inside.svg":
+		// Ten uses of ten uses, eight deep: a hundred million elements in two kilobytes.
+		b := `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><g id="g0"><rect width="1" height="1"/></g>`
+		for i := 1; i <= 8; i++ {
+			b += fmt.Sprintf(`<g id="g%d">%s</g>`, i, strings.Repeat(fmt.Sprintf(`<use href="#g%d"/>`, i-1), 10))
+		}
+		b += "</svg>"
+		if abs == fakeFolder+"/bomb-inside.svg" {
+			b = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><image width="200" height="120" href="data:image/svg+xml;base64,` +
+				base64.StdEncoding.EncodeToString([]byte(b)) + `"/></svg>`
+		}
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/large.svg":
+		b := `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><!--` + strings.Repeat("x", 2<<20) + "--></svg>"
+		return abs, []byte(b), len(b), ""
+	case fakeFolder + "/broken.svg":
+		const b = "<svg xmlns=\"http://www.w3.org/2000/svg\"><g>"
 		return abs, []byte(b), len(b), ""
 	case fakeFolder + "/orders.csv":
 		return abs, []byte(fakeCSV), len(fakeCSV), ""

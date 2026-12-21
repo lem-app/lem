@@ -316,8 +316,9 @@ func (s *Server) Label(w http.ResponseWriter, r *http.Request, prefix string) {
 	case prefix == "a" && p == PagePrefix+"clear":
 		s.page(w, r, "clear.html", "script-src 'self'; frame-ancestors "+ancestors, false)
 	case prefix == "r" && p == PagePrefix+"term":
+		// blob: is for a picture the page makes of bytes it holds; no picture loads by an address.
 		s.page(w, r, "term.html", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "+
-			"font-src 'self'; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
+			"font-src 'self'; img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors "+ancestors, false)
 	case prefix == "a" && !strings.HasPrefix(p, PagePrefix):
 		s.page(w, r, "label-start.html", "script-src 'self'; frame-src 'self'; frame-ancestors "+ancestors, true)
 	case prefix == "a" && p == PagePrefix+"start":

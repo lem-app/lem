@@ -103,7 +103,7 @@ const CSP = {
     d: D_CSP,
     start: `script-src 'self'; frame-src 'self'; frame-ancestors ${CP}`,
     term: `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; `
-        + `frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
+        + `img-src blob:; frame-src 'none'; worker-src 'none'; frame-ancestors ${CP}`,
     clear: `script-src 'self'; frame-ancestors ${CP}`,
     // With own tabs on, added to each label page's frame-ancestors.
     tab: 'https://t{core}',
