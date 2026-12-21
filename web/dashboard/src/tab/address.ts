@@ -7,6 +7,7 @@
 
 import { validateType } from '@lem/runtime/lem-wire.js';
 import { SCHEMA } from '@/api/wire';
+import { readoutAsked } from '@/lib/keyboard-readout';
 import { takeLook } from '@/runtime/look-fragment';
 import type { LookPrefs } from '@/runtime/term-look';
 
@@ -56,8 +57,17 @@ function loneCode(hash: string): string | null {
   }
 }
 
+// The keyboard diagnostic's ask is this page's own: never part of an app's path.
+function withoutReadout(search: string): string {
+  const parts = search.slice(1).split('&');
+  const kept = parts.filter((part) => !readoutAsked(part));
+  if (kept.length === parts.length) return search;
+  return kept.length === 0 ? '' : `?${kept.join('&')}`;
+}
+
 export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>): Landing {
   const p = loc.pathname;
+  const search = withoutReadout(loc.search);
   if (p === START_PATH)
     return { kind: 'start', w: members(takeLook(loc.hash).rest, { w: 'id16' })?.w ?? null };
   if (p === LAND_PATH) {
@@ -66,8 +76,8 @@ export function readAddress(loc: Pick<Location, 'pathname' | 'search' | 'hash'>)
     return { kind: 'land', i: m?.i ?? null, c: m?.c ?? loneCode(loc.hash) };
   }
   if (/^\/(?:__lem(?:\/|$)|__bb|__bitbang__(?:\/|$))/i.test(p)) return { kind: 'front' };
-  if (p === '/' && loc.search === '') return { kind: 'front' };
-  return { kind: 'deep', path: p + loc.search };
+  if (p === '/' && search === '') return { kind: 'front' };
+  return { kind: 'deep', path: p + search };
 }
 
 export function captureAddress(

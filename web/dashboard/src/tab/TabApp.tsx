@@ -523,6 +523,7 @@ function Live({
           kb === null && 'pb-[env(safe-area-inset-bottom)]',
         )}
         style={kb !== null ? { top: kb.top, height: kb.height } : undefined}
+        data-testid="tab-shell"
       >
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
         <Detail conn={conn} />
