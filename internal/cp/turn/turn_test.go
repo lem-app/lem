@@ -317,3 +317,53 @@ func TestReuseNeverCrossesUsersPoolsOrMachines(t *testing.T) {
 		}
 	}
 }
+
+// A refusal tells the caller only about their own mints: the machine's window holds other people's,
+// so a refusal there gets a fixed wait, whenever theirs age out.
+func TestLimitedForTellsOnlyTheCallersOwnWindow(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	now := start
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute},
+		func() time.Time { return now })
+	for i := 0; i < turn.MintsPerMachine; i++ {
+		now = start.Add(time.Duration(i) * time.Second)
+		relayEntry(t, m, "u_other_"+strconv.Itoa(i), "m_shared", turn.Own)
+	}
+	now = start.Add(3 * time.Minute)
+	if _, err := m.ICEServers(alice, "m_shared", turn.Shared); err != turn.ErrLimited {
+		t.Fatalf("at the machine's limit: %v", err)
+	}
+	if d := m.LimitedFor(alice, "m_shared", turn.Shared); d != turn.MachineLimitedWait {
+		t.Fatalf("refused by the machine's limit: told %s, want the fixed %s", d, turn.MachineLimitedWait)
+	}
+	now = start.Add(4 * time.Minute)
+	if d := m.LimitedFor(alice, "m_shared", turn.Shared); d != turn.MachineLimitedWait {
+		t.Fatalf("a minute on, told %s: it moves with other people's mints", d)
+	}
+
+	for i := 0; i < turn.MintsPerUser; i++ {
+		relayEntry(t, m, bob, "m_bob_"+strconv.Itoa(i), turn.Own)
+	}
+	now = now.Add(time.Minute)
+	if _, err := m.ICEServers(bob, "m_bob_new", turn.Own); err != turn.ErrLimited {
+		t.Fatalf("at bob's limit: %v", err)
+	}
+	if d := m.LimitedFor(bob, "m_bob_new", turn.Own); d != 9*time.Minute {
+		t.Fatalf("refused by bob's own limit: told %s, want 9m", d)
+	}
+}
+
+// Expired credentials leave as new ones are minted, so the map holds no more than one lifetime's.
+func TestExpiredCredentialsAreForgotten(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	now := start
+	m := turn.New(turn.Config{URLs: []string{"turn:t:3478"}, Secret: secret, TTL: time.Minute},
+		func() time.Time { return now })
+	for i := 0; i < 600; i++ {
+		now = start.Add(time.Duration(i) * time.Second)
+		relayEntry(t, m, "u_"+strconv.Itoa(i), "m_"+strconv.Itoa(i), turn.Own)
+		if n := m.Held(); n > 61 {
+			t.Fatalf("after %d s, %d credentials held", i, n)
+		}
+	}
+}

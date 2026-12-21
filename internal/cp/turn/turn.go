@@ -58,6 +58,9 @@ type Minter struct {
 
 	mu     sync.Mutex
 	issued map[issueKey]issued
+	// Every credential in the order minted, which is expiry order as the TTL is one: pruning pops
+	// from the front, so no mint walks the whole map.
+	order []queued
 }
 
 // A credential names only its expiry and the user's pool handle, so a new one per connection gave
@@ -68,6 +71,11 @@ type Minter struct {
 type issueKey struct {
 	user, machine string
 	pool          Pool
+}
+
+type queued struct {
+	key     issueKey
+	expires time.Time
 }
 
 type issued struct {
@@ -96,10 +104,28 @@ func (m *Minter) Minted(userID string, pool Pool) int {
 	return m.perUser.Count(userID+"/"+string(pool), m.now())
 }
 
-// LimitedFor is how long until a mint refused with ErrLimited could pass.
+// Held is how many credentials are kept for reuse.
+func (m *Minter) Held() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.issued)
+}
+
+// MachineLimitedWait is what a caller refused by the machine's limit is told: that window holds
+// other people's mints, and when they age out is not the caller's to learn.
+const MachineLimitedWait = time.Minute
+
+// LimitedFor is how long until a mint refused with ErrLimited could pass, from the caller's own
+// window only.
 func (m *Minter) LimitedFor(userID, machineID string, pool Pool) time.Duration {
 	now := m.now()
-	return max(m.perUser.FreeIn(userID+"/"+string(pool), now), m.perMachine.FreeIn(machineID, now))
+	if d := m.perUser.FreeIn(userID+"/"+string(pool), now); d > 0 {
+		return d
+	}
+	if m.perMachine.FreeIn(machineID, now) > 0 {
+		return MachineLimitedWait
+	}
+	return 0
 }
 
 func (m *Minter) RelayAvailable() bool {
@@ -150,12 +176,19 @@ func (m *Minter) ICEServers(userID, machineID string, pool Pool) ([]wire.ICEServ
 	expires := now.Add(m.cfg.TTL)
 	user := fmt.Sprintf("%d:%s", expires.Unix(), PoolHandle(m.cfg.Secret, userID, pool))
 	server := wire.ICEServer{URLs: relay, Username: user, Credential: Credential(m.cfg.Secret, user)}
-	for k, c := range m.issued {
-		if !c.expires.After(now) {
-			delete(m.issued, k)
+	n := 0
+	for n < len(m.order) && !m.order[n].expires.After(now) {
+		q := m.order[n]
+		if c, ok := m.issued[q.key]; ok && c.expires.Equal(q.expires) {
+			delete(m.issued, q.key)
 		}
+		n++
 	}
-	m.issued[key] = issued{server: server, expires: time.Unix(expires.Unix(), 0)}
+	clear(m.order[:n])
+	m.order = m.order[n:]
+	at := time.Unix(expires.Unix(), 0)
+	m.issued[key] = issued{server: server, expires: at}
+	m.order = append(m.order, queued{key: key, expires: at})
 	return append(out, server), nil
 }
 

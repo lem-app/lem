@@ -8,6 +8,8 @@ import {
   AUTO_FALLBACK_MS,
   LOST_MAX_MS,
   MINT_WAIT_TEXT,
+  MINT_WAIT_MAX_MS,
+  LIMITED_TEXT,
   OPEN_JITTER_MS,
   HINT_MAX_MS,
   RESTART_ACCEPT_MS,
@@ -222,6 +224,35 @@ describe('ResourceConnection: an ICE restart (17)', () => {
       await flush();
       expect(s.creates, 'asked again once it may').toHaveLength(3);
       expect(s.conn.snapshot.reconnectsLeft, 'one reconnect spent in all').toBe(left - 1);
+    } finally {
+      random.mockRestore();
+      s.conn.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a relay credential limit that never clears: the pane stops waiting and says so', async () => {
+    vi.useFakeTimers();
+    const s = await established();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const limited = {
+        type: 'about:blank',
+        title: 'Too many requests',
+        status: 429,
+        code: 'rate_limited',
+      } as const;
+      for (let i = 0; i < 10; i++) s.refuseCreate.push(new ProblemError(limited, 600));
+      s.signal(base.cid, { type: 'connection.disconnected', cid: base.cid });
+      s.signal(base.cid, { type: 'connection.error', cid: base.cid, code: 'rejected' });
+      await flush();
+      expect(s.conn.snapshot).toMatchObject({ status: 'connecting', detail: MINT_WAIT_TEXT });
+      await vi.advanceTimersByTimeAsync(600_000);
+      await flush();
+      expect(s.creates, 'asked once more after the wait').toHaveLength(3);
+      expect(s.conn.snapshot).toMatchObject({ status: 'failed', detail: LIMITED_TEXT });
+      await vi.advanceTimersByTimeAsync(MINT_WAIT_MAX_MS);
+      expect(s.creates, 'never asked again by itself').toHaveLength(3);
     } finally {
       random.mockRestore();
       s.conn.close();

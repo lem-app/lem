@@ -209,7 +209,9 @@ export class HttpApi implements Api {
         throw new Error(`unexpected ${res.status} from ${path}`);
       }
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
-      throw this.refused(problem, retryAfterSeconds(res));
+      // Only the connection create's wait is read: it is the one a pane waits out (the relay
+      // credential limit); no other answer may hold a pane up.
+      throw this.refused(problem, path === '/v1/connections' ? retryAfterSeconds(res) : null);
     }
     if (expect === null) {
       if (text !== '') throw new Error(`unexpected body from ${path}`);
