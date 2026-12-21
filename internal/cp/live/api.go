@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -196,6 +197,12 @@ func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool
 		return nil, "", false
 	}
 	if problem != "" {
+		if problem == "rate_limited" {
+			// The mint limit clears only as its window moves: the page waits that long instead of
+			// spending its reconnects against it.
+			wait := h.turn.LimitedFor(userID, machineID, pool)
+			w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+		}
 		httpx.Problem(w, problem)
 		return nil, "", false
 	}
