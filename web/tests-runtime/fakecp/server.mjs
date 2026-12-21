@@ -206,6 +206,7 @@ globalThis.rtWire = (kind, text) => {
 };
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
+const rosters = new Map(); // user -> { version, entries }
 // The link ceremony's meeting points, by rid: in memory, as the CP keeps them.
 // { owner: user key or null for a machine's own link, enrol, shown, hello, reply, claimedBy, machine, expires }
 const links = new Map();
@@ -378,6 +379,7 @@ async function api(req, res, url) {
             return json(res, 200, 'resource.list.response', { machine_id: decodeURIComponent(rm[1]), state_id: 'AAAAAAAAAAAAAAAAAAAAAA', seq: 1, resources: m.resources, unknown: [] });
         }
         if (p === '/v1/workspace' && (req.method === 'GET' || req.method === 'PUT')) return await workspace(req, res, s);
+        if (p === '/v1/roster' && (req.method === 'GET' || req.method === 'PUT')) return await roster(req, res, s);
         if (ownTab() && p.startsWith('/v1/tabs')) {
             const done = await tabs.dashboardRoute(req, res, url, s, req.method === 'POST' ? await readBody(req) : '');
             return done === null ? problem(res, 404, 'not_found', 'Not found') : done;
@@ -389,8 +391,30 @@ async function api(req, res, url) {
             if (l.hello === null) return send(res, 204, '');
             return json(res, 200, 'link.hello.response', l.hello);
         }
+        // As the CP: the browser that showed a browser link reads the other browser's reply once.
+        const lg = /^\/v1\/links\/([A-Za-z0-9_-]{22})\/reply$/.exec(p);
+        if (lg && req.method === 'GET') {
+            const l = visibleLink(s, lg[1]);
+            if (!l || l.joiner !== s.user) return problem(res, 404, 'not_found', 'Not found');
+            if (l.reply === null) return send(res, 204, '');
+            const r = l.reply;
+            links.delete(lg[1]);
+            return json(res, 200, 'link.reply.response', r);
+        }
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
+        // As the CP: a browser of the same account answers another browser's link, once.
+        const lb = /^\/v1\/links\/([A-Za-z0-9_-]{22})\/hello$/.exec(p);
+        if (lb) {
+            validateText(SCHEMA, 'http', 'link.hello.request', text);
+            const body = parseStrictJSON(text);
+            const l = links.get(lb[1]);
+            if (!l || l.expires < now() || l.owner !== s.user || l.enrol || body.kind !== 'browser') return problem(res, 404, 'not_found', 'Not found');
+            if (l.hello !== null) return problem(res, 409, 'conflict', 'Conflict');
+            l.hello = { kind: 'browser', keys: body.keys, mac: body.mac, sealed: body.sealed };
+            l.joiner = s.user;
+            return send(res, 204, '');
+        }
         if (p === '/v1/links') {
             validateText(SCHEMA, 'http', 'link.open.request', text);
             const body = parseStrictJSON(text);
@@ -494,6 +518,23 @@ function createConnection(res, s, text, via = 'dashboard') {
     conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
     log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
     return json(res, 201, 'connection.create.response', { cid, permit, ice_servers });
+}
+
+// As the CP: one chain per account, written only over the version read, nothing in it parsed.
+async function roster(req, res, s) {
+    const cur = rosters.get(s.user) ?? { version: 0, entries: [] };
+    const body = () => ({ version: cur.version, ...(cur.entries.length > 0 ? { entries: cur.entries } : {}) });
+    if (req.method === 'GET') return json(res, 200, 'roster.response', body());
+    const text = await readBody(req, 196608);
+    validateText(SCHEMA, 'http', 'roster.put.request', text);
+    const put = parseStrictJSON(text);
+    if (put.version !== cur.version) {
+        const conflict = { type: 'about:blank', title: 'Conflict', status: 409, code: 'conflict', ...body() };
+        validate(SCHEMA, 'http', 'roster.conflict', conflict);
+        return send(res, 409, JSON.stringify(conflict), { 'Content-Type': 'application/problem+json' });
+    }
+    rosters.set(s.user, { version: cur.version + 1, entries: put.entries });
+    return json(res, 200, 'roster.put.response', { version: cur.version + 1 });
 }
 
 async function workspace(req, res, s) {
@@ -869,6 +910,7 @@ async function testApi(req, res, url) {
         return send(res, 204, '');
     }
     if (url.pathname === '/__rt/workspaces/reset' && req.method === 'POST') {
+        rosters.clear();
         workspaces.clear();
         return send(res, 204, '');
     }
