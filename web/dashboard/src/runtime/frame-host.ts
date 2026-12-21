@@ -57,7 +57,7 @@ const AGENT_STATES: ReadonlySet<unknown> = new Set([
   'ended',
   'reconnecting',
 ]);
-const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal']);
+const AGENT_LAYOUTS: ReadonlySet<unknown> = new Set(['agent', 'terminal', 'both']);
 
 const F_TO_D = new Set([
   'ready',

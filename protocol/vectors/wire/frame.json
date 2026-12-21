@@ -954,6 +954,12 @@
       "ok": true
     },
     {
+      "id": "agent_layout-both",
+      "name": "agent_layout",
+      "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"both\"}",
+      "ok": true
+    },
+    {
       "id": "agent_push-ok",
       "name": "agent_push",
       "json": "{\"v\":1,\"t\":\"agent_push\",\"endpoint\":\"https://web.push.apple.com/QGuQyavXutnMH9FwMSjWslCzIrgJUYo0ET0eUQVxTW2A\",\"p256dh\":\"BC1xFkK3JrBEAWJ8qfusMvXIUw-xkDzE2wIlhxeSGkiBofzkNjhU_4iM_0uOeHXWAMJoI5BBKoz3mzfQsRFIsPo\",\"auth\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}",
@@ -2073,6 +2079,12 @@
       "ok": true
     },
     {
+      "id": "agent-both",
+      "name": "agent",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"busy\",\"layout\":\"both\"}",
+      "ok": true
+    },
+    {
       "id": "agent-none",
       "name": "agent",
       "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"none\",\"layout\":\"none\"}",
@@ -3023,7 +3035,7 @@
     {
       "id": "agent-layout",
       "name": "agent",
-      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"both\"}",
+      "json": "{\"v\":1,\"t\":\"agent\",\"state\":\"idle\",\"layout\":\"asking\"}",
       "ok": false,
       "note": "layout is one of its words"
     },
@@ -3039,7 +3051,7 @@
       "name": "agent_layout",
       "json": "{\"v\":1,\"t\":\"agent_layout\",\"layout\":\"none\"}",
       "ok": false,
-      "note": "the pane's bar asks for one of the two"
+      "note": "the pane's bar asks for one of the three"
     },
     {
       "id": "agent-layout-keys",

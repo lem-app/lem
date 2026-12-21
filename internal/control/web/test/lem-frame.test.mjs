@@ -361,7 +361,7 @@ test('agent_bar, agent_layout: a terminal takes them after init, from its origin
         await settle();
         both({ origin: 'https://evil.test' });
         both({ source: { postMessage() {} } });
-        s.send({ v: 1, t: 'agent_layout', layout: 'both' });
+        s.send({ v: 1, t: 'agent_layout', layout: 'asking' });
         s.send({ v: 1, t: 'agent_layout', layout: 'terminal', keys: true });
         await settle();
         assert.deepEqual(got, [], 'before init, another origin, another source, or not in the schema');

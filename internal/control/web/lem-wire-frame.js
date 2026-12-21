@@ -26,7 +26,8 @@ export const FRAME_CONTRACT = Object.freeze({
               "enum": [
                 "none",
                 "agent",
-                "terminal"
+                "terminal",
+                "both"
               ],
               "type": "string"
             },
@@ -42,7 +43,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "string"
             }
           },
-          "when": "a terminal's, on a touch screen under 600 px wide: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, or none for the pane to show. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
+          "when": "a terminal's: what the bar of its coding agent's conversation shows, so that the pane's own bar can show it in its place. state: none when the session has said none; layout: none when there is no such bar, and both only where the frame has the width for the conversation beside the terminal. Sent when it changes. D takes it only from a terminal frame, at most 4 a second per frame, and shows its own fixed word for the state; nothing of the session's text is carried. It grants nothing"
         },
         "agent_ask": {
           "dir": "D→frame",
@@ -64,12 +65,13 @@ export const FRAME_CONTRACT = Object.freeze({
             "layout": {
               "enum": [
                 "agent",
-                "terminal"
+                "terminal",
+                "both"
               ],
               "type": "string"
             }
           },
-          "when": "a terminal's: the user pressed Agent or Terminal in the pane's own bar. It changes the layout and nothing more: it gives no keys, and the terminal takes none until a press on its grid"
+          "when": "a terminal's: the user pressed Agent, Terminal or Both in the pane's own bar. It changes the layout and nothing more: it gives no keys. On a touch screen the terminal takes none until a press on its grid; elsewhere it may take those a focus after it gives, as a press in the frame's own bar would"
         },
         "agent_others": {
           "dir": "D→frame",
