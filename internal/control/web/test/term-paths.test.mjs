@@ -3,7 +3,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FileReader, READ, bareLocalLinks, downloadName, pathLinks, readFailure, shownLines, synRead, viewOf } from '../term.js';
+import {
+    FileReader, READ, TABLE, bareLocalLinks, downloadName, parseTable, pathLinks, readFailure, shownLines, synRead, viewOf,
+} from '../term.js';
 import { FLAG_FIN, FLAG_SYN } from '../connection.js';
 
 const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
@@ -171,4 +173,52 @@ test('a long read is kept in Blobs as it comes, not in pieces', async () => {
     const v = await r.read(ch, '/a', { whole: true }).done;
     assert.deepEqual(s, { parts: 3, blobs: 1 });
     assert.equal(v.body.size, n * piece.byteLength);
+});
+
+test('a CSV file is rows of text cells: quotes, doubled quotes, and new lines and commas inside them', () => {
+    const rows = (text, tabs) => parseTable(text, tabs)?.rows;
+    assert.deepEqual(rows('a,b\n1,2\n'), [['a', 'b'], ['1', '2']]);
+    assert.deepEqual(rows('a,b\r\n1,\r\n'), [['a', 'b'], ['1', '']]);
+    assert.deepEqual(rows('"x, y","say ""hi""","two\r\nlines"\r\n"",z,'), [['x, y', 'say "hi"', 'two\nlines'], ['', 'z', '']]);
+    assert.deepEqual(rows('""""\n'), [['"']]);
+    // A quote inside a bare cell is itself, and what follows a closing quote is kept.
+    assert.deepEqual(rows('5" nail,"a"b\n'), [['5" nail', 'ab']]);
+    // Rows of other lengths, and an empty line, are as the file has them.
+    assert.deepEqual(rows('a,b,c\n1\n\n2,3'), [['a', 'b', 'c'], ['1'], [''], ['2', '3']]);
+    assert.deepEqual(rows('a\tb,c\n', true), [['a', 'b,c']]);
+    assert.deepEqual(rows('"a,b";c\n1,5;2\n'), [['a,b', 'c'], ['1,5', '2']]);
+    assert.deepEqual(rows('a,b;c\n'), [['a', 'b;c']]);
+});
+
+test('an empty file, and a quote never closed, are no table', () => {
+    assert.equal(parseTable(''), null);
+    assert.equal(parseTable('a,b\n"1,2\n3,4\n'), null);
+});
+
+test('nothing in a cell reorders, hides or acts in what is shown', () => {
+    assert.deepEqual(parseTable('a\u202eb,\x1b[31m\n').rows, [['a\ufffdb', '\ufffd[31m']]);
+});
+
+test('a table is bounded in rows, columns, cells and the length of a cell, whatever the file', () => {
+    const long = parseTable('1,2\n'.repeat(TABLE.rows + 1));
+    assert.deepEqual([long.rows.length, long.more, long.wide], [TABLE.rows, true, false]);
+    const whole = parseTable('1,2\n'.repeat(TABLE.rows));
+    assert.deepEqual([whole.rows.length, whole.more], [TABLE.rows, false]);
+    const wide = parseTable(`${'x,'.repeat(TABLE.cols)}y\nz\n`);
+    assert.deepEqual([wide.rows.map((r) => r.length), wide.more, wide.wide], [[TABLE.cols, 1], false, true]);
+    const both = parseTable(`${'x,'.repeat(TABLE.cols - 1)}y\n`.repeat(TABLE.rows));
+    assert.deepEqual([both.rows.length, both.more], [TABLE.cells / TABLE.cols, true]);
+    for (const cell of ['x'.repeat(5000), `"${'x'.repeat(5000)}"`, `"${'""'.repeat(5000)}"`]) {
+        const [[c, next]] = parseTable(`${cell},end\n`).rows;
+        assert.equal(c.length, TABLE.cellMax + 1);
+        assert.ok(c.endsWith('\u2026'));
+        assert.equal(next, 'end');
+    }
+    // The largest files shown, at their worst for the parser.
+    for (const text of [',', '\n', '"",', '"\n",', ';']) {
+        const t0 = performance.now();
+        parseTable(text.repeat(READ.viewMax / text.length));
+        parseTable(`"${'""'.repeat(READ.viewMax / 2)}"`);
+        assert.ok(performance.now() - t0 < 2000, `${JSON.stringify(text)} took too long`);
+    }
 });

@@ -283,6 +283,16 @@ body.lem-follow #terminal .xterm .xterm-scrollable-element > .scrollbar { displa
 }
 .lem-viewer-plain { margin: 0; padding: 24px 16px; color: #aaa; }
 .lem-viewer-part { padding: 8px 16px 16px; }
+/* A CSV or TSV file: as wide as its columns, the first row staying in view. */
+.lem-viewer-table {
+    width: max-content; border-collapse: separate; border-spacing: 0;
+    font: 13px/1.5 Menlo, Monaco, "DejaVu Sans Mono", monospace;
+}
+.lem-viewer-table :is(th, td) {
+    max-width: min(400px, 70vw); padding: 4px 12px; border: solid #333; border-width: 0 1px 1px 0;
+    text-align: start; vertical-align: top; white-space: pre-wrap; overflow-wrap: break-word; unicode-bidi: isolate;
+}
+.lem-viewer-table th { position: sticky; top: 0; background: #1c1c1c; color: #eee; font-weight: 600; }
 /* A file's document (markdown.js). Greys with alpha and the colour around it, so it fits a light or
    a dark place. */
 .lem-viewer-body > .lem-md { padding: 16px 20px 32px; max-width: 800px; margin: 0 auto; box-sizing: border-box; }
