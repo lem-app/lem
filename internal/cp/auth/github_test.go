@@ -242,3 +242,101 @@ func TestNoLinkingByEmail(t *testing.T) {
 		t.Fatalf("the same email at two providers was linked: %+v", ids)
 	}
 }
+
+func withIss(t *testing.T, cb string, set func(q url.Values)) string {
+	t.Helper()
+	u, err := url.Parse(cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	set(q)
+	u.RawQuery = q.Encode()
+	return u.RequestURI()
+}
+
+func failReason(t *testing.T, h *cptest.Harness, typ audit.Type) string {
+	t.Helper()
+	evs, _ := h.Core.DB.AuditEvents(t.Context(), typ)
+	if len(evs) != 1 {
+		t.Fatalf("%s audit %+v", typ, evs)
+	}
+	return evs[0].Reason
+}
+
+// GitHub sends iss as its OAuth server's issuer identifier (RFC 9207), not as the identity's
+// issuer: the callback takes exactly that one value and nothing else, and requires it.
+func TestGitHubIssParameter(t *testing.T) {
+	t.Run("GitHub's own issuer identifier signs in", func(t *testing.T) {
+		h := cptest.New(t)
+		b := h.NewBrowser()
+		cb := b.Authorize(b.StartLogin("gh", "/machines"), cptest.AliceGH.Login)
+		u, _ := url.Parse(cb)
+		if got := u.Query()["iss"]; len(got) != 1 || got[0] != h.GitHub.URL()+"/login/oauth" {
+			t.Fatalf("the fake sent iss %q", got)
+		}
+		if resp := b.Callback(cb); resp.Status != http.StatusFound || resp.Location != "/machines" {
+			t.Fatalf("callback: %d %s", resp.Status, resp.Body)
+		}
+		if gu := ghUser(t, h, b); gu.Issuer != h.GitHub.URL() {
+			t.Fatalf("the identity's issuer is %q, want %q", gu.Issuer, h.GitHub.URL())
+		}
+	})
+	for name, c := range map[string]struct {
+		set    func(h *cptest.Harness, q url.Values)
+		reason string
+	}{
+		"the identity issuer": {func(h *cptest.Harness, q url.Values) { q.Set("iss", h.GitHub.URL()) }, "issuer.param"},
+		"another provider's issuer": {func(h *cptest.Harness, q url.Values) { q.Set("iss", h.IdP.Issuer()) },
+			"issuer.param"},
+		"github.com's identifier at another GitHub": {func(_ *cptest.Harness, q url.Values) {
+			q.Set("iss", "https://github.com/login/oauth")
+		}, "issuer.param"},
+		"a trailing slash": {func(h *cptest.Harness, q url.Values) { q.Set("iss", h.GitHub.URL()+"/login/oauth/") },
+			"issuer.param"},
+		"two values": {func(h *cptest.Harness, q url.Values) { q.Add("iss", q.Get("iss")) }, "issuer.param"},
+		"empty":      {func(_ *cptest.Harness, q url.Values) { q.Set("iss", "") }, "issuer.param"},
+		"missing":    {func(_ *cptest.Harness, q url.Values) { q.Del("iss") }, "issuer.param_missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := cptest.New(t)
+			b := h.NewBrowser()
+			cb := b.Authorize(b.StartLogin("gh", ""), cptest.AliceGH.Login)
+			refused(t, b, b.Callback(withIss(t, cb, func(q url.Values) { c.set(h, q) })))
+			if got := failReason(t, h, audit.SignInFailed); got != c.reason {
+				t.Fatalf("reason %q, want %q", got, c.reason)
+			}
+		})
+	}
+	t.Run("a step-up without iss", func(t *testing.T) {
+		h := cptest.New(t)
+		b := h.NewBrowser()
+		b.Login("gh", cptest.AliceGH.Login)
+		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
+		cb := b.Authorize(b.StartStepUp(), cptest.AliceGH.Login)
+		if resp := b.Callback(withIss(t, cb, func(q url.Values) { q.Del("iss") })); resp.Status != http.StatusBadRequest {
+			t.Fatalf("step-up without iss: %d %s", resp.Status, resp.Body)
+		}
+		if h.Core.Auth.StepUpFresh(b.Principal().Session) {
+			t.Fatal("a step-up without iss refreshed the session")
+		}
+		if got := failReason(t, h, audit.StepUpFailed); got != "issuer.param_missing" {
+			t.Fatalf("reason %q", got)
+		}
+	})
+	t.Run("a link with the identity issuer as iss", func(t *testing.T) {
+		h := cptest.New(t)
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		cb := b.Authorize(startLink(t, b, "gh"), cptest.AliceGH.Login)
+		if resp := b.Callback(withIss(t, cb, func(q url.Values) { q.Set("iss", h.GitHub.URL()) })); resp.Status != http.StatusBadRequest {
+			t.Fatalf("link with a wrong iss: %d %s", resp.Status, resp.Body)
+		}
+		if got := connected(t, b); len(got) != 1 {
+			t.Fatalf("connected %v", got)
+		}
+		if got := failReason(t, h, audit.IdentityLinkFailed); got != "issuer.param" {
+			t.Fatalf("reason %q", got)
+		}
+	})
+}
