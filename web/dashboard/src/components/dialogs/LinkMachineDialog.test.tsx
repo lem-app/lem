@@ -2,7 +2,12 @@
 // Copyright (c) 2025 Lem
 
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { decodeBase64Url, encodeBase64Url, encodeStr16 } from '@lem/runtime/lem-protocol.js';
+import {
+  decodeBase64Url,
+  encodeBase64Url,
+  encodeStr16,
+  humanFingerprint,
+} from '@lem/runtime/lem-protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
@@ -114,5 +119,40 @@ describe('LinkMachineDialog', () => {
     expect(replyLink).not.toHaveBeenCalled();
     expect(await device.pin('m_1')).toBeNull();
     expect(store.pinned.size).toBe(0);
+  });
+
+  it('a machine whose key is changing: both keys shown, nothing pinned or sent until the person replaces it', async () => {
+    const store = new MemoryDeviceStore();
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
+    const old = { pub: encodeBase64Url(new Uint8Array(32).fill(7)), key_version: 1, hostname: 'old-box' };
+    await device.setPin('m_1', old);
+    let hello: LinkHello | null = null;
+    const replyLink = vi.fn(async () => {});
+    const api: Partial<Api> = {
+      openLink: vi.fn(async () => {}),
+      linkHello: vi.fn(async () => hello),
+      replyLink,
+    };
+    const workspace = { ...fakeWorkspace(), device, linked: vi.fn() };
+    renderSignedIn(<OpenDialog request={{ kind: 'link-machine', machineId: 'm_1' }} />, {
+      api,
+      lem: { workspace } as never,
+    });
+    const line = await screen.findByText(/^lem approve lem1_/);
+    const made = await machineHello(line.textContent ?? '', 'new-box');
+    hello = made.hello;
+    const shown = await screen.findByTestId('link-change', undefined, { timeout: 3000 });
+    expect(shown.textContent).toContain("This machine's key is changing.");
+    expect(shown.textContent).toContain(`old-box: ${await humanFingerprint(new Uint8Array(32).fill(7))}`);
+    expect(shown.textContent).toContain(`new-box: ${await humanFingerprint(made.pub)}`);
+    expect(replyLink).not.toHaveBeenCalled();
+    expect(await device.pin('m_1')).toEqual(old);
+    fireEvent.click(screen.getByRole('button', { name: 'Replace the key' }));
+    await waitFor(() => expect(replyLink).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(await device.pin('m_1')).toEqual({
+      pub: encodeBase64Url(made.pub),
+      key_version: 1,
+      hostname: 'new-box',
+    });
   });
 });

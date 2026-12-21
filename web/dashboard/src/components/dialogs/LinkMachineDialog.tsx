@@ -123,7 +123,9 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
         <DialogDescription>
           {state.s === 'approve'
             ? 'Almost done.'
-            : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
+            : state.s === 'change' || state.s === 'replacing'
+              ? 'Compare the keys before you go on.'
+              : 'Run this line in a terminal on the machine. It works once, for 10 minutes.'}
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
@@ -148,6 +150,19 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
               </div>
             )}
             {state.s === 'elsewhere' && <Alert variant="destructive">{LINK_TEXT.elsewhere}</Alert>}
+            {(state.s === 'change' || state.s === 'replacing') && (
+              <Alert variant="destructive" role="alert" data-testid="link-change">
+                <p className="font-medium">{LINK_TEXT.change}</p>
+                <p>
+                  <span className="text-muted-foreground">Linked key: </span>
+                  {state.was.hostname}: <span className="font-mono">{state.was.fingerprint}</span>
+                </p>
+                <p>
+                  <span className="text-muted-foreground">New key: </span>
+                  {state.now.hostname}: <span className="font-mono">{state.now.fingerprint}</span>
+                </p>
+              </Alert>
+            )}
             {state.s === 'refused' && (
               <Alert variant="destructive" data-testid="link-refused">
                 <p>{LINK_TEXT[state.why]}</p>
@@ -180,6 +195,15 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
           state.s === 'refused') && (
           <Button variant="outline" onClick={again}>
             New line
+          </Button>
+        )}
+        {(state.s === 'change' || state.s === 'replacing') && (
+          <Button
+            variant="destructive"
+            disabled={state.s === 'replacing'}
+            onClick={() => void flow?.replaceKey()}
+          >
+            Replace the key
           </Button>
         )}
         <Button variant={state.s === 'approve' ? 'default' : 'outline'} onClick={done}>

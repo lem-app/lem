@@ -388,8 +388,12 @@ export type LinkState =
   | { s: 'approve'; hostname: string; machineId: string }
   // Linking was started for one machine and the line was run on another.
   | { s: 'elsewhere'; hostname: string }
-  // The machine's key, or the machine id it names, is pinned already: nothing pinned or sent.
-  | { s: 'refused'; why: 'taken' | 'pinned'; hostname: string; fingerprint: string }
+  // The machine's key is pinned already for another machine: nothing pinned or sent.
+  | { s: 'refused'; why: 'taken'; hostname: string; fingerprint: string }
+  // The machine id is pinned with another key: shown, old and new, and replaced only when the person
+  // says so. Nothing is sent to the machine before.
+  | { s: 'change'; machineId: string; was: KeyShown; now: KeyShown }
+  | { s: 'replacing'; machineId: string; was: KeyShown; now: KeyShown }
   // A browser asks to be added: shown for the person to compare, added only when they say so.
   | { s: 'confirm'; name: string; fingerprint: string }
   | { s: 'adding'; name: string; fingerprint: string }
@@ -397,6 +401,11 @@ export type LinkState =
   | { s: 'expired' }
   | { s: 'bad' }
   | { s: 'failed'; text: string };
+
+export interface KeyShown {
+  hostname: string;
+  fingerprint: string;
+}
 
 // Fixed words: the relay changed or made up what came back, so nothing of it is shown.
 export const LINK_TEXT = {
@@ -408,11 +417,25 @@ export const LINK_TEXT = {
   addFailed: 'Lem could not add that browser. Start again with a new link.',
   elsewhere: 'That line was run on another machine. Nothing was linked. Run a new line on this machine.',
   taken: 'This browser already links that key to another machine. Nothing was linked.',
-  pinned:
-    'This browser already holds another key for that machine. Nothing was linked. If its key changed, link it again from its pane.',
+  changed:
+    "This browser's machines changed while you decided. Nothing was linked. Start again with a new line.",
+  change:
+    "This machine's key is changing. Replace it only if you reinstalled Lem on this machine or reset its key.",
 } as const;
 
-type LinkDevice = Pick<Device, 'current' | 'pinMachine' | 'name' | 'addBrowser' | 'allPins'>;
+type LinkDevice = Pick<Device, 'current' | 'pin' | 'pinMachine' | 'name' | 'addBrowser' | 'allPins'>;
+
+interface MachineHello {
+  k: LinkKeys;
+  rid: Uint8Array;
+  ridText: string;
+  keys: Uint8Array;
+  machineId: string;
+  hostname: string;
+  pin: MachinePin;
+  // The pin this machine id held when the change was shown.
+  was?: MachinePin;
+}
 
 // One line, one machine or browser: once it is used, expired or refused, a new flow makes a new
 // line. kind says which this line is for: a hello of the other kind is refused. machineId, when
@@ -425,6 +448,7 @@ export class LinkFlow {
   private stopped = false;
   private started = false;
   private pending: { k: LinkKeys; rid: Uint8Array; ridText: string; hello: CheckedBrowser } | null = null;
+  private changing: MachineHello | null = null;
 
   constructor(
     private readonly api: LinkApi,
@@ -519,31 +543,73 @@ export class LinkFlow {
       this.end({ s: 'elsewhere', hostname: ok.hostname });
       return;
     }
-    const id = await this.device.current();
-    const pin: MachinePin = {
-      pub: encodeBase64Url(ok.machine.pub),
-      key_version: ok.machine.keyVersion,
+    const m: MachineHello = {
+      k,
+      rid,
+      ridText,
+      keys: ok.keys,
+      machineId: ok.machine.machineId,
       hostname: ok.hostname,
+      pin: {
+        pub: encodeBase64Url(ok.machine.pub),
+        key_version: ok.machine.keyVersion,
+        hostname: ok.hostname,
+      },
     };
-    // The machine id is the hello's own word: it changes a pin only on a line the person made for
-    // that machine, and never takes a key pinned for another.
+    // The machine id is the hello's own word: it never takes a key pinned for another machine, and
+    // replaces this machine's pinned key only once the person, shown both, says so.
     try {
-      await this.device.pinMachine(ok.machine.machineId, pin, { relink: this.opts.machineId !== undefined });
+      await this.device.pinMachine(m.machineId, m.pin);
     } catch (e) {
       if (!(e instanceof PinRefused)) throw e;
-      const fingerprint = await humanFingerprint(ok.machine.pub);
+      const now = { hostname: m.hostname, fingerprint: await humanFingerprint(ok.machine.pub) };
+      if (e.why === 'taken') {
+        if (!this.stopped) this.end({ s: 'refused', why: 'taken', ...now });
+        return;
+      }
+      const old = await this.device.pin(m.machineId);
       if (this.stopped) return;
-      this.end({ s: 'refused', why: e.why, hostname: ok.hostname, fingerprint });
+      if (old === null) {
+        this.end({ s: 'failed', text: LINK_TEXT.failed });
+        return;
+      }
+      const was = { hostname: old.hostname, fingerprint: await humanFingerprint(decodeBase64Url(old.pub)) };
+      if (this.stopped) return;
+      this.changing = { ...m, was: old };
+      this.set({ s: 'change', machineId: m.machineId, was, now });
       return;
     }
-    const reply = await buildReply(k, rid, ok.keys, { name: this.device.name, ...id });
+    await this.reply(m);
+  }
+
+  // The person read both keys and chose to replace the pinned one: pinned now, then sent.
+  async replaceKey(): Promise<void> {
+    const m = this.changing;
+    const st = this.state;
+    if (m === null || this.stopped || st.s !== 'change') return;
+    this.changing = null;
+    this.set({ ...st, s: 'replacing' });
     try {
-      await this.api.replyLink(ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
+      await this.device.pinMachine(m.machineId, m.pin, m.was === undefined ? {} : { replaces: m.was });
+    } catch (e) {
+      if (!(e instanceof PinRefused)) throw e;
+      // Another tab changed this browser's pins meanwhile: nothing replaced, nothing sent.
+      if (!this.stopped) this.end({ s: 'failed', text: LINK_TEXT.changed });
+      return;
+    }
+    await this.reply(m);
+  }
+
+  private async reply(m: MachineHello): Promise<void> {
+    const id = await this.device.current();
+    const reply = await buildReply(m.k, m.rid, m.keys, { name: this.device.name, ...id });
+    try {
+      await this.api.replyLink(m.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
     } catch {
       this.end({ s: 'failed', text: LINK_TEXT.replyFailed });
       return;
     }
-    this.end({ s: 'approve', hostname: ok.hostname, machineId: ok.machine.machineId });
+    this.end({ s: 'approve', hostname: m.hostname, machineId: m.machineId });
   }
 
   private async browserHello(k: LinkKeys, rid: Uint8Array, ridText: string, h: LinkHello): Promise<void> {
