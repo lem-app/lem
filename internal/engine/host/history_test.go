@@ -281,6 +281,11 @@ func TestHistoryEngineRate(t *testing.T) {
 		h, _ := histConn(t, tt)
 		conns = append(conns, h)
 	}
+	// Each read waits for a turn at least a gap after the one before, and may start later
+	// still on a busy machine: two reads can start closer than a gap, but never sooner than
+	// the turns allow. Counted from before the first request, the n-th read to start has had
+	// n turns before it, whichever of the terminals it was.
+	began := time.Now()
 	for _, h := range conns {
 		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
 	}
@@ -299,9 +304,9 @@ func TestHistoryEngineRate(t *testing.T) {
 		t.Fatalf("%d reads, want 5", len(at))
 	}
 	slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
-	for i := 1; i < len(at); i++ {
-		if d := at[i].Sub(at[i-1]); d < historyEngineGap-5*time.Millisecond {
-			t.Fatalf("engine-wide reads %v apart, under %v", d, historyEngineGap)
+	for i, a := range at {
+		if d := a.Sub(began); d < time.Duration(i)*historyEngineGap {
+			t.Fatalf("engine-wide read %d of %d started %v after the first request, before %d turns of %v", i+1, len(at), d, i, historyEngineGap)
 		}
 	}
 }
