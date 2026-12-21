@@ -221,8 +221,6 @@ services:
       MACHINE: b
       ENROLL: unattended
       CP: https://app.lem.test
-      EXPECT_ISSUER: https://idp.lem.test
-      EXPECT_ACCOUNT: alice@lem.test
     volumes: [ "b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
     depends_on: { b-machine: { condition: service_started }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   b-app:
@@ -274,8 +272,6 @@ services:
       MACHINE: c
       ENROLL: unattended
       CP: https://app.lem.test
-      EXPECT_ISSUER: https://idp.lem.test
-      EXPECT_ACCOUNT: alice@lem.test
     volumes: [ "c-run:/run/user/10001", "certs:/certs:ro", "logs:/logs" ]
     depends_on: { c-route: { condition: service_completed_successfully }, edge-engine: { condition: service_started }, control: { condition: service_started } }
   c-app:
@@ -300,7 +296,7 @@ services:
       # Must match the control plane's configuration (scripts/e2e.sh).
       LEM_E2E_SUFFIX: ${E2E_SUFFIX:-lemhost.test}
       LEM_E2E_OWN_TABS: ${E2E_OWN_TABS:-0}
-    # logs read-write: the enrolment FIFO and the harness requests are there.
+    # logs read-write: the enrolment FIFOs and the harness requests are there.
     volumes: [ "certs:/certs:ro", "logs:/logs", "admin-sock:/run/lem-admin:ro" ]
     depends_on:
       a-engine: { condition: service_started }

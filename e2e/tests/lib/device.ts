@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// One browser per person for the whole run. A machine admits only browsers on the roster a
-// person approved in its terminal, and a roster holds 32 at most, so every context of a person is
+// One browser per person for the whole run. A machine admits only browsers on the roster of the
+// browser that added it, and a roster holds 32 at most, so every context of a person is
 // made the same browser: its key and roster (from e2e/devseed, the Go the probe's come from) and
 // the machine keys the enroll phase pinned go into the context's IndexedDB before any page of a
 // test loads, written as the dashboard writes them (web/dashboard/src/device/store.ts).
@@ -79,8 +79,11 @@ export async function seedContext(context: BrowserContext, { again = false } = {
   if (seeded.has(context) && !again) return;
   seeded.add(context);
   const users = knownUsers();
+  // One browser per user: a second way into an account (alice-gh is alice's user) is the same
+  // person, whose machines are pinned to the browser that signed in first.
+  const taken = new Set<string>();
   const ids = Object.entries(users)
-    .filter(([person]) => SEEDS[person] !== undefined)
+    .filter(([person, user]) => SEEDS[person] !== undefined && !taken.has(user) && taken.add(user))
     .map(([person, user]) => ({ user, seed: SEEDS[person] as Seed }));
   if (ids.length === 0) return;
   const pins = knownPins();
