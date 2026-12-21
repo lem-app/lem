@@ -36,11 +36,21 @@ import type {
 
 export class ProblemError extends Error {
   readonly problem: Problem;
-  constructor(problem: Problem) {
+  // Seconds from the response's Retry-After, when it sent one as a number.
+  readonly retryAfter: number | null;
+  constructor(problem: Problem, retryAfter: number | null = null) {
     super(problem.title);
     this.name = 'ProblemError';
     this.problem = problem;
+    this.retryAfter = retryAfter;
   }
+}
+
+const MAX_RETRY_AFTER_S = 3600;
+
+function retryAfterSeconds(res: Response): number | null {
+  const v = res.headers.get('Retry-After')?.trim() ?? '';
+  return /^\d{1,9}$/.test(v) ? Math.min(Number(v), MAX_RETRY_AFTER_S) : null;
 }
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -160,9 +170,9 @@ export class HttpApi implements Api {
     return { ...base, [USER_HEADER]: this.user.id };
   }
 
-  private refused(problem: Problem): ProblemError {
+  private refused(problem: Problem, retryAfter: number | null = null): ProblemError {
     if (problem.code === 'user_mismatch' && this.user !== null) this.user.foreign();
-    return new ProblemError(problem);
+    return new ProblemError(problem, retryAfter);
   }
 
   private async call<K extends keyof HttpBodies>(
@@ -203,7 +213,9 @@ export class HttpApi implements Api {
         throw new Error(`unexpected ${res.status} from ${path}`);
       }
       if (problem.status !== res.status) throw new Error(`unexpected ${res.status} from ${path}`);
-      throw this.refused(problem);
+      // Only the connection create's wait is read: it is the one a pane waits out (the relay
+      // credential limit); no other answer may hold a pane up.
+      throw this.refused(problem, path === '/v1/connections' ? retryAfterSeconds(res) : null);
     }
     if (expect === null) {
       if (text !== '') throw new Error(`unexpected body from ${path}`);

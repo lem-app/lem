@@ -129,3 +129,14 @@ func (w *Window) Allow(key string, now time.Time) bool {
 	w.events[key] = append(ev, now)
 	return true
 }
+
+// FreeIn is how long until Allow could pass for key: 0 when it could now.
+func (w *Window) FreeIn(key string, now time.Time) time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ev := w.live(key, now)
+	if len(ev) < w.Limit {
+		return 0
+	}
+	return ev[len(ev)-w.Limit].Add(w.Per).Sub(now)
+}
