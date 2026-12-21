@@ -60,6 +60,18 @@ export interface CpState {
   updates: { machine: string; version: string }[];
 }
 
+/** Everything the browser told the fake control plane since `since` (ms): request lines with their
+ * Referer, bodies, WebSocket texts. */
+export async function cpWire(since = 0): Promise<{ at: number; kind: string; text: string }[]> {
+  const r = await fetch(`${D}/__rt/wire?since=${since}`);
+  return (await r.json()) as { at: number; kind: string; text: string }[];
+}
+
+/** What of the told reached the control plane: an empty list when none of the needles did. */
+export async function cpSaw(since: number, needles: string[]): Promise<string[]> {
+  return (await cpWire(since)).filter((w) => needles.some((n) => w.text.includes(n))).map((w) => `${w.kind}: ${w.text.slice(0, 300)}`);
+}
+
 export async function cpState(): Promise<CpState> {
   const r = await fetch(`${D}/__rt/state`);
   return (await r.json()) as CpState;

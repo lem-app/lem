@@ -216,6 +216,17 @@ export const FRAME_CONTRACT = Object.freeze({
           },
           "when": "answer to prepare; accepted only while D awaits it"
         },
+        "go": {
+          "dir": "D→frame",
+          "fields": {
+            "hash": "app_hash",
+            "path": "app_path"
+          },
+          "optional": [
+            "hash"
+          ],
+          "when": "an app's, open in a pane of D: the user clicked Open on D's question about a link to this app's port pressed in a terminal, and the content frame goes to path and hash. D sends it only after that click, never on its own and never from a tab's shell. The frame takes it only from the origin it accepted init from, after init, through the same check as init's path (app_path and app_hash again; the browser's URL parser must give back exactly them at the frame's own origin), and only while the label worker controls the frame, so the navigation is the worker's and never reaches the control plane; anything else is dropped. Nothing of it is sent anywhere else"
+        },
         "ice": {
           "dir": "both",
           "fields": {
@@ -261,6 +272,7 @@ export const FRAME_CONTRACT = Object.freeze({
             },
             {
               "fields": {
+                "hash": "app_hash",
                 "kind": {
                   "const": "app"
                 },
@@ -275,11 +287,12 @@ export const FRAME_CONTRACT = Object.freeze({
                 }
               },
               "optional": [
-                "path"
+                "path",
+                "hash"
               ]
             }
           ],
-          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent by a tab's shell only after the user chose it; absent is /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
+          "when": "once; the frame recomputes its host from these IDs and does nothing unless it matches. kind agrees with the resource_id prefix, and upstream is sent for an app only. scroll (a terminal's): whether the machine's engine takes touch scroll (terminal DAT tag 5) by its version, absent when the version cannot tell; it only chooses between sending scrolls and showing a note. copy (a terminal's): whether this browser allows programs on the machine to copy to its clipboard (OSC 52); absent is not allowed. copy_off (a terminal's): true when this browser has program copy Off for the machine, so the frame's terminal SYN says \"copy\":false and the engine starts no watch for it; absent is not Off. look (a terminal's): the appearance this browser draws terminals in (term_look); absent, the page's own. rows (a terminal's): true when this browser has the new terminal renderer on, so the frame asks the engine for frames of the screen and draws them itself, and takes the byte stream where the engine has none; absent is off. path (an app's): the content frame's first path and query, sent only after the user chose it: by a tab's shell after its question about a link, or by D after the user's click on its question about a link pressed in a terminal; absent is /. hash (an app's, only with path): that page's fragment (app_hash); the frame takes path and hash from the origin it accepted init from, holds them to app_path and app_hash again, and opens the content frame there only when the browser's URL parser gives back exactly them at its own origin, else at /. It starts with / and not //, is printable ASCII without #, \\ or whitespace, at most 2048 bytes; a % is always %XX, never %2e, %2f or %5c; no . or .. segment; its first segment never begins __bb, __bi or __lem in any case, nor with a % that could spell one"
         },
         "keys": {
           "dir": "frame→D",
@@ -293,13 +306,15 @@ export const FRAME_CONTRACT = Object.freeze({
         "link": {
           "dir": "frame→D",
           "fields": {
+            "hash": "app_hash",
             "path": "app_path",
             "port": "port"
           },
           "optional": [
-            "path"
+            "path",
+            "hash"
           ],
-          "when": "a terminal's: the user pressed a link to this machine itself (http with the host localhost, 127.x.x.x, [::1] or 0.0.0.0, or the bare localhost:PORT or 127.0.0.1:PORT many tools print): Ctrl+click (Cmd+click on a Mac) on it, or Open on the frame's own question after a tap, or a click or Enter on one in a document the frame's viewer shows. The frame sends it only for a trusted event within a second of a trusted press in its own window, or when a trusted Enter, pressed with no modifier on the document's link that has the focus, is let go there (an app that opens takes the keys, so none may be down), never in a view (offer mode view), and only port and path: no host, scheme or other text of the link. port is the link's, 80 when it names none; path its path and query when not / and only when it fits app_path, else absent (the app opens at /). D takes it only from a terminal frame of the user's own machine (never a guest's), only while that frame's iframe is D's activeElement and document.hasFocus() is true, at most one a second per frame. An app of that machine with that port opens beside the terminal, at / (an app frame takes a first path only from a tab's own shell), or comes forward if it is open; with none, D asks in its own chrome before it makes one with its app.create. path is only shown in that question and opened by its Open on this device. It grants nothing by itself"
+          "when": "a terminal's: the user pressed a link to this machine itself (http with the host localhost, 127.x.x.x, [::1] or 0.0.0.0, or the bare localhost:PORT or 127.0.0.1:PORT many tools print): Ctrl+click (Cmd+click on a Mac) on it, or Open on the frame's own question after a tap, or a click or Enter on one in a document the frame's viewer shows. The frame sends it only for a trusted event within a second of a trusted press in its own window, or when a trusted Enter, pressed with no modifier on the document's link that has the focus, is let go there (an app that opens takes the keys, so none may be down), never in a view (offer mode view), and only port and path: no host, scheme or other text of the link. port is the link's, 80 when it names none; path its path and query when not / and only when it fits app_path, else absent; hash its fragment when it has one and it fits app_hash, else absent. D takes it only from a terminal frame of the user's own machine (never a guest's), only while that frame's iframe is D's activeElement and document.hasFocus() is true, at most one a second per frame. With neither path nor hash, an app of that machine with that port opens beside the terminal at /, or comes forward if it is open. With either, D always asks first in its own chrome, showing the whole address, armed, even with the app open: only the user's click on its Open sends path and hash on, in the app's first init or, with its pane open, in go. With no app on that port, D asks in its own chrome before it makes one with its app.create, and the app then opens at path. path and hash go into the app's frame alone: never into app.create, a permit request, the stored layout, a log or an error report. It grants nothing by itself"
         },
         "look": {
           "dir": "D→frame",
@@ -543,6 +558,12 @@ export const FRAME_CONTRACT = Object.freeze({
   },
   "max_depth": 4,
   "types": {
+    "app_hash": {
+      "doc": "an app page's fragment in its content frame, with its #: printable ASCII without whitespace or control characters (a browser's URL parser percent-encodes the rest), at most 512 bytes. It never reaches the machine or the control plane: a browser sends no fragment",
+      "max_len": 512,
+      "pattern": "^#[\\x21-\\x7e]{1,511}$",
+      "type": "string"
+    },
     "app_id": {
       "pattern": "^app_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"

@@ -64,7 +64,10 @@ export function accept(req, socket) {
             if (fin) {
                 const text = Buffer.concat(parts).toString('utf8');
                 parts = [];
-                if (op === 1 || op === 0) conn.onmessage(text);
+                if (op === 1 || op === 0) {
+                    globalThis.rtWire?.('ws', text);
+                    conn.onmessage(text);
+                }
             }
         }
     });

@@ -942,6 +942,7 @@ type FrameInit struct {
 	Rows       *bool          `json:"rows,omitempty"`
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
+	Hash       string         `json:"hash,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).
@@ -1019,6 +1020,15 @@ type FrameLink struct {
 	FrameEnvelope
 	Port int    `json:"port"`
 	Path string `json:"path,omitempty"`
+	Hash string `json:"hash,omitempty"`
+}
+
+// FrameGo moves an open app pane's content frame to a page the user chose
+// in D's question about a pressed link.
+type FrameGo struct {
+	FrameEnvelope
+	Path string `json:"path"`
+	Hash string `json:"hash,omitempty"`
 }
 
 type FrameStatus struct {

@@ -126,6 +126,12 @@
       "ok": true
     },
     {
+      "id": "init-app-path-hash",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"app\",\"user_id\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9AB\",\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"resource_id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\",\"upstream\":{\"port\":5173,\"family\":\"v4\"},\"path\":\"/chat\",\"hash\":\"#channel=general\\u0026msg=42\"}",
+      "ok": true
+    },
+    {
       "id": "prepare-ok",
       "name": "prepare",
       "json": "{\"v\":1,\"t\":\"prepare\"}",
@@ -1056,6 +1062,57 @@
       "note": "one version per channel"
     },
     {
+      "id": "go-path",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/admin?tab=2\"}",
+      "ok": true
+    },
+    {
+      "id": "go-unknown-member",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/admin?tab=2\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "go-missing-v",
+      "name": "go",
+      "json": "{\"t\":\"go\",\"path\":\"/admin?tab=2\"}",
+      "ok": false
+    },
+    {
+      "id": "go-missing-t",
+      "name": "go",
+      "json": "{\"v\":1,\"path\":\"/admin?tab=2\"}",
+      "ok": false
+    },
+    {
+      "id": "go-missing-path",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\"}",
+      "ok": false
+    },
+    {
+      "id": "go-case-folded-duplicate",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/admin?tab=2\",\"Path\":\"/admin?tab=2\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "go-other-version",
+      "name": "go",
+      "json": "{\"v\":2,\"t\":\"go\",\"path\":\"/admin?tab=2\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "go-hash",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/\",\"hash\":\"#/settings\"}",
+      "ok": true
+    },
+    {
       "id": "ready-ok",
       "name": "ready",
       "json": "{\"v\":1,\"t\":\"ready\",\"build\":\"0123456789ab\"}",
@@ -1782,6 +1839,18 @@
       "ok": true
     },
     {
+      "id": "link-hash",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"path\":\"/chat\",\"hash\":\"#/rooms/general\"}",
+      "ok": true
+    },
+    {
+      "id": "link-hash-only",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"hash\":\"#top\"}",
+      "ok": true
+    },
+    {
       "id": "bell-ok",
       "name": "bell",
       "json": "{\"v\":1,\"t\":\"bell\"}",
@@ -2200,6 +2269,13 @@
       "json": "{\"v\":2,\"t\":\"clear_failed\"}",
       "ok": false,
       "note": "one version per channel"
+    },
+    {
+      "id": "init-hash-terminal",
+      "name": "init",
+      "json": "{\"v\":1,\"t\":\"init\",\"kind\":\"terminal\",\"user_id\":\"u\",\"machine_id\":\"m\",\"resource_id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\",\"hash\":\"#a\"}",
+      "ok": false,
+      "note": "a fragment is an app's"
     },
     {
       "id": "init-path-fragment",
@@ -2934,6 +3010,90 @@
       "json": "{\"v\":1,\"t\":\"bell\",\"n\":5}",
       "ok": false,
       "note": "bell carries nothing"
+    },
+    {
+      "id": "link-hash-space",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"hash\":\"#a b\"}",
+      "ok": false,
+      "note": "a fragment has no whitespace"
+    },
+    {
+      "id": "link-hash-bare",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"hash\":\"a\"}",
+      "ok": false,
+      "note": "a fragment starts with #"
+    },
+    {
+      "id": "link-hash-empty",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"hash\":\"#\"}",
+      "ok": false,
+      "note": "an empty fragment is none"
+    },
+    {
+      "id": "link-hash-long",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"hash\":\"#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "ok": false,
+      "note": "a fragment is at most 512 bytes"
+    },
+    {
+      "id": "link-hash-control",
+      "name": "link",
+      "json": "{\"v\":1,\"t\":\"link\",\"port\":5173,\"hash\":\"#a\\u007fb\"}",
+      "ok": false,
+      "note": "no control character"
+    },
+    {
+      "id": "go-no-path",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"hash\":\"#a\"}",
+      "ok": false,
+      "note": "go names its path"
+    },
+    {
+      "id": "go-path-bb",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/__bb/start\"}",
+      "ok": false,
+      "note": "never under /__bb"
+    },
+    {
+      "id": "go-path-lem",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/__lem/tab/start\"}",
+      "ok": false,
+      "note": "never under /__lem/"
+    },
+    {
+      "id": "go-path-authority",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"//evil.example/\"}",
+      "ok": false,
+      "note": "not //"
+    },
+    {
+      "id": "go-path-long",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "ok": false,
+      "note": "a path is at most 2048 bytes"
+    },
+    {
+      "id": "go-url",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/\",\"url\":\"https://evil.example/\"}",
+      "ok": false,
+      "note": "go carries no URL"
+    },
+    {
+      "id": "go-hash-space",
+      "name": "go",
+      "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/\",\"hash\":\"#a b\"}",
+      "ok": false,
+      "note": "a fragment has no whitespace"
     },
     {
       "id": "link-host",

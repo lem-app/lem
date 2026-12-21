@@ -189,14 +189,32 @@ export function appPathError(s) {
     return null;
 }
 
-// A path the URL parser would rewrite is not opened; anything refused opens '/'.
-export function appFirstPath(path, origin) {
-    if (path === undefined || appPathError(path) !== null) return '/';
+const APP_HASH = FRAME_CONTRACT.types.app_hash;
+
+export function appHashError(s) {
+    if (typeof s !== 'string') return 'app hash: not a string';
+    if (s.length > APP_HASH.max_len) return `app hash: over ${APP_HASH.max_len} bytes`;
+    if (!re(APP_HASH.pattern).test(s)) return 'app hash: does not match the contract';
+    return null;
+}
+
+// A page of the app at origin, path and query then fragment, exactly as given: null for one the
+// URL parser would rewrite, another origin's, or one under the frame's own reserved paths.
+export function appTarget(path, hash, origin) {
+    if (appPathError(path) !== null) return null;
+    if (hash !== undefined && appHashError(hash) !== null) return null;
+    const want = path + (hash ?? '');
     let u;
-    try { u = new URL(path, origin); } catch { return '/'; }
-    if (u.origin !== origin || u.hash !== '' || u.pathname + u.search !== path) return '/';
-    if (/^\/(__bb|__bitbang__|__lem)/i.test(u.pathname)) return '/';
-    return path;
+    try { u = new URL(want, origin); } catch { return null; }
+    if (u.origin !== origin || u.pathname + u.search !== path || u.hash !== (hash ?? '')) return null;
+    if (/^\/(__bb|__bitbang__|__lem)/i.test(u.pathname)) return null;
+    return want;
+}
+
+// A path the URL parser would rewrite is not opened; anything refused opens '/'.
+export function appFirstPath(path, origin, hash) {
+    if (path === undefined) return '/';
+    return appTarget(path, hash, origin) ?? '/';
 }
 
 function checkFormat(format, s, path) {

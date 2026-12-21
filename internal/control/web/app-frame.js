@@ -3,8 +3,9 @@
 
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
- * the dashboard or, where own tabs are on, by its tab shell,
- * which alone may name the content frame's first path. It holds this connection's certificate and
+ * the dashboard or, where own tabs are on, by its tab shell. Either may name the content frame's
+ * first page (init path and hash), and the dashboard may move it later (go), each only after the
+ * user chose that page in its own chrome. It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin. It tells the dashboard,
@@ -33,7 +34,7 @@
 
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
-import { appFirstPath } from './lem-wire.js';
+import { appFirstPath, appTarget } from './lem-wire.js';
 import { ContentFrame, ProxyRequests, SocketBridge, startLabelWorker, waitForController } from './connection.js';
 
 const START_PATH = '/__bb/start';
@@ -105,7 +106,6 @@ function documentIds(win, out = []) {
 
 // How often the content frame is looked at until its document has committed.
 const COMMIT_POLL_MS = 250;
-
 function main() {
     // The network answers every path of an a-host it is asked for with this
     // page (label host rules), so a content frame that reached the network
@@ -148,6 +148,8 @@ function main() {
     let workerFailed = false;
     let firstPath = '/';
     let making = false;       // the content frame is being opened, or was
+    let opened = false;       // its first page was given it
+    let goFirst = null;       // a go that came before that: the first page instead
     let renavigated = false;  // the start page, navigated again once
     // `loaded` once a document of the app has committed (parsed: readyState
     // past loading), not on its `load` event, which waits for every image,
@@ -281,6 +283,25 @@ function main() {
             // focused here is one Chromium takes the focus off when D hides
             // this frame, and that puts the keys back in this window, unasked,
             // which D counts as the app taking them.
+            // D's go, after the user's click on its question about a pressed link: the content
+            // frame goes there, held to the first path's rule. Only once the worker controls this
+            // page, so the navigation is the worker's and never reaches the control plane.
+            // One that comes before the content frame is opened is its first page.
+            onGo(path, hash) {
+                const target = appTarget(path, hash, location.origin);
+                if (target === null) return;
+                if (!opened) {
+                    goFirst = target;
+                    return;
+                }
+                if (!navigator.serviceWorker.controller) return;
+                const url = new URL(target, location.origin).href;
+                try {
+                    content.el.contentWindow.location.href = url;
+                } catch {
+                    content.el.src = url;
+                }
+            },
             onFocus() {
                 if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
             },
@@ -314,7 +335,9 @@ function main() {
                     return;
                 }
                 await waitForController(askClaim);
-                firstPath = appFirstPath(frame.init?.path, location.origin);
+                firstPath = goFirst ?? appFirstPath(frame.init?.path, location.origin, frame.init?.hash);
+                goFirst = null;
+                opened = true;
                 content.el.addEventListener('load', () => void onContentLoad());
                 content.open(firstPath);
                 say('loading');
