@@ -262,7 +262,7 @@ func rosterVectors() (*rosterFile, error) {
 			return err
 		}
 		h := sha256.Sum256(cat(m, sig))
-		link := rosterLink{Entry: e.json(root, sig), Message: hx(m), Hash: hx(h[:]), Note: notePlain, Epoch: ep}
+		link := rosterLink{Entry: e.json(root, sig), Message: hx(m), Hash: hx(h[:]), Note: notePlain, Epoch: ep, Boxes: []rosterBoxOpen{}}
 		for _, x := range e.boxes {
 			link.Boxes = append(link.Boxes, rosterBoxOpen{To: hx(x[0]), Epoch: e.epoch})
 		}
@@ -330,7 +330,8 @@ func rosterVectors() (*rosterFile, error) {
 		return nil, err
 	}
 	// After the removal: b signs, and is nobody.
-	back, _ := build(rEntry{op: "add", devices: []*rosterMember{b}, epoch: 1, by: b, signer: b}, "", "", nil, "")
+	// Well formed in every way but who signs it: its own box, the current epoch.
+	back, _ := build(rEntry{op: "add", devices: []*rosterMember{b}, epoch: 1, by: b, signer: b}, "", "", []*rosterMember{b}, "back")
 	refuse("removed-adds-itself", "a removed browser cannot add itself back", back)
 	ma, _ := build(rEntry{op: "remove", devices: []*rosterMember{a}, epoch: 2, by: b, signer: b}, "", "", nil, "")
 	refuse("removed-removes-remover", "a removed browser cannot remove anyone", ma)
