@@ -294,8 +294,21 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 // A step-up goes back to the provider the session signed in with.
+// When that provider has left the configuration, the oldest identity the user has at a configured one.
 func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 	slug := s.slugOf(cmp.Or(p.Session.Issuer, p.User.Issuer))
+	if slug == "" {
+		ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
+		if err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+		for _, id := range ids {
+			if slug = s.slugOf(id.Issuer); slug != "" {
+				break
+			}
+		}
+	}
 	if slug == "" {
 		httpx.Problem(w, "unavailable")
 		return
@@ -319,6 +332,13 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 	iss, ok := s.cfg.Issuer(slug)
 	if !ok || !p.Authenticated() {
 		httpx.Problem(w, "bad_request")
+		return
+	}
+	// A new way to sign in to the account: a stolen cookie alone must not add one. The step-up
+	// comes back to Settings, not here: its last redirect arrives cross-site, which a link start
+	// refuses.
+	if !s.StepUpFresh(p.Session) {
+		http.Redirect(w, r, StepUpURL("/settings"), http.StatusFound)
 		return
 	}
 	ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
@@ -623,7 +643,9 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		return
 	}
 	// The identity must be this user's, at the provider the step-up went to (the session's).
-	if owner, err := s.db.IdentityOwner(ctx, c.Issuer, c.Subject); err != nil || owner != p.User.ID {
+	// and connected before the step-up began: an identity attached since cannot vouch for it.
+	if owner, connected, err := s.db.IdentityOwner(ctx, c.Issuer, c.Subject); err != nil || owner != p.User.ID ||
+		connected.After(a.CreatedAt) {
 		fail(audit.StepUpFailed, "identity_mismatch", p.User.ID, a.StepUpSID)
 		return
 	}

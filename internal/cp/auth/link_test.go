@@ -8,10 +8,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/auth"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -31,7 +34,7 @@ func startLink(t *testing.T, b *cptest.Browser, issuer string) string {
 
 func owner(t *testing.T, h *cptest.Harness, issuer, subject string) string {
 	t.Helper()
-	uid, err := h.Core.DB.IdentityOwner(t.Context(), issuer, subject)
+	uid, _, err := h.Core.DB.IdentityOwner(t.Context(), issuer, subject)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +114,8 @@ func TestLinkAProvider(t *testing.T) {
 		t.Fatalf("the GitHub session's step-up goes to %s", loc)
 	}
 	gh.StepUp(cptest.AliceGH.Login)
-	if evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.IdentityLinked); len(evs) != 1 || evs[0].ActorID != alice {
+	if evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.IdentityLinked); len(evs) != 1 || evs[0].ActorID != alice ||
+		evs[0].Reason != "gh" {
 		t.Fatalf("link audit %+v", evs)
 	}
 	if n := count(t, h, `SELECT count(*) FROM users`); n != 1 {
@@ -181,6 +185,11 @@ func TestLinkCallbackCSRF(t *testing.T) {
 		if resp.Status != http.StatusForbidden || resp.Location != "" {
 			t.Fatalf("cross-site link start: %d %s", resp.Status, resp.Location)
 		}
+		body := string(resp.Body)
+		if !strings.Contains(body, "connect a sign-in provider") || strings.Contains(body, "sign in</a>") ||
+			strings.Contains(body, "/auth/link") {
+			t.Fatalf("the refusal page: %s", body)
+		}
 	})
 	t.Run("a link needs a session", func(t *testing.T) {
 		h := cptest.New(t)
@@ -211,6 +220,10 @@ func TestLinkAnIdentityThatIsSomeoneElses(t *testing.T) {
 	}
 	if st, _, uid := alice.Me(); st != http.StatusOK || uid != aliceID {
 		t.Fatalf("alice's session changed: %d %s", st, uid)
+	}
+	if evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.IdentityLinkFailed); len(evs) != 1 ||
+		evs[0].Reason != "identity_taken.gh" || evs[0].ActorID != aliceID {
+		t.Fatalf("audit %+v", evs)
 	}
 }
 
@@ -347,7 +360,8 @@ func TestDisconnectAProvider(t *testing.T) {
 	if n := identities(t, h, alice); n != 1 {
 		t.Fatalf("%d identities left", n)
 	}
-	if evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.IdentityUnlinked); len(evs) != 1 || evs[0].ActorID != alice {
+	if evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.IdentityUnlinked); len(evs) != 1 || evs[0].ActorID != alice ||
+		evs[0].Reason != "gh" {
 		t.Fatalf("unlink audit %+v", evs)
 	}
 	noEmailInAudit(t, h)
@@ -375,5 +389,180 @@ func TestDisconnectTheFirstIdentity(t *testing.T) {
 	gh.Login("gh", cptest.AliceGH.Login)
 	if _, _, uid := gh.Me(); uid != alice {
 		t.Fatalf("GitHub signs in to %s, want %s", uid, alice)
+	}
+}
+
+// Connecting and disconnecting change how the account can be signed in to, so a stolen session
+// cookie alone must not do either: both ask for a fresh re-authentication.
+func TestConnectAndDisconnectNeedAStepUp(t *testing.T) {
+	h := cptest.New(t)
+	b, alice := linkedAlice(t, h)
+	h.Clock.Advance(auth.StepUpMaxAge + 1)
+	resp := b.DoHeader(http.MethodGet, "/auth/link?issuer=other&return_to=/settings", nil,
+		http.Header{"Sec-Fetch-Site": {"same-origin"}})
+	if resp.Status == http.StatusFound && strings.HasPrefix(resp.Location, h.Other.Issuer()) {
+		t.Fatalf("a stale session started a link: %s", resp.Location)
+	}
+	if n := count(t, h, `SELECT count(*) FROM login_attempts WHERE link_sid IS NOT NULL`); n != 0 {
+		t.Fatalf("%d link attempts recorded", n)
+	}
+	if r := disconnect(b, "gh"); r.Status != http.StatusUnauthorized || r.Error() != "reauth_required" {
+		t.Fatalf("a stale session disconnected: %d %s", r.Status, r.Body)
+	}
+	if n := identities(t, h, alice); n != 2 {
+		t.Fatalf("%d identities after a refused disconnect", n)
+	}
+	b.StepUp(cptest.Alice.Subject)
+	if r := b.Callback(b.Authorize(startLink(t, b, "other"), cptest.Alice.Subject)); r.Status != http.StatusFound {
+		t.Fatalf("link after a step-up: %d %s", r.Status, r.Body)
+	}
+	if r := disconnect(b, "gh"); r.Status != http.StatusNoContent {
+		t.Fatalf("disconnect after a step-up: %d %s", r.Status, r.Body)
+	}
+	if n := identities(t, h, alice); n != 2 {
+		t.Fatalf("%d identities, want idp and other", n)
+	}
+}
+
+// A step-up is vouched for only by an identity the user had when it began: one attached since
+// (here written straight into the store) is refused. Connecting needs a step-up of its own, so a
+// thief holding only the cookie cannot get there through the API.
+func TestStepUpNotByAnIdentityConnectedSince(t *testing.T) {
+	h := cptest.New(t)
+	_, alice := linkedAlice(t, h)
+	gh := h.NewBrowser()
+	gh.Login("gh", cptest.AliceGH.Login)
+	h.Clock.Advance(auth.StepUpMaxAge + 1)
+	cb := gh.Authorize(gh.StartStepUp(), cptest.BobGH.Login)
+	h.Clock.Advance(2 * time.Second)
+	db := h.Core.DB.SQL()
+	if _, err := db.Exec(`DELETE FROM user_identities WHERE user_id = ? AND issuer = ?`, alice, h.GitHub.URL()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_identities (issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?)`,
+		h.GitHub.URL(), strconv.FormatInt(cptest.BobGH.ID, 10), alice, h.Clock.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if resp := gh.Callback(cb); resp.Status != http.StatusBadRequest {
+		t.Fatalf("a step-up vouched for by an identity connected since: %d %s", resp.Status, resp.Body)
+	}
+	if h.Core.Auth.StepUpFresh(gh.Principal().Session) {
+		t.Fatal("the session is fresh")
+	}
+}
+
+// A session whose provider has left the configuration steps up at another of the user's.
+func TestStepUpWhenTheSessionsProviderIsGone(t *testing.T) {
+	h := cptest.New(t)
+	linkedAlice(t, h)
+	gh := h.NewBrowser()
+	gh.Login("gh", cptest.AliceGH.Login)
+	h.Core.Config.Issuers = slices.DeleteFunc(slices.Clone(h.Core.Config.Issuers),
+		func(i config.Issuer) bool { return i.Slug == "gh" })
+	h.Clock.Advance(auth.StepUpMaxAge + 1)
+	loc := gh.StartStepUp()
+	if !strings.HasPrefix(loc, h.IdP.Issuer()) {
+		t.Fatalf("step-up goes to %s", loc)
+	}
+	if resp := gh.Callback(gh.Authorize(loc, cptest.Alice.Subject)); resp.Status != http.StatusFound {
+		t.Fatalf("step-up: %d %s", resp.Status, resp.Body)
+	}
+	if !h.Core.Auth.StepUpFresh(gh.Principal().Session) {
+		t.Fatal("the session is not fresh")
+	}
+}
+
+// Under allowlist sign-up an account keeps an identity with an allowlist entry: disconnecting the
+// one the entry names, when no other has one, would lock the account out.
+func TestDisconnectUnderAllowlist(t *testing.T) {
+	h := cptest.New(t, cptest.WithAllowlist)
+	h.MustAdmin("allow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
+	idp, alice := linkedAlice(t, h)
+	if r := disconnect(idp, "idp"); r.Status != http.StatusConflict || r.Error() != "conflict" {
+		t.Fatalf("disconnecting the only identity with an entry: %d %s", r.Status, r.Body)
+	}
+	if n := identities(t, h, alice); n != 2 {
+		t.Fatalf("%d identities", n)
+	}
+	if st, _, _ := idp.Me(); st != http.StatusOK {
+		t.Fatalf("a refused disconnect ended the session: %d", st)
+	}
+	if r := disconnect(idp, "gh"); r.Status != http.StatusNoContent {
+		t.Fatalf("disconnecting the one without: %d %s", r.Status, r.Body)
+	}
+	_, alice2 := linkedAlice2(t, h, idp)
+	h.MustAdmin("allow", "gh", h.GitHub.URL(), aliceGHSub)
+	if r := disconnect(idp, "idp"); r.Status != http.StatusNoContent || alice2 != alice {
+		t.Fatalf("with an entry left elsewhere: %d %s", r.Status, r.Body)
+	}
+}
+
+func linkedAlice2(t *testing.T, h *cptest.Harness, b *cptest.Browser) (*cptest.Browser, string) {
+	t.Helper()
+	if resp := b.Callback(b.Authorize(startLink(t, b, "gh"), cptest.AliceGH.Login)); resp.Status != http.StatusFound {
+		t.Fatalf("link: %d %s", resp.Status, resp.Body)
+	}
+	_, _, uid := b.Me()
+	return b, uid
+}
+
+func TestConnectAProviderAlreadyConnected(t *testing.T) {
+	t.Run("the start is refused", func(t *testing.T) {
+		h := cptest.New(t)
+		b, _ := linkedAlice(t, h)
+		resp := b.DoHeader(http.MethodGet, "/auth/link?issuer=gh", nil, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+		if resp.Status != http.StatusConflict || resp.Error() != "conflict" {
+			t.Fatalf("%d %s", resp.Status, resp.Body)
+		}
+	})
+	t.Run("two attempts at once: the second is refused at its callback", func(t *testing.T) {
+		h := cptest.New(t)
+		h.GitHub.AddUser(oidctest.GitHubUser{ID: 515, Login: "alice-second",
+			Emails: []oidctest.GitHubEmail{{Email: "alice@second.example.test", Primary: true, Verified: true}}})
+		b := h.NewBrowser()
+		b.Login("idp", cptest.Alice.Subject)
+		_, _, alice := b.Me()
+		first := b.Authorize(startLink(t, b, "gh"), cptest.AliceGH.Login)
+		firstPre := b.Jar[auth.PreauthCookie]
+		second := b.Authorize(startLink(t, b, "gh"), "alice-second")
+		if resp := b.Callback(second); resp.Status != http.StatusFound {
+			t.Fatalf("the second attempt: %d %s", resp.Status, resp.Body)
+		}
+		b.Jar[auth.PreauthCookie] = firstPre
+		resp := b.Callback(first)
+		if resp.Status != http.StatusConflict || !strings.Contains(string(resp.Body), "already has a GitHub account connected") {
+			t.Fatalf("the first attempt after the second: %d %s", resp.Status, resp.Body)
+		}
+		if n := identities(t, h, alice); n != 2 || owner(t, h, h.GitHub.URL(), aliceGHSub) != "" {
+			t.Fatalf("%d identities", n)
+		}
+		if evs, _ := h.Core.DB.AuditEvents(t.Context(), audit.IdentityLinkFailed); len(evs) != 1 || evs[0].Reason != "issuer_linked.gh" {
+			t.Fatalf("audit %+v", evs)
+		}
+	})
+}
+
+// Two disconnects at once, of each of two identities, leave one: the count and the delete are
+// one transaction.
+func TestConcurrentDisconnectsKeepOne(t *testing.T) {
+	for i := range 8 {
+		h := cptest.New(t)
+		b, alice := linkedAlice(t, h)
+		var wg sync.WaitGroup
+		codes := make([]int, 2)
+		for j, p := range []string{"idp", "gh"} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				codes[j] = disconnect(b, p).Status
+			}()
+		}
+		wg.Wait()
+		if n := identities(t, h, alice); n != 1 {
+			t.Fatalf("round %d: %d identities left (answers %v)", i, n, codes)
+		}
+		if ok := slices.Index(codes, http.StatusNoContent); ok < 0 || slices.Index(codes[ok+1:], http.StatusNoContent) >= 0 {
+			t.Fatalf("round %d: answers %v", i, codes)
+		}
 	}
 }

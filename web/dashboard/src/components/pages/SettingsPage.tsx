@@ -3,7 +3,7 @@
 
 import { CircleNotchIcon, LinkBreakIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
-import { linkUrl } from '@/api/client';
+import { linkUrl, stepUpUrl } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
 import { useAgentViewOn, useLem, useLoad } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
@@ -18,6 +18,7 @@ import { SharingSection } from '@/components/sharing/OwnerSharing';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge, Card, Skeleton } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { leavePage, problemCode } from '@/lib/sharing';
 import { newRendererOn, setNewRenderer } from '@/runtime/renderer-pref';
 
 function Section({
@@ -233,7 +234,7 @@ export function SettingsPage() {
 // Connect is a navigation through the provider's sign-in; the control plane attaches the account it
 // returns to this one. The last connected provider cannot be disconnected.
 function SignInProviders({ connected, onChanged }: { connected: string[]; onChanged: () => void }) {
-  const { api, cfg } = useLem();
+  const { api, cfg, session } = useLem();
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -251,6 +252,15 @@ function SignInProviders({ connected, onChanged }: { connected: string[]; onChan
       },
       (e: unknown) => {
         setBusy(false);
+        switch (problemCode(e)) {
+          case 'reauth_required':
+            // Settings again after the sign-in; the person presses Disconnect once more.
+            leavePage.to(stepUpUrl('/settings'));
+            return;
+          case 'conflict':
+            setError('Not disconnected: this account needs another way to sign in that this Lem admits.');
+            return;
+        }
         setError(e instanceof Error ? e.message : 'Failed.');
       },
     );
@@ -296,7 +306,9 @@ function SignInProviders({ connected, onChanged }: { connected: string[]; onChan
                 )}
                 {!on && (
                   <Button asChild size="sm" variant="outline">
-                    <a href={linkUrl(p.slug, '/settings')}>Connect</a>
+                    <a href={session.step_up_fresh ? linkUrl(p.slug, '/settings') : stepUpUrl('/settings')}>
+                      Connect
+                    </a>
                   </Button>
                 )}
               </li>

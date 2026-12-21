@@ -9,8 +9,10 @@ import (
 	"html"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/lem-app/lem/internal/cp/audit"
+	"github.com/lem-app/lem/internal/cp/config"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/store"
 )
@@ -19,6 +21,9 @@ import (
 var linkSessionMatches = func(p Principal, linkSID string) bool {
 	return p.Authenticated() && p.Session.SID == linkSID
 }
+
+// The provider's slug as an audit reason: a slug has no '_', so mapping '-' to it loses nothing.
+func slugReason(slug string) string { return strings.ReplaceAll(slug, "-", "_") }
 
 func (s *Service) emailTrustedIssuers() []string {
 	var out []string
@@ -37,15 +42,16 @@ func (s *Service) finishLink(w http.ResponseWriter, r *http.Request, p Principal
 	iss, _ := s.cfg.Issuer(a.IssuerSlug)
 	_, err := s.db.LinkIdentity(ctx, p.User.ID, store.Identity{
 		Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: c.EmailVerified,
-	}, now, audit.Event{Type: audit.IdentityLinked, ActorID: p.User.ID, TenantID: p.Tenant.ID, SessionSID: p.Session.SID, ClientIP: ip})
+	}, now, audit.Event{Type: audit.IdentityLinked, ActorID: p.User.ID, TenantID: p.Tenant.ID, SessionSID: p.Session.SID,
+		ClientIP: ip, Reason: slugReason(iss.Slug)})
 	switch {
 	case errors.Is(err, store.ErrIdentityTaken):
-		s.recordLinkRefused(ctx, p, "identity_taken", ip)
+		s.recordLinkRefused(ctx, p, "identity_taken."+slugReason(iss.Slug), ip)
 		linkRefused(w, "That "+iss.DisplayName+" account already signs in to another Lem account, "+
 			"so it cannot be connected to this one. Accounts are never merged.")
 		return
 	case errors.Is(err, store.ErrIssuerLinked):
-		s.recordLinkRefused(ctx, p, "issuer_linked", ip)
+		s.recordLinkRefused(ctx, p, "issuer_linked."+slugReason(iss.Slug), ip)
 		linkRefused(w, "This Lem account already has a "+iss.DisplayName+" account connected. "+
 			"Disconnect it in Settings first.")
 		return
@@ -70,20 +76,26 @@ func (s *Service) Disconnect(w http.ResponseWriter, r *http.Request, p Principal
 		httpx.Problem(w, "unauthenticated")
 		return
 	}
+	// Removing a way to sign in can lock the owner out: a stolen cookie alone must not do it.
+	if !s.StepUpFresh(p.Session) {
+		httpx.Problem(w, "reauth_required")
+		return
+	}
 	iss, ok := s.cfg.Issuer(r.PathValue("provider"))
 	if !ok {
 		httpx.Problem(w, "not_found")
 		return
 	}
 	ip, _ := httpx.ClientAddr(r, s.cfg.TrustProxyHeaders)
-	ended, err := s.db.DisconnectIdentity(r.Context(), p.User.ID, iss.URL, s.now(),
-		audit.Event{Type: audit.IdentityUnlinked, ActorID: p.User.ID, TenantID: p.Tenant.ID, SessionSID: p.Session.SID, ClientIP: ip},
+	ended, err := s.db.DisconnectIdentity(r.Context(), p.User.ID, iss.URL, s.cfg.SignUp != config.SignUpOpen, s.now(),
+		audit.Event{Type: audit.IdentityUnlinked, ActorID: p.User.ID, TenantID: p.Tenant.ID, SessionSID: p.Session.SID,
+			ClientIP: ip, Reason: slugReason(iss.Slug)},
 		audit.Event{Type: audit.SessionRevoked, ClientIP: ip, Reason: "identity_disconnected"})
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		httpx.Problem(w, "not_found")
 		return
-	case errors.Is(err, store.ErrLastIdentity):
+	case errors.Is(err, store.ErrLastIdentity), errors.Is(err, store.ErrNoEntryLeft):
 		httpx.Problem(w, "conflict")
 		return
 	case err != nil:

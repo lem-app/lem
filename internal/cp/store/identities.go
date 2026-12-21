@@ -70,15 +70,16 @@ func (d *DB) IdentitiesOfUser(ctx context.Context, userID string) ([]UserIdentit
 	return out, rows.Err()
 }
 
-// "" when the identity is no one's.
-func (d *DB) IdentityOwner(ctx context.Context, issuer, subject string) (string, error) {
+// "" when the identity is no one's; else its user and when it was connected.
+func (d *DB) IdentityOwner(ctx context.Context, issuer, subject string) (string, time.Time, error) {
 	var uid string
-	err := d.db.QueryRowContext(ctx, `SELECT user_id FROM user_identities WHERE issuer = ? AND subject = ?`,
-		issuer, subject).Scan(&uid)
+	var created int64
+	err := d.db.QueryRowContext(ctx, `SELECT user_id, created_at FROM user_identities WHERE issuer = ? AND subject = ?`,
+		issuer, subject).Scan(&uid, &created)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", time.Time{}, nil
 	}
-	return uid, err
+	return uid, fromUnix(created), err
 }
 
 // Attaches an identity to a user; one that is already someone's is never moved. Linking an
@@ -118,7 +119,9 @@ func (d *DB) LinkIdentity(ctx context.Context, userID string, id Identity, now t
 // Removes the user's identity at issuer and ends the sessions it signed in. The user keeps at
 // least one identity, and users.issuer and users.subject move to the oldest one left when they
 // named the one removed, so the identity can later sign up anew.
-func (d *DB) DisconnectIdentity(ctx context.Context, userID, issuer string, now time.Time, e, revoked audit.Event) ([]Session, error) {
+// With needEntry (allowlist sign-up), an identity left must have an allowlist entry, or the
+// account could no longer sign in.
+func (d *DB) DisconnectIdentity(ctx context.Context, userID, issuer string, needEntry bool, now time.Time, e, revoked audit.Event) ([]Session, error) {
 	var out []Session
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		var n int
@@ -138,6 +141,14 @@ func (d *DB) DisconnectIdentity(ctx context.Context, userID, issuer string, now 
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM user_identities WHERE user_id = ? AND issuer = ?`, userID, issuer); err != nil {
 			return err
+		}
+		if needEntry {
+			switch entry, err := userEntry(ctx, tx, userID); {
+			case err != nil:
+				return err
+			case entry == "":
+				return ErrNoEntryLeft
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET (issuer, subject, email, email_verified) =
 			(SELECT i.issuer, i.subject, i.email, i.email_verified FROM user_identities i WHERE i.user_id = users.id

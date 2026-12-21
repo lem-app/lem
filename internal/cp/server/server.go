@@ -600,6 +600,14 @@ func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	w.WriteHeader(http.StatusForbidden)
+	// No link that continues: connecting a provider starts only from Settings.
+	if r.URL.Path == "/auth/link" {
+		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>Connect a sign-in provider</title>`+
+			`<p>Another site sent you here to connect a sign-in provider. Nothing was connected. `+
+			`To connect one, open <a href="/settings">Settings</a>.</p>`+
+			`<p>If this page comes back from Settings, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n")
+		return false
+	}
 	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Sign in</title>`+
 		`<p>Another site sent you here. <a href="%s">Continue to sign in</a></p>`+
 		`<p>If this page comes back, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n",

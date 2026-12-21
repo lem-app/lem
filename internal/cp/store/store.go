@@ -41,6 +41,7 @@ var (
 	ErrIdentityTaken = errors.New("store: the identity belongs to another user")
 	ErrIssuerLinked  = errors.New("store: the user already has an identity at this issuer")
 	ErrLastIdentity  = errors.New("store: a user keeps at least one identity")
+	ErrNoEntryLeft   = errors.New("store: no identity left would have an allowlist entry")
 )
 
 type DB struct {
