@@ -22,11 +22,6 @@ import {
   type Res,
 } from '../lib/lem.ts';
 
-// A guest holds no browser key, so a machine refuses to grant a share and admits no guest: the
-// tests that need a guest to connect wait for sharing with browser keys, and the one after them
-// shows the refusal.
-const GUESTS_REFUSED = 'guests are refused until sharing works with browser keys';
-
 test('three people sign in at once, each with sharing\'s lists, and the machine stays the owner\'s', async ({ people }) => {
   const { owner, grantee, stranger, ids } = people;
   expect(new Set([ids.owner, ids.grantee, ids.stranger]).size).toBe(3);
@@ -62,7 +57,6 @@ async function viewSize(grantee: Page): Promise<string> {
 }
 
 test("a terminal shared Can view: the grantee watches it live, read only, at the owner's size, until the owner stops sharing", async ({ people }) => {
-  test.fixme(true, GUESTS_REFUSED);
   test.setTimeout(300_000);
   const { owner, grantee, stranger } = people;
   const a = await machineId(owner, 'a');
@@ -182,7 +176,6 @@ test("a terminal shared Can view: the grantee watches it live, read only, at the
 });
 
 test('a link invitation still waits for the owner: accept, then Review in Activity and Give access, with a sign-in', async ({ people }) => {
-  test.fixme(true, GUESTS_REFUSED);
   test.setTimeout(240_000);
   const { owner, grantee } = people;
   const a = await machineId(owner, 'a');
@@ -232,40 +225,4 @@ test('a link invitation still waits for the owner: accept, then Review in Activi
   const after = await grantee.request.get(`${D}/v1/shared`, { headers: await asPage(grantee) });
   const now = ((await after.json()) as { shares: { resource: string; state: string }[] }).shares.find((s) => s.resource === r.id);
   expect(now?.state, "the share after the owner's Give access").toBe('active');
-});
-
-test('while guests hold no browser key: an invitation accepted gives no access, and the guest asks for no connection', async ({ people }) => {
-  const { owner, grantee } = people;
-  const a = await machineId(owner, 'a');
-  const r = await createTerminal(owner, a, uniq('refused'));
-  const d = await shareDialog(owner, r);
-  await d.getByRole('radio', { name: /Can view/ }).check({ force: true });
-  await d.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
-  await d.getByRole('button', { name: 'Invite' }).click();
-  const created = owner.getByRole('dialog', { name: 'Send this link to bob@lem.test' });
-  const idp = owner.locator('button[data-sub="alice"]');
-  await expect(created.or(idp)).toBeVisible({ timeout: 30_000 });
-  if (await idp.isVisible()) {
-    await idp.click();
-    const resumed = owner.getByRole('dialog', { name: `Share "${r.label}"` });
-    await expect(resumed.getByTestId('share-resumed')).toBeVisible({ timeout: 30_000 });
-    await resumed.getByRole('button', { name: 'Invite' }).click();
-  }
-  const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
-  await owner.keyboard.press('Escape');
-
-  const permits = permitRequests(grantee);
-  await grantee.goto(link);
-  await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
-  // The machine refused to grant it, so the share ended as it was accepted.
-  await expect(grantee.getByRole('heading', { name: /^You accepted\./ })).toBeVisible({ timeout: 30_000 });
-  await expect(grantee.getByRole('heading', { name: 'You accepted. You have access now.' })).toHaveCount(0);
-  const list = await owner.request.get(`${D}/v1/shares`, { headers: await asPage(owner) });
-  const made = ((await list.json()) as { shares: { resource: string; state: string; end_reason?: string }[] }).shares.find((s) => s.resource === r.id);
-  expect(made, "the owner's share of the terminal").toMatchObject({ state: 'ended', end_reason: 'resource_gone' });
-  await go(grantee, '/shared');
-  await expect(grantee.getByRole('button', { name: `Open ${r.label}` })).toHaveCount(0);
-  // wait-ok: the assertion is that no permit is asked for, which has no event to wait for.
-  await sleep(2000);
-  expect(permits, 'the guest asked for a connection').toEqual([]);
 });

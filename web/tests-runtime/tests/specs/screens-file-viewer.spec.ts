@@ -2,8 +2,8 @@
 // Copyright (c) 2025 Lem
 
 // Screenshots for design review, not a test: scripts/preview.sh screens-file-viewer. The viewer a
-// path in a terminal opens, with a text file, one it cannot show,
-// a Markdown document and JSON.
+// path in a terminal opens, with a text file, one it cannot show, a Markdown document, tables
+// and JSON.
 
 import { expect, test } from '../lib/fixtures.ts';
 import { clickText } from '../lib/term-hook.ts';
@@ -45,6 +45,15 @@ for (const w of WIDTHS) {
         await page.screenshot({ path: `${OUT}/file-viewer-${w}-link.png` });
         await f.locator('.lem-link-offer').getByRole('button', { name: 'Cancel' }).click();
       }
+      await page.keyboard.press('Escape');
+    }
+    for (const [name, path] of [['table', './orders.csv'], ['table-big', './big.csv']] as const) {
+      await print(f, `\r\n${path}\r\n`, path);
+      await clickText(f, path, { mod: 'Control' });
+      await expect(viewer(f)).toHaveAttribute('data-view', 'rendered');
+      await barOneRow(f);
+      await expect(f.locator('.lem-viewer-table')).toBeVisible();
+      await page.screenshot({ path: `${OUT}/file-viewer-${w}-${name}.png` });
       await page.keyboard.press('Escape');
     }
     await print(f, '\r\n./data.json\r\n', './data.json');

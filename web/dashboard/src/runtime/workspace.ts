@@ -17,7 +17,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
-import type { Device } from '@/device/device';
+import { MachineSecrets } from '@/api/operations';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
 import { isAppShare, isPending, ownerName, ownersMachine, resourceName } from '@/lib/sharing';
@@ -319,10 +319,10 @@ export class Workspaces {
   // Ends with the sign-in: a pane still waiting for its turn then never asks for a permit.
   private readonly queue = new StartQueue(this.signal);
   readonly copy: ProgramCopy;
-  // This browser's key and the machines it linked. None: no owner connection is made.
-  readonly device: Device | null;
+  // The machines' secrets this page asked for, in its memory only.
+  readonly secrets = new MachineSecrets();
 
-  // The control plane every operation and connection proof is bound to.
+  // The control plane every sealed operation is bound to.
   get cpOrigin(): string {
     return this.cfg.cpOrigin;
   }
@@ -362,9 +362,8 @@ export class Workspaces {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
-    opts: { panes?: boolean; afterCrash?: boolean; device?: Device } = {},
+    opts: { panes?: boolean; afterCrash?: boolean } = {},
   ) {
-    this.device = opts.device ?? null;
     this.afterCrash = opts.afterCrash ?? stoppedUnexpectedly();
     this.cfg = cfg;
     this.api = api;
@@ -1155,10 +1154,7 @@ export class Workspaces {
     const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
     if (this.signal.aborted) throw closed();
     const ids = { cpOrigin: this.cfg.cpOrigin, userId: this.userId, machineId, resourceId: resource.ref.id };
-    // Under the suffix this browser pinned with its key: the page's own value is its server's word,
-    // and a page whose value differs gets no frame (originSuffix throws).
-    const suffix = this.device === null ? this.cfg.originSuffix : await this.device.originSuffix();
-    const origin = await resourceOrigin(ids, suffix, this.cfg.originPort);
+    const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
     const core = resource.ref.kind === 'app' ? await originCore(ids) : null;
     if (this.signal.aborted) throw closed();
     this.framing++;
@@ -1212,7 +1208,6 @@ export class Workspaces {
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
         rows: () => newRendererOn(this.cfg.staging),
-        ...(this.device === null ? {} : { device: this.device }),
         ...(page === undefined || resource.ref.kind !== 'app' || guest !== undefined
           ? {}
           : { path: page.path, ...(page.hash === undefined ? {} : { hash: page.hash }) }),
@@ -1363,11 +1358,6 @@ export class Workspaces {
     const notice = this.view.notice === FULL_NOTICE ? null : this.view.notice;
     this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full, notice });
     if (!this.hasFrames()) this.dropLock();
-  }
-
-  // The machine was linked in this browser: its panes that waited for that connect now.
-  linked(machineId: string): void {
-    for (const t of this.view.tabs) if (t.machineId === machineId) t.conn?.linked();
   }
 
   closeAll(): void {

@@ -16,7 +16,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -168,7 +167,7 @@ func TestMachineNotices(t *testing.T) {
 		t.Fatalf("claim: %d %s", resp.Status, resp.Body)
 	}
 	cl := cptest.Body[wire.LinkClaimResponse](t, resp, "link.claim.response")
-	if r := approver.ReplyEnrol(c, devicetest.New(), protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: approver.Principal().User.ID, Tenant: tenant}); r.Status != http.StatusNoContent {
+	if r := approver.ReplyEnrol(c, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: approver.Principal().User.ID, Tenant: tenant}); r.Status != http.StatusNoContent {
 		t.Fatalf("reply: %d %s", r.Status, r.Body)
 	}
 	if n := meOf(t, other).Notices; len(n) != 0 {

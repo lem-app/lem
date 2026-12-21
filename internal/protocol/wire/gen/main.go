@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/lem-app/lem/internal/protocol"
@@ -799,8 +798,16 @@ var (
 // Opaque to every reader but the browser and the machine, and one size each.
 var (
 	sealedOp     = b64(bytesOf("sealed op", protocol.OpRequestLen))
+	hostKey      = wire.HostKey{Pub: b32("host key"), KeyVersion: 1}
 	sealedReply  = b64(bytesOf("sealed reply", protocol.OpReplyLen))
 	sealedSecret = b64(bytesOf("sealed secret", protocol.SecretSealedLen))
+)
+
+// The documents the CP sends in the clear: its own share.grant, and machine.update to an engine
+// below version 10. Neither carries not_after, a member of version 10.
+const (
+	clearGrant  = `{"key":"opkey-12","kind":"share.grant","target":{"kind":"terminal","id":"` + termID + `"},"args":{"grant_id":"` + shareID + `","grantee":{"kind":"user","sub":"` + guestID + `"},"role":"terminal.viewer","not_after":1795886400000}}`
+	clearUpdate = `{"key":"opkey-15","kind":"machine.update","target":{"kind":"machine","id":"` + machineID + `"},"args":{"version":"0.2.3"}}`
 )
 
 func env() wire.Envelope             { return wire.Envelope{ID: msgID} }
@@ -1259,30 +1266,28 @@ func examples() map[string][]example {
 					AttachedBy: []wire.Attachment{{Resource: termID, Sub: userID, Mode: "control"}, {Resource: appID, Sub: userID, Mode: wire.ModeUse},
 						{Resource: appID, Sub: userID, Mode: wire.ModeUse}, {Resource: appID, Sub: guestID, Mode: wire.ModeUse}}}}},
 		"control/inventory.ack": {ex("ok", wire.InventoryAck{Envelope: env(), Seq: 8})},
-		"control/operation.request": {exV(wire.VersionOperate, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit,
-			DK: b32("dk"), DP: b64sig("dp"), RS: ptr(uint32(1)), RH: b32("head"), Ctr: 7}),
-			exV(wire.VersionOperate, "roster", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit,
-				DK: b32("dk"), DP: b64sig("dp"), RS: ptr(uint32(1)), RH: b32("head"), Ctr: 7, RC: []string{rosterText(1)}}),
-			{id: "no-proof", note: "what a session below version 9 can carry; a host runs nothing without the proof", v: wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}}},
+		"control/operation.request": {exV(wire.VersionSealed, "ok", wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}),
+			{id: "share-grant", note: "the CP's own share.grant, in the clear under act share.grant, at every version from 2", version: wire.VersionSharing,
+				v: wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(clearGrant)), Permit: permit}},
+			{id: "update-in-the-clear", note: "below version 10 the one operation the CP sends: machine.update in the clear, so an engine that cannot read a sealed one can still be updated", version: wire.VersionAgentView,
+				v: wire.OperationRequestMsg{Envelope: env(), Request: b64([]byte(clearUpdate)), Permit: permit}}},
 		"control/operation.result": {
 			ex("ok", wire.OperationResult{Envelope: env(), RequestID: reqID, Sealed: sealedReply, Sig: b64sig("reply sig")}),
-			{id: "refused-before-the-counter", note: "no proof, or the permit, the proof or the counter failed, or the machine was busy: one body for all, signed by nobody, which no browser takes for an answer; the audit reason for the CP only",
-				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "device"}},
+			{id: "refused-before-it-was-opened", note: "the permit failed, or the machine was busy: one body for all, signed by nobody, which no browser takes for an answer; the audit reason for the CP only",
+				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "signature"}},
+			{id: "in-the-clear", note: "the answer to a document that came in the clear: the CP's share.grant, or machine.update below version 10",
+				v: wire.OperationResult{Envelope: env(), RequestID: reqID, Key: "opkey-15", OpID: opID, State: "running", Target: &wire.Ref{Kind: "machine", ID: machineID}}},
 		},
-		"control/secret.request": {exV(wire.VersionOperate, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit,
-			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 8})},
-		"control/secret.result": {exV(wire.VersionOperate, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
-			exV(wire.VersionOperate, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "device"})},
+		"control/secret.request": {exV(wire.VersionSealed, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit})},
+		"control/secret.result": {exV(wire.VersionSealed, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
+			exV(wire.VersionSealed, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "signature"})},
 		"control/policy.revoke": {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}}),
 			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}})},
 		"control/agent_view":         {exV(wire.VersionAgentView, "on", wire.AgentView{Envelope: env(), On: true}), exV(wire.VersionAgentView, "off", wire.AgentView{Envelope: env()})},
 		"control/lease.extend":       {ex("ok", wire.LeaseExtend{Envelope: env(), CID: cid})},
 		"control/connection.request": {ex("ok", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: "relay", ICEServers: ice}), ex("no-transport", wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, ICEServers: []wire.ICEServer{}})},
-		"control/connection.offer": {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")}),
-			exV(wire.VersionDeviceProof, "roster", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp"), RS: ptr(uint32(1)), RH: b32("head"), RC: []string{rosterText(0), rosterText(1)}}),
-			exV(wire.VersionDeviceProof, "restart", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp"), RS: ptr(uint32(1)), RH: b32("head")})},
-		"control/connection.answer": {exV(wire.VersionDeviceProof, "proof", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: ptr(uint32(0)), RH: b32("head")}),
-			{id: "no-proof", note: "what a session below version 8 can carry; a host takes no answer without the proof", v: wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp}}},
+		"control/connection.offer":   {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
+		"control/connection.answer":  {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp})},
 		"control/connection.ice": {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate}), ex("end-of-candidates", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: ""}),
 			ex("relay", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: "candidate:3 1 udp 41885439 198.51.100.4 50000 typ relay raddr 203.0.113.7 rport 46154"})},
 		"control/connection.error":       {ex("ok", wire.EngineConnectionError{Envelope: env(), CID: cid, Code: "rejected", Reason: "signature"})},
@@ -1294,12 +1299,9 @@ func examples() map[string][]example {
 				v: wire.ConnectionRestart{Envelope: env(), CID: cid, ICEServers: ice[:1]}}},
 		"control/connection.disconnected": {exV(wire.VersionRestart, "ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
 
-		"signaling/connection.open": {ex("ok", wire.ConnectionOpen{Envelope: env(), CID: cid})},
-		"signaling/connection.offer": {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")}),
-			ex("roster", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp"), RS: ptr(uint32(0)), RH: b32("head"), RC: []string{rosterText(0)}})},
-		"signaling/connection.answer": {ex("ok", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 0, RH: b32("head")}),
-			ex("roster", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), RC: []string{rosterText(1)}}),
-			ex("own-tab", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 0, RH: b32("head"), DG: delegationText()})},
+		"signaling/connection.open":         {ex("ok", wire.ConnectionOpen{Envelope: env(), CID: cid})},
+		"signaling/connection.offer":        {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")})},
+		"signaling/connection.answer":       {ex("ok", wire.ConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp})},
 		"signaling/connection.ice":          {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate})},
 		"signaling/connection.error":        {ex("ok", wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})},
 		"signaling/connection.established":  {ex("ok", wire.ConnectionEstablished{Envelope: env(), CID: cid})},
@@ -1309,12 +1311,13 @@ func examples() map[string][]example {
 		"signaling/connection.restarting": {ex("ok", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice}),
 			ex("stun-only", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice[:1]})},
 		"signaling/connection.disconnected": {ex("ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
-		"signaling/operation.result":        {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", Sealed: sealedReply, Sig: b64sig("reply sig")})},
-		"signaling/secret.result":           {ex("ok", wire.BrowserSecretResult{Envelope: env(), MachineID: machineID, Key: "seckey-1", Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")})},
-		"signaling/heartbeat":               {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
-		"signaling/tab.challenge":           {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
-		"signaling/tab.auth":                {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
-		"signaling/tab.copy":                {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
+		"signaling/operation.result": {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", Sealed: sealedReply, Sig: b64sig("reply sig")}),
+			ex("update-in-the-clear", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-15", OpID: opID, State: "running", Target: &wire.Ref{Kind: "machine", ID: machineID}})},
+		"signaling/secret.result": {ex("ok", wire.BrowserSecretResult{Envelope: env(), MachineID: machineID, Key: "seckey-1", Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")})},
+		"signaling/heartbeat":     {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
+		"signaling/tab.challenge": {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
+		"signaling/tab.auth":      {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
+		"signaling/tab.copy":      {ex("off", wire.TabCopy{Envelope: env(), Copy: "off"}), ex("ask", wire.TabCopy{Envelope: env(), Copy: "ask"})},
 
 		"http/enrollment.start.request": {ex("ok", wire.EnrollmentStartRequest{DevicePub: b32("device"), RID: id16("rid"), Platform: platform, MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))}),
 			ex("shown", wire.EnrollmentStartRequest{DevicePub: b32("device"), RID: id16("rid"), Shown: true, Platform: wire.Platform{}, MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))})},
@@ -1326,19 +1329,16 @@ func examples() map[string][]example {
 			ex("guest", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: termID, FPB: b32("fp_b"), Transport: "auto", ShareID: shareID}),
 			ex("guest-app", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: appID, FPB: b32("fp_b"), Transport: "auto", ShareID: appShare}),
 			ex("guest-replaces", wire.ConnectionCreateRequest{UserID: guestID, MachineID: machineID, Resource: appID, FPB: b32("fp_b"), Transport: "relay", ShareID: appShare, Replaces: cid})},
-		"http/link.open.request":   {ex("ok", wire.LinkOpenRequest{RID: id16("rid")}), ex("enrol", wire.LinkOpenRequest{RID: id16("rid"), Enrol: true})},
+		"http/link.open.request":   {ex("ok", wire.LinkOpenRequest{RID: id16("rid")})},
 		"http/link.claim.request":  {ex("ok", wire.LinkClaimRequest{TenantID: tenantID, Alias: "build-box"})},
 		"http/link.claim.response": {ex("ok", wire.LinkClaimResponse{MachineID: machineID, KeyVersion: 1, Alias: "build-box 2"})},
-		"http/link.hello.request": {ex("ok", wire.LinkHelloRequest{RID: id16("rid"), Kind: "machine", Keys: b64(bytesOf("keys", 45)), MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))}),
-			ex("browser", wire.LinkHelloRequest{RID: id16("rid"), Kind: "browser", Keys: b64(bytesOf("keys", 130)), MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))})},
 		"http/link.hello.response": {ex("ok", wire.LinkHelloResponse{Kind: "machine", Keys: b64(bytesOf("keys", 45)), MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))}),
 			ex("enrolling", wire.LinkHelloResponse{Kind: "machine", Keys: b64(append(bytesOf("pub", 32), 0, 0, 0, 0, 0, 0)), MAC: b32("mac"), Sealed: b64(bytesOf("sealed", 48))})},
-		"http/link.reply.request":      {ex("ok", wire.LinkReplyRequest{MAC: b32("mac"), Sealed: b64(bytesOf("sealed-i", 400))})},
-		"http/link.reply.poll.request": {ex("ok", wire.LinkReplyPollRequest{RID: id16("rid")})},
-		"http/link.reply.response":     {ex("ok", wire.LinkReplyResponse{MAC: b32("mac"), Sealed: b64(bytesOf("sealed-i", 400))})},
-		"http/connection.create.response": {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, ICEServers: ice}),
-			ex("relay-exhausted", wire.ConnectionCreateResponse{CID: cid, Permit: permit, ICEServers: []wire.ICEServer{{URLs: []string{"stun:turn.lem.example:3478"}}}, Relay: "exhausted"}),
-			ex("guest-view", wire.ConnectionCreateResponse{CID: cid, Permit: permit, ICEServers: ice, Mode: "view"})},
+		"http/link.reply.request":  {ex("ok", wire.LinkReplyRequest{MAC: b32("mac"), Sealed: b64(bytesOf("sealed-i", 400))})},
+		"http/link.reply.response": {ex("ok", wire.LinkReplyResponse{MAC: b32("mac"), Sealed: b64(bytesOf("sealed-i", 400))})},
+		"http/connection.create.response": {ex("ok", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: hostKey, ICEServers: ice}),
+			ex("relay-exhausted", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: hostKey, ICEServers: []wire.ICEServer{{URLs: []string{"stun:turn.lem.example:3478"}}}, Relay: "exhausted"}),
+			ex("guest-view", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: hostKey, ICEServers: ice, Mode: "view"})},
 		"http/share.create.request": {ex("ok", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", Lifetime: 604800, Email: "bob@example.com"}),
 			ex("link", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.typist"}),
 			ex("app", wire.ShareCreateRequest{MachineID: machineID, Resource: appID, Role: "app.user", Lifetime: 604800, Email: "bob@example.com"})},
@@ -1412,14 +1412,11 @@ func examples() map[string][]example {
 			ex("both", wire.RelayUsageResponse{Own: &wire.RelayPoolUsage{Used: 3_200_000_000, Allowance: 20_000_000_000},
 				Shared: &wire.RelayPoolUsage{Used: 700_000_000, Allowance: 20_000_000_000}, ResetsAt: 1796083200000}),
 			ex("shared-only", wire.RelayUsageResponse{Shared: &wire.RelayPoolUsage{Used: 0, Allowance: 5_000_000_000}, ResetsAt: 1796083200000})},
-		"http/operation.create.request": {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp,
-			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 7}),
-			ex("roster", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp,
-				DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 7, RC: []string{rosterText(1)}})},
+		"http/operation.create.request": {ex("ok", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp}),
+			ex("update-in-the-clear", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-15", Request: b64([]byte(clearUpdate))})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
-		"http/secret.create.request": {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)),
-			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 8})},
-		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1"})},
+		"http/secret.create.request":     {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...))})},
+		"http/secret.create.response":    {ex("ok", wire.SecretCreateResponse{Key: "seckey-1", HostKey: hostKey})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
@@ -1582,7 +1579,7 @@ func examples() map[string][]example {
 		"operation/machine.update": {ex("ok", wire.MachineUpdate{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
 			Args: wire.MachineUpdateArgs{Version: "0.2.2"}}),
 			{id: "candidate", version: wire.VersionUpdate, note: "a release candidate: the engine starts it only over a candidate of the same version",
-				v: wire.MachineUpdate{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.MachineUpdateArgs{Version: "0.2.2-rc.2"}}}},
+				v: wire.MachineUpdate{Key: "opkey-15", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.MachineUpdateArgs{Version: "0.2.2-rc.2"}}}},
 		"operation/terminal.rename": {
 			ex("ok", wire.TerminalRename{Key: "opkey-9", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
 			ex("unicode", wire.TerminalRename{Key: "opkey-10", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
@@ -1593,13 +1590,13 @@ func examples() map[string][]example {
 			ex("no-display", wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 				Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}),
 			{id: "at-v2", version: wire.VersionSharing, note: "a terminal grant on a version 2 session, as before",
-				v: wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
+				v: wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
 					Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}},
 			{id: "app", version: wire.VersionAppSharing, note: "an app, Can use: only on a version 4 session; no display",
-				v: wire.ShareGrant{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID},
+				v: wire.ShareGrant{Key: "opkey-15", Target: wire.Ref{Kind: "app", ID: appID},
 					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000}}},
 			{id: "app-repin", version: wire.VersionAppSharing, note: "Continue sharing: the held share's own values, unchanged, with repin",
-				v: wire.ShareGrant{Key: "opkey-16", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID},
+				v: wire.ShareGrant{Key: "opkey-16", Target: wire.Ref{Kind: "app", ID: appID},
 					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Repin: true}}}},
 	}
 }
@@ -1669,19 +1666,6 @@ func handRejects(channel string) []Case {
 			rj("cid-padded", "lease.extend", `{"type":"lease.extend",`+e+`,"cid":"`+cid+`=="}`, ""),
 			rj("disconnect-code", "disconnect", `{"type":"disconnect",`+e+`,"code":1000,"reason":""}`, "only Lem's close codes"),
 			rj("error-reason-unknown", "connection.error", `{"type":"connection.error",`+e+`,"cid":"`+cid+`","code":"rejected","reason":"nope"}`, ""),
-			rj("answer-proof-at-v7", "connection.answer", `{"type":"connection.answer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`"}`, "the device proof is version 8"),
-			rj("answer-dk-short", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+id16("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`"}`, "dk is 32 bytes"),
-			rj("answer-dp-ed25519-length", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b32("dp")+`","rs":0,"rh":"`+b32("head")+`"}`, "dp is 64 bytes"),
-			rj("answer-rs-string", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":"0","rh":"`+b32("head")+`"}`, "rs is an integer"),
-			rj("answer-roster-at-v7", "connection.answer", `{"type":"connection.answer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","rc":[`+strconv.Quote(rosterText(1))+`]}`, "the roster is version 8"),
-			rj("answer-roster-empty", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[]}`, "rc is absent or has an entry"),
-			rj("answer-roster-objects", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[{"seq":1}]}`, "an entry travels as the text its maker signed over, not as an object the relay could re-serialise"),
-			rj("answer-roster-33", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[`+strings.TrimSuffix(strings.Repeat(strconv.Quote(rosterText(1))+",", 33), ",")+`]}`, "at most 32 entries"),
-			rj("offer-head-at-v7", "connection.offer", `{"type":"connection.offer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rs":0,"rh":"`+b32("head")+`"}`, "the roster head is version 8"),
-			rj("offer-head-short", "connection.offer", `{"type":"connection.offer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rs":0,"rh":"`+id16("head")+`"}`, "rh is 32 bytes"),
-			rj("offer-roster-not-an-entry", "connection.offer", `{"type":"connection.offer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rc":["lem1_x"]}`, "an entry is a JSON object's text"),
-			rj("answer-delegation", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","dg":"x"}`, "a delegation is a signature, an end, a key, a secret and an origin: 171 bytes and more"),
-			rj("answer-delegation-at-v7", "connection.answer", `{"type":"connection.answer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dg":"`+strings.Repeat("A", 240)+`"}`, "the delegation is version 8"),
 			rj("sdp-nul", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0\u0000"}`, "printable ASCII, CR, LF"),
 			rj("sdp-non-ascii", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0 café"}`, ""),
 			rj("grants-at-v1", "policy.revoke", `{"type":"policy.revoke",`+e+`,"epoch":1,"permit_ids":[],"grants":["`+shareID+`"]}`, "a member of version 2 in a version 1 message"),
@@ -1706,7 +1690,6 @@ func handRejects(channel string) []Case {
 			rj("label-lone-surrogate", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\ud800b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "lone surrogate escapes are refused"),
 			rj("label-lone-low-surrogate", "inventory.snapshot", `{"type":"inventory.snapshot",`+e+`,"state_id":"`+id16("state")+`","seq":1,"resources":[{"ref":{"kind":"app","id":"`+appID+`"},"label":"a\udc00b","created_at":1,"updated_at":1,"upstream":{"kind":"loopback","port":80,"family":"v4"},"published":true,"reachability":"reachable"}]}`, "lone surrogate escapes are refused"),
 			rj("revoke-too-many", "policy.revoke", `{"type":"policy.revoke",`+e+`,"epoch":1,"permit_ids":[`+strings.TrimSuffix(strings.Repeat(`"`+id16("j")+`",`, 1001), ",")+`]}`, "1,001 permit IDs"),
-			rj("request-proof-at-v8", "operation.request", `{"type":"operation.request","v":8,"id":"`+msgID+`","request":"`+sealedOp+`","permit":"`+permit+`","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","ctr":1}`, "the proof is version 9"),
 			rj("anchors-empty", "auth.ok", `{"type":"auth.ok",`+e+`,"continuity_next":"`+b32("n")+`","permit_anchors":[]}`, ""),
 			rj("connection-request-oversize", "connection.request", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"a.`+strings.Repeat("b", 16300)+`.c","ice_servers":[]}`, "every member valid, but connection.request is capped at 16 KiB"),
 			rj("proto-zero", "hello_ack", `{"type":"hello_ack",`+e+`,"proto":0,"server_time":1,"policy_epoch":0,"origin_suffix":"u.lem.test"}`, ""),
@@ -1736,20 +1719,14 @@ func handRejects(channel string) []Case {
 		return []Case{
 			rj("unknown-type", "", `{"type":"connection.request",`+e+`,"cid":"`+cid+`","permit":"`+permit+`","ice_servers":[]}`, "a control-channel message on the browser channel"),
 			rj("error-with-reason", "connection.error", `{"type":"connection.error",`+e+`,"cid":"`+cid+`","code":"rejected","reason":"signature"}`, "the browser never sees the audit reason"),
-			rj("answer-no-proof", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0"}`, "a browser's answer always carries its device proof"),
-			rj("answer-no-head", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`"}`, "the proof names the roster head it was signed under"),
 			rj("restart-with-servers", "connection.restart", `{"type":"connection.restart",`+e+`,"cid":"`+cid+`","ice_servers":[]}`, "the browser names no servers: the CP mints them"),
 			rj("deep", "heartbeat", `{"type":"heartbeat",`+e+`,"ts":1,"x":{"a":{"b":{"c":{}}}}}`, "deeper than four levels"),
 			rj("result-with-reason", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","reason":"signature"}`, "the audit reason is never relayed"),
 			rj("result-with-request-id", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","sealed":"`+sealedReply+`","sig":"`+b64sig("s")+`","request_id":"`+reqID+`"}`, "the browser correlates by key"),
-			rj("result-in-the-clear", "operation.result", `{"type":"operation.result",`+e+`,"machine_id":"`+machineID+`","key":"k","state":"succeeded"}`, "the CP relays only the sealed reply"),
 		}
 	case wire.ChanHTTP:
 		return []Case{
 			rj("tab-copy-allow", "tab.copy.request", `{"machine_id":"m","copy":"allow"}`, "tab.copy only lowers"),
-			rj("connection-host-key", "connection.create.response", `{"cid":"`+cid+`","permit":"`+permit+`","host_key":{"pub":"`+b32("host")+`","key_version":1},"ice_servers":[]}`, "the CP names no machine key: the browser uses the one it pinned"),
-			rj("link-hello-kind", "link.hello.request", `{"rid":"`+id16("rid")+`","kind":"guest","keys":"`+b64(bytesOf("keys", 45))+`","mac":"`+b32("mac")+`","sealed":"`+b64(bytesOf("sealed", 48))+`"}`, "a machine or a browser is linked this way, nothing else"),
-			rj("link-hello-no-mac", "link.hello.request", `{"rid":"`+id16("rid")+`","kind":"machine","keys":"`+b64(bytesOf("keys", 45))+`","sealed":"`+b64(bytesOf("sealed", 48))+`"}`, "nothing is relayed unauthenticated"),
 			rj("link-open-secret", "link.open.request", `{"rid":"`+id16("rid")+`","s":"`+id16("s")+`"}`, "the token's secret half is never sent"),
 			rj("link-open-token", "link.open.request", `{"rid":"`+b32("token")+`"}`, "rid is 16 bytes, never the whole token"),
 			rj("link-reply-machine-id", "link.reply.request", `{"mac":"`+b32("mac")+`","sealed":"`+b64(bytesOf("sealed-i", 400))+`","machine_id":"m"}`, "the reply names no machine: the hello's keys are in its mac"),
@@ -1859,7 +1836,6 @@ func handRejects(channel string) []Case {
 			rj("start-hostname", "enrollment.start.request", `{"device_pub":"`+b32("d")+`","rid":"`+id16("rid")+`","shown":true,"platform":{"hostname":"build-box"},"mac":"`+b32("mac")+`","sealed":"`+b64(bytesOf("sealed", 48))+`"}`, "a machine's name is sealed in the ceremony, never sent in the clear"),
 			rj("start-secret", "enrollment.start.request", `{"device_pub":"`+b32("d")+`","rid":"`+id16("rid")+`","s":"`+id16("s")+`","shown":true,"platform":{},"mac":"`+b32("mac")+`","sealed":"`+b64(bytesOf("sealed", 48))+`"}`, "the link's secret half is never sent"),
 			rj("claim-machine-id", "link.claim.request", `{"tenant_id":"t","alias":"a","machine_id":"m"}`, "the CP fixes the machine id, the browser does not name one"),
-			rj("link-open-enrol-false", "link.open.request", `{"rid":"`+id16("rid")+`","enrol":false}`, "enrol is present or absent, never false"),
 		}
 	case wire.ChanFrame:
 		return []Case{
@@ -2113,18 +2089,4 @@ func handRejects(channel string) []Case {
 		}
 	}
 	return nil
-}
-
-// The text of a roster entry, for the messages that carry one: shaped as an entry, not a valid one
-// (the schema bounds the text; only its holder verifies it).
-// A delegation's shape; its values are checked by the host, not the schema.
-func delegationText() string {
-	const origin = "https://tabcdefghijklmnopqrst.lem.test"
-	b := append(bytesOf("delegation", 64+8+65+32), byte(len(origin)>>8), byte(len(origin)))
-	return b64(append(b, origin...))
-}
-
-func rosterText(seq int) string {
-	return fmt.Sprintf(`{"root":%q,"seq":%d,"prev":%q,"op":"add","device":{"sig":%q,"box":%q},"epoch":0,"boxes":[],"by":%q,"sig":%q}`,
-		b32("root"), seq, b32("prev"), b64(bytesOf("sig key", 65)), b64(make([]byte, 65)), b32("by"), b64sig("entry"))
 }

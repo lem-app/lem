@@ -31,13 +31,19 @@ ARG RC_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.2.0-rc.1/lem-
 ARG RC_SRC_SHA256=6dbe5d6814493e9053ba2f6c1d2fa005c5c95c64b484920b4323d551645ee6eb
 RUN curl -fsSL --proto '=https' -o /rc-src.tar.gz "$RC_SRC_URL" \
  && echo "$RC_SRC_SHA256  /rc-src.tar.gz" | sha256sum -c - >/dev/null
+# The release machines run before operations were sealed (control version 7): it updates
+# itself to this tree's release when asked, in the clear.
+ARG PROD_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.2.3/lem-0.2.3-src.tar.gz
+ARG PROD_SRC_SHA256=aaaf6ab98e95f72e05a0ff85d479bbfef5337e3cb645e04c4ac5fdaea84c2521
+RUN curl -fsSL --proto '=https' -o /prod-src.tar.gz "$PROD_SRC_URL" \
+ && echo "$PROD_SRC_SHA256  /prod-src.tar.gz" | sha256sum -c - >/dev/null
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . ./
 RUN go mod vendor
 ENV GOPROXY=off GOFLAGS=-mod=vendor
 RUN --mount=type=cache,id=lem-installer-go-build,target=/root/.cache/go-build \
-    bash e2e/installer/make-releases.sh /src /releases /legacy-src.tar.gz /tmux-src.tar.gz /rc-src.tar.gz \
+    bash e2e/installer/make-releases.sh /src /releases /legacy-src.tar.gz /tmux-src.tar.gz /rc-src.tar.gz /prod-src.tar.gz \
  && go build -trimpath -o /fixtures/lem-installer-fixture ./e2e/installer/fixture \
  && mkdir -p /fixtures/tls && /fixtures/lem-installer-fixture gen-cert -dir /fixtures/tls
 

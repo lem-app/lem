@@ -64,7 +64,6 @@ async function box(f: Frame) {
 }
 
 test('a view frame sends no input: keys, paste, clicks, drags, the wheel; and shows no keyboard', async ({ page, browserName }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const t0 = Date.now();
   const f = await viewer(page);
   const grid = f.locator(GRID);
@@ -101,7 +100,6 @@ test('a view frame sends no input: keys, paste, clicks, drags, the wheel; and sh
 });
 
 test('a view frame sends no answers to a program: device attributes, cursor report, focus and mouse reports', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const t0 = Date.now();
   const f = await viewer(page);
   const grid = f.locator(GRID);
@@ -120,7 +118,6 @@ test('a view frame sends no answers to a program: device attributes, cursor repo
 });
 
 test('a view frame sends no resize: the engine\'s size, whole and centred, follows tag 7', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.setViewportSize({ width: 1440, height: 900 });
   const t0 = Date.now();
   const f = await viewer(page);
@@ -139,7 +136,6 @@ test('a view frame sends no resize: the engine\'s size, whole and centred, follo
 });
 
 test('a view frame opens a view stream, declines copies, and takes no program copy', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.addInitScript(() => {
     if (window !== window.top) return;
     const w = window as unknown as { __posts: string[] };
@@ -162,7 +158,6 @@ test('a view frame opens a view stream, declines copies, and takes no program co
 });
 
 test('a view keeps its own selection and copy, and the history view', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.context().addInitScript(() => {
     const w = window as unknown as { __copies: string[] };
     w.__copies = [];
@@ -237,7 +232,6 @@ function checkShapes(posts: Post[]): { sizes: [number, number][]; ends: string[]
 }
 
 test('view_size and stream_end carry numbers and an enum only, whatever the engine and the pane send', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const posts = await watchPosts(page);
   const f = await viewer(page);
   await expect.poll(async () => checkShapes(await posts()).sizes, { message: 'the SYN reply\'s size' }).toEqual([[100, 30]]);
@@ -265,7 +259,6 @@ test('view_size and stream_end carry numbers and an enum only, whatever the engi
 });
 
 test('a refused view says refused, and none of the engine\'s words', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const posts = await watchPosts(page);
   await owner('do=refuse-next');
   const f = await viewer(page, { output: false });
@@ -277,7 +270,6 @@ test('a refused view says refused, and none of the engine\'s words', async ({ pa
 });
 
 test('a flood of sizes costs a few resizes, not one each, and the view ends at the last', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.setViewportSize({ width: 1440, height: 900 });
   const posts = await watchPosts(page);
   const f = await viewer(page);
@@ -297,7 +289,6 @@ test('a flood of sizes costs a few resizes, not one each, and the view ends at t
 });
 
 test('a size parsed after its stream ended is not applied', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const posts = await watchPosts(page);
   const f = await viewer(page);
   await expect.poll(async () => checkShapes(await posts()).sizes).toEqual([[100, 30]]);
@@ -311,7 +302,6 @@ test('a size parsed after its stream ended is not applied', async ({ page }) => 
 });
 
 test('a link in a view shows its target and opens only when asked', async ({ page, context }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const f = await viewer(page);
   await owner('do=link');
   await expect(f.locator('.lem-test-rows')).toContainText('link shown');
@@ -342,7 +332,6 @@ test('a link in a view shows its target and opens only when asked', async ({ pag
 });
 
 test('a frame offered control after a view takes its usual font again, not the one the view was fitted in', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.setViewportSize({ width: 900, height: 700 });
   // The reader's chosen size: a view is fitted at or below it.
   await page.addInitScript(() => {
@@ -388,7 +377,6 @@ test.describe('a view on a touch screen', () => {
     }, p);
 
   test('a view has no paste field over the grid: a long press on a blank cell offers no Paste, and a paste sends nothing; control brings the field back', async ({ page, browserName }) => {
-    test.fixme(true, 'guests are refused until sharing works with browser keys');
     const t0 = Date.now();
     const { f, v } = await viewerWith(page);
     const at = await blankAfterPrompt(f, 4);
@@ -440,7 +428,6 @@ test.describe('a view on a touch screen', () => {
 const ENGINE_WORDS = /onerror|viewing ended|owned/;
 
 test("the guest's tab: someone else's terminal, View only and the owner's window size, which follows tag 7 without moving the line", async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.setViewportSize({ width: 1440, height: 900 });
   await viewer(page);
   const ws = workspace(page);
@@ -459,7 +446,6 @@ test("the guest's tab: someone else's terminal, View only and the owner's window
 });
 
 test('the view ended: the dashboard says so in its own words, and reconnects nothing by itself', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const { v } = await viewerWith(page);
   const n = v.permits();
   await owner('do=end');
@@ -477,7 +463,6 @@ test('the view ended: the dashboard says so in its own words, and reconnects not
 });
 
 test('a refused view: the engine is too old to view, said plainly; nothing is tried again by itself', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await owner('do=refuse-next');
   const { v } = await viewerWith(page, { output: false });
   const end = workspace(page).getByTestId('view-end');
@@ -491,7 +476,6 @@ test('a refused view: the engine is too old to view, said plainly; nothing is tr
 });
 
 test('the view ended and Shared with me says the owner stopped sharing: the reason, and no Try again', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const { v } = await viewerWith(page);
   const n = v.permits();
   v.share({ state: 'revoked', ended_at: Date.now() });
@@ -506,7 +490,6 @@ test('the view ended and Shared with me says the owner stopped sharing: the reas
 // The view gate stands before input is cut into frames: input of any size is no frame at all.
 // xterm drops input itself in a view; that is undone here, so it is the page's own gate that holds.
 test('a view frame sends nothing of a large paste or of large input', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const t0 = Date.now();
   const f = await viewer(page);
   await f.evaluate(() => {

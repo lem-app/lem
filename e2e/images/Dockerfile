@@ -17,28 +17,46 @@ COPY internal ./internal
 COPY e2e/probe ./e2e/probe
 COPY e2e/userd ./e2e/userd
 COPY e2e/termload ./e2e/termload
-COPY e2e/devseed ./e2e/devseed
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     go build -trimpath -o /out/lem ./cmd/lem \
  && go build -trimpath -o /out/lem-control ./cmd/lem-control \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
  && go build -trimpath -o /out/termload ./e2e/termload \
- && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe \
- && go run -trimpath ./e2e/devseed >/out/device-seeds.json
+ && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does, for
 # the protocol suite. The sed must change exactly the one line, or the build
 # fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionDeviceProof, wire.VersionOperate}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionDeviceProof, wire.VersionOperate}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSealed}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionSealed}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
 COPY e2e/testapp /testapp
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     cd /testapp && go build -trimpath -o /out/testapp .
+
+# The engine machines ran before operations were sealed (v0.2.3, control versions 1 to 7), from
+# its published source, for the old-engine test (cut.spec.ts). One line changes: its hello
+# names its release, which only a signed release beside the binary would, so the dashboard
+# offers it an update; its own update rule still finds no signed release, as for any build by
+# hand. The sed must change exactly that line, or the build fails.
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS lem-v023
+ARG V023_SRC_URL=https://github.com/lem-app/lem/releases/download/v0.2.3/lem-0.2.3-src.tar.gz
+ARG V023_SRC_SHA256=aaaf6ab98e95f72e05a0ff85d479bbfef5337e3cb645e04c4ac5fdaea84c2521
+RUN curl -fsSL --proto '=https' -o /v023-src.tar.gz "$V023_SRC_URL" \
+ && echo "$V023_SRC_SHA256  /v023-src.tar.gz" | sha256sum -c - >/dev/null \
+ && mkdir /v023 && tar -xzf /v023-src.tar.gz -C /v023 --strip-components=1
+WORKDIR /v023
+RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
+    f=cmd/lem/engine.go \
+ && [ "$(grep -c '^[[:blank:]]*if v := releaseVersion(); v != "" {$' "$f")" = 1 ] \
+ && cp "$f" /tmp/engine.go.orig \
+ && sed -i 's/^\([[:blank:]]*\)if v := releaseVersion(); v != "" {$/\1if v := "0.2.3"; v != "" {/' "$f" \
+ && [ "$(diff /tmp/engine.go.orig "$f" | grep -c '^[<>]')" = 2 ] \
+ && go build -mod=vendor -trimpath -o /out/lem-v0.2.3 ./cmd/lem
 
 FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS dash-deps
 RUN npm install -g --silent pnpm@10.34.9
@@ -87,6 +105,7 @@ RUN apt-get update -qq \
  && install -d -o 10001 -g 10001 -m 0700 /run/user/10001
 COPY --from=go-build /out/lem /usr/local/bin/lem
 COPY --from=go-build /out/lem-proto3 /usr/local/bin/lem-proto3
+COPY --from=lem-v023 /out/lem-v0.2.3 /usr/local/bin/lem-v0.2.3
 COPY --from=go-build /out/lem-e2e-userd /usr/local/bin/lem-e2e-userd
 # The engine asks the user manager for its terminal holder by this name.
 RUN ln -s lem-e2e-userd /usr/local/bin/systemd-run
@@ -135,8 +154,6 @@ FROM playwright-deps AS playwright
 COPY e2e/tests ./
 COPY e2e/known-failing.txt /e2e/known-failing.txt
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /e2e/runtime/
-# The fixed test browsers, made by the Go that the probe's are (e2e/devseed).
-COPY --from=go-build /out/device-seeds.json /e2e/device-seeds.json
 COPY e2e/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
 RUN pnpm exec tsc --noEmit -p .
 ENTRYPOINT ["playwright-entry.sh"]

@@ -16,7 +16,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -146,7 +145,7 @@ func TestAliasNumbered(t *testing.T) {
 	for i, want := range []string{"box", "box 2", "box 3"} {
 		c := h.NewEngine(fmt.Sprintf("192.0.2.%d", 170+i)).StartShown()
 		cl := cptest.Body[wire.LinkClaimResponse](t, b.ClaimAs(c.RID, tenant, "box"), "link.claim.response")
-		if r := b.ReplyEnrol(c, devicetest.New(), protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: b.Principal().User.ID, Tenant: tenant}); r.Status != http.StatusNoContent {
+		if r := b.ReplyEnrol(c, protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: b.Principal().User.ID, Tenant: tenant}); r.Status != http.StatusNoContent {
 			t.Fatalf("reply: %d", r.Status)
 		}
 		if _, r := c.Finish(t); r.Status != http.StatusOK || cl.Alias != want {

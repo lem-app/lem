@@ -38,7 +38,7 @@ import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardLayout } from '@/lib/viewport';
-import { guestText, NO_KEY_TEXT, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
+import { guestText, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
 import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
@@ -892,8 +892,7 @@ function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
             Reload page
           </Button>
         ) : (
-          snap.status !== 'identity_failed' &&
-          snap.detail !== NO_KEY_TEXT.tab && (
+          snap.status !== 'identity_failed' && (
             <Button size="sm" onClick={() => void conn.reconnect()} disabled={snap.reconnectsLeft === 0}>
               Reconnect
             </Button>

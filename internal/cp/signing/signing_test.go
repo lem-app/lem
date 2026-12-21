@@ -23,7 +23,6 @@ import (
 	"github.com/lem-app/lem/internal/cp/store"
 	"github.com/lem-app/lem/internal/cp/token"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 )
 
 const origin = "https://app.lem.test"
@@ -187,12 +186,6 @@ func (policy) PolicyEpochMax() uint64 { return 0 }
 func (policy) Revoked(string) bool    { return false }
 func resources(protocol.Ref) bool     { return true }
 
-type anyCounter struct{}
-
-func (anyCounter) TakeCounter(protocol.DeviceID, uint64) bool { return true }
-
-func (anyCounter) CounterNow(protocol.DeviceID) protocol.OpCounter { return protocol.OpCounter{} }
-
 const term = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0"
 
 // Claims come from the decision and the authenticated principal, never from
@@ -206,12 +199,11 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	ctx := context.Background()
 	s := h.Core.Signer
 	clock := protocol.SystemClock()
-	dev := devicetest.New()
 	km := protocol.MachineSecret{1}
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: cptest.Origin, MachineID: c.MachineID, KeyVersion: c.KeyVersion,
 		Owner:  protocol.Principal{Issuer: cptest.Origin, Subject: p.User.ID, Tenant: p.Tenant.ID},
-		Policy: policy{}, Resources: resources, Clock: clock, Devices: dev, Secret: km, SecretEpoch: 1, Counters: anyCounter{},
+		Policy: policy{}, Resources: resources, Clock: clock, Secret: km, SecretEpoch: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -244,19 +236,26 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, _ := protocol.OpProof{OpBinding: ob, RequestHash: protocol.RequestHash(req), Device: dev.ID, RosterSeq: dev.Head.Seq,
-		RosterHead: dev.Head.Hash, Counter: 1}.Encode()
-	sig, err := protocol.SignP256(nil, dev.Key, msg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vop, err := v.VerifyOperationRequest([]byte(issued.Permit), req, protocol.OpEvidence{Counter: 1, DeviceEvidence: protocol.DeviceEvidence{
-		Device: dev.ID, Signature: sig, RosterSeq: dev.Head.Seq, RosterHead: dev.Head.Hash}})
+	vop, err := v.VerifyOperationRequest([]byte(issued.Permit), req)
 	if err != nil {
 		t.Fatalf("host refused the CP's operation permit: %v", err)
 	}
 	if g := vop.Grant(); g.PermitID != issued.PermitID || g.Principal.Subject != p.User.ID || g.Machine != c.MachineID {
 		t.Fatalf("grant %+v", g)
+	}
+
+	// The clear update is minted only for an engine below the sealed version: one that verifies
+	// here takes no such permit, so it cannot carry an operation past the sealing.
+	clear := []byte(`{"key":"u","kind":"machine.update","target":{"kind":"machine","id":"` + c.MachineID + `"},"args":{"version":"0.2.3"}}`)
+	up, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: c.MachineID, Action: protocol.ActMachineUpdate, OpKey: "u", Request: clear}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.VerifyOperationRequest([]byte(up.Permit), clear); err == nil {
+		t.Fatal("the sealed engine took a machine.update permit")
+	}
+	if _, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: term, Action: protocol.ActMachineUpdate, OpKey: "u", Request: clear}, now); err == nil {
+		t.Fatal("a machine.update permit for a terminal")
 	}
 
 	// A request for the machine's secret: the permit binds the browser's one-time key and nothing
@@ -276,11 +275,7 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	smsg, _ := protocol.SecretProof{SecretBinding: v.SecretBinding(), Key: [protocol.SecretKeyLen]byte(epk), Device: dev.ID,
-		RosterSeq: dev.Head.Seq, RosterHead: dev.Head.Hash, Counter: 2}.Encode()
-	ssig, _ := protocol.SignP256(nil, dev.Key, smsg)
-	if err := v.VerifySecretRequest([]byte(sp.Permit), epk, protocol.OpEvidence{Counter: 2, DeviceEvidence: protocol.DeviceEvidence{
-		Device: dev.ID, Signature: ssig, RosterSeq: dev.Head.Seq, RosterHead: dev.Head.Hash}}); err != nil {
+	if err := v.VerifySecretRequest([]byte(sp.Permit), epk); err != nil {
 		t.Fatalf("host refused the CP's secret permit: %v", err)
 	}
 

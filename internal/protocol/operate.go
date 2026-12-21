@@ -14,16 +14,15 @@ import (
 	"errors"
 )
 
-// An operation runs on a machine only on the word of a browser on the machine's roster, and the
-// control plane that carries it learns that one happened and nothing of which. The browser seals
-// the document under the machine's secret, which only the machine and the browsers linked to it
-// hold, signs the sealed bytes with its own key and a counter, and the machine answers with a
-// sealed reply it signs with its machine key. Requests are one size and replies are one size, so
-// the bytes relayed do not tell one operation from another.
+// The control plane that carries an operation sees that one happened and not which. The browser
+// seals the document under the machine's secret, which the machine hands only to a key the
+// owner's permit names, and the machine answers with a sealed reply it signs with its machine
+// key. Requests are one size and replies are one size, so the bytes relayed and kept do not tell
+// one operation from another.
 
 const (
-	DomainOpDevice    = "lem-op-device-v1"
-	DomainSealedReply = "lem-sealed-reply-v1"
+	// v2: bound to the request alone, with no browser key or counter.
+	DomainSealedReply = "lem-sealed-reply-v2"
 
 	opArgsInfo  = "lem-op-args-v1"
 	opReplyInfo = "lem-op-reply-v1"
@@ -40,15 +39,10 @@ const (
 
 	OpRequestLen = opNonceLen + OpArgsPadded + opTagLen
 	OpReplyLen   = opNonceLen + OpReplyPadded + opTagLen
-
-	// The counter a browser keeps per machine is remembered over the last this many values, so
-	// operations sent close together may arrive in either order; any value seen, or older than
-	// the window, is refused.
-	OpCounterWindow = 64
 )
 
-// K_m: made by the engine, handed by the machine itself to each browser on its roster that asks,
-// sealed to a key only that browser holds, never to a server.
+// K_m: made by the engine, handed by the machine itself to the one-time key a permit names, sealed
+// to that key, never to a server in the clear.
 type MachineSecret [MachineSecretLen]byte
 
 var ErrOpSealed = errors.New("protocol: sealed operation does not open")
@@ -223,90 +217,22 @@ func (s MachineSecret) OpenReply(b OpBinding, request, sealed []byte) ([]byte, e
 	return unpad(p)
 }
 
-// What a browser signs for one operation: the exact sealed bytes, where they go, under which
-// roster head, and the counter that makes them usable once.
-type OpProof struct {
-	OpBinding
-	RequestHash [32]byte
-	Device      DeviceID
-	RosterSeq   uint32
-	RosterHead  [32]byte
-	Counter     uint64
-}
-
-func (m OpProof) Encode() ([]byte, error) {
-	b, err := m.OpBinding.encode(appendDomain(make([]byte, 0, 256), DomainOpDevice))
-	if err != nil {
-		return nil, err
-	}
-	b = append(b, m.RequestHash[:]...)
-	b = append(b, m.Device[:]...)
-	b = appendU32(b, m.RosterSeq)
-	b = append(b, m.RosterHead[:]...)
-	return binary.BigEndian.AppendUint64(b, m.Counter), nil
-}
-
-// Which proof a reply answers: the browser's key and the counter it proved with.
-type ReplyTo struct {
-	Device  DeviceID
-	Counter uint64
-}
-
-// What the machine signs over a sealed reply: the request it answers, the proof that sent it and
-// the reply's bytes, so a relay can neither forge an answer nor move one to another request or
-// another sending of it.
-func SealedReplyMessage(b OpBinding, request []byte, to ReplyTo, sealed []byte) ([]byte, error) {
+// What the machine signs over a sealed reply: the request it answers and the reply's bytes, so a
+// relay can neither forge an answer nor move one to another request.
+func SealedReplyMessage(b OpBinding, request []byte, sealed []byte) ([]byte, error) {
 	m, err := b.encode(appendDomain(make([]byte, 0, 256), DomainSealedReply))
 	if err != nil {
 		return nil, err
 	}
 	rh := RequestHash(request)
 	sh := sha256.Sum256(sealed)
-	m = append(append(m, rh[:]...), to.Device[:]...)
-	m = binary.BigEndian.AppendUint64(m, to.Counter)
-	return append(m, sh[:]...), nil
+	return append(append(m, rh[:]...), sh[:]...), nil
 }
 
-func VerifySealedReply(machineKey []byte, b OpBinding, request []byte, to ReplyTo, sealed, sig []byte) bool {
+func VerifySealedReply(machineKey []byte, b OpBinding, request []byte, sealed, sig []byte) bool {
 	if len(machineKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
 		return false
 	}
-	m, err := SealedReplyMessage(b, request, to, sealed)
+	m, err := SealedReplyMessage(b, request, sealed)
 	return err == nil && ed25519.Verify(machineKey, m, sig)
-}
-
-// A browser's counter as the machine remembers it: the highest value taken, and which of the
-// OpCounterWindow values up to it were (bit i is max - i). RFC 4303 §3.4.3.
-type OpCounter struct {
-	Max    uint64 `json:"max"`
-	Window uint64 `json:"window"`
-}
-
-// The counter after taking c, and whether c may be taken: never zero, never one seen, never one
-// older than the window.
-func (w OpCounter) Take(c uint64) (OpCounter, bool) {
-	if c == 0 {
-		return w, false
-	}
-	if c > w.Max {
-		shift := c - w.Max
-		next := OpCounter{Max: c, Window: 1}
-		if shift < OpCounterWindow {
-			next.Window = w.Window<<shift | 1
-		}
-		return next, true
-	}
-	d := w.Max - c
-	if d >= OpCounterWindow || w.Window&(1<<d) != 0 {
-		return w, false
-	}
-	w.Window |= 1 << d
-	return w, true
-}
-
-// Whether c is below the window, so that no later counter at or under it can ever be taken: a
-// browser whose count went back, from a profile restored from a backup, needs to be told where
-// the machine's is to operate again.
-func (w OpCounter) Behind(c uint64) bool {
-	return c < w.Max && w.Max-c >= OpCounterWindow
 }

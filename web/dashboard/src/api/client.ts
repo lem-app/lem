@@ -9,7 +9,6 @@ import type {
   InvitationRef,
   LinkClaim,
   LinkHello,
-  LinkReply,
   MachineListResponse,
   OperationCreateRequest,
   OperationCreateResponse,
@@ -104,18 +103,13 @@ export interface Api {
   // Never raises: the contract takes only off and ask.
   lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void>;
 
-  // The link ceremony's meeting point (device/link.ts): rid only, never the line's secret. enrol:
-  // the line is an install line, for a machine not enrolled yet.
-  openLink(rid: string, enrol?: boolean): Promise<void>;
+  // The link ceremony's meeting point (machine/link.ts): rid only, never the line's secret.
+  openLink(rid: string): Promise<void>;
   // This user adds the machine not enrolled yet that answered rid, in tenantId, named alias.
   claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
   // Null while no machine has answered.
   linkHello(rid: string): Promise<LinkHello | null>;
   replyLink(rid: string, mac: string, sealed: string): Promise<void>;
-  // A browser being added: its hello to the link another of the account's browsers shows.
-  sendLinkHello(rid: string, hello: LinkHello): Promise<void>;
-  // Null while the other browser has not replied.
-  linkReply(rid: string): Promise<LinkReply | null>;
 }
 
 const MAX_BODY = 256 * 1024;
@@ -464,10 +458,10 @@ export class HttpApi implements Api {
     ).url;
   }
 
-  async openLink(rid: string, enrol = false): Promise<void> {
+  async openLink(rid: string): Promise<void> {
     await this.call('POST', '/v1/links', null, 204, {
       name: 'link.open.request',
-      value: enrol ? { rid, enrol: true } : { rid },
+      value: { rid },
     });
   }
 
@@ -497,25 +491,6 @@ export class HttpApi implements Api {
       name: 'link.reply.request',
       value: { mac, sealed },
     });
-  }
-
-  async sendLinkHello(rid: string, hello: LinkHello): Promise<void> {
-    await this.call('POST', `/v1/links/${encodeURIComponent(rid)}/hello`, null, 204, {
-      name: 'link.hello.request',
-      value: { rid, kind: hello.kind, keys: hello.keys, mac: hello.mac, sealed: hello.sealed },
-    });
-  }
-
-  async linkReply(rid: string): Promise<LinkReply | null> {
-    return this.call(
-      'GET',
-      `/v1/links/${encodeURIComponent(rid)}/reply`,
-      'link.reply.response',
-      200,
-      undefined,
-      undefined,
-      204,
-    );
   }
 
   async lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void> {

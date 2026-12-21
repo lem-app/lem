@@ -157,7 +157,6 @@ test('a question answered elsewhere no longer counts, and a closed terminal take
 });
 
 test('a guest who may type is never called for what the agent asks the owner: no needs you, no mark, no notification', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await standIns(page);
   // As the engine has it: a page that is not the owner's is not told the session takes decisions.
   await agent.can('send', 'queue', 'interrupt');

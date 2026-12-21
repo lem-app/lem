@@ -233,11 +233,6 @@ async function loadHostKeys() {
     }
 }
 
-// Harness only: what a browser would have pinned at the link ceremony for each fake machine, so
-// the specs can store it in their browser contexts. A machine's alias stands in for its hostname.
-const machineKeys = () => Object.fromEntries(Object.entries(MACHINES).filter(([id]) => hostKeys[id] !== undefined)
-    .map(([id, m]) => [id, { pub: hostKeys[id], key_version: 1, hostname: m.alias }]));
-
 // As the engine answers an operation and a request for its secret: this fake stands in for the
 // machine here, so it holds what the machine holds, its secret (epoch 1) and the fake host's
 // signing key, made from the same seed. No spec is handed the secret: a page asks for it.
@@ -255,7 +250,6 @@ function machineSigner(id) {
 const str16 = (t) => { const b = Buffer.from(t, 'ascii'); const n = Buffer.alloc(2); n.writeUInt16BE(b.length); return Buffer.concat([n, b]); };
 const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
 const domain = (t) => Buffer.concat([Buffer.from(t, 'ascii'), Buffer.of(0)]);
-const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(v)); return b; };
 const EPOCH = 1;
 const secretBinding = (id) => Buffer.concat([str16(CP), str16(id), u32(1)]);
 const opBinding = (id) => Buffer.concat([secretBinding(id), u32(EPOCH)]);
@@ -268,8 +262,7 @@ function openOperation(id, request) {
     const pt = Buffer.concat([d.update(request.subarray(12, request.length - 16)), d.final()]);
     return pt.subarray(4, 4 + pt.readUInt32BE(0)).toString('utf8');
 }
-// to: the proof the reply answers, dk and ctr as the request carried them.
-function sealReply(id, request, to, reply) {
+function sealReply(id, request, reply) {
     const pt = Buffer.alloc(32768);
     const doc = Buffer.from(JSON.stringify(reply));
     pt.writeUInt32BE(doc.length);
@@ -278,12 +271,11 @@ function sealReply(id, request, to, reply) {
     const c = createCipheriv('aes-256-gcm', opKey(id, 'lem-op-reply-v1'), iv);
     c.setAAD(requestHash(request));
     const sealed = Buffer.concat([iv, c.update(pt), c.final(), c.getAuthTag()]);
-    const msg = Buffer.concat([domain('lem-sealed-reply-v1'), opBinding(id), requestHash(request), Buffer.from(decodeBase64Url(to.dk)),
-        u64(to.ctr), createHash('sha256').update(sealed).digest()]);
+    const msg = Buffer.concat([domain('lem-sealed-reply-v2'), opBinding(id), requestHash(request),
+        createHash('sha256').update(sealed).digest()]);
     return { sealed: b64u(sealed), sig: b64u(sign(null, msg, machineSigner(id))) };
 }
-// The machine's secret sealed to the browser's one-time key, and signed, as the engine answers.
-// The browser's proof is the machine's to check; this fake does not stand in for that.
+// The machine's secret sealed to the page's one-time key, and signed, as the engine answers.
 function sealSecret(id, body) {
     const epk = Buffer.from(decodeBase64Url(body.epk));
     const mine = createECDH('prime256v1');
@@ -295,12 +287,12 @@ function sealSecret(id, body) {
     const c = createCipheriv('aes-256-gcm', key, iv);
     c.setAAD(u32(EPOCH));
     const sealed = Buffer.concat([mepk, iv, c.update(machineSecret(id)), c.final(), c.getAuthTag()]);
-    const msg = Buffer.concat([domain('lem-secret-reply-v1'), secretBinding(id), u32(EPOCH), epk, Buffer.from(decodeBase64Url(body.dk)),
-        u64(body.ctr), createHash('sha256').update(sealed).digest()]);
+    const msg = Buffer.concat([domain('lem-secret-reply-v2'), secretBinding(id), u32(EPOCH), epk,
+        createHash('sha256').update(sealed).digest()]);
     return { sealed: b64u(sealed), epoch: EPOCH, sig: b64u(sign(null, msg, machineSigner(id))) };
 }
-// As the engine's log of answers: a request sent again under the proof it was answered for gets
-// that answer again, and does not run twice.
+// As the engine's log of answers: a request sent again under its key gets that answer again, and
+// does not run twice.
 const answered = new Map();
 
 const problem = (res, status, code, title) => send(res, status,
@@ -461,8 +453,8 @@ async function api(req, res, url) {
             validateText(SCHEMA, 'http', 'link.open.request', text);
             const body = parseStrictJSON(text);
             // As the CP: an install line files a machine under this account, so it needs a recent sign-in.
-            if (body.enrol === true && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
-            links.set(body.rid, { owner: s.user, enrol: body.enrol === true, shown: false, hello: null, reply: null,
+            if (!fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+            links.set(body.rid, { owner: s.user, enrol: true, shown: false, hello: null, reply: null,
                 claimedBy: null, machine: null, expires: now() + LINK_MS });
             return send(res, 204, '');
         }
@@ -494,7 +486,6 @@ async function api(req, res, url) {
             return createConnection(res, s, text);
         }
         if (p === '/v1/operations') {
-            if (!/"dp"/.test(text)) return problem(res, 409, 'page_outdated', 'This page is out of date: reload it');
             validateText(SCHEMA, 'http', 'operation.create.request', text);
             const body = parseStrictJSON(text);
             const m = ownMachine(s, body.machine_id);
@@ -506,15 +497,15 @@ async function api(req, res, url) {
             const doc = parseStrictJSON(docText);
             if (doc.key !== body.key) throw new Error('fakecp: the routing key is not the sealed one');
             json(res, 202, 'operation.create.response', { key: body.key });
-            const once = `${body.machine_id}\n${body.dk}\n${body.ctr}`;
+            const once = `${body.machine_id}\n${body.key}`;
             if (answered.has(once)) {
                 const was = answered.get(once);
                 if (was !== null && was.request === body.request) setTimeout(() => toSession(s, was.msg), 50);
                 return undefined;
             }
             answered.set(once, null);
-            log.operations.push({ at: now(), machine: body.machine_id, doc, request_len: body.request.length, ctr: body.ctr });
-            setTimeout(() => runOperation(s, body.machine_id, m, doc, request, body, (msg) => answered.set(once, { request: body.request, msg })), 50);
+            log.operations.push({ at: now(), machine: body.machine_id, doc, request_len: body.request.length });
+            setTimeout(() => runOperation(s, body.machine_id, m, doc, request, (msg) => answered.set(once, { request: body.request, msg })), 50);
             return undefined;
         }
         if (p === '/v1/secrets') {
@@ -522,8 +513,8 @@ async function api(req, res, url) {
             const body = parseStrictJSON(text);
             const m = ownMachine(s, body.machine_id);
             if (!m) return problem(res, 404, 'not_found', 'Not found');
-            log.secrets.push({ at: now(), machine: body.machine_id, ctr: body.ctr });
-            json(res, 202, 'secret.create.response', { key: body.key });
+            log.secrets.push({ at: now(), machine: body.machine_id });
+            json(res, 202, 'secret.create.response', { key: body.key, host_key: { pub: hostKeys[body.machine_id], key_version: 1 } });
             setTimeout(() => toSession(s, { type: 'secret.result', machine_id: body.machine_id, key: body.key, ...sealSecret(body.machine_id, body) }), 20);
             return undefined;
         }
@@ -580,7 +571,7 @@ function createConnection(res, s, text, via = 'dashboard') {
     const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
     conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
     log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
-    return json(res, 201, 'connection.create.response', { cid, permit, ice_servers });
+    return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
 }
 
 async function workspace(req, res, s) {
@@ -611,12 +602,12 @@ async function workspace(req, res, s) {
     return json(res, 200, 'workspace.put.response', { revision: next.revision });
 }
 
-function runOperation(s, machineId, m, doc, request, to, keep) {
+function runOperation(s, machineId, m, doc, request, keep) {
     // The engine's one answer, sealed and signed: the CP relays it as it is.
     const result = (state, extra = {}) => {
         const reply = { key: doc.key, state, ...extra };
         validateType(SCHEMA, 'op_reply', reply);
-        const msg = { type: 'operation.result', machine_id: machineId, key: doc.key, ...sealReply(machineId, request, to, reply) };
+        const msg = { type: 'operation.result', machine_id: machineId, key: doc.key, ...sealReply(machineId, request, reply) };
         keep(msg);
         toSession(s, msg);
     };
@@ -702,14 +693,6 @@ function toHost(machine, msg) {
     h.send(JSON.stringify(full));
 }
 
-// As the CP: the browser's device proof goes to the engine unchanged. Its fields are of control
-// version 8, so the relayed message says so; the fake host checks neither.
-function answerToHost(cid, msg) {
-    const out = { v: 8, type: 'connection.answer', cid, sdp: msg.sdp, dk: msg.dk, dp: msg.dp, rs: msg.rs, rh: msg.rh };
-    if (msg.rc !== undefined) out.rc = msg.rc;
-    return out;
-}
-
 function signalingSocket(s, ws) {
     s.sockets.add(ws);
     ws.onclose = () => s.sockets.delete(ws);
@@ -726,7 +709,7 @@ function signalingSocket(s, ws) {
             c.socket = ws;
             later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
         } else if (type === 'connection.answer') {
-            toHost(c.machine, answerToHost(c.cid, msg));
+            toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
         } else if (type === 'connection.ice') {
             toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         } else if (type === 'connection.client_error') {
@@ -778,8 +761,7 @@ function hostSocket(machine, ws) {
                 const fake = [...randomBytes(32)].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
                 sdp = sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/gi, `a=fingerprint:sha-256 ${fake}`);
             }
-            const roster = { rs: msg.rs, rh: msg.rh, ...(msg.rc === undefined ? {} : { rc: msg.rc }) };
-            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp, ...(msg.rs === undefined ? {} : roster) });
+            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp });
         } else if (type === 'connection.ice') {
             toBrowser(c.socket, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         } else if (type === 'connection.error') {
@@ -911,7 +893,7 @@ async function testApi(req, res, url) {
         return send(res, 200, JSON.stringify(wire.filter((w) => w.at >= since)), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/state') {
-        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), machine_keys: machineKeys() }), { 'Content-Type': 'application/json' });
+        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys) }), { 'Content-Type': 'application/json' });
     }
     if (url.pathname === '/__rt/links/hello' && req.method === 'POST') {
         // The engine's first message, as POST /v1/enrollments files it: on a line a browser opened
@@ -1005,7 +987,7 @@ async function testApi(req, res, url) {
 
 // Lem's real tab shell on t hosts, instead of the fixture.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
-const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, TURN, log, TYPES, answerToHost,
+const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
     send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
     originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
 

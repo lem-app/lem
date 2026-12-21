@@ -11,11 +11,9 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '@/api/client';
 import type { LinkHello, MachineSummary } from '@/api/types';
-import { ascii, concat, sha256 } from '@/device/codec';
-import { Device } from '@/device/device';
-import { linkKeys, seal } from '@/device/link';
-import { MemoryDeviceStore } from '@/device/store';
-import { machineReadsEnrolReply, must } from '@/test-device';
+import { ascii, concat, sha256 } from '@/machine/codec';
+import { linkKeys, seal } from '@/machine/link';
+import { machineReadsEnrolReply, must } from '@/test-machine';
 import { fakeWorkspace, machine, OpenDialog, renderSignedIn } from '@/test-utils';
 
 afterEach(() => {
@@ -58,14 +56,7 @@ async function machineHello(line: string, tail: Uint8Array, breakMac = false) {
   return { hello, pub, keys, k, rid };
 }
 
-function setup(opts: { pinned?: [string, string]; listed?: MachineSummary[] } = {}) {
-  const store = new MemoryDeviceStore();
-  if (opts.pinned !== undefined) {
-    const [id, hostname] = opts.pinned;
-    const m = new Map([[id, { pub: encodeBase64Url(new Uint8Array(32).fill(1)), key_version: 1, hostname }]]);
-    store.pinned.set('u_1', m);
-  }
-  const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
+function setup(opts: { listed?: MachineSummary[] } = {}) {
   let hello: LinkHello | null = null;
   const order: string[] = [];
   const replies: { mac: string; sealed: string }[] = [];
@@ -81,11 +72,11 @@ function setup(opts: { pinned?: [string, string]; listed?: MachineSummary[] } = 
     linkHello: vi.fn(async () => hello),
     claimLink,
     replyLink: vi.fn(async (_rid: string, mac: string, sealed: string) => {
-      order.push(`reply:${(await device.pin(NEW)) === null ? 'unpinned' : 'pinned'}`);
+      order.push('reply');
       replies.push({ mac, sealed });
     }),
   };
-  const workspace = { ...fakeWorkspace(), device };
+  const workspace = fakeWorkspace();
   renderSignedIn(<OpenDialog request={{ kind: 'add-machine' }} />, {
     api,
     lem: {
@@ -98,11 +89,11 @@ function setup(opts: { pinned?: [string, string]; listed?: MachineSummary[] } = 
       },
     } as never,
   });
-  return { device, store, order, replies, claimLink, api, answer: (h: LinkHello) => (hello = h) };
+  return { order, replies, claimLink, api, answer: (h: LinkHello) => (hello = h) };
 }
 
 describe('AddMachineDialog', () => {
-  it('one line to copy; the machine that runs it is claimed, pinned, then sent its enrollment', async () => {
+  it('one line to copy; the machine that runs it is claimed, then sent its enrollment', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const t = setup();
@@ -120,12 +111,7 @@ describe('AddMachineDialog', () => {
     t.answer(m.hello);
     expect(await screen.findByText('Added to your machines', undefined, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByText('build-box')).toBeTruthy();
-    expect(t.order).toEqual(['open', 'claim:t_1:build-box', 'reply:pinned']);
-    expect(await t.device.pin(NEW)).toEqual({
-      pub: encodeBase64Url(m.pub),
-      key_version: 1,
-      hostname: 'build-box',
-    });
+    expect(t.order).toEqual(['open', 'claim:t_1:build-box', 'reply']);
     const reply = must(t.replies[0]);
     const read = await machineReadsEnrolReply(m.k, m.rid, m.keys, {
       mac: decodeBase64Url(reply.mac),
@@ -144,8 +130,8 @@ describe('AddMachineDialog', () => {
     expect(screen.queryByText(/brew install|On a Mac/)).toBeNull();
   });
 
-  it('a machine named as one this browser has pinned is shown with its key fingerprint', async () => {
-    const t = setup({ pinned: ['m_01JY0000000000000000000000', 'Build-Box'] });
+  it('a machine named as one in the account’s list, case aside, is shown with its key fingerprint', async () => {
+    const t = setup({ listed: [machine('m_01JY0000000000000000000000', 'Build-Box')] });
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
     const m = await machineHello(line, NOT_ENROLLED);
     t.answer(m.hello);
@@ -157,10 +143,7 @@ describe('AddMachineDialog', () => {
   });
 
   it('a machine named as one in the account’s list is shown with its key fingerprint', async () => {
-    const t = setup({
-      pinned: ['m_01JY0000000000000000000000', 'db'],
-      listed: [machine('m_01JX0000000000000000000000', 'build-box')],
-    });
+    const t = setup({ listed: [machine('m_01JX0000000000000000000000', 'build-box')] });
     const line = (await screen.findByText(/lem1_/)).textContent ?? '';
     const m = await machineHello(line, NOT_ENROLLED);
     t.answer(m.hello);
@@ -173,13 +156,12 @@ describe('AddMachineDialog', () => {
     ['a MAC that does not check out', (line) => machineHello(line, NOT_ENROLLED, true)],
   ];
   for (const [what, make] of refused) {
-    it(`${what}: refused, nothing claimed, pinned or sent`, async () => {
+    it(`${what}: refused, nothing claimed or sent`, async () => {
       const t = setup();
       const line = (await screen.findByText(/lem1_/)).textContent ?? '';
       t.answer((await make(line)).hello);
       expect(await screen.findByText(/did not check out/, undefined, { timeout: 4000 })).toBeTruthy();
       expect(t.claimLink).not.toHaveBeenCalled();
-      expect(t.store.pinned.size).toBe(0);
       expect(t.replies).toHaveLength(0);
       expect(screen.getByRole('button', { name: 'New line' })).toBeTruthy();
     });

@@ -8,18 +8,16 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { RES, contentFrame, cpSaw, hostLog, needle, open, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { confirm, live, shellAt, tabOf, tabRt as rt } from '../lib/tab-shell.ts';
-import { seedPins } from '../lib/pins.ts';
 
 let NEEDLES: string[] = [];
 let PAGE = '';
 let HASH = '';
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async () => {
   NEEDLES = [needle(), needle(), needle()];
   PAGE = `/cold-${NEEDLES[0]}?token=${NEEDLES[1]}`;
   HASH = `#step-${NEEDLES[2]}`;
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
-  await seedPins(context);
 });
 test.afterEach(async () => {
   await setGlobalHooks([]);
