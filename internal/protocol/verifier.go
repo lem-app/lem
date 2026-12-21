@@ -27,6 +27,19 @@ type OpCounters interface {
 	TakeCounter(d DeviceID, c uint64) bool
 }
 
+// The requests this machine took, by the proof that sent them: one sent again is answered as it
+// was, never run twice. Called with no lock of the verifier's held.
+type OpReplies interface {
+	Took(d DeviceID, c uint64, requestHash [32]byte) bool
+}
+
+// The same request, proof and counter as one this machine took: its answer is the one it gave.
+var ErrRepeat = &RejectError{Reason: ReasonReplay, Detail: "a request this machine took already"}
+
+// How far ahead of this machine's clock a browser may set an operation's end: past it, one of the
+// two clocks is wrong, and the person is told so rather than given a window the host could use.
+const OpMaxLife = 10 * time.Minute
+
 type VerifierConfig struct {
 	CPOrigin   string
 	MachineID  string
@@ -39,10 +52,17 @@ type VerifierConfig struct {
 	// The roster this machine pinned in its own terminal. A permit admits nobody without a
 	// signature from a browser on it.
 	Devices DeviceRoster
-	// K_m, which opens what a browser sealed for this machine, and seals what it answers.
-	Secret   MachineSecret
-	Counters OpCounters
-	Clock    Clock
+	// K_m, which opens what a browser sealed for this machine, and seals what it answers, and
+	// which of the machine's secrets it is.
+	Secret      MachineSecret
+	SecretEpoch uint32
+	Counters    OpCounters
+	// nil: a request sent again is refused as a replay.
+	Replies OpReplies
+	Clock   Clock
+	// This machine's own wall clock, against which an operation's not_after is read; nil is
+	// time.Now.
+	Wall func() time.Time
 }
 
 // Called with a lease's lock held: must not call back into the verifier.
@@ -71,6 +91,11 @@ type Session struct {
 
 type PermitVerifier struct {
 	cfg VerifierConfig
+
+	// K_m changes when lem approve --replace makes a new one; a request is opened, and its reply
+	// sealed, under one held at once.
+	secMu   sync.RWMutex
+	sealing Sealing
 
 	mu        sync.Mutex
 	session   *Session
@@ -101,11 +126,13 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 		return nil, fieldErr("owner", "must be {cp_origin, user_id, tenant_id}")
 	case cfg.Policy == nil || cfg.Resources == nil || cfg.Clock == nil || cfg.Devices == nil || cfg.Counters == nil:
 		return nil, fieldErr("config", "Policy, Resources, Devices, Counters and Clock are required")
-	case cfg.Secret == MachineSecret{}:
-		return nil, fieldErr("secret", "required")
+	case cfg.Secret == MachineSecret{} || cfg.SecretEpoch == 0:
+		return nil, fieldErr("secret", "required, with its epoch")
 	}
 	return &PermitVerifier{
-		cfg:    cfg,
+		cfg: cfg,
+		sealing: Sealing{Secret: cfg.Secret, Binding: OpBinding{CPOrigin: cfg.CPOrigin, MachineID: cfg.MachineID,
+			KeyVersion: cfg.KeyVersion, Epoch: cfg.SecretEpoch}},
 		used:   map[string]usedEntry{},
 		leases: map[string]*ConnectionLease{},
 	}, nil
@@ -289,6 +316,8 @@ type OperationRequest struct {
 	Kind   Action
 	Target Ref
 	Args   json.RawMessage
+	// When the browser stops waiting for it, in milliseconds since the epoch, by its clock.
+	NotAfter uint64
 }
 
 // What operation.request carries beside the sealed bytes: the browser's proof and its counter.
@@ -325,8 +354,68 @@ func (o VerifiedOperation) Document() OperationRequest {
 	return d
 }
 
-func (v *PermitVerifier) Binding() OpBinding {
-	return OpBinding{CPOrigin: v.cfg.CPOrigin, MachineID: v.cfg.MachineID, KeyVersion: v.cfg.KeyVersion}
+// The secret a request is opened and its reply sealed with, and where both are bound.
+type Sealing struct {
+	Secret  MachineSecret
+	Binding OpBinding
+}
+
+func (v *PermitVerifier) Sealing() Sealing {
+	v.secMu.RLock()
+	defer v.secMu.RUnlock()
+	return v.sealing
+}
+
+func (v *PermitVerifier) Binding() OpBinding { return v.Sealing().Binding }
+
+// A new K_m from now on; a zero one or epoch is ignored.
+func (v *PermitVerifier) SetSecret(s MachineSecret, epoch uint32) {
+	if s == (MachineSecret{}) || epoch == 0 {
+		return
+	}
+	v.secMu.Lock()
+	defer v.secMu.Unlock()
+	v.sealing.Secret, v.sealing.Binding.Epoch = s, epoch
+}
+
+func (v *PermitVerifier) SecretBinding() SecretBinding {
+	return SecretBinding{CPOrigin: v.cfg.CPOrigin, MachineID: v.cfg.MachineID, KeyVersion: v.cfg.KeyVersion}
+}
+
+// A request for K_m, under the same permit and proof as an operation: only a browser on this
+// machine's roster, signing for its own one-time key, gets an answer, and each counter once.
+func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) error {
+	if len(epk) != SecretKeyLen {
+		return reject(ReasonSize, "the key asked with is not a P-256 public key")
+	}
+	if _, ok := v.cfg.Devices.RosterHead(); !ok {
+		return reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
+	}
+	g, _, rerr := v.forOperation(permit, SecretRequestHash(epk))
+	if rerr != nil {
+		return rerr
+	}
+	if len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || g.Scopes[0].Actions[0] != ActMachineOperate {
+		return reject(ReasonScope, "act: not machine.operate")
+	}
+	if ev.Delegation != nil {
+		return reject(ReasonDevice, "a tab's delegation is given no secret")
+	}
+	b := v.SecretBinding()
+	if rerr := v.admitDevice(ev.DeviceEvidence, true, func(m RosterDevice) *RejectError {
+		msg, err := SecretProof{SecretBinding: b, Key: [SecretKeyLen]byte(epk), Device: ev.Device, RosterSeq: ev.RosterSeq,
+			RosterHead: ev.RosterHead, Counter: ev.Counter}.Encode()
+		if err != nil || !VerifyP256(m.Sig[:], msg, ev.Signature) {
+			return reject(ReasonDevice, "the secret request's proof does not verify")
+		}
+		return nil
+	}); rerr != nil {
+		return rerr
+	}
+	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
+		return reject(ReasonReplay, "the counter was used or is too old")
+	}
+	return nil
 }
 
 // The permit says only that the control plane relays an operation to this machine. What runs is
@@ -336,9 +425,6 @@ func (v *PermitVerifier) Binding() OpBinding {
 func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvidence) (VerifiedOperation, error) {
 	if len(request) != OpRequestLen {
 		return VerifiedOperation{}, reject(ReasonSize, "operation request is not the sealed size")
-	}
-	if _, ok := v.cfg.Devices.RosterHead(); !ok {
-		return VerifiedOperation{}, reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
 	}
 	rh := RequestHash(request)
 	g, opk, rerr := v.forOperation(permit, rh)
@@ -351,7 +437,8 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	if ev.Delegation != nil {
 		return VerifiedOperation{}, reject(ReasonDevice, "a tab's delegation reaches no operation")
 	}
-	b := v.Binding()
+	sl := v.Sealing()
+	b := sl.Binding
 	if rerr := v.admitDevice(ev.DeviceEvidence, true, func(m RosterDevice) *RejectError {
 		msg, err := OpProof{OpBinding: b, RequestHash: rh, Device: ev.Device, RosterSeq: ev.RosterSeq,
 			RosterHead: ev.RosterHead, Counter: ev.Counter}.Encode()
@@ -362,23 +449,40 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	}); rerr != nil {
 		return VerifiedOperation{}, rerr
 	}
+	if v.cfg.Replies != nil && v.cfg.Replies.Took(ev.Device, ev.Counter, rh) {
+		return VerifiedOperation{}, ErrRepeat
+	}
 	// Taken, and on disk, before anything runs: a counter is good once, across restarts too.
 	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
 		return VerifiedOperation{}, reject(ReasonReplay, "the operation counter was used or is too old")
 	}
-	plain, err := v.cfg.Secret.OpenRequest(b, request)
+	opened := func(r *RejectError) (VerifiedOperation, error) {
+		r.Opened = true
+		return VerifiedOperation{}, r
+	}
+	plain, err := sl.Secret.OpenRequest(b, request)
 	if err != nil {
-		return VerifiedOperation{}, reject(ReasonOperation, "the sealed operation does not open")
+		return opened(reject(ReasonOperation, "the sealed operation does not open"))
 	}
 	doc, rerr := parseOperationRequest(plain)
 	if rerr != nil {
-		return VerifiedOperation{}, rerr
+		return opened(rerr)
 	}
 	if doc.Key != opk {
-		return VerifiedOperation{}, reject(ReasonOperation, "request key is not the permit's opk")
+		return opened(reject(ReasonOperation, "request key is not the permit's opk"))
+	}
+	// On this machine's own clock, which the relay cannot move: a request it held past the end
+	// the browser sealed does not run.
+	wall := time.Now
+	if v.cfg.Wall != nil {
+		wall = v.cfg.Wall
+	}
+	now, end := wall(), time.UnixMilli(int64(doc.NotAfter))
+	if now.After(end.Add(ClockTolerance)) || end.After(now.Add(OpMaxLife+ClockTolerance)) {
+		return opened(reject(ReasonTime, "past the operation's end, or one this machine's clock cannot place"))
 	}
 	if rerr := v.checkTarget(doc); rerr != nil {
-		return VerifiedOperation{}, rerr
+		return opened(rerr)
 	}
 	// What the browser signed for is what the grant covers: this kind, on this target.
 	g.Scopes = []Scope{{Resource: doc.Target, Actions: []Action{doc.Kind}}}
@@ -422,7 +526,7 @@ func parseOperationRequest(request []byte) (OperationRequest, *RejectError) {
 		return OperationRequest{}, rejectErr(ReasonOperation, err)
 	}
 	cs := newClaimSet(m)
-	doc := OperationRequest{Key: cs.str("key"), Kind: Action(cs.str("kind"))}
+	doc := OperationRequest{Key: cs.str("key"), Kind: Action(cs.str("kind")), NotAfter: cs.uint("not_after", 1, 1<<53-1)}
 	target := cs.object("target")
 	doc.Target = Ref{Kind: Kind(target.str("kind")), ID: target.str("id")}
 	args, ok := cs.raw("args")

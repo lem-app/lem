@@ -798,8 +798,9 @@ var (
 
 // Opaque to every reader but the browser and the machine, and one size each.
 var (
-	sealedOp    = b64(bytesOf("sealed op", protocol.OpRequestLen))
-	sealedReply = b64(bytesOf("sealed reply", protocol.OpReplyLen))
+	sealedOp     = b64(bytesOf("sealed op", protocol.OpRequestLen))
+	sealedReply  = b64(bytesOf("sealed reply", protocol.OpReplyLen))
+	sealedSecret = b64(bytesOf("sealed secret", protocol.SecretSealedLen))
 )
 
 func env() wire.Envelope             { return wire.Envelope{ID: msgID} }
@@ -1265,11 +1266,13 @@ func examples() map[string][]example {
 			{id: "no-proof", note: "what a session below version 9 can carry; a host runs nothing without the proof", v: wire.OperationRequestMsg{Envelope: env(), Request: sealedOp, Permit: permit}}},
 		"control/operation.result": {
 			ex("ok", wire.OperationResult{Envelope: env(), RequestID: reqID, Sealed: sealedReply, Sig: b64sig("reply sig")}),
-			{id: "refused-before-opening", note: "the permit, the proof or the counter failed: still one sealed, signed reply; the audit reason for the CP only",
-				v: wire.OperationResult{Envelope: env(), RequestID: reqID, Sealed: sealedReply, Sig: b64sig("reply sig"), Reason: "device"}},
-			{id: "no-proof", note: "a request with no proof, which only the CP can have sent (its share.grant): refused in the clear",
+			{id: "refused-before-the-counter", note: "no proof, or the permit, the proof or the counter failed, or the machine was busy: one body for all, signed by nobody, which no browser takes for an answer; the audit reason for the CP only",
 				v: wire.OperationResult{Envelope: env(), RequestID: reqID, State: "failed", Error: &wire.OpError{Code: "not_found", Message: "not found", Retryable: false}, Reason: "device"}},
 		},
+		"control/secret.request": {exV(wire.VersionOperate, "ok", wire.SecretRequestMsg{Envelope: env(), EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)), Permit: permit,
+			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 8})},
+		"control/secret.result": {exV(wire.VersionOperate, "ok", wire.SecretResult{Envelope: env(), RequestID: reqID, Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")}),
+			exV(wire.VersionOperate, "refused", wire.SecretResult{Envelope: env(), RequestID: reqID, Reason: "device"})},
 		"control/policy.revoke": {ex("ok", wire.PolicyRevoke{Envelope: env(), Epoch: 5, PermitIDs: []string{id16("jti1"), id16("jti2")}}), ex("epoch-only", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}}),
 			exV(wire.VersionSharing, "grants-v2", wire.PolicyRevoke{Envelope: env(), Epoch: 6, PermitIDs: []string{}, Grants: []string{shareID}})},
 		"control/agent_view":         {exV(wire.VersionAgentView, "on", wire.AgentView{Envelope: env(), On: true}), exV(wire.VersionAgentView, "off", wire.AgentView{Envelope: env()})},
@@ -1307,6 +1310,7 @@ func examples() map[string][]example {
 			ex("stun-only", wire.ConnectionRestarting{Envelope: env(), CID: cid, ICEServers: ice[:1]})},
 		"signaling/connection.disconnected": {ex("ok", wire.ConnectionDisconnected{Envelope: env(), CID: cid})},
 		"signaling/operation.result":        {ex("ok", wire.BrowserOperationResult{Envelope: env(), MachineID: machineID, Key: "opkey-1", Sealed: sealedReply, Sig: b64sig("reply sig")})},
+		"signaling/secret.result":           {ex("ok", wire.BrowserSecretResult{Envelope: env(), MachineID: machineID, Key: "seckey-1", Sealed: sealedSecret, Epoch: 1, Sig: b64sig("secret sig")})},
 		"signaling/heartbeat":               {ex("ok", wire.Heartbeat{Envelope: env(), TS: now})},
 		"signaling/tab.challenge":           {ex("ok", wire.TabChallenge{Envelope: env(), Nonce: tabNonce})},
 		"signaling/tab.auth":                {ex("ok", wire.TabAuth{Envelope: env(), JKT: b32("jkt"), Sig: tabSig})},
@@ -1423,6 +1427,9 @@ func examples() map[string][]example {
 			ex("roster", wire.OperationCreateRequest{MachineID: machineID, Key: "opkey-1", Request: sealedOp,
 				DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 7, RC: []string{rosterText(1)}})},
 		"http/operation.create.response": {ex("ok", wire.OperationCreateResponse{Key: "opkey-1"})},
+		"http/secret.create.request": {ex("ok", wire.SecretCreateRequest{MachineID: machineID, Key: "seckey-1", EPK: b64(append([]byte{4}, bytesOf("epk", 64)...)),
+			DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), Ctr: 8})},
+		"http/secret.create.response": {ex("ok", wire.SecretCreateResponse{Key: "seckey-1"})},
 		"http/machine.list.response": {ex("ok", wire.MachineListResponse{Machines: []wire.MachineSummary{
 			{MachineID: machineID, Alias: "build box", Status: "active", Online: true, KeyVersion: 1, LastSeen: ptr(int64(now))},
 			{MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Alias: "old laptop", Status: "revoked", Online: false, KeyVersion: 2},
@@ -1566,38 +1573,38 @@ func examples() map[string][]example {
 		"frame/content": {ex("loading", wire.FrameContent{FrameEnvelope: fenv(), S: "loading"}), ex("loaded", wire.FrameContent{FrameEnvelope: fenv(), S: "loaded"}), ex("failed", wire.FrameContent{FrameEnvelope: fenv(), S: "failed"})},
 
 		"operation/terminal.create": {
-			ex("ok", wire.TerminalCreate{Key: "opkey-1", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "build", Cols: 80, Rows: 24}}),
-			ex("cwd", wire.TerminalCreate{Key: "opkey-3", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "café", Cols: 120, Rows: 40, Cwd: "/home/ada/src/lem"}}),
+			ex("ok", wire.TerminalCreate{Key: "opkey-1", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "build", Cols: 80, Rows: 24}}),
+			ex("cwd", wire.TerminalCreate{Key: "opkey-3", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.TerminalCreateArgs{Label: "café", Cols: 120, Rows: 40, Cwd: "/home/ada/src/lem"}}),
 		},
-		"operation/terminal.stop": {ex("ok", wire.TerminalStop{Key: "opkey-4", Target: wire.Ref{Kind: "terminal", ID: termID}})},
+		"operation/terminal.stop": {ex("ok", wire.TerminalStop{Key: "opkey-4", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}})},
 		"operation/app.create": {
-			ex("ok", wire.AppCreate{Key: "opkey-5", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "vite", Port: 5173}}),
-			ex("pinned", wire.AppCreate{Key: "opkey-6", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "ollama", Port: 11434, Addr: "127.0.0.1", ListenerUID: uid(998)}}),
-			ex("none", wire.AppCreate{Key: "opkey-7", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
+			ex("ok", wire.AppCreate{Key: "opkey-5", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "vite", Port: 5173}}),
+			ex("pinned", wire.AppCreate{Key: "opkey-6", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "ollama", Port: 11434, Addr: "127.0.0.1", ListenerUID: uid(998)}}),
+			ex("none", wire.AppCreate{Key: "opkey-7", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.AppCreateArgs{Label: "dnat", Port: 8080, Addr: "::1", ListenerUID: &wire.ListenerUID{None: true}}}),
 		},
-		"operation/app.delete":   {ex("ok", wire.AppDelete{Key: "opkey-8", Target: wire.Ref{Kind: "app", ID: appID}})},
-		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", Target: wire.Ref{Kind: "machine", ID: machineID}})},
-		"operation/machine.update": {ex("ok", wire.MachineUpdate{Key: "opkey-15", Target: wire.Ref{Kind: "machine", ID: machineID},
+		"operation/app.delete":   {ex("ok", wire.AppDelete{Key: "opkey-8", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID}})},
+		"operation/app.discover": {ex("ok", wire.AppDiscover{Key: "opkey-14", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}})},
+		"operation/machine.update": {ex("ok", wire.MachineUpdate{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID},
 			Args: wire.MachineUpdateArgs{Version: "0.2.2"}}),
 			{id: "candidate", version: wire.VersionUpdate, note: "a release candidate: the engine starts it only over a candidate of the same version",
-				v: wire.MachineUpdate{Key: "opkey-15", Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.MachineUpdateArgs{Version: "0.2.2-rc.2"}}}},
+				v: wire.MachineUpdate{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "machine", ID: machineID}, Args: wire.MachineUpdateArgs{Version: "0.2.2-rc.2"}}}},
 		"operation/terminal.rename": {
-			ex("ok", wire.TerminalRename{Key: "opkey-9", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
-			ex("unicode", wire.TerminalRename{Key: "opkey-10", Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
+			ex("ok", wire.TerminalRename{Key: "opkey-9", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "build logs"}}),
+			ex("unicode", wire.TerminalRename{Key: "opkey-10", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID}, Args: wire.RenameArgs{Label: "café ☕"}}),
 		},
-		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
-		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", Target: wire.Ref{Kind: "terminal", ID: termID},
+		"operation/app.rename": {ex("ok", wire.AppRename{Key: "opkey-11", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID}, Args: wire.RenameArgs{Label: "grafana"}})},
+		"operation/share.grant": {ex("ok", wire.ShareGrant{Key: "opkey-12", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 			Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.typist", NotAfter: now + 86400000, Display: "Bob"}}),
-			ex("no-display", wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
+			ex("no-display", wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 				Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}),
 			{id: "at-v2", version: wire.VersionSharing, note: "a terminal grant on a version 2 session, as before",
-				v: wire.ShareGrant{Key: "opkey-13", Target: wire.Ref{Kind: "terminal", ID: termID},
+				v: wire.ShareGrant{Key: "opkey-13", NotAfter: now + 60000, Target: wire.Ref{Kind: "terminal", ID: termID},
 					Args: wire.ShareGrantArgs{GrantID: shareID, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "terminal.viewer", NotAfter: now + 86400000}}},
 			{id: "app", version: wire.VersionAppSharing, note: "an app, Can use: only on a version 4 session; no display",
-				v: wire.ShareGrant{Key: "opkey-15", Target: wire.Ref{Kind: "app", ID: appID},
+				v: wire.ShareGrant{Key: "opkey-15", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID},
 					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000}}},
 			{id: "app-repin", version: wire.VersionAppSharing, note: "Continue sharing: the held share's own values, unchanged, with repin",
-				v: wire.ShareGrant{Key: "opkey-16", Target: wire.Ref{Kind: "app", ID: appID},
+				v: wire.ShareGrant{Key: "opkey-16", NotAfter: now + 60000, Target: wire.Ref{Kind: "app", ID: appID},
 					Args: wire.ShareGrantArgs{GrantID: appShare, Grantee: wire.ShareGrantee{Kind: "user", Sub: guestID}, Role: "app.user", NotAfter: now + 7*86400000, Repin: true}}}},
 	}
 }

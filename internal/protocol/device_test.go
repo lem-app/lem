@@ -77,7 +77,6 @@ type deviceVectors struct {
 			Pub        string `json:"pub_hex"`
 			MachineID  string `json:"machine_id"`
 			KeyVersion uint32 `json:"key_version"`
-			KM         string `json:"km_hex"`
 			Keys       string `json:"keys_hex"`
 			Nonce      string `json:"nonce_hex"`
 			Sealed     string `json:"sealed_hex"`
@@ -361,17 +360,16 @@ func TestLinkVectors(t *testing.T) {
 		t.Fatal("keys differ from the vector's")
 	}
 	mk := MachineKeys{Pub: [32]byte(unhex(t, v.Link.Machine.Pub)), MachineID: v.Link.Machine.MachineID, KeyVersion: v.Link.Machine.KeyVersion}
-	km := MachineSecret(unhex(t, v.Link.Machine.KM))
-	hello, err := k.machineHello(mk, v.Link.Hostname, km, unhex(t, v.Link.Machine.Nonce))
+	hello, err := k.machineHello(mk, v.Link.Hostname, unhex(t, v.Link.Machine.Nonce))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if hex.EncodeToString(hello.Keys) != v.Link.Machine.Keys || hex.EncodeToString(hello.Sealed) != v.Link.Machine.Sealed || hex.EncodeToString(hello.MAC) != v.Link.Machine.MAC {
 		t.Fatalf("hello differs: %x %x %x", hello.Keys, hello.Sealed, hello.MAC)
 	}
-	got, err := k.OpenMachineHello(hello)
-	if err != nil || got.Keys != mk || got.Hostname != v.Link.Hostname || got.Secret != km {
-		t.Fatalf("hello opened as %+v: %v", got, err)
+	got, name, err := k.OpenMachineHello(hello)
+	if err != nil || got != mk || name != v.Link.Hostname {
+		t.Fatalf("hello opened as %+v %q: %v", got, name, err)
 	}
 	e, err := ParseRosterEntry([]byte(v.Roster.Entry))
 	if err != nil {
@@ -397,7 +395,7 @@ func TestLinkVectors(t *testing.T) {
 	for _, r := range v.Link.Refused {
 		switch r.Side {
 		case "machine":
-			if _, err := k.OpenMachineHello(LinkHello{Kind: LinkKindMachine, Keys: unhex(t, r.Keys), MAC: unhex(t, r.MAC), Sealed: unhex(t, r.Sealed)}); err == nil {
+			if _, _, err := k.OpenMachineHello(LinkHello{Kind: LinkKindMachine, Keys: unhex(t, r.Keys), MAC: unhex(t, r.MAC), Sealed: unhex(t, r.Sealed)}); err == nil {
 				t.Errorf("%s: accepted", r.ID)
 			}
 		case "browser":
@@ -422,7 +420,7 @@ func TestLinkVectors(t *testing.T) {
 		t.Fatalf("browser hello opened as %q: %v", name, err)
 	}
 	// Neither kind's hello opens as the other's.
-	if _, err := k.OpenMachineHello(bh); err == nil {
+	if _, _, err := k.OpenMachineHello(bh); err == nil {
 		t.Error("a browser's hello opened as a machine's")
 	}
 	if _, _, err := k.OpenBrowserHello(hello); err == nil {
@@ -432,7 +430,7 @@ func TestLinkVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	br, err := k.BrowserReply(bh.Keys, v.Link.Browser.Name, dk, []RosterEntry{e, add}, []LinkMachine{{Keys: mk, Hostname: v.Link.Hostname, Secret: km}}, "lem.test")
+	br, err := k.BrowserReply(bh.Keys, v.Link.Browser.Name, dk, []RosterEntry{e, add}, []LinkMachine{{Keys: mk, Hostname: v.Link.Hostname}}, "lem.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +441,7 @@ func TestLinkVectors(t *testing.T) {
 			t.Fatalf("%s browser reply: %v", name, err)
 		}
 		if in.Device != dk || hex.EncodeToString(in.Head.Hash[:]) != v.Roster.Add.Hash || len(in.Roster) != 2 ||
-			len(machines) != 1 || machines[0].Keys != mk || machines[0].Hostname != v.Link.Hostname || machines[0].Secret != km || in.Suffix != "lem.test" {
+			len(machines) != 1 || machines[0].Keys != mk || machines[0].Hostname != v.Link.Hostname || in.Suffix != "lem.test" {
 			t.Fatalf("%s browser reply opened as %+v %+v", name, in, machines)
 		}
 		// A machine takes no reply that was made for a browser.
@@ -475,7 +473,7 @@ func TestLinkVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.OpenMachineHello(hello); err == nil {
+	if _, _, err := other.OpenMachineHello(hello); err == nil {
 		t.Error("a hello opened under another secret")
 	}
 	if _, err := other.OpenReply(hello.Keys, vr); err == nil {

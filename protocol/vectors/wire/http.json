@@ -883,6 +883,100 @@
       "note": "a member duplicated under ASCII case folding"
     },
     {
+      "id": "secret.create.request-ok",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": true
+    },
+    {
+      "id": "secret.create.request-unknown-member",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8,\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "secret.create.request-missing-machine_id",
+      "name": "secret.create.request",
+      "json": "{\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-key",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-epk",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-dk",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-dp",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-rs",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-rh",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"ctr\":8}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-missing-ctr",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\"}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.request-case-folded-duplicate",
+      "name": "secret.create.request",
+      "json": "{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"key\":\"seckey-1\",\"epk\":\"BJilH14_cl_yw8XGCmbMcOT9pUU_TRh3woUF_frxnpzQeodIop0QeHlVZypwcecmbu2OzhBWHzNnUs5v8O440Bw\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":1,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"ctr\":8,\"Ctr\":8}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "secret.create.response-ok",
+      "name": "secret.create.response",
+      "json": "{\"key\":\"seckey-1\"}",
+      "ok": true
+    },
+    {
+      "id": "secret.create.response-unknown-member",
+      "name": "secret.create.response",
+      "json": "{\"key\":\"seckey-1\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "secret.create.response-missing-key",
+      "name": "secret.create.response",
+      "json": "{}",
+      "ok": false
+    },
+    {
+      "id": "secret.create.response-case-folded-duplicate",
+      "name": "secret.create.response",
+      "json": "{\"key\":\"seckey-1\",\"Key\":\"seckey-1\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
       "id": "machine.list.response-ok",
       "name": "machine.list.response",
       "json": "{\"machines\":[{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\",\"alias\":\"build box\",\"status\":\"active\",\"online\":true,\"key_version\":1,\"last_seen\":1795800010000},{\"machine_id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MD\",\"alias\":\"old laptop\",\"status\":\"revoked\",\"online\":false,\"key_version\":2}]}",

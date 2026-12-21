@@ -22,6 +22,7 @@ type opCase struct {
 	CPOrigin   string `json:"cp_origin"`
 	MachineID  string `json:"machine_id"`
 	KeyVersion uint32 `json:"key_version"`
+	Epoch      uint32 `json:"epoch"`
 	ArgsInfo   string `json:"args_info_hex"`
 	ReplyInfo  string `json:"reply_info_hex"`
 	ArgsKey    string `json:"args_key_hex"`
@@ -71,7 +72,7 @@ type opCounterStep struct {
 
 func opVectors(dev deviceKeyCase, head [32]byte) (*opCase, error) {
 	km := seedOf("lem test vectors: machine secret")
-	binding := cat(str16(cpOrigin), str16(machineID), u32(1))
+	binding := cat(str16(cpOrigin), str16(machineID), u32(1), u32(1))
 	argsInfo := cat(dTag("lem-op-args-v1"), binding)
 	replyInfo := cat(dTag("lem-op-reply-v1"), binding)
 	argsKey, err := hkdf.Key(sha256.New, km, nil, string(argsInfo), 32)
@@ -105,7 +106,7 @@ func opVectors(dev deviceKeyCase, head [32]byte) (*opCase, error) {
 	reqHash := func(r []byte) []byte { h := sha256.Sum256(cat(dTag("lem-op-request-v1"), r)); return h[:] }
 
 	doc := `{"kind":"terminal.create","key":"op_01JDX5Q0Z8K3M4N5P6R7S8T9OP","target":{"kind":"machine","id":"` + machineID +
-		`"},"args":{"label":"build","cols":80,"rows":24,"cwd":"/home/lem/src"}}`
+		`"},"not_after":1767225600000,"args":{"label":"build","cols":80,"rows":24,"cwd":"/home/lem/src"}}`
 	nonce := seedOf("lem test vectors: op nonce")[:12]
 	request, err := seal(argsKey, nonce, pad([]byte(doc), 8192), nil)
 	if err != nil {
@@ -126,16 +127,16 @@ func opVectors(dev deviceKeyCase, head [32]byte) (*opCase, error) {
 		return nil, err
 	}
 	sh := sha256.Sum256(sealed)
-	rmsg := cat(dTag("lem-sealed-reply-v1"), binding, rh, sh[:])
+	rmsg := cat(dTag("lem-sealed-reply-v1"), binding, rh, dev.dk[:], binary.BigEndian.AppendUint64(nil, ctr), sh[:])
 	rsig := ed25519.Sign(deviceKey.priv, rmsg)
 
 	c := &opCase{
-		Note: "keys: HKDF-SHA-256(km, no salt, info, 32), info = label ‖ 0x00 ‖ str16 cp_origin ‖ str16 machine_id ‖ u32 key_version. " +
+		Note: "keys: HKDF-SHA-256(km, no salt, info, 32), info = label ‖ 0x00 ‖ binding, binding = str16 cp_origin ‖ str16 machine_id ‖ u32 key_version ‖ u32 epoch. " +
 			"A sealed value is nonce ‖ AES-256-GCM(u32 length ‖ plaintext ‖ zeros): 8192 bytes for a request (no associated data), " +
 			"32768 for a reply (associated data: the request hash). request hash = SHA-256(\"lem-op-request-v1\" ‖ 0x00 ‖ request). " +
 			"proof message = \"lem-op-device-v1\" ‖ 0x00 ‖ binding ‖ request hash ‖ dk ‖ u32 roster_seq ‖ roster head ‖ u64 ctr, signed by the device. " +
-			"reply message = \"lem-sealed-reply-v1\" ‖ 0x00 ‖ binding ‖ request hash ‖ SHA-256(sealed), signed Ed25519 by the machine.",
-		KM: hx(km), CPOrigin: cpOrigin, MachineID: machineID, KeyVersion: 1,
+			"reply message = \"lem-sealed-reply-v1\" ‖ 0x00 ‖ binding ‖ request hash ‖ dk ‖ u64 ctr ‖ SHA-256(sealed), signed Ed25519 by the machine.",
+		KM: hx(km), CPOrigin: cpOrigin, MachineID: machineID, KeyVersion: 1, Epoch: 1,
 		ArgsInfo: hx(argsInfo), ReplyInfo: hx(replyInfo), ArgsKey: hx(argsKey), ReplyKey: hx(replyKey),
 		Doc: doc, Nonce: hx(nonce), Request: b64(request), RequestHash: hx(rh),
 		DK: hx(dev.dk[:]), RosterSeq: 0, RosterHead: hx(head[:]), Counter: ctr, Message: hx(msg), Sig: hx(sig),
@@ -174,6 +175,7 @@ func opVectors(dev deviceKeyCase, head [32]byte) (*opCase, error) {
 		{ID: "reply-short", Side: "reply", Flip: -1, Sealed: b64(sealed[:len(sealed)-16])},
 		{ID: "sig-over-another-reply", Side: "sig", Note: "the signature covers the reply's bytes", Flip: 300},
 		{ID: "sig-for-another-request", Side: "sig", Note: "and the request it answers", Flip: -1, Request: b64(other)},
+		{ID: "sig-for-another-counter", Side: "sig", Note: "and the proof that sent it: verify with ctr + 1", Flip: -1},
 	}
 	c.Counters = []opCounterStep{
 		{0, false}, {1, true}, {1, false}, {3, true}, {2, true}, {2, false}, {70, true},

@@ -78,6 +78,8 @@ type testHost struct {
 	shares *fakeShares
 	dev    *testDevice
 	ctr    *memCounters
+	// The machine's own clock, which an operation's not_after is checked against.
+	wall time.Time
 }
 
 func newTestHost(t testing.TB, f *permitFile) *testHost {
@@ -90,6 +92,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		shares: &fakeShares{m: map[string]Share{}},
 		dev:    newTestDevice(),
 		ctr:    newMemCounters(),
+		wall:   time.Unix(ctx.CPNow, 0),
 	}
 	for _, id := range ctx.Revoked {
 		h.policy.revoked[id] = true
@@ -98,17 +101,19 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		h.res[r] = true
 	}
 	v, err := NewPermitVerifier(VerifierConfig{
-		CPOrigin:   ctx.CPOrigin,
-		MachineID:  ctx.MachineID,
-		KeyVersion: ctx.KeyVersion,
-		Owner:      Principal{Issuer: ctx.Owner["iss"], Subject: ctx.Owner["sub"], Tenant: ctx.Owner["ten"]},
-		Policy:     h.policy,
-		Resources:  func(r Ref) bool { return h.res[r] },
-		Shares:     h.shares,
-		Devices:    h.dev,
-		Clock:      h.clock,
-		Secret:     testSecret,
-		Counters:   h.ctr,
+		CPOrigin:    ctx.CPOrigin,
+		MachineID:   ctx.MachineID,
+		KeyVersion:  ctx.KeyVersion,
+		Owner:       Principal{Issuer: ctx.Owner["iss"], Subject: ctx.Owner["sub"], Tenant: ctx.Owner["ten"]},
+		Policy:      h.policy,
+		Resources:   func(r Ref) bool { return h.res[r] },
+		Shares:      h.shares,
+		Devices:     h.dev,
+		Clock:       h.clock,
+		Secret:      testSecret,
+		SecretEpoch: 1,
+		Counters:    h.ctr,
+		Wall:        func() time.Time { return h.wall },
 	})
 	if err != nil {
 		t.Fatal(err)

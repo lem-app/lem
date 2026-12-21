@@ -91,6 +91,7 @@ func init() {
 		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"engine.notice", EngineNotice{}}, {"continuity.ack", ContinuityAck{}},
 		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
+		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -109,7 +110,7 @@ func init() {
 		{"connection.answer", BrowserConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
-		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
+		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"heartbeat", Heartbeat{}},
 		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
 		{"connection.restart", BrowserConnectionRestart{}}, {"connection.restarting", ConnectionRestarting{}},
 		{"connection.disconnected", ConnectionDisconnected{}},
@@ -130,6 +131,7 @@ func init() {
 		{"link.reply.poll.request", LinkReplyPollRequest{}}, {"link.reply.response", LinkReplyResponse{}},
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
+		{"secret.create.request", SecretCreateRequest{}}, {"secret.create.response", SecretCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
@@ -350,6 +352,8 @@ func (*ConnectionCreateRequest) UnmarshalJSON([]byte) error    { return ErrUseDe
 func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*SecretCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SecretCreateResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }

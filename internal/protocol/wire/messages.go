@@ -389,6 +389,38 @@ type ConnectionClientError struct {
 	Code string `json:"code"`
 }
 
+// A browser's request for its machine's secret, relayed with the permit.
+type SecretRequestMsg struct {
+	Envelope
+	EPK    string   `json:"epk"`
+	Permit string   `json:"permit"`
+	DK     string   `json:"dk"`
+	DP     string   `json:"dp"`
+	RS     uint32   `json:"rs"`
+	RH     string   `json:"rh"`
+	Ctr    uint64   `json:"ctr"`
+	RC     []string `json:"rc,omitempty"`
+}
+
+// Sealed, Epoch and Sig answer a request the machine took; Reason alone, one it refused.
+type SecretResult struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	Sig       string `json:"sig,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type BrowserSecretResult struct {
+	Envelope
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Sealed    string `json:"sealed"`
+	Epoch     uint32 `json:"epoch"`
+	Sig       string `json:"sig"`
+}
+
 type BrowserOperationResult struct {
 	Envelope
 	MachineID string `json:"machine_id"`
@@ -777,6 +809,22 @@ type OperationCreateRequest struct {
 	RH        string   `json:"rh"`
 	Ctr       uint64   `json:"ctr"`
 	RC        []string `json:"rc,omitempty"`
+}
+
+type SecretCreateRequest struct {
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	EPK       string   `json:"epk"`
+	DK        string   `json:"dk"`
+	DP        string   `json:"dp"`
+	RS        uint32   `json:"rs"`
+	RH        string   `json:"rh"`
+	Ctr       uint64   `json:"ctr"`
+	RC        []string `json:"rc,omitempty"`
+}
+
+type SecretCreateResponse struct {
+	Key string `json:"key"`
 }
 
 type OperationCreateResponse struct {
@@ -1303,59 +1351,67 @@ func (u *ListenerUID) UnmarshalJSON(b []byte) error {
 }
 
 type TerminalCreate struct {
-	Key    string             `json:"key"`
-	Kind   string             `json:"kind"`
-	Target Ref                `json:"target"`
-	Args   TerminalCreateArgs `json:"args"`
+	Key      string             `json:"key"`
+	NotAfter uint64             `json:"not_after"`
+	Kind     string             `json:"kind"`
+	Target   Ref                `json:"target"`
+	Args     TerminalCreateArgs `json:"args"`
 }
 
 type TerminalStop struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type AppCreate struct {
-	Key    string        `json:"key"`
-	Kind   string        `json:"kind"`
-	Target Ref           `json:"target"`
-	Args   AppCreateArgs `json:"args"`
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     AppCreateArgs `json:"args"`
 }
 
 type AppDelete struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type TerminalRename struct {
-	Key    string     `json:"key"`
-	Kind   string     `json:"kind"`
-	Target Ref        `json:"target"`
-	Args   RenameArgs `json:"args"`
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
 }
 
 type AppRename struct {
-	Key    string     `json:"key"`
-	Kind   string     `json:"kind"`
-	Target Ref        `json:"target"`
-	Args   RenameArgs `json:"args"`
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
 }
 
 type AppDiscover struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type MachineUpdate struct {
-	Key    string            `json:"key"`
-	Kind   string            `json:"kind"`
-	Target Ref               `json:"target"`
-	Args   MachineUpdateArgs `json:"args"`
+	Key      string            `json:"key"`
+	NotAfter uint64            `json:"not_after"`
+	Kind     string            `json:"kind"`
+	Target   Ref               `json:"target"`
+	Args     MachineUpdateArgs `json:"args"`
 }
 
 type MachineUpdateArgs struct {
@@ -1363,10 +1419,11 @@ type MachineUpdateArgs struct {
 }
 
 type ShareGrant struct {
-	Key    string         `json:"key"`
-	Kind   string         `json:"kind"`
-	Target Ref            `json:"target"`
-	Args   ShareGrantArgs `json:"args"`
+	Key      string         `json:"key"`
+	NotAfter uint64         `json:"not_after"`
+	Kind     string         `json:"kind"`
+	Target   Ref            `json:"target"`
+	Args     ShareGrantArgs `json:"args"`
 }
 
 type ShareGrantArgs struct {

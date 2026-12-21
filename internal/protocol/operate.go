@@ -47,7 +47,8 @@ const (
 	OpCounterWindow = 64
 )
 
-// K_m: made by the engine, handed to a browser only inside the link ceremony, never to a server.
+// K_m: made by the engine, handed by the machine itself to each browser on its roster that asks,
+// sealed to a key only that browser holds, never to a server.
 type MachineSecret [MachineSecretLen]byte
 
 var ErrOpSealed = errors.New("protocol: sealed operation does not open")
@@ -58,11 +59,13 @@ func NewMachineSecret() (MachineSecret, error) {
 	return s, err
 }
 
-// Where a sealed operation is bound: one control plane, one machine, one machine key.
+// Where a sealed operation is bound: one control plane, one machine, one machine key, and one
+// K_m: the epoch counts the secrets the machine made, so one replaced is never used again.
 type OpBinding struct {
 	CPOrigin   string
 	MachineID  string
 	KeyVersion uint32
+	Epoch      uint32
 }
 
 func (b OpBinding) encode(dst []byte) ([]byte, error) {
@@ -79,7 +82,10 @@ func (b OpBinding) encode(dst []byte) ([]byte, error) {
 	if dst, err = appendStr16(dst, "machine_id", b.MachineID); err != nil {
 		return nil, err
 	}
-	return appendU32(dst, b.KeyVersion), nil
+	if b.Epoch == 0 {
+		return nil, fieldErr("epoch", "must be at least 1")
+	}
+	return appendU32(appendU32(dst, b.KeyVersion), b.Epoch), nil
 }
 
 // One key per direction and binding: a reply cannot be opened as a request, nor either for
@@ -240,23 +246,32 @@ func (m OpProof) Encode() ([]byte, error) {
 	return binary.BigEndian.AppendUint64(b, m.Counter), nil
 }
 
-// What the machine signs over a sealed reply: the request it answers and the reply's bytes, so a
-// relay can neither forge an answer nor move one to another request.
-func SealedReplyMessage(b OpBinding, request, sealed []byte) ([]byte, error) {
+// Which proof a reply answers: the browser's key and the counter it proved with.
+type ReplyTo struct {
+	Device  DeviceID
+	Counter uint64
+}
+
+// What the machine signs over a sealed reply: the request it answers, the proof that sent it and
+// the reply's bytes, so a relay can neither forge an answer nor move one to another request or
+// another sending of it.
+func SealedReplyMessage(b OpBinding, request []byte, to ReplyTo, sealed []byte) ([]byte, error) {
 	m, err := b.encode(appendDomain(make([]byte, 0, 256), DomainSealedReply))
 	if err != nil {
 		return nil, err
 	}
 	rh := RequestHash(request)
 	sh := sha256.Sum256(sealed)
-	return append(append(m, rh[:]...), sh[:]...), nil
+	m = append(append(m, rh[:]...), to.Device[:]...)
+	m = binary.BigEndian.AppendUint64(m, to.Counter)
+	return append(m, sh[:]...), nil
 }
 
-func VerifySealedReply(machineKey []byte, b OpBinding, request, sealed, sig []byte) bool {
+func VerifySealedReply(machineKey []byte, b OpBinding, request []byte, to ReplyTo, sealed, sig []byte) bool {
 	if len(machineKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
 		return false
 	}
-	m, err := SealedReplyMessage(b, request, sealed)
+	m, err := SealedReplyMessage(b, request, to, sealed)
 	return err == nil && ed25519.Verify(machineKey, m, sig)
 }
 

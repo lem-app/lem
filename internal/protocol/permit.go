@@ -63,6 +63,9 @@ const (
 type RejectError struct {
 	Reason Reason
 	Detail string // for the local journal; never sent to the browser
+	// An operation refused after the machine took its counter: what the browser sealed was
+	// opened, or was about to be, so the browser is owed a signed answer and the relay no reason.
+	Opened bool
 }
 
 // The reason only, so an error forwarded as is leaks nothing more.

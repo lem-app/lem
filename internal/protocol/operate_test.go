@@ -20,6 +20,7 @@ type opVectors struct {
 	CPOrigin    string `json:"cp_origin"`
 	MachineID   string `json:"machine_id"`
 	KeyVersion  uint32 `json:"key_version"`
+	Epoch       uint32 `json:"epoch"`
 	Doc         string `json:"doc"`
 	Nonce       string `json:"nonce_hex"`
 	Request     string `json:"request_b64"`
@@ -68,7 +69,8 @@ func TestOperationVectors(t *testing.T) {
 	readVectorFile(t, "device-v1-vectors.json", &f)
 	v := f.Op
 	km := MachineSecret(unhex(t, v.KM))
-	b := OpBinding{CPOrigin: v.CPOrigin, MachineID: v.MachineID, KeyVersion: v.KeyVersion}
+	b := OpBinding{CPOrigin: v.CPOrigin, MachineID: v.MachineID, KeyVersion: v.KeyVersion, Epoch: v.Epoch}
+	to := ReplyTo{Device: DeviceID(unhex(t, v.DK)), Counter: v.Counter}
 
 	request, err := km.SealRequestWith(b, unhex(t, v.Nonce), []byte(v.Doc))
 	if err != nil || !bytes.Equal(request, b64d(t, v.Request)) || len(request) != OpRequestLen {
@@ -97,12 +99,12 @@ func TestOperationVectors(t *testing.T) {
 	if r, err := km.OpenReply(b, request, sealed); err != nil || string(r) != v.Reply {
 		t.Fatalf("reply opened as %q: %v", r, err)
 	}
-	rmsg, err := SealedReplyMessage(b, request, sealed)
+	rmsg, err := SealedReplyMessage(b, request, to, sealed)
 	if err != nil || hex.EncodeToString(rmsg) != v.ReplyMsg {
 		t.Fatalf("reply message differs: %v", err)
 	}
 	mpub := unhex(t, v.MachinePub)
-	if !VerifySealedReply(mpub, b, request, sealed, unhex(t, v.ReplySig)) {
+	if !VerifySealedReply(mpub, b, request, to, sealed, unhex(t, v.ReplySig)) {
 		t.Fatal("the vector's reply signature does not verify")
 	}
 
@@ -115,6 +117,10 @@ func TestOperationVectors(t *testing.T) {
 			sl = b64d(t, r.Sealed)
 		}
 		var ok bool
+		at := to
+		if r.ID == "sig-for-another-counter" {
+			at.Counter++
+		}
 		switch r.Side {
 		case "request":
 			if r.Flip >= 0 {
@@ -132,7 +138,7 @@ func TestOperationVectors(t *testing.T) {
 			if r.Flip >= 0 {
 				sl[r.Flip] ^= 1
 			}
-			ok = VerifySealedReply(mpub, b, req, sl, sig)
+			ok = VerifySealedReply(mpub, b, req, at, sl, sig)
 		default:
 			t.Fatalf("%s: side %q", r.ID, r.Side)
 		}
@@ -174,9 +180,21 @@ func newOpFixture(t *testing.T) *opFixture {
 
 func (o *opFixture) machine() string { return o.f.Context.MachineID }
 
+func (o *opFixture) ended(doc string) string {
+	// Its own, not one in its arguments: share.grant's has one.
+	if head, _, _ := strings.Cut(doc, `"args"`); strings.Contains(head, `"not_after"`) {
+		return doc
+	}
+	return strings.Replace(doc, `,"kind":`, fmt.Sprintf(`,"not_after":%d,"kind":`, o.notAfter()), 1)
+}
+
+// A minute past the machine's clock, as a browser that waits a minute would send it.
+func (o *opFixture) notAfter() int64 { return o.h.wall.Add(time.Minute).UnixMilli() }
+
+// doc as a browser seals it: given no not_after, it gets notAfter.
 func (o *opFixture) seal(t *testing.T, doc string) []byte {
 	t.Helper()
-	r, err := testSecret.SealRequest(o.b, []byte(doc))
+	r, err := testSecret.SealRequest(o.b, []byte(o.ended(doc)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,9 +209,13 @@ func (o *opFixture) permit(t *testing.T, sub, opk string, request []byte) []byte
 
 func (o *opFixture) permitFor(t *testing.T, sub, opk string, request []byte, res string, act Action) []byte {
 	t.Helper()
+	return o.permitHash(t, sub, opk, RequestHash(request), res, act)
+}
+
+func (o *opFixture) permitHash(t *testing.T, sub, opk string, rh [32]byte, res string, act Action) []byte {
+	t.Helper()
 	jti := make([]byte, 16)
 	_, _ = rand.Read(jti)
-	rh := RequestHash(request)
 	ctx := o.f.Context
 	c := OperationClaims{
 		PermitClaims: PermitClaims{Issuer: ctx.CPOrigin, Audience: AudiencePrefix + ctx.MachineID, Subject: sub,
@@ -241,7 +263,7 @@ func (o *opFixture) send(t *testing.T, doc string) (VerifiedOperation, error) {
 
 func TestOperationRuns(t *testing.T) {
 	o := newOpFixture(t)
-	doc := o.createDoc("K", "/home/lem/src")
+	doc := o.ended(o.createDoc("K", "/home/lem/src"))
 	op, err := o.send(t, doc)
 	if err != nil || !op.Valid() {
 		t.Fatalf("the owner's browser's operation refused: %v", err)
@@ -558,40 +580,153 @@ func TestOperationSealHidesArguments(t *testing.T) {
 	}
 }
 
-// The host can neither make a reply nor move one to another request.
+// The host can neither make a reply nor move one to another request, another sending of it, or
+// another browser.
 func TestSealedReplySignature(t *testing.T) {
 	o := newOpFixture(t)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	reqA, reqB := o.seal(t, o.createDoc("A", "/")), o.seal(t, o.createDoc("B", "/"))
+	to := ReplyTo{Device: o.h.dev.id, Counter: 7}
 	ok := []byte(`{"key":"A","state":"succeeded"}`)
 	sealed, _ := testSecret.SealReply(o.b, reqA, ok)
-	msg, _ := SealedReplyMessage(o.b, reqA, sealed)
+	msg, _ := SealedReplyMessage(o.b, reqA, to, sealed)
 	sig := ed25519.Sign(priv, msg)
-	if !VerifySealedReply(pub, o.b, reqA, sealed, sig) {
+	if !VerifySealedReply(pub, o.b, reqA, to, sealed, sig) {
 		t.Fatal("the machine's reply refused")
 	}
-	if VerifySealedReply(pub, o.b, reqB, sealed, sig) {
+	if VerifySealedReply(pub, o.b, reqB, to, sealed, sig) {
 		t.Fatal("a reply moved to another request verified")
 	}
 	if _, err := testSecret.OpenReply(o.b, reqB, sealed); err == nil {
 		t.Fatal("a reply moved to another request opened")
 	}
-	other := o.b
-	other.MachineID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"
-	if VerifySealedReply(pub, other, reqA, sealed, sig) {
-		t.Fatal("a reply verified as another machine's")
+	if VerifySealedReply(pub, o.b, reqA, ReplyTo{Device: to.Device, Counter: 8}, sealed, sig) {
+		t.Fatal("a reply verified for another counter")
+	}
+	if VerifySealedReply(pub, o.b, reqA, ReplyTo{Device: newTestDevice().id, Counter: 7}, sealed, sig) {
+		t.Fatal("a reply verified for another browser")
+	}
+	for name, other := range map[string]OpBinding{
+		"machine": {CPOrigin: o.b.CPOrigin, MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ", KeyVersion: o.b.KeyVersion, Epoch: o.b.Epoch},
+		"epoch":   {CPOrigin: o.b.CPOrigin, MachineID: o.b.MachineID, KeyVersion: o.b.KeyVersion, Epoch: o.b.Epoch + 1},
+	} {
+		if VerifySealedReply(pub, other, reqA, to, sealed, sig) {
+			t.Fatalf("a reply verified under another %s", name)
+		}
 	}
 	// A failure the host made and signed with its own key.
 	_, hostKey, _ := ed25519.GenerateKey(rand.Reader)
 	fail, _ := testSecret.SealReply(o.b, reqA, []byte(`{"key":"A","state":"failed"}`))
-	fmsg, _ := SealedReplyMessage(o.b, reqA, fail)
-	if VerifySealedReply(pub, o.b, reqA, fail, ed25519.Sign(hostKey, fmsg)) {
+	fmsg, _ := SealedReplyMessage(o.b, reqA, to, fail)
+	if VerifySealedReply(pub, o.b, reqA, to, fail, ed25519.Sign(hostKey, fmsg)) {
 		t.Fatal("a reply signed by another key verified")
 	}
 	flipped := append([]byte(nil), sealed...)
 	flipped[OpReplyLen-1] ^= 1
-	if VerifySealedReply(pub, o.b, reqA, flipped, sig) {
+	if VerifySealedReply(pub, o.b, reqA, to, flipped, sig) {
 		t.Fatal("an altered reply verified")
+	}
+}
+
+// Each part of the binding keys the seal: what was sealed for one control plane, machine, machine
+// key or secret opens under no other.
+func TestOperationSealBinding(t *testing.T) {
+	o := newOpFixture(t)
+	req := o.seal(t, o.createDoc("K", "/"))
+	reply, err := testSecret.SealReply(o.b, req, []byte(`{"state":"succeeded"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, mod := range map[string]func(*OpBinding){
+		"origin":      func(b *OpBinding) { b.CPOrigin = "https://other.example" },
+		"machine":     func(b *OpBinding) { b.MachineID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ" },
+		"key version": func(b *OpBinding) { b.KeyVersion++ },
+		"epoch":       func(b *OpBinding) { b.Epoch++ },
+	} {
+		b := o.b
+		mod(&b)
+		if _, err := testSecret.OpenRequest(b, req); err == nil {
+			t.Errorf("a request opened under another %s", name)
+		}
+		if _, err := testSecret.OpenReply(b, req, reply); err == nil {
+			t.Errorf("a reply opened under another %s", name)
+		}
+	}
+	if _, err := testSecret.SealRequest(OpBinding{CPOrigin: o.b.CPOrigin, MachineID: o.b.MachineID, KeyVersion: 1}, nil); err == nil {
+		t.Fatal("sealed with no epoch")
+	}
+	// Never the same nonce twice: the same document seals to other bytes each time.
+	a, b := o.seal(t, o.createDoc("K", "/")), o.seal(t, o.createDoc("K", "/"))
+	if bytes.Equal(a[:12], b[:12]) || bytes.Equal(a, b) {
+		t.Fatal("two seals of one document share a nonce")
+	}
+	r1, _ := testSecret.SealReply(o.b, req, []byte(`{"state":"succeeded"}`))
+	r2, _ := testSecret.SealReply(o.b, req, []byte(`{"state":"succeeded"}`))
+	if bytes.Equal(r1[:12], r2[:12]) {
+		t.Fatal("two replies share a nonce")
+	}
+}
+
+// The padding is exact: a document of the longest length opens, and any byte after it that is
+// not zero, or a length past the end, does not.
+func TestOperationUnpadIsStrict(t *testing.T) {
+	full := make([]byte, 16)
+	full[3] = 12
+	for i := 4; i < 16; i++ {
+		full[i] = 'x'
+	}
+	if p, err := unpad(full); err != nil || len(p) != 12 {
+		t.Fatalf("the longest document: %q %v", p, err)
+	}
+	for name, p := range map[string][]byte{
+		"length past the end": {0, 0, 0, 13, 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'},
+		"a byte after it":     {0, 0, 0, 2, 'x', 'x', 0, 0, 0, 0, 0, 0, 0, 0, 0, 1},
+		"a huge length":       {0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0},
+		"no length":           {0, 0, 0},
+	} {
+		if _, err := unpad(p); err == nil {
+			t.Errorf("%s: opened", name)
+		}
+	}
+}
+
+// The window at its edges: the oldest value it still holds may be taken once, one older never; a
+// jump of exactly the window's width forgets every value below it.
+func TestOpCounterWindowEdges(t *testing.T) {
+	w, ok := OpCounter{}.Take(100)
+	if !ok {
+		t.Fatal("first")
+	}
+	if _, ok := w.Take(100 - OpCounterWindow); ok {
+		t.Fatal("a value one past the window taken")
+	}
+	w2, ok := w.Take(100 - OpCounterWindow + 1)
+	if !ok {
+		t.Fatal("the oldest value in the window refused")
+	}
+	if _, ok := w2.Take(100 - OpCounterWindow + 1); ok {
+		t.Fatal("the oldest value taken twice")
+	}
+	w3, ok := w2.Take(100 + OpCounterWindow)
+	if !ok || w3.Window != 1 {
+		t.Fatalf("a jump of the window's width: %+v %v", w3, ok)
+	}
+	if _, ok := w3.Take(100); ok {
+		t.Fatal("a value the jump left behind taken")
+	}
+	w4, ok := w3.Take(101)
+	if !ok || w4.Max != 100+OpCounterWindow {
+		t.Fatalf("the newest value below the max: %+v %v", w4, ok)
+	}
+	if _, ok := w4.Take(0); ok {
+		t.Fatal("zero taken")
+	}
+	top, ok := OpCounter{}.Take(1<<64 - 1)
+	if !ok {
+		t.Fatal("the largest counter")
+	}
+	if _, ok := top.Take(1<<64 - 1); ok {
+		t.Fatal("the largest counter taken twice")
 	}
 }
 
