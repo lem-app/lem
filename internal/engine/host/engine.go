@@ -164,6 +164,7 @@ func New(cfg Config) (*Engine, error) {
 	if sh, ok := cfg.Resources.(Sharer); ok {
 		sh.OnSharesChanged(v.PolicyChanged)
 	}
+	roster.advanced = v.PolicyChanged
 	ops := maxOperations
 	if cfg.hooks.maxOperations > 0 {
 		ops = cfg.hooks.maxOperations

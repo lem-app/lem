@@ -54,6 +54,8 @@ type DeviceRoster interface {
 	// A member signed under a head this machine's roster does not have at that sequence: two
 	// rosters exist. The machine refuses and tells the person at its terminal.
 	RosterFork(seq uint32, theirs [32]byte, by DeviceID)
+	// Whether the browser has been on the roster at every head from seq to the pinned one.
+	MemberSince(id DeviceID, seq uint32) bool
 }
 
 type Session struct {
@@ -566,13 +568,10 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 }
 
 // A browser taken off the roster, or a roster replaced, ends its connections.
-func (v *PermitVerifier) deviceKnown(d DeviceID) bool {
-	head, ok := v.cfg.Devices.RosterHead()
-	if !ok {
-		return false
-	}
-	_, ok = head.Member(d)
-	return ok
+// The browser that proved a lease under seq is on the roster still, and was not removed since:
+// a removal ends its connections and its tabs' at once, and adding it again revives none.
+func (v *PermitVerifier) deviceKnown(d DeviceID, seq uint32) bool {
+	return v.cfg.Devices.MemberSince(d, seq)
 }
 
 // The engine ends a guest's connection at not_after and at a revocation with
@@ -665,8 +664,10 @@ type ConnectionLease struct {
 	mu       sync.Mutex
 	until    time.Duration
 	deadline time.Duration
-	// The browser whose proof the answer carried; set with answered.
+	// The browser whose proof the answer carried, and the roster sequence it signed under; set
+	// with answered.
 	device      DeviceID
+	deviceSeq   uint32
 	forDevice   bool
 	answered    bool
 	established bool
@@ -778,10 +779,19 @@ func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
 	}
 	// A browser behind this machine is still a member, and is admitted under the head it has:
 	// but only one this roster went through. Checked after the signature, so only a member's own
-	// word, never a relay's, can say that two rosters exist.
-	if at, ok := rs.RosterHashAt(ev.RosterSeq); !ok || at != ev.RosterHead {
+	// word, never a relay's, can say that two rosters exist. A head from before what this machine
+	// keeps cannot be judged, and is no fork: the browser signs again under the head the offer
+	// brought it.
+	at, ok := rs.RosterHashAt(ev.RosterSeq)
+	if !ok {
+		return reject(ReasonDevice, "the proof names a roster head older than this machine keeps")
+	}
+	if at != ev.RosterHead {
 		rs.RosterFork(ev.RosterSeq, ev.RosterHead, ev.Device)
 		return reject(ReasonDevice, "roster fork: another head at a sequence this machine holds")
+	}
+	if !rs.MemberSince(ev.Device, ev.RosterSeq) {
+		return reject(ReasonDevice, "the browser was removed after the head its proof names")
 	}
 	return nil
 }
@@ -852,7 +862,7 @@ func (l *ConnectionLease) AcceptAnswer(answerSDP string, ev DeviceEvidence) erro
 		l.closeLocked()
 		return rerr
 	}
-	l.device = ev.Device
+	l.device, l.deviceSeq = ev.Device, ev.RosterSeq
 	l.answered = true
 	return nil
 }
@@ -905,11 +915,19 @@ func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string, ev DeviceEvidenc
 		l.closeLocked()
 		return reject(ReasonDevice, "restart proof is from another browser")
 	}
+	// Signed under the head this machine holds now, or a later one: a restart is proven afresh,
+	// never by a proof the connection's first answer or an older head could supply.
+	if head, ok := l.v.cfg.Devices.RosterHead(); !ok || ev.RosterSeq < head.Seq {
+		l.forDevice = true
+		l.closeLocked()
+		return reject(ReasonDevice, "restart proof is under an older roster head than this machine's")
+	}
 	if rerr := l.checkDeviceLocked(ev); rerr != nil {
 		l.forDevice = true
 		l.closeLocked()
 		return rerr
 	}
+	l.deviceSeq = ev.RosterSeq
 	l.restarting = false
 	return nil
 }
@@ -950,7 +968,7 @@ func (l *ConnectionLease) liveLocked() bool {
 		return false
 	}
 	now := l.v.cfg.Clock.Now()
-	if l.answered && !l.v.deviceKnown(l.device) {
+	if l.answered && !l.v.deviceKnown(l.device, l.deviceSeq) {
 		l.forDevice = true
 		l.closeLocked()
 		return false

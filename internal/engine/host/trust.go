@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
+	"github.com/lem-app/lem/internal/engine/display"
 	"github.com/lem-app/lem/internal/protocol"
 )
 
@@ -33,6 +34,10 @@ type pinnedRoster struct {
 	mu     sync.Mutex
 	loaded bool
 	stamp  string
+
+	// Called, off every lock, once a longer roster is kept: a removal in it ends the removed
+	// browser's connections and its tabs' at once.
+	advanced func()
 }
 
 var _ protocol.DeviceRoster = (*pinnedRoster)(nil)
@@ -47,12 +52,52 @@ func (p *pinnedRoster) RosterHead() (protocol.RosterHead, bool) { return p.held.
 
 func (p *pinnedRoster) RosterHashAt(seq uint32) ([32]byte, bool) { return p.held.RosterHashAt(seq) }
 
+func (p *pinnedRoster) MemberSince(id protocol.DeviceID, seq uint32) bool {
+	return p.held.MemberSince(id, seq)
+}
+
 func (p *pinnedRoster) AdvanceRoster(to protocol.RosterHead, entries []protocol.RosterEntry) bool {
 	if !p.held.AdvanceRoster(to, entries) {
 		return false
 	}
-	p.logf("roster: now %d browser(s), head %s: a browser already approved added %d", len(to.Members), protocol.EncodeBase64URL(to.Hash[:8]), len(entries))
+	for _, e := range entries {
+		switch e.Op {
+		case protocol.RosterAdd:
+			p.logf("roster: browser %s added by %s", e.Devices[0].ID().Fingerprint(), e.By.Fingerprint())
+		case protocol.RosterRemove:
+			p.logf("roster: browser %s removed by %s; its connections end", e.Devices[0].ID().Fingerprint(), e.By.Fingerprint())
+		case protocol.RosterMachine:
+			p.logf("roster: machine %s added by %s", display.Line(e.Machine.ID), e.By.Fingerprint())
+		}
+	}
+	p.logf("roster: now %d browser(s), head %d %s", len(to.Members), to.Seq, protocol.EncodeBase64URL(to.Hash[:8]))
+	if p.advanced != nil {
+		// The caller holds a lease's lock; ending leases takes each one's.
+		go p.advanced()
+	}
 	return true
+}
+
+// A whole chain the control plane sent with a connection request: the account's roster as the
+// browsers last wrote it. Every entry is a member's signature, so the control plane cannot make
+// one; it can only fail to send the latest, which leaves this machine where it was. What extends
+// the held head is kept before the request is judged, so a browser removed there is refused at
+// once. Anything else (older, another roster, a gap) changes nothing.
+func (p *pinnedRoster) Offered(chain []protocol.RosterEntry) {
+	head, ok := p.held.RosterHead()
+	if !ok {
+		return
+	}
+	after, ok := protocol.RosterAfter(chain, head.Seq)
+	if !ok {
+		return
+	}
+	next, err := protocol.ExtendRoster(head, after)
+	if err != nil {
+		p.logf("roster: the control plane sent a roster that does not extend this machine's; kept the one held")
+		return
+	}
+	p.AdvanceRoster(next, after)
 }
 
 // The longer roster is on disk before anything is admitted on it, so a restart never takes the
@@ -68,15 +113,20 @@ func (p *pinnedRoster) keep(all []protocol.RosterEntry) error {
 	if err != nil {
 		return err
 	}
-	if t.MachineID != p.machineID || len(t.Roster) > len(all) {
+	// The file's head is the held chain's entry at that sequence: its hash covers every entry
+	// before it.
+	if t.MachineID != p.machineID || len(t.Roster) == 0 || len(all) == 0 {
 		return errors.New("the roster on disk is not the one held")
 	}
-	for i, e := range t.Roster {
-		a, err1 := e.Hash()
-		b, err2 := all[i].Hash()
-		if err1 != nil || err2 != nil || a != b {
-			return errors.New("the roster on disk is not the one held")
-		}
+	last := t.Roster[len(t.Roster)-1]
+	i := int(last.Seq) - int(all[0].Seq)
+	if i < 0 || i >= len(all) {
+		return errors.New("the roster on disk is not the one held")
+	}
+	a, err1 := last.Hash()
+	b, err2 := all[i].Hash()
+	if err1 != nil || err2 != nil || a != b {
+		return errors.New("the roster on disk is not the one held")
 	}
 	t.Roster = all
 	if err := p.dir.SaveTrust(t); err != nil {

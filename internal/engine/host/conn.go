@@ -126,6 +126,18 @@ func (hc *hostConn) guest() bool {
 func (a *Engine) onConnectionRequest(m *wire.ConnectionRequest) {
 	// An approval made a moment ago in this machine's terminal counts already.
 	a.rosterChanged()
+	// So does a removal the account's browsers stored: taken before anything is judged.
+	if len(m.RC) > 0 {
+		raws := make([]json.RawMessage, len(m.RC))
+		for i, e := range m.RC {
+			raws[i] = json.RawMessage(e)
+		}
+		if chain, err := protocol.ParseRoster(raws); err == nil {
+			a.roster.Offered(chain)
+		} else {
+			a.logf("connection %s: the roster sent with it is unreadable; kept the one held", m.CID)
+		}
+	}
 	cert, fp, err := newCertificate()
 	if err != nil {
 		a.logf("connection %s: certificate: %v", m.CID, err)
@@ -453,7 +465,6 @@ func (hc *hostConn) sendOffer(sdp string) error {
 	// Marked before the write: the answer is read on the control loop and may come back first.
 	hc.mu.Lock()
 	hc.offerGoing = true
-	restart := hc.restarting
 	hc.mu.Unlock()
 	offer := &wire.ConnectionOffer{
 		Envelope: env(), CID: hc.cid, SDP: sdp,
@@ -463,7 +474,9 @@ func (hc *hostConn) sendOffer(sdp string) error {
 	// one anyway.
 	if a.version() >= wire.VersionDeviceProof {
 		offer.RS, offer.RH = &seq, protocol.EncodeBase64URL(head[:])
-		if !restart && len(chain) > 0 {
+		// A restart's offer too: its answer must be proven under this head or a later one, and
+		// a browser behind it learns the head here.
+		if len(chain) > 0 {
 			offer.RC = chain
 		}
 	}
