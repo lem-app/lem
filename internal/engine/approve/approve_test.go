@@ -194,27 +194,23 @@ func (m *machine) head(t *testing.T) (*devstate.Trust, bool) {
 	return tr, true
 }
 
-func TestApprovePinsTheBrowserAPersonConfirmed(t *testing.T) {
+// The line is all a person runs: the secret in it is what the browser's answer is checked
+// against, and the terminal says who was approved, by name and fingerprint, asking nothing.
+func TestApprovePinsTheBrowserOfTheLine(t *testing.T) {
 	t.Parallel()
 	dev := devicetest.New()
 	f := newRelay(t, dev)
 	m := newMachine(t, f.srv.URL)
-	// As a person types it: case and the dashes do not matter.
-	typed := strings.ToLower(strings.ReplaceAll(dev.ID.Fingerprint(), "-", " ")) + "\n"
-	res, out, err := m.run(t, f, typed, nil)
+	// With no terminal either: a line run by a script that was handed it does the same.
+	res, out, err := m.run(t, f, "", func(c *Config) { c.Interactive = false })
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if res.Fingerprint != dev.ID.Fingerprint() || res.Name != "Firefox on Linux" {
 		t.Fatalf("approved %+v", res)
 	}
-	if !strings.Contains(out, "Firefox on Linux") {
+	if !strings.Contains(out, "Firefox on Linux ("+dev.ID.Fingerprint()+")") {
 		t.Fatalf("the terminal did not show who is approved:\n%s", out)
-	}
-	// The fingerprint is the person's to bring from the browser: a terminal that printed it
-	// would have them copy it from the wrong screen.
-	if strings.Contains(out, dev.ID.Fingerprint()) {
-		t.Fatalf("the terminal showed the fingerprint it asks for:\n%s", out)
 	}
 	tr, ok := m.head(t)
 	if !ok {
@@ -250,35 +246,6 @@ func (m *machine) repoint(t *testing.T, origin string) {
 	e.CPOrigin, e.Owner.Iss = origin, origin
 	if err := m.dir.SaveEnrollment(e); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func fp(d *devicetest.Device) string { return d.ID.Fingerprint() + "\n" }
-
-// Nothing is approved until the person has typed the fingerprint of the browser that answered,
-// which only the browser in front of them shows.
-func TestApproveNeedsTheFingerprintTyped(t *testing.T) {
-	t.Parallel()
-	dev := devicetest.New()
-	short := dev.ID.Fingerprint()
-	for typed, want := range map[string]error{
-		"":                          ErrDeclined,
-		"\n":                        ErrDeclined,
-		"yes\n":                     ErrMismatch,
-		"y\n":                       ErrMismatch,
-		fp(devicetest.New()):        ErrMismatch,
-		short[:len(short)-1] + "\n": ErrMismatch,
-		short + "A\n":               ErrMismatch,
-		"x" + short + "\n":          ErrMismatch,
-	} {
-		f := newRelay(t, dev)
-		m := newMachine(t, f.srv.URL)
-		if _, out, err := m.run(t, f, typed, nil); !errors.Is(err, want) {
-			t.Fatalf("%q: %v\n%s", typed, err, out)
-		}
-		if _, ok := m.head(t); ok {
-			t.Fatalf("%q pinned a roster", typed)
-		}
 	}
 }
 
@@ -332,7 +299,7 @@ func TestApproveBelievesOnlyTheToken(t *testing.T) {
 			f := newRelay(t, dev)
 			f.forge = func(mac, sealed string) (int, []byte) { return 200, mk(t, mac, sealed) }
 			m := newMachine(t, f.srv.URL)
-			_, out, err := m.run(t, f, fp(dev), nil)
+			_, out, err := m.run(t, f, "", nil)
 			if err == nil {
 				t.Fatalf("approved:\n%s", out)
 			}
@@ -351,7 +318,7 @@ func TestApproveUnknownBrowserNeedsReplace(t *testing.T) {
 	first := devicetest.New()
 	f := newRelay(t, first)
 	m := newMachine(t, f.srv.URL)
-	if _, out, err := m.run(t, f, fp(first), nil); err != nil {
+	if _, out, err := m.run(t, f, "", nil); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	before, _ := m.head(t)
@@ -361,7 +328,7 @@ func TestApproveUnknownBrowserNeedsReplace(t *testing.T) {
 	f2 := newRelay(t, stranger)
 	f2.name = "Stranger"
 	m.repoint(t, f2.srv.URL)
-	_, out, err := m.run(t, f2, fp(stranger)+"replace\n", nil)
+	_, out, err := m.run(t, f2, "replace\n", nil)
 	if !errors.Is(err, ErrUnknown) {
 		t.Fatalf("a stranger's token: %v\n%s", err, out)
 	}
@@ -375,14 +342,8 @@ func TestApproveUnknownBrowserNeedsReplace(t *testing.T) {
 	// With --replace, a person who types anything but the word changes nothing.
 	f3 := newRelay(t, stranger)
 	m.repoint(t, f3.srv.URL)
-	if _, _, err := m.run(t, f3, fp(stranger)+"yes\n", func(c *Config) { c.Replace = true }); !errors.Is(err, ErrDeclined) {
+	if _, _, err := m.run(t, f3, "yes\n", func(c *Config) { c.Replace = true }); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("replace answered with yes: %v", err)
-	}
-	// Or the word without the fingerprint of the browser that answered.
-	f3 = newRelay(t, stranger)
-	m.repoint(t, f3.srv.URL)
-	if _, _, err := m.run(t, f3, "replace\nreplace\n", func(c *Config) { c.Replace = true }); !errors.Is(err, ErrMismatch) {
-		t.Fatalf("replace without the fingerprint: %v", err)
 	}
 	if after, _ := m.head(t); after.HeadHash() != before.HeadHash() {
 		t.Fatal("the roster changed")
@@ -400,7 +361,7 @@ func TestApproveUnknownBrowserNeedsReplace(t *testing.T) {
 	f5.name = "Stranger"
 	m.repoint(t, f5.srv.URL)
 	now := time.UnixMilli(1_800_000_000_000)
-	res, out, err := m.run(t, f5, fp(stranger)+"replace\n", func(c *Config) { c.Replace = true; c.Now = func() time.Time { return now } })
+	res, out, err := m.run(t, f5, "replace\n", func(c *Config) { c.Replace = true; c.Now = func() time.Time { return now } })
 	if err != nil || !res.Replaced {
 		t.Fatalf("replace: %+v %v\n%s", res, err, out)
 	}
@@ -428,7 +389,7 @@ func TestApproveTakesALongerRosterOfItsOwnBrowsers(t *testing.T) {
 	genesis := first.Chain
 	f := newRelay(t, first)
 	m := newMachine(t, f.srv.URL)
-	if _, out, err := m.run(t, f, fp(first), nil); err != nil {
+	if _, out, err := m.run(t, f, "", nil); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	second := devicetest.NewKey()
@@ -437,7 +398,7 @@ func TestApproveTakesALongerRosterOfItsOwnBrowsers(t *testing.T) {
 	f2 := newRelay(t, second)
 	f2.name = "Safari on iPhone"
 	m.repoint(t, f2.srv.URL)
-	res, out, err := m.run(t, f2, fp(second), nil)
+	res, out, err := m.run(t, f2, "", nil)
 	if err != nil || res.Replaced || res.Already {
 		t.Fatalf("%+v %v\n%s", res, err, out)
 	}
@@ -473,7 +434,7 @@ func TestApproveTakesALongerRosterOfItsOwnBrowsers(t *testing.T) {
 	branch.Add(third)
 	f4 := newRelay(t, third)
 	m.repoint(t, f4.srv.URL)
-	if _, out, err := m.run(t, f4, fp(third), nil); !errors.Is(err, ErrUnknown) {
+	if _, out, err := m.run(t, f4, "", nil); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("a fork's browser: %v\n%s", err, out)
 	}
 	if tr, _ := m.head(t); tr.HeadHash() != protocol.EncodeBase64URL(second.Head.Hash[:]) {
@@ -487,13 +448,10 @@ func TestApproveUnattended(t *testing.T) {
 	key := func(d *devicetest.Device) string { return protocol.EncodeBase64URL(d.ID[:]) }
 	f := newRelay(t, dev)
 	m := newMachine(t, f.srv.URL)
-	if _, _, err := m.run(t, f, fp(dev), func(c *Config) { c.Interactive = false }); !errors.Is(err, ErrNeedTTY) {
-		t.Fatalf("no terminal, no key: %v", err)
-	}
 	if _, _, err := m.run(t, f, "", func(c *Config) { c.Interactive, c.ExpectKey = false, key(devicetest.New()) }); !errors.Is(err, ErrExpect) {
 		t.Fatalf("another browser's key: %v", err)
 	}
-	// With nobody to compare, all of the key decides: the short fingerprint is not enough.
+	// All of the key decides: the short fingerprint is not enough.
 	f1 := newRelay(t, dev)
 	m.repoint(t, f1.srv.URL)
 	if _, _, err := m.run(t, f1, "", func(c *Config) { c.Interactive, c.ExpectKey = false, dev.ID.Fingerprint() }); !errors.Is(err, ErrExpect) {

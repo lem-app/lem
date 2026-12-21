@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lem-app/lem/internal/cp/cptest"
@@ -41,8 +42,12 @@ func TestAnswerCarriesTheDeviceProof(t *testing.T) {
 	}
 	sent := cptest.Answer(cr.CID)
 	sent.RC = []string{entry(2)}
+	sent.DG = strings.Repeat("A", 240)
 	sig.Send(sent)
 	got := cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait)
+	if got.DG != sent.DG {
+		t.Fatalf("the machine got the delegation %q", got.DG)
+	}
 	if !slices.Equal(got.RC, sent.RC) {
 		t.Fatalf("the machine got the entries %q", got.RC)
 	}

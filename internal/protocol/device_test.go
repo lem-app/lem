@@ -265,6 +265,69 @@ func TestDeviceProofVectors(t *testing.T) {
 	}
 }
 
+// The delegation as another implementation built it: the same bytes signed, the same binding,
+// and the tab's proof taken only with it.
+func TestDelegationVector(t *testing.T) {
+	var f struct {
+		Device struct {
+			Pub string `json:"pub_hex"`
+		} `json:"device"`
+		D struct {
+			TabPub     string `json:"tab_pub_hex"`
+			O          string `json:"o_hex"`
+			Binding    string `json:"binding_hex"`
+			CPOrigin   string `json:"cp_origin"`
+			TabOrigin  string `json:"t_origin"`
+			MachineID  string `json:"machine_id"`
+			Resource   string `json:"res"`
+			NotAfterMs uint64 `json:"not_after_ms"`
+			DK         string `json:"dk_hex"`
+			RosterSeq  uint32 `json:"roster_seq"`
+			RosterHead string `json:"roster_head_hex"`
+			Message    string `json:"message_hex"`
+			Sig        string `json:"sig_hex"`
+			DG         string `json:"dg"`
+			ProofSig   string `json:"proof_sig_hex"`
+		} `json:"delegation"`
+		Proofs []struct {
+			ID      string `json:"id"`
+			Message string `json:"message_hex"`
+		} `json:"proofs"`
+	}
+	readVectorFile(t, "device-v1-vectors.json", &f)
+	v := f.D
+	d, err := ParseDelegation(v.DG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(d.TabKey[:]) != v.TabPub || hex.EncodeToString(d.O[:]) != v.O || d.TabOrigin != v.TabOrigin ||
+		d.NotAfterMs != v.NotAfterMs || hex.EncodeToString(d.Signature[:]) != v.Sig {
+		t.Fatalf("parsed %+v", d)
+	}
+	binding, err := TabBinding(d.O, d.TabKey[:])
+	if err != nil || hex.EncodeToString(binding[:]) != v.Binding {
+		t.Fatalf("binding %x, %v", binding, err)
+	}
+	m := DelegationMessage{CPOrigin: v.CPOrigin, TabOrigin: v.TabOrigin, Binding: binding, MachineID: v.MachineID, Resource: v.Resource,
+		NotAfterMs: v.NotAfterMs, Device: DeviceID(unhex(t, v.DK)), RosterSeq: v.RosterSeq, RosterHead: [32]byte(unhex(t, v.RosterHead))}
+	msg, err := m.Encode()
+	if err != nil || hex.EncodeToString(msg) != v.Message {
+		t.Fatalf("message %x, %v", msg, err)
+	}
+	if !VerifyP256(unhex(t, f.Device.Pub), msg, d.Signature[:]) {
+		t.Fatal("the browser's signature over the delegation")
+	}
+	back, err := d.Encode()
+	if err != nil || EncodeBase64URL(back) != v.DG {
+		t.Fatal("the delegation does not encode back to itself")
+	}
+	for _, p := range f.Proofs {
+		if p.ID == "terminal" && !VerifyP256(d.TabKey[:], unhex(t, p.Message), unhex(t, v.ProofSig)) {
+			t.Fatal("the tab's signature over the proof")
+		}
+	}
+}
+
 func TestLinkVectors(t *testing.T) {
 	v := loadDeviceVectors(t)
 	k, err := ParseLinkToken(v.Link.Token)

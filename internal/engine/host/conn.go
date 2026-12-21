@@ -528,6 +528,9 @@ func (a *Engine) onAnswer(m *wire.ConnectionAnswer) {
 		}
 		ev.Roster, err = protocol.ParseRoster(raws)
 	}
+	if err == nil && m.DG != "" {
+		ev.Delegation, err = protocol.ParseDelegation(m.DG)
+	}
 	if err != nil {
 		a.logf("connection %s: answer refused: no device proof (%v)", m.CID, err)
 		hc.close(closeDevice)

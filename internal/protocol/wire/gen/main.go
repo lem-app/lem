@@ -1302,7 +1302,8 @@ func examples() map[string][]example {
 		"signaling/connection.offer": {ex("ok", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp")}),
 			ex("roster", wire.ConnectionOffer{Envelope: env(), CID: cid, SDP: sdp, HP: b64sig("hp"), RC: []string{rosterText(0)}})},
 		"signaling/connection.answer": {ex("ok", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 0, RH: b32("head")}),
-			ex("roster", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), RC: []string{rosterText(1)}})},
+			ex("roster", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 1, RH: b32("head"), RC: []string{rosterText(1)}}),
+			ex("own-tab", wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: sdp, DK: b32("dk"), DP: b64sig("dp"), RS: 0, RH: b32("head"), DG: delegationText()})},
 		"signaling/connection.ice":          {ex("ok", wire.ConnectionICE{Envelope: env(), CID: cid, Candidate: candidate})},
 		"signaling/connection.error":        {ex("ok", wire.BrowserConnectionError{Envelope: env(), CID: cid, Code: "rejected"})},
 		"signaling/connection.established":  {ex("ok", wire.ConnectionEstablished{Envelope: env(), CID: cid})},
@@ -1686,7 +1687,8 @@ func handRejects(channel string) []Case {
 			rj("answer-roster-objects", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[{"seq":1}]}`, "an entry travels as the text its maker signed over, not as an object the relay could re-serialise"),
 			rj("answer-roster-33", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","rc":[`+strings.TrimSuffix(strings.Repeat(strconv.Quote(rosterText(1))+",", 33), ",")+`]}`, "at most 32 entries"),
 			rj("offer-roster-not-an-entry", "connection.offer", `{"type":"connection.offer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","hp":"`+b64sig("hp")+`","rc":["lem1_x"]}`, "an entry is a JSON object's text"),
-			rj("answer-delegation", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","dg":"x"}`, "no member this version does not define"),
+			rj("answer-delegation", "connection.answer", `{"type":"connection.answer","v":8,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dk":"`+b32("dk")+`","dp":"`+b64sig("dp")+`","rs":0,"rh":"`+b32("head")+`","dg":"x"}`, "a delegation is a signature, an end, a key, a secret and an origin: 171 bytes and more"),
+			rj("answer-delegation-at-v7", "connection.answer", `{"type":"connection.answer","v":7,"id":"`+msgID+`","cid":"`+cid+`","sdp":"v=0","dg":"`+strings.Repeat("A", 240)+`"}`, "the delegation is version 8"),
 			rj("sdp-nul", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0\u0000"}`, "printable ASCII, CR, LF"),
 			rj("sdp-non-ascii", "connection.answer", `{"type":"connection.answer",`+e+`,"cid":"`+cid+`","sdp":"v=0 café"}`, ""),
 			rj("grants-at-v1", "policy.revoke", `{"type":"policy.revoke",`+e+`,"epoch":1,"permit_ids":[],"grants":["`+shareID+`"]}`, "a member of version 2 in a version 1 message"),
@@ -2107,6 +2109,13 @@ func handRejects(channel string) []Case {
 
 // The text of a roster entry, for the messages that carry one: shaped as an entry, not a valid one
 // (the schema bounds the text; only its holder verifies it).
+// A delegation's shape; its values are checked by the host, not the schema.
+func delegationText() string {
+	const origin = "https://tabcdefghijklmnopqrst.lem.test"
+	b := append(bytesOf("delegation", 64+8+65+32), byte(len(origin)>>8), byte(len(origin)))
+	return b64(append(b, origin...))
+}
+
 func rosterText(seq int) string {
 	return fmt.Sprintf(`{"root":%q,"seq":%d,"prev":%q,"op":"add","device":{"sig":%q,"box":%q},"epoch":0,"boxes":[],"by":%q,"sig":%q}`,
 		b32("root"), seq, b32("prev"), b64(bytesOf("sig key", 65)), b64(make([]byte, 65)), b32("by"), b64sig("entry"))

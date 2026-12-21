@@ -1802,7 +1802,14 @@
       "name": "connection.answer",
       "json": "{\"type\":\"connection.answer\",\"v\":8,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"dk\":\"ZOSYoR9w9VPbV7KW6Z_gTaNP-U0JW4P_mibbHQQEnX4\",\"dp\":\"w6qMOt5-0xQAV9swm27RbSf86mIjijM4-bY0GvuKIfvLIFnZXT5kJ_VYYJOSGUhzdoMIB_jIwui19-CH_VbBQQ\",\"rs\":0,\"rh\":\"Toe_l3XNVsbYhoFVQ4opR-BorEbr0MGghKreZshy_hw\",\"dg\":\"x\"}",
       "ok": false,
-      "note": "no member this version does not define"
+      "note": "a delegation is a signature, an end, a key, a secret and an origin: 171 bytes and more"
+    },
+    {
+      "id": "answer-delegation-at-v7",
+      "name": "connection.answer",
+      "json": "{\"type\":\"connection.answer\",\"v\":7,\"id\":\"01JDX5Q0Z8K3M4N5P6R7S8T9AA\",\"cid\":\"02z1fAZmxI3mb2qPGhhwLA\",\"sdp\":\"v=0\",\"dg\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "ok": false,
+      "note": "the delegation is version 8"
     },
     {
       "id": "sdp-nul",

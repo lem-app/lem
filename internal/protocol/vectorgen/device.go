@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/asn1"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"math/big"
@@ -28,6 +29,7 @@ type deviceFile struct {
 	Other   deviceKeyCase `json:"other_device"`
 	Roster  rosterCase    `json:"roster"`
 	Proofs  []proofCase   `json:"proofs"`
+	Deleg   delegCase     `json:"delegation"`
 	Link    linkCase      `json:"link"`
 }
 
@@ -71,6 +73,31 @@ type rosterRefuse struct {
 	ID    string `json:"id"`
 	Note  string `json:"note"`
 	Entry string `json:"entry_json"`
+}
+
+// A resource's own tab: its key, what the browser signs for it, and the tab's proof of the
+// "terminal" connection above.
+type delegCase struct {
+	Note       string `json:"note"`
+	TabD       string `json:"tab_d_hex"`
+	TabPub     string `json:"tab_pub_hex"`
+	JWKX       string `json:"jwk_x"`
+	JWKY       string `json:"jwk_y"`
+	JKT        string `json:"jkt_hex"`
+	O          string `json:"o_hex"`
+	Binding    string `json:"binding_hex"`
+	CPOrigin   string `json:"cp_origin"`
+	TabOrigin  string `json:"t_origin"`
+	MachineID  string `json:"machine_id"`
+	Resource   string `json:"res"`
+	NotAfterMs uint64 `json:"not_after_ms"`
+	DK         string `json:"dk_hex"`
+	RosterSeq  uint32 `json:"roster_seq"`
+	RosterHead string `json:"roster_head_hex"`
+	Message    string `json:"message_hex"`
+	Sig        string `json:"sig_hex"`
+	DG         string `json:"dg"`
+	ProofSig   string `json:"proof_sig_hex"`
 }
 
 type proofCase struct {
@@ -322,6 +349,34 @@ func deviceVectors() (*deviceFile, error) {
 			RosterSeq: x.seq, RosterHead: hx(x.head[:]), Message: hx(build(x)), Pub: hx(pub), Sig: hx(sig), OK: ok})
 	}
 	add("terminal", "", good, dev.pub, goodSig, true)
+	tab, err := p256Signer("lem test vectors: a tab's key")
+	if err != nil {
+		return nil, err
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	o := sha256.Sum256([]byte("lem test vectors: a tab's secret"))
+	jkt := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + b64(tab.pub[1:33]) + `","y":"` + b64(tab.pub[33:65]) + `"}`))
+	binding := sha256.Sum256(cat(o[:], jkt[:]))
+	const tOrigin = "https://tabcdefghijklmnopqrst.lem.test"
+	u64 := func(v uint64) []byte { return binary.BigEndian.AppendUint64(nil, v) }
+	dgMsg := cat(dTag("lem-device-delegate-v1"), str16(cpOrigin), str16(tOrigin), binding[:], str16(machineID), str16(termID),
+		u64(0), dev.dk[:], u32(0), head[:])
+	dgSig, err := p1363(dev.priv, dgMsg)
+	if err != nil {
+		return nil, err
+	}
+	tabSig, err := p1363(tab.priv, goodMsg)
+	if err != nil {
+		return nil, err
+	}
+	f.Deleg = delegCase{
+		Note: "dg is base64url of sig ‖ u64 not_after_ms ‖ tab_pub ‖ o ‖ str16 t_origin; binding is SHA-256(o ‖ jkt), jkt the RFC 7638 " +
+			"thumbprint of the tab's key; proof_sig is the tab's signature over the message of the proof \"terminal\"",
+		TabD: tab.D, TabPub: hx(tab.pub), JWKX: b64(tab.pub[1:33]), JWKY: b64(tab.pub[33:65]), JKT: hx(jkt[:]), O: hx(o[:]),
+		Binding: hx(binding[:]), CPOrigin: cpOrigin, TabOrigin: tOrigin, MachineID: machineID, Resource: termID,
+		DK: hx(dev.dk[:]), RosterHead: hx(head[:]), Message: hx(dgMsg), Sig: hx(dgSig),
+		DG: b64(cat(dgSig, u64(0), tab.pub, o[:], str16(tOrigin))), ProofSig: hx(tabSig),
+	}
 	app := good
 	app.res, app.act = appID, "app.open"
 	appSig, err := p1363(dev.priv, build(app))

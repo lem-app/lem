@@ -420,3 +420,37 @@ func TestRosterForkIsRefusedAndRecorded(t *testing.T) {
 	// The browsers of the roster it holds go on.
 	h.establish(browserOpts{res: trmA, device: second})
 }
+
+// A resource's own tab runs at another origin and cannot reach the browser's key. The browser
+// signed the tab's key for that one resource on this machine, and the tab's own signature then
+// opens it: end to end, through the answer as the control plane relays it.
+func TestOwnTabOpensWithItsBrowsersDelegation(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	h.establish(browserOpts{res: trmA, tab: devicetest.NewKey()})
+}
+
+func TestOwnTabDelegationIsForOneResource(t *testing.T) {
+	parallel(t)
+	stranger := devicetest.New()
+	cases := map[string]browserOpts{
+		"signed for another terminal": {delegMut: func(m *protocol.DelegationMessage) { m.Resource = trmB }},
+		"signed for another machine":  {delegMut: func(m *protocol.DelegationMessage) { m.MachineID = "m_01J0000000000000000000000Z" }},
+		"signed for another origin than it names": {evidenceMut: func(m *wire.ConnectionAnswer) {
+			raw, _ := protocol.DecodeBase64URL(m.DG)
+			raw[len(raw)-10] ^= 1
+			m.DG = protocol.EncodeBase64URL(raw)
+		}},
+		// What a control plane holds: a permit, and keys of its own.
+		"no delegation, a key of the control plane's":    {evidenceMut: func(m *wire.ConnectionAnswer) { m.DG = "" }},
+		"a delegation that does not parse":               {evidenceMut: func(m *wire.ConnectionAnswer) { m.DG = m.DG[:len(m.DG)-4] }},
+		"signed by a browser this machine does not know": {device: stranger},
+	}
+	for name, o := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, harnessOpts{})
+			o.res, o.tab = trmA, devicetest.NewKey()
+			h.refusedForDevice(h.newBrowser(o))
+		})
+	}
+}

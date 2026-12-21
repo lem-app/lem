@@ -159,3 +159,24 @@ func (d *Device) Seed() Seed {
 	}
 	return s
 }
+
+// What the dashboard signs when it opens a resource's own tab: the tab's key, for the resource
+// and machine of m. The tab's origin and secret are made here.
+func (d *Device) Delegate(tab *Device, m protocol.DelegationMessage) *protocol.Delegation {
+	dg := &protocol.Delegation{NotAfterMs: m.NotAfterMs, TabKey: [protocol.P256PublicKeyLen]byte(tab.Pub), TabOrigin: m.TabOrigin}
+	_, _ = rand.Read(dg.O[:])
+	var err error
+	if m.Binding, err = protocol.TabBinding(dg.O, tab.Pub); err != nil {
+		panic(err)
+	}
+	msg, err := m.Encode()
+	if err != nil {
+		panic(err)
+	}
+	sig, err := protocol.SignP256(rand.Reader, d.Key, msg)
+	if err != nil {
+		panic(err)
+	}
+	dg.Signature = [protocol.P256SignatureLen]byte(sig)
+	return dg
+}

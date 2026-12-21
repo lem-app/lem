@@ -23,7 +23,7 @@ func runApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("approve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	replace := fs.Bool("replace", false, "for when every approved browser is lost: drop them all and admit only the token's (asks at the terminal)")
-	expect := fs.String("expect-key", "", "unattended: approve without asking, only the browser with this whole key name (base64url)")
+	expect := fs.String("expect-key", "", "approve only the browser with this whole key name (base64url), for a script that knows which browser it means")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

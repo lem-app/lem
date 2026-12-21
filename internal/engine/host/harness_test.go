@@ -1338,6 +1338,8 @@ type browserOpts struct {
 	signOwnFP       bool                         // with permitFP: the page signs its own certificate, as a real one does
 	noEntries       bool                         // the roster entries the machine lacks do not come with the answer
 	head            *protocol.RosterHead         // signs under this head instead of the device's own
+	tab             *devicetest.Device           // a resource's own tab: it signs, with the device's delegation
+	delegMut        func(*protocol.DelegationMessage)
 }
 
 type browser struct {
@@ -1562,6 +1564,19 @@ func (b *browser) provenBy(d *devicetest.Device, offerSDP, answerSDP string) *wi
 		b.o.proofMut(&p)
 	}
 	ev := d.Sign(p)
+	if b.o.tab != nil {
+		ev = b.o.tab.Sign(p)
+		dm := protocol.DelegationMessage{CPOrigin: p.CPOrigin, TabOrigin: "https://tabcdefghijklmnopqrst.lem.test",
+			MachineID: p.MachineID, Resource: p.Resource, Device: d.ID, RosterSeq: p.RosterSeq, RosterHead: p.RosterHead}
+		if b.o.delegMut != nil {
+			b.o.delegMut(&dm)
+		}
+		raw, err := d.Delegate(b.o.tab, dm).Encode()
+		if err != nil {
+			b.h.t.Error(err)
+		}
+		m.DG = protocol.EncodeBase64URL(raw)
+	}
 	seq := ev.RosterSeq
 	m.DK, m.DP = protocol.EncodeBase64URL(ev.Device[:]), protocol.EncodeBase64URL(ev.Signature)
 	m.RS, m.RH = &seq, protocol.EncodeBase64URL(ev.RosterHead[:])

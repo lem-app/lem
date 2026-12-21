@@ -278,6 +278,8 @@ type ConnectionAnswer struct {
 	RH  string  `json:"rh,omitempty"`
 	// The roster entries the machine lacks.
 	RC []string `json:"rc,omitempty"`
+	// A resource's own tab proving for the browser DK names: the browser's word for the tab's key.
+	DG string `json:"dg,omitempty"`
 }
 
 // The browser's answer always carries its proof; on the control channel the same members are
@@ -291,6 +293,7 @@ type BrowserConnectionAnswer struct {
 	RS  uint32   `json:"rs"`
 	RH  string   `json:"rh"`
 	RC  []string `json:"rc,omitempty"`
+	DG  string   `json:"dg,omitempty"`
 }
 
 type ConnectionICE struct {

@@ -35,8 +35,7 @@ var (
 	ErrTampered = errors.New("approve: the browser's answer did not check out against this token; nothing was changed")
 	ErrUnknown  = errors.New("approve: this token is from a browser this machine does not know")
 	ErrDeclined = errors.New("approve: not approved; nothing was changed")
-	ErrMismatch = errors.New("approve: that is not the fingerprint of the browser that answered; nothing was changed. If the fingerprint you typed is the one your browser shows, the line you ran came from somewhere else")
-	ErrNeedTTY  = errors.New("approve: no terminal to ask on: run it in a terminal, or pass --expect-key with the browser's whole key name")
+	ErrNeedTTY  = errors.New("approve: --replace asks at a terminal, and there is none: run it in one")
 	ErrExpect   = errors.New("approve: the browser's key is not the one given with --expect-key; nothing was changed")
 	ErrChanged  = errors.New("approve: this machine's approved browsers changed while you were answering; nothing was changed. Run the line again")
 )
@@ -96,9 +95,6 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	link, err := protocol.ParseLinkToken(strings.TrimSpace(c.Token))
 	if err != nil {
 		return Result{}, ErrToken
-	}
-	if c.ExpectKey == "" && !c.Interactive {
-		return Result{}, ErrNeedTTY
 	}
 	// Replacing the roster is never done without a person at this terminal.
 	if c.Replace && !c.Interactive {
@@ -164,23 +160,20 @@ func Run(ctx context.Context, c Config) (Result, error) {
 		}
 		fmt.Fprintln(c.Out, "Their open terminals and apps on this machine close. It will admit only:")
 		c.show(res.Name, in)
-		if err := c.confirm(in.Device); err != nil {
-			return Result{}, err
-		}
 		if !c.ask("Type replace to go on: ", "replace") {
 			return Result{}, ErrDeclined
 		}
 		res.Replaced = true
 	default:
-		fmt.Fprintln(c.Out, "\nThis browser will be able to open this machine's terminals and apps:")
-		c.show(res.Name, in)
-		if c.ExpectKey != "" {
-			if c.ExpectKey != protocol.EncodeBase64URL(in.Device[:]) {
-				return Result{}, ErrExpect
-			}
-		} else if err := c.confirm(in.Device); err != nil {
-			return Result{}, err
+		// Nothing is asked: the line held a secret only the browser that showed it has, and the
+		// answer checked out against it. A person who runs a line somebody else gave them is not
+		// protected by a question here, as that somebody could as well have given them any other
+		// line to run.
+		if c.ExpectKey != "" && c.ExpectKey != protocol.EncodeBase64URL(in.Device[:]) {
+			return Result{}, ErrExpect
 		}
+		fmt.Fprintln(c.Out, "\nThis browser can open this machine's terminals and apps now:")
+		c.show(res.Name, in)
 	}
 
 	// The person took their time; the engine may have taken a longer roster meanwhile, and
@@ -261,11 +254,10 @@ func nameOr(name string) string {
 	return name
 }
 
-// The browser by the name it gave itself, and every other browser its roster brings: approving
-// one approves them all, so the terminal says so. The fingerprint of the browser itself is not
-// printed before the person has typed it.
+// The browser by the name it gave itself and its fingerprint, and every other browser its
+// roster brings: approving one approves them all, so the terminal says so.
 func (c *Config) show(name string, in protocol.LinkInitiator) {
-	fmt.Fprintf(c.Out, "  browser: %s\n", name)
+	fmt.Fprintf(c.Out, "  browser: %s (%s)\n", name, in.Device.Fingerprint())
 	if n := len(in.Head.Members) - 1; n > 0 {
 		fmt.Fprintf(c.Out, "  and the %d other browser(s) it has added to your account:\n", n)
 		for _, m := range in.Head.Members {
@@ -274,26 +266,6 @@ func (c *Config) show(name string, in protocol.LinkInitiator) {
 			}
 		}
 	}
-}
-
-// The person reads the fingerprint off the browser and types it here. The token's secret
-// already authenticates the answer; this is the check that the browser in front of them is the
-// one that answered, which reading two strings and saying yes does not make anybody do.
-func (c *Config) confirm(d protocol.DeviceID) error {
-	typed, ok := c.line("Type the fingerprint Lem shows in your browser, beside the line you copied: ")
-	if !ok {
-		return ErrDeclined
-	}
-	norm := func(s string) string {
-		return strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\t", "").Replace(s))
-	}
-	if norm(typed) == "" {
-		return ErrDeclined
-	}
-	if norm(typed) != norm(d.Fingerprint()) {
-		return ErrMismatch
-	}
-	return nil
 }
 
 // Only the exact word counts.

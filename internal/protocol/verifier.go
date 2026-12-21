@@ -762,8 +762,18 @@ func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
 	if !ok {
 		return reject(ReasonDevice, "the proof is from a browser this machine does not know")
 	}
-	msg, err := l.DeviceProof(ev.Device, RosterHead{Seq: ev.RosterSeq, Hash: ev.RosterHead}).Encode()
-	if err != nil || !VerifyP256(m.Sig[:], msg, ev.Signature) {
+	proof := l.DeviceProof(ev.Device, RosterHead{Seq: ev.RosterSeq, Hash: ev.RosterHead})
+	// The proof is the browser's own, or a tab's that the browser signed for: for this machine
+	// and this resource only, under the head the proof names, and for the key that signs here.
+	signer := m.Sig[:]
+	if d := ev.Delegation; d != nil {
+		if rerr := l.checkDelegationLocked(d, m, proof); rerr != nil {
+			return rerr
+		}
+		signer = d.TabKey[:]
+	}
+	msg, err := proof.Encode()
+	if err != nil || !VerifyP256(signer, msg, ev.Signature) {
 		return reject(ReasonDevice, "the device proof does not verify")
 	}
 	// A browser behind this machine is still a member, and is admitted under the head it has:
@@ -772,6 +782,31 @@ func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
 	if at, ok := rs.RosterHashAt(ev.RosterSeq); !ok || at != ev.RosterHead {
 		rs.RosterFork(ev.RosterSeq, ev.RosterHead, ev.Device)
 		return reject(ReasonDevice, "roster fork: another head at a sequence this machine holds")
+	}
+	return nil
+}
+
+// Every value of the message but the tab's own (its key, its secret, its origin, the end it was
+// given) is this machine's or the verified permit's: a delegation made for another resource,
+// another machine, another control plane, another head or another key signs a different message.
+func (l *ConnectionLease) checkDelegationLocked(d *Delegation, by RosterDevice, proof DeviceProof) *RejectError {
+	binding, err := TabBinding(d.O, d.TabKey[:])
+	if err != nil {
+		return reject(ReasonDevice, "the delegation names no key")
+	}
+	msg, err := DelegationMessage{
+		CPOrigin: proof.CPOrigin, TabOrigin: d.TabOrigin, Binding: binding, MachineID: proof.MachineID,
+		Resource: proof.Resource, NotAfterMs: d.NotAfterMs, Device: proof.Device,
+		RosterSeq: proof.RosterSeq, RosterHead: proof.RosterHead,
+	}.Encode()
+	if err != nil || !VerifyP256(by.Sig[:], msg, d.Signature[:]) {
+		return reject(ReasonDevice, "the delegation does not verify")
+	}
+	if d.NotAfterMs != 0 {
+		now, ok := l.v.CPNow()
+		if !ok || uint64(now.UnixMilli()) > d.NotAfterMs {
+			return reject(ReasonDevice, "the delegation has ended")
+		}
 	}
 	return nil
 }

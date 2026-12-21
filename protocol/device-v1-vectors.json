@@ -470,6 +470,28 @@
       "ok": false
     }
   ],
+  "delegation": {
+    "note": "dg is base64url of sig ‖ u64 not_after_ms ‖ tab_pub ‖ o ‖ str16 t_origin; binding is SHA-256(o ‖ jkt), jkt the RFC 7638 thumbprint of the tab's key; proof_sig is the tab's signature over the message of the proof \"terminal\"",
+    "tab_d_hex": "4db8d641bda200fbeaf34e89a54efc9ebc68f861d1b5c801b07bf3f582f815ac",
+    "tab_pub_hex": "0415aaa1d2663a6ebfd1699d3bb54e7a43243aec98d253e68f336bd96956aa33f22386d75ec3408ffb6dc0c97023cf58085365348f2d15da398655360ee5281aa0",
+    "jwk_x": "Faqh0mY6br_RaZ07tU56QyQ67JjSU-aPM2vZaVaqM_I",
+    "jwk_y": "I4bXXsNAj_ttwMlwI89YCFNlNI8tFdo5hlU2DuUoGqA",
+    "jkt_hex": "92e4b06f616d70ab9258db7bed87c74ea2970300bdd51fac208762713df214e4",
+    "o_hex": "d8f63bf3b8867a06ceea8cfc71659f4d04ce47772ff3a8fb46a5584e7cbed251",
+    "binding_hex": "6afdbff3e6bfb864771d804898d4f31cd0c01c5a3f89445de24a001f0a05b69d",
+    "cp_origin": "https://app.lem.example",
+    "t_origin": "https://tabcdefghijklmnopqrst.lem.test",
+    "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
+    "res": "trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW",
+    "not_after_ms": 0,
+    "dk_hex": "8df70841f6ee562b3243c2dac87e4045646da268ecbe326f313267d8a8371751",
+    "roster_seq": 0,
+    "roster_head_hex": "f336e320d8c0034aa8ff31d889c15f950f32b07573f1b2c124041115adb0952a",
+    "message_hex": "6c656d2d6465766963652d64656c65676174652d763100001768747470733a2f2f6170702e6c656d2e6578616d706c65002668747470733a2f2f746162636465666768696a6b6c6d6e6f70717273742e6c656d2e746573746afdbff3e6bfb864771d804898d4f31cd0c01c5a3f89445de24a001f0a05b69d001c6d5f30314a44583551305a384b334d344e3550365237533854394d43001e74726d5f30314a44583551305a384b334d344e355036523753385439565700000000000000008df70841f6ee562b3243c2dac87e4045646da268ecbe326f313267d8a837175100000000f336e320d8c0034aa8ff31d889c15f950f32b07573f1b2c124041115adb0952a",
+    "sig_hex": "9c60c7382686f506a4c6bf40565bf821a5f9434ea177b7144b84bc50b01bd21a3e30e5e875cc187d54b17ee766acc7a3b9ac800c151cc7027f5446989c8256b3",
+    "dg": "nGDHOCaG9Qakxr9AVlv4IaX5Q06hd7cUS4S8ULAb0ho-MOXodcwYfVSxfudmrMejuayADBUcxwJ_VEaYnIJWswAAAAAAAAAABBWqodJmOm6_0WmdO7VOekMkOuyY0lPmjzNr2WlWqjPyI4bXXsNAj_ttwMlwI89YCFNlNI8tFdo5hlU2DuUoGqDY9jvzuIZ6Bs7qjPxxZZ9NBM5Hdy_zqPtGpVhOfL7SUQAmaHR0cHM6Ly90YWJjZGVmZ2hpamtsbW5vcHFyc3QubGVtLnRlc3Q",
+    "proof_sig_hex": "2086dbf7d2eaeae0c43a7bd6ffc755781a3f029a2fb1bcad94e13ec3b328862161baf68e59bc9d8819f09c7cd5b30173a8231b08da125f05b4543ceef9cf98c0"
+  },
   "link": {
     "rid_hex": "621fc7ce6892509bec1b8bc3c587b3be",
     "secret_hex": "21f1d0115ece158d4bbd3deb22f059d6",
