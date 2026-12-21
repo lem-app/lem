@@ -53,6 +53,7 @@ type fakeCP struct {
 	owner        string
 	account      string
 	machine      string
+	kv           uint32
 	ownerReply   *wire.Principal
 	answer       func(f *fakeCP) *protocol.LinkReply
 }
@@ -170,7 +171,7 @@ func (f *fakeCP) confirm(w http.ResponseWriter, r *http.Request) {
 		owner = *f.ownerReply
 	}
 	f.write(w, http.StatusOK, wire.EnrollmentConfirmResponse{
-		MachineID: f.machine, KeyVersion: 1, Owner: owner, Account: f.account,
+		MachineID: f.machine, KeyVersion: max(f.kv, 1), Owner: owner, Account: f.account,
 		ContinuityToken: protocol.EncodeBase64URL(bytes.Repeat([]byte{9}, 32)),
 		PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
 	})
@@ -256,7 +257,7 @@ func TestALineEnrollsAndPins(t *testing.T) {
 	if err != nil || trust.MachineID != "m_new" || len(trust.Roster) != len(dk.Chain) || trust.Name(dk.ID) != "Firefox on Linux" {
 		t.Fatalf("trust %+v %v", trust, err)
 	}
-	want := []string{"Added to Lem by Firefox on Linux (" + dk.ID.Fingerprint() + "), account alice@example.com.",
+	want := []string{"Added to Lem by Firefox on Linux (" + dk.ID.Fingerprint() + "), account alice@example.com, as the service reports it.",
 		"Not you? Take this machine back at once: lem uninstall --purge-state"}
 	if strings.Join(res.Lines(), "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines %q", res.Lines())
@@ -344,8 +345,9 @@ func TestTheHostCannotAnswerForTheBrowser(t *testing.T) {
 // The control plane confirms what it likes; the machine keeps only what the browser named.
 func TestAConfirmationOtherThanTheBrowserNamedIsRefused(t *testing.T) {
 	for name, set := range map[string]func(f *fakeCP){
-		"another machine id": func(f *fakeCP) { f.machine = "m_other" },
-		"another owner":      func(f *fakeCP) { f.ownerReply = &wire.Principal{Iss: f.origin, Sub: "u_mallory", Ten: "t_alice"} },
+		"another machine id":  func(f *fakeCP) { f.machine = "m_other" },
+		"another key version": func(f *fakeCP) { f.kv = 2 },
+		"another owner":       func(f *fakeCP) { f.ownerReply = &wire.Principal{Iss: f.origin, Sub: "u_mallory", Ten: "t_alice"} },
 		"another issuer": func(f *fakeCP) {
 			f.ownerReply = &wire.Principal{Iss: "https://evil.test", Sub: "u_alice", Ten: "t_alice"}
 		},
@@ -363,6 +365,37 @@ func TestAConfirmationOtherThanTheBrowserNamedIsRefused(t *testing.T) {
 				t.Fatal("enrollment persisted")
 			}
 		})
+	}
+}
+
+// A hostname with format characters goes without them: the browser would refuse it, and its
+// person would read another name.
+func TestHostnameLosesFormatCharacters(t *testing.T) {
+	f := newFakeCP(t)
+	token, rid, s := line(t)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+	c := f.config(testDir(t), &bytes.Buffer{}, token)
+	c.Hostname = "b\u202eo\u2066x"
+	if _, err := Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A new machine's key version is 1, even when the browser and the control plane agree on
+// another: a higher one is a replacement, which an install line never makes.
+func TestANewMachineIsKeyVersionOne(t *testing.T) {
+	f := newFakeCP(t)
+	f.kv = 2
+	d := testDir(t)
+	token, rid, s := line(t)
+	e := aliceEnrol
+	e.KeyVersion = 2
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), e)
+	if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("key version 2: %v", err)
+	}
+	if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
+		t.Fatal("enrollment persisted")
 	}
 }
 

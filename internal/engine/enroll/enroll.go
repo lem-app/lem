@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/display"
@@ -134,7 +135,12 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 		return nil, err
 	}
 	pub := key.Public()
-	hostname := display.Sanitize(c.Hostname, protocol.MaxLinkName)
+	hostname := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, display.Sanitize(c.Hostname, protocol.MaxLinkName))
 	if hostname == "" {
 		hostname = "machine"
 	}
@@ -194,8 +200,9 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	}, http.StatusOK, "enrollment.confirm.response", &res); err != nil {
 		return nil, err
 	}
-	// Only the machine and owner the browser named, which the person carried the secret to.
-	if res.MachineID != en.MachineID || res.KeyVersion != en.KeyVersion ||
+	// Only the machine and owner the browser named, which the person carried the secret to, and
+	// as a new machine: key version 1. A higher one would claim to replace a machine's key.
+	if res.MachineID != en.MachineID || res.KeyVersion != en.KeyVersion || res.KeyVersion != 1 ||
 		res.Owner != (wire.Principal{Iss: c.CPOrigin, Sub: en.Owner, Ten: en.Tenant}) {
 		return nil, ErrMismatch
 	}
@@ -246,8 +253,9 @@ func (c *Config) show(link string) {
 // What the terminal says once the machine is added: who added it and how to undo it.
 func (r *Result) Lines() []string {
 	who := fmt.Sprintf("Added to Lem by %s (%s)", r.Browser, r.Fingerprint)
+	// The account's name is the control plane's word, not something the secret proves.
 	if r.Account != "" {
-		who += ", account " + r.Account
+		who += ", account " + r.Account + ", as the service reports it"
 	}
 	return []string{who + ".", "Not you? Take this machine back at once: " + Undo}
 }

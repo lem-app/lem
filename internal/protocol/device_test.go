@@ -1071,3 +1071,16 @@ func TestMachineKeysEnrolling(t *testing.T) {
 		}
 	}
 }
+
+// A name with a bidi override or isolate, or a zero-width character, reads as another where it is
+// shown: neither side sends one, and neither takes one.
+func TestLinkNamesRefuseFormatCharacters(t *testing.T) {
+	for _, name := range []string{"box\u202etxt.exe", "a\u2066b\u2069", "zw\u200bj", "bom\ufeff", "c1\u0085"} {
+		if validLinkName(name) {
+			t.Errorf("%q accepted", name)
+		}
+	}
+	if !validLinkName("Büro-Rechner") || !validLinkName("box") {
+		t.Fatal("plain names refused")
+	}
+}

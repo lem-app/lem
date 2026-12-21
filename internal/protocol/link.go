@@ -15,6 +15,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -206,8 +207,11 @@ func validLinkName(s string) bool {
 	if len(s) < 1 || len(s) > MaxLinkName || !utf8.ValidString(s) {
 		return false
 	}
+	// Format characters (bidi overrides and isolates, zero-width) would make the name read as
+	// another where it is shown: in a browser asking to add the machine, or in a terminal saying
+	// which browser added it.
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
 			return false
 		}
 	}
