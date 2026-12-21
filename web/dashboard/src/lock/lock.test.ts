@@ -9,7 +9,7 @@ import { decodeBase64Url as bytes, encodeBase64Url as b64 } from '@lem/runtime/l
 import { describe, expect, it } from 'vitest';
 import { LockError } from './codec';
 import { createdPasskey, createOptions, getOptions, signedStatement, type Asserted } from './passkey';
-import { connectionMessage, lowS, operationMessage, signProof } from './proof';
+import { connectionMessage, lowS, operationMessage, secretMessage, signProof } from './proof';
 import { challenge, encodeChange, encodeFirst, encodePass, type Passkey } from './statements';
 
 interface Fields {
@@ -24,6 +24,8 @@ interface Fields {
   origins: string[];
   passkeys: { credential_id: string; algorithm: number; public_key: string; added_at: number }[];
 }
+
+const messages = { connection: connectionMessage, operation: operationMessage, secret: secretMessage };
 
 const corpus = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/lock-corpus-v1.json'), 'utf8'),
@@ -41,7 +43,14 @@ const corpus = JSON.parse(
     'statement' | 'credential_id' | 'authenticator_data' | 'client_data_json' | 'signature' | 'signed',
     string
   >;
-  proofs: { id: string; do: string; input: string; message: string; sig: string; want: string }[];
+  proofs: {
+    id: string;
+    do: keyof typeof messages;
+    input: string;
+    message: string;
+    sig: string;
+    want: string;
+  }[];
 };
 
 function encode(kind: string, f: Fields): Uint8Array {
@@ -178,21 +187,24 @@ describe('proofs', () => {
   const pass = bytes(corpus.packaging.statement);
 
   it.each(corpus.proofs.map((c) => [c.id, c] as const))('%s: the message', async (_, c) => {
-    const make = c.do === 'connection' ? connectionMessage : operationMessage;
-    expect(b64(await make(pass, bytes(c.input)))).toBe(c.message);
+    expect(b64(await messages[c.do](pass, bytes(c.input)))).toBe(c.message);
   });
 
   it('bounds the transcript and the request hash', async () => {
     await expect(connectionMessage(pass, new Uint8Array(0))).rejects.toMatchObject({ code: 'size' });
     await expect(connectionMessage(pass, new Uint8Array(65537))).rejects.toMatchObject({ code: 'size' });
     await expect(operationMessage(pass, new Uint8Array(31))).rejects.toMatchObject({ code: 'size' });
+    await expect(secretMessage(pass, new Uint8Array(31))).rejects.toMatchObject({ code: 'size' });
   });
 
-  it.each(['connection', 'operation'])('%s: a high s becomes the low one the machines take', (kind) => {
-    const sig = (id: string) => bytes(corpus.proofs.find((c) => c.id === id)?.sig ?? '');
-    expect(lowS(sig(`${kind}-high-s`))).toEqual(sig(kind));
-    expect(lowS(sig(kind))).toEqual(sig(kind));
-  });
+  it.each(['connection', 'operation', 'secret'])(
+    '%s: a high s becomes the low one the machines take',
+    (kind) => {
+      const sig = (id: string) => bytes(corpus.proofs.find((c) => c.id === id)?.sig ?? '');
+      expect(lowS(sig(`${kind}-high-s`))).toEqual(sig(kind));
+      expect(lowS(sig(kind))).toEqual(sig(kind));
+    },
+  );
 
   it('signs with a low s that still verifies', async () => {
     const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [

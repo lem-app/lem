@@ -2491,17 +2491,6 @@
       "want": "proof"
     },
     {
-      "id": "connection-proof-for-an-operation",
-      "do": "connection",
-      "state": "base",
-      "now": 1795800010,
-      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
-      "input": "YSBjb25uZWN0aW9uJ3MgdHJhbnNjcmlwdCwgYXMgYm90aCBlbmRzIGhvbGQgaXQ",
-      "message": "bGVtLWxvY2stY29ubmVjdGlvbi12MQASXSxhXnbG91wmwxsrdHEn_kb2ve0i8-VGVjK05zhzUY7YoxKFD3CP7xLDi1nG6GFrxZYlBYcJsqWMpNqF3A2f",
-      "sig": "JPv7Lss-VVIal0Jnh0ht4_aPLsCiOM1GoNuac_8Jl18bspM5q8xfiekvsj1hejVYQONYILxOP4cztIDfPtzSOQ",
-      "want": "proof"
-    },
-    {
       "id": "connection-signature-short",
       "do": "connection",
       "state": "base",
@@ -2568,7 +2557,84 @@
       "want": "proof"
     },
     {
-      "id": "operation-proof-for-a-connection",
+      "id": "secret",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "O6FfSeOiVQ8psNGQqwjQhzEXLexmT6Y-ePUU3mP-LW9ZrbebgAhrjNKIu1nkPLQJp8BMS293U6DK8edAfYDyGg",
+      "want": ""
+    },
+    {
+      "id": "secret-high-s",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "O6FfSeOiVQ8psNGQqwjQhzEXLexmT6Y-ePUU3mP-LW-mUkhjf_eUdC13RKYbw0v2FSauYjegSuQox-OCfuIzNw",
+      "want": "high-s"
+    },
+    {
+      "id": "secret-other-key",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "I5SfTS8mUsNSs0UlvFHAOXuQbZ6siZDurgJY0ddffrE6WFLAg6rlFkDFbZ4wX8BBCsSLf1C3ZP0esSzJUT3ySg",
+      "want": "proof"
+    },
+    {
+      "id": "secret-other-request",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNRLXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE",
+      "sig": "O6FfSeOiVQ8psNGQqwjQhzEXLexmT6Y-ePUU3mP-LW9ZrbebgAhrjNKIu1nkPLQJp8BMS293U6DK8edAfYDyGg",
+      "want": "proof"
+    },
+    {
+      "id": "secret-proof-under-another-pass",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "hi6IKMPmNC25IAUJK87U1uxj_NPmP4zI-4b_If6YtSpMmlTrJmmfv-vw0PZ505apYYT1k2-RnOFVnixiMWGfuQ",
+      "want": "proof"
+    },
+    {
+      "id": "connection-proof-made-as-operation",
+      "do": "connection",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "YSBjb25uZWN0aW9uJ3MgdHJhbnNjcmlwdCwgYXMgYm90aCBlbmRzIGhvbGQgaXQ",
+      "message": "bGVtLWxvY2stY29ubmVjdGlvbi12MQASXSxhXnbG91wmwxsrdHEn_kb2ve0i8-VGVjK05zhzUY7YoxKFD3CP7xLDi1nG6GFrxZYlBYcJsqWMpNqF3A2f",
+      "sig": "JPv7Lss-VVIal0Jnh0ht4_aPLsCiOM1GoNuac_8Jl18bspM5q8xfiekvsj1hejVYQONYILxOP4cztIDfPtzSOQ",
+      "want": "proof"
+    },
+    {
+      "id": "connection-proof-made-as-secret",
+      "do": "connection",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "YSBjb25uZWN0aW9uJ3MgdHJhbnNjcmlwdCwgYXMgYm90aCBlbmRzIGhvbGQgaXQ",
+      "message": "bGVtLWxvY2stY29ubmVjdGlvbi12MQASXSxhXnbG91wmwxsrdHEn_kb2ve0i8-VGVjK05zhzUY7YoxKFD3CP7xLDi1nG6GFrxZYlBYcJsqWMpNqF3A2f",
+      "sig": "S--HXzn5h3JlvNiBP1KVfOv3YWsTrnPTPrYXpRA5osJ7iWM4UYdHSqF-WKNleC8RbeqxJ89bbwPHckbSSFtz2g",
+      "want": "proof"
+    },
+    {
+      "id": "operation-proof-made-as-connection",
       "do": "operation",
       "state": "base",
       "now": 1795800010,
@@ -2576,6 +2642,39 @@
       "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
       "message": "bGVtLWxvY2stb3BlcmF0aW9uLXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
       "sig": "y8nhcoIcAw2x6G3Q5nngkcBEAG7-24JXhGK2v4cWtiAelzNt0Z1mM6sdlexvkQxoBRazuMC29IdoaejAUf0Ujg",
+      "want": "proof"
+    },
+    {
+      "id": "operation-proof-made-as-secret",
+      "do": "operation",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stb3BlcmF0aW9uLXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "O6FfSeOiVQ8psNGQqwjQhzEXLexmT6Y-ePUU3mP-LW9ZrbebgAhrjNKIu1nkPLQJp8BMS293U6DK8edAfYDyGg",
+      "want": "proof"
+    },
+    {
+      "id": "secret-proof-made-as-connection",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "y8nhcoIcAw2x6G3Q5nngkcBEAG7-24JXhGK2v4cWtiAelzNt0Z1mM6sdlexvkQxoBRazuMC29IdoaejAUf0Ujg",
+      "want": "proof"
+    },
+    {
+      "id": "secret-proof-made-as-operation",
+      "do": "secret",
+      "state": "base",
+      "now": 1795800010,
+      "pass": "AIZsZW0tbG9jay1wYXNzLXYxAAAcdV8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlBQgBBBPrCmA6-BijAOzFQ7gBPQGzZKITt2uy4hS5cASn_SGPivrXZFvu-YkBJFGb2HIxqq_LfmXMZeh9gSJg7nTgjFxsAAAAAawhqSgAAAABrL_dKAAAAAwAgjkAq4MaGQW_8psk45hsGCavGNldYrRSvb03PPNc6obUAJc6vwNzBGb-JeORyjRREYKM5qtWqgRqJ5QjR_bdQ5LTaBQAAAAAAiHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6IkVsMHNZVjUyeHZkY0pzTWJLM1J4Sl81RzlyM3RJdlBsUmxZeXRPYzRjMUUiLCJvcmlnaW4iOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImNyb3NzT3JpZ2luIjpmYWxzZX0ARjBEAiBxpQDCMBp4J8tpzsuqI0w2qVQNiCzDJ2PEN8Pn4Q_6QQIgGTvv6ExqeRZp1O_Rsk0X-ppff_2D3XAvmQslcpg-zNw",
+      "input": "4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "message": "bGVtLWxvY2stc2VjcmV0LXYxABJdLGFedsb3XCbDGyt0cSf-Rva97SLz5UZWMrTnOHNR4KNm7osUj7rlfyGr-_b4s2qC53_NN9VkKJJNe6ocnb0",
+      "sig": "NGZb5WHslqf4I2jPekulZYH-yXT-MNq8SHykDAxlzPppVcoWEjmSLpGHyTk5wNDc4U840Vb7Bs7lPajx1PedjQ",
       "want": "proof"
     }
   ]

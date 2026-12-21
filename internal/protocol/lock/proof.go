@@ -32,6 +32,13 @@ func VerifyOperationProof(pass VerifiedPass, requestHash [32]byte, sig []byte) e
 	return pass.verify(proofMessage(DomainOperation, pass.hash, requestHash), sig)
 }
 
+// VerifySecretProof checks the browser's signature over the hash of a request for the machine's
+// operation secret. It is not an operation's proof: whoever holds the secret can seal operations,
+// so having asked for one must never pass for having asked for the other.
+func VerifySecretProof(pass VerifiedPass, requestHash [32]byte, sig []byte) error {
+	return pass.verify(proofMessage(DomainSecret, pass.hash, requestHash), sig)
+}
+
 const proofLen = 64
 
 var halfOrder = new(big.Int).Rsh(elliptic.P256().Params().N, 1)

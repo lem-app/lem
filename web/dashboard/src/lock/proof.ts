@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// What this browser signs, with the key its pass names, for each connection and operation.
+// What this browser signs, with the key its pass names, for each connection, operation and request
+// for a machine's operation secret.
 
 import { encodeDomain } from '@lem/runtime/lem-protocol.js';
 import { concat, LockError, sha256 } from './codec';
@@ -18,6 +19,12 @@ export async function connectionMessage(pass: Uint8Array, transcript: Uint8Array
 export async function operationMessage(pass: Uint8Array, requestHash: Uint8Array): Promise<Uint8Array> {
   if (requestHash.length !== 32) throw new LockError('size');
   return concat(encodeDomain('lem-lock-operation-v1'), await challenge(pass), requestHash);
+}
+
+// For asking a machine for its operation secret.
+export async function secretMessage(pass: Uint8Array, requestHash: Uint8Array): Promise<Uint8Array> {
+  if (requestHash.length !== 32) throw new LockError('size');
+  return concat(encodeDomain('lem-lock-secret-v1'), await challenge(pass), requestHash);
 }
 
 const P256_ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;

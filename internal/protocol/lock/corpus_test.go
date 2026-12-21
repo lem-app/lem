@@ -271,6 +271,8 @@ func TestProofs(t *testing.T) {
 				err = VerifyConnectionProof(pass, c.Input, c.Sig)
 			case "operation":
 				err = VerifyOperationProof(pass, [32]byte(c.Input), c.Sig)
+			case "secret":
+				err = VerifySecretProof(pass, [32]byte(c.Input), c.Sig)
 			default:
 				t.Fatalf("no such case kind %q", c.Do)
 			}

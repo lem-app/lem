@@ -88,13 +88,15 @@ decoded is an error, never an absent state.
 
 ## A browser's proofs
 
-For each connection and operation the browser signs, with the key its pass names, ECDSA P-256 with
-SHA-256 over:
+For each connection, each operation and each request for a machine's operation secret the browser
+signs, with the key its pass names, ECDSA P-256 with SHA-256 over:
 
 | Proof      | Message                                                                                       |
 | ---------- | --------------------------------------------------------------------------------------------- |
 | Connection | `lem-lock-connection-v1`, a zero byte, the pass's challenge, the SHA-256 of the transcript    |
 | Operation  | `lem-lock-operation-v1`, a zero byte, the pass's challenge, the request's hash, both 32 bytes |
+| Secret     | `lem-lock-secret-v1`, a zero byte, the pass's challenge, the request's hash, both 32 bytes    |
 
-The signature is `r ‖ s`, 64 bytes, with `s` in the lower half of the order; the browser normalizes
-it. A transcript is 1 byte to 64 KiB. A proof is checked only against a pass the state has admitted.
+The tag keeps the three apart, so no proof is accepted as another kind. The signature is `r ‖ s`, 64
+bytes, with `s` in the lower half of the order; the browser normalizes it. A transcript is 1 byte to
+64 KiB. A proof is checked only against a pass the state has admitted.

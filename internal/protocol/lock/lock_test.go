@@ -51,6 +51,9 @@ func TestUnverifiedPassProvesNothing(t *testing.T) {
 	if err := VerifyOperationProof(VerifiedPass{}, [32]byte{}, make([]byte, 64)); !errors.Is(err, ErrBrowser) {
 		t.Errorf("operation: %v", err)
 	}
+	if err := VerifySecretProof(VerifiedPass{}, [32]byte{}, make([]byte, 64)); !errors.Is(err, ErrBrowser) {
+		t.Errorf("secret: %v", err)
+	}
 }
 
 func TestInputLimits(t *testing.T) {

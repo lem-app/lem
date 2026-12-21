@@ -104,7 +104,7 @@ type fileCase struct {
 
 type proofCase struct {
 	ID string `json:"id"`
-	// "connection": input is the transcript; "operation": the request's hash.
+	// "connection": input is the transcript; "operation" and "secret": the request's hash.
 	Do      string `json:"do"`
 	State   string `json:"state"`
 	Now     int64  `json:"now"`
@@ -587,7 +587,6 @@ func proofCases(c *corpus, pass passFields, phone authenticator, browser, otherB
 	longer := pass
 	longer.NotAfter--
 	add("connection-proof-under-another-pass", "connection", "proof", transcript, connection, sign(browser, message("lem-lock-connection-v1", longer.encode(), hash(transcript))).raw())
-	add("connection-proof-for-an-operation", "connection", "proof", transcript, connection, sign(browser, message("lem-lock-operation-v1", enc, hash(transcript))).raw())
 	add("connection-signature-short", "connection", "proof", transcript, connection, good.raw()[:63])
 	add("connection-signature-trailing-byte", "connection", "proof", transcript, connection, append(good.raw(), 0))
 	add("connection-signature-zero", "connection", "proof", transcript, connection, make([]byte, 64))
@@ -595,5 +594,32 @@ func proofCases(c *corpus, pass passFields, phone authenticator, browser, otherB
 	add("operation", "operation", "", request, operation, op.raw())
 	add("operation-high-s", "operation", "high-s", request, operation, op.half(true).raw())
 	add("operation-other-request", "operation", "proof", hash([]byte("x")), message("lem-lock-operation-v1", enc, hash([]byte("x"))), op.raw())
-	add("operation-proof-for-a-connection", "operation", "proof", request, operation, sign(browser, message("lem-lock-connection-v1", enc, request)).raw())
+	secret := message("lem-lock-secret-v1", enc, request)
+	sec := sign(browser, secret)
+	add("secret", "secret", "", request, secret, sec.raw())
+	add("secret-high-s", "secret", "high-s", request, secret, sec.half(true).raw())
+	add("secret-other-key", "secret", "proof", request, secret, sign(otherBrowser, secret).raw())
+	add("secret-other-request", "secret", "proof", hash([]byte("x")), message("lem-lock-secret-v1", enc, hash([]byte("x"))), sec.raw())
+	add("secret-proof-under-another-pass", "secret", "proof", request, secret, sign(browser, message("lem-lock-secret-v1", longer.encode(), request)).raw())
+
+	// Every kind shown as every other, over the same pass and the same 32 bytes: the tag alone
+	// tells them apart.
+	kinds := []struct {
+		do          string
+		input, what []byte
+	}{
+		{"connection", transcript, hash(transcript)},
+		{"operation", request, request},
+		{"secret", request, request},
+	}
+	for _, as := range kinds {
+		for _, made := range kinds {
+			if as.do == made.do {
+				continue
+			}
+			add(as.do+"-proof-made-as-"+made.do, as.do, "proof", as.input,
+				message("lem-lock-"+as.do+"-v1", enc, as.what),
+				sign(browser, message("lem-lock-"+made.do+"-v1", enc, as.what)).raw())
+		}
+	}
 }

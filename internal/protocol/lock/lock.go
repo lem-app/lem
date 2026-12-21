@@ -33,6 +33,7 @@ const (
 	DomainState      = "lem-lock-state-v1"
 	DomainConnection = "lem-lock-connection-v1"
 	DomainOperation  = "lem-lock-operation-v1"
+	DomainSecret     = "lem-lock-secret-v1"
 )
 
 // What the passkey signs for a statement: the hash of its encoding, whose tag separates the kinds.
