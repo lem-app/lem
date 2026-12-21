@@ -286,6 +286,16 @@ func (c *Core) routes() {
 			c.Auth.StepUp(w, r, p)
 		}
 	})
+	// Connecting a provider is a navigation from the dashboard only, like a step-up: a foreign
+	// page must not send a signed-in browser through a provider to attach its account.
+	c.mux.HandleFunc("GET /auth/link", func(w http.ResponseWriter, r *http.Request) {
+		if !c.ownNavigation(w, r) {
+			return
+		}
+		if p, ok := c.session(w, r); ok {
+			c.Auth.Link(w, r, p)
+		}
+	})
 	// Sign-out needs the Origin rule but not a live session: it must
 	// succeed (and clear the cookie) when the session is already gone.
 	c.mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +310,11 @@ func (c *Core) routes() {
 		}
 	})
 	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
+	c.HandleCookie("POST /v1/identities/{provider}/disconnect", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "identity.disconnect.request") {
+			c.Auth.Disconnect(w, r, p)
+		}
+	})
 	c.HandleCookie("POST /v1/notices/ack", c.Auth.AckNotices)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.HandleCookie("GET /v1/workspace", c.Workspace.Get)
@@ -585,6 +600,14 @@ func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	w.WriteHeader(http.StatusForbidden)
+	// No link that continues: connecting a provider starts only from Settings.
+	if r.URL.Path == "/auth/link" {
+		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><title>Connect a sign-in provider</title>`+
+			`<p>Another site sent you here to connect a sign-in provider. Nothing was connected. `+
+			`To connect one, open <a href="/settings">Settings</a>.</p>`+
+			`<p>If this page comes back from Settings, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n")
+		return false
+	}
 	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Sign in</title>`+
 		`<p>Another site sent you here. <a href="%s">Continue to sign in</a></p>`+
 		`<p>If this page comes back, your browser is too old for Lem: it does not send Fetch Metadata.</p>`+"\n",

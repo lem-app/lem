@@ -226,16 +226,19 @@ func TestGitHubStepUp(t *testing.T) {
 	}
 }
 
-// A regression guard with no control to remove.
+// A regression guard with no control to remove: the same verified email at another provider
+// is never attached to the account it matches (it is refused instead).
 func TestNoLinkingByEmail(t *testing.T) {
 	h := cptest.New(t)
 	g := h.NewBrowser()
 	g.Login("idp", cptest.Alice.Subject)
 	gh := h.NewBrowser()
-	gh.Login("gh", cptest.AliceGH.Login)
-	_, gTenant, gUser := g.Me()
-	_, ghTenant, ghUser := gh.Me()
-	if gUser == ghUser || gTenant == ghTenant {
-		t.Fatalf("the same email at two providers is one account: %s/%s", gUser, gTenant)
+	if resp := gh.Callback(gh.Authorize(gh.StartLogin("gh", ""), cptest.AliceGH.Login)); resp.Status != http.StatusConflict ||
+		gh.Jar[auth.SessionCookie] != "" {
+		t.Fatalf("%d %s", resp.Status, resp.Body)
+	}
+	_, _, gUser := g.Me()
+	if ids, _ := h.Core.DB.IdentitiesOfUser(t.Context(), gUser); len(ids) != 1 {
+		t.Fatalf("the same email at two providers was linked: %+v", ids)
 	}
 }
