@@ -95,7 +95,7 @@ services:
     <<: *common
     build: { <<: *image, target: nginx }
     image: lem-e2e/nginx:${E2E_TAG:?}
-    environment: *net
+    environment: &edge-env { <<: *net, HTTP2: "${E2E_HTTP2:-off}" }
     volumes: [ "certs:/certs:ro" ]
     depends_on: { certs: { condition: service_completed_successfully } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.10" } }
@@ -103,7 +103,7 @@ services:
   edge-engine:
     <<: *common
     image: lem-e2e/nginx:${E2E_TAG:?}
-    environment: *net
+    environment: *edge-env
     volumes: [ "certs:/certs:ro" ]
     depends_on: { edge: { condition: service_started } }
     networks: { e2e: { ipv4_address: "${E2E_NET}.9" } }
@@ -234,7 +234,8 @@ services:
 
   # Machine c is behind NAT and out of the browsers' reach, so every
   # connection to it is relayed. nat and c-route are the only containers
-  # with a capability added, which scripts/e2e.sh checks.
+  # with a capability added, which scripts/e2e.sh checks; edge-far and
+  # coturn-far, which no suite starts, run once and are gone.
   nat:
     <<: *common
     build: { <<: *image, target: nat }
@@ -281,6 +282,20 @@ services:
     command: [ "testapp" ]
     environment: { PORTS: "8080", LISTEN_HOST: "127.0.0.1" }
     depends_on: { c-machine: { condition: service_started } }
+
+  # scripts/open-bench.sh's alone: each sets the delay toward the browsers in
+  # the network namespace it joins, and exits.
+  edge-far: &far
+    image: lem-e2e/nat:${E2E_TAG:?}
+    profiles: [ "far" ]
+    init: true
+    security_opt: [ "no-new-privileges:true" ]
+    cap_add: [ NET_ADMIN ]
+    network_mode: service:edge
+    environment: { <<: *net, LAN: "${E2E_LAN}" }
+  coturn-far:
+    <<: *far
+    network_mode: service:coturn
 
   playwright:
     <<: *common

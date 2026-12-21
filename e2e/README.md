@@ -76,6 +76,25 @@ What it does not measure: the time from the frame's paint to light on a display 
 headless); packet loss; more than one browser on a terminal. The browser, the engine and the
 terminal holder share one host, so no figure includes a network.
 
+## Opening measurements
+
+[`scripts/open-bench.sh`](../scripts/open-bench.sh) measures what a person waits for between a
+click and a usable screen, phase by phase: the dashboard to its machine list, a terminal to its
+prompt (direct, and relayed when there is no direct path), one with a full scrollback, an app,
+and many terminals after a sleep. It runs at round trips of 0, 40 and 150 ms, on machine c: its
+router, and `nat.sh toward` in the edge's and coturn's namespaces, hold the packets. Like the
+terminal measurements it asserts nothing and is in no gate, and its figures compare only with a
+run on the same machine.
+
+```bash
+scripts/open-bench.sh                                                # all of it, about 50 minutes
+OPEN_BENCH_ONLY=terminal OPEN_BENCH_RTTS=150 scripts/open-bench.sh   # one section, one round trip
+```
+
+The control plane's limits on new connections pace it. What it does not measure: DNS, lost
+packets, a narrow link, a real sleep (it closes the signalling socket and cuts the media paths
+instead).
+
 ## What the browser suite does not prove
 
 - **Firefox certificates.** Playwright's Firefox cannot be made to trust the

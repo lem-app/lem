@@ -160,3 +160,63 @@ func BenchmarkScreenTracker(b *testing.B) {
 		})
 	}
 }
+
+// One attach's snapshot: an ordinary window, and the largest screen the
+// engine takes with every cell in a colour of its own, which no style run
+// shortens. Each with no scrollback, with a full one, and as the screen
+// alone, which a reader that already shows the terminal is sent first.
+func BenchmarkScreenSnapshot(b *testing.B) {
+	for _, z := range []struct{ cols, rows int }{{167, 46}, {500, 500}} {
+		for _, load := range []string{"text", "colour"} {
+			for _, back := range []bool{false, true} {
+				for _, only := range []bool{false, true} {
+					name := fmt.Sprintf("%dx%d/%s/scrollback=%t/only=%t", z.cols, z.rows, load, back, only)
+					b.Run(name, func(b *testing.B) {
+						s := newScreen(b, uint16(z.cols), uint16(z.rows))
+						if back {
+							s.Write(benchText(1 << 20))
+						}
+						if load == "text" {
+							s.Write(benchText(z.cols * z.rows))
+						} else {
+							s.Write(benchColours(z.cols, z.rows))
+						}
+						var n int
+						b.ReportAllocs()
+						for b.Loop() {
+							if only {
+								n = len(s.ComposedScreen())
+							} else {
+								n = len(s.Snapshot())
+							}
+						}
+						// A colour of its own for every cell of the largest screen is more than a
+						// terminal's share of memory holds: begun again empty, it has no snapshot.
+						if s.Fault() != nil {
+							b.Skip(s.Fault())
+						}
+						if n == 0 {
+							b.Fatal("no snapshot")
+						}
+						b.ReportMetric(float64(n), "snapshot-bytes")
+					})
+				}
+			}
+		}
+	}
+}
+
+// A full screen in which no two neighbours share a colour.
+func benchColours(cols, rows int) []byte {
+	var b bytes.Buffer
+	b.WriteString("\x1b[H")
+	for y := range rows {
+		for x := range cols {
+			fmt.Fprintf(&b, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm%c", x%256, y%256, (x+y)%256, y%256, (x*3)%256, x%256, 'a'+rune((x+y)%26))
+		}
+		if y < rows-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	return b.Bytes()
+}

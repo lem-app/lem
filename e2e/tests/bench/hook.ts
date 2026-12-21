@@ -37,6 +37,8 @@ export interface Shown {
   correct: number;
   /** Date.now() of xterm's render of them. */
   rendered: number;
+  /** Date.now() of xterm's first render with text on its rows. */
+  firstRender: number;
   /** Rows of scrollback xterm holds itself. */
   scrollback: number;
 }
@@ -69,7 +71,7 @@ interface B {
 export function benchHook(): string {
   return `(() => {
   if (location.pathname !== '/__bb/term') return;
-  const B = { term: null, pcs: [], written: 0, renders: 0, parses: 0, asks: 0, asking: false, key: null, keyP: null, connected: 0, firstMessage: 0, lastParsed: 0, lastRender: 0, frameStart: Date.now() };
+  const B = { term: null, pcs: [], written: 0, renders: 0, parses: 0, asks: 0, asking: false, key: null, keyP: null, connected: 0, firstMessage: 0, lastParsed: 0, lastRender: 0, firstRender: 0, frameStart: Date.now() };
   Object.defineProperty(window, '__tb', { value: B });
   // One listener a channel, gone after the first message: when the machine was first heard from.
   const heard = (ch) => {
@@ -149,7 +151,7 @@ export function benchHook(): string {
       if (!re.test(B.rows().join('\\n'))) return;
       clearInterval(timer);
       const correct = Date.now();
-      const done = (rendered) => shown({ frameStart: B.frameStart, connected: B.connected, firstMessage: B.firstMessage, correct, rendered, scrollback: B.term.buffer.active.length - B.term.rows });
+      const done = (rendered) => shown({ frameStart: B.frameStart, connected: B.connected, firstMessage: B.firstMessage, correct, rendered, firstRender: B.firstRender, scrollback: B.term.buffer.active.length - B.term.rows });
       // The render of the write that made the rows right may have come before this check did.
       if (B.lastRender >= B.lastParsed && B.lastRender !== 0) done(Math.min(B.lastRender, correct));
       else {
@@ -226,6 +228,7 @@ export function benchHook(): string {
           this.onRender(() => {
             B.renders++;
             B.lastRender = Date.now();
+            if (B.firstRender === 0 && B.rows().some((r) => r !== '')) B.firstRender = B.lastRender;
           });
           watch();
         }

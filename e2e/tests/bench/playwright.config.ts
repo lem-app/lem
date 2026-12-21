@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The terminal measurements of scripts/term-bench.sh. A configuration of
-// their own, so no lane of the suites ever runs them: they measure and
-// assert nothing about Lem.
+// The measurements of scripts/term-bench.sh and scripts/open-bench.sh, which
+// names the one it runs. A configuration of their own, so no lane of the
+// suites ever runs them: they measure and assert nothing about Lem.
 
 import { defineConfig } from '@playwright/test';
 import suites from '../playwright.config.ts';
@@ -15,7 +15,7 @@ if (chromium === undefined) throw new Error("the suites' configuration has no ch
 
 export default defineConfig({
   testDir: '.',
-  testMatch: /term\.bench\.ts$/,
+  testMatch: /(term|open)\.bench\.ts$/,
   outputDir: '../results/artifacts',
   globalSetup: '../lib/global-setup.ts',
   workers: 1,

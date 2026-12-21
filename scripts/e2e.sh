@@ -262,6 +262,18 @@ serve_requests() {
             res=ok
           else res="failed"; fi
           say "$out" ;;
+        "rtt "[0-9] | "rtt "[0-9][0-9] | "rtt "[0-9][0-9][0-9])
+          # Every leg but DNS a round trip of this many ms: the browsers' to the dashboard and to
+          # the relay, machine c's to everything. scripts/open-bench.sh's alone.
+          say "asked: $action"
+          how="${action#rtt }"
+          if [ "${BENCH:-}" = open ] &&
+            out="$({ "${COMPOSE[@]}" exec -T nat sh /usr/local/bin/nat.sh delay "$((how / 2))" &&
+              "${COMPOSE[@]}" --profile far run --rm --no-deps -T edge-far toward "$how" &&
+              "${COMPOSE[@]}" --profile far run --rm --no-deps -T coturn-far toward "$how"; } 2>&1 </dev/null)"; then
+            res=ok
+          else res="failed"; fi
+          say "$out" ;;
         "restart coturn")
           # The meter shares coturn's network namespace and loses it with the
           # old container, so it restarts too. The cut lane only: no relay
@@ -504,8 +516,9 @@ for ph in $PHASES; do
       ;;
     probe) phase probe probe -test.v -test.timeout 45m -test.skip '^TestZZEgress$' ${probe_run:+-test.run "$probe_run"} "$@" ;;
     revoke) phase revoke playwright pnpm exec playwright test --project=revoke ;;
-    # scripts/term-bench.sh's measurements, with its TERM_BENCH_* settings. No
-    # lane has this phase: it asserts nothing about Lem.
+    # The measurements of scripts/term-bench.sh, or with BENCH=open those of
+    # scripts/open-bench.sh, with their settings. No lane has this phase: it
+    # asserts nothing about Lem.
     bench)
       # Quiet is judged here and not when the script started: the build is
       # behind, the machines are enrolled, and the first figure is next. Busy
@@ -533,10 +546,11 @@ for ph in $PHASES; do
       say "$bench_host"
       # By name: the runner has no use for a path on the host.
       bench_env=("TERM_BENCH_HOST=$bench_host")
-      for v in TERM_BENCH_ONLY TERM_BENCH_PATH TERM_BENCH_DELAY TERM_BENCH_KEYS TERM_BENCH_QUERIES TERM_BENCH_MB TERM_BENCH_RUNS TERM_BENCH_ATTACHES TERM_BENCH_TERMINALS; do
+      for v in TERM_BENCH_ONLY TERM_BENCH_PATH TERM_BENCH_DELAY TERM_BENCH_KEYS TERM_BENCH_QUERIES TERM_BENCH_MB TERM_BENCH_RUNS TERM_BENCH_ATTACHES TERM_BENCH_TERMINALS \
+        OPEN_BENCH_ONLY OPEN_BENCH_RTTS OPEN_BENCH_RUNS OPEN_BENCH_WAKES OPEN_BENCH_PANES OPEN_BENCH_ASLEEP; do
         [ -z "${!v:-}" ] || bench_env+=("$v=${!v}")
       done
-      phase bench playwright env "${bench_env[@]}" pnpm exec playwright test --config=bench/playwright.config.ts
+      phase bench playwright env "${bench_env[@]}" pnpm exec playwright test --config=bench/playwright.config.ts "${BENCH:-term}.bench.ts"
       ;;
     # Last: it checks what every earlier phase asked the resolvers.
     egress) phase egress probe -test.v -test.run '^TestZZEgress$' ;;

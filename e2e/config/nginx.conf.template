@@ -27,6 +27,9 @@ map $http_origin $e2e_frame_origin {
 
 server {
     listen 443 ssl;
+    # On in the deployment; off for the suites and on for
+    # scripts/open-bench.sh, which counts a browser's round trips.
+    http2 ${HTTP2};
     # The resource origins in both layouts: *.lemhost.test, cross-site with the
     # dashboard (the default), and *.u.lem.test, same-site (the samesite lane's
     # control-samesite.json). The control plane serves only its own suffix.

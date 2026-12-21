@@ -27,6 +27,10 @@
 #   nat.sh delay MS      every packet through the router held MS ms each
 #                        way, so the machine's round trip grows by twice
 #                        that, as over a distant relay; 0 takes it away.
+#   nat.sh toward MS     run once in another container's network namespace
+#                        (the dashboard's edge, coturn): what it sends to the
+#                        browsers (.30) held MS ms, so that round trip grows
+#                        by MS. Its other traffic is untouched; 0 undoes it.
 set -eu
 : "${NET:?}" "${LAN:?}"
 
@@ -158,8 +162,24 @@ case "${1:-}" in
     done
     echo "nat: ${ms} ms each way"
     ;;
+  toward)
+    ms="${2:-}"
+    case "$ms" in
+      '' | *[!0-9]*) echo "usage: nat.sh toward MS" >&2; exit 2 ;;
+    esac
+    i="$(ip -o route get "$NET.30" | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
+    [ -n "$i" ] || { echo "nat: no interface toward $NET.30" >&2; exit 1; }
+    tc qdisc del dev "$i" root 2>/dev/null || true
+    if [ "$ms" != 0 ]; then
+      # A band nothing falls into by itself: the filter alone sends to it.
+      tc qdisc add dev "$i" root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      tc qdisc add dev "$i" parent 1:4 handle 40: netem delay "${ms}ms" limit 100000
+      tc filter add dev "$i" parent 1: protocol ip prio 1 u32 match ip dst "$NET.30/32" flowid 1:4
+    fi
+    echo "nat: ${ms} ms more toward $NET.30 on $i"
+    ;;
   *)
-    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | delay MS" >&2
+    echo "usage: nat.sh router | route | udp blocked|open | cut on|all|off | direct on|off | delay MS | toward MS" >&2
     exit 2
     ;;
 esac
