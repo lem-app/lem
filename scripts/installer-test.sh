@@ -39,7 +39,7 @@ phases=(bootstrap lifecycle)
 # itself and uninstalls, so neither needs what the other left.
 declare -A PARTS=(
   [lifecycle]="lifecycle"
-  [upgrades]="legacy tmuxera rc"
+  [upgrades]="legacy tmuxera rc prod"
 )
 SHIPPED=""
 case "${1:-}" in
@@ -256,6 +256,8 @@ run_distro() { # a phase, or a part of the lifecycle phase
   } >"$log" 2>&1
 }
 
+ran_all() { grep -qxE 'installer-test: [1-9][0-9]* passed, 0 failed' "$1"; }
+
 rc=0
 for phase in "${phases[@]}"; do
   if [ "$phase" = lifecycle ] && ! cgroup_writable "${IMAGE_IDS[$d0]}"; then
@@ -276,7 +278,8 @@ for phase in "${phases[@]}"; do
   done
   for i in "${!runs[@]}"; do
     read -r d part <<<"${runs[$i]}"
-    if wait "${pids[$i]}"; then
+    # An exit of 0 alone is no pass: the cases say at their end how many ran.
+    if wait "${pids[$i]}" && ran_all "$OUT/$d-$part.log"; then
       echo "==> $d, $part: $(grep -E '^installer-test:' "$OUT/$d-$part.log" | tail -n 1)"
     else
       rc=1

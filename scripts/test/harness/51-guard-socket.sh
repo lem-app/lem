@@ -45,6 +45,27 @@ for h in host-guard pipeline-guard; do
 done
 check "host-guard over a socket: go test on the host is refused" gs_is 2 host-guard "go test ./..."
 check "pipeline-guard over a socket: gh pr merge is refused" gs_is 2 pipeline-guard "gh pr merge 5"
+# Input that never came, or came in part, allows nothing: the start of a
+# refused command can read as an allowed one.
+gs_raw() { # HOOK INPUT: the hook's exit code, that input on a socket
+  local rc=0
+  perl "$GS/over-socket.pl" "$2" env PATH=/usr/bin:/bin bash "${GS_HOOKS:-scripts/hooks}/$1.sh" 2>"$GS/err" || rc=$?
+  return "$rc"
+}
+gs_blocks() { local rc=0; gs_raw "$@" || rc=$?; [ "$rc" = 1 ] && grep -q "cannot read this command" "$GS/err"; }
+for h in host-guard pipeline-guard; do
+  check "$h: the whole input allows" gs_raw "$h" '{"tool_input":{"command":"ls"},"cwd":"/tmp"}'
+  for i in '' '{}' '{"tool_input":{}}' '{"tool_input":{"command":""}}' '{"tool_input":{"command":"gh p' '{"tool_input":{"command":"gh pr"' '{"tool_input":{"command":"ls"},"cwd":"/x'; do
+    check "$h: [$i] fails (1), not allows" gs_blocks "$h" "$i"
+  done
+done
+gs_unruled() { ! cmp -s scripts/hooks/guard-lib.sh "$GS/m/guard-lib.sh" && GS_HOOKS="$GS/m" gs_raw pipeline-guard "$1"; }
+gs_mutant() { # NAME SED INPUT: without its rule that input is allowed
+  rm -rf "$GS/m" && cp -r scripts/hooks "$GS/m" && sed -i "$2" "$GS/m/guard-lib.sh"
+  check "guards: without the rule ($1) it is allowed" gs_unruled "$3"
+}
+gs_mutant "no command" 's/^  \[ -n "\$cmd" \] || guard_broken .*/  [ -n "$cmd" ] || exit 0/' '{"tool_input":{}}'
+gs_mutant "cut short" 's/^  if (!closed) exit$//' '{"tool_input":{"command":"gh p'
 # The input opened by its path, the case above fails: the hook reads nothing.
 cp -r scripts/hooks "$GS/hooks"
 sed -i 's|input="$(cat)"|input="$(</dev/stdin)"|' "$GS/hooks/guard-lib.sh"

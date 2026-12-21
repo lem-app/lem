@@ -958,10 +958,10 @@ case_onecommand() {
   check "one command: ... the warning, the link and a QR code on the terminal" bash -c \
     "grep -qF '$warn' $OUT && grep -q '/add#k=' $OUT && grep -q '▀\|▄\|█' $OUT"
   check "one command: ... who added it and how to undo it" bash -c \
-    "grep -qF 'Added to Lem by Firefox on Linux (' $OUT && grep -qF 'account person@lem-installer-test.invalid, as the service reports it.' $OUT && grep -qF 'lem uninstall --purge-state' $OUT"
+    "grep -qF 'Added to Lem by Firefox on Linux, ' $OUT && grep -qF 'account person@lem-installer-test.invalid, as the service reports it.' $OUT && grep -qF 'lem uninstall --purge-state' $OUT"
   check "one command: ... the link's secret reached the control plane in no form" unseen "$(cat /var/tmp/lemt-link 2>/dev/null)"
-  check "one command: ... enrolled and pinned, engine running 0.1.0" bash -c \
-    "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test -s $H/.local/state/lem/trust.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
+  check "one command: ... enrolled, nothing pinned beside it, engine running 0.1.0" bash -c \
+    "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test ! -e $H/.local/state/lem/trust.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
   check "one command: ... the engine runs 0.1.0" engine_on 0.1.0
   check "one command: ... the linger question came after; answered no, linger stays off" bash -c \
     "grep -qF '$LINGER' $OUT && grep -qF 'Linger left off' $OUT && test ! -e /var/lib/systemd/linger/$U"
@@ -976,7 +976,7 @@ case_onecommand() {
   setsid -w su -l "$U" -c "$line" </dev/null >"$OUT" 2>&1
   rc=$?
   check "one command: a line without a terminal installs, enrols and starts Lem in one run (rc $rc)" bash -c \
-    "test $rc = 0 && grep -qF 'Added to Lem by Firefox on Linux (' $OUT && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2)) && test -s $H/.local/state/lem/trust.json"
+    "test $rc = 0 && grep -qF 'Added to Lem by Firefox on Linux, ' $OUT && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2)) && test ! -e $H/.local/state/lem/trust.json"
   check "one command: ... the engine runs 0.1.0" engine_on 0.1.0
   check "one command: ... the token is in nothing printed and no file of the user's" bash -c \
     "! grep -qF '$tok' $OUT && ! grep -rqF '$tok' $H/.local $H/.config 2>/dev/null"
@@ -1003,13 +1003,13 @@ case_onecommand() {
   printf '%s\n' "$tok" >/var/tmp/lemt-browser
 
   # (4) The same line again on this enrolled machine: an update only,
-  # enrollment and trust untouched, and it says so.
+  # enrollment untouched, and it says so.
   local keys0
-  keys0="$(cd "$H/.local/state/lem" && sha256sum enrollment.json trust.json identity.key 2>&1)"
+  keys0="$(cd "$H/.local/state/lem" && sha256sum enrollment.json identity.key 2>&1)"
   setsid -w su -l "$U" -c "$line" </dev/null >"$OUT" 2>&1
   rc=$?
   check "one command: a line on an enrolled machine: updated, the line's token not used (rc $rc)" bash -c \
-    "test $rc = 0 && grep -qF 'already in Lem: the line' $OUT && test \"\$(cd $H/.local/state/lem && sha256sum enrollment.json trust.json identity.key 2>&1)\" = '$keys0'"
+    "test $rc = 0 && grep -qF 'already in Lem: the line' $OUT && test \"\$(cd $H/.local/state/lem && sha256sum enrollment.json identity.key 2>&1)\" = '$keys0'"
 
   # (5) The same line on a machine not enrolled: it was used, and says so.
   as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
@@ -1285,6 +1285,57 @@ check "rc: nothing of Lem is left in HOME (only the engine's state)" test -z "$l
 systemctl stop lemt-session-rc >/dev/null 2>&1 || true
 }
 
+# A machine on v0.2.3, the last engine before operations were sealed, updated the way the
+# dashboard's Update has it do: the engine starts its own `lem update --version X` as a unit
+# of the user's service manager (its argv, as selfupdate.Starter builds it), and the release
+# it installs runs on the same enrollment with no other step. The download address is the
+# only thing added: the harness serves its releases at its own.
+case_prod() {
+echo "==> prod: a machine on v0.2.3 (as 0.0.13) updated as its engine does it"
+local R="$REL/prod-0.0.13"
+if [ ! -d "$R" ]; then
+  bad "prod: no prod-0.0.13 release in $REL (make-releases.sh got no PROD_SRC)"
+  return
+fi
+systemd-run --quiet --unit="lemt-session-prod" su -l "$U" -c 'exec sleep infinity'
+for _ in $(seq 1 100); do [ -S "$RUN/systemd/private" ] && break; sleep 0.2; done
+as_user lem-installer-fixture enroll || { bad "prod: the enrollment fixture"; dump; }
+local sd="$H/.local/state/lem" keys0 pterm
+# The earlier cases' engines made one; a machine on v0.2.3 never had one.
+rm -f "$sd/machine.secret"
+if as_user env LEM_DOWNLOAD_URL="$URL/prod-0.0.13" sh "$R/install.sh"; then
+  ok "prod: v0.2.3's install.sh installed it (as 0.0.13)"
+else
+  bad "prod: v0.2.3's install.sh installed it"
+  dump 30
+fi
+check "prod: ... running 0.0.13" engine_on 0.0.13
+for _ in $(seq 1 100); do [ -S "$RUN/lem-holder/holder.sock" ] && break; sleep 0.2; done
+as_user lem-installer-fixture holder-term create
+pterm="$(cat "$OUT")"
+check "prod: a terminal in its holder [${pterm:-none}]" bash -c "su -l $U -c 'lem-installer-fixture holder-term status $pterm' </dev/null | grep -qx running"
+keys0="$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)"
+check "prod: ... no machine secret yet" test ! -e "$sd/machine.secret"
+if as_user systemd-run --user --collect --quiet --unit=lem-update --description="Lem update" \
+  --setenv=LEM_DOWNLOAD_URL="$URL/v0.1.0" -- "$LIB/0.0.13/lem" update --version 0.1.0; then
+  ok "prod: the engine's update unit started"
+else
+  bad "prod: the engine's update unit started"
+  dump 20
+fi
+for _ in $(seq 1 300); do [ "$(current)" = 0.1.0 ] && engine_on 0.1.0 && break; sleep 0.2; done
+check "prod: ... current 0.1.0, the engine running it" bash -c "test \"\$(readlink $LIB/current)\" = 0.1.0" && check "prod: ... running 0.1.0" engine_on 0.1.0
+check "prod: the enrollment and the device key are unchanged" test "$(cd "$sd" && sha256sum enrollment.json identity.key 2>&1)" = "$keys0"
+for _ in $(seq 1 100); do [ -s "$sd/machine.secret" ] && break; sleep 0.2; done
+check "prod: the new engine made its machine secret on its own, and pinned nothing else" bash -c \
+  "test -s $sd/machine.secret && test ! -e $sd/trust.json"
+check "prod: the holder's terminal outlived the update" bash -c "su -l $U -c 'lem-installer-fixture holder-term status $pterm' </dev/null | grep -qx running"
+# The update's own unit holds the installer's lock until it has checked the new engine's health.
+for _ in $(seq 1 300); do case "$(show lem-update.service ActiveState)" in active | activating | deactivating) sleep 0.2 ;; *) break ;; esac; done
+if as_user "$LIB/0.1.0/lem" uninstall --yes; then ok "prod: lem uninstall --yes"; else bad "prod: lem uninstall"; dump 30; fi
+systemctl stop lemt-session-prod >/dev/null 2>&1 || true
+}
+
 # A published release, downloaded by release-verify.yml and copied
 # into /srv/releases/shipped/, through its own install.sh (which pins the
 # production key) up to the hand-over. Without systemd lem install then
@@ -1314,6 +1365,7 @@ for s in "${sections[@]}"; do
     legacy) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the legacy cases need systemd"; continue; }; case_legacy ;;
     tmuxera) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the tmuxera cases need systemd"; continue; }; case_tmuxera ;;
     rc) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the rc cases need systemd"; continue; }; case_rc ;;
+    prod) [ "${LEM_T_BOOTSTRAP_ONLY:-}" != 1 ] || { bad "the prod cases need systemd"; continue; }; case_prod ;;
     *) bad "unknown section $s" ;;
   esac
 done

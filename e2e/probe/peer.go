@@ -9,7 +9,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -30,7 +29,6 @@ import (
 
 	swsp "github.com/lem-app/lem/internal/engine/protocol"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -251,30 +249,16 @@ func (s *Signal) dispatch(v any) {
 type sealedOp struct {
 	Body    *wire.OperationCreateRequest
 	b       protocol.OpBinding
-	pub     [32]byte
+	pub     []byte
 	km      protocol.MachineSecret
 	request []byte
-	to      protocol.ReplyTo
 }
 
-// OperationBody is doc as this browser sends it to machineID: sealed under the machine's secret and
-// proven by this user's key. A machine whose secret the probe does not hold gets bytes it cannot
-// open, so the control plane's own refusals can still be seen.
+// OperationBody is doc as this browser sends it to machineID: sealed under the machine's secret.
+// A machine whose secret the probe does not hold gets bytes it cannot open, so the control
+// plane's own refusals can still be seen.
 func (b *Browser) OperationBody(machineID string, doc any) *wire.OperationCreateRequest {
 	return b.sealOperation(machineID, doc).Body
-}
-
-// The roster entries after the first, as a proof brings them.
-func rosterCatchUp(t interface{ Fatalf(string, ...any) }, d *devicetest.Device) []string {
-	var rc []string
-	for _, e := range d.Chain[1:] {
-		j, err := json.Marshal(e)
-		if err != nil {
-			t.Fatalf("roster entry: %v", err)
-		}
-		rc = append(rc, string(j))
-	}
-	return rc
 }
 
 func (b *Browser) sealOperation(machineID string, doc any) sealedOp {
@@ -290,56 +274,38 @@ func (b *Browser) sealOperation(machineID string, doc any) sealedOp {
 	}
 	var key string
 	_ = json.Unmarshal(m["key"], &key)
-	// The end a dashboard that waits a minute seals in.
-	if string(m["not_after"]) == "0" {
+	// The end a dashboard that waits a few minutes seals in.
+	if na, ok := m["not_after"]; !ok || string(na) == "0" {
 		m["not_after"] = json.RawMessage(fmt.Sprint(time.Now().Add(3 * time.Minute).UnixMilli()))
 		if raw, err = json.Marshal(m); err != nil {
 			t.Fatalf("operation document: %v", err)
 		}
 	}
-	pinMu.Lock()
-	pin, pinned := pins[machineID]
+	secMu.Lock()
 	sec, held := secrets[machineID]
-	pinMu.Unlock()
-	if !pinned || !held {
+	secMu.Unlock()
+	if !held {
 		_, _ = rand.Read(sec.km[:])
-		sec.epoch = 1
+		sec.epoch, sec.keyVersion = 1, 1
 	}
-	ob := protocol.OpBinding{CPOrigin: b.Top.CP, MachineID: machineID, KeyVersion: max(pin.KeyVersion, 1), Epoch: sec.epoch}
+	ob := protocol.OpBinding{CPOrigin: b.Top.CP, MachineID: machineID, KeyVersion: sec.keyVersion, Epoch: sec.epoch}
 	request, err := sec.km.SealRequest(ob, raw)
 	if err != nil {
 		t.Fatalf("sealing the operation: %v", err)
 	}
-	d := DeviceOf(b.Sub)
-	ctr := nextCounter()
-	msg, err := protocol.OpProof{OpBinding: ob, RequestHash: protocol.RequestHash(request), Device: d.ID,
-		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash, Counter: ctr}.Encode()
-	if err != nil {
-		t.Fatalf("operation proof: %v", err)
-	}
-	dp, err := protocol.SignP256(rand.Reader, d.Key, msg)
-	if err != nil {
-		t.Fatalf("operation proof: %v", err)
-	}
-	return sealedOp{Body: &wire.OperationCreateRequest{MachineID: machineID, Key: key,
-		Request: protocol.EncodeBase64URL(request), DK: protocol.EncodeBase64URL(d.ID[:]), DP: protocol.EncodeBase64URL(dp),
-		RS: d.Head.Seq, RH: protocol.EncodeBase64URL(d.Head.Hash[:]), Ctr: ctr, RC: rosterCatchUp(t, d)},
-		b: ob, pub: pin.Pub, km: sec.km, request: request, to: protocol.ReplyTo{Device: d.ID, Counter: ctr}}
+	return sealedOp{Body: &wire.OperationCreateRequest{MachineID: machineID, Key: key, Request: protocol.EncodeBase64URL(request)},
+		b: ob, pub: sec.pub, km: sec.km, request: request}
 }
 
 // Secret gets the machine's secret as the dashboard does, once: it asks the machine, through the
-// control plane, with a key it makes for the one request, and takes only an answer the pinned
-// machine key signed for that key and this proof.
+// control plane, with a key it makes for the one request, and takes only an answer the machine's
+// key (as the control plane names it) signed for that key.
 func (s *Signal) Secret(machineID string) error {
 	t := s.b.T
 	t.Helper()
-	pinMu.Lock()
-	pin, pinned := pins[machineID]
+	secMu.Lock()
 	_, held := secrets[machineID]
-	pinMu.Unlock()
-	if !pinned {
-		return fmt.Errorf("machine %s is not linked to the probe's browser key", machineID)
-	}
+	secMu.Unlock()
 	if held {
 		return nil
 	}
@@ -348,26 +314,17 @@ func (s *Signal) Secret(machineID string) error {
 		return err
 	}
 	epk := priv.PublicKey().Bytes()
-	sb := protocol.SecretBinding{CPOrigin: s.b.Top.CP, MachineID: machineID, KeyVersion: max(pin.KeyVersion, 1)}
-	d := DeviceOf(s.b.Sub)
-	ctr := nextCounter()
-	msg, err := protocol.SecretProof{SecretBinding: sb, Key: [protocol.SecretKeyLen]byte(epk), Device: d.ID,
-		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash, Counter: ctr}.Encode()
-	if err != nil {
-		return err
-	}
-	dp, err := protocol.SignP256(rand.Reader, d.Key, msg)
-	if err != nil {
-		return err
-	}
 	key := ULID()
 	var created wire.SecretCreateResponse
 	if st, code := s.b.API(http.MethodPost, "/v1/secrets", &wire.SecretCreateRequest{MachineID: machineID, Key: key,
-		EPK: protocol.EncodeBase64URL(epk), DK: protocol.EncodeBase64URL(d.ID[:]), DP: protocol.EncodeBase64URL(dp),
-		RS: d.Head.Seq, RH: protocol.EncodeBase64URL(d.Head.Hash[:]), Ctr: ctr, RC: rosterCatchUp(t, d)},
-		"secret.create.response", &created); st != http.StatusAccepted {
+		EPK: protocol.EncodeBase64URL(epk)}, "secret.create.response", &created); st != http.StatusAccepted {
 		return fmt.Errorf("POST /v1/secrets: %d %s", st, code)
 	}
+	pub, err := protocol.DecodeBase64URL(created.HostKey.Pub)
+	if err != nil || len(pub) != 32 {
+		return fmt.Errorf("machine %s: no machine key in the answer", machineID)
+	}
+	sb := protocol.SecretBinding{CPOrigin: s.b.Top.CP, MachineID: machineID, KeyVersion: created.HostKey.KeyVersion}
 	s.mu.Lock()
 	ch := s.keys[key]
 	if ch == nil {
@@ -380,32 +337,32 @@ func (s *Signal) Secret(machineID string) error {
 		sealed, e1 := protocol.DecodeBase64URL(r.Sealed)
 		sig, e2 := protocol.DecodeBase64URL(r.Sig)
 		if e1 != nil || e2 != nil || r.MachineID != machineID || !(protocol.SecretReply{SecretBinding: sb, Epoch: r.Epoch,
-			Key: [protocol.SecretKeyLen]byte(epk), Device: d.ID, Counter: ctr, Sealed: sealed}).Verify(pin.Pub[:], sig) {
+			Key: [protocol.SecretKeyLen]byte(epk), Sealed: sealed}).Verify(pub, sig) {
 			return fmt.Errorf("machine %s: an answer it did not sign for this request", machineID)
 		}
 		km, err := protocol.OpenSecret(priv, sb, r.Epoch, sealed)
 		if err != nil {
 			return fmt.Errorf("machine %s: the signed answer does not open: %w", machineID, err)
 		}
-		pinMu.Lock()
-		secrets[machineID] = pinnedSecret{km: km, epoch: r.Epoch}
-		pinMu.Unlock()
+		secMu.Lock()
+		secrets[machineID] = machineSecret{km: km, epoch: r.Epoch, keyVersion: created.HostKey.KeyVersion, pub: pub}
+		secMu.Unlock()
 		return nil
 	case <-time.After(60 * time.Second):
 		return fmt.Errorf("machine %s: no answer to the request for its secret", machineID)
 	}
 }
 
-// Operation runs doc on the machine as the dashboard does, and takes only a reply the pinned
-// machine key signed for this very request and proof. The reply is nil when the control plane
-// refused the request (st and code say how).
+// Operation runs doc on the machine as the dashboard does, and takes only a reply the machine's
+// key signed for this very request. The reply is nil when the control plane refused the request
+// (st and code say how).
 func (s *Signal) Operation(machineID string, doc any) (*wire.OperationReply, int, string) {
 	t := s.b.T
 	t.Helper()
-	if Pinned(machineID) {
-		if err := s.Secret(machineID); err != nil {
-			t.Fatalf("operation on %s: %v", machineID, err)
-		}
+	if err := s.Secret(machineID); err != nil {
+		// Another account's machine, or one the control plane does not know: the request below
+		// is refused as the dashboard's would be.
+		t.Logf("operation on %s: no secret: %v", machineID, err)
 	}
 	op := s.b.sealOperation(machineID, doc)
 	b, km, request, pub := op.b, op.km, op.request, op.pub
@@ -427,7 +384,7 @@ func (s *Signal) Operation(machineID string, doc any) (*wire.OperationReply, int
 		case r := <-ch:
 			sealed, e1 := protocol.DecodeBase64URL(r.Sealed)
 			sig, e2 := protocol.DecodeBase64URL(r.Sig)
-			if e1 != nil || e2 != nil || r.MachineID != machineID || !protocol.VerifySealedReply(pub[:], b, request, op.to, sealed, sig) {
+			if e1 != nil || e2 != nil || r.MachineID != machineID || !protocol.VerifySealedReply(pub, b, request, sealed, sig) {
 				t.Errorf("operation %s: a reply the machine did not sign for this request", created.Key)
 				continue
 			}
@@ -457,17 +414,16 @@ type ConnOpts struct {
 }
 
 type Conn struct {
-	s        *Signal
-	Machine  string
-	Resource string
-	CID      string
-	Permit   string
-	Created  wire.ConnectionCreateResponse
-	PC       *webrtc.PeerConnection
-	dc       *webrtc.DataChannel
-	events   chan any
-	fp       protocol.Fingerprint // the frame's certificate, fp_B
-	fpH      protocol.Fingerprint // the host's, from the first offer
+	s       *Signal
+	Machine string
+	CID     string
+	Permit  string
+	Created wire.ConnectionCreateResponse
+	PC      *webrtc.PeerConnection
+	dc      *webrtc.DataChannel
+	events  chan any
+	fp      protocol.Fingerprint // the frame's certificate, fp_B
+	fpH     protocol.Fingerprint // the host's, from the first offer
 
 	mu         sync.Mutex
 	remoteSet  bool
@@ -537,7 +493,7 @@ func (s *Signal) Connect(machineID, resource string, o ConnOpts) (*Conn, error) 
 	if st != http.StatusCreated {
 		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
-	return s.open(machineID, resource, created, cert, fp, o)
+	return s.open(machineID, created, cert, fp, o)
 }
 
 type CreateError struct {
@@ -550,10 +506,9 @@ func (e *CreateError) Error() string {
 }
 
 type Minted struct {
-	Created  wire.ConnectionCreateResponse
-	Resource string
-	cert     webrtc.Certificate
-	fp       protocol.Fingerprint
+	Created wire.ConnectionCreateResponse
+	cert    webrtc.Certificate
+	fp      protocol.Fingerprint
 }
 
 func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
@@ -569,17 +524,17 @@ func (s *Signal) Mint(machineID, resource string, o ConnOpts) (*Minted, error) {
 	if st != http.StatusCreated {
 		return nil, &CreateError{Status: st, Code: p.Code, Limit: p.Limit}
 	}
-	return &Minted{Created: created, Resource: resource, cert: cert, fp: fp}, nil
+	return &Minted{Created: created, cert: cert, fp: fp}, nil
 }
 
 func (s *Signal) OpenMinted(machineID string, m *Minted, o ConnOpts) (*Conn, error) {
 	if o.Transport == "" {
 		o.Transport = "auto"
 	}
-	return s.open(machineID, m.Resource, m.Created, m.cert, m.fp, o)
+	return s.open(machineID, m.Created, m.cert, m.fp, o)
 }
 
-func (s *Signal) open(machineID, resource string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
+func (s *Signal) open(machineID string, created wire.ConnectionCreateResponse, cert webrtc.Certificate, fp protocol.Fingerprint, o ConnOpts) (*Conn, error) {
 	// As lem-frame.js: relay only gathers over UDP first, TCP and TLS only if
 	// UDP gives no relay candidate within wire.RelayFallbackAfter.
 	tiers := [][]wire.ICEServer{created.ICEServers}
@@ -588,7 +543,7 @@ func (s *Signal) open(machineID, resource string, created wire.ConnectionCreateR
 			tiers = [][]wire.ICEServer{first, fallback}
 		}
 	}
-	c := &Conn{s: s, Machine: machineID, Resource: resource, CID: created.CID, Permit: created.Permit, Created: created,
+	c := &Conn{s: s, Machine: machineID, CID: created.CID, Permit: created.Permit, Created: created,
 		events: make(chan any, 16), closedCh: make(chan struct{}), streams: map[uint32]*Stream{}, nextID: 1,
 		ctrl: make(chan swsp.Frame, 64), dead: make(chan struct{}), fp: fp, holdICE: len(tiers) > 1}
 	s.b.T.Cleanup(c.Close)
@@ -734,7 +689,7 @@ func (s *Signal) open(machineID, resource string, created wire.ConnectionCreateR
 	if got, err := protocol.ParseSDPFingerprint(answer.SDP); err != nil || !got.Equal(fp) {
 		return nil, errors.New("the answer does not carry fp_B")
 	}
-	if err := s.Send(c.proven(answer.SDP)); err != nil {
+	if err := s.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answer.SDP}); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
@@ -810,91 +765,30 @@ func (c *Conn) signal() *Signal {
 	return c.s
 }
 
-// The machine keys this process pinned, by machine id: from the link ceremony (LinkMachine) or
-// the enroll phase's pins file (LoadPins).
+// The machine secrets this process was given, by machine id.
 var (
-	pinMu   sync.Mutex
-	pins    = map[string]protocol.MachineKeys{}
-	secrets = map[string]pinnedSecret{}
+	secMu   sync.Mutex
+	secrets = map[string]machineSecret{}
 )
 
-// The machine's secret as the machine gave it to the probe, and which one it is.
-type pinnedSecret struct {
-	km    protocol.MachineSecret
-	epoch uint32
+// The machine's secret as the machine gave it to the probe, which one it is, and the machine key
+// that signed it.
+type machineSecret struct {
+	km         protocol.MachineSecret
+	epoch      uint32
+	keyVersion uint32
+	pub        []byte
 }
 
-// Pin records a machine's key as a ceremony gave it.
-func Pin(k protocol.MachineKeys) {
-	pinMu.Lock()
-	defer pinMu.Unlock()
-	pins[k.MachineID] = k
-}
-
-// The probe's operation counter, shared by every user's key: never below the clock in
-// milliseconds, where the run's seeded browser contexts, which hold the same keys, start theirs.
-var (
-	ctrMu   sync.Mutex
-	lastCtr uint64
-)
-
-func nextCounter() uint64 {
-	ctrMu.Lock()
-	defer ctrMu.Unlock()
-	lastCtr = max(lastCtr+1, uint64(time.Now().UnixMilli()))
-	return lastCtr
-}
-
-// Against the pinned key only: the control plane names none.
 func (c *Conn) verifyOffer(offer *wire.ConnectionOffer) (protocol.Fingerprint, error) {
-	pinMu.Lock()
-	pin, ok := pins[c.Machine]
-	pinMu.Unlock()
-	if !ok {
-		return protocol.Fingerprint{}, fmt.Errorf("machine %s is not linked to the probe's browser key", c.Machine)
-	}
 	fpH, err := protocol.VerifyOffer(protocol.OfferCheck{
-		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: pin.KeyVersion,
-		Permit: c.Permit, HostKey: protocol.EncodeBase64URL(pin.Pub[:]), Proof: offer.HP, OfferSDP: offer.SDP,
-		RosterSeq: offer.RS, RosterHash: offer.RH,
+		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: c.Created.HostKey.KeyVersion,
+		Permit: c.Permit, HostKey: c.Created.HostKey.Pub, Proof: offer.HP, OfferSDP: offer.SDP,
 	})
 	if err != nil {
 		return protocol.Fingerprint{}, fmt.Errorf("host identity check failed: %w", err)
 	}
-	// As the page: a roster the offer carries is taken only when it ends at the head hp covers.
-	if len(offer.RC) > 0 {
-		raws := make([]json.RawMessage, len(offer.RC))
-		for i, e := range offer.RC {
-			raws[i] = json.RawMessage(e)
-		}
-		entries, err := protocol.ParseRoster(raws)
-		head, herr := protocol.DecodeBase64URL(offer.RH)
-		if err != nil || herr != nil || len(head) != 32 || offer.RS == nil || !protocol.ChainEndsAt(entries, *offer.RS, [32]byte(head)) {
-			return protocol.Fingerprint{}, fmt.Errorf("the offer's roster does not end at the head it signed")
-		}
-	}
 	return fpH, nil
-}
-
-// The answer with this browser's signature over the connection.
-func (c *Conn) proven(answerSDP string) *wire.BrowserConnectionAnswer {
-	pinMu.Lock()
-	pin := pins[c.Machine]
-	pinMu.Unlock()
-	act := protocol.ActTerminalAttach
-	if strings.HasPrefix(c.Resource, "app_") {
-		act = protocol.ActAppOpen
-	}
-	d := DeviceOf(c.signal().b.Sub)
-	ev := d.Sign(protocol.DeviceProof{
-		CPOrigin: c.signal().b.Top.CP, CID: c.CID, MachineID: c.Machine, KeyVersion: max(pin.KeyVersion, 1),
-		PermitHash: sha256.Sum256([]byte(c.Permit)), Resource: c.Resource, Action: act,
-		HostFingerprint: c.fpH, BrowserFingerprint: c.fp, Device: d.ID,
-		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash,
-	})
-	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: c.CID, SDP: answerSDP,
-		DK: protocol.EncodeBase64URL(ev.Device[:]), DP: protocol.EncodeBase64URL(ev.Signature),
-		RS: ev.RosterSeq, RH: protocol.EncodeBase64URL(ev.RosterHead[:])}
 }
 
 type RestartRefused struct{ Code string }
@@ -1002,7 +896,7 @@ func (c *Conn) RestartWith(s2 *Signal, o RestartOpts) error {
 	if o.MangleAnswer != nil {
 		asdp = o.MangleAnswer(asdp)
 	}
-	if err := s2.Send(c.proven(asdp)); err != nil {
+	if err := s2.Send(&wire.ConnectionAnswer{Envelope: env(), CID: c.CID, SDP: asdp}); err != nil {
 		return err
 	}
 	if o.MangleAnswer != nil {

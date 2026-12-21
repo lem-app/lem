@@ -64,8 +64,8 @@ reverted() { # MERGE
 # Of the files changed from OLD to P: "undone" (the commit has them as in OLD
 # again) or "kept" (as in P), one a line; "own" for every other file of the
 # commit. $T/did is the commit's own diff from P. A file added since OLD and
-# gone again beside deletions in the directory it was added to went with them:
-# "own", not an old tree's lack of it.
+# gone again beside deletions in the directory it was added to went with them,
+# and one the commit renames is still there: "own", not an old tree's lack of it.
 sort_files() { # OLD P
   raw "$1" "$2" >"$T/merged"
   git ls-tree -r -d --name-only "$1" >"$T/dirs"
@@ -77,16 +77,17 @@ sort_files() { # OLD P
       return 0
     }
     FILENAME == ARGV[1] {dir[$0] = 1; next}
+    FILENAME == ARGV[2] {renamed[$2] = 1; next}
     {split($1, m, " ")}
-    FILENAME == ARGV[2] {now[$2] = m[2] " " m[4]; if (m[2] == "000000") gone[$2] = 1; next}
+    FILENAME == ARGV[3] {now[$2] = m[2] " " m[4]; if (m[2] == "000000") gone[$2] = 1; next}
     {was[$2] = substr(m[1], 2) " " m[3]; if (m[1] == ":000000") added[$2] = 1}
     END {
       for (f in was)
         if (!(f in now)) print "kept\t" f
-        else if (now[f] != was[f] || (f in added && with_its_directory(f))) print "own\t" f
+        else if (now[f] != was[f] || (f in added && (f in renamed || with_its_directory(f)))) print "own\t" f
         else print "undone\t" f
       for (f in now) if (!(f in was)) print "own\t" f
-    }' "$T/dirs" "$T/did" "$T/merged"
+    }' "$T/dirs" "$T/renamed" "$T/did" "$T/merged"
 }
 
 fail=0
@@ -95,6 +96,7 @@ examine() { # COMMIT P IS-A-MERGE
   local -a merges=() todo=()
   raw "$p" "$c" >"$T/did"
   [ -s "$T/did" ] || return 0
+  git diff-tree -r -M --diff-filter=R --raw "$p" "$c" >"$T/renamed"
   # P, then each before it on the base branch: how old the commit's tree is.
   while read -r m; do
     old="$(git rev-parse --verify --quiet "$m^1")" || break
@@ -134,7 +136,8 @@ examine() { # COMMIT P IS-A-MERGE
       echo "    git switch -c redo \"\$(git commit-tree ${c:0:12}^{tree} -p ${left:0:12} -m 'area: what changed')\" && git merge $base_ref"
       echo "  A squash goes onto \"\$(git merge-base HEAD $base_ref)\", never onto $base_ref itself."
     fi
-    echo "  If undoing it is meant, do that in a commit of its own (git revert -m 1 <merge>), and the rest in another."
+    echo "  If undoing it is meant: do that in a commit of its own (git revert -m 1 <merge>), or say so in a commit message of the branch, a line for each:"
+    for m in "${todo[@]:0:10}"; do echo "    This reverts commit $m"; done
   } >&2
 }
 

@@ -762,15 +762,6 @@ serve_requests() {
       action="$(docker exec "$fa" cat "/logs/ctl/$req" | tr -d '\r\n')"
       case "$action" in
         "bundle snapshot") say "asked: $action"; if snapshot >>"$OUT/snapshot.log" 2>&1; then res=ok; else res=failed; fi ;;
-        "approve "[ab]" "*)
-          # The line a signed-in page's Link this machine dialog shows, run at the machine for
-          # the probe's browser key only (--expect-key); the probe answers while it waits.
-          say "asked: ${action%% lem1_*} lem1_..."
-          read -r _ m key token <<<"$action"
-          if [[ $key =~ ^[A-Za-z0-9_-]{43}$ && $token =~ ^lem1_[A-Za-z0-9_-]{43}$ ]] &&
-            docker exec "$WORLD-$m-engine-1" timeout 150 lem approve --expect-key "$key" "$token" >>"$OUT/$m-approve.log" 2>&1; then
-            res=ok
-          else res=failed; fi ;;
         *) res="refused: not on the list" ;;
       esac
       docker exec "$fa" sh -c 'echo "$1" >"/logs/ctl/$2.done" && rm -f "/logs/ctl/$3"' sh "$res" "$id" "$req"

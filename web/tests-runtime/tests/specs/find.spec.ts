@@ -98,7 +98,6 @@ test('rows: find on the alternate screen finds what a full-screen program shows,
 });
 
 test('find in a view: it opens, finds and selects, and sends nothing upstream', async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   const t0 = Date.now();
   await openAsViewer(page);
   const f = await resourceFrame(page, RES.termA);

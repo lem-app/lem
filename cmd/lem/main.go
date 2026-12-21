@@ -28,7 +28,6 @@ var releaseVersion = sync.OnceValue(func() string { return release.SelfVersion(c
 
 const usage = `usage:
   lem enroll [--cp https://lem.example]   (a line's token in LEM_TOKEN)
-  lem approve [--replace] <the token the browser shows>
   lem engine run
   lem status
   lem install --from DIR [--cp ORIGIN [--ca-file F]] [--enable-linger] [--no-plugin]   (a line's token in LEM_TOKEN)
@@ -71,8 +70,6 @@ func runWith(newDeps depsFunc, args []string, stdin io.Reader, stdout, stderr io
 	switch args[0] {
 	case "enroll":
 		return runEnroll(args[1:], stdin, stdout, stderr)
-	case "approve":
-		return runApprove(args[1:], stdin, stdout, stderr)
 	case "engine":
 		if len(args) == 2 && args[1] == "run" {
 			return engineRun(stderr)

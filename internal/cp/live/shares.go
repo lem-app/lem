@@ -483,7 +483,7 @@ func (h *Hub) grantShare(ctx context.Context, p auth.Principal, t authz.Target, 
 
 // Built from the stored share, never from anything a page sent.
 func grantDocument(s store.Share, grantee store.User, notAfter time.Time, repin bool) *wire.ShareGrant {
-	// The end a browser seals into an operation; the engine refuses this one before reading it.
+	// The engine runs it no later than this, on its own clock, however long it was held on the way.
 	doc := &wire.ShareGrant{Key: ulidNow(), NotAfter: uint64(time.Now().Add(time.Minute).UnixMilli()), Target: wire.Ref{Kind: s.ResourceKind, ID: s.ResourceID},
 		Args: wire.ShareGrantArgs{GrantID: s.ID, Grantee: wire.ShareGrantee{Kind: "user", Sub: grantee.ID},
 			Role: string(s.Role), NotAfter: notAfter.UnixMilli(), Repin: repin}}
@@ -494,7 +494,13 @@ func grantDocument(s store.Share, grantee store.User, notAfter time.Time, repin 
 }
 
 // The last guard of the version gate, behind grantShare's and repinShare's checks.
+// An engine below the sealed version knows no end on a document, and refuses one that has it.
 func encodeGrant(proto int, doc *wire.ShareGrant) ([]byte, error) {
+	if proto < wire.VersionSealed {
+		d := *doc
+		d.NotAfter = 0
+		doc = &d
+	}
 	return wire.EncodeOperationAt(proto, doc)
 }
 

@@ -18,7 +18,7 @@ const TOKEN_S = 300;
 const AUTH_MS = 5_000;
 
 export function ownTabs(x) {
-    const { CP, SUFFIX, DASH, USERS, MACHINES, SHARES, sessions, conns, TURN, log, answerToHost, send, problem, json, readBody,
+    const { CP, SUFFIX, DASH, USERS, MACHINES, SHARES, sessions, conns, hostKeys, TURN, log, send, problem, json, readBody,
         refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError, originCore,
         encodeBase64Url, decodeBase64Url, TYPES, on } = x;
     const b64 = (n) => encodeBase64Url(randomBytes(n));
@@ -281,7 +281,7 @@ export function ownTabs(x) {
         conns.set(cid, { cid, session: row.s, tab: row, jkt: row.current, machine: t.machine, resource: t.resource, jti, permit: p, transport: body.transport, ice_servers, socket: null });
         log.connections.push({ at: now(), cid, user: t.user, machine: t.machine, resource: t.resource, fp_b: body.fp_b, transport: body.transport, via: 'tab' });
         const mode = t.share && kind === 'terminal' ? { mode: t.share.role === 'terminal.viewer' ? 'view' : 'control' } : {};
-        return json(res, 201, 'connection.create.response', { cid, permit: p, ice_servers, ...mode });
+        return json(res, 201, 'connection.create.response', { cid, permit: p, host_key: { pub: hostKeys[t.machine], key_version: 1 }, ice_servers, ...mode });
     }
 
     function endShare(sh) {
@@ -376,7 +376,7 @@ export function ownTabs(x) {
             if (type === 'connection.open') {
                 c.socket = ws;
                 toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers });
-            } else if (type === 'connection.answer') toHost(c.machine, answerToHost(c.cid, msg));
+            } else if (type === 'connection.answer') toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
             else if (type === 'connection.ice') toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         };
     }

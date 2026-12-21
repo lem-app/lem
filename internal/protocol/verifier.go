@@ -21,48 +21,18 @@ type PolicyState interface {
 // Must not call back into the verifier.
 type ResourceExists func(ref Ref) bool
 
-// Takes a browser's operation counter for good: true only when the value was never taken and is
-// within the window, and only once what was taken is durable, so no restart gives it back.
-// Called with no lock of the verifier's held.
-type OpCounters interface {
-	TakeCounter(d DeviceID, c uint64) bool
-	// The counter as it stands for d; zero for a browser that took none.
-	CounterNow(d DeviceID) OpCounter
-}
-
-// The requests this machine took, by the proof that sent them: one sent again is answered as it
-// was, never run twice. Called with no lock of the verifier's held.
+// The requests this machine took, by their sealed bytes, running or answered: one sent again is
+// answered as it was, or refused while it still runs, and never run twice. Called with no lock of the verifier's held.
 type OpReplies interface {
-	Took(d DeviceID, c uint64, requestHash [32]byte) bool
+	Took(requestHash [32]byte) bool
 }
 
-// The same request, proof and counter as one this machine took: its answer is the one it gave.
+// The same sealed request as one this machine took: its answer is that one's.
 var ErrRepeat error = repeatError{}
 
 type repeatError struct{}
 
 func (repeatError) Error() string { return "protocol: a request this machine took already" }
-
-// A counter below this machine's window, from a browser on the roster whose proof verified: no
-// later counter of its own can be taken until it counts past Max. Nothing was taken and nothing
-// runs; the browser is told Max under the machine's signature, which tells it nothing its own key
-// could not have learnt, and a host can neither forge it nor make it run anything.
-type CounterBehind struct {
-	Max uint64
-}
-
-func (e *CounterBehind) Error() string {
-	return "protocol: the operation counter is below this machine's window"
-}
-
-// The refusal of a counter not taken: CounterBehind when it is below the window, so the browser
-// can catch up; a replay otherwise.
-func (v *PermitVerifier) counterRefused(d DeviceID, c uint64) error {
-	if now := v.cfg.Counters.CounterNow(d); now.Behind(c) {
-		return &CounterBehind{Max: now.Max}
-	}
-	return reject(ReasonReplay, "the operation counter was used or is too old")
-}
 
 // How far ahead of this machine's clock a browser may set an operation's end: past it, one of the
 // two clocks is wrong, and the person is told so rather than given a window the host could use.
@@ -77,34 +47,16 @@ type VerifierConfig struct {
 	Resources  ResourceExists
 	// nil admits the owner alone.
 	Shares ShareStore
-	// The roster this machine pinned in its own terminal. A permit admits nobody without a
-	// signature from a browser on it.
-	Devices DeviceRoster
 	// K_m, which opens what a browser sealed for this machine, and seals what it answers, and
 	// which of the machine's secrets it is.
 	Secret      MachineSecret
 	SecretEpoch uint32
-	Counters    OpCounters
 	// nil: a request sent again is refused as a replay.
 	Replies OpReplies
 	Clock   Clock
 	// This machine's own wall clock, against which an operation's not_after is read; nil is
 	// time.Now.
 	Wall func() time.Time
-}
-
-// Called with a lease's lock held: must not call back into the verifier.
-type DeviceRoster interface {
-	// false while no roster is pinned: the machine then admits nobody.
-	RosterHead() (RosterHead, bool)
-	// The hash of the pinned roster's entry at seq, for seq up to the head's.
-	RosterHashAt(seq uint32) ([32]byte, bool)
-	// Entries that follow the pinned head, already verified to: the machine keeps them, and
-	// answers false when it could not, in which case nothing is admitted on them.
-	AdvanceRoster(to RosterHead, entries []RosterEntry) bool
-	// A member signed under a head this machine's roster does not have at that sequence: two
-	// rosters exist. The machine refuses and tells the person at its terminal.
-	RosterFork(seq uint32, theirs [32]byte, by DeviceID)
 }
 
 type Session struct {
@@ -120,9 +72,7 @@ type Session struct {
 type PermitVerifier struct {
 	cfg VerifierConfig
 
-	// K_m changes when lem approve --replace makes a new one; a request is opened, and its reply
-	// sealed, under one held at once.
-	secMu   sync.RWMutex
+	// A request is opened, and its reply sealed, under one K_m held at once.
 	sealing Sealing
 
 	mu        sync.Mutex
@@ -152,8 +102,8 @@ func NewPermitVerifier(cfg VerifierConfig) (*PermitVerifier, error) {
 		return nil, fieldErr("key_version", "must be at least 1")
 	case cfg.Owner.Issuer != cfg.CPOrigin || !validStr16(cfg.Owner.Subject) || !validStr16(cfg.Owner.Tenant):
 		return nil, fieldErr("owner", "must be {cp_origin, user_id, tenant_id}")
-	case cfg.Policy == nil || cfg.Resources == nil || cfg.Clock == nil || cfg.Devices == nil || cfg.Counters == nil:
-		return nil, fieldErr("config", "Policy, Resources, Devices, Counters and Clock are required")
+	case cfg.Policy == nil || cfg.Resources == nil || cfg.Clock == nil:
+		return nil, fieldErr("config", "Policy, Resources and Clock are required")
 	case cfg.Secret == MachineSecret{} || cfg.SecretEpoch == 0:
 		return nil, fieldErr("secret", "required, with its epoch")
 	}
@@ -241,10 +191,6 @@ func (v *PermitVerifier) verifyConnection(evidence []byte, b ConnBinding) (*Conn
 	sess, rerr := v.currentSession()
 	if rerr != nil {
 		return nil, rerr
-	}
-	// Before anything of the permit is read: with no roster there is nobody a permit could be for.
-	if _, ok := v.cfg.Devices.RosterHead(); !ok {
-		return nil, reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
 	}
 	jws, rerr := verifyJWS(evidence, TypConnection, sess.Anchors)
 	if rerr != nil {
@@ -348,12 +294,6 @@ type OperationRequest struct {
 	NotAfter uint64
 }
 
-// What operation.request carries beside the sealed bytes: the browser's proof and its counter.
-type OpEvidence struct {
-	DeviceEvidence
-	Counter uint64
-}
-
 // Unexported fields: only the verifier can make one, so a consumer can require
 // it instead of trusting a Grant built by its caller.
 type VerifiedOperation struct {
@@ -388,40 +328,23 @@ type Sealing struct {
 	Binding OpBinding
 }
 
-func (v *PermitVerifier) Sealing() Sealing {
-	v.secMu.RLock()
-	defer v.secMu.RUnlock()
-	return v.sealing
-}
+func (v *PermitVerifier) Sealing() Sealing { return v.sealing }
 
 func (v *PermitVerifier) Binding() OpBinding { return v.Sealing().Binding }
-
-// A new K_m from now on; a zero one or epoch is ignored.
-func (v *PermitVerifier) SetSecret(s MachineSecret, epoch uint32) {
-	if s == (MachineSecret{}) || epoch == 0 {
-		return
-	}
-	v.secMu.Lock()
-	defer v.secMu.Unlock()
-	v.sealing.Secret, v.sealing.Binding.Epoch = s, epoch
-}
 
 func (v *PermitVerifier) SecretBinding() SecretBinding {
 	return SecretBinding{CPOrigin: v.cfg.CPOrigin, MachineID: v.cfg.MachineID, KeyVersion: v.cfg.KeyVersion}
 }
 
-// A request for K_m, under the same permit and proof as an operation: only a browser on this
-// machine's roster, signing for its own one-time key, gets an answer, and each counter once.
-func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) error {
+// A request for K_m: the owner's permit for this machine binds the one-time key the answer is
+// sealed to, so the secret goes to the key the permit names and to no other.
+func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte) error {
 	if len(epk) != SecretKeyLen {
 		return reject(ReasonSize, "the key asked with is not a P-256 public key")
 	}
 	// A point off the curve is refused before anything is weighed, not only when sealing to it.
 	if _, err := ecdh.P256().NewPublicKey(epk); err != nil {
 		return reject(ReasonOperation, "the key asked with is not a point on P-256")
-	}
-	if _, ok := v.cfg.Devices.RosterHead(); !ok {
-		return reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
 	}
 	g, _, rerr := v.forOperation(permit, SecretRequestHash(epk))
 	if rerr != nil {
@@ -430,64 +353,39 @@ func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) 
 	if len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || g.Scopes[0].Actions[0] != ActMachineOperate {
 		return reject(ReasonScope, "act: not machine.operate")
 	}
-	if ev.Delegation != nil {
-		return reject(ReasonDevice, "a tab's delegation is given no secret")
-	}
-	b := v.SecretBinding()
-	if rerr := v.admitDevice(ev.DeviceEvidence, true, func(m RosterDevice) *RejectError {
-		msg, err := SecretProof{SecretBinding: b, Key: [SecretKeyLen]byte(epk), Device: ev.Device, RosterSeq: ev.RosterSeq,
-			RosterHead: ev.RosterHead, Counter: ev.Counter}.Encode()
-		if err != nil || !VerifyP256(m.Sig[:], msg, ev.Signature) {
-			return reject(ReasonDevice, "the secret request's proof does not verify")
-		}
-		return nil
-	}); rerr != nil {
-		return rerr
-	}
-	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
-		return v.counterRefused(ev.Device, ev.Counter)
-	}
 	return nil
 }
 
-// The permit says only that the control plane relays an operation to this machine. What runs is
-// what a browser on the roster sealed and signed: the proof is over the exact bytes relayed and a
-// counter this machine takes once, and only then are the bytes opened. The engine must act only
-// on the returned value, never on its own decoding of the bytes.
-func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvidence) (VerifiedOperation, error) {
-	if len(request) != OpRequestLen {
-		return VerifiedOperation{}, reject(ReasonSize, "operation request is not the sealed size")
+// The owner's permit for this machine binds the exact sealed bytes relayed, and only then are
+// they opened. The control plane's own share.grant is the one operation that comes in the clear:
+// it builds it itself. The engine must act only on the returned value, never on its own decoding
+// of the bytes.
+func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte) (VerifiedOperation, error) {
+	if len(request) == 0 || len(request) > MaxOperationRequestBytes {
+		return VerifiedOperation{}, reject(ReasonSize, "operation request length out of range")
 	}
 	rh := RequestHash(request)
 	g, opk, rerr := v.forOperation(permit, rh)
 	if rerr != nil {
 		return VerifiedOperation{}, rerr
 	}
-	if len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 || g.Scopes[0].Actions[0] != ActMachineOperate {
+	if len(g.Scopes) != 1 || len(g.Scopes[0].Actions) != 1 {
+		return VerifiedOperation{}, reject(ReasonScope, "act: not one action")
+	}
+	if g.Scopes[0].Actions[0] == ActShareGrant {
+		return v.verifyGrant(g, opk, request)
+	}
+	if g.Scopes[0].Actions[0] != ActMachineOperate {
 		return VerifiedOperation{}, reject(ReasonScope, "act: not machine.operate")
 	}
-	if ev.Delegation != nil {
-		return VerifiedOperation{}, reject(ReasonDevice, "a tab's delegation reaches no operation")
+	if len(request) != OpRequestLen {
+		return VerifiedOperation{}, reject(ReasonSize, "operation request is not the sealed size")
+	}
+	if v.cfg.Replies != nil && v.cfg.Replies.Took(rh) {
+		return VerifiedOperation{}, ErrRepeat
 	}
 	sl := v.Sealing()
 	b := sl.Binding
-	if rerr := v.admitDevice(ev.DeviceEvidence, true, func(m RosterDevice) *RejectError {
-		msg, err := OpProof{OpBinding: b, RequestHash: rh, Device: ev.Device, RosterSeq: ev.RosterSeq,
-			RosterHead: ev.RosterHead, Counter: ev.Counter}.Encode()
-		if err != nil || !VerifyP256(m.Sig[:], msg, ev.Signature) {
-			return reject(ReasonDevice, "the operation proof does not verify")
-		}
-		return nil
-	}); rerr != nil {
-		return VerifiedOperation{}, rerr
-	}
-	if v.cfg.Replies != nil && v.cfg.Replies.Took(ev.Device, ev.Counter, rh) {
-		return VerifiedOperation{}, ErrRepeat
-	}
-	// Taken, and on disk, before anything runs: a counter is good once, across restarts too.
-	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
-		return VerifiedOperation{}, v.counterRefused(ev.Device, ev.Counter)
-	}
 	opened := func(r *RejectError) (VerifiedOperation, error) {
 		r.Opened = true
 		return VerifiedOperation{}, r
@@ -503,15 +401,8 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	if doc.Key != opk {
 		return opened(reject(ReasonOperation, "request key is not the permit's opk"))
 	}
-	// On this machine's own clock, which the relay cannot move: a request it held past the end
-	// the browser sealed does not run.
-	wall := time.Now
-	if v.cfg.Wall != nil {
-		wall = v.cfg.Wall
-	}
-	now, end := wall(), time.UnixMilli(int64(doc.NotAfter))
-	if now.After(end.Add(ClockTolerance)) || end.After(now.Add(OpMaxLife+ClockTolerance)) {
-		return opened(reject(ReasonTime, "past the operation's end, or one this machine's clock cannot place"))
+	if rerr := v.checkEnd(doc); rerr != nil {
+		return opened(rerr)
 	}
 	if rerr := v.checkTarget(doc); rerr != nil {
 		return opened(rerr)
@@ -519,6 +410,47 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	// What the browser signed for is what the grant covers: this kind, on this target.
 	g.Scopes = []Scope{{Resource: doc.Target, Actions: []Action{doc.Kind}}}
 	return VerifiedOperation{grant: g, request: plain, doc: doc}, nil
+}
+
+// The control plane's grant of a share, in the clear: the permit names its kind and target, and
+// the document must be the one the permit binds. Only on a session that carries sharing.
+func (v *PermitVerifier) verifyGrant(g Grant, opk string, request []byte) (VerifiedOperation, error) {
+	doc, rerr := parseOperationRequest(request)
+	if rerr != nil {
+		return VerifiedOperation{}, rerr
+	}
+	s := g.Scopes[0]
+	kind := doc.Target.Kind
+	switch {
+	case doc.Key != opk:
+		return VerifiedOperation{}, reject(ReasonOperation, "request key is not the permit's opk")
+	case doc.Kind != ActShareGrant || doc.Target != s.Resource:
+		return VerifiedOperation{}, reject(ReasonOperation, "request is not the permit's share.grant")
+	case (kind != KindTerminal && kind != KindApp) || !validResourceID(kind, doc.Target.ID):
+		return VerifiedOperation{}, reject(ReasonOperation, "target: not a terminal or an app")
+	case !v.Sharing() || (kind == KindApp && !v.AppSharing()):
+		return VerifiedOperation{}, reject(ReasonScope, "share.grant: no sharing on this session")
+	case !v.cfg.Resources(doc.Target):
+		return VerifiedOperation{}, reject(ReasonResource, "no such resource")
+	}
+	if rerr := v.checkEnd(doc); rerr != nil {
+		return VerifiedOperation{}, rerr
+	}
+	return VerifiedOperation{grant: g, request: append([]byte(nil), request...), doc: doc}, nil
+}
+
+// On this machine's own clock, which the relay cannot move: a request held past the end its
+// sender set does not run.
+func (v *PermitVerifier) checkEnd(doc OperationRequest) *RejectError {
+	wall := time.Now
+	if v.cfg.Wall != nil {
+		wall = v.cfg.Wall
+	}
+	now, end := wall(), time.UnixMilli(int64(doc.NotAfter))
+	if now.After(end.Add(ClockTolerance)) || end.After(now.Add(OpMaxLife+ClockTolerance)) {
+		return reject(ReasonTime, "past the operation's end, or one this machine's clock cannot place")
+	}
+	return nil
 }
 
 func (v *PermitVerifier) checkTarget(doc OperationRequest) *RejectError {
@@ -530,14 +462,6 @@ func (v *PermitVerifier) checkTarget(doc OperationRequest) *RejectError {
 		kind = KindTerminal
 	case ActAppDelete, ActAppRename:
 		kind = KindApp
-	case ActShareGrant:
-		// The owner's browser grants a share only on a session that carries sharing, which no
-		// control plane gets until guests prove who they are; the control plane's own grant
-		// carries no browser's proof and never gets this far.
-		kind = doc.Target.Kind
-		if (kind != KindTerminal && kind != KindApp) || !v.Sharing() || (kind == KindApp && !v.AppSharing()) {
-			return reject(ReasonScope, "share.grant: no sharing on this session")
-		}
 	default:
 		return reject(ReasonOperation, "kind: not an operation a browser sends")
 	}
@@ -607,6 +531,11 @@ func (v *PermitVerifier) forOperation(evidence []byte, reqHash [32]byte) (Grant,
 	scope, rerr := c.scope(TypOperation)
 	if rerr != nil {
 		return Grant{}, "", rerr
+	}
+	// A clear machine.update is for engines below the sealed version: this one would run a
+	// document the browser never sealed.
+	if c.Action == ActMachineUpdate {
+		return Grant{}, "", reject(ReasonScope, "act: machine.update is for an older engine")
 	}
 	if rerr := v.checkPrincipal(c.PermitClaims); rerr != nil {
 		return Grant{}, "", rerr
@@ -733,16 +662,6 @@ func (v *PermitVerifier) checkConnPrincipal(c ConnectionClaims, scope Scope, now
 	return nil
 }
 
-// A browser taken off the roster, or a roster replaced, ends its connections.
-func (v *PermitVerifier) deviceKnown(d DeviceID) bool {
-	head, ok := v.cfg.Devices.RosterHead()
-	if !ok {
-		return false
-	}
-	_, ok = head.Member(d)
-	return ok
-}
-
 // The engine ends a guest's connection at not_after and at a revocation with
 // no word from the CP.
 func (v *PermitVerifier) shareLive(g Grant) bool {
@@ -830,12 +749,9 @@ type ConnectionLease struct {
 	localFP    Fingerprint
 	transport  Transport
 
-	mu       sync.Mutex
-	until    time.Duration
-	deadline time.Duration
-	// The browser whose proof the answer carried; set with answered.
-	device      DeviceID
-	forDevice   bool
+	mu          sync.Mutex
+	until       time.Duration
+	deadline    time.Duration
 	answered    bool
 	established bool
 	restarting  bool
@@ -867,17 +783,6 @@ func (l *ConnectionLease) Grant() (Grant, bool) {
 	return g, true
 }
 
-// Whether the lease ended over the device proof or the roster: the reason its end is reported
-// with, whichever of the engine's goroutines sees the end first.
-func (l *ConnectionLease) EndedForDevice() bool {
-	if l == nil {
-		return false
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.forDevice
-}
-
 func (l *ConnectionLease) Done() <-chan struct{} {
 	if l == nil || l.done == nil {
 		return closedChan
@@ -901,136 +806,8 @@ func (l *ConnectionLease) HostProof() HostProof {
 	}
 }
 
-// The signature is over values this lease holds itself, never ones the answer brought: the
-// permit as verified, this connection's own certificate, the permit's cnf, and the pinned head.
-// So a proof made for another connection, certificate, resource, action, machine or roster does
-// not verify here, and a permit with no proof is a permit for nobody.
-func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
-	if len(l.grant.Scopes) != 1 || len(l.grant.Scopes[0].Actions) != 1 {
-		return reject(ReasonDevice, "the lease names no single action")
-	}
-	return l.v.admitDevice(ev, false, func(m RosterDevice) *RejectError {
-		proof := l.DeviceProof(ev.Device, RosterHead{Seq: ev.RosterSeq, Hash: ev.RosterHead})
-		// The proof is the browser's own, or a tab's that the browser signed for: for this machine
-		// and this resource only, under the head the proof names, and for the key that signs here.
-		signer := m.Sig[:]
-		if d := ev.Delegation; d != nil {
-			if rerr := l.checkDelegationLocked(d, m, proof); rerr != nil {
-				return rerr
-			}
-			signer = d.TabKey[:]
-		}
-		msg, err := proof.Encode()
-		if err != nil || !VerifyP256(signer, msg, ev.Signature) {
-			return reject(ReasonDevice, "the device proof does not verify")
-		}
-		return nil
-	})
-}
-
-// The browser named is on this machine's roster, at the head its proof names, and verify accepts
-// its signature. Shared by connections and operations. held: entries the machine went through may
-// lead what is brought, as an operation's do: a connection's offer told the browser the machine's
-// head, an operation's browser cannot know it.
-func (v *PermitVerifier) admitDevice(ev DeviceEvidence, held bool, verify func(m RosterDevice) *RejectError) *RejectError {
-	rs := v.cfg.Devices
-	head, ok := rs.RosterHead()
-	if !ok {
-		return reject(ReasonDevice, "no browser is approved on this machine: run lem approve")
-	}
-	// A longer roster is taken only as entries that follow the pinned head one by one, each
-	// signed by a browser already on it, and only up to exactly the head the proof names.
-	var later []RosterEntry
-	advance := ev.RosterSeq > head.Seq
-	if advance {
-		// What this machine holds already is passed over, but only where it is the very entry
-		// this machine went through.
-		later = ev.Roster
-		for held && len(later) > 0 && later[0].Seq <= head.Seq {
-			h, err := later[0].Hash()
-			if at, ok := rs.RosterHashAt(later[0].Seq); err != nil || !ok || at != h {
-				return reject(ReasonDevice, "the proof names a later roster, and what came with it does not extend this machine's")
-			}
-			later = later[1:]
-		}
-		next, err := ExtendRoster(head, later)
-		if err != nil || next.Seq != ev.RosterSeq || next.Hash != ev.RosterHead {
-			return reject(ReasonDevice, "the proof names a later roster, and what came with it does not extend this machine's")
-		}
-		head = next
-	}
-	m, ok := head.Member(ev.Device)
-	if !ok {
-		return reject(ReasonDevice, "the proof is from a browser this machine does not know")
-	}
-	if rerr := verify(m); rerr != nil {
-		return rerr
-	}
-	// Kept only now: entries a member signed are anyone's to copy, so only a proof by a browser on
-	// the longer roster moves this machine to it.
-	if advance {
-		if !rs.AdvanceRoster(head, later) {
-			return reject(ReasonDevice, "the longer roster could not be kept")
-		}
-		return nil
-	}
-	// A browser behind this machine is still a member, and is admitted under the head it has:
-	// but only one this roster went through. Checked after the signature, so only a member's own
-	// word, never a relay's, can say that two rosters exist.
-	if at, ok := rs.RosterHashAt(ev.RosterSeq); !ok || at != ev.RosterHead {
-		rs.RosterFork(ev.RosterSeq, ev.RosterHead, ev.Device)
-		return reject(ReasonDevice, "roster fork: another head at a sequence this machine holds")
-	}
-	return nil
-}
-
-// Every value of the message but the tab's own (its key, its secret, its origin, the end it was
-// given) is this machine's or the verified permit's: a delegation made for another resource,
-// another machine, another control plane, another head or another key signs a different message.
-func (l *ConnectionLease) checkDelegationLocked(d *Delegation, by RosterDevice, proof DeviceProof) *RejectError {
-	binding, err := TabBinding(d.O, d.TabKey[:])
-	if err != nil {
-		return reject(ReasonDevice, "the delegation names no key")
-	}
-	msg, err := DelegationMessage{
-		CPOrigin: proof.CPOrigin, TabOrigin: d.TabOrigin, Binding: binding, MachineID: proof.MachineID,
-		Resource: proof.Resource, NotAfterMs: d.NotAfterMs, Device: proof.Device,
-		RosterSeq: proof.RosterSeq, RosterHead: proof.RosterHead,
-	}.Encode()
-	if err != nil || !VerifyP256(by.Sig[:], msg, d.Signature[:]) {
-		return reject(ReasonDevice, "the delegation does not verify")
-	}
-	if d.NotAfterMs != 0 {
-		now, ok := l.v.CPNow()
-		if !ok || uint64(now.UnixMilli()) > d.NotAfterMs {
-			return reject(ReasonDevice, "the delegation has ended")
-		}
-	}
-	return nil
-}
-
-// What a browser on head signs for this connection. Built only from verified values.
-func (l *ConnectionLease) DeviceProof(device DeviceID, head RosterHead) DeviceProof {
-	p := DeviceProof{
-		CPOrigin:           l.v.cfg.CPOrigin,
-		CID:                l.cid,
-		MachineID:          l.v.cfg.MachineID,
-		KeyVersion:         l.v.cfg.KeyVersion,
-		PermitHash:         l.permitHash,
-		HostFingerprint:    l.localFP,
-		BrowserFingerprint: l.cnf,
-		Device:             device,
-		RosterSeq:          head.Seq,
-		RosterHead:         head.Hash,
-	}
-	if len(l.grant.Scopes) == 1 && len(l.grant.Scopes[0].Actions) == 1 {
-		p.Resource, p.Action = l.grant.Scopes[0].Resource.ID, l.grant.Scopes[0].Actions[0]
-	}
-	return p
-}
-
 // The liveness check closes the handshake-time revocation race.
-func (l *ConnectionLease) AcceptAnswer(answerSDP string, ev DeviceEvidence) error {
+func (l *ConnectionLease) AcceptAnswer(answerSDP string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked() {
@@ -1045,12 +822,6 @@ func (l *ConnectionLease) AcceptAnswer(answerSDP string, ev DeviceEvidence) erro
 		l.closeLocked()
 		return reject(ReasonLease, "answer fingerprint is not the permit's cnf")
 	}
-	if rerr := l.checkDeviceLocked(ev); rerr != nil {
-		l.forDevice = true
-		l.closeLocked()
-		return rerr
-	}
-	l.device = ev.Device
 	l.answered = true
 	return nil
 }
@@ -1082,8 +853,7 @@ func (l *ConnectionLease) BeginRestart() error {
 	return nil
 }
 
-// A restart is proven again, by the browser that proved the connection.
-func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string, ev DeviceEvidence) error {
+func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.liveLocked() || !l.established {
@@ -1097,16 +867,6 @@ func (l *ConnectionLease) AcceptRestartAnswer(answerSDP string, ev DeviceEvidenc
 	if err != nil || !fp.Equal(l.cnf) {
 		l.closeLocked()
 		return reject(ReasonLease, "restart answer fingerprint is not the permit's cnf")
-	}
-	if ev.Device != l.device {
-		l.forDevice = true
-		l.closeLocked()
-		return reject(ReasonDevice, "restart proof is from another browser")
-	}
-	if rerr := l.checkDeviceLocked(ev); rerr != nil {
-		l.forDevice = true
-		l.closeLocked()
-		return rerr
 	}
 	l.restarting = false
 	return nil
@@ -1148,11 +908,6 @@ func (l *ConnectionLease) liveLocked() bool {
 		return false
 	}
 	now := l.v.cfg.Clock.Now()
-	if l.answered && !l.v.deviceKnown(l.device) {
-		l.forDevice = true
-		l.closeLocked()
-		return false
-	}
 	switch {
 	case now >= l.until,
 		!l.established && now >= l.deadline,

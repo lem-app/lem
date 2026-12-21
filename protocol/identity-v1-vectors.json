@@ -470,14 +470,12 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": true,
-      "hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
+      "hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
       "signer": "device",
-      "signature_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa40e"
+      "signature_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d6005"
     },
     {
       "id": "m-host-port-origin",
@@ -492,14 +490,12 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 7,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": true,
-      "hex": "6c656d2d636f6e6e6563742d686f73742d763100001868747470733a2f2f6c656d2e6578616d706c653a3834343300165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000007bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
+      "hex": "6c656d2d636f6e6e6563742d686f73742d763100001868747470733a2f2f6c656d2e6578616d706c653a3834343300165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000007bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
       "signer": "device",
-      "signature_hex": "694eca7ce25601a356c2096ac9a13bbffe3f1b18402130bb31a4b54f1167067406058a9f886b2a4b4eef090668ca93d93cee69f0b3d69b4b32901a6a9de48906"
+      "signature_hex": "6c0665f35b5069744efe30360c52bf1f89cdc9d461f5282c6a65ee77b19ffd98f36ce98f774583f196aff90b1684252e16d2be310708741b682bebadd3312b01"
     },
     {
       "id": "m-confirm-bad-decision",
@@ -660,9 +656,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "origin has no trailing slash"
@@ -680,9 +674,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "https only"
@@ -700,9 +692,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "str16 length 256"
@@ -720,9 +710,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "str16 length 0"
@@ -740,9 +728,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "str16 space"
@@ -760,9 +746,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 0,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "key_version starts at 1"
@@ -780,9 +764,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 4294967296,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "u32 overflow"
@@ -800,9 +782,7 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c"
       },
       "ok": false,
       "note": "fp needs 32 bytes"
@@ -820,52 +800,10 @@
         "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "key_version": 1,
         "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e2",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 3
+        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e2"
       },
       "ok": false,
       "note": "F32 needs 32 bytes"
-    },
-    {
-      "id": "m-host-short-roster-head",
-      "layout": "M_host",
-      "roles": [
-        "engine",
-        "browser"
-      ],
-      "fields": {
-        "cid": "VCRia5MqL_nRkfCYJEepeQ",
-        "cp_origin": "https://app.lem.example",
-        "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
-        "key_version": 1,
-        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a33185",
-        "roster_seq": 3
-      },
-      "ok": false,
-      "note": "F32 needs 32 bytes"
-    },
-    {
-      "id": "m-host-roster-seq-2^32",
-      "layout": "M_host",
-      "roles": [
-        "engine",
-        "browser"
-      ],
-      "fields": {
-        "cid": "VCRia5MqL_nRkfCYJEepeQ",
-        "cp_origin": "https://app.lem.example",
-        "host_fingerprint": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
-        "key_version": 1,
-        "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-        "permit_hash": "bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c",
-        "roster_head": "9e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "roster_seq": 4294967296
-      },
-      "ok": false,
-      "note": "u32 overflow"
     }
   ],
   "ed25519": {
@@ -1077,38 +1015,38 @@
       {
         "id": "verify-ok",
         "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa40e",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d6005",
         "ok": true,
         "note": "the m-host signature"
       },
       {
         "id": "verify-wrong-message",
         "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318539",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa40e",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2f",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d6005",
         "ok": false,
         "note": "last byte flipped"
       },
       {
         "id": "verify-wrong-key",
         "pub_hex": "131a989f07ff2556254cecc74a3583c6083cf5c4647263f4accc491fd6e48b4b",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa40e",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d6005",
         "ok": false
       },
       {
         "id": "verify-non-canonical-s",
         "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd4176ef8d2af973eab679fd524a8513a75b7e4b0333636c02c894ed27748c3fa41e",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a2dc16da0cb0c2ff566941cc45cd4001f9d671a41c0edfbde731d69492b7d6015",
         "ok": false,
         "note": "S + L"
       },
       {
         "id": "verify-small-order-key-forgery",
         "pub_hex": "0100000000000000000000000000000000000000000000000000000000000000",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
         "sig_hex": "58666666666666666666666666666666666666666666666666666666666666660100000000000000000000000000000000000000000000000000000000000000",
         "ok": false,
         "note": "identity key, R = B, S = 1: crypto/ed25519.Verify accepts this for any message"
@@ -1116,32 +1054,32 @@
       {
         "id": "verify-small-order-r",
         "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "0100000000000000000000000000000000000000000000000000000000000000d0da25304269090ea5271562aeeeb51dd7f4f0d9dbbf3fbc3a4efee849b44808",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "01000000000000000000000000000000000000000000000000000000000000000091ece9252e5b2acc19866680743a30be51c62f1db2e134a8d91301494eba02",
         "ok": false,
         "note": "R = identity, S = k*a: passes the cofactorless equation; refused because R has small order"
       },
       {
         "id": "verify-off-curve-key",
         "pub_hex": "0200000000000000000000000000000000000000000000000000000000000000",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa40e",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d6005",
         "ok": false,
         "note": "public key y has no x"
       },
       {
         "id": "verify-short-signature",
         "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa4",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d60",
         "ok": false,
         "note": "63 bytes"
       },
       {
         "id": "verify-short-key",
         "pub_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f70751",
-        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e000000039e2e6f9cc674b76b6d9df25004cd9d504143d6a1547752b3949c1752a3318538",
-        "sig_hex": "c0fefc667d31d92fb9b57db6649c41e96d5b823f6fb2dc0a69fcb597529fdd41891b98cdde10d85ea3605ba7a619c8467e4b0333636c02c894ed27748c3fa40e",
+        "msg_hex": "6c656d2d636f6e6e6563742d686f73742d763100001768747470733a2f2f6170702e6c656d2e6578616d706c6500165643526961354d714c5f6e526b6643594a4565706551001c6d5f30314a44583551305a384b334d344e3550365237533854394d4300000001bf2be4902f93100718331d04203cbf9683c741930ec3f26ccc27da94ae14e21c018a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e",
+        "sig_hex": "93d0de874d3748c28e276a1714a4b8009c7971ef05c56a34661ba6a8672df59a40ed7743b1a91c9d90f724217eda210a9d671a41c0edfbde731d69492b7d6005",
         "ok": false,
         "note": "31 bytes"
       },
@@ -1482,10 +1420,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": true,
       "fingerprint_hex": "8a7dd3c028e42b1cc9abda82883cc4ee641237acfa73c6e089ce46211a83cb2e"
     },
@@ -1497,10 +1433,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "signaling replaced fp_H"
     },
@@ -1512,10 +1446,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "genuine and substituted fp_H"
     },
@@ -1527,10 +1459,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "the tab's own cid differs"
     },
@@ -1542,10 +1472,8 @@
       "key_version": 2,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "host_key.key_version differs"
     },
@@ -1557,10 +1485,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false
     },
     {
@@ -1571,10 +1497,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false
     },
     {
@@ -1585,10 +1509,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCB",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "permit differs by one character"
     },
@@ -1600,10 +1522,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "JX5NWtC3WbdYfO_FZ3iSdlq4Tgb7aO4p1kGdtZVOMX5cLSENhboLLfJEyYYGfDXT0TLFhU_dE7VlJrUVeYZqBg",
+      "proof": "VqeegGJyufWABBUp6OnSd4TneHu2ZowN8zMG7KAp6mRsY5EAmjtyZmw-9fhWKWqA5Dv8XmMhu0p5GzCgcf7IAA",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "another enrolled host"
     },
@@ -1615,10 +1535,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg==",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ==",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "base64url with padding"
     },
@@ -1630,10 +1548,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UF2740q-XPqtnn9UkqFE6dbfksDM2NsAsiU7Sd0jD-kHg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZotwW2gywwv9WaUHMRc1AAfnWcaQcDt-95zHWlJK31gFQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "S + L"
     },
@@ -1647,8 +1563,6 @@
       "host_key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "proof": "WGZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "identity host key with a universal forgery"
     },
@@ -1660,10 +1574,8 @@
       "key_version": 1,
       "permit": "not a permit",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false
     },
     {
@@ -1674,57 +1586,10 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "trailing slash"
-    },
-    {
-      "id": "offer-other-roster-seq",
-      "cp_origin": "https://app.lem.example",
-      "cid": "VCRia5MqL_nRkfCYJEepeQ",
-      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-      "key_version": 1,
-      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
-      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
-      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 4,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
-      "ok": false,
-      "note": "the relay names another roster sequence"
-    },
-    {
-      "id": "offer-other-roster-head",
-      "cp_origin": "https://app.lem.example",
-      "cid": "VCRia5MqL_nRkfCYJEepeQ",
-      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-      "key_version": 1,
-      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
-      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
-      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "rsQkhoOs4yB5ThSZbZ34IpjglFPQppYXWGs89FTCx80",
-      "ok": false,
-      "note": "the relay names another roster head"
-    },
-    {
-      "id": "offer-short-roster-head",
-      "cp_origin": "https://app.lem.example",
-      "cid": "VCRia5MqL_nRkfCYJEepeQ",
-      "machine_id": "m_01JDX5Q0Z8K3M4N5P6R7S8T9MC",
-      "key_version": 1,
-      "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
-      "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
-      "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhQ",
-      "ok": false,
-      "note": "rh is 32 bytes"
     },
     {
       "id": "offer-lookalike-leading-space",
@@ -1734,10 +1599,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\n a=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "genuine HP, lookalike fingerprint line added"
     },
@@ -1749,10 +1612,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\n\ta=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "genuine HP, lookalike fingerprint line added"
     },
@@ -1764,10 +1625,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=fingerprint :sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "genuine HP, lookalike fingerprint line added"
     },
@@ -1779,10 +1638,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na =fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "genuine HP, lookalike fingerprint line added"
     },
@@ -1794,10 +1651,8 @@
       "key_version": 1,
       "permit": "eyJhbGciOiJFZERTQSIsInR5cCI6ImxlbS1jb25uK2p3dCIsImtpZCI6ImNwLTIwMjYtMTEifQ.eyJpc3MiOiJodHRwczovL2FwcC5sZW0uZXhhbXBsZSIsImF1ZCI6ImxlbTptYWNoaW5lOm1fMDFKRFg1UTBaOEszTTRONVA2UjdTOFQ5TUMiLCJzdWIiOiJ1XzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOUFCIiwidGVuIjoidF8wMUpEWDVRMFo4SzNNNE41UDZSN1M4VDlDRCIsImp0aSI6Ild4S0l2YmhzenpQTUFWamFHaDlBWEEiLCJpYXQiOjE3OTU4MDAwMDAsIm5iZiI6MTc5NTgwMDAwMCwiZXhwIjoxNzk1ODAwMDYwLCJwZXYiOjQsIm1rdiI6MSwicmVzIjoidHJtXzAxSkRYNVEwWjhLM000TjVQNlI3UzhUOVZXIiwiYWN0IjoidGVybWluYWwuYXR0YWNoIiwicHYiOjEsInNpZCI6Ik5MTmtWTXF5NTRRc09KOTlpT3kzM3ciLCJjaWQiOiJWQ1JpYTVNcUxfblJrZkNZSkVlcGVRIiwidHJuIjoicmVsYXkiLCJjbmYiOnsieDV0I1MyNTYiOiJ0S2dCQlIweExLcVBsUTB2TnljTUp5Q1JDY2ZuUTMxczBXeGVwbDdXU21rIn19.i46rpD7P9pgPGD-D8gZRWspAcrab-yLOrZw41Y4p1jNLZBFxdyO2kelMHJ9z0dedon6ds2fuRMJbeb5IuUemCA",
       "host_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
-      "proof": "wP78Zn0x2S-5tX22ZJxB6W1bgj9vstwKafy1l1Kf3UGJG5jN3hDYXqNgW6emGchGfksDM2NsAsiU7Sd0jD-kDg",
+      "proof": "k9Deh003SMKOJ2oXFKS4AJx5ce8FxWo0ZhumqGct9ZpA7XdDsakcnZD3JCF-2iEKnWcaQcDt-95zHWlJK31gBQ",
       "offer_sdp": "v=0\no=- 1 2 IN IP4 127.0.0.1\ns=-\nt=0 0\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\nc=IN IP4 0.0.0.0\na=mid:0\na=fingerprint:sha-256 8A:7D:D3:C0:28:E4:2B:1C:C9:AB:DA:82:88:3C:C4:EE:64:12:37:AC:FA:73:C6:E0:89:CE:46:21:1A:83:CB:2E\na=setup:actpass\ra=fingerprint:sha-256 E5:1D:BC:14:77:D9:BD:C9:82:D9:42:11:8F:53:D9:81:7F:9C:A3:A5:40:C6:54:D0:1B:24:97:62:49:B9:D6:E5\n",
-      "roster_seq": 3,
-      "roster_head": "ni5vnMZ0t2ttnfJQBM2dUEFD1qFUd1KzlJwXUqMxhTg",
       "ok": false,
       "note": "genuine HP, lookalike fingerprint line added"
     }

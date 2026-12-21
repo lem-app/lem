@@ -29,8 +29,8 @@ ip_plant() { # NAME SED FILE-OF(test|cases)
   if [ "$3" = test ]; then t=/tmp/ip.sh; else c=/tmp/ip.sh; fi
   check "installer parts guard: $1 fails" eval '! ip_ok "$t" "$c"'
 }
-ip_plant "a section dropped" 's/"legacy tmuxera rc"/"legacy tmuxera"/' test
-ip_plant "a section run twice" 's/"legacy tmuxera rc"/"legacy tmuxera rc lifecycle"/' test
+ip_plant "a section dropped" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc"/' test
+ip_plant "a section run twice" 's/"legacy tmuxera rc prod"/"legacy tmuxera rc prod lifecycle"/' test
 ip_plant "a part never started" 's/parts=(lifecycle upgrades)$/parts=(lifecycle)/' test
 ip_plant "the bootstrap phase gone from the whole run" 's/^phases=(bootstrap lifecycle)$/phases=(lifecycle)/' test
 ip_plant "a new section no container runs" 's/^    legacy) .*/&\n    fresh) case_fresh ;;/' cases
@@ -41,3 +41,21 @@ check "installer parts guard: installer.yml running the bootstrap alone fails" e
 echo e2e/installer/cases.sh >/tmp/ip.files
 check "installer parts: a change to cases.sh alone runs these tests on its pull request" \
   grep -qx "harness=true" <(CI_TIER=fast bash scripts/ci-paths.sh --files /tmp/ip.files)
+# The wait loop, run as it is on a planted part: only a log that ends with
+# checks passed and none failed is a pass, whatever the container's exit.
+ip_loop() { # EXIT LOG-TEXT [SCRIPT]
+  local OUT=/tmp/ip.out rc=0 pids=() runs=("alma9 upgrades")
+  mkdir -p "$OUT"
+  printf '%s\n' "$2" >"$OUT/alma9-upgrades.log"
+  (exit "$1") &
+  pids=("$!")
+  eval "$(sed -n '/^ran_all() {/p; /^  for i in "\${!runs\[@\]}"; do$/,/^  done$/p' "${3:-scripts/installer-test.sh}")" >/dev/null 2>&1
+  [ "$rc" = 0 ]
+}
+check "installer parts: a part that passed its checks passes" ip_loop 0 "installer-test: 80 passed, 0 failed"
+for l in "" "installer-test: 0 passed, 0 failed" "installer-test: 79 passed, 1 failed"; do
+  check "installer parts: exit 0 with the log saying [$l] fails" not ip_loop 0 "$l"
+done
+check "installer parts: a part that exits 1 fails, whatever its log" not ip_loop 1 "installer-test: 80 passed, 0 failed"
+sed 's/ && ran_all "[^"]*"; then/; then/' scripts/installer-test.sh >/tmp/ip.sh
+check "installer parts guard: without the log read, an empty log passes" ip_loop 0 "" /tmp/ip.sh

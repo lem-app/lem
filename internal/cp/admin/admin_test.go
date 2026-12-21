@@ -385,7 +385,7 @@ func TestApprovalOfADisallowedUserCannotBeConfirmed(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	c := cptest.Claimed(t, b, h.NewEngine("192.0.2.10"), nil)
+	c := cptest.Claimed(t, b, h.NewEngine("192.0.2.10"))
 	h.MustAdmin("disallow", "idp", h.IdP.Issuer(), cptest.Alice.Subject)
 	if _, resp := c.Finish(t); resp.Status == http.StatusOK || resp.Error() != "access_denied" {
 		t.Fatalf("a disallowed approver's enrollment was confirmed: %d %s", resp.Status, resp.Body)

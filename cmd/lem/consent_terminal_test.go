@@ -28,7 +28,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -372,8 +371,7 @@ func newFakeEnrollCP(t *testing.T) *fakeEnrollCP {
 		}
 		pub, _ := protocol.DecodeBase64URL(start.DevicePub)
 		keys := append(append([]byte(nil), pub...), 0, 0, 0, 0, 0, 0)
-		d := devicetest.New()
-		rep, err := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, protocol.LinkEnrol{MachineID: "m1", KeyVersion: 1, Owner: "u1", Tenant: "t1"})
+		rep, err := k.EnrolReply(keys, "Firefox on Linux", protocol.LinkEnrol{MachineID: "m1", KeyVersion: 1, Owner: "u1", Tenant: "t1"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -479,7 +477,7 @@ func TestTheLinkGoesOnlyToTheTerminal(t *testing.T) {
 	if strings.Contains(out+stderr, "#k=") {
 		t.Fatalf("the link left the terminal:\n%s\n%s", out, stderr)
 	}
-	if !strings.Contains(out, "Added to Lem by Firefox on Linux (") || !strings.Contains(out, "account a@example.com, as the service reports it.") ||
+	if !strings.Contains(out, "Added to Lem by Firefox on Linux, account") || !strings.Contains(out, "account a@example.com, as the service reports it.") ||
 		!strings.Contains(out, "lem uninstall --purge-state") {
 		t.Fatalf("who added it: %q", out)
 	}
@@ -537,7 +535,7 @@ func TestALineNeedsNoTerminal(t *testing.T) {
 	}
 	t.Setenv(tokenEnv, tok)
 	code, out, stderr := lemEnrollOn(t, strings.NewReader(""), noTTY, "--cp", cp.srv.URL)
-	if code != 0 || cp.start.Shown || !strings.Contains(out, "Added to Lem by Firefox on Linux (") {
+	if code != 0 || cp.start.Shown || !strings.Contains(out, "Added to Lem by Firefox on Linux, account") {
 		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err != nil {

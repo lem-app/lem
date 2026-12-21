@@ -44,7 +44,7 @@ uw_reset && uw_stale cut
 check "undone work refuses: a branch squashed onto a main three merges on" uw_refused
 uw_says() {
   local s
-  for s in "#1 from" "#2 from" "#3 from" "    new1.txt" "    b.txt" "git switch -c redo" "git revert -m 1"; do
+  for s in "#1 from" "#2 from" "#3 from" "    new1.txt" "    b.txt" "git switch -c redo" "git revert -m 1" "    This reverts commit "; do
     grep -qF -- "$s" /tmp/uw.out || return 1
   done
 }
@@ -56,6 +56,11 @@ uw_cure() { # the command it prints, run
     uw && [ "$(cat "$UW/a.txt")" = "a: three" ] && [ -f "$UW/new1.txt" ] && [ "$(cat "$UW/feat.txt")" = mine ]
 }
 check "undone work: the command it prints gives the branch back with the merged work and its own" uw_cure
+uw_reset && uw_stale cut
+uw_said() { # the lines it prints for a rollback that is meant, in a commit message
+  uw_refused && uw_git commit -q --amend -m "feat: back to the base" -m "$(sed -n 's/^    \(This reverts commit .*\)/\1/p' /tmp/uw.out)" && uw
+}
+check "undone work: the lines it prints for a rollback that is meant are accepted" uw_said
 uw_reset && uw_stale 'main^1'
 check "undone work refuses: a main one merge on" uw_refused
 uw_reset && uw_git switch -q -c feat cut && uw_put feat.txt mine && uw_put b.txt "b: mine" && uw_commit &&
@@ -102,6 +107,12 @@ uw_lib_gone() { # a directory whose newest file came with the newest merge, dele
 }
 uw_lib_gone
 uw_pass "a deletion of the directory the newest pull request added a file to, beside other work"
+uw_renamed() { # all the newest merge added, renamed and edited beside other work
+  uw_reset && uw_git switch -q main && uw_merge 4 only.txt "$(seq 30)" &&
+    uw_git switch -q -c feat main && uw_git mv only.txt moved.txt && uw_put moved.txt "$(seq 31)" && uw_put feat.txt mine && uw_commit
+}
+uw_renamed
+uw_pass "a rename of the file the newest pull request added, beside other work"
 uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD
 uw_pass "git revert of the newest merge"
 uw_put feat.txt mine && uw_git add -A && uw_git commit -q --amend --no-edit
@@ -128,7 +139,9 @@ uw_mutant "the verdict" 's/^  fail=1$/  :/' passes
 uw_reset && uw_git switch -q -c feat main && uw_git rm -q new3.txt && uw_put feat.txt mine && uw_commit
 uw_mutant "a file kept" "s/^    if grep -q '^kept' .*/    :/" refused
 uw_lib_gone
-uw_mutant "a file gone with its directory" 's/ || (f in added \&\& with_its_directory(f))//' refused
+uw_mutant "a file gone with its directory" 's/ || with_its_directory(f)//' refused
+uw_renamed
+uw_mutant "a file renamed" 's/f in renamed || //' refused
 uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD && uw_git commit -q --amend -m "drop it"
 uw_mutant "the undoing alone" "/^  grep -q '^own' /d" refused
 uw_reset && uw_git switch -q -c feat main && uw_git revert --no-edit -m 1 HEAD && uw_put feat.txt mine && uw_git add -A && uw_git commit -q --amend --no-edit

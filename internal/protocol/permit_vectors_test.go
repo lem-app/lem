@@ -76,8 +76,6 @@ type testHost struct {
 	policy *fakePolicy
 	res    map[Ref]bool
 	shares *fakeShares
-	dev    *testDevice
-	ctr    *memCounters
 	// The machine's own clock, which an operation's not_after is checked against.
 	wall time.Time
 }
@@ -90,8 +88,6 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		policy: &fakePolicy{max: ctx.PolicyEpochMax, revoked: map[string]bool{}},
 		res:    map[Ref]bool{},
 		shares: &fakeShares{m: map[string]Share{}},
-		dev:    newTestDevice(),
-		ctr:    newMemCounters(),
 		wall:   time.Unix(ctx.CPNow, 0),
 	}
 	for _, id := range ctx.Revoked {
@@ -108,11 +104,9 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		Policy:      h.policy,
 		Resources:   func(r Ref) bool { return h.res[r] },
 		Shares:      h.shares,
-		Devices:     h.dev,
 		Clock:       h.clock,
 		Secret:      testSecret,
 		SecretEpoch: 1,
-		Counters:    h.ctr,
 		Wall:        func() time.Time { return h.wall },
 	})
 	if err != nil {
@@ -190,7 +184,7 @@ func runConnection(t *testing.T, h *testHost, c permitCase) {
 	if _, live := l.Grant(); live {
 		t.Errorf("%s: lease grants before the handshake", c.ID)
 	}
-	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert)), proofFor(l)); err != nil {
+	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert))); err != nil {
 		t.Errorf("%s: answer: %v", c.ID, err)
 	}
 	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {

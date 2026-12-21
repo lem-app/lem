@@ -93,9 +93,6 @@ func (w *appWorld) needs(t *testing.T, steps ...string) {
 }
 
 func TestSharingApps(t *testing.T) {
-	// Every step needs a share to be active, which a machine refuses while guests hold no
-	// browser key; TestGuestIsRefused shows the refusal.
-	t.Skip(guestsRefused)
 	if os.Getenv("LEM_E2E_BUNDLE") != "" {
 		t.Skip("the bundle's world runs with sharing off")
 	}
@@ -1202,7 +1199,7 @@ func (w *appWorld) restartEngineB(t *testing.T, old bool) {
 	}
 	from := len(top.Log("b-engine.log"))
 	top.Ask(t, "restart b-engine", 2*time.Minute)
-	want := "lem (control versions 1 to 4)"
+	want := "lem (this checkout's engine)"
 	if old {
 		want = "lem-proto3 (control versions 1 to 3)"
 	}

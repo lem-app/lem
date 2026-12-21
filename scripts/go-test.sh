@@ -265,6 +265,9 @@ sweep_networks
 create_network
 echo "==> network $NETWORK $SUBNET"
 
+# The test containers run with --init: a shell that is process 1 ignores a
+# TERM, so a killed run would go on to its last test before it ended.
+
 # gofmt over every tracked Go file, the e2e and runtime harnesses' too, which
 # the image does not hold: they go in as a tar stream. --gofmt sends back the
 # files it rewrote. Every run but the race passes checks: those run beside a
@@ -309,8 +312,6 @@ if [ "$RACE" = cp ] || [ "$RACE" = engine ] || [ "$RACE" = holder ]; then
     engine) RACE_PKGS="$RACE_ENGINE" RACE_EXCLUDE="$RACE_HOLDER" ;;
     holder) RACE_PKGS="$RACE_HOLDER" ;;
   esac
-  # --init: a shell that is process 1 ignores a TERM, so a killed run would
-  # go on to its last test before it ended.
   docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
@@ -377,7 +378,7 @@ if [ "$SELECT" = 1 ]; then
   # -count=1: the test cache cannot see inputs read outside the test process,
   # such as the JavaScript node runs for TestGoAndJSAgree.
   [ "$PKGS" = 1 ] || set -- "$@" ./...
-  docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+  docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
     --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
     --network "$NETWORK" \
     --security-opt no-new-privileges \
@@ -394,7 +395,7 @@ fi
 
 # The test-key pass keeps its own arguments: a `-tags` there would replace
 # lem_testkeys.
-docker run --rm --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
+docker run --rm --init --name "$CONTAINER" --label "$LEM_LABEL=go-test" \
   --label "$LEM_CHECKOUT_LABEL=$LEM_CHECKOUT" \
   --network "$NETWORK" \
   --security-opt no-new-privileges \
