@@ -38,14 +38,14 @@ const (
 	VersionUpdate = 6
 	// agent_view: whether the owner's account has the agent view.
 	VersionAgentView = 7
-	// The device proof on connection.answer. An engine admits no connection without it, so a
-	// session below this version carries none.
-	VersionDeviceProof = 8
-	// Operations sealed and proven by a browser on the roster, replies sealed and signed by the
-	// machine. An engine runs no operation without the proof, so a session below this version is
-	// sent none.
-	VersionOperate = 9
-	MaxVersion     = VersionOperate
+	// 8 and 9 are retired: no engine or control plane offers them. They made each operation and
+	// connection wait on a browser key that every machine had to approve first.
+	//
+	// Operations sealed under the machine's secret and answered with sealed replies the machine
+	// signs. An engine at this version runs no operation in the clear but the control plane's own
+	// share.grant, so a session below it gets clear documents, and only machine.update.
+	VersionSealed = 10
+	MaxVersion    = VersionSealed
 )
 
 const (
@@ -107,7 +107,7 @@ func init() {
 		v    any
 	}{
 		{"connection.open", ConnectionOpen{}}, {"connection.offer", ConnectionOffer{}},
-		{"connection.answer", BrowserConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
+		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
 		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"heartbeat", Heartbeat{}},
@@ -124,10 +124,10 @@ func init() {
 		{"enrollment.start.request", EnrollmentStartRequest{}}, {"enrollment.start.response", EnrollmentStartResponse{}},
 		{"enrollment.reply.request", EnrollmentReplyRequest{}},
 		{"enrollment.confirm.request", EnrollmentConfirmRequest{}}, {"enrollment.confirm.response", EnrollmentConfirmResponse{}},
-		{"link.open.request", LinkOpenRequest{}}, {"link.hello.request", LinkHelloRequest{}},
+		{"link.open.request", LinkOpenRequest{}},
 		{"link.claim.request", LinkClaimRequest{}}, {"link.claim.response", LinkClaimResponse{}},
 		{"link.hello.response", LinkHelloResponse{}}, {"link.reply.request", LinkReplyRequest{}},
-		{"link.reply.poll.request", LinkReplyPollRequest{}}, {"link.reply.response", LinkReplyResponse{}},
+		{"link.reply.response", LinkReplyResponse{}},
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
 		{"secret.create.request", SecretCreateRequest{}}, {"secret.create.response", SecretCreateResponse{}},
@@ -337,14 +337,11 @@ func (*EnrollmentStartResponse) UnmarshalJSON([]byte) error    { return ErrUseDe
 func (*EnrollmentReplyRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*EnrollmentConfirmRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*EnrollmentConfirmResponse) UnmarshalJSON([]byte) error  { return ErrUseDecode }
-func (*BrowserConnectionAnswer) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*LinkOpenRequest) UnmarshalJSON([]byte) error            { return ErrUseDecode }
 func (*LinkClaimRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*LinkClaimResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
-func (*LinkHelloRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
 func (*LinkHelloResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*LinkReplyRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
-func (*LinkReplyPollRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*LinkReplyResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*ConnectionCreateRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }

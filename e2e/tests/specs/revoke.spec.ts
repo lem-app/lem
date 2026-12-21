@@ -87,7 +87,7 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   const staleMe = await me(sp);
   const refused = await sp.request.post(`${D}/v1/links`, {
     headers: { Origin: D, 'Lem-User': staleMe.user.id },
-    data: { rid: randomBytes(16).toString('base64url'), enrol: true },
+    data: { rid: randomBytes(16).toString('base64url') },
   });
   expect(refused.status(), 'a line past the window was not refused').toBe(401);
   expect(((await refused.json()) as { code: string }).code).toBe('reauth_required');

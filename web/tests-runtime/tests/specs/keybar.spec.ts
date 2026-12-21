@@ -748,7 +748,6 @@ test.describe('key bar, a view', () => {
   });
 
   test("a view shows no key bar: the grid tapped, the keyboard's room taken", async ({ page }) => {
-    test.fixme(true, 'guests are refused until sharing works with browser keys');
     const { f } = await viewShell(page);
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(600);
@@ -757,7 +756,6 @@ test.describe('key bar, a view', () => {
   });
 
   test("a view sends nothing but tag 6 for the bar's keys: its buttons pressed, its keydowns synthesized", async ({ page }) => {
-    test.fixme(true, 'guests are refused until sharing works with browser keys');
     const { f } = await viewShell(page);
     await keyboardUp(page, PHONE);
     const t0 = Date.now();
@@ -802,7 +800,6 @@ test.describe('key bar, a view', () => {
   });
 
   test('back from a view: the bar shows above the keyboard again, over a grid that fills the box above it (no letterbox, no scale)', async ({ page }) => {
-    test.fixme(true, 'guests are refused until sharing works with browser keys');
     const { f, v } = await viewShell(page);
     await keyboardUp(page, PHONE);
     await page.waitForTimeout(400);

@@ -8,8 +8,6 @@ import type { MachineNotice } from '@/api/types';
 import { useAgentViewOn, useLem, useLoad } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
 import { BrowserNotifications } from '@/components/BrowserNotifications';
-import { AddBrowserButton } from '@/components/dialogs/BrowserDialogs';
-import { useFingerprint } from '@/components/dialogs/LinkMachineDialog';
 import { PageHeader } from '@/components/brand';
 import { PushNotifications } from '@/components/PushNotifications';
 import { RelayUsage, useRelayUsage } from '@/components/RelayUsage';
@@ -61,9 +59,7 @@ function Loading({ label }: { label: string }) {
 }
 
 export function SettingsPage() {
-  const { api, cfg, session, signOut, signOutEverywhere, workspace } = useLem();
-  const device = workspace.device ?? null;
-  const fingerprint = useFingerprint(device);
+  const { api, cfg, session, signOut, signOutEverywhere } = useLem();
   const agentView = useAgentViewOn();
   const [list, reloadList] = useLoad(() => api.sessions(), 'sessions');
   const relay = useRelayUsage();
@@ -174,27 +170,6 @@ export function SettingsPage() {
           </Card>
         )}
       </Section>
-
-      {device !== null && (
-        <Section
-          title="Browsers"
-          description="Browsers that can open your machines."
-          action={<AddBrowserButton />}
-        >
-          <Card className="p-5">
-            <p className="text-sm" data-testid="settings-this-browser">
-              <span className="text-muted-foreground">This browser: </span>
-              <span className="font-medium">{device.name}</span>
-              {fingerprint !== null && (
-                <>
-                  {' · '}
-                  <span className="font-mono">{fingerprint}</span>
-                </>
-              )}
-            </p>
-          </Card>
-        </Section>
-      )}
 
       <Section title="Terminal">
         <Card className="p-5">

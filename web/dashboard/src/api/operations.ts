@@ -3,64 +3,73 @@
 
 // The CP keeps no result and the engine drops one produced while its control session is down,
 // so the request is sent again, the very same body, under the same key until the final result:
-// one seal, one proof and one counter for the operation, and the engine answers a request it
-// finished with the answer it gave, so the operation runs once. A retry after an approval is a
-// new document with a new key.
+// one seal for the operation, and the engine answers a request it finished with the answer it
+// gave, so the operation runs once. A retry after an approval is a new document with a new key.
 //
-// The control plane relays the request and its answer and can read or make neither: the document is
-// sealed under the machine's secret, which this browser asked of the machine itself, and an answer
-// counts only when the pinned machine key signed it for this very request and this very proof.
-// Anything else, a refusal in the clear above all, is not an answer: the page keeps waiting, and
-// what the control plane says ends it only as "nothing was sent", when this page sent nothing, or
-// as "it may or may not have run", never as an outcome. The
+// The relay sees neither the document nor its answer: the document is sealed under the machine's
+// secret, which this page asked of the machine itself, and an answer counts only when the machine
+// key signed it for this very request. Anything else, a refusal in the clear above all, is not an
+// answer: the page keeps waiting, and what the control plane says ends it only as "nothing was
+// sent", when this page sent nothing, or as "it may or may not have run", never as an outcome. The
 // document carries the time after which the machine runs it no more, so a request the relay holds
 // back does not run after the page stopped waiting for it.
+//
+// An engine too old to seal takes one operation, machine.update, in the clear, so that it can be
+// updated from here at all.
 
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { parseStrictJSON, validateType } from '@lem/runtime/lem-wire.js';
-import type { HeldSecret, MachinePin, OperationProof } from '@/device/device';
 import {
   opKeys,
   openReply,
   openSecret,
-  openSecretBehind,
   requestHash,
   sealRequest,
   secretKeyPair,
   type OpBinding,
-  type ReplyTo,
   type SecretBinding,
-} from '@/device/operate';
+} from '@/machine/operate';
 import { opKey } from '@/lib/ids';
 import { ProblemError, type Api } from './client';
 import type { Signaling, OperationResult, SecretResult } from './signaling';
-import type { OpError, OperationCreateRequest, OperationDoc, OperationReply, Target } from './types';
-import { encodeOperation, SCHEMA } from './wire';
+import type { HostKey, OpError, OperationCreateRequest, OperationDoc, OperationReply, Target } from './types';
+import { encodeClearUpdate, encodeOperation, SCHEMA } from './wire';
 
 export type OperationOutcome =
   { ok: true; target?: Target; discovery?: unknown } | { ok: false; error: OpError };
 
-// What an operation needs of this browser: the machine's pin, the machine's secret as this browser
-// holds it, and proofs by this browser's key.
-export interface OperationDevice {
-  pin(machineId: string): Promise<MachinePin | null>;
-  proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof>;
-  proveSecret(b: SecretBinding, epk: Uint8Array): Promise<OperationProof>;
-  secret(machineId: string): Promise<HeldSecret | null>;
-  keepSecret(machineId: string, s: HeldSecret): Promise<void>;
-  dropSecret(machineId: string): Promise<void>;
-  // Only ever with a count the machine signed.
-  countPast(machineId: string, n: number): Promise<void>;
+// The machine's secret as the machine handed it to this page, and the machine key that signed it:
+// a key nothing can export, kept in this page's memory only.
+export interface HeldSecret {
+  key: CryptoKey;
+  epoch: number;
+  pub: Uint8Array;
+  keyVersion: number;
+}
+
+export class MachineSecrets {
+  private readonly held = new Map<string, HeldSecret>();
+
+  get(machineId: string): HeldSecret | null {
+    return this.held.get(machineId) ?? null;
+  }
+
+  keep(machineId: string, s: HeldSecret): void {
+    this.held.set(machineId, s);
+  }
+
+  drop(machineId: string): void {
+    this.held.delete(machineId);
+  }
 }
 
 export interface Operator {
-  readonly device: OperationDevice | null;
+  readonly secrets: MachineSecrets;
   readonly cpOrigin: string;
 }
 
 // Fixed words: a person can act on each.
 export const OPERATION_TEXT = {
-  unlinked: 'Link this machine to this browser to manage it.',
   // Nothing was sent.
   outdated:
     'This machine runs an older Lem Engine. Nothing was changed: update Lem Engine on it, then try again.',
@@ -145,21 +154,30 @@ const TIMERS: Timers = {
   clear: (t) => clearTimeout(t as ReturnType<typeof setTimeout> | undefined),
 };
 
+// sealed null: the clear machine.update of an engine too old to seal.
 interface Prepared {
-  b: OpBinding;
-  pub: Uint8Array;
-  reply: CryptoKey;
-  rqh: Uint8Array;
-  to: ReplyTo;
+  sealed: { b: OpBinding; pub: Uint8Array; reply: CryptoKey; rqh: Uint8Array } | null;
   body: OperationCreateRequest;
 }
 
-// The answer, or null for anything the machine did not sign for this request, this proof and this
-// key.
+// The answer, or null for anything the machine did not sign for this request and this key.
 async function openAnswer(p: Prepared, key: string, m: OperationResult): Promise<OperationReply | null> {
+  if (p.sealed === null) {
+    // An engine too old to seal answers in the clear, as it always did.
+    if (m.sealed !== undefined || m.state === undefined) return null;
+    return {
+      key: m.key,
+      state: m.state,
+      ...(m.op_id === undefined ? {} : { op_id: m.op_id }),
+      ...(m.target === undefined ? {} : { target: m.target }),
+      ...(m.error === undefined ? {} : { error: m.error }),
+    };
+  }
+  if (m.sealed === undefined || m.sig === undefined) return null;
+  const s = p.sealed;
   let pt: Uint8Array | null;
   try {
-    pt = await openReply(p.b, p.pub, p.reply, p.rqh, p.to, decodeBase64Url(m.sealed), decodeBase64Url(m.sig));
+    pt = await openReply(s.b, s.pub, s.reply, s.rqh, decodeBase64Url(m.sealed), decodeBase64Url(m.sig));
   } catch {
     return null;
   }
@@ -208,13 +226,11 @@ export async function runOperation(
   { signal, timing = OPERATION_TIMING, now = Date.now, timers = TIMERS }: OperationOptions = {},
 ): Promise<OperationOutcome> {
   if (signal?.aborted) throw new Error('the operation was cancelled');
-  const maybe = operator.device;
-  if (maybe === null) throw new Error(OPERATION_TEXT.unlinked);
-  const device: OperationDevice = maybe;
+  const { secrets } = operator;
   const start = now();
   return new Promise<OperationOutcome>((resolve, reject) => {
-    // Set before anything is awaited: whatever holds the operation up, asking for the secret,
-    // sealing and proving included, the person hears of it by then.
+    // Set before anything is awaited: whatever holds the operation up, asking for the secret and
+    // sealing included, the person hears of it by then.
     let done = false;
     let open = false;
     let sending = false;
@@ -228,10 +244,13 @@ export async function runOperation(
     const offs: (() => void)[] = [];
     let answers: Promise<void> = Promise.resolve();
     let prepared: Prepared | null = null;
+    // The control plane said the engine is too old for a sealed machine.update: sent in the clear
+    // next, as a first sending.
+    let inClear = false;
     const deadline = timers.set(() => {
       if (posted) {
         // Perhaps a secret the machine replaced: the next operation asks the machine again.
-        void device.dropSecret(machineId).catch(() => {});
+        secrets.drop(machineId);
         finish(() => reject(new Error(OPERATION_TEXT.noAnswer)));
       } else finish(() => reject(new Error(OPERATION_TEXT.notSent)));
     }, timing.timeoutMs);
@@ -264,7 +283,11 @@ export async function runOperation(
     }
     function sent(): void {
       sending = false;
-      if (again) {
+      if (inClear && prepared !== null && prepared.sealed !== null) {
+        prepared = clearUpdate();
+        again = false;
+        resend(true);
+      } else if (again) {
         again = false;
         resend();
       } else wait();
@@ -278,6 +301,11 @@ export async function runOperation(
     function refused(e: unknown, first: boolean): void {
       if (!(e instanceof ProblemError)) return;
       const code = e.problem.code;
+      if (first && code === 'engine_outdated' && doc.kind === 'machine.update' && prepared?.sealed) {
+        inClear = true;
+        posted = false;
+        return;
+      }
       if (first || code === 'unauthenticated' || code === 'engine_outdated' || code === 'page_outdated')
         finish(() => reject(unsettled(e, posted)));
     }
@@ -306,38 +334,35 @@ export async function runOperation(
       offs.push(() => signal.removeEventListener('abort', abort));
     }
 
-    // The machine's secret, from the machine: a new key pair and proof per asking, sent again while
-    // no answer comes; an answer counts only for one of them, signed by the pinned machine key.
-    function askSecret(sb: SecretBinding, pub: Uint8Array): Promise<HeldSecret> {
-      return new Promise<HeldSecret>((resolveSecret) => {
+    // The machine's secret, from the machine: a new key pair per asking, sent again while no
+    // answer comes; an answer counts only for one of them, signed by the machine key the control
+    // plane named for that asking. Rejects with engine_outdated's refusal for an engine too old to
+    // seal.
+    function askSecret(): Promise<HeldSecret> {
+      return new Promise<HeldSecret>((resolveSecret, rejectSecret) => {
         const key = opKey();
-        const asked: { priv: CryptoKey; epk: Uint8Array; to: ReplyTo }[] = [];
+        const asked: { priv: CryptoKey; epk: Uint8Array; host: Promise<HostKey | null> }[] = [];
         let timer: unknown;
         let got = false;
-        let caughtUpSecret = false;
         offs.push(() => timers.clear(timer));
         offs.push(
           signaling.onSecret(key, (m: SecretResult) => {
             if (m.machine_id !== machineId || done || got) return;
             answers = answers.then(async () => {
               for (const a of asked) {
-                if ('ctr_max' in m) {
-                  // This browser's count went back: on the machine's signed word for this asking,
-                  // it counts past the machine's and asks again at once, once.
-                  const max = await openSecretBehind(sb, pub, a.epk, a.to, m.ctr_max, decodeBase64Url(m.sig));
-                  if (max === null || done || got || caughtUpSecret) continue;
-                  caughtUpSecret = true;
-                  await device.countPast(machineId, max);
-                  timers.clear(timer);
-                  void ask(false);
-                  return;
-                }
+                const host = await a.host;
+                if (host === null || done || got) continue;
+                const pub = decodeBase64Url(host.pub);
+                const sb: SecretBinding = {
+                  cpOrigin: operator.cpOrigin,
+                  machineId,
+                  keyVersion: host.key_version,
+                };
                 const k = await openSecret(
                   sb,
                   pub,
                   a.priv,
                   a.epk,
-                  a.to,
                   m.epoch,
                   decodeBase64Url(m.sealed),
                   decodeBase64Url(m.sig),
@@ -345,7 +370,7 @@ export async function runOperation(
                 if (k === null || done || got) continue;
                 got = true;
                 timers.clear(timer);
-                resolveSecret({ key: k, epoch: m.epoch });
+                resolveSecret({ key: k, epoch: m.epoch, pub, keyVersion: host.key_version });
                 return;
               }
             });
@@ -356,15 +381,21 @@ export async function runOperation(
           timer = timers.set(() => void ask(false), timing.resendMs);
           try {
             const { priv, epk } = await secretKeyPair();
-            const proof = await device.proveSecret(sb, epk);
             if (done || got) return;
-            asked.push({ priv, epk, to: { dk: decodeBase64Url(proof.dk), ctr: proof.ctr } });
-            await within(
-              api.createSecret({ machine_id: machineId, key, epk: encodeBase64Url(epk), ...proof }),
+            const sent = within(
+              api.createSecret({ machine_id: machineId, key, epk: encodeBase64Url(epk) }),
               timing.resendMs,
               timers,
             );
+            // An asking the control plane did not take names no key: nothing answers for it.
+            asked.push({ priv, epk, host: sent.then((r) => r.host_key).catch(() => null) });
+            await sent;
           } catch (e) {
+            if (first && e instanceof ProblemError && e.problem.code === 'engine_outdated') {
+              timers.clear(timer);
+              rejectSecret(e);
+              return;
+            }
             refused(e, first);
           }
         }
@@ -372,50 +403,44 @@ export async function runOperation(
       });
     }
 
+    function clearUpdate(): Prepared {
+      if (doc.kind !== 'machine.update') throw new Error('only machine.update goes in the clear');
+      return {
+        sealed: null,
+        body: { machine_id: machineId, key: doc.key, request: encodeBase64Url(encodeClearUpdate(doc)) },
+      };
+    }
+
     async function prepare(): Promise<Prepared> {
-      const pin = await device.pin(machineId);
-      if (pin === null) throw new Error(OPERATION_TEXT.unlinked);
-      const sb: SecretBinding = { cpOrigin: operator.cpOrigin, machineId, keyVersion: pin.key_version };
-      const pub = decodeBase64Url(pin.pub);
-      let held = await device.secret(machineId);
+      let held = secrets.get(machineId);
       if (held === null) {
-        held = await askSecret(sb, pub);
+        try {
+          held = await askSecret();
+        } catch (e) {
+          // Only machine.update goes to an engine too old to seal, in the clear as it always did.
+          if (!(e instanceof ProblemError)) throw e;
+          if (doc.kind !== 'machine.update') throw unsettled(e, false);
+          return clearUpdate();
+        }
         if (done) throw new Error('ended');
-        await device.keepSecret(machineId, held);
+        secrets.keep(machineId, held);
       }
-      const b: OpBinding = { ...sb, epoch: held.epoch };
+      const b: OpBinding = {
+        cpOrigin: operator.cpOrigin,
+        machineId,
+        keyVersion: held.keyVersion,
+        epoch: held.epoch,
+      };
       const keys = await opKeys(held.key, b);
       const request = await sealRequest(
         keys.args,
         encodeOperation(doc, start + timing.timeoutMs + NOT_AFTER_SLACK_MS),
       );
       const rqh = await requestHash(request);
-      if (done) throw new Error('ended');
-      const proof = await device.proveOperation(b, rqh);
       return {
-        b,
-        pub,
-        reply: keys.reply,
-        rqh,
-        to: { dk: decodeBase64Url(proof.dk), ctr: proof.ctr },
-        body: { machine_id: machineId, key: doc.key, request: encodeBase64Url(request), ...proof },
+        sealed: { b, pub: held.pub, reply: keys.reply, rqh },
+        body: { machine_id: machineId, key: doc.key, request: encodeBase64Url(request) },
       };
-    }
-
-    // This browser's count went back (a profile restored from a backup): the machine said so,
-    // signed for this request and proof, and ran nothing. Counted past the machine's count, the
-    // same document goes once more under a new proof; the machine runs one document under one
-    // key once, whichever sending reaches it. Told again, the page keeps waiting.
-    let caughtUp = false;
-    async function behind(r: OperationReply): Promise<void> {
-      if (caughtUp || r.ctr_max === undefined) return;
-      caughtUp = true;
-      await device.countPast(machineId, r.ctr_max);
-      const p = await prepare();
-      if (done) return;
-      prepared = p;
-      quietMs = timing.resendMs;
-      resend();
     }
 
     function begin(p: Prepared): void {
@@ -430,10 +455,6 @@ export async function runOperation(
             if (at === null) return;
             const r = await openAnswer(at, doc.key, m);
             if (r === null || done) return;
-            if (r.state === 'failed' && r.error?.code === 'counter_behind') {
-              await behind(r).catch(fail);
-              return;
-            }
             onProgress?.(r.state);
             if (r.state === 'succeeded')
               finish(() =>

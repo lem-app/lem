@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// The meeting point for linking a machine to a browser: two opaque messages, one each way, kept
+// The meeting point for adding a machine from a browser: two opaque messages, one each way, kept
 // in memory for ten minutes. Both are authenticated and sealed with a secret that travels only
 // from the browser's screen to the machine's terminal, so nothing here can read or forge them;
 // the worst this relay can do is lose one.
@@ -16,14 +16,13 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/httpx"
 	"github.com/lem-app/lem/internal/cp/ratelimit"
-	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
 const (
 	TTL            = 10 * time.Minute
 	MaxOpenPerUser = 4
-	// The unauthenticated side, per source network: a hello and a poll a second for a few
+	// The unauthenticated side, per source network: a start and a poll a second for a few
 	// ceremonies at once, and no more.
 	EnginePerNetPerMinute = 300
 	OpensPerUserPerHour   = 60
@@ -133,7 +132,7 @@ func (h *Handlers) Open(w http.ResponseWriter, r *http.Request, p auth.Principal
 	rid := req.RID
 	// An install line gives a machine to this account: the sign-in must be recent, as for any
 	// other way of adding one.
-	if req.Enrol && !h.fresh(p) {
+	if !h.fresh(p) {
 		httpx.Problem(w, "reauth_required")
 		return
 	}
@@ -153,7 +152,7 @@ func (h *Handlers) Open(w http.ResponseWriter, r *http.Request, p auth.Principal
 		httpx.Problem(w, "limit_reached")
 		return
 	}
-	h.meetings[rid] = &meeting{user: p.User.ID, expires: now.Add(TTL), enrol: req.Enrol}
+	h.meetings[rid] = &meeting{user: p.User.ID, expires: now.Add(TTL), enrol: true}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -164,58 +163,6 @@ func (h *Handlers) engineAllowed(w http.ResponseWriter, r *http.Request, now tim
 		return false
 	}
 	return true
-}
-
-// POST /v1/link/hello. No credential: whoever holds the token may speak first, and what it says
-// is believed by the browser only if it proves it holds the token's secret.
-func (h *Handlers) Hello(w http.ResponseWriter, r *http.Request) {
-	now := h.now()
-	if !h.engineAllowed(w, r, now) {
-		return
-	}
-	v, ok := httpx.DecodeLimit(w, r, "link.hello.request", maxBody)
-	if !ok {
-		return
-	}
-	req := v.(*wire.LinkHelloRequest)
-	// A browser speaks on its own route, signed in.
-	if req.Kind != protocol.LinkKindMachine {
-		httpx.NotFound(w)
-		return
-	}
-	h.hello(w, req, "", now)
-}
-
-// POST /v1/links/{rid}/hello. A browser being added to the account: signed in as the user who
-// opened rid, on top of holding the token, which is what the other browser believes.
-func (h *Handlers) BrowserHello(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	v, ok := httpx.DecodeLimit(w, r, "link.hello.request", maxBody)
-	if !ok {
-		return
-	}
-	req := v.(*wire.LinkHelloRequest)
-	if req.Kind != protocol.LinkKindBrowser || req.RID != r.PathValue("rid") {
-		httpx.NotFound(w)
-		return
-	}
-	h.hello(w, req, p.User.ID, h.now())
-}
-
-// user is empty for a machine, which has no session.
-func (h *Handlers) hello(w http.ResponseWriter, req *wire.LinkHelloRequest, user string, now time.Time) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	m := h.live(req.RID, now)
-	switch {
-	// A machine being added speaks first in its enrollment's start, never here.
-	case m == nil || m.machine() || (user != "" && m.user != user):
-		httpx.NotFound(w)
-	case m.hello != nil:
-		httpx.Problem(w, "conflict")
-	default:
-		m.hello = &wire.LinkHelloResponse{Kind: req.Kind, Keys: req.Keys, MAC: req.MAC, Sealed: req.Sealed}
-		w.WriteHeader(http.StatusNoContent)
-	}
 }
 
 // GET /v1/links/{rid}. Only the user who opened rid: for anyone else it does not exist.
@@ -257,61 +204,6 @@ func (h *Handlers) Reply(w http.ResponseWriter, r *http.Request, p auth.Principa
 		m.reply = &wire.LinkReplyResponse{MAC: req.MAC, Sealed: req.Sealed}
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// GET /v1/links/{rid}/reply. The browser being added asks for the reply to its hello: 204 until
-// there is one. Given once, to a session of the user who opened rid, and rid is forgotten with it.
-func (h *Handlers) BrowserReplyFor(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	rid := r.PathValue("rid")
-	h.mu.Lock()
-	m := h.live(rid, h.now())
-	if m == nil || m.user != p.User.ID || m.hello == nil || m.hello.Kind != protocol.LinkKindBrowser {
-		h.mu.Unlock()
-		httpx.NotFound(w)
-		return
-	}
-	reply := m.reply
-	if reply != nil {
-		delete(h.meetings, rid)
-	}
-	h.mu.Unlock()
-	if reply == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	httpx.Reply(w, r, http.StatusOK, "link.reply.response", reply)
-}
-
-// POST /v1/link/reply. Given once, and rid is forgotten with it.
-func (h *Handlers) ReplyFor(w http.ResponseWriter, r *http.Request) {
-	now := h.now()
-	if !h.engineAllowed(w, r, now) {
-		return
-	}
-	v, ok := httpx.Decode(w, r, "link.reply.poll.request")
-	if !ok {
-		return
-	}
-	rid := v.(*wire.LinkReplyPollRequest).RID
-	h.mu.Lock()
-	m := h.live(rid, now)
-	// A reply to a browser is for that browser's session, not for whoever knows rid; one to a
-	// machine being added, for the holder of that enrollment's credential.
-	if m == nil || m.machine() || (m.hello != nil && m.hello.Kind != protocol.LinkKindMachine) {
-		h.mu.Unlock()
-		httpx.NotFound(w)
-		return
-	}
-	reply := m.reply
-	if reply != nil {
-		delete(h.meetings, rid)
-	}
-	h.mu.Unlock()
-	if reply == nil {
-		httpx.Problem(w, "authorization_pending")
-		return
-	}
-	httpx.Reply(w, r, http.StatusOK, "link.reply.response", reply)
 }
 
 // EngineAllowed applies the per-network limit of the unauthenticated side.

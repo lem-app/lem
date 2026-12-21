@@ -13,7 +13,7 @@ import (
 
 // K_m, the machine's secret: what a browser seals an operation for this machine under and opens
 // its replies with, and which of the machine's secrets it is. It leaves the machine only sealed to
-// a browser on its roster that asked for it, so the control plane never holds it.
+// a key the owner's permit names, so the control plane never holds it.
 const SecretFile = "machine.secret"
 
 type secretFile struct {
@@ -21,32 +21,15 @@ type secretFile struct {
 	KM    string `json:"km"`
 }
 
-// Made once, under the roster's lock, so the engine and lem approve, which may both be first,
-// end up with the same one.
+// Made the first time the engine needs it, and kept: an engine updated from one that had none
+// makes it on its first start, with nothing asked of anyone.
 func (d *Dir) MachineSecret() (protocol.MachineSecret, uint32, error) {
-	unlock, err := d.LockTrust()
-	if err != nil {
-		return protocol.MachineSecret{}, 0, err
-	}
-	defer unlock()
 	s, epoch, err := d.readSecret()
 	if errors.Is(err, ErrNotExist) {
 		return d.newSecret(1)
 	}
 	return s, epoch, err
 }
-
-// A new secret with the next epoch, for a roster that replaces every browser: none of them can
-// seal for this machine again. The caller holds the roster's lock.
-func (d *Dir) ReplaceMachineSecret() (uint32, error) {
-	_, epoch, err := d.readSecret()
-	if err != nil && !errors.Is(err, ErrNotExist) {
-		return 0, err
-	}
-	_, next, err := d.newSecret(epoch + 1)
-	return next, err
-}
-
 func (d *Dir) readSecret() (protocol.MachineSecret, uint32, error) {
 	b, err := d.ReadFile(SecretFile, 256)
 	if err != nil {
@@ -76,54 +59,4 @@ func (d *Dir) newSecret(epoch uint32) (protocol.MachineSecret, uint32, error) {
 		return protocol.MachineSecret{}, 0, err
 	}
 	return s, epoch, nil
-}
-
-// Browser id's counter as the roster's file has it: zero for one that took none.
-func (d *Dir) CounterNow(machineID string, id protocol.DeviceID) (protocol.OpCounter, error) {
-	unlock, err := d.LockTrust()
-	if err != nil {
-		return protocol.OpCounter{}, err
-	}
-	defer unlock()
-	t, err := d.LoadTrust()
-	if err != nil {
-		return protocol.OpCounter{}, err
-	}
-	if t.MachineID != machineID {
-		return protocol.OpCounter{}, errors.New("devstate: the roster was pinned for another enrollment")
-	}
-	return t.Ctr[protocol.EncodeBase64URL(id[:])], nil
-}
-
-// Takes counter c of browser id on the roster's file, under its lock: true only when c was never
-// taken and is not below the window, and only once the file with c taken is on disk.
-func (d *Dir) TakeCounter(machineID string, id protocol.DeviceID, c uint64) (bool, error) {
-	unlock, err := d.LockTrust()
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
-	t, err := d.LoadTrust()
-	if err != nil {
-		return false, err
-	}
-	if t.MachineID != machineID {
-		return false, errors.New("devstate: the roster was pinned for another enrollment")
-	}
-	k := protocol.EncodeBase64URL(id[:])
-	if _, had := t.Ctr[k]; !had && len(t.Ctr) >= maxCounters {
-		return false, errors.New("devstate: no room for another browser's counter")
-	}
-	next, ok := t.Ctr[k].Take(c)
-	if !ok {
-		return false, nil
-	}
-	if t.Ctr == nil {
-		t.Ctr = map[string]protocol.OpCounter{}
-	}
-	t.Ctr[k] = next
-	if err := d.SaveTrust(t); err != nil {
-		return false, err
-	}
-	return true, nil
 }

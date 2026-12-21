@@ -24,7 +24,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -69,32 +68,7 @@ type verifierEnv struct {
 	kid    string
 	priv   ed25519.PrivateKey
 	now    time.Time
-	dev    *devicetest.Device
 	secret protocol.MachineSecret
-	ctr    *memCounters
-	next   uint64
-}
-
-// The counters a machine keeps on disk; a restart keeps the same ones.
-type memCounters struct {
-	mu sync.Mutex
-	m  map[protocol.DeviceID]protocol.OpCounter
-}
-
-func (c *memCounters) CounterNow(d protocol.DeviceID) protocol.OpCounter {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.m[d]
-}
-
-func (c *memCounters) TakeCounter(d protocol.DeviceID, n uint64) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next, ok := c.m[d].Take(n)
-	if ok {
-		c.m[d] = next
-	}
-	return ok
 }
 
 type monoClock struct{}
@@ -109,24 +83,23 @@ func newVerifier(t *testing.T, e *env) *verifierEnv {
 	_, priv, _ := ed25519.GenerateKey(nil)
 	var km protocol.MachineSecret
 	km[0] = 7
-	return newVerifierWithKey(t, e, &verifierEnv{kid: "k1", priv: priv, now: e.now(), dev: devicetest.New(), secret: km,
-		ctr: &memCounters{m: map[protocol.DeviceID]protocol.OpCounter{}}})
+	return newVerifierWithKey(t, e, &verifierEnv{kid: "k1", priv: priv, now: e.now(), secret: km})
 }
 
-// The same machine after a restart: its anchor, roster, secret and counters are the ones it kept.
+// The same machine after a restart: its anchor and secret are the ones it kept.
 func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
 	t.Helper()
 	anchors, _ := protocol.NewAnchorSet(map[string][]byte{old.kid: old.priv.Public().(ed25519.PublicKey)})
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Clock: monoClock{}, Devices: old.dev,
-		Secret: old.secret, SecretEpoch: 1, Counters: old.ctr,
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Clock: monoClock{},
+		Secret: old.secret, SecretEpoch: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true})
-	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now, dev: old.dev, secret: old.secret, ctr: old.ctr, next: old.next}
+	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now, secret: old.secret}
 }
 
 // The control plane's permit to relay request to this machine.
@@ -159,29 +132,11 @@ func (ve *verifierEnv) seal(t *testing.T, doc []byte) []byte {
 	return r
 }
 
-// The browser's proof for request, at its next counter.
-func (ve *verifierEnv) proof(t *testing.T, request []byte) protocol.OpEvidence {
-	t.Helper()
-	ve.next++
-	d := ve.dev
-	msg, err := protocol.OpProof{OpBinding: ve.v.Binding(), RequestHash: protocol.RequestHash(request), Device: d.ID,
-		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash, Counter: ve.next}.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig, err := protocol.SignP256(nil, d.Key, msg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return protocol.OpEvidence{DeviceEvidence: protocol.DeviceEvidence{Device: d.ID, Signature: sig, RosterSeq: d.Head.Seq,
-		RosterHead: d.Head.Hash}, Counter: ve.next}
-}
-
 // doc as the owner's browser sends it, sealed afresh, under a permit naming key.
 func (ve *verifierEnv) verify(t *testing.T, key string, doc []byte) (protocol.VerifiedOperation, error) {
 	t.Helper()
 	req := ve.seal(t, doc)
-	return ve.v.VerifyOperationRequest(ve.permit(t, randomID(), key, req, 0), req, ve.proof(t, req))
+	return ve.v.VerifyOperationRequest(ve.permit(t, randomID(), key, req, 0), req)
 }
 
 func TestVerifiedOperationRunsOnce(t *testing.T) {
@@ -201,7 +156,7 @@ func TestVerifiedOperationRunsOnce(t *testing.T) {
 	if o.State != resource.OpSucceeded {
 		t.Fatalf("verified request: %+v", o)
 	}
-	// A resend seals the same document again, under a new nonce and counter: the same operation.
+	// A resend seals the same document again, under a new nonce: the same operation.
 	vop2, err := ve.verify(t, "K", req)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +183,7 @@ func TestRevocationSurvivesRestart(t *testing.T) {
 	}
 	e.restart()
 	ve = newVerifierWithKey(t, e, ve)
-	_, err := ve.v.VerifyOperationRequest(p, req, ve.proof(t, req))
+	_, err := ve.v.VerifyOperationRequest(p, req)
 	var re *protocol.RejectError
 	if !errors.As(err, &re) || re.Reason != protocol.ReasonRevoked {
 		t.Fatalf("revoked permit after restart: %v", err)

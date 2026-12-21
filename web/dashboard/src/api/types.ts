@@ -59,8 +59,7 @@ export interface OpError {
     | 'too_large'
     | 'name_taken'
     | 'internal'
-    | 'expired'
-    | 'counter_behind';
+    | 'expired';
   message: string;
   retryable: boolean;
   listener?: { uid: number; user?: string } | 'none';
@@ -172,15 +171,22 @@ export interface TabResolveResponse {
 export interface ConnectionCreateResponse {
   cid: string;
   permit: string;
+  host_key: HostKey;
   ice_servers: IceServer[];
   relay?: 'exhausted' | 'unavailable';
   mode?: 'control' | 'view';
 }
 
-// The first message in the link ceremony, relayed as it came: a machine's, or a browser's being
-// added to the account's roster.
+// The machine's key as the control plane holds it: what a connection's offer and an operation's
+// answer are checked against.
+export interface HostKey {
+  pub: string;
+  key_version: number;
+}
+
+// The first message in the link ceremony, relayed as it came: the machine's.
 export interface LinkHello {
-  kind: 'machine' | 'browser';
+  kind: 'machine';
   keys: string;
   mac: string;
   sealed: string;
@@ -192,12 +198,6 @@ export interface LinkClaim {
   machine_id: string;
   key_version: number;
   alias: string;
-}
-
-// The reply to a browser's hello, relayed as the browser on the roster sent it.
-export interface LinkReply {
-  mac: string;
-  sealed: string;
 }
 
 export interface RelayPoolUsage {
@@ -215,12 +215,6 @@ export interface OperationCreateRequest {
   machine_id: string;
   key: string;
   request: string;
-  dk: string;
-  dp: string;
-  rs: number;
-  rh: string;
-  ctr: number;
-  rc?: string[];
 }
 
 // The plaintext of a sealed reply: the machine's one answer to one request.
@@ -231,30 +225,23 @@ export interface OperationReply {
   target?: Target;
   error?: OpError;
   discovery?: unknown;
-  // counter_behind: the machine's count for this browser, past which it counts from then on.
-  ctr_max?: number;
 }
 
 export interface OperationCreateResponse {
   key: string;
 }
 
-// A request for the machine's secret: epk, this browser's key for the one request; the proof as an
-// operation's, over that key.
+// A request for the machine's secret: epk, this page's key for the one request.
 export interface SecretCreateRequest {
   machine_id: string;
   key: string;
   epk: string;
-  dk: string;
-  dp: string;
-  rs: number;
-  rh: string;
-  ctr: number;
-  rc?: string[];
 }
 
+// host_key: what the machine's signed answer is checked against.
 export interface SecretCreateResponse {
   key: string;
+  host_key: HostKey;
 }
 
 export type ProblemCode =
@@ -556,7 +543,6 @@ export interface HttpBodies {
   'tab.resolve.response': TabResolveResponse;
   'link.hello.response': LinkHello;
   'link.claim.response': LinkClaim;
-  'link.reply.response': LinkReply;
   problem: Problem;
 }
 
@@ -566,17 +552,8 @@ interface Envelope {
 }
 
 export type SignalingIn = Envelope &
-  // rc: the roster the machine holds, first entry first; not under hp, and needs no trust.
   (
-    | {
-        type: 'connection.offer';
-        cid: string;
-        sdp: string;
-        hp: string;
-        rs?: number;
-        rh?: string;
-        rc?: string[];
-      }
+    | { type: 'connection.offer'; cid: string; sdp: string; hp: string }
     | { type: 'connection.ice'; cid: string; candidate: string }
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
@@ -588,15 +565,23 @@ export type SignalingIn = Envelope &
         type: 'operation.result';
         machine_id: string;
         key: string;
-        sealed: string;
-        sig: string;
+        // A sealed answer from the machine; the clear members only from an engine too old to seal,
+        // which takes machine.update alone.
+        sealed?: string;
+        sig?: string;
+        op_id?: string;
+        state?: OpState;
+        target?: Target;
+        error?: OpError;
       }
-    | ({
+    | {
         type: 'secret.result';
         machine_id: string;
         key: string;
+        sealed: string;
+        epoch: number;
         sig: string;
-      } & ({ sealed: string; epoch: number } | { ctr_max: number }))
+      }
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
@@ -606,19 +591,7 @@ export type SignalingOut =
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
-  // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts); rc: the roster
-  // entries the machine lacks; dg: from a resource's own tab, the delegation to the tab's key.
-  | {
-      type: 'connection.answer';
-      cid: string;
-      sdp: string;
-      dk: string;
-      dp: string;
-      rs: number;
-      rh: string;
-      rc?: string[];
-      dg?: string;
-    }
+  | { type: 'connection.answer'; cid: string; sdp: string }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
       type: 'connection.client_error';

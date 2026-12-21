@@ -22,12 +22,6 @@
       "ok": false
     },
     {
-      "id": "terminal.create-missing-not_after",
-      "name": "terminal.create",
-      "json": "{\"key\":\"opkey-1\",\"kind\":\"terminal.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"build\",\"cols\":80,\"rows\":24}}",
-      "ok": false
-    },
-    {
       "id": "terminal.create-missing-kind",
       "name": "terminal.create",
       "json": "{\"key\":\"opkey-1\",\"not_after\":1795800070000,\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"build\",\"cols\":80,\"rows\":24}}",
@@ -78,12 +72,6 @@
       "ok": false
     },
     {
-      "id": "terminal.stop-missing-not_after",
-      "name": "terminal.stop",
-      "json": "{\"key\":\"opkey-4\",\"kind\":\"terminal.stop\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{}}",
-      "ok": false
-    },
-    {
       "id": "terminal.stop-missing-kind",
       "name": "terminal.stop",
       "json": "{\"key\":\"opkey-4\",\"not_after\":1795800070000,\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{}}",
@@ -125,12 +113,6 @@
       "id": "app.create-missing-key",
       "name": "app.create",
       "json": "{\"not_after\":1795800070000,\"kind\":\"app.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"vite\",\"port\":5173}}",
-      "ok": false
-    },
-    {
-      "id": "app.create-missing-not_after",
-      "name": "app.create",
-      "json": "{\"key\":\"opkey-5\",\"kind\":\"app.create\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"label\":\"vite\",\"port\":5173}}",
       "ok": false
     },
     {
@@ -190,12 +172,6 @@
       "ok": false
     },
     {
-      "id": "app.discover-missing-not_after",
-      "name": "app.discover",
-      "json": "{\"key\":\"opkey-14\",\"kind\":\"app.discover\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
-      "ok": false
-    },
-    {
       "id": "app.discover-missing-kind",
       "name": "app.discover",
       "json": "{\"key\":\"opkey-14\",\"not_after\":1795800070000,\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{}}",
@@ -240,12 +216,6 @@
       "ok": false
     },
     {
-      "id": "machine.update-missing-not_after",
-      "name": "machine.update",
-      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"}}",
-      "ok": false
-    },
-    {
       "id": "machine.update-missing-kind",
       "name": "machine.update",
       "json": "{\"key\":\"opkey-15\",\"not_after\":1795800070000,\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2\"}}",
@@ -273,7 +243,7 @@
     {
       "id": "machine.update-candidate",
       "name": "machine.update",
-      "json": "{\"key\":\"opkey-15\",\"not_after\":1795800070000,\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2-rc.2\"}}",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"machine.update\",\"target\":{\"kind\":\"machine\",\"id\":\"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC\"},\"args\":{\"version\":\"0.2.2-rc.2\"}}",
       "ok": true,
       "note": "a release candidate: the engine starts it only over a candidate of the same version",
       "version": 6
@@ -295,12 +265,6 @@
       "id": "app.delete-missing-key",
       "name": "app.delete",
       "json": "{\"not_after\":1795800070000,\"kind\":\"app.delete\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{}}",
-      "ok": false
-    },
-    {
-      "id": "app.delete-missing-not_after",
-      "name": "app.delete",
-      "json": "{\"key\":\"opkey-8\",\"kind\":\"app.delete\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{}}",
       "ok": false
     },
     {
@@ -345,12 +309,6 @@
       "id": "terminal.rename-missing-key",
       "name": "terminal.rename",
       "json": "{\"not_after\":1795800070000,\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"}}",
-      "ok": false
-    },
-    {
-      "id": "terminal.rename-missing-not_after",
-      "name": "terminal.rename",
-      "json": "{\"key\":\"opkey-9\",\"kind\":\"terminal.rename\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"label\":\"build logs\"}}",
       "ok": false
     },
     {
@@ -404,12 +362,6 @@
       "ok": false
     },
     {
-      "id": "app.rename-missing-not_after",
-      "name": "app.rename",
-      "json": "{\"key\":\"opkey-11\",\"kind\":\"app.rename\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"}}",
-      "ok": false
-    },
-    {
       "id": "app.rename-missing-kind",
       "name": "app.rename",
       "json": "{\"key\":\"opkey-11\",\"not_after\":1795800070000,\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"label\":\"grafana\"}}",
@@ -454,12 +406,6 @@
       "ok": false
     },
     {
-      "id": "share.grant-missing-not_after",
-      "name": "share.grant",
-      "json": "{\"key\":\"opkey-12\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
-      "ok": false
-    },
-    {
       "id": "share.grant-missing-kind",
       "name": "share.grant",
       "json": "{\"key\":\"opkey-12\",\"not_after\":1795800070000,\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.typist\",\"not_after\":1795886410000,\"display\":\"Bob\"}}",
@@ -493,7 +439,7 @@
     {
       "id": "share.grant-at-v2",
       "name": "share.grant",
-      "json": "{\"key\":\"opkey-13\",\"not_after\":1795800070000,\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.viewer\",\"not_after\":1795886410000}}",
+      "json": "{\"key\":\"opkey-13\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"terminal\",\"id\":\"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9VS\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"terminal.viewer\",\"not_after\":1795886410000}}",
       "ok": true,
       "note": "a terminal grant on a version 2 session, as before",
       "version": 2
@@ -501,7 +447,7 @@
     {
       "id": "share.grant-app",
       "name": "share.grant",
-      "json": "{\"key\":\"opkey-15\",\"not_after\":1795800070000,\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000}}",
+      "json": "{\"key\":\"opkey-15\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000}}",
       "ok": true,
       "note": "an app, Can use: only on a version 4 session; no display",
       "version": 4
@@ -509,7 +455,7 @@
     {
       "id": "share.grant-app-repin",
       "name": "share.grant",
-      "json": "{\"key\":\"opkey-16\",\"not_after\":1795800070000,\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000,\"repin\":true}}",
+      "json": "{\"key\":\"opkey-16\",\"kind\":\"share.grant\",\"target\":{\"kind\":\"app\",\"id\":\"app_01JDX5Q0Z8K3M4N5P6R7S8T9VX\"},\"args\":{\"grant_id\":\"shr_01JDX5Q0Z8K3M4N5P6R7S8T9AP\",\"grantee\":{\"kind\":\"user\",\"sub\":\"u_01JDX5Q0Z8K3M4N5P6R7S8T9GB\"},\"role\":\"app.user\",\"not_after\":1796404810000,\"repin\":true}}",
       "ok": true,
       "note": "Continue sharing: the held share's own values, unchanged, with repin",
       "version": 4

@@ -12,7 +12,6 @@ import { forgetNotifications } from '@/runtime/notify';
 import { forgetPush } from '@/runtime/push';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { appOrigin, FRAMED_KEY, readOrigins, writeOrigins, type OriginEntry } from './origins';
-import { IdbDeviceStore, type DeviceStore } from '@/device/store';
 
 export const SESSION_CHANNEL = 'lem-session';
 export const FRAMES_LOCK = 'lem-frames';
@@ -394,26 +393,6 @@ export async function sendLogout(session: string | null): Promise<number | null>
   } catch {
     return null;
   }
-}
-
-// An origin of entry's user is cleared under the suffix that user's key was made with: the page's
-// is data its server put there. A user with no key in this browser has nothing kept: served, as
-// at a key's making. A key that holds no suffix (refused everywhere) clears nothing.
-export async function clearKeptOrigin(
-  entry: OriginEntry,
-  served: string,
-  port: string,
-  store: DeviceStore = new IdbDeviceStore(),
-): Promise<boolean> {
-  let suffix = served;
-  try {
-    const id = await store.identity(entry.user_id);
-    if (id !== null) suffix = id.suffix;
-  } catch {
-    // No IndexedDB in this browser: no key was ever kept in it.
-  }
-  if (suffix === '') return false;
-  return clearOriginInFrame(entry, suffix, port);
 }
 
 // Only `cleared` or `clear_failed` from exactly that window and origin count.

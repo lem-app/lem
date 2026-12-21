@@ -173,12 +173,10 @@ func (h *Hub) browserMessage(ctx context.Context, b *browserSession, v any) bool
 	case *wire.Heartbeat:
 	case *wire.ConnectionOpen:
 		h.open(b, m.CID)
-	case *wire.BrowserConnectionAnswer:
+	case *wire.ConnectionAnswer:
 		if c := h.mine(b, m.CID); c != nil && h.take(&c.answers, MaxSDPPerCID) {
 			if a := h.engine(c.machineID); a != nil {
-				// The browser's proof goes to the machine as it came: the machine checks it, and
-				// nothing here could make one.
-				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP, DK: m.DK, DP: m.DP, RS: &m.RS, RH: m.RH, RC: m.RC, DG: m.DG})
+				a.p.send(&wire.ConnectionAnswer{Envelope: env(), CID: m.CID, SDP: m.SDP})
 			}
 		}
 	case *wire.ConnectionICE:

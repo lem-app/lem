@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 // Enrolling a machine is the link ceremony with a browser of the account, and it ends with the
-// machine pinned to that browser's roster. Its secret comes either in the install line's token,
+// machine enrolled under the account that browser named. Its secret comes either in the install line's token,
 // which a browser made, or is made here and shown as a link for a browser to open. The person
 // carried it from one end to the other, so nothing is asked here: whoever held the line or
 // opened the link adds the machine, and the terminal names them and the way to undo it.
@@ -71,10 +71,9 @@ type Config struct {
 
 // Who added the machine, as the reply and the control plane say.
 type Result struct {
-	Enrollment  *devstate.Enrollment
-	Browser     string
-	Fingerprint string
-	Account     string
+	Enrollment *devstate.Enrollment
+	Browser    string
+	Account    string
 }
 
 const maxResponse = 256 << 10
@@ -182,10 +181,10 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	}
 	// From here on every value is the browser's own, authenticated with the secret.
 	in, err := link.OpenReply(hello.Keys, protocol.LinkReply{MAC: mac, Sealed: sealed})
-	if err != nil || in.Enrol == nil {
+	if err != nil {
 		return nil, ErrTampered
 	}
-	en := *in.Enrol
+	en := in.Enrol
 	msg, err := protocol.EnrollConfirm{
 		CPOrigin: c.CPOrigin, EnrollmentID: start.EnrollmentID, DevicePub: pub, EnrollChallenge: [32]byte(challenge),
 		Decision: protocol.DecisionAccept, TenantID: en.Tenant, OwnerUserID: en.Owner,
@@ -210,20 +209,6 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if name == "" {
 		name = "a browser"
 	}
-	// Pinned before the enrollment is written: an enrolled machine never runs without its roster.
-	unlock, err := c.Dir.LockTrust()
-	if err != nil {
-		return nil, err
-	}
-	// A new operation secret too: a browser of a roster that was here before must not read what
-	// this machine's browsers seal. Each browser of the new roster asks the machine for it.
-	if _, err = c.Dir.ReplaceMachineSecret(); err == nil {
-		err = c.Dir.SaveTrust(devstate.NewTrust(res.MachineID, in.Roster, map[protocol.DeviceID]string{in.Device: name}))
-	}
-	unlock()
-	if err != nil {
-		return nil, err
-	}
 	e := &devstate.Enrollment{
 		CPOrigin:        c.CPOrigin,
 		MachineID:       res.MachineID,
@@ -241,8 +226,7 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err := c.Dir.SaveEnrollment(e); err != nil {
 		return nil, err
 	}
-	return &Result{Enrollment: e, Browser: name, Fingerprint: in.Device.Fingerprint(),
-		Account: display.Sanitize(res.Account, 254)}, nil
+	return &Result{Enrollment: e, Browser: name, Account: display.Sanitize(res.Account, 254)}, nil
 }
 
 // The link and its QR code, on the terminal only: no log or pipe gets them.
@@ -256,7 +240,7 @@ func (c *Config) show(link string) {
 
 // What the terminal says once the machine is added: who added it and how to undo it.
 func (r *Result) Lines() []string {
-	who := fmt.Sprintf("Added to Lem by %s (%s)", r.Browser, r.Fingerprint)
+	who := fmt.Sprintf("Added to Lem by %s", r.Browser)
 	// The account's name is the control plane's word, not something the secret proves.
 	if r.Account != "" {
 		who += ", account " + r.Account + ", as the service reports it"

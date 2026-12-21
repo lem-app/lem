@@ -226,7 +226,6 @@ test("on a phone, a pane not shown whose terminal rings has the dot on its chip,
 });
 
 test("a shared pane shows no title from the owner's machine; its state and bell show; never a notification", async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await statusPage(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openAsViewer(page);

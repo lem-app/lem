@@ -12,6 +12,7 @@ import {
   LOGS,
   MACHINES,
   activateFrame,
+  closeTab,
   ask,
   createTerminal,
   log,
@@ -28,6 +29,7 @@ import {
   typeIn,
   tapSignaling,
   watchSignaling,
+  D,
   workspace,
   type Res,
   type Signal,
@@ -225,7 +227,8 @@ test('the session ends during a cut: the connection ends on the engine, no resta
       .poll(() => engineSince(at), { timeout: 20_000, message: 'the engine kept the connection after the session ended' })
       .toContain(`connection ${cid}: ended (revoked)`);
     await expect(tab(page, t), 'the terminal outlived the session').not.toHaveAttribute('data-status', 'open', { timeout: 20_000 });
-    // Long enough for ICE to go disconnected and a restart to be asked and done.
+    // wait-ok: the assertion is that no restart is taken; 15 s is long enough for ICE to go
+    // disconnected and a restart to be asked and done.
     await page.waitForTimeout(15_000);
     expect(
       after(sig, from, cid).filter((s) => s.dir === 'in' && (s.type === 'connection.restarting' || s.type === 'connection.established')),
@@ -294,49 +297,134 @@ async function terminalOnB(page: Page, m: string, tag: string): Promise<{ t: Res
   return { t, f, mark, pid };
 }
 
-// lem-proto3 offers control versions 1 to 3, as an engine from before a browser's proof would. It
-// cannot check a proof, so the page is told to update the machine and nothing connects to it,
-// rather than a connection the old engine would admit on the control plane's word alone. The
-// first block is the control: on this checkout's engine the same terminal opens.
-test('an engine from before the browser proof (lem-proto3): nothing connects to it, and the page says to update it', async ({ page }) => {
+// After the machine's engine restarts, the pane comes back to the same terminal: on its own, or
+// asked again as a person would when it gave up while the machine was away.
+async function openAgain(page: Page, t: Res): Promise<void> {
+  const again = workspace(page).getByRole('button', { name: 'Try again', exact: true });
+  await expect
+    .poll(
+      async () => {
+        if (await again.isVisible()) await again.click();
+        return tab(page, t).getAttribute('data-status');
+      },
+      { timeout: 120_000, message: 'the terminal open again' },
+    )
+    .toBe('open');
+}
+
+// Puts machine b on another engine for the duration of `body`, then back on this checkout's.
+async function onEngineB(page: Page, m: string, name: string, line: string, body: () => Promise<void>): Promise<void> {
+  const flag = `${LOGS}/b-engine-${name}`;
+  const at = log('b-engine.log').length;
+  writeFileSync(flag, '');
+  await ask('restart b-engine');
+  try {
+    await expect.poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: `machine b on ${line}` }).toContain(line);
+    await expect
+      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
+      .toBe(true);
+    await body();
+  } finally {
+    rmSync(flag, { force: true });
+    await ask('restart b-engine');
+  }
+}
+
+async function blip(page: Page, tap: { drop(): void; release(): void }): Promise<void> {
+  tap.drop();
+  // wait-ok: the cut itself: signaling stays down for a second, as a network blip does.
+  await page.waitForTimeout(1000);
+  tap.release();
+}
+
+// lem-proto3 offers control versions 1 to 3. The first block is the control: the same blip on
+// version 5 restarts, so the engine's version is the only difference.
+test('an engine below the restart version (lem-proto3): the restart is refused and the page reconnects to the same shell', async ({ page }) => {
   test.setTimeout(300_000);
   const tap = await tapSignaling(page);
   evidence = tap.seen;
   const sig = tap.seen;
   await signIn(page);
   const m = await machineId(page, 'b');
-  const { t } = await terminalOnB(page, m, 'now');
 
-  const flag = `${LOGS}/b-engine-proto3`;
-  const at = log('b-engine.log').length;
-  writeFileSync(flag, '');
-  await ask('restart b-engine');
-  try {
-    await expect
-      .poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: 'machine b on lem-proto3' })
-      .toContain('lem-proto3 (control versions 1 to 3)');
-    await expect
-      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
-      .toBe(true);
+  {
+    const { t } = await terminalOnB(page, m, 'v5');
+    const cid = lastEstablished(sig);
+    const permits = permitRequests(page);
     const from = sig.length;
-    // The pane lost its engine and may have given up while the machine was away: asked again,
-    // as a person would, it gets the answer for the engine that is there now.
-    const outdated = page.getByText('This machine runs an older Lem Engine. Update Lem Engine on it, then try again.');
-    const again = workspace(page).getByRole('button', { name: 'Try again', exact: true });
-    await expect(outdated.or(again).first()).toBeVisible({ timeout: 120_000 });
-    if (!(await outdated.isVisible())) await again.click();
-    await expect(outdated).toBeVisible({ timeout: 60_000 });
-    await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open');
-    // wait-ok: the assertion is that no offer comes, which has no event to wait for.
-    await page.waitForTimeout(5000);
-    expect(
-      after(sig, from).filter((s) => s.type === 'connection.offer' || s.type === 'connection.established'),
-      'the old engine was given a connection',
-    ).toEqual([]);
-  } finally {
-    rmSync(flag, { force: true });
-    await ask('restart b-engine');
+    await blip(page, tap);
+    const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
+    const taken = await signal(sig, asked, 'in', 'connection.restarting', cid, 10_000);
+    await signal(sig, taken, 'in', 'connection.established', cid, 20_000);
+    expect(permits, 'precondition: on version 5 the blip is bridged by a restart').toEqual([]);
+    await closeTab(page, t);
   }
+
+  // Made on this checkout's engine: one below the sealed version runs no operation a page seals.
+  // Its shell lives in the terminal holder, which outlives the engine.
+  const { t, mark, pid } = await terminalOnB(page, m, 'v3');
+  await onEngineB(page, m, 'proto3', 'lem-proto3 (control versions 1 to 3)', async () => {
+    await openAgain(page, t);
+    await typeIn(page, await resourceFrame(page, t), 'echo again-$OLD\r', `again-${mark}-${pid}`);
+    const cid = lastEstablished(sig);
+    const left = await reconnectsLeft(page, t);
+    const permits = permitRequests(page);
+    const from = sig.length;
+    const at = log('b-engine.log').length;
+
+    await blip(page, tap);
+    const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
+    await signal(sig, asked, 'in', 'connection.error', cid, 10_000);
+    expect(
+      after(sig, asked, cid).filter((s) => s.dir === 'in' && s.type === 'connection.restarting'),
+      'an engine below version 5 got a restart',
+    ).toEqual([]);
+    await expect.poll(() => permits.length, { timeout: 30_000, message: 'the page fell back to a new connection' }).toBeGreaterThanOrEqual(1);
+    await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 60_000 });
+    expect(lastEstablished(sig), 'a new connection').not.toBe(cid);
+    await typeIn(page, await resourceFrame(page, t), 'echo after-$OLD\r', `after-${mark}-${pid}`);
+    expect(permits, 'one new connection').toHaveLength(1);
+    expect(await reconnectsLeft(page, t), 'the fallback spent one reconnect').toBe(left - 1);
+    expect(log('b-engine.log').slice(at), 'lem-proto3 was never sent a restart').not.toContain(`connection ${cid}: restart`);
+  });
+});
+
+// v0.2.3, the release machines ran before operations were sealed (control versions 1 to 7), built
+// from its published source. Signing in is all a browser needs to reach it: it admits the
+// connection on the control plane's permit, as it always did. The dashboard offers it Update,
+// and the request reaches the engine's own update rule in the clear: past its permit check, it
+// answers as a build by hand does, which is the proof the request was its to judge.
+test('a machine on v0.2.3: its terminal opens after sign-in alone, and Update reaches its update rule', async ({ page }) => {
+  test.setTimeout(300_000);
+  const tap = await tapSignaling(page);
+  evidence = tap.seen;
+  const sig = tap.seen;
+  await signIn(page);
+  const m = await machineId(page, 'b');
+  const { t, mark, pid } = await terminalOnB(page, m, 'v023');
+  await onEngineB(page, m, 'v023', 'lem v0.2.3 (control versions 1 to 7)', async () => {
+    const from = sig.length;
+    await openAgain(page, t);
+    expect(after(sig, from).some((s) => s.dir === 'in' && s.type === 'connection.established'), 'connected to v0.2.3').toBe(true);
+    await typeIn(page, await resourceFrame(page, t), 'echo on-v023-$OLD\r', `on-v023-${mark}-${pid}`);
+
+    await expect
+      .poll(async () => (await machines(page)).find((x) => x.machine_id === m)?.engine_version, { timeout: 60_000 })
+      .toBe('lem-0.2.3');
+    // A fresh load: the page's list of machines is read when it loads, not on each hello.
+    await page.goto(`${D}/machines/${m}`);
+    const ops: number[] = [];
+    page.on('response', (r) => {
+      if (r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/operations') ops.push(r.status());
+    });
+    await page.getByRole('button', { name: 'Update', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: /^Update / });
+    await dialog.getByRole('button', { name: /^Update to v?0\.3\.0$/ }).click();
+    await expect(page.getByText(/Update to v?0\.3\.0 failed: This engine is a development build, which updates only by hand\./)).toBeVisible({
+      timeout: 60_000,
+    });
+    expect(ops.at(-1), 'the control plane relayed the update').toBe(202);
+  });
 });
 
 async function bridged(page: Page, sig: Signal[], f: Frame, mark: string, pid: string, cid: string, how: string, label: string): Promise<{ from: number; taken: number }> {

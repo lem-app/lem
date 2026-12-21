@@ -55,8 +55,6 @@ export function fakeWorkspace() {
     dropKeys: vi.fn(),
     signal: new AbortController().signal,
     copy: new ProgramCopy(null, 'u_1'),
-    device: null,
-    linked: vi.fn(),
   };
 }
 

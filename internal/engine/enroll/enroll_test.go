@@ -26,7 +26,6 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
-	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -188,7 +187,7 @@ func (f *fakeCP) hello() (keys []byte, h protocol.LinkHello) {
 }
 
 // An honest browser holding k: it checks the hello and names the enrollment the claim gave.
-func browser(k func() protocol.LinkSecret, d *devicetest.Device, e protocol.LinkEnrol) func(f *fakeCP) *protocol.LinkReply {
+func browser(k func() protocol.LinkSecret, e protocol.LinkEnrol) func(f *fakeCP) *protocol.LinkReply {
 	return func(f *fakeCP) *protocol.LinkReply {
 		keys, h := f.hello()
 		mk, name, err := k().OpenMachineHello(h)
@@ -196,7 +195,7 @@ func browser(k func() protocol.LinkSecret, d *devicetest.Device, e protocol.Link
 			f.t.Errorf("the browser refused the machine's hello: %v %+v %q", err, mk, name)
 			return nil
 		}
-		r, err := k().EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, e)
+		r, err := k().EnrolReply(keys, "Firefox on Linux", e)
 		if err != nil {
 			f.t.Error(err)
 			return nil
@@ -235,12 +234,11 @@ func (f *fakeCP) config(d *devstate.Dir, out *bytes.Buffer, token string) Config
 		Platform: wire.Platform{OS: "linux", EngineVersion: "0.1.0"}, HTTP: f.srv.Client(), Sleep: noSleep}
 }
 
-func TestALineEnrollsAndPins(t *testing.T) {
+func TestALineEnrolls(t *testing.T) {
 	f := newFakeCP(t)
 	d := testDir(t)
 	token, rid, s := line(t)
-	dk := devicetest.New()
-	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, dk, aliceEnrol)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
 	var out bytes.Buffer
 	res, err := Run(context.Background(), f.config(d, &out, token))
 	if err != nil {
@@ -253,11 +251,11 @@ func TestALineEnrollsAndPins(t *testing.T) {
 	if err != nil || got.MachineID != "m_new" || got.Owner.Sub != "u_alice" || got.Owner.Ten != "t_alice" {
 		t.Fatalf("persisted %+v %v", got, err)
 	}
-	trust, err := d.LoadTrust()
-	if err != nil || trust.MachineID != "m_new" || len(trust.Roster) != len(dk.Chain) || trust.Name(dk.ID) != "Firefox on Linux" {
-		t.Fatalf("trust %+v %v", trust, err)
+	// The machine admits its owner on the control plane's word; nothing about the browser is kept.
+	if _, err := os.Stat(filepath.Join(d.Path(), "trust.json")); !os.IsNotExist(err) {
+		t.Fatalf("a browser list was written: %v", err)
 	}
-	want := []string{"Added to Lem by Firefox on Linux (" + dk.ID.Fingerprint() + "), account alice@example.com, as the service reports it.",
+	want := []string{"Added to Lem by Firefox on Linux, account alice@example.com, as the service reports it.",
 		"Not you? Take this machine back at once: lem uninstall --purge-state"}
 	if strings.Join(res.Lines(), "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines %q", res.Lines())
@@ -284,7 +282,7 @@ func TestTheSecretNeverReachesTheHost(t *testing.T) {
 				c.Token, c.TTY, c.Rand = "", &tty, bytes.NewReader(append(rid[:], s[:]...))
 				k = func() protocol.LinkSecret { k, _ := protocol.NewShownLinkSecret(rid, s); return k }
 			}
-			f.answer = browser(k, devicetest.New(), aliceEnrol)
+			f.answer = browser(k, aliceEnrol)
 			if _, err := Run(context.Background(), c); err != nil {
 				t.Fatal(err)
 			}
@@ -307,16 +305,14 @@ func TestTheHostCannotAnswerForTheBrowser(t *testing.T) {
 			var rid, s [16]byte
 			k, _ := protocol.NewLinkSecret(rid, s)
 			keys, _ := f.hello()
-			d := devicetest.New()
-			r, _ := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, protocol.LinkEnrol{MachineID: "m_new", KeyVersion: 1, Owner: "u_mallory", Tenant: "t_mallory"})
+			r, _ := k.EnrolReply(keys, "Firefox on Linux", protocol.LinkEnrol{MachineID: "m_new", KeyVersion: 1, Owner: "u_mallory", Tenant: "t_mallory"})
 			return &r
 		},
 		"the browser's reply with its enrolment swapped": func(f *fakeCP) *protocol.LinkReply {
 			_, rid, s := line(t)
 			k, _ := protocol.NewLinkSecret(rid, s)
 			keys, _ := f.hello()
-			d := devicetest.New()
-			r, _ := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, aliceEnrol)
+			r, _ := k.EnrolReply(keys, "Firefox on Linux", aliceEnrol)
 			r.Sealed[len(r.Sealed)-1] ^= 1
 			return &r
 		},
@@ -334,9 +330,6 @@ func TestTheHostCannotAnswerForTheBrowser(t *testing.T) {
 			}
 			if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
 				t.Fatal("enrollment persisted")
-			}
-			if _, err := d.LoadTrust(); err == nil {
-				t.Fatal("a roster was pinned")
 			}
 		})
 	}
@@ -357,7 +350,7 @@ func TestAConfirmationOtherThanTheBrowserNamedIsRefused(t *testing.T) {
 			set(f)
 			d := testDir(t)
 			token, rid, s := line(t)
-			f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+			f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
 			if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrMismatch) {
 				t.Fatalf("%v", err)
 			}
@@ -373,7 +366,7 @@ func TestAConfirmationOtherThanTheBrowserNamedIsRefused(t *testing.T) {
 func TestHostnameLosesFormatCharacters(t *testing.T) {
 	f := newFakeCP(t)
 	token, rid, s := line(t)
-	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
 	c := f.config(testDir(t), &bytes.Buffer{}, token)
 	c.Hostname = "b\u202eo\u2066x"
 	if _, err := Run(context.Background(), c); err != nil {
@@ -390,29 +383,12 @@ func TestANewMachineIsKeyVersionOne(t *testing.T) {
 	token, rid, s := line(t)
 	e := aliceEnrol
 	e.KeyVersion = 2
-	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), e)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, e)
 	if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("key version 2: %v", err)
 	}
 	if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
 		t.Fatal("enrollment persisted")
-	}
-}
-
-// A reply for a machine that exists carries no enrolment: it cannot enroll a new one.
-func TestAReplyWithoutEnrolmentIsRefused(t *testing.T) {
-	f := newFakeCP(t)
-	d := testDir(t)
-	token, rid, s := line(t)
-	f.answer = func(f *fakeCP) *protocol.LinkReply {
-		k, _ := protocol.NewLinkSecret(rid, s)
-		keys, _ := f.hello()
-		dk := devicetest.New()
-		r, _ := k.Reply(keys, "Firefox on Linux", dk.ID, dk.Chain)
-		return &r
-	}
-	if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrTampered) {
-		t.Fatalf("%v", err)
 	}
 }
 
@@ -465,7 +441,7 @@ func TestAShownLink(t *testing.T) {
 		return browser(func() protocol.LinkSecret {
 			k, _ := protocol.NewShownLinkSecret([16]byte(raw[:16]), [16]byte(raw[16:]))
 			return k
-		}, devicetest.New(), aliceEnrol)(f)
+		}, aliceEnrol)(f)
 	}
 	if _, err := Run(context.Background(), c); err != nil {
 		t.Fatal(err)
@@ -515,7 +491,7 @@ func TestUntrustedCPRefused(t *testing.T) {
 	f := newFakeCP(t)
 	t.Setenv(tlstrust.CAFileEnv, "")
 	token, rid, s := line(t)
-	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, aliceEnrol)
 	c := f.config(testDir(t), &bytes.Buffer{}, token)
 	c.HTTP = nil // the production client: system roots only
 	if _, err := Run(context.Background(), c); err == nil || f.start != nil {
@@ -528,27 +504,5 @@ func TestUntrustedCPRefused(t *testing.T) {
 	t.Setenv(tlstrust.CAFileEnv, ca)
 	if _, err := Run(context.Background(), c); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// A machine enrolled afresh where an operation secret already lay, from an engine that was here
-// before, seals under a new one: no browser of the old roster can read its operations.
-func TestEnrolmentMakesANewOperationSecret(t *testing.T) {
-	f := newFakeCP(t)
-	d := testDir(t)
-	old, oldEpoch, err := d.MachineSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, rid, s := line(t)
-	dk := devicetest.New()
-	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, dk, aliceEnrol)
-	var out bytes.Buffer
-	if _, err := Run(context.Background(), f.config(d, &out, token)); err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
-	}
-	now, epoch, err := d.MachineSecret()
-	if err != nil || now == old || epoch != oldEpoch+1 {
-		t.Fatalf("after enrolling: epoch %d, same secret %v: %v", epoch, now == old, err)
 	}
 }

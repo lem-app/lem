@@ -47,22 +47,12 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
       machine_id: 'm_1',
       key: 'opkey-1',
       request: 'A'.repeat(10960),
-      dk: 'A'.repeat(43),
-      dp: 'A'.repeat(86),
-      rs: 0,
-      rh: 'A'.repeat(43),
-      ctr: 1,
     }),
   createSecret: (a) =>
     a.createSecret({
       machine_id: 'm_1',
       key: 'seckey-1',
       epk: 'B' + 'A'.repeat(86),
-      dk: 'A'.repeat(43),
-      dp: 'A'.repeat(86),
-      rs: 0,
-      rh: 'A'.repeat(43),
-      ctr: 1,
     }),
   revokeMachine: (a) => a.revokeMachine('m_1'),
   renameMachine: (a) => a.renameMachine('m_1', 'workstation'),
@@ -102,9 +92,6 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   linkHello: (a) => a.linkHello(RID),
   claimLink: (a) => a.claimLink(RID, 't_1', 'build-box'),
   replyLink: (a) => a.replyLink(RID, TOKEN, 'A'.repeat(52)),
-  sendLinkHello: (a) =>
-    a.sendLinkHello(RID, { kind: 'browser', keys: 'A'.repeat(174), mac: TOKEN, sealed: 'A'.repeat(52) }),
-  linkReply: (a) => a.linkReply(RID),
 };
 
 describe('HttpApi: the link ceremony', () => {
@@ -132,20 +119,6 @@ describe('HttpApi: the link ceremony', () => {
     expect(asked.map((x) => [x.url, x.init?.method, x.init?.body])).toEqual([
       [`/v1/links/${RID}/claim`, 'POST', JSON.stringify({ tenant_id: 't_1', alias: 'build-box' })],
     ]);
-  });
-
-  it('a browser being added: its hello goes to rid, and the reply is null until it comes', async () => {
-    const sent: { url: string; init: RequestInit | undefined }[] = [];
-    const hello = { kind: 'browser' as const, keys: 'A'.repeat(174), mac: TOKEN, sealed: 'A'.repeat(52) };
-    await bound(fake(204, '', sent)).sendLinkHello(RID, hello);
-    expect(sent.map((x) => [x.url, x.init?.method, x.init?.body])).toEqual([
-      [`/v1/links/${RID}/hello`, 'POST', JSON.stringify({ rid: RID, ...hello })],
-    ]);
-    const seen: { url: string; init: RequestInit | undefined }[] = [];
-    expect(await bound(fake(204, '', seen)).linkReply(RID)).toBeNull();
-    expect(seen[0]?.url).toBe(`/v1/links/${RID}/reply`);
-    const reply = { mac: TOKEN, sealed: 'A'.repeat(52) };
-    expect(await bound(fake(200, JSON.stringify(reply))).linkReply(RID)).toEqual(reply);
   });
 });
 
@@ -245,15 +218,13 @@ describe('HttpApi', () => {
   it('posts validated JSON, same-origin credentials, and refuses an invalid body before sending', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     const api = bound(fake(204, '', seen));
-    await api.openLink(RID, true);
+    await api.openLink(RID);
     expect(seen[0]?.url).toBe('/v1/links');
     expect(seen[0]?.init?.credentials).toBe('same-origin');
-    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ rid: RID, enrol: true });
-    await api.openLink(RID);
-    expect(JSON.parse(String(seen[1]?.init?.body))).toEqual({ rid: RID });
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ rid: RID });
     // A label takes no '#': refused before anything is sent.
     await expect(api.claimLink(RID, 't_1', 'build#box')).rejects.toThrow(WireError);
-    expect(seen.length).toBe(2);
+    expect(seen.length).toBe(1);
   });
 
   it('removing a machine posts an empty body to its path, and a refusal is a ProblemError', async () => {

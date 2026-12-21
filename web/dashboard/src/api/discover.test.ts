@@ -4,10 +4,10 @@
 // @vitest-environment node
 
 import { describe, expect, it, vi } from 'vitest';
-import { FakeMachine, vectorDevice } from '@/test-device';
+import { FakeMachine } from '@/test-machine';
 import { ProblemError, type Api } from './client';
 import { discoverApps, type AppDiscovery } from './discover';
-import { OPERATION_TEXT } from './operations';
+import { MachineSecrets, OPERATION_TEXT } from './operations';
 import type { OperationResult, Signaling } from './signaling';
 import type { OperationCreateRequest, OperationDoc, OperationReply, ProblemCode } from './types';
 
@@ -26,9 +26,8 @@ function fakeSignaling(): Signaling & { emit: (m: OperationResult) => void } {
 
 async function world(answer?: (doc: OperationDoc) => OperationReply) {
   const machine = await FakeMachine.make('m_1');
-  const { device } = await vectorDevice();
-  await device.setPin('m_1', machine.pin);
-  await device.keepSecret('m_1', await machine.held());
+  const secrets = new MachineSecrets();
+  secrets.keep('m_1', await machine.held());
   const sig = fakeSignaling();
   const sent: OperationDoc[] = [];
   const createOperation = vi.fn(async (req: OperationCreateRequest) => {
@@ -50,7 +49,7 @@ async function world(answer?: (doc: OperationDoc) => OperationReply) {
     return { key: req.key };
   });
   const api = { createOperation } as unknown as Api;
-  return { api, sig, op: { device, cpOrigin: machine.b.cpOrigin }, sent, createOperation };
+  return { api, sig, op: { secrets, cpOrigin: machine.b.cpOrigin }, sent, createOperation };
 }
 
 const LIST: AppDiscovery = {
