@@ -5,10 +5,9 @@ import { decodeHttp, encodeHttp, reportTokenField, SCHEMA } from './wire';
 import type {
   ConnectionCreateRequest,
   ConnectionCreateResponse,
-  EnrollmentApproveRequest,
-  EnrollmentLookupResponse,
   HttpBodies,
   InvitationRef,
+  LinkClaim,
   LinkHello,
   LinkReply,
   MachineListResponse,
@@ -53,8 +52,6 @@ export interface Api {
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
   createOperation(machineId: string, request: string): Promise<OperationCreateResponse>;
-  lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse>;
-  approveEnrollment(req: EnrollmentApproveRequest): Promise<void>;
   revokeMachine(machineId: string): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
@@ -93,8 +90,11 @@ export interface Api {
   // Never raises: the contract takes only off and ask.
   lowerTabCopy(machineId: string, copy: 'off' | 'ask'): Promise<void>;
 
-  // The link ceremony's meeting point (device/link.ts): rid only, never the line's secret.
-  openLink(rid: string): Promise<void>;
+  // The link ceremony's meeting point (device/link.ts): rid only, never the line's secret. enrol:
+  // the line is an install line, for a machine not enrolled yet.
+  openLink(rid: string, enrol?: boolean): Promise<void>;
+  // This user adds the machine not enrolled yet that answered rid, in tenantId, named alias.
+  claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
   // Null while no machine has answered.
   linkHello(rid: string): Promise<LinkHello | null>;
   replyLink(rid: string, mac: string, sealed: string): Promise<void>;
@@ -258,22 +258,6 @@ export class HttpApi implements Api {
         value: { machine_id: machineId, request },
       }),
     );
-  }
-
-  async lookupEnrollment(userCode: string): Promise<EnrollmentLookupResponse> {
-    return must(
-      await this.call('POST', '/v1/enrollments/lookup', 'enrollment.lookup.response', 200, {
-        name: 'enrollment.lookup.request',
-        value: { user_code: userCode },
-      }),
-    );
-  }
-
-  async approveEnrollment(req: EnrollmentApproveRequest): Promise<void> {
-    await this.call('POST', '/v1/enrollments/approve', null, 204, {
-      name: 'enrollment.approve.request',
-      value: req,
-    });
   }
 
   async revokeMachine(machineId: string): Promise<void> {
@@ -455,8 +439,20 @@ export class HttpApi implements Api {
     ).url;
   }
 
-  async openLink(rid: string): Promise<void> {
-    await this.call('POST', '/v1/links', null, 204, { name: 'link.open.request', value: { rid } });
+  async openLink(rid: string, enrol = false): Promise<void> {
+    await this.call('POST', '/v1/links', null, 204, {
+      name: 'link.open.request',
+      value: enrol ? { rid, enrol: true } : { rid },
+    });
+  }
+
+  async claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim> {
+    return must(
+      await this.call('POST', `/v1/links/${encodeURIComponent(rid)}/claim`, 'link.claim.response', 200, {
+        name: 'link.claim.request',
+        value: { tenant_id: tenantId, alias },
+      }),
+    );
   }
 
   async linkHello(rid: string): Promise<LinkHello | null> {
@@ -534,9 +530,4 @@ export function linkUrl(provider: string, returnTo: string): string {
 
 export function stepUpUrl(returnTo: string): string {
   return `/auth/step-up?return_to=${encodeURIComponent(localPath(returnTo))}`;
-}
-
-export function normaliseUserCode(input: string): string | null {
-  const s = input.toUpperCase().replace(/[-\s]/g, '');
-  return /^[BCDFGHJKLMNPQRSTVWXZ]{8}$/.test(s) ? s : null;
 }

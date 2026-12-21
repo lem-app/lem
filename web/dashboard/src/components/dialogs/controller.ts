@@ -14,6 +14,8 @@ export type DialogRequest =
   | { kind: 'rename-machine'; machineId: string }
   // Linking a machine to this browser; machineId: the one whose panes wait for it.
   | { kind: 'link-machine'; machineId?: string }
+  // Adding a machine not enrolled yet, with an install line this browser makes.
+  | { kind: 'add-machine' }
   // This browser, on the account's roster, shows a link that adds another browser.
   | { kind: 'add-browser' }
   // This browser takes such a link; machineId: the one whose panes wait for it.

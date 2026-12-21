@@ -5,7 +5,10 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import { ascii, concat, sha256 } from '@/device/codec';
+import type { LinkEnrol } from '@/device/link';
+import { verifyRoster } from '@/device/roster';
 import type { TabJwk } from '@/api/types';
 import { Device } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
@@ -197,6 +200,23 @@ export interface LinkVectors {
     reply_mac_hex: string;
     refused: { id: string; side: 'hello' | 'reply'; keys_hex: string; sealed_hex: string; mac_hex: string }[];
   };
+  // A machine not enrolled yet that showed its own link: shown keys, and a reply naming its
+  // enrollment.
+  enrolling_machine: {
+    link: string;
+    k_mac_hex: string;
+    k_enc_hex: string;
+    keys_hex: string;
+    hello_nonce_hex: string;
+    hello_plaintext: string;
+    hello_sealed_hex: string;
+    hello_mac_hex: string;
+    reply_nonce_hex: string;
+    reply_plaintext: string;
+    reply_sealed_hex: string;
+    reply_mac_hex: string;
+    refused: { id: string; side: 'hello' | 'reply'; keys_hex: string; sealed_hex: string; mac_hex: string }[];
+  };
 }
 
 // A browser's public key, as another browser would bring it.
@@ -220,4 +240,69 @@ export function branch(store: MemoryDeviceStore, userId = 'u_1'): Device {
 export function must<T>(v: T | undefined | null, what = 'a value'): T {
   if (v === undefined || v === null) throw new Error(`no ${what}`);
   return v;
+}
+
+// The machine's side of a reply to a machine not enrolled yet, as the Go engine reads it
+// (internal/protocol/link.go openReply): sealed under the initiator label, its MAC over the
+// roster's head and the browser's key name, exactly name, dk, roster, floors and enrol. Null for
+// anything else. The vectors check it agrees with Go.
+export async function machineReadsEnrolReply(
+  k: { mac: CryptoKey; enc: CryptoKey },
+  rid: Uint8Array,
+  keys: Uint8Array,
+  reply: { mac: Uint8Array; sealed: Uint8Array },
+): Promise<{ name: string; dk: string; enrol: LinkEnrol } | null> {
+  let text: string;
+  try {
+    const pt = await crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: reply.sealed.subarray(0, 12),
+        additionalData: concat([ascii('lem-link-v1 initiator'), rid]),
+      },
+      k.enc,
+      reply.sealed.subarray(12),
+    );
+    text = new TextDecoder('utf-8', { fatal: true }).decode(pt);
+  } catch {
+    return null;
+  }
+  const o = JSON.parse(text) as Record<string, unknown>;
+  if (Object.keys(o).join() !== 'name,dk,roster,floors,enrol') return null;
+  const e = o.enrol as Record<string, unknown>;
+  if (typeof e !== 'object' || e === null || Object.keys(e).join() !== 'machine_id,key_version,owner,tenant')
+    return null;
+  const enrol = e as unknown as LinkEnrol;
+  if (
+    typeof enrol.machine_id !== 'string' ||
+    enrol.machine_id === '' ||
+    !Number.isInteger(enrol.key_version) ||
+    enrol.key_version < 1 ||
+    typeof enrol.owner !== 'string' ||
+    enrol.owner === '' ||
+    typeof enrol.tenant !== 'string' ||
+    enrol.tenant === ''
+  )
+    return null;
+  let head;
+  try {
+    head = await verifyRoster((o.roster as unknown[]).map((x) => JSON.stringify(x)));
+  } catch {
+    return null;
+  }
+  const dk = decodeBase64Url(o.dk as string);
+  const seq = new Uint8Array(4);
+  new DataView(seq.buffer).setUint32(0, head.seq);
+  const msg = concat([
+    ascii('lem-link-v1 initiator'),
+    rid,
+    keys,
+    head.root,
+    seq,
+    head.hash,
+    dk,
+    await sha256(reply.sealed),
+  ]);
+  if (!(await crypto.subtle.verify('HMAC', k.mac, reply.mac, msg))) return null;
+  return { name: o.name as string, dk: o.dk as string, enrol };
 }

@@ -23,6 +23,7 @@ import { NoticesStore } from '@/lib/notices';
 import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
 import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
+import { ADD_PATH } from '@/lib/add-link';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { dropPush, pusherFor } from '@/runtime/push';
@@ -119,7 +120,7 @@ export function SignedOut({
       loop.stop();
     };
   }, [retryClears]);
-  const enrolling = location.pathname === '/enroll';
+  const enrolling = location.pathname === ADD_PATH;
   const invited = isInvitationPath(location.pathname);
   return (
     <Viewport className="px-4 py-10">
@@ -147,7 +148,7 @@ export function SignedOut({
             </CardTitle>
             <CardDescription>
               {enrolling
-                ? 'Then type the code your machine is showing, to approve it.'
+                ? 'Your machine is waiting. Sign in, then add it to your account.'
                 : invited
                   ? "Someone invited you to a terminal on Lem. Sign in to see who it's from and choose whether to accept."
                   : 'Your terminals and apps, from any browser.'}

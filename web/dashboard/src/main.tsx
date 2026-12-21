@@ -3,6 +3,7 @@
 
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { captureAddLink } from './lib/add-link';
 import { readConfig } from './lib/config';
 import { IconDefaults } from './lib/icons';
 import { keyboardReadout } from './lib/keyboard-readout';
@@ -11,7 +12,8 @@ import { captureTabOpen } from './lib/own-tab';
 import { captureInvitation, tabStorage } from './lib/sharing';
 import './index.css';
 
-// Tokens leave the address bar before anything else runs.
+// Tokens and a machine's link secret leave the address bar before anything else runs.
+captureAddLink(location, history, tabStorage());
 const invitationCaptured = captureInvitation(location, history, tabStorage());
 captureTabOpen(location, history);
 

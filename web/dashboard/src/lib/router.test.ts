@@ -26,7 +26,8 @@ describe('parseRoute', () => {
     expect(parseRoute('/workspace')).toEqual({ name: 'workspace' });
     expect(parseRoute('/machines')).toEqual({ name: 'machines' });
     expect(parseRoute('/machines/m_1')).toEqual({ name: 'machine', machineId: 'm_1' });
-    expect(parseRoute('/enroll')).toEqual({ name: 'enroll' });
+    expect(parseRoute('/add')).toEqual({ name: 'add' });
+    expect(parseRoute('/enroll')).toEqual({ name: 'not-found' });
     expect(parseRoute('/settings')).toEqual({ name: 'settings' });
   });
 

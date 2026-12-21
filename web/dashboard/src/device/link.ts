@@ -7,7 +7,7 @@
 // relay can drop a message and nothing else: a machine key it put in would fail the check here,
 // and a browser it put in would fail the check in the terminal.
 
-import { parseStrictJSON } from '@lem/runtime/lem-wire.js';
+import { parseStrictJSON, sanitizeText } from '@lem/runtime/lem-wire.js';
 import {
   decodeBase64Url,
   encodeBase64Url,
@@ -15,7 +15,7 @@ import {
   humanFingerprint,
 } from '@lem/runtime/lem-protocol.js';
 import { ProblemError } from '@/api/client';
-import type { LinkHello, LinkReply } from '@/api/types';
+import type { LinkClaim, LinkHello, LinkReply } from '@/api/types';
 import { ascii, concat, isNameText, keyFingerprint, sha256, u32, ZERO65 } from './codec';
 import { AlreadySetUp, PinRefused, type Device, type Identity, type MachinePin } from './device';
 import {
@@ -44,18 +44,21 @@ export function linkToken(rid: Uint8Array, secret: Uint8Array): string {
   return `lem1_${encodeBase64Url(concat([rid, secret]))}`;
 }
 
-export async function linkKeys(rid: Uint8Array, secret: Uint8Array): Promise<LinkKeys> {
+// shown: the secret is one a machine made and showed as a link, not one this page made. Its keys
+// are its own, so a secret made for one way in opens nothing in the other.
+export async function linkKeys(rid: Uint8Array, secret: Uint8Array, shown = false): Promise<LinkKeys> {
   const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
   const hkdf = (info: string) => ({ name: 'HKDF', hash: 'SHA-256', salt: rid, info: ascii(info) });
+  const prefix = shown ? 'lem-link-v1 shown' : 'lem-link-v1';
   const [mac, enc] = await Promise.all([
     crypto.subtle.deriveKey(
-      hkdf('lem-link-v1 mac'),
+      hkdf(`${prefix} mac`),
       base,
       { name: 'HMAC', hash: 'SHA-256', length: 256 },
       false,
       ['sign', 'verify'],
     ),
-    crypto.subtle.deriveKey(hkdf('lem-link-v1 enc'), base, { name: 'AES-GCM', length: 256 }, false, [
+    crypto.subtle.deriveKey(hkdf(`${prefix} enc`), base, { name: 'AES-GCM', length: 256 }, false, [
       'encrypt',
       'decrypt',
     ]),
@@ -124,21 +127,26 @@ export interface MachineKeys {
   keyVersion: number;
 }
 
-// E[32] ‖ str16 machine_id ‖ u32 key_version, nothing more.
+// E[32] ‖ str16 machine_id ‖ u32 key_version, nothing more. A machine not enrolled yet has
+// neither: an empty id and key version 0, both or neither.
 export function parseMachineKeys(b: Uint8Array): MachineKeys | null {
-  if (b.length < 32 + 2 + 1 + 4) return null;
+  if (b.length < 32 + 2 + 4) return null;
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const n = dv.getUint16(32);
-  if (n < 1 || n > 255 || b.length !== 32 + 2 + n + 4) return null;
+  if (n > 255 || b.length !== 32 + 2 + n + 4) return null;
   let machineId = '';
   for (const c of b.subarray(34, 34 + n)) {
     if (c < 0x21 || c > 0x7e) return null;
     machineId += String.fromCharCode(c);
   }
-  const o = 34 + n;
-  const keyVersion = dv.getUint32(o);
-  if (keyVersion < 1) return null;
+  const keyVersion = dv.getUint32(34 + n);
+  if ((n === 0) !== (keyVersion === 0)) return null;
   return { pub: b.slice(0, 32), machineId, keyVersion };
+}
+
+// A machine that has no id and key version yet: the reply names the ones it is to take.
+export function isEnrolling(m: MachineKeys): boolean {
+  return m.machineId === '' && m.keyVersion === 0;
 }
 
 export interface CheckedHello {
@@ -239,17 +247,38 @@ export interface PinnedMachine extends MachinePin {
   machine_id: string;
 }
 
-// To a machine: who this browser is and the roster. To a browser being added, also the machines it
-// is to trust, each as this browser pinned it, and the origin suffix it pinned.
+// The enrollment a machine not enrolled yet is to confirm: the id and key version the control
+// plane fixed for it, and the account it joins.
+export interface LinkEnrol {
+  machine_id: string;
+  key_version: number;
+  owner: string;
+  tenant: string;
+}
+
+// To a machine: who this browser is and the roster, and to one not enrolled yet the enrollment it
+// is to confirm. To a browser being added, also the machines it is to trust, each as this browser
+// pinned it, and the origin suffix it pinned.
 export function replyPlaintext(
   id: Pick<ReplyIdentity, 'name' | 'dk' | 'entries' | 'suffix'>,
   machines?: readonly PinnedMachine[],
+  enrol?: LinkEnrol,
 ): string {
   return JSON.stringify({
     name: id.name,
     dk: encodeBase64Url(id.dk),
     roster: id.entries.map((e) => JSON.parse(e) as unknown),
     floors: [],
+    ...(enrol === undefined
+      ? {}
+      : {
+          enrol: {
+            machine_id: enrol.machine_id,
+            key_version: enrol.key_version,
+            owner: enrol.owner,
+            tenant: enrol.tenant,
+          },
+        }),
     ...(machines === undefined
       ? {}
       : {
@@ -281,8 +310,9 @@ export async function buildReply(
   id: ReplyIdentity,
   nonce?: Uint8Array,
   machines?: readonly PinnedMachine[],
+  enrol?: LinkEnrol,
 ): Promise<{ mac: Uint8Array; sealed: Uint8Array }> {
-  const pt = new TextEncoder().encode(replyPlaintext(id, machines));
+  const pt = new TextEncoder().encode(replyPlaintext(id, machines, enrol));
   const sealed = await seal(k, 'initiator', rid, pt, nonce);
   const msg = replyMac(rid, keys, id, id.dk, await sha256(sealed));
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, msg));
@@ -532,7 +562,9 @@ export class LinkFlow {
   private async answer(k: LinkKeys, rid: Uint8Array, ridText: string, h: LinkHello): Promise<void> {
     const ok = await checkHello(k, rid, h);
     if (this.stopped) return;
-    if (ok === null) {
+    // A machine not enrolled yet is added with an install line, which names its enrollment; this
+    // line pins no machine that has no id.
+    if (ok === null || isEnrolling(ok.machine)) {
       // The relay keeps only the first hello for a line, so this line can bring no other.
       this.end({ s: 'bad' });
       return;
@@ -657,6 +689,264 @@ export class LinkFlow {
       return;
     }
     this.end({ s: 'added', ...shown });
+  }
+}
+
+// Adding a machine not enrolled yet. Either this page makes the secret and shows it in an install
+// line (start), or the machine made it and showed it as a link the person opened here (open). The
+// machine's first message must check out under that secret and say it is not enrolled; the control
+// plane then files it under this account (claim) and fixes its id, and the reply names that id,
+// key version, owner and tenant under the secret, so the machine confirms exactly the enrollment
+// this browser asked for.
+
+export interface EnrolApi extends LinkApi {
+  openLink(rid: string, enrol?: boolean): Promise<void>;
+  claimLink(rid: string, tenantId: string, alias: string): Promise<LinkClaim>;
+  machines(): Promise<{ machines: readonly { status: string }[] }>;
+}
+
+export type EnrolState =
+  | { s: 'opening' }
+  // The account holds a roster on its machines and this browser is not on it.
+  | { s: 'unlinked' }
+  | { s: 'reauth' }
+  | { s: 'waiting'; command: string; token: string }
+  | { s: 'confirm'; hostname: string }
+  | { s: 'adding'; hostname: string }
+  | { s: 'added'; hostname: string; machineId: string }
+  // Another account added it first.
+  | { s: 'claimed'; hostname: string }
+  | { s: 'refused'; hostname: string; fingerprint: string }
+  | { s: 'expired' }
+  | { s: 'bad' }
+  | { s: 'failed'; text: string };
+
+export const ENROL_TEXT = {
+  bad: "The machine's answer did not check out. Nothing was added.",
+  failed: 'Lem could not add the machine. Try again.',
+  replyFailed: 'Lem could not send the machine its answer. Nothing was added.',
+  unlinked: 'This browser is not linked to your account.',
+} as const;
+
+type EnrolDevice = Pick<Device, 'current' | 'pinMachine' | 'name' | 'canJoin'>;
+
+// What the control plane may call the machine: the name it gave itself, as a label allows.
+export function aliasOf(hostname: string): string {
+  return sanitizeText(hostname.replaceAll('#', ''), 64).trim() || 'machine';
+}
+
+// The install line with the token: given to the installer as its own argument.
+export function enrolCommand(installCommand: string | null, token: string): string {
+  if (installCommand === null) return `lem enroll ${token}`;
+  return installCommand.includes(' -s -- ')
+    ? `${installCommand} ${token}`
+    : `${installCommand} -s -- ${token}`;
+}
+
+interface Pending {
+  k: LinkKeys;
+  rid: Uint8Array;
+  ridText: string;
+  hello: CheckedHello;
+}
+
+export class EnrolFlow {
+  private state: EnrolState = { s: 'opening' };
+  private readonly listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private deadline: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
+  private started = false;
+  private pending: Pending | null = null;
+
+  // owner and tenant: the session's, which the reply names and the machine confirms.
+  constructor(
+    private readonly api: EnrolApi,
+    private readonly device: EnrolDevice,
+    private readonly owner: { user: string; tenant: string },
+    private readonly random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
+  ) {}
+
+  get snapshot(): EnrolState {
+    return this.state;
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private set(s: EnrolState): void {
+    if (this.stopped) return;
+    this.state = s;
+    for (const fn of this.listeners) fn();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.clearTimers();
+  }
+
+  private clearTimers(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.deadline !== null) clearTimeout(this.deadline);
+    this.timer = null;
+    this.deadline = null;
+  }
+
+  private end(s: EnrolState): void {
+    this.set(s);
+    this.stop();
+  }
+
+  // A browser off the roster the account's machines hold would give a new machine a roster of its
+  // own: it adds none, and is linked to the account first.
+  private async linkedHere(): Promise<boolean> {
+    try {
+      if (!(await this.device.canJoin())) return true;
+      const { machines } = await this.api.machines();
+      if (machines.every((m) => m.status === 'revoked')) return true;
+      this.end({ s: 'unlinked' });
+    } catch {
+      this.end({ s: 'failed', text: ENROL_TEXT.failed });
+    }
+    return false;
+  }
+
+  // The install line: this page makes the secret, and keeps it in memory only.
+  async start(installCommand: string | null): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+    if (!(await this.linkedHere())) return;
+    const rid = this.random(16);
+    const secret = this.random(16);
+    const k = await linkKeys(rid, secret);
+    const ridText = encodeBase64Url(rid);
+    try {
+      await this.api.openLink(ridText, true);
+    } catch (e) {
+      const code = e instanceof ProblemError ? e.problem.code : null;
+      if (code === 'reauth_required') this.end({ s: 'reauth' });
+      else this.end({ s: 'failed', text: code === 'limit_reached' ? LINK_TEXT.limit : LINK_TEXT.failed });
+      return;
+    }
+    if (this.stopped) return;
+    const token = linkToken(rid, secret);
+    this.set({ s: 'waiting', command: enrolCommand(installCommand, token), token });
+    // The person ran the line: the machine that answers it is added without another question.
+    this.wait(k, rid, ridText, () => {
+      void this.enrol();
+    });
+  }
+
+  // A link the machine showed: its secret, under the shown keys. Nothing is added until add().
+  async open(rid: Uint8Array, secret: Uint8Array): Promise<void> {
+    if (this.started) return;
+    this.started = true;
+    if (!(await this.linkedHere())) return;
+    const k = await linkKeys(rid, secret, true);
+    this.wait(k, rid, encodeBase64Url(rid), (hostname) => this.set({ s: 'confirm', hostname }));
+  }
+
+  private wait(k: LinkKeys, rid: Uint8Array, ridText: string, then: (hostname: string) => void): void {
+    this.deadline = setTimeout(() => this.end({ s: 'expired' }), LINK_MS);
+    const poll = async (): Promise<void> => {
+      this.timer = null;
+      if (this.stopped) return;
+      let h: LinkHello | null;
+      try {
+        h = await this.api.linkHello(ridText);
+      } catch (e) {
+        if (e instanceof ProblemError && e.problem.code === 'not_found') {
+          this.end({ s: 'expired' });
+          return;
+        }
+        h = null;
+      }
+      if (this.stopped) return;
+      if (h === null) {
+        this.timer = setTimeout(() => void poll(), POLL_MS);
+        return;
+      }
+      const ok = await checkHello(k, rid, h);
+      if (this.stopped) return;
+      // The relay keeps only the first hello, so this secret can bring no other.
+      if (ok === null || !isEnrolling(ok.machine)) {
+        this.end({ s: 'bad' });
+        return;
+      }
+      this.clearTimers();
+      this.pending = { k, rid, ridText, hello: ok };
+      then(ok.hostname);
+    };
+    void poll();
+  }
+
+  // The person said add.
+  async add(): Promise<void> {
+    if (this.state.s !== 'confirm') return;
+    await this.enrol();
+  }
+
+  private async enrol(): Promise<void> {
+    const p = this.pending;
+    if (p === null || this.stopped) return;
+    this.pending = null;
+    const { hostname } = p.hello;
+    this.set({ s: 'adding', hostname });
+    let claim: LinkClaim;
+    try {
+      claim = await this.api.claimLink(p.ridText, this.owner.tenant, aliasOf(hostname));
+    } catch (e) {
+      const code = e instanceof ProblemError ? e.problem.code : null;
+      this.end(
+        code === 'reauth_required'
+          ? { s: 'reauth' }
+          : code === 'conflict'
+            ? { s: 'claimed', hostname }
+            : code === 'not_found'
+              ? { s: 'expired' }
+              : { s: 'failed', text: ENROL_TEXT.failed },
+      );
+      return;
+    }
+    if (this.stopped) return;
+    const pub = p.hello.machine.pub;
+    try {
+      // The key from the hello, the id and version the control plane fixed for it.
+      await this.device.pinMachine(claim.machine_id, {
+        pub: encodeBase64Url(pub),
+        key_version: claim.key_version,
+        hostname,
+      });
+    } catch (e) {
+      if (e instanceof PinRefused && e.why === 'taken') {
+        this.end({ s: 'refused', hostname, fingerprint: await humanFingerprint(pub) });
+      } else this.end({ s: 'failed', text: ENROL_TEXT.failed });
+      return;
+    }
+    try {
+      const id = await this.device.current();
+      const reply = await buildReply(
+        p.k,
+        p.rid,
+        p.hello.keys,
+        { name: this.device.name, ...id },
+        undefined,
+        undefined,
+        {
+          machine_id: claim.machine_id,
+          key_version: claim.key_version,
+          owner: this.owner.user,
+          tenant: this.owner.tenant,
+        },
+      );
+      await this.api.replyLink(p.ridText, encodeBase64Url(reply.mac), encodeBase64Url(reply.sealed));
+    } catch {
+      this.end({ s: 'failed', text: ENROL_TEXT.replyFailed });
+      return;
+    }
+    this.end({ s: 'added', hostname, machineId: claim.machine_id });
   }
 }
 

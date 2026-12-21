@@ -2,16 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { describe, expect, it } from 'vitest';
-import {
-  HttpApi,
-  ProblemError,
-  USER_HEADER,
-  normaliseUserCode,
-  signInUrl,
-  stepUpUrl,
-  type Api,
-  type Fetch,
-} from './client';
+import { HttpApi, ProblemError, USER_HEADER, signInUrl, stepUpUrl, type Api, type Fetch } from './client';
 import type { WorkspaceState } from './types';
 import { reportTokenField, SCHEMA, WireError } from './wire';
 import type { WireContract } from '@lem/runtime/lem-wire.js';
@@ -52,9 +43,6 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
       transport: 'auto',
     }),
   createOperation: (a) => a.createOperation('m_1', 'e30'),
-  lookupEnrollment: (a) => a.lookupEnrollment('BCDFGHJK'),
-  approveEnrollment: (a) =>
-    a.approveEnrollment({ user_code: 'BCDFGHJK', enrollment_id: 'enr_1', tenant_id: 't_1', alias: 'box' }),
   revokeMachine: (a) => a.revokeMachine('m_1'),
   renameMachine: (a) => a.renameMachine('m_1', 'workstation'),
   sessions: (a) => a.sessions(),
@@ -91,6 +79,7 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   lowerTabCopy: (a) => a.lowerTabCopy('m_1', 'off'),
   openLink: (a) => a.openLink(RID),
   linkHello: (a) => a.linkHello(RID),
+  claimLink: (a) => a.claimLink(RID, 't_1', 'build-box'),
   replyLink: (a) => a.replyLink(RID, TOKEN, 'A'.repeat(52)),
   sendLinkHello: (a) =>
     a.sendLinkHello(RID, { kind: 'browser', keys: 'A'.repeat(174), mac: TOKEN, sealed: 'A'.repeat(52) }),
@@ -113,6 +102,14 @@ describe('HttpApi: the link ceremony', () => {
     expect(sent.map((x) => [x.url, x.init?.method, x.init?.body])).toEqual([
       ['/v1/links', 'POST', JSON.stringify({ rid: RID })],
       [`/v1/links/${RID}/reply`, 'POST', JSON.stringify({ mac: TOKEN, sealed: 'A'.repeat(52) })],
+    ]);
+    const claimed = { machine_id: 'm_1', key_version: 1, alias: 'build-box 2' };
+    const asked: { url: string; init: RequestInit | undefined }[] = [];
+    expect(await bound(fake(200, JSON.stringify(claimed), asked)).claimLink(RID, 't_1', 'build-box')).toEqual(
+      claimed,
+    );
+    expect(asked.map((x) => [x.url, x.init?.method, x.init?.body])).toEqual([
+      [`/v1/links/${RID}/claim`, 'POST', JSON.stringify({ tenant_id: 't_1', alias: 'build-box' })],
     ]);
   });
 
@@ -227,24 +224,15 @@ describe('HttpApi', () => {
   it('posts validated JSON, same-origin credentials, and refuses an invalid body before sending', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     const api = bound(fake(204, '', seen));
-    await api.approveEnrollment({
-      user_code: 'BCDFGHJK',
-      enrollment_id: 'enr_1',
-      tenant_id: 't_1',
-      alias: 'box',
-    });
-    expect(seen[0]?.url).toBe('/v1/enrollments/approve');
+    await api.openLink(RID, true);
+    expect(seen[0]?.url).toBe('/v1/links');
     expect(seen[0]?.init?.credentials).toBe('same-origin');
-    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({
-      user_code: 'BCDFGHJK',
-      enrollment_id: 'enr_1',
-      tenant_id: 't_1',
-      alias: 'box',
-    });
-    await expect(
-      api.approveEnrollment({ user_code: 'AAAA1111', enrollment_id: 'e', tenant_id: 't', alias: 'x' }),
-    ).rejects.toThrow(WireError);
-    expect(seen.length).toBe(1);
+    expect(JSON.parse(String(seen[0]?.init?.body))).toEqual({ rid: RID, enrol: true });
+    await api.openLink(RID);
+    expect(JSON.parse(String(seen[1]?.init?.body))).toEqual({ rid: RID });
+    // A label takes no '#': refused before anything is sent.
+    await expect(api.claimLink(RID, 't_1', 'build#box')).rejects.toThrow(WireError);
+    expect(seen.length).toBe(2);
   });
 
   it('removing a machine posts an empty body to its path, and a refusal is a ProblemError', async () => {
@@ -306,14 +294,8 @@ describe('a report from an invitation link', () => {
 });
 
 describe('helpers', () => {
-  it('user codes are normalised and checked', () => {
-    expect(normaliseUserCode('bcdf-ghjk')).toBe('BCDFGHJK');
-    expect(normaliseUserCode(' BCDF GHJK ')).toBe('BCDFGHJK');
-    expect(normaliseUserCode('ABCD-EFGH')).toBeNull();
-  });
-
   it('sign-in links carry only a local path', () => {
-    expect(stepUpUrl('/enroll')).toBe('/auth/step-up?return_to=%2Fenroll');
+    expect(stepUpUrl('/add')).toBe('/auth/step-up?return_to=%2Fadd');
     expect(signInUrl('/machines/m_1')).toBe('/auth/login?return_to=%2Fmachines%2Fm_1');
     expect(signInUrl('//evil.test')).toBe('/auth/login?return_to=%2F');
     expect(signInUrl('/\\evil')).toBe('/auth/login?return_to=%2F');
