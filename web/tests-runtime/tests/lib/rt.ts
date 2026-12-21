@@ -319,9 +319,13 @@ export async function go(page: Page, path: string): Promise<void> {
     history.pushState(null, '', p);
     dispatchEvent(new PopStateEvent('popstate'));
   }, path);
-  // Chromium routes a press into an out-of-process frame by the regions it
-  // last drew, not by the DOM, so a click could reach a hidden terminal. Three
-  // frames: the change committed, drawn, and its regions updated.
+  await drawn(page);
+}
+
+/** Chromium routes a press into an out-of-process frame by the regions it last
+ * drew, not by the DOM, so a click could reach what was there before. Three
+ * frames: the change committed, drawn, and its regions updated. */
+export async function drawn(page: Page): Promise<void> {
   await page.evaluate(
     () =>
       new Promise<void>((done) => {
