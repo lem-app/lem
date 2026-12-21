@@ -5,7 +5,7 @@
 // view on phones and a desktop, in a dark and a light look.
 
 import { expect, test } from '../lib/fixtures.ts';
-import { activateFrame, drawn, hostPrint, RES, signIn } from '../lib/rt.ts';
+import { D, activateFrame, drawn, hostPrint, paneHead, phoneMore, RES, resourceFrame, signIn, splitOpen } from '../lib/rt.ts';
 import { STORY, agent, layoutButton, says, sent, state, terminal, units, view } from '../lib/agent.ts';
 
 test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
@@ -73,3 +73,45 @@ for (const w of WIDTHS) {
     });
   }
 }
+
+test.describe('the header row without an agent', () => {
+  for (const w of WIDTHS) {
+    test(`a terminal and an app at ${w} px, and the menu`, async ({ page }) => {
+      const phone = w < 600;
+      const shot = (name: string) => page.screenshot({ path: `${OUT}/header-${w}-${name}.png` });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await agent.session();
+      await agent.say(...STORY);
+      const f = await terminal(page);
+      await splitOpen(page, RES.termA, RES.termB);
+      const other = await resourceFrame(page, RES.termB);
+      await other.evaluate((d) => {
+        window.parent.postMessage({ v: 1, t: 'title', s: 'vim notes.md' }, d);
+        window.parent.postMessage({ v: 1, t: 'status', s: 'working' }, d);
+      }, D);
+      await splitOpen(page, RES.termB, RES.a1, { how: 'Split down' });
+      await agent.say(state('waiting', { waiting_for: 'permission' }));
+      await f.evaluate((d) => window.parent.postMessage({ v: 1, t: 'title', s: 'Fix the flaky login test' }, d), D);
+      await page.setViewportSize({ width: w, height: phone ? 720 : 800 });
+      await page.waitForTimeout(600);
+      if (!phone) return void (await shot('panes'));
+      await shot('app');
+      await phoneMore(page).click();
+      await page.waitForTimeout(300);
+      await shot('menu');
+      await page.getByRole('menuitem', { name: 'Workspaces' }).click();
+      await page.waitForTimeout(300);
+      await shot('menu-workspaces');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      for (const [r, name] of [[RES.termB, 'terminal'], [RES.termA, 'agent']] as const) {
+        await phoneMore(page).click();
+        await page.getByRole('menuitem', { name: new RegExp(`^${r.label} on `) }).click();
+        await expect(paneHead(page, r)).toBeVisible();
+        await page.waitForTimeout(600);
+        await shot(name);
+      }
+    });
+  }
+});
