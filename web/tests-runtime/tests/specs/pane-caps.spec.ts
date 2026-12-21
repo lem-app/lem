@@ -238,6 +238,7 @@ async function idleTime(page: Page): Promise<void> {
 }
 
 test('a share revoked while its pane is away: the pane is suspended, and showing it resumes nothing', async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   test.setTimeout(180_000);
   await appAway(page);
   // The owner revokes. The list says so once, and is not read again: what the dashboard knew
@@ -265,6 +266,7 @@ test('a share revoked while its pane is away: the pane is suspended, and showing
 });
 
 test('a shared app that never stops sending messages is still suspended after half an hour away, and no other pane in its place', async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   test.setTimeout(180_000);
   await appAway(page);
   const cid = (await cpState()).connections.filter((c) => c.resource === APP.id).at(-1)?.cid ?? '';

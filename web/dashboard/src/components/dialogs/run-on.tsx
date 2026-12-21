@@ -7,7 +7,7 @@ import type { MachineSummary } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { Alert, Label, Select, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
-import { navigate } from '@/lib/router';
+import { useDialogs } from './controller';
 
 export interface RunOn {
   state: 'loading' | 'error' | 'ok';
@@ -52,6 +52,7 @@ export function RunOnField({ runOn, disabled }: { runOn: RunOn; disabled?: boole
 }
 
 export function RunOnUnavailable({ runOn, onLeave }: { runOn: RunOn; onLeave: () => void }) {
+  const dialogs = useDialogs();
   const { reload } = useInventory();
   if (runOn.state === 'loading')
     return (
@@ -82,7 +83,7 @@ export function RunOnUnavailable({ runOn, onLeave }: { runOn: RunOn; onLeave: ()
         className="mt-3"
         onClick={() => {
           onLeave();
-          navigate('/enroll');
+          dialogs.open({ kind: 'add-machine' });
         }}
       >
         <PlusIcon aria-hidden="true" />

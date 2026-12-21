@@ -123,6 +123,7 @@ test('a message the session refused starts nothing', async ({ page }) => {
 });
 
 test('a guest who sees the view sees the same mark', async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await agent.session();
   await agent.say(user('u0', 'Hello'), says('a0', 'Ready when you are.'), state('busy'));
   // A guest who may type: a view-only guest is offered no conversation.

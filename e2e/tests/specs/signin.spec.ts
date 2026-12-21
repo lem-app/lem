@@ -89,10 +89,10 @@ test('a GitHub re-authentication rotates the cookie and keeps the session', asyn
   const sid = (await me(page)).session_id;
   expect(before).not.toBe('');
   // Where the dashboard's "Confirm it is you" link goes.
-  await page.goto(`${D}/auth/step-up?return_to=%2Fenroll`);
+  await page.goto(`${D}/auth/step-up?return_to=%2Fadd`);
   await page.locator('button[data-sub="alice-gh"]').click();
-  await expect(page).toHaveURL(`${D}/enroll`);
-  await expect(page.getByLabel('Code')).toBeVisible();
+  await expect(page).toHaveURL(`${D}/add`);
+  await expect(page.getByText('Open the link from your terminal again.')).toBeVisible();
   const after = await sessionCookie(context);
   expect(after, 'the step-up did not rotate the session cookie').not.toBe(before);
   expect((await me(page)).session_id, 'the step-up kept the session').toBe(sid);

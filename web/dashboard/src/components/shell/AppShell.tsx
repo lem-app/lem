@@ -3,8 +3,9 @@
 
 import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { LemContext, useLem, type Lem } from '@/app-context';
+import { AddMachineResume } from '@/components/dialogs/AddMachineDialog';
 import { DialogsProvider } from '@/components/dialogs/DialogHost';
-import { EnrollPage } from '@/components/EnrollPage';
+import { AddPage } from '@/components/AddPage';
 import { MachineList } from '@/components/MachineList';
 import { MachineNotices } from '@/components/MachineNotices';
 import { MachineView } from '@/components/MachineView';
@@ -50,8 +51,8 @@ function Page({ route }: { route: Route }) {
       return <MachineList />;
     case 'machine':
       return <MachineView key={route.machineId} machineId={route.machineId} />;
-    case 'enroll':
-      return <EnrollPage />;
+    case 'add':
+      return <AddPage />;
     case 'settings':
       return <SettingsPage />;
     case 'shared':
@@ -238,6 +239,7 @@ export function AppShell({ lem }: { lem: Lem }) {
             <ToastContext.Provider value={toasts}>
               <DialogsProvider>
                 <ShareResume />
+                <AddMachineResume />
                 <SharingSignals />
                 <ActivitySources />
                 <PresenceAnnouncer />

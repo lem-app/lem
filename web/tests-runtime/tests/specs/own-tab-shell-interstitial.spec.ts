@@ -4,10 +4,14 @@
 import { expect, test } from '@playwright/test';
 import { RES, U1, U2, hostLog, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { ACCOUNT_FLOOR, guestOf, hostOf, live, measureBar, refusalOver, shellAt, tabRt as rt, watchRequests } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {

@@ -63,7 +63,7 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 	fx := newFixture(t)
 	l := fx.connect(t)
 	fx.establish(t, l)
-	if err := l.AcceptRestartAnswer(fx.sdpB); err == nil {
+	if err := l.AcceptRestartAnswer(fx.sdpB, proofFor(l)); err == nil {
 		t.Fatal("a restart answer was taken with no restart begun")
 	}
 	if !isClosed(l.Done()) {
@@ -76,7 +76,7 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 	if err := l.BeginRestart(); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.AcceptRestartAnswer(answerSDP(sha256.Sum256([]byte("attacker")))); err == nil {
+	if err := l.AcceptRestartAnswer(answerSDP(sha256.Sum256([]byte("attacker"))), proofFor(l)); err == nil {
 		t.Fatal("a restart answer with another fingerprint was taken")
 	}
 	if !isClosed(l.Done()) {
@@ -89,13 +89,13 @@ func TestRestartAnswerMustBeCnf(t *testing.T) {
 	if err := l.BeginRestart(); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.AcceptRestartAnswer(fx.sdpB); err != nil {
+	if err := l.AcceptRestartAnswer(fx.sdpB, proofFor(l)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := l.Grant(); !ok {
 		t.Fatal("the restarted lease grants nothing")
 	}
-	if err := l.AcceptRestartAnswer(fx.sdpB); err == nil {
+	if err := l.AcceptRestartAnswer(fx.sdpB, proofFor(l)); err == nil {
 		t.Fatal("a second answer was taken in one restart round")
 	}
 	if !isClosed(l.Done()) {
@@ -128,7 +128,7 @@ func TestRestartExtendsNothing(t *testing.T) {
 	if err := l.BeginRestart(); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.AcceptRestartAnswer(fx.sdpB); err != nil {
+	if err := l.AcceptRestartAnswer(fx.sdpB, proofFor(l)); err != nil {
 		t.Fatal(err)
 	}
 	l.mu.Lock()

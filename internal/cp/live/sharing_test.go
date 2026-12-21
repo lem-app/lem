@@ -52,8 +52,8 @@ func sharingSetup(t *testing.T, v1 bool, opts ...func(*cptest.Setup)) *sworld {
 	_, _, w.aliceID = w.alice.Me()
 	_, _, w.bobID = w.bob.Me()
 	w.m = cptest.EnrollMachine(t, w.alice, h.NewEngine("192.0.2.10"))
-	if !v1 {
-		w.m.Sharing()
+	if v1 {
+		w.m.First()
 	}
 	w.ctl = w.m.Connect(t, h)
 	w.snap()
@@ -267,8 +267,10 @@ func TestSharingOffIsNotFound(t *testing.T) {
 	b.Login("idp", cptest.Alice.Subject)
 	m := cptest.EnrollMachine(t, b, h.NewEngine("192.0.2.10")).Sharing()
 	ctl := m.Connect(t, h)
-	if m.Negotiated != wire.Version {
-		t.Fatalf("sharing off negotiated control version %d", m.Negotiated)
+	// The version is the engine's and the control plane's to agree, whatever the deployment has
+	// switched on: what is off is every route of sharing.
+	if m.Negotiated != wire.VersionSharing {
+		t.Fatalf("negotiated control version %d", m.Negotiated)
 	}
 	m.Snapshot(t, ctl, 1, cptest.Terminal(trm))
 	if me := b.Do(http.MethodGet, "/v1/me", nil); me.Status != http.StatusOK || bytes.Contains(me.Body, []byte(`"sharing"`)) {
@@ -312,7 +314,7 @@ func TestSharingOffIsNotFound(t *testing.T) {
 func TestShareFlow(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
-	if w.m.Negotiated != wire.VersionSharing {
+	if w.m.Negotiated != wire.MaxVersion {
 		t.Fatalf("negotiated %d", w.m.Negotiated)
 	}
 	sv, tok := w.invite(trm, "terminal.viewer", "")
@@ -497,21 +499,6 @@ func TestShareConfirmEngineAnswers(t *testing.T) {
 	}
 }
 
-// Only the control plane's own confirmation may mint a share.grant permit.
-func TestShareGrantNotAPageOperation(t *testing.T) {
-	parallel(t)
-	w := sharingSetup(t, false)
-	doc := `{"key":"op-1","kind":"share.grant","target":{"kind":"terminal","id":"` + trm + `"},"args":{"grant_id":"` +
-		noShare + `","grantee":{"kind":"user","sub":"` + w.bobID + `"},"role":"terminal.typist","not_after":` +
-		strconvMs(w.h.Clock.Now().Add(time.Hour)) + `}}`
-	r := w.alice.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID,
-		"request": protocol.EncodeBase64URL([]byte(doc))})
-	if r.Status != http.StatusNotFound && r.Status != http.StatusBadRequest {
-		t.Fatalf("share.grant from a page: %d %s", r.Status, r.Body)
-	}
-	w.ctl.Quiet(200 * time.Millisecond)
-}
-
 func strconvMs(t time.Time) string {
 	b, _ := json.Marshal(t.UnixMilli())
 	return string(b)
@@ -572,7 +559,6 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 	parallel(t)
 	w := sharingSetup(t, false)
 	s := w.share(trm, "terminal.typist")
-	stop := protocol.EncodeBase64URL([]byte(`{"key":"op-1","kind":"terminal.stop","target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`))
 	fp := protocol.EncodeBase64URL(token.Random(32))
 	for _, c := range []struct {
 		name, method, path string
@@ -583,7 +569,7 @@ func TestGranteeHasNoMachineActions(t *testing.T) {
 		{"rename", http.MethodPost, "/v1/machines/%s/rename", func(string) any { return map[string]string{"alias": "mine"} }},
 		{"remove", http.MethodPost, "/v1/machines/%s/revoke", nil},
 		{"operate", http.MethodPost, "/v1/operations", func(m string) any {
-			return map[string]string{"machine_id": m, "request": stop}
+			return cptest.OpBody(m, "op-1")
 		}},
 		// The owner's connection path: no share_id, so no share decides it.
 		{"connect as owner", http.MethodPost, "/v1/connections", func(m string) any {

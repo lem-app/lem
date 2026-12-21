@@ -4,17 +4,21 @@
 // A context a spec makes itself takes the terminal hook with hookContext.
 // Every test fails if a page logged NotSettled: the release build the harness
 // serves only logs it, where a development build throws.
+// Every context, the spec's own included, is a browser linked to every fake
+// machine (lib/pins.ts) unless the spec sets pinned to false.
 
 import { test as base, expect, type BrowserContext } from '@playwright/test';
+import { seedPins } from './pins.ts';
 import { RENDERER, hookContext, type Renderer } from './term-hook.ts';
 
 export const NOT_SETTLED = 'NotSettled';
 
 // A spec of one renderer's paths sets termRenderer with test.use.
-export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserContext) => void }>({
+export const test = base.extend<{ termRenderer: Renderer; pinned: boolean; settled: (c: BrowserContext) => void }>({
   termRenderer: [RENDERER, { option: true }],
+  pinned: [true, { option: true }],
   settled: [
-    async ({ browser }, use) => {
+    async ({ browser, pinned }, use) => {
       const seen: string[] = [];
       const watch = (c: BrowserContext) =>
         c.on('console', (m) => {
@@ -23,6 +27,7 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
       const make = browser.newContext.bind(browser);
       browser.newContext = async (o) => {
         const c = await make(o);
+        if (pinned) await seedPins(c);
         watch(c);
         return c;
       };
@@ -35,7 +40,8 @@ export const test = base.extend<{ termRenderer: Renderer; settled: (c: BrowserCo
     },
     { auto: true },
   ],
-  context: async ({ context, termRenderer, settled }, use) => {
+  context: async ({ context, termRenderer, settled, pinned }, use) => {
+    if (pinned) await seedPins(context);
     await hookContext(context, termRenderer);
     settled(context);
     await use(context);

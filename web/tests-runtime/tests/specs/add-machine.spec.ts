@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Adding a machine not enrolled yet, end to end through the fake control plane, the spec playing
+// the machine: an install line copied from the dialog, or the link the machine shows opened in a
+// browser. The secret never reaches the control plane, and the reply the machine reads names the
+// enrollment the browser asked for.
+
+import { expect, test } from '../lib/fixtures.ts';
+import { D, U1, cpState, signIn } from '../lib/rt.ts';
+import { b64, enrollingKeys, linkKeys, machineHello, readReply, splitToken } from '../lib/machine-link.ts';
+
+const T1 = 't_01JDX5Q0Z8K3M4N5P6R7S8T9T1';
+const INSTALL = 'curl -fsSL https://lem.gg/install.sh | sh -s -- --cp https://app.lem.test';
+
+async function plant(rid: Uint8Array, shown: boolean, hello: { keys: string; mac: string; sealed: string }) {
+  const r = await fetch(`${D}/__rt/links/hello`, { method: 'POST', body: JSON.stringify({ rid: b64(rid), shown, ...hello }) });
+  expect(r.status).toBe(204);
+}
+
+async function reply(rid: Uint8Array): Promise<{ mac: string; sealed: string; machine: { machine_id: string; key_version: number } }> {
+  let r = await fetch(`${D}/__rt/links/reply?rid=${b64(rid)}`);
+  for (let i = 0; i < 100 && r.status === 204; i++) {
+    await new Promise((ok) => setTimeout(ok, 100)); // wait-ok: polls for the reply, bounded
+    r = await fetch(`${D}/__rt/links/reply?rid=${b64(rid)}`);
+  }
+  expect(r.status).toBe(200);
+  return (await r.json()) as never;
+}
+
+// Every spelling of the secret a leak could take.
+function spellings(rid: Uint8Array, secret: Uint8Array): string[] {
+  const both = new Uint8Array([...rid, ...secret]);
+  const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+  return [b64(both), b64(secret), hex(secret), hex(both), Buffer.from(secret).toString('base64').replace(/=+$/, '')];
+}
+
+async function nothingCarries(secrets: string[]): Promise<void> {
+  const s = await cpState();
+  expect(s.requests.length).toBeGreaterThan(0);
+  for (const r of s.requests) {
+    for (const x of secrets) {
+      expect(r.url, `${r.method} ${r.url}`).not.toContain(x);
+      expect(r.referer, `Referer of ${r.method} ${r.url}`).not.toContain(x);
+      expect(r.body, `body of ${r.method} ${r.url}`).not.toContain(x);
+    }
+  }
+  const all = JSON.stringify(s);
+  for (const x of secrets) expect(all).not.toContain(x);
+}
+
+test('the install line: copied from the dialog, run on the machine, and the machine is added', async ({ page }) => {
+  await signIn(page, 'u1', '/machines');
+  expect((await page.request.post(`${D}/__rt/requests/reset`)).status()).toBe(204);
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add machine' });
+  const code = dialog.locator('code', { hasText: 'lem1_' });
+  await expect(code).toBeVisible();
+  const line = (await code.textContent()) ?? '';
+  expect(line).toMatch(new RegExp(`^${INSTALL.replaceAll('|', '\\|')} lem1_[A-Za-z0-9_-]{43}$`));
+  await expect(dialog.getByRole('status').filter({ hasText: 'Waiting for the machine…' })).toBeVisible();
+
+  const { rid, secret } = splitToken(line.slice(line.lastIndexOf('lem1_') + 5));
+  const k = await linkKeys(rid, secret, false);
+  const keys = enrollingKeys();
+  await plant(rid, false, await machineHello(k, rid, keys, 'build-box'));
+
+  await expect(dialog.getByText('Added to your machines')).toBeVisible();
+  await expect(dialog.getByText('build-box')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Open machine' })).toBeVisible();
+  const r = await reply(rid);
+  const read = await readReply(k, rid, keys, r);
+  expect(read?.enrol).toEqual({ machine_id: r.machine.machine_id, key_version: 1, owner: U1, tenant: T1 });
+  expect((await cpState()).claims.at(-1)).toMatchObject({ user: 'u1', tenant: T1, alias: 'build-box' });
+  // The line was shown and copied, never sent: the control plane learns rid alone.
+  await nothingCarries(spellings(rid, secret));
+});
+
+test("the machine's own link: opened signed out, signed in, added with one click; its secret never leaves the browser", async ({ page }) => {
+  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const k = await linkKeys(rid, secret, true);
+  const keys = enrollingKeys();
+  await plant(rid, true, await machineHello(k, rid, keys, 'build-box'));
+  expect((await page.request.post(`${D}/__rt/requests/reset`)).status()).toBe(204);
+
+  const value = b64(new Uint8Array([...rid, ...secret]));
+  await page.goto(`${D}/add#k=${value}`);
+  const signInLink = page.getByRole('link', { name: /Sign in with/ }).first();
+  await expect(signInLink).toBeVisible();
+  expect(page.url()).toBe(`${D}/add`);
+  expect(await signInLink.getAttribute('href')).toContain('return_to=%2Fadd');
+  await signInLink.click();
+
+  const add = page.getByRole('button', { name: 'Add', exact: true });
+  await expect(page.getByRole('heading', { name: 'Add build-box to ada@lem.test?' })).toBeVisible();
+  await expect(add).toBeEnabled();
+  // Shown, not acted on: nothing is claimed until the click.
+  expect((await cpState()).claims.filter((c) => c.rid === b64(rid))).toEqual([]);
+  await add.click();
+  await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+  const r = await reply(rid);
+  const read = await readReply(k, rid, keys, r);
+  expect(read?.enrol).toEqual({ machine_id: r.machine.machine_id, key_version: 1, owner: U1, tenant: T1 });
+  // Read under the shown keys only: the keys of a token open nothing.
+  expect(await readReply(await linkKeys(rid, secret, false), rid, keys, r)).toBeNull();
+  expect(page.url()).toBe(`${D}/add`);
+  await nothingCarries(spellings(rid, secret));
+
+  // Done with: the tab keeps no secret.
+  await page.reload();
+  await expect(page.getByText('Open the link from your terminal again.')).toBeVisible();
+});

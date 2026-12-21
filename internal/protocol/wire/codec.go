@@ -38,7 +38,14 @@ const (
 	VersionUpdate = 6
 	// agent_view: whether the owner's account has the agent view.
 	VersionAgentView = 7
-	MaxVersion       = VersionAgentView
+	// The device proof on connection.answer. An engine admits no connection without it, so a
+	// session below this version carries none.
+	VersionDeviceProof = 8
+	// Operations sealed and proven by a browser on the roster, replies sealed and signed by the
+	// machine. An engine runs no operation without the proof, so a session below this version is
+	// sent none.
+	VersionOperate = 9
+	MaxVersion     = VersionOperate
 )
 
 const (
@@ -84,6 +91,7 @@ func init() {
 		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"engine.notice", EngineNotice{}}, {"continuity.ack", ContinuityAck{}},
 		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
+		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -99,10 +107,10 @@ func init() {
 		v    any
 	}{
 		{"connection.open", ConnectionOpen{}}, {"connection.offer", ConnectionOffer{}},
-		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
+		{"connection.answer", BrowserConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
-		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
+		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"heartbeat", Heartbeat{}},
 		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
 		{"connection.restart", BrowserConnectionRestart{}}, {"connection.restarting", ConnectionRestarting{}},
 		{"connection.disconnected", ConnectionDisconnected{}},
@@ -114,12 +122,15 @@ func init() {
 		v    any
 	}{
 		{"enrollment.start.request", EnrollmentStartRequest{}}, {"enrollment.start.response", EnrollmentStartResponse{}},
-		{"enrollment.exchange.request", EnrollmentExchangeRequest{}}, {"enrollment.exchange.response", EnrollmentExchangeResponse{}},
+		{"enrollment.reply.request", EnrollmentReplyRequest{}},
 		{"enrollment.confirm.request", EnrollmentConfirmRequest{}}, {"enrollment.confirm.response", EnrollmentConfirmResponse{}},
-		{"enrollment.lookup.request", EnrollmentLookupRequest{}}, {"enrollment.lookup.response", EnrollmentLookupResponse{}},
-		{"enrollment.approve.request", EnrollmentApproveRequest{}},
+		{"link.open.request", LinkOpenRequest{}}, {"link.hello.request", LinkHelloRequest{}},
+		{"link.claim.request", LinkClaimRequest{}}, {"link.claim.response", LinkClaimResponse{}},
+		{"link.hello.response", LinkHelloResponse{}}, {"link.reply.request", LinkReplyRequest{}},
+		{"link.reply.poll.request", LinkReplyPollRequest{}}, {"link.reply.response", LinkReplyResponse{}},
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
+		{"secret.create.request", SecretCreateRequest{}}, {"secret.create.response", SecretCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
@@ -154,7 +165,7 @@ func init() {
 		{"state", FrameState{}}, {"clear", FrameClear{}}, {"cleared", FrameCleared{}},
 		{"clear_failed", FrameClearFailed{}}, {"copy", FrameCopy{}}, {"focus", FrameFocus{}}, {"copy_ask", FrameCopyAsk{}},
 		{"keys", FrameKeys{}}, {"focus_out", FrameFocusOut{}}, {"copy_supported", FrameCopySupported{}}, {"view_size", FrameViewSize{}}, {"stream_end", FrameStreamEnd{}},
-		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"status", FrameStatus{}},
+		{"content", FrameContent{}}, {"title", FrameTitle{}}, {"bell", FrameBell{}}, {"link", FrameLink{}}, {"go", FrameGo{}}, {"at", FrameAt{}}, {"status", FrameStatus{}},
 		{"ping", FramePing{}}, {"pong", FramePong{}}, {"timings_ask", FrameTimingsAsk{}}, {"files", FrameFiles{}}, {"agent_ask", FrameAgentAsk{}}, {"agent_setup", FrameAgentSetup{}}, {"agent", FrameAgent{}}, {"agent_bar", FrameAgentBar{}}, {"agent_others", FrameAgentOthers{}}, {"agent_layout", FrameAgentLayout{}}, {"agent_push", FrameAgentPush{}}, {"agent_unpush", FrameAgentUnpush{}}, {"timings", FrameTimings{}}, {"wheel", FrameWheel{}}, {"look", FrameLook{}},
 	} {
 		reg(ChanFrame, r.name, r.v)
@@ -323,17 +334,24 @@ func (*FrameEnvelope) UnmarshalJSON([]byte) error { return ErrUseDecode }
 
 func (*EnrollmentStartRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*EnrollmentStartResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
-func (*EnrollmentExchangeRequest) UnmarshalJSON([]byte) error  { return ErrUseDecode }
-func (*EnrollmentExchangeResponse) UnmarshalJSON([]byte) error { return ErrUseDecode }
+func (*EnrollmentReplyRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*EnrollmentConfirmRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*EnrollmentConfirmResponse) UnmarshalJSON([]byte) error  { return ErrUseDecode }
-func (*EnrollmentLookupRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
-func (*EnrollmentLookupResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
-func (*EnrollmentApproveRequest) UnmarshalJSON([]byte) error   { return ErrUseDecode }
+func (*BrowserConnectionAnswer) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*LinkOpenRequest) UnmarshalJSON([]byte) error            { return ErrUseDecode }
+func (*LinkClaimRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkClaimResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*LinkHelloRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkHelloResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
+func (*LinkReplyRequest) UnmarshalJSON([]byte) error           { return ErrUseDecode }
+func (*LinkReplyPollRequest) UnmarshalJSON([]byte) error       { return ErrUseDecode }
+func (*LinkReplyResponse) UnmarshalJSON([]byte) error          { return ErrUseDecode }
 func (*ConnectionCreateRequest) UnmarshalJSON([]byte) error    { return ErrUseDecode }
 func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*SecretCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SecretCreateResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
@@ -519,6 +537,7 @@ func init() {
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
+		{"page_outdated", "This page is out of date: reload it", 409},
 		// Distinct from the uniform not_found so the shell clears its partition only for
 		// a key truly unknown.
 		{"unknown_key", "Unknown key", 404},

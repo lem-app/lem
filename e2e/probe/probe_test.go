@@ -40,6 +40,9 @@ var (
 		aliceID   string
 		machines  map[string]string
 		enrollErr string
+		linkErr   string
+		// Pinned as setup enrolled them.
+		enrolled []PinRow
 	}
 )
 
@@ -67,32 +70,35 @@ func setup(t *testing.T) {
 			return
 		}
 		b.StepUp()
+		// a by the link its terminal shows, the others by a line run with no terminal; each
+		// pinned to alice's browser of the run as it enrols.
 		for _, name := range machineNames() {
-			m := struct{ name, alias string }{name, "machine-" + name}
-			code, fp := top.EnrollCode(t, m.name+"-enroll.log")
-			var lk wire.EnrollmentLookupResponse
-			if st, c := b.API(http.MethodPost, "/v1/enrollments/lookup", &wire.EnrollmentLookupRequest{UserCode: code}, "enrollment.lookup.response", &lk); st != http.StatusOK {
-				world.enrollErr = fmt.Sprintf("lookup %s: %d %s", m.name, st, c)
+			alias := "machine-" + name
+			var (
+				row PinRow
+				err error
+			)
+			if name == "a" {
+				row, err = b.AddShown(top.ShownLink(t, name), alias)
+			} else {
+				row, err = b.EnrolMachine(name, alias)
+			}
+			if err != nil {
+				world.enrollErr = fmt.Sprintf("adding machine %s: %v", name, err)
 				return
 			}
-			host := strings.TrimSpace(strings.TrimPrefix(top.Log(m.name+"-hostname"), "machine hostname:"))
-			if host == "" || lk.Hints.Hostname != host || lk.KeyFingerprint != fp {
-				world.enrollErr = fmt.Sprintf("machine %s: lookup shows %q %q, the machine is %q and printed %q", m.name, lk.Hints.Hostname, lk.KeyFingerprint, host, fp)
+			host := strings.TrimSpace(strings.TrimPrefix(top.Log(name+"-hostname"), "machine hostname:"))
+			if host == "" || row.Hostname != host {
+				world.enrollErr = fmt.Sprintf("machine %s: its hello names %q, the machine is %q", name, row.Hostname, host)
 				return
 			}
-			if st, c := b.API(http.MethodPost, "/v1/enrollments/approve", &wire.EnrollmentApproveRequest{
-				UserCode: code, EnrollmentID: lk.EnrollmentID, TenantID: me.Tenant.ID, Alias: m.alias,
-			}, "", nil); st != http.StatusNoContent {
-				world.enrollErr = fmt.Sprintf("approve %s: %d %s", m.name, st, c)
-				return
-			}
+			world.enrolled = append(world.enrolled, row)
 		}
-		Eventually(t, time.Minute, "machine a to show the approver", func() bool {
-			s := top.Log("a-enroll.log")
-			return strings.Contains(s, "Approved by an account of "+top.IdP) && strings.Contains(s, "alice@lem.test (verified)") &&
-				strings.Contains(s, "Type yes")
-		})
-		top.Answer(t, "a-enroll.answer", "yes")
+		for _, name := range machineNames() {
+			Eventually(t, time.Minute, "machine "+name+" to say who added it", func() bool {
+				return strings.Contains(top.Log(name+"-enroll.log"), "Added to Lem by Lem probe (")
+			})
+		}
 		Eventually(t, 2*time.Minute, "the machines enrolled and online", func() bool {
 			ms := b.Machines()
 			online := 0
@@ -118,6 +124,44 @@ func setup(t *testing.T) {
 	if world.alice == nil || len(world.machines) != len(machineNames()) {
 		t.Fatal("setup did not complete")
 	}
+	linkOnce.Do(func() { world.linkErr = linkMachines(t) })
+	if world.linkErr != "" {
+		t.Fatal(world.linkErr)
+	}
+}
+
+var linkOnce sync.Once
+
+// A machine admits only the browsers on the roster it was pinned to: the machines the enroll
+// phase added with alice's browser of the run are in its pins file; any other is linked here, as
+// in a lane without that phase (the bundle's world among them: its harness runs lem approve).
+func linkMachines(t *testing.T) string {
+	rows, err := top.LoadPins()
+	if err != nil {
+		return err.Error()
+	}
+	b := aliceFor(t)
+	rows = append(rows, world.enrolled...)
+	linked := len(world.enrolled) > 0
+	for _, name := range machineNames() {
+		if Pinned(world.machines[name]) {
+			continue
+		}
+		row, err := b.LinkMachine(name)
+		if err != nil {
+			return fmt.Sprintf("linking machine %s: %v", name, err)
+		}
+		rows, linked = append(rows, row), true
+	}
+	// Written only when this process enrolled or linked one: the enroll phase's file belongs to
+	// the browser suite's user, which the sticky log volume keeps this one from replacing.
+	if !linked {
+		return ""
+	}
+	if err := top.SavePins(rows); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // The bundle's world (deploy/test/world.yaml) has no machine c.
@@ -163,8 +207,8 @@ func TestEnrollmentAndMachinesOnline(t *testing.T) {
 	if len(ms) != len(machineNames()) {
 		t.Fatalf("machines: %+v", ms)
 	}
-	for _, name := range machineNames()[1:] {
-		if s := top.Log(name + "-enroll.log"); strings.Contains(s, "Type yes") || !strings.Contains(s, "Enrolled as machine") {
+	for _, name := range machineNames() {
+		if s := top.Log(name + "-enroll.log"); !strings.Contains(s, "Added to Lem by") {
 			t.Fatalf("machine %s's enrollment:\n%s", name, s)
 		}
 	}
@@ -707,8 +751,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 	cmp("connections", conn, conn)
 	op := func(id string) (int, []byte) {
-		doc, _ := wire.Encode(wire.ChanOperation, TerminalCreate(id, "x"))
-		body, _ := wire.Encode(wire.ChanHTTP, &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(doc)})
+		body, _ := wire.Encode(wire.ChanHTTP, b.OperationBody(id, TerminalCreate(id, "x")))
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("operations", op, op)
@@ -724,8 +767,7 @@ func TestSecondAccountGetsUniformNotFound(t *testing.T) {
 	}
 	cmp("machine rename", rename, rename)
 	renameOp := func(id string) (int, []byte) {
-		doc, _ := wire.Encode(wire.ChanOperation, TerminalRename("trm_01J0000000000000000000000A", "pwned"))
-		body, _ := wire.Encode(wire.ChanHTTP, &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(doc)})
+		body, _ := wire.Encode(wire.ChanHTTP, b.OperationBody(id, TerminalRename("trm_01J0000000000000000000000A", "pwned")))
 		return b.APIRaw(http.MethodPost, "/v1/operations", body)
 	}
 	cmp("terminal.rename", renameOp, renameOp)

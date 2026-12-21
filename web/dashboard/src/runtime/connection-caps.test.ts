@@ -28,7 +28,14 @@ function pane(
 async function answered(s: ReturnType<typeof pane>): Promise<void> {
   // The offer check's WebCrypto runs on real time.
   vi.useRealTimers();
-  s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+  s.signal(base.cid, {
+    type: 'connection.offer',
+    cid: base.cid,
+    sdp: base.offer_sdp,
+    hp: base.proof,
+    rs: base.roster_seq,
+    rh: base.roster_head,
+  });
   await vi.waitFor(() => expect(s.posted.some((m) => m.t === 'offer')).toBe(true));
   // The fallback's timer is set at the answer, so on the clock the test then moves.
   vi.useFakeTimers();

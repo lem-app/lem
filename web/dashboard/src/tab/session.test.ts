@@ -11,7 +11,8 @@ import type { Loaded } from '@/app-context';
 import { othersType } from '@/components/workspace/AgentOthers';
 import { originCore } from '@lem/runtime/lem-label.js';
 import { decodeBase64Url, encodeBase64Url } from '@lem/runtime/lem-protocol.js';
-import type { Landing } from './address';
+import type { LandGrant, Landing } from './address';
+import { grantMac, grantMembers, packGrant, rosterBytes } from '@/device/delegation';
 import { CLEAR_MARK } from './clear';
 import type { TabConfig } from './config';
 import { FakeLocks, FakeTabCp } from './fake-cp';
@@ -130,7 +131,7 @@ describe('the pending opens', () => {
 });
 
 describe('an open', () => {
-  it('bounces with exactly i, b and w, and keeps o and the key at home', async () => {
+  it('bounces with exactly i, b, n and w, and keeps o and the key at home', async () => {
     const w = world();
     const url = await startOpen(w.store, {
       cpOrigin: CP,
@@ -141,17 +142,21 @@ describe('an open', () => {
     });
     expect(url.startsWith(`${CP}/tab/${cfg.label}#`)).toBe(true);
     const f = fragmentOf(url);
-    expect(Object.keys(f).sort()).toEqual(['b', 'i', 'w']);
+    expect(Object.keys(f).sort()).toEqual(['b', 'i', 'n', 'w']);
     const rec = [...w.store.pending.values()][0];
     expect(rec?.path).toBe('/x');
     expect(url).not.toContain(rec?.o ?? '-');
     expect(f.b).toBe(await binding(rec?.o ?? '', rec?.jkt ?? ''));
-    expect(() => dashboardTabUrl(CP, 'aabcdefghijklmnopqrst', 'i', 'b', null)).toThrow();
+    // n is kept with the open, to check the grant the dashboard seals with it.
+    expect(f.n).toBe(rec?.n);
+    expect(decodeBase64Url(f.n ?? '')).toHaveLength(32);
+    expect(f.n).not.toBe(rec?.o);
+    expect(() => dashboardTabUrl(CP, 'aabcdefghijklmnopqrst', 'i', 'b', 'n', null)).toThrow();
   });
 
   it("bounces in the form the dashboard's /tab/<label> takes", async () => {
-    // The dashboard's parser takes i, b and w only, in that order, unencoded,
-    // the fragment at most 160 chars.
+    // The dashboard's parser takes i, b, n and w only, in that order, unencoded,
+    // the fragment at most 224 chars.
     const ID16 = /^[A-Za-z0-9_-]{21}[AQgw]$/;
     const B32 = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
     for (const wv of [null, 'AAAAAAAAAAAAAAAAAAAAAw']) {
@@ -163,12 +168,13 @@ describe('an open', () => {
         now: 1,
       });
       const hash = new URL(url).hash.slice(1);
-      expect(hash.length).toBeLessThanOrEqual(160);
+      expect(hash.length).toBeLessThanOrEqual(224);
       const parts = hash.split('&').map((p) => p.split('='));
-      expect(parts.map(([k]) => k)).toEqual(wv === null ? ['i', 'b'] : ['i', 'b', 'w']);
+      expect(parts.map(([k]) => k)).toEqual(wv === null ? ['i', 'b', 'n'] : ['i', 'b', 'n', 'w']);
       expect(ID16.test(parts[0]?.[1] ?? '')).toBe(true);
       expect(B32.test(parts[1]?.[1] ?? '')).toBe(true);
-      if (wv !== null) expect(parts[2]?.[1]).toBe(wv);
+      expect(B32.test(parts[2]?.[1] ?? '')).toBe(true);
+      if (wv !== null) expect(parts[3]?.[1]).toBe(wv);
     }
   });
 
@@ -220,6 +226,142 @@ describe('an open', () => {
     const code = w.cp.mint('x');
     expect((await land({ origin: ORIGIN, ...w, now: Date.now() }, null, code)).state).toBe('no_record');
     expect(w.cp.codes.get(code)?.spent).toBe(true);
+  });
+});
+
+describe("the browser's grant at the land", () => {
+  const MACHINE_PUB = encodeBase64Url(new Uint8Array(32).fill(7));
+  const fields = {
+    sig: new Uint8Array(64).fill(1),
+    notAfterMs: 0,
+    dk: new Uint8Array(32).fill(2),
+    seq: 1,
+    head: new Uint8Array(32).fill(3),
+    machinePub: MACHINE_PUB,
+    keyVersion: 4,
+  };
+  const ENTRIES = ['{"seq":0}', '{"seq":1}'];
+  const members = (s: string): LandGrant => {
+    const f = Object.fromEntries(
+      s
+        .slice(1)
+        .split('&')
+        .map((p) => p.split('=') as [string, string]),
+    );
+    return { d: f.d ?? '', r: f.r ?? '', m: f.m ?? '' };
+  };
+  // The dashboard's side: the grant sealed with the n of the open's fragment, or another.
+  async function landWith(
+    make: (n: string) => Promise<LandGrant | null>,
+  ): Promise<{ w: ReturnType<typeof world>; r: Awaited<ReturnType<typeof land>>; n: string }> {
+    const w = world();
+    const url = await startOpen(w.store, {
+      cpOrigin: CP,
+      label: cfg.label,
+      path: null,
+      w: null,
+      now: Date.now(),
+    });
+    const f = fragmentOf(url);
+    const code = w.cp.mint(f.b ?? '');
+    const r = await land({ origin: ORIGIN, ...w, now: Date.now() }, f.i ?? null, code, await make(f.n ?? ''));
+    return { w, r, n: f.n ?? '' };
+  }
+  const sealed = (d: Uint8Array, entries: readonly string[]) => (n: string) =>
+    grantMembers(d, entries, n).then(members);
+
+  it("a grant sealed with this open's n is kept with the key, o and the public JWK", async () => {
+    const { w, r, n } = await landWith(sealed(packGrant(fields), ENTRIES));
+    expect(r.state).toBe('live');
+    const cur = await w.store.current();
+    expect(cur?.grant).toEqual({ ...fields, entries: ENTRIES });
+    const req = w.cp.calls.find((c) => c.route === 'session')?.body as Extract<
+      TabSessionRequest,
+      { o: string }
+    >;
+    expect(cur?.o).toBe(req.o);
+    expect(cur?.jwk).toEqual(req.jwk);
+    // n went nowhere but the fragment.
+    expect(n).toHaveLength(43);
+    expect(JSON.stringify(w.cp.calls)).not.toContain(n);
+  });
+
+  it('none without a grant: the key is current, the tab connects to nothing', async () => {
+    const { w, r } = await landWith(async () => null);
+    expect(r.state).toBe('live');
+    const cur = await w.store.current();
+    expect(cur).not.toBeNull();
+    expect(cur?.grant).toBeUndefined();
+  });
+
+  const refused: [string, (n: string) => Promise<LandGrant | null>][] = [
+    [
+      'sealed with another n',
+      async () => sealed(packGrant(fields), ENTRIES)(encodeBase64Url(new Uint8Array(32).fill(9))),
+    ],
+    [
+      'a seal of another d',
+      async (n) => ({
+        ...(await sealed(packGrant(fields), ENTRIES)(n)),
+        d: encodeBase64Url(packGrant({ ...fields, seq: 2 })),
+      }),
+    ],
+    [
+      'a seal of another r',
+      async (n) => ({
+        ...(await sealed(packGrant(fields), ENTRIES)(n)),
+        r: encodeBase64Url(rosterBytes(['{"seq":9}'])),
+      }),
+    ],
+    ['no seal', async (n) => ({ ...(await sealed(packGrant(fields), ENTRIES)(n)), m: '' })],
+    ['a d of 175 bytes', sealed(packGrant(fields).slice(0, 175), ENTRIES)],
+    ['a d of 177 bytes', sealed(new Uint8Array([...packGrant(fields), 0]), ENTRIES)],
+    ['r not an array', async (n) => grantSealed(n, packGrant(fields), '{"a":"b"}')],
+    ['r of no entries', async (n) => grantSealed(n, packGrant(fields), '[]')],
+    ['r holding a number', async (n) => grantSealed(n, packGrant(fields), '["a",1]')],
+    ['r not JSON', async (n) => grantSealed(n, packGrant(fields), 'nope')],
+    ['r of 33 entries', async (n) => grantSealed(n, packGrant(fields), JSON.stringify(Array(33).fill('a')))],
+  ];
+  async function grantSealed(n: string, d: Uint8Array, rText: string): Promise<LandGrant> {
+    const r = new TextEncoder().encode(rText);
+    const m = await grantMac(decodeBase64Url(n), d, r);
+    return { d: encodeBase64Url(d), r: encodeBase64Url(r), m: encodeBase64Url(m) };
+  }
+  for (const [what, make] of refused)
+    it(`${what}: no grant is kept, and the session is the tab's as without one`, async () => {
+      const { w, r } = await landWith(make);
+      expect(r.state).toBe('live');
+      const cur = await w.store.current();
+      expect(cur).not.toBeNull();
+      expect(cur?.grant).toBeUndefined();
+    });
+
+  it('a later open replaces the key and with it the grant', async () => {
+    const { w } = await landWith(sealed(packGrant(fields), ENTRIES));
+    expect((await w.store.current())?.grant).toBeDefined();
+    await opened(w);
+    expect((await w.store.current())?.grant).toBeUndefined();
+  });
+
+  it('a refused exchange keeps nothing, grant or not', async () => {
+    const w = world();
+    const url = await startOpen(w.store, {
+      cpOrigin: CP,
+      label: cfg.label,
+      path: null,
+      w: null,
+      now: Date.now(),
+    });
+    const f = fragmentOf(url);
+    const g = await sealed(packGrant(fields), ENTRIES)(f.n ?? '');
+    const r = await land(
+      { origin: ORIGIN, ...w, now: Date.now() },
+      f.i ?? null,
+      w.cp.mint('another-binding'),
+      g,
+    );
+    expect(r.state).toBe('refused');
+    expect(await w.store.current()).toBeNull();
   });
 });
 
@@ -439,7 +581,7 @@ describe('the end of a tab session', () => {
     await shell.run();
     expect(go).toHaveBeenCalledTimes(1);
     expect(String(go.mock.calls[0]?.[0])).toMatch(
-      /^https:\/\/app\.lem\.test\/tab\/tabcdefghijklmnopqrst#i=[A-Za-z0-9_-]{22}&b=[A-Za-z0-9_-]{43}$/,
+      /^https:\/\/app\.lem\.test\/tab\/tabcdefghijklmnopqrst#i=[A-Za-z0-9_-]{22}&b=[A-Za-z0-9_-]{43}&n=[A-Za-z0-9_-]{43}$/,
     );
     expect([...w.store.pending.values()][0]?.path).toBe('/a?b');
   });
@@ -529,7 +671,19 @@ describe("the frame's origin", () => {
       copy: 'off' as const,
     };
     expect(pathFits(m, '/d/1?x=2')).toBe(true);
-    for (const bad of ['/a/../b', '/__lem/x', '/__BB', '/%2e%2e/x', '//evil.test/', '/a b', '/a#b'])
+    // A fragment after the path, held to app_hash.
+    expect(pathFits(m, '/d/1?x=2#panel')).toBe(true);
+    for (const bad of [
+      '/a/../b',
+      '/__lem/x',
+      '/__BB',
+      '/%2e%2e/x',
+      '//evil.test/',
+      '/a b',
+      '/a#',
+      '/a#b c',
+      `/a#${'b'.repeat(512)}`,
+    ])
       expect(pathFits(m, bad), bad).toBe(false);
     expect(pathFits({ ...m, kind: 'terminal', resource: 'trm_01JDX5Q0Z8K3M4N5P6R7S8T9TA' }, '/x')).toBe(
       false,

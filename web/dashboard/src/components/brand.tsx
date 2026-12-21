@@ -78,7 +78,21 @@ export function Eyebrow({ className, ...props }: ComponentProps<'p'>) {
   );
 }
 
-export function CommandBox({ command, className }: { command: string; className?: string }) {
+// prompt: a line to run in a terminal; without it, text to copy as it is.
+export function CommandBox({
+  command,
+  className,
+  prompt = true,
+  copyLabel = 'Copy command',
+  wrap = false,
+}: {
+  command: string;
+  className?: string;
+  prompt?: boolean;
+  copyLabel?: string;
+  // A line too long to read in one row, a token in it: wrapped anywhere, so all of it shows.
+  wrap?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const code = useRef<HTMLElement>(null);
@@ -109,16 +123,27 @@ export function CommandBox({ command, className }: { command: string; className?
   return (
     <div
       className={cn(
-        'flex items-center gap-2 rounded-lg border border-[#2a2826] bg-[#0c0c0c] py-1.5 pl-3.5 pr-1.5 text-[#fcfbf7]',
+        'flex gap-2 rounded-lg border border-[#2a2826] bg-[#0c0c0c] py-1.5 pl-3.5 pr-1.5 text-[#fcfbf7]',
+        wrap ? 'items-start' : 'items-center',
         className,
       )}
     >
-      <span aria-hidden="true" className="select-none font-mono text-sm text-[#8d877b]">
-        $
-      </span>
+      {prompt && (
+        <span
+          aria-hidden="true"
+          className={cn('select-none font-mono text-sm text-[#8d877b]', wrap && 'py-1 leading-5')}
+        >
+          $
+        </span>
+      )}
       <code
         ref={code}
-        className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-[13px]"
+        className={cn(
+          'min-w-0 flex-1 py-1 font-mono text-[13px]',
+          wrap
+            ? 'whitespace-pre-wrap leading-5 [overflow-wrap:anywhere]'
+            : 'overflow-x-auto whitespace-nowrap',
+        )}
       >
         {command}
       </code>
@@ -126,23 +151,13 @@ export function CommandBox({ command, className }: { command: string; className?
         type="button"
         size="xs"
         variant="ghost"
-        className="text-[#d8d3c8] hover:bg-white/10 hover:text-white"
+        className="shrink-0 text-[#d8d3c8] hover:bg-white/10 hover:text-white"
         onClick={copy}
-        aria-label={copied ? 'Copied' : 'Copy command'}
+        aria-label={copied ? 'Copied' : copyLabel}
       >
         {copied ? <CheckIcon /> : <CopyIcon />}
         <span aria-hidden="true">{copied ? 'Copied' : 'Copy'}</span>
       </Button>
     </div>
-  );
-}
-
-// The system openssl cannot verify the signature, hence Homebrew's minisign.
-export function MacNote() {
-  return (
-    <p className="text-xs text-muted-foreground">
-      On a Mac (Apple silicon, macOS 15 or later), first run{' '}
-      <code className="whitespace-nowrap font-mono text-[13px]">brew install tmux minisign</code>.
-    </p>
   );
 }

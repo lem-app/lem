@@ -93,6 +93,9 @@ func (w *appWorld) needs(t *testing.T, steps ...string) {
 }
 
 func TestSharingApps(t *testing.T) {
+	// Every step needs a share to be active, which a machine refuses while guests hold no
+	// browser key; TestGuestIsRefused shows the refusal.
+	t.Skip(guestsRefused)
 	if os.Getenv("LEM_E2E_BUNDLE") != "" {
 		t.Skip("the bundle's world runs with sharing off")
 	}
@@ -635,15 +638,11 @@ func (w *appWorld) reach(t *testing.T) {
 		"app.rename": func(string) any {
 			return &wire.AppRename{Key: ULID(), Kind: "app.rename", Target: wire.Ref{Kind: "app", ID: w.x}, Args: wire.RenameArgs{Label: "pwned"}}
 		},
-		"app.discover": func(m string) any { d, _ := AppDiscover(t, m); return d },
+		"app.discover": func(m string) any { return AppDiscover(m) },
 	}
 	for name, doc := range ops {
 		uniform(t, "bob's "+name+" on the owner's machine", func(id string) (int, []byte) {
-			d, err := wire.Encode(wire.ChanOperation, doc(id))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return raw(t, w.bob, http.MethodPost, "/v1/operations", &wire.OperationCreateRequest{MachineID: id, Request: protocol.EncodeBase64URL(d)})
+			return raw(t, w.bob, http.MethodPost, "/v1/operations", w.bob.OperationBody(id, doc(id)))
 		}, w.a, w.ghostMachine)
 	}
 	uniform(t, "bob's share of X with dave", func(id string) (int, []byte) {

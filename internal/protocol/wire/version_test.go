@@ -6,7 +6,6 @@ package wire
 import (
 	"bytes"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -73,22 +72,24 @@ func TestControlVersions(t *testing.T) {
 	if err := CheckVersion(ack, VersionSharing); err != nil {
 		t.Errorf("hello_ack on a v2 session: %v", err)
 	}
-	if _, err := Decode(ChanControl, "", []byte(`{"v":8,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
-		t.Error("v 8 accepted")
+	if _, err := Decode(ChanControl, "", []byte(`{"v":10,"type":"heartbeat","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","ts":1}`)); err == nil {
+		t.Error("v 10 accepted")
 	}
-	sealed := strings.Repeat("A", 160)
-	res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Key: "k", State: "succeeded", Sealed: sealed}
-	for _, ver := range []int{Version, VersionSharing} {
-		if _, err := EncodeV(ChanControl, ver, res); err == nil {
-			t.Errorf("sealed encoded at version %d", ver)
-		}
-		raw := `{"v":` + strconv.Itoa(ver) + `,"type":"operation.result","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","request_id":"01JDX5Q0Z8K3M4N5P6R7S8T9AB","key":"k","state":"succeeded","sealed":"` + sealed + `"}`
-		if _, err := Decode(ChanControl, "", []byte(raw)); err == nil {
-			t.Errorf("sealed decoded at version %d", ver)
+	// A reply is sealed at the sealed size, or not sealed at all.
+	sig := strings.Repeat("A", 86)
+	for _, n := range []int{160, 43727, 43729} {
+		res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Sealed: strings.Repeat("A", n), Sig: sig}
+		if _, err := EncodeV(ChanControl, VersionOperate, res); err == nil {
+			t.Errorf("a sealed reply of %d characters encoded", n)
 		}
 	}
-	if b, err := EncodeV(ChanControl, VersionDiscovery, res); err != nil || !strings.Contains(string(b), `"v":3,`) {
-		t.Errorf("operation.result with sealed at 3: %s %v", b, err)
+	res := &OperationResult{Envelope: id, RequestID: "01JDX5Q0Z8K3M4N5P6R7S8T9AB", Sealed: strings.Repeat("A", 43728), Sig: sig}
+	if b, err := EncodeV(ChanControl, VersionOperate, res); err != nil || !strings.Contains(string(b), `"v":9,`) {
+		t.Errorf("operation.result sealed at 9: %v", err)
+	}
+	res.State = "succeeded"
+	if _, err := EncodeV(ChanControl, VersionOperate, res); err == nil {
+		t.Error("a reply both sealed and in the clear encoded")
 	}
 }
 

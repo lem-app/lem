@@ -294,29 +294,23 @@ func TestOperationResultsReachOnlyTheRequester(t *testing.T) {
 	bob.Login("idp", cptest.Bob.Subject)
 	bsig := bob.Signal()
 
-	doc := []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"` + w.m.ID + `"},"args":{"label":"build","cols":80,"rows":24}}`)
-	if r := w.b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(doc)}); r.Status != http.StatusAccepted {
+	if r := w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, "op-1")); r.Status != http.StatusAccepted {
 		t.Fatalf("operations: %d %s", r.Status, r.Body)
 	}
 	req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
-	result := func(key, state string) {
-		w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, Key: key,
-			OpID: "op_01JDX5Q0Z8K3M4N5P6R7S8T9A0", State: state})
-	}
-	result("op-other", "running")
+	w.ctl.Send(cptest.SealedReply(cptest.Env().ID)) // a reply to no request of this session
 	sig.Quiet(200 * time.Millisecond)
-	result("op-1", "running")
-	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
+	// Long after any fixed retention would have run out, the reply still arrives; after it,
+	// nothing does.
+	time.Sleep(4 * cptest.FastTiming.Lease)
+	reply := cptest.SealedReply(req.ID)
+	w.ctl.Send(reply)
+	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Sealed != reply.Sealed {
+		t.Fatalf("result %+v", r.Key)
+	}
 	asig.Quiet(200 * time.Millisecond)
 	bsig.Quiet(10 * time.Millisecond)
-	// Long after any fixed retention would have run out, the final state
-	// still arrives; after it, nothing does.
-	time.Sleep(4 * cptest.FastTiming.Lease)
-	result("op-1", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.State != "succeeded" {
-		t.Fatalf("result %+v", r)
-	}
-	result("op-1", "failed")
+	w.ctl.Send(cptest.SealedReply(req.ID))
 	sig.Quiet(200 * time.Millisecond)
 }
 
@@ -413,7 +407,7 @@ func TestOneOfferOneAnswer(t *testing.T) {
 	cptest.Expect[wire.ConnectionOffer](t, sig, wait)
 	sig.Quiet(200 * time.Millisecond)
 	for i := 0; i < 2; i++ {
-		sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cr.CID, SDP: "v=0\r\n"})
+		sig.Send(cptest.Answer(cr.CID))
 	}
 	cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait)
 	w.ctl.Quiet(200 * time.Millisecond)

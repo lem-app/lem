@@ -118,8 +118,9 @@ type Capability struct {
 	Has       []string `json:"has"`
 }
 
-type Hints struct {
-	Hostname      string `json:"hostname,omitempty"`
+// What a machine being enrolled tells the control plane of itself. Its name is sealed in the
+// link ceremony, never here.
+type Platform struct {
 	OS            string `json:"os,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 }
@@ -213,24 +214,46 @@ type InventoryAck struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Decode the bytes only through protocol.PermitVerifier.ForOperationRequest.
+// Open the bytes only through protocol.PermitVerifier.VerifyOperationRequest. The proof members
+// are optional only because sessions below the operation proof's version exist; the engine runs
+// nothing without them.
 type OperationRequestMsg struct {
 	Envelope
-	Request string `json:"request"`
-	Permit  string `json:"permit"`
+	Request string   `json:"request"`
+	Permit  string   `json:"permit"`
+	DK      string   `json:"dk,omitempty"`
+	DP      string   `json:"dp,omitempty"`
+	RS      *uint32  `json:"rs,omitempty"`
+	RH      string   `json:"rh,omitempty"`
+	Ctr     uint64   `json:"ctr,omitempty"`
+	RC      []string `json:"rc,omitempty"`
 }
 
-// Reason is the permit audit code, which the CP never relays.
+// Sealed and Sig answer a request a browser proved. The members in the clear answer only a
+// request with no proof, which only the CP can have sent: its own, refused. Reason is the audit
+// code of a request refused before it was opened, which the CP never relays.
 type OperationResult struct {
 	Envelope
 	RequestID string   `json:"request_id"`
+	Sealed    string   `json:"sealed,omitempty"`
+	Sig       string   `json:"sig,omitempty"`
 	Key       string   `json:"key,omitempty"`
 	OpID      string   `json:"op_id,omitempty"`
-	State     string   `json:"state"`
+	State     string   `json:"state,omitempty"`
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
-	Sealed    string   `json:"sealed,omitempty"`
+}
+
+// The plaintext of a sealed reply.
+type OperationReply struct {
+	Key       string        `json:"key,omitempty"`
+	State     string        `json:"state"`
+	OpID      string        `json:"op_id,omitempty"`
+	Target    *Ref          `json:"target,omitempty"`
+	Error     *OpError      `json:"error,omitempty"`
+	Discovery *AppDiscovery `json:"discovery,omitempty"`
+	CtrMax    uint64        `json:"ctr_max,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -258,17 +281,45 @@ type ConnectionRequest struct {
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
+// RS and RH are the roster head hp covers; RS is a pointer because 0 is a sequence.
 type ConnectionOffer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
-	HP  string `json:"hp"`
+	CID string  `json:"cid"`
+	SDP string  `json:"sdp"`
+	HP  string  `json:"hp"`
+	RS  *uint32 `json:"rs,omitempty"`
+	RH  string  `json:"rh,omitempty"`
+	// The roster the machine holds, each entry as its maker signed it; it ends at RS and RH.
+	RC []string `json:"rc,omitempty"`
 }
 
+// DK, DP, RS and RH are the browser's device proof. RS is a pointer because 0 is a sequence.
 type ConnectionAnswer struct {
 	Envelope
-	CID string `json:"cid"`
-	SDP string `json:"sdp"`
+	CID string  `json:"cid"`
+	SDP string  `json:"sdp"`
+	DK  string  `json:"dk,omitempty"`
+	DP  string  `json:"dp,omitempty"`
+	RS  *uint32 `json:"rs,omitempty"`
+	RH  string  `json:"rh,omitempty"`
+	// The roster entries the machine lacks.
+	RC []string `json:"rc,omitempty"`
+	// A resource's own tab proving for the browser DK names: the browser's word for the tab's key.
+	DG string `json:"dg,omitempty"`
+}
+
+// The browser's answer always carries its proof; on the control channel the same members are
+// optional only because sessions below the proof's version exist.
+type BrowserConnectionAnswer struct {
+	Envelope
+	CID string   `json:"cid"`
+	SDP string   `json:"sdp"`
+	DK  string   `json:"dk"`
+	DP  string   `json:"dp"`
+	RS  uint32   `json:"rs"`
+	RH  string   `json:"rh"`
+	RC  []string `json:"rc,omitempty"`
+	DG  string   `json:"dg,omitempty"`
 }
 
 type ConnectionICE struct {
@@ -340,41 +391,63 @@ type ConnectionClientError struct {
 	Code string `json:"code"`
 }
 
+// A browser's request for its machine's secret, relayed with the permit.
+type SecretRequestMsg struct {
+	Envelope
+	EPK    string   `json:"epk"`
+	Permit string   `json:"permit"`
+	DK     string   `json:"dk"`
+	DP     string   `json:"dp"`
+	RS     uint32   `json:"rs"`
+	RH     string   `json:"rh"`
+	Ctr    uint64   `json:"ctr"`
+	RC     []string `json:"rc,omitempty"`
+}
+
+// Sealed, Epoch and Sig answer a request the machine took; Reason alone, one it refused.
+type SecretResult struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	Sig       string `json:"sig,omitempty"`
+	CtrMax    uint64 `json:"ctr_max,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type BrowserSecretResult struct {
+	Envelope
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	CtrMax    uint64 `json:"ctr_max,omitempty"`
+	Sig       string `json:"sig"`
+}
+
 type BrowserOperationResult struct {
 	Envelope
-	MachineID string   `json:"machine_id"`
-	Key       string   `json:"key"`
-	OpID      string   `json:"op_id,omitempty"`
-	State     string   `json:"state"`
-	Target    *Ref     `json:"target,omitempty"`
-	Error     *OpError `json:"error,omitempty"`
-	Sealed    string   `json:"sealed,omitempty"`
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Sealed    string `json:"sealed"`
+	Sig       string `json:"sig"`
 }
 
 type EnrollmentStartRequest struct {
-	DevicePub string `json:"device_pub"`
-	Hints     Hints  `json:"hints"`
+	DevicePub string   `json:"device_pub"`
+	RID       string   `json:"rid"`
+	Shown     bool     `json:"shown"`
+	Platform  Platform `json:"platform"`
+	MAC       string   `json:"mac"`
+	Sealed    string   `json:"sealed"`
 }
 
 type EnrollmentStartResponse struct {
 	EnrollmentID    string `json:"enrollment_id"`
 	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
 	EnrollChallenge string `json:"enroll_challenge"`
 	ExpiresIn       int    `json:"expires_in"`
 	Interval        int    `json:"interval"`
-}
-
-type EnrollmentExchangeRequest struct {
-	DeviceCode string `json:"device_code"`
-}
-
-type Approver struct {
-	Name          string `json:"name"`
-	Email         string `json:"email,omitempty"`
-	EmailVerified bool   `json:"email_verified"`
-	Issuer        string `json:"issuer"`
 }
 
 type Tenant struct {
@@ -382,12 +455,8 @@ type Tenant struct {
 	Name string `json:"name"`
 }
 
-type EnrollmentExchangeResponse struct {
-	EnrollmentID      string   `json:"enrollment_id"`
-	Approver          Approver `json:"approver"`
-	Tenant            Tenant   `json:"tenant"`
-	OwnerUserID       string   `json:"owner_user_id"`
-	ReplacesMachineID string   `json:"replaces_machine_id,omitempty"`
+type EnrollmentReplyRequest struct {
+	DeviceCode string `json:"device_code"`
 }
 
 type EnrollmentConfirmRequest struct {
@@ -402,26 +471,7 @@ type EnrollmentConfirmResponse struct {
 	Owner           Principal `json:"owner"`
 	ContinuityToken string    `json:"continuity_token"`
 	PermitAnchors   []Anchor  `json:"permit_anchors"`
-}
-
-type EnrollmentLookupRequest struct {
-	UserCode string `json:"user_code"`
-}
-
-type EnrollmentLookupResponse struct {
-	EnrollmentID   string `json:"enrollment_id"`
-	Hints          Hints  `json:"hints"`
-	KeyFingerprint string `json:"key_fingerprint"`
-	StartNetwork   string `json:"start_network"`
-	ExpiresAt      int64  `json:"expires_at"`
-}
-
-type EnrollmentApproveRequest struct {
-	UserCode          string `json:"user_code"`
-	EnrollmentID      string `json:"enrollment_id"`
-	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias,omitempty"`
-	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
+	Account         string    `json:"account"`
 }
 
 type ConnectionCreateRequest struct {
@@ -434,15 +484,54 @@ type ConnectionCreateRequest struct {
 	Replaces  string `json:"replaces,omitempty"`
 }
 
-type HostKey struct {
-	Pub        string `json:"pub"`
+type LinkOpenRequest struct {
+	RID   string `json:"rid"`
+	Enrol bool   `json:"enrol,omitempty"`
+}
+
+type LinkClaimRequest struct {
+	TenantID string `json:"tenant_id"`
+	Alias    string `json:"alias"`
+}
+
+type LinkClaimResponse struct {
+	MachineID  string `json:"machine_id"`
 	KeyVersion uint32 `json:"key_version"`
+	Alias      string `json:"alias"`
+}
+
+type LinkHelloRequest struct {
+	RID    string `json:"rid"`
+	Kind   string `json:"kind"`
+	Keys   string `json:"keys"`
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkHelloResponse struct {
+	Kind   string `json:"kind"`
+	Keys   string `json:"keys"`
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkReplyRequest struct {
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
+}
+
+type LinkReplyPollRequest struct {
+	RID string `json:"rid"`
+}
+
+type LinkReplyResponse struct {
+	MAC    string `json:"mac"`
+	Sealed string `json:"sealed"`
 }
 
 type ConnectionCreateResponse struct {
 	CID        string      `json:"cid"`
 	Permit     string      `json:"permit"`
-	HostKey    HostKey     `json:"host_key"`
 	ICEServers []ICEServer `json:"ice_servers"`
 	Relay      string      `json:"relay,omitempty"`
 	Mode       string      `json:"mode,omitempty"`
@@ -695,8 +784,31 @@ type RelayPoolUsage struct {
 }
 
 type OperationCreateRequest struct {
-	MachineID string `json:"machine_id"`
-	Request   string `json:"request"`
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	Request   string   `json:"request"`
+	DK        string   `json:"dk"`
+	DP        string   `json:"dp"`
+	RS        uint32   `json:"rs"`
+	RH        string   `json:"rh"`
+	Ctr       uint64   `json:"ctr"`
+	RC        []string `json:"rc,omitempty"`
+}
+
+type SecretCreateRequest struct {
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	EPK       string   `json:"epk"`
+	DK        string   `json:"dk"`
+	DP        string   `json:"dp"`
+	RS        uint32   `json:"rs"`
+	RH        string   `json:"rh"`
+	Ctr       uint64   `json:"ctr"`
+	RC        []string `json:"rc,omitempty"`
+}
+
+type SecretCreateResponse struct {
+	Key string `json:"key"`
 }
 
 type OperationCreateResponse struct {
@@ -942,6 +1054,7 @@ type FrameInit struct {
 	Rows       *bool          `json:"rows,omitempty"`
 	Look       *TermLook      `json:"look,omitempty"`
 	Path       string         `json:"path,omitempty"`
+	Hash       string         `json:"hash,omitempty"`
 }
 
 // TermLook is how this browser draws a terminal (schema type term_look).
@@ -1019,6 +1132,23 @@ type FrameLink struct {
 	FrameEnvelope
 	Port int    `json:"port"`
 	Path string `json:"path,omitempty"`
+	Hash string `json:"hash,omitempty"`
+}
+
+// FrameGo moves an open app pane's content frame to a page the user chose
+// in D's question about a pressed link.
+type FrameGo struct {
+	FrameEnvelope
+	Path string `json:"path"`
+	Hash string `json:"hash,omitempty"`
+}
+
+// FrameAt is an app frame's word to its own tab's shell of where its
+// content frame is.
+type FrameAt struct {
+	FrameEnvelope
+	Path string `json:"path"`
+	Hash string `json:"hash,omitempty"`
 }
 
 type FrameStatus struct {
@@ -1227,63 +1357,67 @@ func (u *ListenerUID) UnmarshalJSON(b []byte) error {
 }
 
 type TerminalCreate struct {
-	Key    string             `json:"key"`
-	Kind   string             `json:"kind"`
-	Target Ref                `json:"target"`
-	Args   TerminalCreateArgs `json:"args"`
+	Key      string             `json:"key"`
+	NotAfter uint64             `json:"not_after"`
+	Kind     string             `json:"kind"`
+	Target   Ref                `json:"target"`
+	Args     TerminalCreateArgs `json:"args"`
 }
 
 type TerminalStop struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type AppCreate struct {
-	Key    string        `json:"key"`
-	Kind   string        `json:"kind"`
-	Target Ref           `json:"target"`
-	Args   AppCreateArgs `json:"args"`
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     AppCreateArgs `json:"args"`
 }
 
 type AppDelete struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type TerminalRename struct {
-	Key    string     `json:"key"`
-	Kind   string     `json:"kind"`
-	Target Ref        `json:"target"`
-	Args   RenameArgs `json:"args"`
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
 }
 
 type AppRename struct {
-	Key    string     `json:"key"`
-	Kind   string     `json:"kind"`
-	Target Ref        `json:"target"`
-	Args   RenameArgs `json:"args"`
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
 }
 
 type AppDiscover struct {
-	Key    string          `json:"key"`
-	Kind   string          `json:"kind"`
-	Target Ref             `json:"target"`
-	Args   AppDiscoverArgs `json:"args"`
-}
-
-type AppDiscoverArgs struct {
-	ReplyKey string `json:"reply_key"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type MachineUpdate struct {
-	Key    string            `json:"key"`
-	Kind   string            `json:"kind"`
-	Target Ref               `json:"target"`
-	Args   MachineUpdateArgs `json:"args"`
+	Key      string            `json:"key"`
+	NotAfter uint64            `json:"not_after"`
+	Kind     string            `json:"kind"`
+	Target   Ref               `json:"target"`
+	Args     MachineUpdateArgs `json:"args"`
 }
 
 type MachineUpdateArgs struct {
@@ -1291,10 +1425,11 @@ type MachineUpdateArgs struct {
 }
 
 type ShareGrant struct {
-	Key    string         `json:"key"`
-	Kind   string         `json:"kind"`
-	Target Ref            `json:"target"`
-	Args   ShareGrantArgs `json:"args"`
+	Key      string         `json:"key"`
+	NotAfter uint64         `json:"not_after"`
+	Kind     string         `json:"kind"`
+	Target   Ref            `json:"target"`
+	Args     ShareGrantArgs `json:"args"`
 }
 
 type ShareGrantArgs struct {

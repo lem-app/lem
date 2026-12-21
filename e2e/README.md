@@ -23,6 +23,26 @@ default shortens them. Only durations and sizes depend on it, never which tests 
 Under CI the Playwright suites retry a failed test once; one that passes only on its retry fails
 the run except in the merge queue and on main ([`tests/lib/retry-reporter.ts`](tests/lib/retry-reporter.ts)).
 
+### Browsers
+
+A machine admits only browsers on the roster of the browser that added it, and a roster holds 32
+browsers. So each person signing in is one fixed browser for the whole run: its key and roster
+come from [`devseed/`](devseed/main.go) (built into the Playwright image; the probe derives the
+same ones), and every Playwright context is seeded with them, and with the machine keys pinned so
+far, before a test's pages load ([`tests/lib/device.ts`](tests/lib/device.ts)). The enroll phase
+adds the machines with alice's browser, each pinned to it as it enrols
+([`config/machine-engine.sh`](config/machine-engine.sh)): machine a runs `lem enroll --cp` on a
+terminal, and the spec opens the link it shows; b and c wait for a line, and the spec hands them
+the token of the Add machine dialog's through a FIFO in `/logs`, to run with no terminal. It
+writes the pins to `/logs/device-pins.json`; a lane without that phase has the probe add the
+machines itself, the same two ways. Only
+[`browsers.spec.ts`](tests/specs/browsers.spec.ts) adds a browser of its own, one a lane.
+
+Guests hold no browser key and connect to nothing for now: the specs and probe tests that need
+them are parked, each with one test that it fails closed. A resource's own tab connects with the
+word the dashboard signs for it, which needs this browser's pin of the machine: from a browser that
+has not linked it, the tab stops at linking.
+
 ### Machines
 
 What [`userd/`](userd/main.go), the stand-in for `systemd --user`, does

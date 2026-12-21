@@ -4,7 +4,9 @@
 package cptest
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/url"
@@ -162,6 +164,13 @@ func Expect[T any](t testing.TB, s *Socket, d time.Duration) *T {
 				continue
 			}
 		}
+		// The account's switch for the agent view comes on its own, to every engine that takes it.
+		if _, av := v.(*wire.AgentView); av {
+			var zero T
+			if _, want := any(&zero).(*wire.AgentView); !want {
+				continue
+			}
+		}
 		m, ok := v.(*T)
 		if !ok {
 			var zero T
@@ -213,6 +222,14 @@ func (s *Socket) Drain() {
 
 func (s *Socket) Close() { _ = s.ws.Close() }
 
+// A page's answer with a device proof's members: the control plane carries them and checks
+// only their shape, so any bytes of the right lengths do.
+func Answer(cid string) *wire.BrowserConnectionAnswer {
+	return &wire.BrowserConnectionAnswer{Envelope: env(), CID: cid, SDP: "v=0\r\n",
+		DK: protocol.EncodeBase64URL(bytes.Repeat([]byte{1}, 32)), DP: protocol.EncodeBase64URL(bytes.Repeat([]byte{2}, 64)),
+		RS: 0, RH: protocol.EncodeBase64URL(bytes.Repeat([]byte{3}, 32))}
+}
+
 func env() wire.Envelope { return wire.Envelope{ID: token.ULID(time.Now())} }
 
 type Machine struct {
@@ -222,10 +239,16 @@ type Machine struct {
 	ContinuityToken string
 	StateID         string
 	EngineVersion   string
-	// nil means [1], an engine that predates sharing.
+	// nil means every version; a helper below names an older engine.
 	Proto      []int
 	Negotiated int
 	Degraded   string
+}
+
+// An engine that predates everything after the first version.
+func (m *Machine) First() *Machine {
+	m.Proto = []int{wire.Version}
+	return m
 }
 
 func (m *Machine) Sharing() *Machine {
@@ -254,6 +277,12 @@ func (m *Machine) Update() *Machine {
 	return m
 }
 
+// An engine of the device proof, before operations carried one.
+func (m *Machine) DeviceProof() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionDeviceProof}
+	return m
+}
+
 func (m *Machine) AgentView() *Machine {
 	m.Update()
 	m.Proto = append(m.Proto, wire.VersionAgentView)
@@ -268,7 +297,7 @@ func App(id string, port int) wire.InventoryItem {
 }
 
 func EnrollMachine(t testing.TB, b *Browser, a *Engine) *Machine {
-	c := Enroll(t, b, a, nil)
+	c := Enroll(t, b, a)
 	return &Machine{A: a, ID: c.MachineID, KeyVersion: c.KeyVersion, ContinuityToken: c.ContinuityToken,
 		StateID: token.RandomID16()}
 }
@@ -324,7 +353,8 @@ func (m *Machine) Hello() *wire.Hello {
 	}
 	proto := m.Proto
 	if proto == nil {
-		proto = []int{wire.Version}
+		// As today's engine lists them: only the versions it serves.
+		proto = []int{wire.Version, wire.VersionDeviceProof, wire.MaxVersion}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
@@ -364,7 +394,7 @@ func (m *Machine) SnapshotV2(t testing.TB, s *Socket, seq uint64, grants []wire.
 		switch v := s.Recv(time.Until(deadline)).(type) {
 		case *wire.PolicyRevoke:
 			revoked = append(revoked, v.Grants...)
-		case *wire.LeaseExtend:
+		case *wire.LeaseExtend, *wire.AgentView:
 		case *wire.InventoryAck:
 			if v.Seq != seq {
 				t.Fatalf("ack seq %d, want %d", v.Seq, seq)
@@ -457,3 +487,30 @@ func (b *Browser) GuestConnection(shareID, machineID, resource, transport string
 }
 
 func Env() wire.Envelope { return env() }
+
+func randomB64(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return protocol.EncodeBase64URL(b)
+}
+
+// A browser's operation as the control plane receives it: bytes sealed for the machine and a
+// proof only the machine checks. Neither says what the operation is.
+func OpBody(machineID, key string) map[string]any {
+	return map[string]any{"machine_id": machineID, "key": key, "request": randomB64(protocol.OpRequestLen),
+		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+}
+
+func RandomB64(n int) string { return randomB64(n) }
+
+// A browser's request for the machine's secret: its one-time key and its proof.
+func SecretBody(machineID, key string) map[string]any {
+	epk := append([]byte{4}, token.Random(64)...)
+	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk),
+		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+}
+
+// The engine's one answer to request: sealed for the browser, signed by the machine.
+func SealedReply(requestID string) *wire.OperationResult {
+	return &wire.OperationResult{Envelope: env(), RequestID: requestID, Sealed: randomB64(protocol.OpReplyLen), Sig: randomB64(64)}
+}

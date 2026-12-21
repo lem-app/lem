@@ -4,11 +4,15 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { RES, U1, U2, hostLog, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { guestOf, live, refusalOver, shellAt, tabRt as rt, tabState } from '../lib/tab-shell.ts';
+import { seedPins } from '../lib/pins.ts';
 import { hookContext } from '../lib/term-hook.ts';
 
-test.beforeEach(async () => {
+// The dashboard opens the owner's tab only for a machine this browser linked: the context holds
+// the pins the link would have stored.
+test.beforeEach(async ({ context }) => {
   await setGlobalHooks(['own-tab', 'lem-shell']);
   await rt('reset');
+  await seedPins(context);
 });
 
 test.afterEach(async () => {
@@ -39,6 +43,7 @@ async function termHasKeys(p: Page, f: Frame): Promise<boolean> {
 
 for (const opener of ['More', 'the whose mark'] as const) {
   test(`${opener} over a terminal: the press that closes it does nothing in the terminal, and the keys go back to it`, async ({ page, context }) => {
+    test.fixme(opener === 'the whose mark', 'guests are refused until sharing works with browser keys');
     await hookContext(context);
     const mark = opener === 'the whose mark';
     if (mark) {
@@ -133,6 +138,9 @@ test("a guest's tab marks the owner, and never offers Stop sharing, even when an
   await signIn(page, 'u2');
   const p = await shellAt(context, RES.termA, '/__lem/tab/start', U2);
   await expect(p.getByTestId('tab-bar')).toBeVisible({ timeout: 30_000 });
+  // A guest's tab connects to nothing yet, and the bar is drawn again when it says so: the panel
+  // is opened once it has, or that redraw closes it.
+  await expect(p.getByTestId('tab-status')).toHaveAttribute('data-status', 'failed', { timeout: 30_000 });
   const line = await panelOf(p, 'Ada');
   await expect(line('Ada')).toContainText('owner');
   await expect(line('Carol')).not.toContainText('owner');

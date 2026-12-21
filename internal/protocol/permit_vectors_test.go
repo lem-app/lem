@@ -42,7 +42,6 @@ type permitFile struct {
 		Kind  string       `json:"kind"`
 		Steps []permitCase `json:"steps"`
 	} `json:"replay"`
-	OpRequest []permitCase `json:"operation_request"`
 }
 
 type permitCase struct {
@@ -77,6 +76,10 @@ type testHost struct {
 	policy *fakePolicy
 	res    map[Ref]bool
 	shares *fakeShares
+	dev    *testDevice
+	ctr    *memCounters
+	// The machine's own clock, which an operation's not_after is checked against.
+	wall time.Time
 }
 
 func newTestHost(t testing.TB, f *permitFile) *testHost {
@@ -87,6 +90,9 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		policy: &fakePolicy{max: ctx.PolicyEpochMax, revoked: map[string]bool{}},
 		res:    map[Ref]bool{},
 		shares: &fakeShares{m: map[string]Share{}},
+		dev:    newTestDevice(),
+		ctr:    newMemCounters(),
+		wall:   time.Unix(ctx.CPNow, 0),
 	}
 	for _, id := range ctx.Revoked {
 		h.policy.revoked[id] = true
@@ -95,14 +101,19 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 		h.res[r] = true
 	}
 	v, err := NewPermitVerifier(VerifierConfig{
-		CPOrigin:   ctx.CPOrigin,
-		MachineID:  ctx.MachineID,
-		KeyVersion: ctx.KeyVersion,
-		Owner:      Principal{Issuer: ctx.Owner["iss"], Subject: ctx.Owner["sub"], Tenant: ctx.Owner["ten"]},
-		Policy:     h.policy,
-		Resources:  func(r Ref) bool { return h.res[r] },
-		Shares:     h.shares,
-		Clock:      h.clock,
+		CPOrigin:    ctx.CPOrigin,
+		MachineID:   ctx.MachineID,
+		KeyVersion:  ctx.KeyVersion,
+		Owner:       Principal{Issuer: ctx.Owner["iss"], Subject: ctx.Owner["sub"], Tenant: ctx.Owner["ten"]},
+		Policy:      h.policy,
+		Resources:   func(r Ref) bool { return h.res[r] },
+		Shares:      h.shares,
+		Devices:     h.dev,
+		Clock:       h.clock,
+		Secret:      testSecret,
+		SecretEpoch: 1,
+		Counters:    h.ctr,
+		Wall:        func() time.Time { return h.wall },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +126,7 @@ func newTestHost(t testing.TB, f *permitFile) *testHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(ctx.CPNow, 0), 0), Sharing: true, Discovery: true, AppSharing: true})
+	v.SetSession(Session{Anchors: set, CPTime: NewCPTime(time.Unix(ctx.CPNow, 0), 0), Sharing: true, AppSharing: true})
 	h.v = v
 	return h
 }
@@ -179,7 +190,7 @@ func runConnection(t *testing.T, h *testHost, c permitCase) {
 	if _, live := l.Grant(); live {
 		t.Errorf("%s: lease grants before the handshake", c.ID)
 	}
-	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert))); err != nil {
+	if err := l.AcceptAnswer(answerSDP(sha256.Sum256(testBrowserCert)), proofFor(l)); err != nil {
 		t.Errorf("%s: answer: %v", c.ID, err)
 	}
 	if err := l.CheckPeerCertificate(testBrowserCert); err != nil {
@@ -204,7 +215,13 @@ func runOperation(t *testing.T, h *testHost, c permitCase) {
 	t.Helper()
 	var rh [32]byte
 	copy(rh[:], unhex(t, c.ReqHash))
-	g, err := h.v.ForOperation([]byte(c.Token), c.OpKey, rh)
+	g, opk, rerr := h.v.forOperation([]byte(c.Token), rh)
+	var err error
+	if rerr != nil {
+		err = rerr
+	} else if opk != c.OpKey {
+		err = reject(ReasonOperation, "request key is not the permit's opk")
+	}
 	if !c.OK {
 		if err == nil {
 			t.Errorf("%s: accepted, want reason %q", c.ID, c.Reason)
@@ -259,39 +276,6 @@ func TestPermitVectorsReplay(t *testing.T) {
 			default:
 				t.Fatalf("%s: unknown kind %q", r.ID, r.Kind)
 			}
-		}
-	}
-}
-
-func TestPermitVectorsOperationRequest(t *testing.T) {
-	f := loadPermits(t)
-	if len(f.OpRequest) == 0 {
-		t.Fatal("no operation_request vectors")
-	}
-	for _, c := range f.OpRequest {
-		h := newTestHost(t, f)
-		g, doc, err := h.v.ForOperationRequest([]byte(c.Token), unhex(t, c.RequestHex))
-		if !c.OK {
-			if err == nil {
-				t.Errorf("%s: accepted, want reason %q", c.ID, c.Reason)
-			} else if got := reasonOf(err); got != c.Reason {
-				t.Errorf("%s: reason %q, want %q (%v)", c.ID, got, c.Reason, err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("%s: rejected: %v", c.ID, err)
-			continue
-		}
-		var want map[string]any
-		b, _ := json.Marshal(c.Grant)
-		_ = json.Unmarshal(b, &want)
-		if got := grantJSON(g, ""); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: grant\n got %v\nwant %v", c.ID, got, want)
-		}
-		if doc.Key != "opkey-terminal.create" || doc.Kind != ActTerminalCreate ||
-			doc.Target != (Ref{Kind: KindMachine, ID: f.Context.MachineID}) || len(doc.Args) == 0 {
-			t.Errorf("%s: document %+v", c.ID, doc)
 		}
 	}
 }

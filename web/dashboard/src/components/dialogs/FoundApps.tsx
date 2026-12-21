@@ -59,7 +59,7 @@ export function FoundApps({
   const ask = useCallback(() => {
     const n = ++seq.current;
     setFound({ state: 'loading' });
-    void discoverApps(api, signaling, machineId, { signal: workspace.signal }).then((out) => {
+    void discoverApps(api, signaling, workspace, machineId, { signal: workspace.signal }).then((out) => {
       if (seq.current !== n) return; // a later request, or another machine
       if (out.kind === 'unsupported') setFound({ state: 'hidden' });
       else if (out.kind === 'error') setFound({ state: 'error', message: out.message });

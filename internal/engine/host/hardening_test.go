@@ -203,8 +203,7 @@ func TestOperationRereadsPolicyBeforeRunning(t *testing.T) {
 		}
 	}}})
 	store.Store(h.res.store)
-	permit := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
-	r := h.results(h.operation(createDoc, permit), 1)[0]
+	_, r := h.operateDoc(createDoc)
 	if r.State != "failed" || r.Error == nil || r.Error.Code != "not_found" {
 		t.Fatalf("%+v", r)
 	}
@@ -272,16 +271,14 @@ func TestOperationsAreBounded(t *testing.T) {
 	h.res.mu.Lock()
 	h.res.block = make(chan struct{})
 	h.res.mu.Unlock()
-	p1 := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
-	h.operation(createDoc, p1)
+	h.operation(createDoc)
 	waitUntil(t, "the first operation holds the slot", func() bool {
 		h.res.mu.Lock()
 		defer h.res.mu.Unlock()
 		return len(h.res.ops) == 1
 	})
-	p2 := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
-	r := h.results(h.operation(createDoc, p2), 1)[0]
-	if r.Error == nil || r.Error.Code != "busy" || !r.Error.Retryable || r.Key != "" {
+	// Nothing taken: the browser asks again while it waits.
+	if r := h.result(h.operation(createDoc)); !h.refusedClear(r) || r.Reason != "" {
 		t.Fatalf("%+v", r)
 	}
 	close(h.res.block)
@@ -295,20 +292,19 @@ func TestSeventeenthOperationInFlightIsBusy(t *testing.T) {
 	h.res.block = make(chan struct{})
 	h.res.mu.Unlock()
 	for i := 0; i < 16; i++ {
-		h.operation(createDoc, h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil))
+		h.operation(createDoc)
 	}
 	waitUntil(t, "16 operations running", func() bool {
 		h.res.mu.Lock()
 		defer h.res.mu.Unlock()
 		return len(h.res.ops) == 16
 	})
-	p := h.cp.opPermit(t, []byte(createDoc), "key-1", protocol.ActTerminalCreate, testMachine, nil)
-	r := h.results(h.operation(createDoc, p), 1)[0]
+	r := h.result(h.operation(createDoc))
 	h.res.mu.Lock()
 	running := len(h.res.ops)
 	h.res.mu.Unlock()
-	if r.Error == nil || r.Error.Code != "busy" || !r.Error.Retryable || running != 16 {
-		t.Fatalf("the 17th operation in flight: want a retryable busy with 16 running, got %+v with %d running", r, running)
+	if !h.refusedClear(r) || running != 16 {
+		t.Fatalf("the 17th operation in flight: want the clear refusal with 16 running, got %+v with %d running", r, running)
 	}
 	close(h.res.block)
 }

@@ -11,6 +11,7 @@
 import {
   createElement,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,7 +29,12 @@ const armOf = (el: Element | null): string | null =>
 
 type Arm = { armed: boolean; refused: string | null };
 
-export function useArming(shown = ''): {
+// held: nothing arms while it is true, e.g. while part of what the click consents to is out of
+// view; the wait starts when it turns false.
+export function useArming(
+  shown = '',
+  held = false,
+): {
   armed: boolean;
   guard: (name: string, run: () => void) => (e: MouseEvent) => void;
   say: (name: string, label: ReactNode) => ReactNode;
@@ -49,7 +55,7 @@ export function useArming(shown = ''): {
       armedNow.current = false;
       setArm((a) => (a.armed ? { ...a, armed: false } : a));
       window.clearTimeout(timer);
-      if (!ready()) return;
+      if (held || !ready()) return;
       timer = window.setTimeout(() => {
         armedNow.current = true;
         setArm({ armed: true, refused: null });
@@ -83,7 +89,7 @@ export function useArming(shown = ''): {
       window.removeEventListener('blur', wait);
       window.removeEventListener('focus', wait);
     };
-  }, [shown]);
+  }, [shown, held]);
   const guard = useCallback(
     (name: string, run: () => void) => (e: MouseEvent) => {
       // detail 0: a click no pointer made (a key's, or assistive technology's): the key's press,
@@ -131,4 +137,33 @@ export function useArming(shown = ''): {
     [refused],
   );
   return { armed, guard, say };
+}
+
+// Whether a scrolling box has been seen to its end: at once when it fits, else once it has been
+// scrolled there. A click on what the box names must not count on a part the user never had in
+// view. Starts over when the content changes.
+export function useSeenToEnd<T extends HTMLElement>(
+  content: string | null,
+): {
+  ref: (el: T | null) => void;
+  seen: boolean;
+} {
+  const [el, setEl] = useState<T | null>(null);
+  const [seen, setSeen] = useState<{ content: string | null; seen: boolean }>({ content, seen: false });
+  const now = seen.content === content && seen.seen;
+  useEffect(() => {
+    if (el === null || content === null) return;
+    const check = () => {
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) setSeen({ content, seen: true });
+    };
+    check();
+    el.addEventListener('scroll', check, { passive: true });
+    const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check);
+    sized?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', check);
+      sized?.disconnect();
+    };
+  }, [el, content]);
+  return { ref: setEl, seen: content === null || now };
 }

@@ -14,12 +14,6 @@ export interface IceServer {
   credential?: string;
 }
 
-export interface Hints {
-  hostname?: string;
-  os?: string;
-  engine_version?: string;
-}
-
 export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: string };
 export type Target = ResourceRef | { kind: 'machine'; id: string };
 
@@ -64,7 +58,9 @@ export interface OpError {
     | 'state_unavailable'
     | 'too_large'
     | 'name_taken'
-    | 'internal';
+    | 'internal'
+    | 'expired'
+    | 'counter_behind';
   message: string;
   retryable: boolean;
   listener?: { uid: number; user?: string } | 'none';
@@ -176,10 +172,32 @@ export interface TabResolveResponse {
 export interface ConnectionCreateResponse {
   cid: string;
   permit: string;
-  host_key: { pub: string; key_version: number };
   ice_servers: IceServer[];
   relay?: 'exhausted' | 'unavailable';
   mode?: 'control' | 'view';
+}
+
+// The first message in the link ceremony, relayed as it came: a machine's, or a browser's being
+// added to the account's roster.
+export interface LinkHello {
+  kind: 'machine' | 'browser';
+  keys: string;
+  mac: string;
+  sealed: string;
+}
+
+// The machine id and key version the control plane fixed for a machine this user adds, and the
+// name it gave it.
+export interface LinkClaim {
+  machine_id: string;
+  key_version: number;
+  alias: string;
+}
+
+// The reply to a browser's hello, relayed as the browser on the roster sent it.
+export interface LinkReply {
+  mac: string;
+  sealed: string;
 }
 
 export interface RelayPoolUsage {
@@ -195,31 +213,48 @@ export interface RelayUsageResponse {
 
 export interface OperationCreateRequest {
   machine_id: string;
+  key: string;
   request: string;
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
+}
+
+// The plaintext of a sealed reply: the machine's one answer to one request.
+export interface OperationReply {
+  key?: string;
+  state: OpState;
+  op_id?: string;
+  target?: Target;
+  error?: OpError;
+  discovery?: unknown;
+  // counter_behind: the machine's count for this browser, past which it counts from then on.
+  ctr_max?: number;
 }
 
 export interface OperationCreateResponse {
   key: string;
 }
 
-export interface EnrollmentLookupRequest {
-  user_code: string;
+// A request for the machine's secret: epk, this browser's key for the one request; the proof as an
+// operation's, over that key.
+export interface SecretCreateRequest {
+  machine_id: string;
+  key: string;
+  epk: string;
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
 }
 
-export interface EnrollmentLookupResponse {
-  enrollment_id: string;
-  hints: Hints;
-  key_fingerprint: string;
-  start_network: string;
-  expires_at: number;
-}
-
-export interface EnrollmentApproveRequest {
-  user_code: string;
-  enrollment_id: string;
-  tenant_id: string;
-  alias?: string;
-  replaces_machine_id?: string;
+export interface SecretCreateResponse {
+  key: string;
 }
 
 export type ProblemCode =
@@ -244,6 +279,7 @@ export type ProblemCode =
   | 'invitation_mismatch'
   | 'limit_reached'
   | 'engine_outdated'
+  | 'page_outdated'
   | 'unknown_key';
 
 export interface Problem {
@@ -504,7 +540,7 @@ export interface HttpBodies {
   'resource.list.response': ResourceListResponse;
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
-  'enrollment.lookup.response': EnrollmentLookupResponse;
+  'secret.create.response': SecretCreateResponse;
   'session.list.response': SessionListResponse;
   'relay.usage.response': RelayUsageResponse;
   'workspace.response': WorkspaceResponse;
@@ -518,6 +554,9 @@ export interface HttpBodies {
   'report.create.response': ReportCreateResponse;
   'tab.create.response': TabCreateResponse;
   'tab.resolve.response': TabResolveResponse;
+  'link.hello.response': LinkHello;
+  'link.claim.response': LinkClaim;
+  'link.reply.response': LinkReply;
   problem: Problem;
 }
 
@@ -527,8 +566,17 @@ interface Envelope {
 }
 
 export type SignalingIn = Envelope &
+  // rc: the roster the machine holds, first entry first; not under hp, and needs no trust.
   (
-    | { type: 'connection.offer'; cid: string; sdp: string; hp: string }
+    | {
+        type: 'connection.offer';
+        cid: string;
+        sdp: string;
+        hp: string;
+        rs?: number;
+        rh?: string;
+        rc?: string[];
+      }
     | { type: 'connection.ice'; cid: string; candidate: string }
     | { type: 'connection.error'; cid: string; code: 'rejected' }
     | { type: 'connection.established'; cid: string }
@@ -540,12 +588,15 @@ export type SignalingIn = Envelope &
         type: 'operation.result';
         machine_id: string;
         key: string;
-        op_id?: string;
-        state: OpState;
-        target?: Target;
-        error?: OpError;
-        sealed?: string;
+        sealed: string;
+        sig: string;
       }
+    | ({
+        type: 'secret.result';
+        machine_id: string;
+        key: string;
+        sig: string;
+      } & ({ sealed: string; epoch: number } | { ctr_max: number }))
     | { type: 'heartbeat'; ts: number }
     | { type: 'tab.challenge'; nonce: string }
     | { type: 'tab.copy'; copy: 'off' | 'ask' }
@@ -555,7 +606,19 @@ export type SignalingOut =
   | { type: 'tab.auth'; jkt: string; sig: string }
   | { type: 'connection.open'; cid: string }
   | { type: 'connection.restart'; cid: string }
-  | { type: 'connection.answer'; cid: string; sdp: string }
+  // dk, dp, rs, rh: this browser's proof over this connection (device/device.ts); rc: the roster
+  // entries the machine lacks; dg: from a resource's own tab, the delegation to the tab's key.
+  | {
+      type: 'connection.answer';
+      cid: string;
+      sdp: string;
+      dk: string;
+      dp: string;
+      rs: number;
+      rh: string;
+      rc?: string[];
+      dg?: string;
+    }
   | { type: 'connection.ice'; cid: string; candidate: string }
   | {
       type: 'connection.client_error';
@@ -590,12 +653,19 @@ export type FrameIn =
   | { v: 1; t: 'cleared' }
   | { v: 1; t: 'clear_failed' };
 
-// A link to the machine itself the user pressed in a terminal frame: port and app path only.
+// A link to the machine itself the user pressed in a terminal frame: port, app path and fragment only.
 export interface FrameLink {
   v: 1;
   t: 'link';
   port: number;
   path?: string;
+  hash?: string;
+}
+
+// A page of an app: its path and query (app_path), and its fragment (app_hash).
+export interface AppPage {
+  path: string;
+  hash?: string;
 }
 
 // A terminal frame's speed figures, in whole milliseconds: durations only, kept in the frame's
@@ -652,6 +722,7 @@ export type FrameInit =
       resource_id: string;
       upstream: { port: number; family: Family };
       path?: string;
+      hash?: string;
     };
 
 // How this browser draws terminals (schema type term_look).
@@ -705,6 +776,7 @@ export type FrameOut =
   | { v: 1; t: 'agent_others'; on: boolean }
   | { v: 1; t: 'agent_push'; endpoint: string; p256dh: string; auth: string; key: string }
   | { v: 1; t: 'agent_unpush'; endpoint: string }
+  | { v: 1; t: 'go'; path: string; hash?: string }
   | { v: 1; t: 'agent_layout'; layout: AgentLayout }
   | {
       v: 1;
@@ -746,7 +818,7 @@ export type OperationDoc =
       kind: 'app.discover';
       key: string;
       target: { kind: 'machine'; id: string };
-      args: { reply_key: string };
+      args: Record<string, never>;
     }
   | {
       kind: 'terminal.rename';

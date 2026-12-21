@@ -27,6 +27,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/enroll"
 	"github.com/lem-app/lem/internal/cp/entitlements"
 	"github.com/lem-app/lem/internal/cp/httpx"
+	"github.com/lem-app/lem/internal/cp/link"
 	"github.com/lem-app/lem/internal/cp/live"
 	"github.com/lem-app/lem/internal/cp/relay"
 	"github.com/lem-app/lem/internal/cp/reports"
@@ -48,6 +49,7 @@ type Core struct {
 	Authz        authz.Authorizer
 	Signer       signing.Service
 	Enroll       *enroll.Handlers
+	Link         *link.Handlers
 	Hub          *live.Hub
 	Relay        *relay.Ledger
 	Serve        *serve.Server
@@ -161,8 +163,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Entitlements: ents, Reports: intake, StepUpFresh: func(s store.Session) bool { return a.StepUpFresh(s) },
 		SessionPrincipal: func(ctx context.Context, sid, user string) (auth.Principal, error) {
 			return a.SessionPrincipal(ctx, sid, user)
-		},
-		EngineRelease: strings.TrimPrefix(EngineRelease(cfg, o.Version), "v")})
+		}})
 	// Neither listener blocks on a socket.
 	listener := func(ctx context.Context, s store.Session) {
 		hub.SessionRevoked(ctx, s)
@@ -174,11 +175,11 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView, Fonts: srv.Fonts(),
 	})
-	eo := o.Enroll
-	eo.OnMachineChanged = hub.MachineChanged
+	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) })
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
-		Enroll:       enroll.New(cfg, db, az, a, signer, now, eo),
+		Enroll:       enroll.New(cfg, db, az, a, signer, links, now, o.Enroll),
+		Link:         links,
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
@@ -319,12 +320,18 @@ func (c *Core) routes() {
 	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
-	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)
-	c.HandleCookie("POST /v1/enrollments/approve", c.Enroll.Approve)
-
 	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)
-	c.HandleEngine("POST /v1/enrollments/exchange", c.Enroll.Exchange)
+	c.HandleEngine("POST /v1/enrollments/reply", c.Enroll.Reply)
 	c.HandleEngine("POST /v1/enrollments/confirm", c.Enroll.Confirm)
+	c.HandleCookie("POST /v1/links/{rid}/claim", c.Link.Claim)
+
+	c.HandleCookie("POST /v1/links", c.Link.Open)
+	c.HandleCookie("GET /v1/links/{rid}", c.Link.HelloFor)
+	c.HandleCookie("POST /v1/links/{rid}/reply", c.Link.Reply)
+	c.HandleCookie("POST /v1/links/{rid}/hello", c.Link.BrowserHello)
+	c.HandleCookie("GET /v1/links/{rid}/reply", c.Link.BrowserReplyFor)
+	c.HandleEngine("POST /v1/link/hello", c.Link.Hello)
+	c.HandleEngine("POST /v1/link/reply", c.Link.ReplyFor)
 
 	// An engine still on v0.1.3 is told this endpoint is gone, not that nothing is there.
 	c.mux.HandleFunc(retiredEnginePath, retiredEngine)

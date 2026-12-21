@@ -12,8 +12,13 @@ import { TAB_FETCH_MS, TabApi } from './api';
 import { CLEAR_MARK } from './clear';
 import type { TabConfig } from './config';
 import { FakeLocks, FakeTabCp } from './fake-cp';
+import type { LandGrant } from './address';
+import { TabDevice } from './grant';
+import { grantMembers, packGrant } from '@/device/delegation';
+import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { land, startOpen } from './open';
 import { LOCK_HOLD_MS, LockHeldTooLong, TabSession, locked, type Locks } from './session';
+import { AT_KEY } from './address';
 import { FAILED_TEXT, TabShell, UNAVAILABLE_ROUNDS, watchShown, type Screen } from './shell';
 import { MemoryTabStore } from './store';
 
@@ -74,7 +79,7 @@ async function world(me: TabMeResponse = APP) {
 type World = Awaited<ReturnType<typeof world>>;
 
 /** A whole open: start, the dashboard's mint, the land. */
-async function opened(w: World): Promise<void> {
+async function opened(w: World, grant = false): Promise<void> {
   const url = await startOpen(w.store, {
     cpOrigin: CP,
     label: w.cfg.label,
@@ -93,8 +98,29 @@ async function opened(w: World): Promise<void> {
     { origin: w.cfg.origin, api: w.cp, store: w.store, locks: w.locks, session, now: Date.now() },
     f.i ?? null,
     w.cp.mint(f.b ?? ''),
+    grant ? await sealedGrant(f.n ?? '') : null,
   );
   if (r.state !== 'live') throw new Error('not opened');
+}
+
+// What the dashboard hands the owner's tab, sealed with the open's n.
+async function sealedGrant(n: string): Promise<LandGrant> {
+  const d = packGrant({
+    sig: new Uint8Array(64).fill(1),
+    notAfterMs: 0,
+    dk: new Uint8Array(32).fill(2),
+    seq: 0,
+    head: new Uint8Array(32).fill(3),
+    machinePub: encodeBase64Url(new Uint8Array(32).fill(7)),
+    keyVersion: 1,
+  });
+  const f = Object.fromEntries(
+    (await grantMembers(d, ['{"seq":0}'], n))
+      .slice(1)
+      .split('&')
+      .map((p) => p.split('=') as [string, string]),
+  );
+  return { d: f.d ?? '', r: f.r ?? '', m: f.m ?? '' };
 }
 
 function fakeHost(): FrameHost {
@@ -116,6 +142,14 @@ function shellOf(
   landing: ConstructorParameters<typeof TabShell>[0]['landing'] = { kind: 'front' },
 ) {
   const storage = new MemStorage();
+  const tabStorage = new MemStorage();
+  const loc = { hash: '' };
+  // replaceState alone: a shell that made a new entry would have no pushState to call.
+  const hist = {
+    replaceState: vi.fn((_s: unknown, _t: string, url: string) => {
+      loc.hash = new URL(url, 'https://t.test').hash;
+    }),
+  };
   const clear = vi.fn(async () => true);
   const frameHost = vi.fn(() => fakeHost());
   const go = vi.fn();
@@ -129,10 +163,13 @@ function shellOf(
     go,
     clear,
     frameHost,
+    tabStorage: tabStorage as unknown as Storage,
+    hist,
+    loc,
   });
   const screens: Screen[] = [];
   shell.subscribe(() => screens.push(shell.screen));
-  return { shell, storage, clear, frameHost, screens, go };
+  return { shell, storage, clear, frameHost, screens, go, tabStorage, hist, loc };
 }
 
 beforeEach(() => {
@@ -377,6 +414,39 @@ describe('no unbounded wait under the lock', () => {
   });
 });
 
+describe("the connection's key", () => {
+  const deviceOf = (shell: TabShell) =>
+    (shell.conn as unknown as { d: { device?: unknown } } | null)?.d.device;
+
+  it("the owner's tab with the browser's grant connects with its own key", async () => {
+    const w = await world();
+    await opened(w, true);
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.conn).not.toBeNull();
+    expect(deviceOf(shell)).toBeInstanceOf(TabDevice);
+  });
+
+  it('without a grant it has no key, and connects to nothing', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.conn).not.toBeNull();
+    expect(deviceOf(shell)).toBeUndefined();
+  });
+
+  it("a guest's tab has no key, whatever its store holds", async () => {
+    const w = await world({ ...APP, share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9VW' });
+    await opened(w, true);
+    expect((await w.store.current())?.grant).toBeDefined();
+    const { shell } = shellOf(w);
+    await shell.run();
+    expect(shell.conn).not.toBeNull();
+    expect(deviceOf(shell)).toBeUndefined();
+  });
+});
+
 describe('its terminal and the keys', () => {
   it('taking the keys, the frame is armed again only while the page names it and no cover is up', async () => {
     const w = await world();
@@ -537,5 +607,79 @@ describe('no frame once the session ended', () => {
     await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
     expect(frameHost, 'a frame was mounted after the session ended').not.toHaveBeenCalled();
     expect(shell.conn).toBe(null);
+  });
+});
+
+describe("an app tab's address: #at", () => {
+  const firstPage = (shell: TabShell) => {
+    const c = shell.conn as unknown as { path?: string; hash?: string } | null;
+    return { path: c?.path, hash: c?.hash };
+  };
+
+  it("this tab's own #at opens its page without the question", async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, screens } = shellOf(w, { kind: 'deep', path: '/setup?token=1#step-2', restore: true });
+    await shell.run();
+    expect(shell.screen.s).toBe('live');
+    expect(screens.some((x) => x.s === 'interstitial')).toBe(false);
+    expect(firstPage(shell)).toEqual({ path: '/setup?token=1', hash: '#step-2' });
+  });
+
+  it('any other #at asks, and sends no path before the click', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost } = shellOf(w, { kind: 'deep', path: '/setup?token=1#step-2' });
+    void shell.run();
+    await vi.waitFor(() =>
+      expect(shell.screen).toEqual({ s: 'interstitial', path: '/setup?token=1#step-2' }),
+    );
+    expect(frameHost).not.toHaveBeenCalled();
+    shell.choose(true);
+    await vi.waitFor(() => expect(shell.screen.s).toBe('live'));
+    expect(firstPage(shell)).toEqual({ path: '/setup?token=1', hash: '#step-2' });
+  });
+
+  it("mirrors where the app is into the address's fragment and this tab's storage, replacing the entry", async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost, hist, tabStorage, loc } = shellOf(w);
+    await shell.run();
+    const host = frameHost.mock.results[0]?.value as FrameHost;
+    const at = (page: { path: string; hash?: string }) => host.onAt?.(page);
+    at({ path: '/a?b=1', hash: '#c' });
+    expect(loc.hash).toBe('#at=%2Fa%3Fb%3D1%23c');
+    expect(tabStorage.getItem(AT_KEY)).toBe('%2Fa%3Fb%3D1%23c');
+    // The same again writes nothing.
+    at({ path: '/a?b=1', hash: '#c' });
+    expect(hist.replaceState).toHaveBeenCalledTimes(1);
+    // A reserved or over-long page is dropped, and the last good one stays.
+    for (const page of [
+      { path: '/__bb/start' },
+      { path: '/__lem/tab/me' },
+      { path: `/${'a'.repeat(2048)}` },
+      { path: '/', hash: `#${'a'.repeat(512)}` },
+    ])
+      at(page);
+    expect(loc.hash).toBe('#at=%2Fa%3Fb%3D1%23c');
+    expect(hist.replaceState).toHaveBeenCalledTimes(1);
+    // Back at the front page: nothing kept.
+    at({ path: '/' });
+    expect(loc.hash).toBe('');
+    expect(tabStorage.getItem(AT_KEY)).toBeNull();
+  });
+
+  it('an ended tab clears #at from the address and from storage', async () => {
+    const w = await world();
+    await opened(w);
+    const { shell, frameHost, tabStorage, loc } = shellOf(w);
+    await shell.run();
+    (frameHost.mock.results[0]?.value as FrameHost).onAt?.({ path: '/a' });
+    expect(tabStorage.getItem(AT_KEY)).not.toBeNull();
+    w.cp.end('signed_out');
+    await shell.session.refresh().catch(() => {});
+    await vi.waitFor(() => expect(shell.screen.s).toBe('ended'));
+    expect(loc.hash).toBe('');
+    expect(tabStorage.getItem(AT_KEY)).toBeNull();
   });
 });

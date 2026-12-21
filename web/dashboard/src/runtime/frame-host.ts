@@ -7,7 +7,15 @@
 // are never read.
 
 import { acceptFrameEvent, WireError } from '@lem/runtime/lem-wire.js';
-import type { AgentBar, AgentLayout, FrameIn, FrameLink, FrameOut, TerminalTimings } from '@/api/types';
+import type {
+  AgentBar,
+  AgentLayout,
+  AppPage,
+  FrameIn,
+  FrameLink,
+  FrameOut,
+  TerminalTimings,
+} from '@/api/types';
 import { markGiven } from './focus-guard';
 import {
   LatestGate,
@@ -154,8 +162,12 @@ export class FrameHost implements FrameHostLike {
   onMessage: ((m: FrameIn) => void) | null = null;
   onKeys: ((has: boolean) => void) | null = null;
   onFocusOut: (() => void) | null = null;
-  // A link to the machine itself the user pressed in a terminal: its port and app path only.
+  // A link to the machine itself the user pressed in a terminal: its port, app path and fragment
+  // only.
   onLink: ((m: FrameLink) => void) | null = null;
+  // Where an app's content frame is: set by a tab's shell alone, which keeps it in its own address.
+  // The frame sends it to a tab's shell only, and app script can forge it.
+  onAt: ((page: AppPage) => void) | null = null;
   // A terminal's answer to timings_ask; whoever asked decides whether it waits for one.
   onTimings: ((t: TerminalTimings) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
@@ -206,8 +218,22 @@ export class FrameHost implements FrameHostLike {
       // An app frame's realm is app script's: its link is dropped whatever it says.
       if (t === 'link') {
         if (this.kind === 'terminal') {
-          const { port, path } = e.data as FrameLink;
-          this.onLink?.(path === undefined ? { v: 1, t: 'link', port } : { v: 1, t: 'link', port, path });
+          const { port, path, hash } = e.data as FrameLink;
+          this.onLink?.({
+            v: 1,
+            t: 'link',
+            port,
+            ...(path === undefined ? {} : { path }),
+            ...(hash === undefined ? {} : { hash }),
+          });
+        }
+        return;
+      }
+      // From app frames only, and taken only where onAt is set: a tab's shell.
+      if (t === 'at') {
+        if (this.kind === 'app' && this.inited) {
+          const { path, hash } = e.data as AppPage;
+          this.onAt?.(hash === undefined ? { path } : { path, hash });
         }
         return;
       }
@@ -280,6 +306,11 @@ export class FrameHost implements FrameHostLike {
 
   unpush(endpoint: string): void {
     if (this.own && this.inited) this.post({ v: 1, t: 'agent_unpush', endpoint });
+  }
+
+  // An open app's content frame goes to a page the user chose in this page's own chrome.
+  go(page: AppPage): void {
+    if (this.kind === 'app' && this.inited) this.post({ v: 1, t: 'go', ...page });
   }
 
   // It moves no keys: the terminal has them only by a press in it.

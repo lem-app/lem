@@ -24,11 +24,14 @@ import { NoticesStore } from '@/lib/notices';
 import { hasOpened, signInReturn, SIGN_OUT_LINE } from '@/lib/own-tab';
 import { forgetOnSignOut, INVITATION_PATH, isInvitationPath, tabStorage } from '@/lib/sharing';
 import { navigate } from '@/lib/router';
+import { ADD_PATH } from '@/lib/add-link';
 import { cn } from '@/lib/utils';
 import { forgetWorkspaces } from '@/runtime/persist';
 import { dropPush, pusherFor } from '@/runtime/push';
 import type { Workspaces } from '@/runtime/workspace';
 import type { SyncHandle } from '@/runtime/workspace-sync';
+import { Device, OriginRefused } from '@/device/device';
+import { IdbDeviceStore } from '@/device/store';
 import { assertOwnOrigin } from '@/session/me';
 import { PageSignIn, pageTeardown } from '@/session/page';
 import { readOrigins } from '@/session/origins';
@@ -36,7 +39,7 @@ import {
   CLEAR_KEY,
   MAX_LOGOUT_ATTEMPTS,
   SESSION_CHANNEL,
-  clearOriginInFrame,
+  clearKeptOrigin,
   clearOnLoad,
   clearRecorded,
   hasPendingLogout,
@@ -57,7 +60,17 @@ type Boot =
   | { state: 'loading' }
   | { state: 'signed-out'; notice?: string }
   | { state: 'error'; message: string }
-  | { state: 'in'; session: MeResponse; notices: NoticesStore; api: Api; signaling: SignalingSocket };
+  // The page names another origin suffix than the one this browser's key was made under.
+  | { state: 'origin'; pinned: string; served: string }
+  | {
+      state: 'in';
+      session: MeResponse;
+      notices: NoticesStore;
+      api: Api;
+      signaling: SignalingSocket;
+      // The page's config with the origin suffix this browser's key was made under.
+      cfg: DashboardConfig;
+    };
 
 const ANOTHER_USER =
   'Someone signed in to Lem in another tab or window of this browser, so you were signed out here. Sign in again to go on.';
@@ -107,7 +120,7 @@ export function SignedOut({
       loop.stop();
     };
   }, [retryClears]);
-  const enrolling = location.pathname === '/enroll';
+  const enrolling = location.pathname === ADD_PATH;
   const invited = isInvitationPath(location.pathname);
   return (
     <Viewport className="px-4 py-10">
@@ -135,7 +148,7 @@ export function SignedOut({
             </CardTitle>
             <CardDescription>
               {enrolling
-                ? 'Then type the code your machine is showing, to approve it.'
+                ? 'Your machine is waiting. Sign in, then add it to your account.'
                 : invited
                   ? "Someone invited you to a terminal on Lem. Sign in to see who it's from and choose whether to accept."
                   : 'Your terminals and apps, from any browser.'}
@@ -229,6 +242,30 @@ function SignedOutNotices({ notice, pending, left }: { notice?: string; pending:
   );
 }
 
+// No way on from here: the page's value is never taken in place of the pinned one.
+export function OriginRefusedPage({ pinned, served }: { pinned: string; served: string }) {
+  return (
+    <Splash>
+      <div className="flex w-full max-w-md flex-col gap-3">
+        <Alert variant="destructive" role="alert">
+          <p className="font-medium">This page does not match this browser.</p>
+          {pinned === '' ? (
+            <p>
+              This browser's key does not say which address it was set up for. This page says{' '}
+              <span className="font-mono break-all">{served}</span>. Nothing connects from it.
+            </p>
+          ) : (
+            <p>
+              This browser was set up for <span className="font-mono break-all">{pinned}</span>. This page
+              says <span className="font-mono break-all">{served}</span>. Nothing connects from it.
+            </p>
+          )}
+        </Alert>
+      </div>
+    </Splash>
+  );
+}
+
 function Splash({ children }: { children: ReactNode }) {
   return (
     <Viewport className="gap-6 px-4">
@@ -241,9 +278,11 @@ function Splash({ children }: { children: ReactNode }) {
 export function App({
   cfg,
   invitationCaptured = false,
+  addCaptured = false,
 }: {
   cfg: DashboardConfig;
   invitationCaptured?: boolean;
+  addCaptured?: boolean;
 }) {
   const api = useMemo(() => new HttpApi(), []);
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
@@ -274,7 +313,7 @@ export function App({
         () => workspace.current?.closeAll(),
       ),
       waitForTabs: waitForFrameLocks,
-      clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
+      clearOrigin: (e) => clearKeptOrigin(e, cfg.originSuffix, cfg.originPort),
     }),
     [cfg.originSuffix, cfg.originPort, probe],
   );
@@ -283,7 +322,7 @@ export function App({
       keepClearing(
         {
           storage: localStorage,
-          clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
+          clearOrigin: (e) => clearKeptOrigin(e, cfg.originSuffix, cfg.originPort),
         },
         onPending,
       ),
@@ -321,16 +360,34 @@ export function App({
       }
       const session = await api.me();
       if (session === null) {
-        // An invitation's token stays only if this load brought it, on its page: one kept from
-        // before
-        // may be someone else's.
-        forgetOnSignOut(tabStorage(), invitationCaptured && location.pathname === INVITATION_PATH);
+        // An invitation's token or a machine's link stays only if this load brought it, on its
+        // page: one kept from before may be someone else's.
+        forgetOnSignOut(
+          tabStorage(),
+          invitationCaptured && location.pathname === INVITATION_PATH,
+          addCaptured && location.pathname === ADD_PATH,
+        );
         if (live) setBoot({ state: 'signed-out' });
         clearInBackground();
         return;
       }
       // The labels and every signature use this origin; the CP must agree.
       assertOwnOrigin(session, cfg.cpOrigin);
+      // The origin suffix is data the server put in this page: before anything is framed, opened
+      // or asked for, it must be the one this browser's key was made under. Another is never
+      // taken; any other failure of the key is met where the key is needed.
+      const device = new Device(session.user.id, new IdbDeviceStore(), { suffix: cfg.originSuffix });
+      // From here every origin this page frames, opens or checks is made under the kept suffix. A
+      // key that cannot be read keeps nothing: the page's, as at the key's making.
+      let kept = cfg;
+      try {
+        kept = { ...cfg, originSuffix: (await device.identity()).suffix };
+      } catch (e) {
+        if (e instanceof OriginRefused) {
+          if (live) setBoot({ state: 'origin', pinned: e.pinned, served: e.served });
+          return;
+        }
+      }
       // Another user's app origins in this profile are cleared before this user's inventory
       // renders.
       if (readOrigins(localStorage).some((o) => o.user_id !== session.user.id)) {
@@ -341,11 +398,18 @@ export function App({
       if (!live) return;
       // The browser's session became another user's: this page's sign-in ends, and the other user's
       // workspace and resources are never shown, written or framed here.
-      const p = new PageSignIn(cfg, api, session.user.id, () => {
-        forgetSharing();
-        if (workspace.current === p.workspace) workspace.current = null;
-        if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
-      });
+      const p = new PageSignIn(
+        kept,
+        api,
+        session.user.id,
+        () => {
+          forgetSharing();
+          if (workspace.current === p.workspace) workspace.current = null;
+          if (live) setBoot({ state: 'signed-out', notice: ANOTHER_USER });
+        },
+        undefined,
+        device,
+      );
       page.current = p;
       void pusherFor(session.user.id).start();
       workspace.current = p.workspace;
@@ -356,7 +420,7 @@ export function App({
         notices: session.notices ?? [],
         more: session.notices_more === true,
       });
-      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling });
+      if (live) setBoot({ state: 'in', session, notices, api: p.api, signaling: p.signaling, cfg: kept });
       clearInBackground(session.user.id);
     };
     start().catch(
@@ -404,7 +468,7 @@ export function App({
       document.removeEventListener('resume', resume);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [api, cfg, deps, invitationCaptured]);
+  }, [api, cfg, deps, invitationCaptured, addCaptured]);
 
   // Signed out, however it came about: this browser keeps no push subscription for Lem.
   const out = boot.state === 'signed-out';
@@ -433,6 +497,7 @@ export function App({
         staging={cfg.staging}
       />
     );
+  if (boot.state === 'origin') return <OriginRefusedPage pinned={boot.pinned} served={boot.served} />;
   if (boot.state === 'error')
     return (
       <Splash>
@@ -462,7 +527,7 @@ export function App({
   return (
     <AppShell
       lem={{
-        cfg,
+        cfg: boot.cfg,
         api: boot.api,
         signaling: boot.signaling,
         session: boot.session,

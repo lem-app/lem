@@ -118,7 +118,7 @@ func (p *slotsPage) starve(id uint32) {
 // quick: owner is the terminal's own budget.
 func slotsHarness(t *testing.T, role protocol.Role, budgets bool) (h *harness, id string, owner *session.Budget) {
 	owner = session.NewBudget(16, session.ResourceMaxQueuedBytes)
-	h = newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAgentView },
+	h = newHarness(t, harnessOpts{real: true, agents: true, cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion },
 		hooks: hooks{noGuestBudgets: !budgets, resourceBudget: func() *session.Budget { return owner },
 			guestBudget: func(kind string) *session.Budget {
 				if kind == "app" {
@@ -393,7 +393,7 @@ func TestFinishedAtOnceCannotKeepTheOwnerOut(t *testing.T) {
 // slotOf is a real terminal's harness whose terminal's slots are counted in held.
 func slotOf(t *testing.T, agents bool) (h *harness, held *session.Budget) {
 	held = session.NewBudget(session.ResourceMaxStreams, session.ResourceMaxQueuedBytes)
-	h = newHarness(t, harnessOpts{real: true, agents: agents, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAgentView },
+	h = newHarness(t, harnessOpts{real: true, agents: agents, cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion },
 		hooks: hooks{resourceBudget: func() *session.Budget { return held }}})
 	if agents {
 		h.agentView(true)

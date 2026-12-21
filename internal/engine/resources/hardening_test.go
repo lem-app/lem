@@ -177,25 +177,31 @@ func TestResendAfterSuccess(t *testing.T) {
 		}
 	}
 
-	// The resend passes the verifier's item 8 only as an exact replay.
+	// Through the verifier: a resend is the same document sealed again, and runs nothing twice; a
+	// new stop for the stopped terminal is admitted and finds nothing to stop.
 	ve := newVerifier(t, e)
 	id := e.createTerminal("u")
-	req := []byte(fmt.Sprintf(`{"key":"R","kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`, id))
-	op1, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "R", protocol.ActTerminalStop, id, req, 0), req)
+	req := []byte(fmt.Sprintf(`{"key":"R","not_after":%d,"kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`,
+		time.Now().Add(time.Minute).UnixMilli(), id))
+	op1, err := ve.verify(t, "R", req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o1 := e.m.ApplyOperation(context.Background(), op1, wire.MaxVersion, nil)
-	op2, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "R", protocol.ActTerminalStop, id, req, 0), req)
+	o1 := e.m.ApplyOperation(context.Background(), op1, wire.MaxVersion)
+	op2, err := ve.verify(t, "R", req)
 	if err != nil {
 		t.Fatalf("resend refused by the verifier: %v", err)
 	}
-	if o2 := e.m.ApplyOperation(context.Background(), op2, wire.MaxVersion, nil); o2.OpID != o1.OpID || o2.State != resource.OpSucceeded {
+	if o2 := e.m.ApplyOperation(context.Background(), op2, wire.MaxVersion); o2.OpID != o1.OpID || o2.State != resource.OpSucceeded {
 		t.Fatalf("resend: %+v then %+v", o1, o2)
 	}
 	other := []byte(strings.Replace(string(req), `"key":"R"`, `"key":"S"`, 1))
-	if _, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "S", protocol.ActTerminalStop, id, other, 0), other); err == nil {
-		t.Fatal("a new stop for a stopped terminal passed the verifier")
+	op3, err := ve.verify(t, "S", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := e.m.ApplyOperation(context.Background(), op3, wire.MaxVersion); o.Error == nil || o.Error.Code != resource.ErrNotFound {
+		t.Fatalf("a new stop for a stopped terminal: %+v", o)
 	}
 }
 
@@ -286,7 +292,7 @@ func TestOnlyVerifierValues(t *testing.T) {
 	e := newEnv(t)
 	web := newWebApp(t)
 	tid, aid := e.createTerminal("t"), e.createApp(web.port)
-	if o := e.m.ApplyOperation(context.Background(), protocol.VerifiedOperation{}, wire.MaxVersion, nil); o.Error == nil || o.Error.Code != resource.ErrNotFound {
+	if o := e.m.ApplyOperation(context.Background(), protocol.VerifiedOperation{}, wire.MaxVersion); o.Error == nil || o.Error.Code != resource.ErrNotFound {
 		t.Fatalf("zero VerifiedOperation: %+v", o)
 	}
 	for _, l := range []*protocol.ConnectionLease{nil, {}} {
@@ -329,7 +335,7 @@ func (ve *verifierEnv) connect(t *testing.T, res resource.Ref, act protocol.Acti
 	for i, b := range fp {
 		parts[i] = fmt.Sprintf("%02X", b)
 	}
-	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 " + strings.Join(parts, ":") + "\r\n"); err != nil {
+	if err := l.AcceptAnswer("v=0\r\na=fingerprint:sha-256 "+strings.Join(parts, ":")+"\r\n", ve.dev.Prove(l)); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.CheckPeerCertificate(der); err != nil {
@@ -487,37 +493,6 @@ func TestIdempotencyIsPerPrincipal(t *testing.T) {
 	}
 	if op := findByKey(st, "https://cp.example|u_a", "K"); op == nil || op.ID != "op_a" {
 		t.Fatal("own key not found")
-	}
-	e := newEnv(t)
-	p := owner
-	p.Subject = "u_other"
-	if e.m.OperationReplay(p, "K", [32]byte{}, trm("x")) {
-		t.Fatal("replay for a non-owner")
-	}
-}
-
-func TestOperationReplayClauses(t *testing.T) {
-	parallel(t)
-	e := newEnv(t)
-	id := e.createTerminal("t")
-	raw, _ := doc(t, "RK", resource.OpTerminalStop, trm(id), `{}`)
-	if o := e.op("RK", resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
-		t.Fatalf("stop: %+v", o)
-	}
-	h := protocol.RequestHash(raw)
-	if !e.m.OperationReplay(owner, "RK", h, trm(id)) {
-		t.Fatal("exact replay refused")
-	}
-	other := h
-	other[0] ^= 1
-	for name, ok := range map[string]bool{
-		"other hash":   e.m.OperationReplay(owner, "RK", other, trm(id)),
-		"other key":    e.m.OperationReplay(owner, "RX", h, trm(id)),
-		"other target": e.m.OperationReplay(owner, "RK", h, trm(resource.NewID(resource.PrefixTerminal, time.Now()))),
-	} {
-		if ok {
-			t.Errorf("%s accepted", name)
-		}
 	}
 }
 

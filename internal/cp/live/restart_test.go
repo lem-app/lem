@@ -154,8 +154,8 @@ func TestRestartTakesTheConnectionBackOnANewSocket(t *testing.T) {
 		t.Fatalf("offer %+v", o)
 	}
 	sig2.Quiet(200 * time.Millisecond) // the second offer of the round: dropped
-	sig2.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n"})
-	sig2.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: cid, SDP: "v=0\r\n"})
+	sig2.Send(cptest.Answer(cid))
+	sig2.Send(cptest.Answer(cid))
 	if a := cptest.Expect[wire.ConnectionAnswer](t, w.ctl, wait); a.CID != cid {
 		t.Fatalf("answer %+v", a)
 	}
@@ -797,39 +797,6 @@ func TestRestartIsPaced(t *testing.T) {
 	w.restarted(sig, cid)
 }
 
-// The connection is kept for the page's reconnect, which may name it in replaces.
-func TestRestartNeedsVersionFive(t *testing.T) {
-	parallel(t)
-	w := appSetup(t, wire.VersionAppSharing, false, noLeaseRounds)
-	sig := w.alice.Signal()
-	cid, jti := w.own(sig, "auto")
-	w.orphaned(sig, cid)
-	sig2 := w.alice.Signal()
-	askRestart(sig2, cid)
-	w.refusedRestart(sig2, cid, "an engine at version 4")
-	if !w.h.Core.Hub.HoldsConn(cid) {
-		t.Fatal("the refused restart ended the connection")
-	}
-	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
-	if r.Status != http.StatusCreated {
-		t.Fatalf("the fallback: %d %s", r.Status, r.Body)
-	}
-	w.revokedFirst(jti)
-	if w.h.Core.Hub.HoldsConn(cid) {
-		t.Fatal("the connection given up is still held")
-	}
-
-	v1 := setup(t)
-	vsig := v1.b.Signal()
-	cr, _ := connect(t, v1, vsig)
-	v1.ctl.Send(&wire.ConnectionEstablished{Envelope: cptest.Env(), CID: cr.CID})
-	cptest.Expect[wire.ConnectionEstablished](t, vsig, wait)
-	askRestart(vsig, cr.CID)
-	if e := cptest.Expect[wire.BrowserConnectionError](t, vsig, wait); e.CID != cr.CID || e.Code != "rejected" {
-		t.Fatalf("sharing off: %+v", e)
-	}
-}
-
 func TestRestartServersFollowTheRelayAllowance(t *testing.T) {
 	parallel(t)
 	w := restartSetup(t, withAllowance)
@@ -924,7 +891,7 @@ func TestNothingRelayedToAConnectionThatLostItsHolder(t *testing.T) {
 		send func(o orphan)
 	}{
 		{"connection.answer", func(o orphan) {
-			o.sig.Send(&wire.ConnectionAnswer{Envelope: cptest.Env(), CID: o.cid, SDP: "v=0\r\n"})
+			o.sig.Send(cptest.Answer(o.cid))
 		}},
 		{"connection.ice", func(o orphan) {
 			o.sig.Send(&wire.ConnectionICE{Envelope: cptest.Env(), CID: o.cid, Candidate: cand})
@@ -1244,23 +1211,6 @@ func TestRestartBudgetEndsWithTheConnection(t *testing.T) {
 	w.h.Core.Hub.Sweep()
 	if n := w.h.Core.Hub.RestartBudgets(); n != 0 {
 		t.Fatalf("%d restart budgets outlive their connections", n)
-	}
-}
-
-func TestRestartRefusedOnItsOwnSocketCanBeReplaced(t *testing.T) {
-	parallel(t)
-	w := appSetup(t, wire.VersionAppSharing, false, noLeaseRounds)
-	sig := w.alice.Signal()
-	cid, jti := w.own(sig, "auto")
-	askRestart(sig, cid)
-	w.refusedRestart(sig, cid, "an engine at version 4")
-	r := connReq(w.alice, w.aliceID, w.m.ID, trm, "", cid)
-	if r.Status != http.StatusCreated {
-		t.Fatalf("the fallback: %d %s", r.Status, r.Body)
-	}
-	w.revokedFirst(jti)
-	if w.h.Core.Hub.HoldsConn(cid) {
-		t.Fatal("the connection given up is still held")
 	}
 }
 

@@ -21,7 +21,7 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-func restartCP(cp *fakeCP) { cp.helloAckProto = wire.VersionRestart }
+func restartCP(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }
 
 func (h *harness) askRestart(b *browser, ice []wire.ICEServer) {
 	if ice == nil {
@@ -348,16 +348,6 @@ func TestDisconnectedWord(t *testing.T) {
 		t.Fatalf("%d connection.disconnected within 5 s", n)
 	}
 
-	h4 := newHarness(t, harnessOpts{cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionAppSharing }})
-	b4 := h4.establish(browserOpts{res: trmA})
-	h4.engine.conn(b4.cid).onDisconnected()
-	time.Sleep(300 * time.Millisecond)
-	if n := count(h4, b4.cid); n != 0 {
-		t.Fatalf("connection.disconnected on a version 4 session: %d", n)
-	}
-	if h4.session().code.Load() != 0 {
-		t.Fatal("the version 4 session closed")
-	}
 }
 
 func TestPongOf(t *testing.T) {

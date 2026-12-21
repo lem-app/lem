@@ -134,6 +134,7 @@ test.describe('a guest on a phone', () => {
   test.skip(({ browserName }) => browserName === 'firefox', 'Chromium and WebKit only (no isMobile on Firefox)');
 
   test('a Can view guest, the keyboard up or in landscape: the mark and the owner on one line over the pane, the frame usable', async ({ page, browserName }) => {
+    test.fixme(true, 'guests are refused until sharing works with browser keys');
     await openAsViewer(page);
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('lem-rt view');
@@ -155,6 +156,7 @@ test.describe('a guest on a phone', () => {
   });
 
   test('a Can type guest, the keyboard up: the mark and the owner on one line over the pane, and the terminal keeps its rows; full screen keeps only that line', async ({ page, browserName }) => {
+    test.fixme(true, 'guests are refused until sharing works with browser keys');
     await openAsViewer(page, { typist: true });
     const f = await resourceFrame(page, T);
     await expect(f.locator('.lem-test-rows')).toContainText('$');
@@ -203,6 +205,7 @@ test.describe('a guest on a phone', () => {
   });
 
   test('a Can view guest in full screen on a 360 px phone: the mark, the owner, View only and Exit all whole and reachable', async ({ page, browserName }) => {
+    test.fixme(true, 'guests are refused until sharing works with browser keys');
     await page.setViewportSize(NARROW);
     await openAsViewer(page);
     const f = await resourceFrame(page, T);

@@ -17,20 +17,22 @@ COPY internal ./internal
 COPY e2e/probe ./e2e/probe
 COPY e2e/userd ./e2e/userd
 COPY e2e/termload ./e2e/termload
+COPY e2e/devseed ./e2e/devseed
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     go build -trimpath -o /out/lem ./cmd/lem \
  && go build -trimpath -o /out/lem-control ./cmd/lem-control \
  && go build -trimpath -o /out/fakeoidc ./internal/cp/oidctest/fakeoidc \
  && go build -trimpath -o /out/lem-e2e-userd ./e2e/userd \
  && go build -trimpath -o /out/termload ./e2e/termload \
- && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe
+ && go test -c -tags e2e -trimpath -o /out/probe.test ./e2e/probe \
+ && go run -trimpath ./e2e/devseed >/out/device-seeds.json
 # An engine that offers control versions 1 to 3 only, as v0.1.8 does, for
 # the protocol suite. The sed must change exactly the one line, or the build
 # fails.
 RUN --mount=type=cache,id=lem-go-build,target=/root/.cache/go-build \
     f=internal/engine/host/control.go \
- && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}$' "$f")" = 1 ] \
- && sed 's/^\(var supportedProto = \[\]int{wire.Version, wire.VersionSharing, wire.VersionDiscovery\), wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}$/\1}/' "$f" >/tmp/control-proto3.go \
+ && [ "$(grep -c '^var supportedProto = \[\]int{wire.Version, wire.VersionDeviceProof, wire.VersionOperate}$' "$f")" = 1 ] \
+ && sed 's/^\(var supportedProto = \[\]int{wire.Version\), wire.VersionDeviceProof, wire.VersionOperate}$/\1, wire.VersionSharing, wire.VersionDiscovery}/' "$f" >/tmp/control-proto3.go \
  && [ "$(diff "$f" /tmp/control-proto3.go | grep -c '^[<>]')" = 2 ] \
  && printf '{"Replace":{"%s":"/tmp/control-proto3.go"}}' "$PWD/$f" >/tmp/proto3.json \
  && go build -trimpath -overlay /tmp/proto3.json -o /out/lem-proto3 ./cmd/lem
@@ -133,6 +135,8 @@ FROM playwright-deps AS playwright
 COPY e2e/tests ./
 COPY e2e/known-failing.txt /e2e/known-failing.txt
 COPY internal/control/web/lem-label.js internal/control/web/lem-protocol.js /e2e/runtime/
+# The fixed test browsers, made by the Go that the probe's are (e2e/devseed).
+COPY --from=go-build /out/device-seeds.json /e2e/device-seeds.json
 COPY e2e/config/playwright-entry.sh /usr/local/bin/playwright-entry.sh
 RUN pnpm exec tsc --noEmit -p .
 ENTRYPOINT ["playwright-entry.sh"]

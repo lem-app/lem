@@ -180,8 +180,6 @@ services:
       MACHINE: b
       ENROLL: unattended
       CP: https://app.lem.test
-      EXPECT_ISSUER: https://idp.lem.test
-      EXPECT_ACCOUNT: alice@lem.test
     volumes: ["b-run:/run/user/10001", "certs:/certs:ro", "logs:/logs"]
     depends_on: { b-machine: { condition: service_started } }
   b-app:

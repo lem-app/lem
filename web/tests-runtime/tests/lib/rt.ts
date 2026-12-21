@@ -46,8 +46,10 @@ export interface CpState {
   restarts: { at: number; cid: string; user: string; outcome: 'restarting' | 'refused'; why?: string }[];
   logouts: { at: number; had_session: boolean }[];
   client_errors: { cid: string; code: string }[];
-  signaling_in: { type: string; cid: string | null }[];
+  signaling_in: { at: number; user: string; type: string; cid: string | null }[];
   hosts: string[];
+  /** Each fake machine's key as a browser pins it at the link ceremony. */
+  machine_keys: Record<string, { pub: string; key_version: number; hostname: string }>;
   build: string;
   workspace_puts: { user: string; revision: number; stored: boolean; tabs: number }[];
   /** Connection requests refused as user_mismatch. */
@@ -58,6 +60,37 @@ export interface CpState {
   renames: { machine: string; resource?: string; from: string; to: string }[];
   /** machine.update requests that reached the machine. */
   updates: { machine: string; version: string }[];
+  /** Every operation the fake machine opened, with the counter its proof carried. */
+  operations: { machine: string; doc: { key: string; kind: string }; ctr: number }[];
+  /** Requests for a machine's secret, each with the counter its proof took. */
+  secrets: { machine: string; ctr: number }[];
+  /** Machines a browser added with the link ceremony (POST /v1/links/{rid}/claim). */
+  claims: { rid: string; user: string; tenant: string; machine_id: string; key_version: number; alias: string }[];
+  /** Every request the dashboard's host received, test hooks aside: the line, Referer and body. */
+  requests: { method: string; url: string; referer: string; body: string }[];
+}
+
+/** Everything the browser told the fake control plane since `since` (ms): request lines with their
+ * Referer, bodies, WebSocket texts. */
+export async function cpWire(since = 0): Promise<{ at: number; kind: string; text: string }[]> {
+  const r = await fetch(`${D}/__rt/wire?since=${since}`);
+  return (await r.json()) as { at: number; kind: string; text: string }[];
+}
+
+/**
+ * A token for one test to put in an app's address and look for in what the control plane was
+ * told: 20 random characters, so no signature, id or other test's traffic carries it by chance.
+ */
+export function needle(): string {
+  return `n${crypto.randomUUID().replaceAll('-', '').slice(0, 19)}`;
+}
+
+/** What of the told reached the control plane: an empty list when none of the needles did. */
+export async function cpSaw(since: number, needles: string[]): Promise<string[]> {
+  // A short needle turns up by chance in random text the control plane is told (a signature, a
+  // key): it would report a leak that is not one.
+  for (const n of needles) if (n.length < 16) throw new Error(`needle ${JSON.stringify(n)} is too short: use needle()`);
+  return (await cpWire(since)).filter((w) => needles.some((n) => w.text.includes(n))).map((w) => `${w.kind}: ${w.text.slice(0, 300)}`);
 }
 
 export async function cpState(): Promise<CpState> {

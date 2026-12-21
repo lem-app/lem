@@ -29,9 +29,10 @@ const (
 	writeTimeout     = 10 * time.Second
 )
 
-// 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update; on a session
-// below a version the verifier refuses that version's messages.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView}
+// Only the versions this engine serves: below 8 no answer can carry a device proof, so no
+// connection opens, and below 9 no operation can carry one, so none runs. 1 is listed because
+// hello must hold it; the frozen hello also takes at most 8 entries.
+var supportedProto = []int{wire.Version, wire.VersionDeviceProof, wire.VersionOperate}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -244,14 +245,14 @@ func (c *ctrl) handshake() error {
 		return violation("hello_ack origin configuration refused")
 	}
 	a.applyEpoch(ack.PolicyEpoch)
-	// Sharing only on a session that negotiated its version.
+	// No guest permit and no share.grant on any session: the control plane alone would be
+	// vouching for the guest, which is what a machine no longer takes anyone's word for.
+	guests := a.cfg.hooks.guests
 	c.session = protocol.Session{
 		Anchors:    set,
 		CPTime:     protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
-		Sharing:    ack.Proto >= wire.VersionSharing,
-		Discovery:  ack.Proto >= wire.VersionDiscovery,
-		Update:     ack.Proto >= wire.VersionUpdate,
-		AppSharing: ack.Proto >= wire.VersionAppSharing,
+		Sharing:    guests && ack.Proto >= wire.VersionSharing,
+		AppSharing: guests && ack.Proto >= wire.VersionAppSharing,
 	}
 	return nil
 }
@@ -324,6 +325,17 @@ func (c *ctrl) dispatch(v any) error {
 		a.onRemoteICE(m)
 	case *wire.ConnectionRestart:
 		a.onRestart(m)
+	case *wire.SecretRequestMsg:
+		select {
+		case a.opSlots <- struct{}{}:
+			go func() {
+				defer func() { <-a.opSlots }()
+				a.onSecretRequest(m)
+			}()
+		default:
+			// Unanswered: the browser asks again.
+			a.logf("secret request %s: busy", m.ID)
+		}
 	case *wire.OperationRequestMsg:
 		select {
 		case a.opSlots <- struct{}{}:
@@ -333,8 +345,8 @@ func (c *ctrl) dispatch(v any) error {
 				a.onOperation(m, version)
 			}()
 		default:
-			a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, State: "failed",
-				Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
+			// Nothing was taken: the browser sends the request again while it waits.
+			a.refuseClear(m, "")
 		}
 	default:
 		return violation("unexpected %T", v)

@@ -62,10 +62,6 @@ function columns(now: number): Column<EnrollmentRow>[] {
       cell: (e) =>
         e.machine_id !== '' ? (
           <MachineRef id={e.machine_id} name={e.machine_name} />
-        ) : e.replaces_machine_id !== '' ? (
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            replaces <MachineRef id={e.replaces_machine_id} name={e.replaces_machine_name} />
-          </span>
         ) : (
           <span className="text-muted-foreground">–</span>
         ),

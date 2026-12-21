@@ -36,6 +36,8 @@ const (
 	ActTerminalView   Action = "terminal.view"
 	// The only operation that adds or widens access.
 	ActShareGrant Action = "share.grant"
+	// What an operation permit names: the operation itself is sealed inside the request.
+	ActMachineOperate Action = "machine.operate"
 )
 
 type Scope struct {
@@ -70,6 +72,5 @@ type ConnBinding struct {
 
 type Verifier interface {
 	ForConnection(evidence []byte, binding ConnBinding) (Lease, error)
-	ForOperation(evidence []byte, opKey string, reqHash [32]byte) (Grant, error)
 	Owner() Principal
 }

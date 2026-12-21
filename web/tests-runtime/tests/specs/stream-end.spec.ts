@@ -42,6 +42,7 @@ test("an owner's shell that exits: the session's end is said under its last word
 });
 
 test("a guest's view that ends: the end is said under the owner's last words", async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   expect((await fetch(`${HOST_API}/view?do=frames`)).status).toBe(200);
   try {
     await openAsViewer(page);

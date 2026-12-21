@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -40,6 +41,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -237,10 +239,6 @@ func (r *fakeResources) Exists(ref protocol.Ref) bool {
 	return r.exists[ref]
 }
 
-func (r *fakeResources) Named(ref protocol.Ref) bool { return r.Exists(ref) }
-
-func (r *fakeResources) Replay(protocol.Principal, string, [32]byte, protocol.Ref) bool { return false }
-
 func (r *fakeResources) SetOrigins(suffix string, port int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -294,7 +292,7 @@ func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionL
 	return r.up.upstream(l), nil
 }
 
-func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, _ int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
+func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, _ int) wire.OperationReply {
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
 	block := r.block
@@ -308,12 +306,10 @@ func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOp
 	g := op.Grant()
 	if r.store.Revoked(g.PermitID) || g.PolicyEpoch < r.store.PolicyEpochMax() {
 		r.opsDone <- op
-		return wire.OperationResult{RequestID: requestID, Key: doc.Key, State: "failed", Error: resource.NotFound().Wire()}
+		return wire.OperationReply{Key: doc.Key, State: "failed", Error: resource.NotFound().Wire()}
 	}
-	target := &wire.Ref{Kind: "terminal", ID: trmB}
-	accepted(wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "running", Target: target})
 	r.opsDone <- op
-	return wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target}
+	return wire.OperationReply{Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: trmB}}
 }
 
 func (r *fakeResources) lastTerm() *echoTerminal {
@@ -743,7 +739,7 @@ func (cp *fakeCP) handshake(s *cpSession) bool {
 		beforeAck(s)
 	}
 	if proto == 0 {
-		proto = 1
+		proto = wire.MaxVersion
 	}
 	s.send(&wire.HelloAck{Envelope: env(), Proto: proto, ServerTime: time.Now().Add(skew).UnixMilli(), PolicyEpoch: epoch, OriginSuffix: "u.lem.test"})
 	s.proto.Store(int32(proto))
@@ -871,17 +867,18 @@ func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, 
 	return p, c.CID, c.PermitID
 }
 
-func (cp *fakeCP) opPermit(t *testing.T, doc []byte, key string, act protocol.Action, res string, mut func(*protocol.OperationClaims)) string {
+// The permit to relay the sealed request: it names the machine and the bytes, never what they ask.
+func (cp *fakeCP) opPermit(t *testing.T, request []byte, key string, mut func(*protocol.OperationClaims)) string {
 	t.Helper()
 	cp.mu.Lock()
 	epoch, kid, sk := cp.epoch, cp.kid, cp.signKey
 	cp.mu.Unlock()
-	rqh := protocol.RequestHash(doc)
+	rqh := protocol.RequestHash(request)
 	c := protocol.OperationClaims{
 		PermitClaims: protocol.PermitClaims{
 			Issuer: cp.origin, Audience: protocol.AudiencePrefix + testMachine,
 			Subject: cp.owner.Subject, Tenant: cp.owner.Tenant, PermitID: rand16(),
-			PolicyEpoch: epoch, KeyVersion: 1, Resource: res, Action: act, Version: 1,
+			PolicyEpoch: epoch, KeyVersion: 1, Resource: testMachine, Action: protocol.ActMachineOperate, Version: 1,
 		},
 		OpKey: key, RequestHash: protocol.EncodeBase64URL(rqh[:]),
 	}
@@ -914,6 +911,13 @@ type harnessOpts struct {
 	faults []resources.Fault
 	// With real: the engine takes agents' links (agentSock), by the account's switch.
 	agents bool
+	// Nobody ran lem approve on the machine.
+	noRoster bool
+	// As shipped: no guest is admitted. Without it the harness switches the guest paths on,
+	// which no engine outside a test does.
+	noGuests bool
+	// The approved roster has a second browser, h.second, which the first one added.
+	twoBrowsers bool
 }
 
 type harness struct {
@@ -925,6 +929,9 @@ type harness struct {
 	clock  *fakeClock
 	dir    *devstate.Dir
 	key    *devstate.DeviceKey
+	dev    *devicetest.Device // the owner's browser, approved on the machine unless noRoster
+	second *devicetest.Device // with twoBrowsers
+	ctr    atomic.Uint64      // the owner's browser's operation counter
 	engine *Engine
 	stop   func()
 
@@ -977,8 +984,15 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{
-		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key,
+		t: t, o: o, cp: cp, res: newFakeResources(t), dir: dir, key: key, dev: devicetest.New(),
 		browsers: map[string]*browser{}, events: make(chan any, 4096),
+	}
+	if o.twoBrowsers {
+		h.second = devicetest.NewKey()
+		h.dev.Add(h.second)
+	}
+	if !o.noRoster {
+		h.approve(h.dev)
 	}
 	if o.turn {
 		h.turnURL = startTURN(t)
@@ -988,6 +1002,14 @@ func newHarness(t *testing.T, o harnessOpts) *harness {
 	}
 	h.start()
 	return h
+}
+
+// What lem approve leaves behind for this browser.
+func (h *harness) approve(d *devicetest.Device) {
+	h.t.Helper()
+	if err := h.dir.SaveTrust(devstate.NewTrust(testMachine, d.Chain, nil)); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func (h *harness) start() {
@@ -1009,6 +1031,10 @@ func (h *harness) start() {
 	h.res.mu.Unlock()
 	pol := store
 	hk := h.o.hooks
+	hk.guests = !h.o.noGuests
+	if hk.trustPoll == 0 {
+		hk.trustPoll = 20 * time.Millisecond
+	}
 	prevPC := hk.onNewPeerConnection
 	hk.onNewPeerConnection = func() {
 		h.pcs.Add(1)
@@ -1301,6 +1327,15 @@ type browserOpts struct {
 	noAnswer        bool                  // never answer
 	relayOnly       bool                  // the browser gathers relay only
 	mangleCandidate func(string) string
+	noProof         bool                         // the answer as the control plane alone could send it
+	device          *devicetest.Device           // signs instead of the approved browser
+	proofMut        func(*protocol.DeviceProof)  // signs for other values than this connection's
+	evidenceMut     func(*wire.ConnectionAnswer) // signaling rewrites the proof's members
+	signOwnFP       bool                         // with permitFP: the page signs its own certificate, as a real one does
+	noEntries       bool                         // the roster entries the machine lacks do not come with the answer
+	head            *protocol.RosterHead         // signs under this head instead of the device's own
+	tab             *devicetest.Device           // a resource's own tab: it signs, with the device's delegation
+	delegMut        func(*protocol.DelegationMessage)
 }
 
 type browser struct {
@@ -1311,6 +1346,7 @@ type browser struct {
 	permit  string
 	certDER []byte
 	fp      protocol.Fingerprint
+	res     string
 	pc      *webrtc.PeerConnection
 
 	mu        sync.Mutex
@@ -1325,6 +1361,12 @@ type browser struct {
 	// answers counts the answers sent; the first closes answered. A
 	// restart answers again.
 	answers int
+	// The roster the machine's first offer showed, and the head its hp covers (rs, rh).
+	offerRC  []string
+	offerRS  *uint32
+	offerRH  string
+	offerHP  string
+	offerSDP string
 }
 
 func (h *harness) newBrowser(o browserOpts) *browser {
@@ -1335,7 +1377,7 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 	}
 	cert, der := mustCert(t)
 	b := &browser{
-		h: h, o: o, certDER: der, fp: protocol.CertificateFingerprint(der),
+		h: h, o: o, certDER: der, fp: protocol.CertificateFingerprint(der), res: o.res,
 		frames: make(chan swsp.Frame, 256), opened: make(chan struct{}),
 		verifyErr: make(chan error, 1), answered: make(chan struct{}),
 	}
@@ -1403,6 +1445,11 @@ func mustCert(t *testing.T) (webrtc.Certificate, []byte) {
 // HP is verified over M_host built from the browser's own values before
 // setRemoteDescription.
 func (b *browser) onOffer(m *wire.ConnectionOffer) {
+	if len(m.RC) > 0 {
+		b.mu.Lock()
+		b.offerRC, b.offerRS, b.offerRH, b.offerHP = m.RC, m.RS, m.RH, m.HP
+		b.mu.Unlock()
+	}
 	h := b.h
 	sdp := m.SDP
 	if b.o.mangleOffer != nil {
@@ -1412,6 +1459,7 @@ func (b *browser) onOffer(m *wire.ConnectionOffer) {
 	if _, err := protocol.VerifyOffer(protocol.OfferCheck{
 		CPOrigin: h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
 		Permit: b.permit, HostKey: protocol.EncodeBase64URL(pub[:]), Proof: m.HP, OfferSDP: sdp,
+		RosterSeq: m.RS, RosterHash: m.RH,
 	}); err != nil {
 		b.verifyErr <- err
 		return
@@ -1450,7 +1498,7 @@ func (b *browser) answer(sdp string) {
 	if b.o.mangleAnswer != nil {
 		asdp = b.o.mangleAnswer(asdp)
 	}
-	h.session().send(&wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: asdp})
+	h.session().send(b.proven(sdp, asdp))
 	b.mu.Lock()
 	b.answers++
 	first := b.answers == 1
@@ -1458,6 +1506,113 @@ func (b *browser) answer(sdp string) {
 	if first {
 		close(b.answered)
 	}
+}
+
+// The answer with the browser's device proof over this connection: what the page signs once it
+// has verified the offer.
+func (b *browser) proven(offerSDP, answerSDP string) *wire.ConnectionAnswer {
+	if b.o.noProof {
+		return &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: answerSDP}
+	}
+	d := b.o.device
+	if d == nil {
+		d = b.h.dev
+	}
+	b.mu.Lock()
+	b.offerSDP = offerSDP
+	b.mu.Unlock()
+	m := b.provenBy(d, offerSDP, answerSDP)
+	if b.o.evidenceMut != nil {
+		b.o.evidenceMut(m)
+	}
+	return m
+}
+
+// The answer as d would prove it for this connection.
+func (b *browser) provenBy(d *devicetest.Device, offerSDP, answerSDP string) *wire.ConnectionAnswer {
+	m := &wire.ConnectionAnswer{Envelope: env(), CID: b.cid, SDP: answerSDP}
+	fpH, err := protocol.ParseSDPFingerprint(offerSDP)
+	if err != nil {
+		b.h.t.Errorf("the offer has no fingerprint: %v", err)
+	}
+	// What the page asked the permit for, which is what it signs.
+	fpB := b.fp
+	if b.o.permitFP != nil && !b.o.signOwnFP {
+		fpB = *b.o.permitFP
+	}
+	act := protocol.ActTerminalAttach
+	if strings.HasPrefix(b.res, "app_") {
+		act = protocol.ActAppOpen
+	}
+	// The action is the permit's, which a test may have changed.
+	if b.o.permitMut != nil {
+		var c protocol.ConnectionClaims
+		c.Action, c.Resource = act, b.res
+		b.o.permitMut(&c)
+		act = c.Action
+	}
+	head := d.Head
+	if b.o.head != nil {
+		head = *b.o.head
+	}
+	p := protocol.DeviceProof{
+		CPOrigin: b.h.cp.origin, CID: b.cid, MachineID: testMachine, KeyVersion: 1,
+		PermitHash: sha256.Sum256([]byte(b.permit)), Resource: b.res, Action: act,
+		HostFingerprint: fpH, BrowserFingerprint: fpB, Device: d.ID, RosterSeq: head.Seq, RosterHead: head.Hash,
+	}
+	if b.o.proofMut != nil {
+		b.o.proofMut(&p)
+	}
+	ev := d.Sign(p)
+	if b.o.tab != nil {
+		ev = b.o.tab.Sign(p)
+		dm := protocol.DelegationMessage{CPOrigin: p.CPOrigin, TabOrigin: "https://tabcdefghijklmnopqrst.lem.test",
+			MachineID: p.MachineID, Resource: p.Resource, Device: d.ID, RosterSeq: p.RosterSeq, RosterHead: p.RosterHead}
+		if b.o.delegMut != nil {
+			b.o.delegMut(&dm)
+		}
+		raw, err := d.Delegate(b.o.tab, dm).Encode()
+		if err != nil {
+			b.h.t.Error(err)
+		}
+		m.DG = protocol.EncodeBase64URL(raw)
+	}
+	seq := ev.RosterSeq
+	m.DK, m.DP = protocol.EncodeBase64URL(ev.Device[:]), protocol.EncodeBase64URL(ev.Signature)
+	m.RS, m.RH = &seq, protocol.EncodeBase64URL(ev.RosterHead[:])
+	// As the page does: the machine showed its roster, and gets the entries it lacks.
+	b.mu.Lock()
+	has := len(b.offerRC)
+	b.mu.Unlock()
+	if !b.o.noEntries && b.o.head == nil && has > 0 && has < len(d.Chain) {
+		for _, e := range d.Chain[has:] {
+			raw, err := json.Marshal(e)
+			if err != nil {
+				b.h.t.Error(err)
+			}
+			m.RC = append(m.RC, string(raw))
+		}
+	}
+	return m
+}
+
+func (b *browser) lastOffer() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.offerSDP
+}
+
+// The roster the machine's first offer showed.
+func (b *browser) shown() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.offerRC
+}
+
+func (h *harness) browserOf(cid string) *browser {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.browsers[cid]
 }
 
 func (b *browser) onRemoteICE(m *wire.ConnectionICE) {

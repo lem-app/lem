@@ -199,7 +199,7 @@ func FuzzVerifyPermit(f *testing.F) {
 			t.Fatalf("error is %T, not *RejectError", err)
 		}
 		var rh [32]byte
-		if _, err := h.v.ForOperation(evidence, cid, rh); err == nil {
+		if _, _, err := h.v.forOperation(evidence, rh); err == nil {
 			t.Fatalf("operation accepted with a zero request hash: %q", evidence)
 		}
 	})
@@ -217,6 +217,7 @@ func FuzzVerifyOffer(f *testing.F) {
 		fp, err := VerifyOffer(OfferCheck{
 			CPOrigin: base.CPOrigin, CID: base.CID, MachineID: base.MachineID, KeyVersion: uint32(base.KeyVersion),
 			Permit: base.Permit, HostKey: hostKey, Proof: proof, OfferSDP: sdp,
+			RosterSeq: &base.RosterSeq, RosterHash: base.RosterHead,
 		})
 		if err != nil {
 			return

@@ -6,6 +6,7 @@
 // style or attribute unencoded.
 
 import { ProblemError } from '@/api/client';
+import { forgetAddLink } from '@/lib/add-link';
 import { navigate } from '@/lib/router';
 import type { EndReason, ShareItem, ShareRole } from '@/api/types';
 
@@ -562,11 +563,12 @@ function removePendingOpens(store: Storage): void {
   for (const k of marks) store.removeItem(k);
 }
 
-export function forgetOnSignOut(store: Storage | null, keepInvitation: boolean): void {
+export function forgetOnSignOut(store: Storage | null, keepInvitation: boolean, keepAddLink = false): void {
   try {
     if (store === null) return;
     store.removeItem(DRAFT_KEY);
     if (!keepInvitation) store.removeItem(TOKEN_KEY);
+    if (!keepAddLink) forgetAddLink(store);
     removePendingOpens(store);
   } catch {
     // Nothing kept.

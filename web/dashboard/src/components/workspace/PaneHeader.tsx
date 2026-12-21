@@ -46,6 +46,7 @@ import { Dot } from '@/components/brand';
 import { useDialogs } from '@/components/dialogs/controller';
 import { GuestMarker, SharedLine } from '@/components/sharing/Presence';
 import { canOpenShared, openShared } from '@/components/sharing/SharedPage';
+import { useMachineName } from '@/components/dialogs/LinkMachineDialog';
 import { matches } from '@/components/dialogs/SearchDialog';
 import { SafariLine } from '@/components/own-tab/OwnTab';
 import { AccountMenu } from '@/components/shell/AccountMenu';
@@ -152,12 +153,13 @@ function PaneName({
   onEnter: () => void;
 }) {
   const sig = useShownSignals(tab, useConn(tab));
+  const { name: machineName } = useMachineName(tab.machineId, tab.machineAlias);
   return (
     <>
       <button
         type="button"
         className="flex min-w-0 shrink items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`${tab.label} on ${tab.machineAlias}`}
+        aria-label={`${tab.label} on ${machineName}`}
         aria-description={titleDescription(sig.title)}
         // A press is the handle's (a click or a drag: Tiling.tsx); Enter clicks.
         onClick={(e) => {
@@ -172,7 +174,7 @@ function PaneName({
         ) : (
           <span className="truncate">
             <span className={cn(!dim && 'font-medium')}>{tab.label}</span>
-            <span className="text-muted-foreground"> on {tab.machineAlias}</span>
+            <span className="text-muted-foreground"> on {machineName}</span>
           </span>
         )}
       </button>

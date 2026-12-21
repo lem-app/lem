@@ -7,6 +7,7 @@ import { originCore, resourceOrigin } from '@lem/runtime/lem-label.js';
 import type { Api } from '@/api/client';
 import type { Signaling } from '@/api/signaling';
 import type {
+  AppPage,
   InventoryItem,
   MachineSummary,
   ResourceListResponse,
@@ -16,6 +17,7 @@ import type {
   Transport,
 } from '@/api/types';
 import type { Loaded } from '@/app-context';
+import type { Device } from '@/device/device';
 import type { DashboardConfig } from '@/lib/config';
 import { canOpen } from '@/lib/open-resource';
 import { isAppShare, isPending, ownerName, ownersMachine, resourceName } from '@/lib/sharing';
@@ -317,6 +319,13 @@ export class Workspaces {
   // Ends with the sign-in: a pane still waiting for its turn then never asks for a permit.
   private readonly queue = new StartQueue(this.signal);
   readonly copy: ProgramCopy;
+  // This browser's key and the machines it linked. None: no owner connection is made.
+  readonly device: Device | null;
+
+  // The control plane every operation and connection proof is bound to.
+  get cpOrigin(): string {
+    return this.cfg.cpOrigin;
+  }
   private readonly v2: boolean;
   private model: Model = V2.empty;
   private current = '';
@@ -353,8 +362,9 @@ export class Workspaces {
     signaling: Signaling,
     userId: string,
     store: Storage | null = pageStorage(),
-    opts: { panes?: boolean; afterCrash?: boolean } = {},
+    opts: { panes?: boolean; afterCrash?: boolean; device?: Device } = {},
   ) {
+    this.device = opts.device ?? null;
     this.afterCrash = opts.afterCrash ?? stoppedUnexpectedly();
     this.cfg = cfg;
     this.api = api;
@@ -897,17 +907,41 @@ export class Workspaces {
     return p;
   }
 
-  beside(tabId: string, machineId: string, machineAlias: string, resource: InventoryItem): Promise<string> {
+  // page: an app's first page, which the user chose in this page's own chrome. It goes into the
+  // frame's first init and nowhere else: never the stored layout or a request.
+  beside(
+    tabId: string,
+    machineId: string,
+    machineAlias: string,
+    resource: InventoryItem,
+    page?: AppPage,
+  ): Promise<string> {
     const inFlight = this.besides.get(tabId);
     if (inFlight) return inFlight;
     if (this.full()) return this.refuse();
     const pane = this.view.panes.indexOf(tabId);
     if (!this.v2 && (pane === 0 || pane === 1)) this.setFocus(pane);
-    const p = this.openNew(machineId, machineAlias, resource, 'auto', tabId).finally(() =>
-      this.besides.delete(tabId),
-    );
+    const p = this.openNew(
+      machineId,
+      machineAlias,
+      resource,
+      'auto',
+      tabId,
+      undefined,
+      undefined,
+      page,
+    ).finally(() => this.besides.delete(tabId));
     this.besides.set(tabId, p);
     return p;
+  }
+
+  // An open app's pane goes to a page the user chose in this page's own chrome. False when there is
+  // no such pane with a frame that took its init.
+  appGo(resourceId: string, page: AppPage): boolean {
+    const t = this.tabOf(resourceId);
+    if (t === undefined || t.idle !== null || t.guest !== undefined || !t.host.isInited) return false;
+    t.host.go(page);
+    return true;
   }
 
   // An app's frame origin derives from this page's user, never the owner's ID: it differs from the
@@ -1005,11 +1039,13 @@ export class Workspaces {
     return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
   }
 
-  // Two pages that open one terminal before either has read the other's document give its pane the
-  // same ID: with two, the merge would drop one, and with it a live frame and what was typed there.
+  // Two pages that open one terminal, or open one app, before either has read the other's document
+  // give its pane the same ID: with two, the merge would drop a terminal's, and with it a live frame
+  // and what was typed there, and would keep an app twice, the other page's copy never connected.
+  // An app opened beside another pane is meant as one more, so it has an ID of its own.
   // Never an ID this page had before, or a close stored elsewhere would close a pane opened again.
-  private idFor(machineId: string, ref: ResourceRef, guest: GuestInfo | undefined): string {
-    if (!this.v2 || ref.kind !== 'terminal' || guest !== undefined) return newTabId();
+  private idFor(machineId: string, ref: ResourceRef, one: boolean): string {
+    if (!this.v2 || !one) return newTabId();
     return freshId(
       `${machineId}/${ref.id}`,
       new Set([...this.had, ...this.model.panes.map((p) => p.id), ...this.model.workspaces.map((w) => w.id)]),
@@ -1024,13 +1060,15 @@ export class Workspaces {
     after?: string,
     guest?: GuestInfo,
     place?: PlaceAt,
+    page?: AppPage,
   ): Promise<string> {
-    const id = this.idFor(machineId, resource.ref, guest);
-    const framed = await this.frame(machineId, resource, transport, id, () => true, guest);
+    const one = guest === undefined && (resource.ref.kind === 'terminal' || after === undefined);
+    const id = this.idFor(machineId, resource.ref, one);
+    const framed = await this.frame(machineId, resource, transport, id, () => true, guest, page);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
-    // Another page's pane of this terminal, adopted meanwhile, whatever its ID.
+    // Another page's pane of this resource, adopted meanwhile, whatever its ID.
     const there =
-      this.v2 && guest === undefined && resource.ref.kind === 'terminal'
+      this.v2 && one
         ? this.view.tabs.find(
             (t) => t.guest === undefined && t.machineId === machineId && t.ref.id === resource.ref.id,
           )
@@ -1112,11 +1150,15 @@ export class Workspaces {
     tabId: string,
     wanted: () => boolean = () => true,
     guest?: GuestInfo,
+    page?: AppPage,
   ): Promise<{ conn: ResourceConnection; host: FrameHost } | null> {
     const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
     if (this.signal.aborted) throw closed();
     const ids = { cpOrigin: this.cfg.cpOrigin, userId: this.userId, machineId, resourceId: resource.ref.id };
-    const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
+    // Under the suffix this browser pinned with its key: the page's own value is its server's word,
+    // and a page whose value differs gets no frame (originSuffix throws).
+    const suffix = this.device === null ? this.cfg.originSuffix : await this.device.originSuffix();
+    const origin = await resourceOrigin(ids, suffix, this.cfg.originPort);
     const core = resource.ref.kind === 'app' ? await originCore(ids) : null;
     if (this.signal.aborted) throw closed();
     this.framing++;
@@ -1170,6 +1212,10 @@ export class Workspaces {
         // A guest's terminal never gets program copies.
         ...(guest === undefined ? { copy: this.copy } : { guest: { shareId: guest.shareId } }),
         rows: () => newRendererOn(this.cfg.staging),
+        ...(this.device === null ? {} : { device: this.device }),
+        ...(page === undefined || resource.ref.kind !== 'app' || guest !== undefined
+          ? {}
+          : { path: page.path, ...(page.hash === undefined ? {} : { hash: page.hash }) }),
       });
       return { conn, host };
     } finally {
@@ -1317,6 +1363,11 @@ export class Workspaces {
     const notice = this.view.notice === FULL_NOTICE ? null : this.view.notice;
     this.update({ tabs, panes, full: this.view.full === tabId ? null : this.view.full, notice });
     if (!this.hasFrames()) this.dropLock();
+  }
+
+  // The machine was linked in this browser: its panes that waited for that connect now.
+  linked(machineId: string): void {
+    for (const t of this.view.tabs) if (t.machineId === machineId) t.conn?.linked();
   }
 
   closeAll(): void {

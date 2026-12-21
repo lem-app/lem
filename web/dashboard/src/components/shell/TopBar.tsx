@@ -35,7 +35,7 @@ const TITLES: Record<Route['name'], string> = {
   workspace: 'Workspace',
   machines: 'Machines',
   machine: 'Machines',
-  enroll: 'Connect a machine',
+  add: 'Add machine',
   settings: 'Settings & security',
   shared: 'Shared with me',
   invitation: 'Invitation',
@@ -48,7 +48,7 @@ type Crumb = { label: string; path?: string };
 function crumbs(route: Route, alias: string | undefined): Crumb[] {
   if (route.name === 'machine')
     return [{ label: 'Machines', path: '/machines' }, { label: alias ?? route.machineId }];
-  if (route.name === 'enroll') return [{ label: 'Machines', path: '/machines' }, { label: TITLES.enroll }];
+  if (route.name === 'add') return [{ label: 'Machines', path: '/machines' }, { label: TITLES.add }];
   return [{ label: TITLES[route.name] }];
 }
 
@@ -137,7 +137,7 @@ function MobileNav({ route, workspaces }: { route: Route; workspaces: number }) 
       )}
       {item(
         '/machines',
-        route.name === 'machines' || route.name === 'machine' || route.name === 'enroll',
+        route.name === 'machines' || route.name === 'machine' || route.name === 'add',
         HardDrivesIcon,
         'Machines',
       )}

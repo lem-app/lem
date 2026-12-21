@@ -100,6 +100,7 @@ test('files dropped anywhere on the conversation go with the next message, and i
 });
 
 test('a guest’s drop on the conversation shows nothing and does nothing, and never opens the file', async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   // The engine names attach to the owner's page alone.
   await agent.can('send', 'queue', 'interrupt');
   await agent.session();

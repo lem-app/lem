@@ -5,17 +5,27 @@
  * (runtime/connection*.test.ts): one harness, so the tests can be split over
  * files that run at once. */
 
+import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
+import {
+  encodeBase64Url,
+  encodeHostProof,
+  parseSdpFingerprint,
+  permitHash,
+} from '@lem/runtime/lem-protocol.js';
 import { vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
+import { Device, type MachinePin } from '@/device/device';
+import { entryHash, parseEntry } from '@/device/roster';
+import { MemoryDeviceStore } from '@/device/store';
 import type { CidMessage, Signaling } from '@/api/signaling';
 import type { AppItem, FrameIn, FrameOut, ProblemCode, SignalingOut, TerminalItem } from '@/api/types';
 import { ResourceConnection } from '@/runtime/connection';
 import type { FrameHostLike } from '@/runtime/frame-host';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { ReconnectLimiter, resourceKey } from '@/runtime/reconnect';
+import { cryptoIdle } from '@/test-crypto';
 
 export interface OfferVector {
   id: string;
@@ -27,21 +37,64 @@ export interface OfferVector {
   host_key: string;
   proof: string;
   offer_sdp: string;
+  roster_seq: number;
+  roster_head: string;
   ok: boolean;
 }
 export const identity = JSON.parse(
   readFileSync(resolve(process.cwd(), '../../protocol/identity-v1-vectors.json'), 'utf8'),
-) as { offer: OfferVector[] };
+) as { offer: OfferVector[]; keys: { device: { seed_hex: string } } };
+
+// An offer as the machine of v's vectors makes it: hp by its key over fpH (v's own by default) and
+// the roster head the offer names, which is rc's last entry when rc is given, else v's.
+export async function hostOffer(
+  v: OfferVector,
+  o: { fpH?: Uint8Array; rc?: string[]; rs?: number; rh?: string } = {},
+): Promise<{ sdp: string; hp: string; rs: number; rh: string; rc?: string[] }> {
+  const fpH = o.fpH ?? parseSdpFingerprint(v.offer_sdp);
+  let rs = v.roster_seq;
+  let rh = v.roster_head;
+  const last = o.rc?.at(-1);
+  if (last !== undefined) {
+    const e = parseEntry(last);
+    rs = e.seq;
+    rh = encodeBase64Url(await entryHash(e));
+  }
+  rs = o.rs ?? rs;
+  rh = o.rh ?? rh;
+  const der = Buffer.concat([
+    Buffer.from('302e020100300506032b657004220420', 'hex'),
+    Buffer.from(identity.keys.device.seed_hex, 'hex'),
+  ]);
+  const msg = encodeHostProof({
+    cpOrigin: v.cp_origin,
+    cid: v.cid,
+    machineId: v.machine_id,
+    keyVersion: v.key_version,
+    permitHash: await permitHash(v.permit),
+    hostFingerprint: fpH,
+    rosterSeq: rs,
+    rosterHead: Uint8Array.from(Buffer.from(rh, 'base64url')),
+  });
+  const hp = encodeBase64Url(
+    new Uint8Array(sign(null, msg, createPrivateKey({ key: der, format: 'der', type: 'pkcs8' }))),
+  );
+  const sdp = o.fpH === undefined ? v.offer_sdp : sdpWith(o.fpH);
+  return { sdp, hp, rs, rh, ...(o.rc === undefined ? {} : { rc: o.rc }) };
+}
 
 // Omit, distributed over the union.
 export type Bare<T> = T extends unknown ? Omit<T, 'v' | 'id'> : never;
 
 export const BUILD = '0123456789ab';
+
+// The fake clock moves exactly 30 ticks, as ever; between them, real time for WebCrypto to finish.
 export const flush = async () => {
   for (let i = 0; i < 30; i++) {
     // A zero-delay timer set inside a fake tick is due 1 ms later.
     if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1);
     else await new Promise((r) => setTimeout(r, 0));
+    await cryptoIdle();
   }
 };
 export const hex = (b: Uint8Array) =>
@@ -83,6 +136,8 @@ export function setup(
     mode,
     kind = 'terminal',
     liveness = false,
+    pinned = true,
+    hostKey,
   }: {
     /** What is connected to: a terminal, or an app. */
     kind?: 'terminal' | 'app';
@@ -100,8 +155,16 @@ export function setup(
     mode?: 'control' | 'view';
     /** The connection pings its frame, as a pane's does. */
     liveness?: boolean;
+    /** This browser linked the machine: its key is the vector's. */
+    pinned?: boolean;
+    /** The create response also names this machine key, as a CP standing between would. */
+    hostKey?: { pub: string; key_version: number };
   } = {},
 ) {
+  const store = new MemoryDeviceStore();
+  const pin: MachinePin = { pub: v.host_key, key_version: v.key_version, hostname: 'box' };
+  if (pinned) store.pinned.set('u_1', new Map([[v.machine_id, pin]]));
+  const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
   const posted: FrameOut[] = [];
   let reloads = 0;
   let blanks = 0;
@@ -134,6 +197,7 @@ export function setup(
       return () => handlers.delete(cid);
     },
     onOperation: () => () => {},
+    onSecret: () => () => {},
     onOpen: (fn) => {
       opens.add(fn);
       return () => opens.delete(fn);
@@ -168,7 +232,7 @@ export function setup(
         // vectorOn: which permit gets the vector's cid, so that its offer verifies; 0: every one.
         cid: vectorOn === 0 || n === vectorOn ? v.cid : encodeBase64Url(new Uint8Array(16).fill(n)),
         permit: v.permit,
-        host_key: { pub: v.host_key, key_version: v.key_version },
+        ...(hostKey === undefined ? {} : { host_key: hostKey }),
         // relay: the CP handed out a relay, as the hosted service does.
         ice_servers: relay
           ? [
@@ -226,6 +290,7 @@ export function setup(
     ...(rows !== undefined ? { rows } : {}),
     ...(guest !== undefined ? { guest: { shareId: guest } } : {}),
     ...(liveness ? { liveness: true as const } : {}),
+    device,
   };
   const conn = new ResourceConnection(deps);
   const frame = (m: FrameIn) => host.onMessage?.(m);
@@ -257,6 +322,8 @@ export function setup(
     // What the limiter counts this connection's resource under.
     key: resourceKey(v.machine_id, (kind === 'app' ? app : terminal).ref.id),
     blanks: () => blanks,
+    device,
+    store,
   };
 }
 
@@ -270,6 +337,8 @@ export async function connected(
     mode?: 'control' | 'view';
     kind?: 'terminal' | 'app';
     liveness?: boolean;
+    pinned?: boolean;
+    hostKey?: { pub: string; key_version: number };
   } = {},
 ) {
   const s = setup(v, opts);

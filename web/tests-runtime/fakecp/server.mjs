@@ -15,7 +15,7 @@
  * Test hooks and logs live under app.lem.test/__rt/.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
@@ -34,7 +34,7 @@ const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
 // Refuses to start unless the fake's workspace rule agrees with the CP's vectors.
 selfCheck(JSON.parse(readFileSync(process.env.WORKSPACE_VECTORS ?? '/srv/workspace-v2.json', 'utf8')));
-const { validate, validateText, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
+const { validate, validateText, validateType, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
 const { isOriginHost, originHost, originCore } = await import(`${RUNTIME}/lem-label.js`);
 const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protocol.js`);
 
@@ -195,9 +195,22 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], secrets: [], claims: [], requests: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+// Everything the browser told this control plane: each request's line and Referer, each body read
+// and each WebSocket text, so a spec can show that something never reached it. The last WIRE_MAX.
+const WIRE_MAX = 20000;
+const wire = [];
+globalThis.rtWire = (kind, text) => {
+    wire.push({ at: now(), kind, text });
+    if (wire.length > WIRE_MAX) wire.splice(0, wire.length - WIRE_MAX);
+};
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
+// The link ceremony's meeting points, by rid: in memory, as the CP keeps them.
+// { owner: user key or null for a machine's own link, enrol, shown, hello, reply, claimedBy, machine, expires }
+const links = new Map();
+const LINK_MS = 600_000;
+const fresh = (s) => now() - s.auth_time <= 600_000;
 
 const id16 = () => encodeBase64Url(randomBytes(16));
 function ulid() {
@@ -219,6 +232,76 @@ async function loadHostKeys() {
     }
 }
 
+// Harness only: what a browser would have pinned at the link ceremony for each fake machine, so
+// the specs can store it in their browser contexts. A machine's alias stands in for its hostname.
+const machineKeys = () => Object.fromEntries(Object.entries(MACHINES).filter(([id]) => hostKeys[id] !== undefined)
+    .map(([id, m]) => [id, { pub: hostKeys[id], key_version: 1, hostname: m.alias }]));
+
+// As the engine answers an operation and a request for its secret: this fake stands in for the
+// machine here, so it holds what the machine holds, its secret (epoch 1) and the fake host's
+// signing key, made from the same seed. No spec is handed the secret: a page asks for it.
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const machineSecret = (id) => createHash('sha256').update(`lem-rt-secret-${id}`).digest();
+function machineSigner(id) {
+    for (const seedId of [id, 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA']) {
+        const seed = createHash('sha256').update(`lem-rt-device-${seedId}`).digest();
+        const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+        const pub = key.export({ format: 'jwk' }).x;
+        if (pub === hostKeys[id]) return key;
+    }
+    throw new Error(`fakecp: no signing key for ${id}`);
+}
+const str16 = (t) => { const b = Buffer.from(t, 'ascii'); const n = Buffer.alloc(2); n.writeUInt16BE(b.length); return Buffer.concat([n, b]); };
+const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
+const domain = (t) => Buffer.concat([Buffer.from(t, 'ascii'), Buffer.of(0)]);
+const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(v)); return b; };
+const EPOCH = 1;
+const secretBinding = (id) => Buffer.concat([str16(CP), str16(id), u32(1)]);
+const opBinding = (id) => Buffer.concat([secretBinding(id), u32(EPOCH)]);
+const opKey = (id, label) => Buffer.from(hkdfSync('sha256', machineSecret(id), Buffer.alloc(0), Buffer.concat([domain(label), opBinding(id)]), 32));
+const requestHash = (request) => createHash('sha256').update(Buffer.concat([domain('lem-op-request-v1'), request])).digest();
+function openOperation(id, request) {
+    if (request.length !== 12 + 8192 + 16) throw new Error('fakecp: a request of another size');
+    const d = createDecipheriv('aes-256-gcm', opKey(id, 'lem-op-args-v1'), request.subarray(0, 12));
+    d.setAuthTag(request.subarray(request.length - 16));
+    const pt = Buffer.concat([d.update(request.subarray(12, request.length - 16)), d.final()]);
+    return pt.subarray(4, 4 + pt.readUInt32BE(0)).toString('utf8');
+}
+// to: the proof the reply answers, dk and ctr as the request carried them.
+function sealReply(id, request, to, reply) {
+    const pt = Buffer.alloc(32768);
+    const doc = Buffer.from(JSON.stringify(reply));
+    pt.writeUInt32BE(doc.length);
+    doc.copy(pt, 4);
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', opKey(id, 'lem-op-reply-v1'), iv);
+    c.setAAD(requestHash(request));
+    const sealed = Buffer.concat([iv, c.update(pt), c.final(), c.getAuthTag()]);
+    const msg = Buffer.concat([domain('lem-sealed-reply-v1'), opBinding(id), requestHash(request), Buffer.from(decodeBase64Url(to.dk)),
+        u64(to.ctr), createHash('sha256').update(sealed).digest()]);
+    return { sealed: b64u(sealed), sig: b64u(sign(null, msg, machineSigner(id))) };
+}
+// The machine's secret sealed to the browser's one-time key, and signed, as the engine answers.
+// The browser's proof is the machine's to check; this fake does not stand in for that.
+function sealSecret(id, body) {
+    const epk = Buffer.from(decodeBase64Url(body.epk));
+    const mine = createECDH('prime256v1');
+    const mepk = mine.generateKeys();
+    const shared = mine.computeSecret(epk);
+    const info = Buffer.concat([domain('lem-secret-v1'), secretBinding(id), epk, mepk]);
+    const key = Buffer.from(hkdfSync('sha256', shared, Buffer.alloc(0), info, 32));
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', key, iv);
+    c.setAAD(u32(EPOCH));
+    const sealed = Buffer.concat([mepk, iv, c.update(machineSecret(id)), c.final(), c.getAuthTag()]);
+    const msg = Buffer.concat([domain('lem-secret-reply-v1'), secretBinding(id), u32(EPOCH), epk, Buffer.from(decodeBase64Url(body.dk)),
+        u64(body.ctr), createHash('sha256').update(sealed).digest()]);
+    return { sealed: b64u(sealed), epoch: EPOCH, sig: b64u(sign(null, msg, machineSigner(id))) };
+}
+// As the engine's log of answers: a request sent again under the proof it was answered for gets
+// that answer again, and does not run twice.
+const answered = new Map();
+
 const problem = (res, status, code, title) => send(res, status,
     JSON.stringify({ type: 'about:blank', title, status, code }), { 'Content-Type': 'application/problem+json' });
 const json = (res, status, name, body) => {
@@ -231,7 +314,12 @@ function readBody(req, cap = 32768) {
         const parts = [];
         let n = 0;
         req.on('data', (c) => { n += c.length; if (n > cap) { reject(new Error('too large')); req.destroy(); } else parts.push(c); });
-        req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
+        req.on('end', () => {
+            const text = Buffer.concat(parts).toString('utf8');
+            if (req.rtLog) req.rtLog.body = text;
+            globalThis.rtWire('body', text);
+            resolve(text);
+        });
         req.on('error', reject);
     });
 }
@@ -359,24 +447,83 @@ async function api(req, res, url) {
             const done = await tabs.dashboardRoute(req, res, url, s, req.method === 'POST' ? await readBody(req) : '');
             return done === null ? problem(res, 404, 'not_found', 'Not found') : done;
         }
+        const lh = /^\/v1\/links\/([A-Za-z0-9_-]{22})$/.exec(p);
+        if (lh && req.method === 'GET') {
+            const l = visibleLink(s, lh[1]);
+            if (!l) return problem(res, 404, 'not_found', 'Not found');
+            if (l.hello === null) return send(res, 204, '');
+            return json(res, 200, 'link.hello.response', l.hello);
+        }
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
+        if (p === '/v1/links') {
+            validateText(SCHEMA, 'http', 'link.open.request', text);
+            const body = parseStrictJSON(text);
+            // As the CP: an install line files a machine under this account, so it needs a recent sign-in.
+            if (body.enrol === true && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+            links.set(body.rid, { owner: s.user, enrol: body.enrol === true, shown: false, hello: null, reply: null,
+                claimedBy: null, machine: null, expires: now() + LINK_MS });
+            return send(res, 204, '');
+        }
+        const lc = /^\/v1\/links\/([A-Za-z0-9_-]{22})\/claim$/.exec(p);
+        if (lc) {
+            validateText(SCHEMA, 'http', 'link.claim.request', text);
+            const body = parseStrictJSON(text);
+            const l = visibleLink(s, lc[1]);
+            if (!l || !(l.enrol || l.shown) || l.hello === null || body.tenant_id !== user.tenant_id) return problem(res, 404, 'not_found', 'Not found');
+            if (l.shown && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+            if (l.claimedBy !== null && l.claimedBy !== s.user) return problem(res, 409, 'conflict', 'Conflict');
+            l.claimedBy = s.user;
+            l.machine ??= { machine_id: `m_${ulid()}`, key_version: 1, alias: body.alias };
+            log.claims.push({ at: now(), rid: lc[1], user: s.user, tenant: body.tenant_id, ...l.machine });
+            return json(res, 200, 'link.claim.response', l.machine);
+        }
+        const lr = /^\/v1\/links\/([A-Za-z0-9_-]{22})\/reply$/.exec(p);
+        if (lr) {
+            validateText(SCHEMA, 'http', 'link.reply.request', text);
+            const l = visibleLink(s, lr[1]);
+            if (!l) return problem(res, 404, 'not_found', 'Not found');
+            if (l.reply !== null || ((l.enrol || l.shown) && l.claimedBy !== s.user)) return problem(res, 409, 'conflict', 'Conflict');
+            l.reply = parseStrictJSON(text);
+            return send(res, 204, '');
+        }
         if (p === '/v1/connections') {
             const rtt = hookNum('rtt-');
             if (rtt > 0) await new Promise((r) => setTimeout(r, rtt));
             return createConnection(res, s, text);
         }
         if (p === '/v1/operations') {
+            if (!/"dp"/.test(text)) return problem(res, 409, 'page_outdated', 'This page is out of date: reload it');
             validateText(SCHEMA, 'http', 'operation.create.request', text);
             const body = parseStrictJSON(text);
-            const docText = new TextDecoder().decode(decodeBase64Url(body.request));
-            validateText(SCHEMA, 'operation', null, docText);
-            const doc = parseStrictJSON(docText);
             const m = ownMachine(s, body.machine_id);
             if (!m) return problem(res, 404, 'not_found', 'Not found');
-            log.operations.push({ at: now(), machine: body.machine_id, doc });
-            json(res, 202, 'operation.create.response', { key: doc.key });
-            setTimeout(() => runOperation(s, body.machine_id, m, doc), 50);
+            // As the engine: the CP relays the sealed bytes, and only the machine opens them.
+            const request = decodeBase64Url(body.request);
+            const docText = openOperation(body.machine_id, request);
+            validateText(SCHEMA, 'operation', null, docText);
+            const doc = parseStrictJSON(docText);
+            if (doc.key !== body.key) throw new Error('fakecp: the routing key is not the sealed one');
+            json(res, 202, 'operation.create.response', { key: body.key });
+            const once = `${body.machine_id}\n${body.dk}\n${body.ctr}`;
+            if (answered.has(once)) {
+                const was = answered.get(once);
+                if (was !== null && was.request === body.request) setTimeout(() => toSession(s, was.msg), 50);
+                return undefined;
+            }
+            answered.set(once, null);
+            log.operations.push({ at: now(), machine: body.machine_id, doc, request_len: body.request.length, ctr: body.ctr });
+            setTimeout(() => runOperation(s, body.machine_id, m, doc, request, body, (msg) => answered.set(once, { request: body.request, msg })), 50);
+            return undefined;
+        }
+        if (p === '/v1/secrets') {
+            validateText(SCHEMA, 'http', 'secret.create.request', text);
+            const body = parseStrictJSON(text);
+            const m = ownMachine(s, body.machine_id);
+            if (!m) return problem(res, 404, 'not_found', 'Not found');
+            log.secrets.push({ at: now(), machine: body.machine_id, ctr: body.ctr });
+            json(res, 202, 'secret.create.response', { key: body.key });
+            setTimeout(() => toSession(s, { type: 'secret.result', machine_id: body.machine_id, key: body.key, ...sealSecret(body.machine_id, body) }), 20);
             return undefined;
         }
         const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);
@@ -394,25 +541,19 @@ async function api(req, res, url) {
             m.alias = alias;
             return send(res, 204, '');
         }
-        if (p === '/v1/enrollments/lookup') {
-            validateText(SCHEMA, 'http', 'enrollment.lookup.request', text);
-            const body = parseStrictJSON(text);
-            if (body.user_code !== 'BCDFGHJK') return problem(res, 404, 'not_found', 'Not found');
-            return json(res, 200, 'enrollment.lookup.response', { enrollment_id: 'enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN',
-                hints: { hostname: 'new-box', os: 'linux', engine_version: '0.1.0' }, key_fingerprint: 'ABCD-EFGH-IJKL-MNOP-QRST',
-                start_network: '172.30.232.0/24', expires_at: now() + 600_000 });
-        }
-        if (p === '/v1/enrollments/approve') {
-            validateText(SCHEMA, 'http', 'enrollment.approve.request', text);
-            if (now() - s.auth_time > 600_000) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
-            log.approvals.push({ at: now(), body: parseStrictJSON(text), tenant: user.tenant_id });
-            return send(res, 204, '');
-        }
         return problem(res, 404, 'not_found', 'Not found');
     } catch (e) {
         if (e instanceof WireError) return problem(res, 400, 'bad_request', 'Bad request');
         throw e;
     }
+}
+
+// As the CP: a browser's line is its user's only; a machine's own link is anyone's until claimed.
+function visibleLink(s, rid) {
+    const l = links.get(rid);
+    if (!l || l.expires < now()) return null;
+    if (l.shown) return l.claimedBy === null || l.claimedBy === s.user ? l : null;
+    return l.owner === s.user ? l : null;
 }
 
 function createConnection(res, s, text, via = 'dashboard') {
@@ -438,7 +579,7 @@ function createConnection(res, s, text, via = 'dashboard') {
     const ice_servers = [{ urls: [TURN], username: 'rt', credential: 'rt-secret' }];
     conns.set(cid, { cid, session: s, machine: body.machine_id, resource: body.resource, jti, permit, transport: body.transport, ice_servers, socket: null });
     log.connections.push({ at: now(), cid, user: s.user, machine: body.machine_id, resource: body.resource, fp_b: body.fp_b, transport: body.transport, via, replaces: body.replaces ?? null });
-    return json(res, 201, 'connection.create.response', { cid, permit, host_key: { pub: hostKeys[body.machine_id], key_version: 1 }, ice_servers });
+    return json(res, 201, 'connection.create.response', { cid, permit, ice_servers });
 }
 
 async function workspace(req, res, s) {
@@ -469,9 +610,20 @@ async function workspace(req, res, s) {
     return json(res, 200, 'workspace.put.response', { revision: next.revision });
 }
 
-function runOperation(s, machineId, m, doc) {
-    const result = (state, extra = {}) => toSession(s, { type: 'operation.result', machine_id: machineId, key: doc.key, state, ...extra });
-    result('running');
+function runOperation(s, machineId, m, doc, request, to, keep) {
+    // The engine's one answer, sealed and signed: the CP relays it as it is.
+    const result = (state, extra = {}) => {
+        const reply = { key: doc.key, state, ...extra };
+        validateType(SCHEMA, 'op_reply', reply);
+        const msg = { type: 'operation.result', machine_id: machineId, key: doc.key, ...sealReply(machineId, request, to, reply) };
+        keep(msg);
+        toSession(s, msg);
+    };
+    // As the engine, on its own clock with its allowance: a request past its end, or with an end
+    // too far ahead, does not run.
+    if (now() > doc.not_after + 30_000 || doc.not_after > now() + 630_000) {
+        return result('failed', { error: { code: 'expired', message: 'the request arrived after its end, or this machine\'s clock is off', retryable: false } });
+    }
     if (doc.kind === 'terminal.create') {
         const id = `trm_${ulid()}`;
         m.resources.push(term(id, doc.args.label));
@@ -549,6 +701,14 @@ function toHost(machine, msg) {
     h.send(JSON.stringify(full));
 }
 
+// As the CP: the browser's device proof goes to the engine unchanged. Its fields are of control
+// version 8, so the relayed message says so; the fake host checks neither.
+function answerToHost(cid, msg) {
+    const out = { v: 8, type: 'connection.answer', cid, sdp: msg.sdp, dk: msg.dk, dp: msg.dp, rs: msg.rs, rh: msg.rh };
+    if (msg.rc !== undefined) out.rc = msg.rc;
+    return out;
+}
+
 function signalingSocket(s, ws) {
     s.sockets.add(ws);
     ws.onclose = () => s.sockets.delete(ws);
@@ -565,7 +725,7 @@ function signalingSocket(s, ws) {
             c.socket = ws;
             later(hookNum('signal-'), () => toHost(c.machine, { type: 'connection.request', cid: c.cid, permit: c.permit, transport: c.transport, ice_servers: c.ice_servers }));
         } else if (type === 'connection.answer') {
-            toHost(c.machine, { type: 'connection.answer', cid: c.cid, sdp: msg.sdp });
+            toHost(c.machine, answerToHost(c.cid, msg));
         } else if (type === 'connection.ice') {
             toHost(c.machine, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         } else if (type === 'connection.client_error') {
@@ -617,7 +777,8 @@ function hostSocket(machine, ws) {
                 const fake = [...randomBytes(32)].map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
                 sdp = sdp.replace(/a=fingerprint:sha-256 [0-9A-F:]+/gi, `a=fingerprint:sha-256 ${fake}`);
             }
-            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp });
+            const roster = { rs: msg.rs, rh: msg.rh, ...(msg.rc === undefined ? {} : { rc: msg.rc }) };
+            toBrowser(c.socket, { type: 'connection.offer', cid: c.cid, sdp, hp: msg.hp, ...(msg.rs === undefined ? {} : roster) });
         } else if (type === 'connection.ice') {
             toBrowser(c.socket, { type: 'connection.ice', cid: c.cid, candidate: msg.candidate });
         } else if (type === 'connection.error') {
@@ -740,8 +901,37 @@ async function testApi(req, res, url) {
         const done = await tabs.testApi(req, res, url);
         return done === null ? send(res, 404, 'not found') : done;
     }
+    if (url.pathname === '/__rt/wire') {
+        const since = Number(url.searchParams.get('since') ?? 0);
+        return send(res, 200, JSON.stringify(wire.filter((w) => w.at >= since)), { 'Content-Type': 'application/json' });
+    }
     if (url.pathname === '/__rt/state') {
-        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys) }), { 'Content-Type': 'application/json' });
+        return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), machine_keys: machineKeys() }), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/links/hello' && req.method === 'POST') {
+        // The engine's first message, as POST /v1/enrollments files it: on a line a browser opened
+        // (shown false), or on the link the machine shows (shown true), which this opens.
+        const body = JSON.parse(await readBody(req));
+        const hello = { kind: 'machine', keys: body.keys, mac: body.mac, sealed: body.sealed };
+        validate(SCHEMA, 'http', 'link.hello.response', hello);
+        if (body.shown) {
+            links.set(body.rid, { owner: null, enrol: false, shown: true, hello, reply: null, claimedBy: null, machine: null, expires: now() + LINK_MS });
+            return send(res, 204, '');
+        }
+        const l = links.get(body.rid);
+        if (!l || l.hello !== null) return send(res, 409, 'no open line, or answered');
+        l.hello = hello;
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/links/reply') {
+        // What the engine would be given: the reply, once one came.
+        const l = links.get(url.searchParams.get('rid') ?? '');
+        if (!l || l.reply === null) return send(res, 204, '');
+        return send(res, 200, JSON.stringify({ ...l.reply, machine: l.machine }), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/requests/reset' && req.method === 'POST') {
+        log.requests.length = 0;
+        return send(res, 204, '');
     }
     if (url.pathname === '/__rt/hooks' && req.method === 'POST') {
         const s = session(req);
@@ -810,15 +1000,22 @@ async function testApi(req, res, url) {
 
 // Lem's real tab shell on t hosts, instead of the fixture.
 const lemShell = () => ownTab() && globalHooks.has('lem-shell');
-const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, hostKeys, TURN, log, TYPES,
+const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessions, conns, hosts, TURN, log, TYPES, answerToHost,
     send, problem, json, readBody, refuse, splice, toBrowser, toHost, validate, validateText, parseStrictJSON, WireError,
     originCore, encodeBase64Url, decodeBase64Url, on: lemShell });
 
 async function handle(req, res) {
     const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const url = new URL(req.url, `https://${host}`);
+    if (!url.pathname.startsWith('/__rt/')) globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
     try {
         if (host === D_HOST) {
+            // What reaches the control plane, for the specs that check what a page sends it.
+            if (!url.pathname.startsWith('/__rt/')) {
+                req.rtLog = { at: now(), method: req.method, url: req.url, referer: req.headers.referer ?? '', body: '' };
+                log.requests.push(req.rtLog);
+                if (log.requests.length > 5000) log.requests.shift();
+            }
             if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/__rt/')) return await api(req, res, url);
             return serveDashboard(req, res, url);
         }
@@ -841,6 +1038,7 @@ const server = createHttps(tls, handle);
 server.on('upgrade', (req, socket) => {
     const host = (req.headers.host ?? '').toLowerCase();
     const url = new URL(req.url, `https://${host}`);
+    globalThis.rtWire('upgrade', `GET https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
     if (lemShell() && tabs.isTabHost(host) && url.pathname === '/__lem/tab/signaling') {
         tabs.upgrade(req, socket, accept);
         return;

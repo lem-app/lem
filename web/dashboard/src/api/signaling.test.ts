@@ -41,8 +41,16 @@ class FakeWS {
   }
 }
 
-const RESULT =
-  '{"v":1,"type":"operation.result","id":"01JDX5Q0Z8K3M4N5P6R7S8T9AA","machine_id":"m_01JDX5Q0Z8K3M4N5P6R7S8T9MC","key":"opkey-1","op_id":"op_01JDX5Q0Z8K3M4N5P6R7S8T9QP","state":"succeeded","target":{"kind":"terminal","id":"trm_01JDX5Q0Z8K3M4N5P6R7S8T9VW"}}';
+// A relayed sealed answer: the socket routes it by key and never reads it.
+const RESULT = JSON.stringify({
+  v: 1,
+  type: 'operation.result',
+  id: '01JDX5Q0Z8K3M4N5P6R7S8T9AA',
+  machine_id: 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MC',
+  key: 'opkey-1',
+  sealed: 'A'.repeat(43728),
+  sig: 'A'.repeat(86),
+});
 
 const ws = (i: number): FakeWS => {
   const w = FakeWS.all[i];
@@ -93,7 +101,7 @@ describe('SignalingSocket: reopening while an operation waits', () => {
     ws(2).accept();
     expect(opens).toHaveBeenCalledTimes(2);
     ws(2).deliver(RESULT);
-    expect(got.map((m) => m.state)).toEqual(['succeeded']);
+    expect(got.map((m) => m.key)).toEqual(['opkey-1']);
   });
 
   it('reopens after 4000, 1001 and 1006', async () => {

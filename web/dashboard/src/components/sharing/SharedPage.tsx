@@ -41,7 +41,7 @@ import {
 } from '@/lib/sharing';
 import type { Workspaces } from '@/runtime/workspace';
 import { tidyEndedAppShares } from '@/session/guest-origins';
-import { clearOriginInFrame } from '@/session/signout';
+import { clearKeptOrigin } from '@/session/signout';
 import { originCore } from '@lem/runtime/lem-label.js';
 import { Group, RoleBadge, Text } from './bits';
 
@@ -74,7 +74,7 @@ export function GuestOriginTidy() {
             (r) => r.shares,
             () => null,
           ),
-        clearOrigin: (e) => clearOriginInFrame(e, cfg.originSuffix, cfg.originPort),
+        clearOrigin: (e) => clearKeptOrigin(e, cfg.originSuffix, cfg.originPort),
       },
       shared.value,
     )

@@ -83,6 +83,8 @@ export async function computeOutputs({ identity: f, permits: p }) {
             keyVersion: x.key_version,
             permitHash: bytesField(x.permit_hash),
             hostFingerprint: bytesField(x.host_fingerprint),
+            rosterSeq: x.roster_seq,
+            rosterHead: bytesField(x.roster_head),
         }))));
     }
     for (const c of f.ed25519.public_key) put('public_key', c.id, await check(() => lp.isStrictPoint(unhex(c.pub_hex))));
@@ -103,11 +105,13 @@ export async function computeOutputs({ identity: f, permits: p }) {
             hostKey: c.host_key,
             proof: c.proof,
             offerSdp: c.offer_sdp,
+            rosterSeq: c.roster_seq,
+            rosterHead: c.roster_head,
         }))));
     }
 
     // The browser hashes every permit it is handed.
-    const permitCases = [...p.connection, ...p.operation, ...p.operation_request,
+    const permitCases = [...p.connection, ...p.operation,
         ...p.replay.flatMap((r) => r.steps.map((s) => ({ ...s, id: `${r.id}/${s.id}` })))];
     for (const c of permitCases) put('permit', c.id, await attempt(async () => hex(await lp.permitHash(c.token))));
     return out;
@@ -129,7 +133,7 @@ export function expectedOutputs({ identity: f, permits: p }) {
     for (const c of f.permit_hash) put('permit_hash', c.id, true, c.hash_hex);
     for (const c of f.x5t_s256) put('x5t', c.id, true, c['x5t#S256']);
     for (const c of f.offer) put('offer', c.id, c.ok, c.fingerprint_hex);
-    for (const c of [...p.connection, ...p.operation, ...p.operation_request]) put('permit', c.id, true, c.permit_hash_hex);
+    for (const c of [...p.connection, ...p.operation]) put('permit', c.id, true, c.permit_hash_hex);
     for (const r of p.replay) for (const s of r.steps) put('permit', `${r.id}/${s.id}`, true, s.permit_hash_hex);
     return out;
 }

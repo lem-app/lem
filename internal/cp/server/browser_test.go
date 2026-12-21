@@ -25,8 +25,8 @@ func TestOriginRule(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{http.MethodPost, "/v1/enrollments/approve", map[string]string{"user_code": "BCDFGHJK", "tenant_id": tenant}},
-		{http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BCDFGHJK"}},
+		{http.MethodPost, "/v1/links/AAAAAAAAAAAAAAAAAAAAAA/claim", map[string]string{"tenant_id": tenant, "alias": "box"}},
+		{http.MethodPost, "/v1/links", map[string]any{"rid": "AAAAAAAAAAAAAAAAAAAAAA", "enrol": true}},
 		{http.MethodPost, "/auth/logout", nil},
 	}
 	origins := map[string]http.Header{
@@ -60,12 +60,12 @@ func TestOriginRule(t *testing.T) {
 		}
 	}
 	a := h.NewEngine("192.0.2.10")
-	s := a.Start()
-	if resp := a.Exchange(s.DeviceCode); resp.Error() != "authorization_pending" {
-		t.Fatalf("exchange without Origin: %d %s", resp.Status, resp.Body)
+	c := a.StartShown()
+	if resp := a.Reply(c.Start.DeviceCode); resp.Error() != "authorization_pending" {
+		t.Fatalf("reply without Origin: %d %s", resp.Status, resp.Body)
 	}
-	if resp := b.Do(http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": s.UserCode}); resp.Status != http.StatusOK {
-		t.Fatalf("lookup with the dashboard Origin: %d %s", resp.Status, resp.Body)
+	if resp := b.Do(http.MethodGet, "/v1/links/"+c.RID, nil); resp.Status != http.StatusOK {
+		t.Fatalf("hello with the dashboard Origin: %d %s", resp.Status, resp.Body)
 	}
 }
 

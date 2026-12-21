@@ -3,8 +3,9 @@
 
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
- * the dashboard or, where own tabs are on, by its tab shell,
- * which alone may name the content frame's first path. It holds this connection's certificate and
+ * the dashboard or, where own tabs are on, by its tab shell. Either may name the content frame's
+ * first page (init path and hash), the dashboard may move it later (go), each only after the
+ * user chose that page in its own chrome; a tab's shell alone is told where it is (at). It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin. It tells the dashboard,
@@ -33,7 +34,7 @@
 
 import { ResourceFrame } from './lem-frame.js';
 import { BUILD, CP_ORIGIN, ORIGIN_PORT, ORIGIN_SUFFIX, OWN_TAB } from './lem-config.js';
-import { appFirstPath } from './lem-wire.js';
+import { appFirstPath, appTarget } from './lem-wire.js';
 import { ContentFrame, ProxyRequests, SocketBridge, startLabelWorker, waitForController } from './connection.js';
 
 const START_PATH = '/__bb/start';
@@ -105,6 +106,25 @@ function documentIds(win, out = []) {
 
 // How often the content frame is looked at until its document has committed.
 const COMMIT_POLL_MS = 250;
+// How often a tab's content frame's location is looked at while the tab is shown, where no
+// event says it changed (history.pushState fires none without the Navigation API).
+const AT_POLL_MS = 1000;
+
+// Where the content frame is, as a page of this app: null for the start page, another origin's
+// document, or a location that does not fit the wire's app_path and app_hash.
+function contentAt(iframe) {
+    let loc;
+    try {
+        loc = iframe.contentWindow?.location;
+        if (!loc || loc.origin !== location.origin || loc.pathname === START_PATH) return null;
+    } catch {
+        return null;
+    }
+    const path = loc.pathname + loc.search;
+    const hash = loc.hash === '' ? undefined : loc.hash;
+    if (appTarget(path, hash, location.origin) === null) return null;
+    return hash === undefined ? { path } : { path, hash };
+}
 
 function main() {
     // The network answers every path of an a-host it is asked for with this
@@ -148,6 +168,8 @@ function main() {
     let workerFailed = false;
     let firstPath = '/';
     let making = false;       // the content frame is being opened, or was
+    let opened = false;       // its first page was given it
+    let goFirst = null;       // a go that came before that: the first page instead
     let renavigated = false;  // the start page, navigated again once
     // `loaded` once a document of the app has committed (parsed: readyState
     // past loading), not on its `load` event, which waits for every image,
@@ -180,6 +202,7 @@ function main() {
         if (now === 'app') {
             stopWatching();
             say('loaded');
+            watchAt();
             return;
         }
         if (renavigated) {
@@ -195,6 +218,43 @@ function main() {
             el.contentWindow.location.replace(new URL(firstPath, location.origin).href);
         } catch {
             el.src = firstPath;
+        }
+    };
+    // A tab's shell keeps the content frame's location in its own address, so a reload in that tab
+    // opens the same page. Only to a tab's shell (viaTab), never to the dashboard, and only when it
+    // changes. App script can forge it: it names a page of this app only, which the app can open
+    // itself.
+    let atSaid = null;
+    const tellAt = () => {
+        if (!frame.viaTab) return;
+        const at = contentAt(content.el);
+        if (at === null) return;
+        const key = at.path + (at.hash ?? '');
+        if (key === atSaid) return;
+        atSaid = key;
+        frame.post({ v: 1, t: 'at', ...at });
+    };
+    let atPoll = null;
+    const atWatched = new WeakSet();
+    const watchAt = () => {
+        if (!frame.viaTab) return;
+        tellAt();
+        // Each document of the content frame has a window of its own, whose events are watched
+        // anew: by its document, since the frame's window proxy stays the same object.
+        try {
+            const w = content.el.contentWindow;
+            const doc = w?.document;
+            if (w && doc && !atWatched.has(doc)) {
+                atWatched.add(doc);
+                w.navigation?.addEventListener('currententrychange', tellAt);
+                w.addEventListener('hashchange', tellAt);
+                w.addEventListener('popstate', tellAt);
+            }
+        } catch { /* another origin's document */ }
+        if (atPoll === null) {
+            atPoll = setInterval(() => {
+                if (document.visibilityState === 'visible') tellAt();
+            }, AT_POLL_MS);
         }
     };
     const hooks = {
@@ -281,6 +341,25 @@ function main() {
             // focused here is one Chromium takes the focus off when D hides
             // this frame, and that puts the keys back in this window, unasked,
             // which D counts as the app taking them.
+            // D's go, after the user's click on its question about a pressed link: the content
+            // frame goes there, held to the first path's rule. Only once the worker controls this
+            // page, so the navigation is the worker's and never reaches the control plane.
+            // One that comes before the content frame is opened is its first page.
+            onGo(path, hash) {
+                const target = appTarget(path, hash, location.origin);
+                if (target === null) return;
+                if (!opened) {
+                    goFirst = target;
+                    return;
+                }
+                if (!navigator.serviceWorker.controller) return;
+                const url = new URL(target, location.origin).href;
+                try {
+                    content.el.contentWindow.location.href = url;
+                } catch {
+                    content.el.src = url;
+                }
+            },
             onFocus() {
                 if (!document.hasFocus() || document.activeElement !== content.el) content.el.contentWindow?.focus();
             },
@@ -314,7 +393,9 @@ function main() {
                     return;
                 }
                 await waitForController(askClaim);
-                firstPath = appFirstPath(frame.init?.path, location.origin);
+                firstPath = goFirst ?? appFirstPath(frame.init?.path, location.origin, frame.init?.hash);
+                goFirst = null;
+                opened = true;
                 content.el.addEventListener('load', () => void onContentLoad());
                 content.open(firstPath);
                 say('loading');

@@ -196,6 +196,11 @@ func TestHeadersPerRole(t *testing.T) {
 	if pp := d.h.Get("Permissions-Policy"); !strings.Contains(pp, "camera=()") || !strings.Contains(pp, "payment=()") {
 		t.Errorf("Permissions-Policy %q", pp)
 	}
+	// A page of another site must not frame /add and click Add in it for the person.
+	if a := get(t, h, cptest.Host, "/add", nil); a.status != http.StatusOK ||
+		!strings.Contains(a.h.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Errorf("/add %d, CSP %q", a.status, a.h.Get("Content-Security-Policy"))
+	}
 	if a := get(t, h, cptest.Host, "/assets/app-1a2b3c.js", nil); !strings.Contains(a.h.Get("Cache-Control"), "immutable") {
 		t.Errorf("hashed asset cache %q", a.h.Get("Cache-Control"))
 	}

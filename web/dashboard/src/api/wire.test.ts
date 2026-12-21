@@ -26,7 +26,7 @@ const DECODED: (keyof HttpBodies)[] = [
   'resource.list.response',
   'connection.create.response',
   'operation.create.response',
-  'enrollment.lookup.response',
+  'link.claim.response',
   'session.list.response',
   'problem',
 ];
@@ -69,12 +69,15 @@ describe('the client decodes exactly what the contract accepts', () => {
       encodeSignaling({ type: 'connection.open', cid: 'short' }, '01JDX5Q0Z8K3M4N5P6R7S8T9AB'),
     ).toThrow(WireError);
     expect(() =>
-      encodeOperation({
-        kind: 'terminal.create',
-        key: 'k',
-        target: { kind: 'machine', id: 'm' },
-        args: { label: 'bad‮label', cols: 80, rows: 24 },
-      }),
+      encodeOperation(
+        {
+          kind: 'terminal.create',
+          key: 'k',
+          target: { kind: 'machine', id: 'm' },
+          args: { label: 'bad‮label', cols: 80, rows: 24 },
+        },
+        1,
+      ),
     ).toThrow(WireError);
   });
 });

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { createHmac, randomBytes } from 'node:crypto';
+import { knownUsers, rememberUser, seedContext } from './device.ts';
 import { expect, test, type BrowserContext, type Frame, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 
 export const D = 'https://app.lem.test';
@@ -122,6 +123,45 @@ export async function ask(action: string, timeoutMs = 120_000): Promise<void> {
   }
   const res = readFileSync(`${dir}/${id}.done`, 'utf8').trim();
   if (res !== 'ok') throw new Error(`harness: ${action}: ${res}`);
+}
+
+/** The link machine m's lem enroll shows on its terminal (e2e/config/machine-engine.sh, interactive). */
+export function shownLink(m: MachineName): string | null {
+  return /https:\/\/app\.lem\.test\/add#k=[A-Za-z0-9_-]{43}/.exec(log(`${m}-enroll.log`))?.[0] ?? null;
+}
+
+/** The name machine m gave itself, as its hello carries it. */
+export function hostnameOf(m: MachineName): string {
+  return log(`${m}-hostname`).replace('machine hostname:', '').trim();
+}
+
+/** Hands a line's token to machine m's lem enroll (machine-engine.sh, unattended), through a FIFO
+ * that exists only while it waits; never through a log or an argument. */
+export async function handLine(m: MachineName, token: string, timeoutMs = 120_000): Promise<void> {
+  if (!/^lem1_[A-Za-z0-9_-]{43}$/.test(token)) throw new Error(`not a line's token: ${token.slice(0, 5)}...`);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let fd: number | null = null;
+    try {
+      // Non-blocking: with no reader on the other end the open fails (ENXIO) instead of hanging
+      // the test process. No O_CREAT: the kernel refuses to create-open a FIFO another user owns
+      // in a sticky directory (fs.protected_fifos).
+      fd = openSync(`${LOGS}/${m}-enroll.line`, constants.O_WRONLY | constants.O_NONBLOCK);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENXIO') throw e;
+    }
+    if (fd !== null) {
+      try {
+        writeSync(fd, `${token}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      return;
+    }
+    if (Date.now() > deadline) throw new Error(`machine ${m} is not waiting for a line`);
+    await sleep(250);
+  }
 }
 
 /** Every machine, by name: after a control-plane restart each engine redials on its own backoff,
@@ -271,6 +311,17 @@ export async function openSettings(page: Page): Promise<void> {
 }
 
 export async function signIn(page: Page, who: Person | 'alice-gh' = 'alice', returnTo = '/', provider: ProviderName = who === 'alice-gh' ? 'github' : 'idp'): Promise<void> {
+  await signInOnce(page, who, returnTo, provider);
+  if (knownUsers()[who] !== undefined) return;
+  // A person's first sign-in of the run: this context could not be their browser before their
+  // user id was known (lib/device.ts), so it becomes it now, and the page loads it.
+  rememberUser(who, (await me(page)).user.id);
+  await seedContext(page.context(), { again: true });
+  await page.reload();
+  await expect(accountMenu(page)).toBeVisible({ timeout: 20_000 });
+}
+
+async function signInOnce(page: Page, who: Person | 'alice-gh', returnTo: string, provider: ProviderName): Promise<void> {
   // The workspace lives on the CP and outlives the browser, so the first sign-in of each
   // attempt empties it from Home, where nothing of it connects; later ones keep it.
   const attempt = `${test.info().testId}:${test.info().retry}`;
@@ -538,6 +589,9 @@ export async function connectApp(page: Page, machine: string, name = uniq('app')
   await page.getByRole('main').getByRole('button', { name: 'Connect app', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Connect an app' });
   await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
+  // The machine's list of what it serves grows the dialog when it comes, and moves its button: a
+  // click aimed before that lands beside it.
+  await expect(dialog.getByText('Looking…')).toHaveCount(0, { timeout: 30_000 });
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByLabel('Loopback port').fill(String(port));
   await dialog.getByRole('button', { name: 'Connect and open' }).click();

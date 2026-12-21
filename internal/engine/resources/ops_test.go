@@ -4,6 +4,7 @@
 package resources
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -63,10 +65,36 @@ func TestIdempotencyKeyReplaysOrMismatches(t *testing.T) {
 }
 
 type verifierEnv struct {
-	v    *protocol.PermitVerifier
-	kid  string
-	priv ed25519.PrivateKey
-	now  time.Time
+	v      *protocol.PermitVerifier
+	kid    string
+	priv   ed25519.PrivateKey
+	now    time.Time
+	dev    *devicetest.Device
+	secret protocol.MachineSecret
+	ctr    *memCounters
+	next   uint64
+}
+
+// The counters a machine keeps on disk; a restart keeps the same ones.
+type memCounters struct {
+	mu sync.Mutex
+	m  map[protocol.DeviceID]protocol.OpCounter
+}
+
+func (c *memCounters) CounterNow(d protocol.DeviceID) protocol.OpCounter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[d]
+}
+
+func (c *memCounters) TakeCounter(d protocol.DeviceID, n uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next, ok := c.m[d].Take(n)
+	if ok {
+		c.m[d] = next
+	}
+	return ok
 }
 
 type monoClock struct{}
@@ -78,29 +106,37 @@ func (monoClock) AfterFunc(time.Duration, func()) func() bool {
 
 func newVerifier(t *testing.T, e *env) *verifierEnv {
 	t.Helper()
-	pub, priv, _ := ed25519.GenerateKey(nil)
-	anchors, err := protocol.NewAnchorSet(map[string][]byte{"k1": pub})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, priv, _ := ed25519.GenerateKey(nil)
+	var km protocol.MachineSecret
+	km[0] = 7
+	return newVerifierWithKey(t, e, &verifierEnv{kid: "k1", priv: priv, now: e.now(), dev: devicetest.New(), secret: km,
+		ctr: &memCounters{m: map[protocol.DeviceID]protocol.OpCounter{}}})
+}
+
+// The same machine after a restart: its anchor, roster, secret and counters are the ones it kept.
+func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
+	t.Helper()
+	anchors, _ := protocol.NewAnchorSet(map[string][]byte{old.kid: old.priv.Public().(ed25519.PublicKey)})
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Named: e.m.ResourceNamed, Replay: e.m.OperationReplay, Clock: monoClock{},
+		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Clock: monoClock{}, Devices: old.dev,
+		Secret: old.secret, SecretEpoch: 1, Counters: old.ctr,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
-	return &verifierEnv{v: v, kid: "k1", priv: priv, now: e.now()}
+	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true})
+	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now, dev: old.dev, secret: old.secret, ctr: old.ctr, next: old.next}
 }
 
-func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action, res string, request []byte, epoch uint64) []byte {
+// The control plane's permit to relay request to this machine.
+func (ve *verifierEnv) permit(t *testing.T, jti, key string, request []byte, epoch uint64) []byte {
 	t.Helper()
 	rqh := protocol.RequestHash(request)
 	c := protocol.OperationClaims{
 		PermitClaims: protocol.PermitClaims{Issuer: owner.Issuer, Audience: protocol.AudiencePrefix + machineID,
 			Subject: owner.Subject, Tenant: owner.Tenant, PermitID: jti, IssuedAt: ve.now.Unix(), NotBefore: ve.now.Unix(),
-			Expires: ve.now.Unix() + 60, PolicyEpoch: epoch, KeyVersion: 1, Resource: res, Action: act, Version: 1},
+			Expires: ve.now.Unix() + 60, PolicyEpoch: epoch, KeyVersion: 1, Resource: machineID, Action: protocol.ActMachineOperate, Version: 1},
 		OpKey: key, RequestHash: protocol.EncodeBase64URL(rqh[:]),
 	}
 	p, err := protocol.SignOperationPermit(c, ve.now, ve.kid, ve.priv)
@@ -110,40 +146,71 @@ func (ve *verifierEnv) permit(t *testing.T, jti, key string, act protocol.Action
 	return []byte(p)
 }
 
-func TestPermitBindsKeyAndHash(t *testing.T) {
+func (ve *verifierEnv) seal(t *testing.T, doc []byte) []byte {
+	t.Helper()
+	// The end a browser that waits a minute seals in.
+	if head, _, _ := bytes.Cut(doc, []byte(`"args"`)); !bytes.Contains(head, []byte(`"not_after"`)) {
+		doc = bytes.Replace(doc, []byte(`,"kind":`), fmt.Appendf(nil, `,"not_after":%d,"kind":`, time.Now().Add(time.Minute).UnixMilli()), 1)
+	}
+	r, err := ve.secret.SealRequest(ve.v.Binding(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// The browser's proof for request, at its next counter.
+func (ve *verifierEnv) proof(t *testing.T, request []byte) protocol.OpEvidence {
+	t.Helper()
+	ve.next++
+	d := ve.dev
+	msg, err := protocol.OpProof{OpBinding: ve.v.Binding(), RequestHash: protocol.RequestHash(request), Device: d.ID,
+		RosterSeq: d.Head.Seq, RosterHead: d.Head.Hash, Counter: ve.next}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := protocol.SignP256(nil, d.Key, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return protocol.OpEvidence{DeviceEvidence: protocol.DeviceEvidence{Device: d.ID, Signature: sig, RosterSeq: d.Head.Seq,
+		RosterHead: d.Head.Hash}, Counter: ve.next}
+}
+
+// doc as the owner's browser sends it, sealed afresh, under a permit naming key.
+func (ve *verifierEnv) verify(t *testing.T, key string, doc []byte) (protocol.VerifiedOperation, error) {
+	t.Helper()
+	req := ve.seal(t, doc)
+	return ve.v.VerifyOperationRequest(ve.permit(t, randomID(), key, req, 0), req, ve.proof(t, req))
+}
+
+func TestVerifiedOperationRunsOnce(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
 	ve := newVerifier(t, e)
-	req := []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.create","target":{"kind":"machine","id":%q},"args":{"label":"t","cols":80,"rows":24}}`, machineID))
-	other := []byte(strings.Replace(string(req), `"cols":80`, `"cols":81`, 1))
-	otherKey := []byte(strings.Replace(string(req), `"key":"K"`, `"key":"L"`, 1))
-	for _, bad := range [][]byte{other, otherKey} {
-		p := ve.permit(t, randomID(), "K", protocol.ActTerminalCreate, machineID, req, 0)
-		if _, _, err := ve.v.ForOperationRequest(p, bad); err == nil {
-			t.Fatalf("permit for %s accepted %s", req, bad)
-		}
+	req := []byte(fmt.Sprintf(`{"key":"K","not_after":%d,"kind":"terminal.create","target":{"kind":"machine","id":%q},"args":{"label":"t","cols":80,"rows":24}}`,
+		time.Now().Add(time.Minute).UnixMilli(), machineID))
+	if _, err := ve.verify(t, "L", req); err == nil {
+		t.Fatal("a document under a permit for another key was accepted")
 	}
-	p := ve.permit(t, randomID(), "K", protocol.ActTerminalCreate, machineID, req, 0)
-	vop, err := ve.v.VerifyOperationRequest(p, req)
+	vop, err := ve.verify(t, "K", req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion, nil)
+	o := e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion)
 	if o.State != resource.OpSucceeded {
 		t.Fatalf("verified request: %+v", o)
 	}
-	p2 := ve.permit(t, randomID(), "K", protocol.ActTerminalCreate, machineID, req, 0)
-	vop2, err := ve.v.VerifyOperationRequest(p2, req)
+	// A resend seals the same document again, under a new nonce and counter: the same operation.
+	vop2, err := ve.verify(t, "K", req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o2 := e.m.ApplyOperation(context.Background(), vop2, wire.MaxVersion, nil); o2.OpID != o.OpID {
+	if o2 := e.m.ApplyOperation(context.Background(), vop2, wire.MaxVersion); o2.OpID != o.OpID {
 		t.Fatalf("resend: %+v", o2)
 	}
-	if _, _, err := ve.v.ForOperationRequest(p, req); err == nil {
-		t.Fatal("a spent permit was accepted again")
-	} else if r := RefusedResult("01ARZ3NDEKTSV4RRFFQ69G5FAV", err); r.Error.Code != "not_found" || r.Reason != "replay" || r.Key != "" {
-		t.Fatalf("refused result %+v", r)
+	if r := o.Reply(); r.Key != "K" || r.State != "succeeded" || r.Target == nil || r.Target.Kind != "terminal" {
+		t.Fatalf("reply %+v", r)
 	}
 }
 
@@ -153,15 +220,15 @@ func TestRevocationSurvivesRestart(t *testing.T) {
 	e := newEnv(t)
 	id := e.createTerminal("t")
 	ve := newVerifier(t, e)
-	req := []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`, id))
+	req := ve.seal(t, []byte(fmt.Sprintf(`{"key":"K","kind":"terminal.stop","target":{"kind":"terminal","id":%q},"args":{}}`, id)))
 	jti := randomID()
-	p := ve.permit(t, jti, "K", protocol.ActTerminalStop, id, req, 2)
+	p := ve.permit(t, jti, "K", req, 2)
 	if err := e.m.PolicyRevoke(2, []string{jti}, e.now()); err != nil {
 		t.Fatal(err)
 	}
 	e.restart()
 	ve = newVerifierWithKey(t, e, ve)
-	_, _, err := ve.v.ForOperationRequest(p, req)
+	_, err := ve.v.VerifyOperationRequest(p, req, ve.proof(t, req))
 	var re *protocol.RejectError
 	if !errors.As(err, &re) || re.Reason != protocol.ReasonRevoked {
 		t.Fatalf("revoked permit after restart: %v", err)
@@ -175,20 +242,6 @@ func TestRevocationSurvivesRestart(t *testing.T) {
 	if r := e.row(id); r.Terminal.Status.State != resource.TermRunning {
 		t.Fatal("the revoked permit stopped the terminal")
 	}
-}
-
-func newVerifierWithKey(t *testing.T, e *env, old *verifierEnv) *verifierEnv {
-	t.Helper()
-	anchors, _ := protocol.NewAnchorSet(map[string][]byte{old.kid: old.priv.Public().(ed25519.PublicKey)})
-	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
-		CPOrigin: owner.Issuer, MachineID: machineID, KeyVersion: 1, Owner: owner,
-		Policy: e.m.cfg.Store, Resources: e.m.ResourceExists, Replay: e.m.OperationReplay, Clock: monoClock{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	v.SetSession(protocol.Session{Anchors: anchors, CPTime: protocol.NewCPTime(e.now(), 0), Sharing: true, Discovery: true})
-	return &verifierEnv{v: v, kid: old.kid, priv: old.priv, now: old.now}
 }
 
 func TestWriteAheadAndRestart(t *testing.T) {
@@ -441,7 +494,7 @@ func TestCreateRefusedWithoutAHolder(t *testing.T) {
 	if o.Error == nil || o.Error.Code != resource.ErrUnavailable || o.Error.Message != "terminal service is unavailable" {
 		t.Fatalf("create: %+v", o)
 	}
-	if r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV"); r.Error == nil || strings.Contains(fmt.Sprintf("%+v", *r.Error), "holder.sock") {
+	if r := o.Reply(); r.Error == nil || strings.Contains(fmt.Sprintf("%+v", *r.Error), "holder.sock") {
 		t.Fatalf("the result: %+v", r.Error)
 	}
 	c := e.m.Hello(context.Background()).Capabilities[0]
@@ -598,7 +651,7 @@ func TestAppCreateForeignListener(t *testing.T) {
 	if o.Error == nil || o.Error.Code != resource.ErrForeignListener || o.Error.Listener == nil || o.Error.Listener.UID != 4242 {
 		t.Fatalf("foreign: %+v", o)
 	}
-	if r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV"); r.Error.Listener == nil || r.Error.Listener.UID != 4242 {
+	if r := o.Reply(); r.Error.Listener == nil || r.Error.Listener.UID != 4242 {
 		t.Fatalf("result: %+v", r)
 	}
 	o = e.op("k2", resource.OpAppCreate, machine, fmt.Sprintf(`{"label":"web","port":%d,"listener_uid":4242}`, p))

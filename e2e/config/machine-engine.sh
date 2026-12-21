@@ -7,32 +7,52 @@
 # for systemd --user); a restart of the container finds the state directory
 # and goes straight to the engine.
 #
-#   ENROLL=interactive  lem enroll runs on a terminal (script(1)); its output
-#                       goes to /logs/<M>-enroll.log and its input comes from
-#                       the FIFO /logs/<M>-enroll.answer, where the harness
-#                       types the person's "yes" after reading the approver
-#   ENROLL=unattended   lem enroll --expect-issuer --expect-account
+#   ENROLL=interactive  lem enroll --cp runs on a terminal (script(1)) and shows
+#                       its link there; the session goes to /logs/<M>-enroll.log,
+#                       where the harness reads the link and opens it signed in
+#   ENROLL=unattended   lem enroll runs with a line's token and no terminal, as
+#                       CI runs it: the harness writes the token of a line the
+#                       dashboard made into the FIFO /logs/<M>-enroll.line
+#
+# Either way the machine is pinned to the browser that added it as it
+# enrols: no lem approve follows.
 set -euo pipefail
 : "${MACHINE:?}" "${ENROLL:?}" "${CP:?}"
 log=/logs/${MACHINE}-enroll.log
 
-if [ ! -e "$XDG_STATE_HOME/lem/enrollment.json" ]; then
-  # The name the approval page must show (lem enroll's hostname hint).
+enrolled() { [ -e "$XDG_STATE_HOME/lem/enrollment.json" ]; }
+
+if ! enrolled; then
+  # The name the page must show (the machine's hostname, sealed in its hello).
   echo "machine hostname: $(hostname)" >"/logs/${MACHINE}-hostname"
   case "$ENROLL" in
     interactive)
-      fifo=/logs/${MACHINE}-enroll.answer
-      rm -f "$fifo"
-      mkfifo -m 0622 "$fifo"
-      # script gives lem enroll a terminal for its prompt; it echoes the
-      # session to the log. The FIFO is held open for writing by this shell
-      # too, so script does not see end of input before the answer comes.
-      exec 3<>"$fifo"
-      script -qfec "lem enroll --cp $CP" "$log" <"$fifo" >/dev/null
+      # script gives lem enroll a terminal for its link and echoes the session
+      # to the log. Its input is a FIFO this shell holds open and never writes,
+      # so script does not see end of input while the link waits.
+      in="$(mktemp -d)/in"
+      mkfifo "$in"
+      exec 3<>"$in"
+      script -qfec "lem enroll --cp $CP" "$log" <"$in" >/dev/null
       exec 3>&-
       ;;
     unattended)
-      lem enroll --cp "$CP" --expect-issuer "${EXPECT_ISSUER:?}" --expect-account "${EXPECT_ACCOUNT:?}" >"$log" 2>&1
+      # The FIFO exists only while this waits for a line, so a writer that
+      # finds it finds a reader. A line that fails (expired, used) is
+      # logged, and the next one is waited for.
+      fifo=/logs/${MACHINE}-enroll.line
+      while ! enrolled; do
+        rm -f "$fifo"
+        mkfifo -m 0622 "$fifo"
+        echo "machine-engine.sh: $(date -u +%FT%TZ): waiting for a line" >"$log"
+        token=""
+        read -r token <"$fifo" || true
+        rm -f "$fifo"
+        # In the environment, not the arguments: an argument shows in every
+        # process listing. Never echoed: the log gets lem enroll's words only.
+        LEM_TOKEN="$token" lem enroll --cp "$CP" </dev/null >>"$log" 2>&1 ||
+          echo "machine-engine.sh: $(date -u +%FT%TZ): lem enroll failed ($?)" >>"$log"
+      done
       ;;
     *)
       echo "ENROLL=$ENROLL" >&2

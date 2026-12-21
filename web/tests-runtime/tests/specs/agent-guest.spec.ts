@@ -10,6 +10,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, resourceFrame, tab } from '../lib/rt.ts';
 import { VIEW_SHARE, openAsViewer } from '../lib/viewer.ts';
+import { pressArmed } from '../lib/local-link.ts';
 import { agent, layoutButton, says, sent, terminal, units, user } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -78,6 +79,7 @@ const cases = [
 
 for (const [name, open, labels, reloaded] of cases) {
   test(`${name}: which user messages say they were not sent from this page, before and after a reload`, async ({ page }) => {
+    test.fixme(open === guest, 'guests are refused until sharing works with browser keys');
     await agent.session();
     await agent.say(user('u1', 'typed in the terminal'), sent('u2', 'sent from another page'), { ...user('u3', 'from a script'), source: 'other' });
     const f = await open(page);
@@ -155,12 +157,17 @@ test('a localhost link in the conversation opens the owner’s app on its port',
   await agent.say(says('a1', 'The server is up at http://localhost:8080/admin'));
   const f = await owner(page);
   await f.locator('.lem-agent a', { hasText: 'localhost:8080' }).click();
+  // A page of the app: the dashboard asks with the whole address, and nothing opens before the click.
+  await expect(page.getByTestId('link-address')).toHaveText('localhost:8080/admin');
+  await expect(tab(page, RES.a1)).toHaveCount(0);
+  await pressArmed(page);
   // termA's machine serves an app on 8080 (RES.a1): it opens beside the terminal.
   await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
   await expect(page.getByTestId('link-away')).toHaveCount(0);
 });
 
 test('a guest’s localhost link says it opens on the owner’s machine only, and gives the guest nothing', async ({ page }) => {
+  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await agent.session();
   await agent.say(says('a1', 'The server is up at http://localhost:8080/admin'));
   const g = await guest(page);
