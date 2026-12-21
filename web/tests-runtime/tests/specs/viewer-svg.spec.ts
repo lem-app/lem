@@ -63,7 +63,7 @@ test('nothing in a hostile SVG runs, loads, navigates or reaches the page around
   const pages = context.pages().length;
   await picture(f).click();
   await picture(f).click({ button: 'middle' });
-  // Long enough for what it carries to have run or asked.
+  // wait-ok: that nothing runs or is asked for has no moment to wait for
   await page.waitForTimeout(500);
   for (const frame of page.frames()) {
     expect(await frame.evaluate(() => (window as unknown as { __planted?: number }).__planted), frame.url()).toBeUndefined();
@@ -107,6 +107,7 @@ test('a hostile SVG cannot be opened by itself: its address is gone before the p
   expect(ended).toEqual([[url, false]]);
 
   const inert = async (p: Page, how: string) => {
+    // wait-ok: that nothing runs or is asked for has no moment to wait for
     await p.waitForTimeout(500);
     const seen = await p.evaluate(() => [(window as unknown as { __planted?: number }).__planted ?? 0, document.documentElement.localName]).catch(() => [0, 'none']);
     expect(seen[0], how).toBe(0);
