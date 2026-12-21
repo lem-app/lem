@@ -14,8 +14,6 @@ import (
 
 func (a *engineSession) restartable() bool { return a.proto >= wire.VersionRestart }
 
-func (a *engineSession) updatable() bool { return a.proto >= wire.VersionUpdate }
-
 // A holder that answers the probe is a live page and keeps its connection: a
 // duplicated tab copies its tab key, and this stops it taking its twin's.
 func (h *Hub) restart(ctx context.Context, b *browserSession, cid string) {

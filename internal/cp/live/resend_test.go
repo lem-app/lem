@@ -4,7 +4,6 @@
 package live_test
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 	"testing"
@@ -12,31 +11,35 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/live"
-	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// A result that arrives while its session has no socket open is not kept: the
-// page recovers it by resending the same document under the same key.
+// Every request gets one sealed reply, relayed as it came to the sockets of the session that
+// asked. A reply that arrives while that session has no socket open is not kept: the page
+// recovers by sending the same operation again, sealed anew.
 
-const opTarget = `,"target":{"kind":"terminal","id":"` + trm + `"},"args":{}}`
-
-func stopDoc(key string) []byte {
-	return []byte(`{"key":"` + key + `","kind":"terminal.stop"` + opTarget)
-}
-
-func post(t *testing.T, w *world, b *cptest.Browser, doc []byte) *wire.OperationRequestMsg {
+func post(t *testing.T, w *world, b *cptest.Browser, key string) *wire.OperationRequestMsg {
 	t.Helper()
-	r := b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(doc)})
+	r := b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, key))
 	if r.Status != http.StatusAccepted {
 		t.Fatalf("operations: %d %s", r.Status, r.Body)
 	}
 	return cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
 }
 
-func engineResult(w *world, req *wire.OperationRequestMsg, key, state string) {
-	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, Key: key,
-		OpID: "op_01JDX5Q0Z8K3M4N5P6R7S8T9A0", State: state, Target: &wire.Ref{Kind: "terminal", ID: trm}})
+// The engine's reply to req, and what the browser must get: the same bytes, under req's key.
+func engineReply(w *world, req *wire.OperationRequestMsg) *wire.OperationResult {
+	r := cptest.SealedReply(req.ID)
+	w.ctl.Send(r)
+	return r
+}
+
+func expectRelayed(t *testing.T, s *cptest.Socket, key string, r *wire.OperationResult) {
+	t.Helper()
+	got := cptest.Expect[wire.BrowserOperationResult](t, s, wait)
+	if got.Key != key || got.Sealed != r.Sealed || got.Sig != r.Sig {
+		t.Fatalf("relayed %q, want the reply to %q as it came", got.Key, key)
+	}
 }
 
 func closeSignal(t *testing.T, w *world, s *cptest.Socket) {
@@ -50,31 +53,21 @@ func TestResendAfterSignalingReconnect(t *testing.T) {
 	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
-	doc := stopDoc("op-r")
-	first := post(t, w, w.b, doc)
-	engineResult(w, first, "op-r", "running")
-	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
+	first := post(t, w, w.b, "op-r")
 	closeSignal(t, w, sig)
-	engineResult(w, first, "op-r", "succeeded") // lost: no socket open
-	// A final result ends its route; until the hub has taken the lost one, it
-	// could still land on the new socket.
-	eventually(t, "the lost result taken", func() bool { return w.h.Core.Hub.OpRoutes() == 0 })
+	engineReply(w, first) // lost: no socket open
+	eventually(t, "the lost reply taken", func() bool { return w.h.Core.Hub.OpRoutes() == 0 })
 
 	again := w.b.Signal()
 	again.Quiet(200 * time.Millisecond) // the CP replays nothing
-	resend := post(t, w, w.b, doc)
-	raw, _ := protocol.DecodeBase64URL(resend.Request)
-	if !bytes.Equal(raw, doc) || resend.ID == first.ID {
-		t.Fatalf("resend %+v of %+v", resend, first)
+	resend := post(t, w, w.b, "op-r")
+	if resend.ID == first.ID || resend.Request == first.Request {
+		t.Fatal("the resend is the first request")
 	}
 	if jti(t, resend.Permit) == jti(t, first.Permit) {
 		t.Fatal("the resend reused the spent permit")
 	}
-	engineResult(w, resend, "op-r", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-r" || r.State != "succeeded" ||
-		r.Target == nil || r.Target.ID != trm {
-		t.Fatalf("result %+v", r)
-	}
+	expectRelayed(t, again, "op-r", engineReply(w, resend))
 }
 
 // The hub registers the socket before the upgrade answers, so a handler slow
@@ -84,31 +77,22 @@ func TestOpenSocketHearsResultsAtOnce(t *testing.T) {
 	w := setup(t)
 	w.h.Core.Hub.SlowUpgrades(500 * time.Millisecond)
 	sig := w.b.Signal()
-	req := post(t, w, w.b, stopDoc("op-o"))
-	engineResult(w, req, "op-o", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-o" || r.State != "succeeded" {
-		t.Fatalf("result %+v", r)
-	}
+	req := post(t, w, w.b, "op-o")
+	expectRelayed(t, sig, "op-o", engineReply(w, req))
 }
 
+// Each request has its own reply; the browser, which sealed both, opens either.
 func TestResendWhileRunning(t *testing.T) {
 	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
-	doc := stopDoc("op-w")
-	first := post(t, w, w.b, doc)
+	first := post(t, w, w.b, "op-w")
 	closeSignal(t, w, sig)
 	again := w.b.Signal()
-	resend := post(t, w, w.b, doc)
-	engineResult(w, resend, "op-w", "running")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.State != "running" {
-		t.Fatalf("result %+v", r)
-	}
-	engineResult(w, first, "op-w", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-w" || r.State != "succeeded" {
-		t.Fatalf("result %+v", r)
-	}
-	engineResult(w, resend, "op-w", "succeeded")
+	resend := post(t, w, w.b, "op-w")
+	expectRelayed(t, again, "op-w", engineReply(w, resend))
+	expectRelayed(t, again, "op-w", engineReply(w, first))
+	engineReply(w, resend) // a second reply to one request: none is relayed
 	again.Quiet(300 * time.Millisecond)
 }
 
@@ -124,106 +108,58 @@ func TestResendIsolation(t *testing.T) {
 	missing := bob.Connections("m_01NOSUCHMACHINE0000000000", trm, "auto")
 
 	sig := w.b.Signal()
-	doc := stopDoc("op-i")
-	first := post(t, w, w.b, doc)
-	r := bob.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(doc)})
-	if r.Status != http.StatusNotFound || !bytes.Equal(r.Body, missing.Body) {
-		t.Fatalf("another account's resend: %d %s", r.Status, r.Body)
+	first := post(t, w, w.b, "op-i")
+	r := bob.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, "op-i"))
+	if r.Status != http.StatusNotFound || string(r.Body) != string(missing.Body) {
+		t.Fatalf("another account's request: %d %s", r.Status, r.Body)
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 
 	closeSignal(t, w, sig)
 	again := w.b.Signal()
-	resend := post(t, w, w.b, doc)
-	engineResult(w, resend, "op-i", "succeeded")
-	engineResult(w, first, "op-i", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, again, wait); r.Key != "op-i" {
-		t.Fatalf("result %+v", r)
-	}
-	again.Quiet(200 * time.Millisecond) // the first request's route ended with the resend's result
+	resend := post(t, w, w.b, "op-i")
+	expectRelayed(t, again, "op-i", engineReply(w, resend))
+	expectRelayed(t, again, "op-i", engineReply(w, first))
 	osig.Quiet(100 * time.Millisecond)
 	bsig.Quiet(10 * time.Millisecond)
 }
 
-// The oldest goes because it might never get a final result (the engine drops
-// results produced with no control session up); its permit is revoked on the
-// host, since sign-out would no longer find it.
+// The oldest goes because it might never get a reply (the engine drops replies made with no
+// control session up); its permit is revoked on the host, since sign-out would no longer find it.
 func TestOperationRoutesPerSessionAreBounded(t *testing.T) {
 	parallel(t)
 	w := setup(t)
 	other := w.h.NewBrowser()
 	other.Login("idp", cptest.Alice.Subject)
 	osig := other.Signal()
-	theirs := post(t, w, other, stopDoc("theirs"))
+	theirs := post(t, w, other, "theirs")
 
 	sig := w.b.Signal()
 	reqs := make([]*wire.OperationRequestMsg, live.OpsPerSession+1)
 	for i := range reqs {
-		reqs[i] = post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
+		reqs[i] = post(t, w, w.b, fmt.Sprintf("op-%d", i))
 	}
 	revokes(t, w.ctl, jti(t, reqs[0].Permit))
-	engineResult(w, reqs[0], "op-0", "succeeded")
+	engineReply(w, reqs[0])
 	sig.Quiet(300 * time.Millisecond) // the oldest route was dropped
 	for _, i := range []int{1, live.OpsPerSession} {
-		key := fmt.Sprintf("op-%d", i)
-		engineResult(w, reqs[i], key, "succeeded")
-		if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != key {
-			t.Fatalf("result %+v, want %s", r, key)
-		}
+		expectRelayed(t, sig, fmt.Sprintf("op-%d", i), engineReply(w, reqs[i]))
 	}
-	engineResult(w, theirs, "theirs", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, osig, wait); r.Key != "theirs" {
-		t.Fatalf("result %+v", r)
-	}
+	expectRelayed(t, osig, "theirs", engineReply(w, theirs))
 }
 
-// The engine pushes an operation's final result to its first request's route.
-func TestRouteCapKeepsTheFirstRoute(t *testing.T) {
+// A reply the control plane cannot vouch for goes to no browser: one in the clear answers only the
+// control plane's own request.
+func TestClearReplyIsNotRelayed(t *testing.T) {
 	parallel(t)
 	w := setup(t)
 	sig := w.b.Signal()
-	first := post(t, w, w.b, stopDoc("op-long"))
-	resend := post(t, w, w.b, stopDoc("op-long"))
-	engineResult(w, resend, "op-long", "running") // answered from the log
-	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
-	for i := 0; i < live.OpsPerSession-1; i++ {
-		post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
-	}
-	revokes(t, w.ctl, jti(t, resend.Permit))
-	engineResult(w, first, "op-long", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-long" || r.State != "succeeded" {
-		t.Fatalf("result %+v", r)
-	}
-}
-
-// The engine refuses a resend before it reads the key when every slot is busy;
-// that refusal speaks for the resend only.
-func TestKeylessRefusalOfAResendIsNotTheOutcome(t *testing.T) {
-	parallel(t)
-	w := setup(t)
-	sig := w.b.Signal()
-	first := post(t, w, w.b, stopDoc("op-k"))
-	engineResult(w, first, "op-k", "running")
-	cptest.Expect[wire.BrowserOperationResult](t, sig, wait)
-	resend := post(t, w, w.b, stopDoc("op-k"))
-	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: resend.ID, State: "failed",
-		Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
+	req := post(t, w, w.b, "op-c")
+	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, State: "succeeded", Key: "op-c",
+		Target: &wire.Ref{Kind: "terminal", ID: trm}})
 	sig.Quiet(300 * time.Millisecond)
-	engineResult(w, first, "op-k", "succeeded")
-	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-k" || r.State != "succeeded" {
-		t.Fatalf("result %+v", r)
-	}
-}
-
-func TestKeylessRefusalOfALoneRequestIsRelayed(t *testing.T) {
-	parallel(t)
-	w := setup(t)
-	sig := w.b.Signal()
-	req := post(t, w, w.b, stopDoc("op-l"))
-	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req.ID, State: "failed",
-		Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
-	if r := cptest.Expect[wire.BrowserOperationResult](t, sig, wait); r.Key != "op-l" || r.Error == nil || r.Error.Code != "busy" {
-		t.Fatalf("result %+v", r)
+	if n := w.h.Core.Hub.OpRoutes(); n != 0 {
+		t.Fatalf("%d routes after the reply", n)
 	}
 }
 
@@ -231,10 +167,10 @@ func TestUnsentRequestLeavesNoRoute(t *testing.T) {
 	parallel(t)
 	w := setup(t)
 	for i := 0; i < live.OpsPerSession; i++ {
-		post(t, w, w.b, stopDoc(fmt.Sprintf("op-%d", i)))
+		post(t, w, w.b, fmt.Sprintf("op-%d", i))
 	}
 	w.h.Core.Hub.FailOpSends()
-	r := w.b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(stopDoc("op-u"))})
+	r := w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, "op-u"))
 	if r.Error() != "unavailable" {
 		t.Fatalf("operations: %d %s", r.Status, r.Body)
 	}

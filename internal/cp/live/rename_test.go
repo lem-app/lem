@@ -6,7 +6,6 @@ package live_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/cptest"
-	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -283,53 +281,4 @@ func TestMachineRenameChecks(t *testing.T) {
 	if r := rename(w.b, w.m.ID, "later"); r.Status != http.StatusNoContent {
 		t.Fatalf("a live session past the window: %d %s", r.Status, r.Body)
 	}
-}
-
-func permitAct(t *testing.T, permit string) string {
-	t.Helper()
-	payload, err := protocol.DecodeBase64URL(strings.Split(permit, ".")[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	var claims struct {
-		Act string `json:"act"`
-		Res string `json:"res"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		t.Fatal(err)
-	}
-	return claims.Act + " " + claims.Res
-}
-
-func TestResourceRenameRelay(t *testing.T) {
-	parallel(t)
-	w := setup(t)
-	const app = "app_01JDX5Q0Z8K3M4N5P6R7S8T9A1"
-	published := true
-	w.m.Snapshot(t, w.ctl, 2, cptest.Terminal(trm), wire.InventoryItem{Ref: wire.Ref{Kind: "app", ID: app}, Label: "vite",
-		CreatedAt: 1, UpdatedAt: 1, Upstream: &wire.Upstream{Kind: "loopback", Port: 5173, Family: "v4"},
-		Published: &published, Reachability: "reachable"})
-	for _, c := range []struct{ kind, target, want string }{
-		{"terminal.rename", `{"kind":"terminal","id":"` + trm + `"}`, "terminal.rename " + trm},
-		{"app.rename", `{"kind":"app","id":"` + app + `"}`, "app.rename " + app},
-	} {
-		doc := []byte(`{"key":"k-` + c.kind + `","kind":"` + c.kind + `","target":` + c.target + `,"args":{"label":"logs"}}`)
-		resp := w.b.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": protocol.EncodeBase64URL(doc)})
-		if resp.Status != http.StatusAccepted {
-			t.Fatalf("%s: %d %s", c.kind, resp.Status, resp.Body)
-		}
-		req := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
-		if got := permitAct(t, req.Permit); got != c.want {
-			t.Fatalf("%s: permit for %q", c.kind, got)
-		}
-	}
-	bob := w.h.NewBrowser()
-	bob.Login("idp", cptest.Bob.Subject)
-	doc := protocol.EncodeBase64URL([]byte(`{"key":"k","kind":"terminal.rename","target":{"kind":"terminal","id":"` + trm + `"},"args":{"label":"pwned"}}`))
-	theirs := bob.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": w.m.ID, "request": doc})
-	none := bob.Do(http.MethodPost, "/v1/operations", map[string]string{"machine_id": "m_01J00000000000000000000000", "request": doc})
-	if theirs.Status != http.StatusNotFound || !bytes.Equal(theirs.Body, none.Body) {
-		t.Fatalf("another account's terminal.rename: %d %s", theirs.Status, theirs.Body)
-	}
-	w.ctl.Quiet(300 * time.Millisecond)
 }

@@ -26,7 +26,7 @@ import (
 // One list whatever the deployment has switched on: a connection needs the newest version, and a
 // deployment without sharing sends none of sharing's messages and mounts none of its routes.
 var SupportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart,
-	wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}
+	wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof, wire.VersionOperate}
 
 func negotiate(supported, offered []int) (int, bool) {
 	best := 0
@@ -64,7 +64,8 @@ func (a *engineSession) sharing() bool { return a.proto >= wire.VersionSharing }
 // Below it the engine cannot be given the browser's proof, and it opens nothing without one.
 func (a *engineSession) deviceProof() bool { return a.proto >= wire.VersionDeviceProof }
 
-func (a *engineSession) discovery() bool { return a.proto >= wire.VersionDiscovery }
+// Below it the engine cannot be given the browser's operation proof, and runs nothing without one.
+func (a *engineSession) operates() bool { return a.proto >= wire.VersionOperate }
 
 // Engines at 2 and 3 accept an app's grant and guest permit without the controls sharing an app needs.
 func (a *engineSession) appSharing() bool { return a.proto >= wire.VersionAppSharing }

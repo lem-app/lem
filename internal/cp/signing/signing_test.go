@@ -184,6 +184,10 @@ func (policy) PolicyEpochMax() uint64 { return 0 }
 func (policy) Revoked(string) bool    { return false }
 func resources(protocol.Ref) bool     { return true }
 
+type anyCounter struct{}
+
+func (anyCounter) TakeCounter(protocol.DeviceID, uint64) bool { return true }
+
 const term = "trm_01JABCDEFGHJKMNPQRSTVWXYZ0"
 
 // Claims come from the decision and the authenticated principal, never from
@@ -197,10 +201,12 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	ctx := context.Background()
 	s := h.Core.Signer
 	clock := protocol.SystemClock()
+	dev := devicetest.New()
+	km := protocol.MachineSecret{1}
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: cptest.Origin, MachineID: c.MachineID, KeyVersion: c.KeyVersion,
 		Owner:  protocol.Principal{Issuer: cptest.Origin, Subject: p.User.ID, Tenant: p.Tenant.ID},
-		Policy: policy{}, Resources: resources, Clock: clock, Devices: devicetest.New(),
+		Policy: policy{}, Resources: resources, Clock: clock, Devices: dev, Secret: km, Counters: anyCounter{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -216,18 +222,34 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"` + c.MachineID + `"},"args":{"label":"x","cols":80,"rows":24}}`)
+	ob := v.Binding()
+	req, err := km.SealRequest(ob, []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"`+c.MachineID+`"},"args":{"label":"x","cols":80,"rows":24}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, act := range []protocol.Action{protocol.ActTerminalCreate, protocol.ActTerminalStop, protocol.ActAppDiscover} {
+		if _, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: c.MachineID, Action: act, OpKey: "op-1", Request: req}, now); err == nil {
+			t.Fatalf("a permit named %s", act)
+		}
+	}
 	issued, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{
-		Resource: c.MachineID, Action: protocol.ActTerminalCreate, OpKey: "op-1", Request: req,
+		Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "op-1", Request: req,
 	}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, _, err := v.ForOperationRequest([]byte(issued.Permit), req)
+	msg, _ := protocol.OpProof{OpBinding: ob, RequestHash: protocol.RequestHash(req), Device: dev.ID, RosterSeq: dev.Head.Seq,
+		RosterHead: dev.Head.Hash, Counter: 1}.Encode()
+	sig, err := protocol.SignP256(nil, dev.Key, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vop, err := v.VerifyOperationRequest([]byte(issued.Permit), req, protocol.OpEvidence{Counter: 1, DeviceEvidence: protocol.DeviceEvidence{
+		Device: dev.ID, Signature: sig, RosterSeq: dev.Head.Seq, RosterHead: dev.Head.Hash}})
 	if err != nil {
 		t.Fatalf("host refused the CP's operation permit: %v", err)
 	}
-	if g.PermitID != issued.PermitID || g.Principal.Subject != p.User.ID || g.Machine != c.MachineID {
+	if g := vop.Grant(); g.PermitID != issued.PermitID || g.Principal.Subject != p.User.ID || g.Machine != c.MachineID {
 		t.Fatalf("grant %+v", g)
 	}
 
@@ -272,8 +294,8 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 			_, err := s.IssueConnection(ctx, p, conn, signing.ConnectionRequest{Resource: c.MachineID, Action: protocol.ActTerminalCreate, BrowserFP: fp}, now)
 			return err
 		},
-		"create for another machine": func() error {
-			_, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: "m_2", Action: protocol.ActTerminalCreate, OpKey: "k", Request: req}, now)
+		"an operation for another machine": func() error {
+			_, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: "m_2", Action: protocol.ActMachineOperate, OpKey: "k", Request: req}, now)
 			return err
 		},
 		"bad resource grammar": func() error {
@@ -297,7 +319,7 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 		},
 		"one session's operate decision with another session": func() error {
 			_, err := s.IssueOperation(ctx, ap, op, signing.OperationRequest{Resource: c.MachineID,
-				Action: protocol.ActTerminalCreate, OpKey: "op-1", Request: req}, now)
+				Action: protocol.ActMachineOperate, OpKey: "op-1", Request: req}, now)
 			return err
 		},
 	}
