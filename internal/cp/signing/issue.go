@@ -28,6 +28,9 @@ type OperationRequest struct {
 	Action   protocol.Action
 	OpKey    string
 	Request  []byte
+	// A browser's request for its machine's secret: the permit binds its one-time key, which is
+	// all of the request there is.
+	SecretKey []byte
 }
 
 type Issued struct {
@@ -153,13 +156,18 @@ func (s *FileSigner) IssueOperation(ctx context.Context, p auth.Principal, t aut
 	if err != nil {
 		return Issued{}, err
 	}
-	if !opActions[req.Action] || len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes {
+	secret := req.SecretKey != nil
+	if !opActions[req.Action] || (secret && (req.Request != nil || len(req.SecretKey) != protocol.SecretKeyLen || req.Action != protocol.ActMachineOperate)) ||
+		(!secret && (len(req.Request) == 0 || len(req.Request) > protocol.MaxOperationRequestBytes)) {
 		return Issued{}, ErrNotAllowed
 	}
 	if req.Action == protocol.ActMachineOperate && req.Resource != t.Machine.ID {
 		return Issued{}, ErrNotAllowed
 	}
 	rqh := protocol.RequestHash(req.Request)
+	if secret {
+		rqh = protocol.SecretRequestHash(req.SecretKey)
+	}
 	c.Resource, c.Action = req.Resource, req.Action
 	permit, err := s.signOperation(protocol.OperationClaims{
 		PermitClaims: c, OpKey: req.OpKey, RequestHash: protocol.EncodeBase64URL(rqh[:]),

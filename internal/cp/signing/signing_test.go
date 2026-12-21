@@ -5,8 +5,11 @@ package signing_test
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -206,7 +209,7 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin: cptest.Origin, MachineID: c.MachineID, KeyVersion: c.KeyVersion,
 		Owner:  protocol.Principal{Issuer: cptest.Origin, Subject: p.User.ID, Tenant: p.Tenant.ID},
-		Policy: policy{}, Resources: resources, Clock: clock, Devices: dev, Secret: km, Counters: anyCounter{},
+		Policy: policy{}, Resources: resources, Clock: clock, Devices: dev, Secret: km, SecretEpoch: 1, Counters: anyCounter{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +226,8 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	ob := v.Binding()
-	req, err := km.SealRequest(ob, []byte(`{"key":"op-1","kind":"terminal.create","target":{"kind":"machine","id":"`+c.MachineID+`"},"args":{"label":"x","cols":80,"rows":24}}`))
+	req, err := km.SealRequest(ob, fmt.Appendf(nil, `{"key":"op-1","not_after":%d,"kind":"terminal.create","target":{"kind":"machine","id":"`+c.MachineID+`"},"args":{"label":"x","cols":80,"rows":24}}`,
+		time.Now().Add(time.Minute).UnixMilli()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +255,31 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	}
 	if g := vop.Grant(); g.PermitID != issued.PermitID || g.Principal.Subject != p.User.ID || g.Machine != c.MachineID {
 		t.Fatalf("grant %+v", g)
+	}
+
+	// A request for the machine's secret: the permit binds the browser's one-time key and nothing
+	// else, and is refused for any other act or with sealed bytes beside the key.
+	priv, _ := ecdh.P256().GenerateKey(rand.Reader)
+	epk := priv.PublicKey().Bytes()
+	for name, bad := range map[string]signing.OperationRequest{
+		"another act":    {Resource: c.MachineID, Action: protocol.ActTerminalCreate, OpKey: "s", SecretKey: epk},
+		"with a request": {Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk, Request: req},
+		"a short key":    {Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk[:64]},
+	} {
+		if _, err := s.IssueOperation(ctx, p, op, bad, now); err == nil {
+			t.Fatalf("a secret permit %s", name)
+		}
+	}
+	sp, err := s.IssueOperation(ctx, p, op, signing.OperationRequest{Resource: c.MachineID, Action: protocol.ActMachineOperate, OpKey: "s", SecretKey: epk}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	smsg, _ := protocol.SecretProof{SecretBinding: v.SecretBinding(), Key: [protocol.SecretKeyLen]byte(epk), Device: dev.ID,
+		RosterSeq: dev.Head.Seq, RosterHead: dev.Head.Hash, Counter: 2}.Encode()
+	ssig, _ := protocol.SignP256(nil, dev.Key, smsg)
+	if err := v.VerifySecretRequest([]byte(sp.Permit), epk, protocol.OpEvidence{Counter: 2, DeviceEvidence: protocol.DeviceEvidence{
+		Device: dev.ID, Signature: ssig, RosterSeq: dev.Head.Seq, RosterHead: dev.Head.Hash}}); err != nil {
+		t.Fatalf("host refused the CP's secret permit: %v", err)
 	}
 
 	conn, err := h.Core.Authz.Authorize(ctx, p, authz.MachineConnect, authz.Machine(c.MachineID))

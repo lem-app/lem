@@ -402,6 +402,9 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
 	o := h.ops[k]
+	if o != nil && o.secret {
+		o = nil
+	}
 	if o != nil {
 		delete(h.ops, k)
 	}

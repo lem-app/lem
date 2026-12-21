@@ -228,6 +228,8 @@ type op struct {
 	seq                                 uint64
 	// Set for an operation the control plane sent itself. Buffered, one result.
 	wait chan *wire.OperationResult
+	// A request for the machine's secret, answered by secret.result alone.
+	secret bool
 }
 
 func (o *op) routeKey() string { return o.machineID + "/" + o.requestID }
@@ -284,6 +286,7 @@ func (h *Hub) Mount(r Router) {
 	r.HandleCookie("GET /v1/signaling", h.signaling(r.OriginAllowed))
 	r.HandleCookie("POST /v1/connections", h.createConnection)
 	r.HandleCookie("POST /v1/operations", h.createOperation)
+	r.HandleCookie("POST /v1/secrets", h.createSecret)
 	r.HandleCookie("GET /v1/machines", h.listMachines)
 	r.HandleCookie("GET /v1/machines/{machine_id}/resources", h.listResources)
 	r.HandleCookie("POST /v1/machines/{machine_id}/revoke", h.revokeMachine)

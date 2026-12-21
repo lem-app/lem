@@ -240,6 +240,80 @@ func TestOperationRelay(t *testing.T) {
 	}
 	w.ctl.Send(cptest.SealedReply(cptest.Env().ID)) // answers no request
 	sig.Quiet(300 * time.Millisecond)
+
+	// A refusal the engine made before taking the counter is in the clear and signed by nobody:
+	// the browser opens no such answer, and is sent none.
+	w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, "op-2"))
+	req2 := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
+	w.ctl.Send(&wire.OperationResult{Envelope: cptest.Env(), RequestID: req2.ID, State: "failed",
+		Error: &wire.OpError{Code: "not_found", Message: "not found"}, Reason: "replay"})
+	sig.Quiet(300 * time.Millisecond)
+	if audits(t, w, audit.PermitRejectedByHost) != 2 {
+		t.Fatal("the clear refusal's reason not audited")
+	}
+}
+
+// A browser's request for the machine's secret: the permit binds the browser's one-time key, the
+// proof goes as it came, the answer to the session that asked, and a refusal to the audit only.
+// Neither kind of answer stands in for the other.
+func TestSecretRelay(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	body := cptest.SecretBody(w.m.ID, "s-1")
+	resp := w.b.Do(http.MethodPost, "/v1/secrets", body)
+	if resp.Status != http.StatusAccepted {
+		t.Fatalf("secrets: %d %s", resp.Status, resp.Body)
+	}
+	if k := cptest.Body[wire.SecretCreateResponse](t, resp, "secret.create.response"); k.Key != "s-1" {
+		t.Fatalf("key %q", k.Key)
+	}
+	req := cptest.Expect[wire.SecretRequestMsg](t, w.ctl, wait)
+	if req.EPK != body["epk"] || req.DK != body["dk"] || req.DP != body["dp"] || req.RH != body["rh"] || req.Ctr != 1 {
+		t.Fatalf("the request or its proof changed on the way: %+v", req)
+	}
+	epk, _ := protocol.DecodeBase64URL(req.EPK)
+	payload, _ := protocol.DecodeBase64URL(strings.Split(req.Permit, ".")[1])
+	rqh := protocol.SecretRequestHash(epk)
+	if !bytes.Contains(payload, []byte(protocol.EncodeBase64URL(rqh[:]))) || !bytes.Contains(payload, []byte(`"act":"machine.operate"`)) {
+		t.Fatalf("the permit does not bind the key: %s", payload)
+	}
+	// An operation's answer under the secret request's id reaches nobody.
+	w.ctl.Send(cptest.SealedReply(req.ID))
+	sig.Quiet(300 * time.Millisecond)
+	ans := &wire.SecretResult{Envelope: cptest.Env(), RequestID: req.ID, Sealed: cptest.RandomB64(protocol.SecretSealedLen), Epoch: 2, Sig: cptest.RandomB64(64)}
+	w.ctl.Send(ans)
+	got := cptest.Expect[wire.BrowserSecretResult](t, sig, wait)
+	if got.Key != "s-1" || got.MachineID != w.m.ID || got.Sealed != ans.Sealed || got.Epoch != 2 || got.Sig != ans.Sig {
+		t.Fatalf("relayed as %+v", got)
+	}
+	w.ctl.Send(ans) // answered already
+	sig.Quiet(300 * time.Millisecond)
+
+	w.b.Do(http.MethodPost, "/v1/secrets", cptest.SecretBody(w.m.ID, "s-2"))
+	req2 := cptest.Expect[wire.SecretRequestMsg](t, w.ctl, wait)
+	w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: req2.ID, Reason: "device"})
+	sig.Quiet(300 * time.Millisecond)
+	if audits(t, w, audit.PermitRejectedByHost) != 1 {
+		t.Fatal("the refusal not audited")
+	}
+	// A secret's answer under an operation's id reaches nobody either.
+	w.b.Do(http.MethodPost, "/v1/operations", cptest.OpBody(w.m.ID, "op-1"))
+	op := cptest.Expect[wire.OperationRequestMsg](t, w.ctl, wait)
+	w.ctl.Send(&wire.SecretResult{Envelope: cptest.Env(), RequestID: op.ID, Sealed: ans.Sealed, Epoch: 2, Sig: ans.Sig})
+	sig.Quiet(300 * time.Millisecond)
+
+	bad := cptest.SecretBody(w.m.ID, "s-3")
+	bad["epk"] = cptest.RandomB64(64)
+	if r := w.b.Do(http.MethodPost, "/v1/secrets", bad); r.Status != http.StatusBadRequest {
+		t.Fatalf("a key of 64 bytes: %d %s", r.Status, r.Body)
+	}
+	old := cptest.EnrollMachine(t, w.b, w.h.NewEngine("192.0.2.13")).DeviceProof()
+	old.Connect(t, w.h)
+	if r := w.b.Do(http.MethodPost, "/v1/secrets", cptest.SecretBody(old.ID, "s-4")); r.Status != http.StatusConflict || r.Error() != "engine_outdated" {
+		t.Fatalf("a secret from an engine below 9: %d %s", r.Status, r.Body)
+	}
+	w.ctl.Quiet(200 * time.Millisecond)
 }
 
 // What the control plane is handed for an operation carries none of what it asks.
@@ -250,6 +324,13 @@ func TestOperationBodyIsOpaque(t *testing.T) {
 	short["request"] = protocol.EncodeBase64URL([]byte(`{"key":"op-s","kind":"terminal.create","target":{"kind":"machine","id":"` + w.m.ID + `"},"args":{"cwd":"/home"}}`))
 	if r := w.b.Do(http.MethodPost, "/v1/operations", short); r.Error() != "bad_request" {
 		t.Fatalf("a request in the clear: %d %s", r.Status, r.Body)
+	}
+	for _, n := range []int{protocol.OpRequestLen - 1, protocol.OpRequestLen + 1} {
+		b := cptest.OpBody(w.m.ID, "op-n")
+		b["request"] = cptest.RandomB64(n)
+		if r := w.b.Do(http.MethodPost, "/v1/operations", b); r.Error() != "bad_request" {
+			t.Fatalf("a request of %d bytes: %d %s", n, r.Status, r.Body)
+		}
 	}
 	w.ctl.Quiet(200 * time.Millisecond)
 }

@@ -501,6 +501,15 @@ func OpBody(machineID, key string) map[string]any {
 		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
 }
 
+func RandomB64(n int) string { return randomB64(n) }
+
+// A browser's request for the machine's secret: its one-time key and its proof.
+func SecretBody(machineID, key string) map[string]any {
+	epk := append([]byte{4}, token.Random(64)...)
+	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk),
+		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+}
+
 // The engine's one answer to request: sealed for the browser, signed by the machine.
 func SealedReply(requestID string) *wire.OperationResult {
 	return &wire.OperationResult{Envelope: env(), RequestID: requestID, Sealed: randomB64(protocol.OpReplyLen), Sig: randomB64(64)}
