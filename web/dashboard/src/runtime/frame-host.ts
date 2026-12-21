@@ -165,6 +165,9 @@ export class FrameHost implements FrameHostLike {
   // A link to the machine itself the user pressed in a terminal: its port, app path and fragment
   // only.
   onLink: ((m: FrameLink) => void) | null = null;
+  // Where an app's content frame is: set by a tab's shell alone, which keeps it in its own address.
+  // The frame sends it to a tab's shell only, and app script can forge it.
+  onAt: ((page: AppPage) => void) | null = null;
   // A terminal's answer to timings_ask; whoever asked decides whether it waits for one.
   onTimings: ((t: TerminalTimings) => void) | null = null;
   private readonly listener: (e: MessageEvent) => void;
@@ -223,6 +226,14 @@ export class FrameHost implements FrameHostLike {
             ...(path === undefined ? {} : { path }),
             ...(hash === undefined ? {} : { hash }),
           });
+        }
+        return;
+      }
+      // From app frames only, and taken only where onAt is set: a tab's shell.
+      if (t === 'at') {
+        if (this.kind === 'app' && this.inited) {
+          const { path, hash } = e.data as AppPage;
+          this.onAt?.(hash === undefined ? { path } : { path, hash });
         }
         return;
       }

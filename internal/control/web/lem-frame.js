@@ -60,6 +60,9 @@
  *           pong     answer to ping, one each; it says only that this
  *                    document's event loop turns, and app script can send
  *                    or withhold it
+ *           at       an app (app-frame.js), to a tab's shell only: where
+ *                    its content frame is, path and fragment; app script
+ *                    can forge it, and it names only a page of this app
  *           content  an app (app-frame.js): whether its content frame has
  *                    shown a document yet (loading | loaded | failed),
  *                    display only; app script can forge it
@@ -83,6 +86,7 @@
  * from, each sending them only after the user chose that page in its own
  * chrome; the app frame holds them to the first path's rule again. go moves an
  * open app's content frame the same way, after init, from that parent alone.
+ * at goes to a tab's shell alone (app-frame.js).
  *
  * Stream 0, after the data channel opens (Lem's handshake, which the host
  * engine must speak):

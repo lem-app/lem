@@ -4,8 +4,8 @@
 /**
  * An app's connection frame: https://a<core>.<suffix>/__bb/start, framed by
  * the dashboard or, where own tabs are on, by its tab shell. Either may name the content frame's
- * first page (init path and hash), and the dashboard may move it later (go), each only after the
- * user chose that page in its own chrome. It holds this connection's certificate and
+ * first page (init path and hash), the dashboard may move it later (go), each only after the
+ * user chose that page in its own chrome; a tab's shell alone is told where it is (at). It holds this connection's certificate and
  * RTCPeerConnection, registers the label worker, carries the worker's HTTP
  * requests and the app's WebSockets over SWSP, and frames the app's
  * documents (the content frame) in this same origin. It tells the dashboard,
@@ -106,6 +106,26 @@ function documentIds(win, out = []) {
 
 // How often the content frame is looked at until its document has committed.
 const COMMIT_POLL_MS = 250;
+// How often a tab's content frame's location is looked at while the tab is shown, where no
+// event says it changed (history.pushState fires none without the Navigation API).
+const AT_POLL_MS = 1000;
+
+// Where the content frame is, as a page of this app: null for the start page, another origin's
+// document, or a location that does not fit the wire's app_path and app_hash.
+function contentAt(iframe) {
+    let loc;
+    try {
+        loc = iframe.contentWindow?.location;
+        if (!loc || loc.origin !== location.origin || loc.pathname === START_PATH) return null;
+    } catch {
+        return null;
+    }
+    const path = loc.pathname + loc.search;
+    const hash = loc.hash === '' ? undefined : loc.hash;
+    if (appTarget(path, hash, location.origin) === null) return null;
+    return hash === undefined ? { path } : { path, hash };
+}
+
 function main() {
     // The network answers every path of an a-host it is asked for with this
     // page (label host rules), so a content frame that reached the network
@@ -182,6 +202,7 @@ function main() {
         if (now === 'app') {
             stopWatching();
             say('loaded');
+            watchAt();
             return;
         }
         if (renavigated) {
@@ -197,6 +218,43 @@ function main() {
             el.contentWindow.location.replace(new URL(firstPath, location.origin).href);
         } catch {
             el.src = firstPath;
+        }
+    };
+    // A tab's shell keeps the content frame's location in its own address, so a reload in that tab
+    // opens the same page. Only to a tab's shell (viaTab), never to the dashboard, and only when it
+    // changes. App script can forge it: it names a page of this app only, which the app can open
+    // itself.
+    let atSaid = null;
+    const tellAt = () => {
+        if (!frame.viaTab) return;
+        const at = contentAt(content.el);
+        if (at === null) return;
+        const key = at.path + (at.hash ?? '');
+        if (key === atSaid) return;
+        atSaid = key;
+        frame.post({ v: 1, t: 'at', ...at });
+    };
+    let atPoll = null;
+    const atWatched = new WeakSet();
+    const watchAt = () => {
+        if (!frame.viaTab) return;
+        tellAt();
+        // Each document of the content frame has a window of its own, whose events are watched
+        // anew: by its document, since the frame's window proxy stays the same object.
+        try {
+            const w = content.el.contentWindow;
+            const doc = w?.document;
+            if (w && doc && !atWatched.has(doc)) {
+                atWatched.add(doc);
+                w.navigation?.addEventListener('currententrychange', tellAt);
+                w.addEventListener('hashchange', tellAt);
+                w.addEventListener('popstate', tellAt);
+            }
+        } catch { /* another origin's document */ }
+        if (atPoll === null) {
+            atPoll = setInterval(() => {
+                if (document.visibilityState === 'visible') tellAt();
+            }, AT_POLL_MS);
         }
     };
     const hooks = {

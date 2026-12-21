@@ -1851,6 +1851,57 @@
       "ok": true
     },
     {
+      "id": "at-path",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/d/abc?from=now-6h\"}",
+      "ok": true
+    },
+    {
+      "id": "at-unknown-member",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/d/abc?from=now-6h\",\"x_unknown\":1}",
+      "ok": false,
+      "note": "unknown members are refused"
+    },
+    {
+      "id": "at-missing-v",
+      "name": "at",
+      "json": "{\"t\":\"at\",\"path\":\"/d/abc?from=now-6h\"}",
+      "ok": false
+    },
+    {
+      "id": "at-missing-t",
+      "name": "at",
+      "json": "{\"v\":1,\"path\":\"/d/abc?from=now-6h\"}",
+      "ok": false
+    },
+    {
+      "id": "at-missing-path",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\"}",
+      "ok": false
+    },
+    {
+      "id": "at-case-folded-duplicate",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/d/abc?from=now-6h\",\"Path\":\"/d/abc?from=now-6h\"}",
+      "ok": false,
+      "note": "a member duplicated under ASCII case folding"
+    },
+    {
+      "id": "at-other-version",
+      "name": "at",
+      "json": "{\"v\":2,\"t\":\"at\",\"path\":\"/d/abc?from=now-6h\"}",
+      "ok": false,
+      "note": "one version per channel"
+    },
+    {
+      "id": "at-hash",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/chat\",\"hash\":\"#msg-42\"}",
+      "ok": true
+    },
+    {
       "id": "bell-ok",
       "name": "bell",
       "json": "{\"v\":1,\"t\":\"bell\"}",
@@ -3094,6 +3145,27 @@
       "json": "{\"v\":1,\"t\":\"go\",\"path\":\"/\",\"hash\":\"#a b\"}",
       "ok": false,
       "note": "a fragment has no whitespace"
+    },
+    {
+      "id": "at-path-bb",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/__bb/start\"}",
+      "ok": false,
+      "note": "never under /__bb"
+    },
+    {
+      "id": "at-hash-long",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/\",\"hash\":\"#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "ok": false,
+      "note": "a fragment is at most 512 bytes"
+    },
+    {
+      "id": "at-origin",
+      "name": "at",
+      "json": "{\"v\":1,\"t\":\"at\",\"path\":\"/\",\"origin\":\"https://evil.example\"}",
+      "ok": false,
+      "note": "at carries no origin"
     },
     {
       "id": "link-host",

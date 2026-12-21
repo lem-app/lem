@@ -4,7 +4,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeLook } from '@/runtime/look-fragment';
 import { DEFAULT_PREFS } from '@/runtime/term-look';
-import { captureAddress, readAddress, readLook } from './address';
+import {
+  AT_KEY,
+  captureAddress,
+  decodeAt,
+  encodeAt,
+  myAt,
+  readAddress,
+  readLook,
+  reloadedNow,
+} from './address';
 
 const I = 'AAAAAAAAAAAAAAAAAAAAAA';
 const C = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA';
@@ -119,5 +128,92 @@ describe('the tab address', () => {
     const odd = readLook(at(`/__lem/tab/start#look=2.nope.7.nope.nope.....500.150.950.99.bar.`));
     expect(odd).toEqual({ ...DEFAULT_PREFS, lh: 150, shape: 'bar' });
     expect(readAddress(evil)).toEqual({ kind: 'start', w: I });
+  });
+});
+
+describe("an app tab's #at", () => {
+  const raw = encodeURIComponent('/setup?token=1#step-2');
+
+  it('is restored without asking only when it is exactly what this tab wrote', () => {
+    expect(readAddress(at(`/#at=${raw}`), raw)).toEqual({
+      kind: 'deep',
+      path: '/setup?token=1#step-2',
+      restore: true,
+    });
+    for (const mine of [null, '', encodeURIComponent('/setup?token=2#step-2')])
+      expect(readAddress(at(`/#at=${raw}`), mine)).toEqual({ kind: 'deep', path: '/setup?token=1#step-2' });
+  });
+
+  it('stays in the address only when restored; any other is wiped at once', () => {
+    const kept = vi.fn();
+    captureAddress(at(`/#at=${raw}`), { replaceState: kept }, raw);
+    expect(kept).not.toHaveBeenCalled();
+    const wiped = vi.fn();
+    expect(captureAddress(at(`/#at=${raw}`), { replaceState: wiped }, null)).toMatchObject({ kind: 'deep' });
+    expect(wiped).toHaveBeenCalledWith(null, '', '/');
+  });
+
+  it('mixed with any other member is wiped whole and read as today', () => {
+    for (const h of [
+      `#at=${raw}&c=${C}`,
+      `#c=${C}&at=${raw}`,
+      `#at=${raw}&i=${I}`,
+      `#at=${raw}&w=${I}`,
+      `#at=${raw}&at=${raw}`,
+    ]) {
+      const replaceState = vi.fn();
+      expect(captureAddress(at(`/${h}`), { replaceState }, raw), h).toEqual({ kind: 'front' });
+      expect(replaceState).toHaveBeenCalledWith(null, '', '/');
+    }
+    // On the start and land pages it is a member they do not know: as before.
+    expect(readAddress(at(`/__lem/tab/start#w=${I}&at=${raw}`), raw)).toEqual({ kind: 'start', w: null });
+    expect(readAddress(at(`/__lem/tab/land#i=${I}&c=${C}&at=${raw}`), raw)).toEqual({
+      kind: 'land',
+      i: null,
+      c: C,
+    });
+  });
+
+  it('names a page of the app by the wire rule, or nothing', () => {
+    for (const t of [
+      '/__bb/start',
+      '/__lem/tab/me',
+      '//evil.test/x',
+      '/a b',
+      `/${'a'.repeat(2048)}`,
+      `/#${'a'.repeat(512)}`,
+      '/a#b c',
+    ]) {
+      const r = encodeURIComponent(t);
+      expect(decodeAt(r), t).toBeNull();
+      expect(readAddress(at(`/#at=${r}`), r), t).toEqual({ kind: 'front' });
+    }
+    // Only encodeURIComponent's own spelling: nothing else decodes to a page.
+    for (const r of ['/setup', '%2fsetup', '%2Fa%3Fb&c', '%2F%zz']) expect(decodeAt(r), r).toBeNull();
+    expect(encodeAt('/a?b=1', '#c')).toBe('%2Fa%3Fb%3D1%23c');
+    expect(encodeAt('/__bb/x', undefined)).toBeNull();
+    expect(encodeAt('/a', '#a b')).toBeNull();
+  });
+});
+
+describe('the #at this tab wrote', () => {
+  const store = (v: string | null) => {
+    const m = new Map<string, string>(v === null ? [] : [[AT_KEY, v]]);
+    return { getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k), m };
+  };
+  it('counts on a reload of the tab only, and is dropped on any other load', () => {
+    const kept = store('%2Fx');
+    expect(myAt(kept, true)).toBe('%2Fx');
+    const left = store('%2Fx');
+    expect(myAt(left, false)).toBeNull();
+    expect(left.m.has(AT_KEY)).toBe(false);
+  });
+  it('a reload is the navigation record’s word, and nothing else', () => {
+    const perf = (type?: string) =>
+      ({ getEntriesByType: () => (type === undefined ? [] : [{ type }]) }) as never;
+    expect(reloadedNow(perf('reload'))).toBe(true);
+    for (const t of ['navigate', 'back_forward', 'prerender', undefined])
+      expect(reloadedNow(perf(t))).toBe(false);
+    expect(reloadedNow(undefined)).toBe(false);
   });
 });

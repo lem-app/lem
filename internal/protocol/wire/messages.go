@@ -1031,6 +1031,14 @@ type FrameGo struct {
 	Hash string `json:"hash,omitempty"`
 }
 
+// FrameAt is an app frame's word to its own tab's shell of where its
+// content frame is.
+type FrameAt struct {
+	FrameEnvelope
+	Path string `json:"path"`
+	Hash string `json:"hash,omitempty"`
+}
+
 type FrameStatus struct {
 	FrameEnvelope
 	S string `json:"s"`
