@@ -238,19 +238,21 @@ func TestInstallKeepsARemovedPluginOut(t *testing.T) {
 	}
 }
 
-type declined struct{}
+type refused struct{}
 
-func (declined) Enroll(context.Context, string) error { return install.ErrEnrollmentDeclined }
+func (refused) Enroll(context.Context, string, string) error {
+	return errors.New("enroll: this line was already used: make a new one in Lem and run that")
+}
 
 // The plugin comes only once the machine is enrolled and Lem runs: an install that stops short,
-// declined or waiting on a step, leaves Claude's settings as they were.
+// refused or waiting on a step, leaves Claude's settings as they were.
 func TestInstallAddsThePluginOnlyOnceEnrolled(t *testing.T) {
-	for _, how := range []string{"declined", "waiting"} {
+	for _, how := range []string{"refused", "waiting"} {
 		m := installtest.NewMachine(t)
 		claudeCode(t, m, "2.1.400")
 		in := withPlugin(m)
-		if how == "declined" {
-			in.Enroll = declined{}
+		if how == "refused" {
+			in.Enroll = refused{}
 		} else {
 			m.Enroll.NeedsTerm = true
 		}

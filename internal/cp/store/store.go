@@ -806,7 +806,7 @@ func SameAlias(a, b string) bool {
 func aliasHolder(ctx context.Context, tx *sql.Tx, tenantID, alias, except string, now time.Time) (string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id, alias FROM machines WHERE tenant_id = ? AND status = 'active' AND id != ?
 		UNION ALL SELECT id, alias FROM enrollments WHERE tenant_id = ? AND status = 'approved'
-			AND consumed_at IS NULL AND expires_at > ? AND replaces_machine_id IS NULL AND alias IS NOT NULL`,
+			AND consumed_at IS NULL AND expires_at > ? AND alias IS NOT NULL`,
 		tenantID, except, tenantID, unix(now))
 	if err != nil {
 		return "", err
@@ -961,7 +961,6 @@ type Enrollment struct {
 	TenantID          string
 	ApproverUserID    string
 	Alias             string
-	ReplacesMachineID string
 	PollInterval      time.Duration
 	LastPollAt        *time.Time
 	CreatedAt         time.Time
@@ -972,7 +971,7 @@ type Enrollment struct {
 
 const enrollCols = `id, device_code_hash, user_code_hash, device_pub, enroll_challenge, hint_hostname,
 	hint_os, hint_engine_version, start_ip, start_net, status, coalesce(tenant_id,''), coalesce(approver_user_id,''),
-	coalesce(alias,''), coalesce(replaces_machine_id,''), poll_interval, last_poll_at, created_at,
+	coalesce(alias,''), poll_interval, last_poll_at, created_at,
 	expires_at, approved_at, consumed_at`
 
 func scanEnrollment(row *sql.Row) (Enrollment, error) {
@@ -981,7 +980,7 @@ func scanEnrollment(row *sql.Row) (Enrollment, error) {
 	var lastPoll, approved, consumed sql.NullInt64
 	err := row.Scan(&e.ID, &e.DeviceCodeHash, &e.UserCodeHash, &e.DevicePub, &e.EnrollChallenge,
 		&e.HintHostname, &e.HintOS, &e.HintEngineVersion, &e.StartIP, &e.StartNet, &e.Status, &e.TenantID,
-		&e.ApproverUserID, &e.Alias, &e.ReplacesMachineID, &interval, &lastPoll, &created, &expires,
+		&e.ApproverUserID, &e.Alias, &interval, &lastPoll, &created, &expires,
 		&approved, &consumed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Enrollment{}, ErrNotFound
@@ -1064,29 +1063,26 @@ func (d *DB) RecordPoll(ctx context.Context, id string, now time.Time, interval 
 }
 
 type Approval struct {
-	EnrollmentID      string
-	TenantID          string
-	ApproverUserID    string
-	Alias             string
-	ReplacesMachineID string
-	Now               time.Time
+	EnrollmentID   string
+	TenantID       string
+	ApproverUserID string
+	Alias          string
+	Now            time.Time
 }
 
 func (d *DB) ApproveEnrollment(ctx context.Context, a Approval, ev audit.Event) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		if a.ReplacesMachineID == "" {
-			holder, err := aliasHolder(ctx, tx, a.TenantID, a.Alias, "", a.Now)
-			if err != nil {
-				return err
-			}
-			if holder != "" && holder != a.EnrollmentID {
-				return ErrAliasTaken
-			}
+		holder, err := aliasHolder(ctx, tx, a.TenantID, a.Alias, "", a.Now)
+		if err != nil {
+			return err
+		}
+		if holder != "" && holder != a.EnrollmentID {
+			return ErrAliasTaken
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE enrollments SET status = 'approved', tenant_id = ?,
-			approver_user_id = ?, alias = ?, replaces_machine_id = ?, approved_at = ?
+			approver_user_id = ?, alias = ?, approved_at = ?
 			WHERE id = ? AND status = 'pending' AND expires_at > ?`,
-			a.TenantID, a.ApproverUserID, a.Alias, nullStr(a.ReplacesMachineID), unix(a.Now),
+			a.TenantID, a.ApproverUserID, a.Alias, unix(a.Now),
 			a.EnrollmentID, unix(a.Now))
 		if err != nil {
 			return err
@@ -1153,50 +1149,24 @@ func (d *DB) ConfirmEnrollment(ctx context.Context, c Confirmation, evs ...audit
 			return ErrApproverInactive
 		}
 		id := c.NewMachineID
-		if e.ReplacesMachineID == "" {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO machines
-				(id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
-				 continuity_cur_hash, enrollment_id, enrolled_at)
-				VALUES (?, ?, ?, ?, ?, 1, 'active', 0, ?, ?, ?)`,
-				id, e.TenantID, e.ApproverUserID, e.Alias, e.DevicePub, c.ContinuityHash, e.ID,
-				unix(c.Now)); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO machine_keys (public_key, machine_id, key_version, state, added_at)
-				VALUES (?, ?, 1, 'current', ?)`, e.DevicePub, id, unix(c.Now)); err != nil {
-				return err
-			}
-		} else {
-			id = e.ReplacesMachineID
-			old, err := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines
-				WHERE id = ? AND tenant_id = ? AND status = 'active'`, id, e.TenantID))
-			if err != nil {
-				return err
-			}
-			kv := old.KeyVersion + 1
-			if _, err := tx.ExecContext(ctx, `UPDATE machine_keys SET state = 'replaced'
-				WHERE machine_id = ? AND state = 'current'`, id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO machine_keys (public_key, machine_id, key_version, state, added_at)
-				VALUES (?, ?, ?, 'current', ?)`, e.DevicePub, id, kv, unix(c.Now)); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE machines SET public_key = ?, key_version = ?,
-				owner_user_id = ?, continuity_cur_hash = ?, continuity_pending_hash = NULL,
-				policy_epoch = policy_epoch + 1, enrollment_id = ?, engine_version = '' WHERE id = ?`,
-				e.DevicePub, kv, e.ApproverUserID, c.ContinuityHash, e.ID, id); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO machines
+			(id, tenant_id, owner_user_id, alias, public_key, key_version, status, policy_epoch,
+			 continuity_cur_hash, enrollment_id, enrolled_at)
+			VALUES (?, ?, ?, ?, ?, 1, 'active', 0, ?, ?, ?)`,
+			id, e.TenantID, e.ApproverUserID, e.Alias, e.DevicePub, c.ContinuityHash, e.ID,
+			unix(c.Now)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO machine_keys (public_key, machine_id, key_version, state, added_at)
+			VALUES (?, ?, 1, 'current', ?)`, e.DevicePub, id, unix(c.Now)); err != nil {
+			return err
 		}
 		m, err = scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineCols+` FROM machines WHERE id = ?`, id))
 		if err != nil {
 			return err
 		}
-		// A re-keyed machine's alias may predate the label grammar: recorded as none
-		// rather than failing the re-key.
 		for _, ev := range evs {
-			ev.MachineID, ev.Alias = id, audit.RecordableAlias(m.Alias)
+			ev.MachineID, ev.Alias = id, m.Alias
 			if err := insertAudit(ctx, tx, c.Now, ev); err != nil {
 				return err
 			}

@@ -254,8 +254,6 @@ export interface EnrollmentRow {
   approver_email: string;
   machine_id: string;
   machine_name: string;
-  replaces_machine_id: string;
-  replaces_machine_name: string;
 }
 
 export interface Enrollments extends Paged<EnrollmentRow> {

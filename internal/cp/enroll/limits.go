@@ -13,33 +13,27 @@ import (
 	"github.com/lem-app/lem/internal/cp/ratelimit"
 )
 
-// Only the per-requester limits refuse (per user, not per session: signing in
-// again would reset it). Global limits alert and slow down, so one actor
+// Only the per-source limits refuse. The global limit alerts and slows down, so one actor
 // cannot close enrollment for everyone.
 type Limits struct {
-	StartsPerNet        int
-	StartsPerWideNet    int
-	StartsGlobal        int
-	MaxPendingPerNet    int
-	CodeFailuresPerUser int
-	CodeFailuresGlobal  int
-	Slowdown            time.Duration
+	StartsPerNet     int
+	StartsPerWideNet int
+	StartsGlobal     int
+	MaxPendingPerNet int
+	Slowdown         time.Duration
 }
 
 var DefaultLimits = Limits{
-	StartsPerNet:        StartsPerNetPerHour,
-	StartsPerWideNet:    100,
-	StartsGlobal:        StartsGlobalPerHour,
-	MaxPendingPerNet:    MaxPendingPerNet,
-	CodeFailuresPerUser: CodeFailuresPerUser,
-	CodeFailuresGlobal:  CodeFailuresGlobal,
-	Slowdown:            time.Second,
+	StartsPerNet:     StartsPerNetPerHour,
+	StartsPerWideNet: 100,
+	StartsGlobal:     StartsGlobalPerHour,
+	MaxPendingPerNet: MaxPendingPerNet,
+	Slowdown:         time.Second,
 }
 
 type Options struct {
-	Limits           *Limits
-	OnMachineChanged func(ctx context.Context, machineID string)
-	Sleep            func(ctx context.Context, d time.Duration)
+	Limits *Limits
+	Sleep  func(ctx context.Context, d time.Duration)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {

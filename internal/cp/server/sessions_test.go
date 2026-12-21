@@ -16,6 +16,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/cptest"
 	"github.com/lem-app/lem/internal/cp/oidctest"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -159,31 +160,26 @@ func TestMachineNotices(t *testing.T) {
 	}
 	// The harness trusts X-Real-IP.
 	engine := h.NewEngine("192.0.2.80")
-	s := engine.Start()
-	eid := cptest.Body[wire.EnrollmentLookupResponse](t, approver.Lookup(s.UserCode), "enrollment.lookup.response").EnrollmentID
-	resp := approver.DoHeader(http.MethodPost, "/v1/enrollments/approve", map[string]string{
-		"user_code": s.UserCode, "tenant_id": tenant, "enrollment_id": eid, "alias": "laptop",
-	}, http.Header{"Origin": {cptest.Origin}, "X-Real-IP": {"198.51.100.7"}})
-	if resp.Status != http.StatusNoContent {
-		t.Fatalf("approve: %d %s", resp.Status, resp.Body)
+	rid, secret, _ := approver.OpenLine()
+	c := engine.StartLine(rid, secret)
+	resp := approver.DoHeader(http.MethodPost, "/v1/links/"+c.RID+"/claim", map[string]string{"tenant_id": tenant, "alias": "laptop"},
+		http.Header{"Origin": {cptest.Origin}, "X-Real-IP": {"198.51.100.7"}})
+	if resp.Status != http.StatusOK {
+		t.Fatalf("claim: %d %s", resp.Status, resp.Body)
+	}
+	cl := cptest.Body[wire.LinkClaimResponse](t, resp, "link.claim.response")
+	if r := approver.ReplyEnrol(c, devicetest.New(), protocol.LinkEnrol{MachineID: cl.MachineID, KeyVersion: 1, Owner: approver.Principal().User.ID, Tenant: tenant}); r.Status != http.StatusNoContent {
+		t.Fatalf("reply: %d %s", r.Status, r.Body)
 	}
 	if n := meOf(t, other).Notices; len(n) != 0 {
 		t.Fatalf("a notice before the machine exists: %+v", n)
 	}
-	ex := engine.Approved(s.DeviceCode)
-	sig := cptest.SignConfirm(t, engine.Priv, s, engine.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)
-	m := cptest.Body[wire.EnrollmentConfirmResponse](t, engine.Confirm(s.DeviceCode, protocol.DecisionAccept, sig), "enrollment.confirm.response")
+	_, confirm := c.Finish(t)
+	m := cptest.Body[wire.EnrollmentConfirmResponse](t, confirm, "enrollment.confirm.response")
 	n := meOf(t, other).Notices
 	if len(n) != 1 || n[0].Kind != "added" || n[0].MachineID != m.MachineID || n[0].Alias != "laptop" ||
 		n[0].Network != "198.51.100.0/24" || n[0].At != h.Clock.Now().UnixMilli() {
 		t.Fatalf("no banner for the added machine on another session: %+v", n)
-	}
-	h.Clock.Advance(time.Hour)
-	approver.StepUp(cptest.Alice.Subject)
-	cptest.Enroll(t, approver, h.NewEngine("192.0.2.81"), map[string]string{"replaces_machine_id": m.MachineID})
-	n = meOf(t, other).Notices
-	if len(n) != 2 || n[0].Kind != "rekeyed" || n[0].MachineID != m.MachineID || n[0].Alias != "laptop" || n[1].Kind != "added" {
-		t.Fatalf("no banner for the re-keyed machine on another session: %+v", n)
 	}
 	if n := meOf(t, bob).Notices; len(n) != 0 {
 		t.Fatalf("another tenant sees the notices: %+v", n)
@@ -204,7 +200,7 @@ func ack(b *cptest.Browser, seq uint64) *cptest.Response {
 func enrollAs(t *testing.T, h *cptest.Harness, b *cptest.Browser, sub string) string {
 	t.Helper()
 	b.StepUp(sub)
-	return cptest.Enroll(t, b, h.NewEngine("192.0.2.90"), nil).MachineID
+	return cptest.Enroll(t, b, h.NewEngine("192.0.2.90")).MachineID
 }
 
 func noticeIDs(n []wire.MachineNotice) []string {
@@ -344,7 +340,7 @@ func TestNoticesTruncated(t *testing.T) {
 	var ids []string
 	for i := 0; i <= auth.MaxNotices; i++ {
 		alice.StepUp(cptest.Alice.Subject)
-		ids = append(ids, cptest.Enroll(t, alice, h.NewEngine(fmt.Sprintf("192.0.2.%d", 100+i)), nil).MachineID)
+		ids = append(ids, cptest.Enroll(t, alice, h.NewEngine(fmt.Sprintf("192.0.2.%d", 100+i))).MachineID)
 		h.Clock.Advance(time.Second)
 	}
 	me := meOf(t, alice)

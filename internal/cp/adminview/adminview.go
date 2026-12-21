@@ -224,24 +224,22 @@ type MachineDetail struct {
 }
 
 type EnrollmentRow struct {
-	ID                  string `json:"id"`
-	Status              string `json:"status"`
-	Expired             bool   `json:"expired"`
-	NotPolling          bool   `json:"not_polling"`
-	OS                  string `json:"os"`
-	EngineVersion       string `json:"engine_version"`
-	Network             string `json:"network"`
-	CreatedMs           Ms     `json:"created_ms"`
-	ExpiresMs           Ms     `json:"expires_ms"`
-	ApprovedMs          *Ms    `json:"approved_ms"`
-	ConsumedMs          *Ms    `json:"consumed_ms"`
-	LastPollMs          *Ms    `json:"last_poll_ms"`
-	ApproverUserID      string `json:"approver_user_id"`
-	ApproverEmail       string `json:"approver_email"`
-	MachineID           string `json:"machine_id"`
-	MachineName         string `json:"machine_name"`
-	ReplacesMachineID   string `json:"replaces_machine_id"`
-	ReplacesMachineName string `json:"replaces_machine_name"`
+	ID             string `json:"id"`
+	Status         string `json:"status"`
+	Expired        bool   `json:"expired"`
+	NotPolling     bool   `json:"not_polling"`
+	OS             string `json:"os"`
+	EngineVersion  string `json:"engine_version"`
+	Network        string `json:"network"`
+	CreatedMs      Ms     `json:"created_ms"`
+	ExpiresMs      Ms     `json:"expires_ms"`
+	ApprovedMs     *Ms    `json:"approved_ms"`
+	ConsumedMs     *Ms    `json:"consumed_ms"`
+	LastPollMs     *Ms    `json:"last_poll_ms"`
+	ApproverUserID string `json:"approver_user_id"`
+	ApproverEmail  string `json:"approver_email"`
+	MachineID      string `json:"machine_id"`
+	MachineName    string `json:"machine_name"`
 }
 
 type EnrollmentQuery struct {

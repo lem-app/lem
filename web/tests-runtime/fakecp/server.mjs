@@ -195,7 +195,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], claims: [], requests: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
 // Everything the browser told this control plane: each request's line and Referer, each body read
 // and each WebSocket text, so a spec can show that something never reached it. The last WIRE_MAX.
 const WIRE_MAX = 20000;
@@ -206,6 +206,11 @@ globalThis.rtWire = (kind, text) => {
 };
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
+// The link ceremony's meeting points, by rid: in memory, as the CP keeps them.
+// { owner: user key or null for a machine's own link, enrol, shown, hello, reply, claimedBy, machine, expires }
+const links = new Map();
+const LINK_MS = 600_000;
+const fresh = (s) => now() - s.auth_time <= 600_000;
 
 const id16 = () => encodeBase64Url(randomBytes(16));
 function ulid() {
@@ -246,6 +251,7 @@ function readBody(req, cap = 32768) {
         req.on('data', (c) => { n += c.length; if (n > cap) { reject(new Error('too large')); req.destroy(); } else parts.push(c); });
         req.on('end', () => {
             const text = Buffer.concat(parts).toString('utf8');
+            if (req.rtLog) req.rtLog.body = text;
             globalThis.rtWire('body', text);
             resolve(text);
         });
@@ -376,8 +382,46 @@ async function api(req, res, url) {
             const done = await tabs.dashboardRoute(req, res, url, s, req.method === 'POST' ? await readBody(req) : '');
             return done === null ? problem(res, 404, 'not_found', 'Not found') : done;
         }
+        const lh = /^\/v1\/links\/([A-Za-z0-9_-]{22})$/.exec(p);
+        if (lh && req.method === 'GET') {
+            const l = visibleLink(s, lh[1]);
+            if (!l) return problem(res, 404, 'not_found', 'Not found');
+            if (l.hello === null) return send(res, 204, '');
+            return json(res, 200, 'link.hello.response', l.hello);
+        }
         if (req.method !== 'POST') return problem(res, 404, 'not_found', 'Not found');
         const text = await readBody(req);
+        if (p === '/v1/links') {
+            validateText(SCHEMA, 'http', 'link.open.request', text);
+            const body = parseStrictJSON(text);
+            // As the CP: an install line files a machine under this account, so it needs a recent sign-in.
+            if (body.enrol === true && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+            links.set(body.rid, { owner: s.user, enrol: body.enrol === true, shown: false, hello: null, reply: null,
+                claimedBy: null, machine: null, expires: now() + LINK_MS });
+            return send(res, 204, '');
+        }
+        const lc = /^\/v1\/links\/([A-Za-z0-9_-]{22})\/claim$/.exec(p);
+        if (lc) {
+            validateText(SCHEMA, 'http', 'link.claim.request', text);
+            const body = parseStrictJSON(text);
+            const l = visibleLink(s, lc[1]);
+            if (!l || !(l.enrol || l.shown) || l.hello === null || body.tenant_id !== user.tenant_id) return problem(res, 404, 'not_found', 'Not found');
+            if (l.shown && !fresh(s)) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
+            if (l.claimedBy !== null && l.claimedBy !== s.user) return problem(res, 409, 'conflict', 'Conflict');
+            l.claimedBy = s.user;
+            l.machine ??= { machine_id: `m_${ulid()}`, key_version: 1, alias: body.alias };
+            log.claims.push({ at: now(), rid: lc[1], user: s.user, tenant: body.tenant_id, ...l.machine });
+            return json(res, 200, 'link.claim.response', l.machine);
+        }
+        const lr = /^\/v1\/links\/([A-Za-z0-9_-]{22})\/reply$/.exec(p);
+        if (lr) {
+            validateText(SCHEMA, 'http', 'link.reply.request', text);
+            const l = visibleLink(s, lr[1]);
+            if (!l) return problem(res, 404, 'not_found', 'Not found');
+            if (l.reply !== null || ((l.enrol || l.shown) && l.claimedBy !== s.user)) return problem(res, 409, 'conflict', 'Conflict');
+            l.reply = parseStrictJSON(text);
+            return send(res, 204, '');
+        }
         if (p === '/v1/connections') {
             const rtt = hookNum('rtt-');
             if (rtt > 0) await new Promise((r) => setTimeout(r, rtt));
@@ -411,25 +455,19 @@ async function api(req, res, url) {
             m.alias = alias;
             return send(res, 204, '');
         }
-        if (p === '/v1/enrollments/lookup') {
-            validateText(SCHEMA, 'http', 'enrollment.lookup.request', text);
-            const body = parseStrictJSON(text);
-            if (body.user_code !== 'BCDFGHJK') return problem(res, 404, 'not_found', 'Not found');
-            return json(res, 200, 'enrollment.lookup.response', { enrollment_id: 'enr_01JDX5Q0Z8K3M4N5P6R7S8T9EN',
-                hints: { hostname: 'new-box', os: 'linux', engine_version: '0.1.0' }, key_fingerprint: 'ABCD-EFGH-IJKL-MNOP-QRST',
-                start_network: '172.30.232.0/24', expires_at: now() + 600_000 });
-        }
-        if (p === '/v1/enrollments/approve') {
-            validateText(SCHEMA, 'http', 'enrollment.approve.request', text);
-            if (now() - s.auth_time > 600_000) return problem(res, 401, 'reauth_required', 'Recent sign-in required');
-            log.approvals.push({ at: now(), body: parseStrictJSON(text), tenant: user.tenant_id });
-            return send(res, 204, '');
-        }
         return problem(res, 404, 'not_found', 'Not found');
     } catch (e) {
         if (e instanceof WireError) return problem(res, 400, 'bad_request', 'Bad request');
         throw e;
     }
+}
+
+// As the CP: a browser's line is its user's only; a machine's own link is anyone's until claimed.
+function visibleLink(s, rid) {
+    const l = links.get(rid);
+    if (!l || l.expires < now()) return null;
+    if (l.shown) return l.claimedBy === null || l.claimedBy === s.user ? l : null;
+    return l.owner === s.user ? l : null;
 }
 
 function createConnection(res, s, text, via = 'dashboard') {
@@ -773,6 +811,31 @@ async function testApi(req, res, url) {
     if (url.pathname === '/__rt/state') {
         return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), machine_keys: machineKeys() }), { 'Content-Type': 'application/json' });
     }
+    if (url.pathname === '/__rt/links/hello' && req.method === 'POST') {
+        // The engine's first message, as POST /v1/enrollments files it: on a line a browser opened
+        // (shown false), or on the link the machine shows (shown true), which this opens.
+        const body = JSON.parse(await readBody(req));
+        const hello = { kind: 'machine', keys: body.keys, mac: body.mac, sealed: body.sealed };
+        validate(SCHEMA, 'http', 'link.hello.response', hello);
+        if (body.shown) {
+            links.set(body.rid, { owner: null, enrol: false, shown: true, hello, reply: null, claimedBy: null, machine: null, expires: now() + LINK_MS });
+            return send(res, 204, '');
+        }
+        const l = links.get(body.rid);
+        if (!l || l.hello !== null) return send(res, 409, 'no open line, or answered');
+        l.hello = hello;
+        return send(res, 204, '');
+    }
+    if (url.pathname === '/__rt/links/reply') {
+        // What the engine would be given: the reply, once one came.
+        const l = links.get(url.searchParams.get('rid') ?? '');
+        if (!l || l.reply === null) return send(res, 204, '');
+        return send(res, 200, JSON.stringify({ ...l.reply, machine: l.machine }), { 'Content-Type': 'application/json' });
+    }
+    if (url.pathname === '/__rt/requests/reset' && req.method === 'POST') {
+        log.requests.length = 0;
+        return send(res, 204, '');
+    }
     if (url.pathname === '/__rt/hooks' && req.method === 'POST') {
         const s = session(req);
         if (!s) return problem(res, 401, 'unauthenticated', 'Sign in');
@@ -850,6 +913,12 @@ async function handle(req, res) {
     if (!url.pathname.startsWith('/__rt/')) globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
     try {
         if (host === D_HOST) {
+            // What reaches the control plane, for the specs that check what a page sends it.
+            if (!url.pathname.startsWith('/__rt/')) {
+                req.rtLog = { at: now(), method: req.method, url: req.url, referer: req.headers.referer ?? '', body: '' };
+                log.requests.push(req.rtLog);
+                if (log.requests.length > 5000) log.requests.shift();
+            }
             if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/__rt/')) return await api(req, res, url);
             return serveDashboard(req, res, url);
         }

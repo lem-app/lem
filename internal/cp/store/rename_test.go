@@ -118,7 +118,7 @@ func renameWorldAt(t *testing.T, path string) (*store.DB, string, time.Time, []s
 	var ms []store.Machine
 	for i, alias := range []string{"box", "box 2", "studio"} {
 		id := fmt.Sprintf("e_%d", i)
-		if err := approve(t, db, id, tn.ID, u.ID, alias, "", now); err != nil {
+		if err := approve(t, db, id, tn.ID, u.ID, alias, now); err != nil {
 			t.Fatal(err)
 		}
 		m, err := db.ConfirmEnrollment(ctx, store.Confirmation{EnrollmentID: id, NewMachineID: fmt.Sprintf("m_%d", i),
@@ -131,7 +131,7 @@ func renameWorldAt(t *testing.T, path string) (*store.DB, string, time.Time, []s
 	return db, tn.ID, now, ms
 }
 
-func approve(t *testing.T, db *store.DB, id, tenant, user, alias, replaces string, now time.Time) error {
+func approve(t *testing.T, db *store.DB, id, tenant, user, alias string, now time.Time) error {
 	t.Helper()
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	h := func(s string) []byte { x := sha256.Sum256([]byte(id + s)); return x[:] }
@@ -143,7 +143,7 @@ func approve(t *testing.T, db *store.DB, id, tenant, user, alias, replaces strin
 		t.Fatal(err)
 	}
 	return db.ApproveEnrollment(context.Background(), store.Approval{EnrollmentID: id, TenantID: tenant,
-		ApproverUserID: user, Alias: alias, ReplacesMachineID: replaces, Now: now}, audit.Event{Type: audit.EnrollmentApproved})
+		ApproverUserID: user, Alias: alias, Now: now}, audit.Event{Type: audit.EnrollmentApproved})
 }
 
 func TestRenameMachineStore(t *testing.T) {
@@ -206,38 +206,26 @@ func TestRenameMachineStore(t *testing.T) {
 func TestApprovalAliasRule(t *testing.T) {
 	ctx := context.Background()
 	db, tenant, now, ms := renameWorld(t)
-	if err := approve(t, db, "e_dup", tenant, "u_1", " STUDIO", "", now); !errors.Is(err, store.ErrAliasTaken) {
+	if err := approve(t, db, "e_dup", tenant, "u_1", " STUDIO", now); !errors.Is(err, store.ErrAliasTaken) {
 		t.Fatalf("approving a taken alias: %v", err)
 	}
 	dc := sha256.Sum256([]byte("e_dupdc"))
 	if e, err := db.EnrollmentByDeviceCode(ctx, dc[:]); err != nil || e.Status != "pending" {
 		t.Fatalf("the refused enrollment: %+v %v", e, err)
 	}
-	if err := approve(t, db, "e_new", tenant, "u_1", "laptop", "", now); err != nil {
+	if err := approve(t, db, "e_new", tenant, "u_1", "laptop", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.RenameMachine(ctx, ms[0].ID, tenant, "Laptop", now, audit.Event{Type: audit.MachineRenamed}); !errors.Is(err, store.ErrAliasTaken) {
 		t.Fatalf("renaming to an approved machine's alias: %v", err)
 	}
-	if err := approve(t, db, "e_new2", tenant, "u_1", "laptop", "", now); !errors.Is(err, store.ErrAliasTaken) {
+	if err := approve(t, db, "e_new2", tenant, "u_1", "laptop", now); !errors.Is(err, store.ErrAliasTaken) {
 		t.Fatalf("approving an approved machine's alias: %v", err)
 	}
 	// Once that approval expires, the name is free again.
 	later := now.Add(11 * time.Minute)
 	if _, err := db.RenameMachine(ctx, ms[0].ID, tenant, "Laptop", later, audit.Event{Type: audit.MachineRenamed}); err != nil {
 		t.Fatalf("after the approval expired: %v", err)
-	}
-	if err := approve(t, db, "e_re", tenant, "u_1", ms[2].Alias, ms[2].ID, later); err != nil {
-		t.Fatalf("a replacement: %v", err)
-	}
-	re, err := db.ConfirmEnrollment(ctx, store.Confirmation{EnrollmentID: "e_re", NewMachineID: "m_unused",
-		ContinuityHash: []byte{9}, Now: later}, audit.Event{Type: audit.MachineEnrolled}, audit.Event{Type: audit.MachineKeyReplaced})
-	if err != nil || re.ID != ms[2].ID || re.Alias != "studio" || re.KeyVersion != 2 {
-		t.Fatalf("re-keyed: %+v %v", re, err)
-	}
-	evs, _ := db.AuditEvents(ctx, audit.MachineKeyReplaced)
-	if len(evs) != 1 || evs[0].Alias != "studio" {
-		t.Fatalf("machine.key_replaced: %+v", evs)
 	}
 }
 
@@ -293,7 +281,7 @@ func TestConcurrentRenamesOneWins(t *testing.T) {
 
 // A stored alias may predate today's label grammar; the audit records it
 // as NULL instead of failing the change.
-func TestLegacyAliasRenamesAndReKeys(t *testing.T) {
+func TestLegacyAliasRenames(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "cp.db")
 	db, tenant, now, ms := renameWorldAt(t, path)
@@ -319,18 +307,6 @@ func TestLegacyAliasRenamesAndReKeys(t *testing.T) {
 		t.Fatalf("machine.renamed from an over-long alias: %+v", evs)
 	}
 
-	if err := approve(t, db, "e_re", tenant, "u_1", "box #2", ms[1].ID, now); err != nil {
-		t.Fatalf("approving a replacement for a machine whose alias has a '#': %v", err)
-	}
-	re, err := db.ConfirmEnrollment(ctx, store.Confirmation{EnrollmentID: "e_re", NewMachineID: "m_unused",
-		ContinuityHash: []byte{9}, Now: now}, audit.Event{Type: audit.MachineEnrolled}, audit.Event{Type: audit.MachineKeyReplaced})
-	if err != nil || re.ID != ms[1].ID || re.Alias != "box #2" || re.KeyVersion != 2 {
-		t.Fatalf("re-keying a machine whose alias has a '#': %+v %v", re, err)
-	}
-	evs, _ = db.AuditEvents(ctx, audit.MachineKeyReplaced)
-	if len(evs) != 1 || evs[0].Alias != "" {
-		t.Fatalf("machine.key_replaced for an alias with a '#': %+v", evs)
-	}
 	if changed, err := db.RenameMachine(ctx, ms[1].ID, tenant, "box 2b", now, audit.Event{Type: audit.MachineRenamed}); err != nil || !changed {
 		t.Fatalf("renaming a machine whose alias has a '#': %v %v", changed, err)
 	}

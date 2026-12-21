@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,6 +28,7 @@ import (
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -316,16 +317,21 @@ func TestInterruptAtAQuestion(t *testing.T) {
 	}
 }
 
+// A control plane with an honest browser behind it: the browser holds the secret it got from
+// secret, which reads a line's token or the link the terminal showed.
 type fakeEnrollCP struct {
+	t         *testing.T
 	srv       *httptest.Server
 	mu        sync.Mutex
-	decisions []string
 	started   int
+	confirmed int
+	start     *wire.EnrollmentStartRequest
+	secret    func() (protocol.LinkSecret, bool)
 }
 
 func newFakeEnrollCP(t *testing.T) *fakeEnrollCP {
 	t.Helper()
-	f := &fakeEnrollCP{}
+	f := &fakeEnrollCP{t: t}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, code int, v any) {
 		b, err := wire.Encode(wire.ChanHTTP, v)
@@ -335,38 +341,51 @@ func newFakeEnrollCP(t *testing.T) *fakeEnrollCP {
 		w.WriteHeader(code)
 		_, _ = w.Write(b)
 	}
+	problem := func(w http.ResponseWriter, code string) {
+		p, _ := wire.NewProblem(code)
+		write(w, p.Status, p)
+	}
 	mux.HandleFunc("POST /v1/enrollments", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		v, err := wire.Decode(wire.ChanHTTP, "enrollment.start.request", body)
+		if err != nil {
+			problem(w, "bad_request")
+			return
+		}
 		f.mu.Lock()
 		f.started++
+		f.start = v.(*wire.EnrollmentStartRequest)
 		f.mu.Unlock()
 		write(w, http.StatusCreated, wire.EnrollmentStartResponse{
 			EnrollmentID: "enr_1", DeviceCode: protocol.EncodeBase64URL(make([]byte, 32)),
-			UserCode: "BCDFGHJK", VerificationURI: f.srv.URL + "/enroll",
 			EnrollChallenge: protocol.EncodeBase64URL(make([]byte, 32)), ExpiresIn: 600, Interval: 1,
 		})
 	})
-	mux.HandleFunc("POST /v1/enrollments/exchange", func(w http.ResponseWriter, r *http.Request) {
-		write(w, http.StatusOK, wire.EnrollmentExchangeResponse{
-			EnrollmentID: "enr_1",
-			Approver:     wire.Approver{Name: "A", Email: "a@example.com", EmailVerified: true, Issuer: "https://accounts.google.com"},
-			Tenant:       wire.Tenant{ID: "t1", Name: "T"}, OwnerUserID: "u1",
-		})
-	})
-	mux.HandleFunc("POST /v1/enrollments/confirm", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Decision string `json:"decision"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	mux.HandleFunc("POST /v1/enrollments/reply", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.decisions = append(f.decisions, req.Decision)
+		start, secret := f.start, f.secret
 		f.mu.Unlock()
-		if req.Decision != protocol.DecisionAccept {
-			w.WriteHeader(http.StatusNoContent)
+		k, ok := secret()
+		if !ok {
+			problem(w, "authorization_pending")
 			return
 		}
+		pub, _ := protocol.DecodeBase64URL(start.DevicePub)
+		keys := append(append([]byte(nil), pub...), 0, 0, 0, 0, 0, 0)
+		d := devicetest.New()
+		rep, err := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, protocol.LinkEnrol{MachineID: "m1", KeyVersion: 1, Owner: "u1", Tenant: "t1"})
+		if err != nil {
+			t.Error(err)
+		}
+		write(w, http.StatusOK, wire.LinkReplyResponse{MAC: protocol.EncodeBase64URL(rep.MAC), Sealed: protocol.EncodeBase64URL(rep.Sealed)})
+	})
+	mux.HandleFunc("POST /v1/enrollments/confirm", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.confirmed++
+		f.mu.Unlock()
 		anchor, _, _ := ed25519.GenerateKey(rand.Reader)
 		write(w, http.StatusOK, wire.EnrollmentConfirmResponse{
-			MachineID: "m1", KeyVersion: 1,
+			MachineID: "m1", KeyVersion: 1, Account: "a@example.com",
 			Owner:           wire.Principal{Iss: f.srv.URL, Sub: "u1", Ten: "t1"},
 			ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
 			PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
@@ -382,31 +401,48 @@ func newFakeEnrollCP(t *testing.T) *fakeEnrollCP {
 	return f
 }
 
-func (f *fakeEnrollCP) got() ([]string, int) {
+// The browser that made a line.
+func (f *fakeEnrollCP) line() string {
+	var rid, s [16]byte
+	_, _ = rand.Read(rid[:])
+	_, _ = rand.Read(s[:])
+	f.secret = func() (protocol.LinkSecret, bool) { k, err := protocol.NewLinkSecret(rid, s); return k, err == nil }
+	return protocol.LinkToken(rid, s)
+}
+
+// The browser that opens the link the screen shows.
+var shownLink = regexp.MustCompile(`/add#k=([A-Za-z0-9_-]{43})`)
+
+func (f *fakeEnrollCP) fromScreen(screen func() string) {
+	f.secret = func() (protocol.LinkSecret, bool) {
+		m := shownLink.FindStringSubmatch(screen())
+		if m == nil {
+			return protocol.LinkSecret{}, false
+		}
+		raw, _ := protocol.DecodeBase64URL(m[1])
+		k, err := protocol.NewShownLinkSecret([16]byte(raw[:16]), [16]byte(raw[16:]))
+		return k, err == nil
+	}
+}
+
+func (f *fakeEnrollCP) got() (started, confirmed int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.decisions...), f.started
+	return f.started, f.confirmed
 }
 
 // The returned function is what the terminal showed so far.
-func person(t *testing.T, master *os.File, answer string) func() string {
+func screenOf(t *testing.T, master *os.File) func() string {
 	t.Helper()
 	var seen bytes.Buffer
 	var mu sync.Mutex
 	go func() {
 		buf := make([]byte, 4096)
-		asked := false
 		for {
 			n, err := master.Read(buf)
 			mu.Lock()
 			seen.Write(buf[:n])
-			now := strings.Contains(seen.String(), "Type yes to give this account control")
 			mu.Unlock()
-			if now && !asked {
-				asked = true
-				time.Sleep(100 * time.Millisecond)
-				_, _ = master.Write([]byte(answer + "\n"))
-			}
 			if err != nil {
 				return
 			}
@@ -429,40 +465,83 @@ func lemEnrollOn(t *testing.T, stdin io.Reader, openTTY func() (*os.File, error)
 	return code, out.String(), errb.String()
 }
 
-// Under `curl … | sh`, "yes" piped into stdin must never confirm the approver;
-// only the person at the controlling terminal does.
-func TestConsentIsNeverReadFromPipedStdin(t *testing.T) {
+// Under `curl … | sh` the link goes to the controlling terminal and nowhere else: not to the
+// output a log or a pipe may keep.
+func TestTheLinkGoesOnlyToTheTerminal(t *testing.T) {
 	path := stateHome(t)
 	cp := newFakeEnrollCP(t)
 	master, tty := newPTY(t)
-	person(t, master, "no")
-	code, out, stderr := lemEnrollOn(t, strings.NewReader("yes\nyes\nyes\n"), func() (*os.File, error) { return tty, nil }, "--cp", cp.srv.URL)
-	dec, _ := cp.got()
-	if code != 1 || len(dec) != 1 || dec[0] != protocol.DecisionReject {
-		t.Fatalf("piped yes answered the consent: exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	cp.fromScreen(screenOf(t, master))
+	code, out, stderr := lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return tty, nil }, "--cp", cp.srv.URL)
+	if _, confirmed := cp.got(); code != 0 || confirmed != 1 || !cp.start.Shown {
+		t.Fatalf("exit %d, %d confirms\n%s\n%s", code, confirmed, out, stderr)
 	}
-	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err == nil {
-		t.Fatal("enrolled though the person typed no")
+	if strings.Contains(out+stderr, "#k=") {
+		t.Fatalf("the link left the terminal:\n%s\n%s", out, stderr)
 	}
-
-	path = stateHome(t)
-	cp = newFakeEnrollCP(t)
-	master, tty = newPTY(t)
-	screen := person(t, master, "yes")
-	code, out, stderr = lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return tty, nil }, "--cp", cp.srv.URL)
-	dec, _ = cp.got()
-	if code != 0 || len(dec) != 1 || dec[0] != protocol.DecisionAccept {
-		t.Fatalf("yes on the terminal: exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	if !strings.Contains(out, "Added to Lem by Firefox on Linux (") || !strings.Contains(out, "account a@example.com, as the service reports it.") ||
+		!strings.Contains(out, "lem uninstall --purge-state") {
+		t.Fatalf("who added it: %q", out)
 	}
 	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err != nil {
 		t.Fatal("not enrolled")
 	}
-	time.Sleep(50 * time.Millisecond)
-	if !strings.Contains(screen(), "a@example.com") {
-		t.Fatal("the approver was not shown on the terminal the answer came from")
-	}
 	if !strings.Contains(out, "curl -fsSL https://lem.gg/install.sh | sh") {
 		t.Fatalf("after enrolling an uninstalled machine: %q", out)
+	}
+}
+
+// With no terminal and no line, nothing starts and nothing is printed but the way on.
+func TestWithoutATerminalALinkIsNotShown(t *testing.T) {
+	for name, open := range map[string]func(t *testing.T) func() (*os.File, error){
+		"no /dev/tty": func(*testing.T) func() (*os.File, error) {
+			return func() (*os.File, error) { return nil, errors.New("ENXIO") }
+		},
+		"a file in its place": func(t *testing.T) func() (*os.File, error) {
+			f, err := os.CreateTemp(t.TempDir(), "tty")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() (*os.File, error) { return f, nil }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := stateHome(t)
+			cp := newFakeEnrollCP(t)
+			code, out, stderr := lemEnrollOn(t, strings.NewReader(""), open(t), "--cp", cp.srv.URL)
+			if started, _ := cp.got(); code != exitEnrollPending || started != 0 || !strings.Contains(stderr, "run lem enroll in a terminal") {
+				t.Fatalf("exit %d, %d starts\n%s\n%s", code, started, out, stderr)
+			}
+			if strings.Contains(out+stderr, "#k=") {
+				t.Fatal("a link was printed")
+			}
+			if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
+				t.Fatal("a key was made")
+			}
+		})
+	}
+}
+
+// A line's token needs no terminal, and comes in the environment: as an argument it would be in
+// every process listing while the enrollment waits, so an argument is refused before anything starts.
+func TestALineNeedsNoTerminal(t *testing.T) {
+	path := stateHome(t)
+	cp := newFakeEnrollCP(t)
+	tok := cp.line()
+	noTTY := func() (*os.File, error) { return nil, errors.New("ENXIO") }
+	if code, _, stderr := lemEnrollOn(t, strings.NewReader(""), noTTY, "--cp", cp.srv.URL, tok); code != 2 || !strings.Contains(stderr, "LEM_TOKEN") {
+		t.Fatalf("a token as an argument: exit %d %q", code, stderr)
+	}
+	if started, _ := cp.got(); started != 0 {
+		t.Fatal("started with a token from the arguments")
+	}
+	t.Setenv(tokenEnv, tok)
+	code, out, stderr := lemEnrollOn(t, strings.NewReader(""), noTTY, "--cp", cp.srv.URL)
+	if code != 0 || cp.start.Shown || !strings.Contains(out, "Added to Lem by Firefox on Linux (") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(path, "enrollment.json")); err != nil {
+		t.Fatal("not enrolled")
 	}
 }
 
@@ -479,9 +558,8 @@ func TestEnrollUsesTheKeptControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	enrollIt := func() (int, string, string) {
-		master, tty := newPTY(t)
-		person(t, master, "yes")
-		return lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return tty, nil })
+		t.Setenv(tokenEnv, cp.line())
+		return lemEnrollOn(t, strings.NewReader(""), func() (*os.File, error) { return nil, errors.New("ENXIO") })
 	}
 	if code, out, stderr := enrollIt(); code != 1 || !strings.Contains(stderr, "--cp") || strings.Contains(out, "Enrolling") {
 		t.Fatalf("unreadable: exit %d\n%s\n%s", code, out, stderr)
@@ -493,33 +571,11 @@ func TestEnrollUsesTheKeptControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, stderr := enrollIt()
-	if dec, _ := cp.got(); code != 0 || len(dec) != 1 || !strings.Contains(out, "Enrolling this machine to "+cp.srv.URL+", kept from before it was removed") {
-		t.Fatalf("exit %d, decisions %v\n%s\n%s", code, dec, out, stderr)
+	if _, confirmed := cp.got(); code != 0 || confirmed != 1 || !strings.Contains(out, "Enrolling this machine to "+cp.srv.URL+", kept from before it was removed") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
 	}
 	if _, err := os.Lstat(kept); err == nil {
 		t.Fatal("still kept once enrolled: a later enrollment would go there")
-	}
-}
-
-func TestConsentNeedsATerminalOrTheExpectFlags(t *testing.T) {
-	path := stateHome(t)
-	cp := newFakeEnrollCP(t)
-	code, _, stderr := lemEnrollOn(t, strings.NewReader("yes\n"), func() (*os.File, error) { return nil, errors.New("ENXIO") }, "--cp", cp.srv.URL)
-	if _, started := cp.got(); code != 2 || started != 0 || !strings.Contains(stderr, "--expect-issuer and --expect-account") {
-		t.Fatalf("enrollment started without a terminal: exit %d, %d starts, %q", code, started, stderr)
-	}
-	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
-		t.Fatal("a key was made without a terminal")
-	}
-	f, err := os.CreateTemp(t.TempDir(), "tty")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString("yes\n"); err != nil {
-		t.Fatal(err)
-	}
-	if code, _, _ := lemEnrollOn(t, strings.NewReader("yes\n"), func() (*os.File, error) { return f, nil }, "--cp", cp.srv.URL); code != 2 {
-		t.Fatalf("a file as /dev/tty answered: exit %d", code)
 	}
 }
 

@@ -4,10 +4,11 @@
 // The run's last phase: it removes machine b. Exit status 3 is the one
 // lem-engine.service does not restart.
 
+import { randomBytes } from 'node:crypto';
 import { test, expect } from '../lib/fixtures.ts';
 import {
   accountMenu,
-  D, ENROLL_SESSION, MACHINES, ask, createTerminal, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
+  D, ENROLL_SESSION, MACHINES, ask, createTerminal, handLine, holdSignaling, log, machineId, machines, me, open, permitRequests, resourceFrame, sessionCookie,
   signIn, tab, typeIn,
 } from '../lib/lem.ts';
 
@@ -73,36 +74,34 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   await expect(accountMenu(mpage)).toBeVisible();
   await expect(dismissed, 'the dismissed banner came back on a reload').toHaveCount(0);
   expect((await me(mpage)).notices ?? []).toEqual([]);
-  const CODE = /and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})/;
-  const before = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
   await ask('reenrol b-engine', 180_000);
-  // lem enroll rewrites the log: wait for a code that is not the first one.
-  await expect.poll(() => CODE.exec(log('b-enroll.log'))?.[1] ?? before, { timeout: 60_000 }).not.toBe(before);
-  const code = CODE.exec(log('b-enroll.log'))?.[1] ?? '';
 
   // The enroll phase's session is past the re-authentication window by now
-  // (the harness shortens it to 1 minute), so the CP refuses until a round
-  // trip, which rotates the cookie and keeps the session.
+  // (the harness shortens it to 1 minute), so the CP refuses a line until a
+  // round trip, which rotates the cookie and keeps the session.
   const staleCtx = await browser.newContext({ storageState: ENROLL_SESSION });
   const sp = await staleCtx.newPage();
   await sp.goto(D);
   const fresh = async () => ((await (await sp.request.get(`${D}/v1/me`)).json()) as { step_up_fresh: boolean }).step_up_fresh;
   await expect.poll(fresh, { timeout: 2 * 60_000, intervals: [5_000] }).toBe(false);
   const staleMe = await me(sp);
-  const refused = await sp.request.post(`${D}/v1/enrollments/approve`, {
+  const refused = await sp.request.post(`${D}/v1/links`, {
     headers: { Origin: D, 'Lem-User': staleMe.user.id },
-    data: { user_code: 'BCDFGHJK', enrollment_id: 'enr_00000000000000000000000000', tenant_id: staleMe.tenant.id, alias: 'x' },
+    data: { rid: randomBytes(16).toString('base64url'), enrol: true },
   });
-  expect(refused.status(), 'an approval past the window was not refused').toBe(401);
+  expect(refused.status(), 'a line past the window was not refused').toBe(401);
   expect(((await refused.json()) as { code: string }).code).toBe('reauth_required');
-  await sp.goto(`${D}/enroll`);
-  const confirmIt = sp.getByRole('link', { name: 'Confirm it is you' });
-  await expect(confirmIt).toBeVisible();
-  await expect(sp.getByLabel('Code'), 'the approval page offered a code past the window').toHaveCount(0);
+  await sp.goto(`${D}/machines`);
+  await sp.getByRole('button', { name: 'Add machine' }).first().click();
+  const dialog = sp.getByRole('dialog', { name: 'Add machine' });
+  await expect(dialog.getByText('Adding a machine needs a recent sign-in.')).toBeVisible();
+  await expect(dialog.locator('code', { hasText: 'lem1_' }), 'the dialog showed a line past the window').toHaveCount(0);
   const cookieBefore = await sessionCookie(staleCtx);
-  await confirmIt.click();
+  await dialog.getByRole('link', { name: "Confirm it's you" }).click();
   await sp.locator('button[data-sub="alice"]').click();
-  await expect(sp).toHaveURL(`${D}/enroll`);
+  // Back from the round trip, the dialog opens again with a line.
+  const line = dialog.locator('code', { hasText: 'lem1_' });
+  await expect(line).toBeVisible();
   expect(await fresh(), 'fresh after the round trip').toBe(true);
   expect(await sessionCookie(staleCtx), 'the re-authentication did not rotate the cookie').not.toBe(cookieBefore);
   expect((await me(sp)).session_id, 'the re-authentication kept the session').toBe(staleMe.session_id);
@@ -110,11 +109,10 @@ test('the owner removes a machine with a live terminal; the host stops, and enro
   expect((await oldCookie.get(`${D}/v1/me`)).status(), 'the cookie from before the round trip still works').toBe(401);
   await oldCookie.dispose();
 
-  await sp.getByLabel('Code').fill(code);
-  await sp.getByRole('button', { name: 'Continue' }).click();
-  await sp.getByLabel('Name it').fill(MACHINES.b);
-  await sp.getByRole('button', { name: 'Approve' }).click();
-  await expect.poll(() => log('b-enroll.log'), { timeout: 60_000 }).toContain('Enrolled as machine');
+  const token = /lem1_[A-Za-z0-9_-]{43}/.exec((await line.textContent()) ?? '')?.[0] ?? '';
+  await handLine('b', token);
+  await expect(dialog.getByText('Added to your machines')).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => log('b-enroll.log'), { timeout: 60_000 }).toContain('Added to Lem by');
   await expect
     .poll(async () => (await machines(page)).filter((m) => m.alias === MACHINES.b && m.status === 'active' && m.online).map((m) => m.machine_id), { timeout: 90_000 })
     .toHaveLength(1);

@@ -25,9 +25,10 @@
 #               format-change consent and the rollback floor, the terminal
 #               surviving it all
 #   uninstall   canaries survive; nothing of Lem is left; linger as it was
-#   one command curl | sh at a terminal enrols in the same run (consent on
-#               /dev/tty); without a terminal it stops with exit 3 and the
-#               command that finishes it; consent never from piped stdin
+#   one command a line from Add machine enrols in one run with no terminal
+#               and leaves its token nowhere; the bare line at a terminal
+#               shows a link and QR code there only; without one it stops
+#               with exit 3 and the command that finishes it
 #   legacy      a machine installed by v0.1.3 (its engine unit still
 #               lem-agent.service): its lem update refuses this
 #               tree's release and changes nothing; install.sh of this
@@ -192,7 +193,7 @@ su -l "$U" -c 'mkdir -p ~/.lem ~/.ssh ~/.config/systemd/user && echo keep >~/.le
 case_bootstrap() {
 # ==== bootstrap: install.sh against hostile downloads =======================================
 echo "==> bootstrap"
-mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl" "$TOOLS/wget2"
+mkdir -p "$TOOLS/nossl" "$TOOLS/fips" "$TOOLS/wget" "$TOOLS/okssl" "$TOOLS/wget2" "$TOOLS/mac"
 printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' >"$TOOLS/nossl/openssl"
 printf '#!/bin/sh\ncase "$1" in version) echo "OpenSSL 3.0.13 30 Jan 2024 (FIPS)";; dgst) echo "dgst: unsupported:blake2b512 (FIPS)" >&2; exit 1;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/fips/openssl"
 printf '#!/bin/sh\ncase "$1" in pkeyutl) exit 0;; *) exec /usr/bin/openssl "$@";; esac\n' >"$TOOLS/okssl/openssl"
@@ -200,8 +201,19 @@ chmod 0755 "$TOOLS/nossl/openssl" "$TOOLS/fips/openssl" "$TOOLS/okssl/openssl"
 # A PATH holding exactly install.sh's tools (no minisign; curl or wget as each case needs) for
 # the restricted cases.
 for t in sh bash id uname grep sed tr sha256sum tar gzip od dd awk mkdir rmdir rm cp chmod cut wc cat env head base64 stat sort systemctl; do
-  p="$(command -v "$t")" && for d in nossl fips wget okssl wget2; do ln -sf "$p" "$TOOLS/$d/$t"; done
+  p="$(command -v "$t")" && for d in nossl fips wget okssl wget2 mac; do ln -sf "$p" "$TOOLS/$d/$t"; done
 done
+# An Apple silicon Mac on macOS 15 with a GUI session, LibreSSL's openssl, and
+# neither tmux nor minisign.
+# Removed first: writing through the links above would rewrite the real tools.
+rm -f "$TOOLS/mac/uname" "$TOOLS/mac/sysctl" "$TOOLS/mac/sw_vers" "$TOOLS/mac/launchctl" "$TOOLS/mac/openssl"
+printf '#!/bin/sh\ncase "$1" in -m) echo arm64;; *) echo Darwin;; esac\n' >"$TOOLS/mac/uname"
+printf '#!/bin/sh\necho 0\n' >"$TOOLS/mac/sysctl"
+printf '#!/bin/sh\necho 15.1\n' >"$TOOLS/mac/sw_vers"
+printf '#!/bin/sh\nexit 0\n' >"$TOOLS/mac/launchctl"
+printf '#!/bin/sh\necho "LibreSSL 3.3.6"\n' >"$TOOLS/mac/openssl"
+ln -sf "$(command -v curl)" "$TOOLS/mac/curl"
+chmod 0755 "$TOOLS/mac/uname" "$TOOLS/mac/sysctl" "$TOOLS/mac/sw_vers" "$TOOLS/mac/launchctl" "$TOOLS/mac/openssl"
 ln -sf "$(command -v wget)" "$TOOLS/wget/wget"
 ln -sf "$(command -v curl)" "$TOOLS/nossl/curl"
 ln -sf "$(command -v curl)" "$TOOLS/fips/curl"
@@ -241,6 +253,9 @@ hostile "a release candidate where no version was asked for" h-candidate "holds 
 # Named, the same candidate gets past that refusal (this directory holds no tarball of it).
 hostile "... and the candidate asked for by version is looked for" h-candidate "has no single lem_0.2.0-rc.1_linux_" LEM_VERSION=v0.2.0-rc.1
 hostile "no OpenSSL 3 and no minisign" v0.1.0 "OpenSSL 3.0 or later is required, this is: OpenSSL 1.1.1w  11 Sep 2023, and minisign is not installed" PATH="$TOOLS/nossl"
+# Its one prerequisite is named before any download, and tmux is not asked for: Lem runs no tmux.
+hostile "a Mac without minisign: it names it, before any download" v0.1.0 "Lem on macOS needs minisign from Homebrew: brew install minisign" PATH="$TOOLS/mac"
+check "install.sh on a Mac asks for no tmux" bash -c '! grep -q tmux "$1"' _ "$OUT"
 hostile "OpenSSL in FIPS mode (no BLAKE2b)" v0.1.0 "FIPS mode has no BLAKE2b" PATH="$TOOLS/fips"
 hostile "the wget path: the tampered tarball" h-tampered "does not have the signed SHA-256" PATH="$TOOLS/wget"
 hostile "an http:// mirror" v0.1.0 "LEM_DOWNLOAD_URL must be an https:// URL" LEM_DOWNLOAD_URL=http://127.0.0.1:8443/v0.1.0
@@ -830,7 +845,6 @@ systemctl stop lemt-session >/dev/null 2>&1 || true
 # it, in order, as a person answers what is asked. The terminal's output
 # goes to OUT; the status is CMD's (killed after 240 s: an unanswered
 # question shows as that).
-CONSENT='Type yes to give this account control of this machine through'
 # The linger question's tail (its head has an apostrophe, which the
 # checks' quoting cannot hold): it ends in [Y/n], Enter is yes.
 LINGER='Recommended for servers (runs loginctl enable-linger) [Y/n]'
@@ -873,86 +887,139 @@ on_tty() {
   return "$rc"
 }
 
-# The one-command install: `curl … | sh` at a
-# terminal enrols through /dev/tty in the same run; without a terminal it
-# stops with one command that, pasted, finishes it. Against the harness's
-# control plane (the fixture server, which approves every enrollment and
-# logs the device's decision). The machine is unenrolled for it: the
-# fixture's enrollment is moved aside.
+# The one-command install, against the harness's control plane: the fixture
+# server, with a browser behind it that answers a machine once it holds the
+# line or the link (lem-installer-fixture line, or the link this harness
+# reads off the terminal), and that logs every request it is sent. The
+# machine is unenrolled for it: the fixture's enrollment is moved aside.
+#   a line   (Add machine's): no terminal needed; enrols with no question,
+#            names who added it; the token is in no argument lem install
+#            gets, no file, nothing printed, nothing the control plane is
+#            sent; used once; on an enrolled machine, an update only
+#   the bare line  at a terminal: the link and its QR code on the terminal,
+#            under the warning; without one: nothing shown, exit 3, the
+#            command that finishes it
 case_onecommand() {
-  echo "==> one command: curl | sh at a terminal, and without one"
-  local cpo=https://localhost:8443 piped resume
-  piped="cat $REL/install.sh | env LEM_DOWNLOAD_URL=$URL/v0.1.0 sh -s -- --cp $cpo"
+  echo "==> one command: a line, the bare line at a terminal, and without one"
+  local cpo=https://localhost:8443 bare line tok resume rc
+  local warn='Open this yourself: whoever opens it gets this machine.'
+  bare="cat $REL/install.sh | env LEM_DOWNLOAD_URL=$URL/v0.1.0 sh -s -- --cp $cpo"
   mv "$H/.local/state/lem" "$H/.local/state/lem.fixture"
-  decisions() { grep -c "enroll decision $1" "$LOG"; }
-  local acc0 rej0
-  acc0="$(decisions accept)"
-  rej0="$(decisions reject)"
+  accepted() { grep -c 'enroll decision accept' "$LOG"; }
+  starts() { grep -c 'enroll start shown' "$LOG"; }
+  # The secret in every form it could leak in (base64url, base64, hex; of the secret and of
+  # the token's bytes), nowhere in all the control plane saw and logged.
+  unseen() { # TOKEN-OR-LINK
+    local f fs
+    fs="$(lem-installer-fixture forms "$1")" && [ "$(wc -l <<<"$fs")" = 6 ] || return 1
+    # The log does hold what was sent: the rid goes in every start.
+    grep -F 'enroll request' "$LOG" | grep -qF '"rid"' || return 1
+    for f in $fs; do
+      if grep -qiF -- "$f" "$LOG"; then return 1; fi
+    done
+  }
+  # The person opens the link the terminal shows, in a browser of theirs.
+  opens_link() {
+    ( for _ in $(seq 1 480); do
+        l="$(sed 's/\x1b\[[0-9;]*m//g' "$OUT" | grep -ao 'https://[^ ]*/add#k=[A-Za-z0-9_-]*' | head -n 1)"
+        if [ -n "$l" ]; then printf '%s\n' "$l" >/var/tmp/lemt-browser; printf '%s\n' "$l" >/var/tmp/lemt-link; exit 0; fi
+        sleep 0.5
+      done ) &
+  }
+  rm -f /var/tmp/lemt-browser /var/tmp/lemt-link
+  local acc0 st0
+  acc0="$(accepted)"
+  st0="$(starts)"
 
-  # (b) No terminal at all (setsid: no controlling terminal; as CI or ssh
-  # without -t): installed, one step left, exit 3, the command printed.
-  setsid -w su -l "$U" -c "$piped" </dev/null >"$OUT" 2>&1
-  local rc=$?
+  # (1) The bare line with no terminal (setsid: as CI, or ssh without -t):
+  # installed, nothing shown, exit 3, the command that finishes it.
+  setsid -w su -l "$U" -c "$bare" </dev/null >"$OUT" 2>&1
+  rc=$?
   resume="$(sed -n 's|^    \(/.*/lem install --from /.*\)$|\1|p' "$OUT" | head -n 1)"
-  check "one command: without a terminal, installed and waiting, exit 3, not a failure (rc $rc)" bash -c \
-    "test $rc = 3 && grep -qF 'Lem is installed. One step is left' $OUT && grep -qF 'one step is left, the command printed above' $OUT && ! grep -q 'failed (status' $OUT"
+  check "one command: the bare line without a terminal: installed and waiting, exit 3, no link (rc $rc)" bash -c \
+    "test $rc = 3 && grep -qF 'Lem is installed. One step is left' $OUT && grep -qF 'one step is left, the command printed above' $OUT && ! grep -q '#k=' $OUT && test \"\$(grep -c 'enroll start shown' $LOG)\" = $st0"
   check "one command: ... the engine is not started before enrollment" test "$(show lem-engine.service ActiveState)" != active
   check "one command: ... the printed command is absolute, names this staging directory and the --cp ($resume)" bash -c '
     case "$1" in "$2/current/lem install --from $2/.staging-"*" --cp $3") d="${1#* --from }"; test -d "${d%% --cp *}" ;; *) false ;; esac' _ "$resume" "$LIB" "$cpo"
-
-  # no terminal: "yes" on stdin never answers; enrollment does not
-  # start without --expect-issuer and --expect-account.
-  local starts0
-  starts0="$(grep -c 'enroll start' "$LOG")"
-  printf 'yes\n' | setsid -w su -l "$U" -c "$LIB/current/lem enroll --cp $cpo" >"$OUT" 2>&1
+  setsid -w su -l "$U" -c "$LIB/current/lem enroll --cp $cpo" </dev/null >"$OUT" 2>&1
   rc=$?
-  check "one command: no terminal, yes piped into lem enroll: refused before any request (rc $rc)" bash -c \
-    "test $rc = 2 && test \"\$(grep -c 'enroll start' $LOG)\" = $starts0 && test ! -e $H/.local/state/lem/enrollment.json"
+  check "one command: lem enroll without a terminal: exit 3, run it in a terminal, nothing started (rc $rc)" bash -c \
+    "test $rc = 3 && grep -qF 'run lem enroll in a terminal' $OUT && test \"\$(grep -c 'enroll start shown' $LOG)\" = $st0 && test ! -e $H/.local/state/lem/enrollment.json"
 
-  # a terminal and piped stdin: the answer comes from the terminal
-  # only. "yes" piped in, "no" typed: rejected, not enrolled.
-  on_tty "printf 'yes\\nyes\\n' | $LIB/current/lem enroll --cp $cpo" "$CONSENT" no
-  rc=$?
-  check "one command: yes piped, no typed at the terminal: rejected, not enrolled (rc $rc)" bash -c \
-    "test $rc != 0 && test \"\$(grep -c 'enroll decision reject' $LOG)\" = $((rej0 + 1)) && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $acc0 && test ! -e $H/.local/state/lem/enrollment.json"
-
-  # (c) The printed command, pasted verbatim at a terminal: enrols (yes
-  # typed), starts the engine, asks about linger (answered no here),
-  # finishes the install.
-  if [ -n "$resume" ] && on_tty "$resume" "$CONSENT" yes "$LINGER" n; then
-    ok "one command: the printed command, pasted at a terminal, finishes the install"
+  # (2) The printed command at a terminal: the link and its QR code, there
+  # only; the person opens it; enrolled; the linger question after.
+  opens_link
+  if [ -n "$resume" ] && on_tty "$resume" "$LINGER" n; then
+    ok "one command: the printed command at a terminal shows a link, and opening it finishes the install"
   else
-    bad "one command: the printed command, pasted at a terminal, finishes the install"
-    dump 30
+    bad "one command: the printed command at a terminal shows a link, and opening it finishes the install"
+    dump 40
   fi
-  check "one command: ... enrolled to the harness control plane, accepted on the terminal, engine running 0.1.0" bash -c \
-    "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
+  check "one command: ... the warning, the link and a QR code on the terminal" bash -c \
+    "grep -qF '$warn' $OUT && grep -q '/add#k=' $OUT && grep -q '▀\|▄\|█' $OUT"
+  check "one command: ... who added it and how to undo it" bash -c \
+    "grep -qF 'Added to Lem by Firefox on Linux (' $OUT && grep -qF 'account person@lem-installer-test.invalid, as the service reports it.' $OUT && grep -qF 'lem uninstall --purge-state' $OUT"
+  check "one command: ... the link's secret reached the control plane in no form" unseen "$(cat /var/tmp/lemt-link 2>/dev/null)"
+  check "one command: ... enrolled and pinned, engine running 0.1.0" bash -c \
+    "grep -q '\"cp_origin\": *\"$cpo\"' $H/.local/state/lem/enrollment.json && test -s $H/.local/state/lem/trust.json && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 1))"
   check "one command: ... the engine runs 0.1.0" engine_on 0.1.0
-  check "one command: ... the linger question came after yes on the same terminal; answered no, linger stays off" bash -c \
+  check "one command: ... the linger question came after; answered no, linger stays off" bash -c \
     "grep -qF '$LINGER' $OUT && grep -qF 'Linger left off' $OUT && test ! -e /var/lib/systemd/linger/$U"
   check "one command: ... the staging directory is gone" bash -c "! ls -d $LIB/.staging-* >/dev/null 2>&1"
 
-  # (a) curl | sh at a terminal: stdin is the script, the controlling
-  # terminal is the person's: everything in one run. The linger question
-  # is answered with Enter alone: its default is yes (the usual install
-  # is over SSH on a server, which must stay up after logout).
+  # (3) A line from Add machine, with no terminal at all: enrolled in one
+  # run, no question; the token nowhere it could stay.
   as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
-  mv "$H/.local/state/lem" "$H/.local/state/lem.resumed"
-  if on_tty "$piped" "$CONSENT" yes "$LINGER" ""; then
-    ok "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
-  else
-    bad "one command: curl | sh at a terminal installs, enrols and starts Lem in one run"
-    dump 40
-  fi
-  check "one command: ... the code and the approver were shown on the terminal, and it says Lem is running" bash -c \
-    "grep -q 'BCDF-GHJK\|BCDFGHJK' $OUT && grep -qF 'approver@lem-installer-test.invalid' $OUT && grep -qF 'Lem 0.1.0 is installed and running' $OUT"
-  check "one command: ... accepted once more, engine running" bash -c \
-    "test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2))"
+  mv "$H/.local/state/lem" "$H/.local/state/lem.shown"
+  tok="$(lem-installer-fixture line)"
+  line="cat $REL/install.sh | env LEM_DOWNLOAD_URL=$URL/v0.1.0 sh -s -- --cp $cpo $tok"
+  setsid -w su -l "$U" -c "$line" </dev/null >"$OUT" 2>&1
+  rc=$?
+  check "one command: a line without a terminal installs, enrols and starts Lem in one run (rc $rc)" bash -c \
+    "test $rc = 0 && grep -qF 'Added to Lem by Firefox on Linux (' $OUT && test \"\$(grep -c 'enroll decision accept' $LOG)\" = $((acc0 + 2)) && test -s $H/.local/state/lem/trust.json"
   check "one command: ... the engine runs 0.1.0" engine_on 0.1.0
-  check "one command: ... the linger question, answered with Enter: linger on, recorded as Lem's" bash -c \
-    "grep -qF '$LINGER' $OUT && test -e /var/lib/systemd/linger/$U && grep -q '\"linger_enabled_by_lem\": true' $LIB/install.json"
-  check "one command: ... the consent question names the control plane" bash -c "grep -qF '$CONSENT $cpo:' $OUT"
-  as_user "$LIB/0.1.0/lem" uninstall --yes --disable-linger || { bad "one command: the last uninstall"; dump 20; }
+  check "one command: ... the token is in nothing printed and no file of the user's" bash -c \
+    "! grep -qF '$tok' $OUT && ! grep -rqF '$tok' $H/.local $H/.config 2>/dev/null"
+  check "one command: ... the token's secret reached the control plane in no form" unseen "$tok"
+  check "one command: ... lem install got the token in no argument" bash -c "! grep -F 'running ' $OUT | grep -qF '$tok'"
+  # The engine is started by lem install, which read the token and removed it from its own
+  # environment: neither the engine's environment nor its unit holds it.
+  local epid
+  epid="$(show lem-engine.service MainPID)"
+  check "one command: ... the engine's environment and unit hold no token (pid $epid)" bash -c "
+    test \"\${1:-0}\" -gt 1 && runuser -u $U -- cat /proc/\$1/environ | tr '\\0' '\\n' >/tmp/lemt-environ &&
+      grep -q '^HOME=' /tmp/lemt-environ && ! grep -qF -- '$tok' /tmp/lemt-environ && ! grep -q '^LEM_TOKEN=' /tmp/lemt-environ &&
+      u=\$(su -l $U -c 'systemctl --user show lem-engine.service --property=FragmentPath --value') && test -s \"\$u\" && ! grep -qF -- '$tok' \"\$u\"" _ "$epid"
+
+  # (3b) A line run as root, as under sudo sh -s -- ... token: refused before anything is
+  # downloaded or started; no enrollment began, the token was not spent.
+  local rtok reqs0
+  rtok="$(lem-installer-fixture line)"
+  reqs0="$(grep -c 'enroll request' "$LOG")"
+  cat "$REL/install.sh" | env LEM_DOWNLOAD_URL="$URL/v0.1.0" sh -s -- --cp "$cpo" "$rtok" >"$OUT" 2>&1
+  rc=$?
+  check "one command: a line run as root: refused, no enrollment request, nothing in root's home (rc $rc)" bash -c \
+    "test $rc != 0 && grep -qF 'refusing to run as root' $OUT && test \"\$(grep -c 'enroll request' $LOG)\" = $reqs0 && test ! -e /root/.local/state/lem && test ! -e /root/.local/lib/lem"
+  printf '%s\n' "$tok" >/var/tmp/lemt-browser
+
+  # (4) The same line again on this enrolled machine: an update only,
+  # enrollment and trust untouched, and it says so.
+  local keys0
+  keys0="$(cd "$H/.local/state/lem" && sha256sum enrollment.json trust.json identity.key 2>&1)"
+  setsid -w su -l "$U" -c "$line" </dev/null >"$OUT" 2>&1
+  rc=$?
+  check "one command: a line on an enrolled machine: updated, the line's token not used (rc $rc)" bash -c \
+    "test $rc = 0 && grep -qF 'already in Lem: the line' $OUT && test \"\$(cd $H/.local/state/lem && sha256sum enrollment.json trust.json identity.key 2>&1)\" = '$keys0'"
+
+  # (5) The same line on a machine not enrolled: it was used, and says so.
+  as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: uninstall between the cases"; dump 20; }
+  mv "$H/.local/state/lem" "$H/.local/state/lem.line"
+  setsid -w su -l "$U" -c "$line" </dev/null >"$OUT" 2>&1
+  rc=$?
+  check "one command: a used line: already used, not enrolled (rc $rc)" bash -c \
+    "test $rc = 1 && grep -qF 'this line was already used' $OUT && test ! -e $H/.local/state/lem/enrollment.json"
+  as_user "$LIB/0.1.0/lem" uninstall --yes || { bad "one command: the last uninstall"; dump 20; }
+  rm -f /var/tmp/lemt-browser /var/tmp/lemt-link
 }
 
 # ==== legacy: from v0.1.3, the engine still called the agent ======================================

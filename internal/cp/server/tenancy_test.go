@@ -19,14 +19,8 @@ func TestCrossTenantAccess(t *testing.T) {
 	h := cptest.New(t)
 	alice, aliceTenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 	bob, bobTenant, _ := signedIn(t, h, "idp", cptest.Bob.Subject)
-	c := cptest.Enroll(t, alice, h.NewEngine("192.0.2.1"), nil)
+	cptest.Enroll(t, alice, h.NewEngine("192.0.2.1"))
 
-	probe := h.NewEngine("192.0.2.3").Start()
-	theirs := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": c.MachineID})
-	missing := bob.Approve(probe.UserCode, bobTenant, map[string]string{"replaces_machine_id": "m_01NOSUCHMACHINE0000000000"})
-	if theirs.Status != http.StatusNotFound || theirs.Status != missing.Status || !bytes.Equal(theirs.Body, missing.Body) {
-		t.Fatalf("another tenant's machine %d %q vs missing %d %q", theirs.Status, theirs.Body, missing.Status, missing.Body)
-	}
 	list := cptest.Body[wire.MachineListResponse](t, bob.Do(http.MethodGet, "/v1/machines", nil), "machine.list.response")
 	if len(list.Machines) != 0 {
 		t.Fatalf("Bob sees %v", list.Machines)
@@ -35,13 +29,14 @@ func TestCrossTenantAccess(t *testing.T) {
 		t.Fatalf("Alice sees %v", mine.Machines)
 	}
 
-	s := h.NewEngine("192.0.2.2").Start()
-	into := bob.Approve(s.UserCode, aliceTenant, nil)
-	none := bob.Approve(s.UserCode, "t_01NOSUCHTENANT00000000000", nil)
+	rid, secret, _ := bob.OpenLine()
+	c := h.NewEngine("192.0.2.2").StartLine(rid, secret)
+	into := bob.Claim(c.RID, aliceTenant)
+	none := bob.Claim(c.RID, "t_01NOSUCHTENANT00000000000")
 	if into.Status != http.StatusNotFound || into.Status != none.Status || !bytes.Equal(into.Body, none.Body) {
-		t.Fatalf("approve into Alice's tenant %d %q vs missing %d %q", into.Status, into.Body, none.Status, none.Body)
+		t.Fatalf("claim into Alice's tenant %d %q vs missing %d %q", into.Status, into.Body, none.Status, none.Body)
 	}
-	if resp := bob.Approve(s.UserCode, bobTenant, nil); resp.Status != http.StatusNoContent {
+	if resp := bob.Claim(c.RID, bobTenant); resp.Status != http.StatusOK {
 		t.Fatalf("Bob into his own tenant: %d", resp.Status)
 	}
 }
@@ -69,21 +64,16 @@ func TestNoRawSecretsInTheDatabase(t *testing.T) {
 	preauth := b.Jar[auth.PreauthCookie]
 	b.Callback(b.Authorize(authURL, cptest.Alice.Subject))
 	session := b.Jar[auth.SessionCookie]
-	_, tenant, _ := b.Me()
-	a := h.NewEngine("192.0.2.4")
-	s := a.Start()
-	b.Approve(s.UserCode, tenant, nil)
-	ex := a.Approved(s.DeviceCode)
+	c := cptest.Claimed(t, b, h.NewEngine("192.0.2.4"), nil)
 	var conf struct {
 		ContinuityToken string `json:"continuity_token"`
 	}
-	a.Confirm(s.DeviceCode, protocol.DecisionAccept,
-		cptest.SignConfirm(t, a.Priv, s, a.Pub, protocol.DecisionAccept, ex.Tenant.ID, ex.OwnerUserID)).JSON(t, &conf)
-	code, _ := enrollCode(s.UserCode)
+	_, resp := c.Finish(t)
+	resp.JSON(t, &conf)
 	tok, _ := protocol.DecodeBase64URL(conf.ContinuityToken)
 	secrets := map[string][]byte{
-		"session cookie": []byte(session), "preauth cookie": []byte(preauth), "device code": []byte(s.DeviceCode),
-		"user code": []byte(code), "continuity token": []byte(conf.ContinuityToken), "continuity raw": tok,
+		"session cookie": []byte(session), "preauth cookie": []byte(preauth), "device code": []byte(c.Start.DeviceCode),
+		"rendezvous id": []byte(c.RID), "continuity token": []byte(conf.ContinuityToken), "continuity raw": tok,
 	}
 	for name, v := range secrets {
 		if len(v) == 0 {
@@ -135,14 +125,4 @@ func TestNoRawSecretsInTheDatabase(t *testing.T) {
 		}
 		r.Close()
 	}
-}
-
-func enrollCode(s string) (string, bool) {
-	out := make([]byte, 0, 8)
-	for i := 0; i < len(s); i++ {
-		if s[i] != '-' {
-			out = append(out, s[i])
-		}
-	}
-	return string(out), len(out) == 8
 }

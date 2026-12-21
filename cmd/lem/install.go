@@ -40,7 +40,7 @@ type installDeps struct {
 	host     install.Host
 	clock    install.Clock
 	prompt   install.Prompter
-	enroller func(issuer, account, tenant string) install.Enroller
+	enroller install.Enroller
 	http     *http.Client
 	download string
 	con      *console
@@ -50,7 +50,7 @@ var errTestBinary = errors.New("refusing to drive the real system from a test bi
 
 // Nothing below main reads the environment.
 var envKeys = []string{"HOME", "USER", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
-	"TMUX", "CLAUDE_CONFIG_DIR"}
+	"TMUX", "CLAUDE_CONFIG_DIR", tokenEnv}
 
 func layoutFrom(env map[string]string) install.Layout {
 	l := install.LayoutFrom(env)
@@ -80,20 +80,20 @@ func productionDeps(stdin io.Reader, stdout io.Writer, cmd string) (*installDeps
 	r := execRunner{}
 	con := openConsole(stdin, stdout, ttyOpenerFor(cmd))
 	env := environment()
+	// Read once; the programs this one runs have no use for a line's token.
+	_ = os.Unsetenv(tokenEnv)
 	return &installDeps{
-		env:     env,
-		goos:    installOS,
-		euid:    os.Geteuid(),
-		self:    self,
-		keys:    release.Pinned(),
-		systemd: newSupervisor(r, layoutFrom(env)),
-		runner:  r,
-		host:    newHost(),
-		clock:   install.RealClock{},
-		prompt:  &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: con.interactive, flush: con.flush},
-		enroller: func(issuer, account, tenant string) install.Enroller {
-			return &cliEnroller{con: con, issuer: issuer, account: account, tenant: tenant}
-		},
+		env:      env,
+		goos:     installOS,
+		euid:     os.Geteuid(),
+		self:     self,
+		keys:     release.Pinned(),
+		systemd:  newSupervisor(r, layoutFrom(env)),
+		runner:   r,
+		host:     newHost(),
+		clock:    install.RealClock{},
+		prompt:   &termPrompter{in: bufio.NewReader(con.in), out: con.out, interactive: con.interactive, flush: con.flush},
+		enroller: &cliEnroller{con: con, out: stdout},
 		http:     releaseClient(),
 		download: os.Getenv("LEM_DOWNLOAD_URL"),
 		con:      con,
@@ -196,37 +196,36 @@ func (p *termPrompter) ask(q string) (string, bool, error) {
 }
 
 type cliEnroller struct {
-	con                     *console
-	issuer, account, tenant string
+	con *console
+	out io.Writer
 }
 
-func (e *cliEnroller) Enroll(ctx context.Context, cp string) error {
+func (e *cliEnroller) Enroll(ctx context.Context, cp, token string) error {
 	dir, err := openState()
 	if err != nil {
 		return err
 	}
-	_, err = enroll.Run(ctx, e.con.enrollConfig(cp, dir, e.issuer, e.account, e.tenant))
-	return e.mapErr(err)
-}
-
-func (e *cliEnroller) mapErr(err error) error {
-	switch {
-	case errors.Is(err, enroll.ErrNeedExpect):
-		return install.ErrEnrollmentNeedsConsent
-	case errors.Is(err, enroll.ErrDeclined):
-		return install.ErrEnrollmentDeclined
+	res, err := enroll.Run(ctx, e.con.enrollConfig(cp, dir, token, e.out))
+	if errors.Is(err, enroll.ErrNeedTTY) {
+		return install.ErrEnrollmentNeedsTerminal
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	for _, l := range res.Lines() {
+		sayTo(e.out, "%s\n", l)
+	}
+	return nil
 }
 
-func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string) *install.Installer {
+func (d *installDeps) installer(stdout io.Writer) *install.Installer {
 	l := install.LayoutFrom(d.env)
 	l.OS = d.goos
 	return &install.Installer{
 		Layout: l, Env: d.env, EUID: d.euid,
 		Arch: runtime.GOARCH, Self: d.self, Keys: d.keys,
 		Systemd: d.systemd, Runner: d.runner, Host: d.host, Prompt: d.prompt, Clock: d.clock,
-		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
+		Enroll: d.enroller, Out: stdout,
 		DefaultCP: enroll.DefaultCPOrigin,
 		HTTP:      d.http, Download: d.download,
 		Plugin: agentSetup(d.env),
@@ -249,19 +248,15 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 	fs.SetOutput(stderr)
 	from := fs.String("from", "", "a directory holding lem-release.txt, lem-release.txt.minisig and the tarball")
 	var (
-		iopt                    install.InstallOptions
-		uopt                    install.UpdateOptions
-		xopt                    install.UninstallOptions
-		issuer, account, tenant string
+		iopt install.InstallOptions
+		uopt install.UpdateOptions
+		xopt install.UninstallOptions
 	)
 	switch cmd {
 	case "install":
 		fs.StringVar(&iopt.From, "release-dir", "", "the same as --from (install.sh passes its staging directory)")
 		fs.StringVar(&iopt.CP, "cp", "", "the control plane to enrol to, e.g. https://lem.example (default: the hosted service, "+enroll.DefaultCPOrigin+")")
 		fs.BoolVar(&iopt.NoEnroll, "no-enroll", false, "install, but do not enrol this machine (the engine starts once it is enrolled)")
-		fs.StringVar(&issuer, "expect-issuer", "", "unattended enrollment: the approver's identity provider")
-		fs.StringVar(&account, "expect-account", "", "unattended enrollment: the approver's verified email")
-		fs.StringVar(&tenant, "expect-tenant", "", "unattended enrollment, optional: the tenant ID")
 		fs.StringVar(&iopt.CAFile, "ca-file", "", "a private CA (PEM) for a self-hosted control plane (needs --cp)")
 		fs.BoolVar(&iopt.EnableLinger, "enable-linger", false, "keep Lem running after logout (loginctl enable-linger)")
 		fs.BoolVar(&iopt.AcceptFormatChange, "accept-format-change", false, "over an older version: accept a persisted-format change")
@@ -286,18 +281,19 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	if cmd == "install" {
-		if err := checkInstallFlags(&iopt, issuer, account, tenant); err != nil {
-			sayTo(stderr, "lem install: %v\n", err)
-			return 2
-		}
-	}
 	d, err := newDeps(stdin, stdout, cmd)
 	if err != nil {
 		sayTo(stderr, "lem %s: %v\n", cmd, err)
 		return 1
 	}
-	in := d.installer(stdout, issuer, account, tenant)
+	if cmd == "install" {
+		iopt.Token = d.env[tokenEnv]
+		if err := checkInstallFlags(&iopt); err != nil {
+			sayTo(stderr, "lem install: %v\n", err)
+			return 2
+		}
+	}
+	in := d.installer(stdout)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if d.con != nil {
@@ -350,7 +346,7 @@ func printRefusal(w io.Writer, prefix string, err error) {
 const exitEnrollPending = 3
 
 // --ca-file needs an explicit --cp: a private CA is never for the hosted service.
-func checkInstallFlags(o *install.InstallOptions, issuer, account, tenant string) error {
+func checkInstallFlags(o *install.InstallOptions) error {
 	if o.CP != "" {
 		cp, err := cpFlag(o.CP)
 		if err != nil {
@@ -358,8 +354,8 @@ func checkInstallFlags(o *install.InstallOptions, issuer, account, tenant string
 		}
 		o.CP = cp
 	}
-	if o.NoEnroll && (o.CP != "" || issuer != "" || account != "" || tenant != "") {
-		return errors.New("--no-enroll cannot be combined with --cp, --expect-issuer, --expect-account or --expect-tenant")
+	if o.NoEnroll && (o.CP != "" || o.Token != "") {
+		return errors.New("--no-enroll cannot be combined with --cp or a line's token")
 	}
 	if o.CAFile != "" && o.CP == "" {
 		return errors.New("--ca-file needs --cp: a private CA is for a self-hosted control plane, never the default (the hosted service, " +

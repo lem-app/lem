@@ -167,11 +167,11 @@ func TestPlainUnmarshalRefused(t *testing.T) {
 // The 4 KiB HTTP body caps are below the channel cap, so whitespace padding past
 // 4 KiB tests the body cap alone.
 func TestHTTPBodyCap(t *testing.T) {
-	body := `{"user_code":"BCDFGHJK"` + strings.Repeat(" ", 4096) + `}`
-	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(body)); err == nil {
-		t.Fatal("a 4 KiB+ lookup body was accepted")
+	code := `{"device_code":"` + strings.Repeat("A", 43) + `"`
+	if _, err := Validate(ChanHTTP, "enrollment.reply.request", []byte(code+strings.Repeat(" ", 4096)+`}`)); err == nil {
+		t.Fatal("a 4 KiB+ reply body was accepted")
 	}
-	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(`{"user_code":"BCDFGHJK"   }`)); err != nil {
+	if _, err := Validate(ChanHTTP, "enrollment.reply.request", []byte(code+`   }`)); err != nil {
 		t.Fatalf("a small padded body was refused: %v", err)
 	}
 }
@@ -331,22 +331,6 @@ func TestEncodeRefusesInvalid(t *testing.T) {
 	}
 	if _, err := Encode(ChanControl, PolicyRevoke{Envelope: Envelope{ID: "01JDX5Q0Z8K3M4N5P6R7S8T9AA"}}); err == nil {
 		t.Fatal("encoded a nil permit_ids as null")
-	}
-}
-
-func TestUserCode(t *testing.T) {
-	for in, want := range map[string]string{"bcdf-ghjk": "BCDFGHJK", " BCDF GHJK ": "BCDFGHJK", "bcdfghjk": "BCDFGHJK"} {
-		if got, err := NormalizeUserCode(in); err != nil || got != want {
-			t.Errorf("%q: %q %v", in, got, err)
-		}
-	}
-	for _, in := range []string{"BCDFGHJ", "BCDFGHJKL", "BCDFGHJA", "BCDF\tGHJK", "BCDFGHJK", "BCDFGHJ1"} {
-		if _, err := NormalizeUserCode(in); err == nil {
-			t.Errorf("%q accepted", in)
-		}
-	}
-	if FormatUserCode("BCDFGHJK") != "BCDF-GHJK" {
-		t.Fatal("format")
 	}
 }
 

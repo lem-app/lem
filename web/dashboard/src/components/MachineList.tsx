@@ -2,78 +2,60 @@
 // Copyright (c) 2025 Lem
 
 import { ArrowsClockwiseIcon, PlusIcon } from '@phosphor-icons/react';
-import { useLem } from '@/app-context';
-import { CommandBox, Eyebrow, MacNote, PageHeader } from '@/components/brand';
+import { Eyebrow, PageHeader } from '@/components/brand';
 import { Collapsible } from '@/components/Collapsible';
 import { MachineRows } from '@/components/MachineRows';
 import { Empty } from '@/components/pages/Section';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, Skeleton } from '@/components/ui/card';
 import { useInventory } from '@/lib/inventory';
-import { navigate } from '@/lib/router';
+import { useDialogs } from '@/components/dialogs/controller';
 
-function Step({ n }: { n: number }) {
+function Step({ n, children }: { n: number; children: string }) {
   return (
-    <span
-      aria-hidden="true"
-      className="grid size-6 shrink-0 place-items-center rounded-full bg-brand font-mono text-xs font-semibold text-foreground"
-    >
-      {n}
-    </span>
+    <li className="flex items-center gap-3 text-sm">
+      <span
+        aria-hidden="true"
+        className="grid size-6 shrink-0 place-items-center rounded-full bg-brand font-mono text-xs font-semibold text-foreground"
+      >
+        {n}
+      </span>
+      {children}
+    </li>
+  );
+}
+
+export function AddMachineButton({ size }: { size?: 'sm' | 'default' | 'lg' }) {
+  const dialogs = useDialogs();
+  return (
+    <Button size={size} onClick={() => dialogs.open({ kind: 'add-machine' })}>
+      <PlusIcon aria-hidden="true" />
+      Add machine
+    </Button>
   );
 }
 
 export function AddFirstMachine() {
-  const { cfg } = useLem();
   return (
     <Card className="overflow-hidden">
-      <div className="grid gap-8 p-6 md:grid-cols-[1fr_1.15fr] md:p-10">
+      <div className="grid gap-8 p-6 md:grid-cols-[1fr_1fr] md:p-10">
         <div className="flex flex-col gap-3">
           <Eyebrow>Get started</Eyebrow>
           <h2 className="text-2xl font-semibold tracking-tight">Add your first machine</h2>
           <p className="text-sm leading-relaxed text-secondary-foreground">
-            Lem reaches your machines through Lem Engine, a small program that runs on each one. Install it on
-            a Linux machine or a Mac, approve it here, and its terminals and apps open in this browser.
+            Lem reaches your machines through Lem Engine, a small program that runs on each one, on Linux or a
+            Mac. Its terminals and apps then open in this browser.
           </p>
         </div>
-        <div className="flex flex-col gap-5">
-          <ol className="flex flex-col gap-5">
-            <li className="flex gap-3">
-              <Step n={1} />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                {cfg.installCommand !== null ? (
-                  <>
-                    <p className="text-sm font-medium">On the machine, run this in a terminal</p>
-                    <CommandBox command={cfg.installCommand} />
-                    <MacNote />
-                  </>
-                ) : (
-                  <p className="text-sm font-medium">On the machine, install Lem Engine</p>
-                )}
-              </div>
-            </li>
-            <li className="flex gap-3">
-              <Step n={2} />
-              <p className="text-sm">
-                <span className="font-medium">It shows a code and a link to this site.</span>{' '}
-                <span className="text-secondary-foreground">
-                  Open the link, or choose I have a code below.
-                </span>
-              </p>
-            </li>
-            <li className="flex gap-3">
-              <Step n={3} />
-              <p className="text-sm">
-                <span className="font-medium">Type the code, check the details and approve,</span>{' '}
-                <span className="text-secondary-foreground">
-                  then type yes in the machine&apos;s terminal.
-                </span>
-              </p>
-            </li>
+        <div className="flex flex-col justify-center gap-5">
+          <ol className="flex flex-col gap-3">
+            <Step n={1}>Copy one line</Step>
+            <Step n={2}>Run it in a terminal on the machine</Step>
+            <Step n={3}>The machine shows up here</Step>
           </ol>
-          <Button className="ml-9 self-start" onClick={() => navigate('/enroll')}>
-            I have a code
-          </Button>
+          <div className="md:ml-9">
+            <AddMachineButton size="lg" />
+          </div>
         </div>
       </div>
     </Card>
@@ -132,12 +114,7 @@ export function MachineList() {
             >
               <ArrowsClockwiseIcon aria-hidden="true" />
             </Button>
-            {!empty && (
-              <Button onClick={() => navigate('/enroll')}>
-                <PlusIcon aria-hidden="true" />
-                Add machine
-              </Button>
-            )}
+            {!empty && <AddMachineButton />}
           </>
         }
       />

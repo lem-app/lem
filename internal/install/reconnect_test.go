@@ -321,11 +321,11 @@ func TestReconnectKilledRuns(t *testing.T) {
 	}
 }
 
-// Declined or failed after the old state went aside: the command printed, and the bare install line
+// Refused or failed after the old state went aside: the command printed, and the bare install line
 // too, go on with the machine's own control plane.
 func TestReconnectEnrollmentFails(t *testing.T) {
 	for _, bare := range []bool{true, false} {
-		for _, e := range []error{install.ErrEnrollmentDeclined, install.ErrEnrollmentNeedsConsent, errors.New("connection refused")} {
+		for _, e := range []error{install.ErrEnrollmentNeedsTerminal, errors.New("connection refused")} {
 			m := installed(t, "0.1.0")
 			removedBy(t, m)
 			recorded(t, m, "lem-engine.service")
@@ -473,7 +473,7 @@ func TestMacReconnectPlist(t *testing.T) {
 	removedBy(t, m)
 	recorded(t, m, enginePlist)
 	m.Prompt.Tty = true
-	in.Enroll = failingEnroller{install.ErrEnrollmentDeclined}
+	in.Enroll = failingEnroller{errors.New("enroll: the browser's answer did not check out against this line; nothing was enrolled")}
 	from := macRelease(m, "0.2.0")
 	if err := in.Install(ctx, install.InstallOptions{From: from}); !errors.Is(err, install.ErrEnrollFailed) {
 		t.Fatalf("%v\n%s", err, m.Lines())

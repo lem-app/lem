@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+// Screenshots for design review, not a test: scripts/preview.sh screens-add
+
+import type { Page } from '@playwright/test';
+import { expect, test } from '../lib/fixtures.ts';
+import { D, signIn } from '../lib/rt.ts';
+import { b64, enrollingKeys, linkKeys, machineHello, splitToken } from '../lib/machine-link.ts';
+
+test.skip(process.env.RT_SCREENS !== '1', 'screenshots only: RT_SCREENS=1');
+test.describe.configure({ timeout: 240_000 });
+
+const OUT = './results/screens/preview';
+const WIDTHS = [320, 1280];
+const height = (w: number) => (w < 600 ? 720 : 800);
+
+async function plant(rid: Uint8Array, shown: boolean, hello: { keys: string; mac: string; sealed: string }) {
+  const r = await fetch(`${D}/__rt/links/hello`, { method: 'POST', body: JSON.stringify({ rid: b64(rid), shown, ...hello }) });
+  expect(r.status).toBe(204);
+}
+
+async function snap(page: Page, name: string) {
+  // Lets the dialog's entrance and the fonts settle.
+  await page.waitForTimeout(400); // wait-ok: screenshots only
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+}
+
+for (const w of WIDTHS) {
+  test(`the Add machine dialog at ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    await signIn(page, 'u1', '/machines');
+    await page.getByRole('button', { name: 'Add machine' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Add machine' });
+    const code = dialog.locator('code', { hasText: 'lem1_' });
+    await expect(code).toBeVisible();
+    await snap(page, `add-dialog-${w}`);
+    const line = (await code.textContent()) ?? '';
+    const { rid, secret } = splitToken(line.slice(line.lastIndexOf('lem1_') + 5));
+    const k = await linkKeys(rid, secret, false);
+    await plant(rid, false, await machineHello(k, rid, enrollingKeys(), 'build-box'));
+    await expect(dialog.getByText('Added to your machines')).toBeVisible();
+    await snap(page, `add-dialog-added-${w}`);
+  });
+
+  test(`the /add page at ${w}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: height(w) });
+    const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const k = await linkKeys(rid, secret, true);
+    await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'build-box'));
+    await signIn(page, 'u1', '/machines');
+    await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+    await expect(page.getByRole('heading', { name: 'Add build-box to ada@lem.test?' })).toBeVisible();
+    await snap(page, `add-page-${w}`);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Added build-box' })).toBeVisible();
+    await snap(page, `add-page-added-${w}`);
+  });
+}
+
+// A machine named as one the account has: its key fingerprint shows beside the name.
+test('the /add page, a name the account has, at 1280', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: height(1280) });
+  const rid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const secret = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const k = await linkKeys(rid, secret, true);
+  await plant(rid, true, await machineHello(k, rid, enrollingKeys(), 'alpha'));
+  await signIn(page, 'u1', '/machines');
+  await page.goto(`${D}/add#k=${b64(new Uint8Array([...rid, ...secret]))}`);
+  await expect(page.getByTestId('add-fingerprint')).toBeVisible();
+  await snap(page, 'add-page-samename-1280');
+});

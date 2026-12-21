@@ -290,7 +290,7 @@ func App(id string, port int) wire.InventoryItem {
 }
 
 func EnrollMachine(t testing.TB, b *Browser, a *Engine) *Machine {
-	c := Enroll(t, b, a, nil)
+	c := Enroll(t, b, a)
 	return &Machine{A: a, ID: c.MachineID, KeyVersion: c.KeyVersion, ContinuityToken: c.ContinuityToken,
 		StateID: token.RandomID16()}
 }

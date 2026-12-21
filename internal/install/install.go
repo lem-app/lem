@@ -25,6 +25,8 @@ type InstallOptions struct {
 	AllowDowngrade     bool
 	Force              bool
 	NoPlugin           bool
+	// A line's token, from the dashboard's Add machine: it enrolls with no question asked.
+	Token string
 }
 
 func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
@@ -275,6 +277,10 @@ func (s *session) enrollStep(opt InstallOptions) error {
 	if have != "" {
 		s.forgetReconnect()
 		in.say("enrolled to %s", have)
+		if opt.Token != "" {
+			// A line never re-roots or moves a machine that is in Lem already.
+			in.say("this machine is already in Lem: the line's token was not used, and the account and browsers it admits are unchanged")
+		}
 		return nil
 	}
 	cp, def := opt.CP, in.DefaultCP
@@ -310,18 +316,13 @@ func (s *session) enrollStep(opt InstallOptions) error {
 	if cp != in.DefaultCP {
 		explicit = cp
 	}
-	finish := "To enrol it and start Lem, run this in a terminal:\n\n    " + s.resumeCommand(opt, explicit) +
-		"\n\n  (or add --expect-issuer URL --expect-account EMAIL to approve unattended)"
-	err = in.Enroll.Enroll(s.ctx, cp)
+	finish := "To add it to your account and start Lem, run this in a terminal:\n\n    " + s.resumeCommand(opt, explicit) +
+		"\n\n  (or run the line Lem's Add machine shows, which needs no terminal)"
+	err = in.Enroll.Enroll(s.ctx, cp, opt.Token)
 	switch {
-	case errors.Is(err, ErrEnrollmentNeedsConsent):
-		return refuse(ErrEnrollPending, "Lem is installed. One step is left: enrolling this machine to "+cp+
-			" needs you at a terminal to confirm who approved it, and there is none here.", finish)
-	case errors.Is(err, ErrEnrollmentDeclined):
-		// Not "one step left": the code was approved and the account refused here.
-		return refuse(ErrEnrollFailed, "Nothing was enrolled: the account that approved this machine's code was not accepted here.",
-			"If you did not approve the code yourself, someone else saw it: do not try again until you know who.\n"+
-				"Lem stays installed. To enrol later (with a new code), run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")
+	case errors.Is(err, ErrEnrollmentNeedsTerminal):
+		return refuse(ErrEnrollPending, "Lem is installed. One step is left: adding this machine to your account at "+cp+
+			" shows a link to open in your browser, and there is no terminal here to show it on.", finish)
 	case err != nil:
 		return refuse(ErrEnrollFailed, "Lem is installed, but enrolling this machine failed: "+err.Error(),
 			"To try again, run in a terminal:\n\n    "+s.resumeCommand(opt, explicit)+"\n")

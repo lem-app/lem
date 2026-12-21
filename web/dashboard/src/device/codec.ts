@@ -163,8 +163,10 @@ export function keyFingerprint(dk: Uint8Array): string {
 // Text a person reads as a name: no control characters, and short enough for one terminal line.
 export function isNameText(s: string, maxBytes = 64): boolean {
   const n = new TextEncoder().encode(s).length;
+  // Format characters (bidi overrides and isolates, zero-width marks) would make a name read as
+  // another.
   // eslint-disable-next-line no-control-regex
-  return n >= 1 && n <= maxBytes && !/[\u0000-\u001f\u007f-\u009f]/.test(s);
+  return n >= 1 && n <= maxBytes && !/[\u0000-\u001f\u007f-\u009f]|\p{Cf}/u.test(s);
 }
 
 // This browser's name for itself, from what it says it is. Only a label for the person approving
