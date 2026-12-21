@@ -6,8 +6,13 @@ package host
 import (
 	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 
+	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
@@ -204,5 +209,129 @@ func TestSecretAskedWithTheRemovalIsTheNewOne(t *testing.T) {
 	km, err := protocol.OpenSecret(priv, sb, r.Epoch, sealed)
 	if err != nil || r.Epoch != 2 || km == oldKM || km != h.secret() {
 		t.Fatalf("asked with the removal: epoch %d %v", r.Epoch, err)
+	}
+}
+
+// A hook that holds the first counter taken until released, once the request reached it: a
+// removal delivered then is taken between the membership check and the counter.
+func holdFirstCounter() (hooks, <-chan struct{}, chan<- struct{}) {
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	return hooks{beforeCounter: func() {
+		once.Do(func() {
+			close(reached)
+			<-release
+		})
+	}}, reached, release
+}
+
+// The host times a removed browser's secret request just ahead of the removal: judged a member
+// at the old head, it must not be answered with the secret made to keep it out, nor any.
+func TestSecretRequestRacingItsRemovalGetsNothing(t *testing.T) {
+	parallel(t)
+	hk, reached, release := holdFirstCounter()
+	h := newHarness(t, harnessOpts{hooks: hk})
+	gone := devicetest.NewKey()
+	h.dev.Add(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+
+	m, _ := h.secretRequest(gone, 1)
+	h.session().send(m)
+	<-reached
+	h.dev.Remove(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	close(release)
+	if r := h.secretResult(m.ID); r.Sealed != "" || r.Reason != "device" {
+		t.Fatalf("a secret request judged before its removal: %+v", r)
+	}
+	if h.binding().Epoch != 2 {
+		t.Fatalf("epoch %d", h.binding().Epoch)
+	}
+}
+
+// The same race for an operation of a browser that stays: judged under the old secret, it does
+// not run, and nothing is sealed under a secret the removed browser holds.
+func TestOperationRacingARemovalDoesNotRun(t *testing.T) {
+	parallel(t)
+	hk, reached, release := holdFirstCounter()
+	h := newHarness(t, harnessOpts{hooks: hk})
+	gone := devicetest.NewKey()
+	h.dev.Add(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+
+	id := h.operation(createDoc)
+	<-reached
+	h.dev.Remove(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	close(release)
+	if r := h.result(id); !h.refusedClear(r) || r.Reason != "device" {
+		t.Fatalf("an operation judged across a removal: %+v", r)
+	}
+	if _, reply := h.operateDoc(createDoc); reply.State != "succeeded" {
+		t.Fatalf("the next operation, under the new secret: %+v", reply)
+	}
+}
+
+// The new secret is on disk before the roster that removes: a roster write that fails leaves the
+// new secret with the old roster, never the other way round.
+func TestRemovalWritesTheSecretFirst(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	gone := devicetest.NewKey()
+	h.dev.Add(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	before := h.binding().Epoch
+
+	// The roster's file cannot be written; the secret's can.
+	blocker := filepath.Join(h.dir.Path(), devstate.TrustFile+".tmp")
+	if err := os.Mkdir(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.dev.Remove(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	waitFor(t, func() bool { _, e, _ := h.dir.MachineSecret(); return e == before+1 }, "the new secret")
+	tr, err := h.dir.LoadTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hd, _ := tr.Head(); hd.Seq == h.dev.Head.Seq {
+		t.Fatal("the roster was written")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	if e := h.binding().Epoch; e != before+1 {
+		t.Fatalf("epoch %d after the roster was written, want %d: one new secret for one removal", e, before+1)
+	}
+}
+
+// A secret on disk made before the roster's removals (written by an engine that stopped between
+// the two writes in the old order) is replaced at start, before anything is served.
+func TestStartReplacesASecretOlderThanTheRoster(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	gone := devicetest.NewKey()
+	h.dev.Add(gone)
+	h.dev.Remove(gone)
+	h.session().send(&wire.RosterDeliver{Envelope: env(), RC: rosterTexts(t, h.dev.Chain)})
+	h.expectRosterAck(h.dev.Head.Seq)
+	km, epoch := h.secret(), h.binding().Epoch
+	stale, _ := json.Marshal(map[string]any{"epoch": epoch, "km": protocol.EncodeBase64URL(km[:])})
+	if err := h.dir.WriteFile(devstate.SecretFile, stale); err != nil {
+		t.Fatal(err)
+	}
+	h.restart()
+	if e := h.binding().Epoch; e != epoch+1 || h.secret() == km {
+		t.Fatalf("after start: epoch %d, was %d", e, epoch)
+	}
+	if _, reply := h.operateDoc(createDoc); reply.State != "succeeded" {
+		t.Fatalf("an operation under the secret made at start: %+v", reply)
 	}
 }

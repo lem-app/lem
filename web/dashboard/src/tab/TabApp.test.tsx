@@ -6,12 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PresenceResponse, ShareRole, TabMeResponse, TabShare } from '@/api/types';
 import { ARM_MS } from '@/lib/arming';
 import { PresenceStore } from '@/lib/presence-store';
-import { GUEST_APP_TEXT } from '@/runtime/connection';
+import { GUEST_APP_TEXT, MACHINE_REFUSED_TEXT } from '@/runtime/connection';
 import { ProgramCopy } from '@/runtime/program-copy';
 import { LOOK_KEY, resetLookStore } from '@/runtime/term-look';
 import { ConnectionDetails } from '@/components/dialogs/ConnectionDetails';
 import type { ResourceConnection } from '@/runtime/connection';
-import { Interstitial, StopSharing, TabApp } from './TabApp';
+import { Interstitial, REFUSED_OWN_TEXT, StopSharing, TabApp } from './TabApp';
 import type { Screen, TabShell } from './shell';
 
 const HTML = '<img src=x onerror="window.pwned=1"><b>bold</b>';
@@ -233,7 +233,7 @@ describe('the connection\'s words (never only "Couldn\'t connect" over a blank b
         workspace={WS}
       />,
     );
-    expect(screen.getByTestId('tab-down-text').textContent).toBe('The machine refused the connection.');
+    expect(screen.getByTestId('tab-down-text').textContent).toBe(REFUSED_OWN_TEXT);
     cleanup();
     render(
       <TabApp
@@ -242,6 +242,45 @@ describe('the connection\'s words (never only "Couldn\'t connect" over a blank b
       />,
     );
     expect(screen.getByTestId('tab-down-text').textContent).toBe('grafana is not connected.');
+    expect(within(screen.getByTestId('tab-down')).getByRole('button', { name: 'Reconnect' })).toBeTruthy();
+  });
+});
+
+describe('an own tab the machine refuses', () => {
+  const WS = 'https://app.lem.test/workspace';
+  // After lem approve --replace, after its browser was removed, or under a roster that begins
+  // after the one it was let in under: the same tab cannot get in again, so it offers no
+  // Reconnect, only a new opening, which asks the dashboard for a new one.
+  it('says so plainly, with one way forward: Open again, and no Reconnect anywhere', () => {
+    const conn = fakeConn({ status: 'failed', detail: MACHINE_REFUSED_TEXT });
+    const shell = liveShell(me(), null, null, NO_SHARES, conn);
+    const open = vi.fn(async () => {});
+    (shell as unknown as { open: typeof open }).open = open;
+    render(<TabApp shell={shell} workspace={WS} />);
+    const body = screen.getByTestId('tab-down');
+    expect(screen.getByTestId('tab-down-text').textContent).toBe(REFUSED_OWN_TEXT);
+    expect(screen.queryAllByRole('button', { name: 'Reconnect' })).toHaveLength(0);
+    expect(within(body).queryByRole('progressbar')).toBeNull();
+    fireEvent.click(within(body).getByRole('button', { name: 'Open again' }));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(conn.reconnect).not.toHaveBeenCalled();
+  });
+
+  it("a guest's refusal keeps Reconnect: its access is the owner's grant, not a tab's word", () => {
+    const conn = fakeConn({ status: 'failed', detail: MACHINE_REFUSED_TEXT });
+    render(
+      <TabApp
+        shell={liveShell(
+          me({ share_id: 'shr_01JDX5Q0Z8K3M4N5P6R7S8T9S1', owner_id: OWNER, user_id: BOB }),
+          null,
+          null,
+          NO_SHARES,
+          conn,
+        )}
+        workspace={WS}
+      />,
+    );
+    expect(screen.getByTestId('tab-down-text').textContent).toBe(MACHINE_REFUSED_TEXT);
     expect(within(screen.getByTestId('tab-down')).getByRole('button', { name: 'Reconnect' })).toBeTruthy();
   });
 });

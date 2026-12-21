@@ -62,6 +62,7 @@ type hooks struct {
 	engineStreams               *session.Budget
 	resourceBudget              func() *session.Budget
 	beforeOpPolicyCheck         func(protocol.Grant)
+	beforeCounter               func()
 	onBackoff                   func(time.Duration)
 	noViewFilter                bool
 	beforeServe                 func()
@@ -147,7 +148,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg.Logger.Print(display.Sprintf(format, args...))
 	}, cfg.WallClock)
 	roster.refresh()
-	secret, epoch, err := cfg.Dir.MachineSecret()
+	secret, epoch, err := cfg.Dir.SecretFor(roster.secretMark())
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +197,7 @@ func New(cfg Config) (*Engine, error) {
 		eng.sendRosterAck()
 	}
 	roster.secretReplaced = v.SetSecret
+	roster.beforeCounter = cfg.hooks.beforeCounter
 	return eng, nil
 }
 
@@ -270,7 +272,7 @@ func (a *Engine) watchRoster(ctx context.Context) {
 // under the old one do not open.
 func (a *Engine) rosterChanged() {
 	if a.roster.refresh() {
-		if s, epoch, err := a.cfg.Dir.MachineSecret(); err != nil {
+		if s, epoch, err := a.cfg.Dir.SecretFor(a.roster.secretMark()); err != nil {
 			a.logf("machine secret: %v", err)
 		} else {
 			a.verifier.SetSecret(s, epoch)

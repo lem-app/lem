@@ -565,3 +565,84 @@ func TestApproveKeepsCountersAndReplacesTheSecretOnReplace(t *testing.T) {
 		t.Fatal("replace forgot the counters taken")
 	}
 }
+
+// The new secret is on disk before the roster that drops browsers: a replace whose roster write
+// fails leaves a new secret with the old roster, never the new roster with the old secret.
+func TestApproveReplaceWritesTheSecretFirst(t *testing.T) {
+	t.Parallel()
+	first := devicetest.New()
+	f := newRelay(t, first)
+	m := newMachine(t, f.srv.URL)
+	if _, out, err := m.run(t, f, "", nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	held, _ := m.head(t)
+	blocker := filepath.Join(m.dir.Path(), devstate.TrustFile+".tmp")
+	if err := os.Mkdir(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stranger := devicetest.New()
+	f2 := newRelay(t, stranger)
+	m.repoint(t, f2.srv.URL)
+	if _, _, err := m.run(t, f2, "replace\n", func(c *Config) { c.Replace = true }); err == nil {
+		t.Fatal("a replace whose roster was not written succeeded")
+	}
+	if _, e, _ := m.dir.MachineSecret(); e != 2 {
+		t.Fatalf("epoch %d: the secret was not replaced before the roster", e)
+	}
+	if now, _ := m.head(t); now.HeadHash() != held.HeadHash() {
+		t.Fatal("the roster changed")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	f3 := newRelay(t, stranger)
+	m.repoint(t, f3.srv.URL)
+	if res, out, err := m.run(t, f3, "replace\n", func(c *Config) { c.Replace = true }); err != nil || !res.Replaced {
+		t.Fatalf("replace: %+v %v\n%s", res, err, out)
+	}
+	if _, e, _ := m.dir.MachineSecret(); e != 2 {
+		t.Fatalf("epoch %d: one replace, one new secret", e)
+	}
+}
+
+// A browser removed and added again joins at its new add, however often lem approve pins a
+// longer roster: never at a sequence recorded before its removal, which would admit a tab it
+// delegated then.
+func TestApproveRecomputesWhenBrowsersJoined(t *testing.T) {
+	t.Parallel()
+	first := devicetest.New()
+	again := devicetest.NewKey()
+	first.Add(again)
+	f := newRelay(t, first)
+	m := newMachine(t, f.srv.URL)
+	if _, out, err := m.run(t, f, "", nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// As the engine records it once it held the roster.
+	tr, _ := m.head(t)
+	tr.SetJoined(map[protocol.DeviceID]uint32{first.ID: 0, again.ID: 1})
+	if err := m.dir.SaveTrust(tr); err != nil {
+		t.Fatal(err)
+	}
+	first.Remove(again)
+	first.Add(again)
+	readded := first.Head.Seq
+	for i := 0; i < 2; i++ {
+		other := devicetest.NewKey()
+		first.Add(other)
+		f2 := newRelay(t, other)
+		m.repoint(t, f2.srv.URL)
+		if _, out, err := m.run(t, f2, "", nil); err != nil {
+			t.Fatalf("approve %d: %v\n%s", i, err, out)
+		}
+		tr, _ := m.head(t)
+		if s, ok := tr.JoinedIDs()[again.ID]; !ok || s != readded {
+			t.Fatalf("approve %d: joined at %d (%v), want %d", i, s, ok, readded)
+		}
+	}
+	// The removal it brought replaced the secret, before the roster was written.
+	if _, e, _ := m.dir.MachineSecret(); e != 2 {
+		t.Fatalf("epoch %d after a roster with a removal", e)
+	}
+}

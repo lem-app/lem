@@ -719,6 +719,39 @@ func joinedAfter(joined map[DeviceID]uint32, entries []RosterEntry) map[DeviceID
 	return out
 }
 
+// When each member of next joined, from what was recorded with prev (since) and the entries of
+// next after prev's head: a key removed and added again joins at its new add. Where next does not
+// continue prev without a gap, what happened in between is unknown, so nothing recorded with prev
+// carries over.
+func JoinedAcross(since map[DeviceID]uint32, prev, next []RosterEntry) map[DeviceID]uint32 {
+	if len(prev) == 0 || len(next) == 0 {
+		return nil
+	}
+	last := prev[len(prev)-1].Seq
+	if next[0].Seq > last+1 {
+		return nil
+	}
+	var seed map[DeviceID]uint32
+	if base := prev[0]; base.Op == RosterCheckpoint {
+		for _, d := range base.Devices {
+			if s, ok := since[d.ID()]; ok && s < base.Seq {
+				if seed == nil {
+					seed = map[DeviceID]uint32{}
+				}
+				seed[d.ID()] = s
+			}
+		}
+	}
+	j := joinedAfter(seed, prev)
+	var rest []RosterEntry
+	for _, e := range next {
+		if e.Seq > last {
+			rest = append(rest, e)
+		}
+	}
+	return joinedAfter(j, rest)
+}
+
 // Pin replaces what is held with a verified chain; this is what lem approve does.
 func (p *PinnedRoster) Pin(entries []RosterEntry) error { return p.PinSince(entries, nil) }
 

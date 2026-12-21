@@ -40,9 +40,12 @@ type pinnedRoster struct {
 	// Called, off every lock, once a longer roster is kept: a removal in it ends the removed
 	// browser's connections and its tabs' at once.
 	advanced func()
-	// Called with the roster's lock held once a removal replaced the machine secret: the verifier
-	// takes the new one before the roster without the removed browser is in force.
+	// Called with the roster's lock held once a longer roster is written, with the secret made
+	// for it: after a removal a new one, which the verifier takes before any counter is taken
+	// under the roster without the removed browser.
 	secretReplaced func(protocol.MachineSecret, uint32)
+	// A test's: called before a counter waits for the roster's lock.
+	beforeCounter func()
 }
 
 var _ protocol.DeviceRoster = (*pinnedRoster)(nil)
@@ -143,38 +146,32 @@ func (p *pinnedRoster) keep(all []protocol.RosterEntry, joined map[protocol.Devi
 		return errors.New("the roster on disk is not the one held")
 	}
 	t.Roster = all
-	t.Joined = make(map[string]uint32, len(joined))
-	for id, s := range joined {
-		t.Joined[protocol.EncodeBase64URL(id[:])] = s
-	}
-	// A browser removed held the secret: a new one once the roster without it is kept, under the
-	// same lock, as lem approve --replace does, so what is sealed from then on is not for it.
-	removes := false
-	for _, e := range all[i+1:] {
-		removes = removes || e.Op == protocol.RosterRemove
-	}
-	if err := p.dir.SaveTrust(t); err != nil {
-		p.logf("roster: a longer roster could not be written, so it is not taken: %v", err)
+	t.SetJoined(joined)
+	// A browser removed held the secret: a new one is on disk before the roster without it, under
+	// the same lock, so no failure between the two writes leaves that roster with the old secret.
+	// The engine takes the new one once the roster is: a failure after leaves a new secret with the
+	// old roster, and browsers ask for it again.
+	secret, epoch, err := p.dir.SecretForLocked(t.SecretMark())
+	if err != nil {
+		p.logf("roster: the machine secret could not be made for a longer roster, so it is not taken: %v", err)
 		return err
 	}
-	if !removes {
-		return nil
-	}
-	// The removal stands either way: the removed browser's proofs are refused from here on.
-	secret, epoch, err := p.dir.NextMachineSecret()
-	if err != nil {
-		p.logf("roster: the machine secret could not be replaced after a removal: %v", err)
-		return nil
+	saveErr := p.dir.SaveTrust(t)
+	if saveErr != nil {
+		p.logf("roster: a longer roster could not be written, so it is not taken: %v", saveErr)
 	}
 	if p.secretReplaced != nil {
 		p.secretReplaced(secret, epoch)
 	}
-	return nil
+	return saveErr
 }
 
 // A counter is taken on disk, under the roster's lock, before the operation it came with runs:
 // a restart, or lem approve writing the file meanwhile, gives none back.
 func (p *pinnedRoster) TakeCounter(d protocol.DeviceID, c uint64) bool {
+	if p.beforeCounter != nil {
+		p.beforeCounter()
+	}
 	ok, err := p.dir.TakeCounter(p.machineID, d, c)
 	if err != nil {
 		p.logf("operation: the counter of %s could not be kept, so the operation does not run: %v", d.Fingerprint(), err)
@@ -250,17 +247,16 @@ func (p *pinnedRoster) refresh() (changed bool) {
 }
 
 // What the file recorded of when each member joined; a key name that does not read is skipped.
-func joinedOf(t *devstate.Trust) map[protocol.DeviceID]uint32 {
-	out := make(map[protocol.DeviceID]uint32, len(t.Joined))
-	for k, s := range t.Joined {
-		b, err := protocol.DecodeBase64URL(k)
-		if err != nil || len(b) != len(protocol.DeviceID{}) {
-			continue
-		}
-		out[protocol.DeviceID(b)] = s
+// What a secret made for the roster held records; nothing while none is.
+func (p *pinnedRoster) secretMark() devstate.SecretMark {
+	head, pn, ok := p.ackHead()
+	if !ok {
+		return devstate.SecretMark{}
 	}
-	return out
+	return devstate.SecretMark{AccountEpoch: head.Epoch, Replaces: pn}
 }
+
+func joinedOf(t *devstate.Trust) map[protocol.DeviceID]uint32 { return t.JoinedIDs() }
 
 func (p *pinnedRoster) load(statErr error) (*devstate.Trust, error) {
 	if statErr != nil {

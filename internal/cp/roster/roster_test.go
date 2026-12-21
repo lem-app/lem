@@ -576,3 +576,58 @@ func TestWritesCountPerSessionAndPerSigner(t *testing.T) {
 		t.Fatalf("a second key from a spent session: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A member that adds browsers to field more writers, from as many sessions as it likes, adds no
+// more than AddsPerMinute a minute to the account; a removal is never what that refuses.
+func TestAddsAreCappedPerAccountRemovalsAreNot(t *testing.T) {
+	w := newWorld(t)
+	owner := newChain(t, [32]byte{})
+	thiefKey, thief := member(t)
+	added, err := protocol.NewRosterAdd(rand.Reader, owner.key, owner.head, thief, owner.a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := owner.with(t, added)
+	ownerSession := w.a
+	ownerSession.Session.SID = "s_owner"
+	if rec := w.put(ownerSession, 0, c.texts()); rec.Code != http.StatusOK {
+		t.Fatalf("first write: %d %s", rec.Code, rec.Body)
+	}
+	v := uint64(1)
+	byThief := *c
+	byThief.key = thiefKey
+	next := &byThief
+	for i := 1; ; i++ {
+		_, puppet := member(t)
+		e, err := protocol.NewRosterAdd(rand.Reader, thiefKey, next.head, puppet, owner.a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		try := next.with(t, e)
+		s := w.a
+		s.Session.SID = "s_puppet" + strconv.Itoa(i)
+		rec := w.put(s, v, try.texts())
+		// The first write brought two browsers: the owner's and the thief's.
+		if problem(t, rec) == "rate_limited" {
+			if i != AddsPerMinute-1 {
+				t.Fatalf("refused at the thief's add %d, want %d", i, AddsPerMinute-1)
+			}
+			break
+		}
+		if rec.Code != http.StatusOK || i >= AddsPerMinute {
+			t.Fatalf("add %d: %d %s", i, rec.Code, rec.Body)
+		}
+		next, v = try, v+1
+	}
+	m, ok := next.head.Member(thief.ID())
+	if !ok {
+		t.Fatal("the thief is not a member")
+	}
+	rm, err := protocol.NewRosterRemove(rand.Reader, owner.key, next.head, m, [32]byte{3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.put(ownerSession, v, next.with(t, rm).texts()); rec.Code != http.StatusOK {
+		t.Fatalf("the removal, with the account out of adds: %d %s", rec.Code, rec.Body)
+	}
+}

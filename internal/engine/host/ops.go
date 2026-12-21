@@ -37,10 +37,12 @@ func (a *Engine) onOperation(m *wire.OperationRequestMsg, version int) {
 		return
 	}
 	a.rosterChanged()
-	sl := a.verifier.Sealing()
+	// Entries the browser holds past this machine's head are taken first, a removal among them
+	// with its new secret, so the request is judged and answered under the secret that follows them.
+	a.roster.Offered(ev.Roster)
 	to := protocol.ReplyTo{Device: ev.Device, Counter: ev.Counter}
 	key := replyKey{to: to, rh: protocol.RequestHash(raw)}
-	op, err := a.verifier.VerifyOperationRequest([]byte(m.Permit), raw, ev)
+	op, sl, err := a.verifier.VerifyOperationRequestSealing([]byte(m.Permit), raw, ev)
 	if errors.Is(err, protocol.ErrRepeat) {
 		if res, ok := a.replies.get(key); ok {
 			a.logf("operation %s: a request answered before, answered again", m.ID)

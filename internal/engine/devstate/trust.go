@@ -94,6 +94,39 @@ func (t *Trust) HeadHash() string {
 	return protocol.EncodeBase64URL(h.Hash[:])
 }
 
+// What a secret made for this roster records: its account epoch and the replaces before it.
+func (t *Trust) SecretMark() SecretMark {
+	m := SecretMark{Replaces: t.Pin}
+	if h, err := t.Head(); err == nil {
+		m.AccountEpoch = h.Epoch
+	}
+	return m
+}
+
+// The sequence each member joined at, as this machine recorded it, by key.
+func (t *Trust) JoinedIDs() map[protocol.DeviceID]uint32 {
+	out := make(map[protocol.DeviceID]uint32, len(t.Joined))
+	for k, s := range t.Joined {
+		b, err := protocol.DecodeBase64URL(k)
+		if err != nil || len(b) != len(protocol.DeviceID{}) {
+			continue
+		}
+		out[protocol.DeviceID(b)] = s
+	}
+	return out
+}
+
+func (t *Trust) SetJoined(j map[protocol.DeviceID]uint32) {
+	t.Joined = nil
+	if len(j) == 0 {
+		return
+	}
+	t.Joined = make(map[string]uint32, len(j))
+	for id, s := range j {
+		t.Joined[protocol.EncodeBase64URL(id[:])] = s
+	}
+}
+
 // The replacement of prev by t, recorded in t.
 func (t *Trust) Replaces(prev *Trust, atUnixMs int64) {
 	t.Pin = prev.Pin + 1

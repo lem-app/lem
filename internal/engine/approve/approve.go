@@ -201,19 +201,20 @@ func Run(ctx context.Context, c Config) (Result, error) {
 				next.Names[k] = v
 			}
 		}
-		next.Replaced, next.Forks, next.Pin, next.Joined = now.Replaced, now.Forks, now.Pin, now.Joined
+		next.Replaced, next.Forks, next.Pin = now.Replaced, now.Forks, now.Pin
+		// From the chain held and what it gains, not copied: a browser removed and added again
+		// in the new entries joins at its new add.
+		next.SetJoined(protocol.JoinedAcross(now.JoinedIDs(), now.Roster, in.Roster))
 		next.KeepCounters(now)
+	}
+	// Browsers the roster drops, by a replace or a removal it brings, held the secret: a new one is
+	// on disk before the roster, under the same lock, so no failure between the two writes leaves
+	// that roster with the old secret.
+	if _, _, err := c.Dir.SecretForLocked(next.SecretMark()); err != nil {
+		return Result{}, err
 	}
 	if err := c.Dir.SaveTrust(next); err != nil {
 		return Result{}, err
-	}
-	// The browsers dropped held the secret: a new one once the roster without them is written, and
-	// under the same lock, so the engine never reads that roster with the old one; a roster not
-	// written leaves the secret as it was.
-	if how == holdsAnother {
-		if _, err := c.Dir.ReplaceMachineSecret(); err != nil {
-			return Result{}, err
-		}
 	}
 	return res, nil
 }

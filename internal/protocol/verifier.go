@@ -415,6 +415,26 @@ func (v *PermitVerifier) SecretBinding() SecretBinding {
 // A request for K_m, under the same permit and proof as an operation: only a browser on this
 // machine's roster, signing for its own one-time key, gets an answer, and each counter once.
 func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) error {
+	_, err := v.VerifySecretRequestSealing(permit, epk, ev)
+	return err
+}
+
+// The sealing to answer with: the one in force when the browser's membership was judged, and
+// still in force once its counter was taken. A removal taken in between, which waits for the same
+// lock as the counter, replaces the secret, so the request is refused rather than answered with
+// the secret made to keep the removed browser out.
+func (v *PermitVerifier) VerifySecretRequestSealing(permit, epk []byte, ev OpEvidence) (Sealing, error) {
+	sl := v.Sealing()
+	if err := v.verifySecretRequest(permit, epk, ev); err != nil {
+		return sl, err
+	}
+	if v.Sealing().Binding.Epoch != sl.Binding.Epoch {
+		return sl, reject(ReasonDevice, "the secret was replaced while the request was judged")
+	}
+	return sl, nil
+}
+
+func (v *PermitVerifier) verifySecretRequest(permit, epk []byte, ev OpEvidence) error {
 	if len(epk) != SecretKeyLen {
 		return reject(ReasonSize, "the key asked with is not a P-256 public key")
 	}
@@ -457,6 +477,19 @@ func (v *PermitVerifier) VerifySecretRequest(permit, epk []byte, ev OpEvidence) 
 // counter this machine takes once, and only then are the bytes opened. The engine must act only
 // on the returned value, never on its own decoding of the bytes.
 func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvidence) (VerifiedOperation, error) {
+	op, _, err := v.VerifyOperationRequestSealing(permit, request, ev)
+	return op, err
+}
+
+// The sealing the request was judged and opened under, which its reply is sealed under too: never
+// one read later, which a removal may have replaced in between.
+func (v *PermitVerifier) VerifyOperationRequestSealing(permit, request []byte, ev OpEvidence) (VerifiedOperation, Sealing, error) {
+	sl := v.Sealing()
+	op, err := v.verifyOperationRequest(sl, permit, request, ev)
+	return op, sl, err
+}
+
+func (v *PermitVerifier) verifyOperationRequest(sl Sealing, permit, request []byte, ev OpEvidence) (VerifiedOperation, error) {
 	if len(request) != OpRequestLen {
 		return VerifiedOperation{}, reject(ReasonSize, "operation request is not the sealed size")
 	}
@@ -471,7 +504,6 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	if ev.Delegation != nil {
 		return VerifiedOperation{}, reject(ReasonDevice, "a tab's delegation reaches no operation")
 	}
-	sl := v.Sealing()
 	b := sl.Binding
 	if rerr := v.admitDevice(ev.DeviceEvidence, true, func(m RosterDevice) *RejectError {
 		msg, err := OpProof{OpBinding: b, RequestHash: rh, Device: ev.Device, RosterSeq: ev.RosterSeq,
@@ -483,17 +515,18 @@ func (v *PermitVerifier) VerifyOperationRequest(permit, request []byte, ev OpEvi
 	}); rerr != nil {
 		return VerifiedOperation{}, rerr
 	}
-	// The entries the request brought removed a browser, so the secret it was sealed under was
-	// replaced: the removed browser held it too, and could read what this answer is sealed under.
-	if v.Sealing().Binding.Epoch != b.Epoch {
-		return VerifiedOperation{}, reject(ReasonDevice, "sealed under a secret its own roster entries replaced")
-	}
 	if v.cfg.Replies != nil && v.cfg.Replies.Took(ev.Device, ev.Counter, rh) {
 		return VerifiedOperation{}, ErrRepeat
 	}
 	// Taken, and on disk, before anything runs: a counter is good once, across restarts too.
 	if !v.cfg.Counters.TakeCounter(ev.Device, ev.Counter) {
 		return VerifiedOperation{}, v.counterRefused(ev.Device, ev.Counter)
+	}
+	// A removal taken since the sealing was read, by the request's own entries or another's,
+	// replaced the secret, and the browser may be the one removed: judged under the old secret,
+	// nothing runs. A removal taken from here on is the next request's.
+	if v.Sealing().Binding.Epoch != b.Epoch {
+		return VerifiedOperation{}, reject(ReasonDevice, "the secret was replaced while the request was judged")
 	}
 	opened := func(r *RejectError) (VerifiedOperation, error) {
 		r.Opened = true

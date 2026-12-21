@@ -43,6 +43,9 @@ import type { ProgramCopy } from './program-copy';
 import { resourceKey, type ReconnectLimiter } from './reconnect';
 import { currentLook } from './term-look';
 
+// The machine's answer when it does not admit the connection, whatever the reason: it says none.
+export const MACHINE_REFUSED_TEXT = 'The machine refused the connection.';
+
 export const MAX_ICE = 100;
 const FP_TIMEOUT_MS = 10_000;
 const READY_TIMEOUT_MS = 15_000;
@@ -918,7 +921,7 @@ export class ResourceConnection {
           }, RELAY_RETRY_MS);
           return;
         }
-        this.set({ status: 'failed', detail: noPath(a) ? NO_PATH : 'The machine refused the connection.' });
+        this.set({ status: 'failed', detail: noPath(a) ? NO_PATH : MACHINE_REFUSED_TEXT });
         return;
       }
       case 'connection.established':

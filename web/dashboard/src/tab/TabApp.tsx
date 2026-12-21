@@ -38,7 +38,13 @@ import { PresenceContext, usePresenceOf } from '@/lib/presence-store';
 import { plain, toastName } from '@/lib/sharing';
 import { cn } from '@/lib/utils';
 import { useKeyboardLayout } from '@/lib/viewport';
-import { guestText, NO_KEY_TEXT, type ConnSnapshot, type ResourceConnection } from '@/runtime/connection';
+import {
+  guestText,
+  NO_KEY_TEXT,
+  MACHINE_REFUSED_TEXT,
+  type ConnSnapshot,
+  type ResourceConnection,
+} from '@/runtime/connection';
 import { keysBack } from '@/runtime/focus-guard';
 import type { ProgramCopy } from '@/runtime/program-copy';
 import type { End } from './session';
@@ -536,7 +542,7 @@ function Live({
         <Bar shell={shell} me={me} conn={conn} workspace={workspace} />
         <Detail conn={conn} />
         <div ref={area} className="relative min-h-0 flex-1" data-testid="tab-frame">
-          <Down conn={conn} me={me} />
+          <Down conn={conn} me={me} shell={shell} />
           {me.kind === 'app' && (
             <StillLoading conn={conn} label={resourceName(me)} className="absolute inset-x-0 top-0 z-10" />
           )}
@@ -657,7 +663,7 @@ function Bar({
             }}
           />
         )}
-        {down && (
+        {down && !refusedOwn(snap, me) && (
           <Button
             size="xs"
             variant="outline"
@@ -846,7 +852,18 @@ function useBarPanel(keys: Pick<TabShell, 'frame' | 'giveKeys'>) {
 export const PER_PERSON_STEP = 'Close one of them, then reconnect.';
 
 // Fixed words, never a problem's code.
-export function downText(snap: Pick<ConnSnapshot, 'detail'>, me: TabMeResponse): string {
+// The owner's own tab, refused by the machine: what let it in was this browser's word for it under
+// the roster as it was then, and the machine no longer takes it (a replace or a removal since, or a
+// roster that begins after it). Trying the same again cannot help; opening it again asks the
+// dashboard for a new one.
+export const REFUSED_OWN_TEXT = 'The machine no longer admits this tab. Open it again to reach it.';
+
+function refusedOwn(snap: Pick<ConnSnapshot, 'status' | 'detail'>, me: TabMeResponse): boolean {
+  return me.share_id === undefined && snap.status === 'failed' && snap.detail === MACHINE_REFUSED_TEXT;
+}
+
+export function downText(snap: Pick<ConnSnapshot, 'status' | 'detail'>, me: TabMeResponse): string {
+  if (refusedOwn(snap, me)) return REFUSED_OWN_TEXT;
   if (snap.detail === guestText(me.kind).perPerson) return `${snap.detail} ${PER_PERSON_STEP}`;
   if (snap.detail !== '') return snap.detail;
   return `${resourceName(me)} is not connected.`;
@@ -869,7 +886,7 @@ function Detail({ conn }: { conn: ResourceConnection }) {
   );
 }
 
-function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
+function Down({ conn, me, shell }: { conn: ResourceConnection; me: TabMeResponse; shell: TabShell }) {
   const snap = useSyncExternalStore(
     (fn) => conn.subscribe(fn),
     () => conn.snapshot,
@@ -890,6 +907,10 @@ function Down({ conn, me }: { conn: ResourceConnection; me: TabMeResponse }) {
         {snap.status === 'stale' ? (
           <Button size="sm" onClick={() => location.reload()}>
             Reload page
+          </Button>
+        ) : refusedOwn(snap, me) ? (
+          <Button size="sm" onClick={() => void shell.open()} data-testid="tab-down-open-again">
+            Open again
           </Button>
         ) : (
           snap.status !== 'identity_failed' &&

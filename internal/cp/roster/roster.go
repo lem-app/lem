@@ -49,18 +49,25 @@ const WritesPerMinute = 60
 // sends, without spending another session's.
 const AttemptsPerMinute = 4 * WritesPerMinute
 
+// Browsers added to an account a minute, whoever writes: each added browser brings its own write
+// budget, so this is what bounds how many writers one member can field against a removal. A
+// write that removes is never held back by it; one that adds is refused once the account's adds
+// in the minute reached it.
+const AddsPerMinute = 6
+
 type Service struct {
 	db       *store.DB
 	now      func() time.Time
 	fresh    func(store.Session) bool
 	writes   *ratelimit.Window
 	attempts *ratelimit.Window
+	adds     *ratelimit.Window
 }
 
 // fresh: whether a session signed in again recently (the step-up), asked only of a replace.
 func New(db *store.DB, now func() time.Time, fresh func(store.Session) bool) *Service {
 	return &Service{db: db, now: now, fresh: fresh, writes: ratelimit.New(WritesPerMinute, time.Minute),
-		attempts: ratelimit.New(AttemptsPerMinute, time.Minute)}
+		attempts: ratelimit.New(AttemptsPerMinute, time.Minute), adds: ratelimit.New(AddsPerMinute, time.Minute)}
 }
 
 // The chain as stored; nil with none.
@@ -147,6 +154,8 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	// Judged against the chain the write was made over; a write over another version is a
 	// conflict below, without being judged.
 	var signer string
+	var added int
+	account := "a/" + p.User.ID
 	session := "s/" + p.User.ID + "/" + p.Session.SID
 	if v == req.Version {
 		judge := Extends
@@ -159,7 +168,9 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 			return
 		}
 		signer = "k/" + p.User.ID + "/" + protocol.EncodeBase64URL(by[:])
-		if s.writes.Exceeded(signer, s.now()) || s.writes.Exceeded(session, s.now()) {
+		added = newMembers(had, req.Entries)
+		if s.writes.Exceeded(signer, s.now()) || s.writes.Exceeded(session, s.now()) ||
+			(added > 0 && s.adds.Exceeded(account, s.now())) {
 			httpx.Problem(w, "rate_limited")
 			return
 		}
@@ -172,6 +183,9 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	if stored {
 		s.writes.Add(signer, s.now())
 		s.writes.Add(session, s.now())
+		for range added {
+			s.adds.Add(account, s.now())
+		}
 		httpx.Reply(w, r, http.StatusOK, "roster.put.response", wire.RosterPutResponse{Version: uint64(cur.Version)})
 		return
 	}
@@ -197,6 +211,30 @@ func (s *Service) Put(w http.ResponseWriter, r *http.Request, p auth.Principal) 
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(pr.Status)
 	_, _ = w.Write(b)
+}
+
+// How many browsers next's head holds that stored's does not: every one, over nothing or over a
+// chain that does not verify. Called on a chain already judged to verify.
+func newMembers(stored, next []string) int {
+	es, err := parseChain(next)
+	if err != nil {
+		return 0
+	}
+	head, err := protocol.VerifyRoster(es)
+	if err != nil {
+		return 0
+	}
+	var was protocol.RosterHead
+	if old, err := parseChain(stored); err == nil && len(old) > 0 {
+		was, _ = protocol.VerifyRoster(old)
+	}
+	n := 0
+	for _, m := range head.Members {
+		if _, ok := was.Member(m.ID()); !ok {
+			n++
+		}
+	}
+	return n
 }
 
 // Whether next may replace what is stored: it verifies, from its first entry or a checkpoint.
