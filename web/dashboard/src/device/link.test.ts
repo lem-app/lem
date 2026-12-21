@@ -199,10 +199,12 @@ describe('LinkFlow: linking a machine from this page', () => {
   }
 
   // Until the flow leaves waiting: WebCrypto's work completes on the real event loop, in its own
-  // time, so the bound is generous and a flow that has moved on ends the wait at once.
+  // time, so the bound is real time (Date is not faked here), not a count of turns a loaded runner
+  // outlasts, and a flow that has moved on ends the wait at once.
   const run = async (h: ReturnType<typeof harness>) => {
     await h.flow.start();
-    for (let i = 0; i < 2000 && ['opening', 'waiting'].includes(h.flow.snapshot.s); i++) {
+    const end = Date.now() + 10_000;
+    while (['opening', 'waiting'].includes(h.flow.snapshot.s) && Date.now() < end) {
       // The clock moves only until the hello has been handed over: the rest is real work.
       if (h.polls() < 2) await vi.advanceTimersByTimeAsync(POLL_MS);
       await settle();
