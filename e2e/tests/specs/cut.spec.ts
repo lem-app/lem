@@ -12,7 +12,6 @@ import {
   LOGS,
   MACHINES,
   activateFrame,
-  closeTab,
   ask,
   createTerminal,
   log,
@@ -294,34 +293,18 @@ async function terminalOnB(page: Page, m: string, tag: string): Promise<{ t: Res
   return { t, f, mark, pid };
 }
 
-async function blip(page: Page, tap: { drop(): void; release(): void }): Promise<void> {
-  tap.drop();
-  await page.waitForTimeout(1000);
-  tap.release();
-}
-
-// lem-proto3 offers control versions 1 to 3. The first block is the control: the same blip on
-// version 5 restarts, so the engine's version is the only difference.
-test('an engine below the restart version (lem-proto3): the restart is refused and the page reconnects to the same shell', async ({ page }) => {
+// lem-proto3 offers control versions 1 to 3, as an engine from before a browser's proof would. It
+// cannot check a proof, so the page is told to update the machine and nothing connects to it,
+// rather than a connection the old engine would admit on the control plane's word alone. The
+// first block is the control: on this checkout's engine the same terminal opens.
+test('an engine from before the browser proof (lem-proto3): nothing connects to it, and the page says to update it', async ({ page }) => {
   test.setTimeout(300_000);
   const tap = await tapSignaling(page);
   evidence = tap.seen;
   const sig = tap.seen;
   await signIn(page);
   const m = await machineId(page, 'b');
-
-  {
-    const { t } = await terminalOnB(page, m, 'v5');
-    const cid = lastEstablished(sig);
-    const permits = permitRequests(page);
-    const from = sig.length;
-    await blip(page, tap);
-    const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
-    const taken = await signal(sig, asked, 'in', 'connection.restarting', cid, 10_000);
-    await signal(sig, taken, 'in', 'connection.established', cid, 20_000);
-    expect(permits, 'precondition: on version 5 the blip is bridged by a restart').toEqual([]);
-    await closeTab(page, t);
-  }
+  const { t } = await terminalOnB(page, m, 'now');
 
   const flag = `${LOGS}/b-engine-proto3`;
   const at = log('b-engine.log').length;
@@ -331,26 +314,17 @@ test('an engine below the restart version (lem-proto3): the restart is refused a
     await expect
       .poll(() => log('b-engine.log').slice(at), { timeout: 60_000, message: 'machine b on lem-proto3' })
       .toContain('lem-proto3 (control versions 1 to 3)');
-    const { t, mark, pid } = await terminalOnB(page, m, 'v3');
-    const cid = lastEstablished(sig);
-    const left = await reconnectsLeft(page, t);
-    const permits = permitRequests(page);
+    await expect
+      .poll(async () => (await machines(page)).some((x) => x.machine_id === m && x.online), { timeout: 120_000, message: 'machine b online again' })
+      .toBe(true);
     const from = sig.length;
-
-    await blip(page, tap);
-    const asked = await signal(sig, from, 'out', 'connection.restart', cid, 30_000);
-    await signal(sig, asked, 'in', 'connection.error', cid, 10_000);
+    await expect(page.getByText('This machine runs an older Lem Engine. Update Lem Engine on it, then try again.')).toBeVisible({ timeout: 120_000 });
+    await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open');
+    await page.waitForTimeout(5000);
     expect(
-      after(sig, asked, cid).filter((s) => s.dir === 'in' && s.type === 'connection.restarting'),
-      'an engine below version 5 got a restart',
+      after(sig, from).filter((s) => s.type === 'connection.offer' || s.type === 'connection.established'),
+      'the old engine was given a connection',
     ).toEqual([]);
-    await expect.poll(() => permits.length, { timeout: 30_000, message: 'the page fell back to a new connection' }).toBeGreaterThanOrEqual(1);
-    await expect(tab(page, t)).toHaveAttribute('data-status', 'open', { timeout: 60_000 });
-    expect(lastEstablished(sig), 'a new connection').not.toBe(cid);
-    await typeIn(page, await resourceFrame(page, t), 'echo after-$OLD\r', `after-${mark}-${pid}`);
-    expect(permits, 'one new connection').toHaveLength(1);
-    expect(await reconnectsLeft(page, t), 'the fallback spent one reconnect').toBe(left - 1);
-    expect(log('b-engine.log').slice(at), 'lem-proto3 was never sent a restart').not.toContain(`connection ${cid}: restart`);
   } finally {
     rmSync(flag, { force: true });
     await ask('restart b-engine');
