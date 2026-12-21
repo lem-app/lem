@@ -215,7 +215,11 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = c.Dir.SaveTrust(devstate.NewTrust(res.MachineID, in.Roster, map[protocol.DeviceID]string{in.Device: name}))
+	// A new operation secret too: a browser of a roster that was here before must not read what
+	// this machine's browsers seal. Each browser of the new roster asks the machine for it.
+	if _, err = c.Dir.ReplaceMachineSecret(); err == nil {
+		err = c.Dir.SaveTrust(devstate.NewTrust(res.MachineID, in.Roster, map[protocol.DeviceID]string{in.Device: name}))
+	}
 	unlock()
 	if err != nil {
 		return nil, err
