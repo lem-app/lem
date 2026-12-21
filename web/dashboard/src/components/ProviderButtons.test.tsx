@@ -103,6 +103,22 @@ describe('the sign-in buttons', () => {
     expect(github.getAttribute('aria-disabled')).toBeNull();
   });
 
+  it('run the work that must finish first for a new-tab press too, then sign in here', async () => {
+    const before = vi.fn(() => Promise.resolve(false));
+    const { github } = setup(before);
+    window.removeEventListener('click', stopNavigation);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, metaKey: true });
+    act(() => {
+      github.dispatchEvent(click);
+    });
+    window.addEventListener('click', stopNavigation);
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(click.defaultPrevented, 'a new tab opened before the work finished').toBe(true);
+    expect(github.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {});
+    expect(github.getAttribute('aria-busy')).toBeNull();
+  });
+
   it('answer Space like a button', () => {
     const { corp } = setup();
     fireEvent.keyDown(corp, { key: ' ' });

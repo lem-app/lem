@@ -56,7 +56,7 @@ const pageCSS = `*,::before,::after{box-sizing:border-box}` +
 
 // The one stylesheet above, by its hash: the page can apply it and no other style, script,
 // image, font or request.
-var pageCSP = "default-src 'none'; style-src 'sha256-" + cssHash() + "'; frame-ancestors 'none'; form-action 'none'"
+var pageCSP = "default-src 'none'; style-src 'sha256-" + cssHash() + "'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 func cssHash() string {
 	h := sha256.Sum256([]byte(pageCSS))
@@ -234,7 +234,14 @@ func callbackPage(f flow, name, slug, reason, providerError string) Page {
 	case cancelled:
 		return Page{Title: "Sign-in cancelled", Body: []string{
 			"You cancelled at " + name + ", so you weren’t signed in."}, Primary: toSignIn}
-	case reason == "preauth.missing" || reason == "preauth.unknown" || reason == "state":
+	// No attempt of this browser's: any site can link here, so nothing on the page starts one.
+	case reason == "preauth.missing" || reason == "preauth.unknown":
+		return Page{Title: "This sign-in expired", Body: []string{
+			"Each sign-in works once and only for a few minutes. Nothing was created or changed."},
+			Primary: toSignIn}
+	// The state is checked only once this browser's own attempt cookie matched a live attempt,
+	// so this attempt was the person's own: starting another is what they were doing.
+	case reason == "state":
 		return Page{Title: "This sign-in expired", Body: []string{
 			"Each sign-in works once and only for a few minutes. Nothing was created or changed."},
 			Primary: retry(slug), Secondary: toSignIn}

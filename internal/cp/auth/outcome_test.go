@@ -45,7 +45,7 @@ func page(t *testing.T, resp *cptest.Response, status int, title string) string 
 	css := body[strings.Index(body, "<style>")+len("<style>") : strings.Index(body, "</style>")]
 	sum := sha256.Sum256([]byte(css))
 	if want := "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
-		"'; frame-ancestors 'none'; form-action 'none'"; csp != want {
+		"'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"; csp != want {
 		t.Fatalf("CSP %q does not name exactly the page's stylesheet: %q", csp, want)
 	}
 	for _, bad := range []string{"<script", " style=", "http:", "https:", "<img", "<link", "<form", "<iframe"} {
@@ -97,38 +97,53 @@ func TestCallbackOutcomes(t *testing.T) {
 	cases := []struct {
 		name, title, reason string
 		prepare             func(t *testing.T, b *cptest.Browser) string
+		// Whether the page offers to start an attempt at the provider.
+		retries bool
 	}{
 		{"no preauth cookie", "This sign-in expired", "preauth.missing", func(t *testing.T, b *cptest.Browser) string {
 			cb := b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject)
 			delete(b.Jar, auth.PreauthCookie)
 			return cb
-		}},
+		}, false},
+		{"attempt already used", "This sign-in expired", "preauth.unknown", func(t *testing.T, b *cptest.Browser) string {
+			cb := b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject)
+			pre := b.Jar[auth.PreauthCookie]
+			if resp := b.Callback(cb); resp.Status != http.StatusFound {
+				t.Fatalf("first callback: %d %s", resp.Status, resp.Body)
+			}
+			b.Jar[auth.PreauthCookie] = pre
+			delete(b.Jar, auth.SessionCookie)
+			return cb
+		}, false},
 		{"state altered", "This sign-in expired", "state", func(t *testing.T, b *cptest.Browser) string {
 			return withQuery(t, b.Authorize(b.StartLogin("gh", ""), cptest.AliceGH.Login),
 				func(q url.Values) { q.Set("state", "forged") })
-		}},
+		}, true},
 		{"cancelled at the provider", "Sign-in cancelled", "provider_error", func(t *testing.T, b *cptest.Browser) string {
 			return withQuery(t, b.Authorize(b.StartLogin("gh", ""), cptest.AliceGH.Login), func(q url.Values) {
 				q.Del("code")
 				q.Set("error", "access_denied")
 			})
-		}},
+		}, false},
 		{"provider down", "GitHub isn’t responding", "provider_error", func(t *testing.T, b *cptest.Browser) string {
 			return withQuery(t, b.Authorize(b.StartLogin("gh", ""), cptest.AliceGH.Login), func(q url.Values) {
 				q.Del("code")
 				q.Set("error", "temporarily_unavailable")
 			})
-		}},
+		}, true},
 		{"anything else", "Couldn’t sign you in", "issuer.param", func(t *testing.T, b *cptest.Browser) string {
 			return withQuery(t, b.Authorize(b.StartLogin("idp", ""), cptest.Alice.Subject),
 				func(q url.Values) { q.Set("iss", "https://evil.test") })
-		}},
+		}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := cptest.New(t)
 			b := h.NewBrowser()
-			page(t, b.DoHeader(http.MethodGet, c.prepare(t, b), nil, navigation.Clone()), http.StatusBadRequest, c.title)
+			body := page(t, b.DoHeader(http.MethodGet, c.prepare(t, b), nil, navigation.Clone()), http.StatusBadRequest, c.title)
+			if got := strings.Contains(body, `href="/auth/login`); got != c.retries {
+				t.Fatalf("offers to start an attempt: %v, want %v:\n%s", got, c.retries, body)
+			}
 			api := h.NewBrowser()
 			problem(t, api.DoHeader(http.MethodGet, c.prepare(t, api), nil, apiCall.Clone()), http.StatusBadRequest, "bad_request")
 			if got := reasons(t, h, audit.SignInFailed); len(got) != 2 || got[0] != c.reason || got[1] != c.reason {

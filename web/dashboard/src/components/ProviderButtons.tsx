@@ -54,7 +54,7 @@ function Mark({ mark }: { mark?: ProviderMark }) {
   return <SignInIcon aria-hidden="true" className="size-[18px] text-secondary-foreground" />;
 }
 
-// A click that opens a new tab or window leaves this page where it is.
+// A click that opens a new tab or window leaves this page where it is, unless work must finish first.
 function elsewhere(e: MouseEvent) {
   return e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 }
@@ -92,11 +92,15 @@ export function ProviderButtons({
       e.preventDefault();
       return;
     }
-    if (elsewhere(e)) return;
-    setPressed(p);
+    // Work that must finish first runs for every click, a new-tab one too, and then the sign-in
+    // opens here.
     const wait = beforeLeave?.() ?? null;
-    if (wait === null) return;
+    if (wait === null) {
+      if (!elsewhere(e)) setPressed(p);
+      return;
+    }
     e.preventDefault();
+    setPressed(p);
     void wait.then((go) => {
       if (go) location.assign(href);
       else setPressed(null);
