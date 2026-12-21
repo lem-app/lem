@@ -895,8 +895,11 @@ case_onecommand() {
   starts() { grep -c 'enroll start shown' "$LOG"; }
   # The secret in every form it could leak in, nowhere the control plane saw.
   unseen() { # TOKEN-OR-LINK
-    local f
-    for f in $(lem-installer-fixture forms "$1"); do
+    local f fs
+    fs="$(lem-installer-fixture forms "$1")" && [ "$(wc -l <<<"$fs")" = 3 ] || return 1
+    # The log does hold what was sent: the rid goes in every start.
+    grep -F 'enroll request' "$LOG" | grep -qF '"rid"' || return 1
+    for f in $fs; do
       if grep -F 'enroll request' "$LOG" | grep -qF -- "$f"; then return 1; fi
     done
   }

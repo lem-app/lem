@@ -167,11 +167,11 @@ func TestPlainUnmarshalRefused(t *testing.T) {
 // The 4 KiB HTTP body caps are below the channel cap, so whitespace padding past
 // 4 KiB tests the body cap alone.
 func TestHTTPBodyCap(t *testing.T) {
-	body := `{"user_code":"BCDFGHJK"` + strings.Repeat(" ", 4096) + `}`
-	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(body)); err == nil {
-		t.Fatal("a 4 KiB+ lookup body was accepted")
+	code := `{"device_code":"` + strings.Repeat("A", 43) + `"`
+	if _, err := Validate(ChanHTTP, "enrollment.reply.request", []byte(code+strings.Repeat(" ", 4096)+`}`)); err == nil {
+		t.Fatal("a 4 KiB+ reply body was accepted")
 	}
-	if _, err := Validate(ChanHTTP, "enrollment.lookup.request", []byte(`{"user_code":"BCDFGHJK"   }`)); err != nil {
+	if _, err := Validate(ChanHTTP, "enrollment.reply.request", []byte(code+`   }`)); err != nil {
 		t.Fatalf("a small padded body was refused: %v", err)
 	}
 }
