@@ -30,17 +30,20 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cp := fs.String("cp", "", "the control plane's origin, e.g. https://lem.example (default: the hosted service, "+enroll.DefaultCPOrigin+")")
-	issuer := fs.String("expect-issuer", "", "unattended: the approver's identity provider, exactly")
-	account := fs.String("expect-account", "", "unattended: the approver's verified email")
-	tenant := fs.String("expect-tenant", "", "unattended, optional: the tenant ID the machine must join")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "usage: lem enroll [--cp https://lem.example] [--expect-issuer URL --expect-account EMAIL [--expect-tenant ID]]")
+	// A token goes in the environment: as an argument every process listing would show it
+	// for as long as the enrollment waits.
+	if fs.NArg() > 0 {
+		fmt.Fprintln(stderr, "usage: lem enroll [--cp https://lem.example], with a line's token in LEM_TOKEN (LEM_TOKEN=lem1_… lem enroll), never as an argument")
 		return 2
 	}
-	layout := layoutFrom(environment())
+	env := environment()
+	token := env[tokenEnv]
+	// Read once; the programs this one runs have no use for it.
+	_ = os.Unsetenv(tokenEnv)
+	layout := layoutFrom(env)
 	kept := ""
 	if *cp == "" {
 		var err error
@@ -65,21 +68,20 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	con := openConsole(stdin, stdout, ttyOpener)
 	con.interruptOn(ctx)
 	defer con.close()
-	_, err = enroll.Run(ctx, con.enrollConfig(origin, dir, *issuer, *account, *tenant))
+	res, err := enroll.Run(ctx, con.enrollConfig(origin, dir, token, stdout))
 	switch {
-	case errors.Is(err, enroll.ErrNeedExpect):
-		fmt.Fprintln(stderr, "lem enroll: no terminal to confirm the approver on: run it in a terminal, or pass both --expect-issuer and --expect-account")
-		return 2
+	case errors.Is(err, enroll.ErrNeedTTY):
+		sayTo(stderr, "lem enroll: adding this machine shows a link to open in your browser, and there is no terminal here to show it on: run lem enroll in a terminal, or run the line Lem's Add machine shows.\n")
+		return exitEnrollPending
 	case errors.Is(err, enroll.ErrRevokedState):
 		sayTo(stderr, "lem enroll: this machine was removed by its owner. %s\n", reconnectHow(*cp))
 		return 1
-	case errors.Is(err, enroll.ErrDeclined):
-		fmt.Fprintln(stderr, "lem enroll: nothing was enrolled: the account that approved this machine's code was not accepted here.")
-		fmt.Fprintln(stderr, "  If you did not approve the code yourself, someone else saw it: do not try again until you know who.")
-		return 1
 	case err != nil:
-		sayTo(stderr, "lem enroll: %v\n", err)
+		sayTo(stderr, "lem %v\n", err)
 		return 1
+	}
+	for _, l := range res.Lines() {
+		sayTo(stdout, "%s\n", l)
 	}
 	if err := install.ForgetReconnect(layout); err != nil {
 		sayTo(stderr, "lem enroll: note: %v\n", err)
@@ -87,6 +89,10 @@ func runEnroll(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sayTo(stdout, "%s\n", afterEnroll(layout))
 	return 0
 }
+
+// The environment variable install.sh hands a line's token to lem install in: an argument
+// would show in every process listing for as long as the install runs.
+const tokenEnv = "LEM_TOKEN"
 
 var startEngineJob = func(l install.Layout) error {
 	return newSupervisor(execRunner{}, l).Start(context.Background(), install.EngineLabel+".plist")
@@ -119,21 +125,14 @@ func afterEnrollHint(l install.Layout) string {
 
 var ttyOpener = openControllingTTY
 
-// Answers come only from the controlling terminal, and typed-ahead input is discarded
-// before the question.
-func (c *console) enrollConfig(origin string, dir *devstate.Dir, issuer, account, tenant string) enroll.Config {
-	return enroll.Config{
-		CPOrigin:      origin,
-		Dir:           dir,
-		Hints:         hints(),
-		In:            c.in,
-		Out:           c.out,
-		Interactive:   c.interactive,
-		Flush:         c.flush,
-		ExpectIssuer:  issuer,
-		ExpectAccount: account,
-		ExpectTenant:  tenant,
+// A link this machine shows goes to the terminal only; with none, there is no link.
+func (c *console) enrollConfig(origin string, dir *devstate.Dir, token string, out io.Writer) enroll.Config {
+	h, p := hints()
+	cfg := enroll.Config{CPOrigin: origin, Dir: dir, Platform: p, Hostname: h, Token: token, Out: out}
+	if c.interactive {
+		cfg.TTY = c.out
 	}
+	return cfg
 }
 
 // On one line: it goes to a log and to lem status too.
@@ -169,18 +168,18 @@ func cpFlag(cp string) (string, error) {
 
 var osHint = regexp.MustCompile(`^[a-z0-9_.-]{1,32}$`)
 
-func hints() wire.Hints {
-	h := wire.Hints{EngineVersion: "dev"}
+// The machine's name, which only the ceremony's sealed message carries, and what the control
+// plane is told of it.
+func hints() (string, wire.Platform) {
+	p := wire.Platform{EngineVersion: "dev"}
 	if v := releaseVersion(); v != "" {
-		h.EngineVersion = v
-	}
-	if name, err := os.Hostname(); err == nil {
-		h.Hostname = wire.SanitizeText(name, 64)
+		p.EngineVersion = v
 	}
 	if osHint.MatchString(runtime.GOOS) {
-		h.OS = runtime.GOOS
+		p.OS = runtime.GOOS
 	}
-	return h
+	name, _ := os.Hostname()
+	return wire.SanitizeText(name, 64), p
 }
 
 func isTerminal(f any) bool {

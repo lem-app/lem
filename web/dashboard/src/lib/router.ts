@@ -11,7 +11,8 @@ export type Route =
   | { name: 'workspace'; plural?: true; id?: string; pane?: string }
   | { name: 'machines' }
   | { name: 'machine'; machineId: string }
-  | { name: 'enroll' }
+  /** A machine's own link to be added (/add#k=…; main.tsx moves the secret out of the address). */
+  | { name: 'add' }
   | { name: 'settings' }
   | { name: 'shared' }
   /** An invitation's link (/i/<share id>#<token>; the token never reaches a server). */
@@ -30,7 +31,7 @@ const PAGES: Readonly<Record<string, Route>> = {
   '/workspace': { name: 'workspace' },
   '/workspaces': { name: 'workspace', plural: true },
   '/machines': { name: 'machines' },
-  '/enroll': { name: 'enroll' },
+  '/add': { name: 'add' },
   '/settings': { name: 'settings' },
   '/shared': { name: 'shared' },
   '/i': { name: 'invitation' },

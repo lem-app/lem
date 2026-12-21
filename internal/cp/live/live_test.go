@@ -663,21 +663,6 @@ func TestNothingBeforeHelloAck(t *testing.T) {
 	s.Quiet(200 * time.Millisecond)
 }
 
-func TestReplacementEndsOldSession(t *testing.T) {
-	parallel(t)
-	w := setup(t)
-	cptest.Enroll(t, w.b, w.h.NewEngine("192.0.2.12"), map[string]string{"replaces_machine_id": w.m.ID})
-	if code := w.ctl.CloseCode(wait); code != wire.CloseReauth {
-		t.Fatalf("old session close %d", code)
-	}
-	s := w.h.DialControl(w.m.A.IP, true)
-	ch := cptest.Expect[wire.AuthChallenge](t, s, wait)
-	s.Send(w.m.AuthResponse(t, ch, w.m.A.Priv))
-	if code := s.CloseCode(wait); code != wire.CloseAuthFailed {
-		t.Fatalf("old key: %d", code)
-	}
-}
-
 // not_reported (409), not the outage code unavailable.
 func TestResourcesBeforeFirstSnapshot(t *testing.T) {
 	parallel(t)

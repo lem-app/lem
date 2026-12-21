@@ -26,7 +26,7 @@ const DECODED: (keyof HttpBodies)[] = [
   'resource.list.response',
   'connection.create.response',
   'operation.create.response',
-  'enrollment.lookup.response',
+  'link.claim.response',
   'session.list.response',
   'problem',
 ];

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -31,8 +32,14 @@ const (
 	// The machines one reply may pin for a browser being added.
 	MaxLinkMachines = 128
 
-	linkMACInfo   = "lem-link-v1 mac"
-	linkEncInfo   = "lem-link-v1 enc"
+	linkMACInfo = "lem-link-v1 mac"
+	linkEncInfo = "lem-link-v1 enc"
+	// The secret a machine made and shows as a link (flow B): keys of their own, so a secret made
+	// for one way in opens nothing in the other.
+	linkShownMACInfo = "lem-link-v1 shown mac"
+	linkShownEncInfo = "lem-link-v1 shown enc"
+	// The path a shown link opens; the secret is in its fragment, which no request carries.
+	LinkAddPath   = "/add"
 	linkResponder = "lem-link-v1 responder"
 	linkInitiator = "lem-link-v1 initiator"
 
@@ -50,11 +57,26 @@ type LinkSecret struct {
 }
 
 func NewLinkSecret(rid, secret [16]byte) (LinkSecret, error) {
-	mac, err := hkdf.Key(sha256.New, secret[:], rid[:], linkMACInfo, 32)
+	return newLinkSecret(rid, secret, linkMACInfo, linkEncInfo)
+}
+
+// The secret of a link this machine shows: made here, carried by the person to a browser.
+func NewShownLinkSecret(rid, secret [16]byte) (LinkSecret, error) {
+	return newLinkSecret(rid, secret, linkShownMACInfo, linkShownEncInfo)
+}
+
+// The link a machine shows: the control plane's /add page, with rid and the secret in the
+// fragment only.
+func ShownLink(origin string, rid, secret [16]byte) string {
+	return origin + LinkAddPath + "#k=" + EncodeBase64URL(append(rid[:], secret[:]...))
+}
+
+func newLinkSecret(rid, secret [16]byte, macInfo, encInfo string) (LinkSecret, error) {
+	mac, err := hkdf.Key(sha256.New, secret[:], rid[:], macInfo, 32)
 	if err != nil {
 		return LinkSecret{}, err
 	}
-	enc, err := hkdf.Key(sha256.New, secret[:], rid[:], linkEncInfo, 32)
+	enc, err := hkdf.Key(sha256.New, secret[:], rid[:], encInfo, 32)
 	if err != nil {
 		return LinkSecret{}, err
 	}
@@ -118,18 +140,25 @@ func (k LinkSecret) sum(parts ...[]byte) []byte {
 	return h.Sum(nil)
 }
 
-// What a machine says of itself: its key, its id and its key version.
+// What a machine says of itself: its key, its id and its key version. A machine not enrolled yet
+// has neither: an empty id and key version 0, and the reply then names the ones it is to take.
 type MachineKeys struct {
 	Pub        [32]byte
 	MachineID  string
 	KeyVersion uint32
 }
 
+func (m MachineKeys) Enrolling() bool { return m.MachineID == "" && m.KeyVersion == 0 }
+
 func (m MachineKeys) Encode() ([]byte, error) {
+	b := append([]byte(nil), m.Pub[:]...)
+	if m.Enrolling() {
+		return appendU32(append(b, 0, 0), 0), nil
+	}
 	if m.KeyVersion == 0 {
 		return nil, fieldErr("key_version", "must be at least 1")
 	}
-	b, err := appendStr16(append([]byte(nil), m.Pub[:]...), "machine_id", m.MachineID)
+	b, err := appendStr16(b, "machine_id", m.MachineID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +166,7 @@ func (m MachineKeys) Encode() ([]byte, error) {
 }
 
 func ParseMachineKeys(b []byte) (MachineKeys, error) {
-	if len(b) < 32+2+1+4 {
+	if len(b) < 32+2+4 {
 		return MachineKeys{}, ErrLink
 	}
 	n := int(b[32])<<8 | int(b[33])
@@ -147,7 +176,7 @@ func ParseMachineKeys(b []byte) (MachineKeys, error) {
 	m := MachineKeys{Pub: [32]byte(b[:32]), MachineID: string(b[34 : 34+n])}
 	rest := b[34+n:]
 	m.KeyVersion = uint32(rest[0])<<24 | uint32(rest[1])<<16 | uint32(rest[2])<<8 | uint32(rest[3])
-	if !validStr16(m.MachineID) || m.KeyVersion == 0 || ValidatePublicKey(m.Pub[:]) != nil {
+	if ValidatePublicKey(m.Pub[:]) != nil || (!m.Enrolling() && (!validStr16(m.MachineID) || m.KeyVersion == 0)) {
 		return MachineKeys{}, ErrLink
 	}
 	return m, nil
@@ -178,8 +207,11 @@ func validLinkName(s string) bool {
 	if len(s) < 1 || len(s) > MaxLinkName || !utf8.ValidString(s) {
 		return false
 	}
+	// Format characters (bidi overrides and isolates, zero-width) would make the name read as
+	// another where it is shown: in a browser asking to add the machine, or in a terminal saying
+	// which browser added it.
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
 			return false
 		}
 	}
@@ -258,6 +290,31 @@ type LinkInitiator struct {
 	Roster []RosterEntry
 	// Suffix is the origin suffix the adding browser was set up for: in a reply to a browser only.
 	Suffix string
+	// Enrol is what a machine not enrolled yet is to become: in a reply to such a machine only.
+	Enrol *LinkEnrol
+}
+
+// The enrollment a browser names for a machine it adds: the id and key version the control plane
+// fixed for it, and the account it joins. The machine confirms exactly these, and refuses a
+// confirmation that names anything else.
+type LinkEnrol struct {
+	MachineID  string
+	KeyVersion uint32
+	Owner      string
+	Tenant     string
+}
+
+func (e LinkEnrol) valid() bool {
+	return validStr16(e.MachineID) && e.KeyVersion >= 1 && validStr16(e.Owner) && validStr16(e.Tenant)
+}
+
+func (e LinkEnrol) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		MachineID  string `json:"machine_id"`
+		KeyVersion uint32 `json:"key_version"`
+		Owner      string `json:"owner"`
+		Tenant     string `json:"tenant"`
+	}{e.MachineID, e.KeyVersion, e.Owner, e.Tenant})
 }
 
 // A DNS name of two labels or more, lower case: what a browser's frames and tabs sit under.
@@ -274,7 +331,16 @@ func (k LinkSecret) Reply(keys []byte, name string, dk DeviceID, roster []Roster
 	if _, err := rand.Read(nonce); err != nil {
 		return LinkReply{}, err
 	}
-	return k.reply(keys, name, dk, roster, nil, "", nonce)
+	return k.reply(keys, name, dk, roster, nil, "", nil, nonce)
+}
+
+// The browser's reply to a machine not enrolled yet: the enrollment it is to confirm, too.
+func (k LinkSecret) EnrolReply(keys []byte, name string, dk DeviceID, roster []RosterEntry, e LinkEnrol) (LinkReply, error) {
+	nonce := make([]byte, linkNonceLen)
+	if _, err := rand.Read(nonce); err != nil {
+		return LinkReply{}, err
+	}
+	return k.reply(keys, name, dk, roster, nil, "", &e, nonce)
 }
 
 // A machine as one browser hands it to another: the key it pinned and the name the machine
@@ -295,7 +361,7 @@ func (m LinkMachine) MarshalJSON() ([]byte, error) {
 
 // machines nil is a reply to a machine, which takes none; a reply to a browser always has the
 // member, empty or not, so neither can be read as the other.
-func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []RosterEntry, machines []LinkMachine, suffix string, nonce []byte) (LinkReply, error) {
+func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []RosterEntry, machines []LinkMachine, suffix string, enrol *LinkEnrol, nonce []byte) (LinkReply, error) {
 	head, err := VerifyRoster(roster)
 	if err != nil {
 		return LinkReply{}, err
@@ -308,9 +374,18 @@ func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []Roster
 		Machines []LinkMachine `json:"machines,omitempty"`
 	}{name, EncodeBase64URL(dk[:]), roster, []struct{}{}, nil}
 	var pt []byte
-	if machines == nil {
+	switch {
+	case enrol != nil:
+		pt, err = json.Marshal(struct {
+			Name   string        `json:"name"`
+			DK     string        `json:"dk"`
+			Roster []RosterEntry `json:"roster"`
+			Floors []struct{}    `json:"floors"`
+			Enrol  LinkEnrol     `json:"enrol"`
+		}{doc.Name, doc.DK, doc.Roster, doc.Floors, *enrol})
+	case machines == nil:
 		pt, err = json.Marshal(doc)
-	} else {
+	default:
 		pt, err = json.Marshal(struct {
 			Name     string        `json:"name"`
 			DK       string        `json:"dk"`
@@ -331,7 +406,8 @@ func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []Roster
 }
 
 // keys is the first message's, as this machine sent it: a reply made for other keys does not
-// verify. Every value returned comes from the authenticated message, none from the relay.
+// verify. Every value returned comes from the authenticated message, none from the relay. A
+// machine that said it is not enrolled gets the enrollment to confirm, and only such a machine.
 func (k LinkSecret) OpenReply(keys []byte, r LinkReply) (LinkInitiator, error) {
 	in, _, err := k.openReply(keys, r, false)
 	return in, err
@@ -354,9 +430,17 @@ func (k LinkSecret) openReply(keys []byte, r LinkReply, browser bool) (LinkIniti
 	rawFloors, _ := cs.raw("floors")
 	var rawMachines json.RawMessage
 	var suffix string
+	var enrol *LinkEnrol
 	if browser {
 		rawMachines, _ = cs.raw("machines")
 		suffix = cs.str("suffix")
+	} else if mk, err := ParseMachineKeys(keys); err == nil && mk.Enrolling() {
+		ec := cs.object("enrol")
+		enrol = &LinkEnrol{MachineID: ec.str("machine_id"), KeyVersion: uint32(ec.uint("key_version", 1, 0xffffffff)),
+			Owner: ec.str("owner"), Tenant: ec.str("tenant")}
+		if ec.done() != nil || !enrol.valid() {
+			return fail()
+		}
 	}
 	if cs.done() != nil || derr != nil || !validLinkName(name) || (browser && !originSuffixRE.MatchString(suffix)) {
 		return fail()
@@ -406,7 +490,7 @@ func (k LinkSecret) openReply(keys []byte, r LinkReply, browser bool) (LinkIniti
 			machines = append(machines, m)
 		}
 	}
-	return LinkInitiator{Name: name, Device: dk, Head: head, Roster: entries, Suffix: suffix}, machines, nil
+	return LinkInitiator{Name: name, Device: dk, Head: head, Roster: entries, Suffix: suffix, Enrol: enrol}, machines, nil
 }
 
 // A browser being added by one already on the roster. Its first message is its own keys and its
@@ -477,7 +561,7 @@ func (k LinkSecret) BrowserReply(keys []byte, name string, dk DeviceID, roster [
 	if machines == nil {
 		machines = []LinkMachine{}
 	}
-	return k.reply(keys, name, dk, roster, machines, suffix, nonce)
+	return k.reply(keys, name, dk, roster, machines, suffix, nil, nonce)
 }
 
 // The added browser's side. The roster must have this browser on it: keys is its own first

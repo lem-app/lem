@@ -177,12 +177,11 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
 		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView,
 	})
-	eo := o.Enroll
-	eo.OnMachineChanged = hub.MachineChanged
+	links := link.New(now, cfg.TrustProxyHeaders, func(p auth.Principal) bool { return a.StepUpFresh(p.Session) })
 	c := &Core{
 		Config: cfg, DB: db, Auth: a, Authz: az, Signer: signer,
-		Enroll:       enroll.New(cfg, db, az, a, signer, now, eo),
-		Link:         link.New(now, cfg.TrustProxyHeaders),
+		Enroll:       enroll.New(cfg, db, az, a, signer, links, now, o.Enroll),
+		Link:         links,
 		Hub:          hub,
 		Relay:        ledger,
 		Entitlements: ents,
@@ -323,12 +322,10 @@ func (c *Core) routes() {
 	c.HandleCookie("PUT /v1/workspace", c.Workspace.Put)
 	c.mux.HandleFunc("GET /__lem/clear-cookies", c.clearCookiesPage)
 	c.mux.HandleFunc("POST /__lem/clear-cookies", c.clearCookies)
-	c.HandleCookie("POST /v1/enrollments/lookup", c.Enroll.Lookup)
-	c.HandleCookie("POST /v1/enrollments/approve", c.Enroll.Approve)
-
 	c.HandleEngine("POST /v1/enrollments", c.Enroll.Start)
-	c.HandleEngine("POST /v1/enrollments/exchange", c.Enroll.Exchange)
+	c.HandleEngine("POST /v1/enrollments/reply", c.Enroll.Reply)
 	c.HandleEngine("POST /v1/enrollments/confirm", c.Enroll.Confirm)
+	c.HandleCookie("POST /v1/links/{rid}/claim", c.Link.Claim)
 
 	c.HandleCookie("POST /v1/links", c.Link.Open)
 	c.HandleCookie("GET /v1/links/{rid}", c.Link.HelloFor)

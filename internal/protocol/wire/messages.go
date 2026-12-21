@@ -118,8 +118,9 @@ type Capability struct {
 	Has       []string `json:"has"`
 }
 
-type Hints struct {
-	Hostname      string `json:"hostname,omitempty"`
+// What a machine being enrolled tells the control plane of itself. Its name is sealed in the
+// link ceremony, never here.
+type Platform struct {
 	OS            string `json:"os,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 }
@@ -433,29 +434,20 @@ type BrowserOperationResult struct {
 }
 
 type EnrollmentStartRequest struct {
-	DevicePub string `json:"device_pub"`
-	Hints     Hints  `json:"hints"`
+	DevicePub string   `json:"device_pub"`
+	RID       string   `json:"rid"`
+	Shown     bool     `json:"shown"`
+	Platform  Platform `json:"platform"`
+	MAC       string   `json:"mac"`
+	Sealed    string   `json:"sealed"`
 }
 
 type EnrollmentStartResponse struct {
 	EnrollmentID    string `json:"enrollment_id"`
 	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
 	EnrollChallenge string `json:"enroll_challenge"`
 	ExpiresIn       int    `json:"expires_in"`
 	Interval        int    `json:"interval"`
-}
-
-type EnrollmentExchangeRequest struct {
-	DeviceCode string `json:"device_code"`
-}
-
-type Approver struct {
-	Name          string `json:"name"`
-	Email         string `json:"email,omitempty"`
-	EmailVerified bool   `json:"email_verified"`
-	Issuer        string `json:"issuer"`
 }
 
 type Tenant struct {
@@ -463,12 +455,8 @@ type Tenant struct {
 	Name string `json:"name"`
 }
 
-type EnrollmentExchangeResponse struct {
-	EnrollmentID      string   `json:"enrollment_id"`
-	Approver          Approver `json:"approver"`
-	Tenant            Tenant   `json:"tenant"`
-	OwnerUserID       string   `json:"owner_user_id"`
-	ReplacesMachineID string   `json:"replaces_machine_id,omitempty"`
+type EnrollmentReplyRequest struct {
+	DeviceCode string `json:"device_code"`
 }
 
 type EnrollmentConfirmRequest struct {
@@ -483,26 +471,7 @@ type EnrollmentConfirmResponse struct {
 	Owner           Principal `json:"owner"`
 	ContinuityToken string    `json:"continuity_token"`
 	PermitAnchors   []Anchor  `json:"permit_anchors"`
-}
-
-type EnrollmentLookupRequest struct {
-	UserCode string `json:"user_code"`
-}
-
-type EnrollmentLookupResponse struct {
-	EnrollmentID   string `json:"enrollment_id"`
-	Hints          Hints  `json:"hints"`
-	KeyFingerprint string `json:"key_fingerprint"`
-	StartNetwork   string `json:"start_network"`
-	ExpiresAt      int64  `json:"expires_at"`
-}
-
-type EnrollmentApproveRequest struct {
-	UserCode          string `json:"user_code"`
-	EnrollmentID      string `json:"enrollment_id"`
-	TenantID          string `json:"tenant_id"`
-	Alias             string `json:"alias,omitempty"`
-	ReplacesMachineID string `json:"replaces_machine_id,omitempty"`
+	Account         string    `json:"account"`
 }
 
 type ConnectionCreateRequest struct {
@@ -516,7 +485,19 @@ type ConnectionCreateRequest struct {
 }
 
 type LinkOpenRequest struct {
-	RID string `json:"rid"`
+	RID   string `json:"rid"`
+	Enrol bool   `json:"enrol,omitempty"`
+}
+
+type LinkClaimRequest struct {
+	TenantID string `json:"tenant_id"`
+	Alias    string `json:"alias"`
+}
+
+type LinkClaimResponse struct {
+	MachineID  string `json:"machine_id"`
+	KeyVersion uint32 `json:"key_version"`
+	Alias      string `json:"alias"`
 }
 
 type LinkHelloRequest struct {

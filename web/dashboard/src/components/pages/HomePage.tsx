@@ -9,7 +9,6 @@ import { AddFirstMachine, MachinesSection } from '@/components/MachineList';
 import { Button } from '@/components/ui/button';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
 import { machineUp, stopped } from '@/lib/resource-status';
-import { navigate } from '@/lib/router';
 import { ResourceList } from './ResourceList';
 import { Section, SeeAll } from './Section';
 import { Unreadable } from './Unreadable';
@@ -40,7 +39,7 @@ export function HomePage() {
       title="Your machines"
       action={
         !failed && (
-          <Button size="sm" variant="outline" onClick={() => navigate('/enroll')}>
+          <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'add-machine' })}>
             <PlusIcon aria-hidden="true" />
             Add machine
           </Button>

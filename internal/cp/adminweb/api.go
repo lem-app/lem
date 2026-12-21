@@ -338,7 +338,7 @@ func networks(es []adminview.AuditEvent) []adminview.AuditEvent {
 func networkOf(e *adminview.EnrollmentRow) *adminview.EnrollmentRow {
 	if e != nil {
 		e.Network = network(e.Network)
-		e.MachineName, e.ReplacesMachineName = shownName(e.MachineName), shownName(e.ReplacesMachineName)
+		e.MachineName = shownName(e.MachineName)
 	}
 	return e
 }

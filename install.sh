@@ -386,6 +386,26 @@ main() {
 	*) die "Lem releases are for Linux and macOS only (this is $os)" ;;
 	esac
 
+	# A line from Lem's Add machine ends in its token. It goes to lem install in the
+	# environment, never as an argument nor in anything this script prints: an argument
+	# would show in every process listing for as long as the install runs.
+	token=""
+	n=$#
+	while [ "$n" -gt 0 ]; do
+		a="$1"
+		shift
+		n=$((n - 1))
+		case "$a" in
+		lem1_*)
+			[ -z "$token" ] || die "two tokens: run the one line Lem's Add machine shows"
+			printf '%s\n' "$a" | grep -Eqx 'lem1_[A-Za-z0-9_-]{43}' ||
+				die "that is not a whole line from Lem's Add machine: copy it again with its Copy button"
+			token="$a"
+			;;
+		*) set -- "$@" "$a" ;;
+		esac
+	done
+
 	want_version="${LEM_VERSION:-}"
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -755,12 +775,12 @@ main() {
 	# when done, and any marked leftover on its next run.
 	trap - INT TERM HUP
 	# Under `curl … | sh` stdin is this script: lem install gets /dev/null
-	# instead, and asks its questions (the enrollment consent) on the
-	# controlling terminal, /dev/tty, when there is one.
+	# instead, and shows the link that adds this machine on the controlling
+	# terminal, /dev/tty, when there is one.
 	if [ -t 0 ]; then
-		"$stage/lem" install --release-dir "$stage" "$@"
+		LEM_TOKEN="$token" "$stage/lem" install --release-dir "$stage" "$@"
 	else
-		"$stage/lem" install --release-dir "$stage" "$@" </dev/null
+		LEM_TOKEN="$token" "$stage/lem" install --release-dir "$stage" "$@" </dev/null
 	fi
 	rc=$?
 	case "$rc" in
@@ -770,7 +790,8 @@ main() {
 		;;
 	3)
 		# Installed; the machine is not enrolled yet (lem install's
-		# exitEnrollPending). It printed the one command that finishes it.
+		# exitEnrollPending): no terminal to show its link on. It printed the
+		# one command that finishes it.
 		say "Lem is installed; one step is left, the command printed above."
 		;;
 	*)

@@ -17,9 +17,11 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// noLookup skips the code lookup: the freshness check comes first, so an
-// approval refused for it never reaches the code (which may have expired).
-var noLookup = map[string]string{"enrollment_id": "enr_00000000000000000000000000"}
+// Opening a line to add a machine is the step that needs a recent sign-in.
+func openLine(b *cptest.Browser) *cptest.Response {
+	_, _, resp := b.OpenLine()
+	return resp
+}
 
 func meOf(t *testing.T, b *cptest.Browser) wire.MeResponse {
 	t.Helper()
@@ -33,48 +35,49 @@ func reauthRequired(t *testing.T, what string, resp *cptest.Response) {
 	}
 }
 
-func TestApprovingAMachineNeedsASignInWithinTenMinutes(t *testing.T) {
+func TestAddingAMachineNeedsASignInWithinTenMinutes(t *testing.T) {
 	t.Run("10 minutes", func(t *testing.T) {
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.64"), nil)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(10 * time.Minute).Sub(h.Clock.Now()))
-		s := h.NewEngine("192.0.2.65").Start()
-		if resp := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusNoContent {
-			t.Fatalf("replace 10 minutes after the sign-in: %d %s, want 204", resp.Status, resp.Body)
+		if resp := openLine(b); resp.Status != http.StatusNoContent {
+			t.Fatalf("open 10 minutes after the sign-in: %d %s, want 204", resp.Status, resp.Body)
 		}
 	})
 	t.Run("10 minutes and a second", func(t *testing.T) {
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.66"), nil)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(10*time.Minute + time.Second).Sub(h.Clock.Now()))
-		reauthRequired(t, "approve 10 minutes and a second after the sign-in", b.Approve("BCDFGHJK", tenant, noLookup))
-		extra := map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": noLookup["enrollment_id"]}
-		reauthRequired(t, "replace 10 minutes and a second after the sign-in", b.Approve("BCDFGHJK", tenant, extra))
+		reauthRequired(t, "open 10 minutes and a second after the sign-in", openLine(b))
+	})
+	t.Run("a shown link's claim", func(t *testing.T) {
+		h := cptest.New(t)
+		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
+		c := h.NewEngine("192.0.2.65").StartShown()
+		reauthRequired(t, "claim past the window", b.Claim(c.RID, tenant))
+		b.StepUp(cptest.Alice.Subject)
+		if resp := b.Claim(c.RID, tenant); resp.Status != http.StatusOK {
+			t.Fatalf("claim after step-up: %d %s", resp.Status, resp.Body)
+		}
 	})
 }
 
 // A provider's auth_time, however fresh it claims to be, extends nothing.
 func TestFreshnessWindow(t *testing.T) {
-	t.Run("inside the window, approve and replace", func(t *testing.T) {
+	t.Run("inside the window", func(t *testing.T) {
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.60"), nil)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(b.Principal().Session.LastAuthAt.Add(auth.StepUpMaxAge).Sub(h.Clock.Now()))
-		s := h.NewEngine("192.0.2.61").Start()
-		if resp := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID}); resp.Status != http.StatusNoContent {
-			t.Fatalf("replace at N: %d %s", resp.Status, resp.Body)
+		if resp := openLine(b); resp.Status != http.StatusNoContent {
+			t.Fatalf("open at N: %d %s", resp.Status, resp.Body)
 		}
 	})
-	t.Run("past the window, approve and replace", func(t *testing.T) {
+	t.Run("past the window", func(t *testing.T) {
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-		c := cptest.Enroll(t, b, h.NewEngine("192.0.2.62"), nil)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
-		reauthRequired(t, "approve", b.Approve("BCDFGHJK", tenant, noLookup))
-		extra := map[string]string{"replaces_machine_id": c.MachineID, "enrollment_id": noLookup["enrollment_id"]}
-		reauthRequired(t, "replace", b.Approve("BCDFGHJK", tenant, extra))
+		reauthRequired(t, "open", openLine(b))
 		if me := meOf(t, b); me.StepUpFresh {
 			t.Fatal("me.response says fresh past the window")
 		}
@@ -82,9 +85,8 @@ func TestFreshnessWindow(t *testing.T) {
 		if me := meOf(t, b); !me.StepUpFresh {
 			t.Fatal("me.response not fresh after a step-up")
 		}
-		s := h.NewEngine("192.0.2.63").Start()
-		if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
-			t.Fatalf("approve after step-up: %d %s", resp.Status, resp.Body)
+		if resp := openLine(b); resp.Status != http.StatusNoContent {
+			t.Fatalf("open after step-up: %d %s", resp.Status, resp.Body)
 		}
 	})
 	t.Run("a fresh auth_time claimed by the provider extends nothing", func(t *testing.T) {
@@ -92,29 +94,29 @@ func TestFreshnessWindow(t *testing.T) {
 		// The provider claims an authentication 5 minutes after the sign-in:
 		// counted from it, the session would still be fresh at N + 1 s.
 		h.IdP.Set(func(s *oidctest.Settings) { s.AuthTimeAge = -5 * time.Minute })
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
-		reauthRequired(t, "approve with a future auth_time", b.Approve("BCDFGHJK", tenant, noLookup))
+		reauthRequired(t, "open with a future auth_time", openLine(b))
 	})
 	t.Run("a last callback in the future is not fresh", func(t *testing.T) {
 		// The CP's clock stepped back (an NTP correction, a restore onto
 		// a host behind): without the age >= 0 rule the session would stay
 		// fresh for as long as the error.
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		if _, err := h.Core.DB.SQL().Exec(`UPDATE sessions SET last_auth_at = last_auth_at + 300`); err != nil {
 			t.Fatal(err)
 		}
-		reauthRequired(t, "approve with a last callback 5 minutes ahead", b.Approve("BCDFGHJK", tenant, noLookup))
+		reauthRequired(t, "open with a last callback 5 minutes ahead", openLine(b))
 		if meOf(t, b).StepUpFresh {
 			t.Fatal("me.response says fresh for a last callback in the future")
 		}
 	})
 	t.Run("a configured shorter window", func(t *testing.T) {
 		h := cptest.New(t, func(s *cptest.Setup) { s.Config.ReauthWindow = 2 * time.Minute })
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(2*time.Minute + time.Second)
-		reauthRequired(t, "approve past a 2-minute window", b.Approve("BCDFGHJK", tenant, noLookup))
+		reauthRequired(t, "open past a 2-minute window", openLine(b))
 	})
 	t.Run("the step-up request still asks OIDC issuers for max_age=0", func(t *testing.T) {
 		h := cptest.New(t)
@@ -128,7 +130,7 @@ func TestFreshnessWindow(t *testing.T) {
 func TestSameIdentitySameSession(t *testing.T) {
 	t.Run("another subject", func(t *testing.T) {
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
 		before := b.Jar[auth.SessionCookie]
 		if resp := b.Callback(b.Authorize(b.StartStepUp(), cptest.Bob.Subject)); resp.Status != http.StatusBadRequest {
@@ -137,7 +139,7 @@ func TestSameIdentitySameSession(t *testing.T) {
 		if b.Jar[auth.SessionCookie] != before {
 			t.Fatal("a refused step-up changed the cookie")
 		}
-		reauthRequired(t, "after a step-up as another subject", b.Approve("BCDFGHJK", tenant, noLookup))
+		reauthRequired(t, "after a step-up as another subject", openLine(b))
 		evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.StepUpFailed)
 		if len(evs) != 1 || evs[0].Reason != "identity_mismatch" {
 			t.Fatalf("audit %+v", evs)
@@ -145,7 +147,7 @@ func TestSameIdentitySameSession(t *testing.T) {
 	})
 	t.Run("another session", func(t *testing.T) {
 		h := cptest.New(t)
-		b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+		b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 		h.Clock.Advance(auth.StepUpMaxAge + time.Second)
 		authURL := b.StartStepUp()
 		other := h.NewBrowser()
@@ -160,7 +162,7 @@ func TestSameIdentitySameSession(t *testing.T) {
 		if len(evs) != 1 || evs[0].Reason != "session" {
 			t.Fatalf("audit %+v", evs)
 		}
-		reauthRequired(t, "the session that asked", b.Approve("BCDFGHJK", tenant, noLookup))
+		reauthRequired(t, "the session that asked", openLine(b))
 	})
 }
 
@@ -176,13 +178,13 @@ func TestCallbackTimeIsFreshness(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := cptest.New(t)
 			h.IdP.Set(tc.set)
-			b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
+			b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
 			// The sign-in itself is the round trip: fresh, whatever auth_time says.
 			if !meOf(t, b).StepUpFresh {
 				t.Fatal("a new sign-in is not fresh")
 			}
 			h.Clock.Advance(auth.StepUpMaxAge + time.Second)
-			reauthRequired(t, "before the step-up", b.Approve("BCDFGHJK", tenant, noLookup))
+			reauthRequired(t, "before the step-up", openLine(b))
 			sid := b.Principal().Session.SID
 			before := b.Jar[auth.SessionCookie]
 			b.StepUp(cptest.Alice.Subject)
@@ -197,9 +199,8 @@ func TestCallbackTimeIsFreshness(t *testing.T) {
 			if st, _, _ := old.Me(); st != http.StatusUnauthorized {
 				t.Fatalf("the pre-step-up cookie still works: %d", st)
 			}
-			s := h.NewEngine("192.0.2.70").Start()
-			if resp := b.Approve(s.UserCode, tenant, nil); resp.Status != http.StatusNoContent {
-				t.Fatalf("approve after a step-up with %s: %d %s", name, resp.Status, resp.Body)
+			if resp := openLine(b); resp.Status != http.StatusNoContent {
+				t.Fatalf("open after a step-up with %s: %d %s", name, resp.Status, resp.Body)
 			}
 			evs, _ := h.Core.DB.AuditEvents(context.Background(), audit.StepUpSucceeded)
 			if len(evs) != 1 || evs[0].Reason != tc.reason {

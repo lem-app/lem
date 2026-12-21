@@ -41,8 +41,9 @@ func runApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	con := openConsole(stdin, stdout, ttyOpener)
 	con.interruptOn(ctx)
 	defer con.close()
+	hostname, _ := hints()
 	res, err := approve.Run(ctx, approve.Config{
-		Dir: dir, Token: fs.Arg(0), Replace: *replace, ExpectKey: *expect, Hostname: hints().Hostname,
+		Dir: dir, Token: fs.Arg(0), Replace: *replace, ExpectKey: *expect, Hostname: hostname,
 		In: con.in, Out: con.out, Interactive: con.interactive, Flush: con.flush,
 	})
 	switch {

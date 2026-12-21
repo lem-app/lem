@@ -14,12 +14,6 @@ export interface IceServer {
   credential?: string;
 }
 
-export interface Hints {
-  hostname?: string;
-  os?: string;
-  engine_version?: string;
-}
-
 export type ResourceRef = { kind: 'terminal'; id: string } | { kind: 'app'; id: string };
 export type Target = ResourceRef | { kind: 'machine'; id: string };
 
@@ -192,6 +186,14 @@ export interface LinkHello {
   sealed: string;
 }
 
+// The machine id and key version the control plane fixed for a machine this user adds, and the
+// name it gave it.
+export interface LinkClaim {
+  machine_id: string;
+  key_version: number;
+  alias: string;
+}
+
 // The reply to a browser's hello, relayed as the browser on the roster sent it.
 export interface LinkReply {
   mac: string;
@@ -253,26 +255,6 @@ export interface SecretCreateRequest {
 
 export interface SecretCreateResponse {
   key: string;
-}
-
-export interface EnrollmentLookupRequest {
-  user_code: string;
-}
-
-export interface EnrollmentLookupResponse {
-  enrollment_id: string;
-  hints: Hints;
-  key_fingerprint: string;
-  start_network: string;
-  expires_at: number;
-}
-
-export interface EnrollmentApproveRequest {
-  user_code: string;
-  enrollment_id: string;
-  tenant_id: string;
-  alias?: string;
-  replaces_machine_id?: string;
 }
 
 export type ProblemCode =
@@ -559,7 +541,6 @@ export interface HttpBodies {
   'connection.create.response': ConnectionCreateResponse;
   'operation.create.response': OperationCreateResponse;
   'secret.create.response': SecretCreateResponse;
-  'enrollment.lookup.response': EnrollmentLookupResponse;
   'session.list.response': SessionListResponse;
   'relay.usage.response': RelayUsageResponse;
   'workspace.response': WorkspaceResponse;
@@ -574,6 +555,7 @@ export interface HttpBodies {
   'tab.create.response': TabCreateResponse;
   'tab.resolve.response': TabResolveResponse;
   'link.hello.response': LinkHello;
+  'link.claim.response': LinkClaim;
   'link.reply.response': LinkReply;
   problem: Problem;
 }

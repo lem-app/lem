@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// Waits until the dashboard answers over TLS and all three machines' lem
-// enroll show a code.
+// Waits until the dashboard answers over TLS and every machine's lem enroll
+// waits: a's with its link shown, b's and c's for a line (or already added).
 
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -15,10 +15,12 @@ export default async function globalSetup(): Promise<void> {
       if (!r.ok) throw new Error(`dashboard ${r.status}`);
       const waiting = ['a', 'b', 'c'].filter((m) => {
         const f = `/logs/${m}-enroll.log`;
-        return !existsSync(f) || !/type this code/.test(readFileSync(f, 'utf8')) && !/Enrolled as machine/.test(readFileSync(f, 'utf8'));
+        const s = existsSync(f) ? readFileSync(f, 'utf8') : '';
+        if (s.includes('Added to Lem by')) return false;
+        return m === 'a' ? !/\/add#k=/.test(s) : !existsSync(`/logs/${m}-enroll.line`);
       });
       if (waiting.length === 0) return;
-      last = `no code yet from ${waiting.join(', ')}`;
+      last = `not waiting yet: ${waiting.join(', ')}`;
     } catch (e) {
       last = String(e);
     }

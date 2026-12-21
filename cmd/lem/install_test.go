@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
-	"github.com/lem-app/lem/internal/engine/enroll"
 	"github.com/lem-app/lem/internal/install"
 	"github.com/lem-app/lem/internal/install/installtest"
 	"github.com/lem-app/lem/internal/release"
@@ -57,7 +56,7 @@ func fakeDeps(m *installtest.Machine) depsFunc {
 		return &installDeps{
 			env: m.Env, euid: os.Geteuid(), self: m.L.CurrentBin(), keys: releasetest.KeySet(m.Key),
 			systemd: m.Sys, runner: m.Runner, host: m.Host, clock: m.Clock, prompt: m.Prompt,
-			enroller: func(string, string, string) install.Enroller { return m.Enroll },
+			enroller: m.Enroll,
 		}, nil
 	}
 }
@@ -125,7 +124,6 @@ func TestInstallControlPlaneFlags(t *testing.T) {
 	}{
 		{[]string{"--ca-file", "ca.pem"}, "--ca-file needs --cp"},
 		{[]string{"--no-enroll", "--cp", "https://cp.example"}, "--no-enroll cannot be combined"},
-		{[]string{"--no-enroll", "--expect-issuer", "https://accounts.google.com"}, "--no-enroll cannot be combined"},
 		{[]string{"--cp", "http://cp.example"}, "--cp must be an https origin"},
 	} {
 		code, _, stderr := lemWith(fakeDeps(m), append([]string{"install", "--release-dir", "/nonexistent"}, c.args...)...)
@@ -134,7 +132,7 @@ func TestInstallControlPlaneFlags(t *testing.T) {
 		}
 	}
 	o := install.InstallOptions{CP: "https://cp.example", CAFile: "ca.pem"}
-	if err := checkInstallFlags(&o, "", "", ""); err != nil {
+	if err := checkInstallFlags(&o); err != nil {
 		t.Fatalf("--ca-file with --cp: %v", err)
 	}
 }
@@ -155,27 +153,23 @@ func TestInstallPendingEnrollment(t *testing.T) {
 	}
 }
 
-type declinedEnroller struct{}
-
-func (declinedEnroller) Enroll(context.Context, string) error { return install.ErrEnrollmentDeclined }
-
-func TestInstallDeclinedEnrollment(t *testing.T) {
+// install.sh hands a line's token over in the environment; lem install enrolls with it and no
+// terminal, and the token stays out of what it prints.
+func TestInstallWithALine(t *testing.T) {
 	m := installtest.NewMachine(t)
-	d := func(in io.Reader, out io.Writer, cmd string) (*installDeps, error) {
-		deps, err := fakeDeps(m)(in, out, cmd)
-		if err == nil {
-			deps.enroller = func(string, string, string) install.Enroller { return declinedEnroller{} }
-		}
-		return deps, err
-	}
+	m.Enroll.NeedsTerm = true
+	tok := "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	m.Env[tokenEnv] = tok
 	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
-	code, out, stderr := lemWith(d, "install", "--release-dir", rel)
-	if code != 1 || !strings.Contains(stderr, "lem install: Nothing was enrolled") ||
-		!strings.Contains(stderr, "someone else saw it") || strings.Contains(out+stderr, "One step is left") {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, stderr)
+	code, out, stderr := lemWith(fakeDeps(m), "install", "--release-dir", rel)
+	if code != 0 || len(m.Enroll.Tokens) != 1 || m.Enroll.Tokens[0] != tok || m.Sys.Running() != "0.1.0" {
+		t.Fatalf("exit %d, tokens %v\n%s\n%s", code, m.Enroll.Tokens, out, stderr)
 	}
-	if err := (&cliEnroller{}).mapErr(enroll.ErrDeclined); !errors.Is(err, install.ErrEnrollmentDeclined) {
-		t.Fatalf("lem enroll's decline: %v", err)
+	if strings.Contains(out+stderr+m.Lines(), tok) {
+		t.Fatal("the token was printed")
+	}
+	if code, _, stderr := lemWith(fakeDeps(m), "install", "--release-dir", rel, "--no-enroll"); code != 2 || !strings.Contains(stderr, "--no-enroll cannot be combined") {
+		t.Fatalf("--no-enroll with a token: %d %q", code, stderr)
 	}
 }
 
@@ -277,5 +271,24 @@ func TestTestHelpersAreNotInTheBinary(t *testing.T) {
 		if strings.HasSuffix(d, "/releasetest") || strings.HasSuffix(d, "/installtest") || strings.HasSuffix(d, "/holdertest") {
 			t.Errorf("the lem binary depends on %s", d)
 		}
+	}
+}
+
+// As root, a line's token is never used: Lem installs for one user, and a token spent under root
+// would give root's machine to the browser that made the line.
+func TestInstallWithALineAsRoot(t *testing.T) {
+	m := installtest.NewMachine(t)
+	m.Env[tokenEnv] = "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	rel := m.Release(releasetest.Spec{Version: "0.1.0", Arch: runtime.GOARCH})
+	root := func(in io.Reader, out io.Writer, cmd string) (*installDeps, error) {
+		d, err := fakeDeps(m)(in, out, cmd)
+		if d != nil {
+			d.euid = 0
+		}
+		return d, err
+	}
+	code, out, stderr := lemWith(root, "install", "--release-dir", rel)
+	if code == 0 || !strings.Contains(out+stderr, "refuses to run as root") || len(m.Enroll.Tokens) != 0 || m.Sys.Running() != "" {
+		t.Fatalf("exit %d, tokens %v\n%s\n%s", code, m.Enroll.Tokens, out, stderr)
 	}
 }

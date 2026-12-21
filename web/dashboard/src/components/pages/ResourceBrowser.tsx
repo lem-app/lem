@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Alert, Input, Select } from '@/components/ui/card';
 import { useInventory, type InventoryEntry } from '@/lib/inventory';
-import { navigate } from '@/lib/router';
+import { useDialogs } from '@/components/dialogs/controller';
 import { ResourceList } from './ResourceList';
 import { Empty } from './Section';
 import { Unreadable } from './Unreadable';
@@ -20,6 +20,7 @@ export function matchesEntry(e: InventoryEntry, query: string): boolean {
 }
 
 export function ResourceBrowser({ kind }: { kind: 'apps' | 'terminals' }) {
+  const dialogs = useDialogs();
   const inv = useInventory();
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState('');
@@ -84,7 +85,7 @@ export function ResourceBrowser({ kind }: { kind: 'apps' | 'terminals' }) {
       {inv.machines.state === 'error' ? null : noMachine ? (
         <Empty
           action={
-            <Button size="sm" variant="outline" onClick={() => navigate('/enroll')}>
+            <Button size="sm" variant="outline" onClick={() => dialogs.open({ kind: 'add-machine' })}>
               Connect a machine
             </Button>
           }

@@ -5,12 +5,14 @@ package probe
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -63,35 +65,42 @@ func (tp Topology) Log(name string) string {
 	return string(b)
 }
 
-var (
-	codeRe = regexp.MustCompile(`and type this code:\s+([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})`)
-	fpRe   = regexp.MustCompile(`This machine's key fingerprint: ([A-Z2-7]{4}(?:-[A-Z2-7]{4}){4})`)
-)
+var linkRe = regexp.MustCompile(`https://[a-z0-9.-]+/add#k=[A-Za-z0-9_-]{43}`)
 
-func (tp Topology) EnrollCode(t testing.TB, log string) (code, fingerprint string) {
+// ShownLink waits for the link machine name's lem enroll shows on its terminal, which the
+// harness records (e2e/config/machine-engine.sh, interactive).
+func (tp Topology) ShownLink(t testing.TB, name string) string {
 	t.Helper()
-	Eventually(t, 2*time.Minute, "the user code in "+log, func() bool {
-		s := tp.Log(log)
-		c, f := codeRe.FindStringSubmatch(s), fpRe.FindStringSubmatch(s)
-		if c == nil || f == nil {
-			return false
-		}
-		code, fingerprint = strings.ReplaceAll(c[1], "-", ""), f[1]
-		return true
+	var link string
+	Eventually(t, 2*time.Minute, "the link in "+name+"-enroll.log", func() bool {
+		link = linkRe.FindString(tp.Log(name + "-enroll.log"))
+		return link != ""
 	})
-	return code, fingerprint
+	return link
 }
 
-// The harness runs `lem enroll` under script(1) with its input from this FIFO.
-func (tp Topology) Answer(t testing.TB, fifo, line string) {
-	t.Helper()
-	f, err := os.OpenFile(filepath.Join(tp.Logs, fifo), os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatalf("answer fifo: %v", err)
-	}
-	defer f.Close()
-	if _, err := fmt.Fprintf(f, "%s\n", line); err != nil {
-		t.Fatal(err)
+// HandLine gives a line's token to machine name's lem enroll (e2e/config/machine-engine.sh,
+// unattended) through the FIFO that exists only while it waits for one; never through a log.
+func (tp Topology) HandLine(name, token string, d time.Duration) error {
+	fifo := filepath.Join(tp.Logs, name+"-enroll.line")
+	deadline := time.Now().Add(d)
+	for {
+		// Non-blocking: with no reader yet the open fails (ENXIO) instead of hanging.
+		f, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			_, err = fmt.Fprintf(f, "%s\n", token)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			return err
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENXIO) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("machine %s is not waiting for a line", name)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 

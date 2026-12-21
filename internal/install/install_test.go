@@ -178,7 +178,8 @@ func TestEnrollmentHandOff(t *testing.T) {
 	}
 	m.Enroll.NeedsTerm = true
 	err = m.Installer().Install(ctx, install.InstallOptions{From: from, CP: cp})
-	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "--expect-issuer") {
+	if !errors.Is(err, install.ErrEnrollPending) || !strings.Contains(err.Error(), "shows a link to open in your browser") ||
+		!strings.Contains(err.Error(), "run the line Lem's Add machine shows") {
 		t.Fatalf("needs a terminal: %v", err)
 	}
 	if m.Sys.Contains("enable --now lem-engine.service") || m.Sys.Running() != "" {
@@ -265,10 +266,10 @@ func TestDefaultControlPlane(t *testing.T) {
 
 type failingEnroller struct{ err error }
 
-func (f failingEnroller) Enroll(context.Context, string) error { return f.err }
+func (f failingEnroller) Enroll(context.Context, string, string) error { return f.err }
 
 // Only states one step from done are ErrEnrollPending (lem install exits 3);
-// every other enrollment error, a declined approver included, is ErrEnrollFailed (exit 1).
+// every other enrollment error, a used or expired line included, is ErrEnrollFailed (exit 1).
 func TestEnrollmentOutcomes(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -276,8 +277,8 @@ func TestEnrollmentOutcomes(t *testing.T) {
 		pending bool
 		want    string
 	}{
-		{"no terminal", install.ErrEnrollmentNeedsConsent, true, "One step is left"},
-		{"declined", install.ErrEnrollmentDeclined, false, "someone else saw it: do not try again until you know who"},
+		{"no terminal", install.ErrEnrollmentNeedsTerminal, true, "One step is left"},
+		{"used", errors.New("enroll: this line was already used: make a new one in Lem and run that"), false, "this line was already used"},
 		{"network", errors.New("enroll: dial tcp: connection refused"), false, "enrolling this machine failed: enroll: dial tcp: connection refused"},
 	} {
 		m := installtest.NewMachine(t)

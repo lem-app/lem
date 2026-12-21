@@ -392,9 +392,8 @@ var (
 	emailBeside = map[string]string{"email": "id", "owner_email": "owner_user_id", "actor_email": "actor_user_id",
 		"approver_email": "approver_user_id", "user_email": "user_id", "reporter_email": "reporter_user_id",
 		"subject_email": "subject_user_id"}
-	nameBeside = map[string]string{"name": "id", "alias": "id", "machine_name": "machine_id",
-		"replaces_machine_name": "replaces_machine_id"}
-	named = map[string]bool{"users": true, "users/{id}": true, "machines": true, "machines/{id}": true,
+	nameBeside = map[string]string{"name": "id", "alias": "id", "machine_name": "machine_id"}
+	named      = map[string]bool{"users": true, "users/{id}": true, "machines": true, "machines/{id}": true,
 		"enrollments": true, "signups": true, "relay": true, "reports": true, "audit": true}
 )
 
@@ -800,9 +799,6 @@ func TestNamesShownPrintable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := e.db.SQL().Exec(`UPDATE audit_events SET alias = ?, previous_alias = ? WHERE type = 'machine.renamed'`, now, then); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.SQL().Exec(`UPDATE enrollments SET replaces_machine_id = ? WHERE id = ?`, e.seed.Machines[0], e.seed.Enrollments[2]); err != nil {
 		t.Fatal(err)
 	}
 	shownNow, shownThen := "\"invoice\uFFFDgpj.exe\uFFFD\"", "\"old\uFFFDname\uFFFD\""

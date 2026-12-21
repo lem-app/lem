@@ -123,7 +123,7 @@ function useNav(route: Route) {
     snap,
     sharing: snap.state === 'on',
     list: LIST_MOUNT === 'sidebar',
-    machines: route.name === 'machines' || route.name === 'machine' || route.name === 'enroll',
+    machines: route.name === 'machines' || route.name === 'machine' || route.name === 'add',
   };
 }
 
@@ -223,7 +223,7 @@ export function Sidebar({
   workspaces: number;
   className?: string;
 }) {
-  const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'enroll';
+  const machines = route.name === 'machines' || route.name === 'machine' || route.name === 'add';
   const snap = useSharing();
   const sharing = snap.state === 'on';
   const list = LIST_MOUNT === 'sidebar';

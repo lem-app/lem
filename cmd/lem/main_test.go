@@ -59,25 +59,21 @@ func TestOnlyTheAlphaCommands(t *testing.T) {
 	}
 }
 
-func TestEnrollRefusesUnattendedWithoutBothFlags(t *testing.T) {
+func TestEnrollArguments(t *testing.T) {
 	path := stateHome(t)
 	for _, args := range [][]string{
-		{"enroll", "--cp", "https://lem.example"},
-		{"enroll", "--cp", "https://lem.example", "--expect-issuer", "https://accounts.google.com"},
-		{"enroll", "--cp", "https://lem.example", "--expect-account", "a@example.com"},
+		{"enroll", "--cp", "https://lem.example", "lem1_a"},
+		{"enroll", "--expect-issuer", "https://accounts.google.com"},
 	} {
-		code, _, stderr := lem(t, args...)
-		if code != 2 || !strings.Contains(stderr, "--expect-issuer and --expect-account") {
+		if code, _, stderr := lem(t, args...); code != 2 {
 			t.Errorf("%v: exit %d, %q", args, code, stderr)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
-		t.Fatal("a key was made")
-	}
+	t.Setenv(tokenEnv, "lem1_short")
 	code, out, stderr := lem(t, "enroll")
-	if code != 2 || !strings.Contains(out, "Enrolling this machine to https://app.lem.gg, the hosted service") ||
-		!strings.Contains(stderr, "--expect-issuer and --expect-account") {
-		t.Fatalf("enroll without --cp: exit %d, %q, %q", code, out, stderr)
+	if code != 1 || !strings.Contains(out, "Enrolling this machine to https://app.lem.gg, the hosted service") ||
+		!strings.Contains(stderr, "not a token from Lem") {
+		t.Fatalf("a bad token: exit %d, %q, %q", code, out, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(path, devstate.KeyFile)); err == nil {
 		t.Fatal("a key was made")
@@ -259,16 +255,13 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 	mux.HandleFunc("POST /v1/enrollments", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := wire.Encode(wire.ChanHTTP, wire.EnrollmentStartResponse{
 			EnrollmentID: "enr_1", DeviceCode: protocol.EncodeBase64URL(make([]byte, 32)),
-			UserCode: "BCDFGHJK", VerificationURI: origin + "/enroll",
 			EnrollChallenge: protocol.EncodeBase64URL(make([]byte, 32)), ExpiresIn: 600, Interval: 1,
 		})
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(b)
 	})
-	mux.HandleFunc("POST /v1/enrollments/exchange", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"enrollment_id":"enr_1","\u001b]0;pwned\u0007\u001b[2J":1,` +
-			`"approver":{"name":"A","email":"a@example.com","email_verified":true,"issuer":"https://accounts.google.com"},` +
-			`"tenant":{"id":"t","name":"T"},"owner_user_id":"u"}`))
+	mux.HandleFunc("POST /v1/enrollments/reply", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"mac":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","\u001b]0;pwned\u0007\u001b[2J":1,"sealed":"` + strings.Repeat("A", 64) + `"}`))
 	})
 	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
@@ -278,7 +271,8 @@ func TestEnrollPrintsNoRawControlPlaneText(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(tlstrust.CAFileEnv, ca)
-	code, out, stderr := lem(t, "enroll", "--cp", origin, "--expect-issuer", "https://accounts.google.com", "--expect-account", "a@example.com")
+	t.Setenv(tokenEnv, "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	code, out, stderr := lem(t, "enroll", "--cp", origin)
 	if code != 1 || !strings.Contains(stderr, "unknown member") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -328,7 +322,8 @@ func TestStatusAndEngineRunForAHostileOrRevokedState(t *testing.T) {
 		if code != exitRevoked || !strings.Contains(stderr, line) {
 			t.Fatalf("%s, engine run on a revoked machine: %d %q", v, code, stderr)
 		}
-		if code, _, stderr := lem(t, "enroll", "--expect-issuer", "https://accounts.google.com", "--expect-account", "a@example.com"); code != 1 || !strings.Contains(stderr, line) {
+		t.Setenv(tokenEnv, "lem1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+		if code, _, stderr := lem(t, "enroll"); code != 1 || !strings.Contains(stderr, line) {
 			t.Fatalf("%s, enroll on a revoked machine: %d %q", v, code, stderr)
 		}
 	}

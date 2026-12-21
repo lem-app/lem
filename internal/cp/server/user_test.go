@@ -66,9 +66,7 @@ func TestCookieRoutesBoundToThePageUser(t *testing.T) {
 		{http.MethodPost, "/v1/connections", map[string]string{"user_id": bobID, "machine_id": m.ID, "resource": userTerm,
 			"fp_b": protocol.EncodeBase64URL(make([]byte, 32)), "transport": "auto"}, http.StatusCreated},
 		{http.MethodPost, "/v1/operations", cptest.OpBody(m.ID, "k-user"), http.StatusAccepted},
-		{http.MethodPost, "/v1/enrollments/lookup", map[string]string{"user_code": "BCDFGHJK"}, http.StatusNotFound},
-		{http.MethodPost, "/v1/enrollments/approve", map[string]string{"user_code": "BCDFGHJK", "enrollment_id": "enr_x",
-			"tenant_id": aliceTenant, "alias": "x"}, http.StatusNotFound},
+		{http.MethodPost, "/v1/links/AAAAAAAAAAAAAAAAAAAAAA/claim", map[string]string{"tenant_id": aliceTenant, "alias": "x"}, http.StatusNotFound},
 		{http.MethodPost, "/v1/machines/" + m.ID + "/rename", map[string]string{"alias": "renamed by the page"}, http.StatusNoContent},
 		// Last: these end what the others need.
 		{http.MethodPost, "/v1/machines/" + m.ID + "/revoke", nil, http.StatusNoContent},

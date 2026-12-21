@@ -5,15 +5,11 @@ package store_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/cp/audit"
 	"github.com/lem-app/lem/internal/cp/store"
 )
 
@@ -68,43 +64,5 @@ func TestMigration10EngineVersion(t *testing.T) {
 	}
 	if m, err := db.MachineByID(ctx, "m_1"); err != nil || m.EngineVersion != "lem-0.1.4" {
 		t.Fatalf("second hello: %+v %v", m, err)
-	}
-}
-
-// The new key's engine has not said hello yet.
-func TestRekeyClearsEngineVersion(t *testing.T) {
-	ctx := context.Background()
-	now := time.Unix(1_800_000_000, 0)
-	db := open(t, filepath.Join(t.TempDir(), "cp.db"))
-	approvedEnrollment(t, db, now)
-	m, err := db.ConfirmEnrollment(ctx, store.Confirmation{EnrollmentID: "e_1", NewMachineID: "m_1",
-		ContinuityHash: []byte{1}, Now: now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.RecordHello(ctx, m.ID, "lem-0.1.3", now); err != nil {
-		t.Fatal(err)
-	}
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	h := func(s string) []byte { x := sha256.Sum256([]byte(s)); return x[:] }
-	if err := db.CreateEnrollment(ctx, store.Enrollment{
-		ID: "e_2", DeviceCodeHash: h("dc2"), UserCodeHash: h("uc2"), DevicePub: pub, EnrollChallenge: h("ch2"),
-		StartIP: "192.0.2.1", StartNet: "192.0.2.1", PollInterval: 5 * time.Second, CreatedAt: now,
-		ExpiresAt: now.Add(10 * time.Minute),
-	}, 3, audit.Event{Type: audit.EnrollmentStarted}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.ApproveEnrollment(ctx, store.Approval{
-		EnrollmentID: "e_2", TenantID: m.TenantID, ApproverUserID: m.OwnerUserID, Alias: "box", ReplacesMachineID: m.ID, Now: now,
-	}, audit.Event{Type: audit.EnrollmentApproved}); err != nil {
-		t.Fatal(err)
-	}
-	re, err := db.ConfirmEnrollment(ctx, store.Confirmation{EnrollmentID: "e_2", NewMachineID: "m_unused",
-		ContinuityHash: []byte{2}, Now: now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if re.ID != m.ID || re.KeyVersion != 2 || re.EngineVersion != "" {
-		t.Fatalf("re-keyed: %+v", re)
 	}
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// One browser per person for the whole run. A machine admits only browsers on the roster a
-// person approved in its terminal, and a roster holds 32 at most, so every context of a person is
+// One browser per person for the whole run. A machine admits only browsers on the roster of the
+// browser that added it, and a roster holds 32 at most, so every context of a person is
 // made the same browser: its key and roster (from e2e/devseed, the Go the probe's come from) and
 // the machine keys the enroll phase pinned go into the context's IndexedDB before any page of a
 // test loads, written as the dashboard writes them (web/dashboard/src/device/store.ts).

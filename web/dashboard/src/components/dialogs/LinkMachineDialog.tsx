@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Lem
 
 import { BrowsersIcon, CircleNotchIcon, LinkIcon } from '@phosphor-icons/react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLem } from '@/app-context';
 import { CommandBox } from '@/components/brand';
 import { Button } from '@/components/ui/button';
@@ -214,7 +214,7 @@ export function LinkMachineDialog({ request, close }: DialogProps<'link-machine'
   );
 }
 
-export function Pending({ children }: { children: string }) {
+export function Pending({ children }: { children: ReactNode }) {
   return (
     <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
       <CircleNotchIcon className="size-4 animate-spin" aria-hidden="true" />

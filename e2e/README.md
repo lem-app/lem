@@ -25,14 +25,17 @@ the run except in the merge queue and on main ([`tests/lib/retry-reporter.ts`](t
 
 ### Browsers
 
-A machine admits only browsers on the roster a person approved in its terminal, and a roster
-holds 32 browsers. So each person signing in is one fixed browser for the whole run: its key and
-roster come from [`devseed/`](devseed/main.go) (built into the Playwright image; the probe derives
-the same ones), and every Playwright context is seeded with them, and with the machine keys pinned
-so far, before a test's pages load ([`tests/lib/device.ts`](tests/lib/device.ts)). The enroll
-phase links the machines to alice's browser through the Link this machine dialog: machine a with
-the bare line the dialog shows, b and c with `lem approve --expect-key`. It writes the pins to
-`/logs/device-pins.json`; a lane without that phase has the probe link the machines itself. Only
+A machine admits only browsers on the roster of the browser that added it, and a roster holds 32
+browsers. So each person signing in is one fixed browser for the whole run: its key and roster
+come from [`devseed/`](devseed/main.go) (built into the Playwright image; the probe derives the
+same ones), and every Playwright context is seeded with them, and with the machine keys pinned so
+far, before a test's pages load ([`tests/lib/device.ts`](tests/lib/device.ts)). The enroll phase
+adds the machines with alice's browser, each pinned to it as it enrols
+([`config/machine-engine.sh`](config/machine-engine.sh)): machine a runs `lem enroll --cp` on a
+terminal, and the spec opens the link it shows; b and c wait for a line, and the spec hands them
+the token of the Add machine dialog's through a FIFO in `/logs`, to run with no terminal. It
+writes the pins to `/logs/device-pins.json`; a lane without that phase has the probe add the
+machines itself, the same two ways. Only
 [`browsers.spec.ts`](tests/specs/browsers.spec.ts) adds a browser of its own, one a lane.
 
 Guests hold no browser key and connect to nothing for now: the specs and probe tests that need

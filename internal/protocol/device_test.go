@@ -4,6 +4,7 @@
 package protocol
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -69,6 +70,7 @@ type deviceVectors struct {
 	} `json:"proofs"`
 	Link struct {
 		RID      string `json:"rid_hex"`
+		Secret   string `json:"secret_hex"`
 		Token    string `json:"token"`
 		KMac     string `json:"k_mac_hex"`
 		KEnc     string `json:"k_enc_hex"`
@@ -111,6 +113,24 @@ type deviceVectors struct {
 				MAC    string `json:"mac_hex"`
 			} `json:"refused"`
 		} `json:"added_browser"`
+		Enrolling struct {
+			Link       string `json:"link"`
+			KMac       string `json:"k_mac_hex"`
+			KEnc       string `json:"k_enc_hex"`
+			Keys       string `json:"keys_hex"`
+			HelloNonce string `json:"hello_nonce_hex"`
+			HelloSeal  string `json:"hello_sealed_hex"`
+			HelloMAC   string `json:"hello_mac_hex"`
+			ReplySeal  string `json:"reply_sealed_hex"`
+			ReplyMAC   string `json:"reply_mac_hex"`
+			Refused    []struct {
+				ID     string `json:"id"`
+				Side   string `json:"side"`
+				Keys   string `json:"keys_hex"`
+				Sealed string `json:"sealed_hex"`
+				MAC    string `json:"mac_hex"`
+			} `json:"refused"`
+		} `json:"enrolling_machine"`
 	} `json:"link"`
 }
 
@@ -118,7 +138,7 @@ func loadDeviceVectors(t *testing.T) *deviceVectors {
 	t.Helper()
 	var v deviceVectors
 	readVectorFile(t, "device-v1-vectors.json", &v)
-	if len(v.Proofs) < 10 || len(v.Roster.Refused) < 5 || len(v.Link.Refused) < 5 || len(v.Roster.ChainRefused) < 10 || len(v.Link.Added.Refused) < 5 {
+	if len(v.Proofs) < 10 || len(v.Roster.Refused) < 5 || len(v.Link.Refused) < 5 || len(v.Roster.ChainRefused) < 10 || len(v.Link.Added.Refused) < 5 || len(v.Link.Enrolling.Refused) < 4 {
 		t.Fatal("device vectors are missing cases")
 	}
 	return &v
@@ -376,7 +396,7 @@ func TestLinkVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	dk := DeviceID(unhex(t, v.Device.DK))
-	reply, err := k.reply(hello.Keys, v.Link.Browser.Name, dk, []RosterEntry{e}, nil, "", unhex(t, v.Link.Browser.Nonce))
+	reply, err := k.reply(hello.Keys, v.Link.Browser.Name, dk, []RosterEntry{e}, nil, "", nil, unhex(t, v.Link.Browser.Nonce))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -940,7 +960,7 @@ func TestLinkReplyNameIsPlainText(t *testing.T) {
 		"del\x7f":                  false,
 		strings.Repeat("a", 65):    false,
 	} {
-		r, err := k.reply(keys, name, d.id, []RosterEntry{genesis}, nil, "", nonce)
+		r, err := k.reply(keys, name, d.id, []RosterEntry{genesis}, nil, "", nil, nonce)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -951,5 +971,116 @@ func TestLinkReplyNameIsPlainText(t *testing.T) {
 		if ok && (in.Name != name || in.Device != d.id) {
 			t.Errorf("%q opened as %+v", name, in)
 		}
+	}
+}
+
+// The bare line's ceremony: a secret the machine made and showed, for a machine not enrolled yet.
+func TestEnrollingLinkVectors(t *testing.T) {
+	v := loadDeviceVectors(t)
+	en := v.Link.Enrolling
+	rid, secret := [16]byte(unhex(t, v.Link.RID)), [16]byte(unhex(t, v.Link.Secret))
+	k, err := NewShownLinkSecret(rid, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(k.mac) != en.KMac || hex.EncodeToString(k.enc) != en.KEnc {
+		t.Fatal("shown keys differ from the vector's")
+	}
+	if got := ShownLink("https://app.lem.test", rid, secret); got != en.Link {
+		t.Fatalf("link %q", got)
+	}
+	mk := MachineKeys{Pub: [32]byte(unhex(t, v.Link.Machine.Pub))}
+	hello, err := k.machineHello(mk, v.Link.Hostname, unhex(t, en.HelloNonce))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(hello.Keys) != en.Keys || hex.EncodeToString(hello.Sealed) != en.HelloSeal || hex.EncodeToString(hello.MAC) != en.HelloMAC {
+		t.Fatalf("hello differs: %x %x %x", hello.Keys, hello.Sealed, hello.MAC)
+	}
+	if got, name, err := k.OpenMachineHello(hello); err != nil || !got.Enrolling() || got.Pub != mk.Pub || name != v.Link.Hostname {
+		t.Fatalf("hello opened as %+v %q: %v", got, name, err)
+	}
+	in, err := k.OpenReply(hello.Keys, LinkReply{MAC: unhex(t, en.ReplyMAC), Sealed: unhex(t, en.ReplySeal)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := LinkEnrol{MachineID: "m_01JTESTMACHINE0000000000000", KeyVersion: 1, Owner: "u_01JTESTOWNER00000000000000", Tenant: "t_01JTESTTENANT0000000000000"}
+	if in.Enrol == nil || *in.Enrol != want || in.Device != DeviceID(unhex(t, v.Device.DK)) {
+		t.Fatalf("reply opened as %+v", in)
+	}
+	// The token's keys, the same rid and secret: they open nothing of this ceremony.
+	tk, err := NewLinkSecret(rid, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := tk.OpenMachineHello(hello); err == nil {
+		t.Fatal("a shown link's hello opened under the token's keys")
+	}
+	for _, r := range en.Refused {
+		switch r.Side {
+		case "hello":
+			if _, _, err := k.OpenMachineHello(LinkHello{Kind: LinkKindMachine, Keys: unhex(t, r.Keys), MAC: unhex(t, r.MAC), Sealed: unhex(t, r.Sealed)}); err == nil {
+				t.Errorf("%s: accepted", r.ID)
+			}
+		case "reply":
+			if _, err := k.OpenReply(unhex(t, r.Keys), LinkReply{MAC: unhex(t, r.MAC), Sealed: unhex(t, r.Sealed)}); err == nil {
+				t.Errorf("%s: accepted", r.ID)
+			}
+		default:
+			t.Errorf("%s: unknown side", r.ID)
+		}
+	}
+	// An enrolled machine's reply never carries an enrollment, and an enrolling machine's
+	// always does: built here, so a reply for the one cannot be played to the other.
+	e, err := ParseRosterEntry([]byte(v.Roster.Entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled := MachineKeys{Pub: mk.Pub, MachineID: "m_1", KeyVersion: 1}
+	ek, _ := enrolled.Encode()
+	r, err := k.EnrolReply(ek, "b", DeviceID(unhex(t, v.Device.DK)), []RosterEntry{e}, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.OpenReply(ek, r); err == nil {
+		t.Fatal("an enrollment opened for an enrolled machine")
+	}
+}
+
+func TestMachineKeysEnrolling(t *testing.T) {
+	pub := [32]byte(ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey))
+	for _, m := range []MachineKeys{{Pub: pub, MachineID: "m_1"}, {Pub: pub, KeyVersion: 1}} {
+		if _, err := m.Encode(); err == nil {
+			t.Errorf("%+v encoded", m)
+		}
+	}
+	b, err := MachineKeys{Pub: pub}.Encode()
+	if err != nil || len(b) != 38 {
+		t.Fatalf("%x %v", b, err)
+	}
+	if m, err := ParseMachineKeys(b); err != nil || !m.Enrolling() {
+		t.Fatalf("%+v %v", m, err)
+	}
+	// An empty id with a key version, or an id with version 0, is neither kind.
+	for _, bad := range [][]byte{
+		append(append(append([]byte(nil), pub[:]...), 0, 0), 0, 0, 0, 1),
+		append(append(append([]byte(nil), pub[:]...), 0, 1, 'm'), 0, 0, 0, 0),
+	} {
+		if _, err := ParseMachineKeys(bad); err == nil {
+			t.Errorf("%x parsed", bad)
+		}
+	}
+}
+
+// A name with a bidi override or isolate, or a zero-width character, reads as another where it is
+// shown: neither side sends one, and neither takes one.
+func TestLinkNamesRefuseFormatCharacters(t *testing.T) {
+	for _, name := range []string{"box\u202etxt.exe", "a\u2066b\u2069", "zw\u200bj", "bom\ufeff", "c1\u0085"} {
+		if validLinkName(name) {
+			t.Errorf("%q accepted", name)
+		}
+	}
+	if !validLinkName("Büro-Rechner") || !validLinkName("box") {
+		t.Fatal("plain names refused")
 	}
 }

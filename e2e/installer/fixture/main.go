@@ -7,7 +7,12 @@
 //	enroll    write a valid enrollment naming an unreachable control plane,
 //	          so `lem install` starts an engine that retries forever
 //	serve     HTTPS file server for install.sh (the container has no route
-//	          out) and an enrollment control plane that approves at once
+//	          out) and an enrollment control plane with a browser behind it,
+//	          which answers a machine once it holds the line or the link
+//	line      make a line's token as the dashboard does, print it, and hand
+//	          its secret to that browser
+//	forms     TOKEN-OR-LINK: print the forms its secret could leak in, one a
+//	          line, for the harness to look for in the control plane's log
 //	gen-cert  a test CA and a certificate for 127.0.0.1
 //	holder-start  start the terminal holder as the engine does: this binary as
 //	          the holder, under the user's service manager
@@ -27,6 +32,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"flag"
@@ -39,12 +46,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/resources/ptyholder"
 	"github.com/lem-app/lem/internal/engine/resources/resource"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
@@ -65,6 +74,10 @@ func main() {
 		err = serve(os.Args[2:])
 	case "gen-cert":
 		err = genCert(os.Args[2:])
+	case "line":
+		err = newLine()
+	case "forms":
+		err = forms(os.Args[2:])
 	case "holder-start":
 		err = holderStart()
 	case "pty-holder":
@@ -296,6 +309,73 @@ func serve(args []string) error {
 // The certificate names localhost.
 const harnessCP = "https://localhost:8443"
 
+// What the browser holds: a line's token, or the link the terminal showed. The harness writes it.
+const browserFile = "/var/tmp/lemt-browser"
+
+// The secret of a token or a link, and its keys.
+func secretOf(v string) (rid, s [16]byte, k protocol.LinkSecret, err error) {
+	v = strings.TrimSpace(v)
+	raw := ""
+	shown := false
+	if i := strings.Index(v, "#k="); i >= 0 {
+		raw, shown = v[i+3:], true
+	} else {
+		raw = strings.TrimPrefix(v, "lem1_")
+	}
+	b, err := protocol.DecodeBase64URL(raw)
+	if err != nil || len(b) != 32 {
+		return rid, s, k, fmt.Errorf("not a token or a link: %q", v)
+	}
+	rid, s = [16]byte(b[:16]), [16]byte(b[16:])
+	if shown {
+		k, err = protocol.NewShownLinkSecret(rid, s)
+	} else {
+		k, err = protocol.NewLinkSecret(rid, s)
+	}
+	return rid, s, k, err
+}
+
+func newLine() error {
+	var rid, s [16]byte
+	if _, err := rand.Read(rid[:]); err != nil {
+		return err
+	}
+	if _, err := rand.Read(s[:]); err != nil {
+		return err
+	}
+	tok := protocol.LinkToken(rid, s)
+	if err := os.WriteFile(browserFile, []byte(tok+"\n"), 0o600); err != nil {
+		return err
+	}
+	fmt.Println(tok)
+	return nil
+}
+
+func forms(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("forms TOKEN-OR-LINK")
+	}
+	rid, s, _, err := secretOf(args[0])
+	if err != nil {
+		return err
+	}
+	// Each encoding of the secret and of the whole token's bytes; base64 without its padding, so
+	// that a copy with the padding escaped or dropped is found too.
+	for _, b := range [][]byte{s[:], append(rid[:], s[:]...)} {
+		fmt.Println(protocol.EncodeBase64URL(b))
+		fmt.Println(strings.TrimRight(base64.StdEncoding.EncodeToString(b), "="))
+		fmt.Println(hex.EncodeToString(b))
+	}
+	return nil
+}
+
+// One machine at a time, as the harness runs them.
+var (
+	mu       sync.Mutex
+	started  *wire.EnrollmentStartRequest
+	usedRIDs = map[string]bool{}
+)
+
 func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {
 	reply := func(code int, v any) {
 		b, err := wire.Encode(wire.ChanHTTP, v)
@@ -308,41 +388,90 @@ func enrollCP(w http.ResponseWriter, r *http.Request, l *log.Logger) {
 		w.WriteHeader(code)
 		_, _ = w.Write(b)
 	}
+	problem := func(code string) {
+		p, _ := wire.NewProblem(code)
+		reply(p.Status, p)
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	// Everything the control plane is sent, for the harness to search for the secret.
+	l.Printf("enroll request %s %s referer=%q %s", r.Method, r.URL.RequestURI(), r.Referer(), body)
+	mu.Lock()
+	defer mu.Unlock()
 	switch r.URL.Path {
 	case "/v1/enrollments":
-		l.Printf("enroll start")
+		v, err := wire.Decode(wire.ChanHTTP, "enrollment.start.request", body)
+		if err != nil {
+			l.Printf("enroll start: %v", err)
+			problem("bad_request")
+			return
+		}
+		req := v.(*wire.EnrollmentStartRequest)
+		if usedRIDs[req.RID] {
+			l.Printf("enroll start: used")
+			problem("conflict")
+			return
+		}
+		usedRIDs[req.RID], started = true, req
+		l.Printf("enroll start shown=%v", req.Shown)
 		reply(http.StatusCreated, wire.EnrollmentStartResponse{
 			EnrollmentID: "enr_installer_test", DeviceCode: protocol.EncodeBase64URL(make([]byte, 32)),
-			UserCode: "BCDFGHJK", VerificationURI: harnessCP + "/enroll",
 			EnrollChallenge: protocol.EncodeBase64URL(make([]byte, 32)), ExpiresIn: 600, Interval: 1,
 		})
-	case "/v1/enrollments/exchange":
-		reply(http.StatusOK, wire.EnrollmentExchangeResponse{
-			EnrollmentID: "enr_installer_test",
-			Approver:     wire.Approver{Name: "Approver", Email: "approver@lem-installer-test.invalid", EmailVerified: true, Issuer: "https://idp.lem-installer-test.invalid"},
-			Tenant:       wire.Tenant{ID: "t-installer-test", Name: "Installer test"}, OwnerUserID: "u-installer-test",
-		})
+	case "/v1/enrollments/reply":
+		held, err := os.ReadFile(browserFile)
+		if err != nil || started == nil {
+			problem("authorization_pending")
+			return
+		}
+		_, _, k, err := secretOf(string(held))
+		if err != nil {
+			l.Printf("enroll reply: %v", err)
+			problem("authorization_pending")
+			return
+		}
+		// The browser checks the machine's message before it answers, as the dashboard does.
+		pub, _ := protocol.DecodeBase64URL(started.DevicePub)
+		mac, _ := protocol.DecodeBase64URL(started.MAC)
+		sealed, _ := protocol.DecodeBase64URL(started.Sealed)
+		keys := append(append([]byte(nil), pub...), 0, 0, 0, 0, 0, 0)
+		_, hostname, err := k.OpenMachineHello(protocol.LinkHello{Kind: protocol.LinkKindMachine, Keys: keys, MAC: mac, Sealed: sealed})
+		if err != nil {
+			l.Printf("enroll hello refused: %v", err)
+			problem("authorization_pending")
+			return
+		}
+		l.Printf("enroll hello from %s", hostname)
+		d := devicetest.New()
+		rep, err := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, protocol.LinkEnrol{
+			MachineID: "m-installer-test-enrolled", KeyVersion: 1, Owner: "u-installer-test", Tenant: "t-installer-test"})
+		if err != nil {
+			l.Printf("enroll reply: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		reply(http.StatusOK, wire.LinkReplyResponse{MAC: protocol.EncodeBase64URL(rep.MAC), Sealed: protocol.EncodeBase64URL(rep.Sealed)})
 	case "/v1/enrollments/confirm":
 		var req struct {
 			Decision string `json:"decision"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		if err := json.Unmarshal(body, &req); err != nil {
 			l.Printf("enroll confirm: %v", err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		l.Printf("enroll decision %s", req.Decision)
-		if req.Decision != protocol.DecisionAccept {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+		_ = os.Remove(browserFile)
 		anchor, _, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		reply(http.StatusOK, wire.EnrollmentConfirmResponse{
-			MachineID: "m-installer-test-enrolled", KeyVersion: 1,
+			MachineID: "m-installer-test-enrolled", KeyVersion: 1, Account: "person@lem-installer-test.invalid",
 			Owner:           wire.Principal{Iss: harnessCP, Sub: "u-installer-test", Ten: "t-installer-test"},
 			ContinuityToken: protocol.EncodeBase64URL(make([]byte, 32)),
 			PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},

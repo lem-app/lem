@@ -560,10 +560,9 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT e.id, e.status, e.hint_os, e.hint_engine_version, e.start_net, e.created_at,
 		e.expires_at, e.approved_at, e.consumed_at, e.last_poll_at, e.poll_interval, coalesce(e.approver_user_id,''),
-		coalesce(au.email,''), coalesce(m.id,''), coalesce(m.alias,''), coalesce(e.replaces_machine_id,''), coalesce(rm.alias,'')
+		coalesce(au.email,''), coalesce(m.id,''), coalesce(m.alias,'')
 		FROM enrollments e LEFT JOIN users au ON au.id = e.approver_user_id
-		LEFT JOIN machines m ON m.id = (SELECT x.id FROM machines x WHERE x.enrollment_id = e.id ORDER BY x.id LIMIT 1)
-		LEFT JOIN machines rm ON rm.id = e.replaces_machine_id`+where+
+		LEFT JOIN machines m ON m.id = (SELECT x.id FROM machines x WHERE x.enrollment_id = e.id ORDER BY x.id LIMIT 1)`+where+
 		` ORDER BY e.created_at DESC, e.id DESC LIMIT ?3 OFFSET ?4`, append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -576,7 +575,7 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 		var c, x, interval int64
 		var appr, cons, poll sql.NullInt64
 		if err := rows.Scan(&e.ID, &e.Status, &e.OS, &e.EngineVersion, &e.Network, &c, &x, &appr, &cons, &poll, &interval,
-			&e.ApproverUserID, &e.ApproverEmail, &e.MachineID, &e.MachineName, &e.ReplacesMachineID, &e.ReplacesMachineName); err != nil {
+			&e.ApproverUserID, &e.ApproverEmail, &e.MachineID, &e.MachineName); err != nil {
 			return nil, 0, err
 		}
 		e.CreatedMs, e.ExpiresMs, e.ApprovedMs, e.ConsumedMs, e.LastPollMs = ms(c), ms(x), msNull(appr), msNull(cons), msNull(poll)

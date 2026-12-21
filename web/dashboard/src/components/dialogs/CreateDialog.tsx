@@ -9,7 +9,6 @@ import {
   type Icon,
 } from '@phosphor-icons/react';
 import { Dialog, DialogBody, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { navigate } from '@/lib/router';
 import { useDialogs, type DialogProps } from './controller';
 
 function Choice({
@@ -74,7 +73,7 @@ export function CreateDialog({ close }: DialogProps<'create'>) {
           hint="Install Lem Engine on a Linux machine or a Mac."
           onClick={() => {
             close();
-            navigate('/enroll');
+            dialogs.open({ kind: 'add-machine' });
           }}
         />
       </DialogBody>

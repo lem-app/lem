@@ -90,9 +90,9 @@ test('screens: signed out', async ({ page }) => {
   await page.goto(D);
   await expect(page.getByRole('link', { name: /Sign in/ })).toBeVisible();
   await shot(page, '01-signed-out');
-  await page.goto(`${D}/enroll`);
+  await page.goto(`${D}/add`);
   await expect(page.getByRole('link', { name: /Sign in/ })).toBeVisible();
-  await shot(page, '01b-signed-out-enroll');
+  await shot(page, '01b-signed-out-add');
 });
 
 test('screens: pages', async ({ page }) => {
@@ -177,9 +177,11 @@ test('screens: pages', async ({ page }) => {
   await shot(page, '09b-machine-offline', { sizes: ['desktop'] });
   await page.unroute(`${D}/v1/machines`);
 
-  await go(page, '/enroll');
-  await expect(page.getByLabel('Code')).toBeVisible();
-  await shot(page, '10-enroll-step1');
+  await go(page, '/machines');
+  await page.getByRole('button', { name: 'Add machine' }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Add machine' }).locator('code', { hasText: 'lem1_' })).toBeVisible();
+  await dialogShot(page, '10-add-machine');
+  await page.keyboard.press('Escape');
 
   await go(page, '/settings');
   await expect(page.getByRole('list', { name: 'Sessions' })).toBeVisible();
@@ -311,35 +313,6 @@ test('screens: offline machine', async ({ page }) => {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(tab(page, RES.termA)).toHaveAttribute('data-status', 'open');
   await shot(page, '58-offline-workspace-open-tab', { full: false });
-});
-
-test('screens: enrollment', async ({ page }) => {
-  // A sign-in older than the step-up window.
-  await page.goto(`${D}/auth/login?as=u1&stale=1&return_to=${encodeURIComponent('/enroll')}`);
-  await expect(page.getByRole('link', { name: 'Confirm it is you' })).toBeVisible();
-  await shot(page, '40-enroll-step-up');
-
-  await signIn(page, 'u1', '/enroll');
-  await page.getByLabel('Code').fill('ZZZZ-ZZZZ');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.waitForTimeout(800);
-  await shot(page, '41-enroll-code-error', { sizes: ['desktop'] });
-
-  await page.getByLabel('Code').fill('BCDF-GHJK');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByTestId('key-fingerprint')).toBeVisible();
-  await shot(page, '42-enroll-verify');
-
-  await page.getByLabel('Name it').fill('new-box');
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.getByText("Last step: type yes in the machine's terminal.")).toBeVisible();
-  await shot(page, '43-enroll-confirm');
-
-  const joined = { machine_id: 'm_newbox', alias: 'new-box', status: 'active', online: true, key_version: 1 };
-  await page.route(`${D}/v1/machines`, (r) => jsonBody(r, 200, { machines: [...MIXED.machines, joined] }));
-  await expect(page.getByText('new-box has joined and is online.')).toBeVisible();
-  await shot(page, '44-enroll-joined');
-  await page.unroute(`${D}/v1/machines`);
 });
 
 // What shows above Safari's keyboard: the visible part only, as it comes up and scrolled to the end.

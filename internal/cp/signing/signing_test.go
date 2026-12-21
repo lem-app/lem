@@ -201,7 +201,7 @@ func TestPermitsVerifyOnTheHost(t *testing.T) {
 	h := cptest.New(t)
 	b := h.NewBrowser()
 	b.Login("idp", cptest.Alice.Subject)
-	c := cptest.Enroll(t, b, h.NewEngine("192.0.2.1"), nil)
+	c := cptest.Enroll(t, b, h.NewEngine("192.0.2.1"))
 	p := b.Principal()
 	ctx := context.Background()
 	s := h.Core.Signer

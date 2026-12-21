@@ -7,68 +7,76 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/lem-app/lem/internal/cp/enroll/expect"
 	"github.com/lem-app/lem/internal/engine/devstate"
 	"github.com/lem-app/lem/internal/engine/resources/state"
 	"github.com/lem-app/lem/internal/engine/tlstrust"
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Verifies the confirm signature over M_confirm rebuilt from its own rows, as the real CP must.
+// A control plane for the machine's side of the ceremony. It verifies the confirm signature over
+// M_confirm rebuilt from its own rows, as the real one must, and it records every request so a
+// test can look for the secret in them. answer plays the browser, or a host trying its luck.
 type fakeCP struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu         sync.Mutex
-	origin     string
-	devicePub  []byte
-	challenge  []byte
-	pending    int // exchanges answered authorization_pending before approval
-	slowDowns  int // of those, how many say slow_down
-	exchanges  int
-	approver   wire.Approver
-	tenant     wire.Tenant
-	owner      string
-	ownerReply *wire.Principal
-	rawExch    []byte
-	confirms   []wire.EnrollmentConfirmRequest
-	sigOK      []bool
-	starts     int
+	mu        sync.Mutex
+	origin    string
+	start     *wire.EnrollmentStartRequest
+	devicePub []byte
+	challenge []byte
+	confirms  []wire.EnrollmentConfirmRequest
+	sigOK     []bool
+	polls     int
+	traffic   bytes.Buffer
 
-	verifyURI      string
-	expiresIn      int
-	exchID         string
-	denyAt         int // this exchange answers access_denied
-	replaces       string
-	confirmKV      uint32
-	confirmMachine string
+	startProblem string
+	expiresIn    int
+	tenant       string
+	owner        string
+	account      string
+	machine      string
+	kv           uint32
+	ownerReply   *wire.Principal
+	answer       func(f *fakeCP) *protocol.LinkReply
 }
 
 func newFakeCP(t *testing.T) *fakeCP {
-	f := &fakeCP{
-		t:        t,
-		approver: wire.Approver{Name: "Alice", Email: "alice@example.com", EmailVerified: true, Issuer: "https://accounts.google.com"},
-		tenant:   wire.Tenant{ID: "t_alice", Name: "Alice"},
-		owner:    "u_alice",
-	}
+	f := &fakeCP{t: t, tenant: "t_alice", owner: "u_alice", account: "alice@example.com", machine: "m_new"}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/enrollments", f.start)
-	mux.HandleFunc("POST /v1/enrollments/exchange", f.exchange)
+	mux.HandleFunc("POST /v1/enrollments", f.startH)
+	mux.HandleFunc("POST /v1/enrollments/reply", f.reply)
 	mux.HandleFunc("POST /v1/enrollments/confirm", f.confirm)
-	f.srv = httptest.NewTLSServer(mux)
+	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		fmt.Fprintf(&f.traffic, "%s %s\n", r.Method, r.URL.RequestURI())
+		for k, v := range r.Header {
+			fmt.Fprintf(&f.traffic, "%s: %s\n", k, strings.Join(v, ", "))
+		}
+		f.traffic.Write(body)
+		f.traffic.WriteString("\n")
+		f.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(f.srv.Close)
 	f.origin = f.srv.URL
 	return f
@@ -88,66 +96,51 @@ func (f *fakeCP) problem(w http.ResponseWriter, code string) {
 	f.write(w, p.Status, p)
 }
 
-func (f *fakeCP) start(w http.ResponseWriter, r *http.Request) {
+func (f *fakeCP) startH(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	v, err := wire.Decode(wire.ChanHTTP, "enrollment.start.request", body)
 	if err != nil {
 		f.problem(w, "bad_request")
 		return
 	}
-	pub, _ := protocol.DecodeBase64URL(v.(*wire.EnrollmentStartRequest).DevicePub)
-	if protocol.ValidatePublicKey(pub) != nil {
-		f.problem(w, "bad_request")
+	req := v.(*wire.EnrollmentStartRequest)
+	pub, _ := protocol.DecodeBase64URL(req.DevicePub)
+	f.mu.Lock()
+	f.start, f.devicePub, f.challenge = req, pub, bytes.Repeat([]byte{7}, 32)
+	f.mu.Unlock()
+	if f.startProblem != "" {
+		f.problem(w, f.startProblem)
 		return
 	}
-	f.mu.Lock()
-	f.starts++
-	f.devicePub, f.challenge = pub, bytes.Repeat([]byte{7}, 32)
-	f.mu.Unlock()
-	uri, exp := f.origin+"/enroll", 600
-	if f.verifyURI != "" {
-		uri = f.verifyURI
-	}
+	exp := 600
 	if f.expiresIn != 0 {
 		exp = f.expiresIn
 	}
 	f.write(w, http.StatusCreated, wire.EnrollmentStartResponse{
 		EnrollmentID: "enr_1", DeviceCode: protocol.EncodeBase64URL(bytes.Repeat([]byte{1}, 32)),
-		UserCode: "BCDFGHJK", VerificationURI: uri,
 		EnrollChallenge: protocol.EncodeBase64URL(f.challenge), ExpiresIn: exp, Interval: 1,
 	})
 }
 
-func (f *fakeCP) exchange(w http.ResponseWriter, r *http.Request) {
+func (f *fakeCP) reply(w http.ResponseWriter, _ *http.Request) {
 	f.mu.Lock()
-	f.exchanges++
-	n := f.exchanges
+	f.polls++
+	answer := f.answer
 	f.mu.Unlock()
-	if n == f.denyAt {
-		f.problem(w, "access_denied")
+	var r *protocol.LinkReply
+	if answer != nil {
+		r = answer(f)
+	}
+	// Gives up as the real one does at expiry, so a test whose browser refuses ends.
+	if r == nil && f.polls > 20 {
+		f.problem(w, "not_found")
 		return
 	}
-	if n <= f.slowDowns {
-		f.problem(w, "slow_down")
-		return
-	}
-	if n <= f.pending {
+	if r == nil {
 		f.problem(w, "authorization_pending")
 		return
 	}
-	if f.rawExch != nil {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(f.rawExch)
-		return
-	}
-	id := "enr_1"
-	if f.exchID != "" {
-		id = f.exchID
-	}
-	f.write(w, http.StatusOK, wire.EnrollmentExchangeResponse{
-		EnrollmentID: id, Approver: f.approver, Tenant: f.tenant, OwnerUserID: f.owner,
-		ReplacesMachineID: f.replaces,
-	})
+	f.write(w, http.StatusOK, wire.LinkReplyResponse{MAC: protocol.EncodeBase64URL(r.MAC), Sealed: protocol.EncodeBase64URL(r.Sealed)})
 }
 
 func (f *fakeCP) confirm(w http.ResponseWriter, r *http.Request) {
@@ -161,8 +154,7 @@ func (f *fakeCP) confirm(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	msg, _ := protocol.EnrollConfirm{
 		CPOrigin: f.origin, EnrollmentID: "enr_1", DevicePub: [32]byte(f.devicePub),
-		EnrollChallenge: [32]byte(f.challenge), Decision: req.Decision,
-		TenantID: f.tenant.ID, OwnerUserID: f.owner,
+		EnrollChallenge: [32]byte(f.challenge), Decision: req.Decision, TenantID: f.tenant, OwnerUserID: f.owner,
 	}.Encode()
 	sig, _ := protocol.DecodeBase64URL(req.Sig)
 	ok := protocol.VerifyEd25519(f.devicePub, msg, sig)
@@ -173,27 +165,44 @@ func (f *fakeCP) confirm(w http.ResponseWriter, r *http.Request) {
 		f.problem(w, "bad_request")
 		return
 	}
-	if req.Decision == protocol.DecisionReject {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
 	anchor, _, _ := ed25519.GenerateKey(nil)
-	owner := wire.Principal{Iss: f.origin, Sub: f.owner, Ten: f.tenant.ID}
+	owner := wire.Principal{Iss: f.origin, Sub: f.owner, Ten: f.tenant}
 	if f.ownerReply != nil {
 		owner = *f.ownerReply
 	}
-	kv, mid := uint32(1), "m_new"
-	if f.confirmKV != 0 {
-		kv = f.confirmKV
-	}
-	if f.confirmMachine != "" {
-		mid = f.confirmMachine
-	}
 	f.write(w, http.StatusOK, wire.EnrollmentConfirmResponse{
-		MachineID: mid, KeyVersion: kv, Owner: owner,
+		MachineID: f.machine, KeyVersion: max(f.kv, 1), Owner: owner, Account: f.account,
 		ContinuityToken: protocol.EncodeBase64URL(bytes.Repeat([]byte{9}, 32)),
 		PermitAnchors:   []wire.Anchor{{Kid: "k1", Pub: protocol.EncodeBase64URL(anchor)}},
 	})
+}
+
+// The machine's first message as the control plane relays it to a browser.
+func (f *fakeCP) hello() (keys []byte, h protocol.LinkHello) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mac, _ := protocol.DecodeBase64URL(f.start.MAC)
+	sealed, _ := protocol.DecodeBase64URL(f.start.Sealed)
+	keys = append(append([]byte(nil), f.devicePub...), 0, 0, 0, 0, 0, 0)
+	return keys, protocol.LinkHello{Kind: protocol.LinkKindMachine, Keys: keys, MAC: mac, Sealed: sealed}
+}
+
+// An honest browser holding k: it checks the hello and names the enrollment the claim gave.
+func browser(k func() protocol.LinkSecret, d *devicetest.Device, e protocol.LinkEnrol) func(f *fakeCP) *protocol.LinkReply {
+	return func(f *fakeCP) *protocol.LinkReply {
+		keys, h := f.hello()
+		mk, name, err := k().OpenMachineHello(h)
+		if err != nil || !mk.Enrolling() || name != "box" {
+			f.t.Errorf("the browser refused the machine's hello: %v %+v %q", err, mk, name)
+			return nil
+		}
+		r, err := k().EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, e)
+		if err != nil {
+			f.t.Error(err)
+			return nil
+		}
+		return &r
+	}
 }
 
 func testDir(t *testing.T) *devstate.Dir {
@@ -210,47 +219,282 @@ func testDir(t *testing.T) *devstate.Dir {
 
 func noSleep(ctx context.Context, d time.Duration) error { return ctx.Err() }
 
-func (f *fakeCP) config(t *testing.T, d *devstate.Dir, out *bytes.Buffer) Config {
-	return Config{
-		CPOrigin: f.origin, Dir: d, Hints: wire.Hints{Hostname: "box"},
-		Out: out, HTTP: f.srv.Client(), Sleep: noSleep,
-	}
+var aliceEnrol = protocol.LinkEnrol{MachineID: "m_new", KeyVersion: 1, Owner: "u_alice", Tenant: "t_alice"}
+
+// A line from the dashboard: the token's rid and secret.
+func line(t *testing.T) (string, [16]byte, [16]byte) {
+	t.Helper()
+	var rid, s [16]byte
+	copy(rid[:], bytes.Repeat([]byte{0xa1}, 16))
+	copy(s[:], bytes.Repeat([]byte{0x5e}, 16))
+	return protocol.LinkToken(rid, s), rid, s
 }
 
-func TestUnattendedEnrollmentPersists(t *testing.T) {
+func (f *fakeCP) config(d *devstate.Dir, out *bytes.Buffer, token string) Config {
+	return Config{CPOrigin: f.origin, Dir: d, Hostname: "box", Token: token, Out: out,
+		Platform: wire.Platform{OS: "linux", EngineVersion: "0.1.0"}, HTTP: f.srv.Client(), Sleep: noSleep}
+}
+
+func TestALineEnrollsAndPins(t *testing.T) {
 	f := newFakeCP(t)
-	f.pending = 2
 	d := testDir(t)
+	token, rid, s := line(t)
+	dk := devicetest.New()
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, dk, aliceEnrol)
 	var out bytes.Buffer
-	c := f.config(t, d, &out)
-	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "ALICE@example.com"
-	e, err := Run(context.Background(), c)
+	res, err := Run(context.Background(), f.config(d, &out, token))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if e.MachineID != "m_new" || !f.sigOK[0] || f.confirms[0].Decision != "accept" {
-		t.Fatalf("enrollment %+v, confirms %+v", e, f.confirms)
+	if f.start.Shown || f.start.RID != protocol.EncodeBase64URL(rid[:]) || !f.sigOK[0] || f.confirms[0].Decision != "accept" {
+		t.Fatalf("start %+v confirms %+v", f.start, f.confirms)
 	}
 	got, err := d.LoadEnrollment()
-	if err != nil || got.MachineID != "m_new" || got.Owner.Sub != "u_alice" {
+	if err != nil || got.MachineID != "m_new" || got.Owner.Sub != "u_alice" || got.Owner.Ten != "t_alice" {
 		t.Fatalf("persisted %+v %v", got, err)
 	}
-	k, err := d.LoadKey()
-	if err != nil {
+	trust, err := d.LoadTrust()
+	if err != nil || trust.MachineID != "m_new" || len(trust.Roster) != len(dk.Chain) || trust.Name(dk.ID) != "Firefox on Linux" {
+		t.Fatalf("trust %+v %v", trust, err)
+	}
+	want := []string{"Added to Lem by Firefox on Linux (" + dk.ID.Fingerprint() + "), account alice@example.com, as the service reports it.",
+		"Not you? Take this machine back at once: lem uninstall --purge-state"}
+	if strings.Join(res.Lines(), "\n") != strings.Join(want, "\n") {
+		t.Fatalf("lines %q", res.Lines())
+	}
+	if _, err := os.Stat(filepath.Join(d.Path(), state.FileName)); err != nil {
+		t.Fatal("no state.json for the new machine")
+	}
+	if _, err := Run(context.Background(), f.config(d, &out, token)); !errors.Is(err, ErrAlreadyEnrolled) {
+		t.Fatalf("second enrollment: %v", err)
+	}
+}
+
+// The secret is the whole defence: it must never reach the control plane, in any form.
+func TestTheSecretNeverReachesTheHost(t *testing.T) {
+	for _, shown := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shown=%v", shown), func(t *testing.T) {
+			f := newFakeCP(t)
+			d := testDir(t)
+			var tty bytes.Buffer
+			token, rid, s := line(t)
+			c := f.config(d, &bytes.Buffer{}, token)
+			k := func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }
+			if shown {
+				c.Token, c.TTY, c.Rand = "", &tty, bytes.NewReader(append(rid[:], s[:]...))
+				k = func() protocol.LinkSecret { k, _ := protocol.NewShownLinkSecret(rid, s); return k }
+			}
+			f.answer = browser(k, devicetest.New(), aliceEnrol)
+			if _, err := Run(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+			traffic := f.traffic.String()
+			for _, form := range []string{protocol.EncodeBase64URL(s[:]), hex.EncodeToString(s[:]), string(s[:]),
+				strings.TrimPrefix(token, "lem1_"), protocol.EncodeBase64URL(append(rid[:], s[:]...))} {
+				if strings.Contains(traffic, form) {
+					t.Fatalf("the secret (%q) went to the control plane:\n%s", form, traffic)
+				}
+			}
+		})
+	}
+}
+
+// A host that answers in the browser's place has no secret: its reply does not check out, and the
+// machine enrolls nothing, whether it names its own account or the right one.
+func TestTheHostCannotAnswerForTheBrowser(t *testing.T) {
+	for name, forge := range map[string]func(f *fakeCP) *protocol.LinkReply{
+		"a reply under a secret of its own": func(f *fakeCP) *protocol.LinkReply {
+			var rid, s [16]byte
+			k, _ := protocol.NewLinkSecret(rid, s)
+			keys, _ := f.hello()
+			d := devicetest.New()
+			r, _ := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, protocol.LinkEnrol{MachineID: "m_new", KeyVersion: 1, Owner: "u_mallory", Tenant: "t_mallory"})
+			return &r
+		},
+		"the browser's reply with its enrolment swapped": func(f *fakeCP) *protocol.LinkReply {
+			_, rid, s := line(t)
+			k, _ := protocol.NewLinkSecret(rid, s)
+			keys, _ := f.hello()
+			d := devicetest.New()
+			r, _ := k.EnrolReply(keys, "Firefox on Linux", d.ID, d.Chain, aliceEnrol)
+			r.Sealed[len(r.Sealed)-1] ^= 1
+			return &r
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCP(t)
+			d := testDir(t)
+			token, _, _ := line(t)
+			f.answer = forge
+			if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrTampered) {
+				t.Fatalf("forged reply: %v", err)
+			}
+			if len(f.confirms) != 0 {
+				t.Fatal("the machine confirmed an enrollment the browser never named")
+			}
+			if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
+				t.Fatal("enrollment persisted")
+			}
+			if _, err := d.LoadTrust(); err == nil {
+				t.Fatal("a roster was pinned")
+			}
+		})
+	}
+}
+
+// The control plane confirms what it likes; the machine keeps only what the browser named.
+func TestAConfirmationOtherThanTheBrowserNamedIsRefused(t *testing.T) {
+	for name, set := range map[string]func(f *fakeCP){
+		"another machine id":  func(f *fakeCP) { f.machine = "m_other" },
+		"another key version": func(f *fakeCP) { f.kv = 2 },
+		"another owner":       func(f *fakeCP) { f.ownerReply = &wire.Principal{Iss: f.origin, Sub: "u_mallory", Ten: "t_alice"} },
+		"another issuer": func(f *fakeCP) {
+			f.ownerReply = &wire.Principal{Iss: "https://evil.test", Sub: "u_alice", Ten: "t_alice"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeCP(t)
+			set(f)
+			d := testDir(t)
+			token, rid, s := line(t)
+			f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+			if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrMismatch) {
+				t.Fatalf("%v", err)
+			}
+			if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
+				t.Fatal("enrollment persisted")
+			}
+		})
+	}
+}
+
+// A hostname with format characters goes without them: the browser would refuse it, and its
+// person would read another name.
+func TestHostnameLosesFormatCharacters(t *testing.T) {
+	f := newFakeCP(t)
+	token, rid, s := line(t)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+	c := f.config(testDir(t), &bytes.Buffer{}, token)
+	c.Hostname = "b\u202eo\u2066x"
+	if _, err := Run(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
-	if pub := k.Public(); !bytes.Equal(pub[:], f.devicePub) {
-		t.Fatal("the persisted key is not the one bound at start")
+}
+
+// A new machine's key version is 1, even when the browser and the control plane agree on
+// another: a higher one is a replacement, which an install line never makes.
+func TestANewMachineIsKeyVersionOne(t *testing.T) {
+	f := newFakeCP(t)
+	f.kv = 2
+	d := testDir(t)
+	token, rid, s := line(t)
+	e := aliceEnrol
+	e.KeyVersion = 2
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), e)
+	if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("key version 2: %v", err)
 	}
-	s := out.String()
-	if strings.Contains(s, "BCDFGHJK") || !strings.Contains(s, "BCDF-GHJK") || strings.Contains(s, "/enroll?") {
-		t.Fatalf("code display wrong (pre-filled link?):\n%s", s)
+	if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
+		t.Fatal("enrollment persisted")
 	}
-	if !strings.Contains(s, k.Fingerprint()) {
-		t.Fatal("the key fingerprint was not shown")
+}
+
+// A reply for a machine that exists carries no enrolment: it cannot enroll a new one.
+func TestAReplyWithoutEnrolmentIsRefused(t *testing.T) {
+	f := newFakeCP(t)
+	d := testDir(t)
+	token, rid, s := line(t)
+	f.answer = func(f *fakeCP) *protocol.LinkReply {
+		k, _ := protocol.NewLinkSecret(rid, s)
+		keys, _ := f.hello()
+		dk := devicetest.New()
+		r, _ := k.Reply(keys, "Firefox on Linux", dk.ID, dk.Chain)
+		return &r
 	}
-	if _, err := Run(context.Background(), c); !errors.Is(err, ErrAlreadyEnrolled) {
-		t.Fatalf("second enrollment: %v", err)
+	if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrTampered) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestStartRefusals(t *testing.T) {
+	for code, want := range map[string]error{"conflict": ErrUsed, "not_found": ErrExpired} {
+		f := newFakeCP(t)
+		f.startProblem = code
+		token, _, _ := line(t)
+		if _, err := Run(context.Background(), f.config(testDir(t), &bytes.Buffer{}, token)); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", code, err, want)
+		}
+	}
+	f := newFakeCP(t)
+	if _, err := Run(context.Background(), f.config(testDir(t), &bytes.Buffer{}, "lem1_short")); !errors.Is(err, ErrToken) || f.start != nil {
+		t.Fatalf("a bad token: %v", err)
+	}
+}
+
+// Without a terminal there is nobody to show the link to, and nothing is printed anywhere.
+func TestAShownLinkNeedsATerminal(t *testing.T) {
+	f := newFakeCP(t)
+	var out bytes.Buffer
+	if _, err := Run(context.Background(), f.config(testDir(t), &out, "")); !errors.Is(err, ErrNeedTTY) {
+		t.Fatalf("%v", err)
+	}
+	if out.Len() != 0 || f.start != nil {
+		t.Fatalf("printed %q, started %v", out.String(), f.start != nil)
+	}
+}
+
+// The link and its QR code go to the terminal, under the warning, and nowhere else.
+func TestAShownLink(t *testing.T) {
+	f := newFakeCP(t)
+	d := testDir(t)
+	var out, tty bytes.Buffer
+	c := f.config(d, &out, "")
+	c.TTY = &tty
+	var rid, s [16]byte
+	c.Rand = bytes.NewReader(append(bytes.Repeat([]byte{3}, 16), bytes.Repeat([]byte{4}, 16)...))
+	copy(rid[:], bytes.Repeat([]byte{3}, 16))
+	copy(s[:], bytes.Repeat([]byte{4}, 16))
+	f.answer = func(f *fakeCP) *protocol.LinkReply {
+		// The browser has only what the terminal showed.
+		m := regexp.MustCompile(`/add#k=([A-Za-z0-9_-]{43})`).FindStringSubmatch(tty.String())
+		if m == nil {
+			f.t.Error("no link on the terminal")
+			return nil
+		}
+		raw, _ := protocol.DecodeBase64URL(m[1])
+		return browser(func() protocol.LinkSecret {
+			k, _ := protocol.NewShownLinkSecret([16]byte(raw[:16]), [16]byte(raw[16:]))
+			return k
+		}, devicetest.New(), aliceEnrol)(f)
+	}
+	if _, err := Run(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	link := protocol.ShownLink(f.origin, rid, s)
+	shown := tty.String()
+	if !strings.Contains(shown, ShownWarning+"\n\n    "+link+"\n") || !strings.Contains(shown, "▀") || !f.start.Shown {
+		t.Fatalf("terminal:\n%s", shown)
+	}
+	if strings.Contains(out.String(), "#k=") {
+		t.Fatalf("the link went to the output:\n%s", out.String())
+	}
+	// The token's keys do not open a shown link's messages: one secret is never both.
+	k, _ := protocol.NewLinkSecret(rid, s)
+	if _, _, err := k.OpenMachineHello(func() protocol.LinkHello { _, h := f.hello(); return h }()); err == nil {
+		t.Fatal("a shown link's hello opened under a token's keys")
+	}
+}
+
+func TestPollingStopsAtExpiry(t *testing.T) {
+	f := newFakeCP(t)
+	f.expiresIn = 3
+	token, _, _ := line(t)
+	c := f.config(testDir(t), &bytes.Buffer{}, token)
+	now := time.Unix(0, 0)
+	c.Now = func() time.Time { return now }
+	c.Sleep = func(context.Context, time.Duration) error { now = now.Add(time.Second); return nil }
+	if _, err := Run(context.Background(), c); !errors.Is(err, ErrTimeout) || f.polls > 4 {
+		t.Fatalf("%v after %d polls", err, f.polls)
 	}
 }
 
@@ -261,180 +505,21 @@ func TestRevokedStateDirectoryIsRefused(t *testing.T) {
 	if err := d.MarkRevoked(); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	c := f.config(t, d, &out)
-	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "ALICE@example.com"
-	if _, err := Run(context.Background(), c); !errors.Is(err, ErrRevokedState) {
+	token, _, _ := line(t)
+	if _, err := Run(context.Background(), f.config(d, &bytes.Buffer{}, token)); !errors.Is(err, ErrRevokedState) || f.start != nil {
 		t.Fatalf("enrollment into a revoked directory: %v", err)
-	}
-	if len(f.confirms) != 0 || f.devicePub != nil {
-		t.Fatal("the control plane was contacted")
-	}
-	if _, err := d.LoadKey(); err == nil {
-		t.Fatal("a key was written")
-	}
-}
-
-func TestSlowDownAddsFiveSeconds(t *testing.T) {
-	f := newFakeCP(t)
-	f.slowDowns, f.pending = 2, 3
-	d := testDir(t)
-	var out bytes.Buffer
-	c := f.config(t, d, &out)
-	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"
-	var waits []time.Duration
-	c.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
-	if _, err := Run(context.Background(), c); err != nil {
-		t.Fatal(err)
-	}
-	want := []time.Duration{1 * time.Second, 6 * time.Second, 11 * time.Second, 11 * time.Second}
-	if len(waits) != len(want) {
-		t.Fatalf("waits %v", waits)
-	}
-	for i := range want {
-		if waits[i] != want[i] {
-			t.Fatalf("waits %v, want %v", waits, want)
-		}
-	}
-}
-
-func TestExpectationMismatchRejects(t *testing.T) {
-	cases := map[string]func(f *fakeCP, c *Config){
-		"other account":          func(f *fakeCP, c *Config) { f.approver.Email = "bob@example.com" },
-		"same email, other iss":  func(f *fakeCP, c *Config) { f.approver.Issuer = "https://idp.evil.example" },
-		"unverified email":       func(f *fakeCP, c *Config) { f.approver.EmailVerified = false },
-		"other tenant":           func(f *fakeCP, c *Config) { c.ExpectTenant = "t_other" },
-		"issuer differs by case": func(f *fakeCP, c *Config) { c.ExpectIssuer = "https://Accounts.google.com" },
-	}
-	for name, mutate := range cases {
-		t.Run(name, func(t *testing.T) {
-			f := newFakeCP(t)
-			d := testDir(t)
-			var out bytes.Buffer
-			c := f.config(t, d, &out)
-			c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"
-			mutate(f, &c)
-			if _, err := Run(context.Background(), c); !errors.Is(err, ErrDenied) {
-				t.Fatalf("got %v", err)
-			}
-			if len(f.confirms) != 1 || f.confirms[0].Decision != "reject" || !f.sigOK[0] {
-				t.Fatalf("confirms %+v", f.confirms)
-			}
-			if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
-				t.Fatal("a machine was persisted")
-			}
-		})
-	}
-}
-
-func TestInteractiveNeedsExactlyYes(t *testing.T) {
-	for _, answer := range []string{"y\n", "\n", "no\n", "YES\n", "yes please\n", " yes\n", ""} {
-		f := newFakeCP(t)
-		d := testDir(t)
-		var out bytes.Buffer
-		c := f.config(t, d, &out)
-		c.Interactive, c.In = true, strings.NewReader(answer)
-		if _, err := Run(context.Background(), c); !errors.Is(err, ErrDenied) {
-			t.Fatalf("answer %q: %v", answer, err)
-		}
-		if len(f.confirms) != 1 || f.confirms[0].Decision != "reject" {
-			t.Fatalf("answer %q: confirms %+v", answer, f.confirms)
-		}
-	}
-	for _, answer := range []string{"yes\n", "yes\r\n", "yes"} {
-		f := newFakeCP(t)
-		d := testDir(t)
-		var out bytes.Buffer
-		c := f.config(t, d, &out)
-		c.Interactive, c.In = true, strings.NewReader(answer)
-		if _, err := Run(context.Background(), c); err != nil {
-			t.Fatalf("answer %q: %v", answer, err)
-		}
-	}
-}
-
-func TestUnattendedNeedsBothFlags(t *testing.T) {
-	for _, set := range []func(c *Config){
-		func(c *Config) {},
-		func(c *Config) { c.ExpectIssuer = "https://accounts.google.com" },
-		func(c *Config) { c.ExpectAccount = "alice@example.com" },
-		func(c *Config) { c.ExpectTenant = "t_alice" },
-		func(c *Config) { c.Interactive = true; c.ExpectAccount = "alice@example.com" },
-	} {
-		f := newFakeCP(t)
-		d := testDir(t)
-		var out bytes.Buffer
-		c := f.config(t, d, &out)
-		set(&c)
-		if _, err := Run(context.Background(), c); !errors.Is(err, ErrNeedExpect) {
-			t.Fatalf("got %v", err)
-		}
-		if f.starts != 0 {
-			t.Fatal("enrollment started without the flags")
-		}
-		if _, err := os.Stat(filepath.Join(d.Path(), devstate.KeyFile)); err == nil {
-			t.Fatal("a key was made")
-		}
-	}
-}
-
-func TestHostileApproverTextFailsClosed(t *testing.T) {
-	f := newFakeCP(t)
-	f.rawExch = []byte(`{"enrollment_id":"enr_1","approver":{"name":"\u001b[2J\u001b]0;pwn\u0007Mallory\u202e","email":"m@example.com","email_verified":true,"issuer":"https://accounts.google.com"},"tenant":{"id":"t_alice","name":"T"},"owner_user_id":"u_alice"}`)
-	d := testDir(t)
-	var out bytes.Buffer
-	c := f.config(t, d, &out)
-	c.Interactive, c.In = true, strings.NewReader("yes\n")
-	if _, err := Run(context.Background(), c); err == nil {
-		t.Fatal("an exchange response with ESC and bidi characters was accepted")
-	}
-	if strings.ContainsAny(out.String(), "\x1b\u202e") {
-		t.Fatal("hostile characters reached the terminal")
-	}
-}
-
-func TestShowOrder(t *testing.T) {
-	var out bytes.Buffer
-	c := Config{Out: &out}
-	c.show(wire.EnrollmentExchangeResponse{
-		Approver: wire.Approver{Name: "Name", Email: "e@x.com", EmailVerified: true, Issuer: "https://iss.example"},
-		Tenant:   wire.Tenant{ID: "t", Name: "Ten"}, ReplacesMachineID: "m_old",
-	})
-	s := out.String()
-	iss, email, name := strings.Index(s, "https://iss.example"), strings.Index(s, "e@x.com"), strings.Index(s, "Name")
-	if !(iss >= 0 && iss < email && email < name) {
-		t.Fatalf("order wrong:\n%s", s)
-	}
-	if !strings.Contains(s, "replaces machine m_old") {
-		t.Fatalf("replacement not shown:\n%s", s)
-	}
-}
-
-func TestConfirmNamingAnotherOwnerIsRefused(t *testing.T) {
-	f := newFakeCP(t)
-	f.ownerReply = &wire.Principal{Iss: f.origin, Sub: "u_mallory", Ten: "t_alice"}
-	d := testDir(t)
-	var out bytes.Buffer
-	c := f.config(t, d, &out)
-	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"
-	if _, err := Run(context.Background(), c); err == nil {
-		t.Fatal("pinned an owner that was not approved")
-	}
-	if _, err := d.LoadEnrollment(); !errors.Is(err, devstate.ErrNotExist) {
-		t.Fatal("enrollment persisted")
 	}
 }
 
 func TestUntrustedCPRefused(t *testing.T) {
 	f := newFakeCP(t)
 	t.Setenv(tlstrust.CAFileEnv, "")
-	d := testDir(t)
-	var out bytes.Buffer
-	c := f.config(t, d, &out)
+	token, rid, s := line(t)
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, devicetest.New(), aliceEnrol)
+	c := f.config(testDir(t), &bytes.Buffer{}, token)
 	c.HTTP = nil // the production client: system roots only
-	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"
-	if _, err := Run(context.Background(), c); err == nil || f.starts != 0 {
-		t.Fatalf("untrusted CP: %v (starts %d)", err, f.starts)
+	if _, err := Run(context.Background(), c); err == nil || f.start != nil {
+		t.Fatalf("untrusted CP: %v", err)
 	}
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.srv.Certificate().Raw}), 0o600); err != nil {
@@ -444,216 +529,4 @@ func TestUntrustedCPRefused(t *testing.T) {
 	if _, err := Run(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// Unattended enrollment always rejects a missing email, even with a matcher
-// that would accept anything.
-func TestApproverWithoutEmail(t *testing.T) {
-	var out bytes.Buffer
-	c := Config{Out: &out, ExpectIssuer: "https://iss.example", ExpectAccount: "a@x.com",
-		Match: func(expect.Approver, string, string) bool { return true }}
-	ex := wire.EnrollmentExchangeResponse{
-		Approver: wire.Approver{Name: "Name", EmailVerified: true, Issuer: "https://iss.example"},
-		Tenant:   wire.Tenant{ID: "t", Name: "Ten"},
-	}
-	c.show(ex)
-	s := out.String()
-	if !strings.Contains(s, "WARNING: the approving account has no email address") ||
-		strings.Contains(s, "(none)") || strings.Contains(s, "email:") {
-		t.Fatalf("display:\n%s", s)
-	}
-	if c.unattendedAccept(ex) {
-		t.Fatal("--expect-account matched an approver with no email")
-	}
-	ex.Approver.Email = "a@x.com"
-	if !c.unattendedAccept(ex) {
-		t.Fatal("the matcher was not consulted")
-	}
-}
-
-func unattended(f *fakeCP, d *devstate.Dir, out *bytes.Buffer) Config {
-	c := f.config(nil, d, out)
-	c.ExpectIssuer, c.ExpectAccount = "https://accounts.google.com", "alice@example.com"
-	return c
-}
-
-func TestExchangeForAnotherEnrollmentIsRefused(t *testing.T) {
-	f := newFakeCP(t)
-	f.exchID = "enr_other"
-	d := testDir(t)
-	var out bytes.Buffer
-	if _, err := Run(context.Background(), unattended(f, d, &out)); err == nil || !strings.Contains(err.Error(), "another enrollment") {
-		t.Fatalf("got %v", err)
-	}
-	if len(f.confirms) != 0 {
-		t.Fatal("confirmed")
-	}
-}
-
-func TestPollingStopsAtExpiry(t *testing.T) {
-	f := newFakeCP(t)
-	f.expiresIn, f.pending = 1, 1<<30
-	d := testDir(t)
-	var out bytes.Buffer
-	c := unattended(f, d, &out)
-	c.Sleep = func(ctx context.Context, _ time.Duration) error { return sleep(ctx, 50*time.Millisecond) }
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := Run(ctx, c); err == nil || !strings.Contains(err.Error(), "expired") {
-		t.Fatalf("got %v", err)
-	}
-}
-
-func TestAccessDeniedEndsPolling(t *testing.T) {
-	f := newFakeCP(t)
-	f.pending, f.denyAt = 1<<30, 2
-	d := testDir(t)
-	var out bytes.Buffer
-	if _, err := Run(context.Background(), unattended(f, d, &out)); !errors.Is(err, ErrDenied) {
-		t.Fatalf("got %v", err)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.exchanges != 2 {
-		t.Fatalf("%d exchanges after access_denied at the second", f.exchanges)
-	}
-}
-
-func TestTypedAheadInputIsFlushedBeforeThePrompt(t *testing.T) {
-	f := newFakeCP(t)
-	d := testDir(t)
-	var out bytes.Buffer
-	c := f.config(t, d, &out)
-	in := &typedAhead{pending: "yes\n"}
-	c.Interactive, c.In, c.Flush = true, in, in.flush
-	if _, err := Run(context.Background(), c); !errors.Is(err, ErrDenied) {
-		t.Fatalf("a typed-ahead yes answered the prompt: %v", err)
-	}
-	if !in.flushed {
-		t.Fatal("not flushed")
-	}
-}
-
-type typedAhead struct {
-	pending string
-	flushed bool
-}
-
-func (r *typedAhead) flush() { r.pending, r.flushed = "", true }
-
-func (r *typedAhead) Read(p []byte) (int, error) {
-	if r.pending == "" {
-		return 0, io.EOF
-	}
-	n := copy(p, r.pending)
-	r.pending = r.pending[n:]
-	return n, nil
-}
-
-func TestVerificationLinkWithTheCodeIsRefused(t *testing.T) {
-	for _, q := range []string{"/enroll?code=BCDFGHJK", "/enroll/bcdf-ghjk"} {
-		f := newFakeCP(t)
-		f.verifyURI = f.origin + q
-		d := testDir(t)
-		var out bytes.Buffer
-		if _, err := Run(context.Background(), unattended(f, d, &out)); err == nil || !strings.Contains(err.Error(), "contains the code") {
-			t.Fatalf("%s: %v", q, err)
-		}
-		if f.exchanges != 0 {
-			t.Fatal("polled")
-		}
-	}
-}
-
-func TestConfirmKeyVersion(t *testing.T) {
-	cases := []struct {
-		name              string
-		replaces, machine string
-		kv                uint32
-		ok                bool
-	}{
-		{"new machine, 1", "", "", 1, true},
-		{"new machine, 2", "", "", 2, false},
-		{"replacement, 2, same ID", "m_old", "m_old", 2, true},
-		{"replacement, 1", "m_old", "m_old", 1, false},
-		{"replacement, other ID", "m_old", "m_new", 2, false},
-	}
-	for _, c := range cases {
-		f := newFakeCP(t)
-		f.replaces, f.confirmMachine, f.confirmKV = c.replaces, c.machine, c.kv
-		d := testDir(t)
-		var out bytes.Buffer
-		_, err := Run(context.Background(), unattended(f, d, &out))
-		if (err == nil) != c.ok {
-			t.Errorf("%s: %v", c.name, err)
-		}
-		if _, lerr := d.LoadEnrollment(); (lerr == nil) != c.ok {
-			t.Errorf("%s: persisted %v", c.name, lerr == nil)
-		}
-		_, serr := os.Stat(filepath.Join(d.Path(), state.FileName))
-		if want := c.ok && c.replaces == ""; (serr == nil) != want {
-			t.Errorf("%s: state.json written %v, want %v", c.name, serr == nil, want)
-		}
-	}
-}
-
-// Without enrollment's state.json, a new machine's first run would end a deleted
-// app's shares lost_on_machine, not resource_gone.
-func TestFirstStartAfterEnrollment(t *testing.T) {
-	enrolled := func(t *testing.T, replaces string, before []byte) (*devstate.Dir, state.Opened) {
-		t.Helper()
-		f := newFakeCP(t)
-		if replaces != "" {
-			f.replaces, f.confirmMachine, f.confirmKV = replaces, replaces, 2
-		}
-		d := testDir(t)
-		if before != nil {
-			if err := os.WriteFile(filepath.Join(d.Path(), state.FileName), before, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		var out bytes.Buffer
-		if _, err := Run(context.Background(), unattended(f, d, &out)); err != nil {
-			t.Fatalf("%v\n%s", err, out.String())
-		}
-		if before != nil {
-			if got, _ := os.ReadFile(filepath.Join(d.Path(), state.FileName)); !bytes.Equal(got, before) {
-				t.Fatalf("enrollment rewrote the state.json it found:\n%s", got)
-			}
-		}
-		// What lem engine run does next (cmd/lem/engine.go).
-		if err := state.CheckDir(d.Path(), os.Geteuid()); err != nil {
-			t.Fatal(err)
-		}
-		_, op, err := state.Open(d.Path(), true, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d, op
-	}
-	t.Run("new machine", func(t *testing.T) {
-		if _, op := enrolled(t, "", nil); op.Lost || op.Degraded != "" {
-			t.Fatalf("a new machine's first start reported %+v", op)
-		}
-	})
-	t.Run("replacement", func(t *testing.T) {
-		if _, op := enrolled(t, "m_old", nil); !op.Lost {
-			t.Fatalf("a replacement's first start did not report the replaced machine's state lost: %+v", op)
-		}
-	})
-	t.Run("existing state kept", func(t *testing.T) {
-		before := []byte(`{"schema":1,"state_id":"AAAAAAAAAAAAAAAAAAAAAA","resources":[],"operations":[],"revoked":[]}` + "\n")
-		if _, op := enrolled(t, "", before); op.Lost {
-			t.Fatalf("a kept state reported %+v", op)
-		}
-	})
-	t.Run("deleted after enrollment", func(t *testing.T) {
-		d, _ := enrolled(t, "", nil)
-		if err := os.Remove(filepath.Join(d.Path(), state.FileName)); err != nil {
-			t.Fatal(err)
-		}
-		if _, op, err := state.Open(d.Path(), true, time.Now()); err != nil || !op.Lost {
-			t.Fatalf("state.json deleted after enrollment was not reported as state loss: %+v %v", op, err)
-		}
-	})
 }

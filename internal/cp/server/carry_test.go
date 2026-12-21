@@ -30,23 +30,16 @@ func TestUnknownAPIPathsGetTheProblemBody(t *testing.T) {
 	}
 }
 
-// Never a placeholder: approver.email is optional in the contract.
-func TestApproverWithoutEmail(t *testing.T) {
+// The account a machine is told it joined is the one the service shows everywhere else, also
+// when the identity provider gave neither email nor name.
+func TestAccountWithoutEmail(t *testing.T) {
 	h := cptest.New(t)
 	h.IdP.Set(func(s *oidctest.Settings) {
 		s.Mutate = func(_, c map[string]any) { delete(c, "email"); delete(c, "name") }
 	})
 	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	a := h.NewEngine("192.0.2.180")
-	s := a.Start()
-	if r := b.Approve(s.UserCode, tenant, nil); r.Status != http.StatusNoContent {
-		t.Fatalf("approve: %d %s", r.Status, r.Body)
-	}
-	h.Clock.Advance(enroll.PollInterval + time.Second)
-	resp := a.Exchange(s.DeviceCode)
-	ex := cptest.Body[wire.EnrollmentExchangeResponse](t, resp, "enrollment.exchange.response")
-	if ex.Approver.Email != "" || ex.Approver.EmailVerified || bytes.Contains(resp.Body, []byte("(none)")) || ex.Approver.Name == "" {
-		t.Fatalf("exchange %s", resp.Body)
+	if c := cptest.Enroll(t, b, h.NewEngine("192.0.2.180")); c.Account != "Unnamed account" {
+		t.Fatalf("account %q", c.Account)
 	}
 	me := cptest.Body[wire.MeResponse](t, b.Do(http.MethodGet, "/v1/me", nil), "me.response")
 	if me.User.Email != "" || me.Tenant.ID != tenant {
@@ -152,21 +145,11 @@ func TestLogoutBoundToItsSession(t *testing.T) {
 	}
 }
 
-func TestReplacementTakesNoAlias(t *testing.T) {
-	h := cptest.New(t)
-	b, tenant, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	c := cptest.Enroll(t, b, h.NewEngine("192.0.2.181"), nil)
-	s := h.NewEngine("192.0.2.182").Start()
-	if r := b.Approve(s.UserCode, tenant, map[string]string{"replaces_machine_id": c.MachineID, "alias": "x"}); r.Error() != "bad_request" {
-		t.Fatalf("alias with a replacement: %d %s", r.Status, r.Body)
-	}
-}
-
 func TestPruneEnrollments(t *testing.T) {
 	h := cptest.New(t)
 	b, _, _ := signedIn(t, h, "idp", cptest.Alice.Subject)
-	cptest.Enroll(t, b, h.NewEngine("192.0.2.183"), nil)
-	h.NewEngine("192.0.2.184").Start()
+	cptest.Enroll(t, b, h.NewEngine("192.0.2.183"))
+	h.NewEngine("192.0.2.184").StartShown()
 	ctx := context.Background()
 	if n, err := h.Core.DB.PruneEnrollments(ctx, h.Clock.Now()); err != nil || n != 0 {
 		t.Fatalf("pruned live rows: %d %v", n, err)

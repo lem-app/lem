@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityDialog } from './ActivityDialog';
+import { AddMachineDialog } from './AddMachineDialog';
 import { AppDialog } from './AppDialog';
 import { ConnectionDialog } from './ConnectionDialog';
 import { DialogsContext, type DialogRequest, type Dialogs } from './controller';
@@ -33,6 +34,8 @@ function DialogHost({ request, close }: { request: DialogRequest; close: () => v
       return <RenameDialog request={request} close={close} />;
     case 'rename-machine':
       return <RenameMachineDialog request={request} close={close} />;
+    case 'add-machine':
+      return <AddMachineDialog request={request} close={close} />;
     case 'link-machine':
       return <LinkMachineDialog request={request} close={close} />;
     case 'add-browser':
