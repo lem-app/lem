@@ -858,6 +858,24 @@ var (
 		GranteeID: guestID, GranteeName: "Bob", GranteeProvider: "GitHub", NotAfter: ptr(int64(now + 7*86400000)), Held: wire.HeldListenerChanged}
 )
 
+// The grantee is given no name for the machine, nor the address the owner invited.
+func toGuest(s wire.ShareView) wire.ShareView {
+	s.MachineAlias, s.Email = "", ""
+	return s
+}
+
+// Any bytes do: nothing on the way opens them.
+var sealedWraps = []wire.SealedWrap{
+	{MachineID: machineID, Wrap: b64(bytesOf("sealed wrap 1", 60))},
+	{MachineID: wsMachine2, Wrap: b64(bytesOf("sealed wrap 2", 60))},
+}
+
+func sealedConflict(doc string, rev uint64, sealed string, wraps []wire.SealedWrap) wire.SealedDocConflict {
+	p := mustProblem("conflict")
+	return wire.SealedDocConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Doc: doc,
+		Revision: rev, Sealed: sealed, Wraps: wraps}
+}
+
 func workspaceConflict(rev uint64, st wire.WorkspaceState) wire.WorkspaceConflict {
 	p := mustProblem("conflict")
 	return wire.WorkspaceConflict{Type: p.Type, Title: p.Title, Status: p.Status, Code: p.Code, UserID: userID, Revision: rev, State: st}
@@ -1341,15 +1359,16 @@ func examples() map[string][]example {
 			ex("guest-view", wire.ConnectionCreateResponse{CID: cid, Permit: permit, HostKey: hostKey, ICEServers: ice, Mode: "view"})},
 		"http/share.create.request": {ex("ok", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", Lifetime: 604800, Email: "bob@example.com"}),
 			ex("link", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.typist"}),
-			ex("app", wire.ShareCreateRequest{MachineID: machineID, Resource: appID, Role: "app.user", Lifetime: 604800, Email: "bob@example.com"})},
+			ex("app", wire.ShareCreateRequest{MachineID: machineID, Resource: appID, Role: "app.user", Lifetime: 604800, Email: "bob@example.com"}),
+			ex("named", wire.ShareCreateRequest{MachineID: machineID, Resource: termID, Role: "terminal.viewer", SharedName: "Ada’s build"})},
 		"http/share.create.response": {ex("ok", wire.ShareCreateResponse{Share: invitedShare, Token: b32("link")}),
 			ex("app", wire.ShareCreateResponse{Share: invitedAppShare, Token: b32("app link")})},
 		"http/share.response": {ex("accepted", wire.ShareResponse{Share: acceptedShare}), ex("active", wire.ShareResponse{Share: activeShare}),
 			{id: "app-held", note: "an active app share while another program serves its port: guests are paused until the owner continues", v: wire.ShareResponse{Share: heldAppShare}}},
 		"http/share.list.response": {ex("ok", wire.ShareListResponse{Shares: []wire.ShareView{activeShare, invitedShare, endedShare}}), ex("none", wire.ShareListResponse{Shares: []wire.ShareView{}}),
 			ex("apps", wire.ShareListResponse{Shares: []wire.ShareView{heldAppShare, invitedAppShare, activeShare}})},
-		"http/shared.list.response": {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, invitedShare}, InvitationsTotal: 1}),
-			ex("app", wire.SharedListResponse{Shares: []wire.ShareView{heldAppShare}, InvitationsTotal: 0})},
+		"http/shared.list.response": {ex("ok", wire.SharedListResponse{Shares: []wire.ShareView{activeShare, toGuest(invitedShare)}, InvitationsTotal: 1}),
+			ex("app", wire.SharedListResponse{Shares: []wire.ShareView{toGuest(heldAppShare)}, InvitationsTotal: 0})},
 		"http/share.confirm.request": {ex("ok", wire.ShareConfirmRequest{GranteeID: guestID, Role: "terminal.viewer", Lifetime: 604800}),
 			ex("app", wire.ShareConfirmRequest{GranteeID: guestID, Role: "app.user", Lifetime: 604800})},
 		"http/share.revoke.request":        {ex("ok", wire.ShareRevokeRequest{})},
@@ -1400,7 +1419,7 @@ func examples() map[string][]example {
 			ex("owner-terminal", wire.TabMeResponse{UserID: userID, OwnerID: userID, MachineID: machineID, Resource: termID, Kind: "terminal", ResourceLabel: "shell", MachineAlias: "nas",
 				AccountName: "Ada Lovelace", Copy: "allow"}),
 			ex("guest-app", wire.TabMeResponse{UserID: guestID, OwnerID: userID, MachineID: machineID, Resource: appID, Kind: "app", Upstream: &wire.FrameUpstream{Port: 3000, Family: "v6"},
-				ResourceLabel: "grafana", MachineAlias: "nas", AccountName: "Grace", ShareID: shareID, Role: "app.user", OwnerName: "Ada Lovelace", Held: "listener_changed", Copy: "off"}),
+				ResourceLabel: "grafana", AccountName: "Grace", ShareID: shareID, Role: "app.user", OwnerName: "Ada Lovelace", Held: "listener_changed", Copy: "off"}),
 		},
 		"http/tab.connection.create.request": {ex("ok", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "auto", Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig}),
 			ex("replaces", wire.TabConnectionCreateRequest{FPB: b32("fp_b"), Transport: "relay", Replaces: cid, Nonce: tabNonce, JKT: b32("jkt"), Sig: tabSig})},
@@ -1482,8 +1501,20 @@ func examples() map[string][]example {
 			{id: "v2-near-maximal", note: "the near-maximal version-2 document with the longest user ID: under the 32 KiB cap, over 16 KiB",
 				v: wire.WorkspacePutRequest{UserID: maximalUser, Revision: 9007199254740991, State: v2(maximalWorkspace())}},
 		},
-		"http/workspace.put.response":  {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
-		"http/workspace.conflict":      {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
+		"http/workspace.put.response": {ex("ok", wire.WorkspacePutResponse{Revision: 8})},
+		"http/workspace.conflict":     {ex("ok", workspaceConflict(9, splitWorkspace)), ex("v2", workspaceConflict(9, v2(wsBase())))},
+		"http/sealed_doc.response": {
+			ex("none", wire.SealedDocResponse{UserID: userID, Doc: "names", Wraps: []wire.SealedWrap{}}),
+			ex("names", wire.SealedDocResponse{UserID: userID, Doc: "names", Revision: 3, Sealed: b64(bytesOf("sealed names", 200)), Wraps: sealedWraps}),
+			ex("workspace-no-machine", wire.SealedDocResponse{UserID: userID, Doc: "workspace", Revision: 9, Sealed: b64(bytesOf("sealed layout", 300)), Wraps: []wire.SealedWrap{}}),
+		},
+		"http/sealed_doc.put.request": {
+			ex("first", wire.SealedDocPutRequest{UserID: userID, Revision: 0, Sealed: b64(bytesOf("sealed names", 200)), Wraps: sealedWraps}),
+			ex("one-byte", wire.SealedDocPutRequest{UserID: userID, Revision: 7, Sealed: "AA", Wraps: []wire.SealedWrap{}}),
+		},
+		"http/sealed_doc.put.response": {ex("ok", wire.SealedDocPutResponse{Revision: 1})},
+		"http/sealed_doc.conflict": {ex("ok", sealedConflict("names", 4, b64(bytesOf("sealed names", 200)), sealedWraps)),
+			ex("none", sealedConflict("workspace", 0, "", []wire.SealedWrap{}))},
 		"http/auth.logout_all.request": {ex("ok", wire.LogoutAllRequest{})},
 		"http/auth.logout.request":     {ex("ok", wire.LogoutRequest{})},
 		"http/machine.revoke.request":  {ex("ok", wire.MachineRevokeRequest{})},

@@ -167,6 +167,14 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 				`{"ref":{"kind":"app","id":"a1"},"name":"%s","port":8080,"state":"reachable"}]`,
 				text("seed-secret-terminal-name"), text("seed-secret-other-terminal"), text("seed-secret-app-name")), at(-4*time.Minute))
 	}
+	exec(`INSERT INTO sealed_docs (tenant_id, user_id, doc, revision, sealed, updated_at) VALUES (?, ?, 'names', 7, ?, ?)`,
+		s.Tenants[0], s.Users[0], secret(90), at(-3*time.Minute))
+	exec(`INSERT INTO sealed_wraps (tenant_id, user_id, doc, machine_id, wrap) VALUES (?, ?, 'names', ?, ?)`,
+		s.Tenants[0], s.Users[0], s.Machines[0], secret(60))
+	exec(`INSERT INTO shares (id, owner_user_id, tenant_id, machine_id, resource_id, resource_kind, role, state, lifetime,
+		created_at, invite_expires_at, shared_name) VALUES ('shr_01SEEDSHARE000000000000000', ?, ?, ?, 'trm_01SEEDTERMINAL000000000000',
+		'terminal', 'terminal.viewer', 'invited', 3600, ?, ?, ?)`, s.Users[0], s.Tenants[0], s.Machines[0], at(-time.Hour),
+		at(24*time.Hour), text("seed-secret-shared-name"))
 	s.OldName = "seed-old-name-0"
 	exec(`INSERT INTO audit_events (at, type, actor_user_id, tenant_id, machine_id, alias, previous_alias)
 		VALUES (?, 'machine.renamed', ?, ?, ?, ?, ?)`, at(-90*time.Minute), s.Users[0], s.Tenants[0], s.Machines[0], s.Aliases[0], s.OldName)

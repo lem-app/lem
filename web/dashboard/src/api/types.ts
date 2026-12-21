@@ -341,6 +341,8 @@ export interface ShareCreateRequest {
   role: ShareRole;
   lifetime?: number;
   email?: string;
+  /** What the guests see it as. Not sealed: the control plane reads it, as they do. */
+  shared_name?: string;
 }
 
 export interface ShareConfirmRequest {
@@ -459,6 +461,40 @@ export interface WorkspaceConflict {
   state: WorkspaceState;
 }
 
+export type SealedDocName = 'names' | 'workspace';
+
+export interface SealedWrap {
+  machine_id: string;
+  wrap: string;
+}
+
+/** Revision 0 has no `sealed`: nothing is stored. */
+export interface SealedDocResponse {
+  user_id: string;
+  doc: SealedDocName;
+  revision: number;
+  sealed?: string;
+  wraps: SealedWrap[];
+}
+
+export interface SealedDocPutRequest {
+  user_id: string;
+  revision: number;
+  sealed: string;
+  wraps: SealedWrap[];
+}
+
+export interface SealedDocPutResponse {
+  revision: number;
+}
+
+export interface SealedDocConflict extends SealedDocResponse {
+  type: 'about:blank';
+  title: string;
+  status: 409;
+  code: 'conflict';
+}
+
 export interface TabNonceResponse {
   nonce: string;
 }
@@ -532,6 +568,9 @@ export interface HttpBodies {
   'workspace.response': WorkspaceResponse;
   'workspace.put.response': WorkspacePutResponse;
   'workspace.conflict': WorkspaceConflict;
+  'sealed_doc.response': SealedDocResponse;
+  'sealed_doc.put.response': SealedDocPutResponse;
+  'sealed_doc.conflict': SealedDocConflict;
   'share.create.response': ShareCreateResponse;
   'share.response': ShareResponse;
   'share.list.response': ShareListResponse;

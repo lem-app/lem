@@ -602,6 +602,59 @@ UPDATE sessions SET issuer = (SELECT u.issuer FROM users u WHERE u.id = sessions
 -- must come back to. No attempt in flight has one.
 ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
 `, "6d09453bcb39da79d4da11e1cbe88d1a7dc7d9c388146bb2f586123282e9d7e6"},
+	{20, "sealed documents, and a share's own name", `
+-- Two documents per user that the user's browsers seal before they send them:
+-- the names (names) and the layout (workspace). The control plane has no key to
+-- either: it holds the bytes, their size and how often they were written.
+-- revision counts the writes; a write names the revision it read, and is stored
+-- only if that is still current.
+CREATE TABLE sealed_docs (
+	tenant_id  TEXT NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	user_id    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	doc        TEXT NOT NULL CHECK (doc IN ('names', 'workspace')),
+	revision   INTEGER NOT NULL CHECK (revision >= 1),
+	sealed     BLOB NOT NULL CHECK (length(sealed) BETWEEN 1 AND 131072),
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (tenant_id, user_id, doc)
+) STRICT;
+-- The key a document is sealed under, wrapped once for each of the user's
+-- machines. Kept with its document, not once per user: a browser that stops
+-- between writing the two never leaves one whose key nobody holds.
+CREATE TABLE sealed_wraps (
+	tenant_id  TEXT NOT NULL,
+	user_id    TEXT NOT NULL,
+	doc        TEXT NOT NULL,
+	machine_id TEXT NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
+	wrap       BLOB NOT NULL CHECK (length(wrap) BETWEEN 1 AND 256),
+	PRIMARY KEY (tenant_id, user_id, doc, machine_id),
+	FOREIGN KEY (tenant_id, user_id, doc) REFERENCES sealed_docs (tenant_id, user_id, doc) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX sealed_wraps_machine ON sealed_wraps (machine_id);
+-- What the owner calls the terminal or app towards the people they share it
+-- with. The control plane can read it, as those people can: a guest has no key
+-- to anything sealed. Kept only while the share is invited, accepted or active.
+-- The label the machine last reported is the name a live share has until now.
+ALTER TABLE shares ADD COLUMN shared_name TEXT
+	CHECK (shared_name IS NULL OR length(CAST(shared_name AS BLOB)) BETWEEN 1 AND 64);
+UPDATE shares SET shared_name = (
+	SELECT json_extract(i.items, r.fullkey || '.label')
+	FROM (SELECT CASE WHEN json_valid(resources) THEN resources ELSE '[]' END AS items
+		FROM inventories WHERE machine_id = shares.machine_id) i, json_each(i.items) r
+	WHERE json_extract(i.items, r.fullkey || '.ref.id') = shares.resource_id
+		AND json_extract(i.items, r.fullkey || '.ref.kind') = shares.resource_kind
+		AND json_type(i.items, r.fullkey || '.label') = 'text'
+		AND length(CAST(json_extract(i.items, r.fullkey || '.label') AS BLOB)) BETWEEN 1 AND 64
+	LIMIT 1)
+	WHERE ended_at IS NULL;
+-- A trigger and not a CHECK: a control plane of the version before may still be
+-- running, and does not know the column. A CHECK would refuse its end of a
+-- share, and leave a guest with access the owner took away.
+CREATE TRIGGER shares_ended_name AFTER UPDATE OF state ON shares
+	WHEN NEW.ended_at IS NOT NULL AND NEW.shared_name IS NOT NULL
+BEGIN
+	UPDATE shares SET shared_name = NULL WHERE id = NEW.id;
+END;
+`, "932694df86ccf01fc4203d567a9a5281aea3d9c7e96d3a6c192d0d4327d5260f"},
 }
 
 func checksum(m migration) []byte {
