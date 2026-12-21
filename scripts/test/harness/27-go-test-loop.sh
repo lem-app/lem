@@ -68,7 +68,8 @@ mkdir -p "$GB"
 cat >"$GB/docker" <<'DOCKER'
 #!/usr/bin/env bash
 [ "$1" = run ] || exec /work/bin/docker "$@"
-/work/bin/docker "$@"
+# Recorded only: the input is the sh below's, as it is the container's.
+/work/bin/docker "$@" </dev/null
 shift
 while [ $# -gt 0 ]; do
   case "$1" in

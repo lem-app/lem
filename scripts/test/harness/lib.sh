@@ -54,6 +54,10 @@ done
 # exec: like the real CLI, the listing dies of SIGPIPE when its reader quits.
 out() { [ -f "$F/$1" ] && exec cat "$F/$1"; exit 0; }
 case "$key" in
+  # Like the real CLI, a `run -i` takes its input to the end: a writer into
+  # it, such as go-test.sh's tar into gofmt's run, must not die of SIGPIPE
+  # because the fake was quicker to exit than the writer to write.
+  run) for a in "$@"; do case "$a" in -i | --interactive) cat >/dev/null; break ;; esac; done ;;
   ps)
     case "$all" in
       *'{{.Names}}'*) out ps ;;
