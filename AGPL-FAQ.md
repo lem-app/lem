@@ -30,7 +30,7 @@ Depends on the policy. Many "no GPL/AGPL" policies target **distributing** GPL c
 
 We recommend:
 1. Check with your legal department (we're not lawyers!)
-2. Consider our commercial license option if needed (contact: blake@lem.gg)
+2. Consider our commercial license option if needed (contact: licensing@lem.gg)
 
 ---
 
@@ -160,7 +160,7 @@ You must:
 - Linking Lem libraries into your closed-source software
 - Distributing a modified Lem without sharing code
 
-**For embedded/OEM use, contact us about commercial licensing:** blake@lem.gg
+**For embedded/OEM use, contact us about commercial licensing:** licensing@lem.gg
 
 ### Can I sell Lem?
 
@@ -211,7 +211,7 @@ AGPL does not restrict:
 
 ### I want to build a proprietary product using Lem. What are my options?
 
-Contact us for a **commercial license**: blake@lem.gg
+Contact us for a **commercial license**: licensing@lem.gg
 
 We can offer:
 - Proprietary license exceptions
@@ -274,7 +274,7 @@ If you want to distribute a closed-source mobile app that embeds Lem, contact us
 - If you modify Lem and deploy it as a network service, AGPL requires you to share those modifications with its users
 - For classified/sensitive deployments, you may need commercial licensing
 
-Contact us if you need guidance: blake@lem.gg
+Contact us if you need guidance: licensing@lem.gg
 
 ### What if I'm located in a country with different IP laws?
 
@@ -290,7 +290,7 @@ AGPL is internationally recognized, but:
 
 ### I have a specific licensing question
 
-We're happy to help! Contact us at: blake@lem.gg
+We're happy to help! Contact us at: licensing@lem.gg
 
 ### Where can I read the full license?
 
@@ -308,7 +308,7 @@ We're happy to help! Contact us at: blake@lem.gg
 - Your jurisdiction may have specific rules
 - This FAQ may not cover all edge cases
 
-For official licensing inquiries, contact: blake@lem.gg
+For official licensing inquiries, contact: licensing@lem.gg
 
 ---
 
@@ -331,4 +331,4 @@ For official licensing inquiries, contact: blake@lem.gg
 
 ---
 
-**Still have questions?** Open a [GitHub issue](https://github.com/lem-app/lem/issues) or email blake@lem.gg
+**Still have questions?** Open a [GitHub issue](https://github.com/lem-app/lem/issues) or email licensing@lem.gg
