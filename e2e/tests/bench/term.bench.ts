@@ -13,7 +13,6 @@ import { expect, test, type BrowserContext, type Frame, type Page } from '@playw
 import {
   activateFrame, ask, closeTab, createTerminal, go, machineId, open, openButton, relayOnly, resourceFrame, signIn, sleep, tab, type Res,
 } from '../lib/lem.ts';
-import { seedContext } from '../lib/device.ts';
 import { armKey, expectRows, hasTerm, hookBench, keyTimes, rows, shown, waitFor, watchAsks, wire, type KeyTimes, type Shown, type Wire } from './hook.ts';
 
 // The same bounds scripts/term-bench.sh refuses by before anything is built;
@@ -432,7 +431,6 @@ async function costSection(t: T, browser: import('@playwright/test').Browser): P
   // Two browsers on one terminal would each be sent the output: the hooked one lets go first.
   await closeTab(t.page, t.r);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await seedContext(context);
   let bare_s: number[];
   try {
     const page = await context.newPage();
@@ -841,7 +839,6 @@ test('terminal measurements', async ({ browser }) => {
   };
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await seedContext(context);
   await hookBench(context);
   const page = await context.newPage();
   let screen = (): Promise<string> => Promise.resolve('');

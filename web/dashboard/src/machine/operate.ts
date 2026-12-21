@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-// An operation as this browser sends it and takes its answer. The control plane relays both and
-// can read neither: the request is sealed under the machine's secret, which only the machine and
-// the browsers on its roster hold, and is always one size, so its length says nothing of what it
-// asks. This browser's signature binds the sealed bytes to this machine and to a counter the machine
-// takes once; the machine's signature binds its sealed answer to the request it answers and to that
-// proof. The secret itself comes from the machine alone, sealed to a key this browser made for the
-// one request. Each must match the engine's encoder byte for byte.
+// An operation as this page sends it and takes its answer. The request is sealed under the
+// machine's secret and is always one size, so neither its bytes nor its length tell the relay
+// what it asks; the machine's signature binds its sealed answer to the very request it answers.
+// The secret comes from the machine, sealed to a key this page made for the one request, under a
+// permit the control plane binds to that key. Each must match the engine's encoder byte for byte.
 
 import { encodeDomain, encodeStr16, validateOrigin, verifyEd25519 } from '@lem/runtime/lem-protocol.js';
-import { concat, exact, sha256, u32, u64 } from './codec';
+import { concat, exact, sha256, u32 } from './codec';
 
 export const OP_REQUEST_PLAIN = 8192;
 export const OP_REPLY_PLAIN = 32768;
@@ -108,63 +106,28 @@ export async function requestHash(request: Uint8Array): Promise<Uint8Array> {
   return sha256(concat([encodeDomain('lem-op-request-v1'), request]));
 }
 
-export interface OpProofFields extends OpBinding {
-  requestHash: Uint8Array;
-  dk: Uint8Array;
-  rosterSeq: number;
-  head: Uint8Array;
-  ctr: number;
-}
-
-export function opProofMessage(f: OpProofFields): Uint8Array {
-  if (f.ctr < 1) throw new Error('counter below 1');
+// What the machine signs over its answer: the request it answers and the answer's bytes.
+export async function replyMessage(b: OpBinding, rqh: Uint8Array, sealed: Uint8Array): Promise<Uint8Array> {
   return concat([
-    encodeDomain('lem-op-device-v1'),
-    binding(f),
-    exact(f.requestHash, 32, 'request hash'),
-    exact(f.dk, 32, 'dk'),
-    u32(f.rosterSeq),
-    exact(f.head, 32, 'roster head'),
-    u64(f.ctr),
-  ]);
-}
-
-// The proof a reply answers: this browser's key and the counter it proved with.
-export interface ReplyTo {
-  dk: Uint8Array;
-  ctr: number;
-}
-
-export async function replyMessage(
-  b: OpBinding,
-  rqh: Uint8Array,
-  to: ReplyTo,
-  sealed: Uint8Array,
-): Promise<Uint8Array> {
-  return concat([
-    encodeDomain('lem-sealed-reply-v1'),
+    encodeDomain('lem-sealed-reply-v2'),
     binding(b),
     exact(rqh, 32, 'request hash'),
-    exact(to.dk, 32, 'dk'),
-    u64(to.ctr),
     await sha256(sealed),
   ]);
 }
 
-// The reply's plaintext, only when the pinned machine key signed these sealed bytes as the answer
-// to this very request under this very proof; null for anything else, the control plane's own word
-// above all.
+// The reply's plaintext, only when the machine key signed these sealed bytes as the answer to this
+// very request; null for anything else.
 export async function openReply(
   b: OpBinding,
   machinePub: Uint8Array,
   key: CryptoKey,
   rqh: Uint8Array,
-  to: ReplyTo,
   sealed: Uint8Array,
   sig: Uint8Array,
 ): Promise<Uint8Array | null> {
   if (sealed.length !== OP_REPLY_LEN) return null;
-  if (!(await verifyEd25519(machinePub, await replyMessage(b, rqh, to, sealed), sig))) return null;
+  if (!(await verifyEd25519(machinePub, await replyMessage(b, rqh, sealed), sig))) return null;
   return openSealedReply(key, rqh, sealed);
 }
 
@@ -187,10 +150,9 @@ export async function openSealedReply(
   }
 }
 
-// The machine's secret, asked of the machine itself: this browser makes a P-256 key pair for the one
-// request and signs its public key; the machine seals the secret to it and signs the answer. The
-// secret is unwrapped straight into a key nothing can export, so it never exists here as bytes,
-// and no browser ever hands it to another.
+// The machine's secret, asked of the machine itself: this page makes a P-256 key pair for the one
+// request, which the permit binds; the machine seals the secret to it and signs the answer. The
+// secret is unwrapped straight into a key nothing can export, so it never exists here as bytes.
 export const SECRET_KEY_LEN = 65;
 export const SECRET_SEALED_LEN = SECRET_KEY_LEN + NONCE + MACHINE_SECRET_LEN + TAG;
 
@@ -198,72 +160,19 @@ export async function secretRequestHash(epk: Uint8Array): Promise<Uint8Array> {
   return sha256(concat([encodeDomain('lem-secret-request-v1'), exact(epk, SECRET_KEY_LEN, 'epk')]));
 }
 
-export interface SecretProofFields extends SecretBinding {
-  epk: Uint8Array;
-  dk: Uint8Array;
-  rosterSeq: number;
-  head: Uint8Array;
-  ctr: number;
-}
-
-export function secretProofMessage(f: SecretProofFields): Uint8Array {
-  if (f.ctr < 1) throw new Error('counter below 1');
-  return concat([
-    encodeDomain('lem-secret-request-v1'),
-    secretBinding(f),
-    exact(f.epk, SECRET_KEY_LEN, 'epk'),
-    exact(f.dk, 32, 'dk'),
-    u32(f.rosterSeq),
-    exact(f.head, 32, 'roster head'),
-    u64(f.ctr),
-  ]);
-}
-
 export async function secretReplyMessage(
   b: SecretBinding,
   epoch: number,
   epk: Uint8Array,
-  to: ReplyTo,
   sealed: Uint8Array,
 ): Promise<Uint8Array> {
   return concat([
-    encodeDomain('lem-secret-reply-v1'),
+    encodeDomain('lem-secret-reply-v2'),
     secretBinding(b),
     u32(epoch),
     exact(epk, SECRET_KEY_LEN, 'epk'),
-    exact(to.dk, 32, 'dk'),
-    u64(to.ctr),
     await sha256(sealed),
   ]);
-}
-
-// What the machine signs when a request for its secret came with a counter below its window.
-export function secretBehindMessage(b: SecretBinding, epk: Uint8Array, to: ReplyTo, max: number): Uint8Array {
-  return concat([
-    encodeDomain('lem-secret-behind-v1'),
-    secretBinding(b),
-    exact(epk, SECRET_KEY_LEN, 'epk'),
-    exact(to.dk, 32, 'dk'),
-    u64(to.ctr),
-    u64(max),
-  ]);
-}
-
-// The machine's count, when its signature over it is for this asking; null otherwise.
-export async function openSecretBehind(
-  b: SecretBinding,
-  machinePub: Uint8Array,
-  epk: Uint8Array,
-  to: ReplyTo,
-  max: number,
-  sig: Uint8Array,
-): Promise<number | null> {
-  if (!Number.isSafeInteger(max) || max < 1) return null;
-  try {
-    return (await verifyEd25519(machinePub, secretBehindMessage(b, epk, to, max), sig)) ? max : null;
-  } catch {
-    return null;
-  }
 }
 
 export function secretInfo(b: SecretBinding, epk: Uint8Array, machineEpk: Uint8Array): Uint8Array {
@@ -284,14 +193,13 @@ export async function secretKeyPair(): Promise<{ priv: CryptoKey; epk: Uint8Arra
 }
 
 // The machine's secret as a key that derives the operation keys and nothing else, and cannot be
-// exported; null unless the pinned machine key signed this answer to this request under this very
-// proof, and it opens with this request's key under the epoch signed.
+// exported; null unless the machine key signed this answer to this request's key, and it opens with
+// that key under the epoch signed.
 export async function openSecret(
   b: SecretBinding,
   machinePub: Uint8Array,
   priv: CryptoKey,
   epk: Uint8Array,
-  to: ReplyTo,
   epoch: number,
   sealed: Uint8Array,
   sig: Uint8Array,
@@ -299,8 +207,7 @@ export async function openSecret(
   if (sealed.length !== SECRET_SEALED_LEN || !Number.isInteger(epoch) || epoch < 1 || epoch > 0xffffffff)
     return null;
   try {
-    if (!(await verifyEd25519(machinePub, await secretReplyMessage(b, epoch, epk, to, sealed), sig)))
-      return null;
+    if (!(await verifyEd25519(machinePub, await secretReplyMessage(b, epoch, epk, sealed), sig))) return null;
     const machineEpk = sealed.slice(0, SECRET_KEY_LEN);
     const peer = await crypto.subtle.importKey(
       'raw',

@@ -18,9 +18,6 @@ import { Text } from '@/components/sharing/bits';
 import { GuestMarker } from '@/components/sharing/Presence';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { LinkMachineButton, usePin } from '@/components/dialogs/LinkMachineDialog';
-import { grantMembers } from '@/device/delegation';
-import type { MachinePin } from '@/device/device';
 import { useArming } from '@/lib/arming';
 import { useInventory } from '@/lib/inventory';
 import {
@@ -41,9 +38,7 @@ import {
 import { navigate } from '@/lib/router';
 import { useSharing, useSharingStore } from '@/lib/share-store';
 import { tabStorage } from '@/lib/sharing';
-import { KEY_FAILED_TEXT, UNLINKED_TEXT } from '@/runtime/connection';
 import { pageStorage } from '@/runtime/persist';
-import { decodeBase64Url } from '@lem/runtime/lem-protocol.js';
 
 interface Target {
   machineId: string;
@@ -57,24 +52,12 @@ type Step =
   | { s: 'bad-link' }
   | { s: 'loop' }
   | { s: 'confirm'; target: Target }
-  // The owner's machine is not linked to this browser: the tab could connect to nothing. then: what
-  // follows once it is.
-  | { s: 'unlinked'; target: Target; then: 'mint' | 'confirm' }
   | { s: 'opening' }
   | { s: 'used' }
   | { s: 'failed'; message: string }
   | { s: 'stuck' };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : 'Failed.');
-
-// This browser's pin of the owner's machine; null when it has none (or no key at all). Throws when
-// the page names another origin suffix than the key was made under: no tab is asked for then.
-async function ownPin(lem: Lem, target: Target): Promise<MachinePin | null> {
-  const device = lem.workspace.device;
-  if (device === null) return null;
-  await device.originSuffix();
-  return device.pin(target.machineId);
-}
 
 // Once per page load (rec.used): a double click, a second render or a remount asks no more.
 async function mint(
@@ -86,18 +69,6 @@ async function mint(
 ): Promise<Step> {
   const frag = rec.frag;
   if (rec.used || frag.kind !== 'open') return { s: 'used' };
-  const device = lem.workspace.device;
-  let pin: MachinePin | null = null;
-  if (target.shareId === undefined) {
-    // Before the one try is spent: a tab opened without the browser's grant connects to nothing.
-    try {
-      pin = await ownPin(lem, target);
-    } catch {
-      return { s: 'failed', message: KEY_FAILED_TEXT };
-    }
-    if (pin === null) return { s: 'unlinked', target, then: 'mint' };
-    if (rec.used) return { s: 'used' };
-  }
   rec.used = true;
   // Program copy goes only with the owner's own terminal; a guest's is never sent.
   const copy =
@@ -127,27 +98,6 @@ async function mint(
   // Only this label's land page, with this open's i, is ever navigated to.
   if (!landUrlOk(url, label, lem.cfg, frag.i))
     return { s: 'failed', message: 'Lem answered an unexpected address.' };
-  // The owner's own tab gets this browser's grant for this one resource, sealed with n, which the
-  // control plane never saw. A guest's gets none.
-  if (pin !== null && device !== null) {
-    try {
-      const { d, entries, tOrigin } = await device.delegate({
-        cpOrigin: lem.cfg.cpOrigin,
-        tLabel: label,
-        originPort: lem.cfg.originPort,
-        binding: decodeBase64Url(frag.b),
-        machineId: target.machineId,
-        res: target.resource,
-        pin,
-      });
-      // The grant goes only to a tab under the suffix this browser pinned.
-      if (!url.startsWith(`${tOrigin}/`))
-        return { s: 'failed', message: 'Lem answered an unexpected address.' };
-      url += await grantMembers(d, entries, frag.n);
-    } catch {
-      return { s: 'failed', message: KEY_FAILED_TEXT };
-    }
-  }
   markOpened(pageStorage());
   if (rec.intent === true && rec.move && frag.w !== null) markMoved(pageStorage(), frag.w);
   tabNav.replace(url, stuck);
@@ -216,17 +166,6 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
       }
       if (r.frag.kind === 'bad') return show({ s: 'bad-link' });
       restartAnswered(tabStorage());
-      if (target.shareId === undefined) {
-        let pin: MachinePin | null;
-        try {
-          pin = await ownPin(now.current, target);
-        } catch {
-          return show({ s: 'failed', message: KEY_FAILED_TEXT });
-        }
-        if (!live) return;
-        if (pin === null)
-          return show({ s: 'unlinked', target, then: r.intent === true ? 'mint' : 'confirm' });
-      }
       if (r.intent === true) {
         show({ s: 'opening' });
         show(await mint(now.current, r, label, target, () => show({ s: 'stuck' })));
@@ -250,17 +189,6 @@ export function TabOpenPage({ label, notFound }: { label: string; notFound: Reac
         <Confirm
           target={step.target}
           onOpen={() => {
-            setStep({ s: 'opening' });
-            void mint(lem, rec.current, label, step.target, () => setStep({ s: 'stuck' })).then(setStep);
-          }}
-        />
-      );
-    case 'unlinked':
-      return (
-        <Unlinked
-          machineId={step.target.machineId}
-          onLinked={() => {
-            if (step.then === 'confirm') return setStep({ s: 'confirm', target: step.target });
             setStep({ s: 'opening' });
             void mint(lem, rec.current, label, step.target, () => setStep({ s: 'stuck' })).then(setStep);
           }}
@@ -342,30 +270,6 @@ function Notice({ title, children, action }: { title: string; children?: ReactNo
           <ArrowLeftIcon aria-hidden="true" />
           Back to home
         </Button>
-      </CardContent>
-    </Card>
-  );
-}
-
-// Goes on by itself once this browser holds the machine's pin, as a pane waiting for it does.
-function Unlinked({ machineId, onLinked }: { machineId: string; onLinked: () => void }) {
-  const { workspace } = useLem();
-  const pin = usePin(workspace.device, machineId);
-  const went = useRef(false);
-  const go = useRef(onLinked);
-  go.current = onLinked;
-  useEffect(() => {
-    if (pin === null || pin === undefined || went.current) return;
-    went.current = true;
-    go.current();
-  }, [pin]);
-  return (
-    <Card className="mx-auto max-w-md" data-testid="own-tab-unlinked">
-      <CardHeader className="gap-2 p-7 pb-2">
-        <CardTitle className="text-xl">{UNLINKED_TEXT}</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-wrap justify-end gap-2 p-7 pt-4">
-        <LinkMachineButton machineId={machineId} />
       </CardContent>
     </Card>
   );

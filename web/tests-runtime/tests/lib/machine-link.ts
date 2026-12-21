@@ -67,40 +67,6 @@ export async function machineHello(k: Keys, rid: Bytes, keys: Bytes, hostname: s
   return { keys: b64(keys), mac: b64(mac), sealed: b64(sealed) };
 }
 
-interface Entry {
-  root: string;
-  seq: number;
-  prev: string;
-  op: string;
-  device: { sig: string; box: string };
-  epoch: number;
-  boxes: { to: string; sealed: string }[];
-  by: string;
-  sig: string;
-}
-
-// The hash a roster entry is chained by: SHA-256 of what its signature covers, and the signature.
-async function entryHash(e: Entry): Promise<Bytes> {
-  const boxes: Bytes[] = [];
-  for (const x of e.boxes) boxes.push(cat([unb64(x.to), await sha256(unb64(x.sealed))]));
-  const m = cat([
-    ascii('lem-roster-v1'),
-    new Uint8Array(1),
-    unb64(e.root),
-    u32(e.seq),
-    unb64(e.prev),
-    str16(e.op),
-    u16(1),
-    unb64(e.device.sig),
-    unb64(e.device.box),
-    u32(e.epoch),
-    u16(e.boxes.length),
-    ...boxes,
-    unb64(e.by),
-  ]);
-  return sha256(cat([m, unb64(e.sig)]));
-}
-
 export interface Enrol {
   machine_id: string;
   key_version: number;
@@ -108,16 +74,18 @@ export interface Enrol {
   tenant: string;
 }
 
-/** The browser's reply, opened and its MAC checked over keys, the roster's head and the browser's
- * key name; null for anything that does not check out or does not name an enrollment. */
+/** The browser's reply, its MAC checked over keys, then opened; null for anything that does not
+ * check out or does not name exactly the browser's name and an enrollment. */
 export async function readReply(
   k: Keys,
   rid: Bytes,
   keys: Bytes,
   r: { mac: string; sealed: string },
-): Promise<{ name: string; dk: string; enrol: Enrol } | null> {
+): Promise<{ name: string; enrol: Enrol } | null> {
   const sealed = unb64(r.sealed);
-  let o: { name: string; dk: string; roster: Entry[]; floors: unknown[]; enrol: Enrol };
+  const msg = cat([ascii('lem-link-v1 initiator'), rid, keys, await sha256(sealed)]);
+  if (!(await subtle.verify('HMAC', k.mac, unb64(r.mac), msg))) return null;
+  let o: { name: string; enrol: Enrol };
   try {
     const pt = await subtle.decrypt(
       { name: 'AES-GCM', iv: sealed.subarray(0, 12), additionalData: cat([ascii('lem-link-v1 initiator'), rid]) },
@@ -128,20 +96,6 @@ export async function readReply(
   } catch {
     return null;
   }
-  if (Object.keys(o).join() !== 'name,dk,roster,floors,enrol') return null;
-  const last = o.roster.at(-1);
-  const first = o.roster[0];
-  if (last === undefined || first === undefined) return null;
-  const msg = cat([
-    ascii('lem-link-v1 initiator'),
-    rid,
-    keys,
-    unb64(first.root),
-    u32(last.seq),
-    await entryHash(last),
-    unb64(o.dk),
-    await sha256(sealed),
-  ]);
-  if (!(await subtle.verify('HMAC', k.mac, unb64(r.mac), msg))) return null;
-  return { name: o.name, dk: o.dk, enrol: o.enrol };
+  if (Object.keys(o).join() !== 'name,enrol') return null;
+  return { name: o.name, enrol: o.enrol };
 }

@@ -262,16 +262,16 @@ func TestControlVersionTwo(t *testing.T) {
 	attached := []wire.Attachment{{Resource: trmA, Sub: guestSub, Mode: "view"}}
 	setRes := func(r *fakeResources) { r.grants, r.attached = grants, attached }
 
-	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionDeviceProof }})
+	h := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.VersionSealed }})
 	h.cp.mu.Lock()
 	hello := h.cp.hello
 	h.cp.mu.Unlock()
-	if fmt.Sprint(hello.Proto) != "[1 8 9]" || hello.V != 1 {
+	if fmt.Sprint(hello.Proto) != "[1 10]" || hello.V != 1 {
 		t.Fatalf("hello: proto %v v %d", hello.Proto, hello.V)
 	}
 	snap := h.expect(func(v any) bool { _, ok := v.(*wire.InventorySnapshot); return ok }, "snapshot").(*wire.InventorySnapshot)
-	if snap.V != wire.VersionDeviceProof || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
-		t.Fatalf("v8 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
+	if snap.V != wire.VersionSealed || len(snap.Grants) != 1 || len(snap.AttachedBy) != 1 {
+		t.Fatalf("v10 snapshot: v %d grants %v attached %v", snap.V, snap.Grants, snap.AttachedBy)
 	}
 
 	h1 := newHarness(t, harnessOpts{res: setRes, cp: func(cp *fakeCP) { cp.helloAckProto = wire.Version }})
@@ -309,6 +309,10 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	b := h.newBrowser(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
 	h.expectConnError(b.cid)
+	owner := h.establish(browserOpts{res: trmA})
+	if _, reset := owner.open(1, viewSYN(trmA)); reset == nil || reset.Code != "not_found" {
+		t.Fatalf("a view SYN on a version-1 session: %+v", reset)
+	}
 
 	// beforeServe holds the new session between its handshake and serving, where the
 	// re-check once ran and its close report was lost, long enough for any close
@@ -333,7 +337,7 @@ func TestSharingDarkOnVersionOneSession(t *testing.T) {
 	h2 = h
 	h.share(protocol.RoleTerminalViewer, time.Hour)
 	g := h.establish(browserOpts{res: trmA, permitMut: guestPermit(protocol.ActTerminalView)})
-	owner := h.establish(browserOpts{res: trmA})
+	owner = h.establish(browserOpts{res: trmA})
 	h.cp.mu.Lock()
 	h.cp.helloAckProto = wire.Version
 	h.cp.mu.Unlock()

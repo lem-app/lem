@@ -8,7 +8,6 @@
 import path from 'node:path';
 import type { BrowserContext, Frame, Locator, Page, Request } from '@playwright/test';
 import { test, expect } from '../lib/people.ts';
-import { unseededContext } from '../lib/device.ts';
 import {
   signOut,
   D,
@@ -22,7 +21,6 @@ import {
   docRefs,
   expectProbeSees,
   go,
-  log,
   machineId,
   originOf,
   plant,
@@ -176,29 +174,6 @@ async function stopSharing(owner: Page, r: Res): Promise<void> {
   await (await paneMenuItem(owner, r, 'Stop sharing')).click();
 }
 
-// A guest holds no browser key, so nothing opened through a share connects: the tests that need
-// a guest to connect wait for sharing with browser keys. An owner's own tab connects with the word
-// its dashboard page signed for it.
-const GUESTS_REFUSED = 'guests are refused until sharing works with browser keys';
-const UNLINKED = 'Link this machine to this browser to connect to it.';
-
-// What machine m's engine logged since t: the connections it admitted to resource id, and which
-// of them it logged established.
-function engineSaw(m: 'a' | 'c', id: string, since: number): { admitted: string[]; established: string[] } {
-  const at = (x: string) => Date.parse(x.replace(/\//g, '-').replace(' ', 'T') + 'Z');
-  const admitted = new Set<string>();
-  const established = new Set<string>();
-  for (const line of log(`${m}-engine.log`).split('\n')) {
-    const t = /^lem: (\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d) /.exec(line)?.[1];
-    if (t === undefined || at(t) + 1000 < since) continue;
-    const adm = / admission: connection (\S+) permit \S+ resource (\S*) action \S*: admitted$/.exec(line);
-    if (adm && adm[2] === id && adm[1] !== undefined) admitted.add(adm[1]);
-    const est = / connection (\S+): established: /.exec(line);
-    if (est?.[1] !== undefined) established.add(est[1]);
-  }
-  return { admitted: [...admitted], established: [...admitted].filter((c) => established.has(c)) };
-}
-
 test.describe('own tabs on (cross-site lanes)', () => {
   test.skip(!OWN_TABS, OFF);
   test.skip(({ browserName }) => browserName === 'webkit', WEBKIT_SWAP);
@@ -206,7 +181,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
   test('the owner opens a terminal in its own tab from the Workspace, types, and reads its output', async ({ people: { owner } }) => {
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('ownt'));
-    const t0 = Date.now();
     const p = await ownTab(owner, r);
     await expect(p.getByTestId('tab-shared-mark'), "the owner's own terminal was marked shared").toHaveCount(0);
     await expect(p.getByTestId('guest-marker'), "the owner's own terminal was marked shared").toHaveCount(0);
@@ -217,10 +191,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     const f = await termFrame(p, owner, r);
     const word = uniq('own');
     await typeIn(p, f, `echo ${word}-$((6*7))\r`, `${word}-42`);
-    // The machine's side: it let the tab's connection in, on the word the dashboard signed.
-    await expect
-      .poll(() => engineSaw('a', r.id, t0).established, { timeout: 20_000, message: "machine a's engine log: the tab's connection admitted to r and established" })
-      .not.toEqual([]);
     await expect(tab(owner, r)).toHaveAttribute('data-status', 'elsewhere', { timeout: 15_000 });
     await useHere(owner, r);
     const mine = await resourceFrame(owner, r);
@@ -296,10 +266,20 @@ test.describe('own tabs on (cross-site lanes)', () => {
     if (landed === undefined) throw new Error('no content frame');
     await expect(landed.locator('#title')).toHaveText('Landed');
     expect((await seen(landed, t0)).map((s) => `${s.path}?${s.query}`), 'the app got the path and query, never the fragment').toContain('/landed?ote02=1');
+    // A reload of the tab, as a Home Screen launch of its address is: the app comes back where
+    // it was, with no step but the interstitial a path always passes.
+    await deep.reload();
+    await expect(gate.or(deep.getByTestId('tab-bar')).first()).toBeVisible({ timeout: 30_000 });
+    for (let i = 0; i < 3 && (await gate.isVisible()); i++) {
+      await go2.click({ timeout: 15_000 });
+      await expect(gate).toBeHidden({ timeout: 5_000 }).catch(() => {});
+    }
+    await live(deep);
+    const again = await resourceFrame(deep, r);
+    await expect.poll(() => again.childFrames()[0]?.url() ?? '', { timeout: 30_000, message: 'the app at its path after the reload' }).toMatch(/\/landed\?ote02=1$/);
   });
 
   test('a guest who can use an app opens it in his own tab, marked as shared by its owner; Stop sharing ends it and clears its data', async ({ people: { owner, grantee } }) => {
-    test.fixme(true, GUESTS_REFUSED);
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
     const r = await connectApp(owner, a, uniq('shareda'));
@@ -329,7 +309,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
   });
 
   test("a guest who may only view a terminal opens it in his own tab: what he types never reaches the owner's shell", async ({ people: { owner, grantee } }) => {
-    test.fixme(true, GUESTS_REFUSED);
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
     const r = await createTerminal(owner, a, uniq('viewt'));
@@ -421,7 +400,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
   });
 
   test("over the relay, the owner's tab draws on his own pool and a guest's on his shared pool", async ({ people: { owner, grantee, ids } }) => {
-    test.fixme(true, GUESTS_REFUSED);
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
     // Machine c is behind NAT: every connection to it is relayed.
@@ -579,7 +557,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
 
   for (const who of ['owner', 'guest'] as const) {
     test(`an app on a machine only the relay-only fallback reaches opens in its own tab from the Workspace, whose pane lets go of it (${who})`, async ({ people: { owner, grantee } }) => {
-      test.fixme(who === 'guest', GUESTS_REFUSED);
       test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
       test.setTimeout(300_000);
       const c = await machineId(owner, 'c');
@@ -614,7 +591,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
   }
 
   test('a guest has a shared app open in two dashboard pages on a machine only the relay-only fallback reaches: both connect', async ({ people: { owner, grantee } }) => {
-    test.fixme(true, GUESTS_REFUSED);
     test.skip(test.info().project.name !== 'chromium', 'the relay path once, on Chromium');
     test.setTimeout(300_000);
     const c = await machineId(owner, 'c');
@@ -636,7 +612,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
   });
 
   test("a guest's third place is refused, and his tab says why and what to do; closing one, Reconnect connects", async ({ people: { owner, grantee, ids }, browser }) => {
-    test.fixme(true, GUESTS_REFUSED);
     test.skip(test.info().project.name !== 'chromium', 'once, on Chromium');
     test.setTimeout(300_000);
     const a = await machineId(owner, 'a');
@@ -756,67 +731,6 @@ test.describe('own tabs on (cross-site lanes)', () => {
     await pc.screenshot({ path: test.info().outputPath('tab-bar-390.png') });
     expect(fromC, "the tab's dialog called the dashboard's cookie origin").toEqual([]);
     await pc.close();
-  });
-});
-
-test.describe('own tabs from a browser that has not linked the machine (cross-site lanes)', () => {
-  test.skip(!OWN_TABS, OFF);
-  test.skip(({ browserName }) => browserName === 'webkit', WEBKIT_SWAP);
-
-  test("the owner's tab stops at linking: no tab is minted and nothing connects", async ({ people: { owner }, browser }) => {
-    const a = await machineId(owner, 'a');
-    const r = await createTerminal(owner, a, uniq('unlinked'));
-    // The owner's own pane of r connects as it is created: its admission is counted now, so that
-    // only an admission after it can be the unlinked browser's. The log counts in seconds, too
-    // coarse to tell the two apart by time.
-    await expect(tab(owner, r)).toHaveAttribute('data-status', 'open', { timeout: 45_000 });
-    await expect.poll(() => engineSaw('a', r.id, 0).admitted.length, { timeout: 10_000 }).toBeGreaterThan(0);
-    const owners = engineSaw('a', r.id, 0).admitted;
-    // The same account in a browser of its own: it holds a key, but no pin of machine a.
-    const other = await unseededContext(browser);
-    try {
-      const page = await other.newPage();
-      await signIn(page);
-      const asked = watchRequests(other);
-      const t0 = Date.now();
-      const item = await ownTabItem(page, r);
-      await expect(item).toBeEnabled({ timeout: 15_000 });
-      const opened = other.waitForEvent('page');
-      await item.click();
-      const p = await opened;
-      const card = p.getByTestId('own-tab-unlinked');
-      await expect(card).toBeVisible({ timeout: 45_000 });
-      await expect(card).toContainText(UNLINKED);
-      await expect(card.getByRole('button', { name: 'Link this machine' })).toBeVisible();
-      expect(new URL(p.url()).origin, 'the unlinked step is on the dashboard').toBe(D);
-      // wait-ok: the assertion is that no tab is minted, which has no event to wait for.
-      await sleep(3000);
-      expect(asked.filter((q) => q.method() === 'POST' && q.url() === `${D}/v1/tabs`).map((q) => q.url()), 'a tab was minted for an unlinked browser').toEqual([]);
-      // The tab's window goes through the t host's start page, which only hands on to the dashboard:
-      // past it, the tab's own routes (its token, its connections) and the resource's frames are left
-      // alone. The Workspace page's own pane of r is that page's, not the tab's.
-      const fromTab = asked.filter((q) => {
-        try {
-          return q.frame().page() === p;
-        } catch {
-          return false;
-        }
-      });
-      const past = fromTab.filter((q) => {
-        const u = new URL(q.url());
-        if (labelHost(q.url())) return true;
-        if (!/^t[a-z2-7]{20}\./.test(u.hostname)) return false;
-        return u.pathname !== '/__lem/tab/start' && !u.pathname.startsWith('/__lem/tab/assets/');
-      });
-      expect(past.map((q) => q.url()), "an unlinked browser went past the t host's start page").toEqual([]);
-      await expect(p.getByTestId('tab-bar'), 'an unlinked browser came up live').toHaveCount(0);
-      expect(
-        engineSaw('a', r.id, t0).admitted.filter((c) => !owners.includes(c)),
-        "machine a admitted a connection from the unlinked browser's tab",
-      ).toEqual([]);
-    } finally {
-      await other.close();
-    }
   });
 });
 

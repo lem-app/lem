@@ -54,3 +54,13 @@ export function encodeOperation(doc: OperationDoc, notAfter: number): Uint8Array
   validate(SCHEMA, 'operation', null, sealed);
   return new TextEncoder().encode(JSON.stringify(sealed));
 }
+
+// machine.update as an engine too old to seal takes it: in the clear, with no not_after, checked
+// at the last version before sealing.
+export const LAST_CLEAR_VERSION = 7;
+
+export function encodeClearUpdate(doc: Extract<OperationDoc, { kind: 'machine.update' }>): Uint8Array {
+  const clear = { key: doc.key, kind: doc.kind, target: doc.target, args: doc.args };
+  validate(SCHEMA, 'operation', null, clear, LAST_CLEAR_VERSION);
+  return new TextEncoder().encode(JSON.stringify(clear));
+}

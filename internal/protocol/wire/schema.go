@@ -573,7 +573,8 @@ func (s *Schema) checkMembers(fields []Field, optional map[string]bool, m map[st
 		known[f.Name] = true
 		raw, ok := m[f.Name]
 		if !ok {
-			if optional[f.Name] {
+			// A member required from a version on is not one before it.
+			if optional[f.Name] || f.Spec.Since > v {
 				continue
 			}
 			return errAt(path+"."+f.Name, "missing")

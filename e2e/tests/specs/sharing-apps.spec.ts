@@ -34,10 +34,6 @@ import {
   type Res,
 } from '../lib/lem.ts';
 
-// A guest holds no browser key, so a machine refuses to grant a share and admits no guest: the
-// tests that need a guest to connect wait for sharing with browser keys, and the last one shows
-// the refusal for an app.
-const GUESTS_REFUSED = 'guests are refused until sharing works with browser keys';
 const SHARED_ONLY = 'app sharing is off where the frames are same-site with the dashboard (control-samesite.json)';
 
 async function shareDialog(owner: Page, r: Res, shared = false): Promise<Locator> {
@@ -136,7 +132,6 @@ async function holds(context: BrowserContext, who: Page, r: Res, tag: string): P
 const FORGED = 'Zm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZm9yZ2VkZmA';
 
 test("an app shared Can use by email: the guest uses it on his own label, as a hostile app it gets nothing of his dashboard, the owner sees him using it, his sign-out clears its origin, and Stop sharing ends it", async ({ people }) => {
-  test.fixme(true, GUESTS_REFUSED);
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.setTimeout(360_000);
   const { owner, grantee } = people;
@@ -289,7 +284,6 @@ test("an app shared Can use by email: the guest uses it on his own label, as a h
 // A first visit to the app's origin (no worker yet, empty storage), relay
 // only, once left "Connected · relayed" over a blank pane for good.
 test('a guest\'s first load of a shared app, relay only, on a fresh origin: the app shows within 15 s of open', async ({ people }) => {
-  test.fixme(true, GUESTS_REFUSED);
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.setTimeout(240_000);
   const { owner, grantee } = people;
@@ -318,7 +312,6 @@ test('a guest\'s first load of a shared app, relay only, on a fresh origin: the 
 });
 
 test('a link share waits for Give access; a changed program pauses the guest until Continue sharing; with the app stopped, Give access says so', async ({ people, browserName }) => {
-  test.fixme(true, GUESTS_REFUSED);
   test.skip(!CROSS_SITE, SHARED_ONLY);
   test.skip(browserName !== 'chromium', 'the owner-side pages, once (the probe covers the protocol on every lane)');
   test.setTimeout(360_000);
@@ -454,34 +447,4 @@ test('where the frames are same-site with the dashboard, an app has no Share, an
     (await owner.request.post(`${D}/v1/shares`, { headers: { ...(await asPage(owner)), Origin: D }, data: { machine_id: a, resource, role } })).status();
   expect(await post(t.id, 'terminal.viewer'), "precondition: the same request for the terminal").toBe(201);
   expect(await post(r.id, 'app.user'), 'POST /v1/shares for an app on a same-site deployment').toBe(404);
-});
-
-test('while guests hold no browser key: an app shared by email is ended as it is accepted, and the guest asks for no connection', async ({ people }) => {
-  test.skip(!CROSS_SITE, SHARED_ONLY);
-  const { owner, grantee } = people;
-  const a = await machineId(owner, 'a');
-  const r = await connectApp(owner, a, uniq('refused'));
-  const d = await shareDialog(owner, r);
-  await d.getByRole('textbox', { name: 'Email' }).fill('bob@lem.test');
-  await d.getByRole('button', { name: 'Invite' }).click();
-  const created = owner.getByRole('dialog', { name: 'Send this link to bob@lem.test' });
-  if (await stepUpIfAsked(owner, created)) {
-    const resumed = owner.getByRole('dialog', { name: `Share "${r.label}"` });
-    await expect(resumed.getByTestId('share-resumed')).toBeVisible({ timeout: 30_000 });
-    await resumed.getByRole('button', { name: 'Invite' }).click();
-  }
-  const link = await created.getByRole('textbox', { name: 'Invitation link' }).inputValue({ timeout: 30_000 });
-  await owner.keyboard.press('Escape');
-
-  const permits = permitBodies(grantee);
-  await grantee.goto(link);
-  await grantee.getByRole('button', { name: 'Accept', exact: true }).click();
-  await expect(grantee.getByRole('heading', { name: /^You accepted\./ })).toBeVisible({ timeout: 30_000 });
-  await expect(grantee.getByRole('heading', { name: 'You accepted. You have access now.' })).toHaveCount(0);
-  expect(await shareOf(owner, r, 'shares'), "the owner's share of the app").toMatchObject({ state: 'ended' });
-  await go(grantee, '/shared');
-  await expect(grantee.getByRole('button', { name: `Open ${r.label}` })).toHaveCount(0);
-  // wait-ok: the assertion is that no permit is asked for, which has no event to wait for.
-  await grantee.waitForTimeout(2000);
-  expect(permits, 'the guest asked for a connection').toEqual([]);
 });

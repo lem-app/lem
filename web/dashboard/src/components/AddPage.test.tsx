@@ -6,19 +6,18 @@ import { encodeBase64Url, humanFingerprint } from '@lem/runtime/lem-protocol.js'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProblemError, type Api } from '@/api/client';
 import type { LinkHello } from '@/api/types';
-import { Device } from '@/device/device';
-import { MemoryDeviceStore } from '@/device/store';
-import { deviceVectors, fromHex } from '@/test-device';
+import { ENROL_TEXT } from '@/machine/link';
+import { fromHex, must, sealedVectors } from '@/test-machine';
 import { fakeWorkspace, machine, renderSignedIn } from '@/test-utils';
-import { ENROL_TEXT } from '@/device/link';
 import { AddPage, ADD_TEXT } from './AddPage';
 
-const E = deviceVectors.link.enrolling_machine;
-const VALUE = E.link.split('#k=')[1] ?? '';
+const L = sealedVectors.link;
+const E = L.shown;
+const VALUE = must(E.link).split('#k=')[1] ?? '';
 const b64 = (h: string) => encodeBase64Url(fromHex(h));
 const HELLO: LinkHello = {
   kind: 'machine',
-  keys: b64(E.keys_hex),
+  keys: b64(L.keys_hex),
   mac: b64(E.hello_mac_hex),
   sealed: b64(E.hello_sealed_hex),
 };
@@ -38,24 +37,10 @@ function page(
     claimed?: { machine_id: string; key_version: number };
     reply?: Error;
     machines?: ReturnType<typeof machine>[];
-    pinned?: [string, string];
     stored?: boolean;
   } = {},
 ) {
   if (opts.stored !== false) sessionStorage.setItem('lem.add', VALUE);
-  const store = new MemoryDeviceStore();
-  if (opts.pinned !== undefined) {
-    const [id, hostname] = opts.pinned;
-    store.pinned.set(
-      'u_1',
-      new Map([[id, { pub: encodeBase64Url(new Uint8Array(32).fill(1)), key_version: 1, hostname }]]),
-    );
-  }
-  const device = new Device('u_1', store, {
-    suffix: 'u.lem.test',
-    locks: null,
-    name: 'Firefox on Linux',
-  });
   const claimLink = vi.fn(async (_rid: string, _tenant: string, alias: string) => {
     if (opts.claim !== undefined) throw opts.claim;
     return { machine_id: NEW, key_version: 1, ...opts.claimed, alias };
@@ -73,7 +58,7 @@ function page(
   renderSignedIn(<AddPage />, {
     api,
     lem: {
-      workspace: { ...fakeWorkspace(), device },
+      workspace: fakeWorkspace(),
       session: {
         user: { id: 'u_1', issuer: 'https://id.example', name: 'Ada', email: 'ada@lem.test' },
         tenant: { id: 't_1', name: 'Ada' },
@@ -81,7 +66,7 @@ function page(
       },
     } as never,
   });
-  return { device, claimLink, replyLink, linkHello };
+  return { claimLink, replyLink, linkHello };
 }
 
 const problem = (status: number, code: 'conflict' | 'not_found') =>
@@ -101,7 +86,6 @@ describe('AddPage', () => {
     expect(await screen.findByRole('heading', { name: 'Added build-box' })).toBeTruthy();
     expect(p.claimLink).toHaveBeenCalledWith(expect.any(String), 't_1', 'build-box');
     expect(p.replyLink).toHaveBeenCalledTimes(1);
-    expect(await p.device.pin(NEW)).toMatchObject({ key_version: 1, hostname: 'build-box' });
     expect(screen.getByRole('button', { name: 'Open machine' })).toBeTruthy();
     expect(screen.queryByTestId('add-fingerprint')).toBeNull();
     // Used: the tab keeps no secret.
@@ -139,10 +123,10 @@ describe('AddPage', () => {
   }
 
   it('a machine named as one the account has is shown with its key fingerprint', async () => {
-    page({ pinned: ['m_01JY0000000000000000000000', 'BUILD-BOX'] });
+    page({ machines: [machine('m_01JY0000000000000000000000', 'BUILD-BOX')] });
     await screen.findByRole('heading', { name: ASKED });
     const fp = await screen.findByTestId('add-fingerprint');
-    expect(fp.textContent).toBe(await humanFingerprint(fromHex(E.keys_hex).slice(0, 32)));
+    expect(fp.textContent).toBe(await humanFingerprint(fromHex(L.keys_hex).slice(0, 32)));
     expect(screen.getByText('build-box').tagName).toBe('BDI');
   });
 
@@ -150,13 +134,5 @@ describe('AddPage', () => {
     const p = page({ stored: false });
     expect(await screen.findByText('Open the link from your terminal again.')).toBeTruthy();
     expect(p.linkHello).not.toHaveBeenCalled();
-  });
-
-  it('a browser off the roster of an account that has machines adds nothing, and fetches no hello', async () => {
-    const p = page({ machines: [machine('m_1', 'alpha')] });
-    expect(await screen.findByText('This browser is not linked to your account.')).toBeTruthy();
-    expect(p.linkHello).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
-    await waitFor(() => expect(sessionStorage.getItem('lem.add')).toBeNull());
   });
 });

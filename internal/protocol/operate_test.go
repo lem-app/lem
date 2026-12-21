@@ -26,12 +26,6 @@ type opVectors struct {
 	Nonce       string `json:"nonce_hex"`
 	Request     string `json:"request_b64"`
 	RequestHash string `json:"request_hash_hex"`
-	DK          string `json:"dk_hex"`
-	RosterSeq   uint32 `json:"roster_seq"`
-	RosterHead  string `json:"roster_head_hex"`
-	Counter     uint64 `json:"ctr"`
-	Message     string `json:"proof_message_hex"`
-	Sig         string `json:"proof_sig_hex"`
 	Reply       string `json:"reply"`
 	ReplyNonce  string `json:"reply_nonce_hex"`
 	Sealed      string `json:"sealed_b64"`
@@ -45,10 +39,6 @@ type opVectors struct {
 		Request string `json:"request_b64"`
 		Sealed  string `json:"sealed_b64"`
 	} `json:"refused"`
-	Counters []struct {
-		Take uint64 `json:"take"`
-		OK   bool   `json:"ok"`
-	} `json:"counters"`
 }
 
 func b64d(t *testing.T, s string) []byte {
@@ -62,16 +52,12 @@ func b64d(t *testing.T, s string) []byte {
 
 func TestOperationVectors(t *testing.T) {
 	var f struct {
-		Device struct {
-			Pub string `json:"pub_hex"`
-		} `json:"device"`
 		Op opVectors `json:"operation"`
 	}
-	readVectorFile(t, "device-v1-vectors.json", &f)
+	readVectorFile(t, "sealed-v1-vectors.json", &f)
 	v := f.Op
 	km := MachineSecret(unhex(t, v.KM))
 	b := OpBinding{CPOrigin: v.CPOrigin, MachineID: v.MachineID, KeyVersion: v.KeyVersion, Epoch: v.Epoch}
-	to := ReplyTo{Device: DeviceID(unhex(t, v.DK)), Counter: v.Counter}
 
 	request, err := km.SealRequestWith(b, unhex(t, v.Nonce), []byte(v.Doc))
 	if err != nil || !bytes.Equal(request, b64d(t, v.Request)) || len(request) != OpRequestLen {
@@ -84,14 +70,6 @@ func TestOperationVectors(t *testing.T) {
 	if hex.EncodeToString(rh[:]) != v.RequestHash {
 		t.Fatal("request hash differs")
 	}
-	msg, err := OpProof{OpBinding: b, RequestHash: rh, Device: DeviceID(unhex(t, v.DK)), RosterSeq: v.RosterSeq,
-		RosterHead: [32]byte(unhex(t, v.RosterHead)), Counter: v.Counter}.Encode()
-	if err != nil || hex.EncodeToString(msg) != v.Message {
-		t.Fatalf("proof message differs: %x %v", msg, err)
-	}
-	if !VerifyP256(unhex(t, f.Device.Pub), msg, unhex(t, v.Sig)) {
-		t.Fatal("the vector's proof does not verify")
-	}
 
 	sealed, err := km.SealReplyWith(b, unhex(t, v.ReplyNonce), request, []byte(v.Reply))
 	if err != nil || !bytes.Equal(sealed, b64d(t, v.Sealed)) || len(sealed) != OpReplyLen {
@@ -100,12 +78,12 @@ func TestOperationVectors(t *testing.T) {
 	if r, err := km.OpenReply(b, request, sealed); err != nil || string(r) != v.Reply {
 		t.Fatalf("reply opened as %q: %v", r, err)
 	}
-	rmsg, err := SealedReplyMessage(b, request, to, sealed)
+	rmsg, err := SealedReplyMessage(b, request, sealed)
 	if err != nil || hex.EncodeToString(rmsg) != v.ReplyMsg {
 		t.Fatalf("reply message differs: %v", err)
 	}
 	mpub := unhex(t, v.MachinePub)
-	if !VerifySealedReply(mpub, b, request, to, sealed, unhex(t, v.ReplySig)) {
+	if !VerifySealedReply(mpub, b, request, sealed, unhex(t, v.ReplySig)) {
 		t.Fatal("the vector's reply signature does not verify")
 	}
 
@@ -118,10 +96,6 @@ func TestOperationVectors(t *testing.T) {
 			sl = b64d(t, r.Sealed)
 		}
 		var ok bool
-		at := to
-		if r.ID == "sig-for-another-counter" {
-			at.Counter++
-		}
 		switch r.Side {
 		case "request":
 			if r.Flip >= 0 {
@@ -139,7 +113,7 @@ func TestOperationVectors(t *testing.T) {
 			if r.Flip >= 0 {
 				sl[r.Flip] ^= 1
 			}
-			ok = VerifySealedReply(mpub, b, req, at, sl, sig)
+			ok = VerifySealedReply(mpub, b, req, sl, sig)
 		default:
 			t.Fatalf("%s: side %q", r.ID, r.Side)
 		}
@@ -147,28 +121,16 @@ func TestOperationVectors(t *testing.T) {
 			t.Errorf("%s: accepted", r.ID)
 		}
 	}
-
-	var w OpCounter
-	for i, s := range v.Counters {
-		next, ok := w.Take(s.Take)
-		if ok != s.OK {
-			t.Fatalf("counter step %d (%d): %v, want %v", i, s.Take, ok, s.OK)
-		}
-		if ok {
-			w = next
-		}
-	}
 }
 
-// A machine with the permit vectors' anchor and owner, the test browser on its roster, and the
-// test secret: everything a browser and a control plane need to send it an operation.
+// A machine with the permit vectors' anchor and owner and the test secret: everything a browser
+// and a control plane need to send it an operation.
 type opFixture struct {
 	f   *permitFile
 	h   *testHost
 	key ed25519.PrivateKey
 	now time.Time
 	b   OpBinding
-	ctr uint64
 }
 
 func newOpFixture(t *testing.T) *opFixture {
@@ -231,23 +193,6 @@ func (o *opFixture) permitHash(t *testing.T, sub, opk string, rh [32]byte, res s
 	return []byte(p)
 }
 
-// d's proof for request at counter c, made as a browser makes it.
-func (o *opFixture) proof(d *testDevice, b OpBinding, request []byte, c uint64) OpEvidence {
-	msg, err := OpProof{OpBinding: b, RequestHash: RequestHash(request), Device: d.id, RosterSeq: d.head.Seq,
-		RosterHead: d.head.Hash, Counter: c}.Encode()
-	if err != nil {
-		panic(err)
-	}
-	sig, err := SignP256(rand.Reader, d.key, msg)
-	if err != nil {
-		panic(err)
-	}
-	return OpEvidence{DeviceEvidence: DeviceEvidence{Device: d.id, Signature: sig, RosterSeq: d.head.Seq, RosterHead: d.head.Hash},
-		Counter: c}
-}
-
-func (o *opFixture) next() uint64 { o.ctr++; return o.ctr }
-
 func (o *opFixture) owner() string { return o.f.Context.Owner["sub"] }
 
 func (o *opFixture) createDoc(key, cwd string) string {
@@ -255,11 +200,11 @@ func (o *opFixture) createDoc(key, cwd string) string {
 		`"},"args":{"label":"build","cols":80,"rows":24,"cwd":"` + cwd + `"}}`
 }
 
-// The browser's request, as the control plane relays it, with a fresh counter.
+// The browser's request, as the control plane relays it.
 func (o *opFixture) send(t *testing.T, doc string) (VerifiedOperation, error) {
 	t.Helper()
 	req := o.seal(t, doc)
-	return o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(o.h.dev, o.b, req, o.next()))
+	return o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 }
 
 func TestOperationRuns(t *testing.T) {
@@ -287,7 +232,9 @@ func TestOperationRuns(t *testing.T) {
 	}
 }
 
-// What a host holding a permit key, but no browser key and no machine secret, can and cannot do.
+// What a host holding a permit key, but not the machine secret, can and cannot do. It decides who
+// gets the secret (it mints the permit a browser asks for it with); what it relays it cannot read
+// or alter, and a request it holds back past its end does not run.
 func TestOperationHostAttacks(t *testing.T) {
 	o := newOpFixture(t)
 	doc := o.createDoc("K", "/home/lem/src")
@@ -297,96 +244,65 @@ func TestOperationHostAttacks(t *testing.T) {
 		}
 		return Reason(reasonOf(err))
 	}
-	other := newTestKey()
 	for _, c := range []struct {
 		name string
 		want Reason
 		send func(t *testing.T) error
 	}{
-		{"no proof", ReasonDevice, func(t *testing.T) error {
+		{"altered arguments", ReasonOperation, func(t *testing.T) error {
 			req := o.seal(t, doc)
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, OpEvidence{})
-			return err
-		}},
-		{"a proof for another machine", ReasonDevice, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			b := o.b
-			b.MachineID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(o.h.dev, b, req, o.next()))
-			return err
-		}},
-		{"a proof for another control plane", ReasonDevice, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			b := o.b
-			b.CPOrigin = "https://other.example"
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(o.h.dev, b, req, o.next()))
-			return err
-		}},
-		{"a proof for another operation", ReasonOperation, func(t *testing.T) error {
-			// The browser proved a stop; the host relays a create it sealed under a permit for it.
-			stop := o.seal(t, `{"key":"K","kind":"terminal.stop","target":{"kind":"terminal","id":"trm_01ARZ3NDEKTSV4RRFFQ69G5FAV"},"args":{}}`)
-			ev := o.proof(o.h.dev, o.b, stop, o.next())
-			req := o.seal(t, doc)
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev)
-			if reasonOf(err) == string(ReasonDevice) {
-				return reject(ReasonOperation, "refused at the proof")
-			}
-			return err
-		}},
-		{"altered arguments", ReasonDevice, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			ev := o.proof(o.h.dev, o.b, req, o.next())
 			req[500] ^= 1
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev)
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 			return err
 		}},
-		{"a request the host sealed itself, with a stolen proof's fields", ReasonDevice, func(t *testing.T) error {
-			ev := o.proof(o.h.dev, o.b, o.seal(t, doc), o.next())
+		{"a request sealed under another secret", ReasonOperation, func(t *testing.T) error {
 			var km MachineSecret
 			_, _ = rand.Read(km[:])
-			req, _ := km.SealRequest(o.b, []byte(o.createDoc("K", "/tmp/host")))
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev)
+			req, _ := km.SealRequest(o.b, []byte(o.ended(o.createDoc("K", "/tmp/host"))))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 			return err
 		}},
-		{"a key not on the roster", ReasonDevice, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			other.head = o.h.dev.head
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(other, o.b, req, o.next()))
+		{"a request sealed for another machine", ReasonOperation, func(t *testing.T) error {
+			b := o.b
+			b.MachineID = "m_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ"
+			req, _ := testSecret.SealRequest(b, []byte(o.ended(doc)))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 			return err
 		}},
-		{"a head this machine's roster never had", ReasonDevice, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			ev := o.proof(o.h.dev, o.b, req, o.next())
-			ev.RosterHead[0] ^= 1
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev)
+		{"a permit for other bytes", ReasonOperation, func(t *testing.T) error {
+			req, other := o.seal(t, doc), o.seal(t, doc)
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", other), req)
 			return err
 		}},
-		{"a tab's delegation", ReasonDevice, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			ev := o.proof(o.h.dev, o.b, req, o.next())
-			ev.Delegation = &Delegation{}
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev)
-			return err
-		}},
-		{"the control plane's own share.grant permit, with the browser's proof", ReasonScope, func(t *testing.T) error {
+		{"a sealed operation under share.grant", ReasonOperation, func(t *testing.T) error {
 			req := o.seal(t, doc)
 			p := o.permitFor(t, o.owner(), "K", req, "trm_01ARZ3NDEKTSV4RRFFQ69G5FAV", ActShareGrant)
-			_, err := o.h.v.VerifyOperationRequest(p, req, o.proof(o.h.dev, o.b, req, o.next()))
+			_, err := o.h.v.VerifyOperationRequest(p, req)
+			return err
+		}},
+		{"a document in the clear under machine.operate", ReasonSize, func(t *testing.T) error {
+			req := []byte(o.ended(doc))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 			return err
 		}},
 		{"a guest's permit", ReasonPrincipal, func(t *testing.T) error {
 			req := o.seal(t, doc)
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB", "K", req), req, o.proof(o.h.dev, o.b, req, o.next()))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, "u_01JDX5Q0Z8K3M4N5P6R7S8T9GB", "K", req), req)
 			return err
 		}},
 		{"bytes of another size", ReasonSize, func(t *testing.T) error {
 			req := append(o.seal(t, doc), 0)
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(o.h.dev, o.b, req, o.next()))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 			return err
 		}},
-		{"a counter of zero", ReasonReplay, func(t *testing.T) error {
-			req := o.seal(t, doc)
-			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(o.h.dev, o.b, req, 0))
+		{"held back past its end", ReasonTime, func(t *testing.T) error {
+			req := o.seal(t, strings.Replace(doc, `,"kind":`, fmt.Sprintf(`,"not_after":%d,"kind":`, o.h.wall.Add(-time.Minute).UnixMilli()), 1))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
+			return err
+		}},
+		{"an end further out than a browser sets", ReasonTime, func(t *testing.T) error {
+			req := o.seal(t, strings.Replace(doc, `,"kind":`, fmt.Sprintf(`,"not_after":%d,"kind":`, o.h.wall.Add(time.Hour).UnixMilli()), 1))
+			_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req)
 			return err
 		}},
 	} {
@@ -401,109 +317,43 @@ func TestOperationHostAttacks(t *testing.T) {
 	}
 }
 
-// The counter is the replay control: a permit is the host's to mint again, a proof is not.
-func TestOperationCounter(t *testing.T) {
+// A permit is used once; the same sealed bytes under a fresh permit, which the host can mint, are
+// answered as they were and never run twice.
+func TestOperationReplay(t *testing.T) {
 	o := newOpFixture(t)
-	req := o.seal(t, o.createDoc("K", "/home/lem/src"))
-	ev := o.proof(o.h.dev, o.b, req, 5)
-	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev); err != nil {
-		t.Fatal(err)
-	}
-	// The same proof under a fresh permit: the host can mint those.
-	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev); reasonOf(err) != string(ReasonReplay) {
-		t.Fatalf("a replayed counter: %v", err)
-	}
-	// After a restart: a new verifier over the counters kept on disk.
-	v2, err := NewPermitVerifier(o.h.v.cfg)
+	took := map[[32]byte]bool{}
+	cfg := o.h.v.cfg
+	cfg.Replies = repliesFunc(func(rh [32]byte) bool { return took[rh] })
+	v, err := NewPermitVerifier(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2.SetSession(*o.h.v.session)
-	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, ev); reasonOf(err) != string(ReasonReplay) {
-		t.Fatalf("a counter replayed after a restart: %v", err)
+	v.SetSession(*o.h.v.session)
+	req := o.seal(t, o.createDoc("K", "/home/lem/src"))
+	p := o.permit(t, o.owner(), "K", req)
+	if _, err := v.VerifyOperationRequest(p, req); err != nil {
+		t.Fatal(err)
 	}
-	// Held back and sent late, past the window: refused, like a drop, and nothing runs; the browser
-	// that sent it, if it still waits, is told the machine's count, signed for that request alone.
-	late := o.seal(t, o.createDoc("K2", "/home/lem/src"))
-	lateEv := o.proof(o.h.dev, o.b, late, 6)
-	for c := uint64(7); c < 7+OpCounterWindow; c++ {
-		r := o.seal(t, o.createDoc("K3", "/"))
-		if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K3", r), r, o.proof(o.h.dev, o.b, r, c)); err != nil {
-			t.Fatal(err)
-		}
+	took[RequestHash(req)] = true
+	if _, err := v.VerifyOperationRequest(p, req); reasonOf(err) != string(ReasonReplay) {
+		t.Fatalf("the same permit twice: %v", err)
 	}
-	var behind *CounterBehind
-	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K2", late), late, lateEv); !errors.As(err, &behind) || behind.Max != 6+OpCounterWindow {
-		t.Fatalf("a request held back past the window: %v", err)
+	if _, err := v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req); !errors.Is(err, ErrRepeat) {
+		t.Fatalf("the same request under a fresh permit: %v", err)
 	}
-	// A proof that does not verify takes no counter: the host cannot burn a browser's next one.
-	n := o.seal(t, o.createDoc("K4", "/"))
-	good := o.proof(o.h.dev, o.b, n, 1000)
-	bad := good
-	bad.Signature = append([]byte(nil), good.Signature...)
-	bad.Signature[10] ^= 1
-	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K4", n), n, bad); reasonOf(err) != string(ReasonDevice) {
-		t.Fatalf("a forged proof: %v", err)
+	// With no record of replies, the verifier still runs nothing twice under one permit; what a
+	// fresh permit brings is the engine's operation log's to answer, by key.
+	if _, err := o.h.v.VerifyOperationRequest(p, req); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := v2.VerifyOperationRequest(o.permit(t, o.owner(), "K4", n), n, good); err != nil {
-		t.Fatalf("the browser's own counter after a forged one: %v", err)
+	if _, err := o.h.v.VerifyOperationRequest(p, req); reasonOf(err) != string(ReasonReplay) {
+		t.Fatalf("the same permit twice with no reply record: %v", err)
 	}
 }
 
-// A machine whose roster was made anew no longer takes a browser of the old one.
-func TestOperationAfterRosterReplaced(t *testing.T) {
-	o := newOpFixture(t)
-	old := o.h.dev
-	fresh := newTestDevice()
-	o.h.dev.pin(fresh.chain)
-	req := o.seal(t, o.createDoc("K", "/"))
-	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "K", req), req, o.proof(old, o.b, req, o.next())); reasonOf(err) != string(ReasonDevice) {
-		t.Fatalf("a browser of the replaced roster: %v", err)
-	}
-}
+type repliesFunc func([32]byte) bool
 
-// A browser cannot know how far a machine's roster got, so it brings every entry after the first:
-// the machine passes over those it went through and takes the rest, and an entry it holds another
-// way is refused.
-func TestOperationBringsTheRoster(t *testing.T) {
-	o := newOpFixture(t)
-	owner := o.h.dev
-	b, c := newTestKey(), newTestKey()
-	owner.add(b)
-	owner.add(c)
-	o.h.dev.pin(owner.chain[:2])
-	send := func(rc []RosterEntry) error {
-		req := o.seal(t, o.createDoc(fmt.Sprintf("K%d", o.ctr), "/"))
-		ev := o.proof(c, o.b, req, o.next())
-		ev.Roster = rc
-		_, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), fmt.Sprintf("K%d", o.ctr-1), req), req, ev)
-		return err
-	}
-	other := newTestDevice()
-	forged := owner.chain[1]
-	forged.Devices = []RosterDevice{{Sig: [P256PublicKeyLen]byte(other.pub)}}
-	if err := send([]RosterEntry{forged, owner.chain[2]}); reasonOf(err) != string(ReasonDevice) {
-		t.Fatalf("an entry the machine holds another way: %v", err)
-	}
-	// Genuine entries, copied by a browser on none of them, move the machine nowhere.
-	stranger := newTestKey()
-	stranger.head = owner.head
-	req := o.seal(t, o.createDoc("KS", "/"))
-	ev := o.proof(stranger, o.b, req, o.next())
-	ev.Roster = owner.chain[1:]
-	if _, err := o.h.v.VerifyOperationRequest(o.permit(t, o.owner(), "KS", req), req, ev); reasonOf(err) != string(ReasonDevice) {
-		t.Fatalf("a stranger's proof under copied entries: %v", err)
-	}
-	if h, _ := o.h.dev.RosterHead(); h.Seq != 1 {
-		t.Fatalf("a stranger's proof moved the machine to %d", h.Seq)
-	}
-	if err := send(owner.chain[1:]); err != nil {
-		t.Fatalf("every entry after the first: %v", err)
-	}
-	if h, _ := o.h.dev.RosterHead(); h.Seq != 2 {
-		t.Fatalf("machine at %d", h.Seq)
-	}
-}
+func (f repliesFunc) Took(rh [32]byte) bool { return f(rh) }
 
 // What the browser sealed, the host relays: only a document the browser wrote runs, exactly.
 func TestOperationDocument(t *testing.T) {
@@ -583,50 +433,42 @@ func TestOperationSealHidesArguments(t *testing.T) {
 	}
 }
 
-// The host can neither make a reply nor move one to another request, another sending of it, or
-// another browser.
+// The host can neither make a reply nor move one to another request.
 func TestSealedReplySignature(t *testing.T) {
 	o := newOpFixture(t)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	reqA, reqB := o.seal(t, o.createDoc("A", "/")), o.seal(t, o.createDoc("B", "/"))
-	to := ReplyTo{Device: o.h.dev.id, Counter: 7}
 	ok := []byte(`{"key":"A","state":"succeeded"}`)
 	sealed, _ := testSecret.SealReply(o.b, reqA, ok)
-	msg, _ := SealedReplyMessage(o.b, reqA, to, sealed)
+	msg, _ := SealedReplyMessage(o.b, reqA, sealed)
 	sig := ed25519.Sign(priv, msg)
-	if !VerifySealedReply(pub, o.b, reqA, to, sealed, sig) {
+	if !VerifySealedReply(pub, o.b, reqA, sealed, sig) {
 		t.Fatal("the machine's reply refused")
 	}
-	if VerifySealedReply(pub, o.b, reqB, to, sealed, sig) {
+	if VerifySealedReply(pub, o.b, reqB, sealed, sig) {
 		t.Fatal("a reply moved to another request verified")
 	}
 	if _, err := testSecret.OpenReply(o.b, reqB, sealed); err == nil {
 		t.Fatal("a reply moved to another request opened")
 	}
-	if VerifySealedReply(pub, o.b, reqA, ReplyTo{Device: to.Device, Counter: 8}, sealed, sig) {
-		t.Fatal("a reply verified for another counter")
-	}
-	if VerifySealedReply(pub, o.b, reqA, ReplyTo{Device: newTestDevice().id, Counter: 7}, sealed, sig) {
-		t.Fatal("a reply verified for another browser")
-	}
 	for name, other := range map[string]OpBinding{
 		"machine": {CPOrigin: o.b.CPOrigin, MachineID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9ZZ", KeyVersion: o.b.KeyVersion, Epoch: o.b.Epoch},
 		"epoch":   {CPOrigin: o.b.CPOrigin, MachineID: o.b.MachineID, KeyVersion: o.b.KeyVersion, Epoch: o.b.Epoch + 1},
 	} {
-		if VerifySealedReply(pub, other, reqA, to, sealed, sig) {
+		if VerifySealedReply(pub, other, reqA, sealed, sig) {
 			t.Fatalf("a reply verified under another %s", name)
 		}
 	}
 	// A failure the host made and signed with its own key.
 	_, hostKey, _ := ed25519.GenerateKey(rand.Reader)
 	fail, _ := testSecret.SealReply(o.b, reqA, []byte(`{"key":"A","state":"failed"}`))
-	fmsg, _ := SealedReplyMessage(o.b, reqA, to, fail)
-	if VerifySealedReply(pub, o.b, reqA, to, fail, ed25519.Sign(hostKey, fmsg)) {
+	fmsg, _ := SealedReplyMessage(o.b, reqA, fail)
+	if VerifySealedReply(pub, o.b, reqA, fail, ed25519.Sign(hostKey, fmsg)) {
 		t.Fatal("a reply signed by another key verified")
 	}
 	flipped := append([]byte(nil), sealed...)
 	flipped[OpReplyLen-1] ^= 1
-	if VerifySealedReply(pub, o.b, reqA, to, flipped, sig) {
+	if VerifySealedReply(pub, o.b, reqA, flipped, sig) {
 		t.Fatal("an altered reply verified")
 	}
 }
@@ -690,61 +532,5 @@ func TestOperationUnpadIsStrict(t *testing.T) {
 		if _, err := unpad(p); err == nil {
 			t.Errorf("%s: opened", name)
 		}
-	}
-}
-
-// The window at its edges: the oldest value it still holds may be taken once, one older never; a
-// jump of exactly the window's width forgets every value below it.
-func TestOpCounterWindowEdges(t *testing.T) {
-	w, ok := OpCounter{}.Take(100)
-	if !ok {
-		t.Fatal("first")
-	}
-	if _, ok := w.Take(100 - OpCounterWindow); ok {
-		t.Fatal("a value one past the window taken")
-	}
-	w2, ok := w.Take(100 - OpCounterWindow + 1)
-	if !ok {
-		t.Fatal("the oldest value in the window refused")
-	}
-	if _, ok := w2.Take(100 - OpCounterWindow + 1); ok {
-		t.Fatal("the oldest value taken twice")
-	}
-	w3, ok := w2.Take(100 + OpCounterWindow)
-	if !ok || w3.Window != 1 {
-		t.Fatalf("a jump of the window's width: %+v %v", w3, ok)
-	}
-	if _, ok := w3.Take(100); ok {
-		t.Fatal("a value the jump left behind taken")
-	}
-	w4, ok := w3.Take(101)
-	if !ok || w4.Max != 100+OpCounterWindow {
-		t.Fatalf("the newest value below the max: %+v %v", w4, ok)
-	}
-	if _, ok := w4.Take(0); ok {
-		t.Fatal("zero taken")
-	}
-	top, ok := OpCounter{}.Take(1<<64 - 1)
-	if !ok {
-		t.Fatal("the largest counter")
-	}
-	if _, ok := top.Take(1<<64 - 1); ok {
-		t.Fatal("the largest counter taken twice")
-	}
-}
-
-// A grant of a share runs only on a session that carries sharing, which no production session
-// does until guests can prove who they are.
-func TestShareGrantNeedsSharing(t *testing.T) {
-	o := newOpFixture(t)
-	doc := `{"key":"K","kind":"share.grant","target":{"kind":"terminal","id":"trm_01ARZ3NDEKTSV4RRFFQ69G5FAV"},"args":{}}`
-	if _, err := o.send(t, doc); err != nil {
-		t.Fatalf("on a sharing session: %v", err)
-	}
-	s := *o.h.v.session
-	s.Sharing = false
-	o.h.v.SetSession(s)
-	if _, err := o.send(t, doc); reasonOf(err) != string(ReasonScope) {
-		t.Fatalf("without sharing: %v", err)
 	}
 }

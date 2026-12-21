@@ -338,7 +338,6 @@ test('the full set: 1-9 go to a workspace; Escape then gives the keys back only 
 });
 
 test(`a view-only guest's terminal enters pane mode, and the status carries the share's mark (it is named like the user's own "shell" on "alpha")`, async ({ page }) => {
-  test.fixme(true, 'guests are refused until sharing works with browser keys');
   await page.setViewportSize({ width: 1440, height: 900 });
   const t0 = Date.now();
   await openAsViewer(page);

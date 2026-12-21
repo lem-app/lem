@@ -20,14 +20,7 @@ describe('ResourceConnection: signaling lost', () => {
 
   const live = async () => {
     const s = await connected(base);
-    s.signal(base.cid, {
-      type: 'connection.offer',
-      cid: base.cid,
-      sdp: base.offer_sdp,
-      hp: base.proof,
-      rs: base.roster_seq,
-      rh: base.roster_head,
-    });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });
@@ -175,14 +168,7 @@ describe('ResourceConnection: signaling lost, over the cap and refused', () => {
 
   const live = async () => {
     const s = await connected(base);
-    s.signal(base.cid, {
-      type: 'connection.offer',
-      cid: base.cid,
-      sdp: base.offer_sdp,
-      hp: base.proof,
-      rs: base.roster_seq,
-      rh: base.roster_head,
-    });
+    s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
     await flush();
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     s.frame({ v: 1, t: 'state', cid: base.cid, s: 'open', path: 'direct' });

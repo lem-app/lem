@@ -10,7 +10,6 @@ import (
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
-	"encoding/binary"
 )
 
 // A browser's request for its machine's secret and the machine's answer, from the standard
@@ -26,15 +25,9 @@ type secretCase struct {
 	KeyVersion uint32 `json:"key_version"`
 
 	// The browser's one-time key: its scalar and uncompressed public key.
-	EphemeralD   string `json:"epk_d_hex"`
-	EPK          string `json:"epk_hex"`
-	RequestHash  string `json:"rqh_hex"`
-	DK           string `json:"dk_hex"`
-	RosterSeq    uint32 `json:"roster_seq"`
-	RosterHead   string `json:"roster_head_hex"`
-	Counter      uint64 `json:"ctr"`
-	ProofMessage string `json:"proof_message_hex"`
-	ProofSig     string `json:"proof_sig_hex"`
+	EphemeralD  string `json:"epk_d_hex"`
+	EPK         string `json:"epk_hex"`
+	RequestHash string `json:"rqh_hex"`
 
 	// The machine's one-time key, the key both derive, and the answer.
 	MachineD     string `json:"machine_epk_d_hex"`
@@ -48,12 +41,6 @@ type secretCase struct {
 	ReplySig     string `json:"reply_sig_hex"`
 
 	Refused []secretRefuse `json:"refused"`
-
-	// A request whose counter was below the machine's window: the machine's count, and its
-	// signature over "lem-secret-behind-v1" ‖ 0x00 ‖ binding ‖ epk ‖ dk ‖ u64 ctr ‖ u64 ctr_max.
-	BehindMax     uint64 `json:"behind_ctr_max"`
-	BehindMessage string `json:"behind_message_hex"`
-	BehindSig     string `json:"behind_sig_hex"`
 }
 
 type secretRefuse struct {
@@ -66,7 +53,7 @@ type secretRefuse struct {
 	Flip   int    `json:"flip"`
 }
 
-func secretVectors(dev deviceKeyCase, head [32]byte) (*secretCase, error) {
+func secretVectors() (*secretCase, error) {
 	km := seedOf("lem test vectors: machine secret")
 	const epoch = 3
 	binding := cat(str16(cpOrigin), str16(machineID), u32(1))
@@ -77,12 +64,6 @@ func secretVectors(dev deviceKeyCase, head [32]byte) (*secretCase, error) {
 	}
 	epk := browser.PublicKey().Bytes()
 	rqh := sha256.Sum256(cat(dTag("lem-secret-request-v1"), epk))
-	const ctr = 9
-	pmsg := cat(dTag("lem-secret-request-v1"), binding, epk, dev.dk[:], u32(0), head[:], binary.BigEndian.AppendUint64(nil, ctr))
-	psig, err := p1363(dev.priv, pmsg)
-	if err != nil {
-		return nil, err
-	}
 
 	machine, err := ecdh.P256().NewPrivateKey(seedOf("lem test vectors: secret machine key"))
 	if err != nil {
@@ -112,29 +93,23 @@ func secretVectors(dev deviceKeyCase, head [32]byte) (*secretCase, error) {
 	}
 	replyMsg := func(e uint32, s []byte) []byte {
 		sh := sha256.Sum256(s)
-		return cat(dTag("lem-secret-reply-v1"), binding, u32(e), epk, dev.dk[:], binary.BigEndian.AppendUint64(nil, ctr), sh[:])
+		return cat(dTag("lem-secret-reply-v2"), binding, u32(e), epk, sh[:])
 	}
 	rmsg := replyMsg(epoch, sealed)
 	rsig := ed25519.Sign(deviceKey.priv, rmsg)
-
-	const behind = 900
-	bmsg := cat(dTag("lem-secret-behind-v1"), binding, epk, dev.dk[:], binary.BigEndian.AppendUint64(nil, ctr), binary.BigEndian.AppendUint64(nil, behind))
-	bsig := ed25519.Sign(deviceKey.priv, bmsg)
 
 	asOlder, err := sealWith(u32(epoch - 1))
 	if err != nil {
 		return nil, err
 	}
 	return &secretCase{
-		Note: "rqh = SHA-256(\"lem-secret-request-v1\" ‖ 0x00 ‖ epk); proof message = \"lem-secret-request-v1\" ‖ 0x00 ‖ binding ‖ epk ‖ dk ‖ u32 roster_seq ‖ roster head ‖ u64 ctr, " +
+		Note: "rqh = SHA-256(\"lem-secret-request-v1\" ‖ 0x00 ‖ epk), which the permit binds; " +
 			"binding = str16 cp_origin ‖ str16 machine_id ‖ u32 key_version. key = HKDF-SHA-256(ECDH(browser, machine one-time), no salt, \"lem-secret-v1\" ‖ 0x00 ‖ binding ‖ epk ‖ machine_epk, 32). " +
-			"sealed = machine_epk ‖ nonce ‖ AES-256-GCM(km), associated data u32 epoch. reply message = \"lem-secret-reply-v1\" ‖ 0x00 ‖ binding ‖ u32 epoch ‖ epk ‖ dk ‖ u64 ctr ‖ SHA-256(sealed), signed Ed25519 by the machine.",
+			"sealed = machine_epk ‖ nonce ‖ AES-256-GCM(km), associated data u32 epoch. reply message = \"lem-secret-reply-v2\" ‖ 0x00 ‖ binding ‖ u32 epoch ‖ epk ‖ SHA-256(sealed), signed Ed25519 by the machine.",
 		KM: hx(km), Epoch: epoch, CPOrigin: cpOrigin, MachineID: machineID, KeyVersion: 1,
-		EphemeralD: hx(browser.Bytes()), EPK: hx(epk), RequestHash: hx(rqh[:]), DK: hx(dev.dk[:]), RosterSeq: 0, RosterHead: hx(head[:]),
-		Counter: ctr, ProofMessage: hx(pmsg), ProofSig: hx(psig),
+		EphemeralD: hx(browser.Bytes()), EPK: hx(epk), RequestHash: hx(rqh[:]),
 		MachineD: hx(machine.Bytes()), MachineEPK: hx(mepk), Info: hx(info), Key: hx(key), Nonce: hx(nonce), Sealed: b64(sealed),
 		ReplyMessage: hx(rmsg), MachinePub: deviceKey.Pub, ReplySig: hx(rsig),
-		BehindMax: behind, BehindMessage: hx(bmsg), BehindSig: hx(bsig),
 		Refused: []secretRefuse{
 			{ID: "sealed-bit", Note: "any changed byte of the ciphertext", Flip: 100},
 			{ID: "machine-key-bit", Note: "the machine's one-time key is in the derivation", Flip: 10},

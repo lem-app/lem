@@ -65,12 +65,12 @@ export default defineConfig({
     {
       name: 'chromium',
       // mobile drives touch through CDP, so Chromium only.
-      testMatch: /(baseline|browsers|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|sharing-apps|frame-site|own-tabs)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|mobile|admin|sharing|sharing-apps|frame-site|own-tabs)\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } },
     },
     {
       name: 'firefox',
-      testMatch: /(baseline|browsers|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps|own-tabs)\.spec\.ts$/,
+      testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps|own-tabs)\.spec\.ts$/,
       use: {
         ...devices['Desktop Firefox'],
         // Playwright's Firefox cannot be made to trust the run's CA.
@@ -78,7 +78,7 @@ export default defineConfig({
         launchOptions: { firefoxUserPrefs: firefoxPrefs },
       },
     },
-    { name: 'webkit', testMatch: /(baseline|browsers|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
+    { name: 'webkit', testMatch: /(baseline|hostile|signout|signin|signup|long|restart|relay|nat|workspace|frame-site|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Safari'] } },
     // Frames same-site with the dashboard (the self-host minimum): the suites
     // whose storage paths or gates differ by layout.
     { name: 'samesite', testMatch: /(frame-site|hostile|signout|sharing-apps|own-tabs)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], launchOptions: { args: chromiumArgs } } },
