@@ -14,6 +14,7 @@ import {
   ROSTER_LOCK,
   RosterNotStored,
   SIG,
+  StepUpNeeded,
   signP1363,
   WRITE_TRIES,
   type RosterAck,
@@ -31,6 +32,7 @@ import {
   must,
   newBox,
   newPub,
+  slotOf,
   toHex,
 } from '@/test-device';
 
@@ -431,16 +433,26 @@ describe('Device: removing a browser', () => {
 
   describe('a removal is not done until the machines have it', () => {
     const ed = { name: 'Ed25519' } as const;
-    const machine = async (id: string, hostname: string) => {
+    const machine = async (id: string, hostname: string, root: Uint8Array) => {
       const k = (await crypto.subtle.generateKey(ed, true, ['sign', 'verify'])) as CryptoKeyPair;
       const pub = new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey));
-      const sign = async (rs: number, rh: Uint8Array, as = id, kv = 1): Promise<RosterAck> => ({
+      const sign = async (
+        rs: number,
+        rh: Uint8Array,
+        as = id,
+        kv = 1,
+        pn = 0,
+        under = root,
+      ): Promise<RosterAck> => ({
         machine_id: as,
         rs,
         rh: encodeBase64Url(rh),
         kv,
+        pn,
         sig: encodeBase64Url(
-          new Uint8Array(await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(as, kv, rs, rh))),
+          new Uint8Array(
+            await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(as, kv, pn, under, rs, rh)),
+          ),
         ),
       });
       return { id, pin: { pub: encodeBase64Url(pub), key_version: 1, hostname }, sign };
@@ -448,8 +460,8 @@ describe('Device: removing a browser', () => {
     // a, b and two machines a pinned; the courier answers for the machines it reaches.
     const world = async (reached: Set<string>) => {
       const acc = await account();
-      const m1 = await machine('m_1', 'atlas');
-      const m2 = await machine('m_2', 'borealis');
+      const m1 = await machine('m_1', 'atlas', acc.aid.root);
+      const m2 = await machine('m_2', 'borealis', acc.aid.root);
       for (const m of [m1, m2]) await acc.a.setPin(m.id, m.pin);
       const delivered: string[] = [];
       acc.a.useCourier({
@@ -505,6 +517,25 @@ describe('Device: removing a browser', () => {
       // The real one, at last.
       expect(await w.a.takeAck(await w.m1.sign(after.seq, after.head))).toBe(true);
       expect(await status(w.a)).toEqual({ atlas: true, borealis: false });
+    });
+
+    it('an acknowledgement from before lem approve --replace, replayed, says nothing of the roster held since', async () => {
+      const w = await world(new Set());
+      await w.a.removeBrowser(w.bid.dk);
+      const after = await w.a.current();
+      const old = await w.m1.sign(after.seq, after.head);
+      expect(await w.a.takeAck(old)).toBe(true);
+      expect(await status(w.a)).toEqual({ atlas: true, borealis: false });
+      // Replaced onto another roster from the same start: its first word since.
+      expect(await w.a.takeAck(await w.m1.sign(after.seq, await sha256(after.head), 'm_1', 1, 1))).toBe(true);
+      expect(await status(w.a)).toEqual({ atlas: false, borealis: false });
+      // The host serves the old one again.
+      expect(await w.a.takeAck(old)).toBe(true);
+      expect(await status(w.a)).toEqual({ atlas: false, borealis: false });
+      // Its count is signed, and so is the root.
+      expect(await w.a.takeAck({ ...old, pn: 2 })).toBe(false);
+      const elsewhere = crypto.getRandomValues(new Uint8Array(32));
+      expect(await w.a.takeAck(await w.m1.sign(after.seq, after.head, 'm_1', 1, 3, elsewhere))).toBe(false);
     });
 
     it('a later removal needs confirming again', async () => {
@@ -680,6 +711,23 @@ describe('Device: the account roster is judged from this browser own chain', () 
     expect((await a.current()).seq).toBe(1);
   });
 
+  it('forget while the account roster is foreign: nothing deleted, said so, and it works once the roster is back', async () => {
+    // Both with another member, and as the last one, where nothing else would stop the delete.
+    for (const last of [false, true]) {
+      const { a, slot, bid } = await account();
+      if (last) await a.removeBrowser(bid.dk);
+      const seq = (await a.current()).seq;
+      const real = [...slot.entries];
+      slot.entries = await forgedRoster((await a.current()).root);
+      expect(await a.sync()).toBe('foreign');
+      expect((await a.forget(0)).out).toBe('failed');
+      expect((await a.current()).seq).toBe(seq);
+      slot.entries = real;
+      expect(await a.sync()).toBe('ok');
+      expect((await a.forget(0)).out).toBe(last ? 'kept' : 'removed');
+    }
+  });
+
   it('two browsers writing at once: both entries are stored, one after the other, and neither is lost', async () => {
     const { a, b, slot } = await account();
     const [x, y] = [await newPub(), await newPub()];
@@ -740,5 +788,75 @@ describe('Device: the account roster is judged from this browser own chain', () 
     const st = must(await a.removal());
     expect(st.fingerprint).toBeNull();
     expect(st.machines.find((m) => m.machineId === 'm_0')).toMatchObject({ confirmed: false, other: false });
+  });
+
+  it('a slot holding a chain no browser of the account continues: restored, after a fresh sign-in, and the other browser follows', async () => {
+    const { a, b, slot } = await account();
+    slot.entries = await forgedRoster((await a.current()).root);
+    expect(await a.sync()).toBe('foreign');
+    expect(await a.canRestore()).toBe(true);
+    await expect(a.restore()).rejects.toBeInstanceOf(StepUpNeeded);
+    expect(a.rosterState()).toBe('foreign');
+    slot.fresh = true;
+    expect(await a.restore()).toBe('ok');
+    expect(slot.entries).toEqual((await a.current()).entries);
+    expect(await b.sync()).toBe('ok');
+    expect(await a.canRestore()).toBe(false);
+  });
+
+  it('an empty slot under a chain that starts at a checkpoint: restored the same way', async () => {
+    const { a, bid, slot } = await account();
+    await a.removeBrowser(bid.dk);
+    for (let i = 1; i <= 70; i++)
+      await a.pinMachine(`m_${i}`, {
+        pub: encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+        key_version: 1,
+        hostname: `h${i}`,
+      });
+    const id = await a.current();
+    expect(parseEntry(must(id.entries[0])).seq).toBeGreaterThan(0);
+    slot.entries = [];
+    expect(await a.sync()).toBe('foreign');
+    slot.fresh = true;
+    expect(await a.restore()).toBe('ok');
+    expect(slot.entries).toEqual(id.entries);
+  });
+
+  it('a browser never linked offers no restore: the slot is not its to write', async () => {
+    const slot = slotOf();
+    const lone = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null, slot });
+    const id = await lone.identity();
+    slot.entries = await forgedRoster(id.root);
+    slot.fresh = true;
+    await lone.sync();
+    expect(await lone.canRestore()).toBe(false);
+    await lone.restore();
+    expect(slot.entries).not.toEqual(id.entries);
+  });
+
+  it('a removal retried after a lost race costs one signature, not a box per member: measured', async () => {
+    const { a, aStore, bid, slot } = await account();
+    for (let i = 0; i < 6; i++) await a.addBrowser(await newPub(), await newBox());
+    let puts = 0;
+    let first = 0;
+    let last = 0;
+    const timed: RosterSlot = {
+      roster: () => slot.roster(),
+      putRoster: (v, e) => {
+        const now = performance.now();
+        if (puts === 0) first = now;
+        last = now;
+        puts++;
+        // Every try but the last is lost to another write.
+        return puts < WRITE_TRIES
+          ? Promise.resolve({ kind: 'conflict', version: v, entries: [] })
+          : slot.putRoster(v, e);
+      },
+    };
+    const d = new Device('u_1', aStore, { suffix: 'u.lem.test', locks: null, slot: timed });
+    await d.removeBrowser(bid.dk);
+    const perTry = (last - first) / (WRITE_TRIES - 1);
+    console.info(`a removal's retry, 8 members, in process: ${perTry.toFixed(1)} ms`);
+    expect(puts).toBe(WRITE_TRIES);
   });
 });

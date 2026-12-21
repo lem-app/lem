@@ -70,7 +70,7 @@ export interface Api {
   putWorkspace(userId: string, revision: number, state: WorkspaceState): Promise<WorkspacePut>;
   roster(): Promise<RosterResponse>;
   // Written only over version: a conflict returns what is stored instead.
-  putRoster(version: number, entries: string[]): Promise<RosterPut>;
+  putRoster(version: number, entries: string[], replace?: boolean): Promise<RosterPut>;
 
   // With sharing off every one of these is the uniform not_found an unknown path gets.
 
@@ -335,7 +335,7 @@ export class HttpApi implements Api {
     return must(await this.call('GET', '/v1/roster', 'roster.response', 200));
   }
 
-  async putRoster(version: number, entries: string[]): Promise<RosterPut> {
+  async putRoster(version: number, entries: string[], replace = false): Promise<RosterPut> {
     const res = await this.fetch('/v1/roster', {
       method: 'PUT',
       credentials: 'same-origin',
@@ -344,7 +344,7 @@ export class HttpApi implements Api {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       }),
-      body: encodeHttp('roster.put.request', { version, entries }),
+      body: encodeHttp('roster.put.request', { version, entries, ...(replace ? { replace } : {}) }),
     });
     const text = await res.text();
     if (text.length > MAX_BODY) throw new Error('response too large');

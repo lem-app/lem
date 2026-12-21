@@ -11,6 +11,7 @@ import type { LinkEnrol } from '@/device/link';
 import { entryJson, entryMessage, verifyRoster } from '@/device/roster';
 import { boxesFor, boxPublic, newAccountKey, newBoxKey } from '@/device/account';
 import type { TabJwk } from '@/api/types';
+import { ProblemError } from '@/api/client';
 import { Device, signP1363, type RosterAck } from '@/device/device';
 import { MemoryDeviceStore } from '@/device/store';
 
@@ -347,7 +348,18 @@ export function slotOf() {
         ...(s.entries.length > 0 ? { entries: [...s.entries] } : {}),
         ...(s.acks.length > 0 ? { acks: [...s.acks] } : {}),
       }),
-    putRoster: (v: number, e: string[]) => {
+    // Whether the session signed in again recently: a replace asks it.
+    fresh: false,
+    putRoster: (v: number, e: string[], replace = false) => {
+      if (replace && !s.fresh)
+        return Promise.reject(
+          new ProblemError({
+            type: 'about:blank',
+            title: 'Recent sign-in required',
+            status: 401,
+            code: 'reauth_required',
+          }),
+        );
       if (v !== s.version)
         return Promise.resolve({ kind: 'conflict' as const, version: s.version, entries: [...s.entries] });
       s.version++;

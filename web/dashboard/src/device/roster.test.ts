@@ -23,6 +23,7 @@ import {
   type RosterHead,
 } from './roster';
 import { deviceVectors, fromHex, toHex } from '@/test-device';
+import { rosterAckMessage } from './codec';
 
 const R = deviceVectors.roster;
 
@@ -135,6 +136,16 @@ const V = JSON.parse(
     epoch_after: number;
   }[];
   refused: { id: string; note: string; after: number; entry_json: string }[];
+  ack: {
+    machine_id: string;
+    kv: number;
+    pn: number;
+    rs: number;
+    rh_hex: string;
+    machine_pub_hex: string;
+    message_hex: string;
+    sig_hex: string;
+  };
 };
 
 async function boxPair(m: Member): Promise<CryptoKeyPair | undefined> {
@@ -272,4 +283,24 @@ describe('the roster corpus, judged as the engine judges it', () => {
       expect(taken).toBe(c.ok);
     });
   }
+});
+
+describe("a machine's acknowledgement, as the vectors have it", () => {
+  it('M_ack byte for byte, and the signature verifies only over its own root and count', async () => {
+    const a = V.ack;
+    const root = fromHex(V.root_hex);
+    const m = rosterAckMessage(a.machine_id, a.kv, a.pn, root, a.rs, fromHex(a.rh_hex));
+    expect(toHex(m)).toBe(a.message_hex);
+    const key = await crypto.subtle.importKey('raw', fromHex(a.machine_pub_hex), { name: 'Ed25519' }, false, [
+      'verify',
+    ]);
+    const ok = (msg: Uint8Array) => crypto.subtle.verify({ name: 'Ed25519' }, key, fromHex(a.sig_hex), msg);
+    expect(await ok(m)).toBe(true);
+    const other = Uint8Array.from(root);
+    other[0] = (other[0] ?? 0) ^ 1;
+    expect(await ok(rosterAckMessage(a.machine_id, a.kv, a.pn, other, a.rs, fromHex(a.rh_hex)))).toBe(false);
+    expect(await ok(rosterAckMessage(a.machine_id, a.kv, a.pn - 1, root, a.rs, fromHex(a.rh_hex)))).toBe(
+      false,
+    );
+  });
 });

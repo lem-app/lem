@@ -32,13 +32,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type {
-  BrowserRow,
-  Device,
-  MachineConfirmation,
-  RemovalStatus,
-  RosterNotice,
-  RosterState,
+import { stepUpUrl } from '@/api/client';
+import {
+  StepUpNeeded,
+  type BrowserRow,
+  type Device,
+  type MachineConfirmation,
+  type RemovalStatus,
+  type RosterNotice,
+  type RosterState,
 } from '@/device/device';
 import { cn, since } from '@/lib/utils';
 
@@ -72,6 +74,9 @@ export const ROSTER_COPY = {
   gap: "This browser's list of browsers is too old to check against your account's.",
   foreign:
     "Your account's list of browsers does not continue this browser's, so this browser takes nothing from it and changes neither.",
+  restore: 'Restore your list of browsers',
+  restoring: 'Restoring',
+  restoreFailed: 'Not restored. Try again.',
 } as const;
 
 export interface RosterView {
@@ -564,6 +569,61 @@ export function NoticeLine({ n }: { n: RosterNotice }) {
   );
 }
 
+// Set before the fresh sign-in a restore asks for, so the restore goes on when the page is back
+// and only then: a link cannot start one.
+const RESTORE_MARK = 'lem.roster.restore';
+
+// The one action of a browser whose account list is not its own: put its own back. Shown only to a
+// browser that holds something of the account's; a fresh sign-in first, then the write.
+function RestoreRoster({ device }: { device: Device }) {
+  const [can, setCan] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const run = useCallback(async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await device.restore();
+    } catch (e) {
+      if (e instanceof StepUpNeeded) {
+        sessionStorage.setItem(RESTORE_MARK, '1');
+        location.assign(stepUpUrl(location.pathname + location.search));
+        return;
+      }
+      setFailed(true);
+    }
+    setBusy(false);
+  }, [device]);
+  useEffect(() => {
+    let live = true;
+    void device.canRestore().then((ok) => {
+      if (!live) return;
+      setCan(ok);
+      if (ok && sessionStorage.getItem(RESTORE_MARK) !== null) {
+        sessionStorage.removeItem(RESTORE_MARK);
+        void run();
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [device, run]);
+  if (!can) return null;
+  return (
+    <>
+      {failed && <p role="status">{ROSTER_COPY.restoreFailed}</p>}
+      <Button size="xs" variant="outline" disabled={busy} onClick={() => void run()}>
+        {busy ? (
+          <CircleNotchIcon className="animate-spin" aria-hidden="true" />
+        ) : (
+          <ArrowClockwiseIcon aria-hidden="true" />
+        )}
+        {busy ? ROSTER_COPY.restoring : ROSTER_COPY.restore}
+      </Button>
+    </>
+  );
+}
+
 // Above every page: what another browser of the account changed since this one last looked, and
 // this browser's own standing when it is not on the roster or the roster went two ways.
 export function RosterBanner() {
@@ -585,7 +645,10 @@ export function RosterBanner() {
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <p className="min-w-48 flex-1">{ROSTER_COPY[state]}</p>
-          {state !== 'fork' && (
+          {state === 'foreign' && <RestoreRoster device={device} />}
+          {/* Forgetting deletes nothing while the account's list cannot be read as this
+              browser's: offered only to a browser removed. */}
+          {state === 'removed' && (
             <Button size="xs" variant="outline" onClick={() => setForgetting(true)}>
               <SignOutIcon aria-hidden="true" />
               {ROSTER_COPY.forget}

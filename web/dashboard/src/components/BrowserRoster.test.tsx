@@ -8,7 +8,7 @@ import { rosterAckMessage } from '@/device/codec';
 import { LemContext, type Lem } from '@/app-context';
 import type { Device } from '@/device/device';
 import { verifyRoster } from '@/device/roster';
-import { account, branch, newBox, newPub } from '@/test-device';
+import { account, branch, forgedRoster, newBox, newPub } from '@/test-device';
 import { BrowserList, ROSTER_COPY, RosterBanner } from './BrowserRoster';
 
 afterEach(cleanup);
@@ -64,12 +64,17 @@ describe('Settings: a removal the machines have not all confirmed', () => {
         const k = keys.get(id);
         if (!reach.has(id) || k === undefined) return;
         const at = await a.current();
-        const sig = await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(id, 1, at.seq, at.head));
+        const sig = await crypto.subtle.sign(
+          ed,
+          k.privateKey,
+          rosterAckMessage(id, 1, 0, at.root, at.seq, at.head),
+        );
         await a.takeAck({
           machine_id: id,
           rs: at.seq,
           rh: encodeBase64Url(at.head),
           kv: 1,
+          pn: 0,
           sig: encodeBase64Url(new Uint8Array(sig)),
         });
       },
@@ -126,12 +131,14 @@ describe('Settings: a machine the host gave a rival roster', () => {
     }
     const ack = async (id: string, seq: number, head: Uint8Array) => {
       const k = keys.get(id) as CryptoKeyPair;
-      const sig = await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(id, 1, seq, head));
+      const { root } = await a.current();
+      const sig = await crypto.subtle.sign(ed, k.privateKey, rosterAckMessage(id, 1, 0, root, seq, head));
       return {
         machine_id: id,
         rs: seq,
         rh: encodeBase64Url(head),
         kv: 1,
+        pn: 0,
         sig: encodeBase64Url(new Uint8Array(sig)),
       };
     };
@@ -203,6 +210,48 @@ describe('the roster banner', () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Sign out and forget' }),
     );
     await waitFor(() => expect(signOut).toHaveBeenCalled());
+  });
+});
+
+describe('a list of browsers the account never wrote', () => {
+  it('one action, restore: a fresh sign-in first, then it goes on by itself, and nothing to forget', async () => {
+    const { a, b, slot } = await account();
+    slot.entries = await forgedRoster((await a.current()).root);
+    expect(await a.sync()).toBe('foreign');
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, pathname: '/settings', search: '', assign });
+    try {
+      withLem(a, <RosterBanner />);
+      const state = await screen.findByTestId('roster-state');
+      expect(state.textContent).toContain(ROSTER_COPY.foreign);
+      expect(within(state).queryByRole('button', { name: ROSTER_COPY.forget })).toBeNull();
+      fireEvent.click(await within(state).findByRole('button', { name: ROSTER_COPY.restore }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/auth/step-up?return_to=%2Fsettings'));
+      expect(slot.entries).not.toEqual((await a.current()).entries);
+      // Back from the sign-in: the page loads again and the restore goes on.
+      cleanup();
+      slot.fresh = true;
+      withLem(a, <RosterBanner />);
+      const mine = (await a.current()).entries;
+      await waitFor(() => expect(slot.entries).toEqual(mine));
+      await waitFor(() => expect(a.rosterState()).toBe('ok'));
+      await waitFor(() => expect(screen.queryByTestId('roster-state')).toBeNull());
+      expect(await b.sync()).toBe('ok');
+    } finally {
+      vi.unstubAllGlobals();
+      sessionStorage.clear();
+    }
+  });
+
+  it('a link alone starts no restore', async () => {
+    const { a, slot } = await account();
+    slot.entries = await forgedRoster((await a.current()).root);
+    slot.fresh = true;
+    await a.sync();
+    withLem(a, <RosterBanner />);
+    const state = await screen.findByTestId('roster-state');
+    await within(state).findByRole('button', { name: ROSTER_COPY.restore });
+    expect(slot.entries).not.toEqual((await a.current()).entries);
   });
 });
 

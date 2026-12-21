@@ -182,12 +182,22 @@ export function browserName(ua: string): string {
   return os === null ? browser : `${browser} on ${os}`;
 }
 
-// M_ack: a machine's word, under its own key, on the roster head it holds.
-export function rosterAckMessage(machineId: string, kv: number, seq: number, hash: Uint8Array): Uint8Array {
+// M_ack: a machine's word, under its own key, on the roster head it holds under root, after pn
+// replacements of its roster by lem approve --replace.
+export function rosterAckMessage(
+  machineId: string,
+  kv: number,
+  pn: number,
+  root: Uint8Array,
+  seq: number,
+  hash: Uint8Array,
+): Uint8Array {
   return concat([
     encodeDomain('lem-roster-ack-v1'),
     encodeStr16(machineId),
     u32(kv),
+    u32(pn),
+    exact(root, 32, 'root'),
     u32(seq),
     exact(hash, 32, 'rh'),
   ]);

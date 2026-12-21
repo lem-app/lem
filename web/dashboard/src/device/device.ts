@@ -24,6 +24,7 @@ import {
   sha256,
   ZERO32,
 } from './codec';
+import { ProblemError } from '@/api/client';
 import { packGrant } from './delegation';
 import { tabOrigin } from '@/lib/own-tab';
 import {
@@ -256,12 +257,23 @@ function withBox(s: StoredIdentity): StoredIdentity & { box: CryptoKeyPair } {
 
 // Where the account's roster is kept between browsers: the control plane, which can withhold or
 // replay it and can forge none of it.
+// putRoster with replace stores any chain that verifies, from a session that signed in again
+// recently; it throws a ProblemError reauth_required from one that did not.
 export interface RosterSlot {
   roster(): Promise<{ version: number; entries?: string[]; acks?: RosterAck[] }>;
   putRoster(
     version: number,
     entries: string[],
+    replace?: boolean,
   ): Promise<{ kind: 'stored'; version: number } | { kind: 'conflict'; version: number; entries: string[] }>;
+}
+
+// A restore asks for a fresh sign-in first.
+export class StepUpNeeded extends Error {
+  constructor() {
+    super('a fresh sign-in is needed to restore the list of browsers');
+    this.name = 'StepUpNeeded';
+  }
 }
 
 // A machine's signed roster head (roster.ack), as the control plane relays and stores it.
@@ -270,6 +282,7 @@ export interface RosterAck {
   rs: number;
   rh: string;
   kv: number;
+  pn: number;
   sig: string;
 }
 
@@ -307,10 +320,15 @@ export type RosterState = 'ok' | 'fork' | 'gap' | 'foreign' | 'removed';
 // extends this browser's own: 'behind' carries the entries that do.
 type Relation = { kind: 'same' | 'ahead' | 'fork' | 'gap' | 'foreign' } | { kind: 'behind'; after: string[] };
 
-// How often a write reads the stored roster again after another write took its place.
-export const WRITE_TRIES = 5;
+// How often a write reads the stored roster again after another write took its place. Each try
+// is a read, a signature and a write: against a member writing once a second (its whole budget
+// at the control plane), a try is lost only when that write lands inside it, so ten tries all
+// lost is about p^10 for p the try's share of a second (about 0.2 on a slow link: 1 in 10^7).
+export const WRITE_TRIES = 10;
 
 // The stored roster kept changing under a write, which was therefore not made.
+const toHexKey = (b: Uint8Array) => encodeBase64Url(b);
+
 export class RosterNotStored extends Error {
   constructor() {
     super('Not saved: your list of browsers kept changing. Try again.');
@@ -361,7 +379,7 @@ export class Device implements ConnectionDevice {
   private forgotten = false;
   private courier: RosterCourier | null = null;
   // Each machine's latest head that verified under the key pinned for it.
-  private readonly acks = new Map<string, { rs: number; rh: Uint8Array }>();
+  private readonly acks = new Map<string, { pn: number; rs: number; rh: Uint8Array }>();
 
   constructor(
     readonly userId: string,
@@ -560,6 +578,16 @@ export class Device implements ConnectionDevice {
     return h;
   }
 
+  // The account keys this browser opens from a chain, once per head: a write's retries need them
+  // again at once.
+  private opened: { head: Uint8Array; keys: Map<number, Uint8Array> } | null = null;
+  private async keysOf(id: Identity): Promise<Map<number, Uint8Array>> {
+    if (this.opened !== null && bytesEqual(this.opened.head, id.head)) return this.opened.keys;
+    const keys = await accountKeys(id.entries, id);
+    this.opened = { head: id.head, keys };
+    return keys;
+  }
+
   // Where the account's roster is kept: set once the page has its signed-in API.
   useSlot(slot: RosterSlot): void {
     this.slot = slot;
@@ -571,9 +599,11 @@ export class Device implements ConnectionDevice {
   }
 
   // A machine's roster head, taken only when it verifies under the key this browser pinned for that
-  // machine and key version: the control plane relays acknowledgements and can make none. A
-  // machine's head only moves forward, so an older one than held is dropped: replaying one cannot
-  // take a confirmation back.
+  // machine and key version, over this browser's own root: the control plane relays
+  // acknowledgements and can make none, and one of another account's roster says nothing here. A
+  // machine's head only moves forward between replaces of its roster, and pn counts those, so an
+  // older one than held is dropped: replaying one from before cannot take a confirmation back, or
+  // stand in for what the machine holds since lem approve --replace.
   async takeAck(a: RosterAck): Promise<boolean> {
     const pin = (await this.loadPins()).get(a.machine_id);
     if (pin === undefined || pin.key_version !== a.kv) return false;
@@ -586,11 +616,15 @@ export class Device implements ConnectionDevice {
     } catch {
       return false;
     }
-    const msg = rosterAckMessage(a.machine_id, a.kv, a.rs, rh);
+    const msg = rosterAckMessage(a.machine_id, a.kv, a.pn, (await this.current()).root, a.rs, rh);
     if (!(await verifyEd25519(decodeBase64Url(pin.pub), msg, sig))) return false;
     const had = this.acks.get(a.machine_id);
-    if (had !== undefined && (had.rs > a.rs || (had.rs === a.rs && bytesEqual(had.rh, rh)))) return true;
-    this.acks.set(a.machine_id, { rs: a.rs, rh });
+    if (
+      had !== undefined &&
+      (had.pn > a.pn || (had.pn === a.pn && (had.rs > a.rs || (had.rs === a.rs && bytesEqual(had.rh, rh)))))
+    )
+      return true;
+    this.acks.set(a.machine_id, { pn: a.pn, rs: a.rs, rh });
     this.emit();
     return true;
   }
@@ -667,6 +701,50 @@ export class Device implements ConnectionDevice {
     return this.stateNow;
   }
 
+  // A browser that holds more than its own first entry, or a machine: what it holds is the
+  // account's, and nothing in the account's slot may stand in for it.
+  private async linked(id: Identity): Promise<boolean> {
+    return id.seq > 0 || (await this.loadPins()).size > 0;
+  }
+
+  // Whether this browser can put its own list back where the account's is kept.
+  async canRestore(): Promise<boolean> {
+    return this.slot !== null && this.stateNow === 'foreign' && (await this.linked(await this.current()));
+  }
+
+  // Puts this browser's chain in the account's slot over what is there, which no browser of the
+  // account continues (or nothing, where this chain starts at a checkpoint). The control plane
+  // stores it only for a session that signed in again recently. Nothing a browser or machine
+  // holds changes by it: each takes only what extends its own.
+  async restore(): Promise<RosterState> {
+    const slot = this.slot;
+    if (slot === null || !(await this.canRestore())) return this.stateNow;
+    return this.underLock(async () => {
+      for (let i = 0; i < WRITE_TRIES; i++) {
+        const got = await slot.roster();
+        const cur = await this.current();
+        const theirs = got.entries ?? [];
+        const rel = await this.relate(cur, theirs);
+        // Another browser of the account restored it meanwhile, or the host stopped serving
+        // another: the ordinary path from here.
+        if (rel.kind !== 'foreign' && theirs.length > 0) break;
+        let r;
+        try {
+          r = await slot.putRoster(got.version, cur.entries, true);
+        } catch (e) {
+          if (e instanceof ProblemError && e.problem.code === 'reauth_required') throw new StepUpNeeded();
+          throw e;
+        }
+        if (r.kind === 'conflict') continue;
+        this.stateNow = 'ok';
+        await this.judgeMembership(cur);
+        this.emit();
+        return this.stateNow;
+      }
+      return this.stateNow;
+    }).then(async (st) => (st === 'foreign' ? this.sync() : st));
+  }
+
   private setState(s: RosterState): void {
     if (this.stateNow === s) return;
     this.stateNow = s;
@@ -690,10 +768,14 @@ export class Device implements ConnectionDevice {
       const theirs = got.entries ?? [];
       const id = await this.current();
       const rel = await this.relate(id, theirs);
-      if (rel.kind === 'fork' || rel.kind === 'gap' || rel.kind === 'foreign') {
-        if (rel.kind === 'foreign' && id.seq === 0) return this.stateNow;
-        this.setState(rel.kind);
-        return rel.kind;
+      // An empty slot takes a chain only from its first entry: one kept from a checkpoint is, for
+      // what this browser can do, as if the slot held another account's.
+      const unstorable = theirs.length === 0 && id.seq > 0 && parseEntry(id.entries[0] as string).seq !== 0;
+      if (rel.kind === 'fork' || rel.kind === 'gap' || rel.kind === 'foreign' || unstorable) {
+        const kind: RosterState = unstorable ? 'foreign' : (rel.kind as RosterState);
+        if (kind === 'foreign' && !(await this.linked(id))) return this.stateNow;
+        this.setState(kind);
+        return kind;
       }
       if (rel.kind === 'behind') {
         await this.underLock(async () => {
@@ -738,7 +820,7 @@ export class Device implements ConnectionDevice {
           const got = await this.slot.roster();
           const rel = await this.relate(cur, got.entries ?? []);
           if (rel.kind === 'fork' || rel.kind === 'gap' || rel.kind === 'foreign') {
-            if (!(rel.kind === 'foreign' && cur.seq === 0)) this.setState(rel.kind);
+            if (!(rel.kind === 'foreign' && !(await this.linked(cur)))) this.setState(rel.kind);
             throw new RosterRefused(rel.kind);
           }
           if (rel.kind === 'behind') cur = await this.take(cur, rel.after);
@@ -749,7 +831,7 @@ export class Device implements ConnectionDevice {
           this.setState('removed');
           throw new RosterRefused('removed');
         }
-        const keys = await accountKeys(cur.entries, cur);
+        const keys = await this.keysOf(cur);
         const texts: string[] = [];
         const append = async (body: Omit<RosterEntry, 'sig' | 'root' | 'seq' | 'prev' | 'by'>) => {
           const text = await signEntry(cur.keys, {
@@ -802,19 +884,26 @@ export class Device implements ConnectionDevice {
   // Removes a browser: a new epoch, and a new account key boxed to every browser that stays, so
   // the removed one learns no key from here on. Refused for the last browser.
   async removeBrowser(dk: Uint8Array): Promise<Identity> {
+    // The new key and its boxes depend only on the epoch and who stays: made once and kept across
+    // tries, so a try lost to another write is redone with one signature, not a box per member.
+    let made: { key: string; a: Uint8Array; boxes: RosterEntry['boxes'] } | null = null;
     const out = await this.write(async (head) => {
       const gone = head.members.find((m) => bytesEqual(m.dk, dk));
       if (gone === undefined) throw new Error('that browser is not on the roster');
       const rest = head.members.filter((m) => m !== gone);
       if (rest.length === 0) throw new Error('the last browser stays');
-      const a = newAccountKey();
       const epoch = head.epoch + 1;
+      const key = [toHexKey(head.root), epoch, ...rest.map((m) => toHexKey(m.dk))].join(':');
+      if (made?.key !== key) {
+        const a = newAccountKey();
+        made = { key, a, boxes: await boxesFor(a, rest, head.root, epoch) };
+      }
       return {
         op: 'remove',
         devices: [{ sig: gone.sig, box: gone.box }],
         epoch,
-        boxes: await boxesFor(a, rest, head.root, epoch),
-        note: await sealNote(a, head.root, head.seq + 1, { at: Date.now() }),
+        boxes: made.boxes,
+        note: await sealNote(made.a, head.root, head.seq + 1, { at: Date.now() }),
       };
     });
     // Not done until the machines have it: each is sent the stored roster now, and answers with
@@ -929,9 +1018,9 @@ export class Device implements ConnectionDevice {
   // 'removed': the account's roster no longer lists it, and machines says which machines confirmed
   // it before the keys went. 'failed': the removal was not stored, and nothing here is deleted, so
   // the person can try again: deleting the key first would leave the browser, and the pop-out
-  // tabs it delegated to, admitted with nobody able to sign its removal from here. 'kept': the
-  // last browser, or one whose roster cannot be written (removed, or not connecting to the
-  // account's): its key is deleted and its listing stays.
+  // tabs it delegated to, admitted with nobody able to sign its removal from here; so too while
+  // the account's roster cannot be read as this browser's (foreign, a gap or a fork). 'kept': the
+  // last browser: its key is deleted and its listing stays.
   async forget(
     waitMs = FORGET_WAIT_MS,
   ): Promise<{ out: 'removed' | 'kept' | 'failed'; machines: MachineConfirmation[] }> {
@@ -940,7 +1029,10 @@ export class Device implements ConnectionDevice {
     const id = await this.current();
     const head = await this.headOf(id);
     if (!isMember(head, id.dk)) out = 'removed';
-    else if (head.members.length > 1 && this.stateNow === 'ok') {
+    // The account's roster cannot be read as this browser's, which the host alone can cause:
+    // nothing is deleted, as when the removal is not stored.
+    else if (this.stateNow !== 'ok' && this.stateNow !== 'removed') return { out: 'failed', machines };
+    else if (head.members.length > 1) {
       try {
         // Resolves only once the account's roster holds the removal.
         await this.removeBrowser(id.dk);

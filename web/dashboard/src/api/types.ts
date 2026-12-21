@@ -429,6 +429,7 @@ export interface RosterAckItem {
   rs: number;
   rh: string;
   kv: number;
+  pn: number;
   sig: string;
 }
 
