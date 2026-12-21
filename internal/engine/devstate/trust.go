@@ -49,6 +49,9 @@ type Trust struct {
 	Names    map[string]string `json:"names,omitempty"`
 	Replaced []TrustReplaced   `json:"replaced,omitempty"`
 	Forks    []TrustFork       `json:"forks,omitempty"`
+	// Each browser's operation counter, by key name. Kept through every lem approve, a replacing
+	// one too: a counter a browser used is never good again on this machine.
+	Ctr map[string]protocol.OpCounter `json:"ctr,omitempty"`
 }
 
 type trustFile struct {
@@ -60,6 +63,9 @@ type trustAlias Trust
 
 // At most this many replacements and forks are remembered, the newest.
 const maxReplaced = 32
+
+// Every browser that ever operated this machine, across replaced rosters too.
+const maxCounters = 1024
 
 func NewTrust(machineID string, roster []protocol.RosterEntry, names map[protocol.DeviceID]string) *Trust {
 	t := &Trust{Schema: trustSchema, MachineID: machineID, Roster: append([]protocol.RosterEntry(nil), roster...)}
@@ -84,10 +90,23 @@ func (t *Trust) HeadHash() string {
 
 // The replacement of prev by t, recorded in t.
 func (t *Trust) Replaces(prev *Trust, atUnixMs int64) {
+	t.KeepCounters(prev)
 	t.Replaced = append(append([]TrustReplaced(nil), prev.Replaced...),
 		TrustReplaced{At: atUnixMs, OldHead: prev.HeadHash(), NewHead: t.HeadHash()})
 	if n := len(t.Replaced); n > maxReplaced {
 		t.Replaced = t.Replaced[n-maxReplaced:]
+	}
+}
+
+// The counters prev took, taken in t too.
+func (t *Trust) KeepCounters(prev *Trust) {
+	for k, c := range prev.Ctr {
+		if t.Ctr == nil {
+			t.Ctr = map[string]protocol.OpCounter{}
+		}
+		if have, ok := t.Ctr[k]; !ok || have.Max < c.Max {
+			t.Ctr[k] = c
+		}
 	}
 }
 
@@ -115,7 +134,7 @@ func (t *Trust) Head() (protocol.RosterHead, error) {
 	if !str16(t.MachineID) {
 		return bad("bad machine_id")
 	}
-	if len(t.Replaced) > maxReplaced || len(t.Forks) > maxReplaced || len(t.Names) > protocol.MaxRosterMembers {
+	if len(t.Replaced) > maxReplaced || len(t.Forks) > maxReplaced || len(t.Names) > protocol.MaxRosterMembers || len(t.Ctr) > maxCounters {
 		return bad("names, replaced or forks out of range")
 	}
 	for _, n := range t.Names {

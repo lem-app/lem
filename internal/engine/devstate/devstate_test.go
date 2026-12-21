@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/devicetest"
 )
 
 func openTemp(t *testing.T) *Dir {
@@ -317,5 +318,69 @@ func TestNewerEnrollmentSchema(t *testing.T) {
 		if _, err := d.LoadEnrollment(); err == nil || errors.Is(err, ErrNewerSchema) {
 			t.Fatalf("%s: %v", s, err)
 		}
+	}
+}
+
+func TestMachineSecretIsMadeOnceAndKept(t *testing.T) {
+	d := openTemp(t)
+	s, err := d.MachineSecret()
+	if err != nil || s == (protocol.MachineSecret{}) {
+		t.Fatalf("%x %v", s, err)
+	}
+	fi, err := os.Stat(filepath.Join(d.Path(), SecretFile))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("secret file: %v %v", fi, err)
+	}
+	again, err := Open(d.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2, err := again.MachineSecret(); err != nil || s2 != s {
+		t.Fatal("a second read made another secret")
+	}
+	if err := d.WriteFile(SecretFile, []byte("AAAA")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.MachineSecret(); err == nil {
+		t.Fatal("a short secret was taken")
+	}
+}
+
+// A counter is taken on disk, so an engine that restarts refuses it as the one that took it did.
+func TestCounterSurvivesRestart(t *testing.T) {
+	d := openTemp(t)
+	dev := devicetest.New()
+	const m = "m_01J0000000000000000000000Z"
+	if err := d.SaveTrust(NewTrust(m, dev.Chain, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.TakeCounter(m, dev.ID, 5); !ok || err != nil {
+		t.Fatalf("first take: %v %v", ok, err)
+	}
+	restarted, err := Open(d.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := restarted.TakeCounter(m, dev.ID, 5); ok || err != nil {
+		t.Fatalf("counter 5 taken again after a restart: %v %v", ok, err)
+	}
+	if ok, err := restarted.TakeCounter(m, dev.ID, 4); !ok || err != nil {
+		t.Fatalf("counter 4, inside the window: %v %v", ok, err)
+	}
+	if ok, err := restarted.TakeCounter("m_01J0000000000000000000000Y", dev.ID, 9); ok || err == nil {
+		t.Fatal("a counter taken for another enrollment")
+	}
+	// A roster made anew keeps the counters of the browsers it had.
+	tr, err := restarted.LoadTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := NewTrust(m, devicetest.New().Chain, nil)
+	next.Replaces(tr, 1)
+	if err := restarted.SaveTrust(next); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := restarted.TakeCounter(m, dev.ID, 5); ok {
+		t.Fatal("counter 5 taken again after the roster was replaced")
 	}
 }

@@ -345,9 +345,8 @@ func TestRenameNeedsItsOwnGrant(t *testing.T) {
 	}
 }
 
-// app.rename cannot name a terminal at all: the permit grammar refuses it
-// (vector op-app-rename-on-terminal). A stopped terminal can be renamed only
-// with VerifierConfig.Named; without it, item 8 refuses it as a stop would be.
+// What a browser sealed is what runs: the host cannot turn its rename into a stop or another
+// label, and a stopped terminal can still be renamed.
 func TestRenameThroughTheVerifier(t *testing.T) {
 	parallel(t)
 	e := newEnv(t)
@@ -356,21 +355,17 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	req := func(kind, args string) []byte {
 		return []byte(fmt.Sprintf(`{"key":"K","kind":%q,"target":{"kind":"terminal","id":%q},"args":%s}`, kind, id, args))
 	}
-	rename := req("terminal.rename", renameArgs("build"))
-	stop := req("terminal.stop", `{}`)
+	rename := ve.seal(t, req("terminal.rename", renameArgs("build")))
 	for _, c := range []struct {
 		name    string
-		act     protocol.Action
-		permit  []byte // the request the permit was made for
-		request []byte // what arrives
+		request []byte // what arrives in place of the sealed rename
 	}{
-		{"a rename under a stop permit for its bytes", protocol.ActTerminalStop, rename, rename},
-		{"a stop under a rename permit for its bytes", protocol.ActTerminalRename, stop, stop},
-		{"a rename under a stop permit", protocol.ActTerminalStop, stop, rename},
-		{"a rename of another label", protocol.ActTerminalRename, rename, req("terminal.rename", renameArgs("evil"))},
+		{"a stop the host sealed", req("terminal.stop", `{}`)},
+		{"another label in the clear", req("terminal.rename", renameArgs("evil"))},
+		{"the rename with a byte changed", func() []byte { b := append([]byte(nil), rename...); b[40] ^= 1; return b }()},
 	} {
-		p := ve.permit(t, randomID(), "K", c.act, id, c.permit, 0)
-		if _, err := ve.v.VerifyOperationRequest(p, c.request); err == nil {
+		ev := ve.proof(t, rename)
+		if _, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", c.request, 0), c.request, ev); err == nil {
 			t.Fatalf("%s was accepted", c.name)
 		}
 	}
@@ -381,18 +376,11 @@ func TestRenameThroughTheVerifier(t *testing.T) {
 	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
 		t.Fatalf("stop: %+v", o)
 	}
-	p := ve.permit(t, randomID(), "K", protocol.ActTerminalRename, id, rename, 0)
-	vop, err := ve.v.VerifyOperationRequest(p, rename)
+	vop, err := ve.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", rename, 0), rename, ve.proof(t, rename))
 	if err != nil {
 		t.Fatalf("a stopped terminal's rename: %v", err)
 	}
-	wantRenamed(t, e, e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion, nil), id, "build")
-
-	strict := newVerifierWithKey(t, e, ve) // no Named
-	again := req("terminal.rename", renameArgs("again"))
-	if _, err := strict.v.VerifyOperationRequest(ve.permit(t, randomID(), "K", protocol.ActTerminalRename, id, again, 0), again); err == nil {
-		t.Fatal("without Named, a stopped terminal's rename passed item 8")
-	}
+	wantRenamed(t, e, e.m.ApplyOperation(context.Background(), vop, wire.MaxVersion), id, "build")
 }
 
 // An app.create still running holds its name (m.creating). A terminal may

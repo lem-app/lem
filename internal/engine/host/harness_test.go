@@ -239,10 +239,6 @@ func (r *fakeResources) Exists(ref protocol.Ref) bool {
 	return r.exists[ref]
 }
 
-func (r *fakeResources) Named(ref protocol.Ref) bool { return r.Exists(ref) }
-
-func (r *fakeResources) Replay(protocol.Principal, string, [32]byte, protocol.Ref) bool { return false }
-
 func (r *fakeResources) SetOrigins(suffix string, port int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -296,7 +292,7 @@ func (r *fakeResources) OpenAppStream(_ context.Context, l *protocol.ConnectionL
 	return r.up.upstream(l), nil
 }
 
-func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, _ int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
+func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOperation, _ int) wire.OperationReply {
 	r.mu.Lock()
 	r.ops = append(r.ops, op)
 	block := r.block
@@ -310,12 +306,10 @@ func (r *fakeResources) ApplyOperation(_ context.Context, op protocol.VerifiedOp
 	g := op.Grant()
 	if r.store.Revoked(g.PermitID) || g.PolicyEpoch < r.store.PolicyEpochMax() {
 		r.opsDone <- op
-		return wire.OperationResult{RequestID: requestID, Key: doc.Key, State: "failed", Error: resource.NotFound().Wire()}
+		return wire.OperationReply{Key: doc.Key, State: "failed", Error: resource.NotFound().Wire()}
 	}
-	target := &wire.Ref{Kind: "terminal", ID: trmB}
-	accepted(wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "running", Target: target})
 	r.opsDone <- op
-	return wire.OperationResult{RequestID: requestID, Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: target}
+	return wire.OperationReply{Key: doc.Key, OpID: "op_01J0000000000000000000000E", State: "succeeded", Target: &wire.Ref{Kind: "terminal", ID: trmB}}
 }
 
 func (r *fakeResources) lastTerm() *echoTerminal {
@@ -873,17 +867,18 @@ func (cp *fakeCP) connPermit(t *testing.T, fp protocol.Fingerprint, res string, 
 	return p, c.CID, c.PermitID
 }
 
-func (cp *fakeCP) opPermit(t *testing.T, doc []byte, key string, act protocol.Action, res string, mut func(*protocol.OperationClaims)) string {
+// The permit to relay the sealed request: it names the machine and the bytes, never what they ask.
+func (cp *fakeCP) opPermit(t *testing.T, request []byte, key string, mut func(*protocol.OperationClaims)) string {
 	t.Helper()
 	cp.mu.Lock()
 	epoch, kid, sk := cp.epoch, cp.kid, cp.signKey
 	cp.mu.Unlock()
-	rqh := protocol.RequestHash(doc)
+	rqh := protocol.RequestHash(request)
 	c := protocol.OperationClaims{
 		PermitClaims: protocol.PermitClaims{
 			Issuer: cp.origin, Audience: protocol.AudiencePrefix + testMachine,
 			Subject: cp.owner.Subject, Tenant: cp.owner.Tenant, PermitID: rand16(),
-			PolicyEpoch: epoch, KeyVersion: 1, Resource: res, Action: act, Version: 1,
+			PolicyEpoch: epoch, KeyVersion: 1, Resource: testMachine, Action: protocol.ActMachineOperate, Version: 1,
 		},
 		OpKey: key, RequestHash: protocol.EncodeBase64URL(rqh[:]),
 	}
@@ -936,6 +931,7 @@ type harness struct {
 	key    *devstate.DeviceKey
 	dev    *devicetest.Device // the owner's browser, approved on the machine unless noRoster
 	second *devicetest.Device // with twoBrowsers
+	ctr    atomic.Uint64      // the owner's browser's operation counter
 	engine *Engine
 	stop   func()
 

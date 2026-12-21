@@ -84,6 +84,8 @@ type Engine struct {
 	log      *log.Logger
 	verifier *protocol.PermitVerifier
 	roster   *pinnedRoster
+	// K_m: seals the replies to operations.
+	secret protocol.MachineSecret
 
 	mu         sync.Mutex
 	enr        devstate.Enrollment
@@ -145,6 +147,10 @@ func New(cfg Config) (*Engine, error) {
 		cfg.Logger.Print(display.Sprintf(format, args...))
 	}, cfg.WallClock)
 	roster.refresh()
+	secret, err := cfg.Dir.MachineSecret()
+	if err != nil {
+		return nil, err
+	}
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin:   e.CPOrigin,
 		MachineID:  e.MachineID,
@@ -152,10 +158,10 @@ func New(cfg Config) (*Engine, error) {
 		Owner:      e.Principal(),
 		Policy:     cfg.Policy,
 		Resources:  cfg.Resources.Exists,
-		Named:      cfg.Resources.Named,
-		Replay:     cfg.Resources.Replay,
 		Shares:     sharesOf(cfg.Resources),
 		Devices:    roster,
+		Secret:     secret,
+		Counters:   roster,
 		Clock:      cfg.Clock,
 	})
 	if err != nil {
@@ -170,6 +176,7 @@ func New(cfg Config) (*Engine, error) {
 	}
 	return &Engine{
 		cfg:       cfg,
+		secret:    secret,
 		log:       cfg.Logger,
 		verifier:  v,
 		roster:    roster,

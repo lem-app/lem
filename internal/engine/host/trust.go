@@ -86,6 +86,17 @@ func (p *pinnedRoster) keep(all []protocol.RosterEntry) error {
 	return nil
 }
 
+// A counter is taken on disk, under the roster's lock, before the operation it came with runs:
+// a restart, or lem approve writing the file meanwhile, gives none back.
+func (p *pinnedRoster) TakeCounter(d protocol.DeviceID, c uint64) bool {
+	ok, err := p.dir.TakeCounter(p.machineID, d, c)
+	if err != nil {
+		p.logf("operation: the counter of %s could not be kept, so the operation does not run: %v", d.Fingerprint(), err)
+		return false
+	}
+	return ok
+}
+
 // Only a member's verified signature gets here, so this is a member's word that a second
 // roster exists. Recorded for lem status; the connection is refused either way.
 func (p *pinnedRoster) RosterFork(seq uint32, theirs [32]byte, by protocol.DeviceID) {

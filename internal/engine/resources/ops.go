@@ -19,29 +19,19 @@ import (
 )
 
 type Outcome struct {
-	Key    string
-	OpID   string
-	State  resource.OpState
-	Target *resource.Ref
-	Error  *resource.Error
-	Sealed string
+	Key       string
+	OpID      string
+	State     resource.OpState
+	Target    *resource.Ref
+	Error     *resource.Error
+	Discovery *wire.AppDiscovery
 }
 
-func (o Outcome) Result(requestID string) wire.OperationResult {
-	r := wire.OperationResult{RequestID: requestID, Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire(),
-		Sealed: o.Sealed}
+// What the browser that asked reads once the reply is opened.
+func (o Outcome) Reply() wire.OperationReply {
+	r := wire.OperationReply{Key: o.Key, OpID: o.OpID, State: string(o.State), Error: o.Error.Wire(), Discovery: o.Discovery}
 	if o.Target != nil {
 		r.Target = &wire.Ref{Kind: string(o.Target.Kind), ID: o.Target.ID}
-	}
-	return r
-}
-
-// The reason is for the control plane's audit, never relayed.
-func RefusedResult(requestID string, err error) wire.OperationResult {
-	r := wire.OperationResult{RequestID: requestID, State: string(resource.OpFailed), Error: resource.NotFound().Wire()}
-	var re *protocol.RejectError
-	if errors.As(err, &re) {
-		r.Reason = string(re.Reason)
 	}
 	return r
 }
@@ -61,17 +51,18 @@ type args struct {
 	ac *wire.AppCreateArgs
 	rn *wire.RenameArgs
 	sg *wire.ShareGrantArgs
-	ad *wire.AppDiscoverArgs
 	mu *wire.MachineUpdateArgs
 }
 
 // Idempotency comes before step 5, so a resend of a stop or delete that succeeded returns that
 // operation. Args are checked at the carrying session's version, whatever the verifier let through.
-func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, accepted func(Outcome)) Outcome {
+// The browser gets one answer per request: the operation's end, or, when a resend finds it still
+// running, that it runs.
+func (m *Manager) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) Outcome {
 	if !op.Valid() {
 		return Outcome{State: resource.OpFailed, Error: resource.NotFound()}
 	}
-	return m.applyOperation(ctx, op.Grant(), op.Request(), op.Document(), version, accepted)
+	return m.applyOperation(ctx, op.Grant(), op.Request(), op.Document(), version, nil)
 }
 
 func (m *Manager) applyOperation(ctx context.Context, g protocol.Grant, request []byte, req protocol.OperationRequest, version int, accepted func(Outcome)) Outcome {
@@ -400,7 +391,7 @@ func decodeArgs(kind resource.OpKind, req protocol.OperationRequest, version int
 	case *wire.ShareGrant:
 		return args{sg: &d.Args}, nil
 	case *wire.AppDiscover:
-		return args{ad: &d.Args}, nil
+		return args{}, nil
 	case *wire.MachineUpdate:
 		return args{mu: &d.Args}, nil
 	}

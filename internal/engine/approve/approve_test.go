@@ -46,6 +46,7 @@ type relay struct {
 	// What the browser learned of the machine.
 	pinned   protocol.MachineKeys
 	hostname string
+	secret   protocol.MachineSecret
 }
 
 func newRelay(t *testing.T, dev *devicetest.Device) *relay {
@@ -104,14 +105,14 @@ func (f *relay) onPoll(w http.ResponseWriter, r *http.Request) {
 	keys, _ := protocol.DecodeBase64URL(hello.Keys)
 	mac, _ := protocol.DecodeBase64URL(hello.MAC)
 	sealed, _ := protocol.DecodeBase64URL(hello.Sealed)
-	mk, hostname, err := f.link.OpenMachineHello(protocol.LinkHello{Kind: hello.Kind, Keys: keys, MAC: mac, Sealed: sealed})
+	lm, err := f.link.OpenMachineHello(protocol.LinkHello{Kind: hello.Kind, Keys: keys, MAC: mac, Sealed: sealed})
 	if err != nil {
 		f.t.Errorf("the browser refused the machine's hello: %v", err)
 		f.problem(w, 404, "not_found")
 		return
 	}
 	f.mu.Lock()
-	f.pinned, f.hostname = mk, hostname
+	f.pinned, f.hostname, f.secret = lm.Keys, lm.Hostname, lm.Secret
 	f.mu.Unlock()
 	rep, err := f.link.Reply(keys, f.name, f.dev.ID, f.roster)
 	if err != nil {
@@ -226,6 +227,11 @@ func TestApprovePinsTheBrowserOfTheLine(t *testing.T) {
 	// The browser pins the machine from the same exchange: its key, id and key version.
 	if f.pinned.Pub != m.key.Public() || f.pinned.MachineID != machineID || f.pinned.KeyVersion != 3 || f.hostname != "workbench" {
 		t.Fatalf("the browser learned %+v %q", f.pinned, f.hostname)
+	}
+	// And the machine's secret, which only the browser holding the link learns: it seals
+	// operations for this machine and opens their replies.
+	if km, err := m.dir.MachineSecret(); err != nil || f.secret != km {
+		t.Fatal("the browser did not learn the machine's secret")
 	}
 	// The same line again changes nothing and asks nothing.
 	f2 := newRelay(t, dev)

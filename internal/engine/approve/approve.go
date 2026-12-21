@@ -107,7 +107,13 @@ func Run(ctx context.Context, c Config) (Result, error) {
 	if hostname == "" {
 		hostname = "machine"
 	}
-	hello, err := link.MachineHello(protocol.MachineKeys{Pub: key.Public(), MachineID: enr.MachineID, KeyVersion: enr.KeyVersion}, hostname)
+	// The secret goes to the browser that showed the token, sealed under the token's secret: with
+	// it that browser can operate this machine.
+	secret, err := c.Dir.MachineSecret()
+	if err != nil {
+		return Result{}, err
+	}
+	hello, err := link.MachineHello(protocol.MachineKeys{Pub: key.Public(), MachineID: enr.MachineID, KeyVersion: enr.KeyVersion}, hostname, secret)
 	if err != nil {
 		return Result{}, err
 	}
@@ -202,6 +208,7 @@ func Run(ctx context.Context, c Config) (Result, error) {
 			}
 		}
 		next.Replaced, next.Forks = now.Replaced, now.Forks
+		next.KeepCounters(now)
 	}
 	if err := c.Dir.SaveTrust(next); err != nil {
 		return Result{}, err

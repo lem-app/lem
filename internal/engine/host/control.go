@@ -29,10 +29,10 @@ const (
 	writeTimeout     = 10 * time.Second
 )
 
-// 2 sharing, 3 app discovery, 4 app sharing, 5 ICE restart, 6 machine.update, 8 the device
-// proof; on a session below a version the verifier refuses that version's messages, and below 8
-// no answer can carry a proof, so no connection opens.
-var supportedProto = []int{wire.Version, wire.VersionSharing, wire.VersionDiscovery, wire.VersionAppSharing, wire.VersionRestart, wire.VersionUpdate, wire.VersionAgentView, wire.VersionDeviceProof}
+// Only the versions this engine serves: below 8 no answer can carry a device proof, so no
+// connection opens, and below 9 no operation can carry one, so none runs. 1 is listed because
+// hello must hold it; the frozen hello also takes at most 8 entries.
+var supportedProto = []int{wire.Version, wire.VersionDeviceProof, wire.VersionOperate}
 
 // 4009 (superseded) backs off like a failure, or a clone and its original would take turns at
 // the minimum delay.
@@ -252,8 +252,6 @@ func (c *ctrl) handshake() error {
 		Anchors:    set,
 		CPTime:     protocol.NewCPTime(time.UnixMilli(ack.ServerTime), mono),
 		Sharing:    guests && ack.Proto >= wire.VersionSharing,
-		Discovery:  ack.Proto >= wire.VersionDiscovery,
-		Update:     ack.Proto >= wire.VersionUpdate,
 		AppSharing: guests && ack.Proto >= wire.VersionAppSharing,
 	}
 	return nil
@@ -336,8 +334,8 @@ func (c *ctrl) dispatch(v any) error {
 				a.onOperation(m, version)
 			}()
 		default:
-			a.send(&wire.OperationResult{Envelope: env(), RequestID: m.ID, State: "failed",
-				Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}})
+			a.answerOperation(m, wire.OperationReply{State: "failed",
+				Error: &wire.OpError{Code: "busy", Message: "busy", Retryable: true}}, "")
 		}
 	default:
 		return violation("unexpected %T", v)

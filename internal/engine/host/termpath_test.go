@@ -68,18 +68,18 @@ func (h *harness) realResources(store *state.Store, opened state.Opened) Resourc
 	return FromManager(m)
 }
 
-// operate sends one operation as the control plane would and waits for where it ended.
-func (h *harness) operate(kind protocol.Action, target protocol.Ref, args string, mut func(*protocol.OperationClaims)) *wire.OperationResult {
+// operate sends one operation of the owner's browser, as the control plane relays it, and opens
+// the one reply. mut changes the permit.
+func (h *harness) operate(kind protocol.Action, target protocol.Ref, args string, mut func(*protocol.OperationClaims)) wire.OperationReply {
 	h.t.Helper()
 	key := rand16()
 	doc := fmt.Sprintf(`{"key":%q,"kind":%q,"target":{"kind":%q,"id":%q},"args":%s}`, key, kind, target.Kind, target.ID, args)
-	id := h.operation(doc, h.cp.opPermit(h.t, []byte(doc), key, kind, target.ID, mut))
-	for {
-		r := h.results(id, 1)[0]
-		if r.State != "running" && r.State != "queued" && r.State != "accepted" {
-			return r
-		}
-	}
+	req := h.seal(doc)
+	m := h.opProof(h.dev, req, h.ctr.Add(1))
+	m.Permit = h.cp.opPermit(h.t, req, key, mut)
+	h.sendOp(m)
+	_, r := h.replyTo(m)
+	return r
 }
 
 func (h *harness) realTerminal() string { h.t.Helper(); return h.realTerminalNamed("work") }

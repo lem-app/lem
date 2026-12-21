@@ -14,8 +14,8 @@ import (
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
 
-// Sealed to reply_key, so the control plane relaying operation.result cannot read it. Nothing is
-// kept, and the journal never records the list.
+// The list goes back in the operation's sealed reply, which the control plane cannot read. Nothing
+// is kept, and the journal never records the list.
 func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protocol.OperationRequest, version int) Outcome {
 	fail := func(e *resource.Error) Outcome {
 		m.journalDiscover(g, req, e)
@@ -32,17 +32,8 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 	if !ready {
 		return fail(resource.Errorf(resource.ErrUnavailable, "engine is reconciling", ""))
 	}
-	a, aerr := decodeArgs(resource.OpAppDiscover, req, version)
-	if aerr != nil {
+	if _, aerr := decodeArgs(resource.OpAppDiscover, req, version); aerr != nil {
 		return fail(aerr)
-	}
-	// The key is checked before anything is read or fetched.
-	replyKey, err := protocol.DecodeBase64URL(a.ad.ReplyKey)
-	if err == nil {
-		err = protocol.CheckReplyKey(replyKey)
-	}
-	if err != nil {
-		return fail(resource.Errorf(resource.ErrInvalidArgument, "reply_key is not a P-256 key", ""))
 	}
 	self := m.cfg.selfPID
 	if self == 0 {
@@ -65,16 +56,16 @@ func (m *Manager) appDiscover(ctx context.Context, g protocol.Grant, req protoco
 		d.Listeners = append(d.Listeners, wire.DiscoveredListener{Port: int(f.Port), Addr: f.Addr.String(),
 			Foreign: f.Foreign, UID: f.UID, User: f.User, Process: f.Process, Title: f.Title})
 	}
+	// Encoded as the reply will carry it, which drops listeners from the end past the cap.
 	pt, err := wire.EncodeAppDiscovery(d)
+	if err == nil {
+		d, err = wire.DecodeAppDiscovery(pt)
+	}
 	if err != nil {
 		return fail(resource.Errorf(resource.ErrInternal, "discovery answer refused", err.Error()))
 	}
-	sealed, err := protocol.SealDiscovery(replyKey, req.Key, pt)
-	if err != nil {
-		return fail(resource.Errorf(resource.ErrInvalidArgument, "reply_key is not a P-256 key", err.Error()))
-	}
 	m.journalDiscover(g, req, nil)
-	return Outcome{Key: req.Key, State: resource.OpSucceeded, Sealed: protocol.EncodeBase64URL(sealed)}
+	return Outcome{Key: req.Key, State: resource.OpSucceeded, Discovery: &d}
 }
 
 func appPorts(st *state.State) map[uint16]bool {
