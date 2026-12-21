@@ -12,6 +12,7 @@ import (
 	"github.com/lem-app/lem/internal/cp/auth"
 	"github.com/lem-app/lem/internal/cp/authz"
 	"github.com/lem-app/lem/internal/cp/store"
+	"github.com/lem-app/lem/internal/cp/turn"
 	"github.com/lem-app/lem/internal/protocol"
 	"github.com/lem-app/lem/internal/protocol/wire"
 )
@@ -321,5 +322,16 @@ func (h *Hub) FillPreviewAddrs(n int) {
 	now := h.now()
 	for i := 0; i < n; i++ {
 		h.previews.AllowBounded(fmt.Sprintf("fill-%d", i), now, previewKeys)
+	}
+}
+
+func (h *Hub) MintsOf(userID string, pool turn.Pool) int { return h.turn.Minted(userID, pool) }
+
+// Spends n of the user's mints in the pool, each on a machine of its own.
+func (h *Hub) SpendMints(t interface{ Fatal(...any) }, userID string, pool turn.Pool, n int) {
+	for i := 0; i < n; i++ {
+		if _, err := h.turn.ICEServers(userID, fmt.Sprintf("m_spent_%d", i), pool); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

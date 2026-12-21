@@ -347,6 +347,29 @@ test.describe('on a phone', () => {
     await expect(panel(f)).toBeFocused();
   });
 
+  test('after a cd the sheet offers the terminal’s folder, as high as a finger needs, and stays the whole frame', async ({ page }) => {
+    const f = await shell(page, { tap: true });
+    const go = f.getByRole('button', { name: "Go to terminal's folder" });
+    try {
+      await openFiles(page, f);
+      await expect(go).toBeHidden();
+      await moveTo('/home/rt/dev');
+      await hostPrint(RES.termA, 'moved\r\n$ ');
+      await expect(go).toBeVisible();
+      const box = await go.evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        return { height: r.height, inView: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight };
+      });
+      expect(box).toEqual({ height: 44, inView: true });
+      expect(await panel(f).evaluate((p) => p.getBoundingClientRect().height === window.innerHeight)).toBe(true);
+      await go.tap();
+      await expect(f.locator('.lem-files-name')).toHaveText('~/dev');
+      await expect(go).toBeHidden();
+    } finally {
+      await moveTo('/home/rt/dev/api');
+    }
+  });
+
   test('Insert path closes the sheet', async ({ page }) => {
     const f = await shell(page, { tap: true });
     const t0 = Date.now();
