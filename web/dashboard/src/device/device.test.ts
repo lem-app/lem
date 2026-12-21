@@ -270,16 +270,15 @@ describe('Device: the origin suffix is pinned with the key', () => {
     expect(tOrigin).toBe('https://tabcdefghijklmnopqrst.u.lem.test:8443');
   });
 
-  it("a key kept before the suffix was takes this page's once, and holds to it after", async () => {
+  it("a record that holds no suffix: refused as a mismatch, never takes the page's, never a new key", async () => {
     const store = new MemoryDeviceStore();
     await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity();
-    store.ids.set('u_1', { ...must(store.ids.get('u_1')), suffix: '' });
-    expect(await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).originSuffix()).toBe(
-      'u.lem.test',
-    );
-    await expect(
-      new Device('u_1', store, { suffix: 'evil.example', locks: null }).identity(),
-    ).rejects.toBeInstanceOf(OriginRefused);
+    const before = { ...must(store.ids.get('u_1')), suffix: '' };
+    store.ids.set('u_1', before);
+    const d = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
+    await expect(d.identity()).rejects.toMatchObject({ pinned: '', served: 'u.lem.test' });
+    await expect(d.originSuffix()).rejects.toBeInstanceOf(OriginRefused);
+    expect(store.ids.get('u_1')).toBe(before);
   });
 
   it('joining with a suffix other than its own: refused, nothing changed', async () => {

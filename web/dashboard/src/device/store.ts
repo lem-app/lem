@@ -21,8 +21,8 @@ export interface StoredIdentity extends StoredChain {
   keys: CryptoKeyPair;
   // The origin suffix every frame and tab origin of this browser is made under, pinned with the
   // key: the page states its suffix as data its server put there, so the suffix the key was made
-  // with, or the one a browser that added this one sealed to it, is the one believed. Empty only in
-  // a record made before the suffix was kept.
+  // with, or the one a browser that added this one sealed to it, is the one believed. Empty when a
+  // record holds none, which the device refuses: nothing in it says where it was set up.
   suffix: string;
 }
 
@@ -55,8 +55,6 @@ export interface DeviceStore {
   // Replaces the chain only while the stored head is still `from`: false, and nothing written,
   // when another tab changed it since it was read. The key is never replaced.
   replaceChain(userId: string, from: Uint8Array, to: StoredChain): Promise<boolean>;
-  // Keeps suffix only in a record that has none yet; returns the record's suffix either way.
-  keepSuffix(userId: string, suffix: string): Promise<string>;
   pins(userId: string): Promise<Map<string, MachinePin>>;
   setPin(userId: string, machineId: string, pin: MachinePin): Promise<void>;
   // Stores the pin only where this machine has none: false, and nothing written, otherwise.
@@ -81,12 +79,6 @@ export class MemoryDeviceStore implements DeviceStore {
     if (had === undefined || !sameBytes(had.head, from)) return Promise.resolve(false);
     this.ids.set(userId, { keys: had.keys, suffix: had.suffix, ...copyChain(to) });
     return Promise.resolve(true);
-  }
-  keepSuffix(userId: string, suffix: string): Promise<string> {
-    const had = this.ids.get(userId);
-    if (had === undefined) return Promise.reject(new Error('no device key'));
-    if (had.suffix === '') this.ids.set(userId, { ...had, suffix });
-    return Promise.resolve(this.ids.get(userId)?.suffix ?? '');
   }
   pins(userId: string): Promise<Map<string, MachinePin>> {
     return Promise.resolve(new Map(this.pinned.get(userId)));
@@ -190,18 +182,6 @@ export class IdbDeviceStore implements DeviceStore {
     }
     await done(tx);
     return ok;
-  }
-
-  async keepSuffix(userId: string, suffix: string): Promise<string> {
-    const db = await this.open();
-    const tx = db.transaction(IDENTITY, 'readwrite');
-    const s = tx.objectStore(IDENTITY);
-    const had = current((await req(s.get(userId))) as StoredIdentity | OneEntryIdentity | undefined);
-    if (had === null) throw new Error('no device key');
-    const kept = had.suffix === '' ? suffix : had.suffix;
-    if (had.suffix === '') s.put({ ...had, suffix }, userId);
-    await done(tx);
-    return kept;
   }
 
   async pins(userId: string): Promise<Map<string, MachinePin>> {

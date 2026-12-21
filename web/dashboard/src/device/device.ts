@@ -245,10 +245,10 @@ export class Device implements ConnectionDevice {
         (await this.store.identity(this.userId)) ??
         (await this.store.keepIdentity(this.userId, await newIdentity(this.served)));
       const s = this.locks === null ? await run() : await this.locks.request(ROSTER_LOCK, run);
-      // A key kept before its suffix was: this page's is taken once, as at the key's making.
-      const suffix = s.suffix === '' ? await this.store.keepSuffix(this.userId, this.served) : s.suffix;
-      if (suffix !== this.served) throw new OriginRefused(suffix, this.served);
-      return loaded({ ...s, suffix });
+      // A record with no suffix is refused like a mismatch: taking the page's would let the server
+      // choose it, and a new key would drop the roster and pins this one holds.
+      if (s.suffix !== this.served) throw new OriginRefused(s.suffix, this.served);
+      return loaded(s);
     })();
     this.id.catch(() => {
       this.id = null;
@@ -431,16 +431,18 @@ export class Device implements ConnectionDevice {
     return this.pinned.get(machineId) ?? null;
   }
 
-  // The link ceremony's pin. relink: the person started linking this very machine again, from its
-  // own pane or page: only then does its pin change to another key. Under the roster lock, so two
-  // tabs' ceremonies are judged one after the other.
-  async pinMachine(machineId: string, pin: MachinePin, opts: { relink: boolean }): Promise<void> {
+  // The link ceremony's pin, under the roster lock, so two tabs' ceremonies are judged one after
+  // the other. replaces: the pin the person was shown and chose to replace. Without it, or when the
+  // pin held now is another, a machine id that is pinned keeps its key.
+  async pinMachine(machineId: string, pin: MachinePin, opts: { replaces?: MachinePin } = {}): Promise<void> {
     await this.underLock(async () => {
       const pins = await this.store.pins(this.userId);
       for (const [id, p] of pins) if (id !== machineId && p.pub === pin.pub) throw new PinRefused('taken');
       const had = pins.get(machineId);
       const changed = had !== undefined && (had.pub !== pin.pub || had.key_version !== pin.key_version);
-      if (changed && !opts.relink) throw new PinRefused('pinned');
+      const shown =
+        had !== undefined && opts.replaces?.pub === had.pub && opts.replaces.key_version === had.key_version;
+      if (changed && !shown) throw new PinRefused('pinned');
       await this.setPin(machineId, pin);
     });
   }
