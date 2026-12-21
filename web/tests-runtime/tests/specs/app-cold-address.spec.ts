@@ -2,11 +2,11 @@
 // Copyright (c) 2025 Lem
 
 // An app's page opened outside its frame: a link into a new window, a pasted address. The control
-// plane is told the page only by a browser that holds no worker for the app yet, in the one request
-// no page code runs before; and the page still opens, after the user's click.
+// plane is told the page only by a browser that finds no worker for the app at top level, in the one
+// request no page code runs before; and the page still opens, after the user's click.
 
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { RES, cpSaw, hostLog, needle, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
+import { RES, contentFrame, cpSaw, hostLog, needle, open, originOf, setGlobalHooks, signIn } from '../lib/rt.ts';
 import { confirm, live, shellAt, tabOf, tabRt as rt } from '../lib/tab-shell.ts';
 import { seedPins } from '../lib/pins.ts';
 
@@ -53,14 +53,23 @@ test('an app address pasted into a browser that never opened the app reaches the
   expect(await cpSaw(t0, NEEDLES), 'more than the navigation itself told the control plane the page').toEqual([`request: GET ${a1}${PAGE} referer=`]);
 });
 
-test('an app address pasted into a browser that has the app’s worker never reaches the host, and opens the page after a click', async ({ page, context }) => {
+test('an app address pasted into a browser that has the app’s worker opens the page after a click, and reaches the host only in WebKit', async ({ page, context, browserName }) => {
   await signIn(page);
-  await live(await shellAt(context, RES.a1));
+  const shell = await shellAt(context, RES.a1);
+  await live(shell);
+  const c = await content(shell);
+  await expect.poll(() => c.evaluate(() => navigator.serviceWorker.controller?.state).catch(() => null), { timeout: 20_000 }).toBe('activated');
   const t0 = Date.now();
   const p = await context.newPage();
   await paste(p, `${await originOf(RES.a1)}${PAGE}${HASH}`);
+  // WebKit keeps a worker for the one top-level origin it was registered under, the tab's or the
+  // dashboard's, so a page of the app's own at top level finds none.
+  const told = browserName === 'webkit' ? [`request: GET ${await originOf(RES.a1)}${PAGE} referer=`] : [];
+  // First: an address that got out is the failure to report, whatever the page then shows.
+  await expect.poll(() => p.evaluate(() => document.readyState).catch(() => '')).toBe('complete');
+  expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual(told);
   await opensAfterTheClick(p, t0);
-  expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual([]);
+  expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane after the click').toEqual(told);
 });
 
 async function content(p: Page): Promise<Frame> {
@@ -106,10 +115,11 @@ for (const [name, html, button] of WAYS) {
       [html, PAGE] as const,
     );
     await c.locator('#go').click({ button, noWaitAfter: true });
-    await expect.poll(() => paths(t0), { timeout: 20_000 }).toContain(PAGE);
+    // Where the page went, by either way out: the app, or a window whose request names it.
+    await expect.poll(async () => (await paths(t0)).includes(PAGE) || (await cpSaw(t0, NEEDLES)).length > 0, { timeout: 20_000 }).toBe(true);
+    expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual([]);
     await expect.poll(() => c.evaluate(() => location.pathname + location.search).catch(() => null)).toBe(PAGE);
     expect(windows, 'a window was opened').toEqual([]);
-    expect(await cpSaw(t0, NEEDLES), 'the page reached the control plane').toEqual([]);
   });
 }
 
@@ -119,17 +129,42 @@ test('a target that names a frame of the app still loads into that frame', async
   await live(p);
   const c = await content(p);
   const before = c.url();
-  const t0 = Date.now();
-  await c.evaluate((to) => {
+  await c.evaluate(() => {
     const box = document.createElement('div');
     document.body.prepend(box);
     // The second is an origin of its own, whose window does not say its name.
-    box.innerHTML = `<iframe name=pane></iframe><iframe sandbox name=sealed src="/landed"></iframe>
-      <a id=one target=pane href="${to}&one">one</a> <a id=two target=sealed href="${to}&two">two</a>`;
-  }, PAGE);
-  await expect.poll(() => paths(t0)).toContain('/landed');
+    box.innerHTML = `<iframe name=pane></iframe><iframe sandbox name=sealed srcdoc="sealed"></iframe>
+      <a id=one target=pane href="/landed?one">one</a> <a id=two target=sealed href="/landed?two">two</a>`;
+  });
+  await expect.poll(() => c.childFrames().map((f) => f.url())).toEqual(['about:blank', 'about:srcdoc']);
   await c.locator('#one').click();
+  // No worker serves a sandboxed frame, so what counts is that the frame is what asked.
+  const asked = p.waitForEvent('request', { predicate: (r) => r.url().endsWith('/landed?two'), timeout: 20_000 });
   await c.locator('#two').click();
-  await expect.poll(() => paths(t0), { timeout: 20_000 }).toEqual(expect.arrayContaining([`${PAGE}&one`, `${PAGE}&two`]));
+  await expect.poll(() => c.childFrames()[0]?.url() ?? '', { timeout: 20_000 }).toMatch(/\?one$/);
+  expect((await asked).frame() === c.childFrames()[1], 'another frame went').toBe(true);
   expect(c.url(), 'the app’s own page went').toBe(before);
+});
+
+// The page that hands on runs a script of the app's own origin. An app that held its window could
+// give it another; the opener policy of Lem's own pages is what leaves the app no such hold.
+test('an app that opens such a window past the shim gets no hold on it', async ({ page, context }) => {
+  await signIn(page);
+  await open(page, RES.a1);
+  const c = await contentFrame(page, RES.a1);
+  await c.evaluate((to) => {
+    // An empty frame's own window.open, which the shim never saw.
+    const raw = document.createElement('iframe');
+    const b = document.createElement('button');
+    b.id = 'past';
+    b.textContent = 'past';
+    document.body.prepend(raw, b);
+    b.onclick = () => {
+      (globalThis as unknown as { held: boolean }).held = raw.contentWindow!.open(to, '_blank') !== null;
+    };
+  }, PAGE);
+  const opened = context.waitForEvent('page');
+  await c.locator('#past').click();
+  await (await opened).waitForURL(/^https:\/\/t/, { timeout: 45_000 });
+  expect(await c.evaluate(() => (globalThis as unknown as { held?: boolean }).held), 'the app holds the window').toBe(false);
 });
