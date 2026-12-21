@@ -481,6 +481,7 @@ test('while guests hold no browser key: an app shared by email is ended as it is
   expect(await shareOf(owner, r, 'shares'), "the owner's share of the app").toMatchObject({ state: 'ended' });
   await go(grantee, '/shared');
   await expect(grantee.getByRole('button', { name: `Open ${r.label}` })).toHaveCount(0);
+  // wait-ok: the assertion is that no permit is asked for, which has no event to wait for.
   await grantee.waitForTimeout(2000);
   expect(permits, 'the guest asked for a connection').toEqual([]);
 });

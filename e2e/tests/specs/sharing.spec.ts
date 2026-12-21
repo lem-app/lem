@@ -265,6 +265,7 @@ test('while guests hold no browser key: an invitation accepted gives no access, 
   expect(made, "the owner's share of the terminal").toMatchObject({ state: 'ended', end_reason: 'resource_gone' });
   await go(grantee, '/shared');
   await expect(grantee.getByRole('button', { name: `Open ${r.label}` })).toHaveCount(0);
+  // wait-ok: the assertion is that no permit is asked for, which has no event to wait for.
   await sleep(2000);
   expect(permits, 'the guest asked for a connection').toEqual([]);
 });

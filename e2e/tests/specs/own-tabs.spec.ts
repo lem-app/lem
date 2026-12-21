@@ -783,6 +783,7 @@ test.describe('own tabs from a browser that has not linked the machine (cross-si
       await expect(card).toContainText(UNLINKED);
       await expect(card.getByRole('button', { name: 'Link this machine' })).toBeVisible();
       expect(new URL(p.url()).origin, 'the unlinked step is on the dashboard').toBe(D);
+      // wait-ok: the assertion is that no tab is minted, which has no event to wait for.
       await sleep(3000);
       expect(asked.filter((q) => q.method() === 'POST' && q.url() === `${D}/v1/tabs`).map((q) => q.url()), 'a tab was minted for an unlinked browser').toEqual([]);
       // The tab's window goes through the t host's start page, which only hands on to the dashboard:

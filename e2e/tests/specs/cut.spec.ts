@@ -327,6 +327,7 @@ test('an engine from before the browser proof (lem-proto3): nothing connects to 
     if (!(await outdated.isVisible())) await again.click();
     await expect(outdated).toBeVisible({ timeout: 60_000 });
     await expect(tab(page, t)).not.toHaveAttribute('data-status', 'open');
+    // wait-ok: the assertion is that no offer comes, which has no event to wait for.
     await page.waitForTimeout(5000);
     expect(
       after(sig, from).filter((s) => s.type === 'connection.offer' || s.type === 'connection.established'),

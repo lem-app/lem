@@ -174,6 +174,9 @@ func TestUnusableRosterAdmitsNobody(t *testing.T) {
 	if err := h.dir.WriteFile(devstate.TrustFile, []byte(`{"schema":1}`)); err != nil {
 		t.Fatal(err)
 	}
+	// The trust file is read again when its time, size or inode moves: a write within the clock's
+	// step of the last could look like no change.
+	// wait-ok: the file's time must move past the last read's.
 	time.Sleep(50 * time.Millisecond)
 	h.refusedForDevice(h.newBrowser(browserOpts{res: trmA}))
 }
@@ -434,6 +437,7 @@ func TestRosterForkIsRefusedAndRecorded(t *testing.T) {
 		m.RH = protocol.EncodeBase64URL(branch.Head.Hash[:])
 	}})
 	h.refusedForDevice(b)
+	// wait-ok: what is asserted is that nothing is written, which has no event to wait for.
 	time.Sleep(100 * time.Millisecond)
 	if tr, _ := h.dir.LoadTrust(); len(tr.Forks) != 0 {
 		t.Fatalf("a relay's claim recorded a fork: %+v", tr.Forks)
