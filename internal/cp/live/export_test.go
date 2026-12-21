@@ -113,6 +113,15 @@ func (h *Hub) OpRoutes() int {
 	return len(h.ops)
 }
 
+// As if every connection had been created d earlier.
+func (h *Hub) AgeConns(d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.conns {
+		c.created = c.created.Add(-d)
+	}
+}
+
 func (h *Hub) Conns() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
