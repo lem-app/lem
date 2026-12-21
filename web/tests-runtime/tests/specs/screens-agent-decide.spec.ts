@@ -13,12 +13,16 @@ test.beforeEach(() => agent.on());
 test.afterEach(() => agent.off());
 
 const OUT = './results/screens/preview';
-const SIZES = [['desktop', 1280, 720, false], ['phone', 390, 664, true]] as const;
+const SIZES = [['desktop', 1280, 800, false], ['phone', 390, 844, true], ['small', 320, 640, true]] as const;
 const CARDS: [string, Event][] = [
   ['command', { kind: 'approval', id: 'p1', at: 1, tool: 't1', name: 'Bash', input: { command: 'npm run build && npm test -- --coverage', description: 'Build and test' }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['long', { kind: 'approval', id: 'p2', at: 1, tool: 't2', name: 'Bash', input: { command: Array.from({ length: 60 }, (_, i) => `rm -rf build/part-${i}`).join('\n') }, reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['plan', { kind: 'approval', id: 'p3', at: 1, tool: 't3', name: 'ExitPlanMode', input: { plan: '# Fix the flaky test\n1. Wait for the session write\n2. Read the redirect after it' }, plan: '# Fix the flaky test\n1. Wait for the session write\n2. Read the redirect after it', reason: '', state: 'open', choices: ['allow', 'deny'] }],
   ['question', { kind: 'question', id: 'q1', at: 1, tool: 't4', state: 'open', questions: [{ question: 'Which database should the tests use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: 'As in production' }] }] }],
+  ['questions', { kind: 'question', id: 'q2', at: 1, tool: 't5', state: 'open', questions: [
+    { question: 'Which database should the tests use?', header: 'Database', multi: false, options: [{ label: 'SQLite', description: 'In memory, fastest' }, { label: 'Postgres', description: '' }] },
+    { question: 'Which suites?', header: '', multi: true, options: [{ label: 'Unit', description: '' }, { label: 'End to end', description: 'Slow' }] },
+  ] }],
 ];
 
 for (const [size, width, height, phone] of SIZES) {
@@ -40,7 +44,25 @@ for (const [size, width, height, phone] of SIZES) {
         await agent.say(...(last ? [{ ...last, state: 'gone' }] : []), card, state('waiting', { waiting_for: 'permission' }));
         await expect(f.locator('.lem-agent-decide')).toBeVisible();
         await page.waitForTimeout(1200);
-        await page.screenshot({ path: `${OUT}/agent-decide-${size}-${name}.png` });
+        const shot = (what: string) => page.screenshot({ path: `${OUT}/agent-decide-${size}-${what}.png` });
+        await shot(name);
+        const field = f.locator('.lem-agent-box textarea');
+        if (name === 'plan' || name === 'question') {
+          await field.fill('Keep the old helper for one release');
+          await shot(`${name}-words`);
+          await field.fill('');
+        }
+        if (name === 'questions') {
+          await f.locator('.lem-agent-option').first().click();
+          await shot('questions-chosen');
+        }
+        if (name === 'question' && phone) {
+          // As much as a keyboard leaves.
+          await page.setViewportSize({ width, height: Math.round(height * 0.6) });
+          await page.waitForTimeout(400);
+          await shot('question-keyboard');
+          await page.setViewportSize({ width, height });
+        }
         last = card;
       }
     });

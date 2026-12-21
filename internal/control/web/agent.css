@@ -120,7 +120,7 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
 .lem-agent-working span:nth-child(3) { animation-delay: 0.4s; }
 @keyframes lem-agent-working { 30% { opacity: 0.9; } 60%, 100% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .lem-agent-working span { animation: none; opacity: 0.6; } }
-.lem-agent-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.lem-agent-unseen, .lem-agent-asked-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .lem-agent-edge { color: var(--ag-mute); text-align: center; font-size: calc(var(--ag-size) - 1px); }
 .lem-agent-unit { contain: layout style; padding: 4px 0; overflow-wrap: anywhere; }
 .lem-agent-unit[data-role] { padding: 8px 0; }
@@ -226,45 +226,76 @@ body:is([data-agent-look="light"], [data-agent-look="dark"]) .lem-agent-box { --
 /*
  * What the agent asks, laid on the message box: never taller than half of what is in sight above
  * a phone's keyboard, and scrolled within, so that neither the question nor the box is covered.
+ * A card like the box beneath it, as wide.
  */
 .lem-agent-decide {
-    flex: none; box-sizing: border-box; width: 100%; max-width: 820px; margin: 0 auto; padding: 0 12px;
+    --card: var(--ag-lift, var(--ag-bg)); --card-fill: color-mix(in srgb, var(--ag-fg) 7%, var(--card)); --ag-fill: var(--card-fill);
+    flex: none; box-sizing: border-box; width: 100%; max-width: 820px; margin: 0 auto; padding: 0 8px;
     max-height: calc(var(--lem-agent-room, 100vh) * 0.5); display: flex; flex-direction: column; overflow: hidden; overflow-wrap: anywhere;
 }
+body[data-agent-look="light"] .lem-agent-decide { --card-fill: #f6f4ee; }
 .lem-agent-decide[hidden] { display: none; }
-.lem-agent-decide-card { display: flex; flex-direction: column; min-height: 0; margin: 8px 0; padding: 12px; border: 1px solid var(--ag-mute); border-radius: 8px; background: var(--ag-fill); }
+.lem-agent-decide-card {
+    display: flex; flex-direction: column; min-height: 0; margin-top: 8px; padding: 14px; border: 1px solid var(--ag-control); border-radius: 14px;
+    background: var(--card);
+}
 /* The answer stays in reach however long what is asked: what is above it scrolls. */
 .lem-agent-decide-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.lem-agent-decide-row {
-    flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; padding: 6px 0;
-    background: var(--ag-fill);
+.lem-agent-decide-body:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
+.lem-agent-decide-body > * { margin-top: 0; margin-bottom: 0; }
+.lem-agent-decide-body > * + * { margin-top: 10px; }
+.lem-agent-decide-body > .lem-agent-who + .lem-agent-asked { margin-top: 0; }
+.lem-agent-decide-body > .lem-agent-decide-options + * { margin-top: 18px; }
+.lem-agent-decide-row { flex: none; display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.lem-agent-decide-row button {
+    min-width: 0; min-height: 36px; padding: 4px 14px; border: 1px solid var(--ag-edge); border-radius: 8px; background: none;
+    font-weight: 600 !important; line-height: 1.25 !important;
 }
-.lem-agent-decide-row button, .lem-agent-option {
-    min-height: 36px; padding: 0 14px; border: 1px solid var(--ag-mute); border-radius: 6px; background: none; font-size: 14px !important; font-weight: 600 !important;
+.lem-agent-decide-row .lem-agent-allow { border-color: var(--ag-fg); background: var(--ag-fg); color: var(--card); }
+.lem-agent-decide-row button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.lem-agent-decide-row button:focus-visible { outline-offset: 2px; }
+/* The options as one list of full rows, each the control and all that is said of it. */
+.lem-agent-decide-options { border: 1px solid var(--ag-control); border-radius: 10px; }
+.lem-agent-option {
+    display: block; position: relative; box-sizing: border-box; width: 100%; min-height: 36px; padding: 8px 14px; border: 0; background: none;
+    text-align: left; white-space: pre-wrap;
 }
-.lem-agent-decide .lem-agent-allow { border-color: var(--ag-blue); background: color-mix(in srgb, var(--lem-agent-blue) 22%, var(--lem-agent-bg)); }
-.lem-agent-decide button:disabled { opacity: 0.5; cursor: default; }
-.lem-agent-decide-options { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
-.lem-agent-option { display: block; max-width: 100%; padding: 6px 12px; text-align: left; white-space: pre-wrap; unicode-bidi: plaintext; }
-.lem-agent-option[aria-pressed="true"] { border-color: var(--ag-blue); background: color-mix(in srgb, var(--lem-agent-blue) 22%, var(--lem-agent-bg)); }
-.lem-agent-option-about { margin: 2px 0 0 2px; color: var(--ag-mute); font-size: 13px; white-space: pre-wrap; unicode-bidi: plaintext; }
-.lem-agent-decide-more { flex: 1 1 auto; align-self: center; color: var(--ag-mute); font-size: 13px; }
-/* A card in the place of another shows that it is new, for the moment its buttons wait. */
+.lem-agent-decide-options > :first-child { border-radius: 9px 9px 0 0; }
+.lem-agent-decide-options > :last-child { border-radius: 0 0 9px 9px; }
+.lem-agent-decide-options > * + * { border-top: 1px solid var(--ag-edge); }
+.lem-agent-option > span { display: block; unicode-bidi: plaintext; }
+.lem-agent-option-name { font-weight: 600; }
+.lem-agent-option-about { color: var(--ag-mute); font-size: calc(var(--ag-size) - 1px); }
+.lem-agent-option-about:empty { display: none !important; }
+.lem-agent-option-own .lem-agent-option-about { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lem-agent-option[aria-disabled="true"] { cursor: default; }
+.lem-agent-option[aria-disabled="true"] .lem-agent-option-name { color: var(--ag-mute); }
+.lem-agent-option:not([aria-disabled="true"]):active { background: var(--card-fill); }
+@media (hover: hover) { .lem-agent-option:not([aria-disabled="true"]):hover { background: var(--card-fill); } }
+.lem-agent-option[aria-pressed] { padding-right: 38px; }
+.lem-agent-option[aria-pressed="true"] { background: var(--card-fill); }
+.lem-agent-option[aria-pressed="true"]::after { content: '✓' / ''; position: absolute; top: 8px; right: 14px; font-weight: 600; }
+.lem-agent-decide-more { flex: none; min-height: 18px; margin-top: 6px; color: var(--ag-mute); font-size: 12px; line-height: 18px; }
+.lem-agent-decide-more[hidden] { display: none; }
+/* A card in the place of another shows that it is new, for the moment it takes no press. */
 .lem-agent-decide-new { animation: lem-agent-decide-new 1s ease-out; }
-@keyframes lem-agent-decide-new { from { border-color: var(--ag-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lem-agent-blue) 35%, transparent); } }
+@keyframes lem-agent-decide-new { from { border-color: var(--ag-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ag-ring) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .lem-agent-decide-new { animation: none; } }
-.lem-agent-decide-other, .lem-agent-decide-comment {
-    box-sizing: border-box; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--ag-edge); border-radius: 6px;
-    background: var(--lem-agent-bg); color: var(--ag-fg); font: 16px/1.4 -apple-system, system-ui, sans-serif; resize: vertical;
+.lem-agent-decide-other {
+    display: block; box-sizing: border-box; width: 100%; min-height: 36px; margin: 0; padding: 8px 14px; border: 0; background: none;
+    color: var(--ag-fg); font: 16px/1.4 var(--ag-font);
 }
-.lem-agent-decide-status { color: var(--ag-mute); font-size: 13px; }
+.lem-agent-decide-other:focus-visible { outline: 2px solid var(--ag-ring); outline-offset: -2px; }
+.lem-agent-decide-other::placeholder { color: var(--ag-mute); opacity: 1; }
+.lem-agent-decide-status { flex: none; margin-top: 8px; color: var(--ag-mute); font-size: 13px; }
 .lem-agent-decide-status:empty { display: none; }
-@media (pointer: coarse) { .lem-agent-decide-row button, .lem-agent-option { min-height: 44px; } }
+@media (max-width: 599px) { .lem-agent-decide-row button { flex: 1 1 auto; } }
+@media (pointer: coarse) {
+    .lem-agent-decide-row button, .lem-agent-option, .lem-agent-decide-other { min-height: 44px; }
+}
 
 /* In the panel nothing of a plan scrolls sideways, where a yes would not see it. */
 .lem-agent-decide .lem-md pre { overflow-x: visible; }
 .lem-agent-decide .lem-md pre code { white-space: pre-wrap; width: auto; min-width: 0; overflow-wrap: anywhere; }
 .lem-agent-decide .lem-md-table { overflow-x: visible; }
 .lem-agent-decide .lem-md table { table-layout: fixed; width: 100%; overflow-wrap: anywhere; }
-/* What the panel asks, folded in the conversation to its first line. */
-.lem-agent-deciding .lem-agent-unit[data-state="open"] > :not(:first-child, .lem-agent-answer-there) { display: none; }
