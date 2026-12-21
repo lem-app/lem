@@ -41,7 +41,7 @@ describe('AddBrowserDialog', () => {
   it('shows a link, then the new browser by name and fingerprint; adds it only on the press', async () => {
     const api = relay();
     const store = new MemoryDeviceStore();
-    const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
     await device.identity();
     await device.setPin('m_1', PIN);
     const workspace = { ...fakeWorkspace(), device, linked: vi.fn() };
@@ -53,7 +53,11 @@ describe('AddBrowserDialog', () => {
     const token = await screen.findByText(/^lem1_/);
     expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy();
 
-    const other = new Device('u_1', new MemoryDeviceStore(), { locks: null, name: 'Safari on iPhone' });
+    const other = new Device('u_1', new MemoryDeviceStore(), {
+      suffix: 'u.lem.test',
+      locks: null,
+      name: 'Safari on iPhone',
+    });
     const join = new JoinFlow(api, other);
     void join.start(token.textContent ?? '');
     const shown = await screen.findByTestId('new-browser', undefined, { timeout: 4000 });
@@ -73,7 +77,11 @@ describe('AddBrowserDialog', () => {
 describe('JoinBrowserDialog', () => {
   it('takes a pasted link, shows this browser, and closes once added; the machines then connect', async () => {
     const api = relay();
-    const trusted = new Device('u_1', new MemoryDeviceStore(), { locks: null, name: 'Firefox on Linux' });
+    const trusted = new Device('u_1', new MemoryDeviceStore(), {
+      suffix: 'u.lem.test',
+      locks: null,
+      name: 'Firefox on Linux',
+    });
     await trusted.identity();
     await trusted.setPin('m_1', PIN);
     const shown = new LinkFlow(api, trusted, undefined, { kind: 'browser' });
@@ -82,7 +90,7 @@ describe('JoinBrowserDialog', () => {
     if (w.s !== 'waiting') throw new Error(w.s);
 
     const store = new MemoryDeviceStore();
-    const device = new Device('u_1', store, { locks: null, name: 'Safari on iPhone' });
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Safari on iPhone' });
     const workspace = { ...fakeWorkspace(), device, linked: vi.fn() };
     renderSignedIn(<OpenDialog request={{ kind: 'join-browser', machineId: 'm_1' }} />, {
       api: api as Partial<Api>,
@@ -105,7 +113,11 @@ describe('JoinBrowserDialog', () => {
 
   it('not a link: said so, nothing sent', async () => {
     const api = relay();
-    const device = new Device('u_1', new MemoryDeviceStore(), { locks: null, name: 'Safari on iPhone' });
+    const device = new Device('u_1', new MemoryDeviceStore(), {
+      suffix: 'u.lem.test',
+      locks: null,
+      name: 'Safari on iPhone',
+    });
     const workspace = { ...fakeWorkspace(), device, linked: vi.fn() };
     renderSignedIn(<OpenDialog request={{ kind: 'join-browser' }} />, {
       api: api as Partial<Api>,

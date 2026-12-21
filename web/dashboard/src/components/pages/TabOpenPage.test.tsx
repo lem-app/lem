@@ -24,7 +24,7 @@ import { delegationMessage } from '@/device/codec';
 import { grantMacOk, parseEntries, unpackGrant } from '@/device/delegation';
 import { Device, newIdentity, SIG } from '@/device/device';
 import { MemoryDeviceStore, type StoredIdentity } from '@/device/store';
-import { UNLINKED_TEXT } from '@/runtime/connection';
+import { KEY_FAILED_TEXT, UNLINKED_TEXT } from '@/runtime/connection';
 import { HOSTILE, share } from '@/test-sharing';
 
 const CORE = 'abcdefghijklmnopqrst';
@@ -97,17 +97,17 @@ function arrive(hash: string, label = LABEL): void {
 // Made once: a key made in each test would outlast it, and its open land in the next.
 let identity: StoredIdentity;
 beforeAll(async () => {
-  identity = await newIdentity();
+  identity = await newIdentity('u.lem.test');
 });
 
-function linked(pins: string[] = [ALPHA.machine_id]): Device {
+function linked(pins: string[] = [ALPHA.machine_id], served = 'u.lem.test'): Device {
   const store = new MemoryDeviceStore();
   store.ids.set('u_1', { ...identity, entries: [...identity.entries] });
   store.pinned.set(
     'u_1',
     new Map(pins.map((m) => [m, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }])),
   );
-  return new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+  return new Device('u_1', store, { suffix: served, locks: null, name: 'Firefox on Linux' });
 }
 
 function page(opts: {
@@ -738,6 +738,17 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     await armed();
     click(openButton());
     await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+  });
+
+  it('a page served with another origin suffix than this browser pinned: no tab, no delegation', async () => {
+    const device = linked([ALPHA.machine_id], 'evil.example');
+    const w = writeIntent(localStorage, LABEL, 'u_1');
+    arrive(`#i=${I}&b=${B}&n=${N}&w=${w}`);
+    const { createTab } = page({ device });
+    await screen.findByText(KEY_FAILED_TEXT);
+    await act(async () => {});
+    expect(createTab).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it('a page with no browser key mints nothing for the owner', async () => {

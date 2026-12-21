@@ -6,7 +6,7 @@
 import { decodeBase64Url, permitHash } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
 import { concat, deviceProofMessage, keyFingerprint, rosterGenesisMessage, sha256 } from './codec';
-import { Device, genesisEntry, ROSTER_LOCK, SIG } from './device';
+import { Device, OriginRefused, genesisEntry, ROSTER_LOCK, SIG } from './device';
 import { verifyRoster } from './roster';
 import { MemoryDeviceStore } from './store';
 import { branch, deviceVectors, fakeLocks, fromHex, must, newPub, toHex } from '@/test-device';
@@ -62,7 +62,7 @@ describe('device key: the shared vectors', () => {
 describe('Device: this browser’s key', () => {
   it('the private key cannot be exported, by this page or anyone, and the store holds the key object', async () => {
     const store = new MemoryDeviceStore();
-    const d = new Device('u_1', store, { locks: null });
+    const d = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
     const id = await d.identity();
     const priv = id.keys.privateKey;
     expect(priv).toBeInstanceOf(CryptoKey);
@@ -77,7 +77,7 @@ describe('Device: this browser’s key', () => {
   });
 
   it('the roster of one is a valid first entry: signed by this key, naming it, its head the hash of it', async () => {
-    const d = new Device('u_1', new MemoryDeviceStore(), { locks: null });
+    const d = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
     const id = await d.identity();
     const e = JSON.parse(id.entries[0] ?? '') as Record<string, unknown> & {
       device: { sig: string };
@@ -96,8 +96,8 @@ describe('Device: this browser’s key', () => {
     const store = new MemoryDeviceStore();
     const locks = fakeLocks();
     const [a, b] = await Promise.all([
-      new Device('u_1', store, { locks }).identity(),
-      new Device('u_1', store, { locks }).identity(),
+      new Device('u_1', store, { suffix: 'u.lem.test', locks }).identity(),
+      new Device('u_1', store, { suffix: 'u.lem.test', locks }).identity(),
     ]);
     expect(toHex(a.dk)).toBe(toHex(b.dk));
     expect(a.entries).toEqual(b.entries);
@@ -107,39 +107,41 @@ describe('Device: this browser’s key', () => {
   it('two tabs signing in at once make one key and one roster: without locks, the first write wins', async () => {
     const store = new MemoryDeviceStore();
     const [a, b] = await Promise.all([
-      new Device('u_1', store, { locks: null }).identity(),
-      new Device('u_1', store, { locks: null }).identity(),
+      new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity(),
+      new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity(),
     ]);
     expect(toHex(a.dk)).toBe(toHex(b.dk));
     expect(a.keys.privateKey).toBe(b.keys.privateKey);
     // A page loaded later uses the same.
-    const c = await new Device('u_1', store, { locks: null }).identity();
+    const c = await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity();
     expect(c.entries).toEqual(a.entries);
   });
 
   it('each user of the profile has a key of their own', async () => {
     const store = new MemoryDeviceStore();
-    const a = await new Device('u_1', store, { locks: null }).identity();
-    const b = await new Device('u_2', store, { locks: null }).identity();
+    const a = await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity();
+    const b = await new Device('u_2', store, { suffix: 'u.lem.test', locks: null }).identity();
     expect(toHex(a.dk)).not.toBe(toHex(b.dk));
   });
 
   it('pins are per user, and a pin set is read back', async () => {
     const store = new MemoryDeviceStore();
-    const d = new Device('u_1', store, { locks: null });
+    const d = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
     expect(await d.pin('m_1')).toBeNull();
     await d.setPin('m_1', { pub: 'x', key_version: 2, hostname: 'box' });
     expect(await d.pin('m_1')).toEqual({ pub: 'x', key_version: 2, hostname: 'box' });
     expect(d.pinNow('m_1')).toEqual({ pub: 'x', key_version: 2, hostname: 'box' });
-    expect(await new Device('u_2', store, { locks: null }).pin('m_1')).toBeNull();
-    expect(await new Device('u_1', store, { locks: null }).pin('m_1')).toMatchObject({ key_version: 2 });
+    expect(await new Device('u_2', store, { suffix: 'u.lem.test', locks: null }).pin('m_1')).toBeNull();
+    expect(await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).pin('m_1')).toMatchObject({
+      key_version: 2,
+    });
   });
 });
 
 describe('Device: the roster grows', () => {
   it('adding a browser: one entry signed by this key, the chain verifies with both on it', async () => {
     const store = new MemoryDeviceStore();
-    const d = new Device('u_1', store, { locks: fakeLocks() });
+    const d = new Device('u_1', store, { suffix: 'u.lem.test', locks: fakeLocks() });
     const before = await d.identity();
     const pub = await newPub();
     const id = await d.addBrowser(pub, ZERO65);
@@ -157,9 +159,9 @@ describe('Device: the roster grows', () => {
   it('two tabs adding at once make one chain: each appends to what the other stored', async () => {
     const store = new MemoryDeviceStore();
     const locks = fakeLocks();
-    const a = new Device('u_1', store, { locks });
+    const a = new Device('u_1', store, { suffix: 'u.lem.test', locks });
     await a.identity();
-    const b = new Device('u_1', store, { locks });
+    const b = new Device('u_1', store, { suffix: 'u.lem.test', locks });
     await b.identity();
     const [p1, p2] = [await newPub(), await newPub()];
     await Promise.all([a.addBrowser(p1, ZERO65), b.addBrowser(p2, ZERO65)]);
@@ -171,26 +173,26 @@ describe('Device: the roster grows', () => {
   });
 
   it("joining another browser's roster: its chain replaces this one's, and its machines are pinned", async () => {
-    const trusted = new Device('u_1', new MemoryDeviceStore(), { locks: null });
+    const trusted = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
     const store = new MemoryDeviceStore();
-    const joining = new Device('u_1', store, { locks: null });
+    const joining = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
     const own = await joining.identity();
     const t = await trusted.addBrowser(own.pub, ZERO65);
     const pin = { pub: 'A'.repeat(43), key_version: 1, hostname: 'box' };
-    const id = await joining.joinRoster(t.entries, [['m_1', pin]]);
+    const id = await joining.joinRoster(t.entries, [['m_1', pin]], 'u.lem.test');
     expect(id.entries).toEqual(t.entries);
     expect(toHex(id.root)).toBe(toHex(t.root));
     expect(toHex(id.dk)).toBe(toHex(own.dk));
     expect(await joining.pin('m_1')).toEqual(pin);
     // A roster this browser is not on is not joined.
-    const other = new Device('u_1', new MemoryDeviceStore(), { locks: null });
-    await expect(joining.joinRoster((await other.identity()).entries, [])).rejects.toThrow();
+    const other = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
+    await expect(joining.joinRoster((await other.identity()).entries, [], 'u.lem.test')).rejects.toThrow();
     expect(must(store.ids.get('u_1')).entries).toEqual(t.entries);
   });
 
   it("the machine's roster: the same, behind, ahead, another root or a fork", async () => {
     const store = new MemoryDeviceStore();
-    const d = new Device('u_1', store, { locks: fakeLocks() });
+    const d = new Device('u_1', store, { suffix: 'u.lem.test', locks: fakeLocks() });
     const first = await d.identity();
     const ahead = await branch(store).addBrowser(await newPub(), ZERO65);
     const forked = await branch(store).addBrowser(await newPub(), ZERO65);
@@ -204,11 +206,92 @@ describe('Device: the roster grows', () => {
     expect((await d.reconcile(first.entries)).rc).toEqual(ahead.entries.slice(1));
     // A fork and another roster: refused, nothing stored.
     await expect(d.reconcile(forked.entries)).rejects.toMatchObject({ why: 'fork' });
-    const stranger = await new Device('u_1', new MemoryDeviceStore(), { locks: null }).identity();
+    const stranger = await new Device('u_1', new MemoryDeviceStore(), {
+      suffix: 'u.lem.test',
+      locks: null,
+    }).identity();
     await expect(d.reconcile(stranger.entries)).rejects.toMatchObject({ why: 'foreign' });
     const bad = [...ahead.entries];
     bad[1] = (bad[1] ?? '').replace('"epoch":0', '"epoch":1');
     await expect(d.reconcile(bad)).rejects.toMatchObject({ why: 'foreign' });
     expect(must(store.ids.get('u_1')).entries).toEqual(ahead.entries);
+  });
+});
+
+describe('Device: the origin suffix is pinned with the key', () => {
+  const PIN = { pub: 'A'.repeat(43), key_version: 1, hostname: 'box' };
+
+  it('kept at genesis, and every later load under it goes on as before', async () => {
+    const store = new MemoryDeviceStore();
+    const id = await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity();
+    expect(id.suffix).toBe('u.lem.test');
+    expect(must(store.ids.get('u_1')).suffix).toBe('u.lem.test');
+    const again = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
+    expect(await again.originSuffix()).toBe('u.lem.test');
+    await again.setPin('m_1', PIN);
+    expect(await again.pin('m_1')).toEqual(PIN);
+  });
+
+  it('a page served with another suffix after genesis: no key, no frame suffix, no delegation, and the pin stays', async () => {
+    const store = new MemoryDeviceStore();
+    const first = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
+    await first.identity();
+    await first.setPin('m_1', PIN);
+    const served = new Device('u_1', store, { suffix: 'evil.example', locks: null });
+    const refused = { pinned: 'u.lem.test', served: 'evil.example' };
+    await expect(served.identity()).rejects.toBeInstanceOf(OriginRefused);
+    await expect(served.identity()).rejects.toMatchObject(refused);
+    await expect(served.originSuffix()).rejects.toMatchObject(refused);
+    await expect(
+      served.delegate({
+        cpOrigin: 'https://app.lem.test',
+        tLabel: 'tabcdefghijklmnopqrst',
+        originPort: '',
+        binding: new Uint8Array(32),
+        machineId: 'm_1',
+        res: 'trm_1',
+        pin: PIN,
+      }),
+    ).rejects.toMatchObject(refused);
+    expect(must(store.ids.get('u_1')).suffix).toBe('u.lem.test');
+  });
+
+  it('the delegation signs the tab origin made under the pinned suffix', async () => {
+    const d = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
+    const { tOrigin } = await d.delegate({
+      cpOrigin: 'https://app.lem.test',
+      tLabel: 'tabcdefghijklmnopqrst',
+      originPort: '8443',
+      binding: new Uint8Array(32),
+      machineId: 'm_1',
+      res: 'trm_1',
+      pin: PIN,
+    });
+    expect(tOrigin).toBe('https://tabcdefghijklmnopqrst.u.lem.test:8443');
+  });
+
+  it("a key kept before the suffix was takes this page's once, and holds to it after", async () => {
+    const store = new MemoryDeviceStore();
+    await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).identity();
+    store.ids.set('u_1', { ...must(store.ids.get('u_1')), suffix: '' });
+    expect(await new Device('u_1', store, { suffix: 'u.lem.test', locks: null }).originSuffix()).toBe(
+      'u.lem.test',
+    );
+    await expect(
+      new Device('u_1', store, { suffix: 'evil.example', locks: null }).identity(),
+    ).rejects.toBeInstanceOf(OriginRefused);
+  });
+
+  it('joining with a suffix other than its own: refused, nothing changed', async () => {
+    const trusted = new Device('u_1', new MemoryDeviceStore(), { suffix: 'evil.example', locks: null });
+    const store = new MemoryDeviceStore();
+    const joining = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
+    const own = await joining.identity();
+    const t = await trusted.addBrowser(own.pub, ZERO65);
+    await expect(joining.joinRoster(t.entries, [['m_1', PIN]], 'evil.example')).rejects.toBeInstanceOf(
+      OriginRefused,
+    );
+    expect(must(store.ids.get('u_1')).entries).toEqual(own.entries);
+    expect(await joining.pin('m_1')).toBeNull();
   });
 });

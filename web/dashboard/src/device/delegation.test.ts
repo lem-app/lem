@@ -71,15 +71,18 @@ describe('a delegation to a tab: the shared vectors', () => {
   });
 
   it("Device.delegate signs exactly M_dg under the browser's current roster, and packs 176 bytes", async () => {
-    const { device } = await vectorDevice();
-    const { d, entries } = await device.delegate({
+    // The vectors' tab origin is https://<label>.lem.test: a browser pinned to lem.test.
+    const { device } = await vectorDevice('u_1', 'lem.test');
+    const { d, entries, tOrigin } = await device.delegate({
       cpOrigin: v.cp_origin,
-      tOrigin: v.t_origin,
+      tLabel: 'tabcdefghijklmnopqrst',
+      originPort: '',
       binding: fromHex(v.binding_hex),
       machineId: v.machine_id,
       res: v.res,
       pin: { pub: MACHINE_PUB, key_version: 3, hostname: 'box' },
     });
+    expect(tOrigin).toBe(v.t_origin);
     expect(d).toHaveLength(GRANT_LEN);
     expect(entries).toEqual([deviceVectors.roster.entry_json]);
     const g = must(unpackGrant(d, entries));

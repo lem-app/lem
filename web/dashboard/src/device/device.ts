@@ -19,6 +19,7 @@ import {
   ZERO65,
 } from './codec';
 import { packGrant } from './delegation';
+import { tabOrigin } from '@/lib/own-tab';
 import {
   chainHashes,
   entryJson,
@@ -47,6 +48,8 @@ export interface Identity {
   // The roster, first entry first, each text as signed.
   entries: string[];
   fingerprint: string;
+  // The origin suffix pinned with the key: every frame and tab origin is made under it.
+  suffix: string;
 }
 
 export interface ProofInput {
@@ -82,6 +85,17 @@ export class RosterRefused extends Error {
   }
 }
 
+// The page states another origin suffix than the one this browser's key was made under: its server
+// put that value there, so nothing here is framed, opened, signed or asked for under it.
+export class OriginRefused extends Error {
+  constructor(
+    readonly pinned: string,
+    readonly served: string,
+  ) {
+    super('this page names another origin suffix than this browser was set up for');
+  }
+}
+
 // What a connection needs of this browser.
 export interface ConnectionDevice {
   pin(machineId: string): Promise<MachinePin | null>;
@@ -111,8 +125,10 @@ export async function proofMessage(
 
 export interface DelegateInput {
   cpOrigin: string;
-  // The tab's own origin, and the binding of its key and its open's secret.
-  tOrigin: string;
+  // The tab's label and the origins' port: its origin is made here, under the pinned suffix.
+  tLabel: string;
+  originPort: string;
+  // The binding of the tab's key and its open's secret.
   binding: Uint8Array;
   machineId: string;
   res: string;
@@ -140,8 +156,8 @@ export function genesisEntry(root: Uint8Array, pub: Uint8Array, dk: Uint8Array, 
   });
 }
 
-// A new key, and a roster with it as the one member.
-export async function newIdentity(): Promise<StoredIdentity> {
+// A new key, and a roster with it as the one member, pinned to suffix.
+export async function newIdentity(suffix: string): Promise<StoredIdentity> {
   const keys = await crypto.subtle.generateKey(ALG, false, ['sign', 'verify']);
   const pub = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
   const dk = await sha256(pub);
@@ -154,6 +170,7 @@ export async function newIdentity(): Promise<StoredIdentity> {
     root,
     seq: 0,
     head: await sha256(concat([m, sig])),
+    suffix,
   };
 }
 
@@ -169,6 +186,7 @@ async function loaded(s: StoredIdentity): Promise<Identity> {
     head: s.head,
     entries: [...s.entries],
     fingerprint: keyFingerprint(dk),
+    suffix: s.suffix,
   };
 }
 
@@ -180,6 +198,8 @@ function defaultLocks(): Locks | null {
 
 export class Device implements ConnectionDevice {
   readonly name: string;
+  // The suffix this page was served with: compared with the pinned one, never used on its own.
+  readonly served: string;
   private id: Promise<Identity> | null = null;
   private pinned: Map<string, MachinePin> | null = null;
   private loading: Promise<Map<string, MachinePin>> | null = null;
@@ -188,8 +208,9 @@ export class Device implements ConnectionDevice {
   constructor(
     readonly userId: string,
     private readonly store: DeviceStore,
-    opts: { locks?: Locks | null; name?: string } = {},
+    opts: { suffix: string; locks?: Locks | null; name?: string },
   ) {
+    this.served = opts.suffix;
     this.locks = opts.locks === undefined ? defaultLocks() : opts.locks;
     this.name = opts.name ?? browserName(typeof navigator === 'undefined' ? '' : navigator.userAgent);
   }
@@ -197,14 +218,18 @@ export class Device implements ConnectionDevice {
   private readonly locks: Locks | null;
 
   // Made once per browser profile and user: two tabs signing in at once take turns under the lock,
-  // and without locks the store's first write wins and both use it.
+  // and without locks the store's first write wins and both use it. Refused with OriginRefused
+  // when the page names another suffix than the kept one, whichever tab made it.
   identity(): Promise<Identity> {
     this.id ??= (async () => {
       const run = async (): Promise<StoredIdentity> =>
         (await this.store.identity(this.userId)) ??
-        (await this.store.keepIdentity(this.userId, await newIdentity()));
+        (await this.store.keepIdentity(this.userId, await newIdentity(this.served)));
       const s = this.locks === null ? await run() : await this.locks.request(ROSTER_LOCK, run);
-      return loaded(s);
+      // A key kept before its suffix was: this page's is taken once, as at the key's making.
+      const suffix = s.suffix === '' ? await this.store.keepSuffix(this.userId, this.served) : s.suffix;
+      if (suffix !== this.served) throw new OriginRefused(suffix, this.served);
+      return loaded({ ...s, suffix });
     })();
     this.id.catch(() => {
       this.id = null;
@@ -217,6 +242,7 @@ export class Device implements ConnectionDevice {
   }
 
   private async remember(s: StoredIdentity): Promise<Identity> {
+    if (s.suffix !== this.served) throw new OriginRefused(s.suffix, this.served);
     const v = await loaded(s);
     this.id = Promise.resolve(v);
     this.emit();
@@ -228,7 +254,12 @@ export class Device implements ConnectionDevice {
     const id = await this.identity();
     const s = await this.store.identity(this.userId);
     if (s === null || bytesEqual(s.head, id.head)) return id;
-    return this.remember(s);
+    return this.remember({ ...s, suffix: id.suffix });
+  }
+
+  // The pinned suffix, which every frame and tab origin of this browser is made under.
+  async originSuffix(): Promise<string> {
+    return (await this.identity()).suffix;
   }
 
   private async replace(from: Identity, to: StoredChain): Promise<Identity> {
@@ -237,7 +268,7 @@ export class Device implements ConnectionDevice {
     }
     const s = await this.store.identity(this.userId);
     if (s === null) throw new Error('the roster was not stored');
-    return this.remember(s);
+    return this.remember({ ...s, suffix: from.suffix });
   }
 
   // The machine's roster against this browser's: the same, or one a prefix of the other. A longer
@@ -310,9 +341,15 @@ export class Device implements ConnectionDevice {
 
   // This browser joins another browser's roster: the one place a chain is replaced by one that
   // does not extend it. Its own roster of one is dropped; the machines it is given are pinned.
-  async joinRoster(entries: readonly string[], machines: readonly [string, MachinePin][]): Promise<Identity> {
+  // suffix: the one the adding browser sealed to it, which must be this browser's own.
+  async joinRoster(
+    entries: readonly string[],
+    machines: readonly [string, MachinePin][],
+    suffix: string,
+  ): Promise<Identity> {
     const head = await verifyRoster(entries);
     const own = await this.identity();
+    if (suffix !== own.suffix) throw new OriginRefused(own.suffix, suffix);
     if (!isMember(head, own.dk)) throw new Error('this browser is not on that roster');
     const id = await this.underLock(async () =>
       this.replace(await this.current(), {
@@ -395,13 +432,15 @@ export class Device implements ConnectionDevice {
   // that one resource on that one machine with the tab's key: the machine admits it for as long as
   // this browser is on its roster. Signed under the roster as stored now; the tab brings that
   // roster to the machine.
-  async delegate(o: DelegateInput): Promise<{ d: Uint8Array; entries: string[] }> {
+  async delegate(o: DelegateInput): Promise<{ d: Uint8Array; entries: string[]; tOrigin: string }> {
     const id = await this.current();
     if (decodeBase64Url(o.pin.pub).length !== 32) throw new Error('not a machine key');
     const notAfterMs = 0;
+    // Under the pinned suffix only: the page's own value is the server's word.
+    const tOrigin = tabOrigin(o.tLabel, { originSuffix: id.suffix, originPort: o.originPort });
     const msg = delegationMessage({
       cpOrigin: o.cpOrigin,
-      tOrigin: o.tOrigin,
+      tOrigin,
       binding: o.binding,
       machineId: o.machineId,
       res: o.res,
@@ -420,6 +459,6 @@ export class Device implements ConnectionDevice {
       machinePub: o.pin.pub,
       keyVersion: o.pin.key_version,
     });
-    return { d, entries: [...id.entries] };
+    return { d, entries: [...id.entries], tOrigin };
   }
 }

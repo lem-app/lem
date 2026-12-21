@@ -80,7 +80,10 @@ export interface Delegation {
 }
 
 // The vectors' signing browser as a Device: its key, and its roster of one.
-export async function vectorDevice(userId = 'u_1'): Promise<{ device: Device; store: MemoryDeviceStore }> {
+export async function vectorDevice(
+  userId = 'u_1',
+  suffix = 'u.lem.test',
+): Promise<{ device: Device; store: MemoryDeviceStore }> {
   const k = deviceVectors.device as Key & { d_hex: string };
   const pub = fromHex(k.pub_hex);
   const jwk = {
@@ -106,8 +109,9 @@ export async function vectorDevice(userId = 'u_1'): Promise<{ device: Device; st
     root: fromHex(r.root_hex),
     seq: 0,
     head: fromHex(r.hash_hex),
+    suffix,
   });
-  return { device: new Device(userId, store, { locks: null, name: 'Firefox on Linux' }), store };
+  return { device: new Device(userId, store, { suffix, locks: null, name: 'Firefox on Linux' }), store };
 }
 
 // The vectors' tab key: its private half, and its public JWK.
@@ -203,7 +207,7 @@ export function branch(store: MemoryDeviceStore, userId = 'u_1'): Device {
   const id = must(store.ids.get(userId), 'stored identity');
   const other = new MemoryDeviceStore();
   other.ids.set(userId, { ...id, entries: [...id.entries] });
-  return new Device(userId, other, { locks: null, name: 'Firefox on Linux' });
+  return new Device(userId, other, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
 }
 
 export function must<T>(v: T | undefined | null, what = 'a value'): T {

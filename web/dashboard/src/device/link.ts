@@ -225,6 +225,9 @@ export interface ReplyIdentity {
   seq: number;
   head: Uint8Array;
   entries: readonly string[];
+  // The origin suffix this browser pinned: a browser being added pins the same, so its server
+  // cannot choose one for it either.
+  suffix: string;
 }
 
 export interface PinnedMachine extends MachinePin {
@@ -232,9 +235,9 @@ export interface PinnedMachine extends MachinePin {
 }
 
 // To a machine: who this browser is and the roster. To a browser being added, also the machines it
-// is to trust, each as this browser pinned it.
+// is to trust, each as this browser pinned it, and the origin suffix it pinned.
 export function replyPlaintext(
-  id: Pick<ReplyIdentity, 'name' | 'dk' | 'entries'>,
+  id: Pick<ReplyIdentity, 'name' | 'dk' | 'entries' | 'suffix'>,
   machines?: readonly PinnedMachine[],
 ): string {
   return JSON.stringify({
@@ -251,6 +254,7 @@ export function replyPlaintext(
             key_version: m.key_version,
             hostname: m.hostname,
           })),
+          suffix: id.suffix,
         }),
   });
 }
@@ -288,7 +292,11 @@ export interface CheckedReply {
   entries: string[];
   head: RosterHead;
   machines: [string, MachinePin][];
+  suffix: string;
 }
+
+// As the dashboard's config takes it: lowercase DNS labels, two or more.
+const SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 function machineOf(v: unknown): PinnedMachine | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
@@ -318,9 +326,10 @@ export async function checkBrowserReply(
   if (mac === null || sealed === null || mac.length !== 32) return null;
   const pt = await open(k, rid, sealed, 'initiator');
   if (pt === null) return null;
-  const o = sealedObject(pt, ['name', 'dk', 'roster', 'floors', 'machines'], 6);
+  const o = sealedObject(pt, ['name', 'dk', 'roster', 'floors', 'machines', 'suffix'], 6);
   if (o === null || typeof o.name !== 'string' || !isNameText(o.name) || typeof o.dk !== 'string')
     return null;
+  if (typeof o.suffix !== 'string' || o.suffix.length > 253 || !SUFFIX_RE.test(o.suffix)) return null;
   const dk = bytesOf(o.dk);
   if (dk === null || dk.length !== 32) return null;
   if (!Array.isArray(o.floors) || o.floors.length !== 0) return null;
@@ -350,7 +359,7 @@ export async function checkBrowserReply(
   );
   if (!(await crypto.subtle.verify('HMAC', k.mac, mac, msg))) return null;
   if (!isMember(head, dk) || !isMember(head, self)) return null;
-  return { name: o.name, dk, entries, head, machines };
+  return { name: o.name, dk, entries, head, machines, suffix: o.suffix };
 }
 
 // lem1_ and 32 bytes, from a bare token or anything carrying one, a link included.
@@ -575,6 +584,8 @@ export type JoinState =
   | { s: 'sending' }
   | { s: 'waiting' }
   | { s: 'joined'; name: string }
+  // The adding browser was set up for another origin suffix than this page says.
+  | { s: 'origin'; theirs: string; here: string }
   | { s: 'invalid' }
   | { s: 'used' }
   | { s: 'expired' }
@@ -589,7 +600,11 @@ export const JOIN_TEXT = {
   failed: 'Lem could not add this browser. Try again with a new link.',
 } as const;
 
-type JoinDevice = Pick<Device, 'identity' | 'name' | 'joinRoster'>;
+type JoinDevice = Pick<Device, 'identity' | 'name' | 'joinRoster' | 'served'>;
+
+export function joinOriginText(theirs: string, here: string): string {
+  return `The other browser was set up for ${theirs}, and this page says ${here}. Nothing was changed.`;
+}
 
 // This browser asks to be added to the roster of a browser the account already uses, with the link
 // that browser shows. What comes back is taken only if it checks out against that link's secret.
@@ -693,8 +708,13 @@ export class JoinFlow {
         this.end({ s: 'bad' });
         return;
       }
+      // The suffix comes sealed from the browser that added this one; this page's must agree.
+      if (ok.suffix !== this.device.served) {
+        this.end({ s: 'origin', theirs: ok.suffix, here: this.device.served });
+        return;
+      }
       try {
-        await this.device.joinRoster(ok.entries, ok.machines);
+        await this.device.joinRoster(ok.entries, ok.machines, ok.suffix);
       } catch {
         this.end({ s: 'failed' });
         return;

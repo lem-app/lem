@@ -35,7 +35,6 @@ import {
   tabLabelFor,
   tabNav,
   tabOpenFor,
-  tabOrigin,
   takeIntentKind,
   type TabOpenRecord,
 } from '@/lib/own-tab';
@@ -68,10 +67,13 @@ type Step =
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : 'Failed.');
 
-// This browser's pin of the owner's machine; null when it has none (or no key at all).
+// This browser's pin of the owner's machine; null when it has none (or no key at all). Throws when
+// the page names another origin suffix than the key was made under: no tab is asked for then.
 async function ownPin(lem: Lem, target: Target): Promise<MachinePin | null> {
   const device = lem.workspace.device;
-  return device === null ? null : device.pin(target.machineId);
+  if (device === null) return null;
+  await device.originSuffix();
+  return device.pin(target.machineId);
 }
 
 // Once per page load (rec.used): a double click, a second render or a remount asks no more.
@@ -129,14 +131,18 @@ async function mint(
   // control plane never saw. A guest's gets none.
   if (pin !== null && device !== null) {
     try {
-      const { d, entries } = await device.delegate({
+      const { d, entries, tOrigin } = await device.delegate({
         cpOrigin: lem.cfg.cpOrigin,
-        tOrigin: tabOrigin(label, lem.cfg),
+        tLabel: label,
+        originPort: lem.cfg.originPort,
         binding: decodeBase64Url(frag.b),
         machineId: target.machineId,
         res: target.resource,
         pin,
       });
+      // The grant goes only to a tab under the suffix this browser pinned.
+      if (!url.startsWith(`${tOrigin}/`))
+        return { s: 'failed', message: 'Lem answered an unexpected address.' };
       url += await grantMembers(d, entries, frag.n);
     } catch {
       return { s: 'failed', message: KEY_FAILED_TEXT };

@@ -49,7 +49,7 @@ describe('the machine page', () => {
       'u_1',
       new Map([['m_1', { pub: 'A'.repeat(43), key_version: 1, hostname: 'build-box' }]]),
     );
-    const device = new Device('u_1', store, { locks: null });
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null });
     renderSignedIn(<MachineView machineId="m_1" />, {
       api: {
         machines: async () => ({ machines: [machine('m_1', 'prod-db')] }),
@@ -62,7 +62,7 @@ describe('the machine page', () => {
   });
 
   it('not linked: headed by the alias, with Link this machine and Use another browser', async () => {
-    const device = new Device('u_1', new MemoryDeviceStore(), { locks: null });
+    const device = new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null });
     renderSignedIn(<MachineView machineId="m_1" />, {
       api: {
         machines: async () => ({ machines: [machine('m_1', 'prod-db')] }),

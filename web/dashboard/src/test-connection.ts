@@ -113,7 +113,7 @@ export function setup(
   const store = new MemoryDeviceStore();
   const pin: MachinePin = { pub: v.host_key, key_version: v.key_version, hostname: 'box' };
   if (pinned) store.pinned.set('u_1', new Map([[v.machine_id, pin]]));
-  const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+  const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
   const posted: FrameOut[] = [];
   let reloads = 0;
   let blanks = 0;

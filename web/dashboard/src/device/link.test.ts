@@ -126,6 +126,8 @@ describe('link ceremony: the shared vectors', () => {
       seq: 0,
       head: fromHex(R.hash_hex),
       entries: [R.entry_json],
+      // Not sent to a machine.
+      suffix: 'lem.test',
     };
     expect(replyPlaintext(id)).toBe(L.browser.plaintext);
     const reply = await buildReply(
@@ -157,7 +159,7 @@ describe('LinkFlow: linking a machine from this page', () => {
     opts: { rid?: Uint8Array; refuseOpen?: ProblemError; machineId?: string } = {},
   ) {
     const store = new MemoryDeviceStore();
-    const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
     const replies: { rid: string; mac: string; sealed: string }[] = [];
     const opened: string[] = [];
     let polls = 0;
@@ -399,6 +401,7 @@ describe('adding a browser: the shared vectors', () => {
     expect(ok?.name).toBe('Firefox on Linux');
     expect(toHex(must(ok).head.hash)).toBe(R.add.hash_hex);
     expect(ok?.entries).toEqual([R.entry_json, R.add.entry_json]);
+    expect(ok?.suffix).toBe('lem.test');
     expect(ok?.machines).toEqual([
       [
         L.machine.machine_id,
@@ -482,13 +485,21 @@ describe('adding a browser: the two pages, through a relay', () => {
     }
   };
 
-  async function pages() {
+  async function pages(trustedSuffix = 'u.lem.test') {
     const trustedStore = new MemoryDeviceStore();
-    const trusted = new Device('u_1', trustedStore, { locks: null, name: 'Firefox on Linux' });
+    const trusted = new Device('u_1', trustedStore, {
+      suffix: trustedSuffix,
+      locks: null,
+      name: 'Firefox on Linux',
+    });
     await trusted.identity();
     await trusted.setPin('m_1', { pub: b64(L.machine.pub_hex), key_version: 1, hostname: 'build-box' });
     const newStore = new MemoryDeviceStore();
-    const added = new Device('u_1', newStore, { locks: null, name: 'Safari on iPhone' });
+    const added = new Device('u_1', newStore, {
+      suffix: 'u.lem.test',
+      locks: null,
+      name: 'Safari on iPhone',
+    });
     await added.identity();
     const r = relay();
     const shown = new LinkFlow(r.api, trusted, undefined, { kind: 'browser' });
@@ -523,6 +534,23 @@ describe('adding a browser: the two pages, through a relay', () => {
       key_version: 1,
       hostname: 'build-box',
     });
+  });
+
+  it("a join whose sealed suffix is not the page's: refused, and the new browser keeps its own roster and pins nothing", async () => {
+    // The adding browser was set up under another suffix than the page the new one is on says.
+    const p = await pages('apps.other.example');
+    const before = must(p.newStore.ids.get('u_1'));
+    await p.shown.start();
+    const w = p.shown.snapshot;
+    if (w.s !== 'waiting') throw new Error(w.s);
+    void p.join.start(w.token);
+    await until(() => p.shown.snapshot.s === 'confirm');
+    await p.shown.confirm();
+    await until(() => p.join.snapshot.s !== 'waiting' && p.join.snapshot.s !== 'sending');
+    expect(p.join.snapshot).toEqual({ s: 'origin', theirs: 'apps.other.example', here: 'u.lem.test' });
+    expect(must(p.newStore.ids.get('u_1')).entries).toEqual(before.entries);
+    expect(must(p.newStore.ids.get('u_1')).suffix).toBe('u.lem.test');
+    expect(p.newStore.pinned.size).toBe(0);
   });
 
   it('a hello whose keys the relay swapped: nothing added, no reply', async () => {

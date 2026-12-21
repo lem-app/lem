@@ -354,7 +354,7 @@ func TestLinkVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	dk := DeviceID(unhex(t, v.Device.DK))
-	reply, err := k.reply(hello.Keys, v.Link.Browser.Name, dk, []RosterEntry{e}, nil, unhex(t, v.Link.Browser.Nonce))
+	reply, err := k.reply(hello.Keys, v.Link.Browser.Name, dk, []RosterEntry{e}, nil, "", unhex(t, v.Link.Browser.Nonce))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestLinkVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	br, err := k.BrowserReply(bh.Keys, v.Link.Browser.Name, dk, []RosterEntry{e, add}, []LinkMachine{{Keys: mk, Hostname: v.Link.Hostname}})
+	br, err := k.BrowserReply(bh.Keys, v.Link.Browser.Name, dk, []RosterEntry{e, add}, []LinkMachine{{Keys: mk, Hostname: v.Link.Hostname}}, "lem.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestLinkVectors(t *testing.T) {
 			t.Fatalf("%s browser reply: %v", name, err)
 		}
 		if in.Device != dk || hex.EncodeToString(in.Head.Hash[:]) != v.Roster.Add.Hash || len(in.Roster) != 2 ||
-			len(machines) != 1 || machines[0].Keys != mk || machines[0].Hostname != v.Link.Hostname {
+			len(machines) != 1 || machines[0].Keys != mk || machines[0].Hostname != v.Link.Hostname || in.Suffix != "lem.test" {
 			t.Fatalf("%s browser reply opened as %+v %+v", name, in, machines)
 		}
 		// A machine takes no reply that was made for a browser.
@@ -918,7 +918,7 @@ func TestLinkReplyNameIsPlainText(t *testing.T) {
 		"del\x7f":                  false,
 		strings.Repeat("a", 65):    false,
 	} {
-		r, err := k.reply(keys, name, d.id, []RosterEntry{genesis}, nil, nonce)
+		r, err := k.reply(keys, name, d.id, []RosterEntry{genesis}, nil, "", nonce)
 		if err != nil {
 			t.Fatal(err)
 		}

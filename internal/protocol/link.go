@@ -13,6 +13,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -255,7 +256,12 @@ type LinkInitiator struct {
 	Device DeviceID
 	Head   RosterHead
 	Roster []RosterEntry
+	// Suffix is the origin suffix the adding browser was set up for: in a reply to a browser only.
+	Suffix string
 }
+
+// A DNS name of two labels or more, lower case: what a browser's frames and tabs sit under.
+var originSuffixRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 func (k LinkSecret) initiatorMAC(keys []byte, head RosterHead, dk DeviceID, sealed []byte) []byte {
 	h := sha256.Sum256(sealed)
@@ -268,7 +274,7 @@ func (k LinkSecret) Reply(keys []byte, name string, dk DeviceID, roster []Roster
 	if _, err := rand.Read(nonce); err != nil {
 		return LinkReply{}, err
 	}
-	return k.reply(keys, name, dk, roster, nil, nonce)
+	return k.reply(keys, name, dk, roster, nil, "", nonce)
 }
 
 // A machine as one browser hands it to another: the key it pinned and the name the machine
@@ -289,7 +295,7 @@ func (m LinkMachine) MarshalJSON() ([]byte, error) {
 
 // machines nil is a reply to a machine, which takes none; a reply to a browser always has the
 // member, empty or not, so neither can be read as the other.
-func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []RosterEntry, machines []LinkMachine, nonce []byte) (LinkReply, error) {
+func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []RosterEntry, machines []LinkMachine, suffix string, nonce []byte) (LinkReply, error) {
 	head, err := VerifyRoster(roster)
 	if err != nil {
 		return LinkReply{}, err
@@ -311,7 +317,8 @@ func (k LinkSecret) reply(keys []byte, name string, dk DeviceID, roster []Roster
 			Roster   []RosterEntry `json:"roster"`
 			Floors   []struct{}    `json:"floors"`
 			Machines []LinkMachine `json:"machines"`
-		}{doc.Name, doc.DK, doc.Roster, doc.Floors, machines})
+			Suffix   string        `json:"suffix"`
+		}{doc.Name, doc.DK, doc.Roster, doc.Floors, machines, suffix})
 	}
 	if err != nil {
 		return LinkReply{}, err
@@ -346,10 +353,12 @@ func (k LinkSecret) openReply(keys []byte, r LinkReply, browser bool) (LinkIniti
 	rawRoster, _ := cs.raw("roster")
 	rawFloors, _ := cs.raw("floors")
 	var rawMachines json.RawMessage
+	var suffix string
 	if browser {
 		rawMachines, _ = cs.raw("machines")
+		suffix = cs.str("suffix")
 	}
-	if cs.done() != nil || derr != nil || !validLinkName(name) {
+	if cs.done() != nil || derr != nil || !validLinkName(name) || (browser && !originSuffixRE.MatchString(suffix)) {
 		return fail()
 	}
 	// Nothing here keeps stored versions, so it has no use for floors and takes none.
@@ -397,7 +406,7 @@ func (k LinkSecret) openReply(keys []byte, r LinkReply, browser bool) (LinkIniti
 			machines = append(machines, m)
 		}
 	}
-	return LinkInitiator{Name: name, Device: dk, Head: head, Roster: entries}, machines, nil
+	return LinkInitiator{Name: name, Device: dk, Head: head, Roster: entries, Suffix: suffix}, machines, nil
 }
 
 // A browser being added by one already on the roster. Its first message is its own keys and its
@@ -458,8 +467,9 @@ func (k LinkSecret) OpenBrowserHello(h LinkHello) (RosterDevice, string, error) 
 	return d, name, nil
 }
 
-// The reply to a browser: the roster with it added, and the machines to trust.
-func (k LinkSecret) BrowserReply(keys []byte, name string, dk DeviceID, roster []RosterEntry, machines []LinkMachine) (LinkReply, error) {
+// The reply to a browser: the roster with it added, the machines to trust and the origin suffix
+// the adding browser was set up for.
+func (k LinkSecret) BrowserReply(keys []byte, name string, dk DeviceID, roster []RosterEntry, machines []LinkMachine, suffix string) (LinkReply, error) {
 	nonce := make([]byte, linkNonceLen)
 	if _, err := rand.Read(nonce); err != nil {
 		return LinkReply{}, err
@@ -467,7 +477,7 @@ func (k LinkSecret) BrowserReply(keys []byte, name string, dk DeviceID, roster [
 	if machines == nil {
 		machines = []LinkMachine{}
 	}
-	return k.reply(keys, name, dk, roster, machines, nonce)
+	return k.reply(keys, name, dk, roster, machines, suffix, nonce)
 }
 
 // The added browser's side. The roster must have this browser on it: keys is its own first

@@ -28,7 +28,7 @@ export class PageSignIn {
     userId: string,
     onForeign: () => void,
     store?: Storage | null,
-    device: Device = new Device(userId, new IdbDeviceStore()),
+    device: Device = new Device(userId, new IdbDeviceStore(), { suffix: cfg.originSuffix }),
   ) {
     const foreign = () => this.end(onForeign);
     this.userId = userId;

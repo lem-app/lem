@@ -1120,7 +1120,10 @@ export class Workspaces {
     const closed = () => new DOMException('the workspace was closed (signed out)', 'AbortError');
     if (this.signal.aborted) throw closed();
     const ids = { cpOrigin: this.cfg.cpOrigin, userId: this.userId, machineId, resourceId: resource.ref.id };
-    const origin = await resourceOrigin(ids, this.cfg.originSuffix, this.cfg.originPort);
+    // Under the suffix this browser pinned with its key: the page's own value is its server's word,
+    // and a page whose value differs gets no frame (originSuffix throws).
+    const suffix = this.device === null ? this.cfg.originSuffix : await this.device.originSuffix();
+    const origin = await resourceOrigin(ids, suffix, this.cfg.originPort);
     const core = resource.ref.kind === 'app' ? await originCore(ids) : null;
     if (this.signal.aborted) throw closed();
     this.framing++;

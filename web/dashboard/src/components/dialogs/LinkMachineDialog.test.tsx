@@ -47,7 +47,7 @@ async function machineHello(
 describe('LinkMachineDialog', () => {
   it('shows the line and this browser, then the machine by its own name; closing retries its panes', async () => {
     const store = new MemoryDeviceStore();
-    const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
     let hello: LinkHello | null = null;
     const replies: string[] = [];
     const api: Partial<Api> = {
@@ -95,7 +95,7 @@ describe('LinkMachineDialog', () => {
 
   it('the line run on another machine: nothing pinned, no reply, and it says so', async () => {
     const store = new MemoryDeviceStore();
-    const device = new Device('u_1', store, { locks: null, name: 'Firefox on Linux' });
+    const device = new Device('u_1', store, { suffix: 'u.lem.test', locks: null, name: 'Firefox on Linux' });
     let hello: LinkHello | null = null;
     const replyLink = vi.fn(async () => {});
     const api: Partial<Api> = {

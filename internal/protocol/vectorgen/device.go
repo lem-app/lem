@@ -490,7 +490,7 @@ func deviceVectors() (*deviceFile, error) {
 	}
 
 	// Between two browsers: the new one says who it is, the one on the roster adds it and
-	// answers with the longer roster and the machines it trusts.
+	// answers with the longer roster, the machines it trusts and the origin suffix it pinned.
 	const addedName = "Safari on iPhone"
 	bkeys := cat(other.pub, zero65)
 	nonceBR := seedOf("lem test vectors: browser link nonce responder")[:12]
@@ -502,14 +502,15 @@ func deviceVectors() (*deviceFile, error) {
 	macBR := mac([]byte("lem-link-v1 responder"), rid, str16("browser"), bkeys, sum(sealedBR))
 	nonceBI := seedOf("lem test vectors: browser link nonce initiator")[:12]
 	machinesJSON := fmt.Sprintf(`[{"machine_id":%q,"pub":%q,"key_version":1,"hostname":%q}]`, machineID, b64(deviceKey.pub()), hostname)
-	ptBI := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[],"machines":%s}`, name, b64(dev.dk[:]), entry, addJSON, machinesJSON))
+	const suffix = "lem.test"
+	ptBI := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[],"machines":%s,"suffix":%q}`, name, b64(dev.dk[:]), entry, addJSON, machinesJSON, suffix))
 	sealedBI, err := seal("lem-link-v1 initiator", nonceBI, ptBI)
 	if err != nil {
 		return nil, err
 	}
 	macBI := mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedBI))
 	// The roster as it was, without the browser that asked.
-	ptNotAdded := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[],"machines":[]}`, name, b64(dev.dk[:]), entry))
+	ptNotAdded := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s],"floors":[],"machines":[],"suffix":%q}`, name, b64(dev.dk[:]), entry, suffix))
 	sealedNotAdded, err := seal("lem-link-v1 initiator", nonceBI, ptNotAdded)
 	if err != nil {
 		return nil, err
@@ -517,6 +518,12 @@ func deviceVectors() (*deviceFile, error) {
 	// A reply as a machine gets it: no machines member.
 	ptNoMachines := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[]}`, name, b64(dev.dk[:]), entry, addJSON))
 	sealedNoMachines, err := seal("lem-link-v1 initiator", nonceBI, ptNoMachines)
+	if err != nil {
+		return nil, err
+	}
+	// The machines but no suffix: the new browser would have to take its page's word for it.
+	ptNoSuffix := []byte(fmt.Sprintf(`{"name":%q,"dk":%q,"roster":[%s,%s],"floors":[],"machines":%s}`, name, b64(dev.dk[:]), entry, addJSON, machinesJSON))
+	sealedNoSuffix, err := seal("lem-link-v1 initiator", nonceBI, ptNoSuffix)
 	if err != nil {
 		return nil, err
 	}
@@ -533,6 +540,8 @@ func deviceVectors() (*deviceFile, error) {
 				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(0), head[:], dev.dk[:], sum(sealedNotAdded)))},
 			{ID: "reply-without-machines", Side: "reply", Note: "a reply to a browser always says which machines to trust, even if none", Keys: hx(bkeys), Sealed: hx(sealedNoMachines),
 				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoMachines)))},
+			{ID: "reply-without-suffix", Side: "reply", Note: "a reply to a browser always names the origin suffix the adding browser pinned", Keys: hx(bkeys), Sealed: hx(sealedNoSuffix),
+				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoSuffix)))},
 		},
 	}
 	return f, nil

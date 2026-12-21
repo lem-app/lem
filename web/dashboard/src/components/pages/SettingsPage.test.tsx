@@ -152,7 +152,11 @@ describe('Settings & security', () => {
 
 describe('Browsers', () => {
   it('shows this browser and its fingerprint, and Add browser opens its dialog', async () => {
-    const device = new Device('u_1', new MemoryDeviceStore(), { locks: null, name: 'Firefox on Linux' });
+    const device = new Device('u_1', new MemoryDeviceStore(), {
+      suffix: 'u.lem.test',
+      locks: null,
+      name: 'Firefox on Linux',
+    });
     const open = vi.fn();
     renderWith({ device, open });
     const fp = (await device.identity()).fingerprint;

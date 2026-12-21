@@ -420,7 +420,9 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
     ],
     [
       'another root',
-      async () => (await new Device('u_1', new MemoryDeviceStore(), { locks: null }).identity()).entries,
+      async () =>
+        (await new Device('u_1', new MemoryDeviceStore(), { suffix: 'u.lem.test', locks: null }).identity())
+          .entries,
       ROSTER_TEXT.foreign,
     ],
     [

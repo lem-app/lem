@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { JOIN_TEXT, JoinFlow, LINK_TEXT, type JoinState } from '@/device/link';
+import { JOIN_TEXT, JoinFlow, joinOriginText, LINK_TEXT, type JoinState } from '@/device/link';
 import { useDialogs, type DialogProps } from './controller';
 import { Pending, useFingerprint, useFlow, useFlowState } from './LinkMachineDialog';
 
@@ -141,7 +141,9 @@ export function JoinBrowserDialog({ request, close }: DialogProps<'join-browser'
     state.s === 'bad' ||
     state.s === 'failed'
       ? JOIN_TEXT[state.s]
-      : null;
+      : state.s === 'origin'
+        ? joinOriginText(state.theirs, state.here)
+        : null;
 
   return (
     <Dialog open size="sm" onOpenChange={(o) => !o && close()}>
