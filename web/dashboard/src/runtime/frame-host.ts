@@ -174,6 +174,7 @@ export class FrameHost implements FrameHostLike {
   // What this frame says of its coding agent's bar; null while there is none to show.
   private agentBar: AgentBar | null = null;
   private others = false;
+  private barShown = false;
   private readonly agentWatchers = new Set<() => void>();
   private readonly agentGate = new LatestGate<AgentBar | null>(REAL_CLOCK, (bar) => {
     const was = this.agentBar;
@@ -285,9 +286,13 @@ export class FrameHost implements FrameHostLike {
     return () => this.agentWatchers.delete(fn);
   };
 
-  // Whether the pane's bar shows it: only then does the frame leave its own bar out.
+  // Whether the pane's bar shows what the frame says of its agent: only then does the frame leave
+  // its own bar out. Said before there is an agent, or the frame's bar would come and go as a
+  // session starts, and the terminal change its size twice. Kept, for a frame loaded again.
   agentShown(on: boolean): void {
-    if (this.inited) this.post({ v: 1, t: 'agent_bar', on });
+    if (on === this.barShown) return;
+    this.barShown = on;
+    if (this.kind === 'terminal' && this.inited) this.post({ v: 1, t: 'agent_bar', on });
   }
 
   // Whether someone other than this user may type in the terminal: its Agent view then names a
@@ -353,6 +358,7 @@ export class FrameHost implements FrameHostLike {
     this.el.contentWindow?.postMessage(msg, this.origin);
     if (msg.t !== 'init') return;
     this.inited = true;
+    if (this.kind === 'terminal' && this.barShown) this.post({ v: 1, t: 'agent_bar', on: true });
     if (this.kind === 'terminal' && this.others) this.post({ v: 1, t: 'agent_others', on: true });
     if (pushNow !== null) this.push(pushNow);
     if (waiting?.host !== this) return;

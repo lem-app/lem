@@ -55,7 +55,16 @@ import { coarseNow } from '@/lib/viewport';
 import { leaves } from '@/runtime/layout/model';
 import { keyOf, type Side } from '@/runtime/layout/ops';
 import { WorkspaceFull, type Tab, type Tiles } from '@/runtime/workspace';
-import { AGENT_BOTH_MIN, AGENT_ICON, AGENT_LAYOUT, AGENT_WORD, showsAll, useAgentBar } from './agent-bar';
+import {
+  AGENT_BOTH_MIN,
+  AGENT_ICON,
+  AGENT_LAYOUT,
+  AGENT_WORD,
+  agentShown,
+  showsAll,
+  useAgentBar,
+  type AgentShown,
+} from './agent-bar';
 import {
   chipTone,
   connecting,
@@ -197,7 +206,7 @@ function PaneName({
   );
 }
 
-function AgentState({ state, word }: { state: AgentBar['state']; word: boolean }) {
+function AgentState({ state, word }: { state: AgentShown; word: boolean }) {
   const mark = AGENT_ICON[state];
   return (
     <span
@@ -222,8 +231,8 @@ function AgentState({ state, word }: { state: AgentBar['state']; word: boolean }
   );
 }
 
-// In place of the frame's own bar, which the frame leaves out for as long as this is here. With room
-// it holds every layout; without, the one to change to.
+// In place of the switch in the frame's own bar. With room it holds every layout; without, the one
+// to change to.
 function AgentSwitch({
   host,
   layout,
@@ -239,10 +248,6 @@ function AgentSwitch({
   both: boolean;
   onKeys: () => void;
 }) {
-  useLayoutEffect(() => {
-    host.agentShown(true);
-    return () => host.agentShown(false);
-  }, [host]);
   const all = showsAll(width);
   const press = (l: AgentLayout) => ({
     // The keys stay in the frame that has them, as a press on its own bar would leave them.
@@ -520,7 +525,12 @@ function TabWords({
         title={sig.title}
         onEnter={onEnter}
       />
-      {agent !== null && ok && <AgentState state={agent.state} word={!phone && showsAll(width)} />}
+      {agent !== null && ok && (
+        <AgentState
+          state={agentShown(agent.state, sig.state, tab.guest !== undefined)}
+          word={!phone && showsAll(width)}
+        />
+      )}
       {(!ok || (agent === null && !phone)) && <ConnChip tab={tab} small={small} phone={phone} />}
       {/* Beside the agent's own state the program's would say it twice. */}
       <TabMarks signals={agent !== null ? { ...sig, state: null } : sig} />

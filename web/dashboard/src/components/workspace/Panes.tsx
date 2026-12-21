@@ -29,7 +29,15 @@ import {
   WifiSlashIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { stepUpUrl } from '@/api/client';
 import { useLem } from '@/app-context';
 import { OWN_TAB, useOpenOwnTab } from '@/components/own-tab/OwnTab';
@@ -699,6 +707,12 @@ export function FrameSlot({
     const el = ref.current;
     if (el !== null && tab.idle === null && tab.host.el.parentElement === null) void tab.conn.start(el);
   }, [tab]);
+  // In full screen there is no pane's bar over it.
+  useLayoutEffect(() => {
+    const host = tab.host;
+    host?.agentShown(!bare);
+    return () => host?.agentShown(false);
+  }, [tab.host, bare]);
   const [held, press] = usePress();
   const cover = covered || held;
   const t = tiled;

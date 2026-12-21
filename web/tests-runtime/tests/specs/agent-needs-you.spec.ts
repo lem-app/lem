@@ -59,7 +59,7 @@ const setFocused = (page: Page, focused: boolean) =>
 
 const head = (page: Page, r: typeof RES.termA | typeof RES.termB) =>
   workspace(page).getByTestId('pane-head').filter({ has: page.getByTestId(`tab-${r.id}`) });
-const stateOf = (page: Page) => head(page, RES.termA).getByTestId('term-state');
+const stateOf = (page: Page) => head(page, RES.termA).getByTestId('agent-state');
 
 const SECRET = 'rm -rf build && echo NEVER-IN-A-NOTIFICATION';
 const approval: Event = {
@@ -80,7 +80,7 @@ test("the owner: the pane says working, needs you and done; away, the terminal a
   await agent.say(state('idle'));
   await expect(stateOf(page)).toHaveAttribute('data-state', 'idle');
   await agent.say(state('busy'));
-  await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'busy');
   await notificationsOn(page);
   // Another terminal in a workspace of its own, so the agent's is not the one shown.
   await open(page, RES.termB);
@@ -98,7 +98,7 @@ test("the owner: the pane says working, needs you and done; away, the terminal a
   expect(await page.title()).toBe('(1) Lem');
   // The press shows the terminal that waits.
   await page.evaluate(() => (window as unknown as { __made: { onclick: (() => void) | null }[] }).__made[0]?.onclick?.());
-  await expect(stateOf(page)).toHaveAttribute('data-state', 'blocked');
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'waiting');
   await setHidden(page, false);
   // The keys are on the pane's name, not in the terminal: taking the pane is looking at it.
   await expect(entries.nth(0).getByTestId('ws-attention')).toBeVisible();
@@ -107,7 +107,7 @@ test("the owner: the pane says working, needs you and done; away, the terminal a
   await expect(entries.getByTestId('ws-attention')).toHaveCount(0);
   await expect.poll(() => page.title()).toBe('Lem');
   await agent.say({ ...approval, state: 'allowed' }, state('busy'));
-  await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'busy');
   await agent.say(state('idle'));
   await expect(stateOf(page)).toHaveAttribute('data-state', 'done');
 });
@@ -120,7 +120,7 @@ test('away and back with the keys left in the terminal, and no event told to the
   await activateFrame(page, f);
   await f.locator('.xterm').click();
   await agent.say(state('busy'));
-  await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'busy');
   // In another program, the window still showing.
   await setFocused(page, false);
   await agent.say(approval, waiting);
@@ -140,7 +140,7 @@ test('a question answered elsewhere no longer counts, and a closed terminal take
   await agent.session();
   await terminal(page);
   await agent.say(state('busy'));
-  await expect(stateOf(page)).toHaveAttribute('data-state', 'working');
+  await expect(stateOf(page)).toHaveAttribute('data-state', 'busy');
   await setHidden(page, true);
   await agent.say(approval, waiting);
   await expect.poll(() => page.title()).toBe('(1) Lem');
@@ -167,13 +167,14 @@ test('a guest who may type is never called for what the agent asks the owner: no
   await notificationsOn(page);
   const t = head(page, RES.termA);
   await agent.say(state('busy'));
-  await expect(t.getByTestId('term-state')).toHaveAttribute('data-state', 'working');
+  await expect(t.getByTestId('agent-state')).toHaveAttribute('data-state', 'busy');
   await setHidden(page, true);
   await agent.say(approval, waiting);
   // Something after it that does show, so that the state before it has been taken.
   await agent.say(state('busy'), waiting);
   await page.waitForTimeout(1500);
-  await expect(t.getByTestId('term-state')).toHaveAttribute('data-state', 'working');
+  // The agent waits, for someone else.
+  await expect(t.getByTestId('agent-state')).toHaveText('Waiting');
   await expect(t.getByTestId('term-attention')).toHaveCount(0);
   expect(await notes(page), 'a guest was notified').toEqual([]);
   expect(await page.title()).toBe('Lem');

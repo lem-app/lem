@@ -37,8 +37,9 @@ test('the switch is there with a session only, one press each way, and the termi
   await agent.session();
   await agent.say(...STORY);
   await expect(agentBar(f)).toBeVisible();
-  // The one row of the bar itself.
-  await expect.poll(async () => (await resizes(tb)).length).toBe(1);
+  // The pane's bar has the row it had: the terminal keeps its size.
+  await page.waitForTimeout(500);
+  expect(await resizes(tb), 'a session that starts resized the terminal').toEqual([]);
   expect(await layout(f), 'the view was forced on the user').toBe('terminal');
   const syns = async () => (await hostLog('syn')).filter((l) => l['type'] === 'terminal' && l['resource'] === RES.termA.id).length;
   const before = await syns();
@@ -605,7 +606,7 @@ const HELD: Record<string, (page: Page) => Promise<Frame>> = {
     await page.mouse.wheel(0, -600);
     await expect(f.locator('.lem-history')).toBeVisible();
     await f.locator('.lem-history').click({ position: { x: 200, y: 200 } });
-    await f.locator('.lem-agent-title').click();
+    await f.getByText('Claude is asking something in the terminal').click();
     return f;
   },
   // The grid had the keys when the dashboard took them, and the session came back meanwhile.
@@ -710,7 +711,7 @@ test('a program is told that the terminal lost the focus, though the keys are he
   await hostPrint(RES.termA, '\x1b[?1004h ready');
   await expect(f.locator('.lem-test-rows')).toContainText('ready');
   const t0 = Date.now();
-  await f.locator('.lem-agent-title').click();
+  await f.getByText('Claude is asking something in the terminal').click();
   await f.evaluate(() => (document.activeElement as HTMLElement).blur());
   await expect.poll(() => typed(t0)).toBe('\x1b[O');
 });
@@ -812,7 +813,7 @@ test.describe('on a phone', () => {
     await expect.poll(() => layout(f)).toBe('agent');
     await expect(units(f).last()).toContainText('The login test passes');
     // The pane's own row has the switch.
-    await expect(agentBar(f)).toBeHidden();
+    await expect(f.locator('.lem-agent-bar')).toBeHidden();
     const chosen = (name: string) => paneHead(page, RES.termA).getByRole('button', { name, exact: true });
     expect(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(f.locator('.lem-keybar')).toBeHidden();

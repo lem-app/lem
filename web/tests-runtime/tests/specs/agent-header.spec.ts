@@ -6,7 +6,7 @@
 
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
-import { D, RES, activateFrame, hostLog, paneHead, phoneMore, splitOpen, workspace } from '../lib/rt.ts';
+import { D, RES, activateFrame, hostLog, paneHead, phoneMore, signIn, splitOpen, workspace } from '../lib/rt.ts';
 import { STORY, agent, state, terminal, view } from '../lib/agent.ts';
 import { live, shellAt } from '../lib/tab-shell.ts';
 
@@ -130,9 +130,10 @@ test.describe('on a phone', () => {
 
       test('a dashboard that does not know the message leaves the frame its own bar', async ({ page }) => {
         await page.addInitScript(() => {
-          if (window !== window.top) return;
+          // One such takes no notice of what the frame says, and says nothing of a bar of its own.
+          const unknown = window === window.top ? 'agent' : 'agent_bar';
           window.addEventListener('message', (e) => {
-            if ((e.data as { t?: string } | null)?.t === 'agent') e.stopImmediatePropagation();
+            if ((e.data as { t?: string } | null)?.t === unknown) e.stopImmediatePropagation();
           }, true);
         });
         const f = await opened(page);
@@ -268,7 +269,7 @@ test.describe('on a desktop', () => {
 test('a tab of its own keeps the bar in its frame, with every layout there is room for', async ({ page, context }) => {
   await agent.session();
   await agent.say(...STORY);
-  await terminal(page);
+  await signIn(page);
   const own = await shellAt(context, RES.termA);
   await live(own);
   const bar = own.locator('iframe').first().contentFrame().locator('.lem-agent-bar');

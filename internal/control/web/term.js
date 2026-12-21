@@ -2700,6 +2700,8 @@ function terminal(frame, trip, early) {
     const sinks = () => [term.textarea, pasteField, pasteLayer];
     // A coding agent's session in this terminal as a conversation (openAgent), null until offered.
     let agentView = null;
+    // Kept: it is told before there is an agent.
+    let agentBarThere = false;
     // Whether the dashboard said someone else may type here: until it does, no one.
     let agentOthers = false;
     let agentPush = null;
@@ -4440,6 +4442,7 @@ function terminal(frame, trip, early) {
             });
             agentView.look(look);
             agentView.othersType(agentOthers);
+            agentView.barThere(agentBarThere);
             if (agentPush !== null) agentView.push(agentPush);
             // The stream may have ended, or become another's, meanwhile.
             if (stream?.agent === true) agentView.connect(stream.swsp);
@@ -6220,7 +6223,10 @@ function terminal(frame, trip, early) {
             else say('The Agent view is not available here');
         },
         // The pane's own bar shows the agent's state and the switch, or no longer.
-        onAgentBar(on) { agentView?.barThere(on); },
+        onAgentBar(on) {
+            agentBarThere = on;
+            agentView?.barThere(on);
+        },
         onAgentLayout(layout) { agentView?.turn(layout); },
         onAgentOthers(on) {
             agentOthers = on;

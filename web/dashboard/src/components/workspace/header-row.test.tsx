@@ -34,7 +34,6 @@ function term(id: string, over: Record<string, unknown> = {}) {
       told.add(fn);
       return () => void told.delete(fn);
     },
-    agentShown: vi.fn(),
     agentLayout: vi.fn(),
   };
   const tab = {
@@ -98,16 +97,23 @@ afterEach(() => {
 });
 
 describe('The header row', () => {
-  it('takes the frame’s bar’s place while there is an agent, and gives it back', () => {
+  it('has the agent’s state while there is one; done is a turn that ended, and a guest’s agent waits for its owner', () => {
     const t = term('api');
-    const r = show(t.tab);
+    show(t.tab);
     expect(screen.queryByTestId('agent-state')).toBeNull();
-    expect(t.host.agentShown).not.toHaveBeenCalled();
     t.say({ state: 'busy', layout: 'agent' });
     expect(state().textContent).toBe('Working');
-    expect(t.host.agentShown.mock.calls).toEqual([[true]]);
-    r.unmount();
-    expect(t.host.agentShown.mock.calls).toEqual([[true], [false]]);
+    t.say({ state: 'idle', layout: 'agent' });
+    expect(state().textContent).toBe('Ready');
+    act(() => t.signals.take({ v: 1, t: 'status', s: 'done' }));
+    expect(state().textContent).toBe('Done');
+    t.say(null);
+    expect(screen.queryByTestId('agent-state')).toBeNull();
+    cleanup();
+    const g = term('theirs', { guest: GUEST });
+    g.say({ state: 'waiting', layout: 'agent' });
+    show(g.tab);
+    expect(state().textContent).toBe('Waiting');
   });
 
   it('on a desktop: every layout there is room for, and a press goes on to give the keys', () => {

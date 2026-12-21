@@ -14,20 +14,39 @@ import {
 } from '@phosphor-icons/react';
 import { useSyncExternalStore } from 'react';
 import type { AgentBar, AgentLayout } from '@/api/types';
+import type { ProgramState } from '@/runtime/terminal-signals';
 import type { Tab } from '@/runtime/workspace';
 
-export const AGENT_WORD: Record<AgentBar['state'], string> = {
+// Two of the dashboard's own beside the frame's: a turn that ended while this page watched, and an
+// agent that waits for the owner of a terminal shared with the user.
+export type AgentShown = AgentBar['state'] | 'done' | 'owner';
+
+export function agentShown(
+  state: AgentBar['state'],
+  signal: ProgramState | null,
+  guest: boolean,
+): AgentShown {
+  if (state === 'idle' && signal === 'done') return 'done';
+  if (state === 'waiting' && guest) return 'owner';
+  return state;
+}
+
+export const AGENT_WORD: Record<AgentShown, string> = {
   none: '',
   idle: 'Ready',
+  done: 'Done',
+  owner: 'Waiting',
   busy: 'Working',
   waiting: 'Needs you',
   ended: 'Ended',
   reconnecting: 'Reconnecting',
 };
 
-export const AGENT_ICON: Record<AgentBar['state'], { icon: Icon; className: string } | null> = {
+export const AGENT_ICON: Record<AgentShown, { icon: Icon; className: string } | null> = {
   none: null,
   idle: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
+  done: { icon: CheckCircleIcon, className: 'text-emerald-600' },
+  owner: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
   busy: { icon: CircleNotchIcon, className: 'text-sky-600 motion-safe:animate-spin' },
   waiting: { icon: HandIcon, className: 'text-amber-600' },
   ended: { icon: CheckCircleIcon, className: 'text-muted-foreground' },

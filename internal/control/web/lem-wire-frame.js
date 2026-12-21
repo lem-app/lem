@@ -57,7 +57,7 @@ export const FRAME_CONTRACT = Object.freeze({
               "type": "boolean"
             }
           },
-          "when": "a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it"
+          "when": "a terminal's: whether the pane's own bar shows what agent says. Only while it does (on true) does the frame leave its own bar out, so with a D that does not know agent the frame keeps it. Sent when it changes, and again after each init while true: before there is an agent, so that the frame's bar does not come and go as a session starts"
         },
         "agent_layout": {
           "dir": "D→frame",

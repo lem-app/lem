@@ -135,7 +135,8 @@ export async function signIn(page: Page, as: 'u1' | 'u2' = 'u1', returnTo = '/')
     expect((await page.request.post(`${D}/__rt/names/reset`)).status()).toBe(204);
   }
   await page.goto(`${D}/auth/login?as=${as}&return_to=${encodeURIComponent(returnTo)}`);
-  await expect(accountMenu(page)).toBeVisible();
+  // A phone's workspace has the way Home in its place.
+  await expect(accountMenu(page).or(page.getByTestId('phone-back')).first()).toBeVisible();
 }
 
 /** Its name is "Account menu, <name>", with ", N new" while Activity has something. */
@@ -298,11 +299,19 @@ export async function activateFrame(page: Page, f: Frame, { tap = false } = {}):
 /** A press in the Workspaces view's margin, where nothing is focusable, takes
  * the keys off every frame. */
 export async function pressChrome(page: Page): Promise<void> {
+  // A phone's one pane goes to the edges: the Workspace takes the keys itself.
+  if (await page.getByTestId('phone-back').isVisible()) return workspace(page).focus();
   await page.locator('main').click({ position: { x: 2, y: 2 } });
 }
 
 export async function openConnection(page: Page, r: Res) {
-  await workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true }).click();
+  // Left out of the header where there is nothing wrong with it to say: then it is in the menu.
+  const chip = workspace(page).getByRole('button', { name: `Connection: ${r.label}`, exact: true });
+  if (await chip.isVisible()) await chip.click();
+  else {
+    await paneHead(page, r).getByRole('button', { name: /^More:/ }).click();
+    await page.getByRole('menuitem', { name: 'Connection', exact: true }).click();
+  }
   const dialog = page.getByRole('dialog', { name: 'Connection' });
   await expect(dialog).toBeVisible();
   return dialog;
