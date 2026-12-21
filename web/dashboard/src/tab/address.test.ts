@@ -227,6 +227,7 @@ describe("an app tab's #at", () => {
       kind: 'land',
       i: null,
       c: C,
+      grant: null,
     });
   });
 
