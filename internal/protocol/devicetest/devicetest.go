@@ -73,6 +73,25 @@ func (d *Device) Add(n *Device) protocol.RosterEntry {
 	return e
 }
 
+// d removes n from its roster; d then holds the longer chain. Neither browser has a box key, so
+// the entry carries no box. What machines hold is unchanged.
+func (d *Device) Remove(n *Device) protocol.RosterEntry {
+	m, ok := d.Head.Member(n.ID)
+	if !ok {
+		panic("not a member")
+	}
+	e, err := protocol.NewRosterRemove(rand.Reader, d.Key, d.Head, m, nil)
+	if err != nil {
+		panic(err)
+	}
+	head, err := protocol.ExtendRoster(d.Head, []protocol.RosterEntry{e})
+	if err != nil {
+		panic(err)
+	}
+	d.Chain, d.Head = append(append([]protocol.RosterEntry(nil), d.Chain...), e), head
+	return e
+}
+
 func (d *Device) Sign(m protocol.DeviceProof) protocol.DeviceEvidence {
 	msg, err := m.Encode()
 	if err != nil {

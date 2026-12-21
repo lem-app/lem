@@ -4,12 +4,14 @@
 package protocol
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 )
@@ -25,14 +27,29 @@ const (
 	RosterAdd        = "add"
 	RosterRemove     = "remove"
 	RosterCheckpoint = "checkpoint"
+	// A member pinned a machine: what every other member's browser announces and pins too.
+	RosterMachine = "machine"
 )
 
 const MaxRosterMembers = 32
 
-// What a box may hold: a key sealed to one member. A machine never opens one; it bounds them.
+// Every entry at a multiple of this sequence is a checkpoint, and no other is: a chain read from
+// one needs nothing before it, so what a holder keeps and carries stays bounded.
+const RosterCheckpointEvery = 32
+
+// The most entries a holder keeps or a message carries: from the last checkpoint at least
+// RosterCheckpointEvery behind the head, so a holder up to that far behind still finds its own
+// head in what it is sent.
+const MaxRosterChain = 2 * RosterCheckpointEvery
+
+// What a box may hold: the account key sealed to one member. A machine never opens one; it
+// bounds them.
 const MaxRosterBoxBytes = 256
 
-// Box is the browser's encryption key; a browser that has none yet carries 65 zero bytes.
+// A note is sealed to the members under the account key; a machine bounds it and reads nothing.
+const MaxRosterNoteBytes = 512
+
+// Box is the browser's encryption key; a browser that has none carries 65 zero bytes.
 type RosterDevice struct {
 	Sig [P256PublicKeyLen]byte
 	Box [P256PublicKeyLen]byte
@@ -40,9 +57,18 @@ type RosterDevice struct {
 
 func (d RosterDevice) ID() DeviceID { return sha256.Sum256(d.Sig[:]) }
 
+func (d RosterDevice) hasBox() bool { return d.Box != [P256PublicKeyLen]byte{} }
+
 type RosterBox struct {
 	To     DeviceID
 	Sealed []byte
+}
+
+// A machine as the member who linked it pinned it.
+type RosterMachinePin struct {
+	ID         string
+	Key        [32]byte
+	KeyVersion uint32
 }
 
 type RosterEntry struct {
@@ -50,20 +76,42 @@ type RosterEntry struct {
 	Seq     uint32
 	Prev    [32]byte
 	Op      string
-	Devices []RosterDevice // one for add and remove, the whole set for a checkpoint
+	Devices []RosterDevice // one for add and remove, the whole set for a checkpoint, none for machine
+	Machine *RosterMachinePin
 	Epoch   uint32
 	Boxes   []RosterBox
 	By      DeviceID
-	Sig     [P256SignatureLen]byte
+	// Sealed to the members: who or what the entry names, and when. Nil when the writer had no
+	// account key.
+	Note []byte
+	Sig  [P256SignatureLen]byte
 }
 
-// The signed bytes. Counts are bounded so they fit their prefixes.
+// The signed bytes. Counts are bounded so they fit their prefixes. A machine's pin and the hash
+// of a note follow by, the first when op says so and the second when there is a note: each has a
+// fixed length, so no two entries sign the same bytes.
 func (e RosterEntry) Message() ([]byte, error) {
-	if e.Op != RosterAdd && e.Op != RosterRemove && e.Op != RosterCheckpoint {
-		return nil, fieldErr("op", "must be add, remove or checkpoint")
+	var nd int
+	switch e.Op {
+	case RosterAdd, RosterRemove:
+		nd = 1
+	case RosterCheckpoint:
+		nd = len(e.Devices)
+		if nd == 0 {
+			nd = -1
+		}
+	case RosterMachine:
+		if e.Machine == nil {
+			return nil, fieldErr("machine", "missing")
+		}
+	default:
+		return nil, fieldErr("op", "must be add, remove, checkpoint or machine")
 	}
-	if len(e.Devices) == 0 || len(e.Devices) > MaxRosterMembers || len(e.Boxes) > MaxRosterMembers {
+	if len(e.Devices) != nd || len(e.Devices) > MaxRosterMembers || len(e.Boxes) > MaxRosterMembers {
 		return nil, fieldErr("roster", "devices or boxes out of range")
+	}
+	if (e.Op == RosterMachine) != (e.Machine != nil) || len(e.Note) > MaxRosterNoteBytes || (e.Note != nil && len(e.Note) == 0) {
+		return nil, fieldErr("roster", "machine or note out of range")
 	}
 	b := appendDomain(make([]byte, 0, 512), DomainRoster)
 	b = append(b, e.Root[:]...)
@@ -83,7 +131,18 @@ func (e RosterEntry) Message() ([]byte, error) {
 		h := sha256.Sum256(x.Sealed)
 		b = append(append(b, x.To[:]...), h[:]...)
 	}
-	return append(b, e.By[:]...), nil
+	b = append(b, e.By[:]...)
+	if m := e.Machine; m != nil {
+		if b, err = appendStr16(b, "machine id", m.ID); err != nil {
+			return nil, err
+		}
+		b = appendU32(append(b, m.Key[:]...), m.KeyVersion)
+	}
+	if e.Note != nil {
+		h := sha256.Sum256(e.Note)
+		b = append(b, h[:]...)
+	}
+	return b, nil
 }
 
 func (e RosterEntry) Hash() ([32]byte, error) {
@@ -114,88 +173,201 @@ func (h RosterHead) Member(id DeviceID) (RosterDevice, bool) {
 
 var ErrRoster = errors.New("protocol: roster refused")
 
-// The first entry: sequence 0, no predecessor, one browser adding itself, signed by that browser.
-func VerifyGenesis(e RosterEntry) (RosterHead, error) {
-	var zero [32]byte
-	if e.Seq != 0 || e.Prev != zero || e.Op != RosterAdd || len(e.Devices) != 1 || len(e.Boxes) != 0 || e.Root == zero {
-		return RosterHead{}, ErrRoster
-	}
-	d := e.Devices[0]
-	if !validRosterDevice(d) || d.ID() != e.By {
-		return RosterHead{}, ErrRoster
-	}
-	m, err := e.Message()
-	if err != nil || !VerifyP256(d.Sig[:], m, e.Sig[:]) {
-		return RosterHead{}, ErrRoster
-	}
-	h, _ := e.Hash()
-	return RosterHead{Root: e.Root, Seq: 0, Hash: h, Epoch: e.Epoch, Members: []RosterDevice{d}}, nil
-}
-
-// A box key is a P-256 key, or all zero for a browser that has none yet.
+// A box key is a P-256 key, or all zero for a browser that has none.
 func validRosterDevice(d RosterDevice) bool {
 	if _, err := parseP256(d.Sig[:]); err != nil {
 		return false
 	}
-	if d.Box == ([P256PublicKeyLen]byte{}) {
+	if !d.hasBox() {
 		return true
 	}
 	_, err := parseP256(d.Box[:])
 	return err == nil
 }
 
-// The entries that follow head, in order. Each must be the very next one: the same roster, the
-// next sequence, the hash of the entry before it, and signed by a browser that was on the roster
-// before it. So a holder of head cannot be given another roster, an older one, or one where
-// anybody but a member added a browser. Only adding is understood; anything else is refused, not
-// skipped, so a chain can never be read as other than it is.
-func ExtendRoster(head RosterHead, entries []RosterEntry) (RosterHead, error) {
-	members := append([]RosterDevice(nil), head.Members...)
-	for _, e := range entries {
-		if e.Root != head.Root || e.Seq != head.Seq+1 || head.Seq == 0xffffffff || e.Prev != head.Hash {
-			return RosterHead{}, ErrRoster
+// Exactly one box for each of to that has a box key, and none for anybody else: a member left
+// without the account key, or a box for a stranger, is refused rather than read past.
+func boxesFor(to []RosterDevice, boxes []RosterBox) bool {
+	want := map[DeviceID]bool{}
+	for _, d := range to {
+		if d.hasBox() {
+			want[d.ID()] = true
 		}
-		if e.Op != RosterAdd || len(e.Devices) != 1 || e.Epoch != head.Epoch || len(e.Boxes) > 1 {
+	}
+	if len(boxes) != len(want) {
+		return false
+	}
+	for _, x := range boxes {
+		if !want[x.To] || len(x.Sealed) == 0 || len(x.Sealed) > MaxRosterBoxBytes {
+			return false
+		}
+		delete(want, x.To)
+	}
+	return true
+}
+
+func signedBy(by RosterDevice, e RosterEntry) bool {
+	m, err := e.Message()
+	return err == nil && VerifyP256(by.Sig[:], m, e.Sig[:])
+}
+
+func headAfter(e RosterEntry, epoch uint32, members []RosterDevice) RosterHead {
+	h, _ := e.Hash()
+	return RosterHead{Root: e.Root, Seq: e.Seq, Hash: h, Epoch: epoch, Members: append([]RosterDevice(nil), members...)}
+}
+
+// Where a chain may start: the first entry, sequence 0, one browser adding itself and signing it
+// (with a box of the account key to itself when it has a box key); or a checkpoint, which lists
+// every member and is signed by one of them. A checkpoint vouches for nothing before it: a holder
+// takes a chain that starts at one only where it already trusts that entry, as its own stored
+// chain, or the chain a link sealed under the secret the person carried.
+func verifyBase(e RosterEntry) (RosterHead, error) {
+	if e.Root == ([32]byte{}) {
+		return RosterHead{}, ErrRoster
+	}
+	switch {
+	case e.Seq == 0:
+		if e.Prev != ([32]byte{}) || e.Op != RosterAdd || e.Epoch != 0 || len(e.Devices) != 1 {
 			return RosterHead{}, ErrRoster
 		}
 		d := e.Devices[0]
-		if !validRosterDevice(d) || len(members) >= MaxRosterMembers {
+		if !validRosterDevice(d) || d.ID() != e.By || !boxesFor(e.Devices, e.Boxes) || !signedBy(d, e) {
 			return RosterHead{}, ErrRoster
 		}
-		var by *RosterDevice
+		return headAfter(e, 0, e.Devices), nil
+	case e.Seq%RosterCheckpointEvery == 0 && e.Op == RosterCheckpoint:
+		by, ok := validMembers(e.Devices, e.By)
+		if !ok || !boxesFor(e.Devices, e.Boxes) || !signedBy(by, e) {
+			return RosterHead{}, ErrRoster
+		}
+		return headAfter(e, e.Epoch, e.Devices), nil
+	}
+	return RosterHead{}, ErrRoster
+}
+
+// The first entry of a roster, alone.
+func VerifyGenesis(e RosterEntry) (RosterHead, error) {
+	if e.Seq != 0 {
+		return RosterHead{}, ErrRoster
+	}
+	return verifyBase(e)
+}
+
+// A member set: 1 to 32 valid keys, none twice; and which of them is by.
+func validMembers(ms []RosterDevice, by DeviceID) (RosterDevice, bool) {
+	if len(ms) == 0 || len(ms) > MaxRosterMembers {
+		return RosterDevice{}, false
+	}
+	var signer *RosterDevice
+	seen := map[DeviceID]bool{}
+	for i, m := range ms {
+		if !validRosterDevice(m) || seen[m.ID()] {
+			return RosterDevice{}, false
+		}
+		seen[m.ID()] = true
+		if m.ID() == by {
+			signer = &ms[i]
+		}
+	}
+	if signer == nil {
+		return RosterDevice{}, false
+	}
+	return *signer, true
+}
+
+func validMachinePin(m *RosterMachinePin) bool {
+	return m != nil && validStr16(m.ID) && len(m.ID) <= 64 && m.KeyVersion >= 1 && m.Key != ([32]byte{})
+}
+
+// The entry that follows head, by the rules every holder applies alike: the same roster, the next
+// sequence, the hash of the entry before, signed by a browser on the roster before it, and a
+// checkpoint exactly at every 32nd sequence.
+//
+//   - add: a browser not on it yet, at most 32 in all; the epoch unchanged; a box only for the
+//     added browser, when it has a box key.
+//   - remove: a member, the signer itself allowed, never the last; the epoch one higher; a box of
+//     the new account key for every remaining member with a box key.
+//   - checkpoint: the whole member set as it is; the epoch unchanged; a box for every member.
+//   - machine: a machine's pin; members and epoch unchanged; no box.
+//
+// Anything else is refused, not skipped, so a chain is never read as other than it is.
+func nextRoster(head RosterHead, e RosterEntry) (RosterHead, error) {
+	if e.Root != head.Root || head.Seq == 0xffffffff || e.Seq != head.Seq+1 || e.Prev != head.Hash {
+		return RosterHead{}, ErrRoster
+	}
+	if (e.Seq%RosterCheckpointEvery == 0) != (e.Op == RosterCheckpoint) || len(e.Note) > MaxRosterNoteBytes {
+		return RosterHead{}, ErrRoster
+	}
+	by, ok := head.Member(e.By)
+	if !ok || !signedBy(by, e) {
+		return RosterHead{}, ErrRoster
+	}
+	members, epoch := head.Members, head.Epoch
+	switch e.Op {
+	case RosterAdd:
+		if len(e.Devices) != 1 || e.Epoch != epoch || len(members) >= MaxRosterMembers {
+			return RosterHead{}, ErrRoster
+		}
+		d := e.Devices[0]
+		if _, on := head.Member(d.ID()); on || !validRosterDevice(d) || !boxesFor(e.Devices, e.Boxes) {
+			return RosterHead{}, ErrRoster
+		}
+		members = append(append([]RosterDevice(nil), members...), d)
+	case RosterRemove:
+		if len(e.Devices) != 1 || epoch == 0xffffffff || e.Epoch != epoch+1 {
+			return RosterHead{}, ErrRoster
+		}
+		d := e.Devices[0]
+		if m, on := head.Member(d.ID()); !on || m != d {
+			return RosterHead{}, ErrRoster
+		}
+		rest := make([]RosterDevice, 0, len(members))
+		for _, m := range members {
+			if m.ID() != d.ID() {
+				rest = append(rest, m)
+			}
+		}
+		if len(rest) == 0 || !boxesFor(rest, e.Boxes) {
+			return RosterHead{}, ErrRoster
+		}
+		members, epoch = rest, e.Epoch
+	case RosterCheckpoint:
+		if e.Epoch != epoch || len(e.Devices) != len(members) || !boxesFor(members, e.Boxes) {
+			return RosterHead{}, ErrRoster
+		}
 		for i := range members {
-			if members[i].ID() == d.ID() {
-				return RosterHead{}, ErrRoster
-			}
-			if members[i].ID() == e.By {
-				by = &members[i]
-			}
-		}
-		// A box is for the browser being added and nobody else.
-		for _, x := range e.Boxes {
-			if x.To != d.ID() || len(x.Sealed) == 0 || len(x.Sealed) > MaxRosterBoxBytes {
+			if e.Devices[i] != members[i] {
 				return RosterHead{}, ErrRoster
 			}
 		}
-		m, err := e.Message()
-		if by == nil || err != nil || !VerifyP256(by.Sig[:], m, e.Sig[:]) {
+	case RosterMachine:
+		if e.Epoch != epoch || len(e.Devices) != 0 || len(e.Boxes) != 0 || !validMachinePin(e.Machine) {
 			return RosterHead{}, ErrRoster
 		}
-		h, _ := e.Hash()
-		members = append(members, d)
-		head = RosterHead{Root: e.Root, Seq: e.Seq, Hash: h, Epoch: e.Epoch, Members: append([]RosterDevice(nil), members...)}
+	default:
+		return RosterHead{}, ErrRoster
+	}
+	return headAfter(e, epoch, members), nil
+}
+
+// The entries that follow head, in order, each by nextRoster.
+func ExtendRoster(head RosterHead, entries []RosterEntry) (RosterHead, error) {
+	for _, e := range entries {
+		next, err := nextRoster(head, e)
+		if err != nil {
+			return RosterHead{}, err
+		}
+		head = next
 	}
 	return head, nil
 }
 
-// What a browser on the roster does to add another; here for the tests and the vectors.
-func NewRosterAdd(random io.Reader, by *ecdsa.PrivateKey, head RosterHead, d RosterDevice) (RosterEntry, error) {
+func signRoster(random io.Reader, by *ecdsa.PrivateKey, e RosterEntry) (RosterEntry, error) {
 	pub, err := by.PublicKey.Bytes()
 	if err != nil {
 		return RosterEntry{}, err
 	}
-	e := RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterAdd,
-		Devices: []RosterDevice{d}, Epoch: head.Epoch, By: sha256.Sum256(pub)}
+	e.By = sha256.Sum256(pub)
 	m, err := e.Message()
 	if err != nil {
 		return RosterEntry{}, err
@@ -208,39 +380,68 @@ func NewRosterAdd(random io.Reader, by *ecdsa.PrivateKey, head RosterHead, d Ros
 	return e, nil
 }
 
+// What a browser on the roster does to add another; here for the tests and the vectors.
+func NewRosterAdd(random io.Reader, by *ecdsa.PrivateKey, head RosterHead, d RosterDevice) (RosterEntry, error) {
+	return signRoster(random, by, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterAdd,
+		Devices: []RosterDevice{d}, Epoch: head.Epoch})
+}
+
+// A member removing d, boxes being the new account key for each remaining member; here for the
+// tests and the vectors.
+func NewRosterRemove(random io.Reader, by *ecdsa.PrivateKey, head RosterHead, d RosterDevice, boxes []RosterBox) (RosterEntry, error) {
+	return signRoster(random, by, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterRemove,
+		Devices: []RosterDevice{d}, Epoch: head.Epoch + 1, Boxes: boxes})
+}
+
+func NewRosterCheckpoint(random io.Reader, by *ecdsa.PrivateKey, head RosterHead, boxes []RosterBox) (RosterEntry, error) {
+	return signRoster(random, by, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterCheckpoint,
+		Devices: append([]RosterDevice(nil), head.Members...), Epoch: head.Epoch, Boxes: boxes})
+}
+
+func NewRosterMachine(random io.Reader, by *ecdsa.PrivateKey, head RosterHead, m RosterMachinePin) (RosterEntry, error) {
+	return signRoster(random, by, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterMachine,
+		Machine: &m, Epoch: head.Epoch})
+}
+
 // What a browser does the first time it is used; here for the tests and the vectors.
 func NewRosterGenesis(random io.Reader, priv *ecdsa.PrivateKey, root [32]byte) (RosterEntry, error) {
 	pub, err := priv.PublicKey.Bytes()
 	if err != nil {
 		return RosterEntry{}, err
 	}
-	d := RosterDevice{Sig: [P256PublicKeyLen]byte(pub)}
-	e := RosterEntry{Root: root, Op: RosterAdd, Devices: []RosterDevice{d}, By: d.ID()}
-	m, err := e.Message()
-	if err != nil {
-		return RosterEntry{}, err
-	}
-	sig, err := SignP256(random, priv, m)
-	if err != nil {
-		return RosterEntry{}, err
-	}
-	e.Sig = [P256SignatureLen]byte(sig)
-	return e, nil
+	return signRoster(random, priv, RosterEntry{Root: root, Op: RosterAdd, Devices: []RosterDevice{{Sig: [P256PublicKeyLen]byte(pub)}}})
 }
 
-// A whole chain, from its first entry.
+// A whole chain, from its first entry or from a checkpoint (see verifyBase for what the second
+// asks of the caller).
 func VerifyRoster(entries []RosterEntry) (RosterHead, error) {
-	if len(entries) == 0 || len(entries) > MaxRosterMembers {
+	if len(entries) == 0 || len(entries) > MaxRosterChain {
 		return RosterHead{}, ErrRoster
 	}
-	head, err := VerifyGenesis(entries[0])
+	head, err := verifyBase(entries[0])
 	if err != nil {
 		return RosterHead{}, err
 	}
 	return ExtendRoster(head, entries[1:])
 }
 
-// The hash of each entry of a chain, by sequence: what a holder compares a named head against.
+// Where a holder's chain may begin once it has grown: the last checkpoint at least
+// RosterCheckpointEvery behind the head, or where it began. What came before is dropped.
+func TrimRoster(entries []RosterEntry) []RosterEntry {
+	if len(entries) == 0 {
+		return entries
+	}
+	head := entries[len(entries)-1].Seq
+	from := 0
+	for i, e := range entries {
+		if i > 0 && e.Op == RosterCheckpoint && head-e.Seq >= RosterCheckpointEvery {
+			from = i
+		}
+	}
+	return entries[from:]
+}
+
+// The hash of each entry of a chain, in order.
 func RosterHashes(entries []RosterEntry) ([][32]byte, error) {
 	out := make([][32]byte, len(entries))
 	for i, e := range entries {
@@ -253,8 +454,22 @@ func RosterHashes(entries []RosterEntry) ([][32]byte, error) {
 	return out, nil
 }
 
+// The entries of chain that follow head: what a holder at head takes from a chain sent whole.
+// ok is false when chain does not reach past head, or begins after it.
+func RosterAfter(chain []RosterEntry, head uint32) ([]RosterEntry, bool) {
+	if len(chain) == 0 || chain[len(chain)-1].Seq <= head || chain[0].Seq > head+1 {
+		return nil, false
+	}
+	for i, e := range chain {
+		if e.Seq == head+1 {
+			return chain[i:], true
+		}
+	}
+	return nil, false
+}
+
 func ParseRoster(raws []json.RawMessage) ([]RosterEntry, error) {
-	if len(raws) == 0 || len(raws) > MaxRosterMembers {
+	if len(raws) == 0 || len(raws) > MaxRosterChain {
 		return nil, ErrRoster
 	}
 	out := make([]RosterEntry, len(raws))
@@ -269,45 +484,64 @@ func ParseRoster(raws []json.RawMessage) ([]RosterEntry, error) {
 }
 
 func (e RosterEntry) MarshalJSON() ([]byte, error) {
-	type dev struct {
-		Sig string `json:"sig"`
-		Box string `json:"box"`
+	if _, err := e.Message(); err != nil {
+		return nil, err
 	}
-	type box struct {
-		To     string `json:"to"`
-		Sealed string `json:"sealed"`
+	var b bytes.Buffer
+	str := func(k, v string) { fmt.Fprintf(&b, "%q:%q,", k, v) }
+	dev := func(d RosterDevice) string {
+		return fmt.Sprintf(`{"sig":%q,"box":%q}`, EncodeBase64URL(d.Sig[:]), EncodeBase64URL(d.Box[:]))
 	}
-	v := struct {
-		Root    string `json:"root"`
-		Seq     uint32 `json:"seq"`
-		Prev    string `json:"prev"`
-		Op      string `json:"op"`
-		Device  *dev   `json:"device,omitempty"`
-		Members []dev  `json:"members,omitempty"`
-		Epoch   uint32 `json:"epoch"`
-		Boxes   []box  `json:"boxes"`
-		By      string `json:"by"`
-		Sig     string `json:"sig"`
-	}{
-		Root: EncodeBase64URL(e.Root[:]), Seq: e.Seq, Prev: EncodeBase64URL(e.Prev[:]), Op: e.Op,
-		Epoch: e.Epoch, Boxes: []box{}, By: EncodeBase64URL(e.By[:]), Sig: EncodeBase64URL(e.Sig[:]),
-	}
-	ds := make([]dev, len(e.Devices))
-	for i, d := range e.Devices {
-		ds[i] = dev{Sig: EncodeBase64URL(d.Sig[:]), Box: EncodeBase64URL(d.Box[:])}
-	}
-	switch {
-	case e.Op == RosterCheckpoint:
-		v.Members = ds
-	case len(ds) == 1:
-		v.Device = &ds[0]
+	b.WriteByte('{')
+	str("root", EncodeBase64URL(e.Root[:]))
+	fmt.Fprintf(&b, `"seq":%d,`, e.Seq)
+	str("prev", EncodeBase64URL(e.Prev[:]))
+	str("op", e.Op)
+	switch e.Op {
+	case RosterCheckpoint:
+		b.WriteString(`"members":[`)
+		for i, d := range e.Devices {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(dev(d))
+		}
+		b.WriteString(`],`)
+	case RosterMachine:
+		fmt.Fprintf(&b, `"machine":{"id":%q,"key":%q,"mkv":%d},`, e.Machine.ID, EncodeBase64URL(e.Machine.Key[:]), e.Machine.KeyVersion)
 	default:
-		return nil, fieldErr("device", "exactly one for add and remove")
+		fmt.Fprintf(&b, `"device":%s,`, dev(e.Devices[0]))
 	}
-	for _, x := range e.Boxes {
-		v.Boxes = append(v.Boxes, box{To: EncodeBase64URL(x.To[:]), Sealed: EncodeBase64URL(x.Sealed)})
+	fmt.Fprintf(&b, `"epoch":%d,"boxes":[`, e.Epoch)
+	for i, x := range e.Boxes {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"to":%q,"sealed":%q}`, EncodeBase64URL(x.To[:]), EncodeBase64URL(x.Sealed))
 	}
-	return json.Marshal(v)
+	b.WriteString(`],`)
+	str("by", EncodeBase64URL(e.By[:]))
+	if e.Note != nil {
+		str("note", EncodeBase64URL(e.Note))
+	}
+	fmt.Fprintf(&b, `"sig":%q}`, EncodeBase64URL(e.Sig[:]))
+	return b.Bytes(), nil
+}
+
+func parseRosterDevice(cs *claimSet) RosterDevice {
+	var d RosterDevice
+	for _, f := range []struct {
+		name string
+		dst  []byte
+	}{{"sig", d.Sig[:]}, {"box", d.Box[:]}} {
+		b, err := decodeBase64URLN(cs.str(f.name), len(f.dst))
+		if err != nil {
+			cs.fail(f.name, "not 65 bytes in base64url")
+			continue
+		}
+		copy(f.dst, b)
+	}
+	return d
 }
 
 func ParseRosterEntry(raw []byte) (RosterEntry, error) {
@@ -332,21 +566,44 @@ func ParseRosterEntry(raw []byte) (RosterEntry, error) {
 	e.Epoch = uint32(cs.uint("epoch", 0, 0xffffffff))
 	fixed("by", e.By[:])
 	fixed("sig", e.Sig[:])
-	// Only adding is understood.
-	if e.Op != RosterAdd {
-		cs.fail("op", "only add is understood")
-	}
-	dev := cs.object("device")
-	var d RosterDevice
-	for name, dst := range map[string][]byte{"sig": d.Sig[:], "box": d.Box[:]} {
-		b, err := decodeBase64URLN(dev.str(name), len(dst))
-		if err != nil {
-			dev.fail(name, "not 65 bytes in base64url")
-			continue
+	var inner []*claimSet
+	switch e.Op {
+	case RosterAdd, RosterRemove:
+		dev := cs.object("device")
+		e.Devices = []RosterDevice{parseRosterDevice(dev)}
+		inner = append(inner, dev)
+	case RosterCheckpoint:
+		raw, _ := cs.raw("members")
+		var ms []json.RawMessage
+		if json.Unmarshal(raw, &ms) != nil || len(ms) == 0 || len(ms) > MaxRosterMembers {
+			cs.fail("members", "must be an array of 1 to 32")
 		}
-		copy(dst, b)
+		for _, rm := range ms {
+			mm, err := strictObject(rm)
+			if err != nil {
+				cs.fail("members", "not an object")
+				break
+			}
+			mc := newClaimSet(mm)
+			e.Devices = append(e.Devices, parseRosterDevice(mc))
+			inner = append(inner, mc)
+		}
+	case RosterMachine:
+		mc := cs.object("machine")
+		pin := &RosterMachinePin{ID: mc.str("id"), KeyVersion: uint32(mc.uint("mkv", 1, 0xffffffff))}
+		if k, err := decodeBase64URLN(mc.str("key"), 32); err != nil {
+			mc.fail("key", "not 32 bytes in base64url")
+		} else {
+			copy(pin.Key[:], k)
+		}
+		if !validMachinePin(pin) {
+			mc.fail("id", "not a machine id")
+		}
+		e.Machine = pin
+		inner = append(inner, mc)
+	default:
+		cs.fail("op", "must be add, remove, checkpoint or machine")
 	}
-	e.Devices = []RosterDevice{d}
 	if raw, ok := cs.raw("boxes"); ok {
 		var boxes []json.RawMessage
 		if json.Unmarshal(raw, &boxes) != nil || boxes == nil || len(boxes) > MaxRosterMembers {
@@ -368,20 +625,33 @@ func ParseRosterEntry(raw []byte) (RosterEntry, error) {
 			e.Boxes = append(e.Boxes, RosterBox{To: DeviceID(to), Sealed: sealed})
 		}
 	}
+	if _, ok := m["note"]; ok {
+		note, err := DecodeBase64URL(cs.str("note"))
+		if err != nil || len(note) == 0 || len(note) > MaxRosterNoteBytes {
+			cs.fail("note", "1 to 512 bytes in base64url")
+		}
+		e.Note = note
+	}
 	if err := cs.done(); err != nil {
 		return RosterEntry{}, err
 	}
-	if err := dev.done(); err != nil {
+	for _, c := range inner {
+		if err := c.done(); err != nil {
+			return RosterEntry{}, err
+		}
+	}
+	if _, err := e.Message(); err != nil {
 		return RosterEntry{}, err
 	}
 	return e, nil
 }
 
-// A roster as its holder keeps it: the whole chain, so that it can say what its head was at any
-// earlier sequence and hand the chain to a browser that is behind. It only ever grows by entries
-// that extend it; Pin and Unpin are the terminal's.
+// A roster as its holder keeps it: the chain from where TrimRoster lets it begin, so that it can
+// say what its head was at each sequence since and hand the chain to a holder that is behind. It
+// only ever grows by entries that extend it; Pin and Unpin are the terminal's.
 type PinnedRoster struct {
-	// Called before a longer roster is taken, with the whole chain: an error refuses it.
+	// Called before a longer roster is taken, with the chain as it will be kept: an error
+	// refuses it.
 	Keep func(entries []RosterEntry) error
 	// Called when a member's signature names a head this roster never had.
 	Fork func(seq uint32, theirs [32]byte, by DeviceID)
@@ -390,7 +660,8 @@ type PinnedRoster struct {
 	pinned  bool
 	head    RosterHead
 	entries []RosterEntry
-	hashes  [][32]byte
+	// hashes[i] is the hash of entries[i], whose sequence is entries[0]'s plus i.
+	hashes [][32]byte
 }
 
 // Pin replaces what is held with a verified chain; this is what lem approve does.
@@ -399,6 +670,7 @@ func (p *PinnedRoster) Pin(entries []RosterEntry) error {
 	if err != nil {
 		return err
 	}
+	entries = TrimRoster(entries)
 	hashes, err := RosterHashes(entries)
 	if err != nil {
 		return err
@@ -448,15 +720,26 @@ func (p *PinnedRoster) Entries() []RosterEntry {
 	return append([]RosterEntry(nil), p.entries...)
 }
 
-// Whether entries are the held roster or its beginning.
+func (p *PinnedRoster) hashAtLocked(seq uint32) ([32]byte, bool) {
+	if !p.pinned || len(p.entries) == 0 || seq < p.entries[0].Seq || seq > p.head.Seq {
+		return [32]byte{}, false
+	}
+	return p.hashes[seq-p.entries[0].Seq], true
+}
+
+// Whether entries are the held roster or its beginning: every one of them is the entry held at
+// its sequence, and the last is no later than the head. Entries from before what is kept are
+// not known, so not held.
 func (p *PinnedRoster) Holds(entries []RosterEntry) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.pinned || len(entries) == 0 || len(entries) > len(p.hashes) {
+	if !p.pinned || len(entries) == 0 {
 		return false
 	}
-	for i, e := range entries {
-		if h, err := e.Hash(); err != nil || h != p.hashes[i] {
+	for _, e := range entries {
+		h, err := e.Hash()
+		at, ok := p.hashAtLocked(e.Seq)
+		if err != nil || !ok || h != at {
 			return false
 		}
 	}
@@ -466,10 +749,27 @@ func (p *PinnedRoster) Holds(entries []RosterEntry) bool {
 func (p *PinnedRoster) RosterHashAt(seq uint32) ([32]byte, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.pinned || uint64(seq) >= uint64(len(p.hashes)) {
-		return [32]byte{}, false
+	return p.hashAtLocked(seq)
+}
+
+// Whether id has been on the roster at every head from seq to the one held: no entry since
+// added or removed it. A proof or a delegation signed under seq by a browser removed since, and
+// added again, is not taken: removing a browser ends what it signed before.
+func (p *PinnedRoster) MemberSince(id DeviceID, seq uint32) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.hashAtLocked(seq); !ok {
+		return false
 	}
-	return p.hashes[seq], true
+	if _, ok := p.head.Member(id); !ok {
+		return false
+	}
+	for _, e := range p.entries {
+		if e.Seq > seq && (e.Op == RosterAdd || e.Op == RosterRemove) && e.Devices[0].ID() == id {
+			return false
+		}
+	}
+	return true
 }
 
 // Verified again here, against what is held now: the caller's check and this are then one step
@@ -484,15 +784,15 @@ func (p *PinnedRoster) AdvanceRoster(to RosterHead, entries []RosterEntry) bool 
 	if err != nil || next.Seq != to.Seq || next.Hash != to.Hash {
 		return false
 	}
-	hashes, err := RosterHashes(entries)
+	all := TrimRoster(append(append([]RosterEntry(nil), p.entries...), entries...))
+	hashes, err := RosterHashes(all)
 	if err != nil {
 		return false
 	}
-	all := append(append([]RosterEntry(nil), p.entries...), entries...)
 	if p.Keep != nil && p.Keep(all) != nil {
 		return false
 	}
-	p.head, p.entries, p.hashes = next, all, append(p.hashes, hashes...)
+	p.head, p.entries, p.hashes = next, all, hashes
 	return true
 }
 

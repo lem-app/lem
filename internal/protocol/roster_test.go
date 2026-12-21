@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package protocol
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"strings"
+	"testing"
+)
+
+// d removes n; d holds the longer chain. No machine has seen it yet.
+func (d *testDevice) remove(t *testing.T, n *testDevice, boxes ...RosterBox) RosterEntry {
+	t.Helper()
+	m, ok := d.head.Member(n.id)
+	if !ok {
+		t.Fatal("not a member")
+	}
+	e, err := NewRosterRemove(rand.Reader, d.key, d.head, m, boxes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := ExtendRoster(d.head, []RosterEntry{e})
+	if err != nil {
+		t.Fatalf("a member's remove: %v", err)
+	}
+	d.chain, d.head = append(append([]RosterEntry(nil), d.chain...), e), head
+	return e
+}
+
+func signedAs(t *testing.T, by *testDevice, e RosterEntry) RosterEntry {
+	t.Helper()
+	e.By = by.id
+	m, err := e.Message()
+	if err != nil {
+		return e
+	}
+	sig, err := SignP256(rand.Reader, by.key, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Sig = [P256SignatureLen]byte(sig)
+	return e
+}
+
+func boxKey(t *testing.T) [P256PublicKeyLen]byte {
+	t.Helper()
+	return [P256PublicKeyLen]byte(newTestKey().pub)
+}
+
+// Entries built here, not parsed: what a holder checks of a remove does not rest on the parser.
+func TestRosterRemoveRules(t *testing.T) {
+	a, b, c := newTestDevice(), newTestKey(), newTestKey()
+	a.add(b)
+	a.add(c)
+	head := a.head
+	mb, _ := head.Member(b.id)
+	base := RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterRemove,
+		Devices: []RosterDevice{mb}, Epoch: head.Epoch + 1}
+	if _, err := ExtendRoster(head, []RosterEntry{signedAs(t, a, base)}); err != nil {
+		t.Fatalf("a member removes another: %v", err)
+	}
+	if _, err := ExtendRoster(head, []RosterEntry{signedAs(t, b, base)}); err != nil {
+		t.Fatalf("a member removes itself: %v", err)
+	}
+	stranger := newTestKey()
+	for name, e := range map[string]RosterEntry{
+		"by a browser not on the roster": signedAs(t, stranger, base),
+		"the epoch unchanged":            signedAs(t, a, func() RosterEntry { e := base; e.Epoch = head.Epoch; return e }()),
+		"the epoch two higher":           signedAs(t, a, func() RosterEntry { e := base; e.Epoch = head.Epoch + 2; return e }()),
+		"a browser not on the roster": signedAs(t, a, func() RosterEntry {
+			e := base
+			e.Devices = []RosterDevice{{Sig: [P256PublicKeyLen]byte(stranger.pub)}}
+			return e
+		}()),
+		"a member under another box key": signedAs(t, a, func() RosterEntry {
+			e := base
+			e.Devices = []RosterDevice{{Sig: mb.Sig, Box: boxKey(t)}}
+			return e
+		}()),
+		"a box for the removed browser": signedAs(t, a, func() RosterEntry {
+			e := base
+			e.Boxes = []RosterBox{{To: b.id, Sealed: []byte{1}}}
+			return e
+		}()),
+		"another sequence": signedAs(t, a, func() RosterEntry { e := base; e.Seq++; return e }()),
+	} {
+		if _, err := ExtendRoster(head, []RosterEntry{e}); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+
+	// Never the last: a browser alone cannot remove itself, so no chain is left with nobody.
+	alone := newTestDevice()
+	m, _ := alone.head.Member(alone.id)
+	e, err := NewRosterRemove(rand.Reader, alone.key, alone.head, m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExtendRoster(alone.head, []RosterEntry{e}); err == nil {
+		t.Fatal("the last browser was removed")
+	}
+}
+
+// The new account key goes to every remaining member with a box key, and to nobody else.
+func TestRosterRemoveBoxesEveryRemainingMember(t *testing.T) {
+	a := newTestDevice()
+	b, c := newTestKey(), newTestKey()
+	for _, n := range []*testDevice{b, c} {
+		e, err := NewRosterAdd(rand.Reader, a.key, a.head, RosterDevice{Sig: [P256PublicKeyLen]byte(n.pub), Box: boxKey(t)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e = signedAs(t, a, func() RosterEntry { e.Boxes = []RosterBox{{To: n.id, Sealed: []byte{7}}}; return e }())
+		if a.head, err = ExtendRoster(a.head, []RosterEntry{e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mb, _ := a.head.Member(b.id)
+	base := RosterEntry{Root: a.head.Root, Seq: a.head.Seq + 1, Prev: a.head.Hash, Op: RosterRemove,
+		Devices: []RosterDevice{mb}, Epoch: a.head.Epoch + 1}
+	// a has no box key; c has one: exactly one box, for c.
+	for name, c2 := range map[string]struct {
+		boxes []RosterBox
+		ok    bool
+	}{
+		"one for the remaining member":        {[]RosterBox{{To: c.id, Sealed: []byte{1}}}, true},
+		"none: the remaining member left out": {nil, false},
+		"one for the removed browser too":     {[]RosterBox{{To: c.id, Sealed: []byte{1}}, {To: b.id, Sealed: []byte{1}}}, false},
+		"one for a member with no box key":    {[]RosterBox{{To: c.id, Sealed: []byte{1}}, {To: a.id, Sealed: []byte{1}}}, false},
+		"two for the remaining member":        {[]RosterBox{{To: c.id, Sealed: []byte{1}}, {To: c.id, Sealed: []byte{2}}}, false},
+	} {
+		e := base
+		e.Boxes = c2.boxes
+		_, err := ExtendRoster(a.head, []RosterEntry{signedAs(t, a, e)})
+		if (err == nil) != c2.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A removed browser holds its key still: it can sign, and nothing it signs is an entry.
+func TestRemovedBrowserCannotComeBack(t *testing.T) {
+	a, b := newTestDevice(), newTestKey()
+	a.add(b)
+	a.remove(t, b)
+	head := a.head
+	self := signedAs(t, b, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterAdd,
+		Devices: []RosterDevice{{Sig: [P256PublicKeyLen]byte(b.pub)}}, Epoch: head.Epoch})
+	other := signedAs(t, b, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterAdd,
+		Devices: []RosterDevice{{Sig: [P256PublicKeyLen]byte(newTestKey().pub)}}, Epoch: head.Epoch})
+	ma, _ := head.Member(a.id)
+	remover := signedAs(t, b, RosterEntry{Root: head.Root, Seq: head.Seq + 1, Prev: head.Hash, Op: RosterRemove,
+		Devices: []RosterDevice{ma}, Epoch: head.Epoch + 1})
+	for name, e := range map[string]RosterEntry{"adds itself": self, "adds another": other, "removes the remover": remover} {
+		if _, err := ExtendRoster(head, []RosterEntry{e}); err == nil {
+			t.Errorf("the removed browser %s: taken", name)
+		}
+	}
+}
+
+// Two members remove each other at once. Each chain alone is valid and keeps a member; a holder
+// takes one, and the other, at the same sequence, is a fork: never an account with no browser.
+func TestRemoveRaceLeavesABrowser(t *testing.T) {
+	fx := newFixture(t)
+	a := fx.h.dev
+	b := newTestKey()
+	a.add(b)
+	a.pin(a.chain)
+	ma, _ := a.head.Member(a.id)
+	mb, _ := a.head.Member(b.id)
+	byA, err := NewRosterRemove(rand.Reader, a.key, a.head, mb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byB, err := NewRosterRemove(rand.Reader, b.key, a.head, ma, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ha, errA := ExtendRoster(a.head, []RosterEntry{byA})
+	hb, errB := ExtendRoster(a.head, []RosterEntry{byB})
+	if errA != nil || errB != nil || len(ha.Members) != 1 || len(hb.Members) != 1 {
+		t.Fatalf("each removal alone: %v %v", errA, errB)
+	}
+	// Neither chain goes on to remove the last: the member left on each cannot remove itself.
+	for _, c := range []struct {
+		head RosterHead
+		who  *testDevice
+	}{{ha, a}, {hb, b}} {
+		m, _ := c.head.Member(c.who.id)
+		e, err := NewRosterRemove(rand.Reader, c.who.key, c.head, m, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ExtendRoster(c.head, []RosterEntry{e}); err == nil {
+			t.Fatal("a chain lost its last browser")
+		}
+	}
+	// The machine takes a's removal from a's proof; b's, at the same sequence, admits nobody.
+	l := fx.connect(t)
+	ev := a.sign(l.DeviceProof(a.id, ha))
+	ev.Roster = []RosterEntry{byA}
+	if err := l.AcceptAnswer(fx.sdpB, ev); err != nil {
+		t.Fatal(err)
+	}
+	l = fx.reconnect(t)
+	ev = b.sign(l.DeviceProof(b.id, hb))
+	ev.Roster = []RosterEntry{byB}
+	if err := l.AcceptAnswer(fx.sdpB, ev); reasonOf(err) != string(ReasonDevice) {
+		t.Fatalf("the other branch's removal: %v", reasonOf(err))
+	}
+	if h, _ := a.RosterHead(); h.Hash != ha.Hash || len(h.Members) != 1 {
+		t.Fatal("the machine left the first removal it took")
+	}
+}
+
+// The machine learns of a removal from the next current browser's proof, or with a connection
+// request (Offered); from then on the removed browser is nobody there, under any head.
+func TestRemovedBrowserIsRefused(t *testing.T) {
+	setup := func(t *testing.T) (*fixture, *testDevice, *testDevice, RosterHead, RosterEntry) {
+		fx := newFixture(t)
+		a, b := fx.h.dev, newTestKey()
+		a.add(b)
+		a.pin(a.chain)
+		before := a.head
+		return fx, a, b, before, a.remove(t, b)
+	}
+	t.Run("until the machine learns of it the browser is admitted", func(t *testing.T) {
+		fx, _, b, before, _ := setup(t)
+		l := fx.connect(t)
+		if err := l.AcceptAnswer(fx.sdpB, b.sign(l.DeviceProof(b.id, before))); err != nil {
+			t.Fatalf("not yet removed here: %v", err)
+		}
+	})
+	t.Run("from a current browser's proof", func(t *testing.T) {
+		fx, a, b, before, rm := setup(t)
+		l := fx.connect(t)
+		ev := a.sign(l.DeviceProof(a.id, a.head))
+		ev.Roster = []RosterEntry{rm}
+		if err := l.AcceptAnswer(fx.sdpB, ev); err != nil {
+			t.Fatal(err)
+		}
+		l = fx.reconnect(t)
+		if err := l.AcceptAnswer(fx.sdpB, b.sign(l.DeviceProof(b.id, before))); reasonOf(err) != string(ReasonDevice) {
+			t.Fatalf("the removed browser under the head it held: %v", reasonOf(err))
+		}
+	})
+	t.Run("from the roster the control plane sends", func(t *testing.T) {
+		fx, a, b, before, _ := setup(t)
+		next, ok := RosterAfter(a.chain, before.Seq)
+		h, err := ExtendRoster(before, next)
+		if !ok || err != nil || !a.AdvanceRoster(h, next) {
+			t.Fatal("the stored roster was not taken")
+		}
+		l := fx.connect(t)
+		if err := l.AcceptAnswer(fx.sdpB, b.sign(l.DeviceProof(b.id, before))); reasonOf(err) != string(ReasonDevice) {
+			t.Fatalf("the removed browser: %v", reasonOf(err))
+		}
+	})
+	t.Run("an older roster sent again changes nothing", func(t *testing.T) {
+		fx, a, b, before, rm := setup(t)
+		l := fx.connect(t)
+		ev := a.sign(l.DeviceProof(a.id, a.head))
+		ev.Roster = []RosterEntry{rm}
+		if err := l.AcceptAnswer(fx.sdpB, ev); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := RosterAfter(a.chain[:len(a.chain)-1], a.head.Seq); ok {
+			t.Fatal("an older chain has entries past the head")
+		}
+		// Re-pinning the old head is lem approve's alone; nothing on the wire can.
+		if a.AdvanceRoster(before, nil) {
+			t.Fatal("the machine went back")
+		}
+		l = fx.reconnect(t)
+		if err := l.AcceptAnswer(fx.sdpB, b.sign(l.DeviceProof(b.id, before))); reasonOf(err) != string(ReasonDevice) {
+			t.Fatalf("the removed browser on a replayed head: %v", reasonOf(err))
+		}
+	})
+	t.Run("its open connection ends", func(t *testing.T) {
+		fx, a, b, before, rm := setup(t)
+		lb := fx.connect(t)
+		if err := lb.AcceptAnswer(fx.sdpB, b.sign(lb.DeviceProof(b.id, before))); err != nil {
+			t.Fatal(err)
+		}
+		if err := lb.CheckPeerCertificate(testBrowserCert); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := lb.Grant(); !ok {
+			t.Fatal("not established")
+		}
+		la := fx.reconnect(t)
+		ev := a.sign(la.DeviceProof(a.id, a.head))
+		ev.Roster = []RosterEntry{rm}
+		if err := la.AcceptAnswer(fx.sdpB, ev); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := lb.Grant(); ok || !isClosed(lb.Done()) || !lb.EndedForDevice() {
+			t.Fatal("the removed browser's connection outlived its removal")
+		}
+	})
+	// Added again later by a member: what it signed before the removal, a tab's delegation
+	// included, stays dead. Only what it signs under a head after its return counts.
+	t.Run("added again revives nothing", func(t *testing.T) {
+		fx, a, b, before, _ := setup(t)
+		a.add(b)
+		a.pin(a.chain)
+		l := fx.connect(t)
+		if err := l.AcceptAnswer(fx.sdpB, b.sign(l.DeviceProof(b.id, before))); reasonOf(err) != string(ReasonDevice) {
+			t.Fatalf("a proof from before the removal: %v", reasonOf(err))
+		}
+		l = fx.reconnect(t)
+		if err := l.AcceptAnswer(fx.sdpB, b.sign(l.DeviceProof(b.id, a.head))); err != nil {
+			t.Fatalf("a proof under the head that added it again: %v", err)
+		}
+	})
+}
+
+// A restart is proven under the head the machine holds now: once the roster moved, a proof under
+// the head the connection opened with, which the relay holds, is refused.
+func TestRestartUnderAnOlderHeadIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	a := fx.h.dev
+	l := fx.connect(t)
+	fx.establish(t, l)
+	old := a.head
+	a.add(newTestKey())
+	a.pin(a.chain)
+	if err := l.BeginRestart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AcceptRestartAnswer(fx.sdpB, a.sign(l.DeviceProof(a.id, old))); reasonOf(err) != string(ReasonDevice) {
+		t.Fatalf("a restart under the older head: %v", reasonOf(err))
+	}
+	fx = newFixture(t)
+	a = fx.h.dev
+	l = fx.connect(t)
+	fx.establish(t, l)
+	a.add(newTestKey())
+	a.pin(a.chain)
+	if err := l.BeginRestart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AcceptRestartAnswer(fx.sdpB, a.sign(l.DeviceProof(a.id, a.head))); err != nil {
+		t.Fatalf("a restart under the machine's head: %v", err)
+	}
+}
+
+// Every 32nd entry is a checkpoint and no other; a chain may begin at one, and a holder keeps at
+// most 64 entries while still finding a head up to 32 behind.
+func TestRosterCheckpoints(t *testing.T) {
+	a := newTestDevice()
+	for a.head.Seq < RosterCheckpointEvery-1 {
+		e, err := NewRosterMachine(rand.Reader, a.key, a.head, RosterMachinePin{ID: "m_test", Key: [32]byte{1}, KeyVersion: a.head.Seq + 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.head, err = ExtendRoster(a.head, []RosterEntry{e}); err != nil {
+			t.Fatal(err)
+		}
+		a.chain = append(a.chain, e)
+	}
+	// At 32: anything but a checkpoint is refused.
+	add, err := NewRosterAdd(rand.Reader, a.key, a.head, RosterDevice{Sig: [P256PublicKeyLen]byte(newTestKey().pub)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExtendRoster(a.head, []RosterEntry{add}); err == nil {
+		t.Fatal("an add where a checkpoint belongs")
+	}
+	cp, err := NewRosterCheckpoint(rand.Reader, a.key, a.head, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongSet := cp
+	wrongSet.Devices = append(append([]RosterDevice(nil), cp.Devices...), RosterDevice{Sig: [P256PublicKeyLen]byte(newTestKey().pub)})
+	for name, e := range map[string]RosterEntry{
+		"another member set": signedAs(t, a, wrongSet),
+		"another epoch":      signedAs(t, a, func() RosterEntry { e := cp; e.Epoch++; return e }()),
+	} {
+		if _, err := ExtendRoster(a.head, []RosterEntry{e}); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	if a.head, err = ExtendRoster(a.head, []RosterEntry{cp}); err != nil {
+		t.Fatalf("the checkpoint: %v", err)
+	}
+	a.chain = append(a.chain, cp)
+	// A checkpoint anywhere else is refused.
+	early, err := NewRosterCheckpoint(rand.Reader, a.key, a.head, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExtendRoster(a.head, []RosterEntry{early}); err == nil {
+		t.Fatal("a checkpoint at 33")
+	}
+	// The chain from the checkpoint verifies on its own, to the same head.
+	if h, err := VerifyRoster(a.chain[RosterCheckpointEvery:]); err != nil || h.Hash != a.head.Hash {
+		t.Fatalf("from the checkpoint: %v", err)
+	}
+	// Grown to 64 entries past it, the holder keeps from the checkpoint; at 65 still from it, as
+	// a holder 32 behind must find its head.
+	var p PinnedRoster
+	if err := p.Pin(a.chain); err != nil {
+		t.Fatal(err)
+	}
+	for a.head.Seq < 2*RosterCheckpointEvery+1 {
+		var e RosterEntry
+		if (a.head.Seq+1)%RosterCheckpointEvery == 0 {
+			e, err = NewRosterCheckpoint(rand.Reader, a.key, a.head, nil)
+		} else {
+			e, err = NewRosterMachine(rand.Reader, a.key, a.head, RosterMachinePin{ID: "m_test", Key: [32]byte{1}, KeyVersion: a.head.Seq + 1})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := ExtendRoster(a.head, []RosterEntry{e})
+		if err != nil || !p.AdvanceRoster(next, []RosterEntry{e}) {
+			t.Fatalf("seq %d: %v", e.Seq, err)
+		}
+		a.head = next
+	}
+	kept := p.Entries()
+	if len(kept) > MaxRosterChain || kept[0].Seq != RosterCheckpointEvery {
+		t.Fatalf("kept %d entries from %d", len(kept), kept[0].Seq)
+	}
+	if _, ok := p.RosterHashAt(a.head.Seq - RosterCheckpointEvery); !ok {
+		t.Fatal("a head 32 behind is not found")
+	}
+	if _, ok := p.RosterHashAt(1); ok {
+		t.Fatal("a dropped head is still found")
+	}
+}
+
+func TestRosterMachineEntry(t *testing.T) {
+	a := newTestDevice()
+	pin := RosterMachinePin{ID: "m_01JDX5Q0Z8K3M4N5P6R7S8T9MD", Key: [32]byte{3}, KeyVersion: 1}
+	e, err := NewRosterMachine(rand.Reader, a.key, a.head, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := ExtendRoster(a.head, []RosterEntry{e})
+	if err != nil || len(h.Members) != 1 || h.Epoch != a.head.Epoch {
+		t.Fatalf("a member's machine: %v", err)
+	}
+	raw, err := e.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseRosterEntry(raw)
+	if err != nil || mustHash(t, back) != mustHash(t, e) {
+		t.Fatalf("round trip: %v", err)
+	}
+	stranger := newTestKey()
+	for name, x := range map[string]RosterEntry{
+		"by a stranger":  signedAs(t, stranger, e),
+		"no key version": signedAs(t, a, func() RosterEntry { p := pin; p.KeyVersion = 0; x := e; x.Machine = &p; return x }()),
+		"a box with it":  signedAs(t, a, func() RosterEntry { x := e; x.Boxes = []RosterBox{{To: a.id, Sealed: []byte{1}}}; return x }()),
+		"another epoch":  signedAs(t, a, func() RosterEntry { x := e; x.Epoch++; return x }()),
+		"a browser on it": signedAs(t, a, func() RosterEntry {
+			x := e
+			x.Devices = []RosterDevice{{Sig: [P256PublicKeyLen]byte(stranger.pub)}}
+			return x
+		}()),
+	} {
+		if _, err := ExtendRoster(a.head, []RosterEntry{x}); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	// A note is the signer's: the relay can neither drop one nor put one on.
+	noted := signedAs(t, a, func() RosterEntry { x := e; x.Note = []byte("sealed"); return x }())
+	if _, err := ExtendRoster(a.head, []RosterEntry{noted}); err != nil {
+		t.Fatalf("with a note: %v", err)
+	}
+	dropped := noted
+	dropped.Note = nil
+	added := e
+	added.Note = []byte("sealed")
+	for name, x := range map[string]RosterEntry{"note dropped": dropped, "note put on": added} {
+		if _, err := ExtendRoster(a.head, []RosterEntry{x}); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
+// The roster vectors, as the dashboard reads them too: every message byte for byte, every entry
+// taken in order, and every refused entry refused where it stands.
+func TestRosterV1Vectors(t *testing.T) {
+	var f struct {
+		Chain []struct {
+			Entry   string   `json:"entry_json"`
+			Message string   `json:"message_hex"`
+			Hash    string   `json:"hash_hex"`
+			Members []string `json:"members_after"`
+			Epoch   uint32   `json:"epoch_after"`
+		} `json:"chain"`
+		Refused []struct {
+			ID    string `json:"id"`
+			After int    `json:"after"`
+			Entry string `json:"entry_json"`
+		} `json:"refused"`
+	}
+	readVectorFile(t, "roster-v1-vectors.json", &f)
+	var heads []RosterHead
+	var head RosterHead
+	for i, c := range f.Chain {
+		e, err := ParseRosterEntry([]byte(c.Entry))
+		if err != nil {
+			t.Fatalf("entry %d: %v", i, err)
+		}
+		m, err := e.Message()
+		if err != nil || hex.EncodeToString(m) != c.Message {
+			t.Fatalf("entry %d: message %x", i, m)
+		}
+		if h := mustHash(t, e); hex.EncodeToString(h[:]) != c.Hash {
+			t.Fatalf("entry %d: hash", i)
+		}
+		if i == 0 {
+			head, err = VerifyGenesis(e)
+		} else {
+			head, err = ExtendRoster(head, []RosterEntry{e})
+		}
+		if err != nil {
+			t.Fatalf("entry %d: %v", i, err)
+		}
+		var got []string
+		for _, m := range head.Members {
+			id := m.ID()
+			got = append(got, hex.EncodeToString(id[:]))
+		}
+		if strings.Join(got, ",") != strings.Join(c.Members, ",") || head.Epoch != c.Epoch {
+			t.Fatalf("entry %d: members %v epoch %d", i, got, head.Epoch)
+		}
+		if back, err := e.MarshalJSON(); err != nil || string(back) != c.Entry {
+			t.Fatalf("entry %d: written back as %s", i, back)
+		}
+		heads = append(heads, head)
+	}
+	for _, r := range f.Refused {
+		e, err := ParseRosterEntry([]byte(r.Entry))
+		if err != nil {
+			continue
+		}
+		if _, err := ExtendRoster(heads[r.After-1], []RosterEntry{e}); err == nil {
+			t.Errorf("%s: taken", r.ID)
+		}
+	}
+}

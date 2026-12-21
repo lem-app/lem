@@ -864,12 +864,13 @@ func TestRosterGrowsOnlyByItsMembers(t *testing.T) {
 
 // Entries built here, not parsed: what a holder checks of an entry does not rest on the parser
 // having refused it first.
-func TestRosterOnlyAdds(t *testing.T) {
+func TestRosterAddRules(t *testing.T) {
 	first, second := newTestDevice(), newTestKey()
 	sign := func(e RosterEntry) RosterEntry {
 		m, err := e.Message()
 		if err != nil {
-			t.Fatal(err)
+			// Nothing to sign: a holder refuses it unsigned.
+			return e
 		}
 		sig, err := SignP256(rand.Reader, first.key, m)
 		if err != nil {
@@ -905,11 +906,20 @@ func TestRosterOnlyAdds(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	// One box, for the browser being added: taken unopened.
+	// One box, for the browser being added, which has a box key: taken unopened. A box for a
+	// browser with none is refused: nobody could open it.
 	boxed := base
 	boxed.Boxes = []RosterBox{{To: second.id, Sealed: []byte{1, 2, 3}}}
+	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err == nil {
+		t.Error("a box for a browser with no box key was taken")
+	}
+	boxed.Devices = []RosterDevice{{Sig: [P256PublicKeyLen]byte(second.pub), Box: [P256PublicKeyLen]byte(newTestKey().pub)}}
 	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err != nil {
 		t.Errorf("an add with a box for the added browser: %v", err)
+	}
+	boxed.Boxes = nil
+	if _, err := ExtendRoster(first.head, []RosterEntry{sign(boxed)}); err == nil {
+		t.Error("an add that leaves a browser with a box key without the account key was taken")
 	}
 	// Full: the bound on a roster's browsers holds at the last place.
 	d := newTestDevice()
