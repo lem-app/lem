@@ -65,9 +65,9 @@ case "$RACE" in 0 | 1 | cp | engine | holder) ;; *) echo "LEM_GO_TEST_RACE is 0,
 RACE_CP="./internal/protocol/... ./internal/cp/..."
 RACE_ENGINE="./internal/engine/resources/... ./internal/engine/devstate/... ./internal/engine/display/... ./internal/engine/enroll/... ./internal/engine/host/... ./internal/engine/session/... ./cmd/lem/... ./internal/release/... ./internal/install/..."
 # The two packages whose tests run one after another for minutes, longest
-# under -race, mostly waiting: the pass over ./... starts them first, and LEM_GO_TEST_RACE=holder runs each in two processes at once,
-# half of its tests each, on a runner of their own; =engine runs the rest of
-# RACE_ENGINE.
+# under -race, mostly waiting. The pass over ./... starts them first, and
+# LEM_GO_TEST_RACE=holder runs each in two processes at once, half of its
+# tests each, on a runner of their own; =engine runs the rest of RACE_ENGINE.
 RACE_HOLDER="./internal/engine/resources/ptyholder ./internal/engine/resources/screen"
 # Each test binary of the race pass, under go test's own limit: past it, the
 # run fails with every goroutine's stack, well before CI's job limit (20
