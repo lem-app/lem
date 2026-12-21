@@ -695,6 +695,34 @@ type PinnedRoster struct {
 	entries []RosterEntry
 	// hashes[i] is the hash of entries[i], whose sequence is entries[0]'s plus i.
 	hashes [][32]byte
+	// The sequence from which each member has been on the roster without a break, carried forward
+	// as entries are added: trimming the chain keeps no add or remove that is older than its
+	// window, and an honest member's long-lived connection and tabs must not end with it. Pinned
+	// from a chain that begins at a checkpoint, the members it names are known from there only.
+	joined map[DeviceID]uint32
+}
+
+// The joined map after entries, from what it was.
+func joinedAfter(joined map[DeviceID]uint32, entries []RosterEntry) map[DeviceID]uint32 {
+	out := make(map[DeviceID]uint32, len(joined)+1)
+	for id, s := range joined {
+		out[id] = s
+	}
+	for _, e := range entries {
+		switch e.Op {
+		case RosterAdd:
+			out[e.Devices[0].ID()] = e.Seq
+		case RosterRemove:
+			delete(out, e.Devices[0].ID())
+		case RosterCheckpoint:
+			for _, d := range e.Devices {
+				if _, ok := out[d.ID()]; !ok {
+					out[d.ID()] = e.Seq
+				}
+			}
+		}
+	}
+	return out
 }
 
 // Pin replaces what is held with a verified chain; this is what lem approve does.
@@ -712,13 +740,14 @@ func (p *PinnedRoster) Pin(entries []RosterEntry) error {
 	defer p.mu.Unlock()
 	p.pinned, p.head, p.hashes = true, head, hashes
 	p.entries = append([]RosterEntry(nil), entries...)
+	p.joined = joinedAfter(nil, entries)
 	return nil
 }
 
 func (p *PinnedRoster) Unpin() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.pinned, p.head, p.entries, p.hashes = false, RosterHead{}, nil, nil
+	p.pinned, p.head, p.entries, p.hashes, p.joined = false, RosterHead{}, nil, nil, nil
 }
 
 func (p *PinnedRoster) RosterHead() (RosterHead, bool) {
@@ -791,18 +820,14 @@ func (p *PinnedRoster) RosterHashAt(seq uint32) ([32]byte, bool) {
 func (p *PinnedRoster) MemberSince(id DeviceID, seq uint32) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.hashAtLocked(seq); !ok {
+	if !p.pinned || seq > p.head.Seq {
 		return false
 	}
 	if _, ok := p.head.Member(id); !ok {
 		return false
 	}
-	for _, e := range p.entries {
-		if e.Seq > seq && (e.Op == RosterAdd || e.Op == RosterRemove) && e.Devices[0].ID() == id {
-			return false
-		}
-	}
-	return true
+	from, ok := p.joined[id]
+	return ok && from <= seq
 }
 
 // Verified again here, against what is held now: the caller's check and this are then one step
@@ -826,6 +851,7 @@ func (p *PinnedRoster) AdvanceRoster(to RosterHead, entries []RosterEntry) bool 
 		return false
 	}
 	p.head, p.entries, p.hashes = next, all, hashes
+	p.joined = joinedAfter(p.joined, entries)
 	return true
 }
 

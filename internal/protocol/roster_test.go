@@ -654,3 +654,74 @@ func TestRosterCorpus(t *testing.T) {
 		}
 	}
 }
+
+// d's chain grown by n entries, a checkpoint at every 32nd sequence and a machine pin between.
+func (d *testDevice) grow(t *testing.T, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		var e RosterEntry
+		var err error
+		if (d.head.Seq+1)%RosterCheckpointEvery == 0 {
+			e, err = NewRosterCheckpoint(rand.Reader, d.key, d.head, d.a)
+		} else {
+			e, err = NewRosterMachine(rand.Reader, d.key, d.head, RosterMachinePin{ID: "m_grow", Key: [32]byte{1}, KeyVersion: d.head.Seq + 1})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.head, err = ExtendRoster(d.head, []RosterEntry{e}); err != nil {
+			t.Fatal(err)
+		}
+		d.chain = append(d.chain, e)
+	}
+}
+
+// Past the chain's window (70 entries on, the head a member's tab was given is no longer kept),
+// a member without a break is still a member under it: its open connection and its tabs live on,
+// a restart is taken, and a new connection under the tab's delegation too. A browser removed and
+// added again within those entries gets nothing under its old head.
+func TestMembershipOutlivesTheWindow(t *testing.T) {
+	fx := newFixture(t)
+	a := fx.h.dev
+	b, c := newTestKey(), newTestKey()
+	a.add(b)
+	a.add(c)
+	a.pin(a.chain)
+	old := a.head
+	w := &restartWorld{fx: fx, l: fx.connect(t), a: a, b: b, old: old}
+	tab := newTestKey()
+	if err := w.l.AcceptAnswer(fx.sdpB, w.prove(t, tab)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.l.CheckPeerCertificate(testBrowserCert); err != nil {
+		t.Fatal(err)
+	}
+	a.remove(t, c)
+	a.add(c)
+	a.grow(t, 70)
+	for s := old.Seq + 1; s <= a.head.Seq; s++ {
+		if !a.AdvanceRoster(func() RosterHead { h, _ := VerifyRoster(TrimRoster(a.chain[:s+1])); return h }(), a.chain[s:s+1]) {
+			t.Fatalf("the machine did not advance at %d", s)
+		}
+	}
+	if _, ok := a.RosterHashAt(old.Seq); ok {
+		t.Fatal("the old head is still kept: the test proves nothing")
+	}
+	if _, ok := w.l.Grant(); !ok {
+		t.Fatal("a member's tab lost its connection as the chain grew")
+	}
+	if err := w.l.BeginRestart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.l.AcceptRestartAnswer(fx.sdpB, w.prove(t, tab)); err != nil {
+		t.Fatalf("a member's tab's restart: %v", err)
+	}
+	w.l = fx.reconnect(t)
+	if err := w.l.AcceptAnswer(fx.sdpB, w.prove(t, tab)); err != nil {
+		t.Fatalf("a member's tab's new connection under its delegation: %v", err)
+	}
+	l := fx.reconnect(t)
+	if err := l.AcceptAnswer(fx.sdpB, c.sign(l.DeviceProof(c.id, old))); reasonOf(err) != string(ReasonDevice) {
+		t.Fatalf("a browser removed and added again, under its old head: %v", reasonOf(err))
+	}
+}

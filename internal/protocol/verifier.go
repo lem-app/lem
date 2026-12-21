@@ -780,13 +780,14 @@ func (l *ConnectionLease) checkDeviceLocked(ev DeviceEvidence) *RejectError {
 	// A browser behind this machine is still a member, and is admitted under the head it has:
 	// but only one this roster went through. Checked after the signature, so only a member's own
 	// word, never a relay's, can say that two rosters exist. A head from before what this machine
-	// keeps cannot be judged, and is no fork: the browser signs again under the head the offer
-	// brought it.
+	// keeps cannot be judged, and is no fork: it is taken from a browser that has been a member
+	// without a break since then, as this machine has seen it, so a tab's delegation outlives the
+	// chain's window; from any other, the browser signs again under the head the offer brought it.
 	at, ok := rs.RosterHashAt(ev.RosterSeq)
-	if !ok {
+	if !ok && !rs.MemberSince(ev.Device, ev.RosterSeq) {
 		return reject(ReasonDevice, "the proof names a roster head older than this machine keeps")
 	}
-	if at != ev.RosterHead {
+	if ok && at != ev.RosterHead {
 		rs.RosterFork(ev.RosterSeq, ev.RosterHead, ev.Device)
 		return reject(ReasonDevice, "roster fork: another head at a sequence this machine holds")
 	}
