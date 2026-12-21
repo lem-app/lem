@@ -281,6 +281,20 @@ func TestHistoryEngineRate(t *testing.T) {
 		h, _ := histConn(t, tt)
 		conns = append(conns, h)
 	}
+	// The engine-wide turns are made to start at a known time, a little ahead, so that the
+	// turns themselves are judged and not only the reads: a read can start late on a busy
+	// machine, and late reads would pass for turns a short gap apart. Five reads take turns
+	// that reach five gaps past the first at least, and the n-th read to start does so n-1
+	// gaps after the first turn at least.
+	first := time.Now().Add(5 * historyEngineGap)
+	historyEngine.Lock()
+	historyEngine.next = first
+	historyEngine.Unlock()
+	t.Cleanup(func() {
+		historyEngine.Lock()
+		historyEngine.next = time.Time{}
+		historyEngine.Unlock()
+	})
 	for _, h := range conns {
 		ask(t, h, wire.HistoryRequest{Op: wire.HistoryOpen, Lines: 1})
 	}
@@ -299,10 +313,16 @@ func TestHistoryEngineRate(t *testing.T) {
 		t.Fatalf("%d reads, want 5", len(at))
 	}
 	slices.SortFunc(at, func(a, b time.Time) int { return a.Compare(b) })
-	for i := 1; i < len(at); i++ {
-		if d := at[i].Sub(at[i-1]); d < historyEngineGap-5*time.Millisecond {
-			t.Fatalf("engine-wide reads %v apart, under %v", d, historyEngineGap)
+	for i, a := range at {
+		if d := a.Sub(first); d < time.Duration(i)*historyEngineGap {
+			t.Fatalf("engine-wide read %d of %d started %v after the first turn, before %d turns of %v", i+1, len(at), d, i, historyEngineGap)
 		}
+	}
+	historyEngine.Lock()
+	next := historyEngine.next
+	historyEngine.Unlock()
+	if d := next.Sub(first); d < 5*historyEngineGap {
+		t.Fatalf("five reads took turns %v long, under five turns of %v", d, historyEngineGap)
 	}
 }
 

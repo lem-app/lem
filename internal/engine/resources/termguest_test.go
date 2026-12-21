@@ -37,7 +37,10 @@ func (c *collector) drawn() int {
 // all the same, at once: what a guest makes a terminal's snapshots cost is never paid in the
 // owner's other terminals' time.
 func TestAGuestCannotKeepTheOwnersOtherTerminalsWaiting(t *testing.T) {
-	parallel(t)
+	// Alone: under the race detector on four CPUs the owner's first frame of a screen this full
+	// takes some seven of the ten seconds the engine waits for one, with no other harness
+	// running; beside another, it can take all ten.
+	alone(t)
 	e := newEnv(t)
 	id, other := e.createTerminal("shared"), e.createTerminal("other")
 	typist := protocol.Principal{Issuer: owner.Issuer, Subject: "u_typist", Tenant: owner.Tenant}

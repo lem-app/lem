@@ -47,6 +47,28 @@ func parallel(t *testing.T) {
 	t.Cleanup(func() { <-harnesses })
 }
 
+// alone is parallel for a test whose own program keeps every CPU busy for a minute or more,
+// and that is then judged by time the engine bounds: it takes every harness's place in this
+// package, so no other harness of this test binary runs beside it. The test binaries of other
+// packages, which go test runs at the same time, still share the machine. aloneMu keeps two
+// such tests from each taking part of the places and waiting for the rest.
+var aloneMu sync.Mutex
+
+func alone(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	aloneMu.Lock()
+	for range cap(harnesses) {
+		harnesses <- struct{}{}
+	}
+	aloneMu.Unlock()
+	t.Cleanup(func() {
+		for range cap(harnesses) {
+			<-harnesses
+		}
+	})
+}
+
 const machineID = "m_test"
 
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
