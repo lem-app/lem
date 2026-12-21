@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Transport } from '@/api/types';
 import { AUTO_FALLBACK_MS, ResourceConnection, type ConnectionDeps } from './connection';
 import { StartQueue } from './pacing';
-import { BUILD, base, flush, refusal, setup } from '@/test-connection';
+import { BUILD, FP, base, flush, refusal, sdpWith, setup } from '@/test-connection';
 
 // A connection with the page's say in it, started and ready to ask for its permit.
 function pane(
@@ -24,6 +24,18 @@ function pane(
   return { ...s, conn };
 }
 
+// The path checks start with the frame's answer, and the relay fallback's time with them.
+async function answered(s: ReturnType<typeof pane>): Promise<void> {
+  // The offer check's WebCrypto runs on real time.
+  vi.useRealTimers();
+  s.signal(base.cid, { type: 'connection.offer', cid: base.cid, sdp: base.offer_sdp, hp: base.proof });
+  await vi.waitFor(() => expect(s.posted.some((m) => m.t === 'offer')).toBe(true));
+  // The fallback's timer is set at the answer, so on the clock the test then moves.
+  vi.useFakeTimers();
+  s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
+  await flush();
+}
+
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
@@ -33,6 +45,7 @@ describe('the relay tried for want of a direct path', () => {
     const charge = vi.spyOn(queue, 'charge');
     const s = pane({ queue }, { relay: true });
     await flush();
+    await answered(s);
     expect(charge).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
     await flush();
@@ -45,6 +58,7 @@ describe('the relay tried for want of a direct path', () => {
     const uncharge = vi.spyOn(queue, 'uncharge');
     const s = pane({ queue }, { relay: true });
     await flush();
+    await answered(s);
     s.refuseCreate.push(refusal(429, 'rate_limited'));
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
     await flush();
@@ -55,8 +69,9 @@ describe('the relay tried for want of a direct path', () => {
   it('answered, the charge stays', async () => {
     const queue = new StartQueue(new AbortController().signal);
     const uncharge = vi.spyOn(queue, 'uncharge');
-    pane({ queue }, { relay: true });
+    const s = pane({ queue }, { relay: true });
     await flush();
+    await answered(s);
     await vi.advanceTimersByTimeAsync(AUTO_FALLBACK_MS + 100);
     await flush();
     expect(uncharge).not.toHaveBeenCalled();

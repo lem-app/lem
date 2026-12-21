@@ -8,7 +8,6 @@
  * colour of the same look, so a terminal opens in its colours from the first frame.
  */
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
-body:not(.lem-looked) #terminal { opacity: 0; }
 /*
  * An inset, not padding: the fit addon counts padding in the element's size, and the last row ran
  * past the frame.

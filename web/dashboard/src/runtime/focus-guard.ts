@@ -244,9 +244,18 @@ export class FocusGuard {
     };
     // Mid-move the body has the keys; a read now would blank the ring for a moment.
     const onFocusOut = () => this.schedule();
+    // Chromium can hand a press inside a frame to the frame's element here instead, the frame
+    // getting none of it. Its default moves the keys to this document and then back to the frame,
+    // which the reads would take for the frame grabbing them: the user's click would lose them,
+    // with a note blaming the terminal. The frame granted them keeps them.
+    const onMouseDown = (e: MouseEvent) => {
+      const g = this.grantedId;
+      if (g !== null && e.target === this.frames.find((f) => f.id === g)?.el) e.preventDefault();
+    };
     const keys = ['keydown', 'keypress', 'keyup'] as const;
     doc.addEventListener('focusin', onFocusIn, true);
     doc.addEventListener('focusout', onFocusOut, true);
+    doc.addEventListener('mousedown', onMouseDown, true);
     doc.addEventListener('visibilitychange', this.check);
     for (const k of keys) win?.addEventListener(k, this.onKey, true);
     win?.addEventListener('blur', this.onBlur);
@@ -257,6 +266,7 @@ export class FocusGuard {
       if (active === this) active = null;
       doc.removeEventListener('focusin', onFocusIn, true);
       doc.removeEventListener('focusout', onFocusOut, true);
+      doc.removeEventListener('mousedown', onMouseDown, true);
       doc.removeEventListener('visibilitychange', this.check);
       for (const k of keys) win?.removeEventListener(k, this.onKey, true);
       win?.removeEventListener('blur', this.onBlur);

@@ -16,14 +16,17 @@ export function openInWorkspace(
   machine: Pick<MachineSummary, 'machine_id' | 'alias'>,
   item: InventoryItem,
 ): Promise<void> {
-  return workspace.open(machine.machine_id, machine.alias, item).then(
-    () => navigate('/workspace'),
-    (e: unknown) => {
-      if (e instanceof WorkspaceFull) {
-        navigate('/workspace');
-        return;
-      }
-      if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
-    },
-  );
+  // An open can land after the user went to another page; taking them back from there would give
+  // the keys to a pane they left.
+  const from = location.pathname;
+  const show = () => {
+    if (location.pathname === from) navigate('/workspace');
+  };
+  return workspace.open(machine.machine_id, machine.alias, item).then(show, (e: unknown) => {
+    if (e instanceof WorkspaceFull) {
+      show();
+      return;
+    }
+    if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
+  });
 }

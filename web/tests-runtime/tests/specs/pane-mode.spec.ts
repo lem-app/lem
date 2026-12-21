@@ -182,6 +182,9 @@ test('Enter gives the selected pane the keys; entered by a terminal, h then Ente
   const { a, b } = await twoTerminals(page);
   const t0 = Date.now();
   await page.keyboard.press(CHORD);
+  // The chord pressed in a frame reaches the dashboard by a message, and the keys move after it:
+  // an arrow pressed before then is the terminal's.
+  await inPaneMode(page, RES.termA);
   await page.keyboard.press('ArrowRight');
   await inPaneMode(page, RES.termB);
   await page.waitForTimeout(DWELL_MS + 100);

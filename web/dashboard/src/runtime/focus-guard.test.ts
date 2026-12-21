@@ -340,6 +340,21 @@ describe('the rule: a frame has the keys only by D’s call', () => {
     expect(w.strikes).toEqual([]);
   });
 
+  it('a press Chromium hands to the granted frame’s element in D moves no keys; one on another frame’s element is left alone', () => {
+    const w = setup();
+    give(w.term);
+    const press = (el: HTMLElement) => {
+      const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press(w.term), 'D’s default would take the keys off the frame the user is clicking in').toBe(true);
+    expect(press(w.app)).toBe(false);
+    expect(press(w.button)).toBe(false);
+    w.stop();
+    expect(press(w.term), 'the stopped guard').toBe(false);
+  });
+
   it('a frame not shown is struck, even one D called', () => {
     const w = setup();
     give(w.hiddenApp);
