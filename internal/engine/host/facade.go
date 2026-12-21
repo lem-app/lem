@@ -51,6 +51,9 @@ type Resources interface {
 	HasAgents() bool
 	OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error)
 
+	// The list of the machine's live agent sessions, for the owner's page (resources.OpenSessions).
+	OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error)
+
 	// Whether the owner's pages may ask about the agent view's plugin, and one such ask
 	// (resources.AgentSetup): the answer's JSON document.
 	HasAgentSetup() bool
@@ -89,6 +92,14 @@ type FileRead interface {
 type AgentRead interface {
 	Next() ([]byte, error)
 	Do(line []byte) error
+	Done() <-chan struct{}
+	Close()
+}
+
+// SessionsRead is a page's reading of the machine's live agent sessions: a whole line of JSON at a
+// time, until an error.
+type SessionsRead interface {
+	Next() ([]byte, error)
 	Done() <-chan struct{}
 	Close()
 }
@@ -140,6 +151,7 @@ const (
 	StreamAgent     StreamType = "agent"
 
 	StreamAgentSetup StreamType = "agent-setup"
+	StreamSessions   StreamType = "sessions"
 )
 
 func FromManager(m *resources.Manager) Resources { return managerResources{m} }
@@ -221,6 +233,14 @@ func (r managerResources) HasAgents() bool { return r.m.HasAgents() }
 
 func (r managerResources) OpenAgent(l *protocol.ConnectionLease, ref protocol.Ref, epoch string, seq uint64) (AgentRead, error) {
 	s, err := r.m.OpenAgent(l, ref, epoch, seq)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (r managerResources) OpenSessions(l *protocol.ConnectionLease, ref protocol.Ref) (SessionsRead, error) {
+	s, err := r.m.OpenSessions(l, ref)
 	if err != nil {
 		return nil, err
 	}

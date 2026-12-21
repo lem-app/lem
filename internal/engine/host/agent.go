@@ -96,9 +96,9 @@ func (h *agentHandler) OnSYN(s streamtype.Stream, payload []byte, _ bool) error 
 	return nil
 }
 
-// pumpAgent sends r's lines, each piece only once what the connection has not yet sent is under
+// pumpAgent sends r's lines, an agent's or the list of sessions, each piece only once what the connection has not yet sent is under
 // readBuffered: a terminal's output is never stuck behind its agent's words.
-func pumpAgent(s streamtype.Stream, r AgentRead) {
+func pumpAgent(s streamtype.Stream, r SessionsRead) {
 	defer r.Close()
 	for {
 		line, err := r.Next()

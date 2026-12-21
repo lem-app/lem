@@ -144,8 +144,11 @@ func (p *agentPage) whole() (lines []map[string]any) {
 
 // newAgentHarness is an engine whose owner's account has the agent view, by the control plane's
 // word.
-func newAgentHarness(t *testing.T, log io.Writer) *harness {
-	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log,
+func newAgentHarness(t *testing.T, log io.Writer) *harness { return newAgentHarnessOf(t, log, "") }
+
+// newAgentHarnessOf has claude, unless it is "", as the machine's Claude Code.
+func newAgentHarnessOf(t *testing.T, log io.Writer, claude string) *harness {
+	h := newHarness(t, harnessOpts{real: true, agents: true, logTo: log, claude: claude,
 		cp: func(cp *fakeCP) { cp.helloAckProto = wire.MaxVersion }})
 	h.agentView(true)
 	return h

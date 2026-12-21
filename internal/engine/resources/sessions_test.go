@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2025 Lem
+
+package resources
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/lem-app/lem/internal/agentsetup"
+	"github.com/lem-app/lem/internal/engine/resources/agent"
+	"github.com/lem-app/lem/internal/engine/resources/resource"
+	"github.com/lem-app/lem/internal/protocol"
+	"github.com/lem-app/lem/internal/protocol/wire"
+)
+
+// Planted: everyone but the owner on a typing permit of their own asks for the list, whatever the
+// streams' router let through, with a terminal, a share and a session there. Each is refused as
+// for a terminal that does not exist.
+func TestSessionsAreTheOwnersAlone(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	on := true
+	e.m.cfg.AgentView = func() bool { return on }
+	id, other := e.createTerminal("one"), e.createTerminal("other")
+	watcher := protocol.Principal{Issuer: owner.Issuer, Subject: "u_watcher", Tenant: owner.Tenant}
+	if e.grantShare(shrA, id, watcher.Subject, protocol.RoleTerminalViewer, time.Hour, "Wim").State != resource.OpSucceeded ||
+		e.grantShare(shrB, id, guest.Subject, protocol.RoleTerminalTypist, time.Hour, "Grace").State != resource.OpSucceeded {
+		t.Fatal("share.grant")
+	}
+	guestTypes(e, shrB, id)
+	app := e.createApp(3000)
+	elsewhere := e.lease(trm(id), protocol.ActTerminalAttach)
+	elsewhere.g.Machine = "m_other"
+	appRef := protocol.Ref{Kind: protocol.KindApp, ID: app}
+	for name, c := range map[string]struct {
+		l   *fakeLease
+		ref protocol.Ref
+	}{
+		"a guest who types, attached": {e.guestLease(guest, shrB, trm(id), protocol.ActTerminalAttach), trm(id)},
+		"a guest who watches":         {e.guestLease(watcher, shrA, trm(id), protocol.ActTerminalView), trm(id)},
+		"another user":                {e.guestLease(protocol.Principal{Issuer: owner.Issuer, Subject: "u_x", Tenant: owner.Tenant}, "", trm(id), protocol.ActTerminalAttach), trm(id)},
+		"another tenant's owner":      {e.guestLease(protocol.Principal{Issuer: owner.Issuer, Subject: owner.Subject, Tenant: "t_2"}, "", trm(id), protocol.ActTerminalAttach), trm(id)},
+		"the owner by a share":        {e.guestLease(owner, shrB, trm(id), protocol.ActTerminalAttach), trm(id)},
+		"the owner's view permit":     {e.lease(trm(id), protocol.ActTerminalView), trm(id)},
+		"another terminal's permit":   {e.lease(trm(other), protocol.ActTerminalAttach), trm(id)},
+		"another machine's terminal":  {elsewhere, trm(id)},
+		"a terminal not here":         {e.lease(trm(resource.NewID(resource.PrefixTerminal, time.Now())), protocol.ActTerminalAttach), trm(id)},
+		"an app's permit":             {e.lease(appRef, protocol.ActAppOpen), trm(id)},
+		"an app":                      {e.lease(appRef, protocol.ActAppOpen), appRef},
+	} {
+		if p, err := e.m.openSessions(c.l, c.ref); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	on = false
+	if p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); p != nil || resource.CodeOf(err) != resource.ErrNotFound {
+		t.Errorf("switched off: %v", err)
+	}
+	on = true
+	if _, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id)); err != nil {
+		t.Errorf("the owner: %v", err)
+	}
+}
+
+// agentHere links an agent of terminal id to the engine and has it say lines.
+func (e *env) agentHere(id string) (say func(lines ...string)) {
+	e.t.Helper()
+	dir, err := os.MkdirTemp("", "ls")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "a", "s")
+	ctx, cancel := context.WithCancel(context.Background())
+	served, ran := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = agent.Serve(ctx, agent.Config{Hub: e.m.agents, Socket: sock, Logf: func(string, ...any) {},
+			Terminal: func(context.Context, int) (string, error) { return id, nil }})
+	}()
+	in, w := io.Pipe()
+	r, out := io.Pipe()
+	go func() {
+		defer close(ran)
+		agent.Link{Socket: sock, Min: 10 * time.Millisecond}.Run(ctx, in, out)
+	}()
+	e.t.Cleanup(func() {
+		cancel()
+		_, _, _ = w.Close(), r.Close(), in.Close()
+		<-served
+		<-ran
+		_ = os.RemoveAll(dir)
+	})
+	var linked struct {
+		T string
+		N int
+	}
+	d := json.NewDecoder(r)
+	for linked.T != "linked" {
+		if err := d.Decode(&linked); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	go func() { _, _ = io.Copy(io.Discard, io.MultiReader(d.Buffered(), r)) }()
+	return func(lines ...string) {
+		for _, l := range lines {
+			// A begin names the link it is for.
+			_, _ = io.WriteString(w, strings.Replace(l, `"n":0`, fmt.Sprintf(`"n":%d`, linked.N), 1)+"\n")
+		}
+	}
+}
+
+func agentBegins(id, cwd string) []string {
+	return []string{fmt.Sprintf(`{"t":"begin","n":0,"session":{"agent":"claude-code","version":"2","id":%q,"cwd":%q}}`, id, cwd), `{"t":"live"}`}
+}
+
+func agentState(status string) string {
+	return fmt.Sprintf(`{"t":"event","event":{"kind":"state","status":%q}}`, status)
+}
+
+// list is the next list, within the time a test has.
+func (p *SessionsPage) list(t *testing.T) (l sessionList, err error) {
+	t.Helper()
+	got := make(chan struct{})
+	var line []byte
+	go func() { defer close(got); line, err = p.Next() }()
+	select {
+	case <-got:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no list came")
+	}
+	if err == nil {
+		if jerr := json.Unmarshal(line, &l); jerr != nil || line[len(line)-1] != '\n' {
+			t.Fatalf("%s: %v", line, jerr)
+		}
+	}
+	return l, err
+}
+
+// until reads lists until one is as ok says.
+func (p *SessionsPage) until(t *testing.T, what string, ok func(sessionList) bool) sessionList {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); {
+		l, err := p.list(t)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if ok(l) {
+			return l
+		}
+	}
+	t.Fatalf("never came: %s", what)
+	return sessionList{}
+}
+
+// A page is told of a session as it begins, changes and ends, by its folder's name until the agent
+// has one for it. Claude Code is asked while a page reads and at no other time.
+func TestSessionsFollowed(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	e.m.cfg.AgentView = func() bool { return true }
+	home := t.TempDir()
+	program, asked := filepath.Join(home, "2.1.1000"), filepath.Join(home, "asked")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho x >>\"$HOME/asked\"\necho '[{\"sessionId\":\"s1\",\"name\":\"Fix the login\"}]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.m.cfg.AgentSetup = &agentsetup.Setup{Home: home, ConfigDir: filepath.Join(home, ".claude"), Programs: []string{program}}
+	id := e.createTerminal("one")
+	say := e.agentHere(id)
+	say(agentBegins("s1", "/home/u/shop")...)
+	for end := time.Now().Add(10 * time.Second); len(e.m.agents.Live()) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no session")
+		}
+	}
+	if _, err := os.Stat(asked); err == nil {
+		t.Fatal("asked with no page there")
+	}
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := p.list(t)
+	if err != nil || len(l.Sessions) != 1 || l.More {
+		t.Fatalf("%+v, %v", l, err)
+	}
+	first := l.Sessions[0]
+	if first.Terminal != id || first.Folder != "/home/u/shop" || first.State != agent.Idle || first.Since == 0 ||
+		first.Title != "shop" && first.Title != "Fix the login" {
+		t.Fatalf("%+v", first)
+	}
+	if first.Title == "shop" {
+		p.until(t, "its name", func(l sessionList) bool { return l.Sessions[0].Title == "Fix the login" })
+	}
+	say(agentState("busy"))
+	p.until(t, "it works", func(l sessionList) bool { return l.Sessions[0].State == agent.Working && l.Sessions[0].Title == "Fix the login" })
+
+	// Planted: it changes its mind without end. The page is sent no more than one list a floor.
+	began, lists, flooded := time.Now(), 0, make(chan struct{})
+	go func() {
+		for time.Since(began) < 4*sessionsFloor {
+			say(agentState("waiting"), agentState("busy"))
+			time.Sleep(time.Millisecond)
+		}
+		close(flooded)
+		say(agentState("waiting"))
+	}()
+	p.until(t, "it waits", func(l sessionList) bool {
+		lists++
+		select {
+		case <-flooded:
+			return l.Sessions[0].State == agent.Blocked
+		default:
+			return false
+		}
+	})
+	if most := int(time.Since(began)/sessionsFloor) + 2; lists > most {
+		t.Fatalf("%d lists in %v", lists, time.Since(began))
+	}
+	say(agentBegins("s2", "/")...)
+	if l := p.until(t, "another", func(l sessionList) bool { return l.Sessions[0].Title != "Fix the login" }); l.Sessions[0].Title != "/" {
+		t.Fatalf("%+v", l)
+	}
+	p.Close()
+	if _, err := p.list(t); !errors.Is(err, agent.ErrClosed) {
+		t.Fatalf("closed: %v", err)
+	}
+	e.m.names.turn.Lock() // had once nobody asks any more
+	e.m.names.turn.Unlock()
+	if b, _ := os.ReadFile(asked); len(b) == 0 || len(b) > 2*3 {
+		t.Fatalf("asked %d times", len(b)/2)
+	}
+}
+
+// Planted: the permit, the terminal or the switch goes with the list still read. It ends, and
+// nothing more of the machine is told.
+func TestSessionsEndWithTheirPermit(t *testing.T) {
+	parallel(t)
+	e := newEnv(t)
+	on := true
+	e.m.cfg.AgentView = func() bool { return on }
+	id, other := e.createTerminal("one"), e.createTerminal("other")
+	say := e.agentHere(other)
+	say(agentBegins("s1", "/w")...)
+	for name, c := range map[string]struct {
+		stop func(l *fakeLease)
+		want error
+	}{
+		"its connection ended": {func(l *fakeLease) { l.end() }, agent.ErrClosed},
+		// Nobody was told yet: found as the next list is made.
+		"the permit ended": {func(l *fakeLease) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.live = false
+		}, agent.ErrOff},
+		"it is a guest's by now": {func(l *fakeLease) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.g.Principal = guest
+		}, agent.ErrOff},
+		"switched off": {func(*fakeLease) { on = false }, agent.ErrOff},
+	} {
+		on = true
+		l := e.lease(trm(id), protocol.ActTerminalAttach)
+		p, err := e.m.openSessions(l, trm(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.until(t, name, func(l sessionList) bool { return len(l.Sessions) == 1 && l.Sessions[0].Terminal == other })
+		c.stop(l)
+		e.m.agents.SetNames(map[string]string{"s1": "after " + name})
+		if got, err := p.list(t); !errors.Is(err, c.want) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+		p.Close()
+	}
+	on = true
+	p, err := e.m.openSessions(e.lease(trm(id), protocol.ActTerminalAttach), trm(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.until(t, "the list", func(sessionList) bool { return true })
+	if o := e.op(randomID(), resource.OpTerminalStop, trm(id), `{}`); o.State != resource.OpSucceeded {
+		t.Fatal(o.Error)
+	}
+	if got, err := p.list(t); !errors.Is(err, agent.ErrClosed) {
+		t.Fatalf("its terminal ended: %+v, %v", got, err)
+	}
+}
+
+// Planted: names and folders of any length, with escapes, line ends, characters that turn the text
+// round or do not show, and bytes that are no text.
+func TestSessionTextIsCleaned(t *testing.T) {
+	for _, c := range []struct{ name, cwd, title, folder string }{
+		{"Fix the login", "/home/u/shop", "Fix the login", "/home/u/shop"},
+		{"a\x1b]0;evil\a\x1b[31mb\u009bc", "/w\x1b[2J/x", "a]0;evil[31mbc", "/w[2J/x"},
+		{"one\r\ntwo\tthree\u2028four\u2029\v five  ", "/a\nb", "one two three four five", "/a b"},
+		{"\u202egnp.exe\u2066\u200b\ufeff\u200d", "/x\u202ey", "gnp.exe", "/xy"},
+		{"\xff\xfeok\xc3", "/\xffz", "ok", "/z"},
+		{"\x1b\u200b \n", "/home/u/shop\u202e", "shop", "/home/u/shop"},
+		{"", "/", "/", "/"},
+		{"<b>&\"'\\", "/<b>", "<b>&\"'\\", "/<b>"},
+		{strings.Repeat("é", 4000), "/" + strings.Repeat("é", 2000) + "/end", strings.Repeat("é", wire.MaxSessionTitle/2),
+			"…" + strings.Repeat("é", (wire.MaxSessionFolder-3-4)/2) + "/end"},
+	} {
+		r := sessionRow(agent.Live{Name: c.name, Cwd: c.cwd})
+		if r.Title != c.title || r.Folder != c.folder {
+			t.Errorf("%q in %q: %q in %q", c.name, c.cwd, r.Title, r.Folder)
+		}
+		if len(r.Title) > wire.MaxSessionTitle || len(r.Folder) > wire.MaxSessionFolder || !utf8.ValidString(r.Title+r.Folder) {
+			t.Errorf("%q: %d and %d bytes", c.name, len(r.Title), len(r.Folder))
+		}
+	}
+}
+
+// Planted: more sessions than a list has room for, by number and by size. Those that wait for a
+// person are kept, and the page is told that there are others.
+func TestSessionsAreBounded(t *testing.T) {
+	made := func(n int, folder string) []SessionRow {
+		rows := make([]SessionRow, n)
+		for i := range rows {
+			rows[i] = SessionRow{Terminal: fmt.Sprintf("trm_%03d", i), Title: strings.Repeat(`"`, wire.MaxSessionTitle), Folder: folder,
+				State: []string{agent.Idle, agent.Working, agent.Blocked}[i%3], Since: int64(i)}
+		}
+		return rows
+	}
+	read := func(rows []SessionRow) (l sessionList) {
+		t.Helper()
+		line := encodeSessions(rows)
+		if err := json.Unmarshal(line, &l); err != nil || len(line) > wire.MaxSessionsLine || len(l.Sessions) > wire.MaxSessions {
+			t.Fatalf("%d rows in %d bytes: %v", len(l.Sessions), len(line), err)
+		}
+		return l
+	}
+	if l := read(made(wire.MaxSessions, "/w")); len(l.Sessions) != wire.MaxSessions || l.More {
+		t.Fatalf("%d of %d, more %v", len(l.Sessions), wire.MaxSessions, l.More)
+	}
+	for _, folder := range []string{"/w", strings.Repeat(`"`, wire.MaxSessionFolder)} {
+		l := read(made(3*wire.MaxSessions, folder))
+		if !l.More || len(l.Sessions) < 32 {
+			t.Fatalf("%d rows, more %v", len(l.Sessions), l.More)
+		}
+		for i, s := range l.Sessions {
+			if s.State != agent.Blocked || i > 0 && s.Since > l.Sessions[i-1].Since {
+				t.Fatalf("row %d: %+v", i, s)
+			}
+		}
+	}
+	if got := string(encodeSessions([]SessionRow{})); got != `{"sessions":[],"more":false}`+"\n" {
+		t.Fatalf("none: %s", got)
+	}
+}

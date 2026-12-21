@@ -25,7 +25,7 @@ func agentSetup(env map[string]string) *agentsetup.Setup {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(l.Home, ".claude")
 	}
-	return &agentsetup.Setup{Lib: l.Lib(), ConfigDir: dir, Programs: agentsetup.Programs(l.Home, env["PATH"]), Plugin: plugin}
+	return &agentsetup.Setup{Lib: l.Lib(), Home: l.Home, ConfigDir: dir, Programs: agentsetup.Programs(l.Home, env["PATH"]), Plugin: plugin}
 }
 
 // After an update the engine that starts is the new one, so this is where its plugin replaces

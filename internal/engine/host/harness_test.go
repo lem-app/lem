@@ -918,6 +918,8 @@ type harnessOpts struct {
 	faults []resources.Fault
 	// With real: the engine takes agents' links (agentSock), by the account's switch.
 	agents bool
+	// With agents: the machine's Claude Code, by its path; "" for none.
+	claude string
 }
 
 type harness struct {
