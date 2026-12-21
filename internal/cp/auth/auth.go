@@ -77,6 +77,8 @@ type Options struct {
 	LatestEngineVersion string
 	// nil: off for everyone.
 	AgentView func(ctx context.Context, userID string) bool
+	// The dashboard's font files by weight, for the sign-in pages; none for the system face.
+	Fonts map[int]string
 }
 
 type Service struct {
@@ -87,6 +89,7 @@ type Service struct {
 	onRevoked RevocationListener
 	latest    string
 	agentView func(ctx context.Context, userID string) bool
+	pages     pageStyle
 
 	mu        sync.Mutex
 	providers map[string]*provider
@@ -121,6 +124,7 @@ func New(o Options) *Service {
 		latest:    o.LatestEngineVersion,
 		agentView: o.AgentView,
 		providers: map[string]*provider{},
+		pages:     newPageStyle(o.Config.PublicOrigin, o.Fonts),
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -292,7 +296,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		slug = s.cfg.Issuers[0].Slug
 	}
 	if _, ok := s.cfg.Issuer(slug); !ok {
-		ProblemOr(w, r, "bad_request", Page{Title: "Couldn’t start signing in",
+		s.ProblemOr(w, r, "bad_request", Page{Title: "Couldn’t start signing in",
 			Body: []string{"That way of signing in isn’t available here."}, Primary: toSignIn})
 		return
 	}
@@ -306,7 +310,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 	if slug == "" {
 		ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
 		if err != nil {
-			internalOr(w, r, err, stepUpFailedPage)
+			s.internalOr(w, r, err, stepUpFailedPage)
 			return
 		}
 		for _, id := range ids {
@@ -316,7 +320,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
 		}
 	}
 	if slug == "" {
-		ProblemOr(w, r, "unavailable", Page{Title: "Couldn’t confirm it’s you", Body: []string{
+		s.ProblemOr(w, r, "unavailable", Page{Title: "Couldn’t confirm it’s you", Body: []string{
 			"None of the ways this account signs in is available here. Nothing was changed."}, Primary: toLem})
 		return
 	}
@@ -338,7 +342,7 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 	slug := r.URL.Query().Get("issuer")
 	iss, ok := s.cfg.Issuer(slug)
 	if !ok || !p.Authenticated() {
-		ProblemOr(w, r, "bad_request", Page{Title: "Couldn’t connect", Body: []string{
+		s.ProblemOr(w, r, "bad_request", Page{Title: "Couldn’t connect", Body: []string{
 			"That way of signing in isn’t available here. Nothing was connected."}, Primary: toSettings})
 		return
 	}
@@ -351,12 +355,12 @@ func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
 	}
 	ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
 	if err != nil {
-		internalOr(w, r, err, linkFailedPage(iss.DisplayName))
+		s.internalOr(w, r, err, linkFailedPage(iss.DisplayName))
 		return
 	}
 	for _, id := range ids {
 		if id.Issuer == iss.URL {
-			ProblemOr(w, r, "conflict", Page{Title: iss.DisplayName + " is already connected", Body: []string{
+			s.ProblemOr(w, r, "conflict", Page{Title: iss.DisplayName + " is already connected", Body: []string{
 				"This Lem account already has a " + iss.DisplayName + " account connected."}, Primary: toSettings})
 			return
 		}
@@ -377,7 +381,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
+		s.ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
 		return
 	}
 	cookie, state, nonce := token.Secret(), token.Secret(), token.Secret()
@@ -397,11 +401,11 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		ExpiresAt:    now.Add(LoginAttemptLifetime),
 	}, MaxLoginAttemptsPerNet)
 	if errors.Is(err, store.ErrTooManyPending) {
-		ProblemOr(w, r, "rate_limited", rateLimitedPage())
+		s.ProblemOr(w, r, "rate_limited", rateLimitedPage())
 		return
 	}
 	if err != nil {
-		internalOr(w, r, err, callbackPage(f, name, known, "", ""))
+		s.internalOr(w, r, err, callbackPage(f, name, known, "", ""))
 		return
 	}
 	// A nonce and max_age=0 are OIDC's; GitHub has neither.
@@ -428,7 +432,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.Record(ctx, audit.Event{Type: typ, Reason: reason, ActorID: actor, SessionSID: sid, ClientIP: ipAddr}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
+		s.ProblemOr(w, r, "bad_request", callbackPage(f, name, known, reason, r.URL.Query().Get("error")))
 	}
 
 	clearCookie(w, PreauthCookie)
@@ -444,7 +448,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		internalOr(w, r, err, callbackPage(f, name, known, "", ""))
+		s.internalOr(w, r, err, callbackPage(f, name, known, "", ""))
 		return
 	}
 	failType, failSID := audit.SignInFailed, a.StepUpSID
@@ -482,7 +486,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	p, err := s.provider(ctx, slug)
 	if err != nil {
 		slog.Warn("cp: OIDC provider unavailable", "issuer", slug, "err", err)
-		ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
+		s.ProblemOr(w, r, "unavailable", unavailablePage(f, name, known))
 		return
 	}
 	// RFC 9207: an iss parameter must equal the authorization server's issuer, and is required when
@@ -572,7 +576,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		if err := s.db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "account_exists", ClientIP: ip}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		accountExists(w, iss.DisplayName)
+		s.accountExists(w, iss.DisplayName)
 		return
 	}
 	if errors.Is(err, store.ErrNotInvited) {
@@ -582,18 +586,18 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		}
 		slog.Info("cp: sign-up refused, no allowlist entry; to admit it: lem-control admin allow PROVIDER ISSUER SUBJECT",
 			"provider", iss.Slug, "issuer", c.Issuer, "subject", c.Subject, "email_verified", c.EmailVerified)
-		noAccess(w, iss.DisplayName, false)
+		s.noAccess(w, iss.DisplayName, false)
 		return
 	}
 	if err != nil {
-		internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
+		s.internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 		return
 	}
 	if !u.Active() {
 		if err := s.db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "user.disabled", ActorID: u.ID, ClientIP: ip}); err != nil {
 			slog.Error("cp: audit", "err", err)
 		}
-		noAccess(w, iss.DisplayName, true)
+		s.noAccess(w, iss.DisplayName, true)
 		return
 	}
 	// A presented live session is revoked only if it is someone else's: revoking the same user's
@@ -603,11 +607,11 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 		case err != nil:
-			internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
+			s.internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 			return
 		case prev.UserID != u.ID:
 			if err := s.revoke(ctx, token.HashString(old), now, ip, "replaced"); err != nil {
-				internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
+				s.internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 				return
 			}
 		}
@@ -627,7 +631,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	if err := s.db.CreateSession(ctx, token.HashString(value), sess, audit.Event{
 		Type: audit.SignInSucceeded, ActorID: u.ID, SessionSID: sess.SID, ClientIP: ip,
 	}); err != nil {
-		internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
+		s.internalOr(w, r, err, callbackPage(flowSignIn, iss.DisplayName, iss.Slug, "", ""))
 		return
 	}
 	setCookie(w, SessionCookie, value, s.cfg.SessionAbsolute)

@@ -172,7 +172,7 @@ func Open(ctx context.Context, cfg *config.Config, o Options) (*Core, error) {
 	}
 	a = auth.New(auth.Options{
 		Config: cfg, DB: db, HTTPClient: o.HTTPClient, ProviderTimeout: o.ProviderTimeout, Now: now, OnSessionRevoked: listener,
-		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView,
+		LatestEngineVersion: EngineRelease(cfg, o.Version), AgentView: ents.AgentView, Fonts: srv.Fonts(),
 	})
 	eo := o.Enroll
 	eo.OnMachineChanged = hub.MachineChanged
@@ -597,12 +597,12 @@ func (c *Core) ownNavigation(w http.ResponseWriter, r *http.Request) bool {
 	tooOld := "If this page keeps coming back, your browser is too old for Lem: it does not send Fetch Metadata."
 	// No link that continues: connecting a provider starts only from Settings.
 	if r.URL.Path == "/auth/link" {
-		auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Nothing was connected",
+		c.Auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Nothing was connected",
 			Body:    []string{"Another site sent you here to connect a sign-in provider. To connect one, open Settings.", tooOld},
 			Primary: auth.Action{Label: "Open Settings", Href: "/settings"}})
 		return false
 	}
-	auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Continue to Lem?",
+	c.Auth.WritePage(w, auth.Page{Status: http.StatusForbidden, Title: "Continue to Lem?",
 		Body:    []string{"Another site sent you here to sign in. Continue only if you meant to.", tooOld},
 		Primary: auth.Action{Label: "Continue to sign in", Href: r.URL.Path + "?" + q.Encode()}})
 	return false
@@ -617,7 +617,7 @@ func (c *Core) OriginAllowed(r *http.Request) bool {
 func (c *Core) pageSession(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	p, err := c.Auth.Authenticate(r)
 	if errors.Is(err, auth.ErrUnauthenticated) {
-		auth.ProblemOr(w, r, "unauthenticated", auth.Page{Title: "You’re signed out",
+		c.Auth.ProblemOr(w, r, "unauthenticated", auth.Page{Title: "You’re signed out",
 			Body: []string{"Sign in again to go on."}, Primary: auth.Action{Label: "Sign in", Href: "/"}})
 		return auth.Principal{}, false
 	}

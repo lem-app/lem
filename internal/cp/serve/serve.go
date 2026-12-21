@@ -69,6 +69,8 @@ type Server struct {
 	splice  *strings.Replacer
 	// The list ManifestPath serves, nil when there is none.
 	manifest []byte
+	// The dashboard's built font files by weight, by their content-hashed paths.
+	fonts map[int]string
 }
 
 var runtimeExt = map[string]bool{".js": true, ".css": true, ".html": true, ".png": true, ".svg": true, ".woff2": true}
@@ -101,6 +103,14 @@ func newServer(o Options) (*Server, error) {
 		if fi, err := os.Stat(filepath.Join(o.DashboardDir, "index.html")); err != nil || fi.IsDir() {
 			return nil, fmt.Errorf("serve: %s has no index.html", o.DashboardDir)
 		}
+		// The build names each file by its content, so a path is fixed for as long as this runs.
+		s.fonts = map[int]string{}
+		for weight, name := range map[int]string{400: "Regular", 500: "Medium", 600: "SemiBold"} {
+			m, _ := filepath.Glob(filepath.Join(o.DashboardDir, "assets", "InstrumentSans-"+name+"-*.woff2"))
+			if len(m) == 1 {
+				s.fonts[weight] = "/assets/" + filepath.Base(m[0])
+			}
+		}
 	}
 	port := ""
 	if o.Port != 0 {
@@ -112,6 +122,9 @@ func newServer(o Options) (*Server, error) {
 		"form-action 'self'; frame-ancestors 'none'"
 	return s, nil
 }
+
+// Fonts is the paths the dashboard serves its font files at, by weight.
+func (s *Server) Fonts() map[int]string { return s.fonts }
 
 func (s *Server) loadRuntime() error {
 	files, names, err := readRuntime(s.o.RuntimeDir)

@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/lem-app/lem/internal/cp/httpx"
@@ -30,23 +32,26 @@ type Page struct {
 
 type Action struct{ Label, Href string }
 
-// The sign-in page's look without its font: the policy below loads nothing, so the system face.
+const systemFace = `ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif`
+
+// The sign-in page's look, to its computed metrics. The type is the dashboard's own font when the
+// control plane serves it, else the system face, which also stands in while the font loads.
 const pageCSS = `*,::before,::after{box-sizing:border-box}` +
 	`html{-webkit-text-size-adjust:100%;text-size-adjust:100%}` +
 	`body{margin:0;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;` +
 	`padding:40px 16px;background:#fcfbf7;color:#0c0c0c;` +
-	`font:400 15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;` +
+	`font:400 16px/24px ` + systemFace + `;` +
 	`-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}` +
 	`main{width:100%;max-width:400px;display:flex;flex-direction:column;align-items:center;gap:24px}` +
 	`.logo{display:block;height:28px;width:auto}` +
 	`.card{width:100%;background:#fff;border:1px solid #e4dfd4;border-radius:12px;` +
 	`box-shadow:0 1px 2px rgba(12,12,12,.04);padding:28px;text-align:center}` +
-	`h1{margin:0;font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-.01em;text-wrap:balance}` +
-	`p{margin:8px 0 0;font-size:14px;line-height:1.55;color:#606060;text-wrap:pretty}` +
+	`h1{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.025em;text-wrap:balance}` +
+	`p{margin:8px 0 0;font-size:14px;line-height:20px;color:#606060;text-wrap:pretty}` +
 	`.actions{margin-top:24px;display:flex;flex-direction:column;gap:6px}` +
 	`.actions a{display:flex;align-items:center;justify-content:center;border-radius:8px;font-weight:500;` +
 	`text-decoration:none;transition:background-color .15s}` +
-	`.primary{height:44px;padding:0 24px;background:#0c0c0c;color:#fcfbf7;font-size:15px}` +
+	`.primary{height:44px;padding:0 24px;background:#0c0c0c;color:#fcfbf7;font-size:15px;line-height:22.5px}` +
 	`.primary:hover{background:#2a2826}` +
 	`.secondary{height:36px;padding:0 16px;color:#474543;font-size:14px}` +
 	`.secondary:hover{background:#eae8e2;color:#0c0c0c}` +
@@ -54,17 +59,38 @@ const pageCSS = `*,::before,::after{box-sizing:border-box}` +
 	`@media (max-width:359px){.card{padding:24px 20px}}` +
 	`@media (prefers-reduced-motion:reduce){.actions a{transition:none}}`
 
-// The one stylesheet above, by its hash: the page can apply it and no other style, script,
-// image, font or request.
-var pageCSP = "default-src 'none'; style-src 'sha256-" + cssHash() + "'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+// A page's stylesheet and the policy that names it by hash: the page can apply it and no other
+// style, script, image or request, and load no font but the dashboard's own.
+type pageStyle struct{ css, csp string }
 
-func cssHash() string {
-	h := sha256.Sum256([]byte(pageCSS))
-	return base64.StdEncoding.EncodeToString(h[:])
+// A dashboard asset's path: nothing in it can leave the url() or the policy's source.
+var fontPath = regexp.MustCompile(`^/assets/[A-Za-z0-9._-]+\.woff2$`)
+
+// fonts is the dashboard's font files by weight: the body's, the labels' and the title's.
+func newPageStyle(origin string, fonts map[int]string) pageStyle {
+	css, faces, srcs := pageCSS, "", []string{}
+	for _, weight := range []int{400, 500, 600} {
+		f := fonts[weight]
+		if !fontPath.MatchString(f) {
+			continue
+		}
+		faces += `@font-face{font-family:"Instrument Sans";src:url(` + f + `) format("woff2");` +
+			`font-weight:` + strconv.Itoa(weight) + `;font-style:normal;font-display:swap}`
+		// A source with a path matches that one file only.
+		srcs = append(srcs, origin+f)
+	}
+	fontSrc := ""
+	if len(srcs) > 0 {
+		css = faces + css + `body{font-family:"Instrument Sans",` + systemFace + `}`
+		fontSrc = "font-src " + strings.Join(srcs, " ") + "; "
+	}
+	h := sha256.Sum256([]byte(css))
+	return pageStyle{css: css, csp: "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(h[:]) +
+		"'; " + fontSrc + "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}
 }
 
-// PageCSP is the policy every page here carries, for the server's tests.
-func PageCSP() string { return pageCSP }
+// PageCSP is the policy every page here carries.
+func (s *Service) PageCSP() string { return s.pages.csp }
 
 const logoSVG = `<svg class="logo" viewBox="0 0 1984 832" role="img" aria-label="Lem" fill="#0c0c0c">` +
 	`<polygon points="0 832 512 832 512 320 256 320 256 0 0 0 0 832"/>` +
@@ -91,14 +117,14 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 </main>
 `))
 
-// WritePage sends p as the whole response, under the policy above.
-func WritePage(w http.ResponseWriter, p Page) {
+// WritePage sends p as the whole response, under the page policy.
+func (s *Service) WritePage(w http.ResponseWriter, p Page) {
 	var b bytes.Buffer
 	err := pageTemplate.Execute(&b, struct {
 		Page
 		CSS  template.CSS
 		Logo template.HTML
-	}{p, template.CSS(pageCSS), template.HTML(logoSVG)})
+	}{p, template.CSS(s.pages.css), template.HTML(logoSVG)})
 	if err != nil {
 		slog.Error("cp: page", "err", err)
 		httpx.Problem(w, "internal")
@@ -106,7 +132,7 @@ func WritePage(w http.ResponseWriter, p Page) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", pageCSP)
+	h.Set("Content-Security-Policy", s.pages.csp)
 	w.WriteHeader(p.Status)
 	_, _ = w.Write(b.Bytes())
 }
@@ -122,7 +148,7 @@ func Navigation(r *http.Request) bool {
 
 // ProblemOr answers a navigation with p, at the status the problem code has, and anything
 // else with the problem document as before.
-func ProblemOr(w http.ResponseWriter, r *http.Request, code string, p Page) {
+func (s *Service) ProblemOr(w http.ResponseWriter, r *http.Request, code string, p Page) {
 	if !Navigation(r) {
 		httpx.Problem(w, code)
 		return
@@ -133,16 +159,16 @@ func ProblemOr(w http.ResponseWriter, r *http.Request, code string, p Page) {
 		return
 	}
 	p.Status = pr.Status
-	WritePage(w, p)
+	s.WritePage(w, p)
 }
 
-func internalOr(w http.ResponseWriter, r *http.Request, err error, p Page) {
+func (s *Service) internalOr(w http.ResponseWriter, r *http.Request, err error, p Page) {
 	if !Navigation(r) {
 		httpx.Internal(w, r, err)
 		return
 	}
 	slog.Error("cp: internal error", "method", r.Method, "path", r.URL.Path, "err", err)
-	ProblemOr(w, r, "internal", p)
+	s.ProblemOr(w, r, "internal", p)
 }
 
 // Where each kind of attempt goes back to.
@@ -254,15 +280,15 @@ func callbackPage(f flow, name, slug, reason, providerError string) Page {
 // Says no more than the person proved: that the address they verified at this provider is
 // already verified on a Lem account. Neither that account nor its provider is named, so the page
 // is the same whichever way that account signs in.
-func accountExists(w http.ResponseWriter, provider string) {
-	WritePage(w, Page{Status: http.StatusConflict, Title: "You already have a Lem account", Body: []string{
+func (s *Service) accountExists(w http.ResponseWriter, provider string) {
+	s.WritePage(w, Page{Status: http.StatusConflict, Title: "You already have a Lem account", Body: []string{
 		"The email address on this " + provider + " account already belongs to a Lem account that signs in another way. " +
 			"Nothing was created.",
 		"Sign in the way you did before, then connect " + provider + " in Settings."}, Primary: toSignIn})
 }
 
 // Nothing of the provider's answer.
-func noAccess(w http.ResponseWriter, provider string, disabled bool) {
+func (s *Service) noAccess(w http.ResponseWriter, provider string, disabled bool) {
 	p := Page{Status: http.StatusForbidden, Title: "No access yet", Body: []string{
 		"This Lem admits only accounts its operator has allowed, and the " + provider +
 			" account you used isn’t one of them. Nothing was created.",
@@ -272,9 +298,9 @@ func noAccess(w http.ResponseWriter, provider string, disabled bool) {
 			"The " + provider + " account you used no longer has access to this Lem.",
 			"If you think that’s a mistake, ask whoever runs it."}
 	}
-	WritePage(w, p)
+	s.WritePage(w, p)
 }
 
-func linkRefused(w http.ResponseWriter, title, body string) {
-	WritePage(w, Page{Status: http.StatusConflict, Title: title, Body: []string{body}, Primary: toSettings})
+func (s *Service) linkRefused(w http.ResponseWriter, title, body string) {
+	s.WritePage(w, Page{Status: http.StatusConflict, Title: title, Body: []string{body}, Primary: toSettings})
 }

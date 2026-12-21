@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -27,6 +29,20 @@ var apiCall = http.Header{"Sec-Fetch-Mode": {"cors"}, "Sec-Fetch-Dest": {"empty"
 
 var h1 = regexp.MustCompile(`<h1>([^<]*)</h1>`)
 
+var fontURL = regexp.MustCompile(`@font-face\{[^}]*url\(([^)]*)\)`)
+
+// Every file the page's stylesheet loads, as the policy must name them.
+func fontSources(css string) string {
+	var srcs []string
+	for _, m := range fontURL.FindAllStringSubmatch(css, -1) {
+		srcs = append(srcs, cptest.Origin+m[1])
+	}
+	if len(srcs) == 0 {
+		return ""
+	}
+	return "font-src " + strings.Join(srcs, " ") + "; "
+}
+
 // A page: its status, its one heading, the policy every such page carries, and nothing that
 // runs, loads or styles beyond the one stylesheet the policy names by hash.
 func page(t *testing.T, resp *cptest.Response, status int, title string) string {
@@ -39,13 +55,11 @@ func page(t *testing.T, resp *cptest.Response, status int, title string) string 
 		t.Fatalf("heading %q, want %q:\n%s", m, title, body)
 	}
 	csp := resp.Header.Get("Content-Security-Policy")
-	if csp != auth.PageCSP() {
-		t.Fatalf("CSP %q, want %q", csp, auth.PageCSP())
-	}
 	css := body[strings.Index(body, "<style>")+len("<style>") : strings.Index(body, "</style>")]
 	sum := sha256.Sum256([]byte(css))
+	fontSrc := fontSources(css)
 	if want := "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
-		"'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"; csp != want {
+		"'; " + fontSrc + "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"; csp != want {
 		t.Fatalf("CSP %q does not name exactly the page's stylesheet: %q", csp, want)
 	}
 	for _, bad := range []string{"<script", " style=", "http:", "https:", "<img", "<link", "<form", "<iframe"} {
@@ -294,5 +308,56 @@ func TestNavigationWithoutFetchMetadata(t *testing.T) {
 	r.Header.Set("Accept", "text/html")
 	if auth.Navigation(r) {
 		t.Error("a fetch that accepts HTML is a navigation")
+	}
+}
+
+// With the dashboard's fonts built, the pages set their type in them, and the policy lets them
+// load those files from this origin and nothing else.
+func TestPagesFonts(t *testing.T) {
+	rt, dash := t.TempDir(), t.TempDir()
+	fonts := []string{"/assets/InstrumentSans-Regular-R1_a.woff2", "/assets/InstrumentSans-Medium-M2-b.woff2",
+		"/assets/InstrumentSans-SemiBold-Ab12_cd.woff2"}
+	files := map[string]string{"index.html": "<!doctype html>", "/assets/InstrumentSans-Bold-x.woff2": "wOF2"}
+	for _, f := range fonts {
+		files[f] = "wOF2"
+	}
+	for name, b := range files {
+		p := filepath.Join(dash, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(rt, "lem-config.js"), []byte("//"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := cptest.New(t, func(s *cptest.Setup) { s.Config.RuntimeDir, s.Config.DashboardDir = rt, dash })
+	b := h.NewBrowser()
+	nav := navigation.Clone()
+	nav.Set("Sec-Fetch-Site", "same-origin")
+	resp := b.DoHeader(http.MethodGet, "/auth/login?issuer=nope", nil, nav)
+	body := page(t, resp, http.StatusBadRequest, "Couldn’t start signing in")
+	for i, w := range []string{"400", "500", "600"} {
+		if !strings.Contains(body, `url(`+fonts[i]+`) format("woff2");font-weight:`+w+`;font-style:normal;font-display:swap}`) {
+			t.Fatalf("no face for weight %s:\n%s", w, body)
+		}
+	}
+	if !strings.Contains(body, `body{font-family:"Instrument Sans",`) || strings.Contains(body, "Bold-x") {
+		t.Fatalf("the type is not the dashboard's, or another file is named:\n%s", body)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	if want := "font-src " + cptest.Origin + fonts[0] + " " + cptest.Origin + fonts[1] + " " + cptest.Origin + fonts[2] + "; "; !strings.Contains(csp, want) ||
+		strings.Contains(csp, "'self'") {
+		t.Fatalf("CSP %q", csp)
+	}
+	for _, font := range fonts {
+		f := b.DoHeader(http.MethodGet, font, nil, http.Header{"Sec-Fetch-Dest": {"font"}, "Sec-Fetch-Mode": {"cors"},
+			"Sec-Fetch-Site": {"same-origin"}})
+		if f.Status != http.StatusOK || f.Header.Get("Content-Type") != "font/woff2" ||
+			f.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			t.Fatalf("%s: %d %v", font, f.Status, f.Header)
+		}
 	}
 }

@@ -46,12 +46,12 @@ func (s *Service) finishLink(w http.ResponseWriter, r *http.Request, p Principal
 	switch {
 	case errors.Is(err, store.ErrIdentityTaken):
 		s.recordLinkRefused(ctx, p, "identity_taken."+slugReason(iss.Slug), ip)
-		linkRefused(w, "Can’t connect this "+iss.DisplayName+" account",
+		s.linkRefused(w, "Can’t connect this "+iss.DisplayName+" account",
 			"It already signs in to another Lem account, and accounts are never merged. Nothing was connected.")
 		return
 	case errors.Is(err, store.ErrIssuerLinked):
 		s.recordLinkRefused(ctx, p, "issuer_linked."+slugReason(iss.Slug), ip)
-		linkRefused(w, iss.DisplayName+" is already connected",
+		s.linkRefused(w, iss.DisplayName+" is already connected",
 			"This Lem account already has a "+iss.DisplayName+" account connected. To use another, disconnect it first.")
 		return
 	case err != nil:
