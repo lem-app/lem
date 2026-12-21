@@ -34,7 +34,8 @@
       as it stamps the runtime: the origin suffix, its port (empty for the
       default) and the runtime build the frames must report. Each
       placeholder appears once. lem-providers is the sign-in choices, JSON
-      [{"slug", "name"}], one button each. lem-install is
+      [{"slug", "name", "mark"?}], one button each; mark is "google" or "github" for that
+      platform's own issuer. lem-install is
       the command that adds a machine to this control plane. lem-site is
       the landing site (lem.gg) on the hosted service, empty on a
       self-hosted control plane. lem-staging is what a staging deployment
