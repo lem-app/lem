@@ -117,11 +117,15 @@ async function seedInPage({
   };
   const ALG = { name: 'ECDSA', namedCurve: 'P-256' };
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const r = indexedDB.open('lem-device', 1);
+    const r = indexedDB.open('lem-device', 3);
     // Exactly the dashboard's upgrade.
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('identity');
-      r.result.createObjectStore('pins', { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+    r.onupgradeneeded = (ev) => {
+      if (ev.oldVersion < 1) {
+        r.result.createObjectStore('identity');
+        r.result.createObjectStore('pins', { keyPath: ['user', 'machine'] }).createIndex('user', 'user');
+      }
+      if (ev.oldVersion < 2) r.result.createObjectStore('counters');
+      if (ev.oldVersion < 3) r.result.createObjectStore('secrets');
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error ?? new Error('lem-device did not open'));
@@ -138,9 +142,14 @@ async function seedInPage({
     });
   }
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['identity', 'pins'], 'readwrite');
+    const tx = db.transaction(['identity', 'pins', 'counters'], 'readwrite');
     for (const r of rows) tx.objectStore('identity').put(r.value, r.user);
     for (const p of pins) tx.objectStore('pins').put(p);
+    // Every context of a user holds that user's one browser key, which a real browser keeps in one
+    // profile: each context counts on from where the ones seeded before it can have got to, or the
+    // machine would take its first operations for replays.
+    const from = Date.now();
+    for (const p of pins) tx.objectStore('counters').put(from, [p.user, p.machine]);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('seeding failed'));
     tx.onabort = () => reject(tx.error ?? new Error('seeding aborted'));
@@ -153,7 +162,8 @@ export async function pinsOf(page: Page): Promise<PinRow[]> {
   return page.evaluate(
     () =>
       new Promise<PinRow[]>((resolve, reject) => {
-        const r = indexedDB.open('lem-device', 1);
+        // Whatever version the dashboard made it.
+        const r = indexedDB.open('lem-device');
         r.onsuccess = () => {
           const g = r.result.transaction('pins').objectStore('pins').getAll();
           g.onsuccess = () => {

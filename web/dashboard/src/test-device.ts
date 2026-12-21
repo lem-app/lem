@@ -11,7 +11,21 @@ import type { LinkEnrol } from '@/device/link';
 import { verifyRoster } from '@/device/roster';
 import type { TabJwk } from '@/api/types';
 import { Device } from '@/device/device';
-import { MemoryDeviceStore } from '@/device/store';
+import {
+  pad,
+  opInfo,
+  requestHash,
+  replyMessage,
+  secretInfo,
+  secretBehindMessage,
+  secretReplyMessage,
+  OP_REPLY_PLAIN,
+  type OpBinding,
+  type ReplyTo,
+} from '@/device/operate';
+import { u32 } from '@/device/codec';
+import { MemoryDeviceStore, type HeldSecret, type MachinePin } from '@/device/store';
+import type { OperationCreateRequest, OperationDoc, OperationReply, SecretCreateRequest } from '@/api/types';
 
 export interface Proof {
   id: string;
@@ -64,7 +78,71 @@ export const deviceVectors = JSON.parse(
   proofs: Proof[];
   delegation: Delegation;
   link: LinkVectors;
+  operation: OperationVectors;
+  secret: SecretVectors;
 };
+
+export interface SecretVectors {
+  km_hex: string;
+  epoch: number;
+  cp_origin: string;
+  machine_id: string;
+  key_version: number;
+  epk_d_hex: string;
+  epk_hex: string;
+  rqh_hex: string;
+  dk_hex: string;
+  roster_seq: number;
+  roster_head_hex: string;
+  ctr: number;
+  proof_message_hex: string;
+  proof_sig_hex: string;
+  machine_epk_d_hex: string;
+  machine_epk_hex: string;
+  info_hex: string;
+  key_hex: string;
+  nonce_hex: string;
+  sealed_b64: string;
+  reply_message_hex: string;
+  machine_pub_hex: string;
+  reply_sig_hex: string;
+  refused: { id: string; note: string; sealed_b64?: string; epoch?: number; flip: number }[];
+  behind_ctr_max: number;
+  behind_message_hex: string;
+  behind_sig_hex: string;
+}
+
+export interface OperationVectors {
+  km_hex: string;
+  cp_origin: string;
+  machine_id: string;
+  key_version: number;
+  epoch: number;
+  args_info_hex: string;
+  reply_info_hex: string;
+  doc: string;
+  nonce_hex: string;
+  request_b64: string;
+  request_hash_hex: string;
+  dk_hex: string;
+  roster_seq: number;
+  roster_head_hex: string;
+  ctr: number;
+  proof_message_hex: string;
+  proof_sig_hex: string;
+  reply: string;
+  sealed_b64: string;
+  reply_message_hex: string;
+  machine_pub_hex: string;
+  reply_sig_hex: string;
+  refused: {
+    id: string;
+    side: 'request' | 'reply' | 'sig';
+    flip: number;
+    request_b64?: string;
+    sealed_b64?: string;
+  }[];
+}
 
 // A browser's delegation to a resource's own tab; signed by deviceVectors.device.
 export interface Delegation {
@@ -240,6 +318,143 @@ export function branch(store: MemoryDeviceStore, userId = 'u_1'): Device {
 export function must<T>(v: T | undefined | null, what = 'a value'): T {
   if (v === undefined || v === null) throw new Error(`no ${what}`);
   return v;
+}
+
+// A machine as an operation reaches it: its secret, its key, and what it opens and answers. The
+// browser side under test never sees more than the pin, and the secret only as the machine hands
+// it over (answerSecret).
+export class FakeMachine {
+  private constructor(
+    readonly b: OpBinding,
+    readonly km: Uint8Array,
+    private readonly key: CryptoKeyPair,
+    readonly pin: MachinePin,
+  ) {}
+
+  static async make(machineId = 'm_1', cpOrigin = 'https://app.lem.test', epoch = 1): Promise<FakeMachine> {
+    const km = crypto.getRandomValues(new Uint8Array(32));
+    const key = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair;
+    const pub = new Uint8Array(await crypto.subtle.exportKey('raw', key.publicKey));
+    const pin = { pub: encodeBase64Url(pub), key_version: 1, hostname: 'box' };
+    return new FakeMachine({ cpOrigin, machineId, keyVersion: 1, epoch }, km, key, pin);
+  }
+
+  private async aes(label: 'lem-op-args-v1' | 'lem-op-reply-v1'): Promise<CryptoKey> {
+    const hk = await crypto.subtle.importKey('raw', this.km, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: opInfo(label, this.b) },
+      hk,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+
+  // The secret as a browser holds it once it asked for it: for tests that are not about the asking.
+  async held(): Promise<HeldSecret> {
+    const key = await crypto.subtle.importKey('raw', this.km, 'HKDF', false, ['deriveKey']);
+    return { key, epoch: this.b.epoch };
+  }
+
+  // The document a request carries, not_after included.
+  async open(requestB64: string): Promise<OperationDoc & { not_after: number }> {
+    const r = decodeBase64Url(requestB64);
+    const pt = new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: r.slice(0, 12) },
+        await this.aes('lem-op-args-v1'),
+        r.slice(12),
+      ),
+    );
+    const n = new DataView(pt.buffer).getUint32(0);
+    return JSON.parse(new TextDecoder().decode(pt.slice(4, 4 + n))) as OperationDoc & { not_after: number };
+  }
+
+  async sign(msg: Uint8Array, by?: FakeMachine): Promise<string> {
+    const signer = by ?? this;
+    return encodeBase64Url(
+      new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, signer.key.privateKey, msg)),
+    );
+  }
+
+  // The machine's answer to req, sealed and signed as the engine does. by: another machine's key
+  // signs instead; to: the signature names another proof; plain: these bytes are sealed instead of
+  // the reply.
+  async answer(
+    req: Pick<OperationCreateRequest, 'request' | 'dk' | 'ctr'>,
+    reply: OperationReply,
+    opts: { by?: FakeMachine; to?: ReplyTo; plain?: Uint8Array } = {},
+  ): Promise<{ sealed: string; sig: string }> {
+    const rqh = await requestHash(decodeBase64Url(req.request));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: rqh },
+        await this.aes('lem-op-reply-v1'),
+        pad(opts.plain ?? new TextEncoder().encode(JSON.stringify(reply)), OP_REPLY_PLAIN),
+      ),
+    );
+    const sealed = new Uint8Array(12 + ct.length);
+    sealed.set(iv);
+    sealed.set(ct, 12);
+    const to = opts.to ?? { dk: decodeBase64Url(req.dk), ctr: req.ctr };
+    const sig = await this.sign(await replyMessage(this.b, rqh, to, sealed), opts.by);
+    return { sealed: encodeBase64Url(sealed), sig };
+  }
+
+  // The machine's secret sealed to the request's key and signed, as the engine answers a secret
+  // request. epoch, to, by: another epoch, proof or signer is named instead.
+  async answerSecret(
+    req: Pick<SecretCreateRequest, 'epk' | 'dk' | 'ctr'>,
+    opts: { epoch?: number; to?: ReplyTo; by?: FakeMachine; sealEpoch?: number } = {},
+  ): Promise<{ sealed: string; epoch: number; sig: string }> {
+    const epk = decodeBase64Url(req.epk);
+    const peer = await crypto.subtle.importKey('raw', epk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const mine = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+      'deriveBits',
+    ])) as CryptoKeyPair;
+    const mepk = new Uint8Array(await crypto.subtle.exportKey('raw', mine.publicKey));
+    const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, mine.privateKey, 256);
+    const hk = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+    const aes = await crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: secretInfo(this.b, epk, mepk) },
+      hk,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt'],
+    );
+    const epoch = opts.epoch ?? this.b.epoch;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: u32(opts.sealEpoch ?? epoch) },
+        aes,
+        this.km,
+      ),
+    );
+    const sealed = new Uint8Array(65 + 12 + ct.length);
+    sealed.set(mepk);
+    sealed.set(iv, 65);
+    sealed.set(ct, 77);
+    const to = opts.to ?? { dk: decodeBase64Url(req.dk), ctr: req.ctr };
+    const sig = await this.sign(await secretReplyMessage(this.b, epoch, epk, to, sealed), opts.by);
+    return { sealed: encodeBase64Url(sealed), epoch, sig };
+  }
+
+  // The machine's word that the asking's counter is below its window, as the engine signs it. to,
+  // by: another proof or signer is named instead.
+  async behindSecret(
+    req: Pick<SecretCreateRequest, 'epk' | 'dk' | 'ctr'>,
+    max: number,
+    opts: { to?: ReplyTo; by?: FakeMachine } = {},
+  ): Promise<{ ctr_max: number; sig: string }> {
+    const to = opts.to ?? { dk: decodeBase64Url(req.dk), ctr: req.ctr };
+    const sig = await this.sign(secretBehindMessage(this.b, decodeBase64Url(req.epk), to, max), opts.by);
+    return { ctr_max: max, sig };
+  }
 }
 
 // The machine's side of a reply to a machine not enrolled yet, as the Go engine reads it

@@ -41,7 +41,11 @@ const (
 	// The device proof on connection.answer. An engine admits no connection without it, so a
 	// session below this version carries none.
 	VersionDeviceProof = 8
-	MaxVersion         = VersionDeviceProof
+	// Operations sealed and proven by a browser on the roster, replies sealed and signed by the
+	// machine. An engine runs no operation without the proof, so a session below this version is
+	// sent none.
+	VersionOperate = 9
+	MaxVersion     = VersionOperate
 )
 
 const (
@@ -87,6 +91,7 @@ func init() {
 		{"hello", Hello{}}, {"hello_ack", HelloAck{}}, {"engine.notice", EngineNotice{}}, {"continuity.ack", ContinuityAck{}},
 		{"heartbeat", Heartbeat{}}, {"inventory.snapshot", InventorySnapshot{}}, {"inventory.ack", InventoryAck{}},
 		{"operation.request", OperationRequestMsg{}}, {"operation.result", OperationResult{}},
+		{"secret.request", SecretRequestMsg{}}, {"secret.result", SecretResult{}},
 		{"policy.revoke", PolicyRevoke{}}, {"lease.extend", LeaseExtend{}},
 		{"connection.request", ConnectionRequest{}}, {"connection.offer", ConnectionOffer{}},
 		{"connection.answer", ConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
@@ -105,7 +110,7 @@ func init() {
 		{"connection.answer", BrowserConnectionAnswer{}}, {"connection.ice", ConnectionICE{}},
 		{"connection.error", BrowserConnectionError{}}, {"connection.established", ConnectionEstablished{}},
 		{"connection.closed", ConnectionClosed{}}, {"connection.client_error", ConnectionClientError{}},
-		{"operation.result", BrowserOperationResult{}}, {"heartbeat", Heartbeat{}},
+		{"operation.result", BrowserOperationResult{}}, {"secret.result", BrowserSecretResult{}}, {"heartbeat", Heartbeat{}},
 		{"tab.challenge", TabChallenge{}}, {"tab.auth", TabAuth{}}, {"tab.copy", TabCopy{}},
 		{"connection.restart", BrowserConnectionRestart{}}, {"connection.restarting", ConnectionRestarting{}},
 		{"connection.disconnected", ConnectionDisconnected{}},
@@ -125,6 +130,7 @@ func init() {
 		{"link.reply.poll.request", LinkReplyPollRequest{}}, {"link.reply.response", LinkReplyResponse{}},
 		{"connection.create.request", ConnectionCreateRequest{}}, {"connection.create.response", ConnectionCreateResponse{}},
 		{"operation.create.request", OperationCreateRequest{}}, {"operation.create.response", OperationCreateResponse{}},
+		{"secret.create.request", SecretCreateRequest{}}, {"secret.create.response", SecretCreateResponse{}},
 		{"machine.list.response", MachineListResponse{}}, {"resource.list.response", ResourceListResponse{}},
 		{"me.response", MeResponse{}},
 		{"auth.logout.request", LogoutRequest{}}, {"machine.revoke.request", MachineRevokeRequest{}}, {"problem", Problem{}},
@@ -344,6 +350,8 @@ func (*ConnectionCreateRequest) UnmarshalJSON([]byte) error    { return ErrUseDe
 func (*ConnectionCreateResponse) UnmarshalJSON([]byte) error   { return ErrUseDecode }
 func (*OperationCreateRequest) UnmarshalJSON([]byte) error     { return ErrUseDecode }
 func (*OperationCreateResponse) UnmarshalJSON([]byte) error    { return ErrUseDecode }
+func (*SecretCreateRequest) UnmarshalJSON([]byte) error        { return ErrUseDecode }
+func (*SecretCreateResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MachineListResponse) UnmarshalJSON([]byte) error        { return ErrUseDecode }
 func (*ResourceListResponse) UnmarshalJSON([]byte) error       { return ErrUseDecode }
 func (*MeResponse) UnmarshalJSON([]byte) error                 { return ErrUseDecode }
@@ -529,6 +537,7 @@ func init() {
 		{"invitation_mismatch", "Invitation for someone else", 403},
 		{"limit_reached", "Limit reached", 429},
 		{"engine_outdated", "Engine update needed", 409},
+		{"page_outdated", "This page is out of date: reload it", 409},
 		// Distinct from the uniform not_found so the shell clears its partition only for
 		// a key truly unknown.
 		{"unknown_key", "Unknown key", 404},

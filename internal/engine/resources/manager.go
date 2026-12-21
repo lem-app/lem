@@ -107,6 +107,8 @@ type Manager struct {
 	updateMu              sync.Mutex
 	updateKey, updateHash string
 	updateOut             Outcome
+	// When the last update was started, on the machine's clock.
+	updateAt time.Time
 
 	attMu    sync.Mutex
 	attached map[string]int
@@ -511,24 +513,6 @@ func (m *Manager) ResourceExists(ref protocol.Ref) bool {
 	}
 	i := st.Find(ref.ID)
 	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind && active(st.Resources[i])
-}
-
-func (m *Manager) ResourceNamed(ref protocol.Ref) bool {
-	st := m.cfg.Store.Snapshot()
-	if st == nil {
-		return resource.ValidRef(ref)
-	}
-	i := st.Find(ref.ID)
-	return i >= 0 && st.Resources[i].Ref.Kind == ref.Kind
-}
-
-func (m *Manager) OperationReplay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool {
-	st := m.cfg.Store.Snapshot()
-	if st == nil || p != m.cfg.Owner {
-		return false
-	}
-	op := findByKey(st, resource.PrincipalString(p), opKey)
-	return op != nil && op.State.Finished() && op.RequestHash == resource.Hash(reqHash) && op.Target == res
 }
 
 func findByKey(st *state.State, principal, key string) *resource.Operation {

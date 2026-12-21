@@ -530,3 +530,25 @@ func TestUntrustedCPRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A machine enrolled afresh where an operation secret already lay, from an engine that was here
+// before, seals under a new one: no browser of the old roster can read its operations.
+func TestEnrolmentMakesANewOperationSecret(t *testing.T) {
+	f := newFakeCP(t)
+	d := testDir(t)
+	old, oldEpoch, err := d.MachineSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, rid, s := line(t)
+	dk := devicetest.New()
+	f.answer = browser(func() protocol.LinkSecret { k, _ := protocol.NewLinkSecret(rid, s); return k }, dk, aliceEnrol)
+	var out bytes.Buffer
+	if _, err := Run(context.Background(), f.config(d, &out, token)); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	now, epoch, err := d.MachineSecret()
+	if err != nil || now == old || epoch != oldEpoch+1 {
+		t.Fatalf("after enrolling: epoch %d, same secret %v: %v", epoch, now == old, err)
+	}
+}

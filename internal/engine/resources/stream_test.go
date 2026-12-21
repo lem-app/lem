@@ -6,6 +6,7 @@ package resources
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -235,9 +236,15 @@ func TestNothingLeaks(t *testing.T) {
 	h := e.m.Hello(context.Background())
 	enc(wire.ChanControl, wire.Hello{Envelope: wire.Envelope{ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}, EngineVersion: "test", Proto: []int{1},
 		MachineID: machineID, StateID: h.StateID, InventorySeq: h.InventorySeq, Degraded: h.Degraded, Capabilities: h.Capabilities})
-	r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV")
-	r.ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	enc(wire.ChanControl, r)
+	// The reply is sealed for the browser, and what it says is still no more than it must.
+	rb, err := json.Marshal(o.Reply())
+	if err == nil {
+		err = wire.ValidateType("op_reply", rb)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs = append(msgs, rb)
 	all := bytes.Join(msgs, []byte("\n"))
 	for _, secret := range []string{"TYPED_CANARY", "cwdcanary", "lem-trm_", "holder.sock", e.hold.sock, "/bin/sh"} {
 		if bytes.Contains(all, []byte(secret)) {

@@ -27,8 +27,6 @@ type Resources interface {
 
 	// Runs with verifier locks held: answer from memory, never block.
 	Exists(ref protocol.Ref) bool
-	Named(ref protocol.Ref) bool
-	Replay(p protocol.Principal, opKey string, reqHash [32]byte, res protocol.Ref) bool
 
 	SetOrigins(suffix string, port int) error
 	// Only ever raises the epoch.
@@ -58,7 +56,8 @@ type Resources interface {
 	HasAgentSetup() bool
 	AgentSetup(l *protocol.ConnectionLease, ref protocol.Ref, do, digest string) ([]byte, error)
 
-	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult
+	// The one answer to the operation, to be sealed for the browser that asked.
+	ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply
 }
 
 // A stream is read either as DATs it makes itself (NextDAT) or as plain output (io.Reader).
@@ -166,11 +165,6 @@ func (r managerResources) RevokeShares(ids []string, cpNow time.Time) error {
 
 func (r managerResources) Changed() <-chan struct{}     { return r.m.Changes() }
 func (r managerResources) Exists(ref protocol.Ref) bool { return r.m.ResourceExists(ref) }
-func (r managerResources) Named(ref protocol.Ref) bool  { return r.m.ResourceNamed(ref) }
-
-func (r managerResources) Replay(p protocol.Principal, key string, h [32]byte, res protocol.Ref) bool {
-	return r.m.OperationReplay(p, key, h, res)
-}
 
 func (r managerResources) SetOrigins(suffix string, port int) error {
 	return r.m.SetOrigins(resources.Origins{Suffix: suffix, Port: port})
@@ -199,13 +193,8 @@ func (r managerResources) OpenAppStream(ctx context.Context, l *protocol.Connect
 	return u, nil
 }
 
-func (r managerResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int, requestID string, accepted func(wire.OperationResult)) wire.OperationResult {
-	o := r.m.ApplyOperation(ctx, op, version, func(o resources.Outcome) {
-		if accepted != nil {
-			accepted(o.Result(requestID))
-		}
-	})
-	return o.Result(requestID)
+func (r managerResources) ApplyOperation(ctx context.Context, op protocol.VerifiedOperation, version int) wire.OperationReply {
+	return r.m.ApplyOperation(ctx, op, version).Reply()
 }
 
 func (r managerResources) OpenFile(ctx context.Context, l *protocol.ConnectionLease, ref protocol.Ref, into, folder, name string, size int64) (FileWrite, error) {

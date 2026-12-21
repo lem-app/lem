@@ -60,6 +60,10 @@ export interface CpState {
   renames: { machine: string; resource?: string; from: string; to: string }[];
   /** machine.update requests that reached the machine. */
   updates: { machine: string; version: string }[];
+  /** Every operation the fake machine opened, with the counter its proof carried. */
+  operations: { machine: string; doc: { key: string; kind: string }; ctr: number }[];
+  /** Requests for a machine's secret, each with the counter its proof took. */
+  secrets: { machine: string; ctr: number }[];
   /** Machines a browser added with the link ceremony (POST /v1/links/{rid}/claim). */
   claims: { rid: string; user: string; tenant: string; machine_id: string; key_version: number; alias: string }[];
   /** Every request the dashboard's host received, test hooks aside: the line, Referer and body. */

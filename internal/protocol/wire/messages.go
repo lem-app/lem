@@ -214,24 +214,46 @@ type InventoryAck struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Decode the bytes only through protocol.PermitVerifier.ForOperationRequest.
+// Open the bytes only through protocol.PermitVerifier.VerifyOperationRequest. The proof members
+// are optional only because sessions below the operation proof's version exist; the engine runs
+// nothing without them.
 type OperationRequestMsg struct {
 	Envelope
-	Request string `json:"request"`
-	Permit  string `json:"permit"`
+	Request string   `json:"request"`
+	Permit  string   `json:"permit"`
+	DK      string   `json:"dk,omitempty"`
+	DP      string   `json:"dp,omitempty"`
+	RS      *uint32  `json:"rs,omitempty"`
+	RH      string   `json:"rh,omitempty"`
+	Ctr     uint64   `json:"ctr,omitempty"`
+	RC      []string `json:"rc,omitempty"`
 }
 
-// Reason is the permit audit code, which the CP never relays.
+// Sealed and Sig answer a request a browser proved. The members in the clear answer only a
+// request with no proof, which only the CP can have sent: its own, refused. Reason is the audit
+// code of a request refused before it was opened, which the CP never relays.
 type OperationResult struct {
 	Envelope
 	RequestID string   `json:"request_id"`
+	Sealed    string   `json:"sealed,omitempty"`
+	Sig       string   `json:"sig,omitempty"`
 	Key       string   `json:"key,omitempty"`
 	OpID      string   `json:"op_id,omitempty"`
-	State     string   `json:"state"`
+	State     string   `json:"state,omitempty"`
 	Target    *Ref     `json:"target,omitempty"`
 	Error     *OpError `json:"error,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
-	Sealed    string   `json:"sealed,omitempty"`
+}
+
+// The plaintext of a sealed reply.
+type OperationReply struct {
+	Key       string        `json:"key,omitempty"`
+	State     string        `json:"state"`
+	OpID      string        `json:"op_id,omitempty"`
+	Target    *Ref          `json:"target,omitempty"`
+	Error     *OpError      `json:"error,omitempty"`
+	Discovery *AppDiscovery `json:"discovery,omitempty"`
+	CtrMax    uint64        `json:"ctr_max,omitempty"`
 }
 
 type PolicyRevoke struct {
@@ -369,15 +391,46 @@ type ConnectionClientError struct {
 	Code string `json:"code"`
 }
 
+// A browser's request for its machine's secret, relayed with the permit.
+type SecretRequestMsg struct {
+	Envelope
+	EPK    string   `json:"epk"`
+	Permit string   `json:"permit"`
+	DK     string   `json:"dk"`
+	DP     string   `json:"dp"`
+	RS     uint32   `json:"rs"`
+	RH     string   `json:"rh"`
+	Ctr    uint64   `json:"ctr"`
+	RC     []string `json:"rc,omitempty"`
+}
+
+// Sealed, Epoch and Sig answer a request the machine took; Reason alone, one it refused.
+type SecretResult struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	Sig       string `json:"sig,omitempty"`
+	CtrMax    uint64 `json:"ctr_max,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+type BrowserSecretResult struct {
+	Envelope
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Sealed    string `json:"sealed,omitempty"`
+	Epoch     uint32 `json:"epoch,omitempty"`
+	CtrMax    uint64 `json:"ctr_max,omitempty"`
+	Sig       string `json:"sig"`
+}
+
 type BrowserOperationResult struct {
 	Envelope
-	MachineID string   `json:"machine_id"`
-	Key       string   `json:"key"`
-	OpID      string   `json:"op_id,omitempty"`
-	State     string   `json:"state"`
-	Target    *Ref     `json:"target,omitempty"`
-	Error     *OpError `json:"error,omitempty"`
-	Sealed    string   `json:"sealed,omitempty"`
+	MachineID string `json:"machine_id"`
+	Key       string `json:"key"`
+	Sealed    string `json:"sealed"`
+	Sig       string `json:"sig"`
 }
 
 type EnrollmentStartRequest struct {
@@ -731,8 +784,31 @@ type RelayPoolUsage struct {
 }
 
 type OperationCreateRequest struct {
-	MachineID string `json:"machine_id"`
-	Request   string `json:"request"`
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	Request   string   `json:"request"`
+	DK        string   `json:"dk"`
+	DP        string   `json:"dp"`
+	RS        uint32   `json:"rs"`
+	RH        string   `json:"rh"`
+	Ctr       uint64   `json:"ctr"`
+	RC        []string `json:"rc,omitempty"`
+}
+
+type SecretCreateRequest struct {
+	MachineID string   `json:"machine_id"`
+	Key       string   `json:"key"`
+	EPK       string   `json:"epk"`
+	DK        string   `json:"dk"`
+	DP        string   `json:"dp"`
+	RS        uint32   `json:"rs"`
+	RH        string   `json:"rh"`
+	Ctr       uint64   `json:"ctr"`
+	RC        []string `json:"rc,omitempty"`
+}
+
+type SecretCreateResponse struct {
+	Key string `json:"key"`
 }
 
 type OperationCreateResponse struct {
@@ -1281,63 +1357,67 @@ func (u *ListenerUID) UnmarshalJSON(b []byte) error {
 }
 
 type TerminalCreate struct {
-	Key    string             `json:"key"`
-	Kind   string             `json:"kind"`
-	Target Ref                `json:"target"`
-	Args   TerminalCreateArgs `json:"args"`
+	Key      string             `json:"key"`
+	NotAfter uint64             `json:"not_after"`
+	Kind     string             `json:"kind"`
+	Target   Ref                `json:"target"`
+	Args     TerminalCreateArgs `json:"args"`
 }
 
 type TerminalStop struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type AppCreate struct {
-	Key    string        `json:"key"`
-	Kind   string        `json:"kind"`
-	Target Ref           `json:"target"`
-	Args   AppCreateArgs `json:"args"`
+	Key      string        `json:"key"`
+	NotAfter uint64        `json:"not_after"`
+	Kind     string        `json:"kind"`
+	Target   Ref           `json:"target"`
+	Args     AppCreateArgs `json:"args"`
 }
 
 type AppDelete struct {
-	Key    string    `json:"key"`
-	Kind   string    `json:"kind"`
-	Target Ref       `json:"target"`
-	Args   EmptyArgs `json:"args"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type TerminalRename struct {
-	Key    string     `json:"key"`
-	Kind   string     `json:"kind"`
-	Target Ref        `json:"target"`
-	Args   RenameArgs `json:"args"`
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
 }
 
 type AppRename struct {
-	Key    string     `json:"key"`
-	Kind   string     `json:"kind"`
-	Target Ref        `json:"target"`
-	Args   RenameArgs `json:"args"`
+	Key      string     `json:"key"`
+	NotAfter uint64     `json:"not_after"`
+	Kind     string     `json:"kind"`
+	Target   Ref        `json:"target"`
+	Args     RenameArgs `json:"args"`
 }
 
 type AppDiscover struct {
-	Key    string          `json:"key"`
-	Kind   string          `json:"kind"`
-	Target Ref             `json:"target"`
-	Args   AppDiscoverArgs `json:"args"`
-}
-
-type AppDiscoverArgs struct {
-	ReplyKey string `json:"reply_key"`
+	Key      string    `json:"key"`
+	NotAfter uint64    `json:"not_after"`
+	Kind     string    `json:"kind"`
+	Target   Ref       `json:"target"`
+	Args     EmptyArgs `json:"args"`
 }
 
 type MachineUpdate struct {
-	Key    string            `json:"key"`
-	Kind   string            `json:"kind"`
-	Target Ref               `json:"target"`
-	Args   MachineUpdateArgs `json:"args"`
+	Key      string            `json:"key"`
+	NotAfter uint64            `json:"not_after"`
+	Kind     string            `json:"kind"`
+	Target   Ref               `json:"target"`
+	Args     MachineUpdateArgs `json:"args"`
 }
 
 type MachineUpdateArgs struct {
@@ -1345,10 +1425,11 @@ type MachineUpdateArgs struct {
 }
 
 type ShareGrant struct {
-	Key    string         `json:"key"`
-	Kind   string         `json:"kind"`
-	Target Ref            `json:"target"`
-	Args   ShareGrantArgs `json:"args"`
+	Key      string         `json:"key"`
+	NotAfter uint64         `json:"not_after"`
+	Kind     string         `json:"kind"`
+	Target   Ref            `json:"target"`
+	Args     ShareGrantArgs `json:"args"`
 }
 
 type ShareGrantArgs struct {

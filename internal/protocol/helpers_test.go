@@ -127,6 +127,34 @@ func (p *fakePolicy) revoke(epoch uint64, ids ...string) {
 	}
 }
 
+// The counters a machine keeps on disk, here in memory: a restart that keeps them is a new
+// verifier over the same value.
+type memCounters struct {
+	mu sync.Mutex
+	m  map[DeviceID]OpCounter
+}
+
+func newMemCounters() *memCounters { return &memCounters{m: map[DeviceID]OpCounter{}} }
+
+func (c *memCounters) CounterNow(d DeviceID) OpCounter {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[d]
+}
+
+func (c *memCounters) TakeCounter(d DeviceID, n uint64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next, ok := c.m[d].Take(n)
+	if ok {
+		c.m[d] = next
+	}
+	return ok
+}
+
+// The machine secret of the verifiers under test.
+var testSecret = MachineSecret{1, 2, 3, 4, 5, 6, 7, 8}
+
 // A browser and the roster as it holds it; and, as the verifier's Devices, the roster a machine
 // pinned: this browser's own unless the test pins another.
 type testDevice struct {

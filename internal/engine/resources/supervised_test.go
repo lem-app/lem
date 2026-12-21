@@ -105,7 +105,7 @@ func TestCreateSaysWhenNoHolderCanBeStarted(t *testing.T) {
 	if d := time.Since(began); d > 15*time.Second {
 		t.Errorf("the create was held for %v", d)
 	}
-	if r := o.Result("01ARZ3NDEKTSV4RRFFQ69G5FAV"); r.Error == nil || strings.Contains(r.Error.Message, "someone") {
+	if r := o.Reply(); r.Error == nil || strings.Contains(r.Error.Message, "someone") {
 		t.Errorf("the result: %+v", r.Error)
 	}
 }

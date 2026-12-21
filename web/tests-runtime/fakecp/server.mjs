@@ -15,7 +15,7 @@
  * Test hooks and logs live under app.lem.test/__rt/.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer as createHttp } from 'node:http';
@@ -34,7 +34,7 @@ const DASH = process.env.DASHBOARD_DIR ?? '/srv/dashboard';
 const SCHEMA = JSON.parse(readFileSync(process.env.SCHEMA ?? '/srv/schema.json', 'utf8'));
 // Refuses to start unless the fake's workspace rule agrees with the CP's vectors.
 selfCheck(JSON.parse(readFileSync(process.env.WORKSPACE_VECTORS ?? '/srv/workspace-v2.json', 'utf8')));
-const { validate, validateText, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
+const { validate, validateText, validateType, parseStrictJSON, WireError } = await import(`${RUNTIME}/lem-wire.js`);
 const { isOriginHost, originHost, originCore } = await import(`${RUNTIME}/lem-label.js`);
 const { decodeBase64Url, encodeBase64Url } = await import(`${RUNTIME}/lem-protocol.js`);
 
@@ -195,7 +195,7 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], claims: [], requests: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], secrets: [], claims: [], requests: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
 // Everything the browser told this control plane: each request's line and Referer, each body read
 // and each WebSocket text, so a spec can show that something never reached it. The last WIRE_MAX.
 const WIRE_MAX = 20000;
@@ -236,6 +236,71 @@ async function loadHostKeys() {
 // the specs can store it in their browser contexts. A machine's alias stands in for its hostname.
 const machineKeys = () => Object.fromEntries(Object.entries(MACHINES).filter(([id]) => hostKeys[id] !== undefined)
     .map(([id, m]) => [id, { pub: hostKeys[id], key_version: 1, hostname: m.alias }]));
+
+// As the engine answers an operation and a request for its secret: this fake stands in for the
+// machine here, so it holds what the machine holds, its secret (epoch 1) and the fake host's
+// signing key, made from the same seed. No spec is handed the secret: a page asks for it.
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const machineSecret = (id) => createHash('sha256').update(`lem-rt-secret-${id}`).digest();
+function machineSigner(id) {
+    for (const seedId of [id, 'm_01JDX5Q0Z8K3M4N5P6R7S8T9MA']) {
+        const seed = createHash('sha256').update(`lem-rt-device-${seedId}`).digest();
+        const key = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+        const pub = key.export({ format: 'jwk' }).x;
+        if (pub === hostKeys[id]) return key;
+    }
+    throw new Error(`fakecp: no signing key for ${id}`);
+}
+const str16 = (t) => { const b = Buffer.from(t, 'ascii'); const n = Buffer.alloc(2); n.writeUInt16BE(b.length); return Buffer.concat([n, b]); };
+const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
+const domain = (t) => Buffer.concat([Buffer.from(t, 'ascii'), Buffer.of(0)]);
+const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(v)); return b; };
+const EPOCH = 1;
+const secretBinding = (id) => Buffer.concat([str16(CP), str16(id), u32(1)]);
+const opBinding = (id) => Buffer.concat([secretBinding(id), u32(EPOCH)]);
+const opKey = (id, label) => Buffer.from(hkdfSync('sha256', machineSecret(id), Buffer.alloc(0), Buffer.concat([domain(label), opBinding(id)]), 32));
+const requestHash = (request) => createHash('sha256').update(Buffer.concat([domain('lem-op-request-v1'), request])).digest();
+function openOperation(id, request) {
+    if (request.length !== 12 + 8192 + 16) throw new Error('fakecp: a request of another size');
+    const d = createDecipheriv('aes-256-gcm', opKey(id, 'lem-op-args-v1'), request.subarray(0, 12));
+    d.setAuthTag(request.subarray(request.length - 16));
+    const pt = Buffer.concat([d.update(request.subarray(12, request.length - 16)), d.final()]);
+    return pt.subarray(4, 4 + pt.readUInt32BE(0)).toString('utf8');
+}
+// to: the proof the reply answers, dk and ctr as the request carried them.
+function sealReply(id, request, to, reply) {
+    const pt = Buffer.alloc(32768);
+    const doc = Buffer.from(JSON.stringify(reply));
+    pt.writeUInt32BE(doc.length);
+    doc.copy(pt, 4);
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', opKey(id, 'lem-op-reply-v1'), iv);
+    c.setAAD(requestHash(request));
+    const sealed = Buffer.concat([iv, c.update(pt), c.final(), c.getAuthTag()]);
+    const msg = Buffer.concat([domain('lem-sealed-reply-v1'), opBinding(id), requestHash(request), Buffer.from(decodeBase64Url(to.dk)),
+        u64(to.ctr), createHash('sha256').update(sealed).digest()]);
+    return { sealed: b64u(sealed), sig: b64u(sign(null, msg, machineSigner(id))) };
+}
+// The machine's secret sealed to the browser's one-time key, and signed, as the engine answers.
+// The browser's proof is the machine's to check; this fake does not stand in for that.
+function sealSecret(id, body) {
+    const epk = Buffer.from(decodeBase64Url(body.epk));
+    const mine = createECDH('prime256v1');
+    const mepk = mine.generateKeys();
+    const shared = mine.computeSecret(epk);
+    const info = Buffer.concat([domain('lem-secret-v1'), secretBinding(id), epk, mepk]);
+    const key = Buffer.from(hkdfSync('sha256', shared, Buffer.alloc(0), info, 32));
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', key, iv);
+    c.setAAD(u32(EPOCH));
+    const sealed = Buffer.concat([mepk, iv, c.update(machineSecret(id)), c.final(), c.getAuthTag()]);
+    const msg = Buffer.concat([domain('lem-secret-reply-v1'), secretBinding(id), u32(EPOCH), epk, Buffer.from(decodeBase64Url(body.dk)),
+        u64(body.ctr), createHash('sha256').update(sealed).digest()]);
+    return { sealed: b64u(sealed), epoch: EPOCH, sig: b64u(sign(null, msg, machineSigner(id))) };
+}
+// As the engine's log of answers: a request sent again under the proof it was answered for gets
+// that answer again, and does not run twice.
+const answered = new Map();
 
 const problem = (res, status, code, title) => send(res, status,
     JSON.stringify({ type: 'about:blank', title, status, code }), { 'Content-Type': 'application/problem+json' });
@@ -428,16 +493,37 @@ async function api(req, res, url) {
             return createConnection(res, s, text);
         }
         if (p === '/v1/operations') {
+            if (!/"dp"/.test(text)) return problem(res, 409, 'page_outdated', 'This page is out of date: reload it');
             validateText(SCHEMA, 'http', 'operation.create.request', text);
             const body = parseStrictJSON(text);
-            const docText = new TextDecoder().decode(decodeBase64Url(body.request));
-            validateText(SCHEMA, 'operation', null, docText);
-            const doc = parseStrictJSON(docText);
             const m = ownMachine(s, body.machine_id);
             if (!m) return problem(res, 404, 'not_found', 'Not found');
-            log.operations.push({ at: now(), machine: body.machine_id, doc });
-            json(res, 202, 'operation.create.response', { key: doc.key });
-            setTimeout(() => runOperation(s, body.machine_id, m, doc), 50);
+            // As the engine: the CP relays the sealed bytes, and only the machine opens them.
+            const request = decodeBase64Url(body.request);
+            const docText = openOperation(body.machine_id, request);
+            validateText(SCHEMA, 'operation', null, docText);
+            const doc = parseStrictJSON(docText);
+            if (doc.key !== body.key) throw new Error('fakecp: the routing key is not the sealed one');
+            json(res, 202, 'operation.create.response', { key: body.key });
+            const once = `${body.machine_id}\n${body.dk}\n${body.ctr}`;
+            if (answered.has(once)) {
+                const was = answered.get(once);
+                if (was !== null && was.request === body.request) setTimeout(() => toSession(s, was.msg), 50);
+                return undefined;
+            }
+            answered.set(once, null);
+            log.operations.push({ at: now(), machine: body.machine_id, doc, request_len: body.request.length, ctr: body.ctr });
+            setTimeout(() => runOperation(s, body.machine_id, m, doc, request, body, (msg) => answered.set(once, { request: body.request, msg })), 50);
+            return undefined;
+        }
+        if (p === '/v1/secrets') {
+            validateText(SCHEMA, 'http', 'secret.create.request', text);
+            const body = parseStrictJSON(text);
+            const m = ownMachine(s, body.machine_id);
+            if (!m) return problem(res, 404, 'not_found', 'Not found');
+            log.secrets.push({ at: now(), machine: body.machine_id, ctr: body.ctr });
+            json(res, 202, 'secret.create.response', { key: body.key });
+            setTimeout(() => toSession(s, { type: 'secret.result', machine_id: body.machine_id, key: body.key, ...sealSecret(body.machine_id, body) }), 20);
             return undefined;
         }
         const rn = /^\/v1\/machines\/([^/]+)\/rename$/.exec(p);
@@ -524,9 +610,20 @@ async function workspace(req, res, s) {
     return json(res, 200, 'workspace.put.response', { revision: next.revision });
 }
 
-function runOperation(s, machineId, m, doc) {
-    const result = (state, extra = {}) => toSession(s, { type: 'operation.result', machine_id: machineId, key: doc.key, state, ...extra });
-    result('running');
+function runOperation(s, machineId, m, doc, request, to, keep) {
+    // The engine's one answer, sealed and signed: the CP relays it as it is.
+    const result = (state, extra = {}) => {
+        const reply = { key: doc.key, state, ...extra };
+        validateType(SCHEMA, 'op_reply', reply);
+        const msg = { type: 'operation.result', machine_id: machineId, key: doc.key, ...sealReply(machineId, request, to, reply) };
+        keep(msg);
+        toSession(s, msg);
+    };
+    // As the engine, on its own clock with its allowance: a request past its end, or with an end
+    // too far ahead, does not run.
+    if (now() > doc.not_after + 30_000 || doc.not_after > now() + 630_000) {
+        return result('failed', { error: { code: 'expired', message: 'the request arrived after its end, or this machine\'s clock is off', retryable: false } });
+    }
     if (doc.kind === 'terminal.create') {
         const id = `trm_${ulid()}`;
         m.resources.push(term(id, doc.args.label));

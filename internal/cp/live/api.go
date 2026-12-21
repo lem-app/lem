@@ -4,9 +4,11 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -228,59 +230,22 @@ func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machin
 	return ice, "", "", nil
 }
 
-// The engine compares act with the document's kind, so a permit for one kind
-// never covers another's document.
-var opActions = map[string]protocol.Action{
-	"terminal.create": protocol.ActTerminalCreate,
-	"terminal.stop":   protocol.ActTerminalStop,
-	"terminal.rename": protocol.ActTerminalRename,
-	"app.create":      protocol.ActAppCreate,
-	"app.delete":      protocol.ActAppDelete,
-	"app.rename":      protocol.ActAppRename,
-	"app.discover":    protocol.ActAppDiscover,
-	"machine.update":  protocol.ActMachineUpdate,
-}
-
-func opTarget(doc any) (key, kind string, target wire.Ref) {
-	switch d := doc.(type) {
-	case *wire.TerminalCreate:
-		return d.Key, d.Kind, d.Target
-	case *wire.TerminalStop:
-		return d.Key, d.Kind, d.Target
-	case *wire.AppCreate:
-		return d.Key, d.Kind, d.Target
-	case *wire.AppDelete:
-		return d.Key, d.Kind, d.Target
-	case *wire.TerminalRename:
-		return d.Key, d.Kind, d.Target
-	case *wire.AppRename:
-		return d.Key, d.Kind, d.Target
-	case *wire.AppDiscover:
-		return d.Key, d.Kind, d.Target
-	case *wire.MachineUpdate:
-		return d.Key, d.Kind, d.Target
-	}
-	return "", "", wire.Ref{}
-}
-
+// The control plane relays an operation it cannot read: the browser sealed it under the
+// machine's secret and signed it with its own key, and the machine runs it only on that proof.
+// So the control plane neither learns which operation runs nor can run one itself; it mints a
+// permit to relay bytes to a machine of the user's, and keeps its rate limit.
 func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	v, ok := httpx.Decode(w, r, "operation.create.request")
+	v, ok := decodeOperation(w, r)
 	if !ok {
 		return
 	}
 	req := v.(*wire.OperationCreateRequest)
 	ctx, now := r.Context(), time.Now()
 	raw, err := protocol.DecodeBase64URL(req.Request)
-	if err != nil {
+	if err != nil || len(raw) != protocol.OpRequestLen {
 		httpx.Problem(w, "bad_request")
 		return
 	}
-	doc, err := wire.Decode(wire.ChanOperation, "", raw)
-	if err != nil {
-		httpx.Problem(w, "bad_request")
-		return
-	}
-	key, kind, target := opTarget(doc)
 	t, err := h.az.Authorize(ctx, p, authz.MachineOperate, authz.Machine(req.MachineID))
 	if errors.Is(err, authz.ErrNotFound) {
 		httpx.NotFound(w)
@@ -290,33 +255,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Internal(w, r, err)
 		return
 	}
-	resource := target.ID
-	if strings.HasSuffix(kind, ".create") || kind == "app.discover" || kind == "machine.update" {
-		if target.Kind != "machine" || target.ID != req.MachineID {
-			httpx.Problem(w, "bad_request")
-			return
-		}
-	} else if k, err := h.resourceKind(ctx, req.MachineID, target.ID); err != nil {
-		httpx.Internal(w, r, err)
-		return
-	} else if k != target.Kind {
-		httpx.NotFound(w)
-		return
-	}
-	// The one version this control plane asks for is the release it offers: the deploy's
-	// engine_release, else its own release version. The release steps put the control plane
-	// on a release before any machine takes its engine.
-	if u, ok := doc.(*wire.MachineUpdate); ok && (h.engineRelease == "" || u.Args.Version != h.engineRelease) {
-		httpx.Problem(w, "bad_request")
-		return
-	}
 	if !h.opsUser.Allow(p.User.ID, now) {
-		httpx.Problem(w, "rate_limited")
-		return
-	}
-	// Counted once relayed (below): a request refused here or never sent does not use up the
-	// machine's allowance. This check only refuses early.
-	if kind == "machine.update" && h.updatesMachine.Exceeded(req.MachineID, now) {
 		httpx.Problem(w, "rate_limited")
 		return
 	}
@@ -325,18 +264,13 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	// app.discover's answer comes back sealed in operation.result, which
-	// only a session at the discovery version may carry.
-	if kind == "app.discover" && !a.discovery() {
-		httpx.Problem(w, "engine_outdated")
-		return
-	}
-	if kind == "machine.update" && !a.updatable() {
+	// Below the operation proof's version an engine can carry no proof, and runs nothing.
+	if !a.operates() {
 		httpx.Problem(w, "engine_outdated")
 		return
 	}
 	issued, err := h.signer.IssueOperation(ctx, p, t, signing.OperationRequest{
-		Resource: resource, Action: opActions[kind], OpKey: key, Request: raw,
+		Resource: req.MachineID, Action: protocol.ActMachineOperate, OpKey: req.Key, Request: raw,
 	}, h.now())
 	if errors.Is(err, signing.ErrNotAllowed) {
 		httpx.NotFound(w)
@@ -347,8 +281,7 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return
 	}
 	requestID := ulidNow()
-	o := &op{requestID: requestID, machineID: req.MachineID, key: key, jti: issued.PermitID, sid: p.Session.SID,
-		sealed: kind == "app.discover"}
+	o := &op{requestID: requestID, machineID: req.MachineID, key: req.Key, jti: issued.PermitID, sid: p.Session.SID}
 	h.addOp(o)
 	if !h.sessionLive(ctx, p) {
 		h.dropOp(o)
@@ -358,37 +291,39 @@ func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if f := h.beforeOpSend.Load(); f != nil {
 		(*f)(a)
 	}
-	msg := &wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID},
-		Request: protocol.EncodeBase64URL(raw), Permit: issued.Permit}
-	if problem := h.sendOp(a, kind, req.MachineID, now, msg); problem != "" {
+	rs := req.RS
+	msg := &wire.OperationRequestMsg{Envelope: wire.Envelope{ID: requestID}, Request: req.Request, Permit: issued.Permit,
+		DK: req.DK, DP: req.DP, RS: &rs, RH: req.RH, Ctr: req.Ctr, RC: req.RC}
+	if !a.p.send(msg) {
 		h.dropOp(o)
-		httpx.Problem(w, problem)
+		httpx.Problem(w, "unavailable")
 		return
 	}
 	h.capOps(o)
-	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: key})
+	httpx.Reply(w, r, http.StatusAccepted, "operation.create.response", wire.OperationCreateResponse{Key: req.Key})
 }
 
-// A machine.update is counted against the machine's allowance only once sent, with the check,
-// the send and the count under one lock so that concurrent requests cannot pass the limit.
-func (h *Hub) sendOp(a *engineSession, kind, machineID string, now time.Time, msg *wire.OperationRequestMsg) string {
-	if kind != "machine.update" {
-		if !a.p.send(msg) {
-			return "unavailable"
+// A page loaded before operations carried a proof sends none: it is told to reload, which
+// brings the page that does.
+func decodeOperation(w http.ResponseWriter, r *http.Request) (any, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxOperationBody))
+	if err != nil {
+		httpx.Problem(w, "too_large")
+		return nil, false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var peek map[string]json.RawMessage
+	if json.Unmarshal(body, &peek) == nil {
+		if _, ok := peek["dp"]; !ok {
+			httpx.Problem(w, "page_outdated")
+			return nil, false
 		}
-		return ""
 	}
-	h.updateSend.Lock()
-	defer h.updateSend.Unlock()
-	if h.updatesMachine.Exceeded(machineID, now) {
-		return "rate_limited"
-	}
-	if !a.p.send(msg) {
-		return "unavailable"
-	}
-	h.updatesMachine.Add(machineID, now)
-	return ""
+	return httpx.DecodeLimit(w, r, "operation.create.request", maxOperationBody)
 }
+
+// The sealed request, its proof and a roster catch-up of up to 32 entries.
+const maxOperationBody = 96 << 10
 
 // Runs after the record is stored, so either the sign-out scan sees the record
 // or this check sees the sign-out.
@@ -460,29 +395,21 @@ func (h *Hub) capOps(o *op) {
 	h.revokePermits(victim.machineID, []string{victim.jti})
 }
 
-// reason goes to the audit only, never into anything relayed. A key-less final
-// speaks only for its own request and is not relayed while another route for the
-// key remains, since that route carries the outcome.
+// reason goes to the audit only, never into anything relayed. The control plane relays the
+// sealed reply as it came, under the key its request named, and keeps nothing of it: it can
+// neither read it nor tell success from failure.
 func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.OperationResult) {
 	k := a.machineID + "/" + m.RequestID
 	h.mu.Lock()
 	o := h.ops[k]
-	superseded := false
-	if o != nil && (m.State == "succeeded" || m.State == "failed") {
+	if o != nil && o.secret {
+		o = nil
+	}
+	if o != nil {
 		delete(h.ops, k)
-		for k2, x := range h.ops {
-			if x.machineID != o.machineID || x.sid != o.sid || x.key != o.key {
-				continue
-			}
-			if m.Key == o.key {
-				delete(h.ops, k2)
-			} else {
-				superseded = true
-			}
-		}
 	}
 	var socks []*browserSession
-	if o != nil {
+	if o != nil && o.wait == nil {
 		for b := range h.browsers {
 			if b.tab == nil && b.p0.Session.SID == o.sid {
 				socks = append(socks, b)
@@ -490,33 +417,24 @@ func (h *Hub) operationResult(ctx context.Context, a *engineSession, m *wire.Ope
 		}
 	}
 	h.mu.Unlock()
-	if o == nil || (m.Key != "" && m.Key != o.key) {
-		return
-	}
-	if o.wait != nil {
-		if m.State == "succeeded" || m.State == "failed" {
-			select {
-			case o.wait <- m:
-			default:
-			}
-		}
-		if m.Reason != "" {
-			h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
-		}
+	if o == nil {
 		return
 	}
 	if m.Reason != "" {
 		h.audit(ctx, audit.Event{Type: audit.PermitRejectedByHost, MachineID: a.machineID, SessionSID: o.sid, Reason: m.Reason})
 	}
-	if superseded {
+	if o.wait != nil {
+		select {
+		case o.wait <- m:
+		default:
+		}
 		return
 	}
-	out := &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, OpID: m.OpID,
-		State: m.State, Target: m.Target, Error: m.Error}
-	// The CP cannot read a sealed answer and keeps nothing of it.
-	if o.sealed {
-		out.Sealed = m.Sealed
+	// Only a sealed, signed reply reaches a browser: it opens no other.
+	if m.Sealed == "" {
+		return
 	}
+	out := &wire.BrowserOperationResult{Envelope: env(), MachineID: a.machineID, Key: o.key, Sealed: m.Sealed, Sig: m.Sig}
 	for _, b := range socks {
 		b.p.send(out)
 	}

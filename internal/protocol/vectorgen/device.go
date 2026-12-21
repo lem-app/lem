@@ -31,6 +31,8 @@ type deviceFile struct {
 	Proofs  []proofCase   `json:"proofs"`
 	Deleg   delegCase     `json:"delegation"`
 	Link    linkCase      `json:"link"`
+	Op      *opCase       `json:"operation"`
+	Secret  *secretCase   `json:"secret"`
 }
 
 type deviceKeyCase struct {
@@ -589,6 +591,12 @@ func deviceVectors() (*deviceFile, error) {
 			{ID: "reply-without-suffix", Side: "reply", Note: "a reply to a browser always names the origin suffix the adding browser pinned", Keys: hx(bkeys), Sealed: hx(sealedNoSuffix),
 				MAC: hx(mac([]byte("lem-link-v1 initiator"), rid, bkeys, root, u32(1), head1[:], dev.dk[:], sum(sealedNoSuffix)))},
 		},
+	}
+	if f.Op, err = opVectors(dev, head); err != nil {
+		return nil, err
+	}
+	if f.Secret, err = secretVectors(dev, head); err != nil {
+		return nil, err
 	}
 	return f, nil
 }

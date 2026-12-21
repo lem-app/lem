@@ -74,6 +74,8 @@ const machineID = "m_test"
 var owner = protocol.Principal{Issuer: "https://cp.example", Subject: "u_owner", Tenant: "t_1"}
 
 type env struct {
+	// The machine's own clock; nil is time.Now.
+	wall func() time.Time
 	t    *testing.T
 	hold *testHolder
 	dir  string
@@ -304,7 +306,7 @@ func (e *env) start() {
 		Store:      store, Opened: opened, Journal: state.OpenJournal(e.dir),
 		Holder: e.holderOf(), terminals: e.terminalProvider(), apps: loopback.Resolver{}, EngineUID: uint32(os.Getuid()), Origins: e.origins, maxResources: e.maxRes, selfPID: e.selfPID, discover: e.discover,
 		Debounce: 10 * time.Millisecond, ReconcileInterval: time.Hour,
-		EngineVersion: e.engineVersion, Update: e.update,
+		EngineVersion: e.engineVersion, Update: e.update, Now: e.wall,
 	})
 	if err != nil {
 		e.t.Fatal(err)

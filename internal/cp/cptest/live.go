@@ -6,6 +6,7 @@ package cptest
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/url"
@@ -276,6 +277,12 @@ func (m *Machine) Update() *Machine {
 	return m
 }
 
+// An engine of the device proof, before operations carried one.
+func (m *Machine) DeviceProof() *Machine {
+	m.Proto = []int{wire.Version, wire.VersionDeviceProof}
+	return m
+}
+
 func (m *Machine) AgentView() *Machine {
 	m.Update()
 	m.Proto = append(m.Proto, wire.VersionAgentView)
@@ -346,9 +353,8 @@ func (m *Machine) Hello() *wire.Hello {
 	}
 	proto := m.Proto
 	if proto == nil {
-		for v := wire.Version; v <= wire.MaxVersion; v++ {
-			proto = append(proto, v)
-		}
+		// As today's engine lists them: only the versions it serves.
+		proto = []int{wire.Version, wire.VersionDeviceProof, wire.MaxVersion}
 	}
 	return &wire.Hello{Envelope: env(), EngineVersion: v, Proto: proto, MachineID: m.ID,
 		StateID: m.StateID, InventorySeq: 0, Degraded: m.Degraded, Capabilities: []wire.Capability{}}
@@ -481,3 +487,30 @@ func (b *Browser) GuestConnection(shareID, machineID, resource, transport string
 }
 
 func Env() wire.Envelope { return env() }
+
+func randomB64(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return protocol.EncodeBase64URL(b)
+}
+
+// A browser's operation as the control plane receives it: bytes sealed for the machine and a
+// proof only the machine checks. Neither says what the operation is.
+func OpBody(machineID, key string) map[string]any {
+	return map[string]any{"machine_id": machineID, "key": key, "request": randomB64(protocol.OpRequestLen),
+		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+}
+
+func RandomB64(n int) string { return randomB64(n) }
+
+// A browser's request for the machine's secret: its one-time key and its proof.
+func SecretBody(machineID, key string) map[string]any {
+	epk := append([]byte{4}, token.Random(64)...)
+	return map[string]any{"machine_id": machineID, "key": key, "epk": protocol.EncodeBase64URL(epk),
+		"dk": randomB64(32), "dp": randomB64(64), "rs": 0, "rh": randomB64(32), "ctr": 1}
+}
+
+// The engine's one answer to request: sealed for the browser, signed by the machine.
+func SealedReply(requestID string) *wire.OperationResult {
+	return &wire.OperationResult{Envelope: env(), RequestID: requestID, Sealed: randomB64(protocol.OpReplyLen), Sig: randomB64(64)}
+}

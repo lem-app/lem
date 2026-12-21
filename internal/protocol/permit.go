@@ -63,6 +63,9 @@ const (
 type RejectError struct {
 	Reason Reason
 	Detail string // for the local journal; never sent to the browser
+	// An operation refused after the machine took its counter: what the browser sealed was
+	// opened, or was about to be, so the browser is owed a signed answer and the relay no reason.
+	Opened bool
 }
 
 // The reason only, so an error forwarded as is leaks nothing more.
@@ -234,12 +237,11 @@ func (c PermitClaims) scope(typ string) (Scope, *RejectError) {
 		}
 	case TypOperation:
 		switch c.Action {
-		case ActTerminalCreate, ActAppCreate, ActAppDiscover, ActMachineUpdate:
+		// One action for every operation a browser asks: which one is sealed, for the machine
+		// alone to read.
+		case ActMachineOperate:
 			kind = KindMachine
-		case ActTerminalStop, ActTerminalRename:
-			kind = KindTerminal
-		case ActAppDelete, ActAppRename:
-			kind = KindApp
+		// The control plane's own; an engine takes none on its word.
 		case ActShareGrant:
 			switch {
 			case strings.HasPrefix(c.Resource, "trm_"):

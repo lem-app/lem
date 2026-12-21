@@ -57,30 +57,46 @@ func TestAppDiscoveryContract(t *testing.T) {
 	}
 }
 
+// The list rides in a reply of one size: titles go first, from the end, and only past them
+// listeners, the list then saying it is not all.
 func TestAppDiscoveryDropsTitlesToFit(t *testing.T) {
-	// The worst case: every character escaped in JSON (\"), so 80
-	// characters take 160 bytes, and the longest process names.
-	title := strings.Repeat(`"`, TitleRunesForTest)
+	// A machine of ordinary names: every listener stays, some titles go.
+	title := strings.Repeat("t", TitleRunesForTest)
 	var ls []DiscoveredListener
 	for p := 1; p <= MaxDiscovered; p++ {
-		ls = append(ls, DiscoveredListener{Port: 60000 + p, Addr: "127.0.0.1", Process: strings.Repeat(`"`, 64), Title: title})
+		ls = append(ls, DiscoveredListener{Port: 60000 + p, Addr: "127.0.0.1", Process: "node", Title: title})
 	}
 	b, err := EncodeAppDiscovery(AppDiscovery{V: 1, Listeners: ls})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b) > MaxDiscoveryBytes {
-		t.Fatalf("%d bytes", len(b))
-	}
 	d, err := DecodeAppDiscovery(b)
-	if err != nil || len(d.Listeners) != MaxDiscovered || d.Listeners[0].Title != title {
-		t.Fatalf("%d listeners, first title %q, %v", len(d.Listeners), d.Listeners[0].Title, err)
+	if err != nil || len(b) > MaxDiscoveryBytes || len(d.Listeners) != MaxDiscovered || d.Truncated || d.Listeners[0].Title != title {
+		t.Fatalf("%d bytes, %d listeners, %v", len(b), len(d.Listeners), err)
 	}
 	if d.Listeners[MaxDiscovered-1].Title != "" {
 		t.Fatal("no title was dropped: the test no longer reaches the cap")
 	}
 	if ls[MaxDiscovered-1].Title != title {
 		t.Fatal("the caller's slice was changed")
+	}
+	// The worst case: every character escaped in JSON (\"), and the longest process names.
+	worst := strings.Repeat(`"`, TitleRunesForTest)
+	ls = nil
+	for p := 1; p <= MaxDiscovered; p++ {
+		ls = append(ls, DiscoveredListener{Port: 60000 + p, Addr: "127.0.0.1", Process: strings.Repeat(`"`, 64), Title: worst})
+	}
+	if b, err = EncodeAppDiscovery(AppDiscovery{V: 1, Listeners: ls}); err != nil {
+		t.Fatal(err)
+	}
+	d, err = DecodeAppDiscovery(b)
+	if err != nil || len(b) > MaxDiscoveryBytes || !d.Truncated || len(d.Listeners) == 0 || d.Listeners[0].Port != 60001 {
+		t.Fatalf("%d bytes, %d listeners, truncated %v, %v", len(b), len(d.Listeners), d.Truncated, err)
+	}
+	for _, l := range d.Listeners {
+		if l.Title != "" {
+			t.Fatal("a listener went while a title stayed")
+		}
 	}
 }
 

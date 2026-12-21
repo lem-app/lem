@@ -11,7 +11,10 @@ import type {
   LinkHello,
   LinkReply,
   MachineListResponse,
+  OperationCreateRequest,
   OperationCreateResponse,
+  SecretCreateRequest,
+  SecretCreateResponse,
   PresenceResponse,
   Problem,
   ReportCreateRequest,
@@ -51,7 +54,8 @@ export interface Api {
   machines(opts?: { signal?: AbortSignal }): Promise<MachineListResponse>;
   resources(machineId: string): Promise<ResourceListResponse>;
   createConnection(req: ConnectionCreateRequest): Promise<ConnectionCreateResponse>;
-  createOperation(machineId: string, request: string): Promise<OperationCreateResponse>;
+  createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse>;
+  createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse>;
   revokeMachine(machineId: string): Promise<void>;
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
@@ -251,11 +255,20 @@ export class HttpApi implements Api {
     );
   }
 
-  async createOperation(machineId: string, request: string): Promise<OperationCreateResponse> {
+  async createOperation(req: OperationCreateRequest): Promise<OperationCreateResponse> {
     return must(
       await this.call('POST', '/v1/operations', 'operation.create.response', 202, {
         name: 'operation.create.request',
-        value: { machine_id: machineId, request },
+        value: req,
+      }),
+    );
+  }
+
+  async createSecret(req: SecretCreateRequest): Promise<SecretCreateResponse> {
+    return must(
+      await this.call('POST', '/v1/secrets', 'secret.create.response', 202, {
+        name: 'secret.create.request',
+        value: req,
       }),
     );
   }

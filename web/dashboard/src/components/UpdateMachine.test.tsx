@@ -42,7 +42,7 @@ function render(ui: React.ReactElement, seq: MachineSummary[], latest: string | 
   return machines;
 }
 
-const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[3]);
+const docs = (): OperationDoc[] => ran.mock.calls.map((c) => c[4]);
 
 beforeEach(() => {
   ran.mockReset();

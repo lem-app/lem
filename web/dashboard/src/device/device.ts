@@ -19,6 +19,7 @@ import {
   ZERO65,
 } from './codec';
 import { packGrant } from './delegation';
+import { opProofMessage, secretProofMessage, type OpBinding, type SecretBinding } from './operate';
 import { tabOrigin } from '@/lib/own-tab';
 import {
   chainHashes,
@@ -30,9 +31,9 @@ import {
   verifyRoster,
   type RosterEntry,
 } from './roster';
-import type { DeviceStore, MachinePin, StoredChain, StoredIdentity } from './store';
+import type { DeviceStore, HeldSecret, MachinePin, StoredChain, StoredIdentity } from './store';
 
-export type { MachinePin } from './store';
+export type { HeldSecret, MachinePin } from './store';
 
 const ALG = { name: 'ECDSA', namedCurve: 'P-256' } as const;
 export const SIG = { name: 'ECDSA', hash: 'SHA-256' } as const;
@@ -75,6 +76,17 @@ export interface DeviceProof {
   rh: string;
   rc?: string[];
   dg?: string;
+}
+
+// As an operation request carries it. rc: every roster entry after the first, so a machine that is
+// behind this browser can catch up; the machine passes over those it holds.
+export interface OperationProof {
+  dk: string;
+  dp: string;
+  rs: number;
+  rh: string;
+  ctr: number;
+  rc?: string[];
 }
 
 // The machine holds a roster this browser cannot take: another account's set of browsers
@@ -443,8 +455,28 @@ export class Device implements ConnectionDevice {
       const shown =
         had !== undefined && opts.replaces?.pub === had.pub && opts.replaces.key_version === had.key_version;
       if (changed && !shown) throw new PinRefused('pinned');
+      // Linked again, the machine may have made a new secret: the next operation asks it.
+      await this.store.dropSecret(this.userId, machineId);
       await this.setPin(machineId, pin);
     });
+  }
+
+  // The machine's secret as this browser holds it, or null: then it asks the machine for it.
+  secret(machineId: string): Promise<HeldSecret | null> {
+    return this.store.secret(this.userId, machineId);
+  }
+
+  keepSecret(machineId: string, s: HeldSecret): Promise<void> {
+    return this.store.keepSecret(this.userId, machineId, s);
+  }
+
+  dropSecret(machineId: string): Promise<void> {
+    return this.store.dropSecret(this.userId, machineId);
+  }
+
+  // Only on the machine's signed word: a count the host made up is never taken here.
+  countPast(machineId: string, n: number): Promise<void> {
+    return this.store.countPast(this.userId, machineId, n);
   }
 
   async setPin(machineId: string, pin: MachinePin): Promise<void> {
@@ -475,6 +507,42 @@ export class Device implements ConnectionDevice {
       rs: id.seq,
       rh: encodeBase64Url(id.head),
       ...(rc === undefined || rc.length === 0 ? {} : { rc }),
+    };
+  }
+
+  // A new counter for every call, so a proof is never made twice for one counter: the machine takes
+  // each once. One call per operation: each sending of it carries the same proof.
+  async proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof> {
+    const id = await this.current();
+    const ctr = await this.store.takeCounter(this.userId, b.machineId);
+    const msg = opProofMessage({ ...b, requestHash, dk: id.dk, rosterSeq: id.seq, head: id.head, ctr });
+    const dp = await signP1363(id.keys.privateKey, msg);
+    const rc = id.entries.slice(1);
+    return {
+      dk: encodeBase64Url(id.dk),
+      dp: encodeBase64Url(dp),
+      rs: id.seq,
+      rh: encodeBase64Url(id.head),
+      ctr,
+      ...(rc.length === 0 ? {} : { rc }),
+    };
+  }
+
+  // The proof for a request for the machine's secret: for this request's own key, with a counter
+  // from the same count as operations, so the machine takes each once.
+  async proveSecret(b: SecretBinding, epk: Uint8Array): Promise<OperationProof> {
+    const id = await this.current();
+    const ctr = await this.store.takeCounter(this.userId, b.machineId);
+    const msg = secretProofMessage({ ...b, epk, dk: id.dk, rosterSeq: id.seq, head: id.head, ctr });
+    const dp = await signP1363(id.keys.privateKey, msg);
+    const rc = id.entries.slice(1);
+    return {
+      dk: encodeBase64Url(id.dk),
+      dp: encodeBase64Url(dp),
+      rs: id.seq,
+      rh: encodeBase64Url(id.head),
+      ctr,
+      ...(rc.length === 0 ? {} : { rc }),
     };
   }
 
