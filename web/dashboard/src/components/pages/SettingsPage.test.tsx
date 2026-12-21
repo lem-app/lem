@@ -51,6 +51,7 @@ function renderWith({
   signOutEverywhere = async () => {},
   email = 'ada@example.com' as string | null,
   staging = false,
+  disconnectIdentity = async () => {},
 }: {
   sessions?: () => Promise<SessionListResponse>;
   relayUsage?: () => Promise<RelayUsageResponse | null>;
@@ -58,10 +59,17 @@ function renderWith({
   signOutEverywhere?: () => Promise<void>;
   email?: string | null;
   staging?: boolean;
+  disconnectIdentity?: (provider: string) => Promise<void>;
 } = {}) {
   const lem = {
-    api: { sessions, relayUsage } as unknown as Api,
-    cfg: { staging },
+    api: { sessions, relayUsage, disconnectIdentity } as unknown as Api,
+    cfg: {
+      staging,
+      providers: [
+        { slug: 'google', name: 'Google' },
+        { slug: 'github', name: 'GitHub' },
+      ],
+    },
     session: {
       user: {
         id: 'u_1',
@@ -84,6 +92,39 @@ function renderWith({
 afterEach(cleanup);
 
 describe('Settings & security', () => {
+  it('Sign-in providers: connects one not yet connected; the last one connected has no Disconnect', async () => {
+    renderWith({ sessions: async () => ({ ...LIST, connected: ['google'] }) });
+    const list = await screen.findByRole('list', { name: 'Sign-in providers' });
+    const google = within(list).getByText('Google').closest('li') as HTMLElement;
+    const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
+    expect(within(google).getByText('Connected')).toBeTruthy();
+    expect(within(google).queryByRole('button')).toBeNull();
+    expect(within(github).queryByText('Connected')).toBeNull();
+    expect(within(github).getByRole('link', { name: 'Connect' }).getAttribute('href')).toBe(
+      '/auth/link?issuer=github&return_to=%2Fsettings',
+    );
+  });
+
+  it('Sign-in providers: disconnects only once confirmed, then reads the list again', async () => {
+    const calls: string[] = [];
+    let connected = ['google', 'github'];
+    renderWith({
+      sessions: async () => ({ ...LIST, connected }),
+      disconnectIdentity: async (p) => {
+        calls.push(p);
+        connected = ['google'];
+      },
+    });
+    const list = await screen.findByRole('list', { name: 'Sign-in providers' });
+    const github = within(list).getByText('GitHub').closest('li') as HTMLElement;
+    fireEvent.click(within(github).getByRole('button', { name: 'Disconnect' }));
+    expect(calls).toEqual([]);
+    const ask = screen.getByRole('alertdialog', { name: 'Disconnect GitHub' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Disconnect GitHub' }));
+    await waitFor(() => expect(calls).toEqual(['github']));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull());
+  });
+
   it('Notifications: the browser is asked only as the switch is pressed, never as the page opens', async () => {
     const api = fakeApi('default', []);
     Object.assign(notifierFor('u_1'), { api });

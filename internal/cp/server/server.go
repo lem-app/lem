@@ -286,6 +286,16 @@ func (c *Core) routes() {
 			c.Auth.StepUp(w, r, p)
 		}
 	})
+	// Connecting a provider is a navigation from the dashboard only, like a step-up: a foreign
+	// page must not send a signed-in browser through a provider to attach its account.
+	c.mux.HandleFunc("GET /auth/link", func(w http.ResponseWriter, r *http.Request) {
+		if !c.ownNavigation(w, r) {
+			return
+		}
+		if p, ok := c.session(w, r); ok {
+			c.Auth.Link(w, r, p)
+		}
+	})
 	// Sign-out needs the Origin rule but not a live session: it must
 	// succeed (and clear the cookie) when the session is already gone.
 	c.mux.HandleFunc("POST /auth/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +310,11 @@ func (c *Core) routes() {
 		}
 	})
 	c.HandleCookie("GET /v1/sessions", c.Auth.Sessions)
+	c.HandleCookie("POST /v1/identities/{provider}/disconnect", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if httpx.EmptyBody(w, r, "identity.disconnect.request") {
+			c.Auth.Disconnect(w, r, p)
+		}
+	})
 	c.HandleCookie("POST /v1/notices/ack", c.Auth.AckNotices)
 	c.HandleCookie("GET /v1/me", c.Auth.Me)
 	c.HandleCookie("GET /v1/workspace", c.Workspace.Get)

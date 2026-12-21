@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2025 Lem
 
-import { CircleNotchIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
+import { CircleNotchIcon, LinkBreakIcon, ShieldCheckIcon, SignOutIcon } from '@phosphor-icons/react';
 import { useId, useState, type ReactNode } from 'react';
+import { linkUrl } from '@/api/client';
 import type { MachineNotice } from '@/api/types';
 import { useAgentViewOn, useLem, useLoad } from '@/app-context';
 import { AgentAppearanceSettings } from '@/components/AgentAppearance';
@@ -59,7 +60,7 @@ function Loading({ label }: { label: string }) {
 export function SettingsPage() {
   const { api, cfg, session, signOut, signOutEverywhere } = useLem();
   const agentView = useAgentViewOn();
-  const [list] = useLoad(() => api.sessions(), 'sessions');
+  const [list, reloadList] = useLoad(() => api.sessions(), 'sessions');
   const relay = useRelayUsage();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -115,6 +116,14 @@ export function SettingsPage() {
             Sign out of this browser
           </Button>
         </Card>
+      </Section>
+
+      <Section title="Sign-in providers">
+        {list.state === 'loading' && <Loading label="Loading sign-in providers" />}
+        {list.state === 'error' && <Alert variant="destructive">{list.message}</Alert>}
+        {list.state === 'ok' && (
+          <SignInProviders connected={list.value.connected ?? []} onChanged={reloadList} />
+        )}
       </Section>
 
       <Section
@@ -218,6 +227,84 @@ export function SettingsPage() {
         </Section>
       )}
     </div>
+  );
+}
+
+// Connect is a navigation through the provider's sign-in; the control plane attaches the account it
+// returns to this one. The last connected provider cannot be disconnected.
+function SignInProviders({ connected, onChanged }: { connected: string[]; onChanged: () => void }) {
+  const { api, cfg } = useLem();
+  const [asking, setAsking] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const many = connected.length > 1;
+  const named = cfg.providers.find((p) => p.slug === asking);
+
+  const disconnect = (slug: string) => {
+    setBusy(true);
+    setError(null);
+    api.disconnectIdentity(slug).then(
+      () => {
+        setBusy(false);
+        setAsking(null);
+        onChanged();
+      },
+      (e: unknown) => {
+        setBusy(false);
+        setError(e instanceof Error ? e.message : 'Failed.');
+      },
+    );
+  };
+
+  return (
+    <>
+      {named !== undefined && (
+        <Alert
+          variant="destructive"
+          icon={LinkBreakIcon}
+          role="alertdialog"
+          aria-label={`Disconnect ${named.name}`}
+        >
+          <p className="font-medium">Disconnect {named.name}?</p>
+          <p className="mt-1">
+            You can no longer sign in with it. Browsers signed in with it are signed out.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => disconnect(named.slug)}>
+              {busy && <CircleNotchIcon className="animate-spin" aria-hidden="true" />}
+              {busy ? 'Disconnecting…' : `Disconnect ${named.name}`}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(null)}>
+              Cancel
+            </Button>
+          </div>
+        </Alert>
+      )}
+      {error !== null && <Alert variant="destructive">{error}</Alert>}
+      <Card>
+        <ul className="divide-y divide-border" aria-label="Sign-in providers">
+          {cfg.providers.map((p) => {
+            const on = connected.includes(p.slug);
+            return (
+              <li key={p.slug} className="flex items-center gap-3 px-5 py-3.5 text-sm">
+                <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+                {on && <Badge variant="muted">Connected</Badge>}
+                {on && many && (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(p.slug)}>
+                    Disconnect
+                  </Button>
+                )}
+                {!on && (
+                  <Button asChild size="sm" variant="outline">
+                    <a href={linkUrl(p.slug, '/settings')}>Connect</a>
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    </>
   );
 }
 

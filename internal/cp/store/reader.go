@@ -302,8 +302,9 @@ func (r *Reader) User(ctx context.Context, id string, now time.Time) (adminview.
 	}
 	rows.Close()
 
-	rows, err = r.db.QueryContext(ctx, `SELECT id, email IS NOT NULL, created_at, bound_at FROM allowlist
-		WHERE issuer = ? AND subject = ? ORDER BY created_at LIMIT 20`, u.Issuer, u.Subject)
+	rows, err = r.db.QueryContext(ctx, `SELECT a.id, a.email IS NOT NULL, a.created_at, a.bound_at FROM allowlist a
+		JOIN user_identities i ON i.issuer = a.issuer AND i.subject = a.subject
+		WHERE i.user_id = ? ORDER BY a.created_at LIMIT 20`, u.ID)
 	if err != nil {
 		return d, err
 	}
@@ -594,8 +595,8 @@ func (r *Reader) Enrollments(ctx context.Context, q adminview.EnrollmentQuery) (
 func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups, error) {
 	var s adminview.Signups
 	rows, err := r.db.QueryContext(ctx, `SELECT a.id, a.issuer, a.email IS NOT NULL, coalesce(a.subject,''), a.created_at, a.bound_at,
-		coalesce(u.id,''), coalesce(u.email,''), coalesce(u.status,'') FROM allowlist a LEFT JOIN users u ON u.issuer = a.issuer AND u.subject = a.subject
-		ORDER BY a.created_at DESC, a.id LIMIT 1001`)
+		coalesce(u.id,''), coalesce(u.email,''), coalesce(u.status,'') FROM allowlist a LEFT JOIN user_identities i ON i.issuer = a.issuer AND i.subject = a.subject
+		LEFT JOIN users u ON u.id = i.user_id ORDER BY a.created_at DESC, a.id LIMIT 1001`)
 	if err != nil {
 		return s, err
 	}
@@ -645,7 +646,8 @@ func (r *Reader) Signups(ctx context.Context, now time.Time) (adminview.Signups,
 	}
 	const users = `SELECT id, email, issuer, status, created_at FROM users u `
 	if s.WithoutEntry, err = r.signupUsers(ctx, users+`WHERE NOT EXISTS
-		(SELECT 1 FROM allowlist a WHERE a.issuer = u.issuer AND a.subject = u.subject) ORDER BY created_at DESC, id LIMIT 500`); err != nil {
+		(SELECT 1 FROM allowlist a JOIN user_identities i ON i.issuer = a.issuer AND i.subject = a.subject
+		 WHERE i.user_id = u.id) ORDER BY created_at DESC, id LIMIT 500`); err != nil {
 		return s, err
 	}
 	if s.RecentUsers, err = r.signupUsers(ctx, users+`ORDER BY created_at DESC, id LIMIT 50`); err != nil {

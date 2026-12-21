@@ -58,6 +58,7 @@ const EVERY: Record<Exclude<keyof Api, 'me'>, (a: Api) => Promise<unknown>> = {
   renameMachine: (a) => a.renameMachine('m_1', 'workstation'),
   sessions: (a) => a.sessions(),
   logoutAll: (a) => a.logoutAll(),
+  disconnectIdentity: (a) => a.disconnectIdentity('github'),
   ackNotices: (a) => a.ackNotices(1),
   relayUsage: (a) => a.relayUsage(),
   workspace: (a) => a.workspace(),

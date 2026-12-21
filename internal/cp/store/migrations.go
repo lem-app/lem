@@ -574,6 +574,34 @@ INSERT OR IGNORE INTO entitlement_overrides (user_id, key, value, set_at, note)
 	SELECT user_id, 'relay_shared', value, set_at, 'migration 18, from relay: ' || note
 	FROM entitlement_overrides WHERE key = 'relay';
 `, "9b31ef892fc6f842227fcbf369e3faf55997df84ea8640f1776bef8f46c7ae9d"},
+	{19, "identities: more than one sign-in provider per user", `
+-- A user signs in with one or more identities, at most one per issuer, and
+-- an identity belongs to at most one user: the primary key and the unique
+-- pair say so. Identities are attached only by a signed-in user (never by a
+-- matching email). Each existing user's (issuer, subject), email and its
+-- verified flag are copied as its one identity, created when the user was:
+-- every sign-in that worked before works the same after. users.issuer and
+-- users.subject stay, always naming one of the user's identities.
+CREATE TABLE user_identities (
+	issuer         TEXT NOT NULL,
+	subject        TEXT NOT NULL,
+	user_id        TEXT NOT NULL REFERENCES users (id),
+	email          TEXT NOT NULL DEFAULT '',
+	email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
+	created_at     INTEGER NOT NULL,
+	PRIMARY KEY (issuer, subject),
+	UNIQUE (user_id, issuer)
+) STRICT;
+INSERT INTO user_identities (issuer, subject, user_id, email, email_verified, created_at)
+	SELECT issuer, subject, id, email, email_verified, created_at FROM users;
+-- The issuer a session signed in at, so that disconnecting an identity ends
+-- its sessions. Every session so far signed in with its user's one identity.
+ALTER TABLE sessions ADD COLUMN issuer TEXT NOT NULL DEFAULT '';
+UPDATE sessions SET issuer = (SELECT u.issuer FROM users u WHERE u.id = sessions.user_id);
+-- A sign-in started from Settings to connect a provider: the session it
+-- must come back to. No attempt in flight has one.
+ALTER TABLE login_attempts ADD COLUMN link_sid TEXT;
+`, "6d09453bcb39da79d4da11e1cbe88d1a7dc7d9c388146bb2f586123282e9d7e6"},
 }
 
 func checksum(m migration) []byte {

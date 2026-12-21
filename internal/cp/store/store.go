@@ -5,6 +5,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -35,6 +36,11 @@ var (
 	ErrKeyWithdrawn     = errors.New("store: signing key was withdrawn")
 	ErrNotInvited       = errors.New("store: no allowlist entry admits this identity")
 	ErrApproverInactive = errors.New("store: the approver is no longer active")
+	// An unknown identity whose verified email is a user's: nothing is created.
+	ErrAccountExists = errors.New("store: another identity of a user has this verified email")
+	ErrIdentityTaken = errors.New("store: the identity belongs to another user")
+	ErrIssuerLinked  = errors.New("store: the user already has an identity at this issuer")
+	ErrLastIdentity  = errors.New("store: a user keeps at least one identity")
 )
 
 type DB struct {
@@ -288,23 +294,43 @@ type Identity struct {
 // An identity the allowlist refuses writes nothing: no user, no tenant, no binding.
 func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUserID, newTenantID, tenantName string, now time.Time) (u User, t Tenant, created bool, err error) {
 	err = d.tx(ctx, func(tx *sql.Tx) error {
+		var uid string
+		switch err := tx.QueryRowContext(ctx, `SELECT user_id FROM user_identities WHERE issuer = ? AND subject = ?`,
+			id.Issuer, id.Subject).Scan(&uid); {
+		case errors.Is(err, sql.ErrNoRows):
+			// Checked before admission, so a refusal binds no allowlist entry either.
+			if taken, err := verifiedEmailTaken(ctx, tx, id, adm); err != nil || taken {
+				return cmp.Or(err, ErrAccountExists)
+			}
+		case err != nil:
+			return err
+		}
 		entry, bound, err := admit(ctx, tx, id, adm, now)
 		if err != nil {
 			return err
 		}
+		if entry == "" && uid != "" {
+			// An identity connected to a user is admitted by any entry of that user's.
+			if entry, err = userEntry(ctx, tx, uid); err != nil {
+				return err
+			}
+		}
 		if entry == "" && !adm.Open {
 			return ErrNotInvited
 		}
-		var uid string
-		switch err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE issuer = ? AND subject = ?`,
-			id.Issuer, id.Subject).Scan(&uid); {
-		case errors.Is(err, sql.ErrNoRows):
+		switch {
+		case uid == "":
 			created = true
 			uid = newUserID
 			if _, err := tx.ExecContext(ctx, `INSERT INTO users
 				(id, issuer, subject, email, email_verified, display_name, status, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
 				uid, id.Issuer, id.Subject, id.Email, id.EmailVerified, id.DisplayName, unix(now)); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user_identities
+				(issuer, subject, user_id, email, email_verified, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				id.Issuer, id.Subject, uid, id.Email, id.EmailVerified, unix(now)); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO tenants (id, kind, name, personal_of, created_at)
@@ -318,11 +344,15 @@ func (d *DB) SignInUser(ctx context.Context, id Identity, adm Admission, newUser
 			if err := insertAudit(ctx, tx, now, audit.Event{Type: audit.UserCreated, ActorID: uid, TenantID: newTenantID, Entry: entry}); err != nil {
 				return err
 			}
-		case err != nil:
-			return err
 		default:
+			if _, err := tx.ExecContext(ctx, `UPDATE user_identities SET email = ?, email_verified = ?
+				WHERE issuer = ? AND subject = ?`, id.Email, id.EmailVerified, id.Issuer, id.Subject); err != nil {
+				return err
+			}
+			// The account shows its primary identity's details, whichever identity signs in.
 			if _, err := tx.ExecContext(ctx, `UPDATE users SET email = ?, email_verified = ?, display_name = ?
-				WHERE id = ?`, id.Email, id.EmailVerified, id.DisplayName, uid); err != nil {
+				WHERE id = ? AND issuer = ? AND subject = ?`, id.Email, id.EmailVerified, id.DisplayName,
+				uid, id.Issuer, id.Subject); err != nil {
 				return err
 			}
 			// The status is never changed here: only `admin disallow` disables
@@ -407,6 +437,7 @@ type LoginAttempt struct {
 	IssuerSlug   string
 	ReturnTo     string
 	StepUpSID    string
+	LinkSID      string
 	ClientNet    string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
@@ -427,10 +458,11 @@ func (d *DB) CreateLoginAttempt(ctx context.Context, a LoginAttempt, maxLive int
 			return ErrTooManyPending
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO login_attempts
-			(cookie_hash, state_hash, nonce_hash, pkce_verifier, issuer_slug, return_to, step_up_sid, client_net, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(cookie_hash, state_hash, nonce_hash, pkce_verifier, issuer_slug, return_to, step_up_sid, link_sid, client_net,
+			 created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.CookieHash, a.StateHash, a.NonceHash, a.PKCEVerifier, a.IssuerSlug, a.ReturnTo,
-			nullStr(a.StepUpSID), a.ClientNet, now, unix(a.ExpiresAt))
+			nullStr(a.StepUpSID), nullStr(a.LinkSID), a.ClientNet, now, unix(a.ExpiresAt))
 		return err
 	})
 }
@@ -439,12 +471,13 @@ func (d *DB) CreateLoginAttempt(ctx context.Context, a LoginAttempt, maxLive int
 func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now time.Time) (LoginAttempt, error) {
 	var a LoginAttempt
 	var created, expires int64
-	var stepUp sql.NullString
+	var stepUp, link sql.NullString
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `DELETE FROM login_attempts WHERE cookie_hash = ?
-		RETURNING cookie_hash, state_hash, nonce_hash, pkce_verifier, issuer_slug, return_to, step_up_sid, client_net, created_at, expires_at`,
+		RETURNING cookie_hash, state_hash, nonce_hash, pkce_verifier, issuer_slug, return_to, step_up_sid, link_sid, client_net,
+			created_at, expires_at`,
 			cookieHash).Scan(&a.CookieHash, &a.StateHash, &a.NonceHash, &a.PKCEVerifier, &a.IssuerSlug,
-			&a.ReturnTo, &stepUp, &a.ClientNet, &created, &expires)
+			&a.ReturnTo, &stepUp, &link, &a.ClientNet, &created, &expires)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return LoginAttempt{}, ErrNotFound
@@ -452,7 +485,7 @@ func (d *DB) ConsumeLoginAttempt(ctx context.Context, cookieHash []byte, now tim
 	if err != nil {
 		return LoginAttempt{}, err
 	}
-	a.StepUpSID, a.CreatedAt, a.ExpiresAt = stepUp.String, fromUnix(created), fromUnix(expires)
+	a.StepUpSID, a.LinkSID, a.CreatedAt, a.ExpiresAt = stepUp.String, link.String, fromUnix(created), fromUnix(expires)
 	if !now.Before(a.ExpiresAt) {
 		return LoginAttempt{}, ErrNotFound
 	}
@@ -471,6 +504,8 @@ type Session struct {
 	AbsoluteExpireAt time.Time
 	CreatedNetwork   string
 	CreatedAgent     string
+	// The issuer of the identity that signed in.
+	Issuer string
 }
 
 func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e audit.Event) error {
@@ -481,10 +516,10 @@ func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e a
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions
 			(token_hash, sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
-			 absolute_expires_at, created_network, created_agent)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 absolute_expires_at, created_network, created_agent, issuer)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			tokenHash, s.SID, s.UserID, authTime, unix(s.LastAuthAt), unix(s.CreatedAt), unix(s.LastSeenAt),
-			unix(s.IdleExpiresAt), unix(s.AbsoluteExpireAt), s.CreatedNetwork, s.CreatedAgent); err != nil {
+			unix(s.IdleExpiresAt), unix(s.AbsoluteExpireAt), s.CreatedNetwork, s.CreatedAgent, s.Issuer); err != nil {
 			return err
 		}
 		return insertAudit(ctx, tx, s.CreatedAt, e)
@@ -492,14 +527,14 @@ func (d *DB) CreateSession(ctx context.Context, tokenHash []byte, s Session, e a
 }
 
 const sessionCols = `sid, user_id, auth_time, last_auth_at, created_at, last_seen_at, idle_expires_at,
-	absolute_expires_at, created_network, created_agent`
+	absolute_expires_at, created_network, created_agent, issuer`
 
 func scanSession(row rowScanner) (Session, error) {
 	var s Session
 	var authTime sql.NullInt64
 	var lastAuth, created, seen, idle, abs int64
 	err := row.Scan(&s.SID, &s.UserID, &authTime, &lastAuth, &created, &seen, &idle, &abs,
-		&s.CreatedNetwork, &s.CreatedAgent)
+		&s.CreatedNetwork, &s.CreatedAgent, &s.Issuer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
