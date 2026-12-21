@@ -1034,11 +1034,13 @@ export class Workspaces {
     return on.find((t) => t.id === v.panes[v.focus]) ?? on.find((t) => t.id === v.panes[other]) ?? on[0];
   }
 
-  // Two pages that open one terminal before either has read the other's document give its pane the
-  // same ID: with two, the merge would drop one, and with it a live frame and what was typed there.
+  // Two pages that open one terminal, or open one app, before either has read the other's document
+  // give its pane the same ID: with two, the merge would drop a terminal's, and with it a live frame
+  // and what was typed there, and would keep an app twice, the other page's copy never connected.
+  // An app opened beside another pane is meant as one more, so it has an ID of its own.
   // Never an ID this page had before, or a close stored elsewhere would close a pane opened again.
-  private idFor(machineId: string, ref: ResourceRef, guest: GuestInfo | undefined): string {
-    if (!this.v2 || ref.kind !== 'terminal' || guest !== undefined) return newTabId();
+  private idFor(machineId: string, ref: ResourceRef, one: boolean): string {
+    if (!this.v2 || !one) return newTabId();
     return freshId(
       `${machineId}/${ref.id}`,
       new Set([...this.had, ...this.model.panes.map((p) => p.id), ...this.model.workspaces.map((w) => w.id)]),
@@ -1055,12 +1057,13 @@ export class Workspaces {
     place?: PlaceAt,
     page?: AppPage,
   ): Promise<string> {
-    const id = this.idFor(machineId, resource.ref, guest);
+    const one = guest === undefined && (resource.ref.kind === 'terminal' || after === undefined);
+    const id = this.idFor(machineId, resource.ref, one);
     const framed = await this.frame(machineId, resource, transport, id, () => true, guest, page);
     if (framed === null) throw new DOMException('the open was given up', 'AbortError');
-    // Another page's pane of this terminal, adopted meanwhile, whatever its ID.
+    // Another page's pane of this resource, adopted meanwhile, whatever its ID.
     const there =
-      this.v2 && guest === undefined && resource.ref.kind === 'terminal'
+      this.v2 && one
         ? this.view.tabs.find(
             (t) => t.guest === undefined && t.machineId === machineId && t.ref.id === resource.ref.id,
           )

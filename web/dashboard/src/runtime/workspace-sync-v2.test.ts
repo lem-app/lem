@@ -4,10 +4,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspacePut } from '@/api/client';
 import { ProblemError } from '@/api/client';
-import type { WorkspaceResponse, WorkspaceState, WorkspaceStateV1, WorkspaceTabDoc } from '@/api/types';
+import type {
+  InventoryItem,
+  WorkspaceResponse,
+  WorkspaceState,
+  WorkspaceStateV1,
+  WorkspaceTabDoc,
+} from '@/api/types';
 import type { DashboardConfig } from '@/lib/config';
 import {
   L,
+  app,
   layoutOf,
   machine,
   pid,
@@ -25,6 +32,7 @@ import { checkRule, decode, encode, leaf, panesOf, split, type Layout } from './
 import { migrate } from './layout/migrate';
 import { normalise } from './layout/normalise';
 import { Workspaces } from './workspace';
+import { EMPTY_DOC } from './workspace-doc';
 import { V2 } from './workspace-format';
 import { DEBOUNCE_MS, REFOCUS_MS, WorkspaceSync, type SyncedDoc } from './workspace-sync';
 
@@ -261,6 +269,45 @@ describe('the conflict path', () => {
     await tick(DEBOUNCE_MS);
     expect(puts.map((p) => p.revision)).toEqual([1, 2]);
     expect(decode(s.state as never).panes.map((p) => p.id)).toEqual([pid(1), pid(2), pid(3)]);
+  });
+
+  it('two pages open one app before either read the other: the second’s write conflicts, and the app is one pane, its frame kept on both', async () => {
+    const { api, puts, s } = cp({ revision: 0, state: EMPTY_DOC });
+    const APP: InventoryItem = {
+      ref: { kind: 'app', id: app(1) },
+      label: 'app one',
+      created_at: 0,
+      updated_at: 0,
+      upstream: { kind: 'loopback', port: 3000, family: 'v4' },
+      published: true,
+      reachability: 'reachable',
+    };
+    const a = device(api);
+    const b = device(api);
+    a.sync.start();
+    b.sync.start();
+    await tick();
+    const [ida, idb] = await Promise.all([a.ws.open(M, 'nas', APP), b.ws.open(M, 'nas', APP)]);
+    const [ta, tb] = [a.ws.snapshot.tabs[0], b.ws.snapshot.tabs[0]];
+    await tick(10 * DEBOUNCE_MS);
+    // Both wrote over revision 0: the second was refused and merged.
+    expect(puts.slice(0, 2).map((p) => p.revision)).toEqual([0, 0]);
+    await tick(REFOCUS_MS);
+    window.dispatchEvent(new Event('focus'));
+    await tick(10 * DEBOUNCE_MS);
+    const stored = decode(s.state as never);
+    expect(stored.panes.map((p) => p.ref)).toEqual([app(1)]);
+    expect(stored.workspaces.map((w) => panesOf(w.root))).toEqual([[ida]]);
+    for (const [d, id, t] of [
+      [a, ida, ta],
+      [b, idb, tb],
+    ] as const) {
+      expect(view(d.ws).tabs).toEqual([id]);
+      // The page's own frame, never one adopted without a connection.
+      expect(d.ws.snapshot.tabs[0]).toBe(t);
+      expect(t?.conn?.close).not.toHaveBeenCalled();
+      expect(d.sync.status).toBe('saved');
+    }
   });
 });
 
