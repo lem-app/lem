@@ -141,6 +141,12 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The list of browsers an earlier release kept: nothing reads it now.
+	for _, name := range []string{"trust.json", "trust.json.lock"} {
+		if err := cfg.Dir.Remove(name); err != nil {
+			cfg.Logger.Printf("engine: %v", err)
+		}
+	}
 	replies := newReplyLog()
 	v, err := protocol.NewPermitVerifier(protocol.VerifierConfig{
 		CPOrigin:    e.CPOrigin,

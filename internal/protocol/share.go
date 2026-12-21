@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-// The control plane can remove a share but never add it: only the owner's share.grant does.
+// The control plane can end a share by itself; one is added only by a share.grant under the owner's
+// permit. The control plane signs that permit, so one that cheats could add a share too.
 // "Share", so it is never confused with Grant, the verified permit.
 
 type Role string

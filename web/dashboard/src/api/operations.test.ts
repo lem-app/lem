@@ -291,10 +291,8 @@ async function harness(
   };
 }
 
-const problem = (
-  status: number,
-  code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated' | 'page_outdated',
-) => new ProblemError({ type: 'about:blank', title: code, status, code });
+const problem = (status: number, code: 'not_found' | 'unavailable' | 'unauthenticated' | 'engine_outdated') =>
+  new ProblemError({ type: 'about:blank', title: code, status, code });
 const notFound = problem(404, 'not_found');
 const offline = problem(503, 'unavailable');
 const fast = { timing: { timeoutMs: 2_000, resendMs: 30, minGapMs: 0 } };
@@ -728,7 +726,6 @@ describe('runOperation: the secret', () => {
   it('the control plane refuses the asking: nothing was sent, and the words say so and what to do', async () => {
     for (const [code, text] of [
       ['engine_outdated', OPERATION_TEXT.outdated],
-      ['page_outdated', OPERATION_TEXT.page],
       ['unauthenticated', OPERATION_TEXT.signedOut],
       ['unavailable', OPERATION_TEXT.notSent],
     ] as const) {
@@ -970,17 +967,12 @@ describe('runOperation: the relay', () => {
     });
   });
 
-  it("an old engine or an old page, on the control plane's word once the request went: it may or may not have run, and the words say what to do", async () => {
-    for (const [code, text] of [
-      ['engine_outdated', OPERATION_TEXT.outdatedSent],
-      ['page_outdated', OPERATION_TEXT.pageSent],
-    ] as const) {
-      const h = await harness(() => [], undefined, { refuse: () => problem(409, code) });
-      await expect(
-        runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
-      ).rejects.toThrow(text);
-      expect(h.requests).toHaveLength(1);
-    }
+  it("an old engine, on the control plane's word once the request went: it may or may not have run, and the words say what to do", async () => {
+    const h = await harness(() => [], undefined, { refuse: () => problem(409, 'engine_outdated') });
+    await expect(
+      runOperation(h.api, h.signaling, h.op, 'm_1', terminalCreate('m_1', 'x'), undefined, h.on(fast)),
+    ).rejects.toThrow(OPERATION_TEXT.outdatedSent);
+    expect(h.requests).toHaveLength(1);
   });
 });
 

@@ -21,13 +21,13 @@ type PolicyState interface {
 // Must not call back into the verifier.
 type ResourceExists func(ref Ref) bool
 
-// The requests this machine took, by their sealed bytes: one sent again is answered as it was,
-// never run twice. Called with no lock of the verifier's held.
+// The requests this machine took, by their sealed bytes, running or answered: one sent again is
+// answered as it was, or refused while it still runs, and never run twice. Called with no lock of the verifier's held.
 type OpReplies interface {
 	Took(requestHash [32]byte) bool
 }
 
-// The same sealed request as one this machine took: its answer is the one it gave.
+// The same sealed request as one this machine took: its answer is that one's.
 var ErrRepeat error = repeatError{}
 
 type repeatError struct{}
@@ -73,7 +73,6 @@ type PermitVerifier struct {
 	cfg VerifierConfig
 
 	// A request is opened, and its reply sealed, under one K_m held at once.
-	secMu   sync.RWMutex
 	sealing Sealing
 
 	mu        sync.Mutex
@@ -329,23 +328,9 @@ type Sealing struct {
 	Binding OpBinding
 }
 
-func (v *PermitVerifier) Sealing() Sealing {
-	v.secMu.RLock()
-	defer v.secMu.RUnlock()
-	return v.sealing
-}
+func (v *PermitVerifier) Sealing() Sealing { return v.sealing }
 
 func (v *PermitVerifier) Binding() OpBinding { return v.Sealing().Binding }
-
-// A new K_m from now on; a zero one or epoch is ignored.
-func (v *PermitVerifier) SetSecret(s MachineSecret, epoch uint32) {
-	if s == (MachineSecret{}) || epoch == 0 {
-		return
-	}
-	v.secMu.Lock()
-	defer v.secMu.Unlock()
-	v.sealing.Secret, v.sealing.Binding.Epoch = s, epoch
-}
 
 func (v *PermitVerifier) SecretBinding() SecretBinding {
 	return SecretBinding{CPOrigin: v.cfg.CPOrigin, MachineID: v.cfg.MachineID, KeyVersion: v.cfg.KeyVersion}

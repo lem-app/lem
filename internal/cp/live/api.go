@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -196,6 +197,12 @@ func (h *Hub) iceFor(w http.ResponseWriter, r *http.Request, userID string, pool
 		return nil, "", false
 	}
 	if problem != "" {
+		if problem == "rate_limited" {
+			// The mint limit clears only as its window moves: the page waits that long instead of
+			// spending its reconnects against it.
+			wait := h.turn.LimitedFor(userID, machineID, pool)
+			w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+		}
 		httpx.Problem(w, problem)
 		return nil, "", false
 	}
@@ -225,10 +232,10 @@ func (h *Hub) mintICE(ctx context.Context, userID string, pool turn.Pool, machin
 	return ice, "", "", nil
 }
 
-// The control plane relays an operation it cannot read: the browser sealed it under the
-// machine's secret, which the control plane never holds, and the machine answers it sealed and
-// signed. So the control plane learns that an operation was asked of a machine and when, not
-// which; it mints a permit to relay those bytes to a machine of the user's, and keeps its rate
+// The control plane relays an operation sealed under the machine's secret, which it is never sent
+// and does not ask for, and the machine answers it sealed and signed. So what it sees and keeps is
+// that an operation was asked of a machine and when, not which. That is no wall against a control
+// plane that cheats: the permit it signs decides who is given the secret. It mints a permit to relay those bytes to a machine of the user's, and keeps its rate
 // limit. An engine below the sealed version reads no sealed operation: it is sent machine.update
 // alone, in the clear, so that it can be brought up to one that does.
 func (h *Hub) createOperation(w http.ResponseWriter, r *http.Request, p auth.Principal) {

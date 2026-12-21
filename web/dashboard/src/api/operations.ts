@@ -73,14 +73,12 @@ export const OPERATION_TEXT = {
   // Nothing was sent.
   outdated:
     'This machine runs an older Lem Engine. Nothing was changed: update Lem Engine on it, then try again.',
-  page: 'This page is out of date. Nothing was changed: reload it, then try again.',
   signedOut: 'You are signed out. Nothing was changed: sign in, then try again.',
   notSent: 'No answer from the machine. Nothing was changed.',
   // Sent, and no answer the machine signed: it may have run.
   noAnswer: 'No answer from the machine. It may or may not have done this: check, then try again.',
   outdatedSent:
     'This machine runs an older Lem Engine. It may or may not have done this: check, then try again.',
-  pageSent: 'This page is out of date. It may or may not have done this: check, then try again.',
   signedOutSent: 'You are signed out. It may or may not have done this: check, then try again.',
   clock: "This machine's clock and this browser's disagree. Set the right time on both, then try again.",
 } as const;
@@ -121,17 +119,13 @@ function unsettled(e: ProblemError, sent: boolean): OperationUnsettled {
       ? sent
         ? OPERATION_TEXT.outdatedSent
         : OPERATION_TEXT.outdated
-      : code === 'page_outdated'
+      : code === 'unauthenticated'
         ? sent
-          ? OPERATION_TEXT.pageSent
-          : OPERATION_TEXT.page
-        : code === 'unauthenticated'
-          ? sent
-            ? OPERATION_TEXT.signedOutSent
-            : OPERATION_TEXT.signedOut
-          : sent
-            ? OPERATION_TEXT.noAnswer
-            : OPERATION_TEXT.notSent;
+          ? OPERATION_TEXT.signedOutSent
+          : OPERATION_TEXT.signedOut
+        : sent
+          ? OPERATION_TEXT.noAnswer
+          : OPERATION_TEXT.notSent;
   return new OperationUnsettled(text, sent, code);
 }
 
@@ -293,7 +287,7 @@ export async function runOperation(
       } else wait();
     }
     // The control plane's refusal of a sending ends the operation when it is the first, or when
-    // no later one could do better (signed out, an old engine or page); never as an outcome: as
+    // no later one could do better (signed out, an old engine); never as an outcome: as
     // "nothing was sent" while this page has sent no request, else as "it may or may not have
     // run", for the control plane could have relayed it anyway. Any other refusal of a later
     // sending, and a failure that is not the control plane's word (a network blip, no response),
@@ -306,7 +300,7 @@ export async function runOperation(
         posted = false;
         return;
       }
-      if (first || code === 'unauthenticated' || code === 'engine_outdated' || code === 'page_outdated')
+      if (first || code === 'unauthenticated' || code === 'engine_outdated')
         finish(() => reject(unsettled(e, posted)));
     }
     function resend(first = false): void {

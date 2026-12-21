@@ -305,6 +305,88 @@ func TestOperationSentAgainRunsOnce(t *testing.T) {
 	}
 }
 
+// The browser asks again while the operation runs, and the answer to the first asking is lost: the
+// one it asked again for is no answer, and the next asking gets how the operation ended. It runs
+// once. An update is one more: its start takes long enough for the browser to ask again.
+func TestOperationSentAgainWhileItRuns(t *testing.T) {
+	parallel(t)
+	update := fmt.Sprintf(`{"key":"key-1","kind":"machine.update","target":{"kind":"machine","id":"%s"},"args":{"version":"9.9.9"}}`, testMachine)
+	for name, doc := range map[string]string{"terminal.create": createDoc, "machine.update": update} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, harnessOpts{})
+			block := make(chan struct{})
+			h.res.mu.Lock()
+			h.res.block = block
+			h.res.mu.Unlock()
+			req := h.seal(doc)
+			lost := h.opMsg(req, "key-1")
+			h.sendOp(lost)
+			waitUntil(t, "the operation to run", func() bool {
+				h.res.mu.Lock()
+				defer h.res.mu.Unlock()
+				return len(h.res.ops) == 1
+			})
+			again := h.opMsg(req, "key-1")
+			h.sendOp(again)
+			if r := h.result(again.ID); !h.refusedClear(r) || r.Reason != "replay" {
+				t.Fatalf("sent again while it runs: %+v", r)
+			}
+			close(block)
+			<-h.res.opsDone
+			first, _ := h.replyTo(lost)
+			last := h.opMsg(req, "key-1")
+			h.sendOp(last)
+			r, reply := h.replyTo(last)
+			if reply.State != "succeeded" || r.Sealed != first.Sealed || r.Sig != first.Sig {
+				t.Fatalf("sent again once it ended: %+v", reply)
+			}
+			h.res.mu.Lock()
+			defer h.res.mu.Unlock()
+			if len(h.res.ops) != 1 {
+				t.Fatalf("ran %d times", len(h.res.ops))
+			}
+		})
+	}
+}
+
+// After a restart the operation log may still have the operation running: that is said, and not
+// kept as the answer, so the next asking gets the end.
+func TestRunningIsNotKeptAsTheAnswer(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	h.res.mu.Lock()
+	h.res.answers = []wire.OperationReply{{Key: "key-1", OpID: "op_01J0000000000000000000000E", State: "running"}}
+	h.res.mu.Unlock()
+	req := h.seal(createDoc)
+	for _, want := range []string{"running", "succeeded", "succeeded"} {
+		m := h.opMsg(req, "key-1")
+		h.sendOp(m)
+		if _, reply := h.replyTo(m); reply.State != want {
+			t.Fatalf("answered %s, want %s", reply.State, want)
+		}
+	}
+}
+
+func TestReplyLogKeepsWhatRuns(t *testing.T) {
+	l := newReplyLog()
+	running := [32]byte{0xff}
+	if !l.begin(running) || l.begin(running) || !l.Took(running) {
+		t.Fatal("a request begins once")
+	}
+	for i := range replyLogSize + 1 {
+		k := [32]byte{byte(i), byte(i >> 8), 1}
+		l.begin(k)
+		l.put(k, wire.OperationResult{})
+	}
+	if !l.Took(running) || l.Took([32]byte{0, 0, 1}) {
+		t.Fatal("the oldest answer goes, never a request still running")
+	}
+	l.forget(running)
+	if !l.begin(running) {
+		t.Fatal("one that ended with nothing to keep does not begin again")
+	}
+}
+
 // A stop the control plane held back until after the end the browser sealed into it does not run;
 // the browser hears that, signed. The same stop delivered in time runs, once.
 func TestOperationHeldPastItsEndDoesNotRun(t *testing.T) {
