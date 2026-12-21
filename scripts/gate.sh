@@ -10,6 +10,7 @@
 #   scripts/gate.sh --full       # plan as the merge queue does; the full-tier
 #                                # suites are only named: they are CI's
 #   scripts/gate.sh --dry-run    # say what would run, run nothing
+#   scripts/gate.sh --full-local # from an agent's worktree: the whole run all the same
 #   scripts/gate.sh --files <f>  # the changed paths from <f>, one a line
 #   GATE_ONLY="go runtime" scripts/gate.sh   # just those, of what is needed
 #   scripts/gate.sh --quick      # the inner loop: dev.sh, and rt-box.sh on the
@@ -189,6 +190,8 @@ else
       --all) all=1 ;;
       --full) tier=queue ;;
       --dry-run) dry=1 ;;
+      # pipeline-guard.sh's override for a whole local run from a worktree.
+      --full-local) ;;
       --files) [ "$#" -ge 2 ] || { echo "gate: --files <file>" >&2; exit 2; }; paths=(--files "$2"); shift ;;
       *) echo "gate: unknown argument $1 (--all, --full, --dry-run, --files <file>, --quick)" >&2; exit 2 ;;
     esac
@@ -231,13 +234,15 @@ echo "==> gate: checkout $REPO_ROOT (id $LEM_CHECKOUT_ID); logs in $LOGS"
 started=$SECONDS
 
 rc=0
-echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch"
+echo "==> always: licence headers, the runbooks' references, documents, migration pins, retry-reporter copies, the retry switch, the diff's files and messages, new fixed waits in tests"
 scripts/check-license-headers.sh >"$LOGS/always.log" 2>&1 &&
   scripts/check-doc-refs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-docs.sh >>"$LOGS/always.log" 2>&1 &&
   scripts/check-migration-pins.sh >>"$LOGS/always.log" 2>&1 &&
   cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts >>"$LOGS/always.log" 2>&1 &&
-  scripts/check-retried-pass.sh >>"$LOGS/always.log" 2>&1 ||
+  scripts/check-retried-pass.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-pr-diff.sh >>"$LOGS/always.log" 2>&1 &&
+  scripts/check-test-waits.sh >>"$LOGS/always.log" 2>&1 ||
   { echo "    FAILED (log: $LOGS/always.log)"; rc=1; }
 
 pids=()

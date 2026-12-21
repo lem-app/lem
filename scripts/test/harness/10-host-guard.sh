@@ -152,8 +152,10 @@ check "host guard hook: a relative bind source resolves against cwd (below home:
   hook '{"cwd":"/home/t/dev","tool_name":"Bash","tool_input":{"command":"docker run -v .:/w debian"}}'
 check "host guard hook: no command, nothing to refuse" hook '{"tool_name":"Bash","tool_input":{}}'
 
-# Wired: .claude/settings.json runs this script on every Bash call.
+# Wired: .claude/settings.json runs this script on every Bash call (section
+# 44 checks how).
 check "host guard: .claude/settings.json runs it before Bash" bash -c '
   test -x scripts/hooks/host-guard.sh &&
-  tr -d " \n" <.claude/settings.json | grep -qF "\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"\$CLAUDE_PROJECT_DIR\\\"/scripts/hooks/host-guard.sh\""'
-
+  jq -e "[.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | contains(\"scripts/hooks/host-guard.sh\"))] | length == 1" .claude/settings.json >/dev/null'
+# A script run by bash passes as it always has: only its contents run.
+check "host guard allows: bash with a script named like a tool" guard "bash /x/npm install"
