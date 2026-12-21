@@ -43,6 +43,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -60,13 +61,13 @@ jobs:
         run: ./scripts/installer-test.sh --bootstrap-only ${{ matrix.distro }}
 
       - name: Installer against a real systemd --user (scripts/installer-test.sh)
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         env:
           LEM_INSTALLER_OUT: ${{ runner.temp }}/installer-out
         run: ./scripts/installer-test.sh ${{ matrix.distro }}
 
       - name: Upload logs
-        if: failure()
+        if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-${{ matrix.distro }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -86,6 +87,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -112,6 +114,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}

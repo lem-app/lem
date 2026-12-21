@@ -11,9 +11,16 @@
 # passed (reuse.yml). The proof rests on GitHub's record of the run; the
 # tested-tree artifact only cross-checks it.
 #
-# Every pull_request event runs the whole gate, an edit or a label too: a
-# newer run on the head may be the one GitHub reads, so no run may test less.
-# A newer event's run cancels the older one, whose `gate` then sees its
+# Only the events that change the code start a run. The ruleset reads the
+# newest Gate run on a head, so every run holds the whole gate; an event that
+# tests nothing new must start none, and a label or an edit starts none. The
+# plan reads the full-ci label and the title when it runs (scripts/pr-now.sh):
+# a label or title changed later counts from the next push or "Re-run all
+# jobs" (a re-run of failed jobs keeps a green plan). The queue checks the
+# message main gets, and refuses an entry whose pull request run was created
+# before its last change of base (scripts/queue-entries.sh); a run created
+# after it, with the old base in its event, fails its plan (pr-now.sh). A
+# newer push's run cancels the older one, whose `gate` then sees its
 # cancelled jobs and is red. Queue runs never cancel one another.
 #
 # No `continue-on-error`: a red gate must be red.
@@ -22,7 +29,7 @@ name: Gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   workflow_dispatch:
 
@@ -38,6 +45,12 @@ jobs:
     name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # The labels are read when the plan runs, not from the event: a re-run
+    # keeps its first event, and a label starts no run.
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     outputs:
       go: ${{ steps.paths.outputs.go }}
       go_race_cp: ${{ steps.paths.outputs.go_race_cp }}
@@ -64,6 +77,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -76,12 +90,27 @@ jobs:
           fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
 
+      - name: The full-ci label, the title and the base, as they are now (scripts/pr-now.sh)
+        id: now
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+        run: scripts/pr-now.sh | tee -a "$GITHUB_OUTPUT"
+      # What this attempt planned, on the run's page and in the jobs API.
+      - name: The full-ci label is on
+        if: steps.now.outputs.full_label == 'true'
+        run: echo "full-ci is on"
+
       - name: What this change needs (scripts/ci-paths.sh)
         id: paths
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FULL_LABEL: ${{ github.event_name == 'pull_request' && steps.now.outputs.full_label == 'true' }}
           QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
@@ -105,6 +134,19 @@ jobs:
           else
             CI_FULL=1 scripts/ci-paths.sh | tee -a "$GITHUB_OUTPUT"
           fi
+
+      # The base each entry's pull request run tested, from GitHub's records
+      # (the run's creation and the pull request's base changes), never from
+      # anything the pull request writes. A run on another base never ran its
+      # pull request-only checks (the burn-in) against this one.
+      - name: Each entry's pull request run tested this base (scripts/queue-entries.sh)
+        if: github.event_name == 'merge_group'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: scripts/queue-entries.sh
 
       # Decided here alone and passed down to every browser suite.
       - name: What a pass only on retry does (scripts/retried-pass.sh)
@@ -147,6 +189,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -165,11 +208,19 @@ jobs:
         run: ./scripts/check-doc-refs.sh
       - name: What the documents name is there (scripts/check-docs.sh)
         run: ./scripts/check-docs.sh
-      - name: The pull request title does not skip main's CI (scripts/check-pr-title.sh)
-        if: github.event_name == 'pull_request'
+      # The commit main is moved to: a title edited after the pull request's
+      # run is checked here, as the message it became.
+      - name: No queue commit's message skips main's CI (scripts/check-pr-title.sh)
+        if: github.event_name == 'merge_group'
         env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: ./scripts/check-pr-title.sh "$TITLE"
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASE" HEAD
+          cs="$(git rev-list --first-parent "$BASE..HEAD")"
+          [ -n "$cs" ]
+          for c in $cs; do ./scripts/check-pr-title.sh "$(git log -1 --format=%B "$c")"; done
       - name: The two retry-reporter.ts copies are identical
         run: cmp e2e/tests/lib/retry-reporter.ts web/tests-runtime/tests/lib/retry-reporter.ts
       - name: The retry switch passed through unchanged, set by no file (scripts/check-retried-pass.sh)
@@ -188,6 +239,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -210,24 +262,24 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type check (tsc --build --noEmit)
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         run: pnpm exec tsc -b --noEmit
       - name: Lint (eslint)
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         run: pnpm exec eslint .
       - name: Format (prettier --check)
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         run: pnpm exec prettier --check .
       - name: Tests (vitest)
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         run: pnpm exec vitest run
       - name: Build
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         run: pnpm run build
       # Without dist the origins check would not run; without the runtime
       # and e2e suites no test import from them would be found.
       - name: Dashboard rules (scripts/check-rules.mjs)
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.live.outcome != 'failure' }}
         run: |
           test -d dist
           test -d ../tests-runtime && test -d ../../e2e
@@ -245,6 +297,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -272,6 +325,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -294,6 +348,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -322,6 +377,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -343,7 +399,7 @@ jobs:
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: ./scripts/runtime-e2e.sh --fully-parallel
       - name: Retried tests to the job summary
-        if: always()
+        if: ${{ always() && steps.live.outcome != 'failure' }}
         env:
           RT_OUT: ${{ runner.temp }}/rt-out
           WHAT: chromium ${{ matrix.shard }}/8
@@ -360,7 +416,7 @@ jobs:
             echo "no test needed a retry"
           fi
       - name: Upload the retried tests' record
-        if: always() && needs.plan.outputs.retried_pass == 'report'
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-runtime-chromium-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -368,7 +424,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload logs and Playwright traces
-        if: failure()
+        if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-runtime-chromium-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -386,6 +442,7 @@ jobs:
       # A replaced queue group's ref is deleted: its run stops here. Only
       # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
       - name: This queue group is still live
+        id: live
         if: github.event_name == 'merge_group'
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -402,7 +459,7 @@ jobs:
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
         run: ./scripts/e2e.sh
       - name: Retried tests to the job summary
-        if: always()
+        if: ${{ always() && steps.live.outcome != 'failure' }}
         env:
           E2E_OUT: ${{ runner.temp }}/e2e-out
           LEM_RETRIED_PASS: ${{ needs.plan.outputs.retried_pass }}
@@ -418,7 +475,7 @@ jobs:
           done
           [ "$found" = 1 ] || echo "no test needed a retry"
       - name: Upload the retried tests' record
-        if: always() && needs.plan.outputs.retried_pass == 'report'
+        if: ${{ always() && needs.plan.outputs.retried_pass == 'report' && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retried-tests-e2e-smoke-${{ github.run_attempt }}
@@ -426,7 +483,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload logs
-        if: failure()
+        if: ${{ failure() && steps.live.outcome != 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-e2e-smoke-${{ github.run_id }}-${{ github.run_attempt }}

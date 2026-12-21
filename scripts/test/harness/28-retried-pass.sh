@@ -69,6 +69,10 @@ wiring_ok() { # the workflows directory
   local d="$1" f n
   for f in "$d"/*.yml; do
     case "$(basename "$f")" in gate.yml | e2e.yml | runtime-e2e.yml) ;;
+      # The nightly watch lists a pass on retry in its report job, red on any.
+      flake-watch.yml)
+        [ "$(grep -E 'LEM_RETRIED_PASS|retried_pass|scripts/retried-pass\.sh' "$f" | grep -v '^ *#')" = '          LEM_RETRIED_PASS: report' ] &&
+          [ "$(sed -n '/^  run:$/,/^  [a-z]/p' "$f" | grep -cxF '          LEM_RETRIED_PASS: report')" = 1 ] || { echo "$f: the switch other than report in its run job" >&2; return 1; } ;;
       *) ! grep -qE 'LEM_RETRIED_PASS|retried_pass|run: (\./)?scripts/retried-pass\.sh' "$f" || { echo "$f: names the switch" >&2; return 1; } ;;
     esac
   done
@@ -119,9 +123,10 @@ check "wiring guard: a suite's step ignoring the gate's word fails" wplant given
 check "wiring guard: a suite's switch set unconditionally fails" wplant suite_job runtime-e2e.yml "0,/^          LEM_RETRIED_PASS: .*/s//          LEM_RETRIED_PASS: report/"
 check "wiring guard: a suite's step on for a push to any branch fails" wplant suite_ref e2e.yml "s/^          REF: \${{ github.ref }}\$/          REF: refs\/heads\/main/"
 check "wiring guard: the switch on in the burn-in fails" wplant burn burn-in.yml 's/^          ENGINE: \(.*\)$/          ENGINE: \1\n          LEM_RETRIED_PASS: report/'
-check "wiring guard: the switch on in flake-watch's runs fails" wplant watch flake-watch.yml 's/^          RT_ALL_ENGINES: "1"$/&\n          LEM_RETRIED_PASS: report/'
+check "wiring guard: flake-watch's runs strict again (a retried pass a red run, not a listed one) fails" wplant watch flake-watch.yml '/^          LEM_RETRIED_PASS: report$/d'
+check "wiring guard: flake-watch's switch set twice fails" wplant watch2 flake-watch.yml 's/^          RT_ALL_ENGINES: "1"$/&\n          LEM_RETRIED_PASS: report/'
 check "wiring guard: a dispatch input that carries the word fails" wplant dispatch runtime-e2e.yml 's/^  workflow_dispatch:$/&\n    inputs:\n      retried_pass:\n        type: string/'
-check "wiring guard: a job reporting on a word other than exactly report fails" wplant ne gate.yml "s/if: always() \&\& needs.plan.outputs.retried_pass == 'report'/if: always() \&\& needs.plan.outputs.retried_pass != 'strict'/"
+check "wiring guard: a job reporting on a word other than exactly report fails" wplant ne gate.yml "s/always() \&\& needs.plan.outputs.retried_pass == 'report'/always() \&\& needs.plan.outputs.retried_pass != 'strict'/"
 
 # The reporter: both copies the same file, reading the switch exactly.
 CA=/work/carriers

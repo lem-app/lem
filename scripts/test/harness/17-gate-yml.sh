@@ -7,11 +7,14 @@
 # head can hold no `gate`: the guard fails on a job condition that is not the
 # plan's, the event's action read anywhere, an `if:` on plan, a verdict
 # under another name or skippable, a short exit in it, an event type
-# dropped, or a concurrency group that is not one per pull request.
+# dropped or added (a label or an edit starts no Gate run, so none opens
+# twice), the labels read from the event, or a concurrency group that is not
+# one per pull request.
 GY=.github/workflows/gate.yml
 gate_yml_ok() {
   local y="$1" g
-  grep -qx '    types: \[opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review\]' "$y" || return 1
+  grep -qx '    types: \[opened, synchronize, reopened, ready_for_review\]' "$y" || return 1
+  ! grep -q 'event\.pull_request\.labels' "$y" || return 1
   [ "$(grep -c '^    types:' "$y")" = 1 ] || return 1
   # One group per pull request; each queue run one of its own, so none
   # cancels another or a pull request's.
@@ -38,7 +41,9 @@ check "gate.yml guard: the verdict renamed fails" plant rename 's/^    name: gat
 check "gate.yml guard: a skippable verdict (!cancelled(), a skipped check passes) fails" plant skip 's/^    if: always()$/    if: ${{ !cancelled() }}/'
 check "gate.yml guard: a verdict step with a condition fails" plant step_if '/^      - name: Every job the plan asked for passed/a\        if: github.event_name == '"'"'push'"'"''
 check "gate.yml guard: a short exit in the verdict fails" plant exit0 '/^          fail=0$/a\          [ -z "$SKIP" ] || exit 0'
-check "gate.yml guard: an event type dropped fails" plant types 's/edited, labeled, unlabeled, /labeled, /'
+check "gate.yml guard: an event type dropped fails" plant types 's/reopened, ready_for_review/reopened/'
+check "gate.yml guard: a label event added back (a second run at opening) fails" plant labeled 's/reopened, ready_for_review/reopened, labeled, ready_for_review/'
+check "gate.yml guard: the labels read from the event (stale on a run again) fails" plant event_labels "s/steps.now.outputs.full_label == 'true' }}/contains(github.event.pull_request.labels.*.name, 'full-ci') }}/"
 check "gate.yml guard: a pull request's concurrency group per run fails" plant group "s/format('gate-{0}', github.event.pull_request.number || github.ref)/format('gate-{0}-{1}', github.event.pull_request.number || github.ref, github.run_id)/"
 check "gate.yml guard: queue runs sharing one group (cancelling each other) fails" plant queue_group "s/format('gate-queue-{0}', github.run_id)/'gate-queue'/"
 check "gate.yml guard: queue runs in a pull request's group fails" plant queue_pr_group "s/github.event_name == 'merge_group' \&\& format('gate-queue-{0}', github.run_id) || //"
@@ -191,7 +196,7 @@ check "gate.yml: the tested tree is recorded on a pull request and in the queue"
 # a token left in .git/config would be theirs to read.
 no_token() { # the workflows directory
   local f
-  for f in gate.yml reuse.yml release-check.yml runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml burn-in.yml flake-watch.yml; do
+  for f in gate.yml reuse.yml release-check.yml runtime-e2e.yml e2e.yml go.yml bundle.yml installer.yml macos.yml macos-installer.yml burn-in.yml flake-watch.yml dashboard.yml; do
     [ -f "$1/$f" ] || return 1
     awk '/uses: actions\/checkout@/ {n++; w = 1; next}
       w && /^ +persist-credentials: false$/ {ok++; w = 0; next}
