@@ -425,6 +425,54 @@ their hash.
 - The CP's own `share.grant` comes in the clear under act `share.grant`, and is answered in the clear.
 - Vectors: `protocol/sealed-v1-vectors.json`, `operation` and `secret`.
 
+## Sealed names
+
+The names of machines, terminals, apps and workspaces, and the layout, sealed by the user's machines and
+browsers. The formats are here before any message carries them: no message does yet.
+
+**What the control plane still sees**: which machines, terminals and apps there are, their ids, kinds and
+states; how many wraps there are and for which machines; that a document changed, when, how often and
+from which session; its size as one of six steps; when a name is sealed anew. **What this does not stop**: a
+control plane that cheats. It signs the permit that names the key K_m is sealed to, so it could name
+its own, obtain K_m and open everything here, and it serves the page that does the opening. Only a machine that asked for
+its owner's passkey before giving K_m would stop the first, and none does yet. The claim is that names are
+stored encrypted and not read, not that they could not be.
+
+`scope` = str16 cp_origin ‖ str16 account (the user id); `ref` = str16 machine_id ‖ u32 mkv ‖ u32 epoch. A domain
+is its text ‖ 0x00. Every key is HKDF-SHA-256 with no salt, 32 bytes, for one purpose; every sealed value is
+nonce[12] ‖ AES-256-GCM, the nonce random. One key seals at most 2^32 values: a machine seals a name when it is
+given or changed and keeps the result, and a document's version is 32 bits. Whatever does not open is refused
+with one error that does not say why.
+
+- **N_m**, a machine's name key = HKDF(K_m, `lem-names-v1` ‖ str16 cp_origin ‖ ref).
+- **A name** = 64 bytes, the UTF-8 of a `label` and zeros, sealed under N_m, the associated data
+  `lem-sealed-name-v1` ‖ scope ‖ ref ‖ str16 kind ‖ str16 id: kind `terminal` or `app` with the resource's id, or
+  `host` with the machine's. Always 92 bytes. The control plane can show an earlier name of the same resource.
+- **A**, the account key: 32 random bytes a browser makes. id = HKDF(A, `lem-account-id-v1` ‖ scope ‖ u32 generation,
+  16 bytes). The control plane has A only wrapped, once per machine; no engine handles it. Any one
+  machine's K_m opens it, so whoever has one machine of the account can open every name of it.
+- **The wraps** = u32 generation ‖ id[16] ‖ u16 count ‖ the wraps by machine id, one each, 1000 at most: u8 kind (1, a
+  machine; no other is taken) ‖ ref ‖ A sealed under HKDF(K_m, `lem-account-wrap-v1` ‖ str16 cp_origin ‖ ref), the
+  associated data `lem-sealed-wrap-v1` ‖ scope ‖ u32 generation ‖ id ‖ u8 kind ‖ ref. They are stored with `names`.
+- **A document**, `names` or `workspace` = id[16] ‖ u32 version ‖ (u32 length ‖ plaintext ‖ zeros) sealed under HKDF(A,
+  `lem-account-doc-v1` ‖ scope ‖ u32 generation ‖ str16 document), the associated data `lem-sealed-doc-v1` ‖ scope ‖ str16
+  document ‖ id ‖ u32 version. Its whole length is the least of 4096, 8192, 16384, 32768, 65536 and 131072 bytes that holds it.
+- **`names`** = u16 count ‖ the machines by id: ref ‖ N_m[32] ‖ E[32] ‖ u16 length ‖ name, epoch 0 and N_m zero
+  until a browser has had the machine's secret. **`workspace`** = the JSON of `workspace_state`.
+- **Versions**: a writer takes one above the newest it has seen, and the control plane stores a write only over the revision
+  it was made against. A browser refuses a version below the newest it has seen, and other bytes under that
+  version. One that has seen nothing takes what it is given, however old.
+- **Two first browsers**: each may make an A; the control plane keeps the first set stored and refuses the other. A browser
+  takes A only from the stored set, through a machine, whether or not it made it, so both end with the same.
+- **A new A** takes the next generation. A browser takes a set of a higher generation once a machine's K_m has opened it,
+  and never one of a lower, or another A of the same. Under a replaced A it writes nothing and makes no wrap.
+- **What a browser keeps**, in IndexedDB until sign-out or another account: the two document keys, and A sealed under a key
+  of the browser's own, which nothing can export and which is used for nothing else, the associated data
+  `lem-browser-wrap-v1` ‖ scope ‖ u32 generation ‖ id. With it the browser makes the wrap of a machine it meets later while
+  every other is off. It is never sent. **Its cost**: script running in the dashboard's page can use it to
+  obtain A with every machine off. If it is missing, a machine gives A again.
+- Vectors: `protocol/names-v1-vectors.json`.
+
 ## Adding a machine
 
 A machine is installed and enrolled in one ceremony. Either side makes `rid[16]` and `s[16]` and

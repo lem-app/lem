@@ -11,6 +11,7 @@ export declare function decodeBase64Url(s: string): Uint8Array;
 export declare function encodeBase64Url(bytes: Uint8Array): string;
 export declare function parseSdpFingerprint(sdp: string): Uint8Array;
 export declare function bytesEqual(a: Uint8Array, b: Uint8Array): boolean;
+export declare function isStrictPoint(b: Uint8Array): boolean;
 export declare function x5tS256(fp: Uint8Array): string;
 export declare function permitHash(permit: string): Promise<Uint8Array>;
 export declare function encodeHostProof(m: {
