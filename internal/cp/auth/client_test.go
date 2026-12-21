@@ -61,6 +61,6 @@ func TestProviderCallsAreBounded(t *testing.T) {
 	t.Run("control: a normal sign-in under the same deadline", func(t *testing.T) {
 		h := cptest.New(t, fast)
 		h.NewBrowser().Login("gh", cptest.AliceGH.Login)
-		h.NewBrowser().Login("idp", cptest.Alice.Subject)
+		h.NewBrowser().Login("idp", cptest.Bob.Subject)
 	})
 }

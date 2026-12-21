@@ -20,6 +20,8 @@ import (
 
 // Tests only: it must never front real accounts.
 type GitHub struct {
+	// GitHub's OAuth server's own issuer identifier, sent as iss on every authorization response.
+	issuer       string
 	clientID     string
 	clientSecret string
 
@@ -56,8 +58,9 @@ type ghGrant struct {
 	expires     time.Time
 }
 
-func NewGitHub(clientID, clientSecret string, users ...GitHubUser) *GitHub {
-	g := &GitHub{clientID: clientID, clientSecret: clientSecret, users: map[int64]GitHubUser{},
+// issuer is the OAuth server's issuer identifier: the origin it is reached at, plus /login/oauth.
+func NewGitHub(issuer, clientID, clientSecret string, users ...GitHubUser) *GitHub {
+	g := &GitHub{issuer: issuer, clientID: clientID, clientSecret: clientSecret, users: map[int64]GitHubUser{},
 		codes: map[string]ghGrant{}, tokens: map[string]int64{}, revoked: map[string]bool{}, now: time.Now}
 	for _, u := range users {
 		g.AddUser(u)
@@ -200,6 +203,7 @@ func (g *GitHub) authorize(w http.ResponseWriter, r *http.Request) {
 	q := ru.Query()
 	q.Set("code", code)
 	q.Set("state", f.Get("state"))
+	q.Set("iss", g.issuer)
 	ru.RawQuery = q.Encode()
 	http.Redirect(w, r, ru.String(), http.StatusFound)
 }
@@ -332,8 +336,9 @@ type GitHubServer struct {
 }
 
 func NewGitHubServer(clientID, clientSecret string, users ...GitHubUser) *GitHubServer {
-	g := NewGitHub(clientID, clientSecret, users...)
+	g := NewGitHub("", clientID, clientSecret, users...)
 	ts := httptest.NewTLSServer(g.Handler())
+	g.issuer = ts.URL + "/login/oauth"
 	return &GitHubServer{GitHub: g, TLS: ts}
 }
 

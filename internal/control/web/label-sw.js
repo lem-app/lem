@@ -1000,12 +1000,14 @@ function preambleScript(attributed, id) {
     return `window.__bbJarKey=${jsonForScript(JAR_KEY)};window.__bbDebug=false;window.__bbCookies=${jsonForScript(cookieSync)};${claimScript(id)}`;
 }
 
+// The shims come from the network, which is the control plane: with no referrer, so the app
+// page's own path and query, which the documents' same-origin policy would name, never reach it.
 function pagePreamble(nonce, script) {
     const n = nonce ? ` nonce="${nonce}"` : '';
     return '<!DOCTYPE html>'
         + `<script${n}>${script}</script>`
-        + '<script src="/__bitbang__/device-shim.js"' + n + '></script>'
-        + '<script src="/__bitbang__/ws-shim.js"' + n + '></script>';
+        + '<script src="/__bitbang__/device-shim.js" referrerpolicy="no-referrer"' + n + '></script>'
+        + '<script src="/__bitbang__/ws-shim.js" referrerpolicy="no-referrer"' + n + '></script>';
 }
 
 // The browser never decodes a Response built here, so the page would get the compressed bytes:

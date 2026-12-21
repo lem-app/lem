@@ -9,7 +9,7 @@
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { RES, activateFrame, contentFrame, hostLog, resourceFrame, tab, watchCsp } from '../lib/rt.ts';
-import { ask, shell } from '../lib/local-link.ts';
+import { ask, pressArmed, shell } from '../lib/local-link.ts';
 import { barOneRow, print, viewer } from '../lib/file-viewer.ts';
 import { clickText } from '../lib/term-hook.ts';
 
@@ -278,6 +278,10 @@ test('an Enter held on a link to an app never reaches the app', async ({ page, c
     await page.keyboard.up('Enter');
   };
   await hold();
+  // A page of the app asks first; the held Enter does not answer it, a click of its own does.
+  await expect(page.getByTestId('link-address')).toBeVisible();
+  await expect(tab(page, RES.a1)).toHaveCount(0);
+  await pressArmed(page);
   await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
   expect(await keys()).toEqual([0, 0]);
   // And with the app open already.

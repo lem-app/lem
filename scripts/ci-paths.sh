@@ -215,6 +215,8 @@ while IFS= read -r f; do
   if [[ $f =~ $QUEUE_FULL ]] && ! [[ $f =~ $QUEUE_FULL_EXCEPT ]]; then hit[QUEUE_FULL]=1; fi
   # The harness tests compare its test-only pattern with DASH_TEST_ONLY.
   if [ "$f" = web/dashboard/scripts/check-rules.mjs ]; then hit[HARNESS]=1; fi
+  # The harness tests hold what E2E_FULL enlarges to e2e.yml's full-size job.
+  if [[ $f =~ ^e2e/(tests/specs/|tests/lib/|.*\.go$) ]]; then hit[HARNESS]=1; fi
   if [ "$claimed" = 0 ]; then all=1; fi
 done <<<"$files"
 

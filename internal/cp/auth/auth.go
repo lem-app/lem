@@ -4,6 +4,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -99,9 +100,12 @@ type Service struct {
 var _ SessionAuthenticator = (*Service)(nil)
 
 type provider struct {
-	iss              config.Issuer
-	oauth            oauth2.Config
-	verifier         *oidc.IDTokenVerifier
+	iss      config.Issuer
+	oauth    oauth2.Config
+	verifier *oidc.IDTokenVerifier
+	// The authorization server's issuer identifier, which a callback's iss parameter must equal:
+	// the issuer itself for OIDC, GitHub's OAuth server for GitHub.
+	issParam         string
 	issParamRequired bool
 }
 
@@ -141,7 +145,9 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 		return nil, fmt.Errorf("auth: unknown issuer %q", slug)
 	}
 	if iss.Kind == config.KindGitHub {
-		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug))}
+		// GitHub sends iss on every authorization response and advertises it in its metadata.
+		p = &provider{iss: iss, oauth: gitHubOAuth(iss, s.cfg.RedirectURI(slug)),
+			issParam: iss.GitHub().AuthIssuer(), issParamRequired: true}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if existing := s.providers[slug]; existing != nil {
@@ -174,6 +180,7 @@ func (s *Service) provider(ctx context.Context, slug string) (*provider, error) 
 			SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256, oidc.EdDSA},
 			Now:                  s.now,
 		}),
+		issParam:         iss.URL,
 		issParamRequired: meta.IssParam,
 	}
 	s.mu.Lock()
@@ -289,24 +296,72 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "bad_request")
 		return
 	}
-	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "")
+	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "", "")
 }
 
+// A step-up goes back to the provider the session signed in with.
+// When that provider has left the configuration, the oldest identity the user has at a configured one.
 func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, p Principal) {
-	slug := ""
-	for _, iss := range s.cfg.Issuers {
-		if iss.URL == p.User.Issuer {
-			slug = iss.Slug
+	slug := s.slugOf(cmp.Or(p.Session.Issuer, p.User.Issuer))
+	if slug == "" {
+		ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
+		if err != nil {
+			httpx.Internal(w, r, err)
+			return
+		}
+		for _, id := range ids {
+			if slug = s.slugOf(id.Issuer); slug != "" {
+				break
+			}
 		}
 	}
 	if slug == "" {
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), p.Session.SID)
+	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), p.Session.SID, "")
 }
 
-func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slug, returnTo, stepUpSID string) {
+func (s *Service) slugOf(issuer string) string {
+	for _, iss := range s.cfg.Issuers {
+		if iss.URL == issuer {
+			return iss.Slug
+		}
+	}
+	return ""
+}
+
+// Starts a sign-in at another provider whose identity is attached to the signed-in user on
+// return. The attempt names this session: the callback attaches only in it.
+func (s *Service) Link(w http.ResponseWriter, r *http.Request, p Principal) {
+	slug := r.URL.Query().Get("issuer")
+	iss, ok := s.cfg.Issuer(slug)
+	if !ok || !p.Authenticated() {
+		httpx.Problem(w, "bad_request")
+		return
+	}
+	// A new way to sign in to the account: a stolen cookie alone must not add one. The step-up
+	// comes back to Settings, not here: its last redirect arrives cross-site, which a link start
+	// refuses.
+	if !s.StepUpFresh(p.Session) {
+		http.Redirect(w, r, StepUpURL("/settings"), http.StatusFound)
+		return
+	}
+	ids, err := s.db.IdentitiesOfUser(r.Context(), p.User.ID)
+	if err != nil {
+		httpx.Internal(w, r, err)
+		return
+	}
+	for _, id := range ids {
+		if id.Issuer == iss.URL {
+			httpx.Problem(w, "conflict")
+			return
+		}
+	}
+	s.startAuthorization(w, r, slug, SafeReturnTo(r.URL.Query().Get("return_to")), "", p.Session.SID)
+}
+
+func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slug, returnTo, stepUpSID, linkSID string) {
 	ctx, now := r.Context(), s.now()
 	p, err := s.provider(ctx, slug)
 	if err != nil {
@@ -325,6 +380,7 @@ func (s *Service) startAuthorization(w http.ResponseWriter, r *http.Request, slu
 		IssuerSlug:   slug,
 		ReturnTo:     returnTo,
 		StepUpSID:    stepUpSID,
+		LinkSID:      linkSID,
 		ClientNet:    netKey,
 		CreatedAt:    now,
 		ExpiresAt:    now.Add(LoginAttemptLifetime),
@@ -377,23 +433,37 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, r, err)
 		return
 	}
-	failType := audit.SignInFailed
-	if a.StepUpSID != "" {
+	failType, failSID := audit.SignInFailed, a.StepUpSID
+	switch {
+	case a.StepUpSID != "":
 		failType = audit.StepUpFailed
+	case a.LinkSID != "":
+		failType, failSID = audit.IdentityLinkFailed, a.LinkSID
 	}
 	q := r.URL.Query()
 	// One redirect_uri per issuer, against mix-up.
 	if a.IssuerSlug != slug {
-		fail(failType, "issuer.path", "", a.StepUpSID)
+		fail(failType, "issuer.path", "", failSID)
 		return
 	}
 	if subtle.ConstantTimeCompare(token.HashString(q.Get("state")), a.StateHash) != 1 {
-		fail(failType, "state", "", a.StepUpSID)
+		fail(failType, "state", "", failSID)
 		return
 	}
 	if q.Get("error") != "" {
-		fail(failType, "provider_error", "", a.StepUpSID)
+		fail(failType, "provider_error", "", failSID)
 		return
+	}
+	// Before the code is spent: a link completes only in the session that started it, so a
+	// callback carried into another session (another user signed in meanwhile) attaches nothing.
+	var linker Principal
+	if a.LinkSID != "" {
+		lp, err := s.Authenticate(r)
+		if err != nil || !linkSessionMatches(lp, a.LinkSID) {
+			fail(failType, "session", "", failSID)
+			return
+		}
+		linker = lp
 	}
 	p, err := s.provider(ctx, slug)
 	if err != nil {
@@ -401,19 +471,20 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		httpx.Problem(w, "unavailable")
 		return
 	}
-	// RFC 9207: an iss parameter must equal the issuer, and is required when the provider advertises it.
+	// RFC 9207: an iss parameter must equal the authorization server's issuer, and is required when
+	// the provider advertises it.
 	if iss, present := q["iss"]; present {
-		if len(iss) != 1 || iss[0] != p.iss.URL {
-			fail(failType, "issuer.param", "", a.StepUpSID)
+		if len(iss) != 1 || p.issParam == "" || iss[0] != p.issParam {
+			fail(failType, "issuer.param", "", failSID)
 			return
 		}
 	} else if p.issParamRequired {
-		fail(failType, "issuer.param_missing", "", a.StepUpSID)
+		fail(failType, "issuer.param_missing", "", failSID)
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		fail(failType, "code.missing", "", a.StepUpSID)
+		fail(failType, "code.missing", "", failSID)
 		return
 	}
 	var claims idClaims
@@ -423,13 +494,17 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		claims, err = s.oidcIdentity(ctx, p, code, a, now)
 	}
 	if err != nil {
-		fail(failType, reasonOf(err), "", a.StepUpSID)
+		fail(failType, reasonOf(err), "", failSID)
 		return
 	}
 	claims = sanitiseClaims(claims)
 	// Provider tokens are discarded here: nothing of them is kept.
 	if a.StepUpSID != "" {
 		s.finishStepUp(w, r, a, claims, ipAddr, fail)
+		return
+	}
+	if a.LinkSID != "" {
+		s.finishLink(w, r, linker, a, claims, ipAddr, fail)
 		return
 	}
 	s.finishLogin(w, r, a, claims, ipAddr, fail)
@@ -476,8 +551,16 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 	// Inside the transaction that would create the user, so a refusal writes nothing and changes no cookie.
 	u, _, _, err := s.db.SignInUser(ctx, store.Identity{
 		Issuer: c.Issuer, Subject: c.Subject, Email: c.Email, EmailVerified: c.EmailVerified, DisplayName: c.Name,
-	}, store.Admission{Open: s.cfg.SignUp == config.SignUpOpen, EmailTrusted: iss.EmailVerifiedTrusted},
+	}, store.Admission{Open: s.cfg.SignUp == config.SignUpOpen, EmailTrusted: iss.EmailVerifiedTrusted,
+		EmailTrustedIssuers: s.emailTrustedIssuers()},
 		token.NewID("u", now), token.NewID("t", now), "Personal", now)
+	if errors.Is(err, store.ErrAccountExists) {
+		if err := s.db.Record(ctx, audit.Event{Type: audit.SignInFailed, Reason: "account_exists", ClientIP: ip}); err != nil {
+			slog.Error("cp: audit", "err", err)
+		}
+		accountExists(w, iss.DisplayName)
+		return
+	}
 	if errors.Is(err, store.ErrNotInvited) {
 		if err := s.db.RecordSignUpRefused(ctx, audit.Event{Type: audit.SignUpRefused, Reason: "not_invited", ClientIP: ip},
 			audit.MaxSignUpRefusals); err != nil {
@@ -522,6 +605,7 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request, a store.Lo
 		AbsoluteExpireAt: now.Add(s.cfg.SessionAbsolute),
 		CreatedNetwork:   httpx.Network(ip, 24, 48),
 		CreatedAgent:     AgentSummary(r.UserAgent()),
+		Issuer:           c.Issuer,
 	}
 	if sess.IdleExpiresAt.After(sess.AbsoluteExpireAt) {
 		sess.IdleExpiresAt = sess.AbsoluteExpireAt
@@ -565,7 +649,10 @@ func (s *Service) finishStepUp(w http.ResponseWriter, r *http.Request, a store.L
 		fail(audit.StepUpFailed, "session", "", a.StepUpSID)
 		return
 	}
-	if p.User.Issuer != c.Issuer || p.User.Subject != c.Subject {
+	// The identity must be this user's, at the provider the step-up went to (the session's).
+	// and connected before the step-up began: an identity attached since cannot vouch for it.
+	if owner, connected, err := s.db.IdentityOwner(ctx, c.Issuer, c.Subject); err != nil || owner != p.User.ID ||
+		connected.After(a.CreatedAt) {
 		fail(audit.StepUpFailed, "identity_mismatch", p.User.ID, a.StepUpSID)
 		return
 	}

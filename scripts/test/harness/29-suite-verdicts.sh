@@ -9,6 +9,9 @@
 # step: green only when every job passed, or when reuse.yml proved the suite
 # on main's first attempt and every job was skipped for it.
 SV_FILES="go.yml e2e.yml runtime-e2e.yml bundle.yml installer.yml macos-installer.yml"
+# e2e.yml's verdict has a step of its own: on a push its lanes may be skipped
+# only beside its full-size job green.
+SV_E2E_STEP='      - name: Every lane passed, at the full size on main, or the queue proved them and the full sizes passed'
 SV_STEP='      - name: Every job passed, or all were skipped for a proven reuse'
 sv_jobs() { sed -n '/^jobs:$/,$p' "$1" | sed -nE 's/^  ([A-Za-z0-9_-]+):$/\1/p'; }
 sv_block() { sed -n '/^jobs:$/,$p' "$1" | sed -n '/^  verdict:$/,/^  [A-Za-z0-9_-]*:$/p' | sed '1!{/^  [A-Za-z0-9_-]*:$/d}'; }
@@ -32,6 +35,10 @@ verdicts_ok() { # the workflows directory
     [ -n "$others" ] && [ "$others" = "$needs" ] || { echo "$f: the verdict does not need every other job" >&2; return 1; }
     # The liveness check, then the verdict's step, and nothing more.
     [ "$(sed -n '/^    steps:$/,$p' <<<"$b" | sed -n "2,$(($(wc -l <<<"$QUEUE_LIVE") + 1))p")" = "$QUEUE_LIVE" ] || return 1
+    if [ "$f" = e2e.yml ]; then
+      [ "$(grep -c '^      - ' <<<"$b")" = 2 ] && grep -qxF "$SV_E2E_STEP" <<<"$b" || { echo "$f: not its verdict's step" >&2; return 1; }
+      continue
+    fi
     [ "$(grep -c '^      - ' <<<"$b")" = 2 ] && grep -qxF "$SV_STEP" <<<"$b" || { echo "$f: not the verdict's step" >&2; return 1; }
     script="$(sed -n "/^$SV_STEP\$/,\$p" <<<"$b")"
     [ -n "$first" ] || first="$script"
@@ -97,6 +104,43 @@ check "suite verdicts: a step that takes a cancelled reuse for a pass fails" svm
 check "suite verdicts: a step that passes on any skip fails" svmut 's/^  success:skipped) .*/  *:skipped) exit 0 ;;/'
 check "suite verdicts: a step that passes on any result mix holding success fails" svmut 's/^  none:success | /  *success* | none:success | /'
 
+# e2e.yml's own step, on its needs: reuse, the lanes (e2e), the full sizes.
+SVE=/tmp/sv-e2e.sh
+sv_script_named() { sv_block "$1" | awk -v s="$2" '$0 == s {p = 1; next} p && /^        run: \|$/ {r = 1; next}
+  r && /^          / {sub(/^          /, ""); print; next} r {exit}'; }
+sv_script_named .github/workflows/e2e.yml "$SV_E2E_STEP" >"$SVE"
+sv_e2e() { # script, event, attempt, reuse (none: no job), proven (-: empty), lanes, full size
+  local o
+  o="$(jq -nc --arg l "$6" --arg f "$7" '{e2e: {result: $l, outputs: {}}, "e2e-full": {result: $f, outputs: {}}}')"
+  [ "$4" = none ] || o="$(jq -c --arg r "$4" --arg p "${5#-}" '.reuse = {result: $r, outputs: (if $p == "" then {} else {proven: $p} end)}' <<<"$o")"
+  NEEDS="$o" EVENT="$2" ATTEMPT="$3" PATH=/usr/bin:/bin bash -eo pipefail "$1" >/dev/null 2>&1
+}
+sv_e2e_ok() { # the step's script
+  local c
+  for c in "push 1 success false success success" "push 1 success true skipped success" "push 2 success false success success" \
+    "merge_group 1 skipped - success skipped" "pull_request 1 skipped - success skipped" \
+    "schedule 1 skipped - success success" "workflow_dispatch 1 skipped - success success"; do
+    # shellcheck disable=SC2086
+    sv_e2e "$1" $c || { echo "e2e verdict red on: $c" >&2; return 1; }
+  done
+  for c in "push 2 success true skipped success" "push 1 success true skipped skipped" "push 1 success true skipped failure" \
+    "push 1 success false skipped success" "push 1 success false success skipped" "push 1 success false success failure" \
+    "push 1 success true success success" "push 1 skipped - success success" "push 1 failure - skipped success" \
+    "push 1 cancelled - skipped success" "push 1 success true cancelled success" "merge_group 1 skipped - success success" \
+    "merge_group 1 skipped - skipped skipped" "merge_group 1 success true skipped skipped" "pull_request 1 skipped - failure skipped" \
+    "schedule 1 skipped - success skipped" "schedule 1 skipped - skipped success" "workflow_call 1 skipped - success skipped"; do
+    # shellcheck disable=SC2086
+    ! sv_e2e "$1" $c || { echo "e2e verdict green on: $c" >&2; return 1; }
+  done
+}
+check "e2e verdict: the step is read from e2e.yml" grep -q 'push:success:skipped:success)' "$SVE"
+check "e2e verdict: green on main's lanes at the full size, or the queue's proof on attempt 1 with the full sizes green; red otherwise" sv_e2e_ok "$SVE"
+svemut() { sed "$1" "$SVE" >/tmp/sv-emut.sh && ! cmp -s "$SVE" /tmp/sv-emut.sh && ! sv_e2e_ok /tmp/sv-emut.sh 2>/dev/null; }
+check "e2e verdict: a step that ignores the attempt fails" svemut 's/ || \[ "\$ATTEMPT" != 1 \]//'
+check "e2e verdict: a step that ignores the proof fails" svemut 's/\[ "\$proven" != true \] || //'
+check "e2e verdict: a step that takes skipped full sizes on a reused push fails" svemut 's/^  push:success:skipped:success)/  push:success:skipped:*)/'
+check "e2e verdict: a step that ignores the event fails" svemut 's/^  schedule:skipped:success:success | /  *:skipped:success:* | /'
+
 # The hosts (lem-green), release-check (ci-full-green.sh) and the reuse proof
 # (ci-reuse.sh) read each suite by its verdict, never by its shards, so a
 # shard count can change without stalling a host that judges the new commit
@@ -142,7 +186,7 @@ check "suite verdicts guard: ci-reuse.sh reading an installer shard for its verd
 # a job, lane or shard added or dropped fails until this list changes with
 # it. Each `k/N` set in the names is whole, 1 to N.
 SV_PINNED='go.yml|go;go (harness tests);go -race (control plane, protocol);go -race (engine, installer);go -race (terminal holder, screen);go verdict;reuse
-e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e verdict
+e2e.yml|e2e (chromium:1/6);e2e (chromium:2/6);e2e (chromium:3/6);e2e (chromium:4/6);e2e (chromium:5/6);e2e (chromium:6/6);e2e (cut);e2e (firefox:1/3 webkit:1/3);e2e (firefox:2/3 webkit:2/3);e2e (firefox:3/3 webkit:3/3);e2e (probe:1/4);e2e (probe:2/4);e2e (probe:3/4 probe:4/4);e2e (samesite:1/3);e2e (samesite:2/3 allowance);e2e (samesite:3/3);e2e full size (chromium);e2e full size (firefox webkit);e2e full size (probe samesite);e2e verdict;reuse
 runtime-e2e.yml|reuse;runtime-e2e (chromium 1/5);runtime-e2e (chromium 2/5);runtime-e2e (chromium 3/5);runtime-e2e (chromium 4/5);runtime-e2e (chromium 5/5);runtime-e2e (firefox 1/4);runtime-e2e (firefox 2/4);runtime-e2e (firefox 3/4);runtime-e2e (firefox 4/4);runtime-e2e verdict;runtime-e2e (webkit 1/6);runtime-e2e (webkit 2/6);runtime-e2e (webkit 3/6);runtime-e2e (webkit 4/6);runtime-e2e (webkit 5/6);runtime-e2e (webkit 6/6)
 bundle.yml|bundle (part 1);bundle (part 2);bundle (part 3);bundle (part 4);bundle (part 5);bundle verdict;reuse
 installer.yml|installer (alma9);installer (debian12);installer (ubuntu2204);installer verdict;release pipeline;reuse

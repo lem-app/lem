@@ -66,7 +66,7 @@ check "retried-pass.sh guard: an empty word from the gate read as a yes fails" r
 # The workflows: the switch is the step's word, from the script, in three
 # workflows; nothing else sets it, nor the inputs that carry it.
 wiring_ok() { # the workflows directory
-  local d="$1" f n
+  local d="$1" f n k
   for f in "$d"/*.yml; do
     case "$(basename "$f")" in gate.yml | e2e.yml | runtime-e2e.yml) ;;
       # The nightly watch lists a pass on retry in its report job, red on any.
@@ -78,12 +78,16 @@ wiring_ok() { # the workflows directory
   done
   for f in gate.yml e2e.yml runtime-e2e.yml; do
     f="$d/$f"
-    # One step decides, from the event and the ref, with the script.
-    [ "$(grep -c 'run: scripts/retried-pass\.sh' "$f")" = 1 ] && [ "$(grep -cx '        id: retried' "$f")" = 1 ] || { echo "$f: not one step running retried-pass.sh" >&2; return 1; }
-    awk '/^        id: retried$/ {p = 1} p {print} p && /^        run: / {exit}' "$f" >"$RQ/step"
-    grep -qxF '          EVENT: ${{ github.event_name }}' "$RQ/step" && grep -qxF '          REF: ${{ github.ref }}' "$RQ/step" &&
-      grep -qxF '        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' "$RQ/step" || { echo "$f: the step does not run the script on the event and ref" >&2; return 1; }
-    [ "$(grep -cE '^          [A-Z_]+: ' "$RQ/step")" = "$([ "${f##*/}" = gate.yml ] && echo 2 || echo 3)" ] || { echo "$f: the step has other variables" >&2; return 1; }
+    # One step a job that runs a suite decides, from the event and the ref,
+    # with the script (e2e.yml: its lanes and its full-size tests).
+    k="$([ "${f##*/}" = e2e.yml ] && echo 2 || echo 1)"
+    [ "$(grep -c 'run: scripts/retried-pass\.sh' "$f")" = "$k" ] && [ "$(grep -cx '        id: retried' "$f")" = "$k" ] || { echo "$f: not $k steps running retried-pass.sh" >&2; return 1; }
+    for ((n = 1; n <= k; n++)); do
+      awk -v k="$n" '/^        id: retried$/ {i++; p = (i == k)} p {print} p && /^        run: / {exit}' "$f" >"$RQ/step"
+      grep -qxF '          EVENT: ${{ github.event_name }}' "$RQ/step" && grep -qxF '          REF: ${{ github.ref }}' "$RQ/step" &&
+        grep -qxF '        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"' "$RQ/step" || { echo "$f: the step does not run the script on the event and ref" >&2; return 1; }
+      [ "$(grep -cE '^          [A-Z_]+: ' "$RQ/step")" = "$([ "${f##*/}" = gate.yml ] && echo 2 || echo 3)" ] || { echo "$f: the step has other variables" >&2; return 1; }
+    done
     # Every value of the switch is the step's output (gate.yml: the plan's).
     n="$(grep -c 'LEM_RETRIED_PASS: ' "$f")"
     [ "$n" -gt 0 ] || { echo "$f: the switch never reaches a suite" >&2; return 1; }
@@ -122,6 +126,8 @@ check "wiring guard: a suite's input defaulting to report fails" wplant default 
 check "wiring guard: a suite's step ignoring the gate's word fails" wplant given runtime-e2e.yml '/^          GIVEN: /d'
 check "wiring guard: a suite's switch set unconditionally fails" wplant suite_job runtime-e2e.yml "0,/^          LEM_RETRIED_PASS: .*/s//          LEM_RETRIED_PASS: report/"
 check "wiring guard: a suite's step on for a push to any branch fails" wplant suite_ref e2e.yml "s/^          REF: \${{ github.ref }}\$/          REF: refs\/heads\/main/"
+check "wiring guard: e2e.yml's full-size step on for a push to any branch fails" wplant suite_ref2 e2e.yml "/^  e2e-full:\$/,/^  verdict:\$/s/^          REF: \${{ github.ref }}\$/          REF: refs\/heads\/main/"
+check "wiring guard: a third step running retried-pass.sh in e2e.yml fails" wplant third e2e.yml "/^  verdict:\$/,/^    steps:\$/s/^    steps:\$/&\n      - id: retried\n        run: scripts\/retried-pass.sh | tee -a \"\$GITHUB_OUTPUT\"/"
 check "wiring guard: the switch on in the burn-in fails" wplant burn burn-in.yml 's/^          ENGINE: \(.*\)$/          ENGINE: \1\n          LEM_RETRIED_PASS: report/'
 check "wiring guard: flake-watch's runs strict again (a retried pass a red run, not a listed one) fails" wplant watch flake-watch.yml '/^          LEM_RETRIED_PASS: report$/d'
 check "wiring guard: flake-watch's switch set twice fails" wplant watch2 flake-watch.yml 's/^          RT_ALL_ENGINES: "1"$/&\n          LEM_RETRIED_PASS: report/'

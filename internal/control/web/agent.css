@@ -104,7 +104,23 @@ body[data-agent="asking"] .lem-agent > :not(.lem-agent-ask) { display: none; }
     -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
 }
 /* Short of a screen it starts at the top, as a page does. */
-.lem-agent-list { flex: none; box-sizing: border-box; width: 100%; max-width: 820px; min-height: 100%; margin: 0 auto; padding: 12px 16px 20px; }
+.lem-agent-list {
+    position: relative; flex: none; box-sizing: border-box; width: 100%; max-width: 820px; min-height: 100%; margin: 0 auto; padding: 12px 16px 28px;
+}
+/* A status, not a control: nothing to press, in the room the list always keeps at its foot. */
+.lem-agent-working {
+    position: absolute; left: 16px; bottom: 10px; display: flex; gap: 5px; pointer-events: none; -webkit-user-select: none; user-select: none;
+}
+.lem-agent-working[hidden] { display: none; }
+.lem-agent-working span {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--ag-mute); opacity: 0.25;
+    animation: lem-agent-working 1.4s ease-in-out infinite;
+}
+.lem-agent-working span:nth-child(2) { animation-delay: 0.2s; }
+.lem-agent-working span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes lem-agent-working { 30% { opacity: 0.9; } 60%, 100% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .lem-agent-working span { animation: none; opacity: 0.6; } }
+.lem-agent-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .lem-agent-edge { color: var(--ag-mute); text-align: center; font-size: calc(var(--ag-size) - 1px); }
 .lem-agent-unit { contain: layout style; padding: 4px 0; overflow-wrap: anywhere; }
 .lem-agent-unit[data-role] { padding: 8px 0; }

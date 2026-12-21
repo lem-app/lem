@@ -179,3 +179,52 @@ jobs:
         run: |
           bash -c 'set -euo pipefail; . scripts/lib/build.sh; lem_deps_publish' ||
             { echo "::error::CI dependency images not published; jobs build their dependency stages until a later run publishes them"; exit 1; }
+
+  # Staging deploys this commit once the merge queue's run of it proves every
+  # suite (scripts/ci-queue-proof.sh: a release candidate's rule), without
+  # waiting for main's own runs. The answer is a job that runs or is skipped,
+  # so that the hosts read it from this run's jobs, without a token.
+  queue-proof:
+    name: the merge queue's proof
+    if: github.repository == 'lem-app/lem' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proven: ${{ steps.prove.outputs.proven }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-queue-proof.sh
+            scripts/ci-reuse.sh
+            scripts/ci-full-green.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Every suite proven by the queue's run of this commit (scripts/ci-queue-proof.sh)
+        id: prove
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          out="$(scripts/ci-queue-proof.sh "$SHA")" || out="proven=false"
+          printf '%s\n' "$out"
+          { echo "### The merge queue's proof of $SHA"; echo; printf '%s\n' "$out" | sed 's/^/- /'; } >>"$GITHUB_STEP_SUMMARY"
+          if grep -qx 'proven=true' <<<"$out"; then echo proven=true; else echo proven=false; fi >>"$GITHUB_OUTPUT"
+
+  # deploy/bin/lem-green reads this job by its name: do not rename it.
+  staging-may-deploy:
+    name: staging may deploy
+    needs: queue-proof
+    if: needs.queue-proof.outputs.proven == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "the merge queue's run of this commit proved every suite"

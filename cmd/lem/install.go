@@ -229,6 +229,7 @@ func (d *installDeps) installer(stdout io.Writer, issuer, account, tenant string
 		Enroll: d.enroller(issuer, account, tenant), Out: stdout,
 		DefaultCP: enroll.DefaultCPOrigin,
 		HTTP:      d.http, Download: d.download,
+		Plugin: agentSetup(d.env),
 	}
 }
 
@@ -266,6 +267,7 @@ func runInstall(newDeps depsFunc, cmd string, args []string, stdin io.Reader, st
 		fs.BoolVar(&iopt.AcceptFormatChange, "accept-format-change", false, "over an older version: accept a persisted-format change")
 		fs.BoolVar(&iopt.AllowDowngrade, "allow-downgrade", false, "over a newer version: allow it (needs an interactive yes)")
 		fs.BoolVar(&iopt.Force, "force", false, "replace unit files you changed (after a yes)")
+		fs.BoolVar(&iopt.NoPlugin, "no-plugin", false, "do not add Lem's plugin to Claude Code")
 	case "update":
 		fs.StringVar(&uopt.Version, "version", "", "with --from: the release there must be this version; without: fetch this release (vX.Y.Z), not the latest")
 		fs.BoolVar(&uopt.Check, "check", false, "report the latest release (or the one in --from) against the installed one")

@@ -195,7 +195,15 @@ function workerAsHooked(body) {
     }
     return body;
 }
-const log = { held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+const log = { shims: [], held: [], restarts: [], connections: [], logouts: [], client_errors: [], signaling_in: [], operations: [], approvals: [], workspace_puts: [], connection_refusals: [], user_refusals: [], renames: [], updates: [] };
+// Everything the browser told this control plane: each request's line and Referer, each body read
+// and each WebSocket text, so a spec can show that something never reached it. The last WIRE_MAX.
+const WIRE_MAX = 20000;
+const wire = [];
+globalThis.rtWire = (kind, text) => {
+    wire.push({ at: now(), kind, text });
+    if (wire.length > WIRE_MAX) wire.splice(0, wire.length - WIRE_MAX);
+};
 const EMPTY_WORKSPACE = { v: 1, tabs: [], layout: 'single', panes: ['', ''], focus: 0 };
 const workspaces = new Map(); // user -> { revision, state }
 
@@ -236,7 +244,11 @@ function readBody(req, cap = 32768) {
         const parts = [];
         let n = 0;
         req.on('data', (c) => { n += c.length; if (n > cap) { reject(new Error('too large')); req.destroy(); } else parts.push(c); });
-        req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
+        req.on('end', () => {
+            const text = Buffer.concat(parts).toString('utf8');
+            globalThis.rtWire('body', text);
+            resolve(text);
+        });
         req.on('error', reject);
     });
 }
@@ -672,6 +684,8 @@ function serveLabel(req, res, url, host) {
             globalHooks.delete('sw-hang');
             return;
         }
+        // What the control plane learns of an app page from its shims' requests.
+        if (name === 'device-shim.js' || name === 'ws-shim.js') log.shims.push({ at: now(), host, name, referer: req.headers.referer ?? '' });
         let body;
         try { body = runtimeFile(name); } catch { return refuse(res); }
         if (name === 'label-sw.js') body = workerAsHooked(body);
@@ -752,6 +766,10 @@ async function testApi(req, res, url) {
         const done = await tabs.testApi(req, res, url);
         return done === null ? send(res, 404, 'not found') : done;
     }
+    if (url.pathname === '/__rt/wire') {
+        const since = Number(url.searchParams.get('since') ?? 0);
+        return send(res, 200, JSON.stringify(wire.filter((w) => w.at >= since)), { 'Content-Type': 'application/json' });
+    }
     if (url.pathname === '/__rt/state') {
         return send(res, 200, JSON.stringify({ ...log, build: BUILD, hosts: Object.keys(hosts), host_keys: Object.keys(hostKeys), machine_keys: machineKeys() }), { 'Content-Type': 'application/json' });
     }
@@ -829,6 +847,7 @@ const tabs = ownTabs({ CP, SUFFIX, DASH, SCHEMA, USERS, MACHINES, SHARES, sessio
 async function handle(req, res) {
     const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
     const url = new URL(req.url, `https://${host}`);
+    if (!url.pathname.startsWith('/__rt/')) globalThis.rtWire('request', `${req.method} https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
     try {
         if (host === D_HOST) {
             if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/__rt/')) return await api(req, res, url);
@@ -853,6 +872,7 @@ const server = createHttps(tls, handle);
 server.on('upgrade', (req, socket) => {
     const host = (req.headers.host ?? '').toLowerCase();
     const url = new URL(req.url, `https://${host}`);
+    globalThis.rtWire('upgrade', `GET https://${host}${req.url} referer=${req.headers.referer ?? ''}`);
     if (lemShell() && tabs.isTabHost(host) && url.pathname === '/__lem/tab/signaling') {
         tabs.upgrade(req, socket, accept);
         return;

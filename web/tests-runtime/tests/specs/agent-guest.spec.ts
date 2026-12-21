@@ -10,6 +10,7 @@ import type { Frame, Page } from '@playwright/test';
 import { expect, test } from '../lib/fixtures.ts';
 import { D, RES, activateFrame, resourceFrame, tab } from '../lib/rt.ts';
 import { VIEW_SHARE, openAsViewer } from '../lib/viewer.ts';
+import { pressArmed } from '../lib/local-link.ts';
 import { agent, layoutButton, says, sent, terminal, units, user } from '../lib/agent.ts';
 
 test.beforeEach(async () => {
@@ -156,6 +157,10 @@ test('a localhost link in the conversation opens the owner’s app on its port',
   await agent.say(says('a1', 'The server is up at http://localhost:8080/admin'));
   const f = await owner(page);
   await f.locator('.lem-agent a', { hasText: 'localhost:8080' }).click();
+  // A page of the app: the dashboard asks with the whole address, and nothing opens before the click.
+  await expect(page.getByTestId('link-address')).toHaveText('localhost:8080/admin');
+  await expect(tab(page, RES.a1)).toHaveCount(0);
+  await pressArmed(page);
   // termA's machine serves an app on 8080 (RES.a1): it opens beside the terminal.
   await expect(tab(page, RES.a1)).toHaveCount(1, { timeout: 15_000 });
   await expect(page.getByTestId('link-away')).toHaveCount(0);

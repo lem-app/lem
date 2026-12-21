@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Unlike the other full-tier suites, main does not reuse the queue's run of
-# this one: the queue ran the short form, so main's full run is evidence the
-# queue did not give.
+# The queue runs the lanes at the short size; main adds the full-size soak
+# and transfers (E2E_FULL). On a push, when reuse.yml proves the queue ran
+# every lane green on this tree, Firefox and WebKit included, main runs only
+# the full-size tests (e2e-full); otherwise it runs every lane at the full
+# size, as before, and e2e-full has nothing left to do.
 #
 # No `continue-on-error`: a red gate must be red.
 
@@ -30,23 +32,29 @@ on:
         type: string
         default: strict
 
-# On a push to main only the newest commit's full run is worth the runners: a
-# newer push cancels an older push's run, queued or running. A cancelled run
-# is never green (deploy/bin/lem-green, scripts/ci-full-green.sh), so staging
-# passes over that commit for the newer one, and a release of it needs its run
-# re-run. A re-run, the nightly and a manual run, and gate.yml's call (it runs
-# under gate.yml's group) each get a group of their own: none of them cancels
-# a push's run or is cancelled by one.
-concurrency:
-  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('e2e-push-{0}', github.ref) || format('e2e-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
+# No concurrency group: every commit of main keeps its own verdict, which
+# staging, the red-main issue and a release of that commit read; a call runs
+# under gate.yml's.
 
 permissions:
   contents: read
 
 jobs:
+  # The lanes run unless the queue's run that put this commit on main is
+  # proven to have passed every one of them.
+  reuse:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/reuse.yml
+    with:
+      suite: e2e
+
   e2e:
     name: e2e (${{ matrix.lanes }})
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.proven != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -164,12 +172,96 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # Under a name no re-shard changes. A proven reuse counts on the first
-  # attempt only, as lem-green counts one.
+  # The full-size tests alone, by engine, when the queue's run proved every
+  # lane. It runs on every run of main's own, so that a release never finds
+  # it skipped: where the lanes ran at the full size it has nothing to do.
+  e2e-full:
+    name: e2e full size (${{ matrix.lanes }})
+    needs: reuse
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        lanes:
+          - "chromium"
+          - "firefox webkit"
+          - "probe samesite"
+    timeout-minutes: 40
+    steps:
+      # A replaced queue group's ref is deleted: its run stops here. Only
+      # "no such ref" (2) stops it; a failed lookup goes on, a live run too.
+      - name: This queue group is still live
+        id: live
+        if: github.event_name == 'merge_group'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
+      - name: The lanes of this run ran at the full size
+        if: needs.reuse.outputs.proven != 'true'
+        run: echo "every lane of this run ran at the full size"
+
+      - name: Checkout
+        if: needs.reuse.outputs.proven == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: What a pass only on retry does (scripts/retried-pass.sh)
+        if: needs.reuse.outputs.proven == 'true'
+        id: retried
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GIVEN: ${{ inputs.retried_pass }}
+        run: scripts/retried-pass.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Run the full-size tests (scripts/e2e.sh, these lanes)
+        if: needs.reuse.outputs.proven == 'true'
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+          E2E_LANES: ${{ matrix.lanes }}
+          E2E_FULL: "1"
+          E2E_FULL_ONLY: "1"
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+        run: ./scripts/e2e.sh
+
+      - name: Retried tests to the job summary
+        if: ${{ always() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+          LEM_RETRIED_PASS: ${{ steps.retried.outputs.retried_pass }}
+        run: |
+          level=error verdict="the run fails"
+          [ "$LEM_RETRIED_PASS" != report ] || { level=warning verdict="reported (not fatal on main)"; }
+          found=0
+          for f in "$E2E_OUT"/*/playwright-*/retried.txt; do
+            [ -s "$f" ] || continue
+            [ "$found" = 1 ] || { echo "### E2E full size: passed only on retry, $verdict"; echo; } >>"$GITHUB_STEP_SUMMARY"
+            found=1
+            lane="$(basename "$(dirname "$(dirname "$f")")")"
+            sed "s/^/- [$lane] /" "$f" >>"$GITHUB_STEP_SUMMARY"
+            while IFS= read -r l; do echo "::$level title=passed only on retry ($lane)::$l"; done <"$f"
+          done
+          [ "$found" = 1 ] || echo "no test needed a retry"
+
+      - name: Upload logs
+        if: ${{ failure() && needs.reuse.outputs.proven == 'true' && steps.live.outcome != 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-full-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-out
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Under a name no re-shard changes. Its own step, not the other suites':
+  # on a push the lanes may be skipped only with the full-size tests green.
   verdict:
     name: e2e verdict
     if: always()
-    needs: [e2e]
+    needs: [reuse, e2e, e2e-full]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -183,19 +275,23 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           rc=0; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_REF" >/dev/null || rc=$?; [ "$rc" != 2 ] || { echo "::error::$GITHUB_REF is gone: this queue group was replaced"; exit 1; }
-      - name: Every job passed, or all were skipped for a proven reuse
+      - name: Every lane passed, at the full size on main, or the queue proved them and the full sizes passed
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
           ATTEMPT: ${{ github.run_attempt }}
+          EVENT: ${{ github.event_name }}
         run: |
           reuse="$(jq -r '.reuse.result // "none"' <<<"$NEEDS")"
-          rest="$(jq -r '[del(.reuse)[].result] | unique | join(" ")' <<<"$NEEDS")"
           proven="$(jq -r '.reuse.outputs.proven // "none"' <<<"$NEEDS")"
-          echo "reuse: $reuse (proven: $proven), attempt $ATTEMPT; the other jobs: ${rest:-none}"
-          case "$reuse:$rest" in
-            none:success | success:success | skipped:success) exit 0 ;;
-            success:skipped) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
+          lanes="$(jq -r '.e2e.result // "none"' <<<"$NEEDS")"
+          full="$(jq -r '.["e2e-full"].result // "none"' <<<"$NEEDS")"
+          echo "$EVENT, attempt $ATTEMPT: reuse $reuse (proven: $proven), lanes $lanes, full size $full"
+          case "$EVENT:$reuse:$lanes:$full" in
+            pull_request:skipped:success:skipped | merge_group:skipped:success:skipped) exit 0 ;;
+            schedule:skipped:success:success | workflow_dispatch:skipped:success:success) exit 0 ;;
+            push:success:success:success) [ "$proven" = true ] || exit 0 ;;
+            push:success:skipped:success) [ "$proven" != true ] || [ "$ATTEMPT" != 1 ] || exit 0 ;;
           esac
-          echo "::error::not every job of this workflow passed"
+          echo "::error::not every lane of this workflow passed"
           exit 1

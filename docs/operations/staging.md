@@ -1,8 +1,10 @@
 # Staging, and promoting to production
 
-Staging is a second control-plane instance that deploys the newest commit of main whose full tier is
-green, by itself, within minutes. Production changes only when a person runs `lem-promote` on it, and
-then takes exactly an image staging ran healthy for its soak.
+Staging is a second control-plane instance that deploys, by itself, within minutes, the newest commit
+of main that the merge queue's run proved on every suite (by a release candidate's rule; `publish-main.yml`
+records it) or whose full tier is green on main. Main's own runs do not hold back a commit the queue
+proved; a red one opens the issue "main is red". Production changes only when a person runs
+`lem-promote` on it, and then takes exactly an image staging ran healthy for its soak.
 
 Staging needs STUN and a relay at its `LEM_TURN_HOST` for any connection across networks. The bundle
 has no one-host mode, so run a small coturn beside the control plane, outside the bundle.
@@ -98,7 +100,8 @@ sudo /opt/lem/deploy/bin/lem-promote --newest             # the latest commit th
 
 - it is on main, and later than the commit production runs (`--allow-rollback` takes an earlier one,
   never across a migration; not with `--newest`);
-- its full tier is green, and its image is signed by `publish-main.yml` on main for it;
+- its full tier is green on main (the queue's proof alone is staging's, never production's), and its
+  image is signed by `publish-main.yml` on main for it;
 - staging's record shows that exact image healthy in one run for the soak: 30 minutes, or 5 when every
   path that differs from production's commit is under `web/dashboard/`, `internal/control/web/` or
   `docs/` (a rule on paths: a migration or Go file is outside them). It prints which and why;

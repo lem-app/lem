@@ -59,6 +59,7 @@ export interface Api {
   renameMachine(machineId: string, alias: string): Promise<void>;
   sessions(): Promise<SessionListResponse>;
   logoutAll(): Promise<void>;
+  disconnectIdentity(provider: string): Promise<void>;
   ackNotices(seq: number): Promise<void>;
   relayUsage(): Promise<RelayUsageResponse | null>;
   workspace(): Promise<WorkspaceResponse>;
@@ -294,6 +295,10 @@ export class HttpApi implements Api {
     await this.call('POST', '/auth/logout-all', null, 204);
   }
 
+  async disconnectIdentity(provider: string): Promise<void> {
+    await this.call('POST', `/v1/identities/${encodeURIComponent(provider)}/disconnect`, null, 204);
+  }
+
   async ackNotices(seq: number): Promise<void> {
     await this.call('POST', '/v1/notices/ack', null, 204, {
       name: 'notice.ack.request',
@@ -521,6 +526,10 @@ const localPath = (p: string): string => (/^\/(?![/\\])/.test(p) ? p : '/');
 export function signInUrl(returnTo: string, issuer?: string): string {
   const at = issuer === undefined ? '' : `issuer=${encodeURIComponent(issuer)}&`;
   return `/auth/login?${at}return_to=${encodeURIComponent(localPath(returnTo))}`;
+}
+
+export function linkUrl(provider: string, returnTo: string): string {
+  return `/auth/link?issuer=${encodeURIComponent(provider)}&return_to=${encodeURIComponent(localPath(returnTo))}`;
 }
 
 export function stepUpUrl(returnTo: string): string {

@@ -28,3 +28,18 @@ export async function oneRow(page: Page): Promise<void> {
   });
   expect(rows, 'the question bar wrapped onto a second row').toBe(1);
 }
+
+/** Presses the question's armed button once it is armed. */
+export async function pressArmed(page: Page, arm = 'link-open'): Promise<void> {
+  const b = page.locator(`[data-arm="${arm}"]`);
+  await expect(b).toHaveAttribute('aria-disabled', 'false', { timeout: 10_000 });
+  await b.click();
+}
+
+/** The whole address is in view without a sideways scroll: wrapped, never cut at the side. */
+export async function addressWhole(page: Page): Promise<void> {
+  const a = page.getByTestId('link-address');
+  const m = await a.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, right: el.getBoundingClientRect().right, vw: document.documentElement.clientWidth }));
+  expect(m.sw, 'the address scrolls sideways').toBeLessThanOrEqual(m.cw);
+  expect(m.right, 'the address runs off the screen').toBeLessThanOrEqual(m.vw);
+}

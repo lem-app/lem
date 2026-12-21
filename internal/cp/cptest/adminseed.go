@@ -68,6 +68,8 @@ func SeedAdmin(t testing.TB, db *sql.DB, now time.Time) AdminSeed {
 		}
 		exec(`INSERT INTO users (id, issuer, subject, email, email_verified, display_name, status, created_at)
 			VALUES (?, ?, ?, ?, 1, ?, ?, ?)`, u, issuers[i], fmt.Sprintf("seed-subject-%d", i), email, name, status, created)
+		exec(`INSERT INTO user_identities (issuer, subject, user_id, email, email_verified, created_at)
+			VALUES (?, ?, ?, ?, 1, ?)`, issuers[i], fmt.Sprintf("seed-subject-%d", i), u, email, created)
 		exec(`INSERT INTO tenants (id, kind, name, personal_of, created_at) VALUES (?, 'personal', 'Personal', ?, ?)`, tn, u, created)
 		exec(`INSERT INTO memberships (tenant_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)`, tn, u, created)
 		for j := range 2 {

@@ -19,7 +19,8 @@ import { ReconnectLimiter } from '@/runtime/reconnect';
 import { clearOriginInFrame } from '@/session/signout';
 import { labelOrigin, originCore, prefixFor } from '@lem/runtime/lem-label.js';
 import { validate, WireError } from '@lem/runtime/lem-wire.js';
-import type { Landing } from './address';
+import type { AppPage } from '@/api/types';
+import { AT_KEY, encodeAt, splitTarget, type Landing } from './address';
 import { TabLimited, type TabApiLike } from './api';
 import { clearApp, clearOwed, clearPaid, endClears } from './clear';
 import type { TabConfig } from './config';
@@ -50,6 +51,10 @@ export interface ShellDeps {
   now?: () => number;
   clear?: typeof clearOriginInFrame;
   frameHost?: (kind: Kind, origin: string, title: string) => FrameHost;
+  // This tab's own: where an app tab keeps the #at it wrote, and its address.
+  tabStorage?: Storage | null;
+  hist?: Pick<History, 'replaceState'>;
+  loc?: Pick<Location, 'hash'>;
 }
 
 // The frame takes a raise only within PROGRAM_COPY.offerFor of its copy_ask (term.js), so an Allow
@@ -167,9 +172,11 @@ export function othersTypeIn(me: Pick<TabMeResponse, 'share_id'>, fact: TypistFa
   return marksOthers(me.share_id !== undefined, fact);
 }
 
-// Held to the wire schema here, as the frame will hold it.
-export function pathFits(me: TabMeResponse, path: string): boolean {
+// Held to the wire schema here, as the frame will hold it. target: path and query, then the
+// fragment.
+export function pathFits(me: TabMeResponse, target: string): boolean {
   if (me.kind !== 'app' || me.upstream === undefined) return false;
+  const { path, hash } = splitTarget(target);
   try {
     validate(SCHEMA, 'frame', 'init', {
       v: 1,
@@ -180,6 +187,7 @@ export function pathFits(me: TabMeResponse, path: string): boolean {
       resource_id: me.resource,
       upstream: { port: me.upstream.port, family: me.upstream.family },
       path,
+      ...(hash === undefined ? {} : { hash }),
     });
     return true;
   } catch (e) {
@@ -212,6 +220,8 @@ export class TabShell {
   private readonly listeners = new Set<() => void>();
   private readonly now: () => number;
   private path: string | null = null;
+  // The path is this tab's own #at: a reload in the same tab opens it without asking.
+  private restore = false;
   private starting = true;
   private kind: Kind | null = null;
   private interstitial: ((path: string | undefined) => void) | null = null;
@@ -328,6 +338,7 @@ export class TabShell {
         return await this.live();
       }
       this.path = l.kind === 'deep' ? l.path : null;
+      this.restore = l.kind === 'deep' && l.restore === true;
     } catch (e) {
       return this.fail(e);
     }
@@ -379,16 +390,21 @@ export class TabShell {
     this.me = me;
     document.title = `${resourceName(me)} · ${machineName(me)}`;
     homeScreenName(resourceName(me));
-    // An app's path only after the interstitial's click; a terminal takes none.
+    // An app's path only after the interstitial's click, or as this tab's own #at on a reload in
+    // it; a terminal takes none.
     let path: string | undefined;
     if (me.kind === 'app' && this.path !== null && pathFits(me, this.path)) {
-      const chosen = new Promise<string | undefined>((resolve) => {
-        this.interstitial = resolve;
-      });
-      this.set({ s: 'interstitial', path: this.path });
-      path = await chosen;
+      if (this.restore) path = this.path;
+      else {
+        const chosen = new Promise<string | undefined>((resolve) => {
+          this.interstitial = resolve;
+        });
+        this.set({ s: 'interstitial', path: this.path });
+        path = await chosen;
+      }
     }
     this.path = null;
+    this.restore = false;
     if (this.session.ended !== null) return;
     this.mount(me, origin, path, cur);
   }
@@ -451,6 +467,8 @@ export class TabShell {
     this.rearm = rearm;
     this.host = host;
     if (me.kind === 'terminal') host.agentOthers(othersTypeIn(me, this.fact));
+    if (me.kind === 'app') host.onAt = (page) => this.mirror(page);
+    const first = path === undefined ? undefined : splitTarget(path);
     this.conn = new ResourceConnection({
       cpOrigin: this.d.cfg.cpOrigin,
       build: this.d.cfg.build,
@@ -463,11 +481,52 @@ export class TabShell {
       host,
       limiter: new ReconnectLimiter(),
       ...(guest ? { guest: { shareId: me.share_id ?? '' } } : this.copy === null ? {} : { copy: this.copy }),
-      ...(path === undefined ? {} : { path }),
+      ...(first === undefined ? {} : { path: first.path }),
+      ...(first?.hash === undefined ? {} : { hash: first.hash }),
       ...(device === undefined ? {} : { device }),
     });
     this.starting = false;
     this.set({ s: 'live' });
+  }
+
+  // Where the app is, as its frame says: into this tab's address as #at, replacing the entry
+  // (history keeps the app's own entries), and into this tab's sessionStorage, which a reload in
+  // the same tab compares it with. App script can forge it: it names only a page of this app, which
+  // the app can open itself, and nothing is taken from it but this tab's own later restore, which
+  // holds it to the wire's rule again. Never the path or query: a reload asks the host for / alone.
+  private mirror(page: AppPage): void {
+    if (this.host === null || this.screen.s !== 'live') return;
+    if (page.path === '/' && page.hash === undefined) return this.clearAt();
+    const raw =
+      this.me === null || !pathFits(this.me, page.path + (page.hash ?? ''))
+        ? null
+        : encodeAt(page.path, page.hash);
+    if (raw === null) return;
+    const { hist, loc } = this.address();
+    if (loc !== null && hist !== null && loc.hash !== `#at=${raw}`)
+      hist.replaceState(null, '', `/#at=${raw}`);
+    try {
+      this.d.tabStorage?.setItem(AT_KEY, raw);
+    } catch {
+      // Not kept: a reload asks.
+    }
+  }
+
+  private address(): { hist: Pick<History, 'replaceState'> | null; loc: Pick<Location, 'hash'> | null } {
+    return {
+      hist: this.d.hist ?? (typeof history === 'undefined' ? null : history),
+      loc: this.d.loc ?? (typeof location === 'undefined' ? null : location),
+    };
+  }
+
+  private clearAt(): void {
+    const { hist, loc } = this.address();
+    if (loc !== null && hist !== null && loc.hash !== '') hist.replaceState(null, '', '/');
+    try {
+      this.d.tabStorage?.removeItem(AT_KEY);
+    } catch {
+      // Nothing kept.
+    }
   }
 
   get frame(): HTMLIFrameElement | null {
@@ -511,6 +570,7 @@ export class TabShell {
     this.recoverTimer = null;
     this.interstitial = null;
     this.rearm = null;
+    if (this.host !== null) this.host.onAt = null;
     this.host = null;
     this.conn?.close('signout');
     this.conn = null;
@@ -526,6 +586,8 @@ export class TabShell {
 
   private async ended(e: End): Promise<void> {
     this.teardown();
+    // Ended, removed or signed out: the page it names is no one's to open again here.
+    this.clearAt();
     try {
       const cur = await this.d.store.current();
       if (e.state === 'unknown' && cur !== null) await this.d.store.dropCurrent(cur.jkt);

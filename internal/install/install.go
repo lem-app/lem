@@ -24,6 +24,7 @@ type InstallOptions struct {
 	AcceptFormatChange bool
 	AllowDowngrade     bool
 	Force              bool
+	NoPlugin           bool
 }
 
 func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
@@ -177,6 +178,11 @@ func (in *Installer) Install(ctx context.Context, opt InstallOptions) error {
 		if off, err = s.enrollAndStart(opt, v, false); err != nil {
 			return err
 		}
+	}
+	// Only once the machine is enrolled and Lem runs: an install that stops short of that,
+	// declined, failed or waiting on a step, leaves Claude's settings as they were.
+	if !opt.NoPlugin {
+		in.addAgentPlugin()
 	}
 	s.forgetLegacyOn()
 	if !off {
