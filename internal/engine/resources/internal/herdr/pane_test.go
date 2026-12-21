@@ -21,16 +21,33 @@ import (
 	"time"
 )
 
-// inPane starts a process that leads a session of its own, as a pane's shell does, with env.
+// inPane starts a process that leads a session of its own, as a pane's shell does, with env, and
+// returns once it runs its program. Start returns as soon as exec lets go of the parent, before the
+// kernel has laid out the new program's environment: read then, /proc/<pid>/environ is empty. The
+// process echoing a line back is past that.
 func inPane(t *testing.T, env ...string) int {
 	t.Helper()
-	cmd := exec.Command("sleep", "60")
+	cmd := exec.Command("cat")
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Skip("cannot start a process:", err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if _, err := in.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+		t.Fatal("the process did not start its program:", err)
+	}
 	return cmd.Process.Pid
 }
 
