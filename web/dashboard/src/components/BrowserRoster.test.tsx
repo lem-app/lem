@@ -205,3 +205,18 @@ describe('the roster banner', () => {
     await waitFor(() => expect(signOut).toHaveBeenCalled());
   });
 });
+
+describe('names a member wrote', () => {
+  it('render isolated, and one with format characters is no name at all', async () => {
+    const { a, b } = await account();
+    await a.addBrowser(await newPub(), await newBox(), 'متصفح العمل');
+    await a.addBrowser(await newPub(), await newBox(), 'Laptop\u202eevil');
+    expect(await b.sync()).toBe('ok');
+    withLem(b, <RosterBanner />);
+    const notices = await screen.findByTestId('roster-notices');
+    const isolated = [...notices.querySelectorAll('bdi')].map((x) => x.textContent);
+    expect(isolated).toContain('متصفح العمل');
+    expect(notices.textContent).not.toContain('\u202e');
+    expect(notices.textContent).not.toContain('Laptop');
+  });
+});

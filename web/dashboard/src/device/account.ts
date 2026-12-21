@@ -8,7 +8,7 @@
 // it, and signed with the entry so that nobody can change it.
 
 import { bytesEqual } from '@lem/runtime/lem-protocol.js';
-import { ascii, concat, sha256, u32 } from './codec';
+import { ascii, concat, isNameText, sha256, u32 } from './codec';
 import { parseEntry, type RosterDevice, type RosterEntry } from './roster';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
@@ -100,12 +100,30 @@ export interface Note {
   at: number;
 }
 
+// Every note's plaintext is this long, padded with spaces, which JSON reads past: the control
+// plane stores the sealed note and would otherwise learn the length of each name.
+export const NOTE_PLAIN_BYTES = 256;
+
+// A name that is not one a browser shows is left out, and so is one that would not fit.
 export async function sealNote(a: Uint8Array, root: Uint8Array, seq: number, n: Note): Promise<Uint8Array> {
+  const named = n.name !== undefined && isNameText(n.name);
+  let text = enc.encode(JSON.stringify(named ? n : { at: n.at }));
+  if (text.length > NOTE_PLAIN_BYTES) text = enc.encode(JSON.stringify({ at: n.at }));
+  return sealNoteText(a, root, seq, text);
+}
+
+// The plaintext as given, padded: sealNote's checks are the writer's, and a reader checks again.
+export async function sealNoteText(
+  a: Uint8Array,
+  root: Uint8Array,
+  seq: number,
+  text: Uint8Array,
+): Promise<Uint8Array> {
+  const plain = new Uint8Array(Math.max(NOTE_PLAIN_BYTES, text.length)).fill(0x20);
+  plain.set(text);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await noteKey(a, root, seq, 'encrypt');
-  const ct = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(n))),
-  );
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
   return concat([iv, ct]);
 }
 
@@ -127,7 +145,9 @@ export async function openNote(
     if (typeof v !== 'object' || v === null) return null;
     const o = v as Record<string, unknown>;
     if (typeof o.at !== 'number' || !Number.isFinite(o.at)) return null;
-    const name = typeof o.name === 'string' && o.name.length <= 64 ? o.name : undefined;
+    // A member's word, but checked as every name is: bounded, and no format characters that
+    // would make it read as another.
+    const name = typeof o.name === 'string' && isNameText(o.name) ? o.name : undefined;
     return { at: o.at, ...(name === undefined ? {} : { name }) };
   } catch {
     return null;

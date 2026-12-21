@@ -422,7 +422,13 @@ describe("ResourceConnection: the machine's roster on the offer", () => {
     const chain = await rc(s);
     const genuine = await hostOffer(base, { rc: signed === undefined ? chain : await signed(s) });
     s.signal(base.cid, { type: 'connection.offer', cid: base.cid, ...genuine, rc: chain });
-    await flush();
+    // Judging the machine's roster is crypto work of its own length: the offer reaches the frame,
+    // or the attempt ends, before the frame answers.
+    await vi.waitFor(() => {
+      const st = s.conn.snapshot.status;
+      if (!s.posted.some((m) => m.t === 'offer') && st !== 'failed' && st !== 'identity_failed')
+        throw new Error('not yet');
+    });
     s.frame({ v: 1, t: 'answer', cid: base.cid, sdp: sdpWith(FP) });
     await flush();
     return s;

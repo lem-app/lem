@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { encodeBase64Url } from '@lem/runtime/lem-protocol.js';
 import { describe, expect, it } from 'vitest';
-import { accountKeys, openBox, openNote, sealBox, sealNote } from './account';
+import { accountKeys, NOTE_PLAIN_BYTES, openBox, openNote, sealBox, sealNote, sealNoteText } from './account';
 import {
   chainEndsAt,
   entryJson,
@@ -216,6 +216,26 @@ describe('roster: remove, checkpoint, machine and the account key, as the engine
     const n = await sealNote(k, root, 7, { name: 'Pixel', at: 1 });
     expect(await openNote(k, root, 7, n)).toEqual({ name: 'Pixel', at: 1 });
     expect(await openNote(k, root, 8, n)).toBeNull();
+  });
+
+  it('notes are one size whatever the name, and a name with format characters or over 64 bytes is not one', async () => {
+    const k = fromHex(key(0));
+    const sizes = new Set<number>();
+    for (const name of [undefined, 'a', 'Safari on iPhone', 'x'.repeat(64), '"\\'.repeat(21)]) {
+      const n = await sealNote(k, root, 3, { ...(name === undefined ? {} : { name }), at: 1766300000000 });
+      sizes.add(n.length);
+      expect(await openNote(k, root, 3, n)).toEqual({
+        ...(name === undefined ? {} : { name }),
+        at: 1766300000000,
+      });
+    }
+    expect([...sizes]).toEqual([12 + NOTE_PLAIN_BYTES + 16]);
+    // Sealed by a member that does not check: read as no name.
+    for (const name of ['Pixel\u202e', 'y'.repeat(65), 'Zero\u200bwidth']) {
+      const text = new TextEncoder().encode(JSON.stringify({ name, at: 1 }));
+      expect(await openNote(k, root, 3, await sealNoteText(k, root, 3, text))).toEqual({ at: 1 });
+      expect(await openNote(k, root, 3, await sealNote(k, root, 3, { name, at: 1 }))).toEqual({ at: 1 });
+    }
   });
 
   it('trimmed and read after a head: what a holder keeps and sends', () => {

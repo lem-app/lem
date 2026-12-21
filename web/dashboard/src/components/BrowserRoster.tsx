@@ -137,7 +137,7 @@ function MachineStatus({ m, waiting }: { m: MachineConfirmation; waiting: boolea
       className="flex min-w-0 items-center justify-between gap-3 py-2 text-sm"
       data-testid="removal-machine"
     >
-      <span className="min-w-0 truncate font-medium">{m.hostname}</span>
+      <bdi className="min-w-0 truncate font-medium">{m.hostname}</bdi>
       <span
         className={cn('flex shrink-0 items-center gap-1.5 text-xs', tone)}
         data-testid="removal-machine-status"
@@ -177,7 +177,13 @@ export function RemovalPending({ device }: { device: Device }) {
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">
         <p className="font-medium break-words">
-          {ROSTER_COPY.pending} {left.map((m) => m.hostname).join(', ')}
+          {ROSTER_COPY.pending}{' '}
+          {left.map((m, i) => (
+            <span key={m.machineId}>
+              {i > 0 && ', '}
+              <bdi>{m.hostname}</bdi>
+            </span>
+          ))}
         </p>
         <p className="text-xs text-muted-foreground">{ROSTER_COPY.pendingBody}</p>
         <OtherRoster machines={left} />
@@ -209,7 +215,7 @@ function OtherRoster({ machines }: { machines: MachineConfirmation[] }) {
     <ul className="flex flex-col gap-1 text-xs text-destructive" data-testid="removal-other">
       {other.map((m) => (
         <li key={m.machineId} className="break-words">
-          <span className="font-medium">{m.hostname}</span> {ROSTER_COPY.otherBody}
+          <bdi className="font-medium">{m.hostname}</bdi> {ROSTER_COPY.otherBody}
         </li>
       ))}
     </ul>
@@ -223,7 +229,12 @@ function Added({ b }: { b: BrowserRow }) {
   return (
     <>
       {' · '}Added {since(b.addedAt)}
-      {b.addedBy !== null && <> by {b.addedBy}</>}
+      {b.addedBy !== null && (
+        <>
+          {' '}
+          by <bdi>{b.addedBy}</bdi>
+        </>
+      )}
     </>
   );
 }
@@ -264,9 +275,9 @@ export function BrowserList({ device }: { device: Device }) {
               </span>
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="font-medium break-words" data-testid="browser-name">
+                  <bdi className="font-medium break-words" data-testid="browser-name">
                     {name}
-                  </span>
+                  </bdi>
                   {b.me && <Badge variant="success">{ROSTER_COPY.thisBrowser}</Badge>}
                 </span>
                 <span className="text-xs text-muted-foreground">
@@ -365,7 +376,9 @@ export function RemoveBrowserDialog({
     return (
       <Dialog open role="alertdialog" size="sm" onOpenChange={(o) => !o && onClose()}>
         <DialogHeader>
-          <DialogTitle>{name} removed</DialogTitle>
+          <DialogTitle>
+            <bdi>{name}</bdi> removed
+          </DialogTitle>
         </DialogHeader>
         <DialogBody>
           <DialogDescription className="text-foreground">{ROSTER_COPY.removing}</DialogDescription>
@@ -388,7 +401,9 @@ export function RemoveBrowserDialog({
   return (
     <Dialog open role="alertdialog" size="sm" onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogHeader>
-        <DialogTitle>Remove {name}</DialogTitle>
+        <DialogTitle>
+          Remove <bdi>{name}</bdi>
+        </DialogTitle>
       </DialogHeader>
       <DialogBody>
         <DialogDescription className="text-foreground">{ROSTER_COPY.removeBody}</DialogDescription>
@@ -521,13 +536,32 @@ export function ForgetBrowserDialog({
   );
 }
 
-export function noticeLine(n: RosterNotice): string {
+// Each name is isolated: a member names browsers and machines, and a name written right to left
+// must not reorder the words around it.
+export function NoticeLine({ n }: { n: RosterNotice }) {
   const at = n.at === null ? '' : ` ${since(n.at)}`;
-  if (n.op === 'machine') return `${n.by} added the machine ${n.name ?? n.subject}${at}.`;
-  const who = n.name === null ? n.subject : `${n.name} (${n.subject})`;
-  return n.op === 'add'
-    ? `${n.by} added the browser ${who}${at}.`
-    : `${n.by} removed the browser ${who}${at}.`;
+  const by = <bdi>{n.by}</bdi>;
+  if (n.op === 'machine')
+    return (
+      <>
+        {by} added the machine <bdi>{n.name ?? n.subject}</bdi>
+        {at}.
+      </>
+    );
+  const who =
+    n.name === null ? (
+      <bdi>{n.subject}</bdi>
+    ) : (
+      <>
+        <bdi>{n.name}</bdi> ({n.subject})
+      </>
+    );
+  return (
+    <>
+      {by} {n.op === 'add' ? 'added' : 'removed'} the browser {who}
+      {at}.
+    </>
+  );
 }
 
 // Above every page: what another browser of the account changed since this one last looked, and
@@ -605,7 +639,9 @@ export function RosterBanner() {
               }
             >
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <p className="min-w-48 flex-1">{noticeLine(n)}</p>
+                <p className="min-w-48 flex-1">
+                  <NoticeLine n={n} />
+                </p>
                 <div className="flex shrink-0 gap-1.5">
                   {n.removable && (
                     <Button size="xs" variant="destructive-outline" onClick={() => setRemoving(n)}>

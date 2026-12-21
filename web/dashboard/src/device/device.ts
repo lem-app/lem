@@ -66,8 +66,9 @@ export interface Identity {
   // The box key the account key is sealed to.
   box: CryptoKeyPair;
   boxPub: Uint8Array;
-  // Notices of entries up to this sequence were seen here.
+  // Notices of entries up to this sequence were seen here, and those in seen after it.
   ack: number;
+  seen: ReadonlySet<number>;
   dk: Uint8Array;
   root: Uint8Array;
   seq: number;
@@ -237,6 +238,7 @@ async function loaded(s: StoredIdentity & { box: CryptoKeyPair }): Promise<Ident
     box: s.box,
     boxPub: await boxPublic(s.box),
     ack: s.ack ?? s.seq,
+    seen: new Set(s.seen ?? []),
     dk,
     root: s.root,
     seq: s.seq,
@@ -887,7 +889,7 @@ export class Device implements ConnectionDevice {
       const dk = dev === undefined ? null : await sha256(dev.sig);
       if (e.op === 'add' && dk !== null && note?.name !== undefined)
         names.set(encodeBase64Url(dk), note.name);
-      if (e.seq <= id.ack || bytesEqual(e.by, id.dk) || e.op === 'checkpoint') continue;
+      if (e.seq <= id.ack || id.seen.has(e.seq) || bytesEqual(e.by, id.dk) || e.op === 'checkpoint') continue;
       const by = names.get(encodeBase64Url(e.by)) ?? keyFingerprint(e.by);
       if (e.op === 'machine' && e.machine !== undefined) {
         out.push({
@@ -915,9 +917,9 @@ export class Device implements ConnectionDevice {
     return out;
   }
 
-  // The notices up to seq were seen.
+  // The notice of the entry at seq was seen; those before it stay until each is.
   async acknowledge(seq: number): Promise<void> {
-    await this.store.acknowledge(this.userId, seq);
+    await this.store.see(this.userId, seq);
     const s = await this.store.identity(this.userId);
     if (s !== null) await this.remember({ ...s, suffix: (await this.identity()).suffix });
   }

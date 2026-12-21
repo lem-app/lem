@@ -583,7 +583,14 @@ describe('Device: the account roster between browsers', () => {
     expect(typeof n[0]?.at).toBe('number');
     // The machine a member pinned is pinned here: the member's signed word.
     expect(await b.pin('m_9')).toEqual({ pub: mpub, key_version: 1, hostname: 'workstation' });
+    // Seeing the later notice leaves the earlier one in view: each is seen by itself.
     await b.acknowledge(must(n.at(-1)).seq);
+    expect((await b.notices()).map((x) => x.op)).toEqual(['add']);
+    // And so it stays in another tab, from what is stored.
+    expect(
+      (await new Device('u_1', b['store'], { suffix: 'u.lem.test', locks: null }).notices()).map((x) => x.op),
+    ).toEqual(['add']);
+    await b.acknowledge(must(n[0]).seq);
     expect(await b.notices()).toEqual([]);
     // The browsers, this one first, each with who added it.
     const rows = await b.browsers();
@@ -717,4 +724,21 @@ describe('Device: the account roster is judged from this browser own chain', () 
       }
     });
   }
+
+  it('70 entries after a removal, its entry trimmed away, a machine not reached since still shows as unconfirmed', async () => {
+    const { a, bid } = await account();
+    const pin = (n: number) => ({
+      pub: encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+      key_version: 1,
+      hostname: `h${n}`,
+    });
+    await a.pinMachine('m_0', pin(0));
+    await a.removeBrowser(bid.dk);
+    for (let i = 1; i <= 70; i++) await a.pinMachine(`m_${i}`, pin(i));
+    const id = await a.current();
+    expect(id.entries.some((t) => parseEntry(t).op === 'remove')).toBe(false);
+    const st = must(await a.removal());
+    expect(st.fingerprint).toBeNull();
+    expect(st.machines.find((m) => m.machineId === 'm_0')).toMatchObject({ confirmed: false, other: false });
+  });
 });

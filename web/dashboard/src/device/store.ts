@@ -25,6 +25,8 @@ export interface StoredIdentity extends StoredChain {
   box?: CryptoKeyPair;
   // The highest roster sequence whose notices the person has seen here.
   ack?: number;
+  // Notices after ack seen one by one: seeing a later one hides none before it.
+  seen?: number[];
   // The origin suffix every frame and tab origin of this browser is made under, pinned with the
   // key: the page states its suffix as data its server put there, so the suffix the key was made
   // with, or the one a browser that added this one sealed to it, is the one believed. Empty when a
@@ -67,6 +69,8 @@ export interface DeviceStore {
   addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean>;
   // Raises the seen mark; never lowers it.
   acknowledge(userId: string, seq: number): Promise<void>;
+  // Marks one notice seen, and no other.
+  see(userId: string, seq: number): Promise<void>;
   // This browser's key, roster and pins for the user: gone, as a browser never set up.
   forget(userId: string): Promise<void>;
 }
@@ -78,8 +82,16 @@ function withChain(had: StoredIdentity, to: StoredChain): StoredIdentity {
     suffix: had.suffix,
     ...(had.box === undefined ? {} : { box: had.box }),
     ...(had.ack === undefined ? {} : { ack: had.ack }),
+    ...(had.seen === undefined ? {} : { seen: had.seen }),
     ...copyChain(to),
   };
+}
+
+// The seen list with seq in it: only what is after the mark, and no more than a chain holds.
+function withSeen(had: StoredIdentity, seq: number): number[] {
+  const ack = had.ack ?? -1;
+  const out = [...new Set([...(had.seen ?? []), seq])].filter((n) => n > ack).sort((x, y) => x - y);
+  return out.slice(-64);
 }
 
 export class MemoryDeviceStore implements DeviceStore {
@@ -104,6 +116,11 @@ export class MemoryDeviceStore implements DeviceStore {
   acknowledge(userId: string, seq: number): Promise<void> {
     const had = this.ids.get(userId);
     if (had !== undefined && (had.ack ?? -1) < seq) this.ids.set(userId, { ...had, ack: seq });
+    return Promise.resolve();
+  }
+  see(userId: string, seq: number): Promise<void> {
+    const had = this.ids.get(userId);
+    if (had !== undefined) this.ids.set(userId, { ...had, seen: withSeen(had, seq) });
     return Promise.resolve();
   }
   forget(userId: string): Promise<void> {
@@ -218,6 +235,15 @@ export class IdbDeviceStore implements DeviceStore {
     const s = tx.objectStore(IDENTITY);
     const had = current((await req(s.get(userId))) as StoredIdentity | OneEntryIdentity | undefined);
     if (had !== null && (had.ack ?? -1) < seq) s.put({ ...had, ack: seq }, userId);
+    await done(tx);
+  }
+
+  async see(userId: string, seq: number): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(IDENTITY, 'readwrite');
+    const s = tx.objectStore(IDENTITY);
+    const had = current((await req(s.get(userId))) as StoredIdentity | OneEntryIdentity | undefined);
+    if (had !== null) s.put({ ...had, seen: withSeen(had, seq) }, userId);
     await done(tx);
   }
 
