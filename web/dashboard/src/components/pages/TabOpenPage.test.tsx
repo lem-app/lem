@@ -722,7 +722,11 @@ describe("/tab/<label>: the browser's grant to the owner's own tab", () => {
     expect(createTab).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
     await act(() => device.setPin(ALPHA.machine_id, { pub: MACHINE_PUB, key_version: 2, hostname: 'alpha' }));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)));
+    // The grant is signed and sealed by real WebCrypto, on the real event loop: waited for on the
+    // real clock, where waitFor's would run out after twenty fake ticks on a loaded runner.
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith(GRANTED, expect.any(Function)), {
+      timeout: 10_000,
+    });
     expect(createTab).toHaveBeenCalledTimes(1);
   });
 
