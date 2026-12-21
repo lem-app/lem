@@ -78,3 +78,26 @@ func TestConnectionNeedsAnEngineThatTakesTheProof(t *testing.T) {
 		t.Fatalf("a connection to an engine below the proof's version: %d %s", r.Status, r.Body)
 	}
 }
+
+// The account's stored roster goes with each connection request, as stored: the machine then
+// holds a removal before it judges the removed browser's proof.
+func TestRequestCarriesTheStoredRoster(t *testing.T) {
+	parallel(t)
+	w := setup(t)
+	sig := w.b.Signal()
+	open := func() wire.ConnectionRequest {
+		cr := cptest.Body[wire.ConnectionCreateResponse](t, w.b.Connections(w.m.ID, trm, "auto"), "connection.create.response")
+		sig.Send(&wire.ConnectionOpen{Envelope: cptest.Env(), CID: cr.CID})
+		return *cptest.Expect[wire.ConnectionRequest](t, w.ctl, wait)
+	}
+	if req := open(); req.RC != nil {
+		t.Fatalf("nothing stored, yet the request carries %q", req.RC)
+	}
+	stored := []string{`{"seq":0}`, `{"seq":1,  "spaced":"as signed"}`}
+	if r := w.b.Do(http.MethodPut, "/v1/roster", map[string]any{"version": 0, "entries": stored}); r.Status != http.StatusOK {
+		t.Fatalf("store: %d %s", r.Status, r.Body)
+	}
+	if req := open(); !slices.Equal(req.RC, stored) {
+		t.Fatalf("the request carries %q", req.RC)
+	}
+}

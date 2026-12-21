@@ -1312,10 +1312,23 @@ func (h *harness) sent(cid string) []string {
 }
 
 func (h *harness) request(cid, permit, transport string, ice []wire.ICEServer) {
+	h.requestWith(cid, permit, transport, ice, nil)
+}
+
+// rc: the account's roster as the control plane would send it with the request.
+func (h *harness) requestWith(cid, permit, transport string, ice []wire.ICEServer, rc []protocol.RosterEntry) {
 	if ice == nil {
 		ice = []wire.ICEServer{}
 	}
-	h.session().send(&wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: transport, ICEServers: ice})
+	m := &wire.ConnectionRequest{Envelope: env(), CID: cid, Permit: permit, Transport: transport, ICEServers: ice}
+	for _, e := range rc {
+		raw, err := json.Marshal(e)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		m.RC = append(m.RC, string(raw))
+	}
+	h.session().send(m)
 }
 
 type browserOpts struct {
@@ -1340,6 +1353,7 @@ type browserOpts struct {
 	head            *protocol.RosterHead         // signs under this head instead of the device's own
 	tab             *devicetest.Device           // a resource's own tab: it signs, with the device's delegation
 	delegMut        func(*protocol.DelegationMessage)
+	requestRC       []protocol.RosterEntry // the roster the control plane sends with the request
 }
 
 type browser struct {
@@ -1433,7 +1447,7 @@ func (h *harness) newBrowser(o browserOpts) *browser {
 	if h.turnURL != "" && ice == nil {
 		ice = []wire.ICEServer{{URLs: []string{h.turnURL}, Username: "lem", Credential: "lempass"}}
 	}
-	h.request(b.cid, b.permit, o.transport, ice)
+	h.requestWith(b.cid, b.permit, o.transport, ice, o.requestRC)
 	return b
 }
 

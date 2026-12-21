@@ -499,3 +499,55 @@ func TestOwnTabDelegationIsForOneResource(t *testing.T) {
 		})
 	}
 }
+
+// A browser removed from the account is refused at the next connection request that carries the
+// roster stored with the control plane, before its proof is looked at; a request carrying an
+// older roster, or none, takes nothing back.
+func TestRemovedBrowserRefusedOnTheStoredRoster(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	h.establish(browserOpts{res: trmA, device: second})
+	older := append([]protocol.RosterEntry(nil), h.dev.Chain...)
+	h.dev.Remove(second)
+
+	// The removed browser, its request carrying the older roster: still admitted, as the machine
+	// has heard of no removal.
+	h.establish(browserOpts{res: trmA, device: second, requestRC: older})
+	// The stored roster with the removal comes with the next request: refused.
+	b := h.newBrowser(browserOpts{res: trmA, device: second, requestRC: h.dev.Chain})
+	h.refusedForDevice(b)
+	if head, _ := h.engine.roster.RosterHead(); head.Seq != 2 || len(head.Members) != 1 {
+		t.Fatalf("the machine holds %+v", head)
+	}
+	// Then the older roster again, or none: still refused.
+	for _, rc := range [][]protocol.RosterEntry{older, nil} {
+		b := h.newBrowser(browserOpts{res: trmA, device: second, requestRC: rc})
+		h.refusedForDevice(b)
+	}
+	tr, err := h.dir.LoadTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head, _ := tr.Head(); head.Seq != 2 {
+		t.Fatalf("the roster on disk is at %d", head.Seq)
+	}
+	// The browser that removed it connects as before.
+	h.establish(browserOpts{res: trmA})
+}
+
+// The removed browser's open connection ends as soon as the machine learns of the removal, from
+// a current browser's proof.
+func TestRemovalEndsAnOpenConnection(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOpts{})
+	second := devicetest.NewKey()
+	h.dev.Add(second)
+	b := h.establish(browserOpts{res: trmA, device: second})
+	h.dev.Remove(second)
+	h.establish(browserOpts{res: trmB})
+	if got := h.waitClosed(b.cid); !strings.HasPrefix(got, "closed:") {
+		t.Fatalf("the removed browser's connection: %s", got)
+	}
+}
