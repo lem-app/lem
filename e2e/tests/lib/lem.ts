@@ -510,6 +510,9 @@ export async function connectApp(page: Page, machine: string, name = uniq('app')
   await page.getByRole('main').getByRole('button', { name: 'Connect app', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Connect an app' });
   await expect(dialog.getByLabel('Run on')).toHaveValue(machine);
+  // The machine's list of what it serves grows the dialog when it comes, and moves its button: a
+  // click aimed before that lands beside it.
+  await expect(dialog.getByText('Looking…')).toHaveCount(0, { timeout: 30_000 });
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByLabel('Loopback port').fill(String(port));
   await dialog.getByRole('button', { name: 'Connect and open' }).click();

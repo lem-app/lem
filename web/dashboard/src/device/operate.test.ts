@@ -74,11 +74,10 @@ describe('operation vectors (protocol/device-v1-vectors.json, operation)', () =>
   it("the browser's own proof verifies under its key, a new counter each time", async () => {
     const { device } = await vectorDevice();
     const rqh = await requestHash(request);
-    const before = Date.now();
     const one = await device.proveOperation(b, rqh);
     const two = await device.proveOperation(b, rqh);
-    expect(two.ctr).toBeGreaterThan(one.ctr);
-    expect(one.ctr, 'never below the clock').toBeGreaterThanOrEqual(before);
+    // A count from one, nothing of this browser's clock.
+    expect([one.ctr, two.ctr]).toEqual([1, 2]);
     expect(one.rc).toBeUndefined();
     const key = await crypto.subtle.importKey(
       'raw',

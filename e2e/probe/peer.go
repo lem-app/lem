@@ -730,8 +730,7 @@ func PinSecret(machineID string, km protocol.MachineSecret) {
 }
 
 // The probe's operation counter, shared by every user's key: never below the clock in
-// milliseconds, as the dashboard's, since the run's browser contexts hold the same keys and take
-// their own.
+// milliseconds, where the run's seeded browser contexts, which hold the same keys, start theirs.
 var (
 	ctrMu   sync.Mutex
 	lastCtr uint64

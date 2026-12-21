@@ -15,6 +15,7 @@ import {
   runOperation,
   terminalCreate,
   terminalStop,
+  type OperationDevice,
   type Operator,
 } from './operations';
 import type { OperationResult, Signaling } from './signaling';
@@ -210,6 +211,25 @@ describe('runOperation', () => {
 // The CP keeps no result, so a lost one is recovered by resending the same bytes under the
 // same key; the engine answers from its operation log.
 describe('runOperation: a lost result', () => {
+  it('a seal or a proof that never ends: the person hears within the deadline, and nothing is sent', async () => {
+    const h = await harness(() => ['succeeded']);
+    const never = new Promise<never>(() => {});
+    const d = h.op.device;
+    if (d === null) throw new Error('no device');
+    const stuck = (o: Partial<OperationDevice>): Operator => ({
+      cpOrigin: h.op.cpOrigin,
+      device: { pin: (id) => d.pin(id), proveOperation: (b, r) => d.proveOperation(b, r), ...o },
+    });
+    for (const op of [stuck({ pin: () => never }), stuck({ proveOperation: () => never })]) {
+      const t0 = Date.now();
+      await expect(
+        runOperation(h.api, h.signaling, op, 'm_1', terminalCreate('m_1', 'x'), undefined, short),
+      ).rejects.toThrow(OPERATION_TEXT.noAnswer);
+      expect(Date.now() - t0).toBeLessThan(2_000);
+    }
+    expect(h.bodies).toHaveLength(0);
+  });
+
   it('the socket reopens before the final result: the same bytes go again, and their answer is the outcome', async () => {
     const h = await harness((_doc, n) => (n === 0 ? ['running'] : ['succeeded']));
     const seen: string[] = [];

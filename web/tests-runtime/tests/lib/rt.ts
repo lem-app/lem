@@ -58,6 +58,8 @@ export interface CpState {
   renames: { machine: string; resource?: string; from: string; to: string }[];
   /** machine.update requests that reached the machine. */
   updates: { machine: string; version: string }[];
+  /** Every operation the fake machine opened, with the counter its proof carried. */
+  operations: { machine: string; doc: { key: string; kind: string }; ctr: number }[];
 }
 
 export async function cpState(): Promise<CpState> {

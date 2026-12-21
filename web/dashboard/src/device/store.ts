@@ -63,9 +63,9 @@ export interface DeviceStore {
   // Stores the pin only where this machine has none: false, and nothing written, otherwise.
   addPin(userId: string, machineId: string, pin: MachinePin): Promise<boolean>;
   // The next of this browser's operation counters for the machine: each value is handed out once,
-  // across tabs too, and never again, since the machine refuses one it took. at least: the value
-  // is never below it.
-  takeCounter(userId: string, machineId: string, atLeast?: number): Promise<number>;
+  // across tabs too, and never again, since the machine refuses one it took. A plain count, so the
+  // control plane that relays it learns nothing but how many operations went before.
+  takeCounter(userId: string, machineId: string): Promise<number>;
 }
 
 export class MemoryDeviceStore implements DeviceStore {
@@ -101,9 +101,9 @@ export class MemoryDeviceStore implements DeviceStore {
     if (this.pinned.get(userId)?.has(machineId) === true) return Promise.resolve(false);
     return this.setPin(userId, machineId, pin).then(() => true);
   }
-  takeCounter(userId: string, machineId: string, atLeast = 0): Promise<number> {
+  takeCounter(userId: string, machineId: string): Promise<number> {
     const k = `${userId}\n${machineId}`;
-    const n = Math.max((this.counters.get(k) ?? 0) + 1, atLeast);
+    const n = (this.counters.get(k) ?? 0) + 1;
     this.counters.set(k, n);
     return Promise.resolve(n);
   }
@@ -237,14 +237,15 @@ export class IdbDeviceStore implements DeviceStore {
     return had === undefined;
   }
 
-  // One readwrite transaction: two tabs taking at once get two values.
-  async takeCounter(userId: string, machineId: string, atLeast = 0): Promise<number> {
+  // One readwrite transaction: IndexedDB runs those over one store one at a time, across tabs and
+  // workers of the origin, so two taking at once get two values.
+  async takeCounter(userId: string, machineId: string): Promise<number> {
     const db = await this.open();
     const tx = db.transaction(COUNTERS, 'readwrite');
     const s = tx.objectStore(COUNTERS);
     const k = [userId, machineId];
     const had = (await req(s.get(k))) as number | undefined;
-    const n = Math.max((had ?? 0) + 1, atLeast);
+    const n = (had ?? 0) + 1;
     s.put(n, k);
     await done(tx);
     return n;

@@ -131,9 +131,9 @@ export async function runOperation(
   const maybe = operator.device;
   if (maybe === null) throw new Error(OPERATION_TEXT.unlinked);
   const device: OperationDevice = maybe;
-  const sealed = await sealFor(device, operator.cpOrigin, machineId, doc);
-  if (signal?.aborted) throw new Error('the operation was cancelled');
   return new Promise<OperationOutcome>((resolve, reject) => {
+    // Set before anything is awaited: whatever holds the operation up, sealing it included, the
+    // person hears of it by then.
     let done = false;
     let open = false;
     let sending = false;
@@ -144,6 +144,7 @@ export async function runOperation(
     let soon: ReturnType<typeof setTimeout> | undefined;
     const offs: (() => void)[] = [];
     let answers: Promise<void> = Promise.resolve();
+    let sealed: Sealed | null = null;
     const deadline = setTimeout(
       () => finish(() => reject(new Error(OPERATION_TEXT.noAnswer))),
       timing.timeoutMs,
@@ -166,13 +167,15 @@ export async function runOperation(
       }, quietMs);
     }
     async function post(): Promise<void> {
+      const s = sealed;
+      if (s === null) return;
       lastPost = Date.now();
-      const proof = await device.proveOperation(sealed.b, sealed.rqh);
+      const proof = await device.proveOperation(s.b, s.rqh);
       if (done) return;
       const { key } = await api.createOperation({
         machine_id: machineId,
         key: doc.key,
-        request: sealed.request,
+        request: s.request,
         ...proof,
       });
       if (key !== doc.key) throw new Error('the control plane answered for another key');
@@ -223,47 +226,56 @@ export async function runOperation(
       signal.addEventListener('abort', abort);
       offs.push(() => signal.removeEventListener('abort', abort));
     }
-    offs.push(
-      signaling.onOperation(doc.key, (m) => {
-        if (m.machine_id !== machineId || done) return;
-        // One at a time, in the order they came: opening takes a moment.
-        answers = answers
-          .then(() => openAnswer(sealed, doc.key, m))
-          .then((r) => {
-            if (r === null || done) return;
-            onProgress?.(r.state);
-            if (r.state === 'succeeded')
-              finish(() =>
-                resolve({
-                  ok: true,
-                  ...(r.target === undefined ? {} : { target: r.target }),
-                  ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
-                }),
-              );
-            else if (r.state === 'failed') finish(() => resolve({ ok: false, error: r.error ?? REFUSED }));
-            else if (!sending) wait();
-          });
-      }),
-      signaling.onOpen(resend),
+    function begin(s: Sealed): void {
+      sealed = s;
+      offs.push(
+        signaling.onOperation(doc.key, (m) => {
+          if (m.machine_id !== machineId || done) return;
+          // One at a time, in the order they came: opening takes a moment.
+          answers = answers
+            .then(() => openAnswer(s, doc.key, m))
+            .then((r) => {
+              if (r === null || done) return;
+              onProgress?.(r.state);
+              if (r.state === 'succeeded')
+                finish(() =>
+                  resolve({
+                    ok: true,
+                    ...(r.target === undefined ? {} : { target: r.target }),
+                    ...(r.discovery === undefined ? {} : { discovery: r.discovery }),
+                  }),
+                );
+              else if (r.state === 'failed') finish(() => resolve({ ok: false, error: r.error ?? REFUSED }));
+              else if (!sending) wait();
+            });
+        }),
+        signaling.onOpen(resend),
+      );
+      // Waits for an open socket: a result routed before one is open goes nowhere.
+      sending = true;
+      signaling
+        .ready()
+        .then(() => {
+          open = true;
+          return post();
+        })
+        .then(sent, (e: unknown) => {
+          if (
+            e instanceof ProblemError &&
+            (e.problem.code === 'engine_outdated' || e.problem.code === 'page_outdated')
+          ) {
+            void refused(e);
+            return;
+          }
+          finish(() => reject(e instanceof Error ? e : new Error(String(e))));
+        });
+    }
+    sealFor(device, operator.cpOrigin, machineId, doc).then(
+      (s) => {
+        if (!done) begin(s);
+      },
+      (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))),
     );
-    // Waits for an open socket: a result routed before one is open goes nowhere.
-    sending = true;
-    signaling
-      .ready()
-      .then(() => {
-        open = true;
-        return post();
-      })
-      .then(sent, (e: unknown) => {
-        if (
-          e instanceof ProblemError &&
-          (e.problem.code === 'engine_outdated' || e.problem.code === 'page_outdated')
-        ) {
-          void refused(e);
-          return;
-        }
-        finish(() => reject(e instanceof Error ? e : new Error(String(e))));
-      });
   });
 }
 

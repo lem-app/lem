@@ -239,16 +239,14 @@ export class Device implements ConnectionDevice {
   constructor(
     readonly userId: string,
     private readonly store: DeviceStore,
-    opts: { suffix: string; locks?: Locks | null; name?: string; clock?: () => number },
+    opts: { suffix: string; locks?: Locks | null; name?: string },
   ) {
     this.served = opts.suffix;
-    this.clock = opts.clock ?? Date.now;
     this.locks = opts.locks === undefined ? defaultLocks() : opts.locks;
     this.name = opts.name ?? browserName(typeof navigator === 'undefined' ? '' : navigator.userAgent);
   }
 
   private readonly locks: Locks | null;
-  private readonly clock: () => number;
 
   // Made once per browser profile and user: two tabs signing in at once take turns under the lock,
   // and without locks the store's first write wins and both use it. Refused with OriginRefused
@@ -493,11 +491,10 @@ export class Device implements ConnectionDevice {
   }
 
   // A new counter for every call, so a proof is never made twice for one counter: the machine takes
-  // each once. Never below the clock in milliseconds either, so a browser whose stored counter went
-  // back (a profile restored from a backup) is not refused until it counts past what it used.
+  // each once.
   async proveOperation(b: OpBinding, requestHash: Uint8Array): Promise<OperationProof> {
     const id = await this.current();
-    const ctr = await this.store.takeCounter(this.userId, b.machineId, this.clock());
+    const ctr = await this.store.takeCounter(this.userId, b.machineId);
     const msg = opProofMessage({ ...b, requestHash, dk: id.dk, rosterSeq: id.seq, head: id.head, ctr });
     const dp = await signP1363(id.keys.privateKey, msg);
     const rc = id.entries.slice(1);
