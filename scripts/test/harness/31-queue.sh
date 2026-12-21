@@ -38,9 +38,13 @@ case "$1 $2" in
         {databaseId: (.[0] | tonumber), status: .[1], conclusion: .[2]}]' | jq -r "$q"
     ;;
   "api graphql")
+    # The queue's entries from $QU/queue; a watched pull request's state from QU_WATCH.
+    case "$*" in *'mergeQueue(branch'*) cat "$QU/queue" 2>/dev/null; exit 0 ;; *'pullRequest(number'*) echo "${QU_WATCH:-MERGED none}"; exit 0 ;; esac
     case "$*" in *'expectedHeadOid:$oid'*) ;; *) exit 1 ;; esac
     case " $* " in *" id=PR_node "*" oid=${QU_HEAD_NOW:-${QU_HEAD:-aaa}} "*) echo 3 >"$QU/enqueued"; echo 3 ;; *) echo "GraphQL: head changed" >&2; exit 1 ;; esac
     ;;
+  # A pull request's files from $QU/files.<number>.
+  "api repos/"*) n="${2%/files}"; cat "$QU/files.${n##*/}" 2>/dev/null; exit 0 ;;
   *) exit 1 ;;
 esac
 EOF

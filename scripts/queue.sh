@@ -2,21 +2,69 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2025 Lem
 #
-# Put a pull request in main's merge queue, once `gate` is green on its head
-# commit. `gh pr merge` cannot: it needs the repository's auto-merge setting,
-# which is off.
+# Put pull requests in main's merge queue, each once `gate` is green on its
+# head commit. `gh pr merge` cannot: it needs the repository's auto-merge
+# setting, which is off.
 #
-#   scripts/queue.sh N          # refuses unless gate has passed
-#   scripts/queue.sh --wait N   # waits for gate first
+#   scripts/queue.sh N [N...]          # refuses unless gate has passed
+#   scripts/queue.sh --wait N [N...]   # waits for gate first, then until each
+#                                      # is merged or has left the queue
+#   --with-ci-paths                    # queue beside entries of the other kind
+#   LEM_QUEUE_WAIT_MAX=7200            # the whole run's wait, in seconds
+#
+# A change to CI (.github/ or scripts/, ci-reuse.sh's test) in a queue group
+# makes main run everything again and a release candidate wait for it, so such
+# a pull request is not queued beside one that changes no CI path, nor the
+# reverse. Several numbers are queued in the order that costs least when one
+# fails, since every entry behind a failed one is built again: the two kinds
+# apart, then docs, tests, code, reviewed areas (ci-paths.sh --classify), as
+# given otherwise. One that leaves the queue is reported with its run, job,
+# failing test lines and a hint of where the failure lies; it is never queued
+# again by this script.
 
 set -euo pipefail
 
-wait=""
-[ "${1:-}" != --wait ] || { wait=1; shift; }
-case "${1:-}" in
-  '' | *[!0-9]*) echo "usage: scripts/queue.sh [--wait] <pull request number>" >&2; exit 2 ;;
-esac
-n="$1"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+
+USAGE="usage: scripts/queue.sh [--wait] [--with-ci-paths] <pull request number>..."
+wait="" with_ci=""
+nums=()
+for a in "$@"; do
+  case "$a" in
+    --wait) wait=1 ;;
+    --with-ci-paths) with_ci=1 ;;
+    '' | *[!0-9]*) echo "$USAGE" >&2; exit 2 ;;
+    *) nums+=("$a") ;;
+  esac
+done
+[ "${#nums[@]}" -gt 0 ] || { echo "$USAGE" >&2; exit 2; }
+WAIT_MAX="${LEM_QUEUE_WAIT_MAX:-7200}"
+POLL="${LEM_QUEUE_POLL:-60}"
+# Never longer than a poll: a test that polls at once backs off at once too.
+BACKOFF="${LEM_QUEUE_BACKOFF:-$((POLL < 5 ? POLL : 5))}"
+[ -z "$wait" ] || echo "queue: waiting at most $((WAIT_MAX / 60)) min in all (LEM_QUEUE_WAIT_MAX=$WAIT_MAX s)"
+time_left() { [ "$SECONDS" -lt "$WAIT_MAX" ]; }
+
+# Runs a gh command, again after a growing pause when GitHub answers with a
+# passing fault (a 5xx, a timeout, a dropped connection); any other error,
+# or the fourth fault, is the command's own failure, its text on stderr.
+api() {
+  local try=1
+  while :; do
+    if "$@" >"$SCRATCH/api.out" 2>"$SCRATCH/err"; then
+      cat "$SCRATCH/api.out"
+      return 0
+    fi
+    if [ "$try" -ge 4 ] || ! grep -qiE 'HTTP 5[0-9][0-9]|timeout|timed out|connection (reset|refused)|EOF|TLS handshake|temporar' "$SCRATCH/err"; then
+      cat "$SCRATCH/err" >&2
+      return 1
+    fi
+    sleep $((BACKOFF * try))
+    try=$((try + 1))
+  done
+}
 
 # From the pull request's own run only: a green manual dispatch says nothing
 # about the head. And only from the newest run of the head that was not
@@ -26,15 +74,12 @@ n="$1"
 # is a verdict still to come.
 gate() {
   local out runs live
-  out="$(gh pr checks "$n" --json name,bucket,event,link \
+  out="$(api gh pr checks "$n" --json name,bucket,event,link \
     -q '.[] | select(.name == "gate" and .event == "pull_request")
-      | .bucket + " " + ((.link // "") | sub(".*/actions/runs/"; "") | sub("/.*"; ""))' 2>&1)" || {
-    case "$out" in
-      *"no checks reported"*) out="" ;;
-      *) echo "$out" >&2; exit 1 ;;
-    esac
+      | .bucket + " " + ((.link // "") | sub(".*/actions/runs/"; "") | sub("/.*"; ""))' 2>"$SCRATCH/cerr")" || {
+    if grep -q "no checks reported" "$SCRATCH/cerr"; then out=""; else cat "$SCRATCH/cerr" >&2; exit 1; fi
   }
-  runs="$(gh run list --workflow gate.yml --event pull_request --commit "$head" --limit 100 \
+  runs="$(api gh run list --workflow gate.yml --event pull_request --commit "$head" --limit 100 \
     --json databaseId,status,conclusion -q '.[] | "\(.databaseId) \(.status) \(.conclusion)"')" || exit 1
   verdict=pending
   ! awk 'NF && $2 != "completed" {f = 1} END {exit !f}' <<<"$runs" || return 0
@@ -48,24 +93,211 @@ gate() {
   fi
 }
 
-SECONDS=0
-while :; do
-  pr="$(gh pr view "$n" --json state,headRefOid,id -q '.state + " " + .headRefOid + " " + .id')"
-  read -r state head id <<<"$pr"
-  [ "$state" = OPEN ] || { echo "queue: #$n is $state" >&2; exit 1; }
-  gate
-  case "$verdict" in
-    pass) break ;;
-    pending)
-      [ -n "$wait" ] || { echo "queue: #$n: gate has not finished (--wait waits for it)" >&2; exit 1; }
-      [ "$SECONDS" -lt "${LEM_QUEUE_WAIT_MAX:-7200}" ] || { echo "queue: #$n: gate still not finished, giving up" >&2; exit 1; }
-      sleep "${LEM_QUEUE_POLL:-60}"
-      ;;
-    *) echo "queue: #$n: gate failed" >&2; exit 1 ;;
+# Sets head and id once the gate of the head is green; returns 1 otherwise.
+wait_gate() {
+  local pr state
+  while :; do
+    pr="$(api gh pr view "$n" --json state,headRefOid,id -q '.state + " " + .headRefOid + " " + .id')" || exit 1
+    read -r state head id <<<"$pr"
+    [ "$state" = OPEN ] || { echo "queue: #$n is $state" >&2; return 1; }
+    gate
+    case "$verdict" in
+      pass) return 0 ;;
+      pending)
+        [ -n "$wait" ] || { echo "queue: #$n: gate has not finished (--wait waits for it)" >&2; return 1; }
+        time_left || { echo "queue: #$n: gate still not finished, giving up" >&2; return 1; }
+        sleep "$POLL"
+        ;;
+      *) echo "queue: #$n: gate failed" >&2; return 1 ;;
+    esac
+  done
+}
+
+# A pull request's paths, a renamed file's old name too: a move out of
+# scripts/ changes CI.
+files_of() { # N, into $SCRATCH/files.N
+  [ -f "$SCRATCH/files.$1" ] && return 0
+  api gh api "repos/{owner}/{repo}/pulls/$1/files" --paginate \
+    -q '.[] | .filename, (.previous_filename // empty)' >"$SCRATCH/files.$1.part" ||
+    { echo "queue: #$1: its files could not be read" >&2; exit 1; }
+  mv "$SCRATCH/files.$1.part" "$SCRATCH/files.$1"
+}
+
+RANK_docs=0 RANK_tests=1 RANK_code=2 RANK_reviewed=3 RANK_ci=4
+# KIND (ci or other) and RANK (its riskiest class) of pull request N.
+kind_of() { # N
+  local c v
+  files_of "$1"
+  bash "$REPO_ROOT/scripts/ci-paths.sh" --classify "$SCRATCH/files.$1" >"$SCRATCH/c" ||
+    { echo "queue: scripts/ci-paths.sh --classify failed" >&2; exit 1; }
+  RANK=0
+  while read -r c _; do
+    v="RANK_$c"
+    [ "${!v}" -le "$RANK" ] || RANK="${!v}"
+  done <"$SCRATCH/c"
+  if [ "$RANK" = 4 ]; then KIND=ci; else KIND=other; fi
+}
+
+# QUEUE: the numbers of the pull requests in main's queue.
+read_queue() {
+  api gh api graphql -F owner='{owner}' -F name='{repo}' \
+    -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue(branch:"main"){entries(first:100){nodes{pullRequest{number}}}}}}' \
+    -q '.data.repository.mergeQueue.entries.nodes[].pullRequest.number' >"$SCRATCH/queue" ||
+    { echo "queue: main's merge queue could not be read" >&2; exit 1; }
+  mapfile -t QUEUE <"$SCRATCH/queue"
+}
+
+# OTHERS: the entries of another kind than KIND, as "#N #M".
+others_in_queue() { # N KIND
+  local e want="$2"
+  OTHERS=""
+  read_queue
+  for e in "${QUEUE[@]+"${QUEUE[@]}"}"; do
+    [ -n "$e" ] && [ "$e" != "$1" ] || continue
+    kind_of "$e"
+    [ "$KIND" = "$want" ] || OTHERS+="${OTHERS:+ }#$e"
+  done
+}
+
+flake_warning() {
+  local r
+  r="$(api gh run list --workflow flake-watch.yml --status completed --limit 1 --json conclusion,url \
+    -q '.[] | .conclusion + " " + .url' 2>/dev/null)" || return 0
+  case "$r" in
+    failure\ *) echo "queue: warning: the newest flake-watch run is red, so a failure in the queue may be a known flake: ${r#* }" ;;
   esac
+}
+
+# Run, job, failing test lines, and a hint of where the failure lies.
+report_exit() { # N
+  local run id jobs log tests plan where=unrelated t f j u k
+  echo "queue: #$1 left the queue without merging; it is not queued again."
+  run="$(api gh run list --workflow gate.yml --event merge_group --limit 100 --json databaseId,headBranch,url \
+    -q "[.[] | select(.headBranch | startswith(\"gh-readonly-queue/main/pr-$1-\"))][0] | \"\\(.databaseId) \\(.url)\"" 2>/dev/null)" || run=""
+  if [ -z "$run" ] || [ "$run" = "null null" ]; then
+    echo "  no queue run of it was found: it likely left for another reason (a new push, removed by hand, a conflict)"
+    return
+  fi
+  id="${run%% *}"
+  echo "  run: ${run#* }"
+  jobs="$(api gh run view "$id" --json jobs -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name + "\t" + .url' 2>/dev/null)" || jobs=""
+  if [ -z "$jobs" ]; then
+    echo "  no failed job: it likely left for another reason (a new push, removed by hand, a conflict)"
+    return
+  fi
+  while IFS=$'\t' read -r j u; do [ -z "$j" ] || echo "  job: $j $u"; done <<<"$jobs"
+  log="$(api gh run view "$id" --log-failed 2>/dev/null)" || log=""
+  tests="$(grep -E -e '--- FAIL: |^FAIL[[:space:]]|✘|[0-9]+\) \[[a-z]+\] › ' <<<"$(sed 's/^[^\t]*\t[^\t]*\t[^ ]* //; s/^[[:space:]]*//' <<<"$log")" | sort -u | head -20)" || true
+  while IFS= read -r t; do [ -z "$t" ] || echo "  test: $t"; done <<<"$tests"
+  files_of "$1"
+  # Its own: a failing spec among its files, or a failing Go package (named
+  # by its import path) holding one of them.
+  for t in $(grep -oE '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+' <<<"$tests" | sort -u); do
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [[ "$f" == *"$t" || "$t" == *"/$(dirname "$f")" || "$t" == "$(dirname "$f")" ]]; then where=diff; fi
+    done <"$SCRATCH/files.$1"
+  done
+  if [ "$where" != diff ]; then
+    plan="$(CI_TIER=queue bash "$REPO_ROOT/scripts/ci-paths.sh" --files "$SCRATCH/files.$1" 2>/dev/null)" || plan=""
+    while IFS=$'\t' read -r j _; do
+      [ -n "$j" ] || continue
+      k="$(sed -E 's/[ (/].*//; s/-/_/g' <<<"$j")"
+      if grep -qxE "($k|full)=true" <<<"$plan"; then where=reach; fi
+    done <<<"$jobs"
+  fi
+  case "$where" in
+    diff) echo "  hint: likely in the pull request's own diff" ;;
+    reach) echo "  hint: likely in what its paths run (scripts/ci-paths.sh), not in its diff" ;;
+    *) echo "  hint: likely unrelated to it (a flake, or another entry of the group): queue it again by hand once you know" ;;
+  esac
+}
+
+pr_state() { # N: "STATE QUEUE-ENTRY-STATE", or nothing when GitHub cannot say
+  api gh api graphql -F owner='{owner}' -F name='{repo}' -F n="$1" \
+    -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state mergeQueueEntry{state}}}}' \
+    -q '.data.repository.pullRequest | .state + " " + (.mergeQueueEntry.state // "none")' 2>/dev/null || true
+}
+
+# Until each is merged or has left the queue. A read that fails keeps
+# watching; one out of the queue is read once more before it is reported.
+watch() { # N...
+  local left=("$@") st n2 rest rc=0
+  while [ "${#left[@]}" -gt 0 ]; do
+    rest=()
+    for n2 in "${left[@]}"; do
+      st="$(pr_state "$n2")"
+      if [[ "$st" == "OPEN none" || "$st" == CLOSED\ * ]]; then
+        sleep "$POLL"
+        st="$(pr_state "$n2")"
+      fi
+      case "$st" in
+        MERGED\ *) echo "queue: #$n2 merged" ;;
+        "OPEN none" | CLOSED\ *) report_exit "$n2"; rc=1 ;;
+        *) rest+=("$n2") ;;
+      esac
+    done
+    left=("${rest[@]+"${rest[@]}"}")
+    [ "${#left[@]}" -gt 0 ] || break
+    time_left || { echo "queue: the wait is over, still in the queue and no longer watched: ${left[*]}" >&2; return 1; }
+    sleep "$POLL"
+  done
+  return "$rc"
+}
+
+flake_warning
+
+# The order: the kind the queue holds now first (none: no CI first), then the
+# other; within each, by rank, then as given.
+declare -A kind=() rank=()
+for n in "${nums[@]}"; do
+  kind_of "$n"
+  kind[$n]="$KIND" rank[$n]="$RANK"
+done
+first=other
+if [ "${#nums[@]}" -gt 1 ]; then
+  read_queue
+  if [ -n "${QUEUE[0]:-}" ]; then kind_of "${QUEUE[0]}"; first="$KIND"; fi
+fi
+order=()
+for k in "$first" $([ "$first" = ci ] && echo other || echo ci); do
+  for r in 0 1 2 3 4; do
+    for n in "${nums[@]}"; do
+      [ "${kind[$n]}" = "$k" ] && [ "${rank[$n]}" = "$r" ] && [[ " ${order[*]-} " != *" $n "* ]] && order+=("$n")
+    done
+  done
+done
+[ "${#order[@]}" = 1 ] || echo "queue: in this order: $(printf '#%s ' "${order[@]}")"
+
+rc=0
+queued=()
+for n in "${order[@]}"; do
+  while :; do
+    wait_gate || { rc=1; continue 2; }
+    [ -z "$with_ci" ] || break
+    others_in_queue "$n" "${kind[$n]}"
+    [ -n "$OTHERS" ] || break
+    if [ -n "$wait" ] && time_left; then
+      # The gate is read again after the wait: a push meanwhile is a new head.
+      sleep "$POLL"
+      continue
+    fi
+    if [ "${kind[$n]}" = ci ]; then
+      echo "queue: #$n changes CI (.github/ or scripts/) and the queue holds $OTHERS, which do not: a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
+    else
+      echo "queue: #$n changes no CI path and the queue holds $OTHERS, which change CI (.github/ or scripts/): a group with a change to CI makes main run everything again and a release candidate wait for it. --wait queues it once they have left; --with-ci-paths queues it now." >&2
+    fi
+    rc=1
+    continue 2
+  done
+  # The head the verdict was read for: a push since then is refused.
+  pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
+    -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')" || { rc=1; continue; }
+  echo "queue: #$n queued at position $pos"
+  queued+=("$n")
 done
 
-# The head the verdict was read for: a push since then is refused.
-pos="$(gh api graphql -f id="$id" -f oid="$head" -q .data.enqueuePullRequest.mergeQueueEntry.position \
-  -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position}}}')"
-echo "queue: #$n queued at position $pos"
+if [ -n "$wait" ] && [ "${#queued[@]}" -gt 0 ]; then
+  watch "${queued[@]}" || rc=1
+fi
+exit "$rc"
