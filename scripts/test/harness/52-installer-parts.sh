@@ -38,5 +38,6 @@ ip_ci() { [ "$(grep -E 'installer-test\.sh' "$1" | grep -E '^ +run: ')" = '     
 check "installer parts: installer.yml runs the whole script, once a distribution" ip_ci .github/workflows/installer.yml
 sed 's/installer-test.sh \${{ matrix.distro }}/installer-test.sh --bootstrap-only ${{ matrix.distro }}/' .github/workflows/installer.yml >/tmp/ip.yml
 check "installer parts guard: installer.yml running the bootstrap alone fails" eval '! ip_ci /tmp/ip.yml'
+echo e2e/installer/cases.sh >/tmp/ip.files
 check "installer parts: a change to cases.sh alone runs these tests on its pull request" \
-  eval 'echo e2e/installer/cases.sh >/tmp/ip.files && CI_TIER=fast scripts/ci-paths.sh --files /tmp/ip.files | grep -qx "harness=true"'
+  grep -qx "harness=true" <(CI_TIER=fast bash scripts/ci-paths.sh --files /tmp/ip.files)
