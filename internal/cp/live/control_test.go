@@ -300,6 +300,9 @@ func TestUnauthenticatedSocketsCannotEvict(t *testing.T) {
 	parallel(t)
 	w := enrolled(t)
 	ctl := w.m.Connect(t, w.h)
+	// hello_ack goes out before the session is registered: until then it is not online for a
+	// reason of its own, which would read as an eviction below.
+	eventually(t, "the enrolled session routable", func() bool { return w.h.Core.Hub.Online(w.m.ID) })
 	var idle []*cptest.Socket
 	for i := 0; i < 12; i++ {
 		idle = append(idle, w.h.DialControl("198.51.100.1", true))
